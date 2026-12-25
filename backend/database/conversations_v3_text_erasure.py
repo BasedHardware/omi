@@ -1,9 +1,8 @@
 """Erase the words of a recording once its owner has deleted every conversation on it.
 
 ``claim_audio_purge`` keeps the recording row, because the row stops a late upload from publishing again.
-This empties the row of its words and owes the erasure of its batch rows and files. It decides from evidence
-and keeps the words whenever the evidence is missing: words that reached a deleted conversation through our
-own error may exist nowhere else.
+This empties the row of its words and owes the erasure of its batch rows and files. It decides from evidence:
+without proof that the owner deleted all of it, the words stay.
 
 The caller has claimed the purge, so no more speech lands on the row, and holds the account's audio-deletion
 gate, so no legal hold can begin.
@@ -23,10 +22,10 @@ from config.record_wal_duplicate import AUDIO_PURGE_CUSTODY_FIELDS, MERGE_TARGET
 from database import conversations, legal_holds, transcript_multipart
 from database._client import delete_collection_recursive
 from database import batch_pipeline_privacy_queries as queries
-from database.batch_kept_files import ERASED, FILES_KEPT, KEPT_FIELD, OWED, STATE_FIELD, file_of
+from database.batch_kept_files import EMPTIED, ERASED, FILES_KEPT, FILES_OWED, KEPT_FIELD, OWED, STATE_FIELD, file_of
 from database import conversations_v3 as store
 from database.conversations_v3 import _merged_ids  # pyright: ignore[reportPrivateUsage]
-from database.conversation_batch_purge_jobs import arm_fields, job_ref, post_window_job
+from database.conversation_batch_purge_jobs import recording_job_refs, recording_jobs
 from database.conversation_tombstones import COLLECTION as TOMBSTONES
 from database.conversation_tombstones import OWNER_DELETED_FIELD, deletion_metadata
 from database.go_conversation_purge import merge_end
@@ -35,7 +34,7 @@ from utils.observability.recording_text_reasons import RecordingTextOutcome as O
 
 # Claims are built from the times of the lines they show. This only absorbs how those times are rounded.
 EDGE = timedelta(seconds=1)
-# Rows one transaction marks. Each takes at most four writes and two transforms.
+# Rows one transaction marks. Each takes at most two writes.
 MARK_BATCH = 50
 
 # Text, bytes, arrays and maps survive only if they are named here. Anything else that is not a flag, a number or
@@ -58,6 +57,7 @@ KEPT_FIELDS = frozenset(
         'device_key',
         'capture_device_key',
         'home_hidden_reason',
+        'home_source_version',  # Every write renews it, so taking it off would never end.
         'processing_tier',
         'v3_receipt_file',
         'v3_receipt_run',
@@ -190,12 +190,32 @@ def _merged_sources(rid, row, read):
             yield source
 
 
-def plan(uid, rid, *, dispatched, firestore_client=None) -> Plan:
-    """Decide whose words go, and record it with the batch purge each of those rows owes.
+def text_owed(uid, rid, *, firestore_client=None) -> bool:
+    """Whether a decided erasure of a recording has not finished its first pass."""
+    client = firestore_client or store.get_firestore_client()
+    row = store.user_conversations(client, uid).document(rid).get([STATE_FIELD]).to_dict() or {}
+    return row.get(STATE_FIELD) in (OWED, FILES_OWED)
 
-    The purge is the same first and delayed pass that a deleted conversation owes. The recording is marked last,
-    so a recording marked OWED proves that its sources are marked too. Where purges are not ``dispatched`` the
-    caller runs them itself.
+
+def emptied(uid, cids, *, firestore_client=None) -> list[str]:
+    """The rows whose words are gone, so that their files may go. A row that still waits for that is opened again.
+
+    An older version knows no OWED: its sweep closes the deletion of such a row.
+    """
+    client = firestore_client or store.get_firestore_client()
+    rows = store.user_conversations(client, uid)
+    states = {cid: (rows.document(cid).get([STATE_FIELD]).to_dict() or {}).get(STATE_FIELD) for cid in cids}
+    for cid, state in states.items():
+        if state == OWED:
+            rows.document(cid).update({'v3_audio_purge_pending': True})
+    return [cid for cid, state in states.items() if state in EMPTIED]
+
+
+def plan(uid, rid, *, dispatched=False, firestore_client=None) -> Plan:
+    """Decide whose words go, and mark those rows. ``empty_row`` takes the words and owes the batch purges.
+
+    The recording is marked last, so a recording marked OWED proves that its sources are marked too. Where purges are
+    ``dispatched``, its delayed one is armed with the mark, so that something comes back for it (``emptied``).
     """
     client = firestore_client or store.get_firestore_client()
     user = client.collection('users').document(uid)
@@ -208,9 +228,9 @@ def plan(uid, rid, *, dispatched, firestore_client=None) -> Plan:
     row = read(rid).to_dict() or {}
     if row.get(STATE_FIELD) in (ERASED, FILES_KEPT):
         return Plan()  # Settled before; only the pending bit was left.
-    if row.get(STATE_FIELD) == OWED:
+    if row.get(STATE_FIELD) in (OWED, FILES_OWED):
         # An earlier attempt decided this. ``empty_row`` compares the words once more before they go.
-        sources = [cid for cid in _merged_ids(row, rid) if (read(cid).to_dict() or {}).get(STATE_FIELD) == OWED]
+        sources = [cid for cid in _merged_ids(row, rid) if (read(cid).to_dict() or {}).get(STATE_FIELD)]
         return Plan(owners=(*sources, rid), deletions=_deletions(user, row))
     if row.get('sync_merged_into'):
         return Plan(kept=(Outcome.KEPT_MERGED,))  # They go with the recording this one leads to.
@@ -226,27 +246,21 @@ def plan(uid, rid, *, dispatched, firestore_client=None) -> Plan:
     }
     owners = [*(source for source, why in reasons.items() if why is None), rid]
 
-    @track_queue_transaction(firestore.transactional)
+    @firestore.transactional
     def mark(tx, batch):
         snapshots = {cid: rows.document(cid).get(transaction=tx) for cid in batch}
         if any(snapshot.update_time != read(cid).update_time for cid, snapshot in snapshots.items()):
             raise store.Conflict('recording_changed')
         intents = {cid: user.collection(TOMBSTONES).document(cid).get(transaction=tx).exists for cid in batch}
-        owed = {cid: job_ref(client, uid, cid).get(transaction=tx).exists for cid in batch} if dispatched else {}
         for cid, snapshot in snapshots.items():
             if not intents[cid]:
                 # The batch purge requires the conversation's deletion intent.
                 intent = deletion_metadata(cid, snapshot.to_dict() or {}, datetime.now(timezone.utc))
                 tx.set(user.collection(TOMBSTONES).document(cid), intent)
-            if dispatched:
-                if not owed[cid]:
-                    stage_queue_rows(tx, 'conversation_batch_purge', 'in')
-                for ref, fields in (
-                    (job_ref(client, uid, cid), arm_fields(uid, cid)),
-                    post_window_job(client, uid, cid),
-                ):
-                    tx.set(ref, fields, merge=True)
             tx.update(rows.document(cid), {STATE_FIELD: OWED})
+            if dispatched and cid == rid:
+                job, fields = recording_jobs(client, uid, cid)[1]
+                tx.set(job, fields)
 
     _assert_gate(uid)
     for start in range(0, len(owners), MARK_BATCH):
@@ -285,8 +299,11 @@ def holds_words(patch: Mapping[str, Any]) -> bool:
     return bool(without_words(patch))
 
 
-def empty_row(uid, cid, deletions, *, firestore_client=None) -> None:
-    """Take the words off one row marked OWED. Safe to repeat.
+def empty_row(uid, cid, deletions, *, dispatched, firestore_client=None) -> None:
+    """Take the words off one marked row and owe its batch purges, in one commit. Safe to repeat.
+
+    So no file goes while words that landed after the decision still need it. Where purges are not ``dispatched``
+    the caller runs them itself.
 
     The transaction reads the hold and the gate, and compares the words with ``deletions`` again: an earlier attempt
     may have marked the row long ago.
@@ -295,16 +312,23 @@ def empty_row(uid, cid, deletions, *, firestore_client=None) -> None:
     ref = client.collection('users').document(uid).collection('conversations').document(cid)
     kind = legal_holds.AUDIO_GATE_KIND
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def empty(tx):
         token = legal_holds.current_destructive_operation_token(uid, kind=kind)
         legal_holds.assert_destructive_operation_transaction(tx, client, uid=uid, kind=kind, token=token)
         row = ref.get(transaction=tx).to_dict() or {}
-        if row.get(STATE_FIELD) != OWED or not row.get('deleted') or row.get('claims'):
+        state = row.get(STATE_FIELD)
+        if state not in EMPTIED | {OWED} or not row.get('deleted') or row.get('claims'):
             raise store.Conflict('recording_changed')
         patch = without_words(row)
         if patch and (deletions is None or _reason_to_keep(uid, row, *deletions)):
             raise WordsLanded('a deleted recording got words before it was emptied')
+        if state == OWED:
+            patch[STATE_FIELD] = FILES_OWED
+            if dispatched:
+                stage_queue_rows(tx, 'conversation_batch_purge', 'in')
+                for job, fields in recording_jobs(client, uid, cid):
+                    tx.set(job, fields)
         if patch:
             tx.update(ref, patch)
 
@@ -327,14 +351,14 @@ def erase_children(uid, cid, *, firestore_client=None) -> None:
 def files_owed(uid, owners, *, firestore_client=None) -> bool:
     """Whether the first batch purge of any of these rows has yet to finish. A finished one is gone."""
     client = firestore_client or store.get_firestore_client()
-    return any(snapshot.exists for snapshot in client.get_all([job_ref(client, uid, cid) for cid in owners]))
+    return any(job.exists for job in client.get_all([recording_job_refs(client, uid, cid)[0] for cid in owners]))
 
 
-def settle(uid, owners, *, firestore_client=None) -> tuple[list[str], list[str]]:
-    """Write the last state of every emptied row, the recording last. Return the states, and why batch units stay.
+def settle(uid, owners, *, last_pass, firestore_client=None) -> tuple[list[str], list[str]]:
+    """Take stock after a batch purge of emptied rows, the recording last. Return the states, and why units stay.
 
-    ERASED says that nothing is left anywhere. A recording never says so while a file of its own, or of a row merged
-    into it, is still kept.
+    ERASED says that nothing is left anywhere, so only the ``last_pass`` writes a final state. A recording never says
+    ERASED while a file of its own, or of a row merged into it, is still kept.
     """
     client = firestore_client or store.get_firestore_client()
     rows = store.user_conversations(client, uid)
@@ -342,17 +366,47 @@ def settle(uid, owners, *, firestore_client=None) -> tuple[list[str], list[str]]
     @firestore.transactional
     def write(tx):
         found = {cid: rows.document(cid).get(transaction=tx).to_dict() or {} for cid in owners}
-        left = {cid: without_words(row) for cid, row in found.items()}
-        if any('transcript_segments' in patch for patch in left.values()):
-            raise store.Conflict('recording_changed')  # Some writer put words on the row again.
+        if any(map(without_words, found.values())):
+            # Some writer put words on a row again. ``empty_row`` takes them, under the gate and the hold.
+            raise store.Conflict('recording_changed')
         kept = {cid: row.get(KEPT_FIELD) or [] for cid, row in found.items()}
         own = {file_of(link) for link in kept[owners[-1]]}
         merged = {file_of(link): link for cid in owners for link in kept[cid] if file_of(link) not in own}
         kept[owners[-1]] = [*kept[owners[-1]], *merged.values()]
+        states = {cid: FILES_KEPT if links else ERASED for cid, links in kept.items()} if last_pass else {}
         for cid, links in kept.items():
-            state = {STATE_FIELD: FILES_KEPT, KEPT_FIELD: links} if links else {STATE_FIELD: ERASED}
-            tx.update(rows.document(cid), {**left[cid], **state})
+            patch = {**({KEPT_FIELD: links} if links else {}), **({STATE_FIELD: states[cid]} if states else {})}
+            if patch and any(found[cid].get(field) != value for field, value in patch.items()):
+                tx.update(rows.document(cid), patch)
         units = [entry['reason'] for entry in kept[owners[-1]] if entry.get('unit')]
-        return [FILES_KEPT if links else ERASED for links in kept.values()], units
+        return list(states.values()), units
 
     return write(client.transaction())
+
+
+def settle_finished(uid, cids, *, finishing=False, firestore_client=None) -> list[str]:
+    """Write the final state of rows that owe no batch purge any more. ``finishing``: their delayed one ends now."""
+    client = firestore_client or store.get_firestore_client()
+    rows = store.user_conversations(client, uid)
+
+    @functools.cache
+    def read(cid):
+        return rows.document(cid).get().to_dict() or {}
+
+    ending = {recording_job_refs(client, uid, cid)[1].id for cid in cids} if finishing else set()
+    # A merged row counts for the recording it leads to, so that recording is looked at after it.
+    targets = {read(cid).get('sync_merged_into') for cid in cids} - {None, *cids}
+    states = []
+    for cid in sorted((*cids, *targets), key=lambda cid: not read(cid).get('sync_merged_into')):
+        row = read(cid)
+        if row.get(STATE_FIELD) != FILES_OWED:
+            continue
+        sources = [source for source in _merged_ids(row, cid) if read(source).get(STATE_FIELD) in EMPTIED]
+        owed = [job for owner in (*sources, cid) for job in recording_job_refs(client, uid, owner)]
+        if any(job.exists and job.id not in ending for job in client.get_all(owed)):
+            continue  # The one that ends last writes it.
+        try:
+            states += settle(uid, [*sources, cid], last_pass=True, firestore_client=client)[0][-1:]
+        except store.Conflict:
+            rows.document(cid).update({'v3_audio_purge_pending': True})  # ``empty_row`` has to look again.
+    return states

@@ -255,7 +255,26 @@ def purge_conversations(
         return any(_belongs(data, conversation_id) for conversation_id in members)
 
     def kept(shared: SharedUnits, data: dict[str, Any], *segment_ids: str | None) -> bool:
-        return shared.keep([cid for cid in members if _belongs(data, cid)], data, *segment_ids)
+        owners = [cid for cid in members if _belongs(data, cid)]
+        if len(segment_ids) == 1 and segment_ids[0]:
+            return all([shared.keep_unit(cid, data, segment_ids[0]) for cid in owners])
+        return shared.keep(owners, data, *segment_ids)
+
+    def just_read(shared: SharedUnits) -> SharedUnits:
+        """What is judged right before an erase is read again. Without a raw recording there is nothing to judge."""
+        return shared.again() if any(map(shared.is_recording, members)) else shared
+
+    def stays_now(shared: SharedUnits, segment_id: str) -> bool:
+        """Judge a journaled unit again. Since it was found, another recording may have come to need it."""
+        fresh = just_read(shared)
+        if fresh is shared:
+            return False  # Purged as before.
+        job, result = fresh.unit(segment_id)
+        if not job and result.get('projection_state', 'erased') == 'erased':
+            return False  # Its rows went in an earlier attempt.
+        named = {**job, 'projection': result.get('projection') or job.get('projection')}
+        owners = [cid for cid in members if _belongs(named, cid) or _belongs(result, cid)]
+        return all([fresh.keep_unit(cid, job, segment_id) for cid in owners])
 
     key = privacy_owner_key(uid)
     start = dict(progress.position or {})
@@ -307,12 +326,26 @@ def purge_conversations(
         namespace: str,
         table: str,
         shared: SharedUnits,
-        segments: AbstractSet[str] = frozenset(),
+        segments: set[str],
+        unlabelled: UnlabelledOriginals,
         originals: Mapping[str, list[str]] = MappingProxyType({}),
     ) -> Callable[[Any, Any], None]:
         def erase(item: Any, authority: Any) -> None:
             snapshot, data = item
-            if table == 'intakes' and outlives(shared, data, segments):
+            found = segments & ({data.get('segment_id')} | set(data.get('segment_ids') or ()))
+            for segment_id in found:
+                if stays_now(shared, segment_id):
+                    progress.segments_done(namespace, [segment_id])
+                    segments.discard(segment_id)
+            stays = table == 'intakes' and outlives(just_read(shared), data, segments)
+            if not segments & found and not stays:
+                # Without a journaled unit only the row's own name leads here.
+                stays = not belongs(data) or (
+                    table != 'intakes' and kept(just_read(shared), data, data.get('segment_id'))
+                )
+            if stays and originals.get(snapshot.id):
+                unlabelled.staying_with(data)
+            if stays and segments & found:
                 # A shared capture_span intake of which only some units go: erase
                 # those units from it in one fenced transaction; other conversations keep it.
                 _erase_intake_segments(
@@ -323,6 +356,7 @@ def purge_conversations(
                     fence=authority.fence,
                     in_transaction=lambda body: _in_transaction(client, body),
                 )
+            if stays:
                 return
             if table == 'artifacts':
                 pending = _erase_artifact(
@@ -337,7 +371,8 @@ def purge_conversations(
 
                 purge_group(client, namespace, snapshot.id, uid, fence=authority.fence)
                 return
-            for uri in (*originals.get(snapshot.id, ()), *_references(data)):
+            paths = originals.get(snapshot.id)
+            for uri in (*(unlabelled.confirmed(data, paths) if paths else ()), *_references(data)):
                 remote_delete(authority)(uid, uri)
             if table == 'intakes' and data.get('kind') in INTAKE_RECORD_WAL_KINDS:
                 record_wal_capacity.erase_file(client, snapshot.reference, uid, fence=authority.fence)
@@ -442,7 +477,7 @@ def purge_conversations(
                                 unlabelled.staying_with(data)
                             else:
                                 unlabelled_originals[snapshot.id] = unlabelled.going_with(data)
-                        erase = erase_dependent(namespace, table, shared, segments, unlabelled_originals)
+                        erase = erase_dependent(namespace, table, shared, segments, unlabelled, unlabelled_originals)
                         erased += count_firestore(_in_units(progress, matches, erase, clock, settle))
                         mark(position)
                     mark(at({'ns': ns_index, 'phase': phase, 'table': table_index + 1, 'after': None}))
@@ -467,9 +502,8 @@ def purge_conversations(
                             belongs(data) and not kept(shared, data, data.get('segment_id'))
                         ):
                             matches.append((snapshot, data))
-                    erased += count_firestore(
-                        _in_units(progress, matches, erase_dependent(namespace, 'artifacts', shared), clock, settle)
-                    )
+                    erase = erase_dependent(namespace, 'artifacts', shared, segments, unlabelled)
+                    erased += count_firestore(_in_units(progress, matches, erase, clock, settle))
                     mark(at({'ns': ns_index, 'phase': phase, 'table': 0, 'after': cursor}))
             elif phase == 'segments':
                 while True:
@@ -493,6 +527,9 @@ def purge_conversations(
                             item: Any, authority: Any, namespace: str = namespace, done: list[str] = done
                         ) -> None:
                             segment_id, job, result = item
+                            if stays_now(shared, segment_id):
+                                done.append(segment_id)  # Only its record goes.
+                                return
                             result_data = (result.to_dict() or {}) if result.exists else {}
                             if job.exists:
                                 for uri in _references(job.to_dict() or {}) | _references(result_data):

@@ -91,7 +91,7 @@ def test_words_decide_and_silence_does_not():
 
 
 class _Store:
-    """Reads by path only, which is all ``SharedUnits`` does."""
+    """Reads by path. No artifact and no upload names the unit."""
 
     def __init__(self, rows, path=()):
         self.rows, self.path = rows, path
@@ -100,6 +100,14 @@ class _Store:
         return _Store(self.rows, (*self.path, name))
 
     document = collection
+
+    def where(self, *_args, **_kwargs):
+        return self
+
+    limit = where
+
+    def stream(self, **_kwargs):
+        return []
 
     def get(self):
         self.exists, self.data = self.path in self.rows, self.rows.get(self.path)
@@ -117,7 +125,7 @@ class _Store:
         ({'deleted': True, 'sync_merged_into': 'gone'}, None, False),
         ({'deleted': True}, {'deleted_by_owner': True}, False),
         (None, {'deleted_by_owner': True}, False),
-        ({'deleted': True}, {'conversation_id': 'other'}, True),  # We deleted it, so its words may be the last.
+        ({'deleted': True}, {'conversation_id': 'other'}, True),  # Not by its owner.
         ({'deleted': True, 'v3_text_erasure': 'erased'}, None, False),
         (None, None, True),  # A merge removes rows too.
         (None, {'conversation_id': 'other'}, True),
@@ -161,6 +169,7 @@ def test_an_emptied_row_takes_no_words(words):
 
 
 CAPTURED = {'conversation_id': 'captured', 'conversation_ids': ['gone']}
+INTO = {'target_conversation_id': 'gone'}
 LIVING, UNPROVEN = Original.KEPT_OTHER_CONVERSATION, Original.KEPT_UNPROVEN
 
 
@@ -190,8 +199,16 @@ def _both(*ids):
         # The unit does not say where its speech went.
         ({'conversation_id': 'captured'}, {'projection': {'conversation_id': 'gone'}}, None, None, UNPROVEN),
         ({**CAPTURED, 'conversation_ids': []}, {}, None, None, UNPROVEN),
-        # An upload into this very recording that never got further.
-        ({'conversation_id': 'gone'}, {}, None, None, None),
+        # An upload into this very recording that never got further. Only its target proves that.
+        ({'conversation_id': 'gone', 'projection_binding': INTO}, {}, None, None, None),
+        (
+            {'conversation_id': 'gone', 'projection_binding': INTO, 'unit_kind': 'capture_span'},
+            {},
+            None,
+            None,
+            UNPROVEN,
+        ),
+        ({'conversation_id': 'gone'}, {}, None, None, UNPROVEN),
         ({'conversation_id': 'gone', 'projection_binding': {}}, _both('living'), None, None, LIVING),
         # The same upload, but a living recording is its target or its source.
         (
@@ -204,7 +221,7 @@ def _both(*ids):
         ({'conversation_id': 'gone', 'capture_source_conversation_id': 'living'}, {}, None, None, LIVING),
         ({**_both('gone'), 'capture_source_conversation_id': 'living'}, {}, None, None, LIVING),
         ({'conversation_id': 'gone', 'capture_source_conversation_id': 'unknown'}, {}, None, None, UNPROVEN),
-        ({**_both('gone'), 'projection_binding': {'target_conversation_id': 'unknown'}}, {}, None, None, None),
+        ({**_both('gone'), 'projection_binding': {'target_conversation_id': 'unknown'}}, {}, None, None, UNPROVEN),
     ],
 )
 def test_the_id_of_the_capture_time_is_no_conversation_once_the_speech_has_one(job, result, row, record, reason):

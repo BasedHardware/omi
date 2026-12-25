@@ -10,19 +10,22 @@ counts why, and leaves a link to it on the emptied recording (``batch_kept_files
 person looks at the links again (``retry_kept``).
 """
 
+import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, Mapping
 
 from prometheus_client import Counter
 
-from config.refactor_modes import default_on
+from config.refactor_modes import default_off
 from database import batch_pipeline_privacy_queries as queries, legal_holds
 from database._client import get_data_plane_firestore_client
 from database.batch_kept_files import KEPT_FIELD, change_links, file_of, link
 from database.batch_shared_units import SharedUnits
+from database.conversation_batch_purge_jobs import TEXT_ERASURE_ENV
 from database.sync_content_documents import sync_content_document
 from utils.observability.recording_text_reasons import OriginalOutcome as Outcome
 
+logger = logging.getLogger(__name__)
 ORIGINALS = Counter(
     'omi_unlabelled_originals_total',
     'What became of the original uploads that only a deleted recording\'s batch intake names',
@@ -130,19 +133,36 @@ class UnlabelledOriginals:
             self._kept = None  # Another intake of this purge may name the same original.
 
     def going_with(self, intake: Mapping[str, Any]) -> list[str]:
-        """The originals to erase before this intake, which is about to go. A link to the others is stored first."""
+        """The paths of the originals that go before this intake. A link to the others is stored first."""
         paths = intake.get('raw_capture_paths') or ()
-        if not paths or not self._shared.emptied(intake) or not default_on('DELETED_RECORDING_TEXT_ERASURE_ENABLED'):
+        if not paths or not self._shared.emptied(intake):
             return []
         going: list[str] = []
         kept = {}
         for path in dict.fromkeys(paths):
-            outcome, uris = self.judge(path)
+            # Switched off, nothing goes. The link leads to the original once its intake is gone.
+            outcome = self.judge(path)[0] if default_off(TEXT_ERASURE_ENV) else Outcome.KEPT_UNPROVEN
+            if outcome is Outcome.ERASED:
+                going.append(path)
+                continue
+            ORIGINALS.labels(outcome).inc()
+            if outcome in KEPT:
+                kept[path] = outcome
+        self._link(intake, kept)
+        return going
+
+    def confirmed(self, intake: Mapping[str, Any], paths: Iterable[str]) -> list[str]:
+        """The addresses to erase now. Each original is judged again: another upload may have brought it since."""
+        fresh = UnlabelledOriginals(self._client, self._uid, self._namespaces, self._shared.again())
+        going: list[str] = []
+        kept = {}
+        for path in paths:
+            outcome, uris = fresh.judge(path)
             ORIGINALS.labels(outcome).inc()
             going.extend(uris)
             if outcome in KEPT:
                 kept[path] = outcome
-        self._link(intake, kept)
+        fresh._link(intake, kept)
         return going
 
     def staying_with(self, intake: Mapping[str, Any]) -> None:
@@ -167,15 +187,21 @@ def retry_kept(uid: str, *, firestore_client: Any = None) -> None:
                 gone.append(name)
             continue
         try:
-            outcome, uris = originals.judge(name)
-        except OriginalLabelUnreadable:
-            continue  # Its own recording keeps the link. It must not hold up the deletion that runs now.
-        if outcome in KEPT:
-            continue
-        for uri in uris:
+            if originals.judge(name)[0] in KEPT:
+                continue
             # Taking the gate reads the hold, so a hold that begins between two files keeps the next one.
             with legal_holds.destructive_operation_gate(uid, kind=GATE_KIND):
-                delete_batch_object(uid, uri)
+                outcome, uris = UnlabelledOriginals(client, uid, NAMESPACES, originals._shared.again()).judge(name)
+                if outcome in KEPT:
+                    continue
+                for uri in uris:
+                    delete_batch_object(uid, uri)
+        except legal_holds.LegalHoldActive:
+            raise
+        except Exception as error:  # noqa: BLE001 - an older file must not hold up the deletion that runs now
+            ORIGINALS.labels(Outcome.FAILED).inc()
+            logger.warning('kept original not judged exception_type=%s', type(error).__name__)
+            continue  # Its own recording keeps the link.
         ORIGINALS.labels(outcome).inc()
         gone.append(name)
     for cid, links in originals.kept().items():

@@ -166,7 +166,9 @@ def test_the_original_of_an_upload_that_never_landed_stays_for_the_living_record
     _upload(world, blob, [OTHER], segment='living-unit')
     for table in ('jobs', 'results'):
         sent = {'conversation_id': RID, 'conversation_ids': firestore.DELETE_FIELD}
+        sent['projection_binding'] = {'target_conversation_id': RID, 'owner_id': world.uid}
         world.client.collection(f'batch_pipeline_prod_{table}').document('unit').update(sent)
+    world.client.collection('batch_pipeline_prod_artifacts').document('unit-result').update({'conversation_ids': [RID]})
     delete('card')
     _finish(world, monkeypatch)
     assert blob.exists() and _batch_left(world, world.files, 'living-unit') == ALL('living-unit')

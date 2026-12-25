@@ -4,7 +4,7 @@ from typing import Any
 from google.cloud.firestore_v1 import FieldFilter
 from google.cloud.firestore_v1.base_query import Or
 
-from database.batch_kept_files import FILES_KEPT, KEPT_FIELD, OWED, STATE_FIELD
+from database.batch_kept_files import FILES_KEPT, FILES_OWED, KEPT_FIELD, STATE_FIELD
 
 INTAKES_PER_ORIGINAL_MAX = 20
 KEPT_FILES_MAX = 300
@@ -59,6 +59,15 @@ def segment_artifacts(client: Any, namespace: str, segment_id: str, transaction:
     )
 
 
+def segment_intakes(client: Any, namespace: str, segment_id: str) -> list:
+    return list(
+        client.collection(f'{namespace}_intakes')
+        .where(filter=FieldFilter('segment_ids', 'array_contains', segment_id))
+        .limit(256)
+        .stream()
+    )
+
+
 def intakes_by_original(client: Any, namespace: str, path: str) -> list:
     """Every upload that names one archived original. A path holds the file's digest, so only repeats share it."""
     return list(
@@ -75,7 +84,7 @@ def recordings_with_kept_files(client: Any, uid: str) -> list:
         client.collection('users')
         .document(uid)
         .collection('conversations')
-        .where(filter=FieldFilter(STATE_FIELD, 'in', [OWED, FILES_KEPT]))
+        .where(filter=FieldFilter(STATE_FIELD, 'in', [FILES_OWED, FILES_KEPT]))
         .select([KEPT_FIELD])
         .limit(KEPT_FILES_MAX + 1)
         .stream()

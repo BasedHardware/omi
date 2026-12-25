@@ -28,9 +28,10 @@ from typing import Any, Iterator, TypedDict
 
 from google.api_core.exceptions import NotFound
 
+from config.refactor_modes import default_off
 from database import conversation_batch_purge_jobs as purge_jobs
 from database import conversation_tombstones
-from database.conversation_batch_purge_jobs import SESSION_AUDIO_COLLECTION
+from database.conversation_batch_purge_jobs import SESSION_AUDIO_COLLECTION, TEXT_ERASURE_ENV
 from utils.observability.fallback import record_fallback
 from utils.cloud_tasks import (
     conversation_batch_purge_consumer_ready,
@@ -96,6 +97,8 @@ def reconcile_conversation_batch_purges(limit: int = 50) -> dict[str, int]:
     if not is_conversation_batch_purge_dispatch_configured():
         return {}
     due = purge_jobs.due_jobs(limit=limit) + purge_jobs.due_jobs(limit=limit, post_window=True)
+    if default_off(TEXT_ERASURE_ENV):
+        due += purge_jobs.due_jobs(limit=limit, recordings=True)
     erasures = purge_jobs.due_jobs(limit=limit * ERASURE_SCAN_FACTOR, collection=purge_jobs.ERASURE_COLLECTION)
     audio = purge_jobs.due_jobs(limit=MAX_SESSION_AUDIO_PER_PASS, collection=SESSION_AUDIO_COLLECTION)
     if not due and not erasures and not audio:
@@ -123,10 +126,11 @@ def reconcile_conversation_batch_purges(limit: int = 50) -> dict[str, int]:
         row = snapshot.to_dict() or {}
         if row.get('post_window') is True:
             # One delayed run covers all of an owner's due jobs (conversation_batch_purge_jobs.owner_batch).
-            if str(row.get('uid')) in delayed_owners:
+            owner = f"{row.get('uid')}/{bool(row.get(purge_jobs.RECORDING_FIELD))}"
+            if owner in delayed_owners:
                 counts['skipped'] += 1
                 continue
-            delayed_owners.add(str(row.get('uid')))
+            delayed_owners.add(owner)
         _dispatch(snapshot, purge_jobs.COLLECTION, counts)
     if erasures:
         counts.update({'erasures_due': len(erasures), 'erasures_dispatched': 0, 'erasures_spread': 0})

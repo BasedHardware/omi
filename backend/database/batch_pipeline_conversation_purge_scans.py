@@ -188,7 +188,7 @@ def _claim(client: Any, job: str, generation: int) -> tuple[str, dict[str, Any] 
         # A legacy leader may have completed after lease expiry. Its followers
         # keep their own journals and resume independently.
         return 'legacy', None
-    if not coalescing or row.get('progress') or jobs.lease_held(row):
+    if not coalescing or row.get('progress') or row.get(jobs.RECORDING_FIELD) or jobs.lease_held(row):
         return 'legacy', None
     candidates = owner_candidates(str(row['uid']), firestore_client=client)
     refs = {snapshot.id: snapshot.reference for snapshot in candidates}
@@ -214,6 +214,7 @@ def _claim(client: Any, job: str, generation: int) -> tuple[str, dict[str, Any] 
                 value.get('uid') == row['uid']
                 and value.get('conversation_id')
                 and not value.get('post_window')
+                and not value.get(jobs.RECORDING_FIELD)
                 and not value.get('progress')
                 and not value.get('scan_epoch')
                 and not jobs.lease_held(value, now=now)

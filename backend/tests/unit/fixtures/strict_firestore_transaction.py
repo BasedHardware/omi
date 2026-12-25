@@ -383,6 +383,8 @@ class StrictFirestoreDocument:
                     'manual_speaker_assignments',
                     'manual_speaker_assignments_compressed',
                 ],
+                # conversations_v3_text_erasure: how far an erasure is.
+                ['v3_text_erasure'],
                 # conversation_idle_policy: the idle and operator title claims.
                 [
                     'idle_backlog',

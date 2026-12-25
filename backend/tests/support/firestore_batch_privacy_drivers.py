@@ -55,6 +55,11 @@ def entries():
             neutrals={'transaction': (None, 'transaction binding only')},
         ),
         DriverEntry(
+            'database.batch_pipeline_privacy_queries.segment_intakes',
+            base={'segment_id': 'synthetic-segment'},
+            domains={'namespace': namespaces},
+        ),
+        DriverEntry(
             'database.batch_pipeline_privacy_queries.due_artifacts',
             # SCA-7909 resume cursor: the implicit (cleanup_after, __name__) order, so no new index.
             # SCA-8001 floor: a lower bound on the same field as the due bound, so no new index either.

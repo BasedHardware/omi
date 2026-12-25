@@ -112,6 +112,7 @@ ALL = lambda segment: {f'file:{segment}', 'jobs', 'artifacts', 'intakes', 'resul
 
 @pytest.fixture
 def world(plane, route, bucket, monkeypatch):  # noqa: F811  (pytest fixtures)
+    monkeypatch.setenv(purge_jobs.TEXT_ERASURE_ENV, 'true')
     _purge_world(plane, monkeypatch)
     monkeypatch.setattr(cloud_tasks, 'is_conversation_batch_purge_dispatch_configured', lambda: True)
     monkeypatch.setenv('BUCKET_BATCH_PIPELINE', 'synthetic-batch')
@@ -143,8 +144,19 @@ def _run_batch_purges(monkeypatch, plane):
     return outcomes
 
 
-def _job(plane, cid):
-    return purge_jobs.job_ref(plane.client, plane.uid, cid).get()
+def _job(plane, cid, delayed=False):
+    return purge_jobs.recording_job_refs(plane.client, plane.uid, cid)[delayed].get()
+
+
+def _due(plane, monkeypatch, delayed=False):
+    """Run what is owed now: the first purges, or the delayed ones as if their window had passed."""
+    past = datetime.now(timezone.utc) - timedelta(seconds=1)
+    for snapshot in plane.client.collection(purge_jobs.COLLECTION).where('uid', '==', plane.uid).stream():
+        job = snapshot.to_dict()
+        if bool(job.get('post_window')) is delayed:
+            started = {'post_window_started_at': past - timedelta(days=2)} if delayed else {}
+            snapshot.reference.update({**purge_jobs._schedule(job, past), **started})
+    return _run_batch_purges(monkeypatch, plane)
 
 
 def _said(plane, cid=RID):
@@ -182,12 +194,16 @@ def test_the_owner_deletes_the_only_card_and_everything_said_goes(world, delete,
     assert SECRET not in _said(world) and not sound.exists()
     assert _pending(world) is True and _batch_left(world, world.files, 'unit') == ALL('unit')
     assert _counted('waiting_files') == waiting + 1 and _counted('erased') == erased
-    late_pass = purge_jobs.post_window_job(world.client, world.uid, RID)[0]
-    assert _job(world, RID).exists and late_pass.get().exists
+    assert _job(world, RID).exists and _job(world, RID, delayed=True).exists
 
     assert set(_run_batch_purges(monkeypatch, world)) == {'purged'}
     assert _batch_left(world, world.files, 'unit') == set() and _pending(world) is True
     _purge(world)
+    # A worker may still write a file of this recording, so nothing calls it erased before the delayed purge.
+    row = _row(world, RID).get().to_dict()
+    assert row['v3_audio_purge_pending'] is False and row[text_erasure.STATE_FIELD] == 'files_owed'
+    assert _counted('erased') == erased
+    assert set(_due(world, monkeypatch, delayed=True)) == {'purged'} and not _job(world, RID, delayed=True).exists
     row = _row(world, RID).get().to_dict()
     assert row['v3_audio_purge_pending'] is False and row[text_erasure.STATE_FIELD] == 'erased'
     assert _counted('erased') == erased + 1
@@ -242,8 +258,8 @@ def _kept(plane, outcome, before):
     assert _batch_left(plane, plane.files, 'unit') == ALL('unit')
 
 
-def test_words_our_own_rederive_took_off_a_card_outlive_the_owners_delete(world, delete, bucket):  # noqa: F811
-    """``commit_projection`` removes a backfilled card and its claim. Nobody deleted what that card showed."""
+def test_words_that_no_deleted_card_showed_stay(world, delete, bucket):  # noqa: F811
+    """``commit_projection`` removes a backfilled card and its claim. That is no deletion by the owner."""
     _recording(world, [_claim('ours', 0, 4), _claim('theirs', 4, 8)], [_line(RID, 0), _line(RID, 300)])
     _card(world, 'ours', 0, 4, backfilled=True)
     _card(world, 'theirs', 4, 8)
@@ -270,7 +286,7 @@ def test_words_our_own_rederive_took_off_a_card_outlive_the_owners_delete(world,
     assert not sound.exists()
 
 
-def test_a_card_our_merge_deleted_is_no_owner_deletion(world, bucket):  # noqa: F811
+def test_a_merge_is_no_owner_deletion(world, bucket):  # noqa: F811
     """The cleanup of a merge writes the same tombstone and releases the same claims as a delete request."""
     _recording(world, [_claim('card', 0, 5)], [_line(RID, 0)])
     _card(world, 'card', 0, 5)
@@ -365,18 +381,20 @@ def test_a_legal_hold_keeps_what_is_still_there(world, delete, bucket, monkeypat
     assert _batch_left(world, world.files, 'unit') == set()
 
 
-def _finish(plane, monkeypatch, rid=RID):
-    """The sweep until the deletion is finished."""
-    past = datetime.now(timezone.utc) - timedelta(seconds=1)
+def _first_pass(plane, monkeypatch, rid=RID):
+    """The sweep until nothing holds the deletion open but the delayed purge."""
     for _ in range(3):
         try:
             _purge(plane, rid)
             break
         except recording_text.RecordingFilesPending:
-            for snapshot in plane.client.collection(purge_jobs.COLLECTION).stream():
-                if not snapshot.to_dict().get('post_window'):
-                    snapshot.reference.update({'due_at': past})
-            _run_batch_purges(monkeypatch, plane)
+            _due(plane, monkeypatch)
+    assert _pending(plane, rid) is False
+
+
+def _finish(plane, monkeypatch, rid=RID):
+    _first_pass(plane, monkeypatch, rid)
+    _due(plane, monkeypatch, delayed=True)
     assert _pending(plane, rid) is False
 
 
@@ -692,7 +710,7 @@ def test_a_recording_that_got_words_again_never_counts_as_finished(world, delete
     monkeypatch.setattr(text_erasure, 'settle', landed_first)
     with pytest.raises(store.Conflict):
         _purge(world)
-    assert _pending(world) is True and _row(world, RID).get().to_dict()[STATE_FIELD] == 'owed'
+    assert _pending(world) is True and _row(world, RID).get().to_dict()[STATE_FIELD] == 'files_owed'
 
 
 @pytest.mark.parametrize('fails', ['active', 'unreadable'])
@@ -769,7 +787,7 @@ def test_the_delayed_pass_erases_what_a_worker_wrote_after_the_first(
         _purge(world)
     else:
         delete('card')
-        _finish(world, monkeypatch)
+        _first_pass(world, monkeypatch)
     assert _batch_left(world, world.files, 'unit') == set()
     _batch(world, world.files, RID, 'late-unit')
     assert _later(monkeypatch, world) and _batch_left(world, world.files, 'late-unit') == set()
@@ -877,3 +895,40 @@ def test_a_unit_stays_unless_it_names_only_what_the_owner_deleted(world, delete,
     assert SECRET not in _said(world) and _batch_left(world, world.files, 'unit') == ALL('unit')
     row = _row(world, RID).get().to_dict()
     assert row[STATE_FIELD] == 'files_kept' and [kept['reason'] for kept in row[KEPT_FIELD]] == [reason]
+
+
+def _owner_marks(plane, *ids):
+    records = _row(plane, RID).parent.parent.collection('deleted_conversations')
+    found = {cid: records.document(cid).get().to_dict() for cid in ids}
+    return {cid: None if row is None else bool(row.get('deleted_by_owner')) for cid, row in found.items()}
+
+
+@pytest.mark.parametrize('by_owner', [True, False], ids=['the owner', 'a merge or a clean-up'])
+def test_only_an_owners_delete_marks_a_conversation_and_the_rows_merged_into_it(plane, monkeypatch, by_owner):
+    from utils.conversations import merge_conversations as merge
+
+    monkeypatch.setattr(merge, '_delete_conversation_and_related_data', lambda *args, **kwargs: None)
+    survivor = {'id': 'survivor', 'sync_merged_from': ['donor', 'elsewhere', 'gone']}
+    _row(plane, 'survivor').set(survivor)
+    _row(plane, 'donor').set({'id': 'donor', 'deleted': True, 'sync_merged_into': 'survivor'})
+    _row(plane, 'elsewhere').set({'id': 'elsewhere', 'deleted': True, 'sync_merged_into': 'another'})
+    conversation_tombstones.record_deletion(plane.uid, 'survivor', by_owner=by_owner)
+    merge.delete_conversation_with_sync_sources(plane.uid, 'survivor', conversation_row=survivor, by_owner=by_owner)
+    marks = _owner_marks(plane, 'survivor', 'donor', 'elsewhere', 'gone')
+    # The words of ``elsewhere`` are in a conversation that the owner did not delete. ``gone`` proves nothing.
+    assert marks == {'survivor': by_owner, 'donor': by_owner, 'elsewhere': False, 'gone': False}
+
+
+@pytest.mark.parametrize('deferred', [True, False])
+def test_an_owners_delete_marks_a_record_that_a_clean_up_left(plane, deferred):
+    _row(plane, 'card').set({'id': 'card', 'status': 'completed'})
+    conversation_tombstones.record_deletion(plane.uid, 'card')
+    assert _owner_marks(plane, 'card') == {'card': False}
+    if deferred:
+        with conversation_tombstones.defer_batch_purges(plane.uid):
+            conversation_tombstones.record_deletion(plane.uid, 'card', by_owner=True)
+    else:
+        conversation_tombstones.record_deletion(plane.uid, 'card', by_owner=True)
+    assert _owner_marks(plane, 'card') == {'card': True}
+    conversation_tombstones.record_deletion(plane.uid, 'card')
+    assert _owner_marks(plane, 'card') == {'card': True}

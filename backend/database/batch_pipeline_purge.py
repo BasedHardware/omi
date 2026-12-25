@@ -428,7 +428,9 @@ def purge_batch_owner(
                     )
                     scope = intake_purge_scope(data, segments) if table == 'intakes' else None
                     if matched and conversation_id is not None and data.get('kind') not in INTAKE_RECORD_WAL_KINDS:
-                        # What another conversation needs stays.
+                        # What another conversation needs stays, by reads made just before this row goes.
+                        if shared.is_recording(conversation_id):
+                            shared = shared.again()
                         if table in {'jobs', 'results'}:
                             matched = not shared.keep_unit(conversation_id, data, snapshot.id)
                         elif table == 'intakes':
@@ -457,6 +459,7 @@ def purge_batch_owner(
                         deleted += 1
                         continue
                     originals = unlabelled.going_with(data) if table == 'intakes' else []
+                    originals = unlabelled.confirmed(data, originals) if originals else []
                     for uri in (*originals, *_references(data)):
                         delete_uri(uid, uri)
                     if table == 'jobs':
@@ -491,7 +494,10 @@ def purge_batch_owner(
                     continue  # Already handled above, including pending writes.
                 if data.get('segment_id') not in segments and (
                     not _belongs(data, conversation_id)
-                    or (conversation_id is not None and shared.keep([conversation_id], data, data.get('segment_id')))
+                    or (
+                        conversation_id is not None
+                        and shared.again().keep([conversation_id], data, data.get('segment_id'))
+                    )
                 ):
                     continue
                 _erase_artifact(uid, namespace, snapshot, data, delete_uri)

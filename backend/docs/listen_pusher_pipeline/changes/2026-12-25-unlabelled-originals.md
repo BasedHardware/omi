@@ -9,11 +9,14 @@ without a label goes with the recordings its upload fed.
   the recordings it fed, the owner's deletion erased the words of each one, and no earlier upload wrote the file.
 - Otherwise it stays, is counted, and the emptied recording keeps a link to it (`database/batch_kept_files.py`). So
   does the original of an upload that also fed a living recording, and one whose label names another conversation.
+- Each original is judged a second time right before it is erased, so another upload of the same file in between
+  keeps it.
 - Every later deletion by the same person judges these links again and erases what is proven by then. Each file takes
-  the account gate anew, so a legal hold that begins between two files keeps the next one. An upload that
-  becomes complete without another deletion is not noticed.
+  the account gate anew, so a legal hold that begins between two files keeps the next one. A file that cannot be
+  judged is counted as `failed` and skipped.
 - An unreadable label keeps the purge owed.
-- Uploads the Go service took have no such link. Their originals stay.
+- This covers uploads with a Python batch intake.
 
-Switch: `DELETED_RECORDING_TEXT_ERASURE_ENABLED`, the same as for the words.
+Switch: `DELETED_RECORDING_TEXT_ERASURE_ENABLED`, the same as for the words. Off, no original is erased and the link
+stays.
 Metric: `omi_unlabelled_originals_total{outcome}`.

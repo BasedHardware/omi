@@ -328,6 +328,7 @@ def test_the_delete_request_owes_the_later_erasures_of_a_conversation_and_its_so
 def test_a_v3_delete_owes_one_row_for_the_card_and_its_recording(plane, route, bucket, sent, monkeypatch):
     """The real delete request, claim release and purge, then both passes and what they read."""
     _purge_world(plane, monkeypatch)
+    monkeypatch.setenv(conversation_batch_purge_jobs.TEXT_ERASURE_ENV, 'true')
     monkeypatch.setattr(cloud_tasks, 'is_conversation_batch_purge_dispatch_configured', lambda: True)
     monkeypatch.setattr(
         route.routes, 'delete_conversation_and_frame_evidence', lambda _uid, cid: _row(plane, cid).delete()

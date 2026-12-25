@@ -10,10 +10,12 @@ from typing import Any, Iterable
 
 from google.cloud import firestore
 
-# On a recording whose words its owner's deletion erased. OWED commits with the batch purge it owes. ERASED is
-# written only when nothing is left anywhere. FILES_KEPT: all is gone but the files in KEPT_FIELD.
+# On a recording whose words its owner's deletion erases. OWED: decided, the words are still there. FILES_OWED:
+# the words are gone, committed with the first and the delayed batch purge they owe. ERASED is written only after
+# both, when nothing is left anywhere. FILES_KEPT: all is gone but the files in KEPT_FIELD.
 STATE_FIELD = 'v3_text_erasure'
-OWED, ERASED, FILES_KEPT = 'owed', 'erased', 'files_kept'
+OWED, FILES_OWED, ERASED, FILES_KEPT = 'owed', 'files_owed', 'erased', 'files_kept'
+EMPTIED = frozenset({FILES_OWED, ERASED, FILES_KEPT})
 KEPT_FIELD = 'v3_audio_purge_kept'
 
 
@@ -39,7 +41,7 @@ def change_links(client: Any, uid: str, cid: str, *, add: Iterable[dict] = (), r
         if not row.get(STATE_FIELD) or links == (row.get(KEPT_FIELD) or []):
             return
         patch: dict[str, Any] = {KEPT_FIELD: links or firestore.DELETE_FIELD}
-        if row[STATE_FIELD] != OWED:
+        if row[STATE_FIELD] in (ERASED, FILES_KEPT):
             patch[STATE_FIELD] = FILES_KEPT if links else ERASED
         tx.update(ref, patch)
 

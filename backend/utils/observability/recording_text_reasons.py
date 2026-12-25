@@ -34,4 +34,6 @@ class OriginalOutcome(StrEnum):
     LABELLED = 'labelled'
     KEPT_OTHER_CONVERSATION = 'kept_other_conversation'
     KEPT_UNPROVEN = 'kept_unproven'
+    # An older original could not be judged this time. It stays and is looked at again.
+    FAILED = 'failed'
     UNKNOWN = 'unknown'
