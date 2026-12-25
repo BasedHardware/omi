@@ -22,7 +22,8 @@ from prometheus_client import Counter as Metric
 
 from config.audio_archive import derived_audio_bucket
 from config.record_wal_sample import ATTEMPT_SECONDS, metric_revision, slot_at
-from database import record_wal_sample as state
+from config.record_wal_storage import raw_live_regional_bucket
+from database import raw_live_routes, record_wal_sample as state
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.record_wal_handoff import HandoffConflict
 from database.batch_pipeline_store import FirestoreStore
@@ -34,6 +35,7 @@ from utils.wal_source_positions import live_fields
 from utils.other.audio_frame_table import FRAME_SCHEMA, MAX_MANIFEST_BYTES, media_name, validate_frames
 from utils.other.audio_opus import opus_packet_samples
 from utils.other.raw_audio import WAL_FORMAT, filename_provenance, wal_packets
+from utils.other.raw_live_source import receipt_bucket
 from utils.other.storage import get_private_cloud_sync_bucket
 
 MAX_WAL_BYTES = 8 * 1024 * 1024
@@ -200,7 +202,7 @@ def _is_sha256(value: object) -> bool:
     return isinstance(value, str) and _SHA256.fullmatch(value) is not None
 
 
-def _manifest(bucket, uid, cid, media, listed, budget, *, positions=False, strict_s1=False):
+def _manifest(bucket, uid, cid, media, listed, budget, *, positions=False, strict_s1=False, receipt=None):
     before = listed.metadata or {}
     live = media.metadata or {}
     pcm = positions and live.get('codec') == 'pcm16' and live.get('format') == 'pcm16le'
@@ -272,7 +274,12 @@ def _manifest(bucket, uid, cid, media, listed, budget, *, positions=False, stric
     ):
         raise ValueError('inconsistent S1 capture')
     # Never drop a diagnostic frame from the source uniqueness check.
-    validate_frames(frames, rate, allow_empty=not framed and not strict_s1)
+    total = validate_frames(frames, rate, allow_empty=not framed and not strict_s1)
+    if receipt is not None and (
+        (receipt['sample_rate'], receipt['samples']) != (rate, total)
+        or (framed and capture.get('frame_schema') != FRAME_SCHEMA)
+    ):
+        raise ValueError('regional raw-live object differs from its receipt')
     result = []
     cursor = 0
     for frame in frames:
@@ -423,33 +430,32 @@ def run_parallel_io(tasks: Sequence[Callable[[], Any]], budget: ArtifactReadBudg
             fut.cancel()
 
 
-def read_opus_manifest_inventory(
-    uid, cid, budget, *, versions=None, max_listed=MAX_PACKS, max_packs=MAX_PACKS, max_workers=4, strict_s1=False
-):
-    """Read only canonical Opus packs and their manifests, skipping derived pcm16le/flac objects."""
-    bucket = get_private_cloud_sync_bucket()
-    if max_workers > 1:
-        media, manifests = run_parallel_io(
-            [
-                functools.partial(_list_bounded, bucket, f'raw-live/{uid}/{cid}/', max_listed, budget),
-                functools.partial(_list_bounded, bucket, f'audio-outbox/{uid}/{cid}/', max_listed, budget),
-            ],
-            budget,
-        )
-        opus_media = [item for item in media if not _is_non_opus_live_object(item)]
-        if not opus_media:
-            return [], False
-        if len(opus_media) > max_packs:
-            raise ArtifactReadLimit('WAL packet diff pack count')
-    else:
-        media = _list_bounded(bucket, f'raw-live/{uid}/{cid}/', max_listed, budget)
-        opus_media = [item for item in media if not _is_non_opus_live_object(item)]
-        if not opus_media:
-            return [], False
-        if len(opus_media) > max_packs:
-            raise ArtifactReadLimit('WAL packet diff pack count')
-        manifests = _list_bounded(bucket, f'audio-outbox/{uid}/{cid}/', max_listed, budget)
-    needed = {media_name(item.name, uid) for item in opus_media}
+def _regional_bucket(obj):
+    """The regional archive holding ``obj``; None for the shared one, which attested slices leave unnamed."""
+    regional = raw_live_regional_bucket()
+    return obj.bucket if regional and obj.bucket.name == regional else None
+
+
+def slice_address(entry):
+    return entry.get('bucket'), entry['path'], entry['generation']
+
+
+def pack_address(obj):
+    """``obj`` as ``slice_address`` names it, so equal paths in two archives never match each other."""
+    regional = _regional_bucket(obj)
+    return regional and regional.name, obj.name, obj.generation
+
+
+def _committed_receipts(uid, cid, max_entries, budget):
+    budget.begin()
+    receipts = raw_live_routes.committed_receipts(uid, cid, limit=max_entries + 1, timeout=budget.timeout(2))
+    if len(receipts) > max_entries:
+        raise ArtifactReadLimit('WAL packet diff regional receipt count')
+    return receipts
+
+
+def _shared_packs(uid, media, manifests):
+    needed = {media_name(item.name, uid) for item in media}
     prefix = f'audio-outbox/{uid}/'
     by_name = {}
     for manifest in manifests:
@@ -459,18 +465,84 @@ def read_opus_manifest_inventory(
         if name in by_name:
             raise ValueError('conflicting live manifests')
         by_name[name] = manifest
-    pairs = [(idx, item, by_name[media_name(item.name, uid)]) for idx, item in enumerate(opus_media)]
-    read = functools.partial(_manifest, bucket, uid, cid, strict_s1=strict_s1)
-    if len(pairs) > 1 and max_workers > 1:
-        runs_by_pair = run_parallel_io(
-            [functools.partial(read, item, manifest, budget) for _idx, item, manifest in pairs],
-            budget,
+    return [(item, by_name[media_name(item.name, uid)], None) for item in media]
+
+
+def _regional_packs(uid, cid, regional, receipts, media, manifests):
+    """Pair regional Opus packs by committed receipt: a listed object without one is an unfinished write.
+
+    As in ordinary playback, a receipt whose exact objects are gone fails the read. The pack is never skipped.
+    """
+    media = {item.name: item for item in media}
+    manifests = {item.name: item for item in manifests}
+    packs = []
+    for receipt in receipts:
+        if receipt['bucket'] != regional or not receipt['path'].startswith(f'raw-live/{uid}/{cid}/'):
+            raise ValueError('regional raw-live inventory scope mismatch')
+        pair = media.get(receipt['path']), manifests.get(receipt['manifest_path'])
+        for item, prefix in zip(pair, ('', 'manifest_')):
+            if (
+                item is None
+                or str(item.generation) != receipt[f'{prefix}generation']
+                or (item.metadata or {}).get('sha256') != receipt[f'{prefix}sha256']
+            ):
+                raise ValueError('regional raw-live object differs from its receipt')
+        if not _is_non_opus_live_object(pair[0]):
+            packs.append((*pair, receipt))
+    return packs
+
+
+def read_opus_manifest_inventory(
+    uid, cid, budget, *, versions=None, max_listed=MAX_PACKS, max_packs=MAX_PACKS, max_workers=4, strict_s1=False
+):
+    """Read only canonical Opus packs and their manifests, skipping derived pcm16le/flac objects.
+
+    Same sources and order as ``raw_audio_read.list_packs``: the shared archive, then committed regional packs.
+    Both share ``budget`` and the object caps, and a failed read of either raises.
+    """
+    bucket = get_private_cloud_sync_bucket()
+
+    def run_all(tasks):
+        return run_parallel_io(tasks, budget) if max_workers > 1 and len(tasks) > 1 else [task() for task in tasks]
+
+    def listings(source, max_media, max_manifests):
+        return [
+            functools.partial(_list_bounded, source, f'raw-live/{uid}/{cid}/', max_media, budget),
+            functools.partial(_list_bounded, source, f'audio-outbox/{uid}/{cid}/', max_manifests, budget),
+        ]
+
+    regional = raw_live_regional_bucket()
+    tasks = listings(bucket, max_listed, max_listed)
+    if regional:
+        tasks.append(functools.partial(_committed_receipts, uid, cid, max_listed, budget))
+    media, manifests, *index = run_all(tasks)
+    opus_media = [item for item in media if not _is_non_opus_live_object(item)]
+    if len(opus_media) > max_packs:
+        raise ArtifactReadLimit('WAL packet diff pack count')
+    packs = _shared_packs(uid, opus_media, manifests)
+    receipts = index[0] if index else []
+    if receipts:
+        # List after the receipts, so that every committed object is already visible.
+        found = run_all(
+            listings(receipt_bucket(bucket, regional), max_listed - len(media), max_listed - len(manifests))
         )
-        ordered_entries = [(item, manifest, run) for (_idx, item, manifest), run in zip(pairs, runs_by_pair)]
-    else:
-        ordered_entries = [(item, manifest, read(item, manifest, budget)) for _idx, item, manifest in pairs]
+        routed = _regional_packs(uid, cid, regional, receipts, *found)
+
+        def recording(pack):
+            return media_name(pack[0].name, uid), (pack[0].metadata or {}).get('sha256')
+
+        # One recording kept in both archives counts once, at the committed copy that playback resolves its path to.
+        held = {recording(pack) for pack in routed}
+        packs = [pack for pack in packs if recording(pack) not in held] + routed
+        if len(packs) > max_packs:
+            raise ArtifactReadLimit('WAL packet diff pack count')
+
+    def read(item, manifest, receipt):
+        source = _regional_bucket(item) or bucket
+        return _manifest(source, uid, cid, item, manifest, budget, strict_s1=strict_s1, receipt=receipt)
+
     runs = []
-    for item, manifest, run in ordered_entries:
+    for (item, manifest, _), run in zip(packs, run_all([functools.partial(read, *pack) for pack in packs])):
         if not run:
             continue
         runs.append(run)
@@ -518,19 +590,17 @@ def admitted_positions(slices, ordered, budget, *, allow_chunk_windows=False):
     """``(run, packet)`` indexes of live packets inside the record jobs' admitted source slices.
 
     ``slices`` is the record intake's source attestation (``path``, ``generation``, ``first``,
-    ``count`` in 16 kHz frames) or shadow-only ``chunk_window`` entries (``start_tick``, ``end_tick``
-    in 48 kHz ticks); ``ordered`` is the inventory's ``(media, manifest, run)`` in run start
+    ``count`` in 16 kHz frames, plus ``bucket`` for a regional pack) or shadow-only ``chunk_window``
+    entries (``start_tick``, ``end_tick`` in 48 kHz ticks); ``ordered`` is the inventory's ``(media, manifest, run)`` in run start
     order, the order ``read_manifest_inventory`` returns runs in. A packet the record trimmed or
     never admitted is outside every slice.
     """
-    raw_spans: dict[tuple[str, int], list[tuple[int, int]]] = {}
+    raw_spans: dict[tuple[str | None, str, int], list[tuple[int, int]]] = {}
     chunk_windows: list[tuple[int, int]] = []
     for entry in slices:
         kind = entry.get('kind', 'raw_live')
         if kind == 'raw_live':
-            raw_spans.setdefault((entry['path'], entry['generation']), []).append(
-                (entry['first'], entry['first'] + entry['count'])
-            )
+            raw_spans.setdefault(slice_address(entry), []).append((entry['first'], entry['first'] + entry['count']))
         elif kind == 'chunk_window':
             if not allow_chunk_windows:
                 raise ValueError('chunk_window slices require shadow mode')
@@ -543,7 +613,7 @@ def admitted_positions(slices, ordered, budget, *, allow_chunk_windows=False):
             raise ValueError('unknown slice kind')
     covered = set()
     for index, (obj, _, run) in enumerate(ordered):
-        obj_spans = raw_spans.get((obj.name, obj.generation), ())
+        obj_spans = raw_spans.get(pack_address(obj), ())
         is_16k = (obj.metadata or {}).get('sample_rate') == '16000'
         # At 16 kHz the admitted PCM offsets count the same samples as the
         # packet frame table. Other rate/trim conventions stay ineligible for raw_live slices.
@@ -574,7 +644,7 @@ def recheck_manifest_inventory(versions, budget):
             if type(obj.metageneration) is not int or obj.metageneration <= 0:
                 raise ValueError('live object metadata generation missing')
             budget.begin()
-            bucket.blob(obj.name).reload(
+            (_regional_bucket(obj) or bucket).blob(obj.name).reload(
                 if_generation_match=obj.generation,
                 if_metageneration_match=obj.metageneration,
                 timeout=budget.timeout(2),

@@ -18,7 +18,7 @@ func TestSessionRepeatAdmitsAnUploadOfOnlyHeldAudio(t *testing.T) {
 	ctx := t.Context()
 	store, privacy, pool, q := openSessionHTTPTestStores(t)
 	edge := sessionHTTP{queue: q, store: store, intake: session.Intake{Queue: q, Store: store, Objects: &memoryObjects{}},
-		admitUpload: privacy.Admit}
+		admitUpload: privacy.AdmitPrepared}
 	proof := sessionOwnerProof{uid: "owner", funding: session.PlatformFunded}
 	speech := silentSessionWAV()
 	speech[len(speech)-1] = 0xff

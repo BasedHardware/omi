@@ -468,6 +468,10 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         '(1) memory_items/review_changes docs (review_memory_hygiene.py:335,361,401,408)',
     ),
+    'backend/database/server_batch_audio.py::close_missing_window': _writer(
+        BUMP,
+        'Sets the watched closed flag server_batch_audio_closed when finalization stops waiting for the first live window; the producer socket can still hold the row',
+    ),
     'backend/database/server_batch_audio.py::close_server_batch_audio': _writer(
         BUMP,
         'Sets the watched closed flag server_batch_audio_closed (:88) on a live row (:83). Callers are listen paths (routers/listen/conversations.py:1398, batch_close.py:45), but other sockets can hold the row',

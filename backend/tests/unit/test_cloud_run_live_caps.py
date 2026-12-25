@@ -132,7 +132,7 @@ def action(request):
     assert resolver['env']['CLOUD_RUN_REGION'] == '${{ inputs.region }}'
     cap_source = f'steps.{step_id}.outputs.max_scale'
     if suffix == 'sync':
-        cap_source = 'steps.selected-sync-workers.outputs.revision_max || ' + cap_source
+        cap_source = 'steps.selected-sync-revision.outputs.revision_max || ' + cap_source
     assert f'--max-instances=${{{{ {cap_source} }}}}' in deploy['with']['flags']
     if suffix in ('integration', 'sync'):
         assert resolver['env']['REGISTERED_MAX_SCALE'] == '${{ inputs.selected_registered_max_instances }}'

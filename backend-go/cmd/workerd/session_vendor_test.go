@@ -337,6 +337,7 @@ func (v blockingVendor) SendReserved(context.Context, queue.Admitting, speech.Re
 
 func seedVendorWork(t *testing.T, gpu *sessionGPU, routes []session.Route) {
 	t.Helper()
+	vendorDeletionDB(t, gpu.store)
 	const owner = "owner"
 	codec := crypt.New(strings.Repeat("a", 32))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

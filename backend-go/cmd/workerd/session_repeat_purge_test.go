@@ -10,26 +10,30 @@ import (
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 // B+C covers B, which a closed conversation holds, and brings C, which fails. Deleting the first conversation
-// must not refuse the phone's retry of C. Deleting C's own conversation must, and so must sending the deleted B again.
+// must not refuse the phone's retry of C, unless it sends the deleted B again. After deleting C's own conversation the
+// retry only confirms B, which its owner still has.
 func TestDeletingACoveredRecordingKeepsTheRetryOfTheNewAudio(t *testing.T) {
 	for name, tc := range map[string]struct {
 		deleted string
 		resend  bool
 		code    int
+		pending int
 	}{
-		"the covered recording":             {"conv-1000", false, http.StatusOK},
-		"the covered recording, sent again": {"conv-1000", true, http.StatusGone},
-		"its own recording":                 {"conv-1010", false, http.StatusGone},
+		"the covered recording":             {"conv-1000", false, http.StatusOK, 1},
+		"the covered recording, sent again": {"conv-1000", true, http.StatusGone, 0},
+		"its own recording":                 {"conv-1010", false, http.StatusOK, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
 			store, privacy, pool, q := openSessionHTTPTestStores(t)
 			store.SecondTranscriber = true
-			edge := sessionHTTP{queue: q, store: store, admitUpload: privacy.Admit,
+			store.ReadDeletion = func(context.Context, docstore.Live, []docstore.DeletionBinding) (bool, error) { return false, nil }
+			edge := sessionHTTP{queue: q, store: store, admitUpload: privacy.AdmitPrepared,
 				intake: session.Intake{Queue: q, Store: store, Objects: &memoryObjects{}}}
 			speech := func(last byte) []byte {
 				wav := silentSessionWAV()
@@ -98,16 +102,16 @@ func TestDeletingACoveredRecordingKeepsTheRetryOfTheNewAudio(t *testing.T) {
 			if retry := admit("B+C", chunks, covered...); retry.Code != tc.code {
 				t.Fatalf("retry after deleting %s = %d %s", tc.deleted, retry.Code, retry.Body)
 			}
-			var pending, stored int
-			if err := pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE state='pending'),count(*) FILTER (WHERE chunk_key=$1)
-				FROM session_chunks`, held).Scan(&pending, &stored); err != nil {
+			var pending, stored, total int
+			if err := pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE state='pending'),count(*) FILTER (WHERE chunk_key=$1),count(*)
+				FROM session_chunks`, held).Scan(&pending, &stored, &total); err != nil {
 				t.Fatal(err)
 			}
-			if tc.deleted == "conv-1000" && stored != 0 {
+			if total != 1 || (tc.deleted == "conv-1000") != (stored == 0) {
 				t.Fatal("deleted audio was stored again")
 			}
-			if want := map[int]int{http.StatusOK: 1}[tc.code]; pending != want {
-				t.Fatalf("%d pieces to transcribe, want %d", pending, want)
+			if pending != tc.pending {
+				t.Fatalf("%d pieces to transcribe, want %d", pending, tc.pending)
 			}
 		})
 	}

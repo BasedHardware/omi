@@ -20,6 +20,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | signInStarted | Sign In Started | provider | active | onboarding-activation-funnel |
 | signInFailed | Sign In Failed | provider, error_class | active | onboarding-activation-funnel |
 | signInFailureDetail | Sign In Failure Detail | provider, error_code | active | onboarding-activation-funnel |
+| onboardingNotificationRequest | Onboarding Notification Request | stage | active | onboarding-activation-funnel |
 | onboardingPermissionResult | Onboarding Permission Result | permission, granted, permanently_denied, services_disabled | active | onboarding-activation-funnel |
 | devicePairingBlocked | Device Pairing Blocked | reason, android_sdk, ios_version | active | onboarding-activation-funnel |
 | deviceScanEmpty | Device Scan Empty | after_seconds | active | onboarding-activation-funnel |
@@ -300,6 +301,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | onboardingSecondPaywallShown | Onboarding Second Paywall Shown | none | active | onboarding-trial-paywall-placement |
 | onboardingSecondPaywallAnswered | Onboarding Second Paywall Answered | outcome | active | onboarding-trial-paywall-placement |
 | lockedUplinkParkInterval | Locked Uplink Park Interval | duration_s, unpark_reason, park_kind, bursts, entry_wait_s, native_attempts, held_dispatches | active | locked-uplink-park |
+| onDeviceCapabilityObserved | On Device Capability Observed | capable, monthly_cloud_minutes, engine, blocked_reason, model_state, speech_permission, os_version | active | on-device-capability |
 
 ## App Review Opportunity decisions
 

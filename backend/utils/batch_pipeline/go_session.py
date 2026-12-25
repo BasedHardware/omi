@@ -303,6 +303,7 @@ def _call(
     token_timeout=None,
     grant=None,
     capture=None,
+    replay=False,
 ):
     origin, audience = workerd_endpoint()
     secret = session_edge_key().encode()
@@ -355,6 +356,7 @@ def _call(
                 'Authorization': 'Bearer ' + token,
                 'X-Omi-Session-Owner': f'{subject}.{proof}',
                 **grant_header,
+                **({'X-Omi-Session-Replay': '1'} if replay else {}),
                 'Content-Type': 'application/json',
                 **({CAPTURE_HEADER: _b64(capture)} if capture else {}),
             },
@@ -362,6 +364,8 @@ def _call(
             follow_redirects=False,
         ) as response:
             status = response.status_code
+            if status == 409 and (replay or path == '/internal/batch/session-receipt'):
+                raise AdmissionPrivacyBlocked('deleted session receipt')
             # A paid release must not read a workerd without the route as done: only 410 is final there.
             if path != ADMISSION_PATH and (status == 410 or (status == 404 and path != PAID_RELEASE_PATH)):
                 return None
@@ -376,6 +380,8 @@ def _call(
             if not isinstance(reply, dict):
                 raise ValueError
             return reply
+    except AdmissionPrivacyBlocked:
+        raise
     except Exception as error:
         if isinstance(error, _NotSent):
             raise AdmissionNotSent('session admission send deadline passed before sending') from None
@@ -631,10 +637,10 @@ def committed_receipt(uid, epoch, content_id):
     return receipt
 
 
-def status(uid, handle):
+def status(uid, handle, *, replay=False):
     if not is_handle(handle):
         return None
-    reply = _call('GET', '/internal/batch/session-status/' + handle, uid)
+    reply = _call('GET', '/internal/batch/session-status/' + handle, uid, **({'replay': True} if replay else {}))
     if reply is not None and reply.get('job_id') != handle:
         raise GoAdmissionUnavailable('session status receipt mismatch', reason=AdmissionFailure.RECEIPT_MISMATCH)
     return reply

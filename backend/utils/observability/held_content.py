@@ -55,6 +55,16 @@ STAGING_RETRY = Counter(
 )
 DEFERRED_SECONDS = Counter('omi_held_content_deferred_seconds', 'Held seconds handed to encrypted staging journals')
 PCM_CUSTODY_SECONDS = Gauge('omi_held_content_pcm_custody_seconds', 'Process-local pending held PCM seconds')
+IDLE_HEARTBEATS = Counter('omi_listen_idle_heartbeats', 'Negotiated text keepalives received by Listen')
+LIVE_SLOT_SECONDS = Histogram(
+    'omi_held_content_live_slot_seconds',
+    'Audio duration per consumed slot at live writer group retirement or standalone receipt',
+    ['heartbeat'],
+    buckets=(0.005, 0.01, 0.02, 0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 45, 60),
+)
+HEARTBEAT_MODES = ('other', 'legacy', 'control', 'text')
+for _mode in HEARTBEAT_MODES:
+    LIVE_SLOT_SECONDS.labels(_mode)
 LIVE_STORAGE_QUOTA_REFUSALS = Counter(
     'omi_held_content_live_storage_quota_refusals',
     'Live sessions that hit the monthly held-audio storage quota at least once',
@@ -243,6 +253,17 @@ def record_transition_tail(outcome: str) -> None:
 def record_capture(kind: str) -> None:
     if kind in CAPTURE_KINDS:
         _inc(CAPTURE, kind=kind)
+
+
+def record_idle_heartbeat() -> None:
+    _inc(IDLE_HEARTBEATS)
+
+
+def record_live_slot(seconds: float, mode: str) -> None:
+    try:
+        LIVE_SLOT_SECONDS.labels(mode if mode in HEARTBEAT_MODES else 'other').observe(seconds)
+    except Exception:
+        logger.warning('event=held_content_metric outcome=dropped')
 
 
 def record_live_storage_quota_refusal() -> None:

@@ -458,6 +458,24 @@ final class SignInFailureDetail extends RegisteredEvent {
   Map<String, Object> get properties => {"provider": provider.wireName, "error_code": errorCode.wireName};
 }
 
+enum OnboardingNotificationRequestStage {
+  requested("requested"),
+  allowed("allowed"),
+  notAllowed("not_allowed"),
+  error("error");
+  const OnboardingNotificationRequestStage(this.wireName);
+  final String wireName;
+}
+
+final class OnboardingNotificationRequest extends RegisteredEvent {
+  const OnboardingNotificationRequest({required this.stage});
+  final OnboardingNotificationRequestStage stage;
+  @override
+  String get wireName => "Onboarding Notification Request";
+  @override
+  Map<String, Object> get properties => {"stage": stage.wireName};
+}
+
 enum OnboardingPermissionResultPermission {
   notifications("notifications"),
   location("location"),
@@ -5409,4 +5427,66 @@ final class LockedUplinkParkInterval extends RegisteredEvent {
   String get wireName => "Locked Uplink Park Interval";
   @override
   Map<String, Object> get properties => {"duration_s": durationS, "unpark_reason": unparkReason.wireName, "park_kind": parkKind.wireName, "bursts": bursts, if (entryWaitS != null) "entry_wait_s": entryWaitS!, if (nativeAttempts != null) "native_attempts": nativeAttempts!, if (heldDispatches != null) "held_dispatches": heldDispatches!};
+}
+
+enum OnDeviceCapabilityObservedEngine {
+  speechAnalyzer("speech_analyzer"),
+  sfspeech("sfspeech"),
+  parakeetV2("parakeet_v2"),
+  parakeetTdtV3("parakeet_tdt_v3"),
+  senseVoice("sense_voice"),
+  whisperSmall("whisper_small"),
+  whisperBase("whisper_base"),
+  none("none"),
+  other("other");
+  const OnDeviceCapabilityObservedEngine(this.wireName);
+  final String wireName;
+}
+
+enum OnDeviceCapabilityObservedBlockedReason {
+  none("none"),
+  runnerOff("runner_off"),
+  phoneFirstOff("phone_first_off"),
+  android17("android_17"),
+  notArm64("not_arm64"),
+  osUnknown("os_unknown"),
+  detectionFailed("detection_failed"),
+  engineUnavailable("engine_unavailable");
+  const OnDeviceCapabilityObservedBlockedReason(this.wireName);
+  final String wireName;
+}
+
+enum OnDeviceCapabilityObservedModelState {
+  unsupported("unsupported"),
+  notDownloaded("not_downloaded"),
+  waitingForWifi("waiting_for_wifi"),
+  downloading("downloading"),
+  installed("installed"),
+  failed("failed");
+  const OnDeviceCapabilityObservedModelState(this.wireName);
+  final String wireName;
+}
+
+enum OnDeviceCapabilityObservedSpeechPermission {
+  granted("granted"),
+  notAsked("not_asked"),
+  denied("denied"),
+  unknown("unknown");
+  const OnDeviceCapabilityObservedSpeechPermission(this.wireName);
+  final String wireName;
+}
+
+final class OnDeviceCapabilityObserved extends RegisteredEvent {
+  const OnDeviceCapabilityObserved({required this.capable, required this.monthlyCloudMinutes, required this.engine, required this.blockedReason, required this.modelState, required this.speechPermission, this.osVersion});
+  final bool capable;
+  final bool monthlyCloudMinutes;
+  final OnDeviceCapabilityObservedEngine engine;
+  final OnDeviceCapabilityObservedBlockedReason blockedReason;
+  final OnDeviceCapabilityObservedModelState modelState;
+  final OnDeviceCapabilityObservedSpeechPermission speechPermission;
+  final int? osVersion;
+  @override
+  String get wireName => "On Device Capability Observed";
+  @override
+  Map<String, Object> get properties => {"capable": capable, "monthly_cloud_minutes": monthlyCloudMinutes, "engine": engine.wireName, "blocked_reason": blockedReason.wireName, "model_state": modelState.wireName, "speech_permission": speechPermission.wireName, if (osVersion != null) "os_version": osVersion!};
 }
