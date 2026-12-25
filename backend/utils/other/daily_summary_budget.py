@@ -49,7 +49,7 @@ JOB_CURSOR_KEY = 'daily_summary_job_cursor'
 DEFAULT_MAX_HISTORY_CHARS = 360_000
 
 # Version of the time zone rules that the job groups local hours with, saved in the checkpoint.
-ZONE_RULES = str(pytz.OLSON_VERSION)
+ZONE_RULES = str(pytz.OLSON_VERSION)  # type: ignore[reportAttributeAccessIssue]  # missing from the stubs
 # A checkpoint without a version was written under 2024a. These zones get another local hour from
 # 2026f at some time up to the end of 2027 (compared file by file). A later change of rules has no
 # such list and looks at every zone.
