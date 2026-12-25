@@ -2,6 +2,7 @@ package sessionstore
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -21,6 +22,17 @@ import (
 const expiredHold = `(c.state='failed' AND c.settled_at>=c.allowance_deadline AND c.authorized_at IS NULL AND c.result IS NULL
 	AND c.object_uri IS NOT NULL AND c.staging_purge_at IS NULL AND c.staging_purge_if_refused_at IS NULL
 	AND NOT COALESCE(c.metadata ?| ` + serverHeldKeys + `,false) AND NOT ` + alreadyRecorded + `)`
+
+// erasedWaiting is a chunk that had never been sent when its owner turned cloud sync off, so the
+// server erased its audio without a transcript. Only that cleanup, or the one of an account on E2EE,
+// clears object_uri. A deletion also marks the session or fences the recording, so it never matches.
+// New uploads are refused until the owner allows them again.
+const erasedWaiting = `(c.state='failed' AND c.settled_at IS NOT NULL AND c.authorized_at IS NULL AND NOT c.paid AND c.attempts=0
+	AND c.result IS NULL AND c.object_uri IS NULL AND c.staging_purge_at IS NULL AND c.staging_purge_if_refused_at IS NULL
+	AND NOT COALESCE(c.metadata ?| ` + serverHeldKeys + `,false) AND NOT ` + alreadyRecorded + `)`
+
+// startsAgain is a chunk that a new upload of the same audio starts again as new.
+const startsAgain = `(` + expiredHold + ` OR ` + erasedWaiting + `)`
 
 const serverHeldKeys = "ARRAY['journal_generation','journal_content','hold_content']"
 
@@ -80,7 +92,7 @@ func (s *Store) CloseCopyGone(ctx context.Context, a queue.Admitting, held Lease
 	return closed && err == nil, err
 }
 
-// reopenExpiredSQL starts an expired chunk again as its new upload describes it:
+// reopenExpiredSQL starts such a chunk again as its new upload describes it:
 // that upload's audio, route and metadata, and no trace of the earlier hold.
 // received_at stays, because deletions are compared with when the audio first came.
 // $7 says the stored copy is under a hold: it does not end with its age, so the new
@@ -91,14 +103,35 @@ const reopenExpiredSQL = `WITH reopened AS (
 		metadata=(COALESCE($6::jsonb,'{}'::jsonb)-` + bindingKeys + `)||COALESCE((SELECT jsonb_object_agg(key,value)
 			FROM jsonb_each(c.metadata) WHERE key=ANY(` + bindingKeys + `)),'{}'::jsonb)
 			||CASE WHEN $7::boolean THEN '{"held_copy":true}'::jsonb ELSE '{}'::jsonb END
-	FROM sessions s WHERE c.uid=$1 AND c.chunk_key=$2 AND ` + expiredHold + ` AND ` + reopenScope + `
+	FROM sessions s WHERE c.uid=$1 AND c.chunk_key=$2 AND ` + startsAgain + ` AND ` + reopenScope + `
 		AND NOT COALESCE($6::jsonb ?| ` + serverHeldKeys + `,false)
 	RETURNING c.uid,c.session_id
 ) UPDATE sessions SET last_chunk_at=clock_timestamp(),` + reopenEmptySQL + `
 	FROM reopened r WHERE sessions.uid=r.uid AND sessions.session_id=r.session_id
 	RETURNING sessions.deleted_at IS NOT NULL`
 
-// reopenExpired admits the new upload of an expired chunk. The caller then decides
+// returnReserved gives back the minutes a chunk had reserved before it started again. One erased while
+// it waited to run has them, unless an admission since has returned them. A held one has none.
+func returnReserved(ctx context.Context, tx pgx.Tx, old session.Chunk) error {
+	var reserved struct {
+		Period  string  `json:"free_period"`
+		Seconds float64 `json:"free_reserved"`
+		Settled bool    `json:"free_settled"`
+	}
+	if len(old.Metadata) > 0 {
+		if err := json.Unmarshal(old.Metadata, &reserved); err != nil {
+			return err
+		}
+	}
+	if reserved.Seconds <= 0 || reserved.Settled {
+		return nil
+	}
+	_, err := tx.Exec(ctx, "UPDATE session_audio_reservations SET seconds=GREATEST(0,seconds-$3) WHERE uid=$1 AND request_key=$2",
+		old.UID, grantKey+reserved.Period, reserved.Seconds)
+	return err
+}
+
+// reopenExpired admits the new upload of an expired or erased chunk. The caller then decides
 // its allowance with the upload's new chunks, so both are judged and charged once.
 func (s *Store) reopenExpired(ctx context.Context, tx pgx.Tx, row, c session.Chunk) (session.Chunk, bool, error) {
 	if !s.SecondTranscriber || row.State != session.Failed || c.State != session.Pending {
@@ -112,10 +145,17 @@ func (s *Store) reopenExpired(ctx context.Context, tx pgx.Tx, row, c session.Chu
 	if err == nil && deleted {
 		err = session.ErrDeleted
 	}
+	if err == nil {
+		err = returnReserved(ctx, tx, row)
+	}
 	if err != nil {
 		return row, false, err
 	}
-	s.observeHandoverTo("hold_expired")
+	if row.Object.URI == "" {
+		s.observeHandoverTo("erased_waiting")
+	} else {
+		s.observeHandoverTo("hold_expired")
+	}
 	row, err = lookup(ctx, tx, c.UID, c.Key)
 	return row, err == nil, err
 }
