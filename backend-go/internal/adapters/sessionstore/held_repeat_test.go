@@ -53,6 +53,32 @@ func TestASettlementDoesNotChargeHeldAudioThatAConversationHas(t *testing.T) {
 	}
 }
 
+// An upload signed just before midnight at the end of a month is charged to that month, and so is what it releases.
+func TestHeldAudioIsReleasedInTheMonthOfTheDecision(t *testing.T) {
+	const december = `SELECT COALESCE(sum(seconds),0) FROM session_audio_reservations WHERE request_key='monthly:2026-12'`
+	before, after := time.Date(2026, 12, 31, 23, 58, 0, 0, time.UTC), time.Date(2027, 1, 1, 0, 1, 0, 0, time.UTC)
+	for name, settled := range map[string]bool{"an upload after midnight": false, "a settlement after midnight": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newCoverFixture(t)
+			f.Plans.Clock = clock.Fixed{T: before}
+			admitWithMetadata(t, f.Store, "owner", 2000, 30, iPhoneClip, &session.AllowanceClaim{Period: "2026-12"})
+			reserved := 40.0
+			if settled {
+				admitWithMetadata(t, f.Store, "owner", 9000, 60, iPhoneClip, &session.AllowanceClaim{Seconds: 60, Period: "2026-12"})
+				f.Plans.Clock = clock.Fixed{T: after}
+				settleNext(t, f.Store, "owner", session.Result{SpeechSeconds: 5, Payload: []byte(`{"speech_seconds":1}`)})
+				reserved = 35
+			} else {
+				f.Plans.Clock = clock.Fixed{T: after}
+				admitWithMetadata(t, f.Store, "owner", 9000, 10, iPhoneClip, &session.AllowanceClaim{Seconds: 60, Period: "2026-12"})
+			}
+			if freed, got, all := f.one(othersFreed), f.one(december), f.one(monthlyReserved); freed != 1 || got != reserved || all != reserved {
+				t.Fatalf("%v released, %v reserved in December and %v in all; want 1, %v and %v", freed, got, all, reserved, reserved)
+			}
+		})
+	}
+}
+
 // A lookup that fails must neither fail the upload nor charge audio that nobody compared.
 func TestHeldAudioStaysHeldWhileItsRecordingsCannotBeRead(t *testing.T) {
 	f := heldRepeat(t)

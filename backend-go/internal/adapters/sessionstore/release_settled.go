@@ -13,25 +13,26 @@ import (
 // heldReleaseTime bounds a release that an upload or a settlement waits for.
 const heldReleaseTime = 3 * time.Second
 
-// releaseSettled gives the seconds left this month to the owner's held audio, while the latest signed decision is
-// current: after an upload brought one, and after a settled chunk did not use all it reserved. It never undoes
-// either: the next one retries a miss.
-func (s *Store) releaseSettled(ctx context.Context, a queue.Admitting) {
+// releaseSettled gives the seconds left in a month to the owner's held audio, while the latest signed decision is
+// current: after an upload brought one, and after a settled chunk did not use all it reserved. The month is the one
+// that upload or chunk was charged to, which just after midnight can be the last. It never undoes either: the next
+// one retries a miss.
+func (s *Store) releaseSettled(ctx context.Context, a queue.Admitting, period string) {
 	if s.Plans == nil || s.Plans.Clock == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, heldReleaseTime)
 	defer cancel()
 	// Nothing else shows a release that keeps failing.
-	if err := s.releaseFitting(ctx, a); err != nil && s.observeReleaseFailed != nil {
+	if err := s.releaseFitting(ctx, a, period); err != nil && s.observeReleaseFailed != nil {
 		s.observeReleaseFailed()
 	}
 }
 
 // releaseReplayed is releaseSettled for a settlement made outside the owner's scope.
-func (s *Store) releaseReplayed(ctx context.Context, uid string) {
+func (s *Store) releaseReplayed(ctx context.Context, uid, period string) {
 	if err := s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
-		s.releaseSettled(ctx, sc.Admitting())
+		s.releaseSettled(ctx, sc.Admitting(), period)
 		return nil
 	}); err != nil && s.observeReleaseFailed != nil {
 		s.observeReleaseFailed()
@@ -47,11 +48,10 @@ const setAsideHeldSQL = setAsideSQL + ` AND c.state='pending' AND ` + parkedChun
 // releaseFitting releases the oldest held audio that the seconds left cover and charges it to the month, except
 // what the owner's conversations already have, which it sets aside. Admission reserves clip length, so audio can
 // be held behind seconds that settling later gives back.
-func (s *Store) releaseFitting(ctx context.Context, a queue.Admitting) error {
+func (s *Store) releaseFitting(ctx context.Context, a queue.Admitting, period string) error {
 	uid := a.Tenant()
-	period := AudioPlan{Now: s.Plans.Clock.Now()}.period()
 	fits := false
-	err := s.withLeft(ctx, uid, func(tx pgx.Tx, left float64) error {
+	err := s.withLeft(ctx, uid, period, func(tx pgx.Tx, left float64) error {
 		rows, err := tx.Query(ctx, oldestHeldSQL, uid)
 		if err != nil {
 			return err
@@ -76,7 +76,7 @@ func (s *Store) releaseFitting(ctx context.Context, a queue.Admitting) error {
 			wanted = append(wanted, string(key))
 		}
 	}
-	return s.withLeft(ctx, uid, func(tx pgx.Tx, left float64) error {
+	return s.withLeft(ctx, uid, period, func(tx pgx.Tx, left float64) error {
 		if _, err := tx.Exec(ctx, setAsideHeldSQL, uid, aside, seconds); err != nil || len(wanted) == 0 {
 			return err
 		}
@@ -91,18 +91,17 @@ func (s *Store) releaseFitting(ctx context.Context, a queue.Admitting) error {
 	})
 }
 
-// withLeft runs do under the tenant lock with the seconds the owner has left, unless none are, they are unknown,
+// withLeft runs do under the tenant lock with the seconds the owner has left in the month, unless none are, they are unknown,
 // or the owner is funded: held audio of a funded owner has its own release.
-func (s *Store) withLeft(ctx context.Context, uid string, do func(tx pgx.Tx, left float64) error) error {
+func (s *Store) withLeft(ctx context.Context, uid, period string, do func(tx pgx.Tx, left float64) error) error {
 	return pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := s.lockAdmission(ctx, tx, uid); err != nil {
 			return err
 		}
-		plan := AudioPlan{Now: s.Plans.Clock.Now()}
-		if _, err := tx.Exec(ctx, settleReservedSQL, uid, plan.period(), grantKey+plan.period()); err != nil {
+		if _, err := tx.Exec(ctx, settleReservedSQL, uid, period, grantKey+period); err != nil {
 			return err
 		}
-		left, known, err := ownerLeft(ctx, tx, uid, plan)
+		left, known, err := ownerLeft(ctx, tx, uid, period, s.Plans.Clock.Now())
 		if err != nil || !known || left <= 0 || left > fundedSeconds/10 {
 			return err
 		}

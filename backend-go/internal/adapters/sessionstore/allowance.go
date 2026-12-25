@@ -222,22 +222,22 @@ func recordClaim(ctx context.Context, tx pgx.Tx, uid string, plan AudioPlan) err
 	return err
 }
 
-// ownerLeft is what the owner may still have processed this month, for every
-// caller that has no upload in hand (the Process choice and the subscription
-// view): the latest signed decision, minus everything Go has reserved this month
+// ownerLeft is what the owner may still have processed in a month, for every
+// caller that has no upload in hand (the Process choice, the release of held audio
+// and the subscription view): the latest signed decision, minus everything Go has reserved in it
 // since Python resolved it. Seconds Go settled and published are in the signed
 // number and in the reservations alike, so they come off once. Unknown when no
 // decision is current: Python's own use since then cannot be seen, so the caller
 // must not release or report from Go's reservations alone.
-func ownerLeft(ctx context.Context, tx database, uid string, plan AudioPlan) (left float64, known bool, err error) {
+func ownerLeft(ctx context.Context, tx database, uid, period string, now time.Time) (left float64, known bool, err error) {
 	var allowed, at, spent float64
 	err = tx.QueryRow(ctx, `SELECT
  COALESCE(max(seconds) FILTER (WHERE request_key=$2),-1),
  COALESCE(max(seconds) FILTER (WHERE request_key=$3),0),
  COALESCE(sum(seconds) FILTER (WHERE request_key !~ $4),0)
  FROM session_audio_reservations WHERE uid=$1 AND period=$5`,
-		uid, claimKey+plan.period(), claimAtKey+plan.period(), receiptKeys, plan.period()).Scan(&allowed, &at, &spent)
-	if err != nil || allowed < 0 || at < float64(plan.Now.Add(-claimTTL).Unix()) {
+		uid, claimKey+period, claimAtKey+period, receiptKeys, period).Scan(&allowed, &at, &spent)
+	if err != nil || allowed < 0 || at < float64(now.Add(-claimTTL).Unix()) {
 		return 0, false, err
 	}
 	return max(0, allowed-spent), true, nil
@@ -397,7 +397,7 @@ func releasable(ctx context.Context, tx database, uid string, plan AudioPlan) (l
 	case plan.paid():
 		return 0, true, nil
 	default:
-		return ownerLeft(ctx, tx, uid, plan)
+		return ownerLeft(ctx, tx, uid, plan.period(), plan.Now)
 	}
 }
 

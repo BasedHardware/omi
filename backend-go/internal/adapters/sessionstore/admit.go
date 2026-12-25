@@ -161,7 +161,7 @@ func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle strin
 	}
 	s.observeAdmissions(out, err)
 	if err == nil && out.inserted && plan != nil && plan.metered() {
-		s.releaseSettled(ctx, a)
+		s.releaseSettled(ctx, a, plan.claimPeriod())
 	}
 	return out.chunks, out.inserted && err == nil, err
 }

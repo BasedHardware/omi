@@ -281,7 +281,7 @@ func processFor(t *testing.T, s *Store, uid, key string, now time.Time) (string,
 
 func leftFor(t *testing.T, s *Store, uid string, now time.Time) (float64, bool) {
 	t.Helper()
-	left, known, err := ownerLeft(t.Context(), s.pool, uid, AudioPlan{Now: now})
+	left, known, err := ownerLeft(t.Context(), s.pool, uid, AudioPlan{Now: now}.period(), now)
 	if err != nil {
 		t.Fatal(err)
 	}
