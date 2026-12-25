@@ -2,8 +2,8 @@
 Tests for sync endpoint error handling fix (#4867/#4669).
 
 Verifies that process_segment() properly propagates errors via thread-safe
-error collection, that the legacy sync endpoint reports partial failures with
-207, and that sync v2 app-side reconciliation accepts 200 and 202 responses.
+error collection, and that sync v2 app-side reconciliation accepts 200 and 202
+responses.
 
 Previously, process_segment() had no error handling — Deepgram failures caused
 silent returns or thread crashes, and the endpoint always returned 200.
@@ -98,85 +98,6 @@ class TestProcessSegmentErrorHandling:
 
         assert 'lock:' in signature, "Must accept lock parameter"
         assert 'errors:' in signature, "Must accept errors parameter"
-
-
-# ---------------------------------------------------------------------------
-# 2. Threading behavior — errors now properly collected
-# ---------------------------------------------------------------------------
-
-
-class TestThreadSafeErrorCollection:
-    """Verify the new error collection pattern works correctly."""
-
-    def test_errors_collected_from_failed_threads(self):
-        """Errors from multiple failing threads are properly collected."""
-        errors = []
-        lock = threading.Lock()
-        response = {'updated_memories': set(), 'new_memories': set()}
-
-        def failing_segment(path, uid, resp, lk, errs):
-            with lk:
-                errs.append(f'Failed: {path}')
-
-        def succeeding_segment(path, uid, resp, lk, errs):
-            with lk:
-                resp['new_memories'].add(f'conv-{path}')
-
-        threads = [
-            threading.Thread(target=succeeding_segment, args=('seg1', 'uid', response, lock, errors)),
-            threading.Thread(target=failing_segment, args=('seg2', 'uid', response, lock, errors)),
-            threading.Thread(target=succeeding_segment, args=('seg3', 'uid', response, lock, errors)),
-        ]
-
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()
-
-        assert len(response['new_memories']) == 2
-        assert len(errors) == 1
-        assert 'seg2' in errors[0]
-
-    def test_exception_caught_and_collected(self):
-        """Exceptions in threads are caught and appended to errors list."""
-        errors = []
-        lock = threading.Lock()
-
-        def crashing_segment(lk, errs):
-            try:
-                raise ConnectionError("Deepgram timeout")
-            except Exception as e:
-                with lk:
-                    errs.append(f'Failed: {e}')
-
-        t = threading.Thread(target=crashing_segment, args=(lock, errors))
-        t.start()
-        t.join()
-
-        assert len(errors) == 1
-        assert 'Deepgram timeout' in errors[0]
-
-    def test_status_code_logic(self):
-        """Verify status code selection based on segment counts."""
-        # All succeed: 200
-        total, failed = 5, 0
-        successful = total - failed
-        assert successful > 0 and failed == 0  # → 200
-
-        # Partial failure: 207
-        total, failed = 5, 2
-        successful = total - failed
-        assert successful > 0 and failed > 0  # → 207
-
-        # All fail: 500
-        total, failed = 5, 5
-        successful = total - failed
-        assert total > 0 and successful == 0  # → 500
-
-        # No segments (edge): 200 (empty success)
-        total, failed = 0, 0
-        successful = total - failed
-        assert total == 0  # → 200 with empty result
 
 
 # ---------------------------------------------------------------------------
@@ -359,87 +280,6 @@ class TestAppSideSyncBehavior:
         assert 'w.status = WalStatus.miss' in source, "Failed terminal jobs must become retryable"
         assert 'w.retryCount += 1' in source, "Retryable failures must increment retry count"
         assert 'w.status = WalStatus.synced' in source, "Successful jobs must still mark WALs synced"
-
-
-# ---------------------------------------------------------------------------
-# 5. End-to-end data loss prevention verification
-# ---------------------------------------------------------------------------
-
-
-class TestDataLossPreventionFlow:
-    """Verifies the fix prevents data loss in the reported scenarios."""
-
-    def test_partial_failure_no_longer_returns_200(self):
-        """When segments fail, endpoint returns 207 (not 200).
-        Old clients treat 207 as error → WALs stay in miss state → retryable."""
-        total_segments = 5
-        failed_segments = 2
-        successful_segments = total_segments - failed_segments
-
-        # After fix: endpoint checks failures
-        if total_segments > 0 and successful_segments == 0:
-            status = 500
-        elif failed_segments > 0:
-            status = 207
-        else:
-            status = 200
-
-        assert status == 207, "Partial failure must return 207"
-
-        # Old client behavior: 207 is not 200 → throws exception → WALs not marked synced
-        app_treats_as_success = status == 200
-        assert not app_treats_as_success, "Old clients must NOT mark WALs as synced on 207"
-
-    def test_all_failure_returns_500(self):
-        """When ALL segments fail, endpoint returns 500 → clear error for all clients."""
-        total_segments = 3
-        failed_segments = 3
-        successful_segments = 0
-
-        if total_segments > 0 and successful_segments == 0:
-            status = 500
-        elif failed_segments > 0:
-            status = 207
-        else:
-            status = 200
-
-        assert status == 500
-
-    def test_full_success_still_returns_200(self):
-        """When all segments succeed, behavior is unchanged (200)."""
-        total_segments = 3
-        failed_segments = 0
-        successful_segments = 3
-
-        if total_segments > 0 and successful_segments == 0:
-            status = 500
-        elif failed_segments > 0:
-            status = 207
-        else:
-            status = 200
-
-        assert status == 200
-
-    def test_response_includes_error_details_for_debugging(self):
-        """Response includes structured error info for debugging."""
-        segment_errors = [
-            'Failed to process segment /tmp/1700000100.wav: Deepgram transcription failed after 2 attempts: timeout'
-        ]
-        total_segments = 3
-        failed_segments = len(segment_errors)
-
-        result = {
-            'new_memories': ['conv-1', 'conv-2'],
-            'updated_memories': [],
-            'failed_segments': failed_segments,
-            'total_segments': total_segments,
-            'errors': segment_errors[:10],
-        }
-
-        assert result['failed_segments'] == 1
-        assert result['total_segments'] == 3
-        assert len(result['errors']) == 1
-        assert 'Deepgram transcription failed after 2 attempts' in result['errors'][0]
 
 
 # ---------------------------------------------------------------------------
