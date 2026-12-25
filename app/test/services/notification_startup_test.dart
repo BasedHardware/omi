@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:awesome_notifications/awesome_notifications_platform_interface.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging_platform_interface/firebase_messaging_platform_interface.dart';
@@ -31,8 +33,15 @@ class _Messaging extends FirebaseMessagingPlatform {
   }
 }
 
+class _StartupBinding extends AutomatedTestWidgetsFlutterBinding {
+  late Completer<void> rasterized;
+
+  @override
+  Future<void> get waitUntilFirstFrameRasterized => rasterized.future;
+}
+
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
+  final binding = _StartupBinding();
   const channel = MethodChannel('awesome_notifications');
   final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   final messaging = _Messaging();
@@ -104,4 +113,49 @@ void main() {
     });
     await expectLater(NotificationService.instance.initialize(), throwsA(isA<PlatformException>()));
   });
+
+  testWidgets('iOS notification startup and interaction do not wait for badge service', (tester) async {
+    final calls = <String>[];
+    AwesomeNotificationsPlatform.operatingSystem = 'ios';
+    AwesomeNotificationsPlatform.resetInstance();
+    final initialMessages = messaging.initialMessages;
+    final stalled = Completer<void>();
+    binding.rasterized = Completer<void>();
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      if (call.method.endsWith('TimeZoneIdentifier')) return 'UTC';
+      return true;
+    });
+    messenger.setMockMethodCallHandler(const MethodChannel('com.omi/launch'), (call) async {
+      calls.add(call.method);
+      await stalled.future;
+      return null;
+    });
+    final service = NotificationService.instance;
+    addTearDown(() => WidgetsBinding.instance.removeObserver(service as WidgetsBindingObserver));
+    await service.initialize();
+    await NotificationUtil.initializeNotificationsEventListeners();
+    var taps = 0;
+    await tester.pumpWidget(Directionality(
+      textDirection: TextDirection.ltr,
+      child: GestureDetector(onTap: () => taps++, child: const Text('Sign in')),
+    ));
+    binding.rasterized.complete();
+    await tester.pump();
+    expect(calls, isNot(contains('getBadgeCount')));
+    expect(calls, isNot(contains('resetBadge')));
+    expect(calls, isNot(contains('clearLaunchBadge')));
+    final clear = NotificationUtil.clearLaunchBadge();
+    await tester.pump();
+    await tester.tap(find.text('Sign in'));
+    await tester.pump(const Duration(seconds: 60));
+    expect(taps, 1);
+    expect(calls, contains('setEventHandles'));
+    expect(messaging.initialMessages, initialMessages + 1);
+    expect(calls, isNot(contains('requestNotifications')));
+    await NotificationUtil.clearLaunchBadge();
+    expect(calls.where((method) => method == 'clearLaunchBadge'), hasLength(1));
+    stalled.complete();
+    await clear;
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 }

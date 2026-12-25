@@ -168,3 +168,27 @@ func TestPublicationSkipsParkedCompute(t *testing.T) {
 	}
 	check("free/mixed", "free/results", "free/reserved", "free/gpu", "gated/byok", "free/released", "free/placeholder")
 }
+
+// Late words clear summary_at on sessions whose last chunk is old. However many wait,
+// they must not push new sessions out of the bounded windows.
+func TestReopenedNotesDoNotCrowdOutNewSessions(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	if _, err := s.pool.Exec(ctx, `
+		INSERT INTO queue_tenants(uid) VALUES ('owner'),('z');
+		INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s,last_chunk_at,revision,flushed,summary_retry_at,summary_disposition)
+			SELECT 'owner',i::text,i::text,1,2,now()-interval '3 days'+i*interval '1 second',2,2,now()+interval '10 minutes','reopened'
+			FROM generate_series(1,600) i;
+		INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s,last_chunk_at,revision,dirty_since,last_result_at)
+			SELECT 'z','new-'||i,1,2,now()-interval '1 minute',1,now()-interval '1 minute',now()-interval '1 minute' FROM generate_series(1,100) i;
+	`); err != nil {
+		t.Fatal(err)
+	}
+	page, _, err := s.PublicationPage(ctx, time.Now(), PublicationCursor{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page) != 100 || slices.ContainsFunc(page, func(row PublicationCandidate) bool { return row.UID != "z" }) {
+		t.Fatalf("first page has %d rows, want only the 100 new sessions", len(page))
+	}
+}
