@@ -14,6 +14,7 @@ import re
 from collections import Counter
 from typing import Any, Mapping, Sequence
 from types import SimpleNamespace
+from urllib.parse import quote_plus
 
 from config.summary_context import (
     COMPOSER_MEMORY_TOKENS,
@@ -24,6 +25,8 @@ from config.summary_context import (
 from models.knowledge_ledger_policy import is_prompt_memory_visible
 
 logger = logging.getLogger(__name__)
+# Leaves the rest of the 4,000 for the owner, status, date and sort parameters.
+_SEARCH_URL_QUERY_CHARS = 3200
 _STOP = frozenset(
     (
         'the and for with that this from have about they were will would there their '
@@ -168,6 +171,21 @@ def relevant_memories(members: Sequence[Mapping[str, Any]], memories: Sequence[A
     return bounded_text(body, COMPOSER_MEMORY_TOKENS)
 
 
+def _fits_search_url(query: str) -> str:
+    """Cut a query at a word so the keyword index can take it.
+
+    The index refuses a search whose whole URL query string passes 4,000 characters, and a
+    character outside ASCII takes up to twelve of them.
+    """
+    used = 0
+    for index, character in enumerate(query):
+        used += len(quote_plus(character))
+        if used > _SEARCH_URL_QUERY_CHARS:
+            cut = query[:index]
+            return (cut.rsplit(None, 1)[0] if re.search(r'\s', cut[-200:]) else cut).rstrip(' ,')
+    return query
+
+
 def retrieval_queries(members: Sequence[Mapping[str, Any]]) -> list[str]:
     """At most three deterministic searches; no planning model turn."""
     topics, entities, frequent = _episode_terms(members)
@@ -177,7 +195,11 @@ def retrieval_queries(members: Sequence[Mapping[str, Any]]) -> list[str]:
     if frequent or topics:
         queries.append('Previous context and commitments about: ' + ', '.join(sorted(frequent | topics)))
     return list(
-        dict.fromkeys(bounded_text(q, COMPOSER_MEMORY_QUERY_TOKENS, encoding='cl100k_base') for q in queries if q)
+        dict.fromkeys(
+            _fits_search_url(bounded_text(q, COMPOSER_MEMORY_QUERY_TOKENS, encoding='cl100k_base'))
+            for q in queries
+            if q
+        )
     )[:3]
 
 

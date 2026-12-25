@@ -78,6 +78,7 @@ def _make_client():
     product_metrics.record_product_event = MagicMock()
     product_metrics.sanitize_app_build = MagicMock(return_value='unknown')
 
+    _install_module('utils.other.chat_file')
     chat_utils = _install_module('utils.chat', ModuleType('utils.chat'))
     chat_utils.initial_message_util = MagicMock()
     llm_clients = _install_module('utils.llm.clients', ModuleType('utils.llm.clients'))

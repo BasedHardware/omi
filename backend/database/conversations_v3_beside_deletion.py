@@ -1,8 +1,8 @@
 """What a deleted conversation leaves in the living ones beside it: their titles and summaries.
 
 One outline names every conversation of a stretch, and nothing stored says which words a name came from. So a
-title written while the deleted words were readable is not proof of anything. After ``release_claims`` each living
-conversation on the same recordings is looked at once:
+title written while the deleted words were readable is not proof of anything. Once ``record_deletion`` has cut the
+recordings, each living conversation on them is looked at once:
 
 - the deletion cuts into its time: lines that touch deleted time leave its transcript, and its title and summary go
   with them and are written again from the lines that remain;
@@ -34,6 +34,7 @@ from database import conversations, conversations_v3_unread_lines as unread_line
 from database.conversation_disclosure import CLEAN_OF, UNREAD, WAITING_NOTES
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database.conversations_v3_row_codec import decode_row
+from database.legal_holds import LEGAL_HOLDS_COLLECTION, validate_legal_hold_snapshot
 from database.transcript_pointer import run_preloaded_transaction_with_contention_retry
 from models.finalization_owner import python_owns_finalization
 from utils.conversations.deterministic_minimum import deterministic_minimum_title
@@ -102,30 +103,47 @@ def _within(seconds: float, work: Callable[[], _T]) -> _T:
 
 @dataclass
 class Deleted:
-    """The deleted conversation, read once before its claims go. ``row`` is None when its words are unknown."""
+    """The conversation a deletion cuts out, as its transaction read it."""
 
-    row: dict[str, Any] | None
+    raw: dict[str, Any]
+    row: dict[str, Any] | None  # decoded; None when its words are unknown
     seconds: float  # what is left of ``_SECONDS``
     unmarked: bool = False
 
-    def marks(self, cid: str, writes: list[tuple[Any, dict[str, Any], dict[str, Any]]]) -> list[dict[str, Any]]:
-        """For each (recording, its stored fields, its patch) of the release: the patch that marks the deleted lines."""
-        spans = [s for _, _, patch in writes for s in patch['deleted_spans'] if s.get('conversation_id') == cid]
+    def recordings(self) -> set[str]:
+        if self.raw.get('v3_claims_transferred_to'):
+            return set()  # Another conversation owns its words now.
+        pieces = self.raw.get('recording_pieces') or []
+        return {*(self.raw.get('v3_recording_ids') or []), *(piece['recording_id'] for piece in pieces)}
+
+    def marked(self, cid: str, writes: list[tuple[Any, dict[str, Any], Any]]) -> list[tuple[Any, dict[str, Any], Any]]:
+        """The writes of ``recording_cuts.plan_cut``, with the deleted lines that no cut covers marked too.
+
+        Such a line is rare and its recording can be long, so only then the whole recording is read. The version of
+        the cut still decides: when the recording has changed since, the deletion starts over.
+        """
+        spans = [s for _, patch, _ in writes for s in patch['deleted_spans'] if s.get('conversation_id') == cid]
         lines = unread_lines.uncovered(self.row or {}, spans)
-        found = [unread_lines.marked(ref, {**stored, **patch}, lines) for ref, stored, patch in writes]
-        self.unmarked = None in found
-        return [mark or {} for mark in found]
+        self.unmarked = False
+        if not lines:
+            return writes
+        marks = [unread_lines.marked(ref, {**(ref.get().to_dict() or {}), **patch}, lines) for ref, patch, _ in writes]
+        self.unmarked = None in marks
+        return [(ref, {**patch, **(mark or {})}, version) for (ref, patch, version), mark in zip(writes, marks)]
 
 
-def read_deleted(client, collection, uid: str, deleted_id: str) -> Deleted:
-    """Never raises: a deletion does not wait for its own words."""
-    started, row = rpc_deadline.now(), None
+def read_deleted(client, uid: str, snapshot, earlier: Deleted | None = None) -> Deleted:
+    """Never raises: a deletion does not wait for its own words. ``earlier``: from a lost commit of this deletion."""
+    raw = snapshot.to_dict() or {}
+    if earlier and earlier.raw == raw:
+        return earlier
+    started, row, seconds = rpc_deadline.now(), None, earlier.seconds if earlier else _SECONDS
     try:
         rpc_deadline.bind_firestore_client(client)
-        row = _within(_SECONDS / 2, lambda: decode_row(uid, collection.document(deleted_id).get()))
+        row = _within(min(_SECONDS / 2, seconds), lambda: decode_row(uid, snapshot))
     except Exception as error:
         logger.warning('event=v3_beside_deletion outcome=unread exception_type=%s', type(error).__name__)
-    return Deleted(row, _SECONDS - (rpc_deadline.now() - started))
+    return Deleted(raw, row, seconds - (rpc_deadline.now() - started))
 
 
 def _words(texts: Iterable[Any]) -> set[str]:
@@ -278,7 +296,7 @@ def _also_heard(tx, ref, row: Mapping[str, Any], touching: list[_Cut]) -> list[t
     return found
 
 
-def _clean(tx, uid, ref, marker, deleted_id, cuts, said) -> str:
+def _clean(tx, uid, ref, marker, hold, deleted_id, cuts, said) -> str:
     """One neighbour, in one transaction. Returns what was done, never what was read."""
     snapshot = ref.get(transaction=tx)
     raw = snapshot.to_dict() or {}
@@ -293,6 +311,10 @@ def _clean(tx, uid, ref, marker, deleted_id, cuts, said) -> str:
         or raw.get('data_protection_level') == 'private'
         or not python_owns_finalization(raw)
     ):
+        return 'skipped'
+    # Not every deletion runs under the gate that keeps a hold out, and this rewrites stored words.
+    held = validate_legal_hold_snapshot(hold.get(transaction=tx))
+    if held is not None and held['active']:
         return 'skipped'
     row = decode_row(uid, snapshot, data=dict(raw)) or {}
     touching = _touching(row, cuts)
@@ -381,6 +403,7 @@ def _neighbours(client, collection, uid, deleted_id, recording_ids, said, outcom
                     uid,
                     ref,
                     _marker(client, uid, deleted_id),
+                    client.collection(LEGAL_HOLDS_COLLECTION).document(uid),
                     deleted_id,
                     cuts[ref.id],
                     said,
@@ -396,8 +419,12 @@ def _neighbours(client, collection, uid, deleted_id, recording_ids, said, outcom
         outcomes.append('error')
 
 
-def clean_neighbours(client, collection, uid, deleted_id, recording_ids: Iterable[str], gone: Deleted) -> None:
-    """After the claims of ``deleted_id`` are released. Never raises: the deletion itself is already durable."""
+def clean_neighbours(client, uid, deleted_id, gone: Deleted) -> None:
+    """After ``deleted_id`` is cut out of its recordings. Never raises: the deletion itself is already durable."""
+    recording_ids = gone.recordings()
+    if not recording_ids:
+        return
+    collection = client.collection('users').document(uid).collection('conversations')
     outcomes = ['error'] if gone.unmarked else []
     said = None if gone.row is None else _words([*_spoken(gone.row), *_notes(gone.row)])
     try:

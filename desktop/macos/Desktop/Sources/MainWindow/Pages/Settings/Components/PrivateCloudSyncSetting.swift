@@ -46,7 +46,9 @@ final class PrivateCloudSyncSetting {
     }
   }
 
-  func save(_ value: Bool, write: (Bool) async throws -> Void) async {
+  func save(
+    _ value: Bool, write: (Bool) async throws -> Void, read: () async throws -> Bool
+  ) async {
     let confirmed: Bool
     switch phase {
     case .ready(let value), .saveFailed(let value):
@@ -62,7 +64,9 @@ final class PrivateCloudSyncSetting {
       phase = .ready(value)
     } catch {
       logError("Settings: failed to save private cloud sync", error: error)
-      phase = .saveFailed(confirmed)
+      // The server can save the change and still fail to answer.
+      let saved = try? await read()
+      phase = saved == value ? .ready(value) : .saveFailed(confirmed)
     }
   }
 }

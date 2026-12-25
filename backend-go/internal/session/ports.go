@@ -34,8 +34,9 @@ type ConversationWriter interface {
 type ObjectStore interface {
 	// Stage creates the chunk's copy, or returns the one already there.
 	Stage(context.Context, queue.Admitting, IdempotencyKey, []byte) (ObjectRef, error)
-	// Restage replaces the copy that an ended attempt left. It returns a copy that is not that one.
-	Restage(ctx context.Context, a queue.Admitting, key IdempotencyKey, ended ObjectRef, audio []byte) (ObjectRef, error)
+	// Restage replaces the copy that an ended attempt left, unless it is under a hold. It
+	// returns the copy that is there then, and whether that one is under a hold.
+	Restage(ctx context.Context, a queue.Admitting, key IdempotencyKey, ended ObjectRef, audio []byte) (ref ObjectRef, held bool, err error)
 	Open(context.Context, queue.Admitting, IdempotencyKey, ObjectRef) ([]byte, error)
 	Delete(context.Context, queue.Admitting, IdempotencyKey, ObjectRef) error
 }

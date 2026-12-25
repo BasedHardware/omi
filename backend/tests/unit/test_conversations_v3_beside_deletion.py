@@ -1,6 +1,6 @@
 """A person deletes one conversation: what the living ones beside it keep, lose and write again.
 
-The real ``release_claims``, then real builder passes. The outline and the notes are played by models that repeat a
+The real ``record_deletion``, then real builder passes. The outline and the notes are played by models that repeat a
 deleted word whenever they can read it, so a word that is still readable anywhere shows up in a title or summary.
 """
 
@@ -13,10 +13,12 @@ import threading
 import time
 from types import SimpleNamespace
 
+from google.api_core.exceptions import FailedPrecondition, InvalidArgument
 from google.cloud import firestore
 import pytest
 
-from database import conversation_tombstones, conversations as conversations_db, conversations_v3 as store
+from database import batch_pipeline_purge, conversation_tombstones, conversations as conversations_db
+from database import conversations_v3 as store, from_segments_chunks, legal_holds
 from database import conversations_v3_leases as leases
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from database import conversations_v3_beside_deletion as beside
@@ -188,18 +190,28 @@ class World:
         }
 
     def delete(self, cid, *, row=None, client=None, erase=True):
-        """The person deletes a conversation: intent, the release of its claims, and the row is gone.
+        """The person deletes a conversation: the deletion commits, and the row is gone.
 
-        Without ``erase`` the request stops after the release, as when it fails or another pass comes in between.
+        Without ``erase`` the request stops after the commit, as when it fails or another pass comes in between.
+        ``row``: the deletion runs again on this row, because it was not erased.
         """
-        self.gone.add(cid)
         client = client or self.firestore()
-        client.rows[path('deleted_conversations', cid)] = {'conversation_id': cid}
-        store.release_claims('u', row or self.cards[cid], firestore_client=client)
+        if row:
+            client.rows[path('conversations', cid)] = deepcopy(row)
+        self.commit_deletion(cid, client)
         if erase:
             self.erase(cid, client)
         self.reload(client)
         return self.cards.pop(cid, None)
+
+    def commit_deletion(self, cid, client):
+        """The real ``record_deletion``, without the purges of other collections that follow its commit."""
+        with self.monkeypatch.context() as patch:
+            patch.setattr(conversation_tombstones, 'db', client)
+            patch.setattr(from_segments_chunks, 'purge_chunks', lambda *a, **kw: None)
+            patch.setattr(batch_pipeline_purge, 'purge_batch_owner', lambda *a, **kw: None)
+            conversation_tombstones.record_deletion('u', cid)
+        self.gone.add(cid)
 
     def erase(self, cid, client):
         """The end of ``delete_conversation_and_frame_evidence``."""
@@ -594,7 +606,7 @@ async def test_repeating_a_deletion_changes_nothing(world, fallbacks):
 async def test_a_deletion_from_before_this_step_is_cleaned_when_it_is_repeated(world):
     beside_each_other(world, 'before', shared=True, title=f'The {SECRET}')
     with world.monkeypatch.context() as patch:
-        patch.setattr(store, 'clean_neighbours', lambda *a: None)
+        patch.setattr(beside, 'clean_neighbours', lambda *a: None)
         row = world.delete('gone')
     assert world.shown() == ('', ''), 'what production shows today'
     world.delete('gone', row=row)
@@ -641,6 +653,55 @@ async def test_a_legal_hold_changes_no_neighbour(world):
     assert world.shown() == ('', '') and not world.wakes
 
 
+HOLD = {'schema_version': legal_holds.LEGAL_HOLD_SCHEMA_VERSION, 'issuer': 'admin', 'active': True}
+
+
+@pytest.mark.parametrize('placed', ['before the deletion', 'right after its commit'])
+async def test_a_hold_on_a_deletion_without_the_account_gate_changes_no_neighbour(world, placed):
+    beside_each_other(world, 'before', shared=True, title=f'The {SECRET}')
+    client = world.firestore()
+    kept = deepcopy(client.rows[path('conversations', 'kept')])
+    real = beside.clean_neighbours
+
+    def clean(*args):
+        client.rows[(legal_holds.LEGAL_HOLDS_COLLECTION, 'u')] = HOLD
+        real(*args)
+        done.append(1)
+
+    done = []
+    world.monkeypatch.setattr(beside, 'clean_neighbours', clean)
+    if placed == 'before the deletion':
+        client.rows[(legal_holds.LEGAL_HOLDS_COLLECTION, 'u')] = HOLD
+    world.commit_deletion('gone', client)
+    assert client.rows[path('conversations', 'kept')] == kept
+    assert bool(done) is bool(client.rows[path('conversations', 'live')].get('deleted_spans'))
+    assert bool(done) is (placed == 'right after its commit')
+
+
+async def test_a_deletion_whose_cut_is_still_owed_changes_no_neighbour(world):
+    """A full recording cannot take the cut: the mark commits alone, and the runner comes back for the rest."""
+    beside_each_other(world, 'before', shared=True, title=f'The {SECRET}')
+    client = world.firestore()
+    kept = deepcopy(client.rows[path('conversations', 'kept')])
+    full = InvalidArgument('Document exceeds the maximum allowed size of 1,048,576 bytes')
+    assert conversation_tombstones._is_full(full)
+    write = conversation_tombstones._write_recordings
+
+    def refuse(transaction, database, writes):
+        if writes:
+            del client.rows[path('deleted_conversations', 'gone')]  # nothing of a refused commit is stored
+            raise full
+
+    world.monkeypatch.setattr(conversation_tombstones, '_write_recordings', refuse)
+    with pytest.raises(conversation_tombstones.RecordingCutOwed):
+        world.commit_deletion('gone', client)
+    assert client.rows[path('conversations', 'kept')] == kept and marker(client)
+    world.monkeypatch.setattr(conversation_tombstones, '_write_recordings', write)
+    world.delete('gone', client=client)
+    world.notes()
+    assert OWN in world.shown()[1] and not world.leaks()
+
+
 # ---- what stays hidden --------------------------------------------------------------------------------------
 
 
@@ -683,7 +744,7 @@ async def test_the_reader_shows_nothing_for_a_deletion_that_is_not_named(world):
     world.notes()
     assert OWN in world.shown()[1]
     with world.monkeypatch.context() as patch:
-        patch.setattr(store, 'clean_neighbours', lambda *a: None)
+        patch.setattr(beside, 'clean_neighbours', lambda *a: None)
         world.delete('last')
     assert world.shown() == ('', '')
 
@@ -786,6 +847,31 @@ async def test_the_line_marks_are_written_with_the_claims(world):
     assert len(written) == 1 and {'claims', 'deleted_spans', UNREAD_LINES} <= set(written[0])
     assert [mark['id'] for mark in written[0][UNREAD_LINES]] == ['live-12']
     assert SECRET not in json.dumps(written[0], default=str)
+
+
+async def test_a_deletion_that_starts_over_reads_the_words_once_and_marks_the_newest_recording(world):
+    talk_at_once(world)
+    client = world.firestore()
+    reads, lost = [], []
+    decode, write = beside.decode_row, conversation_tombstones._write_recordings
+
+    def counted(uid, snapshot, **kwargs):
+        reads.append(snapshot.id)
+        return decode(uid, snapshot, **kwargs)
+
+    def lose_the_first(transaction, database, writes):
+        if not lost:
+            lost.append(1)
+            del client.rows[path('deleted_conversations', 'gone')]
+            client.rows[path('conversations', 'live')][UNREAD_LINES] = [{'id': 'of an earlier deletion'}]
+            raise FailedPrecondition('the recording changed')
+        write(transaction, database, writes)
+
+    world.monkeypatch.setattr(beside, 'decode_row', counted)
+    world.monkeypatch.setattr(conversation_tombstones, '_write_recordings', lose_the_first)
+    world.commit_deletion('gone', client)
+    marks = [mark['id'] for mark in client.rows[path('conversations', 'live')][UNREAD_LINES]]
+    assert lost and reads.count('gone') == 1 and marks == ['of an earlier deletion', 'live-12']
 
 
 @pytest.mark.parametrize('field', [UNREAD, UNREAD_LINES])
@@ -941,9 +1027,7 @@ async def test_a_deletion_waits_a_bounded_time_for_the_conversations_beside_it(w
 
     world.monkeypatch.setattr(beside, name, late, raising=False)
     started = time.monotonic()
-    client.rows[path('deleted_conversations', 'gone')] = {'conversation_id': 'gone'}
-    world.gone.add('gone')
-    store.release_claims('u', world.cards['gone'], firestore_client=client)
+    world.commit_deletion('gone', client)
     client.rows.pop(path('conversations', 'gone'))
     beside.wake_neighbours('u', ['gone'], firestore_client=client)
     assert time.monotonic() - started < 1.5
@@ -976,35 +1060,33 @@ async def test_a_title_the_reader_would_go_on_showing_comes_first(world):
     assert seen == ['last', 'kept']
 
 
-@pytest.mark.parametrize('how', ['error', 'no row'])
-async def test_deleted_words_that_cannot_be_read_are_an_error_and_prove_nothing(world, fallbacks, how):
+def unreadable(world, cid):
+    real = beside.decode_row
+
+    def decode(uid, snapshot, **kwargs):
+        if snapshot.id == cid:
+            raise ValueError('unreadable')
+        return real(uid, snapshot, **kwargs)
+
+    world.monkeypatch.setattr(beside, 'decode_row', decode)
+
+
+async def test_deleted_words_that_cannot_be_read_are_an_error_and_prove_nothing(world, fallbacks):
     three(world)
     world.cards['kept']['transcript_segments'].pop()
     world.delete('gone')
     world.notes()
     assert not fallbacks and OWN in world.shown()[0]
-    real, client = beside.decode_row, world.firestore()
-
-    def decode(uid, snapshot, **kwargs):
-        if snapshot.id == 'last' and how == 'error':
-            raise ValueError('unreadable')
-        return real(uid, snapshot, **kwargs)
-
-    world.monkeypatch.setattr(beside, 'decode_row', decode)
-    row = world.cards['last']
-    if how == 'no row':
-        client.rows.pop(path('conversations', 'last'))
-    world.delete('last', row=row, client=client)
+    unreadable(world, 'last')
+    world.delete('last')
     assert fallbacks == ['hidden'], 'counted once'
     assert world.shown() == ('', '') and world.cards['kept']['v3_process_pending'], 'made again'
 
 
 async def test_an_untouched_neighbour_that_cannot_be_checked_is_an_error(world, fallbacks):
     apart(world)
-    client = world.firestore()
-    row = world.cards['gone']
-    client.rows.pop(path('conversations', 'gone'))
-    world.delete('gone', row=row, client=client)
+    unreadable(world, 'gone')
+    world.delete('gone')
     assert fallbacks == ['hidden'] and world.shown() == ('About kept', 'Summary of kept')
 
 
@@ -1125,8 +1207,7 @@ async def test_a_neighbour_that_cannot_be_rewritten_here_stays_as_it_is(world, w
 
         world.monkeypatch.setattr(beside, 'decode_row', decode)
     before = deepcopy(stored)
-    client.rows[path('deleted_conversations', 'gone')] = {'conversation_id': 'gone'}
-    store.release_claims('u', world.cards['gone'], firestore_client=client)
+    world.commit_deletion('gone', client)
     assert client.rows[path('conversations', 'kept')] == before
     assert WAITING_NOTES not in marker(client)
 
@@ -1151,7 +1232,7 @@ async def test_notes_older_than_an_earlier_deletion_are_not_proven_by_the_next(w
     kept = world.cards['kept']
     kept['transcript_segments'] = kept['transcript_segments'][1:-1]  # neither deletion takes a line
     with world.monkeypatch.context() as patch:
-        patch.setattr(store, 'clean_neighbours', lambda *a: None)
+        patch.setattr(beside, 'clean_neighbours', lambda *a: None)
         world.delete('gone')
     world.cards['kept'][CLEAN_OF] = ['another']
     world.cards['kept']['structured']['title'] = 'Striped animals'  # retold in words nobody said

@@ -6,8 +6,7 @@ import 'package:omi/startup_routing.dart';
 import 'dart:io';
 
 /// Minimal EnvFields stub for testing Env logic in isolation.
-/// Since Env._instance is late final (can only be set once per process),
-/// we test with a single init and exercise the override/flag mechanisms.
+/// One init for the whole suite; the tests exercise the override/flag mechanisms.
 class _TestEnvFields implements EnvFields {
   @override
   String? get posthogApiKey => null;
@@ -30,7 +29,7 @@ class _TestEnvFields implements EnvFields {
 }
 
 void main() {
-  // Init once for the entire test suite (late final constraint)
+  // Init once for the entire test suite
   setUpAll(() {
     Env.init(_TestEnvFields());
   });
