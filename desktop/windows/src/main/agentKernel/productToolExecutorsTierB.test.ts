@@ -390,16 +390,24 @@ describe('get_daily_recap', () => {
   const deps = () => ({
     now: () => now,
     appActivity: vi.fn((_from: number, _to: number) => [
-      { app: 'Chrome', windowTitle: 'A', count: 120, firstSeen: startToday, lastSeen: now },
-      { app: 'Chrome', windowTitle: 'B', count: 60, firstSeen: startToday, lastSeen: now },
-      { app: 'Code', windowTitle: 'x', count: 30, firstSeen: startToday, lastSeen: now }
+      { app: 'Chrome', count: 180, activeMs: 40 * 60_000, firstSeen: startToday, lastSeen: now },
+      { app: 'Code', count: 30, activeMs: 30_000, firstSeen: startToday, lastSeen: now }
     ]),
+    serverConversations: vi.fn(async (_from: number, _to: number) => 'Found 1: Standup'),
     conversations: vi.fn(() => [
       {
         id: 'c1',
         startedAt: now - 600_000,
         endedAt: now,
         transcript: 'hello world',
+        createdAt: now - 600_000
+      } as LocalConversation,
+      {
+        id: 'uploaded',
+        startedAt: now - 600_000,
+        endedAt: now,
+        transcript: 'already on the server',
+        cloudId: 'cloud-1',
         createdAt: now - 600_000
       } as LocalConversation,
       {
@@ -426,9 +434,13 @@ describe('get_daily_recap', () => {
     const exec = createGetDailyRecapExecutor(d)
     const out = await exec({ days_ago: 0 }, ctx())
     expect(out).toContain('# Today Recap')
-    // Chrome A+B counts merge → 180 captures ≈ 3 min.
-    expect(out).toContain('**Chrome**: 3 min (180 captures')
-    expect(out).toContain('## Conversations (1)')
+    // Minutes come from the time the app was open, not from the number of captures.
+    expect(out).toContain('**Chrome**: 40 min (180 captures')
+    // Recordings made away from this PC's own list come from the server, once each.
+    expect(d.serverConversations).toHaveBeenCalledWith(startToday, now, expect.any(AbortSignal))
+    expect(out).toContain('## Conversations\nFound 1: Standup')
+    expect(out).toContain('## Only on this PC (1 conversations)')
+    expect(out).not.toContain('already on the server')
     expect(out).toContain('hello world')
     expect(out).not.toContain('nope')
     expect(out).toContain('## Tasks (1)')

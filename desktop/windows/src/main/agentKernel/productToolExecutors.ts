@@ -32,6 +32,7 @@ import type {
   RewindFrame
 } from '../../shared/types'
 import type { ActionItemListOpts } from '../ipc/taskStore'
+import type { RewindAppTime } from '../ipc/rewindAppTime'
 import type { TaskSearchResult } from '../assistants/tasks/toolBackends'
 import { executeReadOnlySql } from '../assistants/core/readOnlySql'
 import { startOfDayOffset, startOfLocalDay } from '../../renderer/src/lib/localDay'
@@ -891,16 +892,16 @@ async function bindWorkContextProd(): Promise<WorkContextDeps> {
 
 // --- get_daily_recap (composition) -------------------------------------------
 
-/** Windows capture is ~1 frame/second (rewindSettings default intervalMs=1000),
- *  so screenshot count ≈ seconds of activity. */
-const RECAP_FRAME_SECONDS = 1
+/** Most server conversations one recap lists. */
+const RECAP_CONVERSATION_LIMIT = 100
+/** A slow server must not hold up the local sections for long. */
+const RECAP_CONVERSATION_TIMEOUT_MS = 8_000
 
 export interface DailyRecapDeps {
   now: () => number
-  appActivity: (
-    from: number,
-    to: number
-  ) => { app: string; windowTitle: string; count: number; firstSeen: number; lastSeen: number }[]
+  appActivity: (from: number, to: number) => RewindAppTime[]
+  /** The account's conversations for the window, already formatted for the model. */
+  serverConversations: (from: number, to: number, signal?: AbortSignal) => Promise<string>
   conversations: () => LocalConversation[]
   actionItems: () => ActionItemRecord[]
   focusSessions: (sinceMs: number) => FocusSessionRecord[]
@@ -916,6 +917,8 @@ function bindDailyRecapDeps(deps?: Partial<DailyRecapDeps>): DailyRecapDeps {
       (() => {
         throw new Error('appActivity dep required')
       }),
+    serverConversations:
+      deps?.serverConversations ?? (async () => 'No conversations recorded.'),
     conversations: deps?.conversations ?? (() => []),
     actionItems: deps?.actionItems ?? (() => []),
     focusSessions: deps?.focusSessions ?? (() => []),
@@ -926,8 +929,8 @@ function bindDailyRecapDeps(deps?: Partial<DailyRecapDeps>): DailyRecapDeps {
 
 /**
  * `get_daily_recap`. Pre-formatted markdown activity recap for a day (0=today,
- * 1=yesterday, N=past N days), composed entirely from LOCAL reads: app usage
- * (rewind aggregate), conversations, tasks created, focus sessions, recent
+ * 1=yesterday, N=past N days): conversations from the server, the rest from LOCAL
+ * reads: app time (from the saved frames), tasks created, focus sessions, recent
  * memories, and proactive observations. Matches the Mac recap's section layout.
  */
 export function createGetDailyRecapExecutor(deps?: Partial<DailyRecapDeps>): ProductToolExecutor {
@@ -945,20 +948,12 @@ export function createGetDailyRecapExecutor(deps?: Partial<DailyRecapDeps>): Pro
     const to = daysAgo === 0 ? now : startToday
     const inWindow = (ts: number): boolean => ts >= from && ts < to
 
-    // Apps: per-app minutes (re-aggregate the (app,window) rows by app).
-    const byApp = new Map<string, { count: number; first: number; last: number }>()
-    for (const r of d.appActivity(from, to)) {
-      const e = byApp.get(r.app) ?? { count: 0, first: r.firstSeen, last: r.lastSeen }
-      e.count += r.count
-      e.first = Math.min(e.first, r.firstSeen)
-      e.last = Math.max(e.last, r.lastSeen)
-      byApp.set(r.app, e)
-    }
-    const apps = [...byApp.entries()]
-      .map(([app, e]) => ({ app, ...e }))
-      .sort((a, b) => b.count - a.count)
-
-    const convos = d.conversations().filter((c) => inWindow(c.createdAt))
+    const apps = d.appActivity(from, to)
+    // Most conversations exist only on the server; the PC keeps chats and its own
+    // recordings. One that has a cloud id is in the server's list already.
+    const serverConversations = await d.serverConversations(from, to, ctx.signal)
+    if (aborted(ctx)) return 'Error: request was cancelled.'
+    const convos = d.conversations().filter((c) => inWindow(c.createdAt) && !c.cloudId)
     const tasks = d.actionItems().filter((t) => !t.deleted && inWindow(t.createdAt))
     const focus = d.focusSessions(from).filter((f) => inWindow(f.createdAt))
     const memories = d.memories(from, to, 10)
@@ -970,17 +965,17 @@ export function createGetDailyRecapExecutor(deps?: Partial<DailyRecapDeps>): Pro
     if (apps.length === 0) out.push('No screen activity recorded.')
     else {
       for (const a of apps.slice(0, 20)) {
-        const minutes = Math.round((a.count * RECAP_FRAME_SECONDS) / 60)
+        const minutes = Math.round(a.activeMs / 60_000)
         out.push(
-          `- **${a.app}**: ${minutes} min (${a.count} captures, ${hhmm(a.first)}–${hhmm(a.last)})`
+          `- **${a.app}**: ${minutes} min (${a.count} captures, ${hhmm(a.firstSeen)}–${hhmm(a.lastSeen)})`
         )
       }
       if (apps.length > 20) out.push(`- ...and ${apps.length - 20} more apps`)
     }
 
-    out.push('', `## Conversations (${convos.length})`)
-    if (convos.length === 0) out.push('No conversations recorded.')
-    else {
+    out.push('', '## Conversations', serverConversations)
+    if (convos.length > 0) {
+      out.push('', `## Only on this PC (${convos.length} conversations)`)
       for (const c of convos) {
         const title = c.title || (c.kind === 'chat' ? 'Chat with Omi' : 'Recording')
         const durMin = Math.max(0, Math.round((c.endedAt - c.startedAt) / 60_000))
@@ -1037,9 +1032,24 @@ export function createGetDailyRecapExecutor(deps?: Partial<DailyRecapDeps>): Pro
 
 async function bindDailyRecapProd(): Promise<DailyRecapDeps> {
   const db = await import('../ipc/db')
+  const { backendToolFetch } = await import('./backendTools')
   return {
     now: () => Date.now(),
-    appActivity: (from, to) => db.rewindActivityAggregate(from, to),
+    appActivity: (from, to) => db.rewindAppTime(from, to),
+    serverConversations: (from, to, signal) =>
+      backendToolFetch({
+        method: 'GET',
+        path: '/v1/tools/conversations',
+        query: {
+          start_date: new Date(from).toISOString(),
+          // The server includes the end; the recap's window does not.
+          end_date: new Date(to - 1).toISOString(),
+          limit: RECAP_CONVERSATION_LIMIT,
+          include_transcript: false
+        },
+        signal,
+        timeoutMs: RECAP_CONVERSATION_TIMEOUT_MS
+      }),
     conversations: () => db.listLocalConversations(),
     actionItems: () => db.getLocalActionItems({ limit: 500 }),
     focusSessions: (sinceMs) => db.listFocusSessions(sinceMs),
