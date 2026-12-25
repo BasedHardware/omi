@@ -432,5 +432,16 @@ Keep the rollout flag off until readers and every listen pod run the new revisio
 producer tokens, so mixed active revisions are unsafe. Rollback: switch off on new binaries, drain their active sockets, wait >120 seconds
 plus one observed reconciler period, verify zero marked in-progress rows, then roll back listen. Keep upgraded workers until outstanding
 finalization work drains.
+
+A phone that returns while its old connection still holds the recording waits instead of being refused at once:
+up to 10 s, or 15 s while that connection says it is closing, then 1013 as before. `LISTEN_PRODUCER_WAIT_ENABLED`
+(ops_kill, default on). It never shortens the holder's lease or takes over its token, and nothing is stored or
+acknowledged before the claim succeeds. Only sockets with a `Dart/` user agent may wait, because the app gives each
+packet to one socket; Android's background socket runs beside it and is refused at once. So is an app build before 1789,
+which may count sound as delivered once it is sent. A holder that received
+nothing for 5 s, asked through `listen_batch_producer.handover`, closes, stores its sound and releases, leaving
+`last_packet_at`. The claim refuses held packets (`overlap`) unless the exact holder it waited for released, drained,
+with its last packet and the stored end both before the new connection opened. At most 256 connections wait per
+process, holding at most 512 KiB each and 16 MiB together. See [the change note](changes/2026-12-25-reconnect-wait.md).
 Details, aggregate readback query and ramp:
 [change note](changes/2026-11-16-batch-reconnect-grace.md).

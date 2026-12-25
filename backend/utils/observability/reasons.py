@@ -1359,6 +1359,22 @@ class ChatResponseFailureReason(StrEnum):
     TOOL_SAFETY_STOP = 'tool_safety_stop'
 
 
+class ListenProducerWaitOutcome(StrEnum):
+    """``omi_listen_producer_wait_total{outcome}``: how a returning phone's wait for its recording ended (SCA-9435)."""
+
+    UNKNOWN = 'unknown'
+    CLAIMED = 'claimed'  # the old connection let go
+    NEW_RECORDING = 'new_recording'  # the recording had ended
+    IN_USE = 'in_use'  # the old connection still gets sound
+    OVERLAP = 'overlap'  # another connection stored sound meanwhile, which the packets held back could repeat
+    NO_ANSWER = 'no_answer'  # the old connection counts as open, and its process never answered
+    STILL_STORING = 'still_storing'  # it answered, but had not finished storing its sound in time
+    PHONE_LEFT = 'phone_left'
+    DRAINING = 'draining'
+    FULL = 'full'
+    ERROR = 'error'
+
+
 class ListenNoAudioCloseReason(StrEnum):
     """How an accepted /v4/listen session that never sent audio was closed, as the server observed it."""
 

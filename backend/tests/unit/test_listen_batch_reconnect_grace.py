@@ -156,7 +156,7 @@ def controller_for(db, token):
         recording_session_ids_by_conversation={'old': 'recording-old'},
         conversation_creation_timeout=1800,
         persistence=SimpleNamespace(call=call),
-        receiver=SimpleNamespace(raw_archive=SimpleNamespace(close=AsyncMock())),
+        receiver=SimpleNamespace(raw_archive=SimpleNamespace(close=AsyncMock()), last_packet_at=lambda: None),
     )
     controller = LiveConversationController(host, clock=lambda: NOW)
     controller._batch_producer_tokens['old'] = token
@@ -347,6 +347,7 @@ async def test_real_teardown_routes_close_stop_and_kill(batch, monkeypatch, clos
         flush_multi_channel_tail=AsyncMock(),
         clear=MagicMock(),
         raw_archive=SimpleNamespace(close=AsyncMock()),
+        last_packet_at=lambda: None,
     )
     runtime._flush_usage = AsyncMock()
     runtime.is_multi_channel = False
