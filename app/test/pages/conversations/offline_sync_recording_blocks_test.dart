@@ -147,6 +147,9 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   @override
   List<Wal> get retryableAttentionWals => wals.where((w) => isRetryableSyncState(w.syncDisplayState)).toList();
   @override
+  Future<void> saveSyncApprovals() async {}
+
+  @override
   Future<void> retryNeedsAttentionWals() async => retried++;
 
   @override

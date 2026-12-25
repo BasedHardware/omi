@@ -107,6 +107,16 @@ void main() {
         ownerUid: 'owner');
   }
 
+  /// Starts the question; [runAsync] must not wait for its answer.
+  Future<Future<bool> Function()> ask(WidgetTester tester, BuildContext context) async {
+    late Future<bool> asked;
+    await tester.runAsync(() async {
+      asked = confirmSyncForCustomStt(context);
+    });
+    await tester.pumpAndSettle();
+    return () async => (await tester.runAsync(() async => await asked))!;
+  }
+
   /// The question a Sync asks, answered with [answer], then what the button does with it.
   Future<void> tapSync(WidgetTester tester, SyncProvider p, String? answer) async {
     late BuildContext context;
@@ -119,15 +129,11 @@ void main() {
               context = c;
               return const SizedBox();
             }))));
-    late Future<bool> asked;
-    await tester.runAsync(() async => asked = confirmSyncForCustomStt(context));
-    await tester.pumpAndSettle();
+    final asked = await ask(tester, context);
     expect(find.text('Cancel'), answer == null ? findsNothing : findsOneWidget);
     if (answer != null) await tester.tap(find.text(answer));
     await tester.pumpAndSettle();
-    await tester.runAsync(() async {
-      if (await asked) await p.syncWalsAfterConfirmation();
-    });
+    if (await asked()) await tester.runAsync(p.syncWalsAfterConfirmation);
   }
 
   SyncProvider provider(_Syncs syncs, {bool background = false}) => SyncProvider(
@@ -176,15 +182,12 @@ void main() {
     expect(uploads, isEmpty);
     expect(phone.onDeviceOnly, isTrue);
 
-    late Future<bool> asked;
-    final context = tester.element(find.byType(SizedBox).first);
-    await tester.runAsync(() async => asked = confirmSyncForCustomStt(context));
-    await tester.pumpAndSettle();
+    final asked = await ask(tester, tester.element(find.byType(SizedBox).first));
     expect(find.textContaining('of recordings from this phone to Omi'), findsOneWidget);
     expect(find.textContaining('transcription provider'), findsNothing);
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
-    expect(await asked, isFalse);
+    expect(await asked(), isFalse);
 
     await tapSync(tester, p, 'Sync');
     expect(uploads, ['phone.bin']);
@@ -198,14 +201,11 @@ void main() {
     });
     await tapSync(tester, p, 'Cancel');
     expect(uploads, isEmpty);
-    late Future<bool> asked;
-    final context = tester.element(find.byType(SizedBox).first);
-    await tester.runAsync(() async => asked = confirmSyncForCustomStt(context));
-    await tester.pumpAndSettle();
+    final asked = await ask(tester, tester.element(find.byType(SizedBox).first));
     expect(find.textContaining('transcription provider'), findsNothing);
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
-    expect(await asked, isFalse);
+    expect(await asked(), isFalse);
   });
 
   testWidgets('someone who always used Omi: Sync asks nothing and sends', (tester) async {
