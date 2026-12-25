@@ -24,6 +24,18 @@ export function chatErrorStatus(raw: string | null | undefined): number | null {
   return statusMatch ? Number(statusMatch[1]) : null
 }
 
+const UNEXPLAINED = 'Omi couldn’t answer right now. Try again.'
+
+/**
+ * Whether a failed turn may be the server refusing at the plan's limit. That refusal has no words
+ * of its own: it reads as a bare 402, or as an error this copy cannot name. Worth a look at the
+ * quota before telling anyone to try again.
+ */
+export function mayBePlanLimit(raw: string): boolean {
+  const status = chatErrorStatus(raw)
+  return status === 402 || (status === null && friendlyChatError(raw) === UNEXPLAINED)
+}
+
 export function friendlyChatError(raw: string): string {
   const msg = raw ?? ''
 
@@ -42,7 +54,7 @@ export function friendlyChatError(raw: string): string {
     return 'Omi’s servers are busy. Try again in a moment.'
   }
   if (status !== null && status >= 500 && status <= 599) {
-    return 'Omi couldn’t answer right now. Try again.'
+    return UNEXPLAINED
   }
 
   // No usable status: an offline / transport failure has its own copy. Either the
@@ -56,5 +68,5 @@ export function friendlyChatError(raw: string): string {
   }
 
   // Anything else: the friendly generic — NEVER echo the raw technical string.
-  return 'Omi couldn’t answer right now. Try again.'
+  return UNEXPLAINED
 }

@@ -41,4 +41,11 @@ describe('UsageLimitPopup', () => {
     expect(screen.getByRole('button', { name: 'Upgrade' })).toBeTruthy()
     expect(trackPaywallOpened).toHaveBeenCalledTimes(1)
   })
+
+  it('counts one opening however often a send is refused while it is open', () => {
+    open('chat')
+    act(() => showUsageLimit('chat'))
+    act(() => showUsageLimit('chat'))
+    expect(trackPaywallOpened).toHaveBeenCalledTimes(1)
+  })
 })

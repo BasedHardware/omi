@@ -34,6 +34,15 @@ describe('classifyMintFailure', () => {
     expect(f.message).toMatch(/trial/i)
   })
 
+  it('402 quota_exceeded → the limit, not an expired trial', () => {
+    for (const body of [{ error: 'quota_exceeded' }, { detail: { error: 'quota_exceeded' } }]) {
+      const f = classifyMintFailure(402, body)
+      expect(f).toMatchObject({ retryable: false, tryOtherProvider: false })
+      expect(f.message).toMatch(/chat limit/)
+      expect(f.message).not.toMatch(/trial|upgrade/i)
+    }
+  })
+
   it('provider_not_configured (503) → try the other provider', () => {
     const f = classifyMintFailure(503, {
       error: 'Gemini realtime is not configured',

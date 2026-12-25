@@ -33,13 +33,15 @@ export function UsageLimitPopup(): React.JSX.Element | null {
 
   useEffect(() => onUsageLimit((reason, pause) => setLimit(reason && { reason, pause })), [])
 
+  // A pause offers no plan, so it is not a paywall. A string, so that another refusal while the popup
+  // is open does not count as a second opening.
+  const paywall = limit && !limit.pause ? limit.reason : null
   useEffect(() => {
-    // A pause offers no plan, so it is not a paywall.
-    if (!limit || limit.pause) return
+    if (!paywall) return
     // This popup does not hold the subscription document. The Plan & Usage tab
     // reports the tier when it opens.
     trackPaywallOpened('windows_usage_limit', 'unknown')
-  }, [limit])
+  }, [paywall])
 
   if (!limit) return null
   const { reason, pause } = limit

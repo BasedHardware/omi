@@ -12,6 +12,8 @@ import {
 // monthly limit could keep asking from the bar (the main window only probes the
 // quota AFTER a send). Every send from the bar — typed and PTT — now checks here.
 
+vi.mock('./firebase', () => ({ auth: { currentUser: null } }))
+
 const quota = (over: Partial<ChatUsageQuota> = {}): ChatUsageQuota => ({
   plan: 'Free',
   plan_type: 'basic',
@@ -83,6 +85,24 @@ describe('top plan at its limit — nothing to upgrade to', () => {
     expect(refusal.message.toLowerCase()).not.toContain('upgrade')
   })
 
+  it('never says Upgrade when this PC counts to the limit before the server says so', async () => {
+    const pro = quota({ plan: 'Omi Pro', plan_type: 'unlimited_v2', used: 999, limit: 1000 })
+    const gate = createChatQuotaGate(async () => pro)
+    await gate.sync()
+    expect(gate.checkSync()).toEqual({ blocked: false })
+    gate.recordQuery()
+    const pause = {
+      title: 'Chat is paused',
+      detail:
+        "You've used all the questions included in your plan this month. Chat is back next month."
+    }
+    expect(gate.checkSync()).toEqual({
+      blocked: true,
+      message: `${pause.title}. ${pause.detail}`,
+      pause
+    })
+  })
+
   it('keeps the upgrade line while there is a higher plan', () => {
     const pause = { ...paused().chat_at_cap!, upgrade_label: 'Upgrade to Omi Pro' }
     expect(limitMessage(paused({ chat_at_cap: pause }))).toContain('Upgrade to keep chatting')
@@ -123,6 +143,56 @@ describe('a refusal that no longer holds', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+describe('a send the server refused', () => {
+  it('reads the quota again at once, whatever was read a moment ago', async () => {
+    const fetchQuota = vi
+      .fn<() => Promise<ChatUsageQuota>>()
+      .mockResolvedValueOnce(quota({ used: 3 }))
+      .mockResolvedValue(paused())
+    const gate = createChatQuotaGate(fetchQuota)
+    expect(await gate.check()).toEqual({ blocked: false })
+    expect(await gate.recheck()).toMatchObject({
+      blocked: true,
+      pause: { title: 'Chat is paused' }
+    })
+  })
+})
+
+describe('another account on the same PC', () => {
+  const free = quota({ allowed: false, used: 30 })
+  const pro = quota({ plan: 'Omi Pro', plan_type: 'unlimited_v2', used: 1, limit: 1000 })
+
+  it('does not inherit the refusal, even within the minute', async () => {
+    let uid: string | undefined = 'free'
+    const gate = createChatQuotaGate(
+      async () => (uid === 'free' ? free : pro),
+      50,
+      60_000,
+      () => uid
+    )
+    expect(await gate.check()).toMatchObject({ blocked: true })
+    uid = 'pro'
+    expect(gate.checkSync()).toEqual({ blocked: false })
+    expect(await gate.check()).toEqual({ blocked: false })
+  })
+
+  it('does not get an answer that was asked for the previous one', async () => {
+    let uid: string | undefined = 'free'
+    let answer: (q: ChatUsageQuota) => void = () => {}
+    const gate = createChatQuotaGate(
+      () => new Promise<ChatUsageQuota>((resolve) => (answer = resolve)),
+      50,
+      60_000,
+      () => uid
+    )
+    const late = gate.sync()
+    uid = 'pro'
+    answer(free)
+    await late
+    expect(gate.checkSync()).toEqual({ blocked: false })
   })
 })
 

@@ -76,6 +76,7 @@ const gateMocks = vi.hoisted(() => ({
   check: vi.fn<() => Promise<QuotaVerdict>>().mockResolvedValue({
     blocked: false
   }),
+  recheck: vi.fn<() => Promise<QuotaVerdict>>().mockResolvedValue({ blocked: false }),
   recordQuery: vi.fn(),
   sync: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
   checkSync: vi.fn().mockReturnValue({ blocked: false }),

@@ -364,6 +364,15 @@ describe('chatQuotaView', () => {
     expect(view.resetAt).toBeNull()
     expect(chatQuotaView(q({ allowed: false, reset_at: 4102444800 })).resetAt).toBe(4102444800)
   })
+  it('names the return of Omi Pro itself when the server sends no pause text', () => {
+    const pro = { plan: 'Omi Pro', plan_type: 'unlimited_v2', allowed: false }
+    const text = "Chat is paused. You've used all the questions included in your plan this month."
+    expect(chatQuotaView(q({ ...pro, reset_at: Date.UTC(2027, 0, 1, 12) / 1000 }))).toMatchObject({
+      belowBarWarning: `${text} Chat is back on January 1.`,
+      resetAt: null
+    })
+    expect(chatQuotaView(q(pro)).belowBarWarning).toBe(`${text} Chat is back next month.`)
+  })
   it('picks the right below-bar caption', () => {
     expect(chatQuotaView(q({ percent: 85, allowed: true })).belowBarWarning).toBe(
       "You're close to your monthly limit."

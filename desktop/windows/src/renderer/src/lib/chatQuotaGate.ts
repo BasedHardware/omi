@@ -1,5 +1,6 @@
 import type { ChatUsageQuota } from './omiApi.generated'
 import { chatPauseText, fetchChatQuota } from './billing'
+import { auth } from './firebase'
 import type { ChatPauseText } from '../../../shared/types'
 
 // The bar's pre-send chat-quota gate — a port of macOS FloatingBarUsageLimiter
@@ -72,6 +73,8 @@ export type ChatQuotaGate = {
    *  snapshot yet ⇒ { blocked:false } (fail open, same posture as check()'s
    *  cold-start branch, minus the one sync it deliberately cannot afford here). */
   checkSync: () => QuotaVerdict
+  /** Verdict from a fresh read, for a send the server refused after check() let it go. */
+  recheck: () => Promise<QuotaVerdict>
   /** Count a query sent since the last server sync (call after a send goes out). */
   recordQuery: () => void
   /** Test/seam: apply a snapshot directly. */
@@ -115,8 +118,11 @@ export function isLimitReached(quota: ChatUsageQuota | null, optimisticDelta: nu
 export function createChatQuotaGate(
   fetchQuota: () => Promise<ChatUsageQuota> = fetchChatQuota,
   coldStartTimeoutMs: number = COLD_START_SYNC_TIMEOUT_MS,
-  minSyncIntervalMs: number = MIN_SYNC_INTERVAL_MS
+  minSyncIntervalMs: number = MIN_SYNC_INTERVAL_MS,
+  currentUid: () => string | undefined = () => auth.currentUser?.uid
 ): ChatQuotaGate {
+  // The account everything below belongs to.
+  let owner = currentUid()
   let quota: ChatUsageQuota | null = null
   let optimisticDelta = 0
   // Dedupe concurrent syncs (a reveal-refresh racing a cold-start send fetch).
@@ -125,7 +131,19 @@ export function createChatQuotaGate(
   // failing backend backs off too instead of being re-probed on every reveal.
   let lastSyncAt = 0
 
+  /** One account's limit says nothing about the next one signed in on this PC. */
+  const forgetPreviousAccount = (): void => {
+    const uid = currentUid()
+    if (uid === owner) return
+    owner = uid
+    quota = null
+    optimisticDelta = 0
+    lastSyncAt = 0
+    inFlight = null
+  }
+
   const applyQuota = (next: ChatUsageQuota): void => {
+    forgetPreviousAccount()
     quota = next
     optimisticDelta = 0
     // A snapshot handed in from elsewhere (e.g. a send response) is just as fresh as
@@ -134,6 +152,7 @@ export function createChatQuotaGate(
   }
 
   const sync = (): Promise<void> => {
+    forgetPreviousAccount()
     if (inFlight) return inFlight
     // One probe per interval, counted from the last ATTEMPT. The first probe of a
     // session is never throttled (lastSyncAt is 0), so check()'s cold start still gets
@@ -146,19 +165,24 @@ export function createChatQuotaGate(
     // on a missing snapshot by design, so the cost of waiting is bounded and known.
     if (Date.now() - lastSyncAt < minSyncIntervalMs) return Promise.resolve()
     lastSyncAt = Date.now()
-    inFlight = fetchQuota()
-      .then(applyQuota)
+    const reader = owner
+    const read = fetchQuota()
+      .then((next) => {
+        if (currentUid() === reader) applyQuota(next)
+      })
       .catch(() => {
         // Silent + fail-open: a quota probe must never surface an error or block
         // the user (same posture as maybeTriggerChatQuotaPopup in usageLimit.ts).
       })
       .finally(() => {
-        inFlight = null
+        if (inFlight === read) inFlight = null
       })
-    return inFlight
+    inFlight = read
+    return read
   }
 
   const verdict = (): QuotaVerdict => {
+    forgetPreviousAccount()
     if (!isLimitReached(quota, optimisticDelta)) return { blocked: false }
     return { blocked: true, message: limitMessage(quota), pause: chatPauseText(quota) }
   }
@@ -166,11 +190,18 @@ export function createChatQuotaGate(
   return {
     sync,
     applyQuota,
-    isLimitReached: () => isLimitReached(quota, optimisticDelta),
+    isLimitReached: () => verdict().blocked,
     recordQuery: () => {
+      forgetPreviousAccount()
       optimisticDelta += 1
     },
+    recheck: async () => {
+      lastSyncAt = 0
+      await withTimeout(sync(), coldStartTimeoutMs)
+      return verdict()
+    },
     check: async () => {
+      forgetPreviousAccount()
       // Cold start: force one sync so a user already over the cap can't get a free
       // send in before the first snapshot lands. A snapshot that refuses is read
       // again too, because nothing else refreshes it once sends stop: a person who

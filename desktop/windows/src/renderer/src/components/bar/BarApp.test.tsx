@@ -8,23 +8,30 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, cleanup, fireEvent, screen, act } from '@testing-library/react'
 import type { AgentPill } from './agentPills'
+import type { usePushToTalk as UsePushToTalk } from '../../hooks/usePushToTalk'
 
 // --- heavy / native-ish dependencies stubbed to inert shapes ------------------
 vi.mock('../orb/Orb', () => ({ Orb: () => <div data-testid="orb" /> }))
+type PttOptions = Parameters<typeof UsePushToTalk>[0]
+let pttOptions: PttOptions
 vi.mock('../../hooks/usePushToTalk', () => ({
-  usePushToTalk: () => ({
-    recording: false,
-    locked: false,
-    transcribing: false,
-    hint: null,
-    error: null,
-    analyserRef: { current: null },
-    onKeyDown: () => false,
-    onKeyUp: () => false,
-    beginHold: vi.fn(),
-    endHold: vi.fn(),
-    cancel: vi.fn()
-  })
+  usePushToTalk: (opts: PttOptions) => {
+    pttOptions = opts
+    return pttIdle
+  }
+}))
+const pttIdle = vi.hoisted(() => ({
+  recording: false,
+  locked: false,
+  transcribing: false,
+  hint: null,
+  error: null,
+  analyserRef: { current: null },
+  onKeyDown: () => false,
+  onKeyUp: () => false,
+  beginHold: vi.fn(),
+  endHold: vi.fn(),
+  cancel: vi.fn()
 }))
 vi.mock('../../hooks/useVoicePlaneSupervisor', () => ({
   useVoicePlaneSupervisor: () => ({ chip: null, noteCancel: vi.fn() })
@@ -157,6 +164,19 @@ async function enterConversation() {
   })
   expect(conversationInput()).toBeTruthy()
 }
+
+describe('push-to-talk refused at the chat limit', () => {
+  it('hands the pause text to the main window, which shows the popup', async () => {
+    await mountBar()
+    const pause = { title: 'Chat is paused', detail: 'Chat is back tomorrow.' }
+    pttOptions.onUsageLimitBlocked?.('Chat is paused. Chat is back tomorrow.', pause)
+    expect(window.omiBar.notifyUsageLimit).toHaveBeenCalledWith({
+      message: 'Chat is paused. Chat is back tomorrow.',
+      spoken: false,
+      pause
+    })
+  })
+})
 
 describe('BarApp reveal/expand view reset (peek-landing bug)', () => {
   it('collapse→expand lands on the hub composer, not the stale conversation', async () => {

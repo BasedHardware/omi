@@ -30,7 +30,7 @@ import { parseDoneMessage, type DoneMessage } from '../lib/messagesSse'
 import { speakText } from '../lib/voice/voiceController'
 import { isRealtimeAudible } from '../lib/voice/audibleOutputArbiter'
 import { withByokHeadersIfActive } from '../lib/byokKeys'
-import { friendlyChatError } from '../lib/chat/chatErrorCopy'
+import { friendlyChatError, mayBePlanLimit } from '../lib/chat/chatErrorCopy'
 import {
   CHAT_RATE_LIMIT_RETRIES,
   CHAT_BUSY_RETRY_INTERIM,
@@ -52,6 +52,16 @@ import { showUsageLimit } from '../lib/usageLimit'
 // Exported so UsageLimitTriggerHost can call sync() after each completed reply
 // to refresh the snapshot for the next send's check().
 export const mainChatQuotaGate: ChatQuotaGate = createChatQuotaGate()
+
+/** The line under a failed turn. At the top plan's limit it says when chat is back, because trying
+ *  again does not help. */
+async function failedTurnLine(raw: string): Promise<string> {
+  if (mayBePlanLimit(raw)) {
+    const verdict = await mainChatQuotaGate.recheck()
+    if (verdict.blocked && verdict.pause) return verdict.message
+  }
+  return friendlyChatError(raw)
+}
 
 export type ChatMsg = {
   id?: string
@@ -962,12 +972,12 @@ export function useChat(): UseChat {
         // invisible in logs/Sentry. The bubble stays friendly; the log stays raw.
         console.error('[chat] kernel turn failed:', result.error)
         errored = true
-        errorLine = friendlyChatError(result.error ?? '')
+        errorLine = await failedTurnLine(result.error ?? '')
       }
     } catch (e) {
       console.error('[chat] kernel turn threw:', e)
       errored = true
-      errorLine = friendlyChatError((e as Error).message)
+      errorLine = await failedTurnLine((e as Error).message)
     } finally {
       // A normal completion (before the deadline) cancels the watchdog. If the
       // watchdog already fired it bumped the generation, so the isCurrent() block

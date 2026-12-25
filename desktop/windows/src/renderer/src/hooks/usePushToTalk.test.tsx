@@ -238,7 +238,8 @@ describe('space gesture', () => {
 
 describe('pre-capture usage veto (macOS isBlockedByUsageLimit)', () => {
   it('OVER LIMIT: a hold is refused before the mic opens — no capture, no STT, popup raised once', async () => {
-    const checkUsageLimit = vi.fn(() => ({ blocked: true, message: 'over the cap' }))
+    const pause = { title: 'Chat is paused', detail: 'Chat is back tomorrow.' }
+    const checkUsageLimit = vi.fn(() => ({ blocked: true, message: 'over the cap', pause }))
     const onUsageLimitBlocked = vi.fn()
     const { result, onHoldStart, onCommit } = setup({ checkUsageLimit, onUsageLimitBlocked })
     pressSpace()
@@ -251,7 +252,7 @@ describe('pre-capture usage veto (macOS isBlockedByUsageLimit)', () => {
     // Popup raised exactly once, with the limit line; barge-in suppressed (a
     // blocked hold must not cut off a playing reply); nothing is ever committed.
     expect(onUsageLimitBlocked).toHaveBeenCalledTimes(1)
-    expect(onUsageLimitBlocked).toHaveBeenCalledWith('over the cap', undefined)
+    expect(onUsageLimitBlocked).toHaveBeenCalledWith('over the cap', pause)
     expect(onHoldStart).not.toHaveBeenCalled()
     // Release does nothing — there was no hold to finalize (no second popup at send).
     releaseSpace()

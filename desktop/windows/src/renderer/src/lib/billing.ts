@@ -267,15 +267,27 @@ function formatUsageValue(quota: ChatUsageQuota): string {
   return `${Math.round(quota.used ?? 0)} / ${limit}`
 }
 
-/** Derive the chat-usage card view model. `isOveragePlan` picks the overage
- *  variant of the limit-reached caption. */
-/** The server's pause text, or undefined while there is a higher plan to offer. */
+/** What the top plan reads at its limit, or undefined while there is a higher plan to offer. The
+ *  caller decides whether the limit is reached. The words are the server's; ours stand in when this
+ *  PC counts to the limit before the server has said so (same text as Mac's `topPlanPause`). */
 export function chatPauseText(quota: ChatUsageQuota | null): ChatPauseText | undefined {
   const pause = quota?.chat_at_cap
-  if (!pause || pause.upgrade_label) return undefined
-  return { title: pause.title, detail: `${pause.body} ${pause.reset_line}` }
+  if (pause) {
+    if (pause.upgrade_label) return undefined
+    return { title: pause.title, detail: `${pause.body} ${pause.reset_line}` }
+  }
+  if (quota?.plan_type !== 'unlimited_v2') return undefined
+  const back = quota.reset_at
+    ? `on ${new Date(quota.reset_at * 1000).toLocaleDateString('en-US', { month: 'long', day: 'numeric' })}`
+    : 'next month'
+  return {
+    title: 'Chat is paused',
+    detail: `You've used all the questions included in your plan this month. Chat is back ${back}.`
+  }
 }
 
+/** Derive the chat-usage card view model. `isOveragePlan` picks the overage
+ *  variant of the limit-reached caption. */
 export function chatQuotaView(quota: ChatUsageQuota, isOveragePlan = false): QuotaView {
   const percent = quota.percent ?? 0
   const allowed = quota.allowed ?? true
