@@ -101,6 +101,7 @@ def conversation_cards_page_core(
     """
     start_dt, end_dt = _utc_search_window(start_dt, end_dt)
     valid_categories = list(categories or [])
+    marker_timeout_options = {'marker_timeout_limit': marker_timeout_limit} if marker_timeout_limit is not None else {}
     filters = _card_page_filters(start_dt, end_dt, valid_categories, hide_home=hide_home, kind=kind)
     after = None
     if cursor_token is not None:
@@ -123,7 +124,7 @@ def conversation_cards_page_core(
                 categories=valid_categories,
                 extra_field_paths=extra_field_paths,
                 **({'budget': budget} if budget is not None else {}),
-                marker_timeout_limit=marker_timeout_limit,
+                **marker_timeout_options,
                 **_listing_options(hide_home, kind),
             )
         except FailedPrecondition as e:
@@ -158,7 +159,7 @@ def conversation_cards_page_core(
             categories=valid_categories,
             extra_field_paths=extra_field_paths,
             **({'budget': budget} if budget is not None else {}),
-            marker_timeout_limit=marker_timeout_limit,
+            **marker_timeout_options,
             **_listing_options(hide_home, kind),
         )
     except FailedPrecondition as e:
