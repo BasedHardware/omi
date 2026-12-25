@@ -212,3 +212,11 @@ def test_proofs_about_the_whole_record_read_all_of_it(world, monkeypatch, proof)
     wal = [('w.bin', 0, [])]
     pd.verdict([], UID, CID, 'omi', 'd', object(), budget, True, {'slices': [{}]}, files=wal, **proof)
     assert asked == [None]
+
+
+@pytest.mark.parametrize('damaged,state', [(0, 'matched'), (62, 'check_failed'), (74, 'check_failed')])
+def test_only_a_damaged_pack_near_the_file_stops_the_proof(world, damaged, state):
+    world.record()
+    manifest = world.archive.blobs[f'audio-outbox/{UID}/{CID}/pack{damaged:06.1f}/manifest.json']
+    manifest.data = b' ' + manifest.data[1:]
+    assert world.upload((60, sound(60, 66))).state == state
