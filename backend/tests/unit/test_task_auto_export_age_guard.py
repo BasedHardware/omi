@@ -72,7 +72,7 @@ def writer(monkeypatch):
         return ['t1']
 
     monkeypatch.setattr(w.action_items_db, 'create_action_items_batch', create)
-    monkeypatch.setattr(w, 'begin_replacement', lambda uid, cid, items, replaced: items)
+    monkeypatch.setattr(w, 'begin_replacement', lambda uid, cid, items, *args: (items, set()))
     monkeypatch.setattr(w.action_items_db, 'delete_action_items_for_conversation', MagicMock())
     monkeypatch.setattr(w.action_items_db, 'get_action_items_by_conversation', lambda uid, cid, **kw: [])
     monkeypatch.setattr(

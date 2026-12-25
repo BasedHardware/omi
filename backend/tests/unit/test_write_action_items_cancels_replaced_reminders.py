@@ -53,7 +53,7 @@ def writer(monkeypatch):
     monkeypatch.setattr(process_conversation.conversation_capture, "canonical_conversation_fields", lambda *a, **k: {})
     monkeypatch.setattr(process_conversation, "delete_action_item_vectors_batch", MagicMock())
     monkeypatch.setattr(process_conversation, "upsert_action_item_vectors_batch", MagicMock())
-    monkeypatch.setattr(process_conversation, "begin_replacement", lambda uid, cid, items, replaced: items)
+    monkeypatch.setattr(process_conversation, "begin_replacement", lambda uid, cid, items, *args: (items, set()))
     monkeypatch.setattr(process_conversation, "emit_product_event", MagicMock())
     monkeypatch.setattr(process_conversation, "send_action_item_data_message", MagicMock())
     monkeypatch.setattr(process_conversation, "submit_with_context", MagicMock())

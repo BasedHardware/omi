@@ -107,3 +107,27 @@ def test_later_notes_do_not_repeat_a_task_a_person_deleted_or_reworded(user, mon
         notes(trigger)
         rows = [row.to_dict() for row in user.collection('action_items').stream()]
         assert sorted(row['description'] for row in rows) == sorted(left)
+
+
+@pytest.mark.parametrize('change', ['finished', 'deleted'])
+def test_new_notes_respect_a_change_made_after_they_listed_the_tasks(user, monkeypatch, change):
+    monkeypatch.setattr(process_conversation, '_deliver_written_action_items', lambda *args: None)
+    monkeypatch.setattr(process_conversation, 'delete_action_item_vectors_batch', lambda *args: None)
+    user.collection('conversations').document('c').set({'id': 'c'})
+    task = {'description': 'Buy paint', 'completed': False, 'conversation_id': 'c', 'source': 'conversation'}
+    [paint] = action_items.create_action_items_batch(user.id, [task])
+    listed = action_items.get_action_items_by_conversation
+
+    def list_then_change(*args, **kwargs):
+        rows = listed(*args, **kwargs)
+        if change == 'finished':
+            action_items.update_action_item(user.id, paint, {'completed': True})
+        else:
+            action_items.delete_action_item(user.id, paint)
+        return rows
+
+    monkeypatch.setattr(action_items, 'get_action_items_by_conversation', list_then_change)
+    monkeypatch.setattr(process_conversation, 'action_items_for_write', lambda *args: [dict(task)])
+    process_conversation._write_action_items(user.id, SimpleNamespace(id='c'), ProcessingTrigger.USER_REPROCESS)
+    rows = [(row.id, row.get('completed')) for row in user.collection('action_items').stream()]
+    assert rows == ([(paint, True)] if change == 'finished' else [])

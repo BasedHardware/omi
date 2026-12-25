@@ -8,7 +8,7 @@ stale work. Any error aborts; callers must not fall through to destructive repla
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Callable
 
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
@@ -125,27 +125,43 @@ def reconcile(
     return result
 
 
-def begin_replacement(uid: str, conversation_id: str, items: list[dict], replaced_ids: set[str]) -> list[dict]:
-    """The items to write once the ``replaced_ids`` are gone: all but those that a person deleted or reworded.
+def begin_replacement(
+    uid: str,
+    conversation_id: str,
+    items: list[dict],
+    replaced_ids: set[str],
+    persons_tasks: Callable[[list[dict]], list[Any]],
+) -> tuple[list[dict], set[str]]:
+    """Delete the replaced tasks. Returns the items to write, and the tasks that a person took over meanwhile.
 
-    The replaced tasks leave the receipt before they are deleted, so that a rewrite that dies halfway does not
-    look like a person who deleted them.
+    Those stay, and no item says them again, nor any task that a person deleted or reworded before. The replaced
+    tasks leave the receipt with their rows: a rewrite that dies halfway must not look like a person's deletion.
     """
     client = get_firestore_client()
-    ref = client.collection('users').document(uid).collection('conversations').document(conversation_id)
+    user = client.collection('users').document(uid)
+    ref = user.collection('conversations').document(conversation_id)
 
     @firestore.transactional
     def commit(transaction):
         receipt = (typed_doc(ref.get(field_paths=[RECEIPT], transaction=transaction)) or {}).get(RECEIPT) or {}
+        rows = {}
+        for task_id in replaced_ids:
+            snapshot = user.collection('action_items').document(task_id).get(transaction=transaction)
+            rows[task_id] = typed_doc(snapshot) if snapshot.exists else None
+        taken = {task_id for task_id, row in rows.items() if row is None or persons_tasks([row])}
         keys, left = receipt.get('keys') or {}, {}
         for identity, task_ids in keys.items():
-            if kept := [task_id for task_id in task_ids if task_id not in replaced_ids]:
+            if kept := [task_id for task_id in task_ids if task_id not in replaced_ids or task_id in taken]:
                 left[identity] = kept
         if left != keys:
             transaction.update(ref, {RECEIPT: {**receipt, 'keys': left}})
-        return [item for item in items if key(item.get('description')) not in left]
+        for task_id in replaced_ids - taken:
+            transaction.delete(user.collection('action_items').document(task_id))
+        said = {*left, *(key((rows[task_id] or {}).get('description')) for task_id in taken)}
+        return [item for item in items if key(item.get('description')) not in said], taken
 
-    return run_transactional(client, commit)
+    with fenced_action_item_commit(uid):
+        return run_transactional(client, commit)
 
 
 def claim_delivery(uid: str, conversation_id: str, task_ids: list[str], *, firestore_client: Any = None) -> list[dict]:

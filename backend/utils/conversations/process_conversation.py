@@ -2323,7 +2323,8 @@ def _write_action_items(
             if item.get('completed'):  # The new notes list it as open.
                 action_items_db.mirror_completion_to_conversation(uid, item['id'], True, item)
     replaced_ids = {item['id'] for item in old_items}
-    action_items_data = begin_replacement(uid, conversation.id, action_items_data, replaced_ids)
+    action_items_data, taken = begin_replacement(uid, conversation.id, action_items_data, replaced_ids, persons_tasks)
+    old_items = [item for item in old_items if item['id'] not in taken]
     # A task that survives re-extraction keeps its id and export marker (no re-send).
     identity = plan_replacement(conversation.id, action_items_data, old_items, trigger)
     old_ids = [item['id'] for item in old_items]
