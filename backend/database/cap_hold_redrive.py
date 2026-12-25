@@ -63,6 +63,11 @@ def discover(kind: str, *, limit: int | None = None):
     return rows
 
 
+def resume_after(kind: str, path: str) -> None:
+    """A sweep that ran out of time continues after the last row it visited."""
+    get_firestore_client().collection('cap_hold_redrive').document(kind).set({'after': path}, timeout=10)
+
+
 def choices_cursor(firestore_client=None) -> str | None:
     """Where the paid-first choices probe resumes. Module-level so the read probe
     attributes the get to this function rather than to a comprehension."""

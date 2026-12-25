@@ -127,7 +127,7 @@ created after cutoff remains excluded. Waiting-choice users are never processed.
 
 Each of three independent discovery streams (choices, staging/sealing, cleanup)
 reads a bounded page per sweep, ordered by full document name with a durable
-keyset cursor. Staging/sealing and cleanup stay at five rows; the choices page is
+keyset cursor. Staging/sealing stays at five rows and cleanup reads 50; the choices page is
 `CAP_HOLD_REDRIVE_CHOICES_PAGE` (default and ceiling 8) while
 `CAP_HOLD_REDRIVE_PARALLEL_DRAIN_ENABLED` is on (default), and five when it is
 off — the legacy drain shape. The eight-owner bound uses half of the shared

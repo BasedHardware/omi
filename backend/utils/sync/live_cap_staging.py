@@ -20,10 +20,9 @@ from database._client import (
     get_data_plane_firestore_client as get_firestore_client,
     is_retryable_firestore_transaction_error,
 )
-from database.legal_holds import external_write_fence
+from database.legal_holds import LegalHoldActive, external_write_fence
 from utils.encryption import encrypt
 from utils.observability.held_content import record_publication_retry, record_staging_cleanup_deferred
-from utils.observability.reasons import TemporaryFileReason
 from utils.other.storage import owner_storage_write_gate, uses_real_gcs_bucket
 from utils.other.temporary_files import erase_version, kept_reason
 from utils.sync import cap_hold, live_cap_journal
@@ -416,8 +415,8 @@ def _drop_unpublished_targets(
             _erase_staged(uid, target, deadline)
 
 
-def cleanup(uid: str, ref: Any, seconds: float = CLEANUP_SECONDS) -> TemporaryFileReason | None:
-    """Erase what a sealed row no longer needs. Returns why it stopped early, or None."""
+def cleanup(uid: str, ref: Any, seconds: float = CLEANUP_SECONDS) -> bool:
+    """Erase what a sealed row no longer needs. Returns whether the account is on hold, which refuses all its rows."""
     bucket = cap_hold.get_private_cloud_sync_bucket()
     rpc_deadline.bind_firestore_client(get_firestore_client())
     rpc_deadline.bind_storage_client(getattr(bucket, 'client', None))
@@ -427,13 +426,12 @@ def cleanup(uid: str, ref: Any, seconds: float = CLEANUP_SECONDS) -> TemporaryFi
             row = ref.get(timeout=10).to_dict() or {}
             if row.get('staging_cleanup') and row.get('state') not in {'staging', 'sealing'}:
                 _cleanup(uid, ref, row, bucket, deadline)
-        return None
+        return False
     except Exception as error:
         # Publication already committed. Leave staging_cleanup set for the rotating sweep.
-        reason = kept_reason(error)
-        record_staging_cleanup_deferred(reason)
+        record_staging_cleanup_deferred(kept_reason(error))
         logger.warning('event=stt_cap_live_held outcome=cleanup_deferred exception_type=%s', type(error).__name__)
-        return reason
+        return isinstance(error, LegalHoldActive)
 
 
 def _cleanup(uid: str, ref: Any, row: dict, bucket: Any, deadline: float) -> None:
@@ -485,6 +483,7 @@ def seal(uid: str, identity: str, *, expired_only: bool = False) -> bool:
     client = get_firestore_client()
     ref = cap_hold.holds(uid).document(identity)
     bucket = cap_hold.get_private_cloud_sync_bucket()
+    cleanup_seconds = CLEANUP_SECONDS if expired_only else LIVE_CLEANUP_SECONDS
 
     @firestore.transactional
     def freeze(tx: Any):
@@ -501,7 +500,7 @@ def seal(uid: str, identity: str, *, expired_only: bool = False) -> bool:
 
     try:
         if not commit_publication(client, freeze):
-            cleanup(uid, ref)
+            cleanup(uid, ref, cleanup_seconds)
             return False
     except live_cap_journal.PendingFragment as pending:
         live_cap_journal.restore(uid, identity, pending.row, append)
@@ -622,7 +621,7 @@ def seal(uid: str, identity: str, *, expired_only: bool = False) -> bool:
         result = commit_publication(client, commit)
     except Exception as error:
         return _leave_for_redrive(error, ref)
-    cleanup(uid, ref, CLEANUP_SECONDS if expired_only else LIVE_CLEANUP_SECONDS)
+    cleanup(uid, ref, cleanup_seconds)
     return result
 
 
