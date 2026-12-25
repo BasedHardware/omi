@@ -40,39 +40,43 @@ def _aware(value):
 def scan(client, since, uid_filter=None):
     """Yield (uid, conversation_id, state) for every tombstone at or after ``since``.
 
-    ``state`` is ``live`` (document still visible), ``soft_deleted`` (document
-    kept with ``deleted: true``), or ``gone``. Reads only; one unfiltered
+    ``state`` is ``live`` (document not flagged), ``erase_owed`` (flagged by
+    ``hide_deleted_conversations.py``; its content still has to be erased),
+    ``soft_deleted`` (kept with ``deleted: true`` for another reason), or
+    ``gone``. Reads only; one unfiltered
     collection-group stream plus batched point reads of the conversations.
     """
     pending = []
 
     def flush():
         refs = [
-            client.collection('users').document(uid).collection('conversations').document(cid) for uid, cid in pending
+            client.collection('users').document(uid).collection('conversations').document(cid)
+            for uid, cid, _owed in pending
         ]
         found = {snap.reference.path: snap for snap in client.get_all(refs, field_paths=['deleted'])}
-        for (uid, cid), ref in zip(pending, refs):
+        for (uid, cid, owed), ref in zip(pending, refs):
             snapshot = found.get(ref.path)
             if snapshot is None or not snapshot.exists:
                 state = 'gone'
             elif (snapshot.to_dict() or {}).get('deleted'):
-                state = 'soft_deleted'
+                state = 'erase_owed' if owed else 'soft_deleted'
             else:
                 state = 'live'
             yield uid, cid, state
         pending.clear()
 
-    for tombstone in client.collection_group(TOMBSTONES).select(['deleted_at']).stream():
+    for tombstone in client.collection_group(TOMBSTONES).select(['deleted_at', 'erase_owed']).stream():
         owner = tombstone.reference.parent.parent
         if owner is None:
             continue
         uid = owner.id
         if uid_filter and uid != uid_filter:
             continue
-        deleted_at = _aware((tombstone.to_dict() or {}).get('deleted_at'))
+        marker = tombstone.to_dict() or {}
+        deleted_at = _aware(marker.get('deleted_at'))
         if deleted_at is None or deleted_at < since:
             continue
-        pending.append((uid, tombstone.id))
+        pending.append((uid, tombstone.id, marker.get('erase_owed') is True))
         if len(pending) >= _GET_ALL_CHUNK:
             yield from flush()
     if pending:

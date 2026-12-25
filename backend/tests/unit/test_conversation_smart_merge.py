@@ -17,6 +17,7 @@ from database import conversation_quiet_checks as quiet_checks
 from google.cloud import firestore
 from database import conversation_finalization_jobs as jobs_db
 from database import capture_groups as capture_groups_db
+from database import conversation_tombstones
 from database import conversations as conversations_db
 from database import smart_merge as smart_merge_db
 from database import sync_bridges, action_item_refresh as refresh_db
@@ -497,6 +498,47 @@ def test_user_deleting_the_new_conversation_mid_merge_wins(world):
     world.on_ask = lambda: world.raw('n').update(deleted=True)
     assert world.finish('n') is False
     assert 'sync_merged_into' not in world.raw('n') and 'smart_merge' not in world.raw('p')
+
+
+def _delete(world, cid, *, flag=True):
+    world.store.rows[('users', UID, 'deleted_conversations', cid)] = {'conversation_id': cid}
+    if flag:
+        world.raw(cid)['deleted'] = True
+
+
+def _delete_for_real(world, cid):
+    world.monkeypatch.setattr(conversation_tombstones, 'db', world.store)
+    world.monkeypatch.setattr('database.from_segments_chunks.purge_chunks', lambda *args, **kwargs: None)
+    world.monkeypatch.setattr('database.batch_pipeline_purge.purge_batch_owner', lambda *args, **kwargs: None)
+    conversation_tombstones.record_deletion(UID, cid)
+
+
+@pytest.mark.parametrize('when', ['before', 'while_deciding'])
+@pytest.mark.parametrize('deleted, kept', [('n', 'p'), ('p', 'n')], ids=['newer_deleted', 'older_deleted'])
+@pytest.mark.parametrize(
+    'delete',
+    [_delete_for_real, _delete, lambda world, cid: _delete(world, cid, flag=False)],
+    ids=['recorded_delete', 'record_and_flag', 'record_only'],
+)
+def test_a_deleted_neighbour_leaves_the_kept_conversation_as_it_was(world, delete, deleted, kept, when):
+    world.add('p', 0, 10)
+    world.add('n', 15, 10)
+    world.jev_answers = [0.99]
+    before, segments = deepcopy(world.raw(kept)), world.transcript(kept)
+    if when == 'before':
+        delete(world, deleted)
+    else:
+        world.on_ask = lambda: delete(world, deleted)
+
+    assert world.finish('n') is False
+
+    after = deepcopy(world.raw(kept))
+    after.pop('smart_merge_decision', None)  # the kept newer row stores the decision not to merge
+    assert after == before and world.transcript(kept) == segments
+    assert not after.get('deleted') and after['discarded'] is False
+    assert not any(f' {deleted} ' in segment['text'] for segment in world.transcript(kept))
+    assert 'sync_merged_into' not in world.raw(deleted) and 'smart_merge' not in world.raw(deleted)
+    assert world.processed == [] and world.copied == [] and world.vectors == []
 
 
 def test_two_neighbours_racing_for_the_same_row_leave_the_loser_separate(world):

@@ -11,10 +11,11 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 from fastapi.testclient import TestClient
+from google.api_core.exceptions import InvalidArgument
 from google.cloud import firestore
 import pytest
 
-from database import conversation_batch_purge_jobs, conversation_tombstones, legal_holds
+from database import conversation_batch_purge_jobs, conversation_tombstones, legal_holds, review_overlay_merge
 from database import session_audio_purge_jobs as jobs
 from database.privacy_check_metrics import SESSION_AUDIO_PURGE_PASSES
 from routers import users as users_router
@@ -307,15 +308,17 @@ def test_the_delete_request_owes_the_later_erasures_of_a_conversation_and_its_so
     monkeypatch.setattr(
         route.routes, 'delete_conversation_and_frame_evidence', lambda _uid, cid: _row(plane, cid).delete()
     )
-    _row(plane, CID).set({'id': CID, 'status': 'completed', 'sync_merged_from': ['source']})
+    _row(plane, 'source').set({'id': 'source', 'deleted': True, 'sync_merged_into': CID})
+    _row(plane, CID).set({'id': CID, 'status': 'completed', 'sync_merged_from': ['source', 'lost']})
     with TestClient(route.app) as client:
         assert client.delete(f'/v1/conversations/{CID}?cascade={cascade}').status_code == 204
         job, row = _the_owed_row(plane)
         assert row['conversation_ids'] == ['source', CID]
+        mark = plane.client.document(f'users/{plane.uid}/deleted_conversations/{CID}')
+        assert mark.get().to_dict()[jobs.UNRESOLVED_SOURCES] == ['lost']
         assert client.delete(f'/v1/conversations/{CID}?cascade={cascade}').status_code == 204
     assert _the_owed_row(plane) == (job, row)
     # The delete of the merged source itself adds nothing: it is on the list above.
-    _row(plane, 'source').set({'id': 'source', 'deleted': True, 'sync_merged_into': CID})
     with deletion_batch_purge.deferred_batch_purges(plane.uid):
         conversation_tombstones.record_deletion(plane.uid, 'source')
     _row(plane, 'source').delete()
@@ -323,6 +326,32 @@ def test_the_delete_request_owes_the_later_erasures_of_a_conversation_and_its_so
     late = [_store(plane, bucket, cid) for cid in ('source', CID)]
     _due(plane, job, age=jobs.PASSES[-1])
     assert '"erased"' in _pass(sent)[0][1] and not any(blob.exists() for blob in late)
+
+
+def test_a_delete_of_a_full_row_hides_it_and_writes_down_the_source_it_cannot_place(plane, bucket, sent, monkeypatch):
+    # The emulator words this refusal differently from Firestore.
+    monkeypatch.setattr('database._client._DOCUMENT_SIZE_LIMIT_MARKER', 'maximum entity size')
+    _row(plane, 'source').set({'id': 'source', 'deleted': True, 'sync_merged_into': CID})
+    row = {'id': CID, 'structured': {'title': 'synthetic'}, 'transcript_segments': [{'text': 'synthetic'}]}
+    row.update({'sync_merged_from': ['source', 'lost'], 'right': 'x' * (500 << 10)})
+    low, high = 500 << 10, 600 << 10
+    while low + 1 < high:  # to the last byte, so that the row has no room for the flag
+        middle = (low + high) // 2
+        try:
+            _row(plane, CID).set({**row, 'left': 'x' * middle})
+            low = middle
+        except InvalidArgument:
+            high = middle
+    _row(plane, CID).set({**row, 'left': 'x' * low})
+    mark, marks = plane.client.document(f'users/{plane.uid}/deleted_conversations/{CID}'), []
+    for _repeat in range(2):
+        with deletion_batch_purge.deferred_batch_purges(plane.uid):
+            conversation_tombstones.record_deletion(plane.uid, CID, expected_exists=True)
+        marks.append(mark.get().to_dict())
+        assert _the_owed_row(plane)[1]['conversation_ids'] == ['source', CID]
+    hidden = _row(plane, CID).get().to_dict()
+    assert hidden['deleted'] is True and not {'structured', 'transcript_segments'} & hidden.keys()
+    assert marks[0] == marks[1] and marks[0][jobs.UNRESOLVED_SOURCES] == ['lost'] and marks[0]['deleted_at']
 
 
 def test_a_v3_delete_owes_one_row_for_the_card_and_its_recording(plane, route, bucket, sent, monkeypatch):
@@ -458,6 +487,7 @@ def test_a_merged_source_that_exists_again_keeps_its_audio(plane, bucket, sent, 
 def test_a_merge_keeps_the_sources_a_delete_of_the_same_conversation_already_listed(plane, bucket, sent, merge):
     """The owner deletes a source while it merges. Both write the same obligation."""
     _merging(plane, bucket, sync_merged_from=['donor'])
+    _row(plane, 'donor').set({'id': 'donor', 'deleted': True, 'sync_merged_into': CID})
     with deletion_batch_purge.deferred_batch_purges(plane.uid):
         conversation_tombstones.record_deletion(plane.uid, CID)
     job, row = _the_owed_row(plane)
@@ -465,6 +495,20 @@ def test_a_merge_keeps_the_sources_a_delete_of_the_same_conversation_already_lis
     merge._delete_document(plane.uid, CID, 'merged')
     again, row = _the_owed_row(plane)
     assert again == job and row['conversation_ids'] == ['donor', CID]
+
+
+def test_a_source_a_merge_cannot_place_ends_on_the_deletion_mark_of_the_merged_conversation(plane, bucket, sent, merge):
+    _merging(plane, bucket, sync_merged_from=['lost'])
+    lost = _store(plane, bucket, 'lost')
+    assert review_overlay_merge.transfer(plane.uid, [CID], 'merged', firestore_client=plane.client)
+    assert _row(plane, 'merged').get().to_dict()[jobs.UNRESOLVED_SOURCES] == ['lost']
+    merge.delete_merged_source(plane.uid, CID, 'merged')
+    assert _the_owed_row(plane)[1]['conversation_ids'] == [CID]
+    with deletion_batch_purge.deferred_batch_purges(plane.uid):
+        for _repeat in range(2):
+            conversation_tombstones.record_deletion(plane.uid, 'merged')
+    mark = plane.client.document(f'users/{plane.uid}/deleted_conversations/merged').get().to_dict()
+    assert mark[jobs.UNRESOLVED_SOURCES] == ['lost'] and mark['deleted_at'] and lost.exists()
 
 
 def test_a_copy_into_a_rolled_back_merge_target_goes_and_the_sources_keep_theirs(plane, bucket, sent, merge):
@@ -499,13 +543,16 @@ def test_a_merge_owes_nothing_where_no_purge_task_is_dispatched(plane, bucket, m
 
 def test_a_delete_retried_after_the_rows_are_gone_still_owes_every_source_at_the_first_clocks(plane, bucket, sent):
     _row(plane, CID).set({'id': CID, 'status': 'completed', 'sync_merged_from': ['b', 'z']})
+    for source in ('b', 'z'):
+        _row(plane, source).set({'id': source, 'deleted': True, 'sync_merged_into': CID})
     with deletion_batch_purge.deferred_batch_purges(plane.uid):
         conversation_tombstones.record_deletion(plane.uid, CID, expected_exists=True)
     job, _ = _the_owed_row(plane)
     _owed(plane, job).update({'generation': 4})
     owed = _the_owed_row(plane)
     assert owed[1]['conversation_ids'] == ['b', 'z', CID]
-    _row(plane, CID).delete()
+    for cid in ('b', 'z', CID):
+        _row(plane, cid).delete()
     with deletion_batch_purge.deferred_batch_purges(plane.uid):
         conversation_tombstones.record_deletion(plane.uid, CID)
     assert _the_owed_row(plane) == owed
