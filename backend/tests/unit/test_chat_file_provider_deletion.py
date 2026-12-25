@@ -130,14 +130,13 @@ def test_account_wipe_stops_at_its_time_budget_and_the_next_attempt_goes_on(worl
 
 
 def test_account_wipe_renews_its_claim_on_the_way_and_stops_when_it_is_lost(world, monkeypatch):
-    clock = iter([0.0, 0.0, 29.0, 31.0, 40.0, 62.0])
+    clock = iter([0.0, 0.0, 29.0, 31.0, 40.0, 0.0, 31.0])
     monkeypatch.setattr(chat_file, 'time', SimpleNamespace(monotonic=lambda: next(clock)))
     renewed = []
     assert chat_file.delete_all_chat_files(UID, keep_claim=lambda: renewed.append(len(world.provider.calls))) == 0
     assert renewed == [2]
 
     world.record[:] = ['file-late']
-    monkeypatch.setattr(chat_file, 'time', SimpleNamespace(monotonic=iter([0.0, 31.0]).__next__))
 
     def lost():
         raise RuntimeError('claim lost')
