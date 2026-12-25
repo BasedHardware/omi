@@ -2,8 +2,10 @@ from utils.generated_compute import require_generated_compute, generated_compute
 import base64
 from io import BytesIO
 import logging
+import math
 import mimetypes
 import re
+import time
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, NoReturn, Optional, Protocol, Sequence, Tuple, Union, cast
@@ -132,15 +134,20 @@ def delete_chat_session_files(uid: str, session_id: str, file_ids: Sequence[str]
     delete_chat_files(uid, chat_db.get_chat_files(uid, list(file_ids)))
 
 
+# The wipe task's dispatch deadline is 1500 s (cloud_tasks.DISPATCH_DEADLINE_SECONDS).
+_ACCOUNT_WIPE_BUDGET_SECONDS = 600.0
+
+
 def delete_all_chat_files(uid: str) -> int:
     """Account wipe step. Returns how many files are still at the provider.
 
     Their ids move to the deletion record, because the rest of the wipe removes the
     rows. The wipe is not complete until that list is empty, and each retry works on it.
+    An attempt spends a bounded time here, so the rest of the wipe fits its task deadline.
     """
     pending = users_db.get_pending_chat_provider_files(uid)
     file_ids = list(dict.fromkeys([*pending, *_openai_file_ids(chat_db.get_chat_files(uid))]))
-    left = FileChatTool.cleanup(file_ids)
+    left = FileChatTool.cleanup(file_ids, budget_seconds=_ACCOUNT_WIPE_BUDGET_SECONDS)
     if left != pending:
         users_db.set_pending_chat_provider_files(uid, left)
     return len(left)
@@ -654,14 +661,18 @@ class FileChatTool:
         )
 
     @staticmethod
-    def cleanup(file_ids: Sequence[str]) -> List[str]:
+    def cleanup(file_ids: Sequence[str], budget_seconds: float = math.inf) -> List[str]:
         """Delete files at OpenAI and return the ids still there. A file it no longer has counts as deleted.
 
         A refusal is about one file. Any other failure (no key, no connection, an outage)
         would meet every file, so the rest wait for the next attempt instead of timing out in turn.
+        So do the files not reached within ``budget_seconds``.
         """
         left: List[str] = []
+        started_at = time.monotonic()
         for position, file_id in enumerate(file_ids):
+            if time.monotonic() - started_at >= budget_seconds:
+                return left + list(file_ids[position:])
             try:
                 openai.files.delete(file_id, timeout=30.0)
             except openai.NotFoundError:

@@ -113,6 +113,18 @@ def test_account_wipe_passes_a_refused_file_and_can_be_repeated(world):
         assert world.record == ['file-strip'] and world.provider.files == {'file-strip'}
 
 
+def test_account_wipe_stops_at_its_time_budget_and_the_next_attempt_goes_on(world, monkeypatch):
+    clock = iter([0.0, 0.0, chat_file._ACCOUNT_WIPE_BUDGET_SECONDS])
+    monkeypatch.setattr(chat_file, 'time', SimpleNamespace(monotonic=lambda: next(clock)))
+    assert chat_file.delete_all_chat_files(UID) == 3
+    assert len(world.provider.calls) == 1 and set(world.record) == world.provider.files
+
+    world.rows.clear()
+    monkeypatch.setattr(chat_file, 'time', SimpleNamespace(monotonic=lambda: 0.0))
+    assert chat_file.delete_all_chat_files(UID) == 0
+    assert world.record == [] and world.provider.files == set()
+
+
 def test_the_deletion_record_keeps_the_list_until_it_is_empty(monkeypatch):
     store = setup_fake_firestore()
     monkeypatch.setattr(users_db, 'account_deletion_firestore_client', lambda: store)
