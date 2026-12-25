@@ -758,12 +758,14 @@ the status: at launch, at sign-in and after a restore):
 |---|---|
 | Active: no deletion, or a cancelled one | Takes the account off the list, and ends the in-memory fences and the pendant journal's tombstone |
 | The deletion stands | Erases the account's audio, as at launch for an account that is not signed in |
-| `billing_failed`: the account works, and its deletion may still finish | Nothing. The recordings and the list stay |
+| `billing_failed`: the account works, and its deletion may still finish | Nothing. The list stays, and the recordings too while the account is signed in |
 | No answer, an older server, or a value the app does not know | Nothing. The recordings and the list stay |
 
 A deletion this phone began and did not finish is still finished at the next launch
-(`unfinishedAccountDeletionUid`). A listed account that signs out before any answer is erased at the
-next launch. Guard: `test/services/wals/restored_account_recordings_test.dart`.
+(`unfinishedAccountDeletionUid`), whatever the server answers until it says active. An answer the app only
+assumed offline is kept until the status is read again. A listed account that signs out, or whose session ends,
+before an active answer is erased at the next launch. Guard:
+`test/services/wals/restored_account_recordings_test.dart`.
 
 Unreadable, invalid, changed or unresolved index, journal, preference or consent
 sources prevent adoption. Wrong-typed or quarantined

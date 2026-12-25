@@ -2,15 +2,18 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:omi/app_globals.dart';
 import 'package:omi/backend/http/api/account_deletion.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/providers/auth_provider.dart';
+import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/services/on_device/held_replay_queue.dart';
 import 'package:omi/services/pendant_journal/runtime.dart';
 import 'package:omi/services/pendant_journal/store.dart';
@@ -20,8 +23,10 @@ import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/mobile_batch_buffer.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
+import 'package:omi/utils/auth/finish_account_deletion.dart';
 import 'package:omi/utils/auth/settle_deleted_account.dart';
 import 'package:omi/utils/wal_file_manager.dart';
+import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _Listener implements IWalSyncListener {
@@ -41,6 +46,30 @@ class _User implements User {
 class _Auth implements FirebaseAuth {
   @override
   User? get currentUser => _User();
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Phone implements LocalWalSync {
+  @override
+  void accountRestored(String uid) {}
+  @override
+  Future<int> purgeAccountWals(String uid) async => 0;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Capture extends ChangeNotifier implements CaptureProvider {
+  final restored = <String>[];
+  @override
+  void accountRestored(String uid) => restored.add(uid);
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _LeftScreen implements BuildContext {
+  @override
+  bool get mounted => false;
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -249,22 +278,77 @@ void main() {
     await HeldReplayQueue.open(_owner);
   });
 
-  test('the pendant journal takes a restored account again', () async {
-    final path = '${dir.path}/omi-pendant-v1.sqlite';
+  group('the pendant journal', () {
     final key = (owner: _owner, device: 'ab' * 32, epoch: 'cd' * 16, generation: 1);
-    final old = PendantJournalStore.open(path)..start(key);
-    old.erase(_owner, pendingOnly: false);
-    expect(() => old.start(key), throwsStateError);
-    old.start((owner: _owner, device: key.device, epoch: key.epoch, generation: 2));
-    old.dispose();
-    await deletedThenSignedInAgain();
+    final later = (owner: _owner, device: key.device, epoch: 'ef' * 16, generation: 2);
+    String path() => '${dir.path}/omi-pendant-v1.sqlite';
 
-    final journal = PendantJournal();
-    await journal.accountRestored(_owner);
+    /// Erased with the deletion, then one packet recorded under the next generation.
+    Future<void> recordedAfterTheDeletion() async {
+      final store = PendantJournalStore.open(path())..start(key);
+      store.erase(_owner, pendingOnly: false);
+      expect(() => store.start(key), throwsStateError);
+      expect(store.append(store.start(later), 1, 0, const [0x98, 1, 2]), isTrue);
+      store.dispose();
+      await deletedThenSignedInAgain();
+    }
 
-    final store = PendantJournalStore.open(path);
-    addTearDown(store.dispose);
-    store.start((owner: _owner, device: key.device, epoch: 'ef' * 16, generation: 1));
+    PendantJournalStore stored() {
+      final store = PendantJournalStore.open(path());
+      addTearDown(store.dispose);
+      return store;
+    }
+
+    test('takes a restored account again and keeps what it recorded since', () async {
+      await recordedAfterTheDeletion();
+
+      await settleDeletedAccount(_owner, AccountStanding.active, phone: _Phone(), journal: PendantJournal());
+
+      expect(await readDeletedAccountUids(), isEmpty);
+      final store = stored();
+      expect(store.pendingFrames(_owner), 1);
+      store.start(key);
+    });
+
+    test('is erased when the deletion stands', () async {
+      await recordedAfterTheDeletion();
+
+      await settleDeletedAccount(_owner, AccountStanding.deleting, phone: _Phone(), journal: PendantJournal());
+
+      final store = stored();
+      expect(store.pendingFrames(_owner), 0);
+      expect(() => store.start(later), throwsStateError);
+    });
+
+    test('that cannot be opened does not keep a restored account listed', () async {
+      await deletedThenSignedInAgain();
+      await File(path()).writeAsString('not a database' * 100);
+
+      await settleDeletedAccount(_owner, AccountStanding.active, phone: _Phone(), journal: PendantJournal());
+
+      expect(await readDeletedAccountUids(), isEmpty);
+    });
+  });
+
+  testWidgets('an active account ends the fences of the live capture too', (tester) async {
+    final capture = _Capture();
+    await tester.pumpWidget(ChangeNotifierProvider<CaptureProvider>.value(
+      value: capture,
+      child: MaterialApp(navigatorKey: globalNavigatorKey, home: const SizedBox()),
+    ));
+
+    await settleDeletedAccount(_owner, AccountStanding.unknown, phone: _Phone());
+    expect(capture.restored, isEmpty);
+    await settleDeletedAccount(_owner, AccountStanding.active, phone: _Phone());
+    expect(capture.restored, [_owner]);
+  });
+
+  test('the deletion screen holds back an older answer until it is finished', () async {
+    final finished = clearFinishedDeletion(_LeftScreen());
+    expect(finishingDeletionUid, _owner);
+    await finished;
+    expect(finishingDeletionUid, isNull);
+    expect(await readErasableAccountUids(), {_owner});
   });
 
   test('a launch erases what a deleted account left when it is not signed in', () async {
