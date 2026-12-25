@@ -159,13 +159,48 @@ func TestListMarkedRowCannotFailThePage(t *testing.T) {
 	}
 }
 
-// A page whose markers cannot be read is never an empty or a partial page. An id no marker can
-// be read for stands in for the failed read.
+// badDocumentID serves rows under an id no marker can be read for, as a failed marker read.
+type badDocumentID struct{ readmodel.Source }
+
+func (b badDocumentID) Window(q readmodel.Query, each func(readmodel.Stored) (bool, error)) error {
+	return b.Source.Window(q, func(st readmodel.Stored) (bool, error) {
+		st.ID = "a/b"
+		return each(st)
+	})
+}
+
+// A page whose markers cannot be read is never an empty or a partial page.
 func TestListMarkerUnread(t *testing.T) {
 	t.Parallel()
 	f := newListFixture(t, clock.Fixed{T: listNow}, nil)
-	f.capture("live", listNow.Add(-time.Hour), map[string]any{"id": "a/b"})
+	f.store.list.source = func(src readmodel.Source) readmodel.Source { return badDocumentID{src} }
+	f.capture("live", listNow.Add(-time.Hour), nil)
 	wantUnread(t, f.poll(""), f.refused(reasonMarkerUnread))
+}
+
+// A stored id that no document can have must not refuse the row or the page it is on, for good:
+// the row is checked by its document id alone.
+func TestUnaddressableStoredIDIsCheckedByDocumentID(t *testing.T) {
+	t.Parallel()
+	for name, stored := range map[string]string{
+		"slash": "a/b", "empty": "", "dot": ".", "dots": "..", "reserved": "__x__", "long": strings.Repeat("x", 1501),
+	} {
+		f := newListFixture(t, clock.Fixed{T: listNow}, nil)
+		f.capture("marked", listNow.Add(-time.Minute), map[string]any{"id": stored})
+		f.capture("odd", listNow.Add(-2*time.Minute), map[string]any{"id": stored, "has_photos": false})
+		f.capture("live", listNow.Add(-time.Hour), nil)
+		f.mark("marked")
+		res := f.poll("statuses=in_progress&offset=0&limit=50")
+		if rows := strings.Count(res.Body.String(), `"status":"in_progress"`); res.Code != http.StatusOK || rows != 2 {
+			t.Errorf("%s: list %d with %d rows, want the two unmarked: %.300s", name, res.Code, rows, res.Body)
+		}
+		if res = f.detail("odd", poll); res.Code != http.StatusOK {
+			t.Errorf("%s: detail %d %.300s", name, res.Code, res.Body)
+		}
+		if res = f.detail("marked", poll); res.Code != http.StatusNotFound {
+			t.Errorf("%s: marked detail %d %.300s", name, res.Code, res.Body)
+		}
+	}
 }
 
 // A client that left during the marker read is not counted as a refusal: the rollout gate reads

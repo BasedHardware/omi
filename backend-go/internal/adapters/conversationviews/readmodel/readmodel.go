@@ -7,6 +7,7 @@ package readmodel
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -19,12 +20,19 @@ type Stored struct {
 }
 
 // MarkerIDs is what a deletion marker can name the row by: its document id, and a stored id
-// that differs (database/conversations.py:_checked_list_rows).
+// that differs (database/conversations.py:_checked_list_rows). A stored id no document can have
+// names no marker, and asking for it would fail the read of every row in its batch.
 func (s Stored) MarkerIDs() []string {
-	if id, ok := s.Fields["id"].(string); ok && id != "" && id != s.ID {
+	if id, ok := s.Fields["id"].(string); ok && id != s.ID && documentID(id) {
 		return []string{s.ID, id}
 	}
 	return []string{s.ID}
+}
+
+// documentID is Firestore's rule for a document id.
+func documentID(id string) bool {
+	reserved := len(id) >= 4 && strings.HasPrefix(id, "__") && strings.HasSuffix(id, "__")
+	return id != "" && id != "." && id != ".." && len(id) <= 1500 && !strings.Contains(id, "/") && !reserved
 }
 
 // Quarantined matches Python's is_pre_pairing_quarantined on stored conversation rows.
