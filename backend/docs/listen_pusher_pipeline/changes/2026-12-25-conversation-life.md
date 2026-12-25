@@ -1,6 +1,7 @@
 # Keep a conversation whole through merges
 
-Found by checking every order of events in a conversation's life. See the
+Found by checking every order of events in a conversation's life with an
+[exact model](../../conversation_life_model/README.md). See the
 [redirect contract](../conversation-lifecycle.md) and the [sync contract](../sync-and-recovery.md).
 
 - A manually merged conversation now always leaves an empty redirect, as an automatic merge does. Only sources that Go
@@ -21,8 +22,7 @@ Found by checking every order of events in a conversation's life. See the
 - Rewriting a conversation's notes (reprocess, a template, a recovery run) leaves alone the tasks a person finished,
   cancelled, typed or edited. It used to replace every task, so finished ones came back open and typed or edited ones were
   lost. New tasks that say the same as a kept one are dropped, and a finished task stays ticked in the rewritten notes.
-  An edited task whose words changed much can still get its original beside it; a deleted task can still come back,
-  because nothing records it.
+  A task that a person finishes, edits or deletes while the rewrite runs is respected too.
 - Deleting a conversation while its notes are being rewritten no longer leaves tasks or memories behind. A reprocess, a
   first open and a merge wrote them without looking, seconds or minutes after the delete had removed the earlier ones. The
   writes now read the deletion mark in their own transaction. Tasks the person typed are not affected.
