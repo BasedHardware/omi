@@ -1,7 +1,7 @@
 ---
 title: "App setup"
 icon: "mobile"
-description: "Set up the Omi Flutter app for development. Build automatically against the local backend harness, or manually with your own."
+description: "Set up the Omi Flutter app for development. Build against the local backend harness with one command, or run each step yourself."
 ---
 
 ## Overview
@@ -15,9 +15,9 @@ There are two ways to set up the Omi app for development:
     One command setup against the local backend harness
   </Card>
   <Card title="Manual setup" icon="wrench" href="#build-the-app-manually">
-    **For custom backends**
+    **For build problems and custom steps**
 
-    Full control over configuration and backend
+    Run each build step yourself
   </Card>
 </CardGroup>
 
@@ -50,8 +50,9 @@ You'll also need [NDK](https://developer.android.com/ndk/downloads) to build Opu
 
 <Note>
 The local backend harness additionally needs **Python 3.11** (not 3.12 or later, since the
-backend pins 3.11), a **Java runtime** for the Firestore emulator, and
-**firebase-tools** (or `npx`). `make dev-up` names any of these that are missing.
+backend pins 3.11), **Java 21 or later** for the Firebase emulators, **Node.js** with
+`npx`, **`redis-server`**, and **Docker** (or a local `typesense-server`). `make dev-up`
+names any of these that are missing. iOS builds also need **jq**.
 </Note>
 
 ## Build the app automatically
@@ -93,8 +94,9 @@ data requires the explicit `beta` profile (see [Mobile beta](https://github.com/
     From the **root of the repository**, one-time setup then start the services:
 
     ```bash
-    make dev-init   # once: creates backend/.venv and copies the env template
-    make dev-up     # starts the Firestore + Auth emulators and the Python API
+    make dev-init                  # once: creates backend/.venv and copies the env template
+    export PROVIDER_MODE=offline   # fake AI providers, no API keys
+    make dev-up                    # starts the Firestore + Auth emulators and the Python API
     ```
 
     `make dev-init` resolves a pinned **Python 3.11** on its own, in this order: `python3.11`
@@ -102,11 +104,11 @@ data requires the explicit `beta` profile (see [Mobile beta](https://github.com/
     your default `python3` doesn't need to be 3.11. If none can be provisioned,
     it stops up front with install instructions instead of failing later.
 
-    No provider API keys? Use fake providers instead:
+    In offline mode, recordings get no transcript. To get one without API keys, see
+    [Live transcripts without API keys](https://github.com/BasedHardware/omi/blob/main/backend/docs/runbooks/local-emulator-manual-qa.md#live-transcripts-without-api-keys-omi_local_sttparakeet).
 
-    ```bash
-    PROVIDER_MODE=offline make dev-up
-    ```
+    To use real AI providers, leave `PROVIDER_MODE` unset and add your keys to
+    `backend/.env.local-dev`. `make dev-up` does not start until the keys it needs are there.
 
     Check what came up with `make dev-status`, and stop it later with
     `make dev-down`. Ports, seeded local users, and troubleshooting live in the
@@ -118,6 +120,9 @@ data requires the explicit `beta` profile (see [Mobile beta](https://github.com/
     ```
   </Step>
   <Step title="Run setup for your platform" icon="terminal">
+    Start a simulator or emulator, or connect a device, then run setup. It builds the
+    app, installs it, and launches it.
+
     <Tabs>
       <Tab title="iOS">
         ```bash
@@ -131,15 +136,13 @@ data requires the explicit `beta` profile (see [Mobile beta](https://github.com/
       </Tab>
     </Tabs>
   </Step>
-  <Step title="Run in simulator" icon="play">
-    Open the app in your IDE and hit run:
-    - **Xcode**: Open `app/ios` folder
-    - **Android Studio**: Open `app/android` folder
-
-    Or run from terminal:
+  <Step title="Run it again" icon="play">
+    Run the same `setup.sh` command. On the iOS Simulator you can also use:
     ```bash
     flutter run --flavor dev
     ```
+    On Android and on a physical iPhone, this shorter command cannot reach the local
+    sign-in emulator, so use `setup.sh`.
   </Step>
 </Steps>
 
@@ -157,7 +160,7 @@ different address than the one the app is compiled to reach.
 
 ## Build the app manually
 
-Manual setup gives you full control, allowing you to use your own backend.
+Run [`setup.sh`](#build-the-app-automatically) once first. It installs the Firebase configs these steps need. The local backend harness must be running.
 
 <Steps>
   <Step title="Verify Flutter installation" icon="check">
@@ -185,7 +188,7 @@ Manual setup gives you full control, allowing you to use your own backend.
         This project is tested with specific tool versions. See [`app/setup.sh`](https://github.com/BasedHardware/omi/blob/main/app/setup.sh) for recommended versions:
         - Flutter 3.44.5
         - Xcode 16.4
-        - Android SDK Platform 35
+        - Android SDK Platform 36
         - NDK 28.2.13676358
         - JDK 21
 
@@ -218,16 +221,15 @@ Manual setup gives you full control, allowing you to use your own backend.
     cat .env.template > .dev.env
     ```
   </Step>
-  <Step title="Add API keys" icon="key">
-    Edit `.dev.env` and add your API keys:
+  <Step title="Set the backend URL" icon="key">
+    Edit `.dev.env`:
 
     | Key | Description |
     |-----|-------------|
-    | `API_BASE_URL` | Your backend URL — `http://127.0.0.1:8000/` for the local harness, or [set up your own](/doc/developer/backend/Backend_Setup) |
-    | `GOOGLE_MAPS_API_KEY` | Optional - for location features |
+    | `API_BASE_URL` | `http://127.0.0.1:8000/` for the local harness, or `http://10.0.2.2:8000/` on the Android emulator. The `dev` build stops at startup if this is not a loopback, private-network, or Tailscale address. |
 
     <Warning>
-    Include the trailing `/` in `API_BASE_URL`, or the URLs will be malformed. If you change this later, delete the builds folder and recreate the runner.
+    Include the trailing `/` in `API_BASE_URL`, or the URLs will be malformed. If you change it later, run `dart run build_runner clean` before you build again, or the app can keep the old URL.
     </Warning>
 
     <Warning>
@@ -242,8 +244,8 @@ Manual setup gives you full control, allowing you to use your own backend.
   <Step title="Run build runner" icon="hammer">
     Generate necessary files:
     ```bash
-    dart pub run build_runner clean
-    dart pub run build_runner build
+    dart run build_runner clean
+    dart run build_runner build
     ```
   </Step>
   <Step title="Set up Firebase" icon="fire">
@@ -251,30 +253,25 @@ Manual setup gives you full control, allowing you to use your own backend.
 
     <Warning>
     `setup.sh` installs **local emulator Firebase configs** (the `demo-omi-local`
-    project) for the `dev` flavor. If you're using the local backend harness (the
-    common case), they're already in place. Skip to the next step. These configs
+    project) for the `dev` flavor. Once it has run, they are in place. These configs
     only work against the Firebase Auth emulator; they are not credentials for
     any hosted Firebase project.
 
     **Never run `flutterfire configure`** against Omi's bundle IDs. It overwrites the prebuilt prod credentials in `app/ios/Config/Prod/`, `app/lib/firebase_options_prod.dart`, and `app/android/app/src/prod/`.
     </Warning>
 
-    If you need your **own** Firebase project (custom backend):
-
-    1. Follow the official [Firebase Flutter Setup](https://firebase.google.com/docs/flutter/setup) through Step 1
-    2. For Apple login, [create an identifier](https://developer.apple.com/account/resources/identifiers/list) first
-    3. Configure `flutterfire config` using **your own** bundle IDs and **your own** project, not Omi's
-    4. Generate SHA1/SHA256 keys for your keystore and add them to Firebase ([StackOverflow guide](https://stackoverflow.com/a/56091158) | [Official Docs](https://support.google.com/firebase/answer/9137403?hl=en))
-
-    <Tip>
-    If you're facing auth issues, enable Google/Apple sign-in in the Firebase Console under **Authentication → Sign-in method**.
-    </Tip>
+    The `dev` build accepts only the `demo-omi-local` project. It cannot use your own
+    Firebase project without changes to `app/lib/env/environment_profile.dart` and
+    `app/lib/main.dart`.
   </Step>
   <Step title="Run the app" icon="play">
     Select your target device and run:
     ```bash
     flutter run -v --flavor dev
     ```
+
+    On the Android emulator, add
+    `--dart-define=OMI_FIREBASE_AUTH_EMULATOR_HOST=10.0.2.2`, or sign-in fails.
 
     To build an APK:
     ```bash
@@ -287,11 +284,10 @@ Manual setup gives you full control, allowing you to use your own backend.
 
 We use `dart format` with a line length of 120 characters.
 
-To automatically format code on commit, install the pre-commit hook:
+`make dev-init` installs the repository hooks, which format staged files on commit. To install only the hooks, run this from the repository root:
 
 ```bash
-# From the root of the repository
-ln -s -f ../../scripts/pre-commit .git/hooks/pre-commit
+make setup-hooks
 ```
 
 ## Troubleshooting
@@ -312,11 +308,6 @@ ln -s -f ../../scripts/pre-commit .git/hooks/pre-commit
     - Verify JDK version matches requirements (JDK 21)
     - Accept all Android licenses: `flutter doctor --android-licenses`
   </Accordion>
-  <Accordion title="Firebase auth not working" icon="fire">
-    - Enable Google/Apple sign-in in Firebase Console
-    - Verify SHA1/SHA256 keys are added to Firebase
-    - Check bundle IDs match your Firebase configuration
-  </Accordion>
   <Accordion title="App can't reach the backend (connection refused / timeouts)" icon="plug">
     `setup.sh` builds against `http://127.0.0.1:8000` but does not start anything.
     Run `make dev-up` from the repo root first, and confirm with `make dev-status`.
@@ -334,10 +325,8 @@ ln -s -f ../../scripts/pre-commit .git/hooks/pre-commit
     by a backend initialized for another, so authentication succeeds locally and
     every authenticated API call is rejected.
 
-    This shows up on the manual path, where you choose both sides: your own
-    Firebase project signs the user in while `API_BASE_URL` points at a backend
-    initialized for a different project. Point `API_BASE_URL` at a backend that
-    verifies against *your* project.
+    This happens when `API_BASE_URL` points at a backend that does not use the
+    `demo-omi-local` project. Point it at the local harness.
 
     Omi's shared `https://api.omiapi.com/` is never a valid target for a
     self-configured build. It verifies against Omi's own Firebase project, and
@@ -394,7 +383,7 @@ ln -s -f ../../scripts/pre-commit .git/hooks/pre-commit
 
 <CardGroup cols={2}>
   <Card title="Backend setup" icon="server" href="/doc/developer/backend/Backend_Setup">
-    Set up your own Omi backend
+    Run the backend for development
   </Card>
   <Card title="Build Apps" icon="puzzle-piece" href="/doc/developer/apps/Introduction">
     Create Omi apps and integrations

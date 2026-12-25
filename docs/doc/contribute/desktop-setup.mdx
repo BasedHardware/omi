@@ -22,9 +22,26 @@ The Omi desktop app for macOS lives in [`desktop/macos/`](https://github.com/Bas
     ```bash
     OMI_APP_NAME="omi-dev" ./run.sh
     ```
-    This builds the app, starts a local Python backend, and launches the bundle. Always use a named `omi-*` bundle, so you never install over the production Omi or Omi Beta apps.
+    This builds the app and launches the bundle. Always use a named `omi-*` bundle, so you never install over the production Omi or Omi Beta apps.
+
+    <Warning>
+    A named bundle connects to the shared Omi development services, not to a backend on your Mac. Those services use real Omi accounts and data: when you sign in, you see and change your real account.
+    </Warning>
   </Step>
 </Steps>
+
+## Use a local backend
+
+To work on backend code, or to keep test data out of your real account, run the local harness. It needs no Omi account or provider keys, and it signs the app in as a made-up user. From the repository root:
+
+```bash
+make dev-init
+PROVIDER_MODE=offline make dev-up
+make seed-memory-scenario SCENARIO=happy_path
+DESKTOP_APP_NAME=omi-local make desktop-run-local
+```
+
+[App setup](/doc/developer/AppSetup) lists the tools the harness needs.
 
 ## Where the details live
 

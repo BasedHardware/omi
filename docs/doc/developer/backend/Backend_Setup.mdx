@@ -8,7 +8,7 @@ description: "Set up the Omi backend infrastructure for local development. This 
 
 The Omi backend powers all AI capabilities including transcription, conversation processing, chat, and integrations. This page is **contributor setup**: running the backend to develop and test the platform. It is not a guide to running your own production Omi (see [Open Source & Omi Cloud](/doc/get_started/open-source-and-omi-cloud)).
 
-The fastest local path is the repository dev harness: `make dev-init` once, then `make dev-up`, which starts the Firestore and Auth emulators, Redis, and Typesense, and runs the API. No external cloud accounts are needed. The manual steps below are for working against your own cloud services instead.
+The fastest local path is the repository dev harness: `make dev-init` once, then `PROVIDER_MODE=offline make dev-up`, which starts the Firestore and Auth emulators, Redis, and Typesense, and runs the API with fake AI providers. No cloud accounts or API keys are needed. Without `PROVIDER_MODE=offline`, `make dev-up` uses real providers and does not start until you add their keys. The manual steps below are for working against your own cloud services instead.
 
 For chat retrieval development, topic search uses the configured search providers.
 Explicit transcript recall can also read saved text directly through the existing
@@ -41,7 +41,7 @@ flowchart LR
         Flutter[Flutter Client]
     end
 
-    Flutter <-->|Ngrok| API
+    Flutter <--> API
     API --> OAI
     API --> STT
     API --> Pine
@@ -52,7 +52,7 @@ flowchart LR
 ```
 
 <Info>
-If you just want to build apps or test features, you can use Omi's development backend instead. See the [App Setup Guide](/doc/developer/AppSetup) for the automatic setup option.
+To run the mobile app against your own backend code, use the dev harness. See the [App Setup Guide](/doc/developer/AppSetup).
 </Info>
 
 ## Video walkthrough
@@ -75,7 +75,7 @@ With the dev harness (`make dev-up`), Firestore, Auth, Redis, and Typesense run 
   | Service | Purpose | Get Key |
   |---------|---------|---------|
   | OpenAI | AI language models | [Get Key](https://platform.openai.com/settings/organization/api-keys) |
-  | Speech-to-text providers | Transcription | `MODULATE_API_KEY`, `HOSTED_PARAKEET_API_URL` (see `.env.template`) |
+  | Speech-to-text providers | Transcription | `MODULATE_API_KEY`, `SONIOX_API_KEY`, `HOSTED_PARAKEET_API_URL` (see `.env.template`) |
   | Redis (Upstash) | Caching & sessions | [Get Key](https://console.upstash.com/) |
   | Pinecone | Vector database | [Get Key](https://app.pinecone.io/organizations/-/projects/-/api-keys) |
 </Card>
@@ -124,7 +124,12 @@ New to backend development? Install [Homebrew](https://docs.brew.sh/Installation
       <Card title="Firebase Management API" icon="fire" href="https://console.cloud.google.com/apis/library/firebase.googleapis.com">
         Required for Firebase integration
       </Card>
+      <Card title="Cloud Firestore API" icon="database" href="https://console.cloud.google.com/apis/library/firestore.googleapis.com">
+        Required for the database
+      </Card>
     </CardGroup>
+
+    Create a Firestore database in your project. Queries that need a composite index fail until that index exists; the repository keeps the definitions in `firestore.indexes.json`.
   </Step>
   <Step title="Authenticate with Google Cloud" icon="key">
     Run these commands in your terminal, replacing `<project-id>` with your Google Cloud project ID:
@@ -318,33 +323,42 @@ OAuth is required for user authentication. You need to configure both Google and
 
     Edit `.env` and fill in your API keys (see [Environment Variables](#environment-variables) below).
 
+    Delete the `GOOGLE_APPLICATION_CREDENTIALS` line. The template points it at a
+    file that does not exist, and the backend stops at startup until you remove it.
+
+    Set these two values. Without them, conversations get no title, summary, or
+    memories:
+
+    ```
+    MEMORY_ENABLED=on
+    OMI_SHAPED_AGENT_MODE=on
+    ```
+
     Never enable `LOCAL_DEVELOPMENT` on an internet-accessible machine: that
     mode intentionally bypasses authentication for local harnesses.
   </Step>
 </Steps>
 
-## 4. Optional services
+## 4. Supporting services
 
 <AccordionGroup>
-  <Accordion title="Pusher service (for webhooks)" icon="bell">
-    Skip this if you don't need webhook functionality.
+  <Accordion title="Pusher service (for live recordings)" icon="bell">
+    Run this if you record live audio. Without it, a live recording that ends on
+    silence stays in progress and never gets a title, summary, or memories.
 
-    ```bash
-    cd pusher
-    cp .env.template .env
+    Pusher uses the same `backend/.env` file. Add its address there:
+
+    ```
+    HOSTED_PUSHER_API_URL=http://localhost:8001
     ```
 
-    Prefer ADC from `gcloud auth application-default login` (leave
-    `SERVICE_ACCOUNT_JSON` unset). Only use a scoped secret for Modal/CI
-    compatibility paths that have not yet moved to Workload Identity (#6800).
-
-    Start the service:
+    Start it from `backend/` in its own terminal, on a different port from the backend:
     ```bash
-    cd ..
-    uvicorn pusher.main:app --reload --env-file .env --port 8000
+    uvicorn pusher.main:app --reload --env-file .env --port 8001
     ```
 
-    Optionally expose via Ngrok for external access.
+    Pusher does not start unless `MEMORY_ENABLED=on`. Restart the backend after you
+    change `.env`.
   </Accordion>
   <Accordion title="Typesense (for search)" icon="magnifying-glass">
     Skip this if you don't need search functionality.
@@ -369,7 +383,7 @@ OAuth is required for user authentication. You need to configure both Google and
 
 <Steps>
   <Step title="Set up Ngrok tunnel" icon="tunnel">
-    Ngrok exposes your local backend to the internet so the Omi app can connect.
+    Ngrok gives your local backend a public HTTPS address for OAuth callbacks. Skip this step if you only call the API from your own machine.
 
     1. Sign up at [ngrok.com](https://ngrok.com/) and install Ngrok
     2. Authenticate with your account
@@ -394,15 +408,10 @@ OAuth is required for user authentication. You need to configure both Google and
     | `--port 8000` | Port to listen on |
   </Step>
   <Step title="Connect the Omi app" icon="link">
-    In your Omi app's `.dev.env` file, set:
-
-    ```
-    API_BASE_URL=https://your-domain.ngrok-free.app/
-    ```
-
-    <Warning>
-    Don't forget the trailing `/` in the URL!
-    </Warning>
+    The app's `dev` build cannot sign in to this manual backend. It signs in only
+    against the local Auth emulator, and it stops at startup if `API_BASE_URL` is a
+    public address such as an Ngrok URL. To use the app with your backend code, run
+    the dev harness and follow [App setup](/doc/developer/AppSetup).
 
     Your OAuth redirect URIs in Google Cloud Console and Apple Developer Console must include your Ngrok URL.
   </Step>
@@ -420,14 +429,6 @@ OAuth is required for user authentication. You need to configure both Google and
 ## Troubleshooting
 
 <AccordionGroup>
-  <Accordion title="SSL certificate errors during model downloads" icon="lock">
-    Add this to `utils/stt/vad.py`:
-
-    ```python
-    import ssl
-    ssl._create_default_https_context = ssl._create_unverified_context
-    ```
-  </Accordion>
   <Accordion title="API key issues" icon="key">
     - Double-check all API keys in your `.env` file
     - Ensure there are no trailing spaces or quotes around values
@@ -435,7 +436,6 @@ OAuth is required for user authentication. You need to configure both Google and
   </Accordion>
   <Accordion title="Ngrok connection issues" icon="globe">
     - Ensure your Ngrok tunnel is running
-    - Verify the URL is correctly set in the Omi app
     - Check that OAuth redirect URIs match your Ngrok URL
   </Accordion>
   <Accordion title="Module not found errors" icon="box-open">
@@ -453,23 +453,23 @@ OAuth is required for user authentication. You need to configure both Google and
 
 ## Environment variables
 
-Complete reference for all `.env` variables:
+The main `.env` variables. `backend/.env.template` has more:
 
 <Tabs>
   <Tab title="Required" icon="asterisk">
     | Variable | Description |
     |----------|-------------|
     | `OPENAI_API_KEY` | OpenAI API key for AI models |
-    | `MODULATE_API_KEY` | Modulate API key for transcription fallback |
-    | `HOSTED_PARAKEET_API_URL` | Parakeet endpoint for transcription |
-    | `HUGGINGFACE_TOKEN` | Hugging Face token for voice detection models |
+    | `MODULATE_API_KEY` | Modulate API key for live transcription |
+    | `SONIOX_API_KEY` | Soniox API key for live transcription. The backend does not start without it unless you set `STT_SERVICE_MODELS` to a list that leaves out `soniox`. Not in the template; add it. |
+    | `HOSTED_PARAKEET_API_URL` | Parakeet endpoint for recorded audio |
     | `REDIS_DB_HOST` | Redis host address |
     | `REDIS_DB_PORT` | Redis port number |
     | `REDIS_DB_USERNAME` | Redis ACL user (optional; unset logs in as `default`) |
     | `REDIS_DB_PASSWORD` | Redis password (blank if none) |
     | `PINECONE_API_KEY` | Pinecone API key for vector database |
     | `PINECONE_INDEX_NAME` | Name of your Pinecone index |
-    | `GOOGLE_APPLICATION_CREDENTIALS` | Optional. Leave unset to use ADC from `gcloud auth application-default login`. Do not point this at a long-lived service-account JSON key (#6800). |
+    | `GOOGLE_APPLICATION_CREDENTIALS` | Delete this line from `.env` to use ADC from `gcloud auth application-default login`. Do not point this at a long-lived service-account JSON key (#6800). |
     | `ADMIN_KEY` | Temporary key for local dev (e.g., `123`) |
     | `ENCRYPTION_SECRET` | At least 32 bytes for encrypting user data |
   </Tab>
@@ -482,7 +482,7 @@ Complete reference for all `.env` variables:
     | `APPLE_TEAM_ID` | Apple Developer Team ID |
     | `APPLE_KEY_ID` | Apple private key ID |
     | `APPLE_PRIVATE_KEY` | Apple .p8 file contents (with BEGIN/END lines) |
-    | `BASE_API_URL` | Your backend URL (e.g., Ngrok URL) |
+    | `BASE_API_URL` | Your backend URL (e.g., Ngrok URL), with no trailing `/` |
   </Tab>
   <Tab title="Firebase projects" icon="fire">
     | Variable | Description |
@@ -494,17 +494,17 @@ Complete reference for all `.env` variables:
     | Variable | Description |
     |----------|-------------|
     | `BUCKET_SPEECH_PROFILES` | GCS bucket for speech profiles |
-    | `BUCKET_PLUGIN_LOGOS` | GCS bucket for app logos |
-    | `BUCKET_BACKUPS` | GCS bucket for backups |
+    | `BUCKET_PLUGINS_LOGOS` | GCS bucket for app logos |
+    | `BUCKET_PRIVATE_CLOUD_SYNC` | GCS bucket for saved conversation audio. Not in the template; add it. If unset, the backend uses a default bucket name that is not in your project. |
   </Tab>
   <Tab title="Optional" icon="puzzle-piece">
     | Variable | Description |
     |----------|-------------|
     | `GITHUB_TOKEN` | GitHub token for firmware updates |
-    | `HOSTED_PUSHER_API_URL` | URL of your pusher service |
-    | `TYPESENSE_HOST` | Typesense server URL |
+    | `HOSTED_PUSHER_API_URL` | URL of your pusher service. Needed to finish live recordings |
+    | `TYPESENSE_HOST` | Typesense server hostname, without `https://` |
+    | `TYPESENSE_HOST_PORT` | Typesense port |
     | `TYPESENSE_API_KEY` | Typesense API key |
-    | `NO_SOCKET_TIMEOUT` | Set `True` to disable socket timeout |
   </Tab>
 </Tabs>
 
@@ -514,17 +514,16 @@ Complete reference for all `.env` variables:
 
 ## Code formatting
 
-We use `black` for code formatting with a line length of 120 characters.
+We use `black` with a line length of 120 characters. From the repository root, format the files you changed with the version CI uses:
 
 ```bash
-source .venv/bin/activate
-uv pip install black
+scripts/backend-python-format --write backend/path/to/file.py
 ```
 
-To auto-format on commit, install the pre-commit hook from the repository root:
+To auto-format on commit, install the repository hooks from the repository root:
 
 ```bash
-ln -s -f ../../scripts/pre-commit .git/hooks/pre-commit
+make setup-hooks
 ```
 
 ## Related documentation
