@@ -3,6 +3,10 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
+  {{- with $.Values.chartSourceCommit }}
+  annotations:
+    omi.ai/chart-source-commit: {{ . | quote }}
+  {{- end }}
   name: {{ .Release.Name }}
   labels:
     {{- include "pushd.labels" . | nindent 4 }}
@@ -18,6 +22,10 @@ spec:
       {{- include "pushd.labels" . | nindent 6 }}
   template:
     metadata:
+      {{- with $.Values.chartSourceCommit }}
+      annotations:
+        omi.ai/chart-source-commit: {{ . | quote }}
+      {{- end }}
       labels:
         {{- include "pushd.labels" . | nindent 8 }}
         service_name: pushd
