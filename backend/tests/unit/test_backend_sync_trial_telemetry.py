@@ -118,7 +118,8 @@ def test_trial_profile_stays_within_the_sync_sample_budget():
             1,
         )
         .replace('|batch_pipeline_.*|', '|batch_pipeline_.*|batch_realtime_webhook_dispatch_total|', 1)
-        .replace(
+        # Day summaries after an owner's delete run on backend-sync only: one counter with 13 outcomes.
+        .replace('_seconds)?|', '_seconds)?|daily_summary_deletion_rebuild_total|', 1).replace(
             'conversations_v3_fast_finish_(scrape_ready|provider_audio_seconds_total|provider_requests_total)|', '', 1
         )
         + ')'

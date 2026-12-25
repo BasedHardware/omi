@@ -16,6 +16,9 @@ It also dispatches the audio-only erasures that deletes and Go playable-audio sa
 owe for audio that lands late (``session_audio_purge_jobs``), from their own
 allowance and after the other kinds, so that they never take an owner's delete's place.
 
+It also dispatches the day summaries owed a rebuild after an owner's delete (``daily_summary_rebuild_jobs``),
+one row per owner and pass, because one run takes all of an owner's rows.
+
 All kinds run on the conversation-erasure queue, apart from account wipes. A
 generation whose task is still in a queue is left to run: redriving it would only
 add a duplicate behind it (prod 2026-11-14: a cleanup backlog waited past the
@@ -29,7 +32,7 @@ from typing import Any, Iterator, TypedDict
 from google.api_core.exceptions import NotFound
 
 from database import conversation_batch_purge_jobs as purge_jobs
-from database import conversation_tombstones
+from database import conversation_tombstones, daily_summary_rebuild_jobs
 from database.conversation_batch_purge_jobs import SESSION_AUDIO_COLLECTION
 from utils.observability.fallback import record_fallback
 from utils.cloud_tasks import (
@@ -56,8 +59,13 @@ ERASURE_SCAN_FACTOR = 4
 # 2026-12-23, an upper bound), so when both runs of such hours meet, 3,282 are due in an hour: 55 a minute.
 # At one pass a minute this sends twice that, with a little over: 2 * 55 = 110.
 # It leaves the other kinds their share of the queue, which starts 5 tasks a second, 300 a minute. With every
-# kind at its limit a pass sends 224: 50 batch purges, 4 delayed ones, 50 erasures and these.
+# kind at its limit a pass sends 234: 50 batch purges, 4 delayed ones, 50 erasures, 10 owners
+# of day summaries and these.
 MAX_SESSION_AUDIO_PER_PASS = 120
+# Owners per pass. A run may call a model for minutes and shares its few workers, so this stays far below the rest.
+# 2,800 deletes a day are 2 a minute, and a burst of one owner is one run.
+MAX_SUMMARY_OWNERS_PER_PASS = 10
+SUMMARY_SCAN_LIMIT = 100
 
 
 class TaskKind(TypedDict, total=False):
@@ -65,11 +73,13 @@ class TaskKind(TypedDict, total=False):
 
     erasure: bool
     session_audio: bool
+    daily_summary: bool
 
 
 TASK_KIND: dict[str, TaskKind] = {
     purge_jobs.ERASURE_COLLECTION: {'erasure': True},
     SESSION_AUDIO_COLLECTION: {'session_audio': True},
+    daily_summary_rebuild_jobs.COLLECTION: {'daily_summary': True},
 }
 
 
@@ -98,12 +108,17 @@ def reconcile_conversation_batch_purges(limit: int = 50) -> dict[str, int]:
     due = purge_jobs.due_jobs(limit=limit) + purge_jobs.due_jobs(limit=limit, post_window=True)
     erasures = purge_jobs.due_jobs(limit=limit * ERASURE_SCAN_FACTOR, collection=purge_jobs.ERASURE_COLLECTION)
     audio = purge_jobs.due_jobs(limit=MAX_SESSION_AUDIO_PER_PASS, collection=SESSION_AUDIO_COLLECTION)
-    if not due and not erasures and not audio:
+    summaries = (
+        purge_jobs.due_jobs(limit=SUMMARY_SCAN_LIMIT, collection=daily_summary_rebuild_jobs.COLLECTION)
+        if daily_summary_rebuild_jobs.enabled()
+        else []
+    )
+    if not due and not erasures and not audio and not summaries:
         return {}
     ready = conversation_batch_purge_consumer_ready()
     if ready is False:
         # Rollout or rollback: the serving consumer lacks the route. Obligations wait.
-        held = len(due) + len(erasures) + len(audio)
+        held = len(due) + len(erasures) + len(audio) + len(summaries)
         logger.warning('conversation batch purge consumer not serving the route; holding %d due', held)
         return {'due': held, 'held_for_consumer': held}
     if ready is None:
@@ -149,7 +164,20 @@ def reconcile_conversation_batch_purges(limit: int = 50) -> dict[str, int]:
                 counts['erasures_dispatched'] += 1
     for snapshot in audio:
         _dispatch(snapshot, SESSION_AUDIO_COLLECTION, counts)
+    _dispatch_summary_rebuilds(summaries, counts)
     return counts
+
+
+def _dispatch_summary_rebuilds(summaries: list[Any], counts: dict[str, int]) -> None:
+    owners: set[str] = set()
+    for snapshot in summaries:
+        uid = str((snapshot.to_dict() or {}).get('uid'))
+        if uid in owners:
+            # The run of this owner's first row takes this one too. Left due, it would start a second run.
+            purge_jobs.defer(snapshot.id, purge_jobs.REDRIVE_SECONDS, collection=daily_summary_rebuild_jobs.COLLECTION)
+        elif len(owners) < MAX_SUMMARY_OWNERS_PER_PASS:
+            owners.add(uid)
+            _dispatch(snapshot, daily_summary_rebuild_jobs.COLLECTION, counts)
 
 
 def _task_pending(job: str, generation: int, kind: TaskKind, counts: dict[str, int]) -> bool:

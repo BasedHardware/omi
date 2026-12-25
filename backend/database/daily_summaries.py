@@ -48,7 +48,7 @@ DAILY_SUMMARIES_COLLECTION = 'daily_summaries'
 DESKTOP_DAILY_USAGE_COLLECTION = 'desktop_daily_usage'
 
 
-def _is_hidden_daily_summary(row: Mapping[str, Any]) -> bool:
+def is_hidden_daily_summary(row: Mapping[str, Any]) -> bool:
     return is_pre_pairing_quarantined(row) or row.get('hidden') is True
 
 
@@ -156,7 +156,7 @@ def get_daily_summary(uid: str, summary_id: str, *, for_delete: bool = False) ->
 
     if getattr(doc, "exists", False):
         raw: object = doc.to_dict()
-        if isinstance(raw, dict) and not _is_hidden_daily_summary(raw):
+        if isinstance(raw, dict) and not is_hidden_daily_summary(raw):
             if for_delete or visible_records(uid, [raw], client=db, summaries=True):
                 return cast(Dict[str, Any], raw)
     return None
@@ -181,7 +181,7 @@ def get_daily_summary_by_date(
 
     for doc in budgeted_stream_iter(query, read_budget):
         raw: object = doc.to_dict()
-        if isinstance(raw, dict) and not _is_hidden_daily_summary(raw):
+        if isinstance(raw, dict) and not is_hidden_daily_summary(raw):
             if visible_records(uid, [raw], client=db, summaries=True, budget=read_budget):
                 return cast(Dict[str, Any], raw)
     return None
@@ -245,7 +245,7 @@ def get_daily_summaries(
             if not isinstance(raw, dict):
                 continue
             row = cast(Dict[str, Any], raw)
-            if _is_hidden_daily_summary(row):
+            if is_hidden_daily_summary(row):
                 continue
             if record_filter is not None and not record_filter(row):
                 continue

@@ -467,12 +467,13 @@ async def run_conversation_batch_purge(
         kind = payload.get('kind', 'batch_purge') if isinstance(payload, dict) else None
         if not isinstance(job_id, str) or not job_id or not isinstance(generation, int) or generation < 1:
             raise ValueError('job_id and a positive generation are required')
-        if kind not in {'batch_purge', 'erasure', 'session_audio'}:
+        if kind not in {'batch_purge', 'erasure', 'session_audio', 'daily_summary'}:
             raise ValueError('unknown obligation kind')
     except Exception as e:
         logger.error(f'conversation_batch_purge handler: invalid payload, dropping task: {sanitize(str(e))}')
         return JSONResponse(status_code=200, content={'status': 'dropped', 'reason': 'invalid_payload'})
 
+    executor = erasure_executor
     if kind == 'erasure':
         # An accepted delete's cascade erasure; the eraser is the delete route's own cascade.
         from routers.conversations import erase_accepted_conversation
@@ -482,10 +483,14 @@ async def run_conversation_batch_purge(
         from utils.batch_pipeline.go_session_audio import erase_saved_audio
 
         run = functools.partial(session_audio_purge_jobs.run, erase=erase_saved_audio)
+    elif kind == 'daily_summary':
+        from utils.other import daily_summary_rebuild
+
+        run, executor = daily_summary_rebuild.run, llm_executor  # model calls must not take a delete's worker
     else:
         run = batch_pipeline_conversation_purge_scans.run_job
     try:
-        outcome = await run_blocking(erasure_executor, run, job_id, generation)
+        outcome = await run_blocking(executor, run, job_id, generation)
     except Exception as e:
         # The obligation stays durable; the queue retries and the reconciler redrives.
         logger.warning(

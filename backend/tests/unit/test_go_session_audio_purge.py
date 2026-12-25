@@ -13,7 +13,8 @@ from google.api_core.exceptions import ServiceUnavailable
 import pytest
 
 from config.record_wal_duplicate import MERGE_TARGET_FIELD
-from database import conversation_batch_purge_jobs, conversation_tombstones, session_audio_purge_jobs as jobs
+from database import conversation_batch_purge_jobs, conversation_tombstones, daily_summary_rebuild_jobs
+from database import session_audio_purge_jobs as jobs
 from database.legal_holds import DestructiveOperationInProgress, LegalHoldActive
 from routers import conversations as conversations_router
 from routers import users as users_router
@@ -586,6 +587,9 @@ def test_twice_the_busiest_hour_drains_in_an_hour_and_every_other_kind_is_sent_f
         conversation_batch_purge_jobs.ERASURE_COLLECTION: [
             SimpleNamespace(id=f'erasure-{n}', to_dict=lambda n=n: {'uid': f'owner-{n}'}) for n in range(50)
         ],
+        daily_summary_rebuild_jobs.COLLECTION: [
+            SimpleNamespace(id=f'summary-{n}', to_dict=lambda n=n: {'uid': f'owner-{n}'}) for n in range(50)
+        ],
     }
     late = [
         SimpleNamespace(id=f'late-{n}', to_dict=lambda n=n: {'uid': f'owner-{n}', 'post_window': True})
@@ -601,9 +605,11 @@ def test_twice_the_busiest_hour_drains_in_an_hour_and_every_other_kind_is_sent_f
     while waiting:
         dispatch.clear()
         deletion_batch_purge.reconcile_conversation_batch_purges()
-        kinds = [next((kind for kind in ('erasure', 'session_audio') if kind in task), 'purge') for task in dispatch]
+        named = ('erasure', 'session_audio', 'daily_summary')
+        kinds = [next((kind for kind in named if kind in task), 'purge') for task in dispatch]
         sent = kinds.count('session_audio')
-        assert kinds == ['purge'] * 100 + ['erasure'] * 50 + ['session_audio'] * sent
+        summaries = ['daily_summary'] * deletion_batch_purge.MAX_SUMMARY_OWNERS_PER_PASS
+        assert kinds == ['purge'] * 100 + ['erasure'] * 50 + ['session_audio'] * sent + summaries
         assert len(kinds) <= 5 * 60  # What the queue starts in the minute until the next pass.
         del waiting[:sent]
         passes += 1

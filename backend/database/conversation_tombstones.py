@@ -128,6 +128,7 @@ def accept_deletion(
     """
     from database._client import get_firestore_client
     from database.conversation_batch_purge_jobs import accept_fields, erasure_job_ref
+    from database.daily_summary_rebuild_jobs import arm as owe_summary_rebuild
     from database.go_conversation_purge import GO_SESSION_BINDING, arm
     from database.legal_holds import assert_account_deletion_permitted
 
@@ -177,6 +178,7 @@ def accept_deletion(
                 payload['legal_hold_deferred'] = True
                 payload['erasure_armed'] = arm_erasure or prior_owed
             transaction.create(tombstone_ref, payload)
+            owe_summary_rebuild(transaction, client, uid, conversation_id, row, payload)
         elif legal_hold_deferred:
             # A held retry (or a cascade after a held non-cascade delete) must stay
             # visible to release follow-up, and armed erasure is never un-armed.
@@ -321,6 +323,7 @@ def _in_transaction(client: Any, body: Any) -> Any:
 
 @cache_writer('tombstone_negative_cache')
 def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = False) -> None:
+    from database.daily_summary_rebuild_jobs import arm as owe_summary_rebuild
     from database.go_conversation_purge import GO_SESSION_BINDING, arm
     from database.session_audio_purge_jobs import covered_by_delete, schedule
 
@@ -356,7 +359,9 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
                 if not snapshot.exists and not fields.get('post_window'):
                     stage_queue_rows(transaction, 'conversation_batch_purge', 'in')
             if not tombstone.exists:
-                transaction.create(tombstone_ref, _tombstone_payload(conversation_id, row))
+                payload = _tombstone_payload(conversation_id, row)
+                transaction.create(tombstone_ref, payload)
+                owe_summary_rebuild(transaction, db, uid, conversation_id, row, payload)
             # A retried delete preserves the original tombstone and re-arms both passes.
             arm(transaction, db, uid, conversation_id, row)
             for reference, fields in obligations:
