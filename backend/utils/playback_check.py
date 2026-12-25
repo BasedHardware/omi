@@ -88,8 +88,10 @@ def _check(client, snapshot, budget):
         if not jobs.preflight_projection(uid, cid, firestore_client=client):
             return None  # Storage is off for the account, or a deletion or a privacy hold forbids listing.
         discovery = discover(uid, cid)
-        if discovery is None or not discovery[3]:
+        if discovery is None:
             return None
+        if not discovery[3]:
+            return 'error'  # A part of the listing failed, so nothing says what is missing.
         saved, _, files, _ = discovery
         stored = [file.model_dump() for file in files]
         if not stored:

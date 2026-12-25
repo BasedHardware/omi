@@ -123,3 +123,8 @@ def test_a_failed_listing_is_an_error_not_a_checked_recording(monkeypatch, caplo
     monkeypatch.setattr(playback_check, 'discover', MagicMock(side_effect=OSError('private path')))
     assert check([snapshot('c')]) == {'error': 1}
     assert 'private' not in caplog.text
+
+
+def test_a_partial_listing_is_an_error_not_a_checked_recording(monkeypatch):
+    monkeypatch.setattr(playback_check, 'discover', MagicMock(return_value=([], [], [], False)))
+    assert check([snapshot('c')]) == {'error': 1}

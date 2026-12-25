@@ -42200,7 +42200,7 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "expr": "max(count_over_time(omi_projection_rebuild_last_pass_timestamp_seconds{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",namespace=\"prod-omi-backend\"}[1h] offset 2d)) unless on() max(count_over_time(omi_playback_check_recordings{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",namespace=\"prod-omi-backend\",result=\"checked\"}[2d]))",
+          "expr": "max(count_over_time(omi_projection_rebuild_last_pass_timestamp_seconds{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",namespace=\"prod-omi-backend\"}[1h] offset 2d)) unless on() (sum(sum_over_time(omi_playback_check_recordings{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",namespace=\"prod-omi-backend\",result=\"checked\"}[2d])) > 0)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
