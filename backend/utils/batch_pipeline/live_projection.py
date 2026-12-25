@@ -93,7 +93,7 @@ def replace_record(
         ]
         gaps = [edge - origin for edge in span.get('sound_gaps') or ()]
         spoken = [(at - origin, word) for at, word in span.get('spoken') or ()]
-        covered = replaced(covered, new, gaps, deleted, spoken)
+        covered = replaced(covered, new, gaps, deleted, spoken, old)
     if protected and covered:
         try:
             patch = remap_final_record(

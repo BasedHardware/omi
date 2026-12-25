@@ -27,6 +27,7 @@ PHRASE_WORDS = 5  # but not so many in a row.
 SKIPPED_WORDS = 3  # The server wrote nothing in place of so many words in a row: it did not hear them,
 LINE_SKIPPED = 1 / 4  # nor when it skipped more than this share of the line.
 DELETED_SAME = 1 / 2  # With the phone's clock unknown, a line with so many words of a deleted sentence can be a copy.
+SHARED_SCOPES = (sync_repeats.BATCH_CONVERSATION_SCOPE, 'conversation:', 'legacy-conversation:')
 UNPAIRED, PAIRED, PASSED = range(3)
 Word = tuple[float, str, object]  # When it was said, the word, and which voice said it.
 
@@ -57,80 +58,99 @@ def sound_gaps(units) -> list[list[float]]:
     return result
 
 
-def replaced(lines, server, gaps, deleted=(), spoken=()) -> list[dict]:
+def replaced(lines, server, gaps, deleted=(), spoken=(), stored=()) -> list[dict]:
     """The old lines the server transcript takes the place of; the others hold words it does not have.
 
     ``gaps`` are the unit's soundless seconds, ``deleted`` the spans the person deleted, ``spoken`` the instant of every
-    word the server recognized, all on the lines' clock.
+    word the server recognized, all on the lines' clock. ``stored`` are all lines of the recording: it still holds the
+    text the person deleted.
     """
     # A line this same unit wrote on an earlier landing always goes.
     unit = {line.get(field) for line in server for field in ('id', 'speaker_id_scope')} - {None, ''}
     result = [line for line in lines if unit & {line.get('id'), line.get('speaker_id_scope')}]
     heard = _heard(server, spoken)
     gaps = list(zip(gaps[::2], gaps[1::2]))
-    unwanted = _heard(
-        [line for line in server if any(line['start'] < e and line['end'] > s for s, e in deleted)], spoken
-    )
+    gone = lambda start, end, margin=0.0: any(start < e + margin and end > s - margin for s, e in deleted)
+    unwanted = [
+        _heard([line for line in transcript if gone(*_span(line))], spoken)
+        for transcript in (server, *_transcripts(stored, ()).values())
+    ]
     # The live lines and the upload are two transcripts of one sound: each is compared with all of the server's words.
-    transcripts: dict = {}
-    for line in lines:
-        if not unit & {line.get('id'), line.get('speaker_id_scope')}:
-            transcripts.setdefault(_origin(line), []).append(line)
-    for origin, group in transcripts.items():
+    others = [line for line in lines if not unit & {line.get('id'), line.get('speaker_id_scope')}]
+    for origin, group in _transcripts(others, stored).items():
         offset = _clock_offset(group, server, origin)
         placed = []
         for order, line in enumerate(group):
             late, sure = offset((line['start'] + line['end']) / 2)
             placed.append((line['start'] + late, line['end'] + late, order, line, sure))
-        for (start, end, _, line, sure), words, found in _compared(placed, heard):
+        compared, used = _compared(placed, heard, origin)
+        for (start, end, _, line, sure), words, found in compared:
             holes = [(low, high) for low, high in gaps if low < end and high > start]
             silent = sum(min(end, high) - max(start, low) for low, high in holes)
             # Deleted speech never comes back: a line that can be a copy of it is replaced, as without an upload.
-            near = any(start < high + sync_offset.AGREE and end > low - sync_offset.AGREE for low, high in deleted)
-            if near or not sure and _resembles(words, unwanted):
+            near = gone(start, end, sync_offset.AGREE)
+            copy = (near or not sure) and any(_resembles(words, speech) for speech in unwanted)
+            tiny = _size(words) < TINY_LINE_WORDS
+            if gone(start, end) or gone(*_span(line)) or copy or near and tiny and not sure:
                 missed = False
             elif any(low <= a and b <= high for low, high in gaps for a, b in ((start, end), _span(line))):
                 missed = bool(words)  # Nobody else heard it, whatever the server wrote around the gap.
             else:
-                missed = _lacks(words, found, heard) or (
-                    silent >= EDGE_SECONDS and (0 < _size(words) < TINY_LINE_WORDS or _cut_off(words, found, holes))
+                missed = _lacks(words, found, heard, used) or (
+                    silent >= EDGE_SECONDS and (words and tiny or _cut_off(words, found, holes))
                 )
             if not missed:
                 result.append(line)
     return result
 
 
+def _transcripts(lines, stored) -> dict[str, list[dict]]:
+    """The lines by where they come from. The speaker pass writes one scope on all lines of a recording and marks
+    the uploaded ones, so in a recording with an uploaded line the unmarked ones are live; else nobody can tell."""
+    unmarked = 'live' if any(_origin(line) == 'upload' for line in (*lines, *stored)) else 'unknown'
+    found: dict[str, list[dict]] = {}
+    for line in lines:
+        origin = _origin(line)
+        found.setdefault(unmarked if origin == 'unknown' else origin, []).append(line)
+    return found
+
+
 def _origin(line) -> str:
-    """Which transcript a line comes from. The speaker pass writes one scope on all lines and keeps the old one of some."""
     scope = (line.get('provider_speaker') or {}).get('scope') or line.get('speaker_id_scope') or ''
-    if scope.startswith(sync_repeats.BATCH_CONVERSATION_SCOPE) or ':' not in scope:
+    if (line.get('audio_source') or {}).get('type') == 'sync':
+        return 'upload'
+    if scope.startswith(SHARED_SCOPES) or ':' not in scope:
         return 'unknown'
     return 'upload' if scope.startswith(('sync:', sync_repeats.BATCH_SCOPE)) else 'live'
 
 
-def _compared(placed, heard):
-    """Every line with its words and, per word, the index of the server word it is, or None."""
+def _compared(placed, heard, origin):
+    """Every line with its words and, per word, the index of the server word it is, or None; and all those indexes."""
     # Lines of one transcript that overlap are two speakers, so each server word stands for one of them only.
     strands: list = []
     for entry in sorted(placed, key=lambda entry: (entry[0], -entry[1], entry[2])):
         strand = next((strand for strand in strands if strand[-1][1] <= entry[0] + EDGE_SECONDS), None)
         strand.append(entry) if strand else strands.append([entry])
     used: set = set()
+    result: list = []
     for strand in strands:
         words = [_timed(line, start) for start, _, _, line, _ in strand]
         pairs = _paired(words, heard, MATCH_SECONDS)
         matches = [match for found in pairs for match in found if match is not None]
         again = _size(heard[match] for match in matches if match in used)
-        # Overlapping lines that say the same for longer than a phrase are the same sound, transcribed twice.
-        if again and not (again >= SHORT_LINE_WORDS and again > _size(heard[match] for match in matches) / 2):
+        # Lines of an unknown origin can be the live ones and the upload's: overlapping ones that say the same for
+        # longer than a phrase are the same sound, transcribed twice.
+        twice = again >= SHORT_LINE_WORDS and again > _size(heard[match] for match in matches) / 2
+        if again and not (twice and origin == 'unknown'):
             free = [index for index in range(len(heard)) if index not in used]
             pairs = _paired(words, [heard[index] for index in free], MATCH_SECONDS)
             pairs = [[None if match is None else free[match] for match in found] for found in pairs]
         used.update(match for found in pairs for match in found if match is not None)
-        yield from zip(strand, words, pairs)
+        result.extend(zip(strand, words, pairs))
+    return result, used
 
 
-def _lacks(words, found, heard) -> bool:
+def _lacks(words, found, heard, used) -> bool:
     """Whether the server lacks a phrase of the line, or too many of its words."""
     size, missing, skipped = _size(words), 0.0, 0.0
     for lacks, run in groupby(range(len(words)), key=lambda index: found[index] is None):
@@ -138,7 +158,7 @@ def _lacks(words, found, heard) -> bool:
         if not lacks:
             continue
         lost = _size(words[run[0] : run[-1] + 1])
-        silent = max(0.0, lost - _size(_instead(words, found, heard, run[0], run[-1])))
+        silent = max(0.0, lost - _size(_instead(words, found, heard, used, run[0], run[-1])))
         if lost >= PHRASE_WORDS or silent >= SKIPPED_WORDS:
             return True
         missing, skipped = missing + lost, skipped + silent
@@ -147,8 +167,9 @@ def _lacks(words, found, heard) -> bool:
     )
 
 
-def _instead(words, found, heard, first, last) -> list[Word]:
-    """What the same voices said, as the server wrote it, where it lacks the words from ``first`` to ``last``."""
+def _instead(words, found, heard, used, first, last) -> list[Word]:
+    """What the same voices said, as the server wrote it, where it lacks the words from ``first`` to ``last``: other
+    words of the transcript do not stand for them."""
     before = found[first - 1] if first else None
     after = found[last + 1] if last + 1 < len(found) else None
     voices = {heard[match][2] for match in (before, after) if match is not None}
@@ -160,7 +181,7 @@ def _instead(words, found, heard, first, last) -> list[Word]:
     return [
         heard[index]
         for index in range(bisect_left(heard, low, key=itemgetter(0)), bisect_right(heard, high, key=itemgetter(0)))
-        if heard[index][2] in voices and index not in (before, after)
+        if heard[index][2] in voices and index not in used
     ]
 
 
@@ -211,7 +232,7 @@ def _timed(line, start=None) -> list[Word]:
 
 def _heard(server, spoken) -> list[Word]:
     """The server's words. A line can hold a long pause, so each word gets its own instant where it is known."""
-    instants = sorted((at, word) for at, text in spoken for word in _split(text))
+    instants = sorted(((at, word) for at, text in spoken for word in _split(text)), key=itemgetter(0))
     result = []
     for line in server:
         low = bisect_left(instants, line['start'] - EDGE_SECONDS, key=itemgetter(0))
@@ -239,7 +260,7 @@ def _clock_offset(lines, server, origin):
 
     def off(at):
         near = min((abs(anchor - at) for anchor in instants), default=float('inf')) <= sync_offset.LOCAL_REACH
-        # Lines of an unknown transcript can be the live ones and the upload's, on two clocks.
+        # Lines of an unknown origin can be the live ones and the upload's, on two clocks.
         return offset(at), near and origin == 'upload'
 
     return off
