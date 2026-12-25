@@ -25,6 +25,7 @@ from routers import pusher
 from utils.pusher_protocol import BUFFERED_AUDIO_MAX_BYTES, ByteBudget
 from tests.unit.test_audio_durable_outbox import Socket, _audio_frames, inline_session, remote
 from utils.other.audio_outbox import read_pcm
+from utils.other.audio_outbox_metrics import UNRECEIPTED_SESSIONS
 from utils.pusher_storage_budget import MIN_STORAGE_PCM_BUDGET_MB, StoragePcmBudget, storage_pcm_budget_bytes
 
 MIB = 1024 * 1024
@@ -731,7 +732,14 @@ async def test_enabled_legacy_window_checkpoint_count_is_bounded(inline_session,
 
 
 @pytest.mark.asyncio
-async def test_retained_deleted_owner_is_not_retried_into_new_conversation(inline_session, monkeypatch):
+@pytest.mark.parametrize('fail_next', [False, True])
+async def test_retained_deleted_owner_is_not_retried_into_new_conversation(inline_session, monkeypatch, fail_next):
+    def total():
+        return sum(s.value for s in UNRECEIPTED_SESSIONS.collect()[0].samples if s.name.endswith('_total'))
+
+    before = total()
+    errors = UNRECEIPTED_SESSIONS.labels('write_error', 'unknown')
+    previous = errors._value.get()
     client, path, _, _ = inline_session
     configure(monkeypatch, LIMIT)
     monkeypatch.setattr(pusher, 'PRIVATE_CLOUD_CHUNK_DURATION', 0)
@@ -743,11 +751,19 @@ async def test_retained_deleted_owner_is_not_retried_into_new_conversation(inlin
 
     def delete_on_projection(self, cid, *args, **kwargs):
         if cid == 'conversation':
-            return False  # Production's gone-owner result populates the socket set.
+            client.rows[path]['deleted'] = True
         return project(self, cid, *args, **kwargs)
+
+    monkeypatch.setattr(
+        pusher.conversations_db,
+        'get_conversation_raw_snapshot',
+        lambda uid, cid, **kw: client.rows.get(('users', uid, 'conversations', cid)),
+    )
 
     async def refuse_second(**kwargs):
         calls.append(kwargs['conversation_id'])
+        if fail_next and kwargs['conversation_id'] == 'next':
+            raise OSError('storage unavailable after first receipt')
         if len(calls) >= 2 and kwargs['conversation_id'] == 'conversation':
             refused.set()
             return None
@@ -771,7 +787,9 @@ async def test_retained_deleted_owner_is_not_retried_into_new_conversation(inlin
     monkeypatch.setattr(pusher, 'run_blocking', run)
     monkeypatch.setattr(pusher.PusherAudioProjection, 'refresh', delete_on_projection)
     monkeypatch.setattr(pusher, '_commit_durable_audio_window', refuse_second)
-    frames = _audio_frames('conversation', [b'\x01\x00', b'\x02\x00'])
+    # The second window is retained when the owner disappears. The third is
+    # still in the active buffer when it reaches the same discard policy.
+    frames = _audio_frames('conversation', [b'\x01\x00', b'\x02\x00', b'\x04\x00'])
     frames += _audio_frames('next', [b'\x03\x00'])
     sock = Socket(frames)
     receive = sock.receive_bytes
@@ -788,7 +806,9 @@ async def test_retained_deleted_owner_is_not_retried_into_new_conversation(inlin
     monkeypatch.setattr(sock, 'receive_bytes', sequenced)
     await asyncio.wait_for(pusher._websocket_util_trigger(sock, 'owner', 16000, audio_custody=1), 5)
     assert calls[:2] == ['conversation', 'conversation'] and calls[-1] == 'next'
-    assert sock.close_code == 1000
+    assert sock.close_code == (1011 if fail_next else 1000)
+    assert total() == before + int(fail_next)
+    assert errors._value.get() == previous + int(fail_next)
 
 
 @pytest.mark.asyncio
