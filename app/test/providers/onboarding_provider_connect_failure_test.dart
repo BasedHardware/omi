@@ -10,6 +10,7 @@ import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/services/devices.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
+import 'package:omi/services/devices/discovery/device_locator.dart';
 import 'package:omi/services/devices/transports/device_transport.dart';
 import 'package:omi/services/services.dart';
 
@@ -149,15 +150,26 @@ void main() {
   group('the link of a tapped device on Android', () {
     late List<_Link> links;
     // Friend stands in for any pendant: its connection sets nothing up on the link.
-    final tapped = _device(id: 'AA:BB:CC:DD:EE:21', name: 'Friend', type: DeviceType.friendPendant);
+    final tapped = BtDevice(
+      id: 'AA:BB:CC:DD:EE:21',
+      name: 'Friend',
+      type: DeviceType.friendPendant,
+      rssi: -60,
+      locator: DeviceLocator.bluetooth(deviceId: 'AA:BB:CC:DD:EE:21'),
+    );
+    const unmanage = 'dev.flutter.pigeon.omi_pigeon.BleHostApi.unmanageDevice';
+    final messenger = TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
 
     setUp(() {
       links = [];
+      messenger.setMockMessageHandler(
+          unmanage, (_) async => BleHostApi.pigeonChannelCodec.encodeMessage(<Object?>[null]));
       ServiceManager.instance().device.devices.clear();
     });
     tearDown(() async {
       DeviceConnectionFactory.debugTransportOverride = null;
       await ServiceManager.instance().device.disconnectDevice(tapped.id);
+      messenger.setMockMessageHandler(unmanage, null);
     });
 
     void giveLinks(List<bool> comeUp) {
@@ -190,6 +202,16 @@ void main() {
       giveLinks([false, false]);
       expect((await link())?.status, isNot(DeviceConnectionState.connected));
       expect(links, hasLength(2));
+    });
+
+    test('no second link after the reader forgot the device', () async {
+      DeviceConnectionFactory.debugTransportOverride = (device) {
+        SharedPreferencesUtil().saveStringList('manualBleDisconnects', [device.id]);
+        links.add(_Link(device.id, comesUp: links.isNotEmpty));
+        return links.last;
+      };
+      expect(await link(), isNull);
+      expect(links, hasLength(1));
     });
 
     test('no second link after the reader stopped the attempt, or on iOS', () async {
