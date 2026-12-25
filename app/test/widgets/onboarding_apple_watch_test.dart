@@ -28,6 +28,7 @@ import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/local_recordings_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/services/bridges/apple_watch_bridge.dart';
 import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/services/devices/models.dart';
 import 'package:omi/services/retention_tuning.dart';
@@ -67,6 +68,13 @@ class _Watch {
     _pieces = Timer.periodic(const Duration(milliseconds: 1500), (piece) {
       _say(tester, 'onAudioChunk', [Uint8List(320), piece.tick, false, 16000.0]);
     });
+  }
+
+  /// Stop pressed on the Watch.
+  void stopByHand(WidgetTester tester) {
+    _pieces?.cancel();
+    _pieces = null;
+    _say(tester, 'onRecordingStopped', null);
   }
 
   /// A message of the Watch, as the iPhone hands it to the app.
@@ -246,6 +254,8 @@ class _Pairing {
       await (await SharedPreferences.getInstance()).reload();
       await SharedPreferencesUtil.init();
     });
+    AppleWatchFlutterBridge.recording.value = WatchRecording.unknown;
+    AppleWatchFlutterBridge.stopAsked = false;
     watch.calls.clear();
     capture = _Capture();
     devices = DeviceProvider()..bindProviders(capture, _Recordings());
@@ -552,6 +562,33 @@ void main() {
       expect(flow.capture.streamed, contains(DeviceType.appleWatch));
       await flow.close();
     });
+
+    for (final (reason, silence) in <(String, void Function(WidgetTester))>[
+      ('stopped on the Watch', (tester) => watch.stopByHand(tester)),
+      ('that does not start', (_) => watch.starts = false),
+    ]) {
+      testWidgets('a restart at the first recording with a Watch $reason: Connect waits until it records',
+          (tester) async {
+        final flow = await tapWatch(tester);
+        expect(firstRecording, findsOneWidget);
+        silence(tester);
+        await tester.pump();
+
+        await flow.restart();
+        for (var i = 0; i < 60; i++) {
+          await tester.pump(const Duration(seconds: 1));
+          expect(firstRecording, findsNothing);
+        }
+        expect(flow.devices.isConnectedForAccount, isTrue, reason: 'connected, but silent');
+        expect(onConnect, findsOneWidget);
+        expect(tester.widget<DeviceGateStep>(onConnect).mayLeave, isTrue);
+
+        watch._say(tester, 'onRecordingStarted', null); // started on the Watch
+        await settleRenderFrames(tester, frames: 45);
+        expect(firstRecording, findsOneWidget);
+        await flow.close();
+      });
+    }
   });
 
   group('the first recording says what listens', () {

@@ -32,6 +32,7 @@ import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/services/bridges/apple_watch_bridge.dart';
 import 'package:omi/services/retention_tuning.dart';
 import 'package:omi/utils/enums.dart';
 
@@ -495,7 +496,12 @@ void main() {
         DeviceType.omi,
       ),
       ('for a device without the button', () {}, 'Plaud', DeviceType.plaud),
-      ('for an Apple Watch', () {}, 'Apple Watch', DeviceType.appleWatch),
+      (
+        'for an Apple Watch',
+        () => AppleWatchFlutterBridge.recording.value = WatchRecording.started,
+        'Apple Watch',
+        DeviceType.appleWatch,
+      ),
       ('while the tuning payload leaves it out', () => skip(['device_tutorial']), 'Omi', DeviceType.omi),
     ]) {
       testWidgets('no training $reason: straight to the first conversation', (tester) async {

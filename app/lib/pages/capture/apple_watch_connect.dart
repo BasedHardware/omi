@@ -142,6 +142,11 @@ Future<void> _linkAndRecord(BtDevice watch, DeviceProvider devices) async {
   }
 }
 
+/// Whether [devices] has a Watch that does not say it records: stopped on it, or not started since the app opened.
+bool isWatchSilent(DeviceProvider devices) =>
+    devices.connectedDevice?.type == DeviceType.appleWatch &&
+    AppleWatchFlutterBridge.recording.value != WatchRecording.started;
+
 /// Whether sound of the linked [watch] arrives in the app while it is still [recorded].
 Future<bool> _hears(AppleWatchDeviceConnection watch, Listenable changes, bool Function() recorded) async {
   // Null until its first sound; false when the Watch drops before that.
