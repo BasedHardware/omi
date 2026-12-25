@@ -30,31 +30,75 @@ Future<void> showReviewItemSheet(BuildContext context, ReviewItem item) {
   );
 }
 
+/// Gives one answer to the question on screen.
+typedef _AnswerSender = Future<void> Function(ReviewAnswer answer);
+
 /// The body of the detail sheet. Public so the visual audit can render it without a route.
-class ReviewItemDetail extends StatelessWidget {
+///
+/// The sheet closes once the answer is saved. If it could not be saved, the sheet stays with
+/// whatever was typed or picked and says so.
+class ReviewItemDetail extends StatefulWidget {
   const ReviewItemDetail({super.key, required this.item, this.onDone});
 
   final ReviewItem item;
 
-  /// Called after an answer is sent; defaults to closing the sheet.
+  /// Called after an answer is saved; defaults to closing the sheet.
   final VoidCallback? onDone;
 
   @override
-  Widget build(BuildContext context) {
-    void done() => onDone != null ? onDone!() : Navigator.of(context).maybePop();
-    return switch (item.kind) {
-      ReviewItemKind.speaker => _SpeakerDetail(item: item, onDone: done),
-      ReviewItemKind.task => _TaskDetail(item: item, onDone: done),
-      ReviewItemKind.samePerson => _SamePersonDetail(item: item, onDone: done),
-      ReviewItemKind.spelling => _SpellingDetail(item: item, onDone: done),
-      ReviewItemKind.agentProposal => _ProposalDetail(item: item, onDone: done),
-    };
-  }
+  State<ReviewItemDetail> createState() => _ReviewItemDetailState();
 }
 
-Future<void> _send(BuildContext context, ReviewItem item, ReviewAnswer answer, VoidCallback onDone) async {
-  onDone();
-  await answerReviewItem(context, item, answer);
+class _ReviewItemDetailState extends State<ReviewItemDetail> {
+  bool _sending = false;
+  String? _error;
+
+  Future<void> _send(ReviewAnswer answer) async {
+    if (_sending) return;
+    setState(() {
+      _sending = true;
+      _error = null;
+    });
+    final settled = await answerReviewItem(context, widget.item, answer, showFailure: (message) {
+      if (!mounted) return false;
+      setState(() => _error = message);
+      return true;
+    });
+    if (!mounted) return;
+    setState(() => _sending = false);
+    if (!settled && _error != null) return;
+    final onDone = widget.onDone;
+    onDone != null ? onDone() : Navigator.of(context).maybePop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final item = widget.item;
+    return AbsorbPointer(
+      absorbing: _sending,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          switch (item.kind) {
+            ReviewItemKind.speaker => _SpeakerDetail(item: item, send: _send),
+            ReviewItemKind.task => _TaskDetail(item: item, send: _send),
+            ReviewItemKind.samePerson => _SamePersonDetail(item: item, send: _send),
+            ReviewItemKind.spelling => _SpellingDetail(item: item, send: _send),
+            ReviewItemKind.agentProposal => _ProposalDetail(item: item, send: _send),
+          },
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: OmiSpacing.sm),
+              child: Semantics(
+                liveRegion: true,
+                child: Text(_error!, style: OmiType.footnote.copyWith(color: OmiColors.danger)),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }
 
 class _EvidenceBox extends StatelessWidget {
@@ -95,10 +139,10 @@ class _Actions extends StatelessWidget {
 // --- Speaker -------------------------------------------------------------------------------
 
 class _SpeakerDetail extends StatefulWidget {
-  const _SpeakerDetail({required this.item, required this.onDone});
+  const _SpeakerDetail({required this.item, required this.send});
 
   final ReviewItem item;
-  final VoidCallback onDone;
+  final _AnswerSender send;
 
   @override
   State<_SpeakerDetail> createState() => _SpeakerDetailState();
@@ -292,22 +336,17 @@ class _SpeakerDetailState extends State<_SpeakerDetail> {
             key: const Key('review_speaker_confirm'),
             label: chosenName == null ? l10n.reviewConfirm : l10n.reviewConfirmPerson(chosenName),
             onPressed: canConfirm
-                ? () => _send(
-                      context,
-                      widget.item,
-                      _newName != null
-                          ? ReviewAnswer.speaker(newName: _newName)
-                          : _choice!.isMe
-                              ? const ReviewAnswer.speaker(isMe: true)
-                              : ReviewAnswer.speaker(personId: _choice!.personId),
-                      widget.onDone,
-                    )
+                ? () => widget.send(_newName != null
+                    ? ReviewAnswer.speaker(newName: _newName)
+                    : _choice!.isMe
+                        ? const ReviewAnswer.speaker(isMe: true)
+                        : ReviewAnswer.speaker(personId: _choice!.personId))
                 : null,
           ),
           secondary: [
             OmiButton.secondary(
               label: l10n.reviewNotSure,
-              onPressed: () => _send(context, widget.item, const ReviewAnswer.notSure(), widget.onDone),
+              onPressed: () => widget.send(const ReviewAnswer.notSure()),
             ),
           ],
         ),
@@ -423,10 +462,10 @@ class _Waveform extends StatelessWidget {
 // --- Task ----------------------------------------------------------------------------------
 
 class _TaskDetail extends StatefulWidget {
-  const _TaskDetail({required this.item, required this.onDone});
+  const _TaskDetail({required this.item, required this.send});
 
   final ReviewItem item;
-  final VoidCallback onDone;
+  final _AnswerSender send;
 
   @override
   State<_TaskDetail> createState() => _TaskDetailState();
@@ -460,8 +499,7 @@ class _TaskDetailState extends State<_TaskDetail> {
     final task = widget.item.task!;
     final evidence = task.evidence;
     final dates = OmiDateFormat.of(context);
-    void dismiss([TaskDismissReason? reason]) =>
-        _send(context, widget.item, ReviewAnswer.dismissTask(reason), widget.onDone);
+    void dismiss([TaskDismissReason? reason]) => widget.send(ReviewAnswer.dismissTask(reason));
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -519,16 +557,11 @@ class _TaskDetailState extends State<_TaskDetail> {
             label: l10n.reviewAddTask,
             onPressed: () {
               final edited = _title.text.trim();
-              _send(
-                context,
-                widget.item,
-                ReviewAnswer.acceptTask(
-                  description: edited.isEmpty || edited == task.description ? null : edited,
-                  dueAt: _dueAt,
-                  workstreamId: task.workstreamId,
-                ),
-                widget.onDone,
-              );
+              return widget.send(ReviewAnswer.acceptTask(
+                description: edited.isEmpty || edited == task.description ? null : edited,
+                dueAt: _dueAt,
+                workstreamId: task.workstreamId,
+              ));
             },
           ),
           secondary: [
@@ -613,10 +646,10 @@ class _FieldRow extends StatelessWidget {
 // --- Same person ---------------------------------------------------------------------------
 
 class _SamePersonDetail extends StatelessWidget {
-  const _SamePersonDetail({required this.item, required this.onDone});
+  const _SamePersonDetail({required this.item, required this.send});
 
   final ReviewItem item;
-  final VoidCallback onDone;
+  final _AnswerSender send;
 
   @override
   Widget build(BuildContext context) {
@@ -645,7 +678,7 @@ class _SamePersonDetail extends StatelessWidget {
           key: const Key('review_same_person_yes'),
           label: l10n.reviewYesMerge,
           expand: true,
-          onPressed: () => _send(context, item, const ReviewAnswer.samePerson(true), onDone),
+          onPressed: () => send(const ReviewAnswer.samePerson(true)),
         ),
         const SizedBox(height: OmiSpacing.xs),
         Row(
@@ -653,14 +686,14 @@ class _SamePersonDetail extends StatelessWidget {
             Expanded(
               child: OmiButton.secondary(
                 label: l10n.no,
-                onPressed: () => _send(context, item, const ReviewAnswer.samePerson(false), onDone),
+                onPressed: () => send(const ReviewAnswer.samePerson(false)),
               ),
             ),
             const SizedBox(width: OmiSpacing.xs),
             Expanded(
               child: OmiButton.secondary(
                 label: l10n.reviewNotSure,
-                onPressed: () => _send(context, item, const ReviewAnswer.notSure(), onDone),
+                onPressed: () => send(const ReviewAnswer.notSure()),
               ),
             ),
           ],
@@ -718,10 +751,10 @@ class _EntityColumn extends StatelessWidget {
 // --- Spelling ------------------------------------------------------------------------------
 
 class _SpellingDetail extends StatefulWidget {
-  const _SpellingDetail({required this.item, required this.onDone});
+  const _SpellingDetail({required this.item, required this.send});
 
   final ReviewItem item;
-  final VoidCallback onDone;
+  final _AnswerSender send;
 
   @override
   State<_SpellingDetail> createState() => _SpellingDetailState();
@@ -778,13 +811,12 @@ class _SpellingDetailState extends State<_SpellingDetail> {
         _Actions(
           primary: OmiButton(
             label: l10n.save,
-            onPressed:
-                value == null ? null : () => _send(context, widget.item, ReviewAnswer.spelling(value), widget.onDone),
+            onPressed: value == null ? null : () => widget.send(ReviewAnswer.spelling(value)),
           ),
           secondary: [
             OmiButton.secondary(
               label: l10n.reviewNotSure,
-              onPressed: () => _send(context, widget.item, const ReviewAnswer.notSure(), widget.onDone),
+              onPressed: () => widget.send(const ReviewAnswer.notSure()),
             ),
           ],
         ),
@@ -796,10 +828,10 @@ class _SpellingDetailState extends State<_SpellingDetail> {
 // --- Dream suggestion ----------------------------------------------------------------------
 
 class _ProposalDetail extends StatelessWidget {
-  const _ProposalDetail({required this.item, required this.onDone});
+  const _ProposalDetail({required this.item, required this.send});
 
   final ReviewItem item;
-  final VoidCallback onDone;
+  final _AnswerSender send;
 
   @override
   Widget build(BuildContext context) {
@@ -823,12 +855,12 @@ class _ProposalDetail extends StatelessWidget {
         _Actions(
           primary: OmiButton(
             label: l10n.reviewProposalApply,
-            onPressed: () => _send(context, item, const ReviewAnswer.acceptProposal(), onDone),
+            onPressed: () => send(const ReviewAnswer.acceptProposal()),
           ),
           secondary: [
             OmiButton.secondary(
               label: l10n.dismiss,
-              onPressed: () => _send(context, item, const ReviewAnswer.dismissProposal(), onDone),
+              onPressed: () => send(const ReviewAnswer.dismissProposal()),
             ),
           ],
         ),
@@ -836,7 +868,7 @@ class _ProposalDetail extends StatelessWidget {
           padding: const EdgeInsets.only(top: OmiSpacing.xs),
           child: OmiButton.secondary(
             label: l10n.reviewNotSure,
-            onPressed: () => _send(context, item, const ReviewAnswer.notSure(), onDone),
+            onPressed: () => send(const ReviewAnswer.notSure()),
           ),
         ),
       ],
