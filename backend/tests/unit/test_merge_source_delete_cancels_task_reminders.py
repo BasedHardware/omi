@@ -174,3 +174,57 @@ def test_a_deleted_source_task_drops_its_search_vector():
     )
 
     assert vectors == [("uid-any", ["task-open", "task-undated"])]
+
+
+@pytest.mark.parametrize("retain_capture", [False, True])
+def test_a_merged_source_hands_its_tasks_over_instead_of_deleting_them(retain_capture):
+    merge = sys.modules["utils.conversations.merge_conversations"]
+    tasks = [
+        {"id": "open", "due_at": "2026-09-21T09:00:00+00:00", "completed": False},
+        {"id": "done", "due_at": None, "completed": True},
+    ]
+    store = {"conv-1": tasks, "merged": []}
+    task_db = sys.modules["database.action_items"]
+    with patch.multiple(
+        merge,
+        retraction_can_be_skipped=MagicMock(return_value=True),
+        MemoryService=MagicMock(),
+        fence_record_audio_removal=MagicMock(return_value=retain_capture),
+        delete_conversation_audio_files=MagicMock(),
+        delete_conversation_with_sync_sources=MagicMock(),
+        delete_vector=MagicMock(),
+        delete_action_item_vectors_batch=MagicMock(),
+        _cancel_open_dated_task_reminders=MagicMock(),
+    ), patch.multiple(
+        task_db,
+        create=True,
+        get_action_items_by_conversation=lambda uid, cid: list(store[cid]),
+        move_action_items_to_conversation=lambda uid, cid, target: store[target].extend(store.pop(cid))
+        or store.update({cid: []}),
+        mirror_completion_to_conversation=MagicMock(),
+    ), patch.object(
+        merge.conversations_db, "_delete_conversation_search_index", MagicMock(), create=True
+    ):
+        _delete_conversation_and_related_data("uid-any", "conv-1", merged_into="merged")
+        assert [task["id"] for task in store["merged"]] == ["open", "done"]
+        merge.delete_action_item_vectors_batch.assert_not_called()
+        merge._cancel_open_dated_task_reminders.assert_called_once_with("uid-any", [])
+        task_db.mirror_completion_to_conversation.assert_called_once_with("uid-any", "done", True)
+
+
+def test_a_failed_handover_keeps_the_source():
+    merge = sys.modules["utils.conversations.merge_conversations"]
+    task_db = sys.modules["database.action_items"]
+    with patch.multiple(
+        merge,
+        retraction_can_be_skipped=MagicMock(return_value=True),
+        MemoryService=MagicMock(),
+        fence_record_audio_removal=MagicMock(return_value=False),
+        delete_conversation_with_sync_sources=MagicMock(),
+    ), patch.object(
+        task_db, "move_action_items_to_conversation", MagicMock(side_effect=RuntimeError("synthetic")), create=True
+    ):
+        with pytest.raises(RuntimeError, match="synthetic"):
+            _delete_conversation_and_related_data("uid-any", "conv-1", merged_into="merged")
+        merge.delete_conversation_with_sync_sources.assert_not_called()
+        task_db.delete_action_items_for_conversation.assert_not_called()

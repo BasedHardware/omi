@@ -1014,3 +1014,49 @@ def test_a_quiet_repair_makes_no_tasks_and_leaves_the_existing_ones(world, trigg
     assert not world.external and not world.reminders and not world.apple_pushes
     # The notes still list what was said, dates included. The phone sets reminders from saved tasks only.
     assert [item.due_at for item in card.structured.action_items] == [due + timedelta(days=1), due]
+
+
+# --------------------------------------------------------------------------- merged conversations
+
+
+def _merged(items, trigger=ProcessingTrigger.MERGE):
+    conversation = _conversation('merged', items)
+    conversation.external_data = {'merge_metadata': {'source_conversation_ids': ['conv-1', 'conv-2']}}
+    process_conversation._save_action_items(UID, conversation, [], trigger)
+
+
+@pytest.mark.parametrize('moved_first', [False, True])
+def test_a_merge_keeps_the_source_tasks_and_adds_only_new_ones(world, moved_first):
+    world.process('conv-1', [_item(BUDGET, DUE), _item(VENUE)])
+    world.process('conv-2', [_item(NOTES)])
+    done, edited = world.ids('conv-1')[BUDGET], world.ids('conv-2')[NOTES]
+    action_items_db.mark_action_item_completed(UID, done, True)
+    action_items_db.update_action_item(UID, edited, {'description': 'Share my own wording'})
+    by_hand = action_items_db.create_action_item(UID, {'description': 'Buy stamps', 'conversation_id': 'conv-2'})
+    before = {task_id: dict(row, conversation_id='merged') for task_id, row in world.store.tasks().items()}
+    world.external.clear()
+
+    def move():
+        for source in ('conv-1', 'conv-2'):
+            action_items_db.move_action_items_to_conversation(UID, source, 'merged')
+
+    if moved_first:
+        move()
+    _merged([_item(BUDGET), _item('Book the venue for Friday.'), _item('Order the projector')])
+    if not moved_first:
+        move()
+
+    after = world.store.tasks('merged')
+    assert {task_id: after[task_id] for task_id in before} == before
+    assert after[done]['completed'] is True and by_hand in after
+    assert [row['description'] for task_id, row in after.items() if task_id not in before] == ['Order the projector']
+    assert world.external == ['Order the projector']
+    assert world.store.tasks() == after
+
+
+def test_a_later_automatic_pass_over_a_merged_conversation_keeps_its_tasks(world):
+    by_hand = action_items_db.create_action_item(UID, {'description': 'Buy stamps', 'conversation_id': 'merged'})
+    _merged([_item(VENUE)], ProcessingTrigger.FIRST_OPEN)
+    _merged([_item(VENUE)], ProcessingTrigger.SERVER_RECOVERY)
+    assert by_hand in world.store.tasks('merged')
+    assert sorted(world.ids('merged')) == sorted(['Buy stamps', VENUE])
