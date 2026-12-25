@@ -40,32 +40,40 @@ class World:
     def __init__(self, monkeypatch):
         self.rows, self.created, self.changed, self.reminders, self.proposed = [], [], [], [], []
         self.dropped, self.altered = {}, {}
-        db = pc.action_items_db
-        monkeypatch.setattr(db, 'get_active_action_items_by_description', self._find)
-        monkeypatch.setattr(db, 'mark_action_item_completed', lambda uid, tid: self._change(tid, completed=True))
-        monkeypatch.setattr(db, 'update_action_item', lambda uid, tid, data: self._change(tid, **data))
-        monkeypatch.setattr(db, 'get_action_items_by_conversation', lambda *a, **k: [])
-        monkeypatch.setattr(db, 'delete_action_items_for_conversation', lambda *a: None)
-        monkeypatch.setattr(db, 'create_action_items_batch', self._create)
-        monkeypatch.setattr(pc, 'preserve_refresh_tasks', lambda *a: False)
-        monkeypatch.setattr(pc, '_deliver_written_action_items', lambda *a: None)
-        monkeypatch.setattr(pc, 'exclude_from_derived', lambda *a, **k: False)
-        monkeypatch.setattr(pc, 'emit_product_event', lambda **k: None)
-        monkeypatch.setattr(pc, 'sync_action_item_reminder', lambda **k: self.reminders.append(k))
-        monkeypatch.setattr(action_item_extraction, 'get_user_full_name', lambda uid: 'Riley Chen')
-        monkeypatch.setattr(conversation_capture, 'capture_enabled', lambda uid: True)
-        monkeypatch.setattr(
-            conversation_capture.task_control_db,
-            'get_task_workflow_control',
-            lambda uid: SimpleNamespace(account_generation=1),
-        )
-        monkeypatch.setattr(
-            conversation_capture.candidate_service,
-            'create_candidate',
-            lambda uid, proposal, **k: self.proposed.append((proposal, k['idempotency_key'])),
-        )
-        for name, sink in (('DROPPED', self.dropped), ('CHANGED', self.altered)):
-            monkeypatch.setattr(action_item_counts, f'OMI_ACTION_ITEM_EXTRACTION_{name}_TOTAL', Sink(sink))
+        fakes = {
+            pc.action_items_db: {
+                'get_active_action_items_by_description': self._find,
+                'mark_action_item_completed': lambda uid, tid: self._change(tid, completed=True),
+                'update_action_item': lambda uid, tid, data: self._change(tid, **data),
+                'get_action_items_by_conversation': lambda *a, **k: [],
+                'delete_action_items_for_conversation': lambda *a: None,
+                'create_action_items_batch': self._create,
+            },
+            pc: {
+                'preserve_refresh_tasks': lambda *a: False,
+                '_deliver_written_action_items': lambda *a: None,
+                'emit_product_event': lambda **k: None,
+                'sync_action_item_reminder': lambda **k: self.reminders.append(k),
+            },
+            action_item_extraction: {
+                'exclude_from_derived': lambda *a, **k: False,
+                'get_user_full_name': lambda uid: 'Riley Chen',
+            },
+            conversation_capture: {'capture_enabled': lambda uid: True},
+            conversation_capture.task_control_db: {
+                'get_task_workflow_control': lambda uid: SimpleNamespace(account_generation=1)
+            },
+            conversation_capture.candidate_service: {
+                'create_candidate': lambda uid, proposal, **k: self.proposed.append((proposal, k['idempotency_key']))
+            },
+            action_item_counts: {
+                'OMI_ACTION_ITEM_EXTRACTION_DROPPED_TOTAL': Sink(self.dropped),
+                'OMI_ACTION_ITEM_EXTRACTION_CHANGED_TOTAL': Sink(self.altered),
+            },
+        }
+        for owner, names in fakes.items():
+            for name, fake in names.items():
+                monkeypatch.setattr(owner, name, fake)
 
     def _find(self, uid, description, *, limit):
         return [row for row in self.rows if row['description'].casefold() == description.casefold()][:limit]
@@ -302,7 +310,7 @@ def test_every_other_way_out_is_counted(world, monkeypatch):
     assert world.dropped == {'duplicate': 2}
     world.dropped.clear()
 
-    monkeypatch.setattr(pc, 'exclude_from_derived', lambda *a, **k: True)
+    monkeypatch.setattr(action_item_extraction, 'exclude_from_derived', lambda *a, **k: True)
     world.process(answer())
     assert world.dropped == {'media': 1} and world.created == []
 
@@ -311,7 +319,7 @@ def test_a_quiet_repair_touches_no_task_and_counts_what_it_left_out(world, monke
     world.rows = [stored()]
     monkeypatch.setattr(pc.v3_policy, 'flag', lambda conversation, name: name == 'v3_quiet_repair')
     world.process(answer('Buy milk'), answer(candidate_action='complete'))
-    assert world.created == [] and world.changed == [] and world.dropped == {'quiet_repair': 1}
+    assert world.created == [] and world.changed == [] and world.dropped == {'quiet_repair': 2}
 
 
 def test_an_ignored_desktop_proposal_is_counted(world):

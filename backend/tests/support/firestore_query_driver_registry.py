@@ -949,6 +949,7 @@ _add(
             'database.action_items.create_action_item',
             'database.action_items.get_action_item_ids',
             'database.action_items.get_active_action_item_by_description',
+            'database.action_items.get_active_action_items_by_description',
             'database.action_items.get_scores',
             'database.action_items.get_visible_action_item_ids',
             'database.action_items.iter_all_action_items',
@@ -1057,6 +1058,12 @@ _add(
 _add(
     DriverEntry(
         'database.action_items.get_active_action_item_by_description', base={'uid': UID, 'description': 'shape-task'}
+    )
+)
+_add(
+    DriverEntry(
+        'database.action_items.get_active_action_items_by_description',
+        base={'uid': UID, 'description': 'shape-task', 'limit': 2},
     )
 )
 _add(

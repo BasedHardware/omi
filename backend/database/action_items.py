@@ -834,22 +834,14 @@ def normalize_action_item_description(description: str) -> str:
 
 
 def get_active_action_item_by_description(uid: str, description: str) -> Optional[Dict[str, Any]]:
-    """The first of ``get_active_action_items_by_description``, or None."""
     return next(iter(get_active_action_items_by_description(uid, description, limit=1)), None)
 
 
 def get_active_action_items_by_description(uid: str, description: str, *, limit: int) -> List[Dict[str, Any]]:
-    """Find up to ``limit`` active (not completed, not deleted) action_items with a
-    matching description for the given user.
+    """Up to ``limit`` active (not completed, not deleted) action_items matching a description.
 
-    Match is case-insensitive and ignores ``[screen]`` markers and surrounding
-    whitespace, mirroring ``database.staged_tasks.create_staged_task``'s
-    dedup logic so that the staged → action_item promotion path can avoid
-    creating semantic duplicates.
-
-    Streams active items (typically a small bounded set per user) rather than
-    relying on a Firestore equality filter, because Firestore cannot do
-    case-insensitive matching natively without a normalized companion field.
+    Case, ``[screen]`` markers and surrounding whitespace are ignored, as in ``staged_tasks.create_staged_task``.
+    Streams the user's small active set: Firestore has no case-insensitive match.
     """
     target = _normalize_description(description)
     if not target:

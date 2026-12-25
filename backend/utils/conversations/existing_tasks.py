@@ -68,11 +68,9 @@ def with_targets(uid: str, conversation: Any, items: Sequence[Any], now: datetim
     return kept
 
 
-def apply_to_existing(
-    uid: str, conversation: Any, items: Sequence[Any], now: datetime, sync_reminder: Callable[..., Any]
-) -> None:
+def apply_to_existing(uid: str, conversation: Any, now: datetime, sync_reminder: Callable[..., Any]) -> None:
     """Complete or reschedule the certain matches. A retry finds the task already changed and does nothing."""
-    for item in items:
+    for item in conversation.structured.action_items:
         if not names_existing_task(item):
             continue
         row, reason = find_target(uid, item, conversation, now)

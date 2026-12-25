@@ -10,7 +10,7 @@ Covers:
 - get_transcript_structure and get_reprocess_transcript_structure pass the local time + a non-None tz
 """
 
-from datetime import datetime, timedelta, timezone, tzinfo
+from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
 import pytest

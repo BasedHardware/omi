@@ -85,7 +85,6 @@ from models.client_processing import ClientProcessing
 from models.finalization_owner import FinalizationOwnedElsewhere
 from models.conversation import AppResult, Conversation, CreateConversation, ExternalIntegrationCreateConversation
 from models.conversation_enums import ConversationSource, ConversationStatus, ExternalIntegrationConversationSource
-from config.action_item_counts import TaskDropReason, count_dropped
 from config.llm_spend import pinecone_enabled
 from config.parked_conversations import parked_terminal_status_enabled
 from config.refactor_modes import serving_for
@@ -98,7 +97,7 @@ from utils.conversations.relevance import content_minimum
 from utils.conversations.relevance_salience import finish_home_salience
 from utils.conversations.relevance_content import exclude_from_derived, noise_hidden_from_home
 from utils.conversations.relevance_media_metrics import observe_owner_memory_admission
-from utils.conversations import admission as life_graph_admission, l1_admission, quality_levers
+from utils.conversations import admission as life_graph_admission, existing_tasks, l1_admission, quality_levers
 from utils.llm.finalization_notes_operation import notes_input_revision, notes_operation_active
 from utils.llm.notes_short_clip import quiet_minimum, has_explicit_reminder
 from utils.llm.notes_short_clip_policy import english_word_floor, selected_summary_app
@@ -276,8 +275,7 @@ from utils.task_sync import auto_sync_action_items_batch
 from utils.conversations.task_export_age import conversation_ended_at, skip_old_creation, skip_old_export
 from utils.task_intelligence import conversation_capture
 from utils.conversations.action_item_refresh import preserve as preserve_refresh_tasks
-from utils.conversations.action_item_extraction import action_items_for_write, filter_extracted_items
-from utils.conversations.existing_tasks import apply_to_existing, with_targets
+from utils.conversations.action_item_extraction import action_items_for_write, admits_tasks, filter_extracted_items
 from utils.conversations.action_item_identity import ReplacementPlan, plan_replacement
 from utils.conversations.calendar_linking import get_overlapping_calendar_event
 from utils.conversations.meeting_treatment import (
@@ -2288,10 +2286,8 @@ def _write_action_items(
         uid, conversation, now, conversation_capture.canonical_conversation_fields
     )
     if v3_policy.flag(conversation, 'v3_quiet_repair'):
-        # A quiet repair makes no tasks, and leaves the ones a conversation has as they are.
-        count_dropped(TaskDropReason.QUIET_REPAIR, len(action_items_data))
-        return
-    apply_to_existing(uid, conversation, conversation.structured.action_items, now, sync_action_item_reminder)
+        return  # A quiet repair makes no tasks, and leaves the ones a conversation has as they are.
+    existing_tasks.apply_to_existing(uid, conversation, now, sync_action_item_reminder)
     # Before any write or delete: an old conversation's existing tasks stay exactly as they were.
     if skip_old_creation(conversation, trigger, action_items_data, automatic_retry=automatic_retry):
         if finalization_job_id is None:
@@ -2462,12 +2458,8 @@ def _save_action_items(
     """Persist admitted tasks directly except on desktop, which only proposes Candidates."""
     # A reprocess can win the race with finalization replay. Both must use
     # the same conditional transaction, even if this snapshot is now stale.
-    if finalization_job_id is None:
-        finalization_job_id = getattr(conversation, '_pending_task_capture', None)
-    excluded = exclude_from_derived(uid, conversation, consumer='action_items') if conversation.structured else True
-    if conversation.structured and excluded:
-        count_dropped(TaskDropReason.MEDIA, len(conversation.structured.action_items))
-    if not excluded:
+    finalization_job_id = finalization_job_id or getattr(conversation, '_pending_task_capture', None)
+    if conversation.structured and admits_tasks(uid, conversation):
         if not _proposes_task_candidates(conversation):
             _write_action_items(
                 uid, conversation, trigger, finalization_job_id=finalization_job_id, automatic_retry=automatic_retry
@@ -2480,12 +2472,7 @@ def _save_action_items(
 
 
 def _propose_action_items(uid: str, conversation: Conversation, people: Sequence[Person], *, retryable: bool) -> None:
-    conversation.structured.action_items = with_targets(
-        uid,
-        conversation,
-        filter_extracted_items(uid, conversation.structured.action_items),
-        datetime.now(timezone.utc),
-    )
+    conversation.structured.action_items = filter_extracted_items(uid, conversation.structured.action_items)
 
     try:
         wake_word_gate = conversation_capture.prepare_wake_word_capture_gate(uid, conversation, people)

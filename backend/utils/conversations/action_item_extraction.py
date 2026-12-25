@@ -15,8 +15,10 @@ from config.action_item_extraction_policy import (
 )
 from database.auth import get_user_full_name
 from utils.conversations.existing_tasks import names_existing_task
+from utils.conversations.relevance_content import exclude_from_derived
 from utils.conversations.spoken_due import is_old, settle
 from utils.conversations.task_export_age import conversation_ended_at
+from utils.conversations.v3 import policy
 
 
 def _field(item: Any, name: str) -> Any:
@@ -54,6 +56,14 @@ def settled_due(action_item: Any, conversation: Any, now: datetime) -> dict[str,
     return {'due_at': due.instant, 'due': due.model_dump(mode='python')}
 
 
+def admits_tasks(uid: str, conversation: Any) -> bool:
+    """False, and counted, when the recording is not the owner's own conversation."""
+    if not exclude_from_derived(uid, conversation, consumer='action_items'):
+        return True
+    count_dropped(TaskDropReason.MEDIA, len(conversation.structured.action_items))
+    return False
+
+
 def action_items_for_write(
     uid: str, conversation: Any, now: datetime, canonical_fields: Callable[[Any, Any], dict[str, Any]]
 ) -> list[dict[str, Any]]:
@@ -65,6 +75,9 @@ def action_items_for_write(
     items = conversation.structured.action_items
     if is_excluded(uid, conversation, consumer='action_items'):
         count_dropped(TaskDropReason.MEDIA, len(items))
+        return []
+    if policy.flag(conversation, 'v3_quiet_repair'):
+        count_dropped(TaskDropReason.QUIET_REPAIR, len(items))
         return []
     # A task the person already has is changed by ``existing_tasks``, never written again as a new one.
     creates = filter_extracted_items(uid, [item for item in items if not names_existing_task(item)])

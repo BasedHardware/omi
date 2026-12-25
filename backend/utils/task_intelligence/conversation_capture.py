@@ -24,6 +24,7 @@ from utils.conversations.transcript_for_llm import (
 )
 from utils.conversations.wake_word import find_wake_word_segment_ids
 from utils.conversations.action_item_extraction import filter_extracted_items
+from utils.conversations.existing_tasks import with_targets
 from utils.conversations.spoken_due import DAY_ONLY, is_old, settle
 from utils.conversations.task_export_age import conversation_ended_at
 from utils.llm.usage_tracker import Features, track_usage
@@ -294,7 +295,8 @@ def process_conversation_before_legacy(
     items = []
     now = datetime.now().astimezone()
     old = is_old(conversation_ended_at(conversation), now)
-    for item in filter_extracted_items(uid, conversation.structured.action_items):
+    admitted = filter_extracted_items(uid, conversation.structured.action_items)
+    for item in with_targets(uid, conversation, admitted, now):
         prepared = reminder_policy.prepare_reminder(item, conversation=conversation, extracted_at=now)
         if prepared is None:
             continue
