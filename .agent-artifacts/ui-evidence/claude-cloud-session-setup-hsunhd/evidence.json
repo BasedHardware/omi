@@ -294,6 +294,55 @@
       "description": "After: Summary email holding a transcript id.",
       "captured_by": "agent",
       "source": "visual-audit"
+    },
+    {
+      "file": "043-web-home-new-goal-before-after.png",
+      "platform": "web",
+      "description": "Before (left) and after (right). Home: a goal set after the list could not be read.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "044-web-privacy-saving-before-after.png",
+      "platform": "web",
+      "description": "Before (left) and after (right). Privacy: a switch while its choice is being saved.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "045-web-recap-conversations-before-after.png",
+      "platform": "web",
+      "description": "Before (left) and after (right). Conversations behind a recap while the failed one is read again.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "046-web-deleted-conversation-before-after.png",
+      "platform": "web",
+      "description": "Before (left) and after (right). Conversations: after deleting Coffee with Alex and a cut-short refresh.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "047-web-ended-session-before-after.png",
+      "platform": "web",
+      "description": "Before (left) and after (right). Create App when the session is over: sign-in instead of a retry.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "048-web-case-retry-before-after.png",
+      "platform": "web",
+      "description": "Before (left) and after (right). Fair-use case while it is read again.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "049-web-edited-email-before-after.png",
+      "platform": "web",
+      "description": "Before (left) and after (right). Summary email of an edited overview with transcript ids.",
+      "captured_by": "agent",
+      "source": "visual-audit"
     }
   ]
 }
