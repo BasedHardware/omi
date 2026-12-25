@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-audio-unavailable-light.png",
+      "platform": "mobile-ios",
+      "description": "Transcript tab with the sentence in the player's place, light, Flutter iPhone viewport.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-audio-unavailable-dark.png",
+      "platform": "mobile-ios",
+      "description": "The same page in dark.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-audio-unavailable-german.png",
+      "platform": "mobile-ios",
+      "description": "The same page in German.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-switch-off.png",
+      "platform": "mobile-ios",
+      "description": "The same conversation with the switch off: the bar as it is today.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

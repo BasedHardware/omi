@@ -11128,6 +11128,7 @@
     "nameSpeakerTitle": "वक्त्याला नाव द्या",
     "playbackPreparingAudio": "ऑडिओ तयार होत आहे…",
     "playbackBackToCurrent": "वर्तमानावर परत जा",
+    "recordingAudioUnavailable": "या रेकॉर्डिंगचा ऑडिओ उपलब्ध नाही. तुमची ट्रान्सक्रिप्ट सुरक्षित आहे.",
     "playbackAudioUnavailable": "ऑडिओ उपलब्ध नाही",
     "playbackAudioLoadFailed": "ऑडिओ लोड होऊ शकला नाही",
     "playbackAudioNetworkFailed": "कनेक्शन तपासा",

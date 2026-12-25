@@ -12310,6 +12310,9 @@ class AppLocalizationsKn extends AppLocalizations {
   String get playbackBackToCurrent => 'ಪ್ರಸ್ತುತಕ್ಕೆ ಹಿಂತಿರುಗಿ';
 
   @override
+  String get recordingAudioUnavailable => 'ಈ ರೆಕಾರ್ಡಿಂಗ್‌ನ ಆಡಿಯೋ ಲಭ್ಯವಿಲ್ಲ. ನಿಮ್ಮ ಪ್ರತಿಲೇಖನ ಸುರಕ್ಷಿತವಾಗಿದೆ.';
+
+  @override
   String get playbackAudioUnavailable => 'ಆಡಿಯೋ ಲಭ್ಯವಿಲ್ಲ';
 
   @override

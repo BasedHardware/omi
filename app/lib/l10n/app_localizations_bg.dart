@@ -12319,6 +12319,9 @@ class AppLocalizationsBg extends AppLocalizations {
   String get playbackBackToCurrent => 'Обратно към текущото';
 
   @override
+  String get recordingAudioUnavailable => 'Аудиото за този запис не е достъпно. Транскриптът ви е в безопасност.';
+
+  @override
   String get playbackAudioUnavailable => 'Аудиото е недостъпно';
 
   @override

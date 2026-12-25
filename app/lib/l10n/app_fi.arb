@@ -3791,6 +3791,7 @@
     "nameSpeakerTitle": "Nimeä puhuja",
     "playbackPreparingAudio": "Valmistellaan ääntä…",
     "playbackBackToCurrent": "Takaisin nykyiseen",
+    "recordingAudioUnavailable": "Tämän tallenteen ääni ei ole saatavilla. Litterointisi on turvassa.",
     "playbackAudioUnavailable": "Ääni ei saatavilla",
     "playbackAudioLoadFailed": "Ääntä ei voitu ladata",
     "playbackAudioNetworkFailed": "Tarkista yhteys",

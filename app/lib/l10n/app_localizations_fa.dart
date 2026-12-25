@@ -12272,6 +12272,9 @@ class AppLocalizationsFa extends AppLocalizations {
   String get playbackBackToCurrent => 'بازگشت به مورد فعلی';
 
   @override
+  String get recordingAudioUnavailable => 'صدای این ضبط در دسترس نیست. رونوشت شما در امان است.';
+
+  @override
   String get playbackAudioUnavailable => 'صدا در دسترس نیست';
 
   @override

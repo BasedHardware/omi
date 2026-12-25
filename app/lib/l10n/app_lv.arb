@@ -3791,6 +3791,7 @@
     "nameSpeakerTitle": "Nosaukt runātāju",
     "playbackPreparingAudio": "Sagatavo audio…",
     "playbackBackToCurrent": "Atpakaļ uz pašreizējo",
+    "recordingAudioUnavailable": "Šī ieraksta audio nav pieejams. Jūsu transkripcija ir drošībā.",
     "playbackAudioUnavailable": "Audio nav pieejams",
     "playbackAudioLoadFailed": "Audio neizdevās ielādēt",
     "playbackAudioNetworkFailed": "Pārbaudiet savienojumu",

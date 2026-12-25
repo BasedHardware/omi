@@ -3791,6 +3791,7 @@
     "nameSpeakerTitle": "वक्ता का नाम दें",
     "playbackPreparingAudio": "ऑडियो तैयार हो रहा है…",
     "playbackBackToCurrent": "वर्तमान पर वापस जाएँ",
+    "recordingAudioUnavailable": "इस रिकॉर्डिंग का ऑडियो उपलब्ध नहीं है। आपकी ट्रांसक्रिप्ट सुरक्षित है।",
     "playbackAudioUnavailable": "ऑडियो उपलब्ध नहीं है",
     "playbackAudioLoadFailed": "ऑडियो लोड नहीं हो सका",
     "playbackAudioNetworkFailed": "कनेक्शन जाँचें",

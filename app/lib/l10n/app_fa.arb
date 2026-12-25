@@ -11128,6 +11128,7 @@
     "nameSpeakerTitle": "نام‌گذاری گوینده",
     "playbackPreparingAudio": "در حال آماده‌سازی صدا…",
     "playbackBackToCurrent": "بازگشت به مورد فعلی",
+    "recordingAudioUnavailable": "صدای این ضبط در دسترس نیست. رونوشت شما در امان است.",
     "playbackAudioUnavailable": "صدا در دسترس نیست",
     "playbackAudioLoadFailed": "بارگیری صدا ممکن نشد",
     "playbackAudioNetworkFailed": "اتصال را بررسی کنید",

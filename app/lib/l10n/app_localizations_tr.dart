@@ -12286,6 +12286,9 @@ class AppLocalizationsTr extends AppLocalizations {
   String get playbackBackToCurrent => 'Geçerliye Dön';
 
   @override
+  String get recordingAudioUnavailable => 'Bu kaydın sesi kullanılamıyor. Transkriptiniz güvende.';
+
+  @override
   String get playbackAudioUnavailable => 'Ses Kullanılamıyor';
 
   @override

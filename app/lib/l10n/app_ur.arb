@@ -11128,6 +11128,7 @@
     "nameSpeakerTitle": "مقرر کا نام رکھیں",
     "playbackPreparingAudio": "آڈیو تیار ہو رہا ہے…",
     "playbackBackToCurrent": "موجودہ پر واپس جائیں",
+    "recordingAudioUnavailable": "اس ریکارڈنگ کی آڈیو دستیاب نہیں ہے۔ آپ کی ٹرانسکرپٹ محفوظ ہے۔",
     "playbackAudioUnavailable": "آڈیو دستیاب نہیں",
     "playbackAudioLoadFailed": "آڈیو لوڈ نہیں ہو سکا",
     "playbackAudioNetworkFailed": "کنکشن چیک کریں",

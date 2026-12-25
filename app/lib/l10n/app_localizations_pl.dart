@@ -12314,6 +12314,9 @@ class AppLocalizationsPl extends AppLocalizations {
   String get playbackBackToCurrent => 'Wróć do bieżącego';
 
   @override
+  String get recordingAudioUnavailable => 'Dźwięk tego nagrania jest niedostępny. Twoja transkrypcja jest bezpieczna.';
+
+  @override
   String get playbackAudioUnavailable => 'Dźwięk niedostępny';
 
   @override

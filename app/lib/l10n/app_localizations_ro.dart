@@ -12332,6 +12332,10 @@ class AppLocalizationsRo extends AppLocalizations {
   String get playbackBackToCurrent => 'Înapoi la curent';
 
   @override
+  String get recordingAudioUnavailable =>
+      'Sunetul acestei înregistrări nu este disponibil. Transcrierea ta este în siguranță.';
+
+  @override
   String get playbackAudioUnavailable => 'Audio indisponibil';
 
   @override

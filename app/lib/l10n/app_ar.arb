@@ -3791,6 +3791,7 @@
     "nameSpeakerTitle": "تسمية المتحدث",
     "playbackPreparingAudio": "جارٍ تجهيز الصوت…",
     "playbackBackToCurrent": "العودة إلى الحالي",
+    "recordingAudioUnavailable": "الصوت غير متوفر لهذا التسجيل. نصّك المكتوب في أمان.",
     "playbackAudioUnavailable": "الصوت غير متوفر",
     "playbackAudioLoadFailed": "تعذر تحميل الصوت",
     "playbackAudioNetworkFailed": "تحقق من الاتصال",

@@ -12322,6 +12322,9 @@ class AppLocalizationsHu extends AppLocalizations {
   String get playbackBackToCurrent => 'Vissza az aktuálishoz';
 
   @override
+  String get recordingAudioUnavailable => 'Ennek a felvételnek a hangja nem érhető el. Az átiratod biztonságban van.';
+
+  @override
   String get playbackAudioUnavailable => 'A hang nem érhető el';
 
   @override

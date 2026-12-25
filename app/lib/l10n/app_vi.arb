@@ -3791,6 +3791,7 @@
     "nameSpeakerTitle": "Đặt tên người nói",
     "playbackPreparingAudio": "Đang chuẩn bị âm thanh…",
     "playbackBackToCurrent": "Quay lại hiện tại",
+    "recordingAudioUnavailable": "Âm thanh của bản ghi âm này không khả dụng. Bản chép lời của bạn vẫn an toàn.",
     "playbackAudioUnavailable": "Âm thanh không khả dụng",
     "playbackAudioLoadFailed": "Không thể tải âm thanh",
     "playbackAudioNetworkFailed": "Kiểm tra kết nối",

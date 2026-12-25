@@ -12284,6 +12284,10 @@ class AppLocalizationsSv extends AppLocalizations {
   String get playbackBackToCurrent => 'Tillbaka till aktuell';
 
   @override
+  String get recordingAudioUnavailable =>
+      'Ljudet för den här inspelningen är inte tillgängligt. Din transkription är säker.';
+
+  @override
   String get playbackAudioUnavailable => 'Ljudet är inte tillgängligt';
 
   @override

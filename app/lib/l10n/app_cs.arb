@@ -3791,6 +3791,7 @@
     "nameSpeakerTitle": "Pojmenovat mluvčího",
     "playbackPreparingAudio": "Připravuje se zvuk…",
     "playbackBackToCurrent": "Zpět na aktuální",
+    "recordingAudioUnavailable": "Zvuk této nahrávky není k dispozici. Váš přepis je v bezpečí.",
     "playbackAudioUnavailable": "Zvuk není k dispozici",
     "playbackAudioLoadFailed": "Zvuk se nepodařilo načíst",
     "playbackAudioNetworkFailed": "Zkontrolujte připojení",

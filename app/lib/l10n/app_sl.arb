@@ -11128,6 +11128,7 @@
     "nameSpeakerTitle": "Poimenujte govorca",
     "playbackPreparingAudio": "Pripravljanje zvoka…",
     "playbackBackToCurrent": "Nazaj na trenutno",
+    "recordingAudioUnavailable": "Zvok tega posnetka ni na voljo. Vaš prepis je na varnem.",
     "playbackAudioUnavailable": "Zvok ni na voljo",
     "playbackAudioLoadFailed": "Zvoka ni bilo mogoče naložiti",
     "playbackAudioNetworkFailed": "Preverite povezavo",

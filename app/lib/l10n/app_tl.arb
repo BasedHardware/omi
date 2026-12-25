@@ -11128,6 +11128,7 @@
     "nameSpeakerTitle": "Pangalanan ang Speaker",
     "playbackPreparingAudio": "Inihahanda ang Audio…",
     "playbackBackToCurrent": "Bumalik sa Kasalukuyan",
+    "recordingAudioUnavailable": "Hindi available ang audio ng recording na ito. Ligtas ang transcript mo.",
     "playbackAudioUnavailable": "Hindi Magagamit ang Audio",
     "playbackAudioLoadFailed": "Hindi Ma-load ang Audio",
     "playbackAudioNetworkFailed": "Suriin ang Koneksyon",

@@ -3791,6 +3791,7 @@
     "nameSpeakerTitle": "Nomina relatore",
     "playbackPreparingAudio": "Preparazione dell'audio…",
     "playbackBackToCurrent": "Torna all'attuale",
+    "recordingAudioUnavailable": "L'audio di questa registrazione non è disponibile. La tua trascrizione è al sicuro.",
     "playbackAudioUnavailable": "Audio non disponibile",
     "playbackAudioLoadFailed": "Impossibile caricare l'audio",
     "playbackAudioNetworkFailed": "Controlla la connessione",

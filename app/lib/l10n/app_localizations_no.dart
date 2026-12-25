@@ -12275,6 +12275,10 @@ class AppLocalizationsNo extends AppLocalizations {
   String get playbackBackToCurrent => 'Tilbake til gjeldende';
 
   @override
+  String get recordingAudioUnavailable =>
+      'Lyden til dette opptaket er ikke tilgjengelig. Transkripsjonen din er trygg.';
+
+  @override
   String get playbackAudioUnavailable => 'Lyd ikke tilgjengelig';
 
   @override

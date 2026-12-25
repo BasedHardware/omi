@@ -12270,6 +12270,9 @@ class AppLocalizationsEt extends AppLocalizations {
   String get playbackBackToCurrent => 'Tagasi praeguse juurde';
 
   @override
+  String get recordingAudioUnavailable => 'Selle salvestuse heli pole saadaval. Sinu transkriptsioon on alles.';
+
+  @override
   String get playbackAudioUnavailable => 'Heli pole saadaval';
 
   @override

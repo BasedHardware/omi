@@ -12310,6 +12310,9 @@ class AppLocalizationsHr extends AppLocalizations {
   String get playbackBackToCurrent => 'Natrag na trenutno';
 
   @override
+  String get recordingAudioUnavailable => 'Zvuk za ovu snimku nije dostupan. Vaš transkript je siguran.';
+
+  @override
   String get playbackAudioUnavailable => 'Zvuk nije dostupan';
 
   @override

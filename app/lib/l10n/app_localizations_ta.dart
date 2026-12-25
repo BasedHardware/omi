@@ -12361,6 +12361,9 @@ class AppLocalizationsTa extends AppLocalizations {
   String get playbackBackToCurrent => 'தற்போதையதற்குத் திரும்பு';
 
   @override
+  String get recordingAudioUnavailable => 'இந்தப் பதிவின் ஆடியோ கிடைக்கவில்லை. உங்கள் எழுத்துப்படி பாதுகாப்பாக உள்ளது.';
+
+  @override
   String get playbackAudioUnavailable => 'ஆடியோ கிடைக்கவில்லை';
 
   @override

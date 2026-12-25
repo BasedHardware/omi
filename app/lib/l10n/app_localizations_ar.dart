@@ -12203,6 +12203,9 @@ class AppLocalizationsAr extends AppLocalizations {
   String get playbackBackToCurrent => 'العودة إلى الحالي';
 
   @override
+  String get recordingAudioUnavailable => 'الصوت غير متوفر لهذا التسجيل. نصّك المكتوب في أمان.';
+
+  @override
   String get playbackAudioUnavailable => 'الصوت غير متوفر';
 
   @override

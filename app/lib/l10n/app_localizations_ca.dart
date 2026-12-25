@@ -12340,6 +12340,10 @@ class AppLocalizationsCa extends AppLocalizations {
   String get playbackBackToCurrent => 'Torna a l\'actual';
 
   @override
+  String get recordingAudioUnavailable =>
+      'L\'àudio d\'aquest enregistrament no està disponible. La teva transcripció està desada.';
+
+  @override
   String get playbackAudioUnavailable => 'Àudio no disponible';
 
   @override

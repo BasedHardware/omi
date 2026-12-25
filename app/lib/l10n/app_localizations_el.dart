@@ -12356,6 +12356,10 @@ class AppLocalizationsEl extends AppLocalizations {
   String get playbackBackToCurrent => 'Πίσω στο τρέχον';
 
   @override
+  String get recordingAudioUnavailable =>
+      'Ο ήχος αυτής της ηχογράφησης δεν είναι διαθέσιμος. Η μεταγραφή σας είναι ασφαλής.';
+
+  @override
   String get playbackAudioUnavailable => 'Ο ήχος δεν είναι διαθέσιμος';
 
   @override

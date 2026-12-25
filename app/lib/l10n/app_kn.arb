@@ -11128,6 +11128,7 @@
     "nameSpeakerTitle": "ವಕ್ತಾವನ್ನು ಹೆಸರಿಸಿ",
     "playbackPreparingAudio": "ಆಡಿಯೋ ಸಿದ್ಧಗೊಳ್ಳುತ್ತಿದೆ…",
     "playbackBackToCurrent": "ಪ್ರಸ್ತುತಕ್ಕೆ ಹಿಂತಿರುಗಿ",
+    "recordingAudioUnavailable": "ಈ ರೆಕಾರ್ಡಿಂಗ್‌ನ ಆಡಿಯೋ ಲಭ್ಯವಿಲ್ಲ. ನಿಮ್ಮ ಪ್ರತಿಲೇಖನ ಸುರಕ್ಷಿತವಾಗಿದೆ.",
     "playbackAudioUnavailable": "ಆಡಿಯೋ ಲಭ್ಯವಿಲ್ಲ",
     "playbackAudioLoadFailed": "ಆಡಿಯೋ ಲೋಡ್ ಮಾಡಲಾಗಲಿಲ್ಲ",
     "playbackAudioNetworkFailed": "ಸಂಪರ್ಕ ಪರಿಶೀಲಿಸಿ",

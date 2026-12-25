@@ -12185,6 +12185,9 @@ class AppLocalizationsHe extends AppLocalizations {
   String get playbackBackToCurrent => 'חזרה לנוכחי';
 
   @override
+  String get recordingAudioUnavailable => 'האודיו של ההקלטה הזו אינו זמין. התמלול שלך בטוח.';
+
+  @override
   String get playbackAudioUnavailable => 'האודיו לא זמין';
 
   @override

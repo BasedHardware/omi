@@ -3791,6 +3791,7 @@
     "nameSpeakerTitle": "Nombrar hablante",
     "playbackPreparingAudio": "Preparando audio…",
     "playbackBackToCurrent": "Volver a lo actual",
+    "recordingAudioUnavailable": "El audio de esta grabación no está disponible. Tu transcripción está a salvo.",
     "playbackAudioUnavailable": "Audio no disponible",
     "playbackAudioLoadFailed": "No se pudo cargar el audio",
     "playbackAudioNetworkFailed": "Comprueba la conexión",

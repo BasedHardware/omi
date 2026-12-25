@@ -3791,6 +3791,7 @@
     "nameSpeakerTitle": "Anomena el parlant",
     "playbackPreparingAudio": "S'està preparant l'àudio…",
     "playbackBackToCurrent": "Torna a l'actual",
+    "recordingAudioUnavailable": "L'àudio d'aquest enregistrament no està disponible. La teva transcripció està desada.",
     "playbackAudioUnavailable": "Àudio no disponible",
     "playbackAudioLoadFailed": "No s'ha pogut carregar l'àudio",
     "playbackAudioNetworkFailed": "Comprova la connexió",

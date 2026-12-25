@@ -12301,6 +12301,9 @@ class AppLocalizationsUk extends AppLocalizations {
   String get playbackBackToCurrent => 'Назад до поточного';
 
   @override
+  String get recordingAudioUnavailable => 'Аудіо цього запису недоступне. Ваша розшифровка в безпеці.';
+
+  @override
   String get playbackAudioUnavailable => 'Аудіо недоступне';
 
   @override

@@ -11128,6 +11128,7 @@
     "nameSpeakerTitle": "స్పీకర్‌కు పేరు పెట్టండి",
     "playbackPreparingAudio": "ఆడియో సిద్ధమవుతోంది…",
     "playbackBackToCurrent": "ప్రస్తుతానికి తిరిగి వెళ్లండి",
+    "recordingAudioUnavailable": "ఈ రికార్డింగ్ ఆడియో అందుబాటులో లేదు. మీ ట్రాన్‌స్క్రిప్ట్ సురక్షితంగా ఉంది.",
     "playbackAudioUnavailable": "ఆడియో అందుబాటులో లేదు",
     "playbackAudioLoadFailed": "ఆడియో లోడ్ చేయలేకపోయింది",
     "playbackAudioNetworkFailed": "కనెక్షన్‌ను తనిఖీ చేయండి",

@@ -12279,6 +12279,9 @@ class AppLocalizationsId extends AppLocalizations {
   String get playbackBackToCurrent => 'Kembali ke Saat Ini';
 
   @override
+  String get recordingAudioUnavailable => 'Audio untuk rekaman ini tidak tersedia. Transkripmu aman.';
+
+  @override
   String get playbackAudioUnavailable => 'Audio Tidak Tersedia';
 
   @override

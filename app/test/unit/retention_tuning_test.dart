@@ -35,6 +35,7 @@ void main() {
     RetentionKnob.updateToastAfterDays: 2,
     RetentionKnob.onboardingConnectFirst: 0,
     RetentionKnob.freshLook: 0,
+    RetentionKnob.audioUnavailableLine: 0,
   };
 
   late List<Map<String, String>> reported;

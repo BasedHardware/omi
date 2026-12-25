@@ -12261,6 +12261,10 @@ class AppLocalizationsDa extends AppLocalizations {
   String get playbackBackToCurrent => 'Tilbage til aktuel';
 
   @override
+  String get recordingAudioUnavailable =>
+      'Lyden til denne optagelse er ikke tilgængelig. Din transskription er i sikkerhed.';
+
+  @override
   String get playbackAudioUnavailable => 'Lyd ikke tilgængelig';
 
   @override

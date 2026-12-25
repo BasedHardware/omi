@@ -12272,6 +12272,10 @@ class AppLocalizationsVi extends AppLocalizations {
   String get playbackBackToCurrent => 'Quay lại hiện tại';
 
   @override
+  String get recordingAudioUnavailable =>
+      'Âm thanh của bản ghi âm này không khả dụng. Bản chép lời của bạn vẫn an toàn.';
+
+  @override
   String get playbackAudioUnavailable => 'Âm thanh không khả dụng';
 
   @override

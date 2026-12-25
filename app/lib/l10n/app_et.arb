@@ -3791,6 +3791,7 @@
     "nameSpeakerTitle": "Nimeta kõneleja",
     "playbackPreparingAudio": "Heli ettevalmistamine…",
     "playbackBackToCurrent": "Tagasi praeguse juurde",
+    "recordingAudioUnavailable": "Selle salvestuse heli pole saadaval. Sinu transkriptsioon on alles.",
     "playbackAudioUnavailable": "Heli pole saadaval",
     "playbackAudioLoadFailed": "Heli ei õnnestunud laadida",
     "playbackAudioNetworkFailed": "Kontrollige ühendust",

@@ -3791,6 +3791,7 @@
     "nameSpeakerTitle": "Pavadinti kalbėtoją",
     "playbackPreparingAudio": "Ruošiamas garsas…",
     "playbackBackToCurrent": "Atgal prie dabartinio",
+    "recordingAudioUnavailable": "Šio įrašo garsas nepasiekiamas. Jūsų transkripcija saugi.",
     "playbackAudioUnavailable": "Garsas nepasiekiamas",
     "playbackAudioLoadFailed": "Nepavyko įkelti garso",
     "playbackAudioNetworkFailed": "Patikrinkite ryšį",

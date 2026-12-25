@@ -3791,6 +3791,7 @@
     "nameSpeakerTitle": "Namnge talare",
     "playbackPreparingAudio": "Förbereder ljud…",
     "playbackBackToCurrent": "Tillbaka till aktuell",
+    "recordingAudioUnavailable": "Ljudet för den här inspelningen är inte tillgängligt. Din transkription är säker.",
     "playbackAudioUnavailable": "Ljudet är inte tillgängligt",
     "playbackAudioLoadFailed": "Ljudet kunde inte laddas",
     "playbackAudioNetworkFailed": "Kontrollera anslutningen",

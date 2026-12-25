@@ -3791,6 +3791,7 @@
     "nameSpeakerTitle": "Denumiți vorbitorul",
     "playbackPreparingAudio": "Se pregătește audio…",
     "playbackBackToCurrent": "Înapoi la curent",
+    "recordingAudioUnavailable": "Sunetul acestei înregistrări nu este disponibil. Transcrierea ta este în siguranță.",
     "playbackAudioUnavailable": "Audio indisponibil",
     "playbackAudioLoadFailed": "Audio nu a putut fi încărcat",
     "playbackAudioNetworkFailed": "Verificați conexiunea",

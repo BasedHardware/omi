@@ -3791,6 +3791,7 @@
     "nameSpeakerTitle": "화자 이름 지정",
     "playbackPreparingAudio": "오디오 준비 중…",
     "playbackBackToCurrent": "현재 위치로 돌아가기",
+    "recordingAudioUnavailable": "이 녹음의 오디오를 사용할 수 없습니다. 텍스트는 안전합니다.",
     "playbackAudioUnavailable": "오디오를 사용할 수 없음",
     "playbackAudioLoadFailed": "오디오를 불러올 수 없음",
     "playbackAudioNetworkFailed": "연결 확인",

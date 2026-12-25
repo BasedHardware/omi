@@ -12301,6 +12301,9 @@ class AppLocalizationsMs extends AppLocalizations {
   String get playbackBackToCurrent => 'Kembali ke Semasa';
 
   @override
+  String get recordingAudioUnavailable => 'Audio untuk rakaman ini tidak tersedia. Transkrip anda selamat.';
+
+  @override
   String get playbackAudioUnavailable => 'Audio Tidak Tersedia';
 
   @override

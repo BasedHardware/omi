@@ -3826,6 +3826,7 @@
     "nameSpeakerTitle": "Beri Nama Pembicara",
     "playbackPreparingAudio": "Menyiapkan Audio…",
     "playbackBackToCurrent": "Kembali ke Saat Ini",
+    "recordingAudioUnavailable": "Audio untuk rekaman ini tidak tersedia. Transkripmu aman.",
     "playbackAudioUnavailable": "Audio Tidak Tersedia",
     "playbackAudioLoadFailed": "Audio Tidak Dapat Dimuat",
     "playbackAudioNetworkFailed": "Periksa Koneksi",

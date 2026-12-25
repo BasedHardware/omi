@@ -12290,6 +12290,9 @@ class AppLocalizationsUr extends AppLocalizations {
   String get playbackBackToCurrent => 'موجودہ پر واپس جائیں';
 
   @override
+  String get recordingAudioUnavailable => 'اس ریکارڈنگ کی آڈیو دستیاب نہیں ہے۔ آپ کی ٹرانسکرپٹ محفوظ ہے۔';
+
+  @override
   String get playbackAudioUnavailable => 'آڈیو دستیاب نہیں';
 
   @override
