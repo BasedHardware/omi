@@ -435,7 +435,7 @@ class ActionItemsProvider extends ChangeNotifier {
         final page = await _fetchActionItemsPage(
           limit: 500,
           offset: 0,
-          completed: false,
+          // Not `completed: false`: that leaves out older tasks saved without the field.
           // A day back, so a task due earlier today is not mistaken for one that is gone.
           dueStartDate: DateTime.now().subtract(const Duration(days: 1)),
           onTyped: (result) {

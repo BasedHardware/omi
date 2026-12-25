@@ -49,6 +49,19 @@ void main() {
     expect(reopened.conversations.map((c) => c.id), ['new-target']);
   });
 
+  test('another phone that never got the merge message drops the originals on its next refresh', () async {
+    final originals = [row('a'), row('b')];
+    SharedPreferencesUtil().cachedConversations = originals;
+    final provider = ConversationProvider(
+      conversationListFetcher: () async => (items: [row('new-target')], ok: true),
+      isSignedIn: () => true,
+    )..conversations = originals.toList();
+    addTearDown(provider.dispose);
+
+    await provider.forceRefreshConversations();
+    expect(provider.conversations.map((c) => c.id), ['new-target']);
+  });
+
   test('a page already in flight cannot restore merged-away sources', () async {
     final page = Completer<({List<ServerConversation> items, bool ok})>();
     final provider = ConversationProvider(

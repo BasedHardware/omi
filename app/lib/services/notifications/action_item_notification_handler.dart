@@ -263,9 +263,9 @@ class TaskReminders {
 
   /// Makes the reminders waiting on the device match the server, whatever messages were lost:
   /// arms the ones missing and cancels those whose task is finished, deleted or undated.
-  /// [readOpen] returns the open tasks with a coming due time, and whether that is all of them;
+  /// [readDue] returns the tasks with a coming due time, and whether that is all of them;
   /// null when they could not be read, which changes nothing.
-  Future<void> repair(Future<(List<ActionItemWithMetadata>, bool)?> Function() readOpen) async {
+  Future<void> repair(Future<(List<ActionItemWithMetadata>, bool)?> Function() readDue) async {
     final last = _repairedAt;
     if (last != null && DateTime.now().difference(last).abs() < const Duration(minutes: 1)) return;
     final account = _account;
@@ -274,13 +274,14 @@ class TaskReminders {
     final scheduled = await _scheduled();
     if (scheduled == null || account != _account) return;
     final before = Map.of(_synced);
-    final read = await readOpen();
+    final read = await readDue();
     if (account != _account) return;
     if (read == null) {
       _repairedAt = null;
       return;
     }
-    final (open, complete) = read;
+    final (due, complete) = read;
+    final open = due.where((item) => !item.completed).toList();
     bool untouched(String id) => _synced[id] == before[id];
     for (final item in open.where((item) => untouched(item.id))) {
       // Nothing to arm; syncing it would only dismiss a reminder already on screen.

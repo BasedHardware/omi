@@ -211,6 +211,15 @@ void main() {
       expect(cancelled, ['gone']);
     });
 
+    test('a finished task in the answer loses its reminder and is never given one', () async {
+      final p = await opened();
+      rows = [open('a').copyWith(completed: true), open('b').copyWith(completed: true)];
+      scheduled = {'a'};
+      await p.repairReminders();
+      expect(cancelled, ['a']);
+      expect(synced, isEmpty);
+    });
+
     test('picks up a due time changed elsewhere', () async {
       rows = [open('a')];
       scheduled = {'a'};
