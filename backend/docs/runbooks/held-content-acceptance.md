@@ -126,10 +126,11 @@ counts `erased` (erased by this sweep), `failed` (retried) and `held` (legal hol
 now. `shared`, `claimed`, `merged`, `coalesced` and `retained` mean that a living conversation can still need the
 audio. The slow rotation asks again for a `shared` copy and releases it only when the upload record shows that every
 other part is published with its words, or silent. `before_cutoff`, `shared_before_cutoff` and `no_date` wait for
-`HELD_COPY_DELETIONS_SINCE`; a `no_date` copy of a Go upload stays even then, until Go names the conversations that
-asked. `unknown` stays for good: the deletion does not say whether the recording was merged, because an older worker
-wrote it or the row was already gone, or the upload lost a part that no purge of this version checked. `go_outdated`
-waits for a Go worker that sends `released`; one slow rotation after that worker is live it must be 0.
+`HELD_COPY_DELETIONS_SINCE`; a `no_date` copy of a Go upload stays even then, and for good if an older Go worker
+erased one of its parts: no worker can name the conversation that asked. `unknown` stays for good: the deletion does
+not say whether the recording was merged, because an older worker wrote it or the row was already gone, or the upload
+lost a part that no purge of this version checked. `go_outdated` waits for a Go worker that sends `released`; one slow
+rotation after that worker is live it must be 0.
 
 `omi_processing_backlog_choice_total{source,outcome}` counts owner choices:
 `source="manual"` is each `POST /v1/users/processing-backlog/process` (including

@@ -37,6 +37,10 @@ func TestConversationTombstoneNamesWhoCanStillNeedTheAudio(t *testing.T) {
 	if moved["merged_into"] != "manual" {
 		t.Fatalf("marker %v", moved)
 	}
+	odd := ConversationTombstone("id", map[string]any{"sync_merged_into": 7}, time.Now())
+	if odd["merged_into"] != 7 { // Unreadable, but not "nothing took it in".
+		t.Fatalf("marker %v", odd)
+	}
 	plain := ConversationTombstone("id", map[string]any{"id": "id"}, time.Now())
 	if merged, said := plain["merged_into"]; !said || merged != nil || plain["claimed_by"] != nil {
 		t.Fatalf("marker %v", plain)
