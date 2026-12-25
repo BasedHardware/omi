@@ -846,7 +846,6 @@ class RingStorageSyncImpl implements RingStorageSync {
     final walToSync = _wals.where((w) => w.storage == wal.storage && w.id == wal.id).firstOrNull ?? wal;
     walToSync.isSyncing = true;
     walToSync.syncStartedAt = DateTime.now();
-    walToSync.syncMethod = SyncMethod.ble;
     listener.onWalUpdated();
     try {
       progress?.onWalSyncedProgress(0.0);
@@ -871,7 +870,6 @@ class RingStorageSyncImpl implements RingStorageSync {
       walToSync.syncEtaSeconds = null;
       walToSync.syncSpeedKBps = null;
       walToSync.deviceDownloadFraction = null;
-      walToSync.syncMethod = SyncMethod.ble;
       listener.onWalUpdated();
     }
     return SyncLocalFilesResponse(newConversationIds: [], updatedConversationIds: []);

@@ -239,14 +239,6 @@ class AIMessage extends StatefulWidget {
 }
 
 class _AIMessageState extends State<AIMessage> {
-  late List<bool> conversationDetailLoading;
-
-  @override
-  void initState() {
-    conversationDetailLoading = List.filled(widget.message.memories.length, false);
-    super.initState();
-  }
-
   @override
   Widget build(BuildContext context) {
     final error = widget.replyFailed ? ChatReplyError(failure: widget.replyFailure, onRetry: widget.onRetry) : null;

@@ -64,8 +64,6 @@ class AddAppProvider extends ChangeNotifier {
 
   List<PaymentPlan> paymentPlans = [];
 
-  bool termsAgreed = false;
-
   bool makeAppPublic = false;
 
   List<Category> categories = [];
@@ -96,7 +94,6 @@ class AddAppProvider extends ChangeNotifier {
 
   // API Keys
   List<AppApiKey> apiKeys = [];
-  bool isLoadingApiKeys = false;
 
   void setAppProvider(AppProvider provider) {
     appProvider = provider;
@@ -224,7 +221,6 @@ class AddAppProvider extends ChangeNotifier {
     setAppCategory(app.category);
     setPaymentPlan(app.paymentPlan);
     isPaid = app.isPaid;
-    termsAgreed = true;
     updateAppId = app.id;
     imageUrl = app.image;
     appNameController.text = app.name.decodeString;
@@ -298,7 +294,6 @@ class AddAppProvider extends ChangeNotifier {
     sourceCodeUrlController.clear();
     priceController.clear();
     selectePaymentPlan = null;
-    termsAgreed = false;
     makeAppPublic = false;
     appCategory = null;
     imageFile = null;
@@ -1092,7 +1087,6 @@ class AddAppProvider extends ChangeNotifier {
 
   // API Keys methods
   Future<void> loadApiKeys(String appId) async {
-    isLoadingApiKeys = true;
     notifyListeners();
 
     try {
@@ -1100,7 +1094,6 @@ class AddAppProvider extends ChangeNotifier {
     } catch (e) {
       print('Error loading provider API keys: $e');
     } finally {
-      isLoadingApiKeys = false;
       notifyListeners();
     }
   }

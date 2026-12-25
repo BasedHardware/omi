@@ -59,7 +59,6 @@ class MemoriesProvider extends ChangeNotifier {
   bool _loadFailed = false;
   bool _hasLoaded = false;
   List<Tuple2<MemoryCategory, int>> categories = [];
-  MemoryCategory? selectedCategory;
 
   // Connectivity handling for offline sync
   ConnectivityProvider? _connectivityProvider;
@@ -366,7 +365,6 @@ class MemoriesProvider extends ChangeNotifier {
     _ledgerHistoryNextCursor = null;
     _collectionView = MemoryCollectionView.usefulNow;
     categories = [];
-    selectedCategory = null;
     _loading = false;
     _hasLoaded = false;
     _loadFailed = false;

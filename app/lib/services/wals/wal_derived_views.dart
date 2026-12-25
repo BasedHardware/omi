@@ -239,7 +239,6 @@ class WalDerivedViews {
   int sortRevision = 0;
   // SyncRunTracker also reads completed rows, even when pending membership is unchanged.
   int recordingRevision = 0;
-  int missingRevision = 0;
 
   /// Shared by Settings and the Pending chip. Plain phone backlogs use the
   /// incremental total. Upload expiry and device twins need the visible rows.
@@ -493,7 +492,6 @@ class WalDerivedViews {
   void _recordingChanged(_ViewEntry? old, _ViewEntry? next) {
     recordingRevision++;
     bool touches(int bucket) => old?.membership[bucket] == true || next?.membership[bucket] == true;
-    if (touches(4)) missingRevision++;
     // A synced phone row affects pending lists only if it can mask a device twin.
     final twin = old?.hiddenId != next?.hiddenId &&
         ((old?.hiddenId != null && _byId.containsKey(old!.hiddenId)) ||

@@ -26,7 +26,6 @@ class CaptureWedgeEpisode {
   final String trigger;
   final DateTime declaredAt;
 
-  bool retryAttempted = false;
   bool promptVisible = false;
   bool promptShownEmitted = false;
   String? telemetryOperationId;
@@ -498,7 +497,7 @@ class CaptureWedgeMonitor extends ChangeNotifier {
           source: 'omi',
           trigger: triggerIngressRecoveryFailed,
           declaredAt: _now(),
-        )..retryAttempted = true;
+        );
       }
       if (!sameIncident) state.episode?.promptVisible = true;
     } else {
@@ -1093,7 +1092,6 @@ class CaptureWedgeMonitor extends ChangeNotifier {
 
   Future<void> _attemptRecovery(CaptureWedgeEpisode episode) async {
     if (_defersBleRetryToNativeIngress(episode)) return;
-    episode.retryAttempted = true;
     final telemetryOnly = _isTelemetryOnlyTrigger(episode.trigger);
     if (!telemetryOnly) _retryInFlightDevices.add(episode.deviceId);
     try {

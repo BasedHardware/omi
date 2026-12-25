@@ -883,8 +883,6 @@ class ConversationDetailProvider extends ChangeNotifier
 
   bool canDisplaySeconds = true;
 
-  bool showUnassignedFloatingButton = true;
-
   Future<void> saveEditingSegmentText(int segmentIndex, String newText) async {
     final segment = conversation.transcriptSegments[segmentIndex];
     final oldText = segment.text;
@@ -1082,8 +1080,6 @@ class ConversationDetailProvider extends ChangeNotifier
 
     titleController = TextEditingController();
     titleFocusNode = FocusNode();
-
-    showUnassignedFloatingButton = true;
 
     titleController!.text = conversation.structured.title;
     _lastServerTitle = conversation.structured.title;

@@ -42,7 +42,6 @@ class FirmwareUpdateSheet extends StatefulWidget {
 
 class _FirmwareUpdateSheetState extends State<FirmwareUpdateSheet> {
   late final List<String> stepKeys;
-  bool hasUsbStep = false;
 
   @override
   void initState() {
@@ -50,7 +49,6 @@ class _FirmwareUpdateSheetState extends State<FirmwareUpdateSheet> {
     // Battery is checked by the app before this sheet opens; a checklist line would only ask the
     // reader to vouch for something the app already knows.
     stepKeys = widget.steps.where((key) => key != 'battery').toList();
-    hasUsbStep = widget.steps.contains('no_usb');
   }
 
   Map<String, FirmwareUpdateStep> _getStepMap(BuildContext context) {

@@ -66,7 +66,6 @@ class MobileStandardBatch {
   Future<void> get pendingInitialization => _initialization;
   Future<void> get pendingInference => _inference;
   final Stopwatch inferenceTime = Stopwatch();
-  int vadAudioSamples = 0;
 
   bool _bufferReady = false;
 
@@ -228,12 +227,10 @@ class MobileStandardBatch {
     if (_queued < 32) {
       _queued++;
       final vad = _vad!;
-      final samples = codec.getFrameSize();
       _inference = _inference.then((_) async {
         inferenceTime.start();
         try {
           final probability = await vad.probability(payload);
-          vadAudioSamples += samples;
           if (probability >= 0.35) {
             if (recordingSessionId != null && (_lastSpeech == null || _speechRecording != recordingSessionId)) {
               onSilenceChanged?.call(recordingSessionId, null);

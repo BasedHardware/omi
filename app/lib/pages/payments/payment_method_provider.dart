@@ -6,7 +6,6 @@ import 'package:omi/app_globals.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/widgets/extensions/string.dart';
-import 'models/payment_method_config.dart';
 
 enum PaymentMethodType { stripe, paypal }
 
@@ -28,13 +27,11 @@ class PaymentMethodProvider extends ChangeNotifier {
   bool _isStripePolling = false;
   bool _isLoading = false;
   PaymentConnectionState _stripeConnectionState = PaymentConnectionState.notConnected;
-  PaymentConnectionState _payPalConnectionState = PaymentConnectionState.notConnected;
 
   List<Map<String, dynamic>> _supportedCountries = [];
   List<Map<String, dynamic>> _filteredCountries = [];
   String _searchQuery = '';
 
-  PayPalDetails? paypalDetails;
   int _sessionGeneration = 0;
 
   List<Map<String, dynamic>> get supportedCountries => _supportedCountries;
@@ -96,11 +93,7 @@ class PaymentMethodProvider extends ChangeNotifier {
     if (generation != _sessionGeneration) return;
     _isLoading = false;
     if (res != null) {
-      _payPalConnectionState = getPaymentConnectionState(res['paypal']);
       _stripeConnectionState = getPaymentConnectionState(res['stripe']);
-      if (_payPalConnectionState == PaymentConnectionState.connected) {
-        getPayPalDetails();
-      }
       if (res['default'] != null) {
         _activeMethod = res['default'] == 'stripe' ? PaymentMethodType.stripe : PaymentMethodType.paypal;
       } else {
@@ -109,16 +102,6 @@ class PaymentMethodProvider extends ChangeNotifier {
     }
     _isLoading = false;
     notifyListeners();
-  }
-
-  Future getPayPalDetails() async {
-    final generation = _sessionGeneration;
-    var res = await fetchPayPalDetails();
-    if (generation != _sessionGeneration) return;
-    if (res != null) {
-      paypalDetails = res;
-      notifyListeners();
-    }
   }
 
   String? _selectedCountryId;
