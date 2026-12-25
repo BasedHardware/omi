@@ -723,16 +723,18 @@ its row. The short pass proves nothing for reclaim, which keeps needing the full
 
 The place where a short pass stopped is kept in the preference `orphanRecoveryStop`: the last
 recording such that every lost one up to it was opened and either cannot return or did return. The
-next pass goes on behind it, also after a kill, until the round comes to the last lost recording.
-A day after that it starts from the oldest again. It also does so when the stop belongs to another
+next pass goes on behind it, also after a kill, until the round comes to the last lost recording. A
+day after that it starts from the oldest again. It also does so when the stop belongs to another
 account or is unreadable, and when more lost recordings lie before it than it had passed (the index
-lost older rows). Files that were deleted before the stop can hide such older rows from this count;
-they then wait for the next round. A short pass that was stopped by its time limit, or by a source
-that changed or vanished under it, goes on alone after 15 minutes, also beside a live recording. A
-finished or failed one waits for the next wake, and so does one behind an unreadable source. A full
-pass that saw every file and had room for all it found leaves nothing to go on with. Leaving the app
-before the full census is done gives the wake back, so the next foreground continues. A wake that
-falls into a running pass waits until it ends.
+lost older rows). Files before the stop that were deleted, or that left the 58-day window, can hide
+such older rows from this count; they then wait for the next round. A short pass that was stopped by
+its time limit, or by a source that changed or vanished under it, goes on alone after 15 minutes,
+also beside a live recording. A finished or failed one waits for the next wake, and so does one
+behind an unreadable source. A full pass that saw every file and returned less than its share leaves
+nothing to go on with. Leaving the app gives the wake back, so the next foreground starts it again;
+not when the full census is done or the short pass was already saving its rows. A wake that falls
+into a running pass is not spent: the next ten-second tick or return to the app after that pass
+starts it.
 
 The shared read-only
 inventory census runs outside the capture queue and includes active, retired,

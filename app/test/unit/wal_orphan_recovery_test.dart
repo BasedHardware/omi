@@ -4928,10 +4928,12 @@ void main() {
   });
 
   test('streaming anchor persists across process restarts so short-lived sessions cannot starve census', () async {
-    var seconds = now, scans = 0;
+    var scans = 0;
+    // Each process has its own clock: a dead one must not act late on the time of the next.
+    DateTime Function() clock(int seconds) => () => DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
     final timers1 = <_RecoveryTimer>[];
     final sync1 = await ledger(
-      clock: () => DateTime.fromMillisecondsSinceEpoch(seconds * 1000),
+      clock: clock(now),
       periodic: (_, callback) {
         final timer = _RecoveryTimer(callback);
         timers1.add(timer);
@@ -4950,10 +4952,9 @@ void main() {
     expect(scans, 0);
 
     // Process 2 starts 30m later while streaming: keeps the persisted anchor (no reset).
-    seconds += 30 * 60;
     final timers2 = <_RecoveryTimer>[];
     final sync2 = await ledger(
-      clock: () => DateTime.fromMillisecondsSinceEpoch(seconds * 1000),
+      clock: clock(now + 30 * 60),
       periodic: (_, callback) {
         final timer = _RecoveryTimer(callback);
         timers2.add(timer);
@@ -4971,10 +4972,9 @@ void main() {
     expect(scans, 0, reason: 'still inside two-hour window from persisted anchor');
 
     // Process 3 starts 2h after Process 1's anchor while streaming: census is now due.
-    seconds += 90 * 60;
     final done = Completer<void>();
     final sync3 = await ledger(
-      clock: () => DateTime.fromMillisecondsSinceEpoch(seconds * 1000),
+      clock: clock(now + 2 * 3600),
       scan: () {
         scans++;
         return census();

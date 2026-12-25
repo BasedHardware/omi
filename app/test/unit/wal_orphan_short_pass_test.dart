@@ -19,6 +19,7 @@ import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
 class _Listener implements IWalSyncListener {
   @override
@@ -34,6 +35,17 @@ class _IdleTimer implements Timer {
   int get tick => 0;
   @override
   void cancel() => isActive = false;
+}
+
+class _NoPlaceForTheStop extends InMemorySharedPreferencesStore {
+  _NoPlaceForTheStop() : super.withData({'flutter.uid': 'owner-a'});
+  var refused = 0;
+  @override
+  Future<bool> setValue(String valueType, String key, Object value) async {
+    if (!key.endsWith('orphanRecoveryStop')) return super.setValue(valueType, key, value);
+    refused++;
+    throw PlatformException(code: 'full');
+  }
 }
 
 /// Lets the test act each time the worker is about to open a lost recording.
@@ -452,6 +464,15 @@ void main() {
       expect(await savedStop(), isNull);
     });
 
+    test('a stop that cannot be saved does not fail the pass', () async {
+      await lost(now - 2 * day);
+      final sync = await ledger();
+      final store = SharedPreferencesStorePlatform.instance = _NoPlaceForTheStop();
+      await sync.recoverOrphanAudio(short: true);
+      expect((events.single['result'], store.refused), ('completed', 1));
+      expect(returned(sync), [name(now - 2 * day)]);
+    });
+
     test('a save of the list that failed spends the share of the whole wake', () async {
       await lost(now - 2 * day);
       var saves = 0, full = false;
@@ -608,6 +629,29 @@ void main() {
         expect(await wake(after: 15 * 60), isEmpty);
       });
 
+      test('a full search that could not return all it found leaves the place to go on from', () async {
+        for (var i = 0; i < orphanRecoveryPassCap; i++) {
+          await lost(now - 3 * day + i);
+        }
+        fullWorks = true;
+        expect(await wake(), [true, false]);
+        expect(returned(sync), hasLength(orphanRecoveryPassCap));
+        readFor = const Duration(minutes: 1);
+        expect(await wake(after: 15 * 60), [true]);
+        expect(returned(sync).last, name(now - 2 * day));
+      });
+
+      test('a pass that returned its full share is finished', () async {
+        for (var i = 0; i < orphanRecoveryPassCap; i++) {
+          await lost(now - 3 * day + i);
+        }
+        readFor = const Duration(minutes: 1);
+        expect(await wake(), [true, false]);
+        expect(events.first['ended'], isFalse);
+        expect(returned(sync), hasLength(orphanRecoveryPassCap));
+        expect(await wake(after: 15 * 60), isEmpty);
+      });
+
       test('a list written during the search is worth another try, a damaged one is not', () async {
         final old = await File('${dir.path}/older.txt').writeAsString('x');
         stat = (file) => (p.basename(file.path) == 'wals.json' ? old : file).stat();
@@ -620,17 +664,21 @@ void main() {
         expect(await wake(after: 15 * 60), isEmpty);
       });
 
-      test('a list that is gone when its turn comes is worth another try', () async {
-        await list([row('other.bin')], 'wals_backup.json');
-        stat = (file) async {
-          final found = await file.stat();
-          if (p.basename(file.path) == 'wals_backup.json') await file.delete();
-          return found;
-        };
-        expect(await wake(), [true, false]);
-        expect(events.first['result'], 'incomplete_census');
-        expect(await wake(after: 15 * 60), [true]);
-      });
+      for (final before in ['the search looks at it', 'its turn comes']) {
+        test('a list that is gone when $before is worth another try', () async {
+          await list([row('other.bin')], 'wals_backup.json');
+          stat = (file) async {
+            final backup = p.basename(file.path) == 'wals_backup.json';
+            if (backup && before == 'the search looks at it') await file.delete();
+            final found = await file.stat();
+            if (backup && before == 'its turn comes') await file.delete();
+            return found;
+          };
+          expect(await wake(), [true, false]);
+          expect(events.first['result'], 'incomplete_census');
+          expect(await wake(after: 15 * 60), [true]);
+        });
+      }
 
       test('a recording of another account at the last moment is worth another try, a failed pass is not', () async {
         readFor = const Duration(minutes: 1);
@@ -721,10 +769,10 @@ void main() {
       sync.didChangeAppLifecycleState(AppLifecycleState.resumed);
       held.complete();
       await settle(() => events.length == 2);
+      expect(sync.orphanRecoveryDueNow, isFalse);
       sync.didChangeAppLifecycleState(AppLifecycleState.resumed);
       await settle(() => true);
       expect((scans, events.length), (2, 2));
-      expect(sync.orphanRecoveryDueNow, isFalse);
     });
   });
 }
