@@ -17,6 +17,11 @@ The client's answer is the same. Two attribution labels are not: where the hash 
 ordinary Go receipt or settled for another recording, the full route labels the 409 ``content_receipt_conflict`` or
 ``receipt_status_missing``. This check never sees the bytes, so it labels it ``session_mismatch`` with a rollover outcome.
 
+Nothing is remembered: there is no refusal cache, and every attempt reads the conversation, binding and receipts
+again, so a changed or released conversation is never answered from an old refusal. A changed device id (#29935
+saves that audio) and a later conversation of the same recording inside the coverage-recovery cohort (#29719
+accepts it) always take the full route.
+
 A Python-custody owner is answered from any earlier content receipt, which only the hash can find, so it always
 takes the full route. ``SYNC_EARLY_SESSION_CONFLICT_ENABLED`` (ops kill, default on) turns this off.
 """
@@ -31,6 +36,7 @@ from prometheus_client import Counter
 
 from config import mobile_late_upload, record_seal_rules, record_wal_rollover_shadow
 from config.account_cloud_sync import account_cloud_sync_setting
+from config.batch_pipeline_coverage_wait import coverage_recovery_enabled
 from config.go_batch import byok_sync_route_contains, go_decision, session_log_configured, step0_session_cohort_contains
 from config.go_routing import Decision
 from config.policy import BatchUnitPolicy
@@ -63,7 +69,17 @@ OUTCOMES = Counter(
     'Uploads answered by the early session-mismatch check, or passed to the full route by the first reason',
     ['outcome', 'reason'],
 )
-_REASONS = ('disabled', 'request', 'owner', 'binding', 'record', 'receipt', 'clock_anchor', 'error')
+_REASONS = (
+    'disabled',
+    'request',
+    'owner',
+    'binding',
+    'record',
+    'rollover_identity',
+    'receipt',
+    'clock_anchor',
+    'error',
+)
 OUTCOMES.labels('early_409_hit', 'session_mismatch')
 for _reason in _REASONS:
     OUTCOMES.labels('fallthrough', _reason)
@@ -166,6 +182,11 @@ def _snapshot_verdict(
     ):
         return 'record', snapshot.exists
 
+    # #29719 (SCA-9435) accepts a later conversation of the same recording inside this cohort.
+    origin = (row.get('external_data') or {}).get('recording_origin_id')
+    if snapshot.exists and origin == session and coverage_recovery_enabled(uid):
+        return 'rollover_identity', True
+
     record, _ = record_identity(uid, cid)
     if has_deciding_receipt(view.client, uid, record, transaction=view.transaction):
         return 'receipt', snapshot.exists
@@ -196,12 +217,12 @@ async def _decide(
         trailing_slack,
     ):
         return 'request', False
-    if not sync_capture_clock.prefix_probe_enabled():
-        return 'clock_anchor', False  # without that query a repaired clock cannot be ruled out
     assert conversation_id is not None and recording_session_id is not None
     await warm_go_intake()
 
     def read() -> tuple[str | None, bool]:
+        if not sync_capture_clock.prefix_probe_enabled():
+            return 'clock_anchor', False  # without that query a repaired clock cannot be ruled out
         store = FirestoreStore(f'batch_pipeline_{current_stage()}')
         reason, bound = store.run_read_only(
             lambda view: _snapshot_verdict(view, uid, conversation_id, recording_session_id, source, client_device_id)

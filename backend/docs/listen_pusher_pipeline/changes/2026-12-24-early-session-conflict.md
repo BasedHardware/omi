@@ -19,6 +19,15 @@ labels it `session_mismatch` with one. Expect those refusals to move between bra
 (SCA-10615) keeps its paced 503 and retry header. Owners in Python custody always take the full route: an earlier
 receipt answers them, and only the hash can find it.
 
+**Nothing is remembered.** There is no refusal cache. Every attempt reads the conversation, binding and receipts again,
+so a changed or released conversation is never answered from an old refusal.
+
+**Uploads other changes may keep** always take the full route:
+- A changed device id (#29935 saves that audio) fails the device check, whatever that change's switch says.
+- A later conversation of the same recording (#29719 accepts it) falls through as `rollover_identity` for accounts in
+  `SYNC_RECORD_COVERAGE_RECOVERY_PERCENT`, the cohort #29719 uses, now 5% in production. Widening that cohort also
+  shrinks what this check saves.
+
 **Reads after the shared gates, per refusal:** 19 plus one per record job before, 10 after, counted over the unit
 matrix. A qualifying upload whose binding matches costs one extra read, and a later mismatch ten, or up to 13 with existing receipts.
 

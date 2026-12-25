@@ -22,6 +22,7 @@ from fastapi.responses import JSONResponse
 import pytest
 
 from config import go_batch
+from config.batch_pipeline_coverage_wait import coverage_recovery_enabled
 from config.policy import BatchUnitPolicy
 from config.record_audio import record_identity
 from config.record_wal_duplicate import MERGE_TARGET_FIELD, RECEIPT_FIELD, SETTLED_FIELD
@@ -557,6 +558,68 @@ def test_the_clock_probe_switch_also_stops_the_early_check(send, monkeypatch, pr
     if probe == 'false':
         assert probes == []
         assert (on.reads, on.staged, on.hashed) == (off.reads, off.staged, off.hashed)  # no read spent first
+
+
+def _later_generation(rows):
+    # Listen stamps the phone's recording id on every conversation it opens after a silence rollover.
+    rows[ROW_KEY]['external_data'] = {'recording_origin_id': SESSION}
+
+
+def test_an_upload_refused_early_is_accepted_once_the_rollover_cohort_opens(send, monkeypatch):
+    """#29719 accepts these inside this cohort. It is not merged, so a stand-in accepts in its place."""
+    current = live_upload._registered_record_response
+
+    async def accepting(*, uid, **request):
+        if coverage_recovery_enabled(uid):
+            return JSONResponse(status_code=202, content={'job_id': 'bp_x', 'status': 'completed'})
+        return await current(uid=uid, **request)
+
+    monkeypatch.setattr(live_upload, '_registered_record_response', accepting)
+    case = Case(409, HIT, rows=_later_generation)
+    monkeypatch.setenv('SYNC_RECORD_COVERAGE_RECOVERY_PERCENT', '0')
+    refused = send(case, switch=True)
+    assert (refused.status, refused.outcome, refused.staged) == (409, HIT, 0)
+    monkeypatch.setenv('SYNC_RECORD_COVERAGE_RECOVERY_PERCENT', '100')
+    accepted = send(case, switch=True)
+    assert (accepted.status, accepted.outcome, accepted.staged) == (202, 'rollover_identity', 1)
+
+
+@pytest.mark.parametrize(
+    'rows',
+    [lambda rows: None, lambda rows: (_later_generation(rows), rows.pop(BINDING_KEY))],
+    ids=['origin', 'binding'],
+)
+def test_the_rollover_cohort_only_passes_uploads_it_could_accept(send, monkeypatch, rows):
+    monkeypatch.setenv('SYNC_RECORD_COVERAGE_RECOVERY_PERCENT', '100')
+    assert send(Case(409, HIT, rows=rows), switch=True).outcome == HIT
+
+
+@pytest.mark.parametrize(
+    'change,outcome',
+    [
+        (_patch(BINDING_KEY, conversation_id=CID), 'binding'),
+        (_patch(ROW_KEY, record_lane_owner=None), 'record'),
+    ],
+    ids=['session_now_names_this_conversation', 'conversation_released'],
+)
+def test_a_refusal_is_not_remembered_when_the_conversation_changes(send, change, outcome):
+    first, again = send(CASES['session_mismatch'], switch=True), send(CASES['session_mismatch'], switch=True)
+    assert (first.status, first.outcome) == (again.status, again.outcome) == (409, HIT)
+    assert first.reads == again.reads  # a repeat reads everything again
+    accepted = send(Case(202, outcome, rows=change), switch=True)
+    assert (accepted.status, accepted.outcome, accepted.staged) == (202, outcome, 1)
+
+
+def test_a_changed_device_id_always_reaches_the_step_that_saves_its_audio(send, monkeypatch):
+    """#29935 saves the refused file at this call, before the session check."""
+    step = AsyncMock()
+    monkeypatch.setattr(live_upload.record_wal_device_shadow, 'observe', step)
+    assert send(CASES['session_mismatch'], switch=True).outcome == HIT
+    step.assert_not_awaited()
+    answer = send(CASES['other_device'], switch=True)
+    assert (answer.outcome, answer.staged) == ('record', 1)
+    step.assert_awaited_once()
+    assert step.await_args is not None and len(step.await_args.kwargs['paths']) == 1
 
 
 def test_a_failed_read_takes_the_full_route(send, monkeypatch):
