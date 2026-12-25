@@ -7,6 +7,7 @@ Missing or invalid control means off. This module cannot confirm an upload.
 """
 
 import atexit
+from asyncio import CancelledError
 import hashlib
 import hmac
 import json
@@ -340,16 +341,16 @@ def _compare(job, client, db):
         # count alone need not start on boundaries. Equal total length forces it.
         raise _Incomplete('ambiguous')
     stored, starts, ends = _originals(job, client, db)
-    if not stored:
-        return 'not_same', 'different'
-    so = _index(stored, job.deadline, 'read_error')
-    pos = _locate(job.upload, stored, so, job.deadline)
+    so = _index(stored, job.deadline, 'read_error') if stored else None
+    pos = _locate(job.upload, stored, so, job.deadline) if stored else None
     if pos is None:
-        # The exhaustive byte search has already proved a mismatch.
-        # Optional classification must never suppress the safety stop.
+        # Single proof boundary, including an empty recording. The watchdog
+        # may discard audio, but cannot veto or time-limit this separate save.
+        if job.first == 'same':
+            _stop(db)
         try:
-            reason = _difference(job.upload, po, stored, so, job.deadline)
-        except Exception:
+            reason = _difference(job.upload, po, stored, so, job.deadline) if stored else 'different'
+        except (Exception, CancelledError):
             reason = 'different'
         return 'not_same', reason
     timed = (i for i in range(pos, pos + len(po) - 1) if math.isfinite(starts[i]))
@@ -406,10 +407,17 @@ def _record_stop(transaction, ref, nonce):
 def _stop(db):
     global _config
     try:
-        _DISAGREEMENTS.inc()
-    except Exception:
-        pass
-    _config = (time.monotonic() + 60, None)
+        _save_stop(db)
+    finally:
+        _config = (time.monotonic() + 60, None)
+        try:
+            _DISAGREEMENTS.inc()
+        except (Exception, CancelledError):
+            pass
+
+
+def _save_stop(db):
+    # Independent of the file deadline. Retries share a single nonce.
     nonce = secrets.token_hex(16)
     for _ in range(3):
         try:
@@ -539,7 +547,7 @@ def _finish(job, answer, reason):
         if reason != 'duplicate':
             try:
                 _report(job, answer, reason)
-            except Exception:
+            except (Exception, CancelledError):
                 # A broken metrics sink cannot veto a safety stop.
                 pass
         return True
@@ -557,7 +565,6 @@ atexit.register(_shutdown)
 def _run(job, cap):
     timer = threading.Timer(max(0.0, job.deadline - time.monotonic()), _finish, (job, 'no_answer', 'timeout'))
     secret = None
-    disagreement = False
     answer, reason = 'no_answer', 'read_error'
     try:
         timer.start()
@@ -574,7 +581,6 @@ def _run(job, cap):
             reason = 'stopped'
             return
         answer, reason = _compare(job, storage.Client(), db)
-        disagreement = job.first == 'same' and answer == 'not_same'
         if time.monotonic() >= job.deadline:
             answer, reason = 'no_answer', 'timeout'
     except _Incomplete as exc:
@@ -585,14 +591,10 @@ def _run(job, cap):
         timer.cancel()
         try:
             completed = _finish(job, answer, reason)
-            # Even if the watchdog already reported a drop, a known unsafe
-            # result must always trip the latch independently of Redis.
-            if disagreement:
-                _stop(db)
             if secret:
                 # A watchdog/shutdown drop already reported its own outcome.
                 _count(redis, job, secret, token if completed else '', answer, reason)
-        except Exception:
+        except (Exception, CancelledError):
             _COUNT_FAILED.inc()
         finally:
             _slot.release()

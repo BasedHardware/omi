@@ -1,6 +1,7 @@
 """Fixtures constructed from the wire formats only."""
 
 import threading
+from asyncio import CancelledError
 import hashlib
 import json
 import os
@@ -87,10 +88,14 @@ def job(packets):
 
 @pytest.fixture
 def source(monkeypatch):
+    monkeypatch.setattr(check, '_config', (0, None))
+    monkeypatch.setattr(check.firestore, 'transactional', lambda fn: fn)
     monkeypatch.setenv('BUCKET_PRIVATE_CLOUD_SYNC', 'main')
     monkeypatch.delenv('BUCKET_AUDIO_CANONICAL_REGIONAL', raising=False)
     bucket = Bucket('main')
-    return bucket, SimpleNamespace(bucket=lambda name: bucket), Mock()
+    db = Mock()
+    db.document.return_value.get.return_value.to_dict.return_value = dict(mode='on')
+    return bucket, SimpleNamespace(bucket=lambda name: bucket), db
 
 
 def add(bucket, packets, start=100.0, pause=0, session='s', encrypted=False, folder='a/r'):
@@ -536,12 +541,12 @@ def test_multi_channel_skipped(source):
 
 
 @pytest.mark.parametrize('watchdog_won', [True, False])
-def test_disagreement_at_deadline_always_stops(monkeypatch, watchdog_won):
+def test_disagreement_at_deadline_always_stops(monkeypatch, watchdog_won, source):
     j = job(P)
-    db = Mock()
-    db.document.return_value.get.return_value.to_dict.return_value = dict(mode='on')
+    bucket, client, db = source
+    add(bucket, P[:2])
     monkeypatch.setattr(check, 'get_firestore_client', lambda: db)
-    monkeypatch.setattr(check.storage, 'Client', Mock())
+    monkeypatch.setattr(check.storage, 'Client', lambda: client)
     monkeypatch.setattr(check, '_reserve', lambda *_: (1, None, None))
     monkeypatch.setattr(check, 'request_deadline_redis_client', lambda: None)
     monkeypatch.setattr(check, '_active', j)
@@ -552,9 +557,9 @@ def test_disagreement_at_deadline_always_stops(monkeypatch, watchdog_won):
         j.deadline = 0
         if watchdog_won:
             check._finish(j, 'no_answer', 'timeout')
-        return 'not_same', 'phone_extra'
+        return None
 
-    monkeypatch.setattr(check, '_compare', late)
+    monkeypatch.setattr(check, '_locate', late)
     stop = Mock()
     monkeypatch.setattr(check, '_stop', stop)
     check._run(j, 400)
@@ -611,4 +616,46 @@ def test_diagnostic_failure_cannot_erase_known_mismatch(monkeypatch, source, fau
     monkeypatch.setattr(check, '_stop', stop)
     check._run(j, 400)
     stop.assert_called_once_with(db)
+    assert not j.upload
+
+
+@pytest.mark.parametrize('step', ['_difference', '_report', '_count'])
+@pytest.mark.parametrize('failure', ['timeout', 'exception', 'cancel', 'shutdown'])
+def test_stop_precedes_every_post_proof_step(monkeypatch, source, step, failure):
+    bucket, client, db = source
+    add(bucket, P[:2])
+    monkeypatch.setattr(check, 'get_firestore_client', lambda: db)
+    monkeypatch.setattr(check.storage, 'Client', lambda: client)
+    monkeypatch.setattr(check, 'request_deadline_redis_client', fakeredis.FakeRedis)
+    monkeypatch.setattr(check, '_slot', threading.Lock())
+    check._slot.acquire()
+    j = job(P)
+    monkeypatch.setattr(check, '_active', j)
+    saved = []
+    observed = []
+
+    def commit(fn):
+        def invoke(tx, ref, nonce):
+            fn(tx, ref, nonce)
+            saved.append(tx.set.call_args.args[1]['stopped'])
+
+        return invoke
+
+    monkeypatch.setattr(check.firestore, 'transactional', commit)
+
+    def interrupt(*args):
+        observed.append(saved.copy())
+        if failure == 'timeout':
+            raise check._Incomplete('timeout')
+        if failure == 'cancel':
+            raise CancelledError()
+        if failure == 'shutdown':
+            check._shutdown()
+            raise RuntimeError('shutdown')
+        raise RuntimeError('private')
+
+    monkeypatch.setattr(check, step, interrupt)
+    check._run(j, 400)
+    assert observed == [[True]]
+    assert saved == [True]
     assert not j.upload
