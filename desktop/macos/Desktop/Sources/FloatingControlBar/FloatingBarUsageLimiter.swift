@@ -132,6 +132,10 @@ final class FloatingBarUsageLimiter: ObservableObject {
       // No server data yet — allow the query (server will enforce).
       return false
     }
+    // The month this snapshot counted is over. The server still enforces the new one.
+    if let resetAt = quota.resetAt, TimeInterval(resetAt) <= Date().timeIntervalSince1970 {
+      return false
+    }
     // An overage plan bills the excess instead of refusing it: the server serves
     // the request and `enforce_chat_quota` never raises, so blocking here would
     // deny a send the backend would have answered.
