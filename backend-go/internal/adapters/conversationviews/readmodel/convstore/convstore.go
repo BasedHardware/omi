@@ -9,6 +9,7 @@ package convstore
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"strings"
 	"time"
@@ -19,6 +20,7 @@ import (
 
 const (
 	collection = "conversations"
+	markers    = "deleted_conversations"
 	// page is docstore's largest scan. Python sends one query of up to limit + 512 rows;
 	// a longer window is read as consecutive pages in the same snapshot.
 	page = 500
@@ -31,6 +33,7 @@ type store struct {
 	tx     docstore.TenantReadTx
 	owner  string
 	budget *readmodel.Budget
+	marked map[string]bool // the deletion markers Get has read, by conversation id
 }
 
 // New returns the Source for owner's reads in tx. Window and Hydrate charge nothing: page
@@ -40,7 +43,7 @@ type store struct {
 // (paid_lock_recovery.eligible from routers/conversations.py:302). The deadline reaches Firestore through the context the caller
 // gave ReadTenant.
 func New(tx docstore.TenantReadTx, owner string, b *readmodel.Budget) readmodel.Source {
-	return store{tx: tx, owner: owner, budget: b}
+	return store{tx: tx, owner: owner, budget: b, marked: map[string]bool{}}
 }
 
 // Window streams one query window. Filters apply in the order given, which is Python's.
@@ -168,11 +171,16 @@ func (s store) charge(n int) error {
 }
 
 // Get reads one conversation document; false means it does not exist. An existing document
-// charges one, as budgeted_document_get.
+// charges one, as budgeted_document_get. The same batch reads the row's deletion marker, so
+// Tombstoned answers for id without a second round trip.
 func (s store) Get(id string) (readmodel.Stored, bool, error) {
-	snaps, err := s.tx.GetMany(collection, []string{id})
-	if err != nil || !snaps[0].Exists {
-		return readmodel.Stored{}, false, err
+	snaps, err := s.tx.GetPaths([]string{collection, id}, []string{markers, id})
+	if err != nil {
+		return readmodel.Stored{}, false, markerUnread(err)
+	}
+	s.marked[id] = snaps[1].Exists
+	if !snaps[0].Exists {
+		return readmodel.Stored{}, false, nil
 	}
 	if err := s.charge(1); err != nil {
 		return readmodel.Stored{}, false, err
@@ -181,13 +189,23 @@ func (s store) Get(id string) (readmodel.Stored, bool, error) {
 }
 
 // Tombstoned reports whether deleted_conversations/{id} exists: the marker read of
-// database/sync_conversation_snapshot.py:resolve_snapshot, one document get per call,
-// unbudgeted there and uncharged here. The caller applies resolve_snapshot's id checks
-// (empty, '/', over 256 bytes) first; an id docstore cannot address fails with ErrPath.
+// database/sync_conversation_snapshot.py:resolve_snapshot and media_disclosure.is_visible, one
+// document get unless Get read it, unbudgeted there and uncharged here. The caller applies
+// resolve_snapshot's id checks (empty, '/', over 256 bytes) first; an id docstore cannot
+// address fails with ErrPath.
 func (s store) Tombstoned(id string) (bool, error) {
+	if gone, read := s.marked[id]; read {
+		return gone, nil
+	}
 	var marker map[string]any
-	return s.tx.Get([]string{"deleted_conversations", id}, &marker)
+	gone, err := s.tx.Get([]string{markers, id}, &marker)
+	if err != nil {
+		return false, markerUnread(err)
+	}
+	return gone, nil
 }
+
+func markerUnread(err error) error { return fmt.Errorf("%w: %w", readmodel.ErrMarkerUnread, err) }
 
 // Photos reads every document of the conversation's photos subcollection in document id
 // order, as Python's unordered photos_ref.stream() returns them. id is the conversation's
