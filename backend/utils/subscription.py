@@ -51,7 +51,6 @@ from utils.metrics import OMI_NEW_BUYER_CHECKOUT_REJECTED
 from utils.plan_wire_capabilities import understands_plan_identity
 from utils.transcription_allowance import FIRST_PAIRING_WINDOW_REASON, TranscriptionAllowance
 from utils.observability.fallback import record_fallback
-from utils.subscription_state_machine import project_subscription
 import logging
 from config import ladder_v1 as ladder_policy
 from config import prepaid_code_redeem, prepaid_year
@@ -1222,16 +1221,23 @@ def link_renewing_plan(uid: str) -> None:
             plan, customer = paid
         elif plans:
             # An unpaid renewal gives no access. Stored as the webhook stores it, the app offers to pay it.
-            row = plans[0].to_dict()
-            plan, customer = project_subscription(row, None, get_basic_plan_limits()), row['customer']
+            owed = plans[0]
+            customer = owed['customer']
+            plan = Subscription(
+                plan=PlanType.basic,
+                status=SubscriptionStatus.active,
+                stripe_subscription_id=owed['id'],
+                current_period_end=owed.get('current_period_end'),
+                current_period_start=owed.get('current_period_start'),
+                limits=get_basic_plan_limits(),
+            )
         else:
             return
-        if plan:
-            users_db.update_user_subscription(
-                uid,
-                plan.model_dump(),
-                stripe_write=StripeSubscriptionWrite(previous, customer, fields.get('stripe_customer_id')),
-            )
+        users_db.update_user_subscription(
+            uid,
+            plan.model_dump(),
+            stripe_write=StripeSubscriptionWrite(previous, customer, fields.get('stripe_customer_id')),
+        )
     except Exception as error:
         # The refusal stands without the link. Provider errors can carry account data: log the type only.
         logger.warning('Refused checkout could not link the existing plan: %s', type(error).__name__)

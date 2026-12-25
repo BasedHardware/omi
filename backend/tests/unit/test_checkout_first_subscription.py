@@ -334,8 +334,10 @@ def test_plan_on_another_customer_blocks_a_second_one_and_is_linked(checkout, st
     assert_no_new_billing(checkout)
     checkout.writes.assert_called_once()
     (uid, row), fence = checkout.writes.call_args.args, checkout.writes.call_args.kwargs['stripe_write']
-    # An unpaid renewal is linked without access, as the webhook stores it.
     assert (uid, row['plan'], row['stripe_subscription_id']) == (UID, linked, 'sub_other')
+    if status == 'past_due':
+        # An unpaid renewal is linked without access, exactly as the webhook stores it.
+        assert row == payment._build_subscription_from_stripe_object(checkout.retrieve('sub_other')).model_dump()
     assert (fence.previous, fence.customer, fence.previous_customer) == (checkout.stored, 'cus_other', None)
 
 
