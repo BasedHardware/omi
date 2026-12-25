@@ -184,47 +184,28 @@ final class ConnectorImportOperationsTests: XCTestCase {
     XCTAssertFalse(message.contains("sensitive"))
   }
 
-  func testCompletedXImportWithZeroPostsDoesNotSayStillRunning() {
-    let message = ConnectorImportOperations.xImportCompletionMessage(
+  private func xOutcome(success: Bool, newPosts: Int = 0, error: String? = nil) -> ConnectorImportOperations.Outcome {
+    ConnectorImportOperations.xImportOutcome(
+      XSyncResult(success: success, newPosts: newPosts, memoriesCreated: 0, error: error),
       handle: "omi",
-      posts: 0,
-      memories: 0,
-      importCompleted: true
-    )
-
-    XCTAssertEqual(message, "Connected to X as @omi. No posts or bookmarks were ready to import.")
+      totals: XConnectionStatus(success: true, connected: true, handle: "omi", postCount: 40, memoryCount: 7))
   }
 
-  func testIncompleteXImportWithZeroPostsStillShowsRunningFallback() {
-    let message = ConnectorImportOperations.xImportCompletionMessage(
-      handle: "omi",
-      posts: 0,
-      memories: 0,
-      importCompleted: false
-    )
-
-    XCTAssertEqual(message, "Connected to X as @omi. Import is still running; check back shortly.")
+  func testXImportThatBroughtNothingInIsAFailure() {
+    for error in ["no_public_posts", "fetch_failed", "rapidapi_not_configured"] {
+      guard case .failure = xOutcome(success: false, error: error) else {
+        return XCTFail("\(error) must not read as an import")
+      }
+    }
   }
 
-  func testCompletedXImportWithPostsIncludesHandleAndMemoryClause() {
-    XCTAssertEqual(
-      ConnectorImportOperations.xImportCompletionMessage(
-        handle: "omi",
-        posts: 12,
-        memories: 3,
-        importCompleted: true
-      ),
-      "Imported 12 posts from @omi — 3 memories added. View them in Memories."
-    )
-    XCTAssertEqual(
-      ConnectorImportOperations.xImportCompletionMessage(
-        handle: "omi",
-        posts: 12,
-        memories: 0,
-        importCompleted: true
-      ),
-      "Imported 12 posts from @omi. Extracted memories appear in Memories."
-    )
+  func testXImportSaysHowManyPublicPostsAreNew() {
+    guard case .success(let result, let message) = xOutcome(success: true, newPosts: 12),
+      case .success(_, let nothingNew) = xOutcome(success: true)
+    else { return XCTFail("expected success") }
+    XCTAssertEqual(message, "Imported 12 public posts from @omi.")
+    XCTAssertEqual([result.sourceCount, result.memoryCount, result.newItems], [40, 7, 12])
+    XCTAssertEqual(nothingNew, "No new public posts from @omi.")
   }
 
   func testUserFacingLinesNeverContainAgentSummary() {

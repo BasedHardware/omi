@@ -247,13 +247,13 @@ enum IntegrationNudgeCatalog {
       route: .importConnector("x"),
       displayName: "X",
       brand: .x,
-      pitch: "Omi can learn from what you post, bookmark, and like on X.",
+      pitch: "Omi can learn from what you post publicly on X.",
       useCases: [
-        "Ask \"what was that thread I bookmarked about pricing?\" and get it back.",
-        "Turn a year of bookmarks into something you can actually search.",
+        "Ask \"what did I post about pricing?\" and get it back.",
+        "Turn your public posts into something you can actually search.",
         "Let Omi use what you've publicly said as context for how you think.",
       ],
-      dataScope: "Reads your own posts, bookmarks, and likes.",
+      dataScope: "Reads the public posts of the X account you name. No X sign-in.",
       triggers: [
         IntegrationNudgeTrigger(
           id: "x_web",

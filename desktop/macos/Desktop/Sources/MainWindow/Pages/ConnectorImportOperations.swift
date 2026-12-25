@@ -184,107 +184,38 @@ enum ConnectorImportOperations {
     }
   }
 
-  /// Connect X via backend-mediated OAuth: open the authorize URL in the
-  /// browser, then poll the backend until the account is linked. The backend
-  /// kicks off the first ingest, so once connected we surface the synced count.
-  @MainActor
-  static func connectX(progress: ConnectorImportRunner.ProgressSink) async -> Outcome {
-    // Deep link back to THIS build (dev vs prod URL schemes differ).
-    let scheme = appURLScheme()
-    let redirect = "\(scheme)://x/callback"
-
+  /// Import public posts from the X account the person confirmed.
+  static func importXPosts(handle: String) async -> Outcome {
     do {
-      let resp = try await APIClient.shared.xOAuthURL(successRedirectURL: redirect)
-      guard resp.success, let authUrl = resp.authUrl, let url = URL(string: authUrl) else {
-        return .failure(
-          message: resp.error == "x_oauth_not_configured"
-            ? "X connector isn't configured on the server yet."
-            : "Couldn't start the X connection."
-        )
-      }
-      guard NSWorkspace.shared.open(url) else {
-        return .failure(
-          message: "Couldn't open the X authorization page. Check your default browser, then try again."
-        )
-      }
-      progress.update(
-        title: "Waiting for X authorization",
-        detail: "Approve access in your browser. This window updates automatically."
-      )
-
-      // Phase 1: wait until the account is linked (callback completed).
-      var linked: XConnectionStatus?
-      for _ in 0..<60 {
-        try? await Task.sleep(for: .seconds(2))
-        if let status = try? await APIClient.shared.xConnectionStatus(), status.connected {
-          linked = status
-          break
-        }
-      }
-      guard let linked else {
-        return .failure(message: "Didn't hear back from X. If you approved access, try again.")
-      }
-
-      let handle = linked.handle ?? "you"
-
-      // Phase 2: the OAuth callback kicks off the first import in the
-      // background. Poll while it runs, surfacing live counts, until the
-      // backend marks syncing complete (or counts stop growing).
-      var posts = linked.postCount ?? 0
-      var memories = linked.memoryCount ?? 0
-      var importCompleted = linked.syncing == false
-      for _ in 0..<90 {
-        let status = try? await APIClient.shared.xConnectionStatus()
-        posts = status?.postCount ?? posts
-        memories = status?.memoryCount ?? memories
-        importCompleted = status?.syncing == false || importCompleted
-        progress.update(
-          title: "Importing your X data",
-          detail: "Saved \(posts.formatted()) posts · \(memories.formatted()) memories so far…"
-        )
-        // Done once the backend clears the syncing flag, even if the account has no importable posts.
-        if importCompleted { break }
-        try? await Task.sleep(for: .seconds(2))
-      }
-
-      let message = xImportCompletionMessage(
-        handle: handle,
-        posts: posts,
-        memories: memories,
-        importCompleted: importCompleted
-      )
-      return .success(
-        SyncResult(sourceCount: posts, memoryCount: memories > 0 ? memories : nil, newItems: posts),
-        message: message
-      )
+      let result = try await APIClient.shared.xSync(handle: handle)
+      let totals = try? await APIClient.shared.xConnectionStatus()
+      return xImportOutcome(result, handle: handle, totals: totals)
     } catch {
-      return .failure(message: error.localizedDescription)
+      return .failure(
+        message: "Omi couldn't import posts from @\(handle). Check your connection and try again.",
+        failureClass: IntegrationConnectTelemetry.ErrorClass.fromMessage(error.localizedDescription))
     }
   }
 
-  static func xImportCompletionMessage(handle: String, posts: Int, memories: Int, importCompleted: Bool) -> String {
-    if posts > 0 {
-      let memClause =
-        memories > 0
-        ? " — \(memories.formatted()) memories added. View them in Memories."
-        : ". Extracted memories appear in Memories."
-      return "Imported \(posts.formatted()) posts from @\(handle)\(memClause)"
+  static func xImportOutcome(_ result: XSyncResult, handle: String, totals: XConnectionStatus?) -> Outcome {
+    guard result.success else {
+      switch result.error {
+      case "no_public_posts":
+        return .failure(
+          message: "@\(handle) has no public posts Omi can read. Private accounts can't be imported.",
+          failureClass: .noContent)
+      case "rapidapi_not_configured":
+        return .failure(message: "Importing from X isn't available right now.", failureClass: .configuration)
+      default:
+        return .failure(message: "Omi couldn't read posts from @\(handle). Try again later.", failureClass: .server)
+      }
     }
-    if importCompleted {
-      return "Connected to X as @\(handle). No posts or bookmarks were ready to import."
-    }
-    return "Connected to X as @\(handle). Import is still running; check back shortly."
-  }
-
-  private static func appURLScheme() -> String {
-    if let urlTypes = Bundle.main.infoDictionary?["CFBundleURLTypes"] as? [[String: Any]],
-      let first = urlTypes.first,
-      let schemes = first["CFBundleURLSchemes"] as? [String],
-      let scheme = schemes.first
-    {
-      return scheme
-    }
-    return "omi-computer"
+    let posts = result.newPosts ?? 0
+    return .success(
+      SyncResult(sourceCount: totals?.postCount, memoryCount: totals?.memoryCount, newItems: posts),
+      message: posts > 0
+        ? "Imported \(posts.formatted()) public \(posts == 1 ? "post" : "posts") from @\(handle)."
+        : "No new public posts from @\(handle).")
   }
 
   /// Maps the connector-native Gmail error to the closed telemetry class.
@@ -339,8 +270,7 @@ enum ConnectorImportOperations {
     }
   }
 
-  /// Backend-mediated Google OAuth, same shape as `connectX`: open the consent
-  /// URL, poll until the grant lands, then read through it.
+  /// Backend-mediated Google OAuth: open the consent URL, poll until the grant lands, then read through it.
   @MainActor
   private static func connectCalendarViaOAuth(
     progress: ConnectorImportRunner.ProgressSink,

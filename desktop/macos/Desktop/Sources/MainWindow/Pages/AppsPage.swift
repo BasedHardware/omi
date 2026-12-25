@@ -1026,8 +1026,8 @@ struct ImportConnector: Identifiable {
     ImportConnector(
       id: "x",
       title: "X (Twitter)",
-      subtitle: "Your posts & bookmarks",
-      description: "Connect your X account so Omi learns from your tweets and bookmarks.",
+      subtitle: "Your public posts",
+      description: "Import your public posts by name.",
       brand: .x,
       statusText: "Not connected",
       metricText: nil,
@@ -1758,6 +1758,8 @@ struct ImportConnectorSheet: View {
 
           if connector.id == "chatgpt" || connector.id == "claude" {
             memoryImportContent
+          } else if connector.id == "x" {
+            XPublicPostsImportView(isRunning: isRunning, onImport: importXPosts, onStopped: xImportStopped)
           } else {
             connectorActionContent
           }
@@ -1924,8 +1926,6 @@ struct ImportConnectorSheet: View {
       return isRunning ? "Importing…" : (snapshot.isConnected ? "Sync now" : "Connect Gmail")
     case "apple-notes":
       return isRunning ? "Importing…" : (snapshot.isConnected ? "Sync now" : "Connect Apple Notes")
-    case "x":
-      return isRunning ? "Connecting…" : (snapshot.isConnected ? "Sync now" : "Connect X")
     case "local-files":
       return isRunning ? "Reindexing…" : (snapshot.isConnected ? "Reindex Local Files" : "Index Local Files")
     default:
@@ -1951,14 +1951,6 @@ struct ImportConnectorSheet: View {
       ) { progress in
         await ConnectorImportOperations.importGmail(progress: progress)
       }
-    case "x":
-      startRun(
-        title: "Connecting to X",
-        detail: "Opening x.com to authorize access to your posts and bookmarks.",
-        availabilityText: "Posts & bookmarks"
-      ) { progress in
-        await ConnectorImportOperations.connectX(progress: progress)
-      }
     case "apple-notes":
       startRun(
         title: "Connecting to Apple Notes",
@@ -1978,6 +1970,23 @@ struct ImportConnectorSheet: View {
     default:
       break
     }
+  }
+
+  private func importXPosts(handle: String) {
+    disconnectStatusMessage = nil
+    startRun(
+      title: "Importing public posts from @\(handle)",
+      detail: "Saving the posts and reading them for memories.",
+      availabilityText: "Public posts"
+    ) { _ in
+      await ConnectorImportOperations.importXPosts(handle: handle)
+    }
+  }
+
+  private func xImportStopped() {
+    runner.acknowledgeSuccess(connectorID: connector.id)
+    statusStore.markDisconnected(connectorID: connector.id)
+    disconnectStatusMessage = "Omi no longer imports from X. Posts already imported stay in Omi."
   }
 
   private func disconnectCalendar() {

@@ -1,7 +1,7 @@
 version: 2
 name: connector-import-progress
 tier: manual
-description: Connector import sheets, including X's backend-mediated OAuth import, keep progress and terminal status visible after close and reopen.
+description: Connector import sheets, including X's public posts import by name, keep progress and terminal status visible after close and reopen.
 app: non-prod
 covers:
   - desktop/macos/Desktop/Sources/Automation/DesktopAutomationPresentationCoordinator.swift
@@ -16,6 +16,7 @@ covers:
   - desktop/macos/Desktop/Sources/MainWindow/Pages/AgentConnectPickerSheet.swift
   - desktop/macos/Desktop/Sources/MainWindow/Pages/AppsPage.swift
   - desktop/macos/Desktop/Sources/MainWindow/Pages/APIClient+XConnector.swift
+  - desktop/macos/Desktop/Sources/MainWindow/Pages/XPublicPostsImportView.swift
   - desktop/macos/Desktop/Sources/MainWindow/Pages/ConnectorImportOperations.swift
   - desktop/macos/Desktop/Sources/MainWindow/Pages/ConnectorImportRunner.swift
   - desktop/macos/Desktop/Sources/Integrations/IntegrationConnectTelemetry.swift
@@ -40,7 +41,7 @@ steps:
 
   - id: S3
     name: Keep X import progress visible after dismiss
-    do: "Start the X connector import, approve its browser OAuth request, close the sheet while the backend import runs, reopen X, and verify progress or terminal status is still visible."
+    do: "Open X, type an account name, choose Find account, check the account shown, choose Import public posts, close the sheet while the backend import runs, reopen X, and verify progress or terminal status is still visible."
     expect:
       interactive_count: { min: 3 }
 
