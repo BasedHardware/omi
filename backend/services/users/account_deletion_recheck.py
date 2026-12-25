@@ -53,7 +53,7 @@ def _offline() -> bool:
 
 
 def _storage_targets(uid: str, *, include_expiring: bool) -> list[tuple[str, tuple[str, ...]]]:
-    """Every configured place the wipe purges; expiring session-staging is expected empty a week later."""
+    """Every configured place the wipe purges; expiring session-staging is expected empty once its Delete age has passed."""
     targets: list[tuple[str | None, tuple[str, ...]]] = [
         *storage_util.owner_storage_targets(uid),
         (storage_util.conversation_recordings_bucket(), (f'{uid}/',)),

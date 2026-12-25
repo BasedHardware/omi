@@ -55,8 +55,8 @@ carries only `action_id`; the audit document has the error type).
 
 `gs://based-hardware-batch-pipeline-staging` no longer deletes the whole bucket
 at day 60: since 2026-12-09 objects move to COLDLINE at day 60 (STANDARD/REGIONAL,
-at least 128 KiB), but `session-staging/` keeps its 7-day Delete, and pipeline
-cleanup and erasure still delete objects
+at least 128 KiB), but `session-staging/` has its own Delete (7 days, and up
+to 21 days during #29267), and pipeline cleanup and erasure still delete objects
 (`deploy/storage-lifecycle/retention_contract.json`). Batch cleanup reads the
 active holds and skips a held account's objects and receipts (SCA-8001, re-dated a
 day at a time, `cleanup_hold=legal_hold`), but the lifecycle rules and other
