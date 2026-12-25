@@ -1931,10 +1931,15 @@ final class OnboardingPagedIntroCoordinator: ObservableObject {
     return trimmed
   }
 
-  private func slug(_ value: String) -> String {
+  private func slug(_ value: String) -> String { Self.nodeSlug(value) }
+
+  /// Keeps the letters of every alphabet, so names without Latin ones stay distinct.
+  /// Composed first, because the file system hands out names with separate accents.
+  nonisolated static func nodeSlug(_ value: String) -> String {
     value
+      .precomposedStringWithCanonicalMapping
       .lowercased()
-      .replacingOccurrences(of: "[^a-z0-9]+", with: "_", options: .regularExpression)
+      .replacingOccurrences(of: #"[^\p{L}\p{M}\p{N}]+"#, with: "_", options: .regularExpression)
       .trimmingCharacters(in: CharacterSet(charactersIn: "_"))
   }
 }
