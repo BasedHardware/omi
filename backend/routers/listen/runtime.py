@@ -753,7 +753,6 @@ class ListenSessionRuntime:
         self.request = replace(request, codec=decision.codec)
         self.lc3_frame_duration_us = decision.lc3_frame_duration_us
         self._build_components()
-        # Released macOS apps stop recording on this event, so a balance nobody could read must not send it.
         if not self.user_has_credits and not base.credits_unread:
             try:
                 subscription = await self.persistence.call(user_db.get_user_valid_subscription, request.uid)

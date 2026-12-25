@@ -41,6 +41,7 @@ class ListenConnectBase:
     fair_use_track_dg_usage: bool
     fair_use_dg_budget_exhausted: bool
     # The balance could not be read: no managed minutes yet, but nobody knows that they are used up.
+    # Released macOS apps stop recording when told so, so this must not send freemium_threshold_reached.
     credits_unread: bool = False
 
 
