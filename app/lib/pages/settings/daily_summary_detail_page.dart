@@ -147,10 +147,10 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
     );
   }
 
-  /// The reader left a recap they read (deleting it is not reading it). The page is going away, so
-  /// the offer opens from its navigator.
+  /// The reader left a recap they read (deleting it, or finding it empty, is not reading it). The page
+  /// is going away, so the offer opens from its navigator.
   void _offerProAfterRecap(bool didPop, Object? result) {
-    if (!didPop || result != null || _isDeleting || _summary == null) return;
+    if (!didPop || result != null || _isDeleting || (_summary?.overview.trim() ?? '').isEmpty) return;
     unawaited(ValueMomentPaywall.proMoment(Navigator.of(context).context, ProMoment.dailyRecap));
   }
 

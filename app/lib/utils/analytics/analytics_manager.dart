@@ -1772,6 +1772,27 @@ class AnalyticsManager {
         'omi_recording': omiRecording,
       });
 
+  /// The account reached a Pro moment while in [arm] of [experiment]: PostHog's own exposure event, kept
+  /// at 100%, with the moment as `source` (the copies PostHog makes of `$feature_flag_called` have none).
+  /// Queued until the identity settles. False with analytics off: then nothing is sent.
+  bool proMomentReached(
+    String experiment,
+    String arm, {
+    required String source,
+    required bool hasOmi,
+    required bool omiRecording,
+  }) {
+    if (!_trackingEnabled) return false;
+    track(r'$experiment_exposure', properties: {
+      r'$feature_flag': experiment,
+      r'$feature_flag_response': arm,
+      'source': source,
+      'has_omi': hasOmi,
+      'omi_recording': omiRecording,
+    });
+    return true;
+  }
+
   /// [plan] is the tier id. [billingInterval] is `month` or `year`, not the
   /// sheet's yearly/monthly toggle. [source] is the surface that opened the sheet.
   void upgradePlanSelected({required String plan, required String billingInterval, required String source}) =>

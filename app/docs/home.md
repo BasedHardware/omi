@@ -50,7 +50,9 @@ shows within `PaywallPacing.window` of a paywall, leaves when one appears, and w
 automatic Home trial offer is pending. A surface that decides to open a paywall holds the screen
 until that paywall appears (`PaywallPacing.present`), so the row and an automatic offer
 (`ValueMomentPaywall`) never open in the same moment. Once the row has been seen, an automatic
-offer waits for a later session, except the offer at the cap. A checkout opened from it that the
+offer waits for a later session, except the offer at the cap. A Pro moment follows the reader's own
+tap: it waits for a later session once this row, or the new-owner row or its sheet, was put away
+without buying (`PaywallPacing.markOfferDeclined`). A checkout opened from it that the
 reader leaves, or that fails, closes the plans sheet back to Home
 (`PaywallCheckout.singleOfferSources`). At the limit the locked row and the cap offer take over.
 
