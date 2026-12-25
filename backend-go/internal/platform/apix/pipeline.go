@@ -200,21 +200,6 @@ func (x *exchange) run(request context.Context) {
 	x.handle(request, ctx, body)
 }
 
-// DetailQueryForwards reports whether a detail GET with this query may be handed to Python: the bare read, or one
-// naming only the two filters both servers read alike, each at most once.
-func DetailQueryForwards(raw string) bool {
-	query, err := url.ParseQuery(raw)
-	if err != nil {
-		return false
-	}
-	for name, values := range query {
-		if name != "include_discarded" && name != "source" || len(values) != 1 {
-			return false
-		}
-	}
-	return true
-}
-
 func (x *exchange) handle(request, ctx context.Context, body []byte) {
 	in := x.input(body)
 	in.CanForwardDetail = x.s.cfg.DetailFallback != nil && x.authed && x.gated && !x.m.records &&

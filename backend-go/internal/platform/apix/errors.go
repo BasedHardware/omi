@@ -2,6 +2,7 @@ package apix
 
 import (
 	"errors"
+	"net/url"
 	"strconv"
 )
 
@@ -63,6 +64,21 @@ func ShellReasons() []Reason {
 // ErrForwardDetail requests one handoff after an admitted read found enrichment debt.
 // Only the detail route with CanForwardDetail may return it.
 var ErrForwardDetail = errors.New("apid: forward deferred detail")
+
+// DetailQueryForwards reports whether a detail GET with this query may be handed to Python: the bare read, or one
+// naming only the two filters both servers read alike, each at most once.
+func DetailQueryForwards(raw string) bool {
+	query, err := url.ParseQuery(raw)
+	if err != nil {
+		return false
+	}
+	for name, values := range query {
+		if name != "include_discarded" && name != "source" || len(values) != 1 {
+			return false
+		}
+	}
+	return true
+}
 
 // ErrAccountErased is what an adapter returns when a write would recreate a permanently
 // erased account. The shell answers 410 {"detail":"Account has been erased."}, as
