@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -30,43 +31,55 @@ Future<void> applyAppleReminderTaskMutations({
   if (confirmedDeletes.isNotEmpty) await removeFromIndex(confirmedDeletes);
 }
 
+/// A linked reminder this phone found in its default list, and when it first went missing after that.
+typedef SeenReminder = ({String id, DateTime? missingSince});
+
 /// A lookup that finds nothing does not prove that the person removed the reminder. A new phone, a
 /// second device, iCloud Reminders switched off and a rebuilt store all look the same.
 ///
-/// [seen] maps task to reminder id for the reminders this phone found in its default list on the
-/// previous pass. A missing reminder counts as removed only when it is in [seen], nothing in the
-/// list has its title, and another reminder from [seen] is still there. When more than
-/// [maxRemovals] go missing at once the store is the likelier cause, so none count.
+/// [seen] maps task to reminder as the previous pass left it. A missing reminder counts as removed
+/// only when it is in [seen], nothing in the list has its title, another reminder from [seen] is
+/// still there, and it has stayed missing for [settle], which outlasts an iCloud list filling up
+/// again. When more than [maxRemovals] are missing the store is the likelier cause, so none count.
 ///
-/// The returned `seen` replaces the old one. A reminder that went missing without counting as
-/// removed is not in it, so its task can't be deleted by a later pass either.
+/// The returned `seen` replaces the old one. A missing reminder that breaks the rule is not in it,
+/// so its task can't be deleted by a later pass either.
 @visibleForTesting
-({List<String> removed, Map<String, String> seen}) removedAppleReminders({
+({List<String> removed, Map<String, SeenReminder> seen}) removedAppleReminders({
   required List<ActionItemWithMetadata> tasks,
   required Map<String, Map<String, dynamic>> statuses,
   required Set<String> listTitles,
-  required Map<String, String> seen,
+  required Map<String, SeenReminder> seen,
+  required DateTime now,
   int maxRemovals = 5,
+  Duration settle = const Duration(days: 1),
 }) {
-  final found = <String, String>{};
-  final missing = <String, String>{};
+  final found = <String, SeenReminder>{};
+  final missing = <String, SeenReminder>{};
   for (final task in tasks) {
     final reminderId = task.appleReminderId;
     final status = statuses[task.id];
     if (reminderId == null || status == null) continue;
+    final before = seen[task.id];
     if (status['exists'] == true) {
-      if (listTitles.contains(status['title'])) found[task.id] = reminderId;
-    } else if (seen[task.id] == reminderId && !listTitles.contains(task.description)) {
-      missing[task.id] = reminderId;
+      if (listTitles.contains(status['title'])) found[task.id] = (id: reminderId, missingSince: null);
+    } else if (before?.id == reminderId && !listTitles.contains(task.description)) {
+      missing[task.id] = (id: reminderId, missingSince: before?.missingSince ?? now);
     }
   }
-  final storeIsIntact = found.entries.any((entry) => seen[entry.key] == entry.value);
+  final storeIsIntact = found.entries.any((entry) => seen[entry.key]?.id == entry.value.id);
   if (!storeIsIntact || missing.length > maxRemovals) return (removed: const [], seen: found);
-  // Keep the removed ones until their deletes are confirmed, so a failed delete is tried again.
-  return (removed: missing.keys.toList(), seen: {...found, ...missing});
+  return (
+    removed: [
+      for (final entry in missing.entries)
+        if (now.difference(entry.value.missingSince!) >= settle) entry.key,
+    ],
+    // Removed ones stay until their deletes are confirmed, so a failed delete is tried again.
+    seen: {...found, ...missing},
+  );
 }
 
-/// The reminders this phone found on its previous pass, for one account.
+/// What this phone's previous pass saw, for one account.
 ///
 /// Kept in the caches folder because backups leave it out: a phone restored from another phone's
 /// backup must not believe it has seen these reminders. Losing the file only means no deletes.
@@ -77,19 +90,32 @@ class _SeenReminders {
 
   Future<File> _file() async => File('${(await _directory()).path}/apple_reminders_seen.json');
 
-  Future<Map<String, String>> load(String ownerUid) async {
+  Future<Map<String, SeenReminder>> load(String ownerUid) async {
     try {
       final saved = jsonDecode(await (await _file()).readAsString()) as Map<String, dynamic>;
       if (saved['owner'] != ownerUid) return {};
-      return Map<String, String>.from(saved['seen'] as Map);
+      return (saved['seen'] as Map<String, dynamic>).map((task, value) {
+        final missingSince = value['missing_since'] as String?;
+        return MapEntry(task, (
+          id: value['id'] as String,
+          missingSince: missingSince == null ? null : DateTime.parse(missingSince),
+        ));
+      });
     } catch (_) {
       return {};
     }
   }
 
-  Future<bool> save(String ownerUid, Map<String, String> seen) async {
+  Future<bool> save(String ownerUid, Map<String, SeenReminder> seen) async {
     try {
-      await (await _file()).writeAsString(jsonEncode({'owner': ownerUid, 'seen': seen}), flush: true);
+      final record = {
+        'owner': ownerUid,
+        'seen': seen.map((task, reminder) => MapEntry(task, {
+              'id': reminder.id,
+              'missing_since': reminder.missingSince?.toUtc().toIso8601String(),
+            })),
+      };
+      await (await _file()).writeAsString(jsonEncode(record), flush: true);
       return true;
     } catch (error) {
       Logger.debug('[AppleRemindersSync] Seen reminders not saved: ${error.runtimeType}');
@@ -308,6 +334,7 @@ class AppleRemindersSyncService {
       statuses: statuses,
       listTitles: listTitles,
       seen: await _seenReminders.load(ownerUid),
+      now: clock.now(),
     );
     return await _seenReminders.save(ownerUid, result.seen) ? result.removed : const [];
   }

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:clock/clock.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/action_item.dart';
@@ -52,6 +53,7 @@ void main() {
   late List<int> tasks;
   late List<String> deleted;
   late bool deleteSucceeds;
+  late DateTime now;
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({'uid': 'account-a'});
@@ -60,36 +62,43 @@ void main() {
     tasks = List.generate(20, (n) => n);
     deleted = [];
     deleteSucceeds = true;
+    now = DateTime.utc(2030);
   });
 
   tearDown(() => caches.delete(recursive: true));
 
   // A new service each time: the 30 second cooldown is per instance, as after an app restart.
-  Future<void> resume(_Phone phone, {Directory? directory}) => AppleRemindersSyncService.forTesting(
-        reminders: phone,
-        directory: directory ?? caches,
-        syncBatch: (_) async => true,
-        deleteTask: (id) async {
-          if (!deleteSucceeds) return false;
-          deleted.add(id);
-          tasks.remove(int.parse(id.split('-').last));
-          return true;
-        },
-        fetch: () async => PendingSyncResponse(pendingExport: const [], syncedItems: [
-          for (final n in tasks)
-            ActionItemWithMetadata(
-              id: 'task-$n',
-              description: 'Task $n',
-              completed: false,
-              exported: true,
-              exportPlatform: 'apple_reminders',
-              appleReminderId: 'reminder-$n',
-            ),
-        ]),
-      ).syncOnForegroundResume();
+  // Passes are two days apart unless a test says otherwise, so only the rule under test holds a delete.
+  Future<void> resume(_Phone phone, {Directory? directory, Duration after = const Duration(days: 2)}) {
+    now = now.add(after);
+    final service = AppleRemindersSyncService.forTesting(
+      reminders: phone,
+      directory: directory ?? caches,
+      syncBatch: (_) async => true,
+      deleteTask: (id) async {
+        if (!deleteSucceeds) return false;
+        deleted.add(id);
+        tasks.remove(int.parse(id.split('-').last));
+        return true;
+      },
+      fetch: () async => PendingSyncResponse(pendingExport: const [], syncedItems: [
+        for (final n in tasks)
+          ActionItemWithMetadata(
+            id: 'task-$n',
+            description: 'Task $n',
+            completed: false,
+            exported: true,
+            exportPlatform: 'apple_reminders',
+            appleReminderId: 'reminder-$n',
+          ),
+      ]),
+    );
+    return withClock(Clock.fixed(now), service.syncOnForegroundResume);
+  }
 
   test('a new phone that has none of the reminders deletes nothing', () async {
     final phone = _Phone({'other': 'Buy milk'});
+    await resume(phone);
     await resume(phone);
     await resume(phone);
     expect(deleted, isEmpty);
@@ -99,28 +108,46 @@ void main() {
     final phone = _Phone(_reminders(Iterable.generate(17)));
     await resume(phone);
     await resume(phone);
+    await resume(phone);
     expect(deleted, isEmpty);
   });
 
-  test('a reminder the person removed deletes only its task', () async {
+  test('a reminder the person removed deletes only its task, once it has stayed missing for a day', () async {
     final phone = _Phone(_reminders(tasks));
     await resume(phone);
     phone.reminders.remove('reminder-7');
     await resume(phone);
+    await resume(phone, after: const Duration(hours: 23));
+    expect(deleted, isEmpty);
+    await resume(phone, after: const Duration(hours: 1));
     expect(deleted, ['task-7']);
     await resume(phone);
     expect(deleted, ['task-7']);
+  });
+
+  test('reminders still coming back from iCloud keep their tasks', () async {
+    final phone = _Phone(_reminders(tasks));
+    await resume(phone);
+    phone.reminders = _reminders(Iterable.generate(16));
+    await resume(phone);
+    phone.reminders = _reminders(tasks);
+    await resume(phone, after: const Duration(hours: 2));
+    // Missing again later: the day starts over.
+    phone.reminders.remove('reminder-19');
+    await resume(phone);
+    expect(deleted, isEmpty);
   });
 
   test('a failed delete is tried again on the next pass', () async {
     final phone = _Phone(_reminders(tasks));
     await resume(phone);
     phone.reminders.remove('reminder-7');
+    await resume(phone);
     deleteSucceeds = false;
     await resume(phone);
     expect(deleted, isEmpty);
     deleteSucceeds = true;
-    await resume(phone);
+    await resume(phone, after: const Duration(minutes: 1));
     expect(deleted, ['task-7']);
   });
 
@@ -134,6 +161,7 @@ void main() {
     phone.reminders['reminder-20'] = 'Task 20';
     await resume(phone);
     await resume(phone);
+    await resume(phone);
     expect(deleted, isEmpty);
   });
 
@@ -143,6 +171,7 @@ void main() {
     phone.reminders = {};
     await resume(phone);
     phone.reminders = _reminders(Iterable.generate(17));
+    await resume(phone);
     await resume(phone);
     await resume(phone);
     expect(deleted, isEmpty);
@@ -163,6 +192,7 @@ void main() {
     phone.reminders.remove('reminder-7');
     phone.reminders['new-id'] = 'Task 7';
     await resume(phone);
+    await resume(phone);
     expect(deleted, isEmpty);
   });
 
@@ -181,6 +211,7 @@ void main() {
     final phone = _Phone(_reminders(tasks));
     await resume(phone);
     phone.reminders.remove('reminder-7');
+    await resume(phone);
     phone.permission = false;
     await resume(phone);
     expect(deleted, isEmpty);
@@ -196,6 +227,7 @@ void main() {
     final phone = _Phone(_reminders(tasks));
     await resume(phone);
     phone.reminders.remove('reminder-7');
+    await resume(phone);
     SharedPreferencesUtil().uid = 'account-b';
     await resume(phone);
     expect(deleted, isEmpty);
@@ -205,6 +237,7 @@ void main() {
     final phone = _Phone(_reminders(tasks));
     await resume(phone);
     phone.reminders.remove('reminder-7');
+    await resume(phone);
     phone.onListRead = () => SharedPreferencesUtil().uid = 'account-b';
     await resume(phone);
     expect(deleted, isEmpty);
@@ -215,6 +248,7 @@ void main() {
     final missing = Directory('${caches.path}/missing');
     await resume(phone, directory: missing);
     phone.reminders.remove('reminder-7');
+    await resume(phone, directory: missing);
     await resume(phone, directory: missing);
     expect(deleted, isEmpty);
   });

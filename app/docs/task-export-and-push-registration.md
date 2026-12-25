@@ -31,10 +31,11 @@ Provider grants are unchanged.
   push-driven sync for other task sources and changes to linked reminders
   keep their existing paths.
 - A linked reminder that this phone can't find does not delete its task. The
-  foreground sync deletes a task only when the previous pass found that exact
-  reminder in the default list here, nothing in the list has its title, another
-  reminder from that pass is still there, access and account are unchanged, and
-  at most five are missing. Otherwise the task and its link stay as they are.
+  foreground sync deletes a task only when an earlier pass found that exact
+  reminder in the default list here, it has stayed missing for a day, nothing in
+  the list has its title, another reminder from the previous pass is still
+  there, access and account are unchanged, and at most five are missing.
+  Otherwise the task and its link stay as they are.
 
 ## Registration ownership
 
