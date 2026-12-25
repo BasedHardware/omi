@@ -154,6 +154,48 @@ async def test_credit_refresh_emits_threshold_event_for_plus(monkeypatch):
     assert (listen_runtime.get_remaining_transcription_seconds, ('user-1',), {'source': 'desktop'}) in calls
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ('platform', 'remaining', 'expected'),
+    [('macos', 120, []), ('macos', 0, [0]), ('ios', 120, [120]), ('windows', 120, [120]), (None, 120, [120])],
+)
+async def test_low_minutes_never_reach_a_client_that_stops_recording_on_the_event(
+    monkeypatch, platform, remaining, expected
+):
+    from types import SimpleNamespace
+
+    from models.users import PlanType
+
+    runtime = object.__new__(listen_runtime.ListenSessionRuntime)
+    runtime.request = SimpleNamespace(uid='user-1', source='desktop')
+    runtime.client_device_context = SimpleNamespace(platform=platform)
+    runtime.limits = ListenLimits(credits_refresh_seconds=900)
+    runtime.state = ListenSessionState()
+    runtime.user_has_credits = True
+    events = []
+
+    async def call(function, *args, **kwargs):
+        if function is listen_runtime.check_credits_invalidation:
+            return False
+        if function is listen_runtime.get_remaining_transcription_seconds:
+            return remaining
+        if function is listen_runtime.user_db.get_user_valid_subscription:
+            return SimpleNamespace(plan=PlanType.plus)
+        raise AssertionError(f'unexpected persistence call: {function}')
+
+    async def asend_event(event):
+        events.append(event.remaining_seconds)
+
+    runtime.persistence = SimpleNamespace(call=call)
+    runtime.asend_event = asend_event
+    monkeypatch.setattr(listen_runtime, 'send_credit_limit_notification', lambda _uid: _completed())
+
+    await runtime._refresh_credits()
+
+    assert events == expected
+    assert runtime.user_has_credits is (remaining > 0)
+
+
 async def _completed():
     return None
 

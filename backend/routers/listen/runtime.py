@@ -164,6 +164,15 @@ def should_emit_plus_meter_warning(subscription: Any) -> bool:
     return getattr(subscription, 'plan', None) == PlanType.plus
 
 
+def meter_warning_threshold_seconds(platform: Optional[str]) -> int:
+    """Seconds left at which this client may be sent the meter event.
+
+    Released macOS apps ignore ``remaining_seconds`` and stop recording and screen
+    capture on the event itself, so to them it may only mean "nothing left".
+    """
+    return 0 if platform == 'macos' else FREEMIUM_THRESHOLD_SECONDS
+
+
 def _account_deletion_blocks_owner_persistence(uid: str) -> bool:
     status = user_db.get_user_deletion_wipe_status(uid)
     return account_deletion_blocks_access(status)
@@ -936,7 +945,10 @@ class ListenSessionRuntime:
         remaining = self.state.remaining_seconds_cache
         if credit_admission is not None:
             remaining = credit_admission.remaining
-        if remaining is not None and remaining <= FREEMIUM_THRESHOLD_SECONDS and not self.state.freemium_threshold_sent:
+        threshold = meter_warning_threshold_seconds(
+            getattr(getattr(self, 'client_device_context', None), 'platform', None)
+        )
+        if remaining is not None and remaining <= threshold and not self.state.freemium_threshold_sent:
             if should_emit_plus_meter_warning(subscription):
                 await self.asend_event(
                     FreemiumThresholdReachedEvent(
@@ -949,7 +961,7 @@ class ListenSessionRuntime:
                 except Exception as error:
                     logger.error('Credit-limit notification refresh failed type=%s', type(error).__name__)
         self.user_has_credits = remaining is None or remaining > 0
-        if self.user_has_credits and (remaining is None or remaining > FREEMIUM_THRESHOLD_SECONDS):
+        if self.user_has_credits and (remaining is None or remaining > threshold):
             self.state.freemium_threshold_sent = False
         if not subscription or subscription.plan == PlanType.basic:
             last_words = self.state.last_transcript_time or self.state.first_audio_byte_timestamp
