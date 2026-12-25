@@ -36,7 +36,6 @@ from database.account_deletion_plugin_holdback import (
     PLUGIN_HOLDBACK_MANIFEST_DOC_ID,
     PLUGIN_HOLDBACK_SHARD_KEYS,
     PRESERVE_PLUGIN_APP_IDS_FIELD,
-    PluginHoldbackMarkerMissingError,
     PluginHoldbackReadError,
     build_global_plugin_holdback_documents,
     compute_plugin_holdback_ids_sha256,
@@ -537,6 +536,231 @@ def test_operator_cli_seed_verify_and_remove_never_prints_record_ids(tmp_path: P
     assert remove_summary['removed_count'] == 1
     assert remove_summary['verified_total_count'] == 2
     assert 'secret-rec-' not in remove_out
+
+
+def test_operator_cli_apply_refusals_and_no_shrink_guard(tmp_path: Path, capsys):
+    store = _TransactionalFakeFirestore()
+
+    # 1. Empty-file count=0 initial seed succeeds (used to bootstrap dev/staging stores).
+    empty_path = tmp_path / 'empty.jsonl'
+    empty_path.write_bytes(b'')
+    empty_sha = hashlib.sha256(b'').hexdigest()
+    assert (
+        holdback_cli.main(
+            [
+                'seed',
+                '--input',
+                str(empty_path),
+                '--expected-count',
+                '0',
+                '--expected-file-sha256',
+                empty_sha,
+                '--apply',
+            ],
+            firestore_client=store,
+        )
+        == 0
+    )
+    assert json.loads(capsys.readouterr().out)['verified_total_count'] == 0
+
+    full_path = tmp_path / 'full.txt'
+    full_path.write_text('secret-id-001\nsecret-id-002\nsecret-id-003\n', encoding='utf-8')
+    full_sha = hashlib.sha256(full_path.read_bytes()).hexdigest()
+
+    # 2. seed --apply refuses missing --expected-count (zero writes).
+    with pytest.raises(ValueError, match='--expected-count is required'):
+        holdback_cli.main(
+            ['seed', '--input', str(full_path), '--expected-file-sha256', full_sha, '--apply'],
+            firestore_client=store,
+        )
+    assert verify_global_plugin_holdback_store(firestore_client=store).total_count == 0
+
+    # 3. seed --apply refuses missing or blank --expected-file-sha256 (zero writes).
+    with pytest.raises(ValueError, match='--expected-file-sha256 is required'):
+        holdback_cli.main(
+            ['seed', '--input', str(full_path), '--expected-count', '3', '--apply'],
+            firestore_client=store,
+        )
+    with pytest.raises(ValueError, match='--expected-file-sha256 is required'):
+        holdback_cli.main(
+            ['seed', '--input', str(full_path), '--expected-count', '3', '--expected-file-sha256', '   ', '--apply'],
+            firestore_client=store,
+        )
+    assert verify_global_plugin_holdback_store(firestore_client=store).total_count == 0
+
+    # 4. seed --apply refuses mismatched count or SHA-256 (zero writes).
+    with pytest.raises(ValueError, match='unique record_id count mismatch'):
+        holdback_cli.main(
+            ['seed', '--input', str(full_path), '--expected-count', '2', '--expected-file-sha256', full_sha, '--apply'],
+            firestore_client=store,
+        )
+    with pytest.raises(ValueError, match='input file SHA-256 mismatch'):
+        holdback_cli.main(
+            ['seed', '--input', str(full_path), '--expected-count', '3', '--expected-file-sha256', '0' * 64, '--apply'],
+            firestore_client=store,
+        )
+    assert verify_global_plugin_holdback_store(firestore_client=store).total_count == 0
+
+    # 5. Additive seed from count=0 -> 3 succeeds, and idempotent re-seed succeeds.
+    for _ in range(2):
+        assert (
+            holdback_cli.main(
+                [
+                    'seed',
+                    '--input',
+                    str(full_path),
+                    '--expected-count',
+                    '3',
+                    '--expected-file-sha256',
+                    full_sha,
+                    '--apply',
+                ],
+                firestore_client=store,
+            )
+            == 0
+        )
+        assert json.loads(capsys.readouterr().out)['verified_total_count'] == 3
+
+    # 6. seed --apply refuses to shrink (strict subset, disjoint set, or empty file), echoing ZERO raw IDs.
+    subset_path = tmp_path / 'subset.txt'
+    subset_path.write_text('secret-id-001\nsecret-id-002\n', encoding='utf-8')
+    subset_sha = hashlib.sha256(subset_path.read_bytes()).hexdigest()
+    with pytest.raises(ValueError, match='refuses to shrink.*1 existing') as shrink_exc:
+        holdback_cli.main(
+            [
+                'seed',
+                '--input',
+                str(subset_path),
+                '--expected-count',
+                '2',
+                '--expected-file-sha256',
+                subset_sha,
+                '--apply',
+            ],
+            firestore_client=store,
+        )
+    assert 'secret-id-' not in str(shrink_exc.value)
+    assert verify_global_plugin_holdback_store(firestore_client=store).total_count == 3
+
+    disjoint_path = tmp_path / 'disjoint.txt'
+    disjoint_path.write_text('secret-id-001\nsecret-id-002\nsecret-id-004\nsecret-id-005\n', encoding='utf-8')
+    disjoint_sha = hashlib.sha256(disjoint_path.read_bytes()).hexdigest()
+    with pytest.raises(ValueError, match='refuses to shrink.*1 existing') as disjoint_exc:
+        holdback_cli.main(
+            [
+                'seed',
+                '--input',
+                str(disjoint_path),
+                '--expected-count',
+                '4',
+                '--expected-file-sha256',
+                disjoint_sha,
+                '--apply',
+            ],
+            firestore_client=store,
+        )
+    assert 'secret-id-' not in str(disjoint_exc.value)
+    assert verify_global_plugin_holdback_store(firestore_client=store).total_count == 3
+
+    with pytest.raises(ValueError, match='refuses to shrink.*3 existing'):
+        holdback_cli.main(
+            [
+                'seed',
+                '--input',
+                str(empty_path),
+                '--expected-count',
+                '0',
+                '--expected-file-sha256',
+                empty_sha,
+                '--apply',
+            ],
+            firestore_client=store,
+        )
+    assert verify_global_plugin_holdback_store(firestore_client=store).total_count == 3
+
+    # 7. Superset seed (adding a 4th ID while retaining all 3 existing IDs) succeeds.
+    superset_path = tmp_path / 'superset.txt'
+    superset_path.write_text('secret-id-001\nsecret-id-002\nsecret-id-003\nsecret-id-004\n', encoding='utf-8')
+    superset_sha = hashlib.sha256(superset_path.read_bytes()).hexdigest()
+    assert (
+        holdback_cli.main(
+            [
+                'seed',
+                '--input',
+                str(superset_path),
+                '--expected-count',
+                '4',
+                '--expected-file-sha256',
+                superset_sha,
+                '--apply',
+            ],
+            firestore_client=store,
+        )
+        == 0
+    )
+    assert json.loads(capsys.readouterr().out)['verified_total_count'] == 4
+
+    # 8. If _manifest is accidentally deleted while shards remain, seed still refuses to shrink
+    #    but allows recovery with the full superset file.
+    del store.docs[(PLUGIN_HOLDBACK_COLLECTION, PLUGIN_HOLDBACK_MANIFEST_DOC_ID)]
+    with pytest.raises(ValueError, match='refuses to shrink.*2 existing') as missing_manifest_exc:
+        holdback_cli.main(
+            [
+                'seed',
+                '--input',
+                str(subset_path),
+                '--expected-count',
+                '2',
+                '--expected-file-sha256',
+                subset_sha,
+                '--apply',
+            ],
+            firestore_client=store,
+        )
+    assert 'secret-id-' not in str(missing_manifest_exc.value)
+    assert (
+        holdback_cli.main(
+            [
+                'seed',
+                '--input',
+                str(superset_path),
+                '--expected-count',
+                '4',
+                '--expected-file-sha256',
+                superset_sha,
+                '--apply',
+            ],
+            firestore_client=store,
+        )
+        == 0
+    )
+    assert json.loads(capsys.readouterr().out)['verified_total_count'] == 4
+
+    # 9. remove --apply refuses missing or mismatched --expected-remove-count (zero writes).
+    remove_file = tmp_path / 'remove_one.txt'
+    remove_file.write_text('secret-id-004\n', encoding='utf-8')
+    with pytest.raises(ValueError, match='--expected-remove-count is required'):
+        holdback_cli.main(['remove', '--ids-file', str(remove_file), '--apply'], firestore_client=store)
+    with pytest.raises(ValueError, match='remove record_id count mismatch'):
+        holdback_cli.main(
+            ['remove', '--ids-file', str(remove_file), '--expected-remove-count', '2', '--apply'],
+            firestore_client=store,
+        )
+    assert verify_global_plugin_holdback_store(firestore_client=store).total_count == 4
+
+    # 10. Shrinking succeeds ONLY via remove --apply with matching --expected-remove-count.
+    assert (
+        holdback_cli.main(
+            ['remove', '--ids-file', str(remove_file), '--expected-remove-count', '1', '--apply'],
+            firestore_client=store,
+        )
+        == 0
+    )
+    assert json.loads(capsys.readouterr().out)['verified_total_count'] == 3
+
+    # 11. Explicit --database without --project is refused.
+    with pytest.raises(ValueError, match='--database requires a non-empty --project'):
+        holdback_cli.main(['verify', '--database', 'staging'])
 
 
 # ---------------------------------------------------------------------------

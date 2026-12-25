@@ -553,19 +553,136 @@ def build_global_plugin_holdback_documents(
     return manifest_doc, shard_docs
 
 
+def _read_verified_store_from_manifest_in_transaction(
+    collection: Any,
+    transaction: Any,
+    manifest_snap: Any,
+) -> tuple[int, str, set[str]]:
+    manifest_payload = _read_snapshot_dict(
+        manifest_snap,
+        missing_reason='manifest_missing',
+        invalid_reason='manifest_invalid',
+        label='global plugin holdback manifest',
+    )
+    total_count, expected_global_sha256, manifest_shards = _validate_manifest_payload(manifest_payload)
+
+    all_existing: set[str] = set()
+    for shard_key in PLUGIN_HOLDBACK_SHARD_KEYS:
+        shard_ref = collection.document(plugin_holdback_shard_doc_id(shard_key))
+        shard_snap = shard_ref.get(transaction=transaction)
+        shard_payload = _read_snapshot_dict(
+            shard_snap,
+            missing_reason='shard_missing',
+            invalid_reason='shard_invalid',
+            label='global plugin holdback shard',
+        )
+        expected_count, expected_sha256 = manifest_shards[shard_key]
+        shard_ids = _validate_shard_payload(
+            shard_key,
+            shard_payload,
+            expected_count=expected_count,
+            expected_sha256=expected_sha256,
+        )
+        all_existing.update(shard_ids)
+
+    if len(all_existing) != total_count:
+        raise PluginHoldbackReadError(
+            'global plugin holdback total count mismatch across shards',
+            reason='count_mismatch',
+        )
+    actual_global_sha256 = compute_plugin_holdback_ids_sha256(all_existing)
+    if actual_global_sha256 != expected_global_sha256:
+        raise PluginHoldbackReadError(
+            'global plugin holdback aggregate checksum mismatch',
+            reason='checksum_mismatch',
+        )
+    return total_count, expected_global_sha256, all_existing
+
+
+def _read_existing_store_in_transaction(
+    collection: Any,
+    transaction: Any,
+) -> tuple[bool, set[str]]:
+    """Read and integrity-verify any existing global holdback store inside ``transaction``.
+
+    Returns ``(exists, existing_ids)``. When ``_manifest`` exists, validates it and all 16
+    shards fail-closed. When ``_manifest`` is absent, also inspects all 16 shards so a
+    partially damaged store (missing manifest, intact shards) still refuses to shrink while
+    allowing recovery with a full superset file.
+    """
+    manifest_ref = collection.document(PLUGIN_HOLDBACK_MANIFEST_DOC_ID)
+    manifest_snap = manifest_ref.get(transaction=transaction)
+    manifest_exists: object = getattr(manifest_snap, 'exists', None)
+    if not isinstance(manifest_exists, bool):
+        raise PluginHoldbackReadError(
+            'global plugin holdback manifest snapshot is unreadable',
+            reason='manifest_invalid',
+        )
+    if manifest_exists:
+        _total_count, _expected_sha, all_existing = _read_verified_store_from_manifest_in_transaction(
+            collection,
+            transaction,
+            manifest_snap,
+        )
+        return True, all_existing
+
+    surviving_ids: set[str] = set()
+    any_shard_exists = False
+    for shard_key in PLUGIN_HOLDBACK_SHARD_KEYS:
+        shard_ref = collection.document(plugin_holdback_shard_doc_id(shard_key))
+        shard_snap = shard_ref.get(transaction=transaction)
+        shard_exists: object = getattr(shard_snap, 'exists', None)
+        if not isinstance(shard_exists, bool):
+            raise PluginHoldbackReadError(
+                'global plugin holdback shard snapshot is unreadable',
+                reason='shard_invalid',
+            )
+        if not shard_exists:
+            continue
+        any_shard_exists = True
+        shard_payload = _read_snapshot_dict(
+            shard_snap,
+            missing_reason='shard_missing',
+            invalid_reason='shard_invalid',
+            label='global plugin holdback shard',
+        )
+        shard_ids = validate_preserved_plugin_app_ids(
+            shard_payload.get('record_ids'),
+            stored=True,
+            error_reason='shard_invalid',
+        )
+        surviving_ids.update(shard_ids)
+    return any_shard_exists, surviving_ids
+
+
 def write_global_plugin_holdback_store(
     record_ids: Collection[str],
     *,
     firestore_client: Any | None = None,
     updated_at: datetime | None = None,
+    allow_shrink: bool = False,
 ) -> GlobalPluginHoldbackVerification:
-    """Atomically write ``_manifest`` and all 16 shards in one Firestore transaction."""
+    """Atomically write ``_manifest`` and all 16 shards in one Firestore transaction.
+
+    When ``allow_shrink`` is False (the default), refuses to drop any record ID already held in
+    an existing store so shrinking can happen only through ``remove_global_plugin_holdback_ids``.
+    """
+    validated = validate_preserved_plugin_app_ids(record_ids)
     client = account_deletion_firestore_client(firestore_client=firestore_client)
     collection = client.collection(PLUGIN_HOLDBACK_COLLECTION)
-    manifest_doc, shard_docs = build_global_plugin_holdback_documents(record_ids, updated_at=updated_at)
+    manifest_doc, shard_docs = build_global_plugin_holdback_documents(validated, updated_at=updated_at)
 
     @firestore.transactional
     def _commit(transaction: Any) -> None:
+        if not allow_shrink:
+            exists, existing_ids = _read_existing_store_in_transaction(collection, transaction)
+            if exists:
+                missing_count = len(existing_ids - validated)
+                if missing_count:
+                    raise ValueError(
+                        f'seed refuses to shrink global plugin holdback store: {missing_count} existing record_id(s) '
+                        'are missing from the new file; use remove instead'
+                    )
         transaction.set(collection.document(PLUGIN_HOLDBACK_MANIFEST_DOC_ID), manifest_doc)
         for doc_id, payload in shard_docs.items():
             transaction.set(collection.document(doc_id), payload)
@@ -594,43 +711,11 @@ def remove_global_plugin_holdback_ids(
     def _remove(transaction: Any) -> GlobalPluginHoldbackRemovalResult:
         manifest_ref = collection.document(PLUGIN_HOLDBACK_MANIFEST_DOC_ID)
         manifest_snap = manifest_ref.get(transaction=transaction)
-        manifest_payload = _read_snapshot_dict(
+        total_count, expected_global_sha256, all_existing = _read_verified_store_from_manifest_in_transaction(
+            collection,
+            transaction,
             manifest_snap,
-            missing_reason='manifest_missing',
-            invalid_reason='manifest_invalid',
-            label='global plugin holdback manifest',
         )
-        total_count, expected_global_sha256, manifest_shards = _validate_manifest_payload(manifest_payload)
-
-        all_existing: set[str] = set()
-        for shard_key in PLUGIN_HOLDBACK_SHARD_KEYS:
-            shard_ref = collection.document(plugin_holdback_shard_doc_id(shard_key))
-            shard_snap = shard_ref.get(transaction=transaction)
-            shard_payload = _read_snapshot_dict(
-                shard_snap,
-                missing_reason='shard_missing',
-                invalid_reason='shard_invalid',
-                label='global plugin holdback shard',
-            )
-            expected_count, expected_sha256 = manifest_shards[shard_key]
-            shard_ids = _validate_shard_payload(
-                shard_key,
-                shard_payload,
-                expected_count=expected_count,
-                expected_sha256=expected_sha256,
-            )
-            all_existing.update(shard_ids)
-
-        if len(all_existing) != total_count:
-            raise PluginHoldbackReadError(
-                'global plugin holdback total count mismatch across shards',
-                reason='count_mismatch',
-            )
-        if compute_plugin_holdback_ids_sha256(all_existing) != expected_global_sha256:
-            raise PluginHoldbackReadError(
-                'global plugin holdback aggregate checksum mismatch',
-                reason='checksum_mismatch',
-            )
 
         removed = all_existing & validated_remove
         remaining = all_existing - validated_remove
