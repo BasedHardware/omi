@@ -296,19 +296,19 @@ async def _recover_row(uid: str, snapshot: Any, row: dict[str, Any]) -> bool:
                         return False
                     response = {'new_memories': set(), 'updated_memories': set()}
                     errors, outcome = [], {'provider_called': False}
+                    checkpoint = {
+                        'hold_id': snapshot.id,
+                        'piece': name,
+                        'lease_token': row['lease_token'],
+                        'attempt': attempt,
+                        'receipt': intent,
+                        **(
+                            {'capture_partition': f"live:{snapshot.id}:channel:{meta.get('channel', 0)}"}
+                            if meta.get('origin') == 'live'
+                            else {}
+                        ),
+                    }
                     try:
-                        checkpoint = {
-                            'hold_id': snapshot.id,
-                            'piece': name,
-                            'lease_token': row['lease_token'],
-                            'attempt': attempt,
-                            'receipt': intent,
-                            **(
-                                {'capture_partition': f"live:{snapshot.id}:channel:{meta.get('channel', 0)}"}
-                                if meta.get('origin') == 'live'
-                                else {}
-                            ),
-                        }
                         ok = await run_blocking(
                             sync_executor,
                             process_segment,

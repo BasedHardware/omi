@@ -62,7 +62,7 @@ from config.conversations_v3 import (
 from utils.conversations.v3.triggers import enqueue, changed
 from utils.conversations.v3.renewal import renew_until_done, leased_work
 from database import conversations as conversations_db, conversations_v3 as store, conversations_v3_fence as fence
-from database._client import firestore_size_limit
+from config.firestore_size_limit import firestore_size_limit
 from database.account_deletion_marker import get_user_deletion_wipe_status
 from database.conversations_v3_row_codec import ESTIMATE_MARK
 from database import (

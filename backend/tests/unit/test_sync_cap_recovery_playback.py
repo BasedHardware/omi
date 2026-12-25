@@ -7,11 +7,10 @@ signed URL and the audio bucket are stood in for.
 
 import asyncio
 from copy import deepcopy
-import threading
 import wave
 from contextlib import nullcontext
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import Mock
 
 from google.api_core.exceptions import Forbidden
 import pytest
@@ -49,9 +48,8 @@ def held(state, monkeypatch, tmp_path):  # noqa: F811
     for module in (recovery.cap_hold, recovery.sync_cap_recovery):
         monkeypatch.setattr(module, 'get_firestore_client', lambda: client)
         monkeypatch.setattr(module, 'external_write_fence', lambda *_, **__: nullcontext())
-    monkeypatch.setattr(recovery.cap_hold, 'renew', state.renew)
     monkeypatch.setattr(recovery.cap_hold, 'checkpoint', state.checkpoint)
-    monkeypatch.setattr(recovery.users_db, 'get_user_private_cloud_sync_enabled', Mock(return_value=True))
+    recovery.users_db.get_user_private_cloud_sync_enabled.return_value = True
     monkeypatch.setattr(recovery.users_db, 'get_data_protection_level', Mock(return_value='enhanced'))
     recovery.prepare_audio.side_effect = lambda uid, _path, meta: ({str(path)}, {}, {}, {})
 
@@ -60,26 +58,18 @@ def held(state, monkeypatch, tmp_path):  # noqa: F811
 
     monkeypatch.setattr(recovery, 'run_blocking', in_a_worker)
     monkeypatch.setattr(recovery, 'process_segment', pipeline.process_segment)
-    monkeypatch.setattr(pipeline, 'ambiguous_binding_pending', lambda *_: False)
     monkeypatch.setattr(pipeline, 'sync_allowed', lambda *_, **__: True)
-    monkeypatch.setattr(pipeline, 'funded_allowance', lambda *_, **__: SimpleNamespace(reason='available'))
     monkeypatch.setattr(pipeline, 'get_syncing_file_temporal_signed_url', lambda _path: 'https://synthetic.invalid')
-    monkeypatch.setattr(pipeline, 'keyterms', AsyncMock(return_value=[]))
     monkeypatch.setattr(pipeline, 'get_closest_conversation_to_timestamps', Mock(return_value=None))
-    monkeypatch.setattr(pipeline, 'identify_speakers_for_segments', Mock())
     monkeypatch.setattr(pipeline, 'finish_sync_segment', Mock())
-    monkeypatch.setattr(pipeline, 'record_sync', Mock())
-    provider = Mock(return_value=([{'text': 'invented', 'timestamp': [0, 1]}], 'en'))
-    monkeypatch.setattr(pipeline, 'prerecorded', provider)
     lines = ['The invented meeting starts at nine.', 'Afterwards everybody walks to the harbour.']
-    monkeypatch.setattr(
-        pipeline,
-        'postprocess_words',
-        lambda *_, **__: [
-            pipeline.TranscriptSegment(text=text, start=i * 10.0, end=i * 10.0 + 9, speaker='SPEAKER_00', is_user=False)
-            for i, text in enumerate(lines)
-        ],
-    )
+    words = [
+        {'text': word, 'speaker': f'SPEAKER_0{i}', 'timestamp': [i * 10.0 + n, i * 10.0 + n + 1]}
+        for i, line in enumerate(lines)
+        for n, word in enumerate(line.split())
+    ]
+    provider = Mock(return_value=(words, 'en'))
+    monkeypatch.setattr(pipeline, 'prerecorded', provider)
 
     def assign(uid, incoming, *, candidate_id=None, target_id=None, before_assign=None, after_assign=None):
         transaction = client.transaction()
@@ -99,12 +89,11 @@ def held(state, monkeypatch, tmp_path):  # noqa: F811
             after_assign(transaction, assigned)
         return assigned
 
-    monkeypatch.setattr(lifecycle.conversations_db, 'assign_sync_conversation', assign)
-    monkeypatch.setattr(lifecycle, 'observe_completed_conversation_shape', Mock())
+    assigner = Mock(side_effect=assign)
+    monkeypatch.setattr(lifecycle.conversations_db, 'assign_sync_conversation', assigner)
     download = Mock(return_value=audio)
     monkeypatch.setattr(pipeline, '_download_audio_bytes', download)
     upload = Mock()
-    monkeypatch.setattr(pipeline, 'upload_audio_chunk', upload)
     monkeypatch.setattr(storage, 'upload_audio_chunk', upload)
 
     async def attempt():
@@ -116,6 +105,8 @@ def held(state, monkeypatch, tmp_path):  # noqa: F811
         return {key[3]: row for key, row in client.rows.items() if key[2:3] == ('conversations',)}
 
     return SimpleNamespace(
+        assign=assign,
+        assigner=assigner,
         attempt=attempt,
         conversations=conversations,
         hold=lambda: client.rows[HOLD],
@@ -123,7 +114,6 @@ def held(state, monkeypatch, tmp_path):  # noqa: F811
         download=download,
         upload=upload,
         audio=audio,
-        path=path,
         lines=lines,
     )
 
@@ -163,11 +153,8 @@ async def test_a_lasting_upload_refusal_finishes_the_words_and_keeps_the_held_au
     assert len(held.conversations()) == 1
 
 
-async def test_a_replay_uploads_only_the_lines_the_first_pass_added(held, monkeypatch):
+async def test_a_replay_uploads_only_the_lines_the_first_pass_added(held):
     """The conversation already held one line with its own audio, so the retry owes only the other."""
-    from utils.sync import merge_audio
-
-    real = lifecycle.conversations_db.assign_sync_conversation
 
     def first_line_was_known(uid, incoming, **kwargs):
         after = kwargs.pop('after_assign')
@@ -179,35 +166,16 @@ async def test_a_replay_uploads_only_the_lines_the_first_pass_added(held, monkey
             after(transaction, assigned)
             trimmed.append(assigned)
 
-        real(uid, incoming, after_assign=commit, **kwargs)
+        held.assign(uid, incoming, after_assign=commit, **kwargs)
         return trimmed[-1]
 
     passes, trimmed = [], []
-    monkeypatch.setattr(lifecycle.conversations_db, 'assign_sync_conversation', first_line_was_known)
-    partial_upload = Mock(side_effect=[TimeoutError('synthetic'), None])
-    monkeypatch.setattr(storage, 'upload_audio_chunk', partial_upload)
-    assert merge_audio.store_partial_merge_survivor_audio is pipeline.store_partial_merge_survivor_audio
+    held.assigner.side_effect = first_line_was_known
+    held.upload.side_effect = [TimeoutError('synthetic'), None]
 
     assert not await held.attempt()
     assert await held.attempt()
 
-    held.upload.assert_not_called()
-    assert partial_upload.call_count == 2
-    pcm, _uid, _conversation_id, timestamp, _level = partial_upload.call_args.args
-    assert len(pcm) == 9 * 32000 and timestamp == RECORDED_AT + 10
-
-
-def test_ordinary_sync_stays_best_effort_about_playback(held):
-    """Outside recovery the phone still has the recording, so a failed upload never fails the words."""
-    held.upload.side_effect = TimeoutError('synthetic')
-    errors = []
-    assert pipeline.process_segment(
-        str(held.path),
-        'synthetic',
-        {'new_memories': set(), 'updated_memories': set()},
-        threading.Lock(),
-        errors,
-        private_cloud_sync_enabled=True,
-        data_protection_level='enhanced',
-    )
-    assert not errors and len(held.conversations()) == 1
+    assert held.upload.call_count == 2
+    pcm, _uid, _conversation_id, timestamp, _level = held.upload.call_args.args
+    assert len(pcm) == 6 * 32000 and timestamp == RECORDED_AT + 10

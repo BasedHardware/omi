@@ -10,7 +10,7 @@ from datetime import timedelta
 import pytest
 from google.api_core.exceptions import InvalidArgument
 
-from database._client import firestore_size_limit
+from config.firestore_size_limit import firestore_size_limit
 from database import conversations_v3 as store, conversations_v3_leases as leases
 from database.conversations_v3_row_codec import (
     ESTIMATE_MARK,

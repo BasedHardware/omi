@@ -958,6 +958,13 @@ class TranscriptProcessor:
             or self._v2_legacy_fallback
         )
 
+    @staticmethod
+    def _refused_for_good(error: Exception) -> Optional[str]:
+        """Why this row will never take the batch, or None when the same write may still succeed."""
+        if is_document_size_limit_error(error):
+            return 'document_size_limit'
+        return 'other' if is_permanent_firestore_write_rejection(error) else None
+
     def _confirm_unsaved_segments(self) -> None:
         """The store holds the batch: count its words once and let the next one in."""
         self.host.state.words_transcribed_since_last_record += sum(
@@ -1263,7 +1270,7 @@ class TranscriptProcessor:
                 # retry path, including the existing size-limit escape.
                 if self._legacy_segments_committed:
                     self._confirm_unsaved_segments()
-                refused = bool(self.unsaved_segments and is_permanent_firestore_write_rejection(error))
+                refusal = self._refused_for_good(error)
                 self._back_off_legacy_persist()
                 logger.error(
                     'Live transcript persist failed; retained %d segment(s) for retry type=%s reason=%s',
@@ -1272,7 +1279,10 @@ class TranscriptProcessor:
                     _legacy_persist_reason(error),
                 )
                 if (
-                    (refused or value_error_failures >= LEGACY_VALUE_ERROR_ROLLOVER_FAILURES)
+                    (
+                        (refusal and self.unsaved_segments)
+                        or value_error_failures >= LEGACY_VALUE_ERROR_ROLLOVER_FAILURES
+                    )
                     and conversation_id
                     and self.host.state.current_conversation_id == conversation_id
                     and time.monotonic() >= self._oversized_rollover_probe_at
@@ -1299,7 +1309,7 @@ class TranscriptProcessor:
                             component='other',
                             from_mode='live_transcript_persist',
                             to_mode='fresh_generation' if escaped else 'none',
-                            reason='document_size_limit' if is_document_size_limit_error(error) else 'other',
+                            reason=refusal or 'other',
                             outcome='degraded',
                             log=logger,
                         )

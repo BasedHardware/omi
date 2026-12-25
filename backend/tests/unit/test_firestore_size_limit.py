@@ -7,9 +7,9 @@ Firestore emulator and its storage layer word them (one 1.1 MB field, then two 6
 import pytest
 from google.api_core.exceptions import Aborted, InvalidArgument
 
+from config.firestore_size_limit import firestore_size_limit
 from database._client import (
     firestore_failure_reason,
-    firestore_size_limit,
     is_document_size_limit_error,
     is_permanent_firestore_write_rejection,
 )

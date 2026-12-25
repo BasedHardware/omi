@@ -591,7 +591,7 @@ read or its row is missing. It classifies each Firestore write failure (`is_perm
   (`rollover_unwritable_conversation`) on the first refusal, then at most once per 60 seconds; the batch lands there. The recording's live
   pointer moves with it, the displaced row is finalized, and a failed rollover is absorbed, never fatal.
   `omi_fallback_total{component="other",from_mode="live_transcript_persist",reason="document_size_limit"}` counts each size rejection.
-- `firestore_size_limit` in `database/_client.py` owns every Firestore size wording (document, property, entity, request). Add new ones there.
+- `firestore_size_limit` in `config/firestore_size_limit.py` owns every Firestore size wording (document, property, entity, request). Add new ones there.
 - The segment buffer holds 1000 lines. When it fills while a batch is unsaved, the batch stays whole and the buffer gives up its oldest
   line. Lines given up, or still unsaved when the session ends, are logged with a count.
 - **Usage** is owed in fixed intervals (`usage_intervals.py`): numbers, hour and key are set before the first write, so a repeated write

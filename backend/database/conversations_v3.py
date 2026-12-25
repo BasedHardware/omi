@@ -29,7 +29,8 @@ from database.conversations_v3_projection_budget import (
     partition_rows,
 )
 from database import conversations_v3_outline_cache as outline_cache_storage
-from database._client import firestore_failure_reason, firestore_size_limit, get_firestore_client
+from config.firestore_size_limit import firestore_size_limit
+from database._client import firestore_failure_reason, get_firestore_client
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from database import conversation_headroom, transcript_multipart, transcript_part_retirement, transcript_pointer
 from database.transcript_pointer import (

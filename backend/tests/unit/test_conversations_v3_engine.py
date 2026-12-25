@@ -10,7 +10,7 @@ import zlib
 
 import pytest
 
-from database._client import firestore_size_limit
+from config.firestore_size_limit import firestore_size_limit
 from utils.conversations import home_step
 from utils.conversations.v3 import silent_finish
 from utils.conversations.v3 import late_absorb, outline, planner
