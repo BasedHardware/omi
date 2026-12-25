@@ -38,6 +38,7 @@ from copy import deepcopy
 from typing import Any, Callable, Iterator, TypeVar
 
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
+from database.batch_pipeline_policy import unit_privacy_ids
 from database.batch_privacy_write_authority import job_privacy_conversation_ids
 from database import batch_pipeline_projection_outbox as outbox
 from database.batch_pipeline_projection_finish_backfill import BACKFILL_KEY, backfill_marker_complete
@@ -193,22 +194,24 @@ class PostgresTransaction:
         row = self.store.first_pending_in(self.conn, owner_key, result_ready=True)
         return self._locked_query_row(*row) if row else None
 
-    def fresh_first_pending(self, owner_key: str) -> dict | None:
-        return self._fresh_first(owner_key, ready=False)
+    def fresh_first_pending(self, owner_key: str, *, after=None) -> dict | None:
+        return self._fresh_first(owner_key, ready=False, after=after)
 
     def fresh_first_ready_pending(self, owner_key: str) -> dict | None:
         return self._fresh_first(owner_key, ready=True)
 
-    def _fresh_first(self, owner_key: str, *, ready: bool) -> dict | None:
+    def _fresh_first(self, owner_key: str, *, ready: bool, after=None) -> dict | None:
         state = "AND state = 'result_ready' " if ready else ''
+        cursor = 'AND (capture_at, key COLLATE "C") > (%s, %s) ' if after is not None else ''
+        params = (self.store.namespace, owner_key, *after) if after is not None else (self.store.namespace, owner_key)
         row = self.conn.execute(
             sql()
             .SQL(
                 "SELECT key, doc FROM jobs WHERE namespace = %s AND owner_key = %s AND merge_pending "
-                "AND doc->'fresh_capture' = 'true'::jsonb {}ORDER BY capture_at, key COLLATE \"C\" LIMIT 1"
+                "AND doc->'fresh_capture' = 'true'::jsonb {}{}ORDER BY capture_at, key COLLATE \"C\" LIMIT 1"
             )
-            .format(sql().SQL(state)),
-            (self.store.namespace, owner_key),
+            .format(sql().SQL(state), sql().SQL(cursor)),
+            params,
         ).fetchone()
         return self._locked_query_row(*row) if row else None
 
@@ -368,6 +371,21 @@ class PostgresStore:
                 (self.namespace, state, now, max(1, min(limit, 100))),
             ).fetchall()
         return [row[0] for row in rows]
+
+    def due_records(self, now: float, limit: int = 100, *, above: float | None = None) -> list[tuple[str, float]]:
+        with self._read_conn() as conn:
+            rows = conn.execute(
+                'SELECT key, available_at FROM jobs WHERE namespace = %s AND state = %s AND available_at <= %s '
+                'AND available_at > %s ORDER BY available_at, key COLLATE "C" LIMIT %s',
+                (
+                    self.namespace,
+                    'record_pending',
+                    now,
+                    float('-inf') if above is None else above,
+                    max(1, min(limit, 500)),
+                ),
+            ).fetchall()
+        return [(row[0], float(row[1])) for row in rows]
 
     def due_page(self, state: str, now: float, limit: int = 100, after=None) -> list[tuple[str, Any]]:
         """``due`` with a cursor: ``(key, due value)`` oldest first, after ``after`` (SCA-7909)."""
@@ -635,14 +653,17 @@ class PostgresStore:
 
     def quarantine_fenced(self, segment_id: str, now: float) -> bool:
         """Revoke a fenced detached lease/retry; same fence recheck and revoke-only write as Firestore."""
+        from database.batch_pipeline_recovery import awaits_link
 
         def revoke(tx: PostgresTransaction) -> bool:
             job = tx.get('jobs', segment_id)
             if job.get('state') not in {'leased', 'retry', 'allowance_held'} | PROVIDER_STATES:
                 return False
             try:
-                tx.check_privacy(job['owner_id'], job_privacy_conversation_ids(job), job.get('privacy_generation'))
-            except BatchPrivacyBlocked:
+                tx.check_privacy(job['owner_id'], unit_privacy_ids(job), job.get('privacy_generation'))
+            except BatchPrivacyBlocked as error:
+                if awaits_link(job, error):
+                    return False
                 # A shallow field update, not a put: flush must not re-run the (failing) fence.
                 revoked = {
                     **job,

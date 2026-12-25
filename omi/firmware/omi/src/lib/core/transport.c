@@ -145,7 +145,7 @@ static ssize_t settings_device_name_read_handler(struct bt_conn *conn,
                                                  void *buf,
                                                  uint16_t len,
                                                  uint16_t offset);
-static int notify_charging_status(struct bt_conn *conn, bool force_notify);
+static int notify_charging_status(struct bt_conn *conn, bool active, bool force_notify);
 static ssize_t
 features_read_handler(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *buf, uint16_t len, uint16_t offset);
 
@@ -780,7 +780,7 @@ static void charging_status_ccc_config_changed_handler(const struct bt_gatt_attr
     if (value == BT_GATT_CCC_NOTIFY) {
         LOG_INF("Client subscribed for charging status notifications");
         if (current_connection != NULL) {
-            (void) notify_charging_status(current_connection, true);
+            (void) notify_charging_status(current_connection, battery_charging_active(), true);
         }
     } else if (value == 0) {
         LOG_INF("Client unsubscribed from charging status notifications");
@@ -1053,7 +1053,7 @@ static struct battery_critical_guard battery_critical;
 static int8_t charging_status_last_notified = -1;
 void broadcast_battery_level(struct k_work *work_item);
 
-static int notify_charging_status(struct bt_conn *conn, bool force_notify)
+static int notify_charging_status(struct bt_conn *conn, bool active, bool force_notify)
 {
     if (conn == NULL) {
         return -ENOTCONN;
@@ -1063,7 +1063,7 @@ static int notify_charging_status(struct bt_conn *conn, bool force_notify)
         return 0;
     }
 
-    uint8_t charging_status = battery_charging_active() ? 1U : 0U;
+    uint8_t charging_status = active ? 1U : 0U;
     if (!force_notify && charging_status_last_notified == (int8_t) charging_status) {
         return 0;
     }
@@ -1079,51 +1079,49 @@ static int notify_charging_status(struct bt_conn *conn, bool force_notify)
     return 0;
 }
 
+static int publish_charging_status(bool active)
+{
+    struct bt_conn *conn = get_current_connection_ref();
+    if (!conn) {
+        return 0;
+    }
+    int err = notify_charging_status(conn, active, false);
+    bt_conn_unref(conn);
+    return err;
+}
+
 K_WORK_DELAYABLE_DEFINE(battery_work, broadcast_battery_level);
 
 void broadcast_battery_level(struct k_work *work_item)
 {
     (void) work_item;
     struct battery_reading reading;
-    struct bt_conn *conn = get_current_connection_ref();
     uint32_t next_refresh_interval =
-        (is_connected && conn != NULL) ? BATTERY_REFRESH_INTERVAL_CONNECTED : BATTERY_REFRESH_INTERVAL_DISCONNECTED;
+        is_connected ? BATTERY_REFRESH_INTERVAL_CONNECTED : BATTERY_REFRESH_INTERVAL_DISCONNECTED;
+    int err = battery_sample_read(&reading);
+    if (is_connected) {
+        battery_publish_charging();
+    }
 
-    if (battery_sample_read(&reading) == 0) {
+    if (!err) {
         battery_percentage = reading.percent;
         omi_diagnostics_set_battery_mv(reading.mv);
         LOG_PRINTK("Battery at %d mV (capacity %d%%)\n", reading.mv, reading.percent);
 
-        if (is_connected && conn != NULL) {
-            /* Report battery even during an SD sync. It's 1 byte at most every few
-             * seconds and AUDIO_TX_RESERVED_SLOTS keeps TX buffers free for
-             * non-audio notifications, so it can't starve the sync/audio stream.
-             * The old storage_transfer_active() early-return meant the app never
-             * got a battery update for the whole (often long) duration of a sync. */
-            (void) notify_charging_status(conn, false);
-        }
         // Keep the readable BAS byte current even when there is no connection.
-        int err = bt_bas_set_battery_level(battery_percentage);
+        err = bt_bas_set_battery_level(battery_percentage);
         if (err) {
             LOG_ERR("Error updating battery level: %d", err);
         }
         if (battery_critical_should_shutdown(&battery_critical, reading.mv, reading.external_power) &&
             !battery_power_present()) {
             LOG_WRN("Battery critical level reached (%d mV). Initiating shutdown.", reading.mv);
-            if (conn != NULL) {
-                bt_conn_unref(conn);
-                conn = NULL;
-            }
             transport_request_critical_power_off();
             return;
         }
     } else {
         omi_diagnostics_set_battery_mv(UINT16_MAX);
         LOG_ERR("Failed to read battery level");
-    }
-
-    if (conn != NULL) {
-        bt_conn_unref(conn);
     }
 
     k_work_reschedule(&battery_work, K_MSEC(next_refresh_interval));
@@ -2247,6 +2245,7 @@ int transport_off()
 
     /* Cancel periodic / retry work items before tearing down BLE. */
 #ifdef CONFIG_OMI_ENABLE_BATTERY
+    battery_set_charging_listener(NULL);
     (void) k_work_cancel_delayable(&battery_work);
 #endif
     (void) k_work_cancel_delayable(&mtu_recheck_work);
@@ -2482,6 +2481,7 @@ int transport_start()
     }
 
 #ifdef CONFIG_OMI_ENABLE_BATTERY
+    battery_set_charging_listener(publish_charging_status);
     k_work_schedule(&battery_work, K_MSEC(3000));
 #endif
 

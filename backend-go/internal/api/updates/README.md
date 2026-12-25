@@ -34,6 +34,7 @@ value in it is typed by hand.
 | Rule | Test |
 | --- | --- |
 | A firmware version parses and orders exactly as Python's tuple of integers; an unreadable version is unknown, never 0.0.0. | `TestFirmwareVersionParsesEveryInputAsPythonDoes`, `TestFirmwareVersionsOrderAsPythonTuples` |
+| Latest and stable firmware take the highest `release_firmware_version`; publish time only breaks ties, so a later backport never wins. A named version still takes the latest published match. | `TestAHigherFirmwareVersionBeatsALaterPublishedBackport`, `TestEqualFirmwareVersionsAreSettledByPublishTime`, `TestFirmwareEqualInVersionAndPublishTimeKeepsTheListOrder` |
 | Release metadata is read from the first key-value block with the Python parser's leniency. | `TestKeyValuesAreReadFromAReleaseBodyAsPythonReadsThem` |
 | A bootloader gate that the lenient parser would drop or change makes the release unavailable. | `TestBootloaderDeclarationIsRefusedWhenTheLenientParserWouldDropOrChangeIt` |
 | A release is offered by blocked, bootloader, audience and rollout cohort, failing closed on a malformed policy. | `TestReleaseEligibilityMatchesPythonForEveryPolicyCallerAndDevice` |

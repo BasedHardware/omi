@@ -6,10 +6,12 @@ import json
 import re
 import runpy
 import shutil
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = REPO_ROOT / "backend" / "scripts" / "verify_pusher_cohost_env_diff.py"
@@ -92,49 +94,6 @@ def test_shared_chat_frontend_auth_is_listen_only(gate: SimpleNamespace, env: st
     assert "PUBLIC_SHARED_CONVERSATION_CHAT_FRONTEND_AUDIENCE" in allowed
     assert "PUBLIC_SHARED_CONVERSATION_CHAT_FRONTEND_INVOKER_SA" in allowed
     assert gate.validate_preflight(REPO_ROOT) == []
-
-
-def test_dev_shadow_scope_rejects_a_different_uid(gate: SimpleNamespace, chart_fixture: Path) -> None:
-    values = chart_fixture / "backend/charts/pusher/dev_omi_pusher_values.yaml"
-    replace_once(
-        values,
-        '  - name: TRANSCRIPTION_SHADOW_UID_ALLOWLIST\n    value: "omi-release-probe"\n',
-        '  - name: TRANSCRIPTION_SHADOW_UID_ALLOWLIST\n    value: "other-user"\n',
-    )
-    assert any(
-        'shadow scope TRANSCRIPTION_SHADOW_UID_ALLOWLIST' in error for error in gate.validate_preflight(chart_fixture)
-    )
-
-
-@pytest.mark.parametrize(
-    ('name', 'expected', 'changed'),
-    (
-        ('ENABLED', 'true', 'false'),
-        ('KILL_SWITCH', 'false', 'true'),
-        ('UID_ALLOWLIST', 'vi7SA9ckQCe4ccobWNxlbdcNdC23', 'other-user'),
-        ('PERCENT', '0', '1'),
-        ('DAILY_AUDIO_HOURS', '1', '2'),
-    ),
-)
-def test_prod_shadow_scope_rejects_value_drift(
-    gate: SimpleNamespace, chart_fixture: Path, name: str, expected: str, changed: str
-) -> None:
-    values = chart_fixture / 'backend/charts/pusher/prod_omi_pusher_values.yaml'
-    flag = f'TRANSCRIPTION_SHADOW_{name}'
-    replace_once(values, f'  - name: {flag}\n    value: "{expected}"\n', f'  - name: {flag}\n    value: "{changed}"\n')
-    assert any(f'[prod] shadow scope {flag}' in error for error in gate.validate_preflight(chart_fixture))
-
-
-def test_prod_shadow_scope_rejects_listen_enablement(gate: SimpleNamespace, chart_fixture: Path) -> None:
-    values = chart_fixture / 'backend/charts/backend-listen/prod_omi_backend_listen_values.yaml'
-    replace_once(
-        values,
-        '  - name: REFERRAL_PUBLIC_BASE_URL\n',
-        '  - name: TRANSCRIPTION_SHADOW_ENABLED\n    value: "true"\n  - name: REFERRAL_PUBLIC_BASE_URL\n',
-    )
-    assert any(
-        '[prod] shadow scope TRANSCRIPTION_SHADOW_ENABLED' in error for error in gate.validate_preflight(chart_fixture)
-    )
 
 
 def test_cli_passes_on_repo_root(gate: SimpleNamespace) -> None:
@@ -369,6 +328,16 @@ def test_reconnect_recovery_switch_copied_to_pusher_is_rejected(gate: SimpleName
     )
 
 
+def test_idle_heartbeat_is_prod_listen_only(gate: SimpleNamespace, chart_fixture: Path) -> None:
+    name = 'LISTEN_IDLE_HEARTBEAT_ENABLED'
+    assert name in gate.LISTEN_ONLY_ALLOWED['prod']
+    assert name not in gate.LISTEN_ONLY_ALLOWED['dev']
+    assert gate.validate_preflight(chart_fixture) == []
+    path = chart_fixture / 'backend/charts/pusher/prod_omi_pusher_values.yaml'
+    path.write_text(path.read_text().replace('env:\n', f'env:\n  - name: {name}\n    value: "false"\n', 1))
+    assert any(f'{name} is no longer listen-only' in error for error in gate.validate_preflight(chart_fixture))
+
+
 def test_replay_binding_is_explained_only_on_prod_listen(gate: SimpleNamespace) -> None:
     keys = gate._FINALIZATION_REPLAY_LISTEN_ONLY
     assert keys <= gate.LISTEN_ONLY_ALLOWED['prod']
@@ -437,3 +406,40 @@ def test_cohost_cannot_reopen_late_erasure(gate: SimpleNamespace, chart_fixture:
     errors = gate.validate_preflight(chart_fixture)
 
     assert any("unexplained literal value diff for shared env FIRESTORE_READ_LEVERS" in error for error in errors)
+
+
+@pytest.mark.parametrize('chart', ['pusher', 'backend-listen'])
+def test_rendered_production_charts_use_the_retention_contract_speech_profile_bucket(chart: str) -> None:
+    helm = shutil.which('helm')
+    if helm is None:
+        pytest.skip('Helm unavailable; render check runs on the packaging host')
+    backend = REPO_ROOT / 'backend'
+    contract = json.loads((backend / 'deploy/storage-lifecycle/retention_contract.json').read_text())
+    (expected,) = [
+        name for name, bucket in contract['buckets'].items() if bucket.get('env') == 'BUCKET_SPEECH_PROFILES'
+    ]
+    values = backend / 'charts' / chart / f"prod_omi_{chart.replace('-', '_')}_values.yaml"
+    result = subprocess.run(
+        [
+            helm,
+            'template',
+            f'prod-omi-{chart}',
+            str(backend / 'charts' / chart),
+            '-f',
+            str(values),
+            '--set-string',
+            'image.tag=bucket-contract-test',
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    buckets = {
+        entry.get('value')
+        for doc in yaml.safe_load_all(result.stdout)
+        if doc and doc['kind'] == 'Deployment'
+        for container in doc['spec']['template']['spec']['containers']
+        for entry in container.get('env') or []
+        if entry['name'] == 'BUCKET_SPEECH_PROFILES'
+    }
+    assert buckets == {expected}

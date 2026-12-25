@@ -16,9 +16,17 @@ from fastapi import HTTPException
 os.environ.setdefault('OPENAI_API_KEY', 'sk-test-not-real')
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
 
+from database import conversation_markers
 from database import conversations as conversations_db
 from database import action_items as action_items_db
 from routers import action_items as action_items_routes
+
+
+@pytest.fixture(autouse=True)
+def markers(monkeypatch):
+    lookup = MagicMock(return_value=set())
+    monkeypatch.setattr(conversation_markers, 'deleted_ids', lookup)
+    return lookup
 
 
 def _make_conversation(deleted: bool = False, locked: bool = False, conversation_id: str = 'conv-1') -> dict:
@@ -185,3 +193,42 @@ class TestGetConversationActionItemsCount:
         assert res['total'] == 3
         assert res['completed'] == 1
         assert res['incomplete'] == 2
+
+
+@pytest.mark.parametrize(
+    ('endpoint', 'lookup'),
+    [
+        (action_items_routes.get_conversation_action_items, 'get_action_items_by_conversation'),
+        (action_items_routes.get_conversation_action_items_count, 'get_action_items_count_by_conversation'),
+    ],
+)
+def test_marker_hides_tasks_and_counts_even_when_parent_is_live(monkeypatch, markers, endpoint, lookup):
+    monkeypatch.setattr(conversations_db, 'get_conversation', MagicMock(return_value=_make_conversation()))
+    read = MagicMock()
+    monkeypatch.setattr(action_items_db, lookup, read)
+    markers.return_value = {'conv-1'}
+    with pytest.raises(HTTPException) as error:
+        endpoint('conv-1', uid='user-1')
+    assert error.value.status_code == 404
+    markers.assert_called_once_with('user-1', ['conv-1'], budget=None)
+    read.assert_not_called()
+
+
+def test_marker_hides_tasks_from_search_and_by_id_but_keeps_standalone(monkeypatch, markers):
+    markers.return_value = {'conv-1'}
+    linked = _make_action_item()
+    own = _make_action_item('own')
+    del own['conversation_id']
+    monkeypatch.setattr(action_items_routes, 'pinecone_enabled', lambda: False)
+    monkeypatch.setattr(action_items_routes, 'lexical_search_action_item_ids', lambda *a, **kw: ['ai-1', 'own'])
+    monkeypatch.setattr(action_items_db, 'get_action_items_by_ids', lambda *a: [linked, own])
+    monkeypatch.setattr(action_items_db, 'get_action_item', lambda uid, key: linked if key == 'ai-1' else own)
+
+    results = action_items_routes.search_action_items('task', limit=10, uid='user-1')
+    assert [item.id for item in results['action_items']] == ['own']
+    with pytest.raises(HTTPException) as error:
+        action_items_routes.get_action_item('ai-1', uid='user-1')
+    assert error.value.status_code == 404
+    markers.reset_mock()
+    assert action_items_routes.get_action_item('own', uid='user-1').id == 'own'
+    markers.assert_not_called()

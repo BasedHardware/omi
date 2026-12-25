@@ -9,8 +9,9 @@ from google.cloud import firestore
 
 import database.redis_db as redis_db
 import database.api_key_cache as api_key_cache
-from database.mcp_auth_read import mcp_auth_stream
+from database.mcp_auth_read import mcp_auth_client, mcp_auth_rpc_options, mcp_auth_stream
 from database._client import get_firestore_client
+from database.lead_agent import clear_lead_agent_for_deleted_key, voice_inbox_summary
 from database.api_key_metadata import (
     MCP_API_KEY_AUTH_CONTEXT_VERSION,
     ApiKeyAuthLookupResult,
@@ -126,7 +127,7 @@ def _ensure_mcp_memory_grant(
         .collection(MCP_MEMORY_CONTROL_COLLECTION)
         .document(MCP_APP_KEY_MEMORY_GRANTS_DOC_ID)
     )
-    snapshot = grant_ref.get()
+    snapshot = grant_ref.get(**mcp_auth_rpc_options())
     raw = snapshot.to_dict() if getattr(snapshot, "exists", False) else {}
     grant: object = raw
     for field in ("grants", "mcp", "apps", app_id, "keys", key_id):
@@ -300,6 +301,7 @@ def get_mcp_keys_for_user_with_repair_info(
             missing_is_valid=False,
         ):
             repairs.add(ApiKeyMetadataRepair.SCOPES)
+        projected["voice_inbox"] = voice_inbox_summary(data)
         keys.append(McpApiKey.model_validate(projected))
     keys.sort(key=lambda key: key.id)
     keys.sort(key=lambda key: key.created_at, reverse=True)
@@ -335,6 +337,7 @@ def delete_mcp_key(user_id: str, key_id: str) -> None:
             # Delete the key first: an auth batch requires this document to
             # exist, so grant repair cannot commit after this deletion.
             key_ref.delete()
+            clear_lead_agent_for_deleted_key(user_id, key_id, firestore_client=firestore_client)
             _delete_mcp_memory_grant(
                 user_id,
                 key_id,
@@ -417,7 +420,7 @@ def _get_api_key_auth_result(hashed_key: str, *, cache_available: bool = True) -
         cache_available = False
         repairs.add(ApiKeyAuthRepair.CACHE_READ)
 
-    firestore_client = _db()
+    firestore_client = mcp_auth_client(data_plane=False) or _db()
     keys_ref = firestore_client.collection("mcp_api_keys").where("hashed_key", "==", hashed_key).limit(1)
     # Bounded deadline: this lookup gates the request and runs on a shared thread
     # pool, so a Firestore outage must not park a worker for the client's default
@@ -492,7 +495,7 @@ def _get_api_key_auth_result(hashed_key: str, *, cache_available: bool = True) -
     if _ensure_mcp_memory_grant(user_id, key_id, app_id, firestore_client, batch, key_scopes=scopes):
         repairs.add(ApiKeyAuthRepair.MEMORY_GRANT)
     try:
-        batch.commit()
+        batch.commit(**mcp_auth_rpc_options())
     except NotFound:
         return ApiKeyAuthLookupResult(context=None, repairs=frozenset(repairs))
     if cache_available:

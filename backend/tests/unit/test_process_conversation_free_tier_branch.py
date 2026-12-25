@@ -59,6 +59,7 @@ def _build_fakes() -> dict[str, ModuleType]:
 
     refresh = ModuleType('utils.conversations.action_item_refresh')
     refresh.preserve = lambda *a, **k: False
+    refresh.count_left_alone = lambda *a, **k: None
     add('utils.conversations.action_item_refresh', refresh)
 
     database_pkg = ModuleType('database')
@@ -317,6 +318,7 @@ def _spy_managed_effects(monkeypatch, pc) -> dict[str, MagicMock]:
 
 def _stub_completed_for_normal_path(monkeypatch, pc, conv_id: str = 'paid-conv') -> MagicMock:
     completed = MagicMock()
+    completed._pending_task_capture = None
     completed.id = conv_id
     completed.source = ConversationSource.desktop
     completed.dict.return_value = {'id': conv_id, 'status': 'completed'}
@@ -1205,7 +1207,6 @@ async def test_silent_job_retry_and_completed_replay_never_fan_out(
     complete = MagicMock(return_value=True)
     monkeypatch.setattr(finalizer.lifecycle_service, 'complete_finalization_fanout', complete)
     for name in [
-        '_maybe_start_shadow',
         'link_duplicate_captures',
         'extract_memories',
         'record_finalized_meeting_receipt',

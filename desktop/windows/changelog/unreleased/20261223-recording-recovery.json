@@ -1,0 +1,1 @@
+{ "changes": ["Long recordings now upload instead of being refused, signing out saves pending recordings first and asks before deleting any that could not upload, and always-on recording resumes by itself after a long outage"] }

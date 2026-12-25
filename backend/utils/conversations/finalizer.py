@@ -8,19 +8,21 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
-from typing import Any
+from datetime import datetime, timezone
+from typing import Any, Literal
 from enum import Enum
 
 from fastapi import HTTPException
-from config import historical_tier
+from config import historical_tier, listen_reconnect
 from utils.llm import structure_flex
 from config.batch_pipeline import RecordOwnerContention
+from config.capture_retention import RETAINED_AT
 from config.merge_before_processing import enabled as merge_before_processing_enabled
 from utils.llm.background_flex import MEMORY_FEATURES, background_flex
 from utils.enrichment.admission import ConversationAbsorbed
 from config.server_batch import owned as server_batch_owned
 from config.server_batch import has_audio as server_batch_has_audio
+from config.server_batch import has_retained_audio as server_batch_has_retained_audio
 from config.server_batch import live_audio_uncommitted as server_batch_live_audio_uncommitted
 from config.server_batch import proven_empty as server_batch_proven_empty
 from config.rollout_cohorts import warm_rollout_cohorts
@@ -30,15 +32,19 @@ from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_fi
 from utils.sync.processing_hold import ProcessingDeferred
 from database.firestore_workload import Workload, firestore_workload
 from database import conversations as conversations_db
+from database import conversation_tombstones
+from database import finalization_tasks
+from database.conversation_finalization_values import parse_timestamp
 from database import conversation_finalization_jobs as finalization_jobs_db
 from database.firestore_read_metrics import FirestoreReadSite
+from database.go_conversation_purge import GO_SESSION_BINDING, go_bound
 from database.redis_db import get_cached_user_geolocation
 from models.conversation_enums import ConversationStatus
 from models.geolocation import Geolocation
 from utils.app_integrations import trigger_external_integrations
+from utils.conversations.deleted_upload import remove_deleted_upload
 from utils.conversations import speaker_budget
 from utils.conversations.factory import deserialize_conversation
-from utils.conversations.call_metadata import apply_call_metadata
 from utils.conversations.duplicate_capture import link_duplicate_captures
 from utils.conversations.location import async_resolve_geolocation
 from utils.conversations.processing_trigger import is_recovery_trigger
@@ -61,6 +67,7 @@ from utils.conversations.process_conversation import (
     TERMINAL_NO_DERIVED_EFFECTS_FIELD,
     extract_memories,
     process_conversation,
+    replay_finalization_tasks,
     save_structured_vector,
 )
 from utils.conversations import lifecycle as lifecycle_service
@@ -73,6 +80,7 @@ from utils.llm.gateway_error_contract import (
     is_retryable_processing_http_exception,
 )
 from utils.observability.finalization import (
+    RECORD_LIVE_AUDIO_MISSING,
     RECORD_REGISTER_REFUSED,
     classify_finalization_failure,
     finalization_diagnostic_id,
@@ -88,21 +96,6 @@ from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from utils.batch_pipeline.live import register_recording, reserve_recording
 
 logger = logging.getLogger(__name__)
-
-
-def _maybe_start_shadow(uid: str, conversation) -> None:
-    # Keep the optional provider/storage import chain off the canonical
-    # finalizer path, including when this module is loaded by isolated tests.
-    if os.getenv('TRANSCRIPTION_SHADOW_ENABLED', 'false').lower() != 'true':
-        return
-    if os.getenv('TRANSCRIPTION_SHADOW_KILL_SWITCH', 'false').lower() == 'true':
-        return
-    try:
-        from utils.conversations.transcription_shadow import maybe_start_shadow
-
-        maybe_start_shadow(uid, conversation)
-    except Exception as error:
-        logger.warning('event=transcription_shadow outcome=admission_failed exception_type=%s', type(error).__name__)
 
 
 def _save_summary_vector_fail_soft(uid: str, conversation) -> None:
@@ -162,12 +155,43 @@ class ConversationFinalizationDisposition(str, Enum):
     discarded = 'discarded'
 
 
+def _go_holds_only_audio(row: dict[str, Any]) -> bool:
+    """True when a Go upload holds this recording's only audio and no live audio can still be committed.
+
+    ``server_batch_audio_received`` alone is not proof: a refused first-frame mark leaves it false while the
+    listen session holds frames. The reconnect producer is: once its row leaves ``in_progress``, the archive
+    transactions require a durable first-frame mark for a first commit. Unacknowledged frames stay on the phone.
+    """
+    return bool(
+        row.get(GO_SESSION_BINDING)
+        and server_batch_owned(row)
+        and listen_reconnect.producer(row)
+        and row.get('status') in {'processing', 'completed'}
+        and row.get('record_audio_closed') is True
+        and not row.get('server_batch_audio_received')
+        and not server_batch_has_retained_audio(row)
+        and RETAINED_AT not in row
+        and not any(
+            row.get(key)
+            for key in (
+                'record_upload_revision',  # Opening an upload session alone can advance it.
+                'record_wal_handoff_present',
+                'record_upload_failed',
+                'record_upload_sessions',
+                'record_audio_partial',
+            )
+        )
+    )
+
+
 def _record_registration_required(row: dict[str, Any]) -> bool:
-    """Retain required audio obligations; discarded and proven-empty rows have none."""
+    """Retain required audio obligations; discarded, proven-empty and Go-only rows have none."""
     return (
         row.get('record_lane_owner') == 'batch_live_v1'
+        and not row.get('uses_custom_stt')
         and not row.get('discarded')
         and not server_batch_proven_empty(row)
+        and not _go_holds_only_audio(row)
     )
 
 
@@ -196,6 +220,89 @@ async def _await_live_archive_commit(uid: str, conversation_id: str, conversatio
             break
         conversation_data = latest
     return conversation_data
+
+
+async def _upload_was_deleted(uid: str, conversation_id: str, conversation_data: dict) -> bool:
+    """A delete of an uploaded recording wins, by row id or by client session id.
+
+    A tombstoned row id is left for the delete that owns it. Only the session id has no owner
+    for the row, so this removes it. An unreadable legal hold raises: the job retries and nothing
+    is erased.
+    """
+    session_id = (conversation_data.get('external_data') or {}).get('from_segments_client_session_id')
+    if not session_id:
+        return False
+
+    def delete_wins() -> bool:
+        if conversation_tombstones.is_deleted(uid, conversation_id):
+            return True
+        if not conversation_tombstones.is_deleted(uid, session_id):
+            return False
+        remove_deleted_upload(uid, conversation_id)
+        return True
+
+    return await run_blocking(db_executor, delete_wins)
+
+
+def _live_wait_over(job: dict[str, Any] | None) -> bool:
+    started = parse_timestamp((job or {}).get('live_archive_wait_started_at'))
+    return bool(started) and (
+        datetime.now(timezone.utc) >= started + finalization_jobs_db.LIVE_ARCHIVE_FAST_RECHECK_WINDOW
+    )
+
+
+async def _registration_window(
+    uid, conversation_id, row, job_id, generation, epoch
+) -> Literal['ready', 'wait', 'expired']:
+    """Wait before processing words. Audio-only captures keep their separate recovery path."""
+
+    async def wait_over():
+        return _live_wait_over(await run_blocking(db_executor, finalization_jobs_db.get_finalization_job, job_id))
+
+    if (
+        not row.get('record_audio_closed')
+        and row.get('transcript_segments')
+        and _record_registration_required(row)
+        and not _record_registration_required({**row, 'record_audio_closed': True})
+    ):
+        # Only the close is missing. The listen session writes it about a second after it asks for this finish.
+        return 'ready' if await wait_over() else 'wait'
+    if not (
+        _record_registration_required(row)
+        and server_batch_owned(row)
+        and row.get('server_batch_audio_received') is True
+        and not server_batch_has_retained_audio(row)
+        and (not row.get('server_batch_audio_closed') or row.get('transcript_segments'))
+        and row.get('private_cloud_sync_enabled')
+        and not row.get('deleted')
+        and not row.get('is_locked')
+    ):
+        return 'ready'
+    if not await wait_over():
+        return 'wait'
+    from database.server_batch_audio import close_missing_window
+
+    if not await run_blocking(db_executor, close_missing_window, uid, conversation_id, job_id, generation, epoch):
+        return 'wait'
+    RECORD_LIVE_AUDIO_MISSING.inc()
+    logger.warning('event=server_batch_finalization outcome=missing_first_window')
+    return 'expired'
+
+
+async def _wait_for_audio(
+    job_id: str, dispatch_generation: int, lease_epoch: int
+) -> ConversationFinalizationDisposition:
+    """Yield the lease without spending an attempt; the job and the held audio stay untouched."""
+    yielded = await run_blocking(
+        db_executor,
+        finalization_jobs_db.mark_finalization_retryable,
+        job_id,
+        dispatch_generation,
+        lease_epoch,
+        finalization_jobs_db.LIVE_ARCHIVE_UNCOMMITTED,
+        count_attempt=False,
+    )
+    return ConversationFinalizationDisposition.deferred if yielded else ConversationFinalizationDisposition.fenced
 
 
 async def finalize_persisted_conversation(
@@ -323,19 +430,7 @@ async def _finalize_admitted_conversation(
             logger.info('event=server_batch_finalization outcome=discarded')
             return ConversationFinalizationDisposition.discarded
         if wait_for_archive and server_batch_live_audio_uncommitted(conversation_data):
-            # Yield the lease without spending an attempt; the job and the held audio stay untouched.
-            yielded = await run_blocking(
-                db_executor,
-                finalization_jobs_db.mark_finalization_retryable,
-                finalization_job_id,
-                dispatch_generation,
-                lease_epoch,
-                finalization_jobs_db.LIVE_ARCHIVE_UNCOMMITTED,
-                count_attempt=False,
-            )
-            return (
-                ConversationFinalizationDisposition.deferred if yielded else ConversationFinalizationDisposition.fenced
-            )
+            return await _wait_for_audio(finalization_job_id, dispatch_generation, lease_epoch)
         if not server_batch_has_audio(conversation_data):
             if not conversation_data.get('server_batch_audio_closed'):
                 raise ServerBatchArchiveNotClosed('server batch archive is not closed')
@@ -347,6 +442,9 @@ async def _finalize_admitted_conversation(
                 (conversation_data.get('external_data') or {}).get('recording_session_id'),
                 allow_empty_server_batch=True,
             ):
+                if await run_blocking(db_executor, go_bound, uid, conversation_id):
+                    # Go still transcribes an upload for this row. A recheck finds its words, or an unbound empty row.
+                    return await _wait_for_audio(finalization_job_id, dispatch_generation, lease_epoch)
                 raise RuntimeError('server batch empty cleanup fenced')
             return ConversationFinalizationDisposition.fenced
         # No preview to enrich. Reserve batch before terminalizing this generation;
@@ -381,6 +479,12 @@ async def _finalize_admitted_conversation(
             )
             if fenced is not None:
                 return fenced
+
+    window = await _registration_window(
+        uid, conversation_id, conversation_data, finalization_job_id, dispatch_generation, lease_epoch
+    )
+    if window == 'wait':
+        return await _wait_for_audio(finalization_job_id, dispatch_generation, lease_epoch)
 
     stage = 'geolocation'
     try:
@@ -454,18 +558,10 @@ async def _finalize_admitted_conversation(
                 else:
                     logger.warning('Skipping malformed cached user geolocation for uid=%s', uid)
 
-        # The post-processing bulkhead preserves request context (including
-        # validated live BYOK keys) while isolating this expensive sync path
-        # from WebSocket and Cloud Tasks event loops.
-        conversation = await run_blocking(db_executor, apply_call_metadata, uid, conversation)
         resolved_language = language or getattr(conversation, 'language', None) or 'en'
-        # Admission only schedules a bounded shadow job. It never awaits audio,
-        # STT or metric persistence and cannot alter this processing input.
         stage = 'processing'
         if conversation.status != ConversationStatus.completed:
             await warm_rollout_cohorts(uid)
-            if not silent_backfill and not historical_tier.is_historical(conversation):
-                _maybe_start_shadow(uid, conversation)
         # Processing decides discard/revival. Register the retained snapshot
         # once, before the coordinator can write its result.
         registered = False
@@ -477,8 +573,12 @@ async def _finalize_admitted_conversation(
 
         def register_retained(result):
             nonlocal registered, stage
-            if registered or not _record_registration_required(
-                {**conversation_data, 'discarded': getattr(result, 'discarded', False)}
+            if (
+                registered
+                or window == 'expired'
+                or not _record_registration_required(
+                    {**conversation_data, 'discarded': getattr(result, 'discarded', False)}
+                )
             ):
                 return
             stage = 'record_registration'
@@ -544,9 +644,17 @@ async def _finalize_admitted_conversation(
             )
             return ConversationFinalizationDisposition.fenced
 
+        # A delete that committed while the notes were written still wins: no derived effects.
+        if await _upload_was_deleted(uid, conversation_id, conversation_data):
+            return ConversationFinalizationDisposition.fenced
+
         # Completed replays skip the coordinator but still owe registration.
         conversation_discarded = bool(getattr(conversation, 'discarded', False))
-        if not registered and _record_registration_required({**conversation_data, 'discarded': conversation_discarded}):
+        if (
+            window != 'expired'
+            and not registered
+            and _record_registration_required({**conversation_data, 'discarded': conversation_discarded})
+        ):
             stage = 'record_registration'
             if not await run_blocking(
                 db_executor, register_recording, uid, {**conversation_data, **conversation.model_dump()}
@@ -649,8 +757,8 @@ async def _finalize_admitted_conversation(
         if fanout['status'] != 'claimed':
             raise ConversationFinalizationError('fanout_lease_conflict')
 
-        # Emit the processing bundle, or replay memory extraction, only behind
-        # the winning claim. Summary indexing is independent of intelligence.
+        # Run the processing bundle or replay memory and pending task capture
+        # only behind the winning claim. Summary indexing is independent of intelligence.
         # TERMINAL_NO_DERIVED_EFFECTS suppresses only that intelligence bundle,
         # the empty-bundle memory fallback, and third-party app webhooks. Capture
         # receipt, keyframes, and arrival intent are not derived intelligence
@@ -662,8 +770,16 @@ async def _finalize_admitted_conversation(
         stage = 'derived_effects'
         from utils.conversations.demand_processing import lazy_enrichment_enabled
 
+        # Keep this job on the eager path even after capture commits and a
+        # downstream failure forces another replay under a different rollout.
+        owns_capture = (
+            conversation_data.get(finalization_tasks.PENDING_JOB) == finalization_job_id
+            or conversation_data.get(finalization_tasks.CAPTURE_OWNER) == finalization_job_id
+            or getattr(conversation, '_pending_task_capture', None) == finalization_job_id
+        )
         lazy_effects = (
-            lazy_enrichment_enabled(uid)
+            not owns_capture
+            and lazy_enrichment_enabled(uid)
             and not skip_derived_effects
             and not conversation.discarded
             and not is_server_minimum(conversation)
@@ -729,6 +845,11 @@ async def _finalize_admitted_conversation(
                 after_deadline=True,
             ):
                 await run_blocking(lifecycle_executor(uid), extract_memories, uid, conversation)
+            if conversation_data.get(finalization_tasks.PENDING_JOB) == finalization_job_id:
+                stage = 'task_capture'
+                await run_blocking(
+                    lifecycle_executor(uid), replay_finalization_tasks, uid, conversation, trigger, finalization_job_id
+                )
         stage = 'integrations'
         if not skip_derived_effects:
             await trigger_external_integrations(
@@ -895,6 +1016,8 @@ async def _load_admitted_conversation(
         read_site=FirestoreReadSite.FINALIZER_JOB_REPLAY,
         include_transcript_decode_status=verify_transcript,
     )
+    if conversation_data and await _upload_was_deleted(uid, conversation_id, conversation_data):
+        return ConversationFinalizationDisposition.fenced, None, None
     if not conversation_data:
         # A prior delivery can have durably completed fanout just before the
         # worker crashes.  Preserve that acknowledgement even if the row is
@@ -912,11 +1035,7 @@ async def _load_admitted_conversation(
             raise ConversationFinalizationError('missing_conversation_fanout_claim_conflict')
         # A deleted conversation is a successful no-fanout outcome. Retrying
         # its lease would only risk resurrecting a stale processor result.
-        logger.info(
-            'persisted conversation finalization fenced because row is missing uid=%s conversation=%s',
-            uid,
-            conversation_id,
-        )
+        logger.info('persisted conversation finalization fenced because row is missing')
         return ConversationFinalizationDisposition.fenced, None, None
 
     if not python_owns_finalization(conversation_data):
@@ -925,8 +1044,15 @@ async def _load_admitted_conversation(
     if trigger is ProcessingTrigger.SILENT_BACKFILL and conversation_data.get('record_lane_owner'):
         # Historical enrichment must not process a batch-owned row. Preserve
         # that fence, but first retain its deterministic batch obligation.
-        if _record_registration_required(conversation_data) and not await run_blocking(
-            db_executor, register_recording, uid, conversation_data
+        window = await _registration_window(
+            uid, conversation_id, conversation_data, finalization_job_id, dispatch_generation, lease_epoch
+        )
+        if window == 'wait':
+            return await _wait_for_audio(finalization_job_id, dispatch_generation, lease_epoch), None, None
+        if (
+            window != 'expired'
+            and _record_registration_required(conversation_data)
+            and not await run_blocking(db_executor, register_recording, uid, conversation_data)
         ):
             raise ConversationFinalizationError('record_registration_refused')
         return ConversationFinalizationDisposition.fenced, None, None

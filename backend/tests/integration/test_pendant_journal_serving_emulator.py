@@ -286,7 +286,7 @@ def test_owner_who_enters_the_go_cohort_after_enrolling_is_held_over_http_and_we
     app.include_router(http)
     app.include_router(socket)
     web = TestClient(app)
-    monkeypatch.setattr(service, 'session_cohort_contains', lambda owner: owner == uid)  # enters Go later
+    monkeypatch.setattr(service, 'session_bucket_contains', lambda owner: owner == uid)  # enters Go later
     reply = web.post('/v1/pendant-journal', content=data)
     assert (reply.status_code, reply.json()) == (409, {'version': 1, 'status': 'held'})
     with web.websocket_connect('/v1/pendant-journal/stream', subprotocols=['omi.pendant.journal.v1']) as ws:

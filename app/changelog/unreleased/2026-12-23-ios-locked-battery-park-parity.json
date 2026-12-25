@@ -1,0 +1,3 @@
+{
+  "change": "Lowered locked-screen iPhone battery usage during pendant capture by keeping locked uplink parking active across brief Bluetooth hiccups, handing locked capture cleanly to native iOS with multi-hour token refresh, pausing background live preview and non-essential timers while locked, and waiting until charging or foreground to upload older recording backlog."
+}

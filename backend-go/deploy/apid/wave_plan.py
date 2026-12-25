@@ -2,7 +2,8 @@
 
 The update-policy canary (canary.py) moves one path through 0, 1, 10, 50 and 100. A wave moves
 every path in one waves.json entry at once through 0, 10 and 100 (or the wave's own `stages`), with the same instant inverse
-to 0 (ruling event:ev-73f94d3ea8b259915710). Pure functions; no cloud reads or writes. The
+to 0 (ruling event:ev-73f94d3ea8b259915710). A wave holding a graduated route (its Python handler is
+deleted) has no inverse and stays at 100. Pure functions; no cloud reads or writes. The
 deployer supplies the URL-map snapshot, the route dumps and the observations (wave_observe.py), and applies the
 printed patch itself behind the map fingerprint.
 
@@ -100,6 +101,11 @@ def slo(w: dict) -> dict:
 
 def route_key(route: dict) -> str:
     return f"{route['method']} {route['pattern']}"
+
+
+def graduated(w: dict) -> list[str]:
+    """The wave's routes whose Python handlers are deleted: apid is their only backend."""
+    return [route_key(r) for r in w['routes'] if r.get('graduated')]
 
 
 def url_path(route: dict) -> str:
@@ -400,6 +406,12 @@ def backend_drift(w: dict, backend_env: dict | None) -> tuple[list[str], list[st
                         problems.append(f'{at}: {ln} {key}={py} is a partial rollout: Go has no per-uid cohort hash')
                     elif py != go:
                         problems.append(f'{at}: {ln} {key} is {py} on backend, {go} in apid\'s chart values')
+            if pname == 'conversation-list-indexed-reads' and 'OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT' in env:
+                # The percent replay covers only this single in-progress page.
+                capture = [{'name': 'statuses', 'exactMatch': 'in_progress'},
+                           {'name': 'limit', 'exactMatch': '1'}, {'name': 'offset', 'exactMatch': '0'}]
+                if w['name'] != 'P1' or any(r.get('queryParameterMatches') != capture for r in w['routes']):
+                    problems.append(f'{at}: OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT is set outside the capture poll')
             notes += [f'{at}: {n} is {env.get(n)!r} on backend, {apid.get(n)!r} in apid (reported, not refused)'
                       for n in rules.get('reported', []) if n not in secret]
     for pname, pre in pres:
@@ -477,6 +489,10 @@ def plan(snapshot: dict, name: str, from_weight: int, to_weight: int, low_traffi
         raise ValueError('a forward change must advance one stage')
     if to_weight < from_weight and to_weight != CONTRACT['inverseWeight']:
         raise ValueError('a backward change must return to weight 0')
+    if graduated(w) and to_weight < 100:
+        # One rule carries the whole wave, so its other routes cannot move without these.
+        raise ValueError(f'wave {name} cannot go below 100%: Python no longer serves {graduated(w)} '
+                         '(README, Graduated routes)')
     if current_weight(snapshot, name) != from_weight:
         raise ValueError('the live wave differs from the expected stage')
     if to_weight > from_weight and low_traffic(w) and not low_traffic_accepted_by.strip():
@@ -644,7 +660,8 @@ def restore(saved: dict, live: dict) -> dict:
     """The rollback map: the live map with only the api.omi.me path matcher and api.omi.me tests
     put back from the saved pre-conversion map. Everything else, other hosts' changes since the
     conversion included, stays as it is live. Keeps the live fingerprint, so the PUT is fenced.
-    Refuses unless the same hosts select that matcher in both maps."""
+    Refuses unless the same hosts select that matcher in both maps, and if the saved matcher would
+    send a graduated route back to Python."""
     if saved.get('name') != live.get('name'):
         raise ValueError('the saved map is for another URL map')
     name = canary._matcher(saved)['name']
@@ -661,6 +678,12 @@ def restore(saved: dict, live: dict) -> dict:
     out['tests'] = tests
     if not tests:
         out.pop('tests')
+    lost = [name for name, w in WAVES.items() if graduated(w) and current_weight(out, name) != 100]
+    if canary.CONTRACT.get('graduated') and canary.current_weight(out) != 100:
+        lost.append('update-policy')
+    if lost:
+        raise ValueError(f'the saved map sends graduated routes back to Python in {lost}, which no longer '
+                         'serves them (README, Graduated routes)')
     return out
 
 
@@ -890,7 +913,7 @@ def audit(apid_routes: list[dict], python_routes: list[dict]) -> tuple[list[str]
                 problems.append(f'{name}: {r["method"]} {r["pattern"]} is not mountable read-only in {r["unit"]}')
             elif r['unit'] not in w['allowlist']:
                 problems.append(f'{name}: unit {r["unit"]} is not in the wave allowlist')
-            if (r['method'], _norm(r['pattern'])) not in served:
+            if route_key(r) not in graduated(w) and (r['method'], _norm(r['pattern'])) not in served:
                 problems.append(f'{name}: Python does not serve {r["method"]} {r["pattern"]}')
             if r['method'] == 'OPTIONS':
                 problems.append(f'{name}: OPTIONS stays on backend')

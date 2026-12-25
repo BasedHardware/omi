@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "FC-stale-dfu-trial-clears-recovery",
+  "family": "identity-qualifier",
+  "violated_contract": "During recovery a warm reset before a new application upload commits its trial must preserve SAFE. A persisted trial for the same firmware can belong to a previous upload.",
+  "canonical_prevention": "Invalidate deferred recovery and verify a nonmatching marker before arming a new recovery intent. Refuse ambiguous boot records and test warm resets on both sides of the trial commit after an earlier crash loop.",
+  "canonical_prevention_artifact": ["omi/firmware/tests/test_safe_mode.c"],
+  "evidence_prs": [],
+  "scope_hints": ["omi/firmware/omi/src/safe_mode.c"],
+  "status": "open"
+}

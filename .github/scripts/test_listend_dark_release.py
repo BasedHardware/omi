@@ -55,8 +55,15 @@ class ListendAdmissionTest(unittest.TestCase):
     def test_live_edge_requires_lock_revision_and_pinned_relay_only(self):
         for mode in ("listend-edge-one", "listend-edge-zero", "listend-image"):
             request = dict(mode=mode, helm_revision="16", listend_receiver_image="", break_glass_lock="false")
+            arm = "deadbeef-dead-beef-dead-beefdeadbeef:17:1800000000:" + "a" * 32 + ":" + "b" * 64
+            if mode == "listend-edge-one":
+                request.update(helm_revision="", listend_guard=arm)
+            elif mode == "listend-edge-zero":
+                request.update(listend_guard=arm + ":123:" + SHA)
             self.assertEqual(self.admit(request).returncode, 0)
-            for bad in (dict(break_glass_lock="true"), dict(environment="development"), dict(helm_revision=""),
+            for bad in ("stale", arm + "\n", "" if mode != "listend-image" else arm):
+                self.assertNotEqual(self.admit(request | dict(listend_guard=bad)).returncode, 0)
+            for bad in (dict(break_glass_lock="true"), dict(environment="development"), dict(helm_revision="16" if mode == "listend-edge-one" else ""),
                         dict(helm_revision="-1"), dict(helm_revision="3\n"), dict(listend_source_sha=""),
                         dict(listend_image=RECEIVER), dict(listend_receiver_image=RECEIVER),
                         dict(listend_install_run="3"), dict(mode="listend-edge-two"), dict(edgePercent="1"),
@@ -71,7 +78,7 @@ class ListendAdmissionTest(unittest.TestCase):
             {"listend_image": RECEIVER}, {"listend_receiver_image": RELAY},
             {"chart": "backend/charts/backend-listen"}, {"namespace": "default"},
             {"cloud_run_service": "backend"}, {"external_weight": "1"}, {"replicaCount": "1"},
-            {"mode": "deploy"}, {"helm_revision": "2"}, {"break_glass_lock": "true"},
+            {"mode": "deploy"}, {"listend_guard": "unrelated"}, {"helm_revision": "2"}, {"break_glass_lock": "true"},
             {"listen_edge_image_digest": "sha256:" + "e" * 64}, {"image_reference": RECEIVER},
         ):
             with self.subTest(inputs=inputs):
@@ -88,7 +95,10 @@ class ListendAdmissionTest(unittest.TestCase):
         self.assertIn("deploy-gke-backend-prod", workflow["concurrency"]["group"])
         self.assertFalse(workflow["concurrency"]["cancel-in-progress"])
         jobs = workflow["jobs"]
-        live, dark = jobs["apply-listend-dark"]["steps"][-2:]
+        live, dark, publish = jobs["apply-listend-dark"]["steps"][-3:]
+        self.assertEqual(publish["if"], "inputs.mode == 'listend-edge-one'")
+        self.assertEqual(publish["with"]["if-no-files-found"], "error")
+        self.assertEqual(live["env"]["LISTEND_GUARD"], "${{ inputs.listend_guard }}")
         self.assertEqual(live["if"], "startsWith(inputs.mode, 'listend-edge-') || inputs.mode == 'listend-image'")
         self.assertIn("verify-listend-image.sh", live["run"])
         self.assertIn("listend_edge.py", live["run"])

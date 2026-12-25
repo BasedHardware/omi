@@ -5,7 +5,7 @@ Android engine of `flutter_sound` 9.30.0, copied from
 (`android/src/main`, MPL-2.0, see `LICENSE`). `../build.gradle` substitutes this project for
 `com.github.canardoux:flutter_sound_core` from JitPack.
 
-The only change is in `FlautoRecorderEngine.java`, marked `Omi patch`. Each start creates a
+In `FlautoRecorderEngine.java`, each start creates a
 `Reader` that reads AudioRecord with blocking reads on a `FlautoRecorderEngine` thread, at most
 100 ms per read into one reused buffer, and posts only the audio bytes to the main looper.
 Upstream reads on the main looper and re-posts its read loop once per buffer, which kept the main
@@ -16,7 +16,14 @@ exits, so nothing is torn down under a live read even if the wait times out. A r
 recording. Codec, sample rate and the byte format of the stream are unchanged.
 `app/src/test/kotlin/com/friend/ios/audio/FlautoRecorderEngineTest.kt` covers these paths.
 
+In `FlautoPlayerMedia.java`, stop detaches listeners and stops and resets playback on the
+calling thread. Only the detached MediaPlayer goes to a serial worker for release. This keeps
+a wait for AudioFlinger in releaseAudioSessionId off the main looper. If both stop and reset
+fail, release stays synchronous to avoid reporting a stop while the recording can still play.
+`app/src/test/java/xyz/canardoux/TauEngine/FlautoPlayerMediaTest.java` covers delayed
+release, replacement and failure cases.
+
 `../build.gradle` fails the build if pub resolves a flutter_sound other than 9.30.0.
 
-To update: copy the new tag's `android/src/main/java` here, reapply the patch, and compare the
+To update: copy the new tag's `android/src/main/java` here, reapply both patches, and compare the
 upstream `android/build.gradle` dependencies with `build.gradle`.

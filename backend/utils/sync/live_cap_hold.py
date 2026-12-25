@@ -25,6 +25,7 @@ from utils.executors import db_executor, storage_executor, run_blocking
 from utils.observability.held_content import (
     PCM_CUSTODY_SECONDS,
     record_capture,
+    record_live_slot,
     record_live_storage_quota_refusal,
     record_staging_retry,
 )
@@ -387,6 +388,8 @@ class LiveHeldAudio:
             # Every part already has a durable staging receipt. No compose or
             # follow-up read failure can revoke that custody; redrive owns seal.
             logger.warning('event=stt_cap_live_held outcome=seal_deferred exception_type=%s', type(error).__name__)
+        if self._group_parts:
+            record_live_slot(self._group_seconds, getattr(self.host.state, 'idle_heartbeat_mode', 'other'))
         self.seconds += self._group_seconds
         self._group = None
         self._group_key = None
@@ -543,6 +546,10 @@ class LiveHeldAudio:
                     )
                     capacity.consume()
                     self._capacity_uncertain = False
+                # Deferred journal receipts and unfragmented writes each consume
+                # a standalone slot. The grouped path is measured once at seal.
+                if not self.fragmented or not published:
+                    record_live_slot(duration, getattr(self.host.state, 'idle_heartbeat_mode', 'other'))
                 # No await between durable publication and retiring bytes.
                 if not self.fragmented and published:
                     self.seconds += duration

@@ -28,7 +28,8 @@ from __future__ import annotations
 
 import os
 import time
-from typing import Any, Callable, Iterable, List, Optional
+from contextlib import contextmanager
+from typing import Any, Callable, Iterable, Iterator, List, Optional
 
 try:  # google-api_core ships with google-cloud-firestore
     from google.api_core.exceptions import DeadlineExceeded as _FirestoreDeadlineExceeded  # type: ignore[assignment]
@@ -184,7 +185,13 @@ class ListReadBudget:
         self._exhaustion: Optional[BudgetExhaustionReason] = None
         # Aggregate counters (telemetry only — never user-identifying).
         self.docs_scanned = 0
+        self.visibility_pending = False
+        self.large_conversation_page = False
+        self.standard_conversation_page = False
+        self.used_deadline_queries = False
         self.strict_documents = strict_documents
+        # Opt in only for routes whose nested SDK queries all have known bounds.
+        self.require_bounded_queries = False
 
     @classmethod
     def for_request(
@@ -262,6 +269,10 @@ class ListReadBudget:
         """Keep part of the search allowance for a later read stage."""
         self._scan_reserve = max(0, int(documents))
 
+    def mark_partial(self) -> None:
+        """A bounded source has more candidates. Other stages can still read."""
+        self._scan_truncated = True
+
     def mark_scan_truncated(self) -> None:
         """Record a partial search page when a stage uses its reserved allowance."""
         if self._scan_cap is not None:
@@ -270,6 +281,10 @@ class ListReadBudget:
     @property
     def exhaustion_reason(self) -> Optional[BudgetExhaustionReason]:
         return self._exhaustion
+
+    @property
+    def elapsed_seconds(self) -> float:
+        return max(0.0, self._clock() - self._started)
 
     @property
     def remaining_seconds(self) -> float:
@@ -284,6 +299,22 @@ class ListReadBudget:
         return self._max_documents
 
     # -- accounting ---------------------------------------------------------
+
+    @contextmanager
+    def reserve_time(self, seconds: float) -> Iterator[None]:
+        """Stop a scan early enough to verify its rows under the original deadline."""
+        deadline = self._deadline
+        previous = self._exhaustion
+        self._deadline -= max(0.0, min(seconds, self.remaining_seconds / 2))
+        try:
+            yield
+        finally:
+            self._deadline = deadline
+            if previous is None and self._exhaustion == 'deadline' and self.remaining_seconds > 0:
+                # Only the scan ran out of time. Keep truncation sticky while
+                # allowing the verification reads to charge the same budget.
+                self._exhaustion = None
+                self.mark_partial()
 
     def mark_exhausted(self, reason: BudgetExhaustionReason) -> None:
         """Flag truncation without raising; partial results still ship."""
@@ -362,7 +393,7 @@ class ListReadBudget:
 
         if not self.route:
             return
-        elapsed = max(0.0, self._clock() - self._started)
+        elapsed = self.elapsed_seconds
         LIST_READ_REQUEST_TOTAL.labels(route=self.route, outcome=outcome).inc()
         LIST_READ_DOCUMENTS_TOTAL.labels(route=self.route).inc(self.docs_scanned)
         LIST_READ_SECONDS.labels(route=self.route).observe(elapsed)

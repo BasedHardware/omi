@@ -132,7 +132,7 @@ class _Syncs {
   bool get isStorageSyncing => false;
   bool get isSdCardSyncing => false;
   void cancelSync() {}
-  void clearUserData() {}
+  void clearUserData({String? ownerUid}) {}
 }
 
 class _WalService implements IWalService {

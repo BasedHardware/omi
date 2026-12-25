@@ -79,7 +79,7 @@ abstract class LocalWalSync implements IWalSync {
 
   /// Bump the session fence and stop publishing retired-account WALs.
   /// Durable bytes stay on disk; [getAllWals] returns the current session only.
-  void clearUserData();
+  void clearUserData({String? ownerUid});
   Future<void> deleteAllSyncedWals();
   Future<void> deleteAllPendingWals();
   Future<void> deleteAllCorruptedWals();

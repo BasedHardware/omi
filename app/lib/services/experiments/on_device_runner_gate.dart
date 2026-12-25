@@ -85,17 +85,26 @@ abstract final class HeldReplayGate {
 
   /// Restore the old GET cadence without dropping receipts, replaying an
   /// active claim or replacing a pending commit with another transcription.
-  static Future<bool> disabled() async {
-    final prefs = SharedPreferencesUtil();
-    final last = prefs.getBool(killSwitchFlag);
-    try {
-      final answer = await AnalyticsManager()
-          .resolvedBooleanFeatureFlag(killSwitchFlag, refresh: false)
-          .timeout(const Duration(seconds: 1));
-      if (answer != null && answer != last) await prefs.saveBool(killSwitchFlag, answer);
-      return answer ?? last;
-    } catch (_) {
-      return last;
-    }
+  static Future<bool> disabled() => _killed(killSwitchFlag);
+}
+
+/// True restores the old runner queue: any upload failure ends the run and every try decodes again.
+abstract final class OnDeviceQueueGate {
+  static const killSwitchFlag = 'mobile-on-device-queue-isolation-disabled';
+
+  static Future<bool> disabled() => _killed(killSwitchFlag);
+}
+
+/// The flag's answer, or the last one this phone saw when none is available (default off).
+Future<bool> _killed(String flag) async {
+  final prefs = SharedPreferencesUtil();
+  final last = prefs.getBool(flag);
+  try {
+    final answer =
+        await AnalyticsManager().resolvedBooleanFeatureFlag(flag, refresh: false).timeout(const Duration(seconds: 1));
+    if (answer != null && answer != last) await prefs.saveBool(flag, answer);
+    return answer ?? last;
+  } catch (_) {
+    return last;
   }
 }

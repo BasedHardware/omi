@@ -97,7 +97,8 @@ func (p Ports) logWait(b Batch, a RecordAnswer) {
 
 func (p Ports) recordHeaders(uid string, b Batch, a RecordAnswer, files []clip, trusted bool) headers {
 	coverage := a.Wait == "audio_coverage_unproven" && a.Precheck && slices.Equal(b.Headers["X-Omi-Wal-Coverage"], []string{"1"})
-	retry := trusted && a.Path == "conversation" && a.Memo == "miss" && slices.Equal(b.Headers["X-Omi-Wal-Retry"], []string{"1"})
+	freshWait := a.Memo == "miss" || (a.Wait == "record_jobs_missing" && a.Memo == "off")
+	retry := trusted && a.Path == "conversation" && freshWait && slices.Equal(b.Headers["X-Omi-Wal-Retry"], []string{"1"})
 	h := headers{}
 	if coverage {
 		h["X-Omi-Wal-Coverage"] = "pending"

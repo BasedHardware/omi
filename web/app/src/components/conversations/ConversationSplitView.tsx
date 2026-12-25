@@ -99,10 +99,20 @@ export function ConversationSplitView() {
 
   // Search state
   const [searchQuery, setSearchQuery] = useState('');
-  const [submittedSearchQuery, setSubmittedSearchQuery] = useState('');
+  const [submittedSearchQuery, setSubmittedQueryState] = useState('');
+  // A card retry can finish after the search was changed or cleared.
+  const submittedQueryRef = useRef('');
+  const setSubmittedSearchQuery = useCallback((query: string) => {
+    submittedQueryRef.current = query;
+    setSubmittedQueryState(query);
+  }, []);
   const {
     results: searchResults,
     loading: searchLoading,
+    error: searchError,
+    currentPage,
+    totalPages,
+    loadMore: loadMoreSearch,
     search: performSearch,
     clear: clearSearch,
     replaceConversation: replaceSearchConversation,
@@ -121,9 +131,13 @@ export function ConversationSplitView() {
 
   // Selection mode state (for merge feature)
   const [isSelectionMode, setIsSelectionMode] = useState(false);
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [checkedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [mergingIds, setMergingIds] = useState<Set<string>>(new Set());
-  const [showMergeConfirm, setShowMergeConfirm] = useState(false);
+  const [preview, setPreview] = useState<{
+    scope: string;
+    rows: Conversation[];
+    checkedIds: Set<string>;
+  } | null>(null);
   const [mergeLoading, setMergeLoading] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleteLoading, setDeleteLoading] = useState(false);
@@ -201,6 +215,8 @@ export function ConversationSplitView() {
   const {
     conversation: selectedConversation,
     loading: detailLoading,
+    error: detailError,
+    refresh: retryDetail,
     update: updateSelectedConversation,
   } = useConversation(selectedConversationId, {
     userOpen: selection?.kind === 'conversation' && selection.userOpen,
@@ -288,6 +304,7 @@ export function ConversationSplitView() {
 
   // Determine if we're showing search results or regular list
   const isSearching = submittedSearchQuery.length > 0;
+  const moreResults = currentPage < totalPages;
 
   const [failurePlacement, setFailurePlacement] = useState(false);
   useEffect(() => {
@@ -411,6 +428,11 @@ export function ConversationSplitView() {
     }
   }, [listLoading, folderSwitching]);
 
+  function exitDetail() {
+    setSelection(null);
+    preventAutoSelect.current = true;
+  }
+
   const handleConversationClick = useCallback((conversation: Conversation) => {
     setSelection({ kind: 'conversation', id: conversation.id, userOpen: true });
     setSelectedRecap(null);
@@ -436,10 +458,10 @@ export function ConversationSplitView() {
 
   // Conversations page first, then recaps, so one scroller drives both sources.
   const handleLoadMore = useCallback(() => {
-    if (isSearching) return;
+    if (isSearching) return void loadMoreSearch();
     if (hasMore) void loadMore();
     if (recapsHasMore) void loadMoreRecaps();
-  }, [isSearching, hasMore, loadMore, recapsHasMore, loadMoreRecaps]);
+  }, [isSearching, loadMoreSearch, hasMore, loadMore, recapsHasMore, loadMoreRecaps]);
 
   // Reprocess returns the authoritative new attempt/result. Update an open
   // detail only if it still belongs to this conversation, then reload the feed.
@@ -453,12 +475,11 @@ export function ConversationSplitView() {
         updateSelectedConversation(updated);
       }
       void refresh();
-      if (submittedSearchQuery) void performSearch(submittedSearchQuery);
+      if (submittedQueryRef.current) void performSearch(submittedQueryRef.current);
     },
     [
       updateSelectedConversation,
       refresh,
-      submittedSearchQuery,
       performSearch,
       replaceConversation,
       replaceSearchConversation,
@@ -504,7 +525,7 @@ export function ConversationSplitView() {
         clearSearch();
       }
     },
-    [submittedSearchQuery, clearSearch],
+    [submittedSearchQuery, setSubmittedSearchQuery, clearSearch],
   );
 
   const handleSearch = useCallback(
@@ -517,7 +538,7 @@ export function ConversationSplitView() {
         clearSearch();
       }
     },
-    [performSearch, clearSearch],
+    [performSearch, setSubmittedSearchQuery, clearSearch],
   );
 
   // Handle date filter change
@@ -532,7 +553,7 @@ export function ConversationSplitView() {
         clearSearch();
       }
     },
-    [searchQuery, submittedSearchQuery, clearSearch],
+    [searchQuery, submittedSearchQuery, setSubmittedSearchQuery, clearSearch],
   );
 
   // Handle resize. The detail pane sits on the right, so dragging the handle
@@ -573,7 +594,7 @@ export function ConversationSplitView() {
   const exitSelectionMode = useCallback(() => {
     setIsSelectionMode(false);
     setSelectedIds(new Set());
-    setShowMergeConfirm(false);
+    setPreview(null);
   }, []);
 
   const toggleSelection = useCallback((id: string) => {
@@ -588,20 +609,41 @@ export function ConversationSplitView() {
     });
   }, []);
 
-  // Get selected conversations for merge dialog
-  const selectedConversations = useMemo(() => {
-    const allConvs = isSearching ? searchResults : conversations;
-    return allConvs.filter((c) => selectedIds.has(c.id));
-  }, [isSearching, searchResults, conversations, selectedIds]);
-
-  const handleMergeClick = useCallback(() => {
-    if (selectedIds.size >= 2) {
-      setShowMergeConfirm(true);
+  // Use the actual gallery rows, including surface and timeline filtering.
+  const rows: Conversation[] = [];
+  const selected = new Map<string, Conversation>();
+  if (isSelectionMode) {
+    for (const { items } of dayGroups) {
+      for (const item of items) {
+        if (item.kind !== 'conversation') continue;
+        rows.push(item.conversation);
+        if (checkedIds.has(item.id)) selected.set(item.id, item.conversation);
+      }
     }
-  }, [selectedIds.size]);
+  }
+  const selectedIds = new Set(selected.keys());
+  const scope = JSON.stringify([
+    user?.uid,
+    submittedSearchQuery,
+    selectedFolderId,
+    filterDate,
+  ]);
+  const showMergeConfirm =
+    preview?.scope === scope &&
+    preview.checkedIds === checkedIds &&
+    preview.rows.length === rows.length &&
+    rows.every((row, i) => row === preview.rows[i]);
 
-  const handleMergeConfirm = useCallback(async () => {
-    if (selectedIds.size < 2) return;
+  useEffect(() => {
+    if (!showMergeConfirm) setPreview(null);
+  }, [showMergeConfirm]);
+
+  function handleMergeClick() {
+    if (selectedIds.size >= 2) setPreview({ scope, rows, checkedIds });
+  }
+
+  async function handleMergeConfirm() {
+    if (!showMergeConfirm || mergeLoading || selectedIds.size < 2) return;
 
     setMergeLoading(true);
     try {
@@ -612,7 +654,7 @@ export function ConversationSplitView() {
       await mergeConversations(Array.from(selectedIds), true);
 
       // Exit selection mode and close dialog
-      setShowMergeConfirm(false);
+      setPreview(null);
       setIsSelectionMode(false);
       setSelectedIds(new Set());
 
@@ -625,7 +667,7 @@ export function ConversationSplitView() {
       setMergeLoading(false);
       setMergingIds(new Set());
     }
-  }, [selectedIds, refresh, showToast]);
+  }
 
   // Handle delete button click - open confirmation dialog
   const handleDeleteClick = useCallback(() => {
@@ -854,10 +896,11 @@ export function ConversationSplitView() {
               {/* Active filter indicators */}
               {(isSearching || filterDate || selectedFolderId === FOLDER_STARRED) && (
                 <div className="flex items-center gap-2 text-xs text-text-tertiary">
-                  {isSearching && (
+                  {isSearching && !searchError && !searchLoading && (
                     <span className="flex items-center gap-1 rounded-chip bg-bg-tertiary px-2 py-0.5">
                       <SearchIcon className="h-3 w-3" />
-                      {searchResults.length} results
+                      {searchResults.length}{' '}
+                      {searchResults.length === 1 ? 'result' : 'results'}
                     </span>
                   )}
                   {filterDate && (
@@ -910,6 +953,25 @@ export function ConversationSplitView() {
           )}
 
           {/* Error state */}
+          {isSearching && searchError && (
+            <div
+              role="alert"
+              className="m-5 flex items-center justify-between gap-3 rounded-section border border-stroke p-4 text-sm text-text-secondary"
+            >
+              <span>
+                Search couldn’t load.
+                {searchResults.length > 0 && ' Showing previous results.'}
+              </span>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={searchLoading}
+                onClick={() => void performSearch(submittedSearchQuery)}
+              >
+                Retry search
+              </Button>
+            </div>
+          )}
           {listError && !isSearching && (
             <div className="m-5 rounded-section border border-error/20 bg-error/10 p-4 text-sm text-error">
               {listError}
@@ -948,9 +1010,17 @@ export function ConversationSplitView() {
                 </Button>
               </div>
             )}
+          {isSearching &&
+            !searchError &&
+            moreResults &&
+            !searchLoading &&
+            dayGroups.length === 0 && (
+              <Button variant="ghost" onClick={handleLoadMore}>
+                Load more results
+              </Button>
+            )}
           {isEmpty &&
-            !listError &&
-            !recapsError &&
+            !(isSearching ? moreResults || searchError : listError || recapsError) &&
             !(
               selectedFolderId === FOLDER_ACTIVITY &&
               (attention.items.length || attention.loadError)
@@ -997,9 +1067,11 @@ export function ConversationSplitView() {
                 onSelect={toggleSelection}
                 mergingIds={mergingIds}
                 onEnterSelectionMode={enterSelectionModeWithId}
-                hasMore={!isSearching && (hasMore || recapsHasMore)}
+                hasMore={
+                  isSearching ? moreResults && !searchError : hasMore || recapsHasMore
+                }
                 onLoadMore={handleLoadMore}
-                loading={listLoading || recapsLoading}
+                loading={isSearching ? searchLoading : listLoading || recapsLoading}
               />
             </div>
           )}
@@ -1038,16 +1110,23 @@ export function ConversationSplitView() {
                 transition={{ duration: 0.15 }}
                 className="flex-1 overflow-hidden"
               >
-                {selection.kind === 'conversation' ? (
+                {selection.kind === 'conversation' && detailError ? (
+                  <div role="alert" className="m-5 space-x-3 text-sm text-text-secondary">
+                    Couldn’t load conversation.
+                    <Button variant="ghost" onClick={() => void retryDetail()}>
+                      Retry
+                    </Button>
+                    <Button variant="ghost" onClick={exitDetail}>
+                      Back
+                    </Button>
+                  </div>
+                ) : selection.kind === 'conversation' ? (
                   <ConversationDetailPanel
                     conversationId={selection.id}
                     conversation={selectedConversation}
                     loading={detailLoading}
                     userName={user?.displayName || undefined}
-                    onBack={() => {
-                      setSelection(null);
-                      preventAutoSelect.current = true; // Stay on the gallery when using back
-                    }}
+                    onBack={exitDetail}
                     onConversationUpdate={updateSelectedConversation}
                     onDelete={() => {
                       setSelection(null);
@@ -1070,12 +1149,13 @@ export function ConversationSplitView() {
         )}
       </div>
 
-      {/* Merge Confirmation Dialog */}
+      {/* Unmount stale confirm handlers immediately, even during an exit animation. */}
       <MergeConfirmationDialog
+        key={String(showMergeConfirm)}
         isOpen={showMergeConfirm}
-        conversations={selectedConversations}
+        conversations={Array.from(selected.values())}
         onConfirm={handleMergeConfirm}
-        onCancel={() => setShowMergeConfirm(false)}
+        onCancel={() => setPreview(null)}
         isLoading={mergeLoading}
       />
 

@@ -122,6 +122,7 @@ class GeneratedMcpApiKey {
   final DateTime? lastUsedAt;
   final String name;
   final List<String>? scopes;
+  final GeneratedVoiceInboxStatus? voiceInbox;
 
   const GeneratedMcpApiKey({
     this.appId,
@@ -131,6 +132,7 @@ class GeneratedMcpApiKey {
     this.lastUsedAt,
     required this.name,
     this.scopes,
+    this.voiceInbox,
   });
 
   factory GeneratedMcpApiKey.fromJson(Map<String, dynamic> json) {
@@ -142,6 +144,7 @@ class GeneratedMcpApiKey {
       lastUsedAt: _readFieldValue<DateTime>(_readField(json, const ["last_used_at"]), "last_used_at", _readDateTime, requiredField: false, nullable: true),
       name: _required(_readFieldValue<String>(_readField(json, const ["name"]), "name", _readString, requiredField: true, nullable: false), "name"),
       scopes: _readFieldValue<List<String>>(_readField(json, const ["scopes"]), "scopes", _readStringList, requiredField: false, nullable: true),
+      voiceInbox: _readFieldValue<GeneratedVoiceInboxStatus>(_readField(json, const ["voice_inbox"]), "voice_inbox", (value) => _readObject(value, GeneratedVoiceInboxStatus.fromJson), requiredField: false, nullable: true),
     );
   }
 
@@ -154,6 +157,7 @@ class GeneratedMcpApiKey {
       'last_used_at': lastUsedAt?.toUtc().toIso8601String(),
       'name': name,
       'scopes': scopes,
+      'voice_inbox': voiceInbox?.toJson(),
     };
   }
 }
@@ -168,6 +172,7 @@ class GeneratedMcpApiKeyCreated {
   final DateTime? lastUsedAt;
   final String name;
   final List<String>? scopes;
+  final GeneratedVoiceInboxStatus? voiceInbox;
 
   const GeneratedMcpApiKeyCreated({
     this.appId,
@@ -179,6 +184,7 @@ class GeneratedMcpApiKeyCreated {
     this.lastUsedAt,
     required this.name,
     this.scopes,
+    this.voiceInbox,
   });
 
   factory GeneratedMcpApiKeyCreated.fromJson(Map<String, dynamic> json) {
@@ -192,6 +198,7 @@ class GeneratedMcpApiKeyCreated {
       lastUsedAt: _readFieldValue<DateTime>(_readField(json, const ["last_used_at"]), "last_used_at", _readDateTime, requiredField: false, nullable: true),
       name: _required(_readFieldValue<String>(_readField(json, const ["name"]), "name", _readString, requiredField: true, nullable: false), "name"),
       scopes: _readFieldValue<List<String>>(_readField(json, const ["scopes"]), "scopes", _readStringList, requiredField: false, nullable: true),
+      voiceInbox: _readFieldValue<GeneratedVoiceInboxStatus>(_readField(json, const ["voice_inbox"]), "voice_inbox", (value) => _readObject(value, GeneratedVoiceInboxStatus.fromJson), requiredField: false, nullable: true),
     );
   }
 
@@ -206,6 +213,39 @@ class GeneratedMcpApiKeyCreated {
       'last_used_at': lastUsedAt?.toUtc().toIso8601String(),
       'name': name,
       'scopes': scopes,
+      'voice_inbox': voiceInbox?.toJson(),
+    };
+  }
+}
+
+class GeneratedVoiceInboxStatus {
+  final DateTime? lastSeenAt;
+  final bool listening;
+  final String? mode;
+  final bool ready;
+
+  const GeneratedVoiceInboxStatus({
+    this.lastSeenAt,
+    this.listening = false,
+    this.mode,
+    this.ready = false,
+  });
+
+  factory GeneratedVoiceInboxStatus.fromJson(Map<String, dynamic> json) {
+    return GeneratedVoiceInboxStatus(
+      lastSeenAt: _readFieldValue<DateTime>(_readField(json, const ["last_seen_at"]), "last_seen_at", _readDateTime, requiredField: false, nullable: true),
+      listening: _required(_readFieldValue<bool>(_readField(json, const ["listening"]), "listening", _readBool, requiredField: false, nullable: false, defaultValue: false), "listening"),
+      mode: _readFieldValue<String>(_readField(json, const ["mode"]), "mode", _readString, requiredField: false, nullable: true),
+      ready: _required(_readFieldValue<bool>(_readField(json, const ["ready"]), "ready", _readBool, requiredField: false, nullable: false, defaultValue: false), "ready"),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'last_seen_at': lastSeenAt?.toUtc().toIso8601String(),
+      'listening': listening,
+      'mode': mode,
+      'ready': ready,
     };
   }
 }

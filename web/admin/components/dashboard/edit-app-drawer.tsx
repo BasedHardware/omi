@@ -110,7 +110,8 @@ export function EditAppDrawer({
       if (hasMemories && memoryPrompt)
         form.append("memory_prompt", memoryPrompt);
       if (hasChat && chatPrompt) form.append("chat_prompt", chatPrompt);
-      if (hasPersona && personaPrompt)
+      // Omi may have rewritten the prompt since this drawer was opened, so it is sent only if edited here.
+      if (hasPersona && personaPrompt && personaPrompt !== app.persona_prompt)
         form.append("persona_prompt", personaPrompt);
 
       // Image precedence: uploaded file > picked thumbnail > typed URL

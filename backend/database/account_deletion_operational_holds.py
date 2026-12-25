@@ -12,6 +12,7 @@ from typing import Any, Callable, TypeGuard
 
 from google.api_core.exceptions import Forbidden, GoogleAPICallError, NotFound, PreconditionFailed
 
+from database import audio_purge
 from database.account_deletion_marker import account_deletion_document, account_deletion_firestore_client
 from database.legal_holds import assert_account_deletion_permitted, assert_destructive_gate_still_ours
 
@@ -25,6 +26,28 @@ PRESERVATION_LEDGER_SHA256 = {
     'source-index.sqlite': '03dae01244eb564f758d804511c3e3467bf58b0d6144d8ce0265916d835bdc56',
     'final-audit.sqlite': '6a4536d4150d688478a83fd05e0d6232a1288c14d11a282d774e01d2226189c4',
 }
+
+# What a support legal hold writes on a storage object (utils/support/holds.py and utils/other/temporary_files.py).
+LEGAL_HOLD_OWNER_KEY = 'legal_hold_owner'
+LEGAL_HOLD_OWNER = 'support_legal_hold'
+LEGAL_HOLD_PRIOR_KEY = 'legal_hold_prior_temporary_hold'
+LEGAL_HOLD_KEYS = (
+    LEGAL_HOLD_OWNER_KEY,
+    'legal_hold_uid',
+    'legal_hold_ticket',
+    'legal_hold_placed_at',
+    LEGAL_HOLD_PRIOR_KEY,
+)
+
+
+def legal_hold_markers(uid: str, ticket: str, placed_at: datetime, prior: str = 'False') -> dict[str, str]:
+    values = (LEGAL_HOLD_OWNER, uid, ticket, placed_at.isoformat(), prior)
+    return dict(zip(LEGAL_HOLD_KEYS, values, strict=True))
+
+
+def carries_legal_hold(blob: Any, uid: str) -> bool:
+    metadata = getattr(blob, 'metadata', None) or {}
+    return metadata.get(LEGAL_HOLD_OWNER_KEY) == LEGAL_HOLD_OWNER and metadata.get('legal_hold_uid') == uid
 
 
 class OperationalStorageHoldBlocked(RuntimeError):
@@ -100,7 +123,7 @@ def delete_owner_bucket_prefix(
             if getattr(blob, 'temporary_hold', None) is True or getattr(bucket, 'name', None) == 'syncing-local':
                 release_operational_hold_for_account_deletion(account_deletion_uid, blob)
         if real_gcs:
-            blob.delete(if_generation_match=blob.generation, if_metageneration_match=blob.metageneration)
+            audio_purge.delete_generation(blob)
         else:
             blob.delete()
     if any(
@@ -140,7 +163,7 @@ def _delete_conversation_bucket_prefix(
     for blob in list_versions():
         try:
             if real_gcs:
-                blob.delete(if_generation_match=blob.generation, if_metageneration_match=blob.metageneration)
+                audio_purge.delete_generation(blob)
             else:
                 blob.delete()
         except GoogleAPICallError as error:

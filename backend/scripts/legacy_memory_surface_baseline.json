@@ -14,7 +14,6 @@
     "consolidation_promotion|consolidation_symbol|backend/utils/memory/historical_graph_enrichment.py": 1,
     "consolidation_promotion|consolidation_symbol|backend/utils/memory/knowledge_ledger_migration.py": 1,
     "consolidation_promotion|consolidation_symbol|backend/utils/memory/legacy_backfill.py": 45,
-    "consolidation_promotion|consolidation_symbol|backend/utils/memory/maintenance_cost.py": 15,
     "consolidation_promotion|consolidation_symbol|backend/utils/memory/memory_service.py": 7,
     "consolidation_promotion|consolidation_symbol|backend/utils/memory/promotion_flex.py": 9,
     "consolidation_promotion|consolidation_symbol|backend/utils/memory/rejected_memory_feedback.py": 1,

@@ -296,12 +296,42 @@ class ReleaseTests(unittest.TestCase):
             'path': 'other.yml',
             'event': 'push',
             'repository': {'full_name': 'fork/omi'},
-            'head_sha': 'b' * 40,
             'status': 'in_progress',
             'conclusion': 'failure',
         }.items():
             with self.subTest(key=key), self.assertRaises(ValueError):
                 release.validate_run(dict(self.run, **{key: value}), 42, 'BasedHardware/omi', 'a' * 40, '123', '1')
+
+    def test_main_may_advance_only_without_firmware_or_workflow_changes(self):
+        tested, main = 'a' * 40, 'b' * 40
+
+        def fake_gh(status='ahead', firmware='f1', workflow='w1', name='firmware'):
+            def respond(_, path):
+                changed = path.endswith(main)
+                if '/compare/' in path:
+                    self.assertIn(f'/compare/{tested}...{main}', path)
+                    return json.dumps({'status': status})
+                if '/contents/omi?' in path:
+                    sha = firmware if changed else 'f1'
+                    return json.dumps([{'name': 'docs', 'type': 'dir', 'sha': path}, {'name': name, 'type': 'dir', 'sha': sha}])
+                return json.dumps({'sha': workflow if changed else 'w1'})
+
+            return patch.object(release, 'gh', side_effect=respond)
+
+        def check():
+            release.validate_run(self.run, 42, 'BasedHardware/omi', main, '123', '1')
+
+        with fake_gh():
+            check()
+        for change, error in (
+            ({'firmware': 'f2'}, 'Firmware changed'),
+            ({'workflow': 'w2'}, 'Firmware changed'),
+            ({'status': 'diverged'}, 'must be on the published ref'),
+            ({'status': 'behind'}, 'must be on the published ref'),
+            ({'name': 'moved'}, 'tree not found'),
+        ):
+            with self.subTest(change=change), fake_gh(**change), self.assertRaisesRegex(ValueError, error):
+                check()
 
     def test_provenance_gate(self):
         release.validate_assets(self.assets, self.run, '3.0.21', False, self.signed_sha256)

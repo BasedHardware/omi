@@ -21,6 +21,7 @@ import utils.conversations.mcp_transcript_search as mcp_transcript_search  # noq
 from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from models.conversation import SearchRequest  # noqa: E402
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore  # noqa: E402
 from utils.conversations.mcp_transcript_search import search_transcript_conversation_ids  # noqa: E402
 from utils.conversations.search import ConversationSearchUnavailableError  # noqa: E402
 from utils.other.list_budget import ListReadBudget  # noqa: E402
@@ -452,3 +453,31 @@ def test_search_transcript_chunks_passes_pinecone_request_timeout(monkeypatch):
     assert captured['_request_timeout'] == 5.0
     assert captured['vector'] == [0.1, 0.2]
     assert rows == [{'conversation_id': 'c9', 'created_at': 1, 'chunk_index': 0, 'score': 0.5}]
+
+
+@pytest.mark.parametrize('exact', [False, True])
+def test_search_checks_current_visibility_for_index_and_link(monkeypatch, exact):
+    hidden = 'e8c05000-52f0-4a95-951c-ccd715523429'
+    ids = [hidden, 'current']
+    client = StrictFirestore(
+        {
+            **{
+                ('users', 'u1', 'conversations', cid): dict(
+                    _conv(cid), status='completed', deleted=False, has_photos=False
+                )
+                for cid in ids
+            },
+            ('users', 'u1', 'deleted_conversations', hidden): {'conversation_id': hidden},
+            ('users', 'other', 'deleted_conversations', 'current'): {'conversation_id': 'current'},
+        }
+    )
+    get_all = client.get_all
+    monkeypatch.setattr(client, 'get_all', lambda refs, **kwargs: get_all(refs))
+    monkeypatch.setattr(conv.conversations_db, 'db', client)
+    monkeypatch.setattr(conv, 'search_conversations', lambda **kwargs: _typesense_result(ids))
+    monkeypatch.setattr(conv, 'search_transcript_conversation_ids', AsyncMock(return_value=[hidden]))
+    monkeypatch.setattr(conv, 'attach_match_snippets_to_conversations', lambda rows, query: rows)
+    query = f'https://h.omi.me/conversations/{hidden}' if exact else 'review'
+    result = asyncio.run(conv.search_conversations_endpoint(SearchRequest(query=query), uid='u1'))
+    assert [item['id'] for item in result['items']] == ([] if exact else ['current'])
+    assert [item['id'] for item in conv.conversations_db.get_conversations_by_id('u1', ids)] == ['current']

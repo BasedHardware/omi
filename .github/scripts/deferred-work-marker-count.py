@@ -66,6 +66,8 @@ NORMALIZED_EXCLUDED_FILES = {
     # reordering a row silently renumbers every token after it and changes what
     # the tokenizer produces.
     "app/android/app/src/main/assets/vocab.txt",
+    # Generated WordNet word table: "hack" is a dictionary word there, not a marker.
+    "backend/utils/retrieval/search_thesaurus.txt",
 }
 
 

@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -28,34 +29,140 @@ func (s *Store) seedRetention(ctx context.Context, tx pgx.Tx, a queue.Admitting,
 			continue
 		}
 		seen[c.SessionID] = true
-		var target string
-		err := tx.QueryRow(ctx, `SELECT target_conversation_id FROM sessions s
-   WHERE uid=$1 AND session_id=$2 AND kind='native_record'
-   AND NOT EXISTS (SELECT FROM session_record_retention r WHERE `+recordingKey+`)`, a.Tenant(), c.SessionID).Scan(&target)
-		if errors.Is(err, pgx.ErrNoRows) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		if s.NativeDocs == nil {
-			return queue.ErrState
-		}
-		var row map[string]any
-		if err = s.NativeDocs.ReadTenant(ctx, a, func(read docstore.TenantReadTx) error {
-			found, e := read.Get([]string{"conversations", target}, &row)
-			if e == nil && (!found || row["deleted"] == true) {
-				return session.ErrDeleted
-			}
-			return e
-		}); err != nil {
-			return err
-		}
-		if _, err = tx.Exec(ctx, `INSERT INTO session_record_retention(uid,conversation_id,blocked) VALUES ($1,$2,$3)`, a.Tenant(), target, session.RetainedCapture(row)); err != nil {
+		if _, err := s.seedRecording(ctx, tx, a, c.SessionID); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// RetentionSeed is what SeedRecording found for one recording.
+type RetentionSeed int
+
+// A seed creates an open or a blocked row, or none when one already exists.
+const (
+	SeedNone RetentionSeed = iota
+	SeedOpen
+	SeedBlocked
+)
+
+// seedRecording creates the recording's row from its conversation, read
+// under the tenant fence. A missing or deleted conversation is ErrDeleted.
+// The caller holds lockAdmission.
+func (s *Store) seedRecording(ctx context.Context, tx pgx.Tx, a queue.Admitting, id string) (RetentionSeed, error) {
+	var target string
+	err := tx.QueryRow(ctx, `SELECT target_conversation_id FROM sessions s
+   WHERE uid=$1 AND session_id=$2 AND kind='native_record'
+   AND NOT EXISTS (SELECT FROM session_record_retention r WHERE `+recordingKey+`)`, a.Tenant(), id).Scan(&target)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return SeedNone, nil
+	}
+	if err != nil {
+		return SeedNone, err
+	}
+	if s.NativeDocs == nil {
+		return SeedNone, queue.ErrState
+	}
+	var row map[string]any
+	if err = s.NativeDocs.ReadTenant(ctx, a, func(read docstore.TenantReadTx) error {
+		found, e := read.Get([]string{"conversations", target}, &row)
+		if e == nil && (!found || row["deleted"] == true) {
+			return session.ErrDeleted
+		}
+		return e
+	}); err != nil {
+		return SeedNone, err
+	}
+	blocked := session.RetainedCapture(row)
+	if _, err = tx.Exec(ctx, `INSERT INTO session_record_retention(uid,conversation_id,blocked) VALUES ($1,$2,$3)`, a.Tenant(), target, blocked); err != nil {
+		return SeedNone, err
+	}
+	if blocked {
+		return SeedBlocked, nil
+	}
+	return SeedOpen, nil
+}
+
+// UnseededRecording names a native recording that has no retention row and
+// when its last chunk arrived.
+type UnseededRecording struct {
+	UID, ID     string
+	LastChunkAt time.Time
+}
+
+// unseededSQL lists recordings that an older worker admitted without a row
+// and that some gated step still waits on. Every gate (claim, authorize,
+// dispatch, publish, promote, finish, summarize, seal) conjoins
+// deleted_at IS NULL with one of these four obligations. An empty session
+// never binds another chunk. A fully finished recording is not listed.
+const unseededSQL = `SELECT s.uid,s.session_id,s.last_chunk_at FROM sessions s
+ WHERE s.kind='native_record' AND s.deleted_at IS NULL AND s.empty_at IS NULL
+  AND ($1::timestamptz IS NULL OR (s.last_chunk_at,s.uid,s.session_id)<($1,$2,$3))
+  AND (s.summary_at IS NULL OR s.revision<>s.flushed OR (s.finish IS NOT NULL AND s.finished_at IS NULL)
+   OR NOT ` + noActiveChunks + `)
+  AND NOT EXISTS (SELECT FROM session_record_retention r WHERE ` + recordingKey + `)
+  AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=s.uid AND p.refused)
+ ORDER BY s.last_chunk_at DESC,s.uid DESC,s.session_id DESC LIMIT $4`
+
+// UnseededRecordings lists up to limit unfinished native recordings without
+// a retention row, newest first, continuing past after when it is given. It
+// reads no Firestore.
+func (s *Store) UnseededRecordings(ctx context.Context, after *UnseededRecording, limit int) ([]UnseededRecording, error) {
+	var last *time.Time
+	var uid, id string
+	if after != nil {
+		last, uid, id = &after.LastChunkAt, after.UID, after.ID
+	}
+	rows, err := s.pool.Query(ctx, unseededSQL, last, uid, id, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[UnseededRecording])
+}
+
+// SeedRecording gives a recording admitted by a worker that predates
+// retention rows the row its admission would have created. It takes the
+// privacy and admission locks in admission's order and refuses what the
+// admission fence refuses, so a marker, purge or erasure ordered first
+// wins. A concurrent seed finds the row and does nothing.
+func (s *Store) SeedRecording(ctx context.Context, uid, id string) (seed RetentionSeed, err error) {
+	err = s.queue.Tenant(ctx, uid, func(scope *queue.Scope) (txErr error) {
+		tx, txErr := s.pool.Begin(ctx)
+		if txErr != nil {
+			return txErr
+		}
+		defer rollbackSession(ctx, tx, &txErr)
+		if _, txErr = tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared("+pg.SessionPrivacyLockKey+")", uid); txErr != nil {
+			return txErr
+		}
+		if txErr = s.lockAdmission(ctx, tx, uid); txErr != nil {
+			return txErr
+		}
+		var span pg.SessionCapture
+		txErr = tx.QueryRow(ctx, `SELECT capture_start_s,capture_end_s,target_conversation_id FROM sessions
+   WHERE uid=$1 AND session_id=$2 AND deleted_at IS NULL`, uid, id).Scan(&span.Start, &span.End, &span.Target)
+		if errors.Is(txErr, pgx.ErrNoRows) {
+			return nil
+		}
+		if txErr != nil {
+			return txErr
+		}
+		fenced, txErr := pg.SessionCaptureBlocked(ctx, tx, uid, []pg.SessionCapture{span}, session.CaptureGap.Seconds())
+		if txErr != nil {
+			return txErr
+		}
+		if fenced {
+			return session.ErrDeleted
+		}
+		if seed, txErr = s.seedRecording(ctx, tx, scope.Admitting(), id); txErr != nil {
+			return txErr
+		}
+		return tx.Commit(ctx)
+	})
+	if err != nil {
+		seed = SeedNone
+	}
+	return seed, err
 }
 
 // RecordRetention orders the single version-checked marker writer against
@@ -174,6 +281,16 @@ func (s *Store) undoRetention(ctx context.Context, tx pgx.Tx, a queue.Admitting,
 
 // Both upload admission and first-time retention take the tenant lock.
 func (s *Store) lockAdmission(ctx context.Context, tx pgx.Tx, uid string) error {
+	return s.lockOwner(ctx, tx, uid, "refused")
+}
+
+// lockSeal lets a recording-policy refusal through, for a seal that hands the
+// owner's receipts back. An account deletion or purge is still refused.
+func (s *Store) lockSeal(ctx context.Context, tx pgx.Tx, uid string) error {
+	return s.lockOwner(ctx, tx, uid, "refused AND NOT purge_staging")
+}
+
+func (s *Store) lockOwner(ctx context.Context, tx pgx.Tx, uid, refusal string) error {
 	// The transaction also holds the erasure barrier on its own connection.
 	// Losing the outer scope's connection cannot resurrect an erased owner.
 	var held bool
@@ -194,7 +311,7 @@ func (s *Store) lockAdmission(ctx context.Context, tx pgx.Tx, uid string) error 
 		return err
 	}
 	var refused bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_owner_privacy WHERE uid=$1 AND refused)`, uid).Scan(&refused); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_owner_privacy WHERE uid=$1 AND `+refusal+`)`, uid).Scan(&refused); err != nil {
 		return err
 	}
 	if refused {

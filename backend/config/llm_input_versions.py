@@ -73,10 +73,12 @@ NOTES_REUSABLE_PREVIOUS_VERSIONS = (
     'notes-4',
 )
 NOTES_UNSCALED_PREVIOUS_VERSION = 'notes-3'
-L1_PROMPT_VERSION = 'l1-2'
+L1_PROMPT_VERSION = 'l1-3'
 # l1-2 adds the joke, self-introduction, insurance and name rules (MEMORY_BIOGRAPHY_GUARD_ENABLED). They govern new
 # extractions only: a conversation already extracted under l1-1 from identical input is not re-bought.
-L1_REUSABLE_PREVIOUS_VERSIONS = ('l1-1',)
+# l1-3 adds the unlabelled-owner prompt (MEMORY_L1_OWNER_INFERENCE_ENABLED, default on). The owner-labelled prompt is
+# unchanged, so l1-2 and l1-1 checkpoints for identical inputs stay reusable.
+L1_REUSABLE_PREVIOUS_VERSIONS = ('l1-2', 'l1-1')
 
 PROMPT_VERSIONS: dict[str, str] = {
     'notes': NOTES_PROMPT_VERSION,

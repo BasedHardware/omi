@@ -18,6 +18,18 @@ sys.path.insert(0, str(HERE))
 import canary  # noqa: E402
 import wave_plan  # noqa: E402
 
+
+@pytest.fixture(autouse=True)
+def nothing_graduated(monkeypatch, request):
+    """Plans below walk the stage mechanics of an ungraduated wave; the GRADUATED tests see the
+    contract's own markers."""
+    if request.node.originalname not in GRADUATED:
+        monkeypatch.setattr(wave_plan, "graduated", lambda w: [])
+        monkeypatch.setitem(canary.CONTRACT, "graduated", False)
+
+
+GRADUATED = {"test_a_wave_with_a_graduated_route_never_goes_below_100",
+             "test_a_wave_without_graduated_routes_keeps_its_inverse"}
 REAL_TRAFFIC = {"test_each_wave_needs_half_its_expected_requests_between_the_floor_and_the_ceiling",
                 "test_a_wave_below_the_request_floor_needs_a_named_acceptance"}
 
@@ -214,8 +226,34 @@ def test_held_manifest_refuses_broader_matches_and_backend_drift():
     for change in ({"method": "POST"}, {"urlPath": "/v2/sync-local-files/*"}):
         with pytest.raises(ValueError, match="exact GET"):
             wave_plan.url_path({**route, **change})
-    for name in ("CORS_ALLOWED_ORIGINS", "ACCOUNT_CUTOVER_ENFORCEMENT", "DIRECTORY_ROUTING_MODE"):
-        problems, _ = wave_plan.backend_drift(w, {"prod": [{"name": name, "value": "on"}]})
+    env = matching_backend(w)
+    env["backend-prod-00001"].append({"name": "CORS_ALLOWED_ORIGINS", "value": "*"})
+    assert "CORS_ALLOWED_ORIGINS" in wave_plan.backend_drift(w, env)[0][0]
+
+
+@pytest.mark.parametrize("wave", ["held-manifest", "mcp-hosted", "mcp-read-post"])
+@pytest.mark.parametrize("key", ["ACCOUNT_CUTOVER_ENFORCEMENT", "DIRECTORY_ROUTING_MODE"])
+def test_single_plane_routes_require_explicit_off_on_every_revision(wave, key):
+    w = wave_plan.wave(wave)
+    serving = matching_backend(w)
+    entries = serving["backend-prod-00001"]
+    assert {"name": key, "value": "off"} in entries
+    assert not wave_plan.backend_drift(w, serving)[0]
+    for value in (None, "on", "new_owners", ""):
+        other = [e for e in entries if e["name"] != key]
+        if value is not None:
+            other.append({"name": key, "value": value})
+        problems, _ = wave_plan.backend_drift(w, {**serving, "other": other})
+        assert len(problems) == 1 and key in problems[0] and "other" in problems[0]
+
+
+@pytest.mark.parametrize("wave", ["mcp-hosted", "mcp-read-post"])
+def test_integration_limits_reject_overrides(wave):
+    w = wave_plan.wave(wave)
+    for name in ("RATE_LIMIT_BOOST", "RATE_LIMIT_BOOST_EXEMPT", "RATE_LIMIT_SHADOW_MODE"):
+        env = matching_backend(w)
+        env["backend-prod-00001"].append({"name": name, "value": "100"})
+        problems, _ = wave_plan.backend_drift(w, env)
         assert len(problems) == 1 and name in problems[0]
 
 
@@ -574,6 +612,14 @@ def test_boosted_rate_limits_match_python():
     for w in wave_plan.CONTRACT["waves"]:
         for r in w["routes"]:
             name = manifest.get((r["method"], r["pattern"]), {}).get("rate_limit", {}).get("policy_name")
+            if r.get("graduated"):  # no Python route, so no manifest entry: the policy must still be boosted
+                name = r.get("boostedRateLimit")
+            if r["unit"] == "mcp-hosted":
+                # backend-integration runs at 1x even while backend runs at 100x.
+                expected = {("GET", "/v1/mcp/chat/wait"): "mcp:read", ("POST", "/v1/mcp"): "mcp:sse"}
+                assert name == expected.get((r["method"], r["pattern"]), None if r["pattern"].endswith("/sse") else "none")
+                assert "boostedRateLimit" not in r
+                continue
             if r["unit"] == "developer-cards":
                 # The two ordered buckets live in dependencies.py, not the singles manifest.
                 deps = (backend / "dependencies.py").read_text()
@@ -592,7 +638,7 @@ def test_each_wave_needs_half_its_expected_requests_between_the_floor_and_the_ce
     # (lead decision, SCA-9164), floor 10, ceiling 300.
     assert wave_plan.SLO["minWindowMinutes"] == 15
     sized = {w["name"]: wave_plan.slo(w)["minCanaryRequests"] for w in wave_plan.CONTRACT["waves"]}
-    assert sized == {"2A": 32, "2B": 90, "2C": 10, "2D": 10, "receipts-wait": 116, "P1": 140, "P2": 10, "status-poll": 10, "user-migration": 10, "2E": 10, "D1": 248, "sync-upload": 185, "mcp-hosted": 10, "held-manifest": 10, "mcp-read-post": 10, "developer-cards": 10}
+    assert sized == {"2A": 32, "2B": 90, "2C": 10, "2D": 10, "receipts-wait": 116, "P1": 140, "P2": 10, "status-poll": 10, "user-migration": 10, "2E": 10, "D1": 248, "sync-upload": 185, "mcp-hosted": 35, "held-manifest": 10, "mcp-read-post": 46, "developer-cards": 10}
     # Sized in the rows Logging keeps: every error and a tenth of the successes.
     assert int(((125699 - 70882) + 70882 * 0.10) / 24 * (15 / 60) * 0.10 / 2) == 32  # 2A, sized
     assert int(((28552 - 25416) + 25416 * 0.10) / 24 * (15 / 60) * 0.10 / 2) == 2  # P2: the floor binds
@@ -602,7 +648,7 @@ def test_each_wave_needs_half_its_expected_requests_between_the_floor_and_the_ce
     assert wave_plan.logged_daily(wave_plan.wave("P1")) == pytest.approx(21 + 2691464 * 0.10)
     # 429s are sampled like successes (panel F1, #28728): receipts-wait's 5 count as half a row.
     assert wave_plan.logged_daily(wave_plan.wave("receipts-wait")) == pytest.approx(325 + (2237942 + 5) * 0.10)
-    assert [w["name"] for w in wave_plan.CONTRACT["waves"] if wave_plan.low_traffic(w)] == ["2C", "2D", "status-poll", "user-migration", "mcp-hosted", "mcp-read-post", "developer-cards"]
+    assert [w["name"] for w in wave_plan.CONTRACT["waves"] if wave_plan.low_traffic(w)] == ["2C", "2D", "status-poll", "user-migration", "developer-cards"]
     # Every other gate condition is canary.json's, apart from the measured latency cap.
     own = ("minCanaryRequests", "maxP99Ms")
     assert {k: v for k, v in wave_plan.slo(wave_plan.wave("2C")).items() if k not in own} == {
@@ -696,6 +742,12 @@ def test_mcp_read_post_requires_direct_origin_and_matching_search_mode(tmp_path)
     assert not wave_plan.backend_drift(w, serving)[0]
     serving["backend-prod-00001"].append({"name": "OMI_PINECONE_ENABLED", "value": "true"})
     assert any("OMI_PINECONE_ENABLED" in err for err in wave_plan.backend_drift(w, serving)[0])
+
+
+def test_chart_accepts_the_mcp_search_forward_kill_switch(tmp_path):
+    env = [*wave_plan.wave("mcp-read-post")["env"], {"name": "OMI_GO_MCP_SEARCH_FORWARD", "value": "false"}]
+    objects = render(*PROD_INSTALL[:2], *wave_values(tmp_path, "mcp-read-post", env=env), *PROD_INSTALL[2:])
+    assert env[-1] in container(objects)["env"]
 
 
 def test_plan_keeps_other_services_rules_untouched():
@@ -905,7 +957,7 @@ def test_cli(tmp_path):
     audit = run("audit", tmp_path / "apid.json", tmp_path / "py.json")
     assert sorted(audit.pop("path_rule_unsafe")) == sorted(MCP_PATH_WARNINGS)
     assert audit == {"clean": True, "problems": []}
-    python.remove({"method": "GET", "path": "/v1/scores"})
+    python.remove({"method": "GET", "path": "/v1/daily-score"})
     (tmp_path / "py.json").write_text(json.dumps(python))
     assert subprocess.run([*cli, "audit", tmp_path / "apid.json", tmp_path / "py.json"], capture_output=True).returncode == 1
     assert subprocess.run([*cli, "plan", tmp_path / "map.json", "--wave", "2A", "--from-weight", "0", "--to-weight", "100"],
@@ -1077,10 +1129,20 @@ def test_indexed_list_reads_bind_only_the_list_wave():
 
 
 
-@pytest.mark.parametrize("name", ["OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT", "OMI_HOME_LIST_TRANSCRIPT_V1_CERTIFIED_OWNERS"])
-def test_transcript_v1_owner_vars_hold_only_p1(name):
-    # SCA-9191 lead decision (2026-12-18): P1 serves only while both owner variables are unset on
-    # every serving backend; P2 and D1 do not read them.
+def test_transcript_percent_is_safe_only_for_the_exact_capture_poll():
+    p1 = wave_plan.wave("P1")
+    serving = matching_backend(p1)
+    serving["backend-prod-00001"].append({"name": "OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT", "value": "25"})
+    assert not wave_plan.backend_drift(p1, serving)[0]
+    for name in ("P1", "future-home"):
+        broader = deepcopy(p1)
+        broader["name"] = name
+        broader["routes"][0]["queryParameterMatches"][0]["exactMatch"] = "completed"
+        assert "outside the capture poll" in wave_plan.backend_drift(broader, serving)[0][0]
+
+
+def test_transcript_certified_owners_still_hold_p1():
+    name = "OMI_HOME_LIST_TRANSCRIPT_V1_CERTIFIED_OWNERS"
     p1 = wave_plan.wave("P1")
     assert name in wave_plan.backend_env_names(p1)
     assert not any(name in wave_plan.backend_env_names(wave_plan.wave(n)) for n in ("P2", "D1"))
@@ -1352,3 +1414,26 @@ def test_sync_upload_requires_pinned_env_and_exact_writes(tmp_path):
     apid, python = dumps()
     next(r for r in apid if r["unit"] == "synchttp-upload")["writable"] = False
     assert any("exactly" in p for p in wave_plan.audit(apid, python)[0])
+
+
+# --- Graduated routes: the Python handler is deleted -----------------------------------------
+
+@pytest.mark.parametrize("name", ["2B", "2C", "receipts-wait", "2E"])
+def test_a_wave_with_a_graduated_route_never_goes_below_100(name):
+    w = wave_plan.wave(name)
+    assert wave_plan.graduated(w)
+    for frm, to in ((100, 0), (10, 0), (0, 10), (0, 0)):
+        live = snapshot(wave_plan.rule(w, frm)) if frm else snapshot()
+        with pytest.raises(ValueError, match="cannot go below 100%"):
+            wave_plan.plan(live, name, frm, to)
+    if name in PATH_NAMES:  # forward to 100 stays open
+        staged_wave = snapshot(wave_plan.rule(w, 10))
+        done = apply(staged_wave, wave_plan.plan(staged_wave, name, 10, 100))
+        assert wave_plan.current_weight(done, name) == 100
+
+
+def test_a_wave_without_graduated_routes_keeps_its_inverse():
+    w = wave_plan.wave("2D")
+    assert not wave_plan.graduated(w)
+    live = snapshot(wave_plan.rule(w, 100))
+    assert wave_plan.current_weight(apply(live, wave_plan.plan(live, "2D", 100, 0)), "2D") == 0

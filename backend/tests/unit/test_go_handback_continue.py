@@ -131,9 +131,8 @@ def test_no_unscoped_apply_or_bad_input(plane, capsys, rows, flags):
         (OWNER, {tool.CURSOR: None}),
         (OWNER, {'batch_engine_epoch': 8}),
         (RAMP, {'revision': 13}),
-        (RAMP, {'envs': {'prod': {'locked_by': 'release'}}}),
+        (RAMP, {'envs': {'prod': {'locked_by': ''}}}),  # the lock is the authority; the percent no longer is
         (RAMP, {'envs': {'prod': {'percents': {tool.go_batch.GO_BATCH_BUCKET_PERCENT: 0}}}}),
-        (RAMP, {'envs': {'prod': {'locked_by': 'release', 'percents': {tool.go_batch.GO_BATCH_BUCKET_PERCENT: 1}}}}),
         (PRIVACY, {'go_deleting': True}),
         (PRIVACY, {'purging': True}),
         (('users', ROW[0]), {'uid': 'other'}),

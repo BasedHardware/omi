@@ -326,7 +326,11 @@ def _fetch_index_projection(
 
 
 def delete_conversation_index_doc(uid: str, conversation_id: str) -> bool:
-    """Remove one conversation from the index; ObjectNotFound counts as done.
+    """Remove this owner's index entry for one conversation; no matching entry counts as done.
+
+    The filter matches both the conversation id and the owner. Backticks quote
+    a filter value and cannot be escaped inside one, so an id holding a
+    backtick is not sent; the index has no such ids.
 
     Deliberately not gated on the write flag or the user policy: deletes are
     privacy hygiene and must keep flowing when dual-writes are disabled.
@@ -335,8 +339,12 @@ def delete_conversation_index_doc(uid: str, conversation_id: str) -> bool:
         return False
     if not typesense_configured():
         return False
+    if "`" in conversation_id:
+        return False
     try:
-        _typesense_client().collections[CONVERSATION_TYPESENSE_COLLECTION].documents[conversation_id].delete()
+        _typesense_client().collections[CONVERSATION_TYPESENSE_COLLECTION].documents.delete(
+            {"filter_by": f"id:=`{conversation_id}` && userId:=`{uid}`"}
+        )
         _count("deleted")
         return True
     except Exception as exc:

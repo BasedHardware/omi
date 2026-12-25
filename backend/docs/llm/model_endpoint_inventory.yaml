@@ -358,21 +358,6 @@ surfaces:
   gateway_lane_capability_needed: generated omi:auto:fair-use lane
   migration_status: get_llm_routed
   test_guardrail_coverage: backend/tests/unit/test_llm_gateway_coverage_guardrails.py
-- surface: production_like_memory_ingestion
-  funded_budget_gate: system_experiment_requires_explicit_uid_under_enforcement
-  code_path: backend/utils/memory_ingestion/adapters/production_like_model.py:_memory_llm
-  entrypoint: memory-ingestion production-like adapter
-  feature: memories
-  plan_gating: basic_not_entitled
-  funding_owner: system
-  fallback_on_deny: none_unwired
-  call_sites:
-  - utils/memory_ingestion/adapters/production_like_model.py::feature:memories
-  current_provider_model: openai/memories feature
-  request_shape: parser chain
-  gateway_lane_capability_needed: generated omi:auto:memories lane
-  migration_status: get_llm_routed
-  test_guardrail_coverage: backend/tests/unit/test_llm_gateway_coverage_guardrails.py
 - surface: knowledge_graph_extract
   funded_budget_gate: routers/knowledge_graph.py:extract_knowledge_graph
   code_path: backend/routers/knowledge_graph.py:extract_knowledge_graph

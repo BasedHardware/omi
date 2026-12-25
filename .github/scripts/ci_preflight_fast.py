@@ -25,7 +25,9 @@ from __future__ import annotations
 import argparse
 import subprocess
 import sys
+import time
 from pathlib import Path
+from typing import Callable
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 
@@ -71,6 +73,42 @@ BOOTSTRAP_PATHS = (
     ".github/scripts/pr_metadata.py",
 )
 
+# A blobless checkout hydrates through github.com inside the checkout
+# preparation below (`sparse-checkout set`, the base-blob diff and a stale
+# merge-ref checkout). Git does not retry those lazy promisor fetches, so one
+# brief runner egress outage reds Stage 1 on a clean commit that passes on a
+# rerun. Retry transient fetch failures under a wall-clock deadline that fits
+# inside the 5-minute Stage 1 step ceiling with 60 s left for the fast checks
+# (FC-checkout-retry-window-shorter-than-outage).
+CHECKOUT_FETCH_RETRY_DEADLINE_SECONDS = 240
+CHECKOUT_FETCH_RETRY_INITIAL_DELAY_SECONDS = 10
+CHECKOUT_FETCH_RETRY_MAX_DELAY_SECONDS = 60
+TRANSIENT_FETCH_FAILURE_MARKERS = (
+    "unable to access",
+    "failed to connect",
+    "could not resolve host",
+    "could not fetch",
+    "from promisor remote",
+    "connection reset",
+    "connection refused",
+    "early eof",
+    "remote end hung up unexpectedly",
+    "bad pack header",
+    "protocol error",
+    "rpc failed",
+    "operation timed out",
+    "timed out",
+    "network is unreachable",
+    "temporary failure in name resolution",
+    "returned error: 5",
+    "http 5",
+    "http/2 stream",
+    "ssl_connect",
+    "gnutls_handshake",
+    "tls handshake",
+    "unexpected disconnect",
+)
+
 
 def git(root: Path, *args: str, stdin: str | None = None) -> str:
     return subprocess.run(
@@ -82,6 +120,100 @@ def git(root: Path, *args: str, stdin: str | None = None) -> str:
         text=True,
         encoding="utf-8",
     ).stdout
+
+
+def is_transient_fetch_failure(stderr: str) -> bool:
+    lowered = stderr.lower()
+    return any(marker in lowered for marker in TRANSIENT_FETCH_FAILURE_MARKERS)
+
+
+def git_with_fetch_retry(
+    root: Path,
+    *args: str,
+    stdin: str | None = None,
+    operation: str = "git",
+    before_retry: Callable[[], None] | None = None,
+    deadline: float | None = None,
+    sleep: Callable[[float], None] | None = None,
+    monotonic: Callable[[], float] | None = None,
+    deadline_seconds: float | None = None,
+) -> str:
+    """Run a git command that may lazily fetch blobs, retrying a transient github.com failure.
+
+    `deadline` is one absolute wall-clock time shared by every checkout
+    preparation command in a preflight run; a direct call without one gets its
+    own bounded window. A deterministic failure is raised immediately so a
+    genuine checkout defect still fails closed without waiting out the outage.
+    """
+    if sleep is None:
+        sleep = time.sleep
+    if monotonic is None:
+        monotonic = time.monotonic
+    if deadline is None:
+        if deadline_seconds is None:
+            deadline_seconds = CHECKOUT_FETCH_RETRY_DEADLINE_SECONDS
+        deadline = monotonic() + deadline_seconds
+    delay = CHECKOUT_FETCH_RETRY_INITIAL_DELAY_SECONDS
+    attempt = 0
+    last_error: subprocess.CalledProcessError | subprocess.TimeoutExpired | None = None
+    while True:
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            if last_error is not None:
+                raise last_error
+            raise subprocess.TimeoutExpired(["git", *args], CHECKOUT_FETCH_RETRY_DEADLINE_SECONDS)
+        attempt += 1
+        try:
+            result = subprocess.run(
+                ["git", *args],
+                cwd=root,
+                input=stdin,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                check=False,
+                timeout=remaining,
+            )
+        except subprocess.TimeoutExpired as exc:
+            last_error = exc
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                raise
+            sleep_for = min(delay, remaining)
+            print(
+                f"::warning::Stage 1 {operation} attempt {attempt} timed out during a git fetch; "
+                f"retrying in {sleep_for:.0f}s ({remaining:.0f}s of retry budget left)",
+                flush=True,
+            )
+            if before_retry is not None:
+                before_retry()
+            sleep(sleep_for)
+            delay = min(delay * 2, CHECKOUT_FETCH_RETRY_MAX_DELAY_SECONDS)
+            continue
+        if result.stderr:
+            sys.stderr.write(result.stderr)
+        if result.returncode == 0:
+            return result.stdout
+        error = subprocess.CalledProcessError(
+            result.returncode, result.args, output=result.stdout, stderr=result.stderr
+        )
+        last_error = error
+        if not is_transient_fetch_failure(result.stderr or ""):
+            raise error
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise error
+        sleep_for = min(delay, remaining)
+        print(
+            f"::warning::Stage 1 {operation} attempt {attempt} failed during a git fetch; "
+            f"retrying in {sleep_for:.0f}s ({remaining:.0f}s of retry budget left)",
+            flush=True,
+        )
+        if before_retry is not None:
+            before_retry()
+        sleep(sleep_for)
+        delay = min(delay * 2, CHECKOUT_FETCH_RETRY_MAX_DELAY_SECONDS)
 
 
 def git_config_bool(root: Path, key: str) -> bool:
@@ -152,7 +284,7 @@ def changed_paths(root: Path, base: str, head: str, diff_filter: str = "ACMRT") 
     return [line for line in output.splitlines() if line]
 
 
-def ensure_base(root: Path, base: str) -> None:
+def ensure_base(root: Path, base: str, *, deadline: float | None = None) -> None:
     """Fetch a missing `origin/<branch>` base once (blobless); an unresolvable base still fails closed."""
     def resolves() -> bool:
         return (
@@ -168,14 +300,25 @@ def ensure_base(root: Path, base: str) -> None:
     if resolves() or not base.startswith("origin/"):
         return
     branch = base.removeprefix("origin/")
-    git(root, "fetch", "--no-tags", "--filter=blob:none", "origin", f"+refs/heads/{branch}:refs/remotes/{base}")
+    git_with_fetch_retry(
+        root,
+        "fetch",
+        "--no-tags",
+        "--filter=blob:none",
+        "origin",
+        f"+refs/heads/{branch}:refs/remotes/{base}",
+        operation="base fetch",
+        deadline=deadline,
+    )
 
 
 def git_ok(root: Path, *args: str) -> bool:
     return subprocess.run(["git", *args], cwd=root, check=False, stdout=subprocess.DEVNULL).returncode == 0
 
 
-def refresh_stale_merge_ref(root: Path, base: str, head: str) -> tuple[str, str | None]:
+def refresh_stale_merge_ref(
+    root: Path, base: str, head: str, *, deadline: float | None = None
+) -> tuple[str, str | None]:
     """Re-merge a merge-ref head whose first side lags `base`; returns (head to check, commit to restore).
 
     Only a two-parent head that does not already contain `base` moves. On a
@@ -188,14 +331,23 @@ def refresh_stale_merge_ref(root: Path, base: str, head: str) -> tuple[str, str 
         return head, None
     original = git(root, "rev-parse", "HEAD").strip()
     pr_head = git(root, "rev-parse", f"{head}^2").strip()
-    git(root, "checkout", "-q", "--detach", base)
-    merged = git_ok(
-        root, "-c", "user.name=ci", "-c", "user.email=ci@users.noreply.github.com", "-c", "commit.gpgsign=false",
-        "merge", "-q", "--no-ff", "--no-edit", pr_head,
+    git_with_fetch_retry(
+        root, "checkout", "-q", "--detach", base, operation="base checkout", deadline=deadline
     )
-    if not merged:
+    try:
+        git_with_fetch_retry(
+            root,
+            "-c", "user.name=ci", "-c", "user.email=ci@users.noreply.github.com", "-c", "commit.gpgsign=false",
+            "merge", "-q", "--no-ff", "--no-edit", pr_head,
+            operation="merge-ref refresh",
+            before_retry=lambda: git_ok(root, "merge", "--abort"),
+            deadline=deadline,
+        )
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
         git_ok(root, "merge", "--abort")
-        git(root, "checkout", "-q", "--detach", original)
+        git_with_fetch_retry(
+            root, "checkout", "-q", "--detach", original, operation="merge-ref restore", deadline=deadline
+        )
         print(f"::warning::PR conflicts with {base}; Stage 1 checks the stale merge ref {original}. Merge main into the branch.", flush=True)
         return head, None
     fresh = git(root, "rev-parse", "HEAD").strip()
@@ -203,7 +355,7 @@ def refresh_stale_merge_ref(root: Path, base: str, head: str) -> tuple[str, str 
     return fresh, original
 
 
-def widen_sparse_checkout(root: Path, base: str, head: str) -> int:
+def widen_sparse_checkout(root: Path, base: str, head: str, *, deadline: float | None = None) -> int:
     """Widen an active sparse checkout to the fast tier's inputs; returns the pattern count added."""
     if not git_config_bool(root, "core.sparseCheckout"):
         return 0
@@ -213,11 +365,17 @@ def widen_sparse_checkout(root: Path, base: str, head: str) -> int:
     patterns = widened_patterns(
         existing, [*fast_tier_command_paths(root), *touched_package_roots(changed), *changed]
     )
-    git(root, "sparse-checkout", "set", "--no-cone", "--stdin", stdin="".join(f"{line}\n" for line in patterns))
+    git_with_fetch_retry(
+        root,
+        "sparse-checkout", "set", "--no-cone", "--stdin",
+        stdin="".join(f"{line}\n" for line in patterns),
+        operation="sparse-checkout widening",
+        deadline=deadline,
+    )
     return len(patterns) - len(existing)
 
 
-def hydrate_base_blobs(root: Path, base: str, head: str) -> None:
+def hydrate_base_blobs(root: Path, base: str, head: str, *, deadline: float | None = None) -> None:
     """Fetch the base-side blobs of changed files in one promisor request.
 
     A blobless clone materializes only HEAD's tree (with or without a sparse
@@ -235,11 +393,11 @@ def hydrate_base_blobs(root: Path, base: str, head: str) -> None:
     if not changed:
         return
     merge_base = git(root, "merge-base", base, head).strip()
-    subprocess.run(
-        ["git", "--literal-pathspecs", "diff", "--numstat", "--no-renames", merge_base, "--", *changed],
-        cwd=root,
-        check=True,
-        stdout=subprocess.DEVNULL,
+    git_with_fetch_retry(
+        root,
+        "--literal-pathspecs", "diff", "--numstat", "--no-renames", merge_base, "--", *changed,
+        operation="base-blob hydration",
+        deadline=deadline,
     )
 
 
@@ -258,13 +416,14 @@ def main(argv: list[str] | None = None) -> int:
         print("FAIL: Stage 1 preflight needs a diff base; the workflow did not resolve one.", file=sys.stderr)
         return 2
     head, original = args.head, None
+    deadline = time.monotonic() + CHECKOUT_FETCH_RETRY_DEADLINE_SECONDS
     try:
         try:
-            ensure_base(root, args.base)
-            head, original = refresh_stale_merge_ref(root, args.base, head)
-            added = widen_sparse_checkout(root, args.base, head)
-            hydrate_base_blobs(root, args.base, head)
-        except subprocess.CalledProcessError as exc:
+            ensure_base(root, args.base, deadline=deadline)
+            head, original = refresh_stale_merge_ref(root, args.base, head, deadline=deadline)
+            added = widen_sparse_checkout(root, args.base, head, deadline=deadline)
+            hydrate_base_blobs(root, args.base, head, deadline=deadline)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
             print(f"FAIL: could not prepare the Stage 1 checkout: {exc}", file=sys.stderr)
             return 2
         if added:
@@ -288,7 +447,9 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         # Later steps in the job (ci-tier, unit scope) expect the commit the workflow checked out.
         if original:
-            git(root, "checkout", "-q", "--detach", original)
+            git_with_fetch_retry(
+                root, "checkout", "-q", "--detach", original, operation="merge-ref restore", deadline=deadline
+            )
 
 if __name__ == "__main__":
     raise SystemExit(main())

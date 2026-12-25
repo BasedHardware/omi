@@ -3,7 +3,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
-import 'package:omi/services/wals/local_wal_sync.dart' show WalRetentionRisk;
+import 'package:omi/services/wals/local_wal_sync.dart' show LocalWalSyncImpl, WalRetentionRisk;
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
@@ -14,8 +14,18 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// storage row ending with its own retention observation, and the monitor
 /// resetting when user state clears.
 
-class _FakePhone {
+class _FakePhone implements LocalWalSyncImpl {
+  @override
   WalRetentionRisk? retentionRisk;
+  @override
+  DateTime? lowPhoneStorageSince;
+  @override
+  bool get hasColdHistory => false;
+  @override
+  int get coldHistoryRevision => 0;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 class _FakeSyncs {
@@ -31,7 +41,7 @@ class _FakeSyncs {
   bool get isStorageSyncing => false;
   bool get isSdCardSyncing => false;
 
-  void clearUserData() {}
+  void clearUserData({String? ownerUid}) {}
 }
 
 class _FakeWalService implements IWalService {
@@ -154,6 +164,28 @@ void main() {
     expect(monitor.uploadStall, isNotNull, reason: 'the one eligible waiting WAL still declares the stall');
     expect(monitor.uploadStall!.pendingCount, 1, reason: 'only the retryable fragment groups');
     expect(monitor.uploadStall!.pendingSeconds, 60, reason: 'terminal failures and local-only audio do not sum in');
+  });
+
+  test('an early warning survives count pressure and clears independently of upload activity', () async {
+    final syncs = _FakeSyncs([]);
+    final monitor = _monitor();
+    final provider = await _provider(syncs, monitor);
+    addTearDown(provider.dispose);
+    addTearDown(monitor.dispose);
+    final since = DateTime.now();
+    syncs.phone.lowPhoneStorageSince = since;
+    syncs.phone.retentionRisk = WalRetentionRisk(
+      engagedAt: since,
+      retainedCount: 721,
+      blockedCount: 0,
+      reason: 'count_cap',
+    );
+    await provider.refreshWals();
+    expect(monitor.storageAtRisk?.isEarlyWarning, isTrue);
+    expect(monitor.visiblePrompt, isNull);
+    syncs.phone.lowPhoneStorageSince = null;
+    await provider.refreshWals();
+    expect(monitor.storageAtRisk, isNull);
   });
 
   test('the storage row follows its own retention observation, not upload progress', () async {

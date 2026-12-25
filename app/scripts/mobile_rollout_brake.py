@@ -205,16 +205,21 @@ def commit_expected(client: object, edit_id: str, expected: object, open_edits: 
     commit = client.edits().commit(packageName=promote.PACKAGE_NAME, editId=edit_id)
     # The runner's pinned discovery document predates this query option.
     # Attach it to the authenticated request without depending on SDK schema age.
-    # changesNotSentForReview follows promote.CHANGES_NOT_SENT_FOR_REVIEW so a
-    # brake edit joins the same held-changes queue (and the same Play Console
-    # -> Publishing overview -> Send for review step) as every other committed
-    # Play edit, and unholds with them when the constant flips back.
     separator = "&" if "?" in commit.uri else "?"
-    commit_params = {"changesInReviewBehavior": "ERROR_IF_IN_REVIEW"}
-    if promote.CHANGES_NOT_SENT_FOR_REVIEW:
-        commit_params["changesNotSentForReview"] = "true"
-    commit.uri += separator + urllib.parse.urlencode(commit_params)
-    commit.execute()
+    commit.uri += separator + urllib.parse.urlencode({"changesInReviewBehavior": "ERROR_IF_IN_REVIEW"})
+    try:
+        commit.execute()
+    except Exception as exc:
+        # A held commit would only queue in Play Console and leave the live rollout as it is.
+        if (
+            getattr(getattr(exc, "resp", None), "status", None) == 400
+            and promote.PLAY_HELD_REQUIRED in str(exc).lower()
+        ):
+            raise BrakeError(
+                "Play requires manual review submission, so nothing was committed; make this change in Play Console "
+                "(Test and release → Production/track → rollout), then verify the live track there"
+            ) from exc
+        raise
     open_edits.remove(edit_id)
     # A committed edit cannot be reused. Open a fresh edit to read live state.
     read_id = client.edits().insert(packageName=promote.PACKAGE_NAME, body={}).execute()["id"]
@@ -249,11 +254,6 @@ def run_brake(
         if not notes_line.strip() or "\n" in notes_line:
             raise BrakeError("stage requires a one-line BRAKE_NOTES_LINE for the en-US What's New")
     (quiescence_check or require_quiesced_writers)()
-    if action in ("halt", "resume") and promote.CHANGES_NOT_SENT_FOR_REVIEW:
-        raise BrakeError(
-            "Play holds changes for review; halt or resume in Play Console "
-            "(Test and release → Production/track → rollout), then verify the live track there"
-        )
     edit_factory = edit_factory or promote.play_edit
     client, edit_id = edit_factory()
     open_edits = [edit_id]

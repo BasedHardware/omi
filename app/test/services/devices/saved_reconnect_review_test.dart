@@ -359,6 +359,48 @@ void main() {
     owner.savedReconnect.stop();
   });
 
+  test('turning saved reconnect back on during DFU waits for resume before arming native', () async {
+    await SharedPreferencesUtil().btDeviceSet(pendant(a));
+    final flag = Completer<bool>();
+    final owner = service(kill: true, refresh: flag);
+    await owner.reconnectSavedDevice('launch');
+    owner.reconnectPaused = true;
+    await owner.disconnectDevice(a, requireNativeRelease: true);
+    calls.clear();
+
+    flag.complete(false);
+    await owner.savedReconnect.refreshPolicy();
+    expect(owner.savedReconnect.killed, isFalse);
+    expect(calls, isEmpty);
+    expect(nativeSavedIntent, isEmpty);
+
+    owner.reconnectPaused = false;
+    await owner.reconnectSavedDevice('resume');
+    expect(calls, ['config:$a:true', 'manage:$a']);
+    expect(owner.connectionFor(a)?.status, DeviceConnectionState.connected);
+  });
+
+  test('legacy user reconnect waits for the DFU pause to end', () async {
+    await SharedPreferencesUtil().btDeviceSet(pendant(a));
+    final owner = service(kill: true);
+    await owner.reconnectSavedDevice('launch');
+    owner.reconnectPaused = true;
+    await owner.disconnectDevice(a, requireNativeRelease: true);
+    calls.clear();
+
+    await owner.reconnectSavedDevice('phone_mic_sheet', userInitiated: true);
+    expect(calls, isNot(contains('manage:$a')));
+    expect(live, isEmpty);
+
+    owner.reconnectPaused = false;
+    await owner.reconnectSavedDevice('resume');
+    expect(live, isEmpty);
+    await owner.reconnectSavedDevice('phone_mic_sheet', userInitiated: true);
+    expect(calls.where((call) => call == 'manage:$a'), hasLength(1));
+    expect(nativeSavedIntent, isEmpty);
+    expect(owner.connectionFor(a)?.status, DeviceConnectionState.connected);
+  });
+
   test('real service launch is immediate while flag refresh hangs; late kill disarms it', () {
     fakeAsync((async) {
       SharedPreferencesUtil().btDeviceSet(pendant(a));

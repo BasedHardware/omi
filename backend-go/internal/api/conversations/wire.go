@@ -19,7 +19,7 @@ func Render(row Detail) map[string]any {
 		"processing_memory_id", "processing_state", "record_audio_partial", "recording", "recording_pieces",
 		"speaker_resolution", "summary_covers_through", "summary_retryable", "sync_content_revision",
 		"sync_relevance", "tile_state", "title_locked", "user_overview", "v3_derived", "v3_manual_cut_at",
-		"v3_process_pending", "v3_recording_ids", "v3_rewrites",
+		"v3_process_pending", "v3_recording_ids", "v3_rewrites", "v3_title_repeats",
 	} {
 		body[key] = nil
 	}

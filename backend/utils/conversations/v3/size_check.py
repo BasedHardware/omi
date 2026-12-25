@@ -41,6 +41,10 @@ def sizes(uid, row, prior):
     codec, then the settle stamp ``commit_projection`` adds (as configured for ``uid``), measured by Firestore's
     storage-size rules (``staged_sizes``, the same measure as the commit's own guard)."""
     encoded = encode_row(uid, row, prior, allow_offload=False)
+    return _measure(uid, row, prior, encoded)
+
+
+def _measure(uid, row, prior, encoded):
     staged = terminal_settled.stamp(
         prior or {}, dict(encoded), now=datetime.now(timezone.utc), enabled=terminal_settled.serving(uid)
     )
@@ -133,6 +137,30 @@ def prepare(uid, row, prior):
     return result
 
 
+def _compact_inline(uid, row, prior, encoded):
+    """Retry only an otherwise refused inline card. Keep the original protected speaker sidecars."""
+    if (
+        encoded.get('transcript_segments_compressed') is not True
+        or row.get('transcript_parts_present')
+        or prior.get('transcript_parts_present')
+        or transcript_multipart.PRIOR_FIELD in prior
+        or any(item.get('visibility') in ('shared', 'public') for item in (prior, row))
+        or transcript_multipart.has_recurring_links(row)
+    ):
+        return None
+    packed = conversations.compact_inline_transcript(
+        uid, encoded.get('transcript_segments'), encoded.get('data_protection_level', 'standard')
+    )
+    if packed is None:
+        return None
+    candidate = {**encoded, 'transcript_segments': packed}
+    _, field, document = _measure(uid, row, prior, candidate)
+    if not storable(field, document):
+        return None
+    logger.info('event=v3_transcript_size_check outcome=compact_inline doc_bytes=%d', document)
+    return candidate, field, document
+
+
 def check(uid, rows, existing, *, multipart=False):
     """(stretch keys to plan again with main's budget, ids of rows past a hard limit). Every row whose exact bytes are
     storable and keep every speaker placement carries them."""
@@ -164,6 +192,20 @@ def check(uid, rows, existing, *, multipart=False):
             # still use the ordinary readback and fallback below.
             row[CHECKED_ENCODING] = encoded
             continue
+        # Keep normal cuts, published extents and multipart admission unchanged. Only the final
+        # size check may rescue a locked inline row that would otherwise block the owner's queue.
+        if (
+            locked
+            and not multipart
+            and not chosen
+            and kept
+            and not failed
+            and field <= HARD_FIELD_LIMIT
+            and HARD_DOCUMENT_LIMIT < document < HARD_DOCUMENT_LIMIT + field
+        ):
+            smaller = _compact_inline(uid, row, prior, encoded)
+            if smaller is not None:
+                encoded, field, document = smaller
         if chosen and encoded is not None and not failed and storable(field, document):
             if not expected <= (placed(uid, row, encoded) or set()):
                 # The bytes lost a placement the choice expected: the chosen evidence comes off, checked once more.

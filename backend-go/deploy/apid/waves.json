@@ -13,7 +13,7 @@
     "held-manifest": {
       "why": "The held metadata page needs the same account plane, stage and UID limit as the backend. Download and commit remain on Python.",
       "routes": ["GET /v2/sync-local-files/held-audio"],
-      "backendEnv": {"emptyOrUnset": ["CORS_ALLOWED_ORIGINS"], "unset": ["ACCOUNT_CUTOVER_ENFORCEMENT", "DIRECTORY_ROUTING_MODE"]},
+      "backendEnv": {"emptyOrUnset": ["CORS_ALLOWED_ORIGINS"], "modeOff": ["ACCOUNT_CUTOVER_ENFORCEMENT", "DIRECTORY_ROUTING_MODE"]},
       "byHand": ["Verify matching prod batch namespace, Firestore database and Redis UID bucket, the stage index and other Python activity recording routes for replay clients."]
     },
     "developer-cards": {
@@ -33,13 +33,13 @@
     "mcp-hosted": {
       "why": "The native waiter assumes single-plane API key reads without cutover or daily caps. The 30s apid backend timeout excludes explicit wait_seconds, including 50s.",
       "routes": ["GET /v1/mcp/chat/wait", "HEAD /v1/mcp", "HEAD /v1/mcp/sse", "DELETE /v1/mcp", "DELETE /v1/mcp/sse"],
-      "backendEnv": {"unset": ["ACCOUNT_CUTOVER_ENFORCEMENT", "DIRECTORY_ROUTING_MODE", "LADDER_V1_MCP_DAILY_CAPS_ENABLED"]},
-      "byHand": ["Use backend-integration revisions for this check. Confirm identical Firestore and Redis planes, canonical OAuth audience, rate boost, activity markers and wait concurrency headroom before traffic."]
+      "backendEnv": {"modeOff": ["ACCOUNT_CUTOVER_ENFORCEMENT", "DIRECTORY_ROUTING_MODE"], "unset": ["LADDER_V1_MCP_DAILY_CAPS_ENABLED", "RATE_LIMIT_BOOST", "RATE_LIMIT_BOOST_EXEMPT", "RATE_LIMIT_SHADOW_MODE"]},
+      "byHand": ["Use backend-integration revisions for this check. Confirm identical Firestore and Redis planes, canonical OAuth audience, default integration limits, activity markers and wait concurrency headroom before traffic."]
     },
     "mcp-read-post": {
       "why": "Both exact POST routes use native protocol and read dispatch. Python owns admission and execution for entire fallback requests.",
       "routes": ["POST /v1/mcp", "POST /v1/mcp/sse"],
-      "backendEnv": {"secretRefs": ["MEMORY_V3_CURSOR_SECRET"], "sameAsApid": ["OMI_PINECONE_ENABLED"], "off": ["DEMAND_PROCESSING_TOOL_ENABLED"], "unset": ["ACCOUNT_CUTOVER_ENFORCEMENT", "DIRECTORY_ROUTING_MODE", "LADDER_V1_MCP_DAILY_CAPS_ENABLED"]},
+      "backendEnv": {"secretRefs": ["MEMORY_V3_CURSOR_SECRET"], "sameAsApid": ["OMI_PINECONE_ENABLED"], "off": ["DEMAND_PROCESSING_TOOL_ENABLED"], "modeOff": ["ACCOUNT_CUTOVER_ENFORCEMENT", "DIRECTORY_ROUTING_MODE"], "unset": ["LADDER_V1_MCP_DAILY_CAPS_ENABLED", "RATE_LIMIT_BOOST", "RATE_LIMIT_BOOST_EXEMPT", "RATE_LIMIT_SHADOW_MODE"]},
       "byHand": ["Confirm equal audiences, rate boost, memory visibility settings, Typesense and encryption secret references. Confirm matching memory cursor keys, TTLs and index-window settings. Supply the observed apid backend timeout of at least 130 seconds. Verify direct backend-integration ingress still accepts caller credentials and compare fallback counters before increasing weight."]
     },
     "sync-upload": {
@@ -89,9 +89,9 @@
       "byHand": ["Redis: apid's chart host (prod-omi-backend-config REDIS_DB_HOST, port 13151) is the instance Python's backend writes; read one key Python wrote from apid before the first stage."]
     },
     "conversation-list-indexed-reads": {
-      "why": "With OMI_INDEXED_LIST_READS_ENABLED on, Python writes X-Omi-Home-List-Transcript: 1 list pages without unloaded transcripts (routers/conversations.py preserve_unknown); apid writes the capture poll's the same way under its own value and refuses every other compact list (compact_rows). The detail route does not read it. P1 stays at 0 while either transcript-v1 owner variable is set on a serving backend: Python then re-reads each returned row and charges the list budget for it, which Go does not (SCA-9191 lead decision, 2026-12-18).",
+      "why": "With OMI_INDEXED_LIST_READS_ENABLED on, Python writes X-Omi-Home-List-Transcript: 1 list pages without unloaded transcripts (routers/conversations.py preserve_unknown); apid writes the capture poll's the same way under its own value and refuses every other compact list (compact_rows). The detail route does not read it. The exact P1 capture poll returns at most one in_progress row. Percent certification can charge Python one extra hydration read but cannot add completed-only evidence (SCA-9191). Keep the explicit owner fence and reject percent on every broader list.",
       "routes": ["GET /v1/conversations"],
-      "backendEnv": {"unset": ["OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT", "OMI_HOME_LIST_TRANSCRIPT_V1_CERTIFIED_OWNERS"],
+      "backendEnv": {"unset": ["OMI_HOME_LIST_TRANSCRIPT_V1_CERTIFIED_OWNERS"], "reported": ["OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT"],
                      "sameAsApid": ["OMI_INDEXED_LIST_READS_ENABLED"]}
     },
     "usage-quota": {
@@ -179,26 +179,26 @@
         {"unit": "edge", "method": "GET", "pattern": "/v1/jit/knowledge-ledger/mirror-snapshot"},
         {"unit": "edge", "method": "GET", "pattern": "/v1/jit/rollout-decision"},
         {"unit": "edge", "method": "GET", "pattern": "/v1/jit/trigger-snapshot"},
-        {"unit": "edge", "method": "GET", "pattern": "/v1/proactivity/feed", "boostedRateLimit": "proactivity:api"},
+        {"unit": "edge", "method": "GET", "pattern": "/v1/proactivity/feed", "boostedRateLimit": "proactivity:api", "graduated": true},
         {"unit": "edge", "method": "GET", "pattern": "/v1/flags"},
         {"unit": "edge", "method": "GET", "pattern": "/v1/trends"},
         {"unit": "edge", "method": "GET", "pattern": "/v1/frame-requests/temporary/{request_id}/image", "urlPath": "/v1/frame-requests/temporary/*"},
         {"unit": "updates", "method": "GET", "pattern": "/v2/desktop/releases/{release_id}", "urlPath": "/v2/desktop/releases/*"},
         {"unit": "entitlements", "method": "GET", "pattern": "/v1/users/me/paywall"},
-        {"unit": "entitlements", "method": "GET", "pattern": "/v1/users/me/trial"},
+        {"unit": "entitlements", "method": "GET", "pattern": "/v1/users/me/trial", "graduated": true},
         {"unit": "entitlements", "method": "GET", "pattern": "/v1/users/me/llm-usage/top-features"},
-        {"unit": "entitlements", "method": "GET", "pattern": "/v1/users/me/llm-usage/total"},
-        {"unit": "entitlements", "method": "GET", "pattern": "/v1/users/me/usage"},
-        {"unit": "goals", "method": "GET", "pattern": "/v1/goals/all"},
+        {"unit": "entitlements", "method": "GET", "pattern": "/v1/users/me/llm-usage/total", "graduated": true},
+        {"unit": "entitlements", "method": "GET", "pattern": "/v1/users/me/usage", "graduated": true},
+        {"unit": "goals", "method": "GET", "pattern": "/v1/goals/all", "graduated": true},
         {"unit": "goals", "method": "GET", "pattern": "/v1/goals/canonical/list"},
         {"unit": "goals", "method": "GET", "pattern": "/v1/daily-score"},
-        {"unit": "goals", "method": "GET", "pattern": "/v1/scores"},
+        {"unit": "goals", "method": "GET", "pattern": "/v1/scores", "graduated": true},
         {"unit": "staged-tasks", "method": "GET", "pattern": "/v1/candidates/control"},
-        {"unit": "users", "method": "GET", "pattern": "/v1/users/profile"},
-        {"unit": "users", "method": "GET", "pattern": "/v1/users/available-languages"},
+        {"unit": "users", "method": "GET", "pattern": "/v1/users/profile", "graduated": true},
+        {"unit": "users", "method": "GET", "pattern": "/v1/users/available-languages", "graduated": true},
         {"unit": "action-items", "method": "GET", "pattern": "/v1/action-items/shared/{token}", "urlPath": "/v1/action-items/shared/*"},
         {"unit": "user-content", "method": "GET", "pattern": "/v1/daily-summaries/{summary_id}/shared", "urlPath": "/v1/daily-summaries/*"},
-        {"unit": "telemetry", "method": "GET", "pattern": "/v1/announcements/changelogs"},
+        {"unit": "telemetry", "method": "GET", "pattern": "/v1/announcements/changelogs", "graduated": true},
         {"unit": "telemetry", "method": "GET", "pattern": "/v1/announcements/features"},
         {"unit": "telemetry", "method": "GET", "pattern": "/v1/announcements/general"},
         {"unit": "telemetry", "method": "GET", "pattern": "/v1/announcements/all"}
@@ -226,8 +226,8 @@
         "datastore.databases.get on projects/based-hardware/databases/omi-uc1 (apidFirestoreGet, added 2026-12-15T03:25Z: tenant reads run in a Firestore transaction)"
       ],
       "routes": [
-        {"unit": "review", "method": "GET", "pattern": "/v1/entities", "boostedRateLimit": "review:read"},
-        {"unit": "review", "method": "GET", "pattern": "/v1/review/changes", "boostedRateLimit": "review:read"},
+        {"unit": "review", "method": "GET", "pattern": "/v1/entities", "boostedRateLimit": "review:read", "graduated": true},
+        {"unit": "review", "method": "GET", "pattern": "/v1/review/changes", "boostedRateLimit": "review:read", "graduated": true},
         {"unit": "chat-sessions", "method": "GET", "pattern": "/v1/users/stats/chat-messages"}
       ]
     },
@@ -291,7 +291,7 @@
         "apid-reader-grants.sql applied to that user as workerd_migrator, 2026-12-15T01:18Z (approved by David, anx event:ev-f651242d0ac191f997d3; omi-workspace data/run-2026-12-15-apid-reader-role)"
       ],
       "routes": [
-        {"unit": "synchttp-receipts-wait", "method": "POST", "pattern": "/v2/sync-local-files/receipts/wait"}
+        {"unit": "synchttp-receipts-wait", "method": "POST", "pattern": "/v2/sync-local-files/receipts/wait", "graduated": true}
       ]
     },
     {
@@ -488,15 +488,15 @@
       ],
       "iam": ["datastore.entities.list on projects/based-hardware/databases/omi-uc1", "datastore.databases.get on projects/based-hardware/databases/omi-uc1 (apidFirestoreGet, added 2026-12-15T03:25Z: tenant reads run in a Firestore transaction)", "roles/cloudsql.instanceUser on prod-jobs, condition prod-jobs-only (applied 2026-12-15T01:18Z, same record)", "IAM database user apid-runtime@based-hardware.iam on prod-jobs (created 2026-12-15T01:18Z, same record)", "apid-reader-grants.sql applied to that user as workerd_migrator, 2026-12-15T01:18Z (approved by David, anx event:ev-f651242d0ac191f997d3; omi-workspace data/run-2026-12-15-apid-reader-role)"],
       "routes": [
-        {"unit": "users", "method": "GET", "pattern": "/v1/users/assistant-settings"},
-        {"unit": "users", "method": "GET", "pattern": "/v1/users/language"},
+        {"unit": "users", "method": "GET", "pattern": "/v1/users/assistant-settings", "graduated": true},
+        {"unit": "users", "method": "GET", "pattern": "/v1/users/language", "graduated": true},
         {"unit": "users", "method": "GET", "pattern": "/v1/users/location-context-consent"},
         {"unit": "users", "method": "GET", "pattern": "/v1/users/private-cloud-sync"},
-        {"unit": "users", "method": "GET", "pattern": "/v1/users/store-recording-permission"},
-        {"unit": "users", "method": "GET", "pattern": "/v1/users/training-data-opt-in"},
-        {"unit": "users", "method": "GET", "pattern": "/v1/users/transcription-preferences"},
+        {"unit": "users", "method": "GET", "pattern": "/v1/users/store-recording-permission", "graduated": true},
+        {"unit": "users", "method": "GET", "pattern": "/v1/users/training-data-opt-in", "graduated": true},
+        {"unit": "users", "method": "GET", "pattern": "/v1/users/transcription-preferences", "graduated": true},
         {"unit": "entitlements", "method": "GET", "pattern": "/v1/users/me/llm-usage"},
-        {"unit": "staged-tasks", "method": "GET", "pattern": "/v1/candidates"},
+        {"unit": "staged-tasks", "method": "GET", "pattern": "/v1/candidates", "graduated": true},
         {"unit": "staged-tasks", "method": "GET", "pattern": "/v1/candidates/{candidate_id}"},
         {"unit": "staged-tasks", "method": "GET", "pattern": "/v1/staged-tasks"},
         {"unit": "goals", "method": "GET", "pattern": "/v1/goals"},
@@ -594,6 +594,8 @@
       "env": [
         {"name": "ADMIN_KEY_AUTH_ENABLED", "value": "true"},
         {"name": "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD", "value": "1683"},
+        {"name": "OMI_DESKTOP_SPARKLE_BRIDGE_BUILD", "value": "12594"},
+        {"name": "OMI_DESKTOP_SPARKLE_BRIDGE_TAG", "value": "v0.12.594+12594-macos"},
         {"name": "REVIEW_SURFACE_MODE", "value": "on"},
         {"name": "APID_DATABASE_URL", "value": "postgres://apid-runtime%40based-hardware.iam@172.25.29.2:5432/workerd?sslmode=require"},
         {"name": "APID_DATABASE_IAM_AUTH", "value": "true"},
@@ -652,7 +654,7 @@
     {
       "name": "mcp-hosted",
       "incumbentBackendService": "prod-omi-backend-integration",
-      "dailyRequests": {"count": 0, "successes": 0, "throttled": 0, "source": "Unmeasured. Retain the low-traffic gate until sized from backend-integration."},
+      "dailyRequests": {"count": 69077, "successes": 741, "throttled": 0, "source": "Cloud Run BigQuery backend-integration api.omi.me 2026-12-20T06:40Z to 2026-12-21T06:40Z. GET, HEAD and DELETE on /v1/mcp and /v1/mcp/sse only. Excludes all chat waits because explicit wait_seconds stays on Python."},
       "slo": {"maxP99Ms": 25000, "maxPodRestarts": 0, "maxMemoryRatio": 0.8},
       "allowlist": ["desktop", "updates", "edge", "entitlements", "goals", "insights", "staged-tasks", "users", "action-items", "user-content", "telemetry", "review", "chat-sessions", "conversations", "synchttp-receipts-wait", "synchttp-status-poll", "user-migration", "folders", "memories", "synchttp-upload", "mcp-hosted"],
       "secretEnv": [
@@ -666,6 +668,8 @@
         {"name": "APID_MCP_FALLBACK_ORIGIN", "value": "https://backend-integration-hhibjajaja-uc.a.run.app"},
         {"name": "ADMIN_KEY_AUTH_ENABLED", "value": "true"},
         {"name": "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD", "value": "1683"},
+        {"name": "OMI_DESKTOP_SPARKLE_BRIDGE_BUILD", "value": "12594"},
+        {"name": "OMI_DESKTOP_SPARKLE_BRIDGE_TAG", "value": "v0.12.594+12594-macos"},
         {"name": "REVIEW_SURFACE_MODE", "value": "on"},
         {"name": "APID_DATABASE_URL", "value": "postgres://apid-runtime%40based-hardware.iam@172.25.29.2:5432/workerd?sslmode=require"},
         {"name": "APID_DATABASE_IAM_AUTH", "value": "true"},
@@ -696,7 +700,7 @@
       ],
       "iam": [],
       "routes": [
-        {"unit": "mcp-hosted", "method": "GET", "pattern": "/v1/mcp/chat/wait", "boostedRateLimit": "mcp:read"},
+        {"unit": "mcp-hosted", "method": "GET", "pattern": "/v1/mcp/chat/wait"},
         {"unit": "mcp-hosted", "method": "GET", "pattern": "/v1/mcp"},
         {"unit": "mcp-hosted", "method": "HEAD", "pattern": "/v1/mcp"},
         {"unit": "mcp-hosted", "method": "DELETE", "pattern": "/v1/mcp"},
@@ -724,6 +728,8 @@
         {"name": "APID_MCP_FALLBACK_ORIGIN", "value": "https://backend-integration-hhibjajaja-uc.a.run.app"},
         {"name": "ADMIN_KEY_AUTH_ENABLED", "value": "true"},
         {"name": "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD", "value": "1683"},
+        {"name": "OMI_DESKTOP_SPARKLE_BRIDGE_BUILD", "value": "12594"},
+        {"name": "OMI_DESKTOP_SPARKLE_BRIDGE_TAG", "value": "v0.12.594+12594-macos"},
         {"name": "REVIEW_SURFACE_MODE", "value": "on"},
         {"name": "APID_DATABASE_URL", "value": "postgres://apid-runtime%40based-hardware.iam@172.25.29.2:5432/workerd?sslmode=require"},
         {"name": "APID_DATABASE_IAM_AUTH", "value": "true"},
@@ -760,7 +766,7 @@
     {
       "name": "mcp-read-post",
       "incumbentBackendService": "prod-omi-backend-integration",
-      "dailyRequests": {"count": 0, "successes": 0, "throttled": 0, "source": "POST success and throttle counts are unmeasured. Keep both POST paths on the incumbent at weight zero until sized."},
+      "dailyRequests": {"count": 673997, "successes": 650608, "throttled": 0, "source": "Cloud Run BigQuery backend-integration api.omi.me 2026-12-20T06:40Z to 2026-12-21T06:40Z. Exact POST /v1/mcp and /v1/mcp/sse including Python fallback. Sizes LB observations, not native executions."},
       "slo": {"maxP99Ms": 25000, "maxPodRestarts": 0, "maxMemoryRatio": 0.8},
       "allowlist": ["desktop", "updates", "edge", "entitlements", "goals", "insights", "staged-tasks", "users", "action-items", "user-content", "telemetry", "review", "chat-sessions", "conversations", "synchttp-receipts-wait", "synchttp-status-poll", "user-migration", "folders", "memories", "synchttp-upload", "mcp-hosted", "synchttp-held-manifest"],
       "secretEnv": [
@@ -775,6 +781,8 @@
         {"name": "APID_MCP_FALLBACK_ORIGIN", "value": "https://backend-integration-hhibjajaja-uc.a.run.app"},
         {"name": "ADMIN_KEY_AUTH_ENABLED", "value": "true"},
         {"name": "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD", "value": "1683"},
+        {"name": "OMI_DESKTOP_SPARKLE_BRIDGE_BUILD", "value": "12594"},
+        {"name": "OMI_DESKTOP_SPARKLE_BRIDGE_TAG", "value": "v0.12.594+12594-macos"},
         {"name": "REVIEW_SURFACE_MODE", "value": "on"},
         {"name": "APID_DATABASE_URL", "value": "postgres://apid-runtime%40based-hardware.iam@172.25.29.2:5432/workerd?sslmode=require"},
         {"name": "APID_DATABASE_IAM_AUTH", "value": "true"},
@@ -805,7 +813,7 @@
       ],
       "iam": [],
       "routes": [
-        {"unit": "mcp-hosted", "method": "POST", "pattern": "/v1/mcp", "boostedRateLimit": "mcp:sse"},
+        {"unit": "mcp-hosted", "method": "POST", "pattern": "/v1/mcp"},
         {"unit": "mcp-hosted", "method": "POST", "pattern": "/v1/mcp/sse"}
       ]
     },
@@ -826,6 +834,8 @@
         {"name": "APID_MCP_FALLBACK_ORIGIN", "value": "https://backend-integration-hhibjajaja-uc.a.run.app"},
         {"name": "ADMIN_KEY_AUTH_ENABLED", "value": "true"},
         {"name": "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD", "value": "1683"},
+        {"name": "OMI_DESKTOP_SPARKLE_BRIDGE_BUILD", "value": "12594"},
+        {"name": "OMI_DESKTOP_SPARKLE_BRIDGE_TAG", "value": "v0.12.594+12594-macos"},
         {"name": "REVIEW_SURFACE_MODE", "value": "on"},
         {"name": "APID_DATABASE_URL", "value": "postgres://apid-runtime%40based-hardware.iam@172.25.29.2:5432/workerd?sslmode=require"},
         {"name": "APID_DATABASE_IAM_AUTH", "value": "true"},

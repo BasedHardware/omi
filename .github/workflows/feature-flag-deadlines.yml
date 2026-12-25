@@ -43,3 +43,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CHECK_STATUS: ${{ steps.scan.outputs.status }}
         run: python scripts/report_feature_flag_deadlines.py "$RUNNER_TEMP/flag-check.txt" "$GITHUB_REPOSITORY" "$CHECK_STATUS"
+      # Publish the report first, then fail even for rows untouched since their deadline.
+      - name: Enforce shadow and partial rollout deadlines
+        if: ${{ !cancelled() }}
+        run: python scripts/check_feature_flag_registry.py --audit-expiry

@@ -120,19 +120,32 @@ class TranscriptionRetryService: @unchecked Sendable {
   /// is left alone so a stop or rotation still finishing its row is never raced.
   static let abandonedRecordingInactivityWindow: TimeInterval = 10 * 60
 
+  @MainActor
   func recoverAbandonedRecordingSessions(
-    activeSessionId: Int64?,
-    createdOnOrAfter: Date,
+    activeSessionId: Int64? = nil,
+    createdOnOrAfter: Date? = nil,
     now: Date = Date()
   ) async throws {
+    // Snapshot both sides of the stop handoff in one actor turn. Keep this
+    // snapshot through the sweep even if the drain finishes during the query.
+    let active = activeSessionId ?? AppState.current?.currentSessionId
+    var protected = AppState.pendingCaptureStops
+    if active == nil, let unbound = AppState.current?.captureAttempt?.attemptId {
+      protected.insert(unbound)
+    }
     let abandoned = try await TranscriptionStorage.shared.getAbandonedRecordingSessions(
-      excluding: activeSessionId,
-      createdOnOrAfter: createdOnOrAfter,
+      excluding: active,
+      createdOnOrAfter: createdOnOrAfter ?? CaptureLaunchContext.launchedAt,
       inactiveSince: now.addingTimeInterval(-Self.abandonedRecordingInactivityWindow)
     )
     guard !abandoned.isEmpty else { return }
     log("TranscriptionRetryService: Found \(abandoned.count) abandoned recording sessions")
     for session in abandoned {
+      if let attempt = session.captureAttemptId,
+        protected.contains(attempt) || AppState.pendingCaptureStops.contains(attempt)
+      {
+        continue
+      }
       do {
         try await recoverUnfinishedRecordingSession(session, label: "abandoned")
       } catch {
@@ -169,10 +182,7 @@ class TranscriptionRetryService: @unchecked Sendable {
         isPausedForDBErrors = false
         start()
       }
-      let (activeSessionId, launchedAt) = await MainActor.run {
-        (AppState.current?.currentSessionId, CaptureLaunchContext.launchedAt)
-      }
-      try await recoverAbandonedRecordingSessions(activeSessionId: activeSessionId, createdOnOrAfter: launchedAt)
+      try await recoverAbandonedRecordingSessions()
       await ConversationFinalizationService.shared.recoverPendingFinalizations()
 
     } catch {

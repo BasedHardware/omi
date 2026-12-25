@@ -4,6 +4,7 @@
   "host": "api.omi.me",
   "method": "GET",
   "path": "/v2/desktop/update-policy",
+  "graduated": true,
   "incumbentBackendService": "custom-domains-api-omi-me-backend-49a4-be",
   "canaryBackendService": "custom-domains-api-omi-me-apid-49a4-be",
   "stages": [0, 1, 10, 50, 100],

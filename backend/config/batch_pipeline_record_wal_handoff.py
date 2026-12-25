@@ -27,6 +27,14 @@ def live_receipt_overlap_enabled() -> bool:
     return os.getenv('BATCH_IOS_LIVE_RECEIPT_OVERLAP_ENABLED', '').strip().lower() in {'1', 'true', 'on', 'yes'}
 
 
+def device_shadow_enabled() -> bool:
+    """Count what the server already holds of uploads refused only for a changed device id (SCA-9435). ``ops_kill``.
+
+    Read-only: the 409 and the phone's copy stay either way.
+    """
+    return os.getenv('RECORD_WAL_DEVICE_SHADOW_ENABLED', 'true').strip().lower() not in _OFF
+
+
 def pending_limits():
     """Zero closes admission; malformed limits fail closed before any object write."""
     return {

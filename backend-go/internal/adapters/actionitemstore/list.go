@@ -10,7 +10,6 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
-	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 // Budget is the unit's list read budget.
@@ -231,7 +230,7 @@ func (r bucketReader) scan(completed *bool, maxDocs int) ([]rules.Row, error) {
 
 // MCPHidden also applies to sync pages, where visible soft tombstones are retained.
 func MCPHidden(row map[string]any) bool {
-	return playback.Quarantined(row) || row["hidden"] == true || row["suppressed"] == true
+	return rules.Fields(row).Hidden()
 }
 
 // itemScan describes one bounded, paged scan of an owner's action items.

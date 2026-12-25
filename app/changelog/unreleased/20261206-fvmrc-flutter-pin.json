@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Developer toolchain only: app/.fvmrc pins Flutter 3.44.5 for fvm-aware scripts and commit hooks. No shipped app behavior changes."
+}

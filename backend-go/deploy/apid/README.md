@@ -158,24 +158,34 @@ The gate uses this count for preflights. Plain OPTIONS reaching the router
 must return 405. The arm-wide request, 5xx and latency measurements still
 include preflights.
 
-At 100% the incumbent arm is empty, so the observation carries `baseline`: the
-incumbent's 5xx count, requests and p99 from the last 50% window. Without one,
-relative checks cannot run and the gate HOLDs; absolute limits still roll back.
+At 100% the incumbent arm holds at most a few leftover requests, so the gate compares against
+`baseline`, carried in the observation: the incumbent's 5xx count, requests and p99 from the last
+50% window. Without one and with an empty incumbent arm, relative checks cannot run and the gate
+HOLDs; absolute limits still roll back.
 `ADVANCE` names the next stage, `SERVING` means 100% passed. Any breach returns
 `ROLLBACK` to weight 0, even on thin data. The inverse from any stage is
 `plan --to-weight 0`, which removes the rule so requests fall back to `backend`
 at once. The planner verifies that destination at every stage.
 `canary.enabled=false` afterwards removes the NEG endpoints.
 
-### Python handler deletion readiness
+### Graduated routes
 
-Once 100% has run 2 h clean (`ruling: R-20261215-01`; the gate's own window and request
-minimum are the physics clock, and the inverse stays one map write until the deletion merges),
-delete `get_desktop_update_policy_endpoint` (`@router.get("/v2/desktop/update-policy")`)
-in `backend/routers/updates.py`, with its `DesktopUpdatePolicyResponse` model
-and tests in `backend/tests/unit/test_desktop_updates.py`. Keep
-`database/desktop_update_policy.py` while other callers use it. Until then the
-Python handler is the inverse and must stay deployable.
+A graduated route's Python handler is deleted, so apid is its only backend
+(`ruling: R-20261222-01`). `waves.json` marks each one `"graduated": true`; `canary.json`
+marks update-policy. A route graduates in the PR that deletes its handler, after 100% has run
+2 h clean (`ruling: R-20261215-01`).
+
+- There is no inverse to Python. `wave_plan.py plan` and `canary.py plan` refuse
+  `--to-weight` below 100 for a graduated route and for a wave that holds one. Roll back apid
+  (the previous image), or revert the deletion and deploy `backend` before moving the map.
+- A wave is one URL-map rule, so waves 2B, 2C and 2E also lose the planner inverse for
+  their other routes until the graduated ones have a rule of their own. A `gate` `ROLLBACK`
+  on those waves cannot be planned.
+- `wave_plan.py restore` (back to the pre-conversion map) refuses a saved map that would send
+  a graduated route to a Python that no longer serves it.
+- Their app-client contract lives in `backend/scripts/openapi_go_app_client.json`. A contract
+  change is made there and in Go.
+- Dev runs no apid: these routes answer 404 or 405 there and on a local Python backend.
 
 ## Domain-unit waves
 
@@ -382,7 +392,8 @@ an `error`. `done.json` keeps the final operation for evidence.
    `python3 wave_plan.py restore before.json live.json > rollback.json`. The rollback is the live
    map with only `api-omi-me` and the api.omi.me tests put back from `before.json`, so later
    changes to other hosts survive. It drops the output-only fields and keeps the live fingerprint.
-   It refuses if the hosts that select `api-omi-me` differ between the two maps. Then run one call:
+   It refuses if the hosts that select `api-omi-me` differ between the two maps, or if the saved
+   map would send a graduated route back to Python. Then run one call:
    `write_map PUT rollback.json`; on a 412, read `live.json` again and rebuild. Route
    rules carry no state, so nothing is lost. A wave staged after the conversion is rolled back
    with it; plan such waves to 0 first if their traffic must stop in a known order.
@@ -543,12 +554,12 @@ BigQuery sink, same window). Each URL goes through (i) the wave's rule, simulate
 
 - **Indexed list reads (SCA-7207, #28953) no longer hold P1 or P2** (SCA-9191, 2026-12-18). Go
   writes the capture poll's compact page under `OMI_INDEXED_LIST_READS_ENABLED`, so P1 follows
-  `backend`'s value (`sameAsApid`) and P2 does not read it. P1 stays at 0 while either
-  `OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT` or `OMI_HOME_LIST_TRANSCRIPT_V1_CERTIFIED_OWNERS` is set
+  `backend`'s value (`sameAsApid`) and P2 does not read it. P1 stays at 0 while
+  `OMI_HOME_LIST_TRANSCRIPT_V1_CERTIFIED_OWNERS` is set
   on a serving `backend` revision (see the plan's refusals below).
 - **Go's P1 shape decision**, on lane/apid-conv-home (#28710):
   - `list.go` `decodeList` refuses `query_invalid` and `date_offset`, and `queryValue` reads the last value of a repeated parameter.
-  - `adapters/conversationviews/capture.go` `listPage` refuses `CursorPartial`, which P1's levers hold off. With `OMI_INDEXED_LIST_READS_ENABLED` on, it writes the capture poll's `X-Omi-Home-List-Transcript: 1` page as Python's `preserve_unknown` page does (`convwire.EncodeCompactList`: an unlocked row without `transcript_segments` omits it and `transcript_segments_compressed`, floats as `json.dumps` writes them) and refuses every other compact list (`compact_rows`). Recorded-Python corpus: `conversations-read-capture-compact-*`. The capture poll's `in_progress` rows can carry no `home_list_transcript_evidence`, so the owner percent (SCA-7207 step 2b) leaves its body unchanged; for a certified owner Python re-reads each returned row in full, charging the 25,000-document budget one more document per row (at most 1 on the poll), which Go does not: `conversations-read-capture-compact-certified-*` record that path (same body, Go reads fewer documents), and P1 stays held while either transcript-v1 owner variable is set.
+  - `adapters/conversationviews/capture.go` `listPage` refuses `CursorPartial`, which P1's levers hold off. With `OMI_INDEXED_LIST_READS_ENABLED` on, it writes the capture poll's `X-Omi-Home-List-Transcript: 1` page as Python's `preserve_unknown` page does (`convwire.EncodeCompactList`: an unlocked row without `transcript_segments` omits it and `transcript_segments_compressed`, floats as `json.dumps` writes them) and refuses every other compact list (`compact_rows`). Recorded-Python corpus: `conversations-read-capture-compact-*`. The capture poll's `in_progress` rows can carry no `home_list_transcript_evidence`, so the owner percent (SCA-7207 step 2b) leaves its body unchanged; for a certified owner Python re-reads each returned row in full, charging the 25,000-document budget one more document per row (at most 1 on the poll), which Go does not: `conversations-read-capture-compact-certified-*` record that path (same body, Go reads fewer documents), and the 25% replay in `test_capture_percent.py` checks the same owner at 0 and 25 against the Go corpus.
   - `readmodel/pagefill/pagefill.go:185-186` refuses `offset > 0`.
 - **Go's P2 shape decision at replay time:** `api/conversations/unit.go` `detailShape` serves only `status_poll` once and equal to `1`, with neither `include_translations` nor `translation_cursor`.
 - **P1 takes `offset` exact `0`, not a guard.** The app's capture poll always sends
@@ -732,12 +743,25 @@ wait pool headroom. The explicit `wait_seconds` guard keeps waits up to 50 secon
 backend-integration while the apid backend timeout is 30 seconds. Returning this wave
 to zero sends all seven routes back independently of the POST wave.
 
+Both MCP waves require explicit `off` for account cutover and directory routing,
+as does held-manifest. The integration revisions leave all three rate overrides
+unset. Keep `mcp:read` at 300/hour and `mcp:sse` at 2000/hour across the split.
+The main backend's 100x boost does not apply to these integration counters.
+Require a binary with this limit change before either MCP wave. Return both waves
+to zero before restoring an older binary. The allowlist alone cannot prove its limits.
+Hosted sizing uses a lower bound of 69,077 requests because the source aggregate
+does not distinguish explicit waits. Even all 13,740 waits would add fewer than
+one expected half-window sample at 10% after success sampling.
+
 The separate `mcp-read-post` wave matches POST on exactly `/v1/mcp` and
 `/v1/mcp/sse` at weight zero. Clients need no routing headers. The bounded
 JSON body selects the destination before admission. Go serves discovery and
-18 reads. Python handles any request containing another tool, an unknown
-method, or a search that needs vectors. A batch always has one owner for
-authentication, revocation, rate limits, activity and execution.
+16 reads. Python handles any request containing another tool, an unknown
+method, `search_conversations`, `search_memories`, or a search that needs vectors.
+`OMI_GO_MCP_SEARCH_FORWARD=false` returns those two searches to Go, which sorts
+newest first and loses Python's relevance ranking. Use it only when Python search
+is failing. A batch always has one owner for authentication, revocation, rate limits,
+activity and execution.
 
 The chart and binary require `APID_MCP_FALLBACK_ORIGIN` to match the pinned
 HTTPS origin of backend-integration. A fresh direct connection avoids the
@@ -859,7 +883,8 @@ the next stage only when every remaining hold reason is an accepted unobserved r
 result echoes `accepted_unobserved` so the stage receipt records them. There is no threshold and
 no automatic acceptance: the lead decides at stage time from the incumbent counts. No flag
 overrides a 5xx, latency, method, parity or pod breach; each returns `ROLLBACK` to 0, and the
-inverse from any stage is `plan --to-weight 0`.
+inverse from any stage is `plan --to-weight 0`, except for a wave that holds
+[graduated routes](#graduated-routes).
 
 **Pod replacement (SCA-9167).** The gate holds with `pods-replaced:<names>` when any apid pod
 was created after the window started: a pod swapped on the same revision shows in neither
@@ -1015,10 +1040,9 @@ write_map() {
    - `OMI_INDEXED_LIST_READS_ENABLED` on `backend` differing from apid's chart value, for the list
      route only (`conversation-list-indexed-reads`; P1). The detail route does not read it. Chart
      env carries `true` from P1 on: roll apid after `backend` serves the flag (#28953), then plan P1;
-   - set on `backend` while P1 serves: `OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT`,
-     `OMI_HOME_LIST_TRANSCRIPT_V1_CERTIFIED_OWNERS` (list route only; P2 and D1 do not read them).
-     With either set, Python re-reads each returned row and charges the list budget for it, which Go
-     does not, so P1 stays at 0 until both are unset (SCA-9191, 2026-12-18);
+   - `OMI_HOME_LIST_TRANSCRIPT_V1_CERTIFIED_OWNERS` set on `backend` while P1 serves.
+     `OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT` is reported for the exact in-progress capture
+     poll (limit 1, offset 0) and blocks broader list shapes. P2 and D1 ignore both.
    - set on `backend` while Go assumes it unset:
      `OMI_LIST_READ_MAX_DOCUMENTS`, `OMI_LIST_READ_BUDGET_SECONDS` (the capture poll's equivalence
      needs both unset), `CONVERSATIONS_V3_HOLDOUT`, `CONVERSATIONS_V3_UID_ALLOWLIST`,

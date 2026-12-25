@@ -17,6 +17,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences_quarantine.dart';
+import 'package:omi/backend/recording_park_preferences.dart';
 import 'package:omi/backend/schema/app.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
@@ -28,6 +29,7 @@ import 'package:omi/models/stt_provider.dart';
 import 'package:omi/services/capture/capture_policy.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart' show DeviceConnectionFactory;
 import 'package:omi/services/devices/discovery/device_locator.dart' show TransportKind;
+import 'package:omi/services/experiments/pendant_absence.dart';
 import 'package:omi/services/wals/legacy_pause_filter.dart';
 import 'package:omi/services/wals/wal_coverage_waits.dart' show WalCoverageFileStore;
 import 'package:omi/utils/logger.dart';
@@ -124,8 +126,10 @@ class SharedPreferencesUtil {
 
   SharedPreferencesUtil._internal();
 
-  String get deviceIdHash => getString('deviceIdHash');
-  set deviceIdHash(String value) => _preferences?.setString('deviceIdHash', value);
+  /// Written only by `PlatformManager.loadDeviceIdHash`; the native uploaders read this key too.
+  static const String deviceIdHashKey = 'deviceIdHash';
+  static const String deviceIdHashPinnedKey = 'deviceIdHashPinned';
+  String get deviceIdHash => getString(deviceIdHashKey);
 
   static const String appearanceModeKey = 'appearanceMode';
   static const String appearanceDefaultMigrationKey = 'appearanceDefaultMigration';
@@ -146,6 +150,7 @@ class SharedPreferencesUtil {
     _appsListRevision++;
     if (!PhysicalQualification.enabled) await _quarantineBootSettings();
     await _migrateAppearanceDefault();
+    await _migratePendantReconnectNudgeCap(_preferences!);
     _mirrorNativeAuthToken = mirrorNativeAuthToken ?? Platform.isAndroid;
     await _loadCapturePolicy();
     await _reconcileNativeCapturePolicy();
@@ -222,7 +227,7 @@ class SharedPreferencesUtil {
     final expected = <String, bool Function(Object)>{
       'authToken': (value) => value is String,
       _authTokenMigratedPrefsKey: (value) => value is bool,
-      'deviceIdHash': (value) => value is String,
+      deviceIdHashKey: (value) => value is String,
       appearanceModeKey: (value) => value is String,
       'onboardingCompleted': (value) => value is bool,
       'uid': (value) => value is String,
@@ -809,6 +814,7 @@ class SharedPreferencesUtil {
     if (id.isEmpty) return;
     bool matches(BtDevice device) => device.id.toUpperCase() == id.toUpperCase();
     // Read the list first: an install from before the list existed has only the active entry.
+    if (uid.isNotEmpty) unawaited(remove(_offlineKey(id)));
     final remaining = btDevices.where((device) => !matches(device)).toList();
     if (matches(btDevice)) {
       final removal = _preferences?.remove('btDevice');
@@ -891,8 +897,8 @@ class SharedPreferencesUtil {
 
   // Double tap behavior: 0 = end conversation (default), 1 = pause/mute, 2 = star ongoing conversation
   int get doubleTapAction => getInt('doubleTapAction');
-
-  set doubleTapAction(int value) => saveInt('doubleTapAction', value);
+  set doubleTapAction(int value) => unawaited(saveDoubleTapAction(value));
+  Future<bool> saveDoubleTapAction(int value) => saveInt('doubleTapAction', value);
 
   // Keep backward compatibility
   bool get doubleTapPausesMuting => doubleTapAction == 1;
@@ -948,6 +954,57 @@ class SharedPreferencesUtil {
   int get lastSyncAlertTimestamp => getInt('lastSyncAlertTimestamp', defaultValue: 0);
 
   set lastSyncAlertTimestamp(int value) => saveInt('lastSyncAlertTimestamp', value);
+
+  // An open link has no offline interval. After a process death with a live
+  // link, start counting at the first observed absence, never at link start.
+  String _offlineKey(String id) => 'pendant_offline_since:${_pairedReceipt(id, uid)}';
+
+  int get pendantOfflineSince {
+    final saved = savedDeviceOwnership;
+    if (saved == null || saved.paired != true) return 0;
+    return getInt(_offlineKey(saved.id));
+  }
+
+  void recordPendantLink(BtDevice device, {DateTime? disconnectedAt}) {
+    if (uid.isEmpty || !PendantAbsence.isPendant(device)) return;
+    final key = _offlineKey(device.id);
+    if (disconnectedAt == null) {
+      if (getInt(key) != 0) unawaited(remove(key));
+    } else if (getInt(key) == 0) {
+      unawaited(saveInt(key, disconnectedAt.millisecondsSinceEpoch));
+    }
+  }
+
+  static const _pendantReconnectNudgeLastShownKey = 'pendant_reconnect_nudge_last_shown_at';
+
+  int get pendantReconnectNudgeLastShownAt => getInt(_pendantReconnectNudgeLastShownKey);
+
+  set pendantReconnectNudgeLastShownAt(int value) => unawaited(saveInt(_pendantReconnectNudgeLastShownKey, value));
+
+  static Future<void> _migratePendantReconnectNudgeCap(SharedPreferences prefs) async {
+    if (prefs.containsKey(_pendantReconnectNudgeLastShownKey)) return;
+    var latest = 0;
+    for (final key in prefs.getKeys().where((key) => key.startsWith('$_pendantReconnectNudgeLastShownKey:'))) {
+      final value = prefs.get(key);
+      if (value is int && value > latest) latest = value;
+    }
+    if (latest > 0) await prefs.setInt(_pendantReconnectNudgeLastShownKey, latest);
+  }
+
+  int get pendantReconnectNudgeLastEnrolledAt =>
+      uid.isEmpty ? 0 : getInt(_userScopedKey('pendant_reconnect_nudge_last_enrolled_at', uid));
+
+  set pendantReconnectNudgeLastEnrolledAt(int value) {
+    if (uid.isNotEmpty) unawaited(saveInt(_userScopedKey('pendant_reconnect_nudge_last_enrolled_at', uid), value));
+  }
+
+  // Shared with SCA-4815's drop-off question. Both surfaces check and claim
+  // this same local calendar day (yyyy-MM-dd) when showing, in one sync turn.
+  static const _pendantDropoffSurfaceLastDayKey = 'pendant_dropoff_surface_last_day';
+
+  String get pendantDropoffSurfaceLastDay => getString(_pendantDropoffSurfaceLastDayKey);
+
+  set pendantDropoffSurfaceLastDay(String value) => unawaited(saveString(_pendantDropoffSurfaceLastDayKey, value));
 
   // Per-provider config storage
   CustomSttConfig? getConfigForProvider(SttProvider provider) {
@@ -1320,6 +1377,12 @@ class SharedPreferencesUtil {
   int get enabledAppsIntegrationsCount =>
       appsList.where((element) => element.enabled && element.worksExternally()).length;
 
+  // An opt-out made before the cloud warning, or on a phone-only row, must not hide it.
+  bool get showCloudConversationDeleteConfirmation =>
+      getBool('showCloudConversationDeleteConfirmation', defaultValue: true);
+
+  set showCloudConversationDeleteConfirmation(bool value) => saveBool('showCloudConversationDeleteConfirmation', value);
+
   bool get showConversationDeleteConfirmation {
     if (!getBool('conversationDeleteCascadeMigrated')) {
       saveBool('conversationDeleteCascadeMigrated', true);
@@ -1433,6 +1496,9 @@ class SharedPreferencesUtil {
   static final _confirmedConversationDeletes = <String>{};
 
   int get conversationCacheSession => _conversationCacheReadSession;
+
+  /// Invalidates queued work even on a rapid sign-out and sign-in to the same uid.
+  int get accountSession => _conversationCacheReadSession;
 
   /// Equal (`==`) between two reads only if [cachedConversations] would return the same rows: every
   /// write stores a new list object, the counters cover clear and init, and the owner's persisted
@@ -1840,15 +1906,21 @@ class SharedPreferencesUtil {
   /// Clears persisted user identity and server-backed display caches while
   /// preserving device, onboarding, permissions, and offline recording state.
   void clearUserDisplayCache() {
-    _conversationCacheReadSession++;
     final ownerUid = uid;
-    if (ownerUid.isNotEmpty) _scopeLegacyUserData(ownerUid);
     authToken = '';
     tokenExpirationTime = 0;
     uid = '';
     email = '';
     givenName = '';
     familyName = '';
+    clearAccountDisplayData(ownerUid);
+  }
+
+  /// A direct account switch may already have installed the new credentials.
+  /// Drop the previous account's display data without touching those credentials.
+  void clearAccountDisplayData(String ownerUid) {
+    _scopeLegacyUserData(ownerUid);
+    _conversationCacheReadSession++;
     cachedConversations = <ServerConversation>[];
     cachedMessages = <ServerMessage>[];
     cachedPeople = <Person>[];
@@ -2028,6 +2100,7 @@ class SharedPreferencesUtil {
 
   Future<bool> remove(String key) async {
     if (key == 'appsList' || key == 'uid') _appsListRevision++;
+    if (key == 'uid') _conversationCacheReadSession++;
     final removal = _preferences?.remove(key);
     _noteAccountBtDevice(key);
     return await removal ?? false;
@@ -2048,21 +2121,24 @@ class SharedPreferencesUtil {
     _appsListRevision++;
     final prefs = _preferences;
     if (prefs == null) return false;
-    // "Use a Different Account" resets even device settings. The pending owner
-    // belongs to the recording index and must survive until its stamp commits.
-    if (keep.isEmpty) {
-      if (!prefs.containsKey(ownerStampPendingKey)) {
-        final cleared = prefs.clear();
-        _noteAccountBtDevice('uid');
-        return cleared;
-      }
-      keep = const {ownerStampPendingKey};
-    }
-    for (final key in prefs.getKeys().difference(keep)) {
+    // "Use a Different Account" resets even device settings. The pending owner belongs to the
+    // recording index and must survive until its stamp commits. The upload identity is the phone's,
+    // not the account's: recordings still waiting here are refused under any other.
+    // The reconnect display cap also belongs to this installation across accounts.
+    final kept = {
+      ...keep,
+      ownerStampPendingKey,
+      deviceIdHashKey,
+      deviceIdHashPinnedKey,
+      _pendantReconnectNudgeLastShownKey
+    };
+    for (final key in prefs.getKeys().difference(kept)) {
+      if (isRecordingWaitsKey(key)) continue;
       final removal = prefs.remove(key);
       _noteAccountBtDevice(key);
       await removal;
     }
+    await retainRecordingParks(prefs);
     return true;
   }
 }

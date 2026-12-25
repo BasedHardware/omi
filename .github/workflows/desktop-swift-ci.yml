@@ -14,6 +14,33 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     branches: main
+    # Every path that can wake a job here: the pre_push_ci_prediction.py desktop
+    # inputs plus the triggers of the macOS-only manifest checks. Pull requests
+    # only; release planning needs the unfiltered push above.
+    # test_desktop_swift_ci_contract.py fails when an input is missing.
+    paths:
+      - 'desktop/macos/**'
+      - 'app/ios/**'
+      - 'app/lib/services/devices/models.dart'
+      - 'app/test/fixtures/capture_policy.json'
+      - 'backend/database/desktop_update_channels.py'
+      - 'backend/testing/desktop_beta_admission/**'
+      - 'codemagic.yaml'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'scripts/pre_push_ci_prediction.py'
+      - '.github/actions/detect-changes/**'
+      - '.github/checks-manifest.yaml'
+      - '.github/scripts/desktop-release-source-identity.py'
+      - '.github/scripts/plan-desktop-release.py'
+      - '.github/scripts/publish-desktop-candidate-tag.py'
+      - '.github/scripts/run_checks.py'
+      - '.github/scripts/test_desktop_manifest_routes.py'
+      - '.github/scripts/test_desktop_swift_ci_contract.py'
+      - '.github/scripts/test_pre_push_ci_prediction.py'
+      - '.github/scripts/test_run_checks.py'
+      - '.github/workflows/desktop-swift-ci.yml'
+      - '.github/workflows/desktop_auto_release.yml'
   # No merge_group trigger: no ruleset or branch protection requires a check
   # from this workflow, so a red queue run never kept a group off main, and the
   # merged queue head is the same SHA the push run above certifies for
@@ -65,6 +92,7 @@ env:
 jobs:
   changes:
     name: Detect Desktop Swift Changes
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}
     outputs:
       diff_base: ${{ steps.changed.outputs.diff_base }}
@@ -286,7 +314,8 @@ jobs:
       # variable OMI_CI_PREFLIGHT_GATE=off.
       - name: Stage 1 preflight (fast tier)
         if: github.event_name == 'pull_request' && vars.OMI_CI_PREFLIGHT_GATE != 'off'
-        timeout-minutes: 3
+        # 240 s fetch-retry window in ci_preflight_fast.py plus 60 s for the fast checks.
+        timeout-minutes: 5
         env:
           DIFF_BASE: ${{ steps.changed.outputs.diff_base }}
         run: python3 .github/scripts/ci_preflight_fast.py --base "$DIFF_BASE" --head "$GITHUB_SHA"

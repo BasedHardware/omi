@@ -26,6 +26,10 @@ FIELD_SITES = {
     'utils/plugin_transport_wire.py': [
         ('<module>', 'status', '600', ('audio', 'delivery', 'setup', 'status')),
     ],
+    # A user's Retry clears a recording's failure once its words are saved and no live audio is owed.
+    'utils/conversations/recording_retry.py': [
+        ('_changes', 'finalization_status', "'completed'", ('finalization_status', 'summary_retryable')),
+    ],
     # Redis End receipt outcomes are independent of conversation and job status.
     'utils/conversations/end_checkpoint_receipt.py': [
         ('receipt', 'status', 'status', ('conversation_id', 'segments', 'status', 'through_s')),
@@ -409,7 +413,6 @@ FIELD_SITES = {
                 'id',
                 'kind',
                 'manual_end',
-                'private_cloud_sync_enabled',
                 'recording_pieces',
                 'source',
                 'started_at',
@@ -447,7 +450,6 @@ FIELD_SITES = {
                 'language',
                 'manual_end',
                 'outline_kind',
-                'private_cloud_sync_enabled',
                 'recording_pieces',
                 'source',
                 'started_at',
@@ -485,7 +487,6 @@ FIELD_SITES = {
                 'language',
                 'manual_end',
                 'outline_kind',
-                'private_cloud_sync_enabled',
                 'recording_pieces',
                 'source',
                 'started_at',
@@ -2008,6 +2009,20 @@ FIELD_SITES = {
             "'dead_letter'",
             ('expires_at', 'failure_code', 'phase', 'reconcile_after_at', 'status', 'updated_at'),
         ),
+        (
+            'wait_for_audio.commit',
+            'status',
+            "'queued'",
+            (
+                'attempt_count',
+                'audio_wait_started_at',
+                'dispatch_generation',
+                'phase',
+                'reconcile_after_at',
+                'status',
+                'updated_at',
+            ),
+        ),
     ],
     # Transport acknowledgements use the same reviewed inventory as conversation mutations.
     'database/cells/mutations.py': [
@@ -2152,6 +2167,8 @@ FIELD_SITES = {
         ('restore_conversation_from_discarded._restore', 'summary_due_at', 'due', ('summary_due_at',)),
         ('restore_conversation_from_discarded._restore', 'summary_due_at', 'due', ('summary_due_at',)),
         ('transition_conversation_status', 'status', 'status', ('status',)),
+        # A summary the user wrote settles the first-summary debt, as a title edit does.
+        ('update_conversation_summary._update', 'summary_due_at', 'None', ('summary_due_at',)),
         ('update_conversation_title', 'summary_due_at', 'None', ('structured.title', 'summary_due_at', 'user_title')),
         (
             'upsert_conversation_with_lifecycle._write_processing_result',
@@ -2486,6 +2503,20 @@ FIELD_SITES = {
             ('lease_epoch', 'lease_expires_at', 'lease_owner', 'leased_at', 'status', 'updated_at'),
         ),
         (
+            '_claim_event_transaction',
+            'status',
+            'MemoryOutboxStatus.retryable_failure.value',
+            (
+                'available_at',
+                'lease_epoch',
+                'lease_expires_at',
+                'lease_owner',
+                'repair_required',
+                'status',
+                'updated_at',
+            ),
+        ),
+        (
             '_settle_failure',
             'status',
             'status',
@@ -2666,6 +2697,35 @@ FIELD_SITES = {
             'status',
             "batch.row['status'] if batch.row else 'pending'",
             ('album_ready_at', 'channel', 'created_at', 'payload', 'provider', 'status'),
+        ),
+    ],
+    # Private retry inputs. complete_retry_partial publishes the completed row with its coordinator.
+    'database/mobile_late_admission.py': [
+        ('_claimed', 'record_audio_closed', 'False', ('record_audio_closed', 'server_batch_audio_closed')),
+        (
+            '_snapshot',
+            'status',
+            "'in_progress'",
+            (
+                'client_device_id',
+                'client_platform',
+                'created_at',
+                'data_protection_level',
+                'deleted',
+                'discarded',
+                'external_data',
+                'finished_at',
+                'has_content',
+                'id',
+                'language',
+                'private_cloud_sync_enabled',
+                'record_lane_owner',
+                'server_batch_audio_received',
+                'source',
+                'started_at',
+                'status',
+                'uid',
+            ),
         ),
     ],
     'database/open_loops.py': [
@@ -3550,6 +3610,8 @@ FIELD_SITES = {
             ('failure', 'merge_pending', 'quarantine_reason', 'quarantined_at', 'recovery_state', 'state'),
         ),
         ('ProviderSttStore.settle.commit', 'state', "'result_ready'", ('result', 'state')),
+        # Admission refusal before submission and failover after an attempt each return the job to pending.
+        ('ProviderSttStore.settle.commit', 'state', 'PENDING', ('state',)),
         ('ProviderSttStore.settle.commit', 'state', 'PENDING', ('state',)),
         (
             'ProviderSttStore.start.commit',
@@ -3626,6 +3688,24 @@ FIELD_SITES = {
         ('apply_seals.commit', 'record_audio_closed', 'True', ('record_audio_closed',)),
         ('apply_seals.commit', 'record_upload_failed', 'False', ('record_upload_failed',)),
         ('apply_seals.commit', 'record_upload_sessions', '{}', ('record_upload_sessions',)),
+    ],
+    # Original custody states only. No processing job or conversation status changes.
+    'utils/batch_pipeline/record_wal_cleanup.py': [
+        ('discard', 'state', "'retiring'", ('original_cleanup_at', 'state')),
+    ],
+    'utils/batch_pipeline/record_wal_original.py': [
+        (
+            'Original.transaction.update',
+            'state',
+            "'accepted'",
+            ('kind', 'receipt', 'settled_at', 'settlement', 'state', 'uri'),
+        ),
+        (
+            'Original.transaction.update',
+            'state',
+            "'preparing'",
+            ('archive_bucket', 'kind', 'original_cleanup_at', 'quota_bytes', 'reservation_id', 'state'),
+        ),
     ],
     'utils/batch_pipeline/retry_policy.py': [
         (
@@ -3736,7 +3816,9 @@ FIELD_SITES = {
         ),
     ],
     'utils/conversations/finalizer.py': [
-        ('_load_admitted_conversation', 'status', 'ConversationStatus.processing', ('status',))
+        ('_load_admitted_conversation', 'status', 'ConversationStatus.processing', ('status',)),
+        # A copy that asks what the recording would owe once closed. Nothing is stored.
+        ('_registration_window', 'record_audio_closed', 'True', ('record_audio_closed',)),
     ],
     'utils/conversations/finalization_status.py': [
         ('project', 'status', "projection['status']", ('attempt_count', 'status', 'terminal_outcome')),
@@ -4264,7 +4346,7 @@ FIELD_SITES = {
     # Read-only recap date coverage response. These are display statuses.
     'utils/mcp_server/handlers/other.py': [
         (
-            'get_daily_summaries',
+            '_list_daily_summaries',
             'status',
             "status; literal aliases=[('status', ('covered_by_later_recap', "
             "'no_recordings', 'not_generated', 'pending', 'pending_next_recap'))]",
@@ -4599,102 +4681,6 @@ FIELD_SITES = {
         ('_build_memory_vector_search_telemetry_payloads', 'status', "'returned'", ('status',)),
         ('_build_memory_vector_search_telemetry_payloads', 'status', "'vector_rejected'", ('status',)),
     ],
-    'utils/memory_ingestion/adapters/production_like_model.py': [
-        (
-            '_extract_memories_with_production_prompt',
-            'status',
-            "'error'",
-            (
-                'attempt',
-                'high_recall',
-                'max_attempts',
-                'parser_error',
-                'raw_model_response',
-                'selected_text',
-                'source_type',
-                'stage',
-                'status',
-                'typed',
-                'will_retry',
-            ),
-        ),
-        (
-            '_extract_memories_with_production_prompt',
-            'status',
-            "'ok'",
-            (
-                'attempt',
-                'high_recall',
-                'max_attempts',
-                'parsed_facts_before_filter',
-                'parser_error',
-                'raw_model_response',
-                'selected_text',
-                'source_type',
-                'stage',
-                'status',
-                'typed',
-            ),
-        ),
-    ],
-    'utils/memory_ingestion/export_runner.py': [
-        (
-            '_debug_trace_row',
-            'status',
-            "output.get('status')",
-            ('decision', 'evidence_refs', 'frame', 'mode', 'review', 'run_id', 'source', 'status'),
-        ),
-        (
-            '_output_summary',
-            'status',
-            "output['status']",
-            (
-                'creates',
-                'decisions',
-                'errors',
-                'evidence_links',
-                'frame_resolutions',
-                'frames',
-                'invalidations',
-                'lints',
-                'redactions',
-                'rejected_items',
-                'review_items',
-                'status',
-                'task_routes',
-                'triples',
-                'updates',
-                'vector_deletes',
-                'vector_upserts',
-            ),
-        ),
-        (
-            '_print_progress',
-            'status',
-            'status',
-            ('creates', 'errors', 'frames', 'index', 'lints', 'raw_events', 'run_id', 'status', 'total'),
-        ),
-        (
-            'run_export',
-            'status',
-            "'runner_failed'",
-            (
-                'error',
-                'error_type',
-                'input_path',
-                'output_path',
-                'raw_events',
-                'run_id',
-                'session_id',
-                'status',
-                'updated_at',
-            ),
-        ),
-    ],
-    'utils/memory_ingestion/pipeline.py': [
-        ('CoreMemoryPipeline.run', 'status', "'partial'", ('status',)),
-        ('CoreMemoryPipeline.run', 'status', "'partial'", ('status',)),
-    ],
     'utils/messaging/adapters/keiki.py': [
         ('KeikiClient.complete', 'status', "'completed' if ok else 'failed'", ('status',))
     ],
@@ -4733,9 +4719,7 @@ FIELD_SITES = {
         ('purge_owner_lake_content', 'status', "'purged'", ('candidates_deleted', 'objects_deleted', 'status')),
     ],
     'utils/other/daily_recap.py': [
-        ('_state', 'status', 'status', ('created_at', 'date', 'generated_at', 'status')),
         ('finish_legacy_stub', 'status', "'generated'", ('generated_at', 'status')),
-        ('generate', 'status', "'generated'", ('generated_at', 'status')),
     ],
     'utils/other/endpoints.py': [
         ('enforce_account_deletion_http_access', 'status', 'status', ('code', 'retryable', 'status'))
@@ -4793,12 +4777,13 @@ FIELD_SITES = {
     ],
     'utils/prepaid_code_redemption.py': [('_result', 'status', "'redeemed'", ('ends_at', 'months', 'plan', 'status'))],
     'utils/promotion_redemption.py': [
+        ('_prepaid_on_trial', 'status', "'applied'", ('applies_at', 'status')),
         (
             '_redeem_on_subscription',
             'status',
             "'applied'",
             ('amount_off', 'applies_at', 'currency', 'percent_off', 'status'),
-        )
+        ),
     ],
     'utils/pusher_record_barrier.py': [
         ('PusherRecordBarrier.__init__', 'record_upload_failed', 'False', ('record_upload_failed',)),
@@ -5159,6 +5144,11 @@ KNOWN_TERMINAL_WRITERS = {
         ): 'known_extra_writer: dead_letter',
         ('database/conversation_merge_jobs.py', 'finish_recovery.commit'): 'unclassified',
         ('database/conversation_tombstones.py', 'accept_deletion.body'): 'known_extra_writer: deletion_tombstone',
+        # Keeps a merged Go source as a deleted redirect. It copies identity and merge fields, never a status.
+        (
+            'database/go_conversation_purge.py',
+            'delete_document.commit',
+        ): 'known_extra_writer: merge redirect without a status field',
         (
             'database/conversation_processing_recovery.py',
             '_complete_orphan_conversation_txn',

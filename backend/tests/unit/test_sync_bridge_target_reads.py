@@ -100,6 +100,7 @@ def test_resume_rechecks_after_overlap_and_keeps_the_original_clock(target, monk
     source = {'id': 'wal', 'sync_bridge_pending': {'target_id': 'live', 'expires_at': 900}}
     monkeypatch.setattr(bridge, 'sync_finalize_target_recovery_enabled', lambda: True)
     monkeypatch.setattr(bridge.bridge_pending, 'current_time', lambda: 1000)
+    monkeypatch.setattr(bridge.capture_deadline, 'finishing', lambda *_: True)  # Past the deadline, still live.
     monkeypatch.setattr(bridge, 'read_metadata', lambda *a, **kw: source)
     hydrate = db.get_conversation
     monkeypatch.setattr(
@@ -131,7 +132,7 @@ def test_resume_rechecks_after_overlap_and_keeps_the_original_clock(target, monk
         result = bridge.resume_pending('u', 'wal', source, context)
         if change in ('open', 'processing'):
             assert result == ('wal', None)
-            assert context == {'defer_reason': 'pending_live_bridge', 'defer_until': 1030}
+            assert context == {'defer_reason': 'pending_live_bridge', 'defer_until': 1600}
         else:
             assert result == ('wal', source)
             assert not context

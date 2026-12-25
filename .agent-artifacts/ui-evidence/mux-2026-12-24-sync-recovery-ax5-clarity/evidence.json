@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-offline-sync-retry.png",
+      "platform": "mobile-ios",
+      "description": "One failed recording in Pending, with the duplicate Try Again removed.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-offline-sync-hold.png",
+      "platform": "mobile-ios",
+      "description": "Auto Sync off during a server dispatch hold. The row states the outcome without asking for a retry.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-activity-singular.png",
+      "platform": "mobile-ios",
+      "description": "Activity uses the singular verb for one recording.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-ios-activity-ax5.png",
+      "platform": "mobile-ios",
+      "description": "The complete Activity title at the largest iOS text size.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "005-mobile-ios-offline-sync-ax5.png",
+      "platform": "mobile-ios",
+      "description": "Offline Sync at the largest text size. Try Again stays on the first screen and the storage label uses the full column.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "006-mobile-ios-classic-sync-ax5.png",
+      "platform": "mobile-ios",
+      "description": "Classic Offline Sync places the retention value below the label at the largest text size.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}

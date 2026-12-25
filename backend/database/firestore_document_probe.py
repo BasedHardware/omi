@@ -396,6 +396,7 @@ _KNOWN_PATTERNS = frozenset(
         'batch_pipeline_privacy',
         'legal_holds',
         'legal_hold_deletion_gates',
+        'go_session_erase_gates',
         'users/memory_items',
         'users/memory_outbox',
         'users/memory_historical_overrides',

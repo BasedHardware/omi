@@ -14,6 +14,8 @@ from collections import deque
 from uuid import UUID
 
 import httpx
+
+from utils.batch_pipeline.vendor_admission import AdmissionRefused, before_post, before_post_async, AudioDispatch
 from config.batch_language_recovery import MAX_AUDIO_SECONDS, allowed
 from config.batch_pipeline import second_multilingual_enabled
 from config.prerecorded_stt import SONIOX_HELD_RECOVERY_MODEL, require_provider_environment
@@ -42,7 +44,16 @@ _DEFERRED_CLEANUP: deque[str] = deque(maxlen=2000)
 
 
 ERROR_KINDS = frozenset(
-    {'error', 'refused', 'credit_refusal', 'rate_limited', 'error_5xx', 'timeout', 'invalid_response'}
+    {
+        'admission_refused',
+        'error',
+        'refused',
+        'credit_refusal',
+        'rate_limited',
+        'error_5xx',
+        'timeout',
+        'invalid_response',
+    }
 )
 
 
@@ -285,10 +296,19 @@ def transcribe(
                 remaining = deadline - clock()
                 if remaining <= 0:
                     raise SonioxBatchError('timeout')
+                guard = AudioDispatch(billable=path == '/transcriptions') if method == 'POST' else None
                 try:
                     try:
+                        if (method, path) == ('POST', '/transcriptions'):
+                            before_post('soniox', duration, attempt)
+                        if guard is not None:
+                            kwargs.update(guard.options())
                         response = client.request(method, BASE_URL + path, timeout=min(20, remaining), **kwargs)
+                    except AdmissionRefused:
+                        raise
                     except Exception:
+                        if guard is not None and guard.refused():
+                            raise SonioxBatchError('admission_refused') from None
                         if (method, path) == ('POST', '/transcriptions'):
                             submitted = True
                         raise
@@ -299,6 +319,8 @@ def transcribe(
                     if (method, path) == ('POST', '/transcriptions'):
                         submitted = True
                     return response.json()
+                except AdmissionRefused:
+                    raise SonioxBatchError('rate_limited', submitted=False) from None
                 except Exception as error:
                     if not retry_rate_limits and isinstance(error, SonioxBatchError) and error.kind == 'rate_limited':
                         raise
@@ -388,12 +410,17 @@ async def transcribe_async(
                 # Only a request that reached client.request can have left the process:
                 # a permit-wait timeout or exhausted budget never makes a paid POST.
                 request_started = False
+                guard = AudioDispatch(billable=path == '/transcriptions') if method == 'POST' else None
                 try:
                     async with asyncio.timeout(remaining):
                         async with semaphore:
                             remaining = deadline - clock()
                             if remaining <= 0:
                                 raise SonioxBatchError('timeout')
+                            if (method, path) == ('POST', '/transcriptions'):
+                                await before_post_async('soniox', duration, attempt)
+                            if guard is not None:
+                                kwargs.update(guard.options())
                             request_started = True
                             response = await client.request(
                                 method,
@@ -403,7 +430,11 @@ async def transcribe_async(
                                 follow_redirects=False,
                                 **kwargs,
                             )
+                except AdmissionRefused:
+                    raise
                 except Exception:
+                    if guard is not None and guard.refused():
+                        raise AdmissionRefused() from None
                     if request_started and (method, path) == ('POST', '/transcriptions'):
                         submitted = True
                     raise
@@ -414,6 +445,8 @@ async def transcribe_async(
                 if (method, path) == ('POST', '/transcriptions'):
                     submitted = True
                 return response.json()
+            except AdmissionRefused:
+                raise SonioxBatchError('admission_refused') from None
             except Exception as error:
                 delay = request_retry_delay(error, method, path, attempt, deadline - clock())
                 if delay is None:

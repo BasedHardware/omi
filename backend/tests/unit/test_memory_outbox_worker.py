@@ -8,9 +8,13 @@ from unittest.mock import patch
 import pytest
 
 from database.memory_collections import MemoryCollections
+from jobs import canonical_memory_outbox_drain as drain_job
+from jobs.canonical_memory_outbox_drain import CONTROL, DrainPaused, run_canary_slot
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from database.memory_outbox_worker import (
     CanonicalMemoryOutboxSideEffects,
     CanonicalMemoryOutboxWorkerConfig,
+    ExactCandidate,
     lease_canonical_memory_outbox_events,
     run_canonical_memory_outbox_worker_tick,
 )
@@ -1530,3 +1534,225 @@ def test_delivered_ack_write_failure_leaves_processing_lease_for_safe_replay():
     stored = db.docs[_event_path("ack-failure")]
     assert stored["status"] == MemoryOutboxStatus.processing.value
     assert stored["lease_expires_at"] == NOW + timedelta(seconds=60)
+
+
+def _strict_canary(*events):
+    docs = _db(*events, items={"mem-1": _item()}).docs
+    docs[CONTROL] = {
+        "starts_at": NOW,
+        "phase": "ready",
+        "next_slot": 0,
+        "reserved_reads": 20000,
+        "delivery_reads_reserved": 0,
+        "batches": [{"events": [{"uid": UID, "event_id": "evt-1", "expired": False}]}],
+    }
+    return StrictFirestore({tuple(path.split("/")): row for path, row in docs.items()}, require_begun=True)
+
+
+def _slot(db, now=NOW):
+    return run_canary_slot(db_client=db, authorized_test_uids=frozenset({UID}), clock=lambda: now)
+
+
+def _exact(db, clock, *, expired=False):
+    return short_term_promotion._drain_canonical_outbox(
+        UID,
+        db_client=db,
+        now=clock(),
+        run_id="test",
+        job_budget_guard=lambda: None,
+        candidate=ExactCandidate("evt-1", expired, clock, lambda: None),
+    )
+
+
+def test_canary_reserves_before_one_exact_tick_and_never_scans(monkeypatch):
+    db = _strict_canary(_event("evt-0"), _event())
+    state = db.rows[tuple(CONTROL.split("/"))]
+    monkeypatch.setattr(db, "collection", lambda *_: pytest.fail("unexpected fallback scan"))
+    calls = []
+    monkeypatch.setattr(
+        short_term_promotion, "_canonical_outbox_side_effects", lambda **_: _recording_side_effects(calls)
+    )
+    assert _slot(db) == 1
+    assert len(calls) == 1
+    assert state["phase"] == "awaiting_verification"
+    assert state["checkpoint"] == 1 and state["delivery_reads_reserved"] == 100
+    assert db.document(_event_path("evt-0")).get().to_dict() == _event("evt-0")
+    state["phase"] = "ready"
+    with pytest.raises(DrainPaused, match="duplicate"):
+        _slot(db)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"phase": "paused"},
+        {"delivery_reads_reserved": 11901},
+        {"reserved_reads": 19999},
+        {"next_slot": 6},
+        {"batches": [{"events": [{"uid": "other", "event_id": "evt-1", "expired": False}]}]},
+        {"batches": [{"events": [{"uid": UID, "event_id": "evt-1", "expired": True}] * 5}]},
+        {"batches": [{"events": [{"uid": UID, "event_id": "evt-1", "expired": False}] * 17}]},
+    ],
+)
+def test_canary_stops_before_claim_on_invalid_reservation(change):
+    db = _strict_canary(_event())
+    db.rows[tuple(CONTROL.split("/"))].update(change)
+    with pytest.raises(DrainPaused):
+        _slot(db)
+    assert db.document(_event_path("evt-1")).get().to_dict() == _event()
+
+
+@pytest.mark.parametrize("succeeded", [True, False])
+def test_expiry_during_provider_call_fences_success_and_failure(monkeypatch, succeeded):
+    db = _strict_canary(_event())
+    now = NOW
+
+    def provider(*_):
+        nonlocal now
+        now += timedelta(seconds=300)
+        return succeeded
+
+    monkeypatch.setattr(
+        short_term_promotion,
+        "_canonical_outbox_side_effects",
+        lambda **_: CanonicalMemoryOutboxSideEffects(provider, provider, provider, provider),
+    )
+    result = _exact(db, lambda: now)
+    assert result["ticks"] == result["ack_failed_count"] == 1
+    row = db.document(_event_path("evt-1")).get().to_dict()
+    assert row["status"] == "processing" and row["attempt_count"] == 0
+
+
+def test_canary_crash_before_ack_leaves_charged_lease_and_repairs_new_revision(monkeypatch):
+    db = _strict_canary(_event())
+    state = db.rows[tuple(CONTROL.split("/"))]
+
+    def crash(*_):
+        assert state["delivery_reads_reserved"] == 100
+        raise SystemExit
+
+    monkeypatch.setattr(
+        short_term_promotion,
+        "_canonical_outbox_side_effects",
+        lambda **_: CanonicalMemoryOutboxSideEffects(crash, crash, crash, crash),
+    )
+    with pytest.raises(SystemExit):
+        _slot(db)
+    assert state["phase"] == "running" and state["checkpoint"] == 0
+    with pytest.raises(DrainPaused):
+        _slot(db)
+    db.rows[tuple(_item_path("mem-1").split("/"))] = _item(item_revision=9)
+    calls = []
+    monkeypatch.setattr(
+        short_term_promotion, "_canonical_outbox_side_effects", lambda **_: _recording_side_effects(calls)
+    )
+    assert _exact(db, lambda: NOW + timedelta(minutes=6), expired=True)["delivered_count"] == 1
+    assert calls[0][1].item_revision == 9
+    assert db.document(_event_path("evt-1")).get().to_dict()["lease_epoch"] == 2
+
+
+def test_reclaim_grace_restore_and_read_failure_preserve_repair(monkeypatch):
+    event = _event(status=MemoryOutboxStatus.processing)
+    event["lease_expires_at"] = NOW
+    db = _strict_canary(event)
+    marker = ("account_deletions", UID)
+
+    def enter_grace(*_):
+        db.rows[marker] = {"wipe_status": "pending_deletion"}
+        return True
+
+    monkeypatch.setattr(
+        short_term_promotion,
+        "_canonical_outbox_side_effects",
+        lambda **_: CanonicalMemoryOutboxSideEffects(*([enter_grace] * 4)),
+    )
+    assert _exact(db, lambda: NOW, expired=True)["delivered_count"] == 0
+    assert _exact(db, lambda: NOW + timedelta(minutes=1))["leased_count"] == 0
+    db.rows[marker] = {"wipe_status": "cancelled"}
+    control = db.rows.pop(tuple(CONTROL_PATH.split("/")))
+    assert _exact(db, lambda: NOW + timedelta(minutes=2))["retryable_failure_count"] == 1
+    assert db.document(_event_path("evt-1")).get().to_dict()["repair_required"] is True
+    db.rows[tuple(CONTROL_PATH.split("/"))] = control
+    db.rows[tuple(_item_path("mem-1").split("/"))] = _item(item_revision=12)
+    calls = []
+    monkeypatch.setattr(
+        short_term_promotion, "_canonical_outbox_side_effects", lambda **_: _recording_side_effects(calls)
+    )
+    assert _exact(db, lambda: NOW + timedelta(minutes=5))["delivered_count"] == 1
+    assert calls[0][1].item_revision == 12
+
+
+def test_exact_late_wipe_compensates_without_recreating_event(monkeypatch):
+    db = _strict_canary(_event())
+    deleted = []
+
+    def late_upsert(*_):
+        db.rows.clear()
+        db.rows[("account_deletions", UID)] = {"wipe_status": "completed"}
+        return True
+
+    def cleanup(uid, memory_id, *_):
+        deleted.append((uid, memory_id))
+        return True
+
+    effects = CanonicalMemoryOutboxSideEffects(late_upsert, cleanup, late_upsert, cleanup)
+    monkeypatch.setattr(short_term_promotion, "_canonical_outbox_side_effects", lambda **_: effects)
+    assert _exact(db, lambda: NOW)["ack_failed_count"] == 1
+    assert deleted == [(UID, "mem-1")]
+    assert set(db.rows) == {("account_deletions", UID)}
+
+
+@pytest.mark.parametrize("expired", [True, False])
+def test_exact_deletion_fence_only_releases_expired_leases(expired):
+    event = _event(status=MemoryOutboxStatus.processing)
+    event["lease_expires_at"] = NOW if expired else NOW + timedelta(seconds=1)
+    db = _strict_canary(event)
+    db.rows[("account_deletions", UID)] = {"wipe_status": "pending_deletion"}
+    assert _exact(db, lambda: NOW, expired=True)["leased_count"] == 0
+    row = db.document(_event_path("evt-1")).get().to_dict()
+    if expired:
+        assert row["repair_required"] and row["status"] == "retryable_failure"
+    else:
+        assert row == event
+
+
+def test_canary_missing_exact_candidate_pauses_without_claiming_next_row():
+    db = _strict_canary(_event("evt-2"))
+    with pytest.raises(DrainPaused, match="converge"):
+        _slot(db)
+    assert db.document(CONTROL).get().to_dict()["phase"] == "paused"
+    assert db.document(_event_path("evt-2")).get().to_dict() == _event("evt-2")
+
+
+def test_canary_cli_runs_only_the_reserved_slot(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("CANONICAL_MEMORY_OUTBOX_DRAIN_ENABLED", raising=False)
+    allowlist = tmp_path / "uids"
+    allowlist.write_text(UID + "\n")
+    db = _strict_canary(_event())
+    state = db.rows[tuple(CONTROL.split("/"))]
+    state["starts_at"] = datetime.now(timezone.utc)
+    monkeypatch.setattr(drain_job, "get_firestore_client", lambda: db)
+    calls = []
+    monkeypatch.setattr(
+        short_term_promotion, "_canonical_outbox_side_effects", lambda **_: _recording_side_effects(calls)
+    )
+    drain_job.main(["--test-uids-file", str(allowlist)])
+    assert state["phase"] == "awaiting_verification"
+    assert len(calls) == 1
+    assert UID not in capsys.readouterr().out
+    with pytest.raises(DrainPaused):
+        drain_job.main(["--test-uids-file", str(allowlist)])
+    assert len(calls) == 1
+
+
+def test_canary_cli_kill_switch_and_empty_allowlist_stop_before_client(tmp_path, monkeypatch):
+    allowlist = tmp_path / "uids"
+    monkeypatch.setattr(drain_job, "get_firestore_client", lambda: pytest.fail("unexpected client"))
+    monkeypatch.setenv("CANONICAL_MEMORY_OUTBOX_DRAIN_ENABLED", "false")
+    with pytest.raises(SystemExit, match="disabled"):
+        drain_job.main(["--test-uids-file", str(allowlist)])
+    monkeypatch.delenv("CANONICAL_MEMORY_OUTBOX_DRAIN_ENABLED")
+    allowlist.write_text("  ")
+    with pytest.raises(SystemExit) as exc:
+        drain_job.main(["--test-uids-file", str(allowlist)])
+    assert exc.value.code == 2

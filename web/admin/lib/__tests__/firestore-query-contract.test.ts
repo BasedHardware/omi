@@ -176,9 +176,15 @@ function extract(source: string): { shapes: Shape[]; uncovered: string[] } {
       if (!valid) return null;
       shape.sites.add(node.pos);
     } else if (
-      !["get", "count", "limit", "select", "startAfter", "offset"].includes(
-        method
-      )
+      ![
+        "get",
+        "stream",
+        "count",
+        "limit",
+        "select",
+        "startAfter",
+        "offset",
+      ].includes(method)
     ) {
       return null;
     }
@@ -189,7 +195,7 @@ function extract(source: string): { shapes: Shape[]; uncovered: string[] } {
   for (const call of calls) {
     if (
       !ts.isPropertyAccessExpression(call.expression) ||
-      call.expression.name.text !== "get"
+      !["get", "stream"].includes(call.expression.name.text)
     )
       continue;
     const shape = resolve(call);

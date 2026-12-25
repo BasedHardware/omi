@@ -58,8 +58,9 @@ def test_sweep_parks_old_work_and_never_rewakes_it(rows, sweep_query, monkeypatc
     rows[1].clear()
     assert outbox.sweep(now=now) == {'repaired': 0, 'error': 0}
     assert outbox.sweep(now=now + 3600) == {'repaired': 0, 'error': 0}
-    outbox.mark('u', 'c', 'en', now=now + 3600)
     assert rows[0][KEY]['age_gate_parked'] and not rows[1]
+    outbox.mark('u', 'c', 'en', now=now + 3600)  # New content reopens the parked debt.
+    assert not rows[0][KEY]['age_gate_parked'] and len(rows[1]) == 1
 
 
 @pytest.mark.parametrize('via_sweep', [False, True])

@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "worker-handback-conflict",
+  "tier": "S",
+  "scrub": "synthetic-structure-only",
+  "seed_blob_sha256": [
+    "3b1239f3fd3384b5b828a6c570148c53fb7445ca7b574ccd3383b006cbef1ec3"
+  ],
+  "created": "2026-12-22T00:00:00Z",
+  "prod_evidence": {},
+  "notes": "Python and Go both hold a durable receipt for one upload. The handback page can never commit, so every retry stops here and the owner stays parked.",
+  "stages": {
+    "worker": {
+      "expect_stop_stage": "worker",
+      "expect_reason": "^worker:GoCustodyConflict:database.batch_engine_pin.project$"
+    }
+  }
+}
