@@ -395,7 +395,7 @@ def settle_finished(uid, cids, *, finishing=False, firestore_client=None) -> lis
 
     ending = {recording_job_refs(client, uid, cid)[1].id for cid in cids} if finishing else set()
     # A merged row counts for the recording it leads to, so that recording is looked at after it.
-    targets = {read(cid).get('sync_merged_into') for cid in cids} - {None, *cids}
+    targets = {str(target) for cid in cids if (target := read(cid).get('sync_merged_into'))} - set(cids)
     states = []
     for cid in sorted((*cids, *targets), key=lambda cid: not read(cid).get('sync_merged_into')):
         row = read(cid)

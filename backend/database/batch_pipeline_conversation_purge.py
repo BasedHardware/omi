@@ -273,7 +273,7 @@ def purge_conversations(
         if not job and result.get('projection_state', 'erased') == 'erased':
             return False  # Its rows went in an earlier attempt.
         named = {**job, 'projection': result.get('projection') or job.get('projection')}
-        owners = [cid for cid in members if _belongs(named, cid) or _belongs(result, cid)]
+        owners = [cid for cid in members if _belongs(named, cid) or _belongs(dict(result), cid)]
         return all([fresh.keep_unit(cid, job, segment_id) for cid in owners])
 
     key = privacy_owner_key(uid)

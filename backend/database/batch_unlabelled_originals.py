@@ -177,7 +177,8 @@ def retry_kept(uid: str, *, firestore_client: Any = None) -> None:
     from utils.batch_pipeline.retention import delete_batch_object
 
     client = firestore_client or get_data_plane_firestore_client()
-    originals = UnlabelledOriginals(client, uid, NAMESPACES, SharedUnits(client, uid, NAMESPACES[0], ()))
+    shared = SharedUnits(client, uid, NAMESPACES[0], ())
+    originals = UnlabelledOriginals(client, uid, NAMESPACES, shared)
     linked = {file_of(entry): entry for links in originals.kept().values() for entry in links}
     gone = []
     for name, entry in linked.items():
@@ -191,7 +192,7 @@ def retry_kept(uid: str, *, firestore_client: Any = None) -> None:
                 continue
             # Taking the gate reads the hold, so a hold that begins between two files keeps the next one.
             with legal_holds.destructive_operation_gate(uid, kind=GATE_KIND):
-                outcome, uris = UnlabelledOriginals(client, uid, NAMESPACES, originals._shared.again()).judge(name)
+                outcome, uris = UnlabelledOriginals(client, uid, NAMESPACES, shared.again()).judge(name)
                 if outcome in KEPT:
                     continue
                 for uri in uris:
