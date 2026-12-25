@@ -1,0 +1,3 @@
+{
+  "change": "Dismissed background agents no longer come back, and starting an agent no longer cancels one that is still working"
+}
