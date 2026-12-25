@@ -22,11 +22,8 @@ import 'package:omi/utils/logger.dart';
 // Bold color palette inspired by LinkedIn Wrapped
 class WrappedColors {
   static const Color blue = Color(0xFF0077B5);
-  static const Color lightBlue = Color(0xFFE8F4F8);
   static const Color coral = Color(0xFFFF6B6B);
   static const Color mint = Color(0xFF4ECDC4);
-  static const Color yellow = Color(0xFFF39C12);
-  static const Color pink = Color(0xFFE91E63);
   static const Color teal = Color(0xFF00897B);
   static const Color orange = Color(0xFFFF5722);
   static const Color indigo = Color(0xFF3F51B5);
@@ -493,48 +490,6 @@ class _Wrapped2025PageState extends State<Wrapped2025Page> {
     final daysActive = _result?['days_active'] ?? (totalConvs / 3).ceil();
     final percentile = _calculatePercentile(totalConvs);
 
-    // Categories
-    final categoryBreakdownList = _result?['category_breakdown'] as List? ?? [];
-    final topCategoriesRaw = (_result?['top_categories'] as List?)?.take(3).toList() ?? [];
-    final Map<String, int> categoryBreakdown = {};
-    for (final item in categoryBreakdownList) {
-      if (item is Map) {
-        categoryBreakdown[item['category'] as String? ?? ''] = item['count'] as int? ?? 0;
-      }
-    }
-    final total = categoryBreakdown.values.fold<int>(0, (sum, val) => sum + val);
-    final colors = [const Color(0xFF2E7D32), const Color(0xFFFF9800), const Color(0xFFF4D03F)];
-    List<Map<String, dynamic>> topCategories = [];
-    for (int i = 0; i < topCategoriesRaw.length && i < 3; i++) {
-      final cat = topCategoriesRaw[i] as String;
-      final pct = total > 0 ? (categoryBreakdown[cat] ?? 0) / total * 100 : 0;
-      topCategories.add({'name': _formatCategory(cat), 'percentage': pct.round(), 'color': colors[i]});
-    }
-
-    // Top Days
-    final days = _result?['memorable_days'] as Map<String, dynamic>?;
-    List<Map<String, dynamic>> topDays = [];
-    if (days?['most_fun_day'] != null) {
-      final d = days!['most_fun_day'] as Map<String, dynamic>;
-      topDays.add({'emoji': d['emoji'] ?? '🎉', 'label': context.l10n.wrappedFunDay, 'title': d['title'] ?? ''});
-    }
-    if (days?['most_productive_day'] != null) {
-      final d = days!['most_productive_day'] as Map<String, dynamic>;
-      topDays.add({'emoji': d['emoji'] ?? '💪', 'label': context.l10n.wrappedProductiveDay, 'title': d['title'] ?? ''});
-    }
-    if (days?['most_stressful_day'] != null) {
-      final d = days!['most_stressful_day'] as Map<String, dynamic>;
-      topDays.add({'emoji': d['emoji'] ?? '😤', 'label': context.l10n.wrappedIntenseDay, 'title': d['title'] ?? ''});
-    }
-
-    // Best Moments
-    final funniestEvent = _result?['funniest_event'] as Map<String, dynamic>?;
-    final cringeEvent = _result?['most_embarrassing_event'] as Map<String, dynamic>?;
-    List<Map<String, dynamic>> bestMoments = [
-      {'emoji': '😂', 'title': funniestEvent?['title'] ?? context.l10n.wrappedFunnyMomentTitle},
-      {'emoji': '😅', 'title': cringeEvent?['title'] ?? context.l10n.wrappedCringeMomentTitle},
-    ];
-
     // Buddies
     final buddiesRaw = (_result?['top_buddies'] as List<dynamic>?) ?? [];
     List<Map<String, dynamic>> buddies = buddiesRaw.take(4).map((b) {
@@ -567,9 +522,6 @@ class _Wrapped2025PageState extends State<Wrapped2025Page> {
         totalConvs: totalConvs,
         daysActive: daysActive,
         percentile: percentile,
-        topCategories: topCategories,
-        topDays: topDays,
-        bestMoments: bestMoments,
         buddies: buddies,
         show: show,
         movie: movie,
@@ -1152,7 +1104,6 @@ class _Wrapped2025PageState extends State<Wrapped2025Page> {
         badgeText: context.l10n.wrappedCouldntStopTalkingAbout,
         badgeColor: WrappedColors.coral,
         isActive: _currentPage == 7,
-        showProgressRing: false,
         items: [
           _TypewriterItem(label: context.l10n.wrappedShow, value: show, emoji: '📺'),
           _TypewriterItem(label: context.l10n.wrappedMovie, value: movie, emoji: '🎬'),
@@ -1174,7 +1125,6 @@ class _Wrapped2025PageState extends State<Wrapped2025Page> {
         badgeText: context.l10n.wrappedMovieRecs,
         badgeColor: const Color(0xFF1a0a2e),
         isActive: _currentPage == 8,
-        showProgressRing: false,
         items: movies.asMap().entries.map((entry) {
           return _TypewriterItem(label: '#${entry.key + 1}', value: _capitalizeWords(entry.value), emoji: '🎬');
         }).toList(),
@@ -1246,7 +1196,6 @@ class _Wrapped2025PageState extends State<Wrapped2025Page> {
         result: _result ?? {},
         isActive: _currentPage == 12,
         onShare: _shareFinalCollage,
-        formatCategory: _formatCategory,
         capitalizeWords: _capitalizeWords,
         calculatePercentile: _calculatePercentile,
       ),
@@ -3025,7 +2974,6 @@ class _TypewriterEndPageAnimated extends StatefulWidget {
   final Color badgeColor;
   final List<_TypewriterItem> items;
   final bool isActive;
-  final bool showProgressRing;
   final VoidCallback? onShare;
 
   const _TypewriterEndPageAnimated({
@@ -3033,7 +2981,6 @@ class _TypewriterEndPageAnimated extends StatefulWidget {
     required this.badgeColor,
     required this.items,
     required this.isActive,
-    this.showProgressRing = true,
     this.onShare,
   });
 
@@ -3810,7 +3757,6 @@ class _SummaryCollageAnimated extends StatefulWidget {
   final Map<String, dynamic> result;
   final bool isActive;
   final VoidCallback? onShare;
-  final String Function(String) formatCategory;
   final String Function(String) capitalizeWords;
   final double Function(int) calculatePercentile;
 
@@ -3818,7 +3764,6 @@ class _SummaryCollageAnimated extends StatefulWidget {
     required this.result,
     required this.isActive,
     this.onShare,
-    required this.formatCategory,
     required this.capitalizeWords,
     required this.calculatePercentile,
   });

@@ -127,9 +127,6 @@ class UsageProvider with ChangeNotifier {
   /// Allowance-held cloud audio from the last subscription read.
   CloudHeldAudio? get cloudHeldAudio => _subscription?.cloudHeldAudio;
 
-  /// Seconds of cloud minutes left this month, null when unlimited or unknown.
-  int? get remainingAllowanceSeconds => _subscription?.transcriptionAllowance?.remainingSeconds;
-
   /// This month's minutes can pay for something now: unlimited, or some remain.
   bool get hasAllowanceLeft {
     final allowance = _subscription?.transcriptionAllowance;
@@ -461,11 +458,7 @@ class UsageProvider with ChangeNotifier {
   /// in-flight fetches are discarded instead of repopulating cleared state.
   int _sessionGeneration = 0;
 
-  // Chat quota derived from subscription response
-  double get chatQuotaUsed => _subscription?.chatQuotaUsed ?? 0.0;
   String? get chatQuotaUnit => _subscription?.chatQuotaUnit;
-  double get chatQuotaPercent => _subscription?.chatQuotaPercent ?? 0.0;
-  bool get chatQuotaAllowed => _subscription?.chatQuotaAllowed ?? true;
 
   // Older servers omit the quota; preserve their paid-plan admission rule.
   PhoneCallQuota? get phoneCallQuota => _subscription?.phoneCallQuota;
@@ -479,16 +472,6 @@ class UsageProvider with ChangeNotifier {
   set onPhoneChoiceChanged(VoidCallback? callback) => _onPhoneChoiceChanged = callback;
 
   bool get canAccessPhoneCalls => phoneCallQuota?.hasAccess ?? _isPaidPlan;
-
-  bool get shouldShowPhoneCallsEntry {
-    if (_isPaidPlan) return true;
-    final quota = phoneCallQuota;
-    final freeTierEnabled = quota != null && (quota.monthlyLimit ?? 0) > 0;
-    if (freeTierEnabled) return true;
-    // Free tier disabled → only surface the entry for real users who can still
-    // see the paywall. Hidden-paywall builds (App Review) keep it off-screen.
-    return showSubscriptionUI;
-  }
 
   // Payment-related state
   Map<String, dynamic>? _availablePlans;

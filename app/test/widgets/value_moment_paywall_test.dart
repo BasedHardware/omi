@@ -495,7 +495,7 @@ void main() {
             supportedLocales: const [Locale('en')],
             home: Scaffold(
               body: ListView(children: [
-                ConversationListItem(conversation: conversation, date: conversation.createdAt, conversationIdx: 0),
+                ConversationListItem(conversation: conversation, conversationIdx: 0),
               ]),
             ),
           ),

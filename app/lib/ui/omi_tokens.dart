@@ -171,17 +171,6 @@ abstract final class OmiColors {
   static Color get dangerSurface => active.dangerSurface;
   static Color get live => active.live;
   static Color get highlight => active.highlight;
-
-  /// Colours for categories: folders, avatars, permission kinds, syntax. They leave out red, orange,
-  /// yellow and green so a category never reads as a status, and anything off-brand
-  /// (INV-UI-1). The same in both appearances: blue, teal, mint, brown, grey.
-  static const List<Color> categorical = [
-    Color(0xFF007AFF), // blue
-    Color(0xFF30B0C7), // teal
-    Color(0xFF00C7BE), // mint
-    Color(0xFFA2845E), // brown
-    Color(0xFF8E8E93), // grey
-  ];
 }
 
 /// Omi's type ramp, modelled on iOS text styles so that sizes land where the app's text already

@@ -43,7 +43,6 @@ class IntegrationProvider extends ChangeNotifier {
   int _sessionGeneration = 0;
   Future<void>? _inFlightLoad;
 
-  Map<String, bool> get integrations => _integrations;
   bool get isLoading => _isLoading;
   bool get hasLoaded => _hasLoaded;
   bool get hasLoadError => _statusErrors.isNotEmpty;

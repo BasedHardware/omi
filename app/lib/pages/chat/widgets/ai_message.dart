@@ -19,7 +19,6 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/app.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/message.dart';
-import 'package:omi/models/chat_evidence_reference.dart';
 import 'package:omi/pages/chat/widgets/content_blocks/chat_content_block_list.dart';
 import 'package:omi/pages/chat/widgets/files_handler_widget.dart';
 import 'package:omi/pages/chat/widgets/typing_indicator.dart';
@@ -181,12 +180,6 @@ Widget _buildThinkingIconWidget(String thinkingText, {double size = 15, Color? c
   return FaIcon(_getThinkingIcon(thinkingText), size: size, color: color ?? OmiColors.textPrimary);
 }
 
-/// Conversation-shaped evidence is the same source list as [ServerMessage.memories].
-/// Keep those citations on [MemoriesMessageWidget] only.
-bool isConversationSourceEvidence(ChatEvidenceReferenceKind kind) {
-  return kind == ChatEvidenceReferenceKind.conversationSummary || kind == ChatEvidenceReferenceKind.conversationSegment;
-}
-
 /// Resolve a cited conversation from the local grouped map, then fetch by id.
 /// A miss in the map is not a failure — the fetch is the second authority.
 Future<ServerConversation?> resolveChatCitationConversation({
@@ -344,7 +337,6 @@ Widget buildMessageWidget(
       updateConversation: updateConversation,
       message: message,
       setMessageNps: sendMessageNps,
-      date: message.createdAt,
       onAskOmi: onAskOmi,
       fetchConversation: fetchConversation,
     );
@@ -365,11 +357,9 @@ Widget buildMessageWidget(
     messageWidget = NormalMessageWidget(
       showTypingIndicator: showTypingIndicator,
       showThinkingAfterText: showThinkingAfterText,
-      thinkings: message.thinkings,
       messageText: message.text.decodeString,
       message: message,
       setMessageNps: sendMessageNps,
-      createdAt: message.createdAt,
       onAskOmi: onAskOmi,
     );
   }
@@ -522,10 +512,8 @@ class NormalMessageWidget extends StatefulWidget {
   final bool showTypingIndicator;
   final bool showThinkingAfterText;
   final String messageText;
-  final List<String> thinkings;
   final ServerMessage message;
   final Function(int, {String? reason}) setMessageNps;
-  final DateTime createdAt;
   final Function(String)? onAskOmi;
 
   const NormalMessageWidget({
@@ -534,9 +522,7 @@ class NormalMessageWidget extends StatefulWidget {
     required this.messageText,
     required this.message,
     required this.setMessageNps,
-    required this.createdAt,
     this.showThinkingAfterText = false,
-    this.thinkings = const [],
     this.onAskOmi,
   });
 
@@ -668,7 +654,6 @@ class MemoriesMessageWidget extends StatefulWidget {
   final Function(ServerConversation) updateConversation;
   final ServerMessage message;
   final Function(int, {String? reason}) setMessageNps;
-  final DateTime date;
   final Function(String)? onAskOmi;
   final Future<ServerConversation?> Function(String id)? fetchConversation;
 
@@ -680,7 +665,6 @@ class MemoriesMessageWidget extends StatefulWidget {
     required this.updateConversation,
     required this.message,
     required this.setMessageNps,
-    required this.date,
     this.onAskOmi,
     this.fetchConversation,
   });

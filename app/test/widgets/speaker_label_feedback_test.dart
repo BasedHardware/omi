@@ -434,7 +434,6 @@ void main() {
       await tester.pumpWidget(
         _app(
           EarlierVoiceMatchesList(
-            personName: 'Maya',
             matches: [_match('c1'), _match('c2')],
             playClip: (_) async => true,
             onAnswer: (match, same) async {
@@ -457,7 +456,6 @@ void main() {
       await tester.pumpWidget(
         _app(
           EarlierVoiceMatchesList(
-            personName: 'Maya',
             matches: [_match('c1')],
             playClip: (_) async => true,
             onAnswer: (_, __) async => false,

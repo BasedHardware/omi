@@ -139,7 +139,6 @@ class DeviceCatchUpSummary {
     this.start,
     this.end,
     this.targetIds = const {},
-    this.targetTitles = const [],
   });
 
   static DeviceCatchUpSummary? from({
@@ -206,7 +205,6 @@ class DeviceCatchUpSummary {
       start: start,
       end: end,
       targetIds: ids,
-      targetTitles: titles,
     );
   }
 
@@ -221,5 +219,4 @@ class DeviceCatchUpSummary {
   final DateTime? start;
   final DateTime? end;
   final Set<String> targetIds;
-  final List<String> targetTitles;
 }

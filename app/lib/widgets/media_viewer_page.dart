@@ -80,10 +80,6 @@ class MediaViewerPage extends StatefulWidget {
   /// gallery used 4.
   final double maxScaleMultiplier;
 
-  /// Kept for existing callers and ignored: the viewer floats over the page, so it always leaves
-  /// by a trailing close X (and a swipe down), whatever opened it.
-  final bool showCloseButton;
-
   /// The gallery viewer wrapped its body in a `SafeArea` (it has a caption strip that must clear
   /// the home indicator); the single-image viewer did not.
   final bool wrapBodyInSafeArea;
@@ -94,7 +90,6 @@ class MediaViewerPage extends StatefulWidget {
     this.initialIndex = 0,
     this.appBarBackgroundColor = Colors.black,
     this.maxScaleMultiplier = 4,
-    this.showCloseButton = false,
     this.wrapBodyInSafeArea = true,
   });
 

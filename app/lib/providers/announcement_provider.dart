@@ -68,10 +68,4 @@ class AnnouncementProvider extends BaseProvider {
       return false;
     }
   }
-
-  /// Clear all pending announcements from local state.
-  void clearPendingAnnouncements() {
-    _pendingAnnouncements = [];
-    notifyListeners();
-  }
 }

@@ -54,8 +54,6 @@ class FreemiumSwitchHandler {
   bool _wasEligible = false;
   int? _lastPlusMeterPeriodEnd;
 
-  FreemiumTranscriptionService get service => _freemiumService;
-
   /// Whether the Plus meter warning applies right now.
   bool _eligible(BuildContext context, CaptureProvider captureProvider) {
     if (!context.mounted) return false;
@@ -333,21 +331,10 @@ class FreemiumSwitchHandler {
     return true;
   }
 
-  /// Legacy method name for backward compatibility
-  bool checkAndShowDialog(BuildContext context, CaptureProvider captureProvider) {
-    return checkAndShowPaywall(context, captureProvider);
-  }
-
   /// Clean up resources
   void dispose() {
     _freemiumService.onAutoSwitch = null;
     _queue.remove(kFreemiumPlansPromptId);
-  }
-
-  /// Reset for new session (call when recording starts)
-  void resetSession() {
-    _freemiumService.resetDialogShownFlag();
-    _freemiumService.reset();
   }
 
   /// Reset just the dialog shown flag
@@ -381,29 +368,18 @@ class _PlansSheetWrapper extends StatefulWidget {
   State<_PlansSheetWrapper> createState() => _PlansSheetWrapperState();
 }
 
-class _PlansSheetWrapperState extends State<_PlansSheetWrapper> with TickerProviderStateMixin {
+class _PlansSheetWrapperState extends State<_PlansSheetWrapper> with SingleTickerProviderStateMixin {
   late AnimationController _waveController;
-  late AnimationController _arrowController;
-  late Animation<double> _arrowAnimation;
 
   @override
   void initState() {
     super.initState();
     _waveController = AnimationController(duration: const Duration(milliseconds: 18000), vsync: this)..repeat();
-
-    _arrowController = AnimationController(duration: const Duration(milliseconds: 800), vsync: this)
-      ..repeat(reverse: true);
-
-    _arrowAnimation = Tween<double>(
-      begin: 0,
-      end: 3,
-    ).animate(CurvedAnimation(parent: _arrowController, curve: Curves.easeInOut));
   }
 
   @override
   void dispose() {
     _waveController.dispose();
-    _arrowController.dispose();
     super.dispose();
   }
 
@@ -412,8 +388,6 @@ class _PlansSheetWrapperState extends State<_PlansSheetWrapper> with TickerProvi
     return PlansSheet(
       waveController: _waveController,
       notesController: _waveController,
-      arrowController: _arrowController,
-      arrowAnimation: _arrowAnimation,
       analyticsSource: widget.source,
     );
   }

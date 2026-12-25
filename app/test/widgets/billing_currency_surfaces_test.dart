@@ -115,7 +115,9 @@ class _PlansState extends State<_Plans> with SingleTickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) => PlansSheet(
-      waveController: _animation, notesController: _animation, arrowController: _animation, arrowAnimation: _animation);
+        waveController: _animation,
+        notesController: _animation,
+      );
 }
 
 Future<void> _capture(WidgetTester tester, String name) async {

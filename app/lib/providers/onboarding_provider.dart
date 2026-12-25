@@ -136,19 +136,7 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
   bool hasLocationPermission = false;
   bool hasNotificationPermission = false;
   bool hasBackgroundPermission = false; // Android only
-  bool hasMicrophonePermission = false;
   bool isLoading = false;
-
-  Future updatePermissions() async {
-    hasBluetoothPermission = await Permission.bluetooth.isGranted;
-    hasLocationPermission = await Permission.location.isGranted;
-    hasNotificationPermission = await Permission.notification.isGranted;
-    hasMicrophonePermission = await Permission.microphone.isGranted;
-
-    SharedPreferencesUtil().notificationsEnabled = hasNotificationPermission;
-    SharedPreferencesUtil().locationEnabled = hasLocationPermission;
-    notifyListeners();
-  }
 
   void setLoading(bool value) {
     isLoading = value;
@@ -181,11 +169,6 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
   void updateBackgroundPermission(bool value) {
     hasBackgroundPermission = value;
     PlatformManager.instance.analytics.setUserAttribute('Background Permission Enabled', hasBackgroundPermission);
-    notifyListeners();
-  }
-
-  void updateMicrophonePermission(bool value) {
-    hasMicrophonePermission = value;
     notifyListeners();
   }
 
@@ -240,33 +223,6 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
         : await Permission.bluetoothScan.isGranted && await Permission.bluetoothConnect.isGranted;
     if (granted != hasBluetoothPermission) updateBluetoothPermission(granted);
     return granted;
-  }
-
-  /// Starts looking for nearby devices in the background, without prompts, when Bluetooth is
-  /// already allowed. "Connect your Omi" then shows the device the moment it opens.
-  Future<void> startQuietDeviceScan() async {
-    if (_isDisposed || isConnected) return;
-    // iOS 18+: devices are found by Apple's accessory picker, not by the app's scan.
-    if (await AccessorySetup.instance.isActive()) return;
-    if (!await readBluetoothPermission()) return;
-    // Only when the radio is already on: an off adapter would raise the shared "Enable Bluetooth"
-    // guidance over an unrelated step. "Connect your Omi" handles that case itself.
-    try {
-      if (BluetoothReadiness.parse(await BleHostApi().getBluetoothState()) != BluetoothAdapterState.on) return;
-    } catch (_) {
-      return;
-    }
-    if (_isDisposed) return;
-    ServiceManager.instance().device.subscribe(this, this);
-    await deviceProvider?.initiateConnection('OnboardingEarlyScan');
-  }
-
-  /// Ends a search screen's session: stops scanning and clears "nothing found", so the next search
-  /// screen (onboarding's Connect Omi or the in-app pairing page, which share this provider) starts
-  /// fresh instead of opening on a stale "No Omi Found".
-  void endSearch() {
-    cancelActiveScan();
-    enableInstructions = false;
   }
 
   Future askForNotificationPermissions() async {
@@ -354,37 +310,6 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
     }
   }
 
-  // iOS-only: ask for "Always" so background location updates work during
-  // BGTask windows. Android relies on FOREGROUND_SERVICE_LOCATION instead and
-  // never asks for ACCESS_BACKGROUND_LOCATION (Play Store prominent-disclosure
-  // requirement).
-  Future<bool> alwaysAllowLocation() async {
-    if (!Platform.isIOS) return false;
-    PermissionStatus locationStatus = await Permission.locationAlways.request();
-    Logger.debug('alwaysAllowLocation permission status: $locationStatus');
-    updateLocationPermission(locationStatus.isGranted);
-    return locationStatus.isGranted;
-  }
-
-  Future askForMicrophonePermissions() async {
-    final attempt = ProductTelemetry.instance.start(
-      ProductJourney.permission,
-      surface: ProductSurface.onboarding,
-    );
-    try {
-      PermissionStatus micStatus = await Permission.microphone.request();
-      Logger.debug('micStatus: $micStatus');
-      updateMicrophonePermission(micStatus.isGranted);
-      attempt.complete(
-        micStatus.isGranted ? ProductOutcome.success : ProductOutcome.failure,
-        failure: micStatus.isGranted ? ProductFailure.none : ProductFailure.permissionDenied,
-      );
-      return micStatus.isGranted;
-    } catch (e) {
-      attempt.complete(ProductOutcome.failure, failure: ProductFailure.unknown);
-      rethrow;
-    }
-  }
   //----------------- Onboarding Permissions -----------------
 
   void setDeviceProvider(DeviceProvider provider) {

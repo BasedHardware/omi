@@ -156,9 +156,6 @@ class SpeakerTagPromptsProvider extends BaseProvider {
     if (done != null && !done.isCompleted) done.complete();
   }
 
-  /// The decoded clip once it has been played, for drawing its waveform.
-  Uint8List? clipFor(String promptId) => _clips[promptId];
-
   bool hasPlayed(String promptId) => _played.contains(promptId);
   GeneratedSpeakerTagPromptAnswerResponse? lastAnswer;
 

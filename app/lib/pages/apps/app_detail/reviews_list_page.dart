@@ -185,7 +185,6 @@ class _ReviewsListPageState extends State<ReviewsListPage> {
               child: RatingDistributionWidget(
                 ratingAvg: widget.app.ratingAvg ?? 0,
                 ratingCount: widget.app.ratingCount,
-                reviews: allReviews,
               ),
             ),
             const SizedBox(height: OmiSpacing.xl),

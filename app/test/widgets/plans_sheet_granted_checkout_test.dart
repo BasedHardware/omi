@@ -76,8 +76,6 @@ class _HarnessState extends State<_Harness> with TickerProviderStateMixin {
     return PlansSheet(
       waveController: _wave,
       notesController: _notes,
-      arrowController: _arrow,
-      arrowAnimation: _arrow,
       readStorefrontGate: () async => false,
     );
   }

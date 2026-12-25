@@ -178,10 +178,8 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> with WidgetsBindingObserver, TickerProviderStateMixin {
   CaptureProvider? _foregroundCapture;
-  ForegroundUtil foregroundUtil = ForegroundUtil();
 
   final _upgrader = MyUpgrader(debugLogging: false, debugDisplayOnce: false);
-  bool scriptsInProgress = false;
   StreamSubscription? _notificationStreamSubscription;
 
   final GlobalKey<HomeContentPageState> _homeContentPageKey = GlobalKey<HomeContentPageState>();
@@ -1116,7 +1114,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
   void _openChat({bool voice = false}) {
     OmiHaptics.selection();
     PlatformManager.instance.analytics.bottomNavigationTabClicked(voice ? 'Chat Voice' : 'Chat');
-    openChatSheet(context, ChatPage(isPivotBottom: false, autoStartVoice: voice));
+    openChatSheet(context, ChatPage(autoStartVoice: voice));
   }
 
   Widget _buildChatBar(BuildContext context) {

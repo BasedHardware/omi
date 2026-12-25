@@ -175,8 +175,7 @@ void main() {
     OmiColors.active = _renderLight ? OmiPalette.light : OmiPalette.dark;
     addTearDown(() => OmiColors.active = OmiPalette.light);
 
-    final row =
-        ConversationListItem(conversation: home, date: serverStart, conversationIdx: 0, fromHomeLiveSlot: checkPause);
+    final row = ConversationListItem(conversation: home, conversationIdx: 0, fromHomeLiveSlot: checkPause);
     final chip = ConversationDetailHeader(onOpenRecordings: (_) {});
     Future<void> show(List<Widget> children) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;

@@ -450,14 +450,6 @@ Uri? chatAppUri(
   }
 }
 
-/// `t.me/<bot>?start=<token>`: the link a person can open on another device.
-String telegramLinkText(ChatChannelEndpoint endpoint, String token) => chatAppUri(
-      ChatChannel.telegram,
-      endpoint,
-      startToken: token,
-      platform: TargetPlatform.iOS,
-    ).toString();
-
 /// The one-time code in four-character groups, for reading aloud or retyping.
 String groupedLinkCode(String code) {
   final buffer = StringBuffer();

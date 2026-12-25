@@ -441,17 +441,11 @@ class _PlansHost extends StatefulWidget {
 
 class _PlansHostState extends State<_PlansHost> with TickerProviderStateMixin {
   late final _wave = AnimationController(vsync: this, duration: const Duration(seconds: 2))..repeat();
-  late final _arrow = AnimationController(vsync: this, duration: const Duration(milliseconds: 800))..repeat();
   late final _notes = AnimationController(vsync: this, duration: const Duration(seconds: 3))..repeat();
-  late final _arrowAnimation = Tween<double>(
-    begin: 0,
-    end: 10,
-  ).animate(CurvedAnimation(parent: _arrow, curve: Curves.easeInOut));
 
   @override
   void dispose() {
     _wave.dispose();
-    _arrow.dispose();
     _notes.dispose();
     super.dispose();
   }
@@ -460,8 +454,6 @@ class _PlansHostState extends State<_PlansHost> with TickerProviderStateMixin {
   Widget build(BuildContext context) => PlansSheet(
         waveController: _wave,
         notesController: _notes,
-        arrowController: _arrow,
-        arrowAnimation: _arrowAnimation,
       );
 }
 

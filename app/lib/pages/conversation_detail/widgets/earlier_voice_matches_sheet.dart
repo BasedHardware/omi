@@ -31,7 +31,6 @@ Future<void> showEarlierVoiceMatchesSheet(
     context: context,
     title: context.l10n.speakerLabelText('alsoTitle', personName),
     builder: (_) => EarlierVoiceMatchesList(
-      personName: personName,
       matches: matches,
       onAnswer: onAnswer,
       playClip: playClip,
@@ -42,13 +41,11 @@ Future<void> showEarlierVoiceMatchesSheet(
 class EarlierVoiceMatchesList extends StatefulWidget {
   const EarlierVoiceMatchesList({
     super.key,
-    required this.personName,
     required this.matches,
     required this.onAnswer,
     this.playClip,
   });
 
-  final String personName;
   final List<PersonVoiceMatch> matches;
   final VoiceMatchAnswer onAnswer;
   final VoiceMatchClipPlayer? playClip;

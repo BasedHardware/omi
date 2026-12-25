@@ -282,7 +282,7 @@ Future<bool> openHomeDeepLink(
     case 'chat':
       await _prepareChat(context, id);
       if (!context.mounted || (canOpen != null && !canOpen())) return false;
-      unawaited(openChatSheet(context, ChatPage(isPivotBottom: false, initialDraft: link.query['draft'])));
+      unawaited(openChatSheet(context, ChatPage(initialDraft: link.query['draft'])));
     case 'settings':
       // The sheet is pushed synchronously, so a page pushed next lands on top of it.
       unawaited(openSettings());

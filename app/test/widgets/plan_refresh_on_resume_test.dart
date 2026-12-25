@@ -100,8 +100,6 @@ class _SheetState extends State<_Sheet> with SingleTickerProviderStateMixin {
   Widget build(BuildContext context) => PlansSheet(
         waveController: _animation,
         notesController: _animation,
-        arrowController: _animation,
-        arrowAnimation: _animation,
         readStorefrontGate: () async => false,
       );
 }

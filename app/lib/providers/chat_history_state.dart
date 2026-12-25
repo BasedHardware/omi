@@ -176,22 +176,6 @@ mixin ChatHistoryState on ChangeNotifier {
     }));
   }
 
-  void setHasCachedMessages(bool value) {
-    hasCachedMessages = value;
-    notifyListeners();
-  }
-
-  void setLoadingMessages(bool value) {
-    isLoadingMessages = value;
-    // An app-switch read replaces the whole visible thread (refreshMessages with
-    // dropdownSelected). While it runs, a send would beginChatTurn() (invalidating
-    // the read) and then append the new turn to the old app's projection once the
-    // stale read still lands. Fence sends for the switch window only.
-    isSwitchingChatApp = value && _pendingAppSwitch;
-    if (!value) _pendingAppSwitch = false;
-    notifyListeners();
-  }
-
   /// Set by the drawer's app switch before its bootstrap read starts.
   bool _pendingAppSwitch = false;
   bool isSwitchingChatApp = false;
@@ -307,11 +291,6 @@ mixin ChatHistoryState on ChangeNotifier {
     }
     messages.sort((a, b) => a.createdAt.compareTo(b.createdAt));
     notifyListeners();
-  }
-
-  Future<List<ServerMessage>> getMessagesFromServer({bool dropdownSelected = false}) async {
-    await refreshMessages(dropdownSelected: dropdownSelected);
-    return messages;
   }
 
   void setMessagesFromCache() {

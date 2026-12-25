@@ -24,7 +24,6 @@ class PrimaryLanguageWidget extends StatefulWidget {
 class LanguageSelectorWidget extends StatefulWidget {
   final Map<String, String> availableLanguages;
   final String? selectedLanguage;
-  final String? selectedLanguageName;
   final ScrollController languageScrollController;
   final Function(String?, String?) onLanguageSelected;
 
@@ -32,7 +31,6 @@ class LanguageSelectorWidget extends StatefulWidget {
     super.key,
     required this.availableLanguages,
     this.selectedLanguage,
-    this.selectedLanguageName,
     required this.languageScrollController,
     required this.onLanguageSelected,
   });
@@ -184,7 +182,6 @@ class _PrimaryLanguageWidgetState extends State<PrimaryLanguageWidget> {
         return LanguageSelectorWidget(
           availableLanguages: availableLanguages,
           selectedLanguage: selectedLanguage,
-          selectedLanguageName: selectedLanguageName,
           languageScrollController: _languageScrollController,
           onLanguageSelected: (language, name) {
             setState(() {

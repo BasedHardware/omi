@@ -78,7 +78,6 @@ class ConversationsListWidget extends StatelessWidget {
             return SyncedConversationListItem(
               conversation: convo.conversation,
               date: convo.key,
-              conversationIdx: convo.index,
               showReprocess: showReprocess,
             );
           },

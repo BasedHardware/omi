@@ -6,12 +6,8 @@ const String _wrappedUrl = 'omi.me/wrapped';
 
 // Bold color palette - matching wrapped_2025_page.dart
 class WrappedColors {
-  static const Color blue = Color(0xFF0077B5);
-  static const Color lightBlue = Color(0xFFE8F4F8);
   static const Color coral = Color(0xFFFF6B6B);
   static const Color mint = Color(0xFF4ECDC4);
-  static const Color yellow = Color(0xFFF39C12);
-  static const Color pink = Color(0xFFE91E63);
   static const Color teal = Color(0xFF00897B);
   static const Color orange = Color(0xFFFF5722);
   static const Color indigo = Color(0xFF3F51B5);
@@ -350,16 +346,12 @@ class ActionsShareTemplate extends StatelessWidget {
 // ============================================================
 class MemorableDaysShareTemplate extends StatelessWidget {
   final List<Map<String, dynamic>> days; // [{emoji, label, title, description, dateStr}]
-  final String headerLine1;
-  final String headerLine2;
   final String badgeText;
   final Color badgeColor;
 
   const MemorableDaysShareTemplate({
     super.key,
     required this.days,
-    this.headerLine1 = 'Your',
-    this.headerLine2 = 'Top Days',
     this.badgeText = 'Your Top Days',
     this.badgeColor = WrappedColors.teal,
   });
@@ -458,8 +450,6 @@ class BestMomentsShareTemplate extends StatelessWidget {
   Widget build(BuildContext context) {
     return MemorableDaysShareTemplate(
       days: moments,
-      headerLine1: 'Best',
-      headerLine2: 'Moments',
       badgeText: context.l10n.wrappedBestMoments,
       badgeColor: WrappedColors.coral,
     );
@@ -912,15 +902,6 @@ class FinalCollageShareTemplate extends StatelessWidget {
   final int daysActive;
   final double percentile;
 
-  // Categories (top 3)
-  final List<Map<String, dynamic>> topCategories;
-
-  // Top Days (top 3)
-  final List<Map<String, dynamic>> topDays;
-
-  // Best Moments (funniest + cringe)
-  final List<Map<String, dynamic>> bestMoments;
-
   // My Buddies (top 4)
   final List<Map<String, dynamic>> buddies;
 
@@ -943,9 +924,6 @@ class FinalCollageShareTemplate extends StatelessWidget {
     required this.totalConvs,
     required this.daysActive,
     required this.percentile,
-    required this.topCategories,
-    required this.topDays,
-    required this.bestMoments,
     required this.buddies,
     required this.show,
     required this.movie,

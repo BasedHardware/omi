@@ -364,15 +364,6 @@ class AddAppProvider extends ChangeNotifier {
     return [];
   }
 
-  CapacityAction? getActionTypeById(String id) {
-    final actionTypes = getActionTypes();
-    try {
-      return actionTypes.firstWhere((element) => element.id == id);
-    } catch (e) {
-      return null;
-    }
-  }
-
   void setPaymentPlan(String? plan) {
     if (plan == null) {
       return;
@@ -1062,15 +1053,6 @@ class AddAppProvider extends ChangeNotifier {
   void setTriggerEvent(String? event) {
     // Allow setting to null to clear the selection
     triggerEvent = event;
-    checkValidity();
-    notifyListeners();
-  }
-
-  void setTermsAgreed(bool? agreed) {
-    if (agreed == null) {
-      return;
-    }
-    termsAgreed = agreed;
     checkValidity();
     notifyListeners();
   }

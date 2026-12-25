@@ -11,9 +11,8 @@ class FirmwareUpdateStep {
   final String title;
   final String description;
   final FaIconData icon;
-  final bool isLastStep;
 
-  FirmwareUpdateStep({required this.title, required this.description, required this.icon, this.isLastStep = false});
+  FirmwareUpdateStep({required this.title, required this.description, required this.icon});
 }
 
 /// The pre-flight sheet shown before every Omi firmware update: the server's checklist (minus the

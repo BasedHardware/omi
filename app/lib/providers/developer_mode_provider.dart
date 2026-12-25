@@ -20,7 +20,6 @@ class DeveloperModeProvider extends BaseProvider {
   final TextEditingController webhookOnTranscriptReceived = TextEditingController();
   final TextEditingController webhookAudioBytes = TextEditingController();
   final TextEditingController webhookAudioBytesDelay = TextEditingController();
-  final TextEditingController webhookWsAudioBytes = TextEditingController();
   final TextEditingController webhookDaySummary = TextEditingController();
   final TextEditingController customBackendUrl = TextEditingController();
 
@@ -30,9 +29,6 @@ class DeveloperModeProvider extends BaseProvider {
   bool daySummaryToggled = false;
 
   bool savingSettingsLoading = false;
-
-  bool loadingExportMemories = false;
-  bool loadingImportMemories = false;
 
   // Experimental switches. Like every switch in Settings they apply and are saved the moment they
   // flip (chat-apps-settings #2); webhook URLs and the custom backend URL wait for Save.

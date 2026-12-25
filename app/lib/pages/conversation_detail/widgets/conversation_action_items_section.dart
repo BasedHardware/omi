@@ -194,8 +194,6 @@ class ConversationActionItemTaskSession {
   bool get pending => _pending.isNotEmpty;
   bool isPending(ActionItem item, {int? row}) => _pending.contains(identity(item, row: row));
 
-  String idempotencyKeyFor(ActionItem item, {int? row}) => _key(identity(item, row: row));
-
   String _key(String identity) => _idempotencyKeys.putIfAbsent(
       identity,
       () =>

@@ -814,8 +814,6 @@ class ConversationDetailProvider extends ChangeNotifier
   int _refreshGeneration = 0;
   App? selectedAppForReprocessing;
 
-  final scaffoldKey = GlobalKey<ScaffoldState>();
-
   List<App> get appsList => appProvider?.apps ?? [];
 
   Structured get structured {
@@ -885,21 +883,7 @@ class ConversationDetailProvider extends ChangeNotifier
 
   bool canDisplaySeconds = true;
 
-  bool hasAudioRecording = false;
-
-  bool editSegmentLoading = false;
-
   bool showUnassignedFloatingButton = true;
-
-  void toggleEditSegmentLoading(bool value) {
-    editSegmentLoading = value;
-    notifyListeners();
-  }
-
-  void setShowUnassignedFloatingButton(bool value) {
-    showUnassignedFloatingButton = value;
-    notifyListeners();
-  }
 
   Future<void> saveEditingSegmentText(int segmentIndex, String newText) async {
     final segment = conversation.transcriptSegments[segmentIndex];
@@ -1030,18 +1014,8 @@ class ConversationDetailProvider extends ChangeNotifier
 
   Object? _upstreamFingerprint;
 
-  updateLoadingState(bool loading) {
-    isLoading = loading;
-    notifyListeners();
-  }
-
   void setSelectedAppForReprocessing(App app) {
     selectedAppForReprocessing = app;
-    notifyListeners();
-  }
-
-  void clearSelectedAppForReprocessing() {
-    selectedAppForReprocessing = null;
     notifyListeners();
   }
 
@@ -1058,11 +1032,6 @@ class ConversationDetailProvider extends ChangeNotifier
         notifyListeners();
       }
     }
-  }
-
-  void updateEventState(bool state, int i) {
-    conversation.structured.events[i].created = state;
-    notifyListeners();
   }
 
   void updateActionItemState(bool state, int i) {
@@ -1105,43 +1074,6 @@ class ConversationDetailProvider extends ChangeNotifier
 
   @visibleForTesting
   Future<bool> persistTitleEdit(String conversationId, String title) => updateConversationTitle(conversationId, title);
-
-  /// Folds an edit made in the shared task editor back into this conversation's task list.
-  void applyTaskEdit(ActionItem item, {String? description, bool? completed, bool deleted = false}) {
-    final items = conversationOrNull?.structured.actionItems;
-    if (items == null || !items.contains(item)) return;
-    if (deleted) {
-      item.deleted = true;
-    } else {
-      if (description != null && description.trim().isNotEmpty) item.description = description;
-      if (completed != null) item.completed = completed;
-    }
-    notifyListeners();
-  }
-
-  List<ActionItem> deletedActionItems = [];
-
-  void deleteActionItem(int i) {
-    deletedActionItems.add(conversation.structured.actionItems[i]);
-    conversation.structured.actionItems.removeAt(i);
-    notifyListeners();
-  }
-
-  void undoDeleteActionItem(int idx) {
-    conversation.structured.actionItems.insert(idx, deletedActionItems.removeLast());
-    notifyListeners();
-  }
-
-  void deleteActionItemPermanently(ActionItem item, int itemIdx) {
-    deletedActionItems.removeWhere((element) => element == item);
-    deleteConversationActionItem(conversation.id, item);
-    notifyListeners();
-  }
-
-  void updateAppResponseExpanded(int index) {
-    appResponseExpanded[index] = !appResponseExpanded[index];
-    notifyListeners();
-  }
 
   Future initConversation() async {
     // updateLoadingState(true);
@@ -1352,26 +1284,6 @@ class ConversationDetailProvider extends ChangeNotifier
     return ConversationSummarySelection.select(conversation);
   }
 
-  /// Returns the list of suggested summarization apps for this conversation
-  List<String> getSuggestedApps() {
-    return conversation.suggestedSummarizationApps;
-  }
-
-  /// Returns the list of suggested apps that are available in the current apps list
-  List<App> getAvailableSuggestedApps() {
-    final suggestedAppIds = getSuggestedApps();
-    if (suggestedAppIds.isEmpty || appProvider == null) return [];
-
-    return appProvider!.apps
-        .where((app) => suggestedAppIds.contains(app.id) && app.worksWithMemories() && app.enabled)
-        .toList();
-  }
-
-  /// Checks if an app is in the suggested apps list
-  bool isAppSuggested(String appId) {
-    return getSuggestedApps().contains(appId);
-  }
-
   void setCachedConversation(ServerConversation conversation) {
     if (_cachedConversation?.id != conversation.id) {
       _finishSpeakerLabelingSession();
@@ -1497,13 +1409,6 @@ class ConversationDetailProvider extends ChangeNotifier
 
   /// The server (or saved) title the title field last took; text equal to it was not edited by the owner.
   String? _fieldServerTitle;
-
-  /// A re-read (a live conversation's 15 s refresh, or its bridge survivor) whose server title changed
-  /// updates the title field, which [initConversation] filled once. The field follows only while it
-  /// still shows the previous server title: an edit in progress, a typed title or a just-saved one
-  /// differs from it and is never overwritten, including by a re-read that predates the save.
-  @visibleForTesting
-  void followServerTitle(ServerConversation next) => _followServerTitle(next);
 
   void _followServerTitle(ServerConversation next) {
     final previous = _lastServerTitle;

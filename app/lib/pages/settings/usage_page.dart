@@ -75,9 +75,6 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
   UsageMetric _selectedMetric = UsageMetric.words;
   late AnimationController _waveController;
   late AnimationController _notesController;
-  late AnimationController _arrowController;
-  late Animation<double> _arrowAnimation;
-  String selectedPlan = 'yearly'; // 'yearly' or 'monthly'
   Map<String, dynamic>? _fairUseStatus;
 
   Future<void> _loadFairUseStatus() async {
@@ -327,13 +324,6 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
     _waveController = AnimationController(duration: const Duration(milliseconds: 18000), vsync: this)..repeat();
     _notesController = AnimationController(duration: const Duration(milliseconds: 36000), vsync: this)..repeat();
 
-    _arrowController = AnimationController(duration: const Duration(milliseconds: 600), vsync: this)
-      ..repeat(reverse: true);
-
-    _arrowAnimation = Tween<double>(
-      begin: 0,
-      end: 4,
-    ).animate(CurvedAnimation(parent: _arrowController, curve: Curves.easeInOut));
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (widget.debugSkipFetch) return;
@@ -355,7 +345,6 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
     _tabController.dispose();
     _waveController.dispose();
     _notesController.dispose();
-    _arrowController.dispose();
     super.dispose();
   }
 
@@ -590,8 +579,6 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
       builder: (context) => PlansSheet(
         waveController: _waveController,
         notesController: _notesController,
-        arrowController: _arrowController,
-        arrowAnimation: _arrowAnimation,
         analyticsSource: source,
       ),
     );

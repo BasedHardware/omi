@@ -39,8 +39,6 @@ abstract interface class CaptureExternalActions {
   /// [DiscardedOnlyClaim.notDiscardedOnly] means there is nothing to explain.
   DiscardedOnlyClaim claimDiscardedOnlyExplanation();
 
-  void clearEmptyRecordingExplanation();
-
   /// The person ended the live conversation (Wrap up, a pendant double-tap, Finish). The live
   /// episode closes and a fresh one starts counting from now (David 2026-10-23).
   void onLiveFinalized();
@@ -120,9 +118,6 @@ class NoopCaptureExternalActions implements CaptureExternalActions {
 
   @override
   DiscardedOnlyClaim claimDiscardedOnlyExplanation() => DiscardedOnlyClaim.notDiscardedOnly;
-
-  @override
-  void clearEmptyRecordingExplanation() {}
 
   @override
   void onLiveFinalized() {}

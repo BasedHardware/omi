@@ -88,7 +88,6 @@ void main() {
           body: RatingDistributionWidget(
             ratingAvg: 4.2,
             ratingCount: 7,
-            reviews: [],
           ),
         ),
       ),

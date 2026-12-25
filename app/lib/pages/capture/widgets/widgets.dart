@@ -2,19 +2,15 @@ import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-import 'package:provider/provider.dart';
-
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/pages/conversations/home/home_row_shell.dart';
 import 'package:omi/pages/home/firmware_update.dart';
 import 'package:omi/pages/home/omiglass_ota_update.dart';
-import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/other/temp.dart';
-import 'package:omi/widgets/conversation_photo_image.dart';
 import 'package:omi/widgets/photos_grid.dart';
 import 'package:omi/widgets/transcript.dart';
 
@@ -90,43 +86,6 @@ void openFirmwareUpdate(BuildContext context, DeviceProvider provider) {
     );
   } else {
     routeToPage(context, FirmwareUpdate(device: provider.pairedDevice));
-  }
-}
-
-class PhotosPreviewWidget extends StatelessWidget {
-  final List<ConversationPhoto> photos;
-  final String? conversationId;
-  const PhotosPreviewWidget({super.key, required this.photos, this.conversationId});
-
-  @override
-  Widget build(BuildContext context) {
-    // Show the last 3 photos, newest first.
-    final displayPhotos = photos.length > 3 ? photos.sublist(photos.length - 3) : photos;
-    final resolvedConversationId = conversationId ?? context.read<CaptureProvider>().topConversationId;
-    return SizedBox(
-      height: 80,
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.start,
-        children: displayPhotos.reversed.map((photo) {
-          return Flexible(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 2.0),
-              child: AspectRatio(
-                aspectRatio: 800 / 600,
-                child: ClipRRect(
-                  borderRadius: OmiRadius.smAll,
-                  child: ConversationPhotoImage(
-                    photo: photo,
-                    conversationId: resolvedConversationId,
-                    fit: BoxFit.cover,
-                  ),
-                ),
-              ),
-            ),
-          );
-        }).toList(),
-      ),
-    );
   }
 }
 
@@ -247,14 +206,4 @@ getTranscriptWidget(
     return buildTranscriptSegments();
   }
   return const SizedBox.shrink();
-}
-
-getLiteTranscriptWidget(List<TranscriptSegment> segments, List<ConversationPhoto> photos, BtDevice? btDevice) {
-  return Column(
-    children: [
-      if (photos.isNotEmpty) PhotosPreviewWidget(photos: photos),
-      if (photos.isNotEmpty && segments.isNotEmpty) const SizedBox(height: 8),
-      if (segments.isNotEmpty) LiteTranscriptWidget(segments: segments),
-    ],
-  );
 }

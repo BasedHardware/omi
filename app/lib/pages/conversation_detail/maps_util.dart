@@ -4,10 +4,6 @@ import 'package:map_launcher/map_launcher.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 class MapsUtil {
-  static String getGoogleMapsPlaceUrl(String googlePlaceId) {
-    return "https://www.google.com/maps/place/?q=place_id=$googlePlaceId";
-  }
-
   static void launchMap(double lat, double lng) async {
     try {
       final preferredType = Platform.isIOS ? MapType.apple : MapType.google;

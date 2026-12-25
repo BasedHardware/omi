@@ -6,7 +6,6 @@ import 'package:flutter/services.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:provider/provider.dart';
 
-import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_v3.dart';
 import 'package:omi/backend/schema/episode.dart';
@@ -123,12 +122,8 @@ String _trimSnippet(String text, int maxChars) {
 
 class ConversationListItem extends StatefulWidget {
   final bool isFromOnboarding;
-  final DateTime date;
   final int conversationIdx;
   final ServerConversation conversation;
-
-  /// Optional reprocess override for tests.
-  final Future<ReprocessResult> Function(String conversationId)? reprocess;
 
   /// Whether the long-press menu offers Select (multi-select). Off where no selection bar is shown
   /// (the Home preview), so selection mode can never start without a way to act on it or leave.
@@ -148,10 +143,8 @@ class ConversationListItem extends StatefulWidget {
   const ConversationListItem({
     super.key,
     required this.conversation,
-    required this.date,
     required this.conversationIdx,
     this.isFromOnboarding = false,
-    this.reprocess,
     this.allowSelection = true,
     this.embedded = false,
     this.homeEpisode,

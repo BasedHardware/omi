@@ -29,34 +29,5 @@ class OmiConfirmDialog {
     );
   }
 
-  static Future<ConfirmationResult?> showWithSkipOption(
-    BuildContext context, {
-    required String title,
-    required String message,
-    String? confirmLabel,
-    String? cancelLabel,
-    String? skipLabel,
-    Color? confirmColor,
-    bool? destructive,
-  }) async {
-    final result = await showOmiConfirmWithOptOut(
-      context,
-      title: title,
-      message: message,
-      confirmLabel: confirmLabel ?? context.l10n.confirm,
-      cancelLabel: cancelLabel,
-      optOutLabel: skipLabel ?? context.l10n.dontShowAgain,
-      destructive: destructive ?? _isDestructiveColor(confirmColor),
-    );
-    return ConfirmationResult(confirmed: result.confirmed, skipFutureConfirmations: result.dontAskAgain);
-  }
-
   static bool _isDestructiveColor(Color? color) => color == null || color.toARGB32() != Colors.white.toARGB32();
-}
-
-class ConfirmationResult {
-  final bool confirmed;
-  final bool skipFutureConfirmations;
-
-  const ConfirmationResult({required this.confirmed, required this.skipFutureConfirmations});
 }

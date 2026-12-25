@@ -97,8 +97,7 @@ void main() {
           home: Scaffold(
             body: ListView(
               children: [
-                body ??
-                    ConversationListItem(conversation: conversation, date: conversation.createdAt, conversationIdx: 0),
+                body ?? ConversationListItem(conversation: conversation, conversationIdx: 0),
               ],
             ),
           ),

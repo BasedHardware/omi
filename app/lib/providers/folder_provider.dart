@@ -26,12 +26,6 @@ class FolderProvider extends ChangeNotifier {
 
   String? get error => _error;
 
-  Folder? get selectedFolder => _folders.firstWhereOrNull((f) => f.id == _selectedFolderId);
-
-  List<Folder> get systemFolders => _folders.where((f) => f.isSystem).toList();
-
-  List<Folder> get customFolders => _folders.where((f) => !f.isSystem).toList();
-
   Future<void> loadFolders() async {
     final generation = _sessionGeneration;
     _isLoading = true;
@@ -56,11 +50,6 @@ class FolderProvider extends ChangeNotifier {
 
   void selectFolder(String? folderId) {
     _selectedFolderId = folderId;
-    notifyListeners();
-  }
-
-  void clearSelection() {
-    _selectedFolderId = null;
     notifyListeners();
   }
 
@@ -184,59 +173,14 @@ class FolderProvider extends ChangeNotifier {
     return 0;
   }
 
-  Future<bool> reorderFolders(List<String> folderIds) async {
-    final generation = _sessionGeneration;
-    try {
-      final success = await reorderFoldersApi(folderIds);
-      if (generation != _sessionGeneration) return false;
-      if (success) {
-        // Update local order
-        for (int i = 0; i < folderIds.length; i++) {
-          final index = _folders.indexWhere((f) => f.id == folderIds[i]);
-          if (index >= 0) {
-            _folders[index] = _folders[index].copyWith(order: i);
-          }
-        }
-        _folders.sort((a, b) => a.order.compareTo(b.order));
-        notifyListeners();
-        return true;
-      }
-    } catch (e) {
-      if (generation != _sessionGeneration) return false;
-      Logger.debug('Error reordering folders: $e');
-      _error = 'Failed to reorder folders';
-      notifyListeners();
-    }
-    return false;
-  }
-
   /// Get a folder by ID.
   Folder? getFolderById(String id) {
     return _folders.firstWhereOrNull((f) => f.id == id);
   }
 
-  /// Get the default folder
-  Folder? get defaultFolder => _folders.firstWhereOrNull((f) => f.isDefault);
-
   @override
   void dispose() {
     _sessionGeneration++;
     super.dispose();
-  }
-
-  void clearError() {
-    _error = null;
-    notifyListeners();
-  }
-
-  void updateFolderCount(String folderId, int delta) {
-    final index = _folders.indexWhere((f) => f.id == folderId);
-    if (index >= 0) {
-      final folder = _folders[index];
-      _folders[index] = folder.copyWith(
-        conversationCount: (folder.conversationCount + delta).clamp(0, double.infinity).toInt(),
-      );
-      notifyListeners();
-    }
   }
 }

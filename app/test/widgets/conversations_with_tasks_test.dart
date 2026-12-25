@@ -217,13 +217,9 @@ void main() {
             data: const MediaQueryData(textScaler: TextScaler.linear(2)),
             child: Scaffold(
                 body: ListView(children: [
+              ConversationListItem(conversation: _row('a'), conversationIdx: 0, hasLinkedTasks: true),
               ConversationListItem(
-                  conversation: _row('a'), date: DateTime.utc(2020), conversationIdx: 0, hasLinkedTasks: true),
-              ConversationListItem(
-                  conversation: _row('locked', locked: true),
-                  date: DateTime.utc(2020),
-                  conversationIdx: 1,
-                  hasLinkedTasks: true),
+                  conversation: _row('locked', locked: true), conversationIdx: 1, hasLinkedTasks: true),
             ]))));
     expect(find.bySemanticsLabel(RegExp('Has linked tasks')), findsOneWidget);
     expect(find.byKey(const ValueKey('conversation_has_tasks')), findsOneWidget);
@@ -302,8 +298,8 @@ void main() {
             value: presence,
             child: Scaffold(
                 body: ListView(children: [
-              ConversationListItem(conversation: _row('a'), date: DateTime.utc(2020), conversationIdx: 0),
-              ConversationListItem(conversation: _row('b'), date: DateTime.utc(2020), conversationIdx: 1),
+              ConversationListItem(conversation: _row('a'), conversationIdx: 0),
+              ConversationListItem(conversation: _row('b'), conversationIdx: 1),
             ]))));
     await tester.pump(const Duration(milliseconds: 151));
     expect(find.byKey(const ValueKey('conversation_has_tasks')), findsOneWidget);

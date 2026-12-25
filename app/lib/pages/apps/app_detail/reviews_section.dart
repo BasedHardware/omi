@@ -16,13 +16,11 @@ import 'package:omi/widgets/extensions/string.dart';
 class RatingDistributionWidget extends StatelessWidget {
   final double ratingAvg;
   final int ratingCount;
-  final List<AppReview> reviews;
 
   const RatingDistributionWidget({
     super.key,
     required this.ratingAvg,
     required this.ratingCount,
-    required this.reviews,
   });
 
   @override

@@ -15,7 +15,6 @@ import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart' show RateLimitReason;
 import 'package:omi/services/wals/wal.dart';
-import 'package:omi/services/wals/wal_derived_views.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
@@ -90,8 +89,6 @@ abstract final class SyncPendingWork {
 
   static bool hasServerJobs(SyncProvider p) => hasUploadedJobs(p) || p.syncState.isProcessing;
 
-  static bool shouldShow(SyncProvider p) => hasServerJobs(p) || p.derivedWals.pendingWork.isNotEmpty;
-
   /// Ids of device recordings whose phone copy already moved on: lagging
   /// bookkeeping, not audio still on the device.
   static Set<String> hiddenDeviceTwinIds(List<Wal> wals) => wals
@@ -99,17 +96,9 @@ abstract final class SyncPendingWork {
       .map((w) => w.id)
       .toSet();
 
-  /// Recordings uploaded and being transcribed on the server.
-  static List<Wal> uploaded(SyncProvider p) =>
-      p.derivedWals.pendingWork.where((w) => w.status == WalStatus.uploaded).toList(growable: false);
-
   /// Recordings still on the device or the phone, waiting for or in a sync.
   static List<Wal> syncing(SyncProvider p) =>
       p.derivedWals.pendingWork.where((w) => w.status == WalStatus.miss).toList(growable: false);
-
-  /// The rows [syncing] lists, from any ordering of the inventory: the device
-  /// card reads the unsorted index and must show exactly what On the Way shows.
-  static List<Wal> syncingOf(List<Wal> wals) => pendingSyncRows(wals);
 
   static bool needsAttention(WalSyncDisplayState s) => isAttentionSyncState(s);
 

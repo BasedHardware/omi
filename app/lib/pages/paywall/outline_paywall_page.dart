@@ -122,8 +122,6 @@ class _OutlinePaywallPageState extends State<OutlinePaywallPage> with TickerProv
         builder: (_) => PlansSheet(
           waveController: wave,
           notesController: notes,
-          arrowController: arrow,
-          arrowAnimation: arrow,
           analyticsSource: widget.source,
         ),
       );

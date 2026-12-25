@@ -229,29 +229,6 @@ class HomeProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  void toggleConvoSearchBar() {
-    showConvoSearchBar = !showConvoSearchBar;
-    if (showConvoSearchBar) {
-      // Focus the search field when showing the search bar
-      // Use a post-frame callback for reliability.
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        convoSearchFieldFocusNode.requestFocus();
-      });
-    } else {
-      // Clear search and unfocus when hiding
-      convoSearchFieldFocusNode.unfocus();
-    }
-    notifyListeners();
-  }
-
-  void hideConvoSearchBar() {
-    if (showConvoSearchBar) {
-      showConvoSearchBar = false;
-      convoSearchFieldFocusNode.unfocus();
-      notifyListeners();
-    }
-  }
-
   void setIsLoading(bool loading) {
     isLoading = loading;
     notifyListeners();

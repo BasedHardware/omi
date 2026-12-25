@@ -83,7 +83,6 @@ Future<ConversationProvider> _pumpRow(
               }
               return ConversationListItem(
                 conversation: conversations.conversations.first,
-                date: DateTime.utc(2020),
                 conversationIdx: 0,
               );
             },

@@ -62,8 +62,6 @@ class _ContextualPlansHostState extends State<_ContextualPlansHost> with TickerP
   Widget build(BuildContext context) => PlansSheet(
       waveController: _wave,
       notesController: _notes,
-      arrowController: _arrow,
-      arrowAnimation: _arrow,
       analyticsSource: widget.source,
       storefrontTrigger: widget.trigger,
       initialStorefront: widget.storefront);

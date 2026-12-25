@@ -101,31 +101,3 @@ class _ChatDismissRegionState extends State<_ChatDismissRegion> {
         child: SizedBox(width: double.infinity, height: kToolbarHeight, child: Center(child: widget.child)),
       );
 }
-
-class ChatOfflineHint extends StatelessWidget {
-  const ChatOfflineHint({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      liveRegion: true,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.xs, OmiSpacing.md, 0),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            ExcludeSemantics(child: Icon(Icons.cloud_off_rounded, size: 14, color: OmiColors.textTertiary)),
-            const SizedBox(width: 6),
-            Flexible(
-              child: Text(
-                context.l10n.chatOfflineHint,
-                style: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
-                textAlign: TextAlign.center,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}

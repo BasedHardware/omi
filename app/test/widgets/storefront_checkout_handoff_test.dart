@@ -97,8 +97,6 @@ class _HostState extends State<_Host> with TickerProviderStateMixin {
           child: PlansSheet(
         waveController: animation,
         notesController: animation,
-        arrowController: animation,
-        arrowAnimation: animation,
         initialStorefront: widget.data,
         readStorefrontGate: widget.gate ?? () async => true,
         analyticsSource: 'budget_80',

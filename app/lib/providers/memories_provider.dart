@@ -146,17 +146,12 @@ class MemoriesProvider extends ChangeNotifier {
   bool get isSyncing => _isSyncing;
   String get searchQuery => _searchQuery;
   Set<MemoryCategory> get selectedCategories => _selectedCategories;
-  bool get showOnlyManual => _showOnlyManual;
   bool get filterThisDeviceOnly => _filterThisDeviceOnly;
-  bool get hasPendingMemories => SharedPreferencesUtil().pendingMemories.isNotEmpty;
-  int get pendingMemoriesCount => SharedPreferencesUtil().pendingMemories.length;
   bool get ledgerHistorySupported => _ledgerHistorySupported;
   bool get ledgerHistoryTruncated => _ledgerHistoryTruncated;
   bool get ledgerHistoryHasMore => _ledgerHistoryHasMore;
-  String? get ledgerHistoryNextCursor => _ledgerHistoryNextCursor;
   MemoryCollectionView get collectionView => _collectionView;
   bool get showHistory => _collectionView == MemoryCollectionView.history;
-  bool get showAll => _collectionView == MemoryCollectionView.all;
   bool get loadFailed => _loadFailed;
 
   /// A partial load: some pages landed, a later one failed, and the retained
@@ -303,16 +298,6 @@ class MemoriesProvider extends ChangeNotifier {
     loadMemories();
   }
 
-  void setShowOnlyManual(bool showOnly) {
-    _showOnlyManual = showOnly;
-    notifyListeners();
-  }
-
-  void setCategory(MemoryCategory? category) {
-    selectedCategory = category;
-    notifyListeners();
-  }
-
   void setSearchQuery(String query) {
     // Kept as typed so the Memories search field can show it again; filteredMemories ignores case.
     _searchQuery = query;
@@ -392,12 +377,6 @@ class MemoriesProvider extends ChangeNotifier {
     _externalHydrateAttempts.clear();
     _clearMemoryDeletions();
     notifyListeners();
-  }
-
-  // Deprecated/Modified: kept as alias if needed but unused internally now
-  void setCategoryFilter(MemoryCategory? category) {
-    // Do nothing or migrate logic if called from legacy code?
-    // Assuming we are updating all call sites.
   }
 
   void _notify() => notifyListeners();

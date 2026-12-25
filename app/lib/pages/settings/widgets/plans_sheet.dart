@@ -59,9 +59,6 @@ Future<String> plansSheetTitle(BuildContext context, {Future<bool> Function()? s
 class PlansSheet extends StatefulWidget {
   final AnimationController waveController;
   final AnimationController notesController;
-  final AnimationController arrowController;
-  final Animation<double> arrowAnimation;
-  final VoidCallback? onCancelSubscription;
 
   /// Closed paywall `source` for the surface that opened this sheet.
   final String analyticsSource;
@@ -76,9 +73,6 @@ class PlansSheet extends StatefulWidget {
     super.key,
     required this.waveController,
     required this.notesController,
-    required this.arrowController,
-    required this.arrowAnimation,
-    this.onCancelSubscription,
     this.analyticsSource = 'usage_page',
     this.storefrontTrigger = '',
     this.initialStorefront,

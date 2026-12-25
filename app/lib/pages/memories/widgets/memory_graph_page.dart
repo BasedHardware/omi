@@ -36,7 +36,6 @@ class GraphNode3D {
   v.Vector3 velocity;
   v.Vector3 force;
 
-  double mass = 1.0;
   double radius = 12.0;
 
   GraphNode3D({
@@ -845,7 +844,6 @@ class MemoryGraphPageState extends State<MemoryGraphPage> with SingleTickerProvi
                       painter: GraphPainter3D(
                         nodes: simulation.nodes,
                         edges: simulation.edges,
-                        nodeMap: simulation.nodeMap,
                         rotationX: _rotationX,
                         rotationY: _rotationY,
                         panX: _panX,
@@ -977,7 +975,6 @@ class MemoryGraphPageState extends State<MemoryGraphPage> with SingleTickerProvi
 class GraphPainter3D extends CustomPainter {
   final List<GraphNode3D> nodes;
   final List<GraphEdge3D> edges;
-  final Map<String, GraphNode3D> nodeMap;
   final double rotationX;
   final double rotationY;
   final double panX;
@@ -993,7 +990,6 @@ class GraphPainter3D extends CustomPainter {
   GraphPainter3D({
     required this.nodes,
     required this.edges,
-    required this.nodeMap,
     required this.rotationX,
     required this.rotationY,
     required this.panX,

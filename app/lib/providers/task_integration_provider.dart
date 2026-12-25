@@ -47,7 +47,6 @@ class TaskIntegrationProvider extends ChangeNotifier {
             : TaskIntegrationApp.googleTasks;
 
   TaskIntegrationApp get selectedApp => _selectedApp;
-  Map<String, dynamic> get connectionDetails => _connectionDetails;
   bool get isLoading => _isLoading;
   bool get hasLoaded => _hasLoaded;
   bool get hasLoadError => _hasLoadError;

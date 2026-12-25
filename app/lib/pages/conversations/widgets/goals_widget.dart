@@ -76,10 +76,6 @@ class GoalsWidgetState extends State<GoalsWidget> with WidgetsBindingObserver {
     _loadEmojis();
   }
 
-  void refresh() {
-    Provider.of<GoalsProvider>(context, listen: false).refresh();
-  }
-
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);

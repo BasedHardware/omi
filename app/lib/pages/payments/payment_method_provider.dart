@@ -45,7 +45,6 @@ class PaymentMethodProvider extends ChangeNotifier {
   PaymentConnectionState get stripeConnectionState => _stripeConnectionState;
   bool get isStripeConnected => _stripeConnectionState == PaymentConnectionState.connected;
   bool get isStripePolling => _isStripePolling;
-  bool get isPayPalConnected => _payPalConnectionState == PaymentConnectionState.connected;
   bool get isLoading => _isLoading;
 
   Future getSupportedCountries() async {
@@ -166,21 +165,6 @@ class PaymentMethodProvider extends ChangeNotifier {
 
   void stopStripePolling() {
     _isStripePolling = false;
-    notifyListeners();
-  }
-
-  Future<void> connectPayPal(String email, String link) async {
-    final generation = _sessionGeneration;
-    var res = await savePayPalDetails(email, link);
-    if (generation != _sessionGeneration) return;
-    if (!res) {
-      AppSnackbar.showSnackbarError(globalNavigatorKey.currentContext!.l10n.paymentFailedToSavePaypal);
-      return;
-    }
-    _payPalConnectionState = PaymentConnectionState.connected;
-    if (!isStripeConnected) {
-      _activeMethod = PaymentMethodType.paypal;
-    }
     notifyListeners();
   }
 

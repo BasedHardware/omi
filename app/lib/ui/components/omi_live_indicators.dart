@@ -50,13 +50,6 @@ class OmiActivityRing extends StatefulWidget {
     this.strokeWidth = 1.5,
   });
 
-  /// The same ring on its own, sized to sit inline with a line of footnote text (a row that offline
-  /// sync is still filling).
-  const OmiActivityRing.inline({super.key, this.diameter = 12, this.color})
-      : active = true,
-        child = const SizedBox.shrink(),
-        strokeWidth = 1.5;
-
   final bool active;
   final Widget child;
   final double strokeWidth;

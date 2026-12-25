@@ -253,7 +253,6 @@ class EpisodePage extends StatelessWidget {
           child: ConversationListItem(
             key: ValueKey('episode_member_${member.id}'),
             conversation: member,
-            date: member.startedAt ?? member.createdAt,
             conversationIdx: -1,
             allowSelection: false,
             embedded: true,
@@ -539,7 +538,6 @@ class _ProcessingSourceLinksState extends State<_ProcessingSourceLinks> {
                       source.title.trim().isEmpty ? context.l10n.wrappedProcessingDefault : source.title, '',
                       emoji: source.emoji),
                 ),
-                date: source.startedAt,
                 conversationIdx: -1,
                 homeEpisode: source,
                 hasLinkedTasks: false,

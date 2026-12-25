@@ -92,7 +92,6 @@ class VoiceRecorderProvider extends ChangeNotifier {
 
   VoiceRecorderState get state => _state;
   String get transcript => _transcript;
-  bool get isProcessing => _isProcessing;
   List<double> get audioLevels => List.unmodifiable(_audioLevels);
   bool get isRecording => _state == VoiceRecorderState.recording;
   bool get isActive => _state != VoiceRecorderState.idle;

@@ -221,7 +221,6 @@ class LocalRecordingsProvider extends ChangeNotifier {
     await _readLedger();
   }
 
-  String? get currentPlayingId => _audio.currentPlayingId;
   bool get isProcessingAudio => _audio.isProcessingAudio;
   Duration get currentPosition => _audio.currentPosition;
   Duration get totalDuration => _audio.totalDuration;

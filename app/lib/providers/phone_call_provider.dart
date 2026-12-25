@@ -37,7 +37,6 @@ class PhoneCallProvider extends ChangeNotifier {
   PhoneCallState get callState => _callState;
 
   String? _currentCallId;
-  String? get currentCallId => _currentCallId;
 
   String? _remoteNumber;
   String? get remoteNumber => _remoteNumber;
@@ -142,8 +141,6 @@ class PhoneCallProvider extends ChangeNotifier {
   PhoneCallError? _lastError;
   PhoneCallError? get lastError => _lastError;
 
-  Future<void>? _initialLoad;
-  Future<void> get initialLoad => _initialLoad ?? Future.value();
   int _sessionGeneration = 0;
   bool _sessionEnabled = true;
   bool _disposed = false;
@@ -151,7 +148,7 @@ class PhoneCallProvider extends ChangeNotifier {
   PhoneCallProvider() {
     _wireNativeCallbacks();
     _nativeService.startListening();
-    _initialLoad = loadVerifiedNumbers();
+    loadVerifiedNumbers();
   }
 
   /// Same wiring as the default constructor without the constructor-time

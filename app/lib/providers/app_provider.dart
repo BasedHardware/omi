@@ -72,11 +72,7 @@ class AppProvider extends BaseProvider {
   // v2 grouped apps: [{ category: {id,title}, data: List<App>, pagination: {...} }]
   List<Map<String, dynamic>> groupedApps = [];
 
-  bool filterChat = true;
-  bool filterMemories = true;
-  bool filterExternal = true;
   String searchQuery = '';
-  bool installedAppsOptionSelected = true;
 
   List<bool> appLoading = [];
 
@@ -101,11 +97,6 @@ class AppProvider extends BaseProvider {
   Map<String, dynamic> filters = {};
   List<App> filteredApps = [];
   List<App> searchResults = [];
-
-  List<App> get userPrivateApps => apps.where((app) => app.private).toList();
-
-  List<App> get userPublicApps =>
-      apps.where((app) => (!app.private && app.uid == SharedPreferencesUtil().uid)).toList();
 
   Future<App?> getAppFromId(String id) async {
     if (apps.isEmpty) {
@@ -135,11 +126,6 @@ class AppProvider extends BaseProvider {
       notifyListeners();
     }
     return fresh;
-  }
-
-  void updateInstalledAppsOptionSelected(bool value) {
-    installedAppsOptionSelected = value;
-    notifyListeners();
   }
 
   void addOrRemoveFilter(String filter, String filterGroup) {
@@ -198,43 +184,8 @@ class AppProvider extends BaseProvider {
     notifyListeners();
   }
 
-  void addOrRemoveCapabilityFilter(AppCapability capability) {
-    bool isAdding = !filters.containsKey('Capabilities') || filters['Capabilities'] != capability;
-
-    if (filters.containsKey('Capabilities')) {
-      if (filters['Capabilities'] == capability) {
-        filters.remove('Capabilities');
-      } else {
-        filters['Capabilities'] = capability;
-      }
-    } else {
-      filters.addAll({'Capabilities': capability});
-    }
-
-    // Track capability filter
-    if (isAdding) {
-      PlatformManager.instance.analytics.appsFilterCapability(capability: capability.title);
-    }
-
-    notifyListeners();
-  }
-
   bool isFilterSelected(String filter, String filterGroup) {
     return filters.containsKey(filterGroup) && filters[filterGroup] == filter;
-  }
-
-  bool isCategoryFilterSelected(Category category) {
-    return filters.containsKey('Category') && filters['Category'] == category;
-  }
-
-  bool isCapabilityFilterSelected(AppCapability capability) {
-    return filters.containsKey('Capabilities') && filters['Capabilities'] == capability;
-  }
-
-  void clearFilters() {
-    filters.clear();
-    filterApps();
-    notifyListeners();
   }
 
   void clearUserData() {
@@ -500,24 +451,6 @@ class AppProvider extends BaseProvider {
 
   App? getSelectedApp() {
     return apps.firstWhereOrNull((p) => p.id == selectedChatAppId);
-  }
-
-  void setAppLoading(int index, bool value) {
-    if (index >= 0 && index < appLoading.length) {
-      // Boundary check
-      if (appLoading[index] != value) {
-        appLoading[index] = value;
-        notifyListeners(); // This should notify as it affects UI state
-      }
-    } else {
-      Logger.debug("Error: Attempted to set loading state for invalid index $index");
-    }
-  }
-
-  void clearSearchQuery() {
-    searchQuery = '';
-    filterApps(); // Re-apply filters without search
-    notifyListeners();
   }
 
   /// Loads what the app catalog (Settings → Integrations) draws. Keyed on [groupedApps], not [apps]:
@@ -829,12 +762,6 @@ class AppProvider extends BaseProvider {
         Logger.debug('Error updating preferences: $e');
       }
     });
-  }
-
-  void setApps() {
-    apps = List<App>.of(_appsFromCache);
-    filterApps();
-    notifyListeners();
   }
 
   // Helper: Checks if app matches current filters (used by _updateFilteredAppStatus)
