@@ -10,7 +10,7 @@ job polling is window-admitted because an unbounded reconciler drain produced th
 from database.sync_snapshot_resolve_cache import sync_snapshot_resolve_job
 from utils.conversations.media_disclosure import audio_allowed
 from utils import backfill_hours_cap
-from utils.sync import future_capture_request, minimal_redrive, playback_build, upload_response_attribution
+from utils.sync import future_capture_request, playback_build, upload_response_attribution
 from utils.sync.future_capture_request import Outcome as FutureCaptureOutcome
 from utils.other.playback_identity import PlaybackSourceChanged
 from utils.capture.coverage_endpoint import router as coverage_router

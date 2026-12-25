@@ -4870,9 +4870,6 @@ FIELD_SITES = {
             ('job_id', 'lane', 'poll_after_ms', 'status', 'total_files', 'total_segments'),
         ),
     ],
-    'utils/sync/minimal_redrive.py': [
-        ('_title_new_conversation', 'status', "'completed'", ('id', 'status', 'structured'))
-    ],
     'utils/sync/playback.py': [
         (
             '_conversation_audio_urls_entry',
@@ -5143,7 +5140,6 @@ KNOWN_TERMINAL_WRITERS = {
         ('utils/imports/limitless.py', '_import_single_lifelog'): 'unclassified',
         ('utils/imports/transcript_files.py', 'build_imported_conversation'): 'unclassified',
         ('utils/sync/late_audio.py', 'ingest_late_transcript'): 'unclassified',
-        ('utils/sync/minimal_redrive.py', '_title_new_conversation'): 'unclassified',
     },
     'finalization': {
         ('database/conversation_finalization_jobs.py', '_abandon_byok_finalization_job_txn'): 'owner',

@@ -1,10 +1,8 @@
-"""Operator-only minimal redrive of preserved legacy sync audio.
+"""Low-cost sync choices: Parakeet-only STT, an attach-first target and one cheap title.
 
-A Cloud Tasks payload carrying ``redrive_mode: 'minimal'`` (written only by
-operator redrive tooling, never parsed from a client request) runs the normal
-sync job with three cost cuts: Parakeet-only STT with no paid recovery, an
-attach-first explicit target, and one cheap title call per newly created row
-instead of full post-processing. The ledger, dedupe and receipts are unchanged.
+The segment code uses the first two when its ``redrive_mode`` is ``'minimal'``;
+historical processing uses ``generate_title``. The task handler no longer reads
+``redrive_mode`` from a payload.
 """
 
 from __future__ import annotations
@@ -12,7 +10,6 @@ from __future__ import annotations
 import contextvars
 import json
 import logging
-import os
 from typing import Any, Callable, Optional
 
 from config.prerecorded_stt import PrerecordedSTTService, TranscriptionOutcome
@@ -23,13 +20,10 @@ from config.stt_provider_policy import (
     parakeet_supports_language,
     provider_is_enabled,
 )
-from google.cloud import firestore
 
 from database import conversations as conversations_db
 from utils.byok import set_byok_keys
-from utils.conversations import lifecycle as lifecycle_service
-from utils.observability.fallback import record_fallback
-from utils.stt.outcomes import TranscriptionFailure, is_destructive_operation_in_progress
+from utils.stt.outcomes import TranscriptionFailure
 from utils.sync.clock_run import SYNC_CLOCK_RUN_FIELD
 from utils.sync.live_overlap import compatible_capture
 
@@ -40,7 +34,6 @@ TITLE_FEATURE = 'sync_redrive_title'
 PROVIDER_UNAVAILABLE = 'sync_minimal_provider_unavailable'
 ATTACH_WINDOW_SECONDS = 600
 _TRANSCRIPT_CHARS = 8000
-_FENCED_IDS = '_fenced_conversation_ids'
 _PROMPT = (
     'Write a short title (at most 8 words) and a one- or two-sentence overview for this recorded '
     'conversation, in the language it is spoken in. Reply with JSON only: {"title": "...", "overview": "..."}.'
@@ -54,16 +47,6 @@ class ProviderUnavailable(TranscriptionFailure):
     def __init__(self) -> None:
         super().__init__(TranscriptionOutcome.UPSTREAM_ERROR, provider='parakeet', retryable=True)
         self.error_code = PROVIDER_UNAVAILABLE
-
-
-def parse_mode(payload: Any) -> Optional[str]:
-    """Only the exact value ``'minimal'`` selects this mode; anything else is the normal path."""
-    return MINIMAL if isinstance(payload, dict) and payload.get('redrive_mode') == MINIMAL else None
-
-
-def enabled() -> bool:
-    """Kill switch: unset means on. Off refuses minimal jobs retryably at the task boundary."""
-    return os.getenv('SYNC_MINIMAL_REDRIVE_ENABLED', 'true').strip().lower() not in ('false', '0', 'off', 'no')
 
 
 def parakeet_service(req_language: str) -> tuple[str, str, str]:
@@ -152,55 +135,3 @@ def generate_title(uid: str, transcript: str) -> tuple[str, str]:
     if not title or not overview:
         raise ValueError('incomplete title response')
     return title[:120], overview[:600]
-
-
-def _title_new_conversation(uid: str, conversation_id: str) -> str:
-    data = conversations_db.get_conversation(uid, conversation_id)
-    if (
-        not data
-        or data.get('deleted')
-        or data.get('discarded')
-        or data.get('sync_relevance') == 'review'
-        or (data.get('structured') or {}).get('overview')
-    ):
-        return 'skipped'  # Gone, filler, or already titled by an earlier attempt.
-    transcript = '\n'.join(str(segment.get('text') or '') for segment in data.get('transcript_segments') or [])
-    try:
-        title, overview = generate_title(uid, transcript)
-    except Exception as error:
-        if is_destructive_operation_in_progress(error):
-            raise
-        # Intake already stored build_deterministic_minimum_structured: zero further LLM.
-        record_fallback(
-            component='sync_dispatch', from_mode='llm', to_mode='deterministic', reason='other', outcome='degraded'
-        )
-        return 'deterministic'
-    payload: dict[str, Any] = {
-        'id': conversation_id,
-        'status': 'completed',
-        # The generated title is no longer the disposable server minimum.
-        'structured': {'title': title, 'overview': overview, 'title_provenance': firestore.DELETE_FIELD},
-    }
-    if data.get('data_protection_level') is not None:
-        # Keep the row's stored level; never re-stamp it from the current profile.
-        payload['data_protection_level'] = data['data_protection_level']
-    if data.get('sync_content_revision') is not None:
-        payload['sync_content_revision'] = data['sync_content_revision']
-    return 'titled' if lifecycle_service.persist_processed_conversation(uid, payload) else 'fenced'
-
-
-def finalize(uid: str, response: dict) -> None:
-    """Replace post-processing: updated rows keep the intake append; new rows get one cheap title.
-
-    No memories, action items, apps, goals, folders, vectors, webhooks or notifications.
-    """
-    response.pop('_merged', None)
-    created = set(response.get('new_memories') or ()) - set(response.get(_FENCED_IDS) or ())
-    outcomes = [_title_new_conversation(uid, conversation_id) for conversation_id in sorted(created)]
-    logger.info(
-        'event=sync_minimal_redrive_finalize created=%d updated=%d titled=%d deterministic=%d',
-        len(created),
-        len(set(response.get('updated_memories') or ()) - created),
-        outcomes.count('titled'),
-        outcomes.count('deterministic'),
-    )

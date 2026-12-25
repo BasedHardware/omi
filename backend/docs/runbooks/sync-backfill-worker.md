@@ -132,9 +132,6 @@ stopping Redis renewals before any failure handoff. A hung call therefore
 cannot extend either lease forever. Redis remains fenced until its unchanged
 1800s silence TTL, and the existing sequencer sweep redrives the fallback
 after lease expiry. This bound is separate from HTTP deferral/replacement.
-Minimal redrives use the same kill switch as Cloud Tasks: disabled mode
-refuses before acquiring Redis or downloading audio; enabled mode reaches
-the pipeline with `redrive_mode=minimal`, preserving its provider/cost policy.
 
 Ordinary retry preserves staged custody, resets the nonterminal job under its
 Redis token, then hands it back through `/fail`. Cancellation or unknown leaf

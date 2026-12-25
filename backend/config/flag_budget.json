@@ -1340,9 +1340,6 @@
     "SYNC_MAX_VAD_SEGMENT_SECONDS": {
       "seeded": "2026-10-25"
     },
-    "SYNC_MINIMAL_REDRIVE_ENABLED": {
-      "seeded": "2026-10-25"
-    },
     "SYNC_OPUS_RAW_FRAME_WRITES": {
       "owner": "synceff / backend-sync efficiency",
       "review_by": "2026-12-04"
