@@ -1,7 +1,6 @@
 package speech
 
 import (
-	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -74,7 +73,7 @@ func parseReply(body []byte, fallback string) (Transcript, error) {
 			Text: text, Start: utt.Start / 1000, End: (utt.Start + utt.Duration) / 1000,
 			Speaker: fmt.Sprintf("SPEAKER_%02d", speaker-1),
 		})
-		hasLong = hasLong || scriptwords.Count(text) >= 3
+		hasLong = hasLong || len(strings.Fields(text)) >= 3
 	}
 	if len(out.Utterances) == 0 && !raw.validSilence() {
 		return Transcript{}, errInvalidReply
@@ -103,12 +102,14 @@ func (raw vendorReply) validSilence() bool {
 func detectLanguage(utterances []*vendorUtterance, hasLong bool, fallback string) string {
 	totals := make(map[string]languageVote)
 	order := make([]string, 0)
-	byTime := false
+	spoken := make([]scriptwords.Speech, 0, len(utterances))
 	for _, utt := range utterances {
-		words := scriptwords.Count(utt.Text)
-		byTime = byTime || scriptwords.Unspaced(utt.Text)
+		words := len(strings.Fields(utt.Text))
 		lang, _, _ := strings.Cut(strings.ToLower(utt.Language), "-")
 		lang, _, _ = strings.Cut(lang, "_")
+		if words > 0 {
+			spoken = append(spoken, scriptwords.Speech{Language: lang, Text: utt.Text, Duration: max(0, utt.Duration)})
+		}
 		if lang == "" || words == 0 || (hasLong && words < 3) {
 			continue
 		}
@@ -118,6 +119,9 @@ func detectLanguage(utterances []*vendorUtterance, hasLong bool, fallback string
 		}
 		totals[lang] = languageVote{words: vote.words + words, duration: vote.duration + max(0, utt.Duration)}
 	}
+	if lang := scriptwords.MainLanguage(spoken); lang != "" {
+		return lang
+	}
 	best := languageVote{}
 	winner := fallback
 	if winner == "" {
@@ -125,12 +129,7 @@ func detectLanguage(utterances []*vendorUtterance, hasLong bool, fallback string
 	}
 	for _, lang := range order {
 		vote := totals[lang]
-		more := cmp.Or(cmp.Compare(vote.words, best.words), cmp.Compare(vote.duration, best.duration))
-		if byTime {
-			// Letters of an unspaced script and spaced words are different units.
-			more = cmp.Or(cmp.Compare(vote.duration, best.duration), cmp.Compare(vote.words, best.words))
-		}
-		if more > 0 {
+		if vote.words > best.words || (vote.words == best.words && vote.duration > best.duration) {
 			best, winner = vote, lang
 		}
 	}

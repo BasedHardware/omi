@@ -24,19 +24,19 @@ func scriptLetter(r rune) bool {
 		unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar, unicode.Tibetan)
 }
 
-// Unspaced reports whether the text holds a letter of an unspaced script.
-func Unspaced(text string) bool { return strings.ContainsFunc(text, scriptLetter) }
+// unspaced reports whether the text holds a letter of an unspaced script.
+func unspaced(text string) bool { return strings.ContainsFunc(text, scriptLetter) }
 
 // Count is the number of unspaced-script letters plus the spaced words around them.
 func Count(text string) int {
 	tokens := strings.Fields(text)
-	if !Unspaced(text) {
+	if !unspaced(text) {
 		return len(tokens)
 	}
 	count := 0
 	for _, token := range tokens {
 		token = norm.NFC.String(token)
-		if !Unspaced(token) {
+		if !unspaced(token) {
 			count++
 			continue
 		}
@@ -53,4 +53,39 @@ func Count(text string) int {
 		}
 	}
 	return count
+}
+
+// minStretchLetters is Python's MIN_STRETCH_LETTERS: fewer are a greeting.
+const minStretchLetters = 10
+
+// Speech is one utterance of a recording.
+type Speech struct {
+	Language, Text string
+	Duration       float64
+}
+
+// MainLanguage is the language whose unspaced-script speech is over half of
+// the recording's speech time, or "". Python's main_unspaced_language decides
+// the same.
+func MainLanguage(spoken []Speech) string {
+	total := 0.0
+	letters, times := make(map[string]int), make(map[string]float64)
+	for _, utt := range spoken {
+		total += utt.Duration
+		if utt.Language == "" || !unspaced(utt.Text) {
+			continue
+		}
+		times[utt.Language] += utt.Duration
+		for _, r := range norm.NFC.String(utt.Text) {
+			if scriptLetter(r) {
+				letters[utt.Language]++
+			}
+		}
+	}
+	for language, time := range times {
+		if letters[language] >= minStretchLetters && 2*time > total {
+			return language
+		}
+	}
+	return ""
 }

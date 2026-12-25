@@ -1,7 +1,9 @@
 package speech
 
 import (
+	"encoding/json"
 	"errors"
+	"os"
 	"testing"
 )
 
@@ -64,23 +66,27 @@ func TestModulateLanguageUsesWordCountThenDurationThenFirstSeen(t *testing.T) {
 	}
 }
 
-// The same replies as test_unspaced_speech_keeps_its_language in Python.
-func TestModulateLanguageKeepsUnspacedSpeech(t *testing.T) {
+// Python's test_modulate_prerecorded_language.py reads the same recordings.
+func TestModulateLanguageMatchesPython(t *testing.T) {
 	t.Parallel()
-	for name, tc := range map[string]struct{ reply, want string }{
-		"thai with an english aside": {`{"utterances":[
-			{"text":"เราย้ายงานเลี้ยงในสวนไปบ่ายวันเสาร์","language":"th","duration_ms":9000},
-			{"text":"okay thank you","language":"en","duration_ms":1000}]}`, "th"},
-		"english with a japanese aside": {`{"utterances":[
-			{"text":"We moved the party to Saturday","language":"en","duration_ms":9000},
-			{"text":"ありがとうございました","language":"ja","duration_ms":1000}]}`, "en"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			got, err := parseReply([]byte(tc.reply), "")
-			if err != nil || got.Language != tc.want {
-				t.Fatalf("language = %q, want %q, error = %v", got.Language, tc.want, err)
-			}
-		})
+	raw, err := os.ReadFile("../../../../backend/tests/fixtures/language_text_rules.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		Recordings []struct {
+			ID         string          `json:"id"`
+			Language   string          `json:"language"`
+			Utterances json.RawMessage `json:"utterances"`
+		} `json:"recordings"`
+	}
+	if err := json.Unmarshal(raw, &fixture); err != nil || len(fixture.Recordings) == 0 {
+		t.Fatalf("recordings = %d, error = %v", len(fixture.Recordings), err)
+	}
+	for _, row := range fixture.Recordings {
+		got, err := parseReply([]byte(`{"utterances":`+string(row.Utterances)+`}`), "")
+		if err != nil || got.Language != row.Language {
+			t.Errorf("%s: language = %q, want %q, error = %v", row.ID, got.Language, row.Language, err)
+		}
 	}
 }

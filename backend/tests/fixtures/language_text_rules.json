@@ -1,5 +1,5 @@
 {
- "comment": "Invented texts. words: how many words a native reader hears. sentences: where a native reader ends each one. repeats: the text says the same sentence again and nothing else. Read by the Python and Go language rule tests; no model produced or judged them at test time. count: what both word counters return.",
+ "comment": "Invented texts. words: how many words a native reader hears. sentences: where a native reader ends each one. repeats: the text says the same sentence again and nothing else. Read by the Python and Go language rule tests; no model produced or judged them at test time. count: what both word counters return. recordings: utterances of one recording and the language it is stored under.",
  "texts": [
   {
    "id": "en-ack",
@@ -3850,6 +3850,161 @@
    ],
    "repeats": false,
    "count": 76
+  }
+ ],
+ "recordings": [
+  {
+   "id": "english-with-one-japanese-greeting",
+   "language": "en",
+   "utterances": [
+    {
+     "text": "yes",
+     "language": "en",
+     "duration_ms": 2000
+    },
+    {
+     "text": "okay",
+     "language": "en",
+     "duration_ms": 2000
+    },
+    {
+     "text": "thank you",
+     "language": "en",
+     "duration_ms": 2000
+    },
+    {
+     "text": "こんにちは",
+     "language": "ja",
+     "duration_ms": 800
+    }
+   ]
+  },
+  {
+   "id": "thai-with-an-english-aside",
+   "language": "th",
+   "utterances": [
+    {
+     "text": "เราย้ายงานเลี้ยงในสวนไปบ่ายวันเสาร์",
+     "language": "th",
+     "duration_ms": 9000
+    },
+    {
+     "text": "okay thank you",
+     "language": "en",
+     "duration_ms": 1000
+    }
+   ]
+  },
+  {
+   "id": "one-dropped-letter-between-spaced-languages",
+   "language": "en",
+   "utterances": [
+    {
+     "text": "one two three four",
+     "language": "en",
+     "duration_ms": 1000
+    },
+    {
+     "text": "uno dos tres",
+     "language": "es",
+     "duration_ms": 3000
+    },
+    {
+     "text": "あ",
+     "language": "ja",
+     "duration_ms": 200
+    }
+   ]
+  },
+  {
+   "id": "one-long-letter-is-not-a-stretch",
+   "language": "en",
+   "utterances": [
+    {
+     "text": "one two three four",
+     "language": "en",
+     "duration_ms": 1000
+    },
+    {
+     "text": "あ",
+     "language": "ja",
+     "duration_ms": 9000
+    }
+   ]
+  },
+  {
+   "id": "english-with-a-japanese-thanks",
+   "language": "en",
+   "utterances": [
+    {
+     "text": "We moved the party to Saturday",
+     "language": "en",
+     "duration_ms": 9000
+    },
+    {
+     "text": "ありがとうございました",
+     "language": "ja",
+     "duration_ms": 1000
+    }
+   ]
+  },
+  {
+   "id": "half-the-time-is-not-the-larger-part",
+   "language": "en",
+   "utterances": [
+    {
+     "text": "okay thank you",
+     "language": "en",
+     "duration_ms": 5000
+    },
+    {
+     "text": "เราย้ายงานเลี้ยงในสวนไปบ่ายวันเสาร์",
+     "language": "th",
+     "duration_ms": 5000
+    }
+   ]
+  },
+  {
+   "id": "chinese-in-short-turns",
+   "language": "zh",
+   "utterances": [
+    {
+     "text": "我们把聚会",
+     "language": "zh-CN",
+     "duration_ms": 2000
+    },
+    {
+     "text": "改到星期六下午",
+     "language": "zh_TW",
+     "duration_ms": 3000
+    },
+    {
+     "text": "sounds good to me",
+     "language": "en",
+     "duration_ms": 1500
+    }
+   ]
+  },
+  {
+   "id": "unlabelled-speech-counts-as-time",
+   "language": "en",
+   "utterances": [
+    {
+     "text": "okay thank you",
+     "language": "en",
+     "duration_ms": 2000
+    },
+    {
+     "text": "เราย้ายงานเลี้ยงในสวนไปบ่ายวันเสาร์",
+     "language": "th",
+     "duration_ms": 4000
+    },
+    {
+     "text": "one two three four five",
+     "language": null,
+     "duration_ms": 4000
+    }
+   ]
   }
  ]
 }
