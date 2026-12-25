@@ -24,7 +24,7 @@
     "config/batch_language_recovery.py": "planscost"
   },
   "seed_review_by": "2026-11-15",
-  "budget": 145,
+  "budget": 144,
   "names": {
     "GOOGLE_CLOUD_PROJECT": {
       "owner": "Mobile",
@@ -1734,6 +1734,10 @@
     },
     "BATCH_PIPELINE_PROJECTION_PUMP_ENABLED": {
       "on": "2026-12-09",
+      "replaced_by": null
+    },
+    "SYNC_MINIMAL_REDRIVE_ENABLED": {
+      "on": "2026-12-25",
       "replaced_by": null
     }
   }

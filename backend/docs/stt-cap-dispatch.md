@@ -79,7 +79,7 @@ running. Accepted in-flight work may finish. This is a configuration plan, not a
 production change made by the implementation PR.
 
 Watch `omi_stt_cap_dispatch_decisions_total{path,outcome,reason}`. The closed paths
-are `sync_v1`, `sync_v2`, `sync_segment`, `sync_language_probe`, `sync_empty_retry`,
+are `sync_v2`, `sync_segment`, `sync_language_probe`, `sync_empty_retry`,
 `sync_multilingual`, `batch_gpu`, `batch_intake`, `batch_provider`,
 `batch_speech_redrive`, and `batch_quarantine`. Outcomes are `allowed|held`;
 reasons are `scope_disabled`, `consent_denied`, `allowance_exhausted`, `budget_exhausted`,
