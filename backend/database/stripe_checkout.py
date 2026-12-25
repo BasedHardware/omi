@@ -11,13 +11,13 @@ FIELD = 'stripe_checkout_state'
 LEASE = timedelta(minutes=3)
 
 
-def rollout(uid: str, document: str) -> str:
+def rollout(uid: str, document: str, timeout: float = 0.25) -> str:
     """Read one live billing rule. The caller handles unavailable reads as legacy."""
     record = (
         get_data_plane_firestore_client()
         .collection('ops_kill_switches')
         .document(document)
-        .get(retry=None, timeout=0.25)
+        .get(retry=None, timeout=timeout)
     )
     rule = record.to_dict() or {}
     if not uid or rule.get('enabled') is not True or rule.get('disabled', False) is not False:

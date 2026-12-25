@@ -156,6 +156,9 @@ def _build_quota_exceeded_reply(
         "Upgrade your plan to keep chatting, or bring your own API keys in Settings "
         "to use Omi free."
     )
+    pause = detail.get('chat_at_cap')
+    if pause:
+        canned = f"{pause['body']}\n\n{pause['reset_line']}"
     ai_msg = Message(
         id=str(uuid.uuid4()),
         text=canned,
@@ -308,9 +311,17 @@ def run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opti
             ChatSession(**_quota_target.session) if _quota_target.session else None,
         )
 
+        pause = exc.detail.get('chat_at_cap')
+        # Apps show `message` in place of the whole payload, so the pause travels without one.
+        frame = (
+            {'error': 'quota_exceeded', 'chat_at_cap': pause}
+            if pause
+            else {'error': 'quota_exceeded', 'message': 'quota_exceeded'}
+        )
+
         def _quota_exceeded_stream():
             if typed_failures:
-                yield 'error: {"error":"quota_exceeded","message":"quota_exceeded"}\n\n'
+                yield f"error: {json.dumps(frame, separators=(',', ':'))}\n\n"
             encoded = base64.b64encode(bytes(response_msg.model_dump_json(), 'utf-8')).decode('utf-8')
             yield f"done: {encoded}\n\n"
 

@@ -463,3 +463,153 @@ def test_legacy_quota_wire_omits_ladder_state():
     assert 'uses_shared_budget' not in payload
     assert 'chat_at_cap' not in payload
     assert ChatUsageQuota(**payload, uses_shared_budget=True).model_dump(mode='json')['uses_shared_budget'] is True
+
+
+def _asked(monkeypatch, plan, questions, *, today=0, language='en', setting='legacy'):
+    """An account with this month's questions. ``setting`` is what the live document answers, or what it raises."""
+    sub_mod = _reload_subscription_module()
+    rollout = MagicMock(side_effect=setting) if isinstance(setting, list) else MagicMock(return_value=setting)
+    monkeypatch.setattr(sub_mod.pro_question_limit.stripe_checkout, 'rollout', rollout)
+    monkeypatch.setattr(sub_mod.pro_question_limit, 'language_preference', lambda uid: language)
+    _db_users_mod.get_user_valid_subscription = MagicMock(return_value=_make_subscription(plan))
+    _db_users_mod.is_byok_active = MagicMock(return_value=False)
+    _db_user_usage_mod.get_monthly_chat_usage = MagicMock(
+        return_value={'questions': questions, 'questions_today': today, 'cost_usd': 500.0, 'reset_at': _RESET_AT}
+    )
+    return sub_mod, rollout
+
+
+def _refusal(sub_mod):
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException) as refused:
+        sub_mod.enforce_chat_quota('uid123')
+    assert refused.value.status_code == 402
+    return refused.value.detail
+
+
+def _words(pause):
+    return f"{pause['title']} {pause['body']} {pause['reset_line']}"
+
+
+@pytest.mark.parametrize(
+    'language, back', [('en', 'Chat is back on Jan 1.'), ('de', 'Chat ist ab 1. Jan. wieder verfügbar.')]
+)
+def test_pro_at_its_limit_learns_when_chat_is_back_and_is_not_told_to_upgrade(monkeypatch, language, back):
+    from models.users import ChatUsageQuota
+
+    sub_mod, _ = _asked(monkeypatch, PlanType.unlimited_v2, 1000, language=language)
+
+    pause = sub_mod.get_chat_quota_snapshot('uid123')['chat_at_cap']
+
+    assert pause['reset_line'] == back
+    assert pause['reset_at'] == _RESET_AT
+    assert pause['upgrade_plan'] is None and pause['upgrade_label'] is None
+    assert 'upgrade' not in _words(pause).lower()
+    assert _refusal(sub_mod)['chat_at_cap'] == pause
+    wire = ChatUsageQuota(plan='Omi Pro', plan_type='unlimited_v2', unit='questions', used=1000, chat_at_cap=pause)
+    assert wire.model_dump(mode='json')['chat_at_cap'] == pause
+
+
+def test_every_language_has_its_own_limit_texts():
+    from utils.storefront_copy import chat_at_cap, load_copy
+
+    english = load_copy()['locales']['en']['chat_at_cap']
+    for name in load_copy()['locales']:
+        month = chat_at_cap('unlimited_v2', _RESET_AT, name)
+        day = chat_at_cap('unlimited_v2', _RESET_AT, name, for_the_day=True)
+        assert month['body'] != day['body']
+        assert '{' not in _words(month) + _words(day)
+        if name != 'en':
+            assert month['body'] != english['body'] and day['body'] != english['body_day'], name
+
+
+@pytest.mark.parametrize('setting', ['qa', 'all'])
+def test_a_lifted_pro_account_keeps_asking_past_the_month_and_sees_no_limit(monkeypatch, setting):
+    sub_mod, _ = _asked(monkeypatch, PlanType.unlimited_v2, 1200, today=499, setting=setting)
+
+    snapshot = sub_mod.get_chat_quota_snapshot('uid123')
+
+    assert (snapshot['allowed'], snapshot['limit'], snapshot['used']) == (True, None, 1200)
+    # Voice on the Mac holds its answers to this number, see test_realtime_quota_counter.
+    assert snapshot['stops_at'] == 1200 - 499 + 500
+    assert 'chat_at_cap' not in snapshot
+    sub_mod.enforce_chat_quota('uid123')
+
+
+@pytest.mark.parametrize('setting', ['qa', 'all'])
+@pytest.mark.parametrize('month', [500, 5000])
+def test_a_lifted_pro_account_stops_at_500_a_day_until_tomorrow(monkeypatch, setting, month):
+    sub_mod, _ = _asked(monkeypatch, PlanType.unlimited_v2, month, today=500, setting=setting)
+
+    detail = _refusal(sub_mod)
+
+    now = datetime.now(timezone.utc)
+    assert 0 < detail['reset_at'] - now.timestamp() <= 86400
+    assert detail['reset_at'] % 86400 == 0
+    pause = detail['chat_at_cap']
+    assert pause['reset_at'] == detail['reset_at']
+    assert pause['body'].startswith('You’ve reached today’s limit')
+    assert pause['upgrade_label'] is None and 'upgrade' not in _words(pause).lower()
+
+
+def test_a_pro_account_the_setting_does_not_name_keeps_the_month(monkeypatch):
+    sub_mod, _ = _asked(monkeypatch, PlanType.unlimited_v2, 1000, today=3)
+    assert _refusal(sub_mod)['limit'] == 1000
+    sub_mod, rollout = _asked(monkeypatch, PlanType.unlimited_v2, 499, today=499, setting='all')
+    assert sub_mod.get_chat_quota_snapshot('uid123')['limit'] == 1000
+    rollout.assert_not_called()
+
+
+def test_an_unreadable_setting_keeps_the_month_and_is_logged_without_the_account(monkeypatch, caplog):
+    sub_mod, rollout = _asked(monkeypatch, PlanType.unlimited_v2, 1000, today=3, setting=[TimeoutError('uid123')] * 2)
+
+    assert _refusal(sub_mod)['limit'] == 1000
+
+    assert rollout.call_count == 2
+    assert 'the monthly limit holds: TimeoutError' in caplog.text
+    assert 'uid123' not in caplog.text
+
+
+def test_one_failed_read_of_the_setting_does_not_stop_a_lifted_account(monkeypatch):
+    sub_mod, _ = _asked(monkeypatch, PlanType.unlimited_v2, 1000, today=3, setting=[TimeoutError(), 'qa'])
+    sub_mod.enforce_chat_quota('uid123')
+
+
+def test_the_setting_is_read_outside_the_time_budget_of_the_plan_read(monkeypatch):
+    sub_mod, rollout = _asked(monkeypatch, PlanType.unlimited_v2, 1000, today=3)
+    seen = []
+    rollout.side_effect = lambda *args, **kwargs: seen.append(sub_mod.request_read_budget.get()) or 'qa'
+    budget = object()
+    token = sub_mod.request_read_budget.set(budget)
+    try:
+        sub_mod.get_chat_quota_snapshot('uid123')
+        assert (seen, sub_mod.request_read_budget.get()) == ([None], budget)
+    finally:
+        sub_mod.request_read_budget.reset(token)
+
+
+@pytest.mark.parametrize(
+    'plan, limit, refused',
+    [
+        (PlanType.basic, 30, True),
+        (PlanType.plus, 200, True),
+        (PlanType.unlimited, 200, False),
+        (PlanType.operator, 500, False),
+        (PlanType.architect, 400, False),
+    ],
+)
+def test_no_other_plan_changes_while_all_of_pro_is_lifted(monkeypatch, plan, limit, refused):
+    sub_mod, rollout = _asked(monkeypatch, plan, 900, today=600, setting='all')
+
+    snapshot = sub_mod.get_chat_quota_snapshot('uid123')
+
+    used = 500.0 if plan == PlanType.architect else 900.0
+    assert (snapshot['limit'], snapshot['used'], snapshot['allowed']) == (limit, used, False)
+    assert snapshot['reset_at'] == _RESET_AT
+    assert not {'chat_at_cap', 'stops_at'} & set(snapshot)
+    if refused:
+        assert 'chat_at_cap' not in _refusal(sub_mod)
+    else:
+        sub_mod.enforce_chat_quota('uid123')
+    rollout.assert_not_called()

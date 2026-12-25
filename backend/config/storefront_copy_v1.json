@@ -128,7 +128,8 @@
       },
       "chat_at_cap": {
         "title": "Chat is paused",
-        "body": "You’ve used this month’s budget. Capture, saved content and on-device transcription and summaries continue.",
+        "body": "You’ve used all the questions included in your plan this month. Recording, transcripts and summaries continue.",
+        "body_day": "You’ve reached today’s limit for questions. Recording, transcripts and summaries continue.",
         "reset_line": "Chat is back on {date}.",
         "upgrade_label": "Upgrade to {plan}"
       },
@@ -270,7 +271,8 @@
       },
       "chat_at_cap": {
         "title": "الدردشة متوقفة مؤقتاً",
-        "body": "لقد استخدمت ميزانية هذا الشهر. التسجيل والمحتوى المحفوظ والنسخ والملخصات على الجهاز تستمر.",
+        "body": "لقد استخدمت كل الأسئلة المشمولة في خطتك هذا الشهر. يستمر التسجيل والنصوص المكتوبة والملخصات.",
+        "body_day": "لقد وصلت إلى حد الأسئلة لهذا اليوم. يستمر التسجيل والنصوص المكتوبة والملخصات.",
         "reset_line": "ستعود الدردشة في {date}.",
         "upgrade_label": "الترقية إلى {plan}"
       },
@@ -409,7 +411,8 @@
       },
       "chat_at_cap": {
         "title": "Чат прыпынены",
-        "body": "Вы выкарысталі бюджэт гэтага месяца. Запіс, захаваны змест, а таксама расшыфроўка і падсумаванні на прыладзе працягваюцца.",
+        "body": "Вы выкарысталі ўсе пытанні, уключаныя ў ваш план на гэты месяц. Запіс, расшыфроўкі і падсумаванні працягваюцца.",
+        "body_day": "Вы дасягнулі сённяшняга ліміту пытанняў. Запіс, расшыфроўкі і падсумаванні працягваюцца.",
         "reset_line": "Чат вернецца {date}.",
         "upgrade_label": "Абнавіць да {plan}"
       },
@@ -530,7 +533,8 @@
       },
       "chat_at_cap": {
         "title": "Чатът е на пауза",
-        "body": "Използвали сте месечния бюджет. Записването, запазеното съдържание и преписите и обобщенията на устройството продължават.",
+        "body": "Използвахте всички въпроси, включени в плана ви за този месец. Записването, преписите и обобщенията продължават.",
+        "body_day": "Достигнахте дневния лимит за въпроси. Записването, преписите и обобщенията продължават.",
         "reset_line": "Чатът ще е отново достъпен на {date}.",
         "upgrade_label": "Надградете до {plan}"
       },
@@ -651,7 +655,8 @@
       },
       "chat_at_cap": {
         "title": "চ্যাট বিরতিতে আছে",
-        "body": "আপনি এই মাসের বাজেট ব্যবহার করে ফেলেছেন। রেকর্ডিং, সংরক্ষিত কন্টেন্ট এবং ডিভাইসে ট্রান্সক্রিপশন ও সারসংক্ষেপ চালু থাকবে।",
+        "body": "এই মাসে আপনার প্ল্যানে থাকা সব প্রশ্ন ব্যবহার হয়ে গেছে। রেকর্ডিং, ট্রান্সক্রিপ্ট ও সারসংক্ষেপ চালু থাকবে।",
+        "body_day": "আপনি আজকের প্রশ্নের সীমায় পৌঁছে গেছেন। রেকর্ডিং, ট্রান্সক্রিপ্ট ও সারসংক্ষেপ চালু থাকবে।",
         "reset_line": "{date}-এ চ্যাট আবার চালু হবে।",
         "upgrade_label": "{plan}-এ আপগ্রেড করুন"
       },
@@ -787,7 +792,8 @@
       },
       "chat_at_cap": {
         "title": "Chat je pauziran",
-        "body": "Iskoristili ste budžet za ovaj mjesec. Snimanje, sačuvani sadržaj, transkripcija i sažeci na uređaju nastavljaju raditi.",
+        "body": "Iskoristili ste sva pitanja uključena u vaš plan za ovaj mjesec. Snimanje, transkripti i sažeci nastavljaju raditi.",
+        "body_day": "Dostigli ste današnje ograničenje broja pitanja. Snimanje, transkripti i sažeci nastavljaju raditi.",
         "reset_line": "Chat će ponovo biti dostupan {date}.",
         "upgrade_label": "Nadogradite na {plan}"
       },
@@ -908,7 +914,8 @@
       },
       "chat_at_cap": {
         "title": "El xat està en pausa",
-        "body": "Has usat el pressupost d'aquest mes. La captura, el contingut desat i la transcripció i els resums al dispositiu continuen.",
+        "body": "Has fet servir totes les preguntes incloses al teu pla aquest mes. L'enregistrament, les transcripcions i els resums continuen.",
+        "body_day": "Has arribat al límit de preguntes d'avui. L'enregistrament, les transcripcions i els resums continuen.",
         "reset_line": "El xat tornarà el {date}.",
         "upgrade_label": "Actualitza a {plan}"
       },
@@ -1044,7 +1051,8 @@
       },
       "chat_at_cap": {
         "title": "Chat je pozastaven",
-        "body": "Vyčerpali jste měsíční rozpočet. Nahrávání, uložený obsah a přepis a shrnutí na zařízení pokračují.",
+        "body": "Tento měsíc jste využili všechny otázky zahrnuté ve vašem plánu. Nahrávání, přepisy a shrnutí pokračují.",
+        "body_day": "Dosáhli jste dnešního limitu otázek. Nahrávání, přepisy a shrnutí pokračují.",
         "reset_line": "Chat bude znovu k dispozici {date}.",
         "upgrade_label": "Upgradovat na {plan}"
       },
@@ -1165,7 +1173,8 @@
       },
       "chat_at_cap": {
         "title": "Chat er sat på pause",
-        "body": "Du har brugt denne måneds budget. Optagelse, gemt indhold, transskription og resuméer på enheden fortsætter.",
+        "body": "Du har brugt alle de spørgsmål, der er inkluderet i din plan i denne måned. Optagelse, transskriptioner og resuméer fortsætter.",
+        "body_day": "Du har nået dagens grænse for spørgsmål. Optagelse, transskriptioner og resuméer fortsætter.",
         "reset_line": "Chatten er tilbage den {date}.",
         "upgrade_label": "Opgrader til {plan}"
       },
@@ -1286,7 +1295,8 @@
       },
       "chat_at_cap": {
         "title": "Chat ist pausiert",
-        "body": "Ihr Budget für diesen Monat ist aufgebraucht. Aufnahme, gespeicherte Inhalte sowie Transkription und Zusammenfassungen auf dem Gerät laufen weiter.",
+        "body": "Sie haben alle Fragen genutzt, die Ihr Plan in diesem Monat enthält. Aufnahmen, Transkripte und Zusammenfassungen laufen weiter.",
+        "body_day": "Sie haben das heutige Limit für Fragen erreicht. Aufnahmen, Transkripte und Zusammenfassungen laufen weiter.",
         "reset_line": "Chat ist ab {date} wieder verfügbar.",
         "upgrade_label": "Auf {plan} upgraden"
       },
@@ -1407,7 +1417,8 @@
       },
       "chat_at_cap": {
         "title": "Η συνομιλία είναι σε παύση",
-        "body": "Έχετε χρησιμοποιήσει τον προϋπολογισμό αυτού του μήνα. Η εγγραφή, το αποθηκευμένο περιεχόμενο και η μεταγραφή και οι περιλήψεις στη συσκευή συνεχίζουν να λειτουργούν.",
+        "body": "Χρησιμοποιήσατε όλες τις ερωτήσεις που περιλαμβάνει το πρόγραμμά σας αυτόν τον μήνα. Η εγγραφή, οι απομαγνητοφωνήσεις και οι περιλήψεις συνεχίζονται.",
+        "body_day": "Φτάσατε το σημερινό όριο ερωτήσεων. Η εγγραφή, οι απομαγνητοφωνήσεις και οι περιλήψεις συνεχίζονται.",
         "reset_line": "Η συνομιλία θα είναι ξανά διαθέσιμη στις {date}.",
         "upgrade_label": "Αναβάθμιση σε {plan}"
       },
@@ -1528,7 +1539,8 @@
       },
       "chat_at_cap": {
         "title": "El chat está en pausa",
-        "body": "Has usado el presupuesto de este mes. La captura, el contenido guardado y la transcripción y los resúmenes en el dispositivo siguen funcionando.",
+        "body": "Has usado todas las preguntas incluidas en tu plan este mes. La grabación, las transcripciones y los resúmenes siguen funcionando.",
+        "body_day": "Has llegado al límite de preguntas de hoy. La grabación, las transcripciones y los resúmenes siguen funcionando.",
         "reset_line": "El chat vuelve el {date}.",
         "upgrade_label": "Mejorar a {plan}"
       },
@@ -1649,7 +1661,8 @@
       },
       "chat_at_cap": {
         "title": "Vestlus on peatatud",
-        "body": "Olete selle kuu eelarve ära kasutanud. Salvestamine, salvestatud sisu ning seadmes toimuv transkribeerimine ja kokkuvõtted jätkuvad.",
+        "body": "Olete kõik oma plaanis sisalduvad selle kuu küsimused ära kasutanud. Salvestamine, transkriptsioonid ja kokkuvõtted jätkuvad.",
+        "body_day": "Olete jõudnud tänase küsimuste piirini. Salvestamine, transkriptsioonid ja kokkuvõtted jätkuvad.",
         "reset_line": "Vestlus taastub {date}.",
         "upgrade_label": "Uuenda plaanile {plan}"
       },
@@ -1770,7 +1783,8 @@
       },
       "chat_at_cap": {
         "title": "گفتگو متوقف شده است",
-        "body": "بودجه این ماه شما مصرف شده است. ضبط، محتوای ذخیره‌شده، و رونویسی و خلاصه‌سازی روی دستگاه ادامه دارند.",
+        "body": "همه پرسش‌های موجود در طرح این ماه خود را استفاده کرده‌اید. ضبط، رونوشت‌ها و خلاصه‌ها ادامه دارند.",
+        "body_day": "به سقف پرسش‌های امروز رسیده‌اید. ضبط، رونوشت‌ها و خلاصه‌ها ادامه دارند.",
         "reset_line": "گفتگو از {date} دوباره فعال می‌شود.",
         "upgrade_label": "ارتقا به {plan}"
       },
@@ -1891,7 +1905,8 @@
       },
       "chat_at_cap": {
         "title": "Chat on keskeytetty",
-        "body": "Olet käyttänyt tämän kuukauden budjetin. Tallennus, tallennettu sisältö sekä laitteella tapahtuva litterointi ja yhteenvedot jatkuvat.",
+        "body": "Olet käyttänyt kaikki pakettiisi tässä kuussa sisältyvät kysymykset. Tallennus, litteroinnit ja yhteenvedot jatkuvat.",
+        "body_day": "Olet saavuttanut tämän päivän kysymysrajan. Tallennus, litteroinnit ja yhteenvedot jatkuvat.",
         "reset_line": "Chat palaa {date}.",
         "upgrade_label": "Päivitä pakettiin {plan}"
       },
@@ -2012,7 +2027,8 @@
       },
       "chat_at_cap": {
         "title": "Le chat est en pause",
-        "body": "Vous avez utilisé le budget de ce mois-ci. La capture, le contenu enregistré, ainsi que la transcription et les résumés sur l'appareil, continuent de fonctionner.",
+        "body": "Vous avez utilisé toutes les questions incluses dans votre forfait ce mois-ci. L'enregistrement, les transcriptions et les résumés continuent.",
+        "body_day": "Vous avez atteint la limite de questions pour aujourd'hui. L'enregistrement, les transcriptions et les résumés continuent.",
         "reset_line": "Le chat revient le {date}.",
         "upgrade_label": "Passer à {plan}"
       },
@@ -2133,7 +2149,8 @@
       },
       "chat_at_cap": {
         "title": "הצ'אט מושהה",
-        "body": "ניצלת את התקציב של החודש הזה. הקלטה, תוכן שמור, ותמלול וסיכומים במכשיר ממשיכים לפעול.",
+        "body": "ניצלת את כל השאלות הכלולות בתוכנית שלך החודש. ההקלטה, התמלולים והסיכומים ממשיכים לפעול.",
+        "body_day": "הגעת למגבלת השאלות להיום. ההקלטה, התמלולים והסיכומים ממשיכים לפעול.",
         "reset_line": "הצ'אט יחזור ב-{date}.",
         "upgrade_label": "שדרג ל-{plan}"
       },
@@ -2254,7 +2271,8 @@
       },
       "chat_at_cap": {
         "title": "चैट रुकी हुई है",
-        "body": "आपका इस महीने का बजट इस्तेमाल हो चुका है। रिकॉर्डिंग, सेव किया गया कंटेंट और ऑन-डिवाइस ट्रांसक्रिप्शन व सारांश जारी रहेंगे।",
+        "body": "आप इस महीने अपने प्लान में शामिल सभी सवाल इस्तेमाल कर चुके हैं। रिकॉर्डिंग, ट्रांसक्रिप्ट और सारांश जारी रहेंगे।",
+        "body_day": "आप आज की सवालों की सीमा तक पहुँच चुके हैं। रिकॉर्डिंग, ट्रांसक्रिप्ट और सारांश जारी रहेंगे।",
         "reset_line": "चैट {date} को फिर से चालू होगी।",
         "upgrade_label": "{plan} में अपग्रेड करें"
       },
@@ -2375,7 +2393,8 @@
       },
       "chat_at_cap": {
         "title": "Chat je pauziran",
-        "body": "Iskoristili ste ovomjesečni budžet. Snimanje, spremljeni sadržaj te transkripcije i sažeci na uređaju nastavljaju raditi.",
+        "body": "Iskoristili ste sva pitanja uključena u vaš plan za ovaj mjesec. Snimanje, transkripti i sažeci nastavljaju raditi.",
+        "body_day": "Dosegnuli ste današnje ograničenje broja pitanja. Snimanje, transkripti i sažeci nastavljaju raditi.",
         "reset_line": "Chat se vraća {date}.",
         "upgrade_label": "Nadogradite na {plan}"
       },
@@ -2496,7 +2515,8 @@
       },
       "chat_at_cap": {
         "title": "A chat szünetel",
-        "body": "Felhasználta a havi keretet. A felvétel, a mentett tartalom, valamint az eszközön végzett átirat és összefoglaló továbbra is működik.",
+        "body": "Ebben a hónapban felhasználta a csomagjában lévő összes kérdést. A felvétel, az átiratok és az összefoglalók továbbra is működnek.",
+        "body_day": "Elérte a mai kérdéskorlátot. A felvétel, az átiratok és az összefoglalók továbbra is működnek.",
         "reset_line": "A chat újra elérhető: {date}.",
         "upgrade_label": "Frissítés erre: {plan}"
       },
@@ -2617,7 +2637,8 @@
       },
       "chat_at_cap": {
         "title": "Chat dijeda",
-        "body": "Anggaran bulan ini sudah habis. Perekaman, konten tersimpan, serta transkripsi dan ringkasan di perangkat tetap berjalan.",
+        "body": "Anda sudah memakai semua pertanyaan yang termasuk dalam paket Anda bulan ini. Perekaman, transkrip, dan ringkasan tetap berjalan.",
+        "body_day": "Anda sudah mencapai batas pertanyaan hari ini. Perekaman, transkrip, dan ringkasan tetap berjalan.",
         "reset_line": "Chat kembali aktif pada {date}.",
         "upgrade_label": "Tingkatkan ke {plan}"
       },
@@ -2738,7 +2759,8 @@
       },
       "chat_at_cap": {
         "title": "La chat è in pausa",
-        "body": "Hai esaurito il budget di questo mese. Registrazione, contenuti salvati e trascrizioni e riepiloghi sul dispositivo continuano a funzionare.",
+        "body": "Hai usato tutte le domande incluse nel tuo piano questo mese. Registrazione, trascrizioni e riepiloghi continuano a funzionare.",
+        "body_day": "Hai raggiunto il limite di domande di oggi. Registrazione, trascrizioni e riepiloghi continuano a funzionare.",
         "reset_line": "La chat tornerà disponibile il {date}.",
         "upgrade_label": "Passa a {plan}"
       },
@@ -2859,7 +2881,8 @@
       },
       "chat_at_cap": {
         "title": "チャットは一時停止中です",
-        "body": "今月の利用枠を使い切りました。録音、保存済みのコンテンツ、端末上での文字起こしと要約は引き続き利用できます。",
+        "body": "今月のプランに含まれる質問をすべて使い切りました。録音、文字起こし、要約は引き続き利用できます。",
+        "body_day": "今日の質問数の上限に達しました。録音、文字起こし、要約は引き続き利用できます。",
         "reset_line": "チャットは {date} に再開します。",
         "upgrade_label": "{plan} にアップグレード"
       },
@@ -2980,7 +3003,8 @@
       },
       "chat_at_cap": {
         "title": "ಚಾಟ್ ವಿರಾಮದಲ್ಲಿದೆ",
-        "body": "ನೀವು ಈ ತಿಂಗಳ ಬಜೆಟ್ ಬಳಸಿದ್ದೀರಿ. ರೆಕಾರ್ಡಿಂಗ್, ಉಳಿಸಿದ ವಿಷಯ ಮತ್ತು ಸಾಧನದಲ್ಲೇ ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಷನ್ ಮತ್ತು ಸಾರಾಂಶಗಳು ಮುಂದುವರಿಯುತ್ತವೆ.",
+        "body": "ಈ ತಿಂಗಳು ನಿಮ್ಮ ಪ್ಲಾನ್‌ನಲ್ಲಿರುವ ಎಲ್ಲಾ ಪ್ರಶ್ನೆಗಳನ್ನು ಬಳಸಿದ್ದೀರಿ. ರೆಕಾರ್ಡಿಂಗ್, ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಟ್‌ಗಳು ಮತ್ತು ಸಾರಾಂಶಗಳು ಮುಂದುವರಿಯುತ್ತವೆ.",
+        "body_day": "ನೀವು ಇಂದಿನ ಪ್ರಶ್ನೆಗಳ ಮಿತಿಯನ್ನು ತಲುಪಿದ್ದೀರಿ. ರೆಕಾರ್ಡಿಂಗ್, ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಟ್‌ಗಳು ಮತ್ತು ಸಾರಾಂಶಗಳು ಮುಂದುವರಿಯುತ್ತವೆ.",
         "reset_line": "ಚಾಟ್ {date} ರಂದು ಮತ್ತೆ ಲಭ್ಯವಾಗುತ್ತದೆ.",
         "upgrade_label": "{plan} ಗೆ ಅಪ್‌ಗ್ರೇಡ್ ಮಾಡಿ"
       },
@@ -3101,7 +3125,8 @@
       },
       "chat_at_cap": {
         "title": "채팅이 일시 중지됐어요",
-        "body": "이번 달 예산을 모두 사용했어요. 녹음, 저장된 콘텐츠, 기기 내 전사와 요약은 계속 이용할 수 있어요.",
+        "body": "이번 달 플랜에 포함된 질문을 모두 사용했어요. 녹음, 전사, 요약은 계속 이용할 수 있어요.",
+        "body_day": "오늘의 질문 한도에 도달했어요. 녹음, 전사, 요약은 계속 이용할 수 있어요.",
         "reset_line": "채팅은 {date}에 다시 이용할 수 있어요.",
         "upgrade_label": "{plan} 플랜으로 업그레이드"
       },
@@ -3240,7 +3265,8 @@
       },
       "chat_at_cap": {
         "title": "Pokalbis pristabdytas",
-        "body": "Šio mėnesio biudžetas išnaudotas. Įrašymas, išsaugotas turinys ir įrenginyje atliekama transkripcija bei santraukos tęsiasi.",
+        "body": "Šį mėnesį išnaudojote visus į jūsų planą įtrauktus klausimus. Įrašymas, transkripcijos ir santraukos tęsiasi.",
+        "body_day": "Pasiekėte šiandienos klausimų ribą. Įrašymas, transkripcijos ir santraukos tęsiasi.",
         "reset_line": "Pokalbis vėl veiks {date}.",
         "upgrade_label": "Atnaujinti į {plan}"
       },
@@ -3376,7 +3402,8 @@
       },
       "chat_at_cap": {
         "title": "Tērzēšana ir apturēta",
-        "body": "Šī mēneša budžets ir izmantots. Ierakstīšana, saglabātais saturs un ierīcē veiktā transkripcija un kopsavilkumi turpinās.",
+        "body": "Šomēnes esat izmantojis visus jūsu plānā iekļautos jautājumus. Ierakstīšana, transkripcijas un kopsavilkumi turpinās.",
+        "body_day": "Jūs esat sasniedzis šodienas jautājumu limitu. Ierakstīšana, transkripcijas un kopsavilkumi turpinās.",
         "reset_line": "Tērzēšana atkal būs pieejama {date}.",
         "upgrade_label": "Jaunināt uz {plan}"
       },
@@ -3509,7 +3536,8 @@
       },
       "chat_at_cap": {
         "title": "Разговорот е паузиран",
-        "body": "Буџетот за овој месец е искористен. Снимањето, зачуваната содржина и транскрипциите и резимеата на уредот продолжуваат.",
+        "body": "Ги искористивте сите прашања вклучени во вашиот план за овој месец. Снимањето, транскриптите и резимеата продолжуваат.",
+        "body_day": "Го достигнавте денешното ограничување за прашања. Снимањето, транскриптите и резимеата продолжуваат.",
         "reset_line": "Разговорот повторно ќе биде достапен на {date}.",
         "upgrade_label": "Надгради на {plan}"
       },
@@ -3630,7 +3658,8 @@
       },
       "chat_at_cap": {
         "title": "चॅट थांबवले आहे",
-        "body": "या महिन्याचे बजेट वापरले गेले आहे. रेकॉर्डिंग, सेव्ह केलेला कंटेंट आणि डिव्हाइसवरील ट्रान्सक्रिप्शन व सारांश सुरू राहतील.",
+        "body": "या महिन्यात तुमच्या योजनेतील सर्व प्रश्न वापरले गेले आहेत. रेकॉर्डिंग, ट्रान्सक्रिप्ट आणि सारांश सुरू राहतील.",
+        "body_day": "तुम्ही आजच्या प्रश्नांच्या मर्यादेपर्यंत पोहोचला आहात. रेकॉर्डिंग, ट्रान्सक्रिप्ट आणि सारांश सुरू राहतील.",
         "reset_line": "चॅट {date} रोजी पुन्हा सुरू होईल.",
         "upgrade_label": "{plan} वर अपग्रेड करा"
       },
@@ -3751,7 +3780,8 @@
       },
       "chat_at_cap": {
         "title": "Chat dijeda",
-        "body": "Anda telah menggunakan bajet bulan ini. Rakaman, kandungan tersimpan serta transkripsi dan ringkasan pada peranti diteruskan.",
+        "body": "Anda telah menggunakan semua soalan yang disertakan dalam pelan anda bulan ini. Rakaman, transkrip dan ringkasan diteruskan.",
+        "body_day": "Anda telah mencapai had soalan hari ini. Rakaman, transkrip dan ringkasan diteruskan.",
         "reset_line": "Chat kembali pada {date}.",
         "upgrade_label": "Naik taraf ke {plan}"
       },
@@ -3872,7 +3902,8 @@
       },
       "chat_at_cap": {
         "title": "Chat is gepauzeerd",
-        "body": "Het budget van deze maand is op. Opnemen, opgeslagen inhoud en transcriptie en samenvattingen op het apparaat blijven werken.",
+        "body": "Je hebt alle vragen gebruikt die deze maand in je abonnement zitten. Opnemen, transcripties en samenvattingen blijven werken.",
+        "body_day": "Je hebt de vragenlimiet van vandaag bereikt. Opnemen, transcripties en samenvattingen blijven werken.",
         "reset_line": "Chat is weer beschikbaar op {date}.",
         "upgrade_label": "Upgrade naar {plan}"
       },
@@ -3993,7 +4024,8 @@
       },
       "chat_at_cap": {
         "title": "Chat er satt på pause",
-        "body": "Budsjettet for denne måneden er brukt opp. Opptak, lagret innhold og transkripsjon og sammendrag på enheten fortsetter.",
+        "body": "Du har brukt alle spørsmålene som er inkludert i abonnementet ditt denne måneden. Opptak, transkripsjoner og sammendrag fortsetter.",
+        "body_day": "Du har nådd dagens grense for spørsmål. Opptak, transkripsjoner og sammendrag fortsetter.",
         "reset_line": "Chat er tilbake {date}.",
         "upgrade_label": "Oppgrader til {plan}"
       },
@@ -4132,7 +4164,8 @@
       },
       "chat_at_cap": {
         "title": "Czat jest wstrzymany",
-        "body": "Wykorzystano budżet na ten miesiąc. Nagrywanie, zapisane treści oraz transkrypcje i podsumowania na urządzeniu nadal działają.",
+        "body": "W tym miesiącu wykorzystano wszystkie pytania zawarte w Twoim planie. Nagrywanie, transkrypcje i podsumowania nadal działają.",
+        "body_day": "Osiągnięto dzisiejszy limit pytań. Nagrywanie, transkrypcje i podsumowania nadal działają.",
         "reset_line": "Czat wróci {date}.",
         "upgrade_label": "Ulepsz do {plan}"
       },
@@ -4253,7 +4286,8 @@
       },
       "chat_at_cap": {
         "title": "O chat está pausado",
-        "body": "Você usou o orçamento deste mês. A captura, o conteúdo salvo e a transcrição e os resumos no dispositivo continuam funcionando.",
+        "body": "Você usou todas as perguntas incluídas no seu plano este mês. A gravação, as transcrições e os resumos continuam funcionando.",
+        "body_day": "Você atingiu o limite de perguntas de hoje. A gravação, as transcrições e os resumos continuam funcionando.",
         "reset_line": "O chat volta em {date}.",
         "upgrade_label": "Atualizar para {plan}"
       },
@@ -4374,7 +4408,8 @@
       },
       "chat_at_cap": {
         "title": "Chatul este în pauză",
-        "body": "Ți-ai folosit bugetul lunii. Captura, conținutul salvat, precum și transcrierea și rezumatele de pe dispozitiv continuă.",
+        "body": "Ai folosit toate întrebările incluse în planul tău luna aceasta. Înregistrarea, transcrierile și rezumatele continuă.",
+        "body_day": "Ai atins limita de întrebări pentru astăzi. Înregistrarea, transcrierile și rezumatele continuă.",
         "reset_line": "Chatul revine pe {date}.",
         "upgrade_label": "Actualizează la {plan}"
       },
@@ -4495,7 +4530,8 @@
       },
       "chat_at_cap": {
         "title": "Чат приостановлен",
-        "body": "Вы израсходовали бюджет на этот месяц. Запись, сохранённое содержимое, а также расшифровка и резюме на устройстве продолжают работать.",
+        "body": "Вы использовали все вопросы, включённые в ваш тариф на этот месяц. Запись, расшифровки и резюме продолжают работать.",
+        "body_day": "Вы достигли сегодняшнего лимита вопросов. Запись, расшифровки и резюме продолжают работать.",
         "reset_line": "Чат снова будет доступен {date}.",
         "upgrade_label": "Обновить до {plan}"
       },
@@ -4616,7 +4652,8 @@
       },
       "chat_at_cap": {
         "title": "Chat je pozastavený",
-        "body": "Vyčerpali ste rozpočet na tento mesiac. Nahrávanie, uložený obsah a prepis a zhrnutia v zariadení pokračujú.",
+        "body": "Tento mesiac ste využili všetky otázky zahrnuté vo vašom pláne. Nahrávanie, prepisy a zhrnutia pokračujú.",
+        "body_day": "Dosiahli ste dnešný limit otázok. Nahrávanie, prepisy a zhrnutia pokračujú.",
         "reset_line": "Chat sa obnoví {date}.",
         "upgrade_label": "Upgradovať na {plan}"
       },
@@ -4737,7 +4774,8 @@
       },
       "chat_at_cap": {
         "title": "Klepet je začasno ustavljen",
-        "body": "Porabili ste proračun za ta mesec. Zajem, shranjena vsebina ter prepisi in povzetki v napravi se še naprej izvajajo.",
+        "body": "Ta mesec ste porabili vsa vprašanja, vključena v vaš načrt. Snemanje, prepisi in povzetki se nadaljujejo.",
+        "body_day": "Dosegli ste današnjo omejitev vprašanj. Snemanje, prepisi in povzetki se nadaljujejo.",
         "reset_line": "Klepet se vrne {date}.",
         "upgrade_label": "Nadgradi na {plan}"
       },
@@ -4858,7 +4896,8 @@
       },
       "chat_at_cap": {
         "title": "Ћаскање је паузирано",
-        "body": "Искористили сте буџет за овај месец. Снимање, сачуван садржај, као и транскрипција и резимеи на уређају и даље раде.",
+        "body": "Искористили сте сва питања укључена у ваш план за овај месец. Снимање, транскрипти и резимеи и даље раде.",
+        "body_day": "Достигли сте данашње ограничење броја питања. Снимање, транскрипти и резимеи и даље раде.",
         "reset_line": "Ћаскање се враћа {date}.",
         "upgrade_label": "Надоградите на {plan}"
       },
@@ -4979,7 +5018,8 @@
       },
       "chat_at_cap": {
         "title": "Chatten är pausad",
-        "body": "Du har använt månadens budget. Inspelning, sparat innehåll samt transkribering och sammanfattningar på enheten fortsätter.",
+        "body": "Du har använt alla frågor som ingår i din plan den här månaden. Inspelning, transkriptioner och sammanfattningar fortsätter.",
+        "body_day": "Du har nått dagens gräns för frågor. Inspelning, transkriptioner och sammanfattningar fortsätter.",
         "reset_line": "Chatten är tillbaka {date}.",
         "upgrade_label": "Uppgradera till {plan}"
       },
@@ -5100,7 +5140,8 @@
       },
       "chat_at_cap": {
         "title": "அரட்டை இடைநிறுத்தப்பட்டுள்ளது",
-        "body": "இந்த மாதத்திற்கான பட்ஜெட்டை பயன்படுத்திவிட்டீர்கள். பதிவு செய்தல், சேமித்த உள்ளடக்கம் மற்றும் சாதனத்திலேயே படியெடுத்தல் மற்றும் சுருக்கங்கள் தொடரும்.",
+        "body": "இந்த மாதம் உங்கள் திட்டத்தில் உள்ள எல்லா கேள்விகளையும் பயன்படுத்திவிட்டீர்கள். பதிவு, எழுத்து வடிவங்கள் மற்றும் சுருக்கங்கள் தொடரும்.",
+        "body_day": "இன்றைய கேள்வி வரம்பை அடைந்துவிட்டீர்கள். பதிவு, எழுத்து வடிவங்கள் மற்றும் சுருக்கங்கள் தொடரும்.",
         "reset_line": "அரட்டை {date} அன்று மீண்டும் கிடைக்கும்.",
         "upgrade_label": "{plan} க்கு மேம்படுத்துங்கள்"
       },
@@ -5221,7 +5262,8 @@
       },
       "chat_at_cap": {
         "title": "చాట్ పాజ్ చేయబడింది",
-        "body": "మీరు ఈ నెల బడ్జెట్‌ను ఉపయోగించారు. రికార్డింగ్, సేవ్ చేసిన కంటెంట్, మరియు పరికరంలోనే ట్రాన్స్‌క్రిప్షన్ మరియు సారాంశాలు కొనసాగుతాయి.",
+        "body": "ఈ నెల మీ ప్లాన్‌లో ఉన్న ప్రశ్నలన్నింటినీ ఉపయోగించారు. రికార్డింగ్, ట్రాన్స్‌క్రిప్ట్‌లు మరియు సారాంశాలు కొనసాగుతాయి.",
+        "body_day": "మీరు ఈరోజు ప్రశ్నల పరిమితిని చేరుకున్నారు. రికార్డింగ్, ట్రాన్స్‌క్రిప్ట్‌లు మరియు సారాంశాలు కొనసాగుతాయి.",
         "reset_line": "చాట్ {date}న తిరిగి అందుబాటులోకి వస్తుంది.",
         "upgrade_label": "{plan}కు అప్‌గ్రేడ్ చేయండి"
       },
@@ -5342,7 +5384,8 @@
       },
       "chat_at_cap": {
         "title": "แชทถูกหยุดชั่วคราว",
-        "body": "คุณใช้งบประมาณของเดือนนี้ไปแล้ว การบันทึก เนื้อหาที่บันทึกไว้ และการถอดเสียงกับการสรุปบนอุปกรณ์จะยังทำงานต่อไป",
+        "body": "คุณใช้คำถามทั้งหมดที่รวมอยู่ในแผนของคุณสำหรับเดือนนี้แล้ว การบันทึกเสียง ข้อความถอดเสียง และสรุปจะยังทำงานต่อไป",
+        "body_day": "คุณใช้คำถามถึงขีดจำกัดของวันนี้แล้ว การบันทึกเสียง ข้อความถอดเสียง และสรุปจะยังทำงานต่อไป",
         "reset_line": "แชทจะกลับมาใช้ได้ในวันที่ {date}",
         "upgrade_label": "อัปเกรดเป็น {plan}"
       },
@@ -5463,7 +5506,8 @@
       },
       "chat_at_cap": {
         "title": "Naka-pause ang Chat",
-        "body": "Nagamit mo na ang budget ngayong buwan. Tuloy-tuloy pa rin ang pag-capture, naka-save na content, at on-device na transcription at summaries.",
+        "body": "Nagamit mo na ang lahat ng tanong na kasama sa plan mo ngayong buwan. Tuloy pa rin ang pag-record, mga transcript at mga buod.",
+        "body_day": "Naabot mo na ang limitasyon sa mga tanong ngayong araw. Tuloy pa rin ang pag-record, mga transcript at mga buod.",
         "reset_line": "Babalik ang chat sa {date}.",
         "upgrade_label": "I-upgrade sa {plan}"
       },
@@ -5584,7 +5628,8 @@
       },
       "chat_at_cap": {
         "title": "Sohbet duraklatıldı",
-        "body": "Bu ayki bütçenizi kullandınız. Kayıt, kaydedilen içerik ile cihaz üzerindeki transkripsiyon ve özetler devam eder.",
+        "body": "Bu ay planınıza dahil olan tüm soruları kullandınız. Kayıt, transkriptler ve özetler devam eder.",
+        "body_day": "Bugünkü soru sınırına ulaştınız. Kayıt, transkriptler ve özetler devam eder.",
         "reset_line": "Sohbet {date} tarihinde yeniden açılır.",
         "upgrade_label": "{plan} planına yükseltin"
       },
@@ -5705,7 +5750,8 @@
       },
       "chat_at_cap": {
         "title": "Чат призупинено",
-        "body": "Ви використали бюджет цього місяця. Запис, збережений вміст, а також транскрибування та підсумки на пристрої працюють далі.",
+        "body": "Ви використали всі запитання, включені у ваш план на цей місяць. Запис, розшифровки та підсумки працюють далі.",
+        "body_day": "Ви досягли сьогоднішнього ліміту запитань. Запис, розшифровки та підсумки працюють далі.",
         "reset_line": "Чат знову доступний {date}.",
         "upgrade_label": "Оновити до {plan}"
       },
@@ -5826,7 +5872,8 @@
       },
       "chat_at_cap": {
         "title": "چیٹ روک دی گئی ہے",
-        "body": "آپ اس مہینے کا بجٹ استعمال کر چکے ہیں۔ ریکارڈنگ، محفوظ شدہ مواد، اور آلے پر ٹرانسکرپشن اور خلاصے جاری رہیں گے۔",
+        "body": "آپ اس مہینے اپنے پلان میں شامل تمام سوالات استعمال کر چکے ہیں۔ ریکارڈنگ، ٹرانسکرپٹ اور خلاصے جاری رہیں گے۔",
+        "body_day": "آپ آج کے سوالات کی حد تک پہنچ گئے ہیں۔ ریکارڈنگ، ٹرانسکرپٹ اور خلاصے جاری رہیں گے۔",
         "reset_line": "چیٹ {date} کو دوبارہ دستیاب ہوگی۔",
         "upgrade_label": "{plan} میں اپ گریڈ کریں"
       },
@@ -5947,7 +5994,8 @@
       },
       "chat_at_cap": {
         "title": "Trò chuyện đã tạm dừng",
-        "body": "Bạn đã dùng hết ngân sách của tháng này. Việc ghi âm, nội dung đã lưu cùng phiên âm và tóm tắt trên thiết bị vẫn tiếp tục.",
+        "body": "Bạn đã dùng hết số câu hỏi có trong gói của mình tháng này. Ghi âm, bản chép lời và tóm tắt vẫn tiếp tục.",
+        "body_day": "Bạn đã đạt giới hạn câu hỏi của hôm nay. Ghi âm, bản chép lời và tóm tắt vẫn tiếp tục.",
         "reset_line": "Trò chuyện sẽ hoạt động trở lại vào {date}.",
         "upgrade_label": "Nâng cấp lên {plan}"
       },
@@ -6068,7 +6116,8 @@
       },
       "chat_at_cap": {
         "title": "聊天已暂停",
-        "body": "你已用完本月预算。录音、已保存内容以及设备端的转录和摘要将继续可用。",
+        "body": "你已用完本月套餐包含的全部提问次数。录音、转录和摘要将继续可用。",
+        "body_day": "你已达到今天的提问上限。录音、转录和摘要将继续可用。",
         "reset_line": "聊天将于 {date} 恢复。",
         "upgrade_label": "升级到 {plan}"
       },

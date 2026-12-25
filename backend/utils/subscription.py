@@ -23,7 +23,7 @@ import stripe
 
 from utils.billing_reads import read_billing_db, read_billing_stripe, stripe_read
 from database.firestore_read_scope import request_read_budget
-from utils import screen_vector_entitlements, stripe_uid_heal
+from utils import pro_question_limit, screen_vector_entitlements, stripe_uid_heal
 
 import database.users as users_db
 import database.user_usage as user_usage_db
@@ -797,7 +797,7 @@ def get_chat_quota_snapshot(
         'allowed': allowed,
         'reset_at': usage['reset_at'],
     }
-    return result
+    return pro_question_limit.apply(uid, usage, result) if plan == PlanType.unlimited_v2 else result
 
 
 def enforce_chat_quota(
@@ -877,7 +877,7 @@ def enforce_chat_quota(
             'unit': snapshot['unit'],
             'used': round(snapshot['used'], 4),
             'limit': snapshot['limit'],
-            'reset_at': snapshot['reset_at'],
+            **{key: snapshot[key] for key in ('reset_at', 'chat_at_cap') if key in snapshot},
         },
     )
 

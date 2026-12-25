@@ -562,7 +562,7 @@ def _meter_hours_line(text: dict[str, Any], *, shown: int, left: int, reset: str
     return template.format(percent=shown, hours=f'{left:,}', reset=reset)
 
 
-def chat_at_cap(plan_id: str, reset_at: int, locale: str | None = None) -> dict[str, Any]:
+def chat_at_cap(plan_id: str, reset_at: int, locale: str | None = None, *, for_the_day: bool = False) -> dict[str, Any]:
     """One backend-owned pause state shared by admission, quota and storefront."""
     text = copy_for(locale)['chat_at_cap']
     # Omi Pro is the only plan sold; Omi Pro and Architect have nothing to upgrade to.
@@ -570,7 +570,7 @@ def chat_at_cap(plan_id: str, reset_at: int, locale: str | None = None) -> dict[
     return {
         'state': 'paused',
         'title': text['title'],
-        'body': text['body'],
+        'body': text['body_day' if for_the_day else 'body'],
         'reset_at': reset_at,
         'reset_line': text['reset_line'].format(date=format_date(reset_at, locale)),
         'trigger': 'usage_budget',

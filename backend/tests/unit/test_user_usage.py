@@ -119,6 +119,20 @@ def test_counts_nested_desktop_chat_plus_flat_backend_chat(mock_db):
     assert r["cost_usd"] == 1.5, r
 
 
+def test_todays_questions_are_the_last_part_of_the_month(mock_db):
+    docs = {
+        "2026-06-22": {"backend_chat.quota_questions": 300},
+        "2026-06-23": {"backend_chat.quota_questions": 7, "desktop_chat": {"quota_questions": 5}},
+    }
+    _setup_docs(mock_db, docs)
+    usage = user_usage.get_monthly_chat_usage("uid", now=NOW)
+    assert (usage["questions"], usage["questions_today"]) == (312, 12)
+
+    _setup_docs(mock_db, {"2026-06-22": docs["2026-06-22"]})
+    usage = user_usage.get_monthly_chat_usage("uid", now=NOW)
+    assert (usage["questions"], usage["questions_today"]) == (300, 0)
+
+
 def test_monthly_usage_exposes_plan_cost_status_without_zero_filling(mock_db):
     _setup_docs(
         mock_db,
