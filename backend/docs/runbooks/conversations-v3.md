@@ -506,6 +506,11 @@ audio lists already fill the document is refused on every pass that loads it, wh
   the transcript size cap off or storing the owner's cards in parts. Passes then read entries with the reason `full_card`
   as ordinary size holds at once, so no stored row needs a repair. With `CONVERSATIONS_V3_HEAD_SET_ASIDE` off as well
   (it is on in production), the sweep retries such an owner as if nothing were held; the cards come out the same.
+- **Before going back to older code**, remove the members and delete the `full_card` values from `v3_set_aside_reason`
+  on their leases. Code from before this rule does not know the reason: it loads such a recording whole and refuses the
+  owner's passes until the hold lapses, up to 24 hours.
+- **A failed membership read.** A size hold written while the read fails gets the reason for anyone. It lapses with the
+  hold. Until the read works again the owner's other recordings can wait for one more backoff.
 
 `CONVERSATIONS_V3_HEAD_SET_ASIDE` defaults to off. When on (and the size quarantine is filtering), the same
 list also takes a pending recording whose own closure keeps tripping a closure budget (`v3_derived_budget` or

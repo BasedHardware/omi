@@ -1262,6 +1262,9 @@ def test_what_may_wait_on_the_hold_list(monkeypatch):
         assert may(existing={'o': {**shown, **card, 'deleted': True}})
         ending = {'o': {**shown, **card, 'started_at': T0}}
         assert may(existing=ending)  # this pass finishes that card, by its time or by its id
+        for time in ('started_at', 'finished_at'):  # a card without a time is not known to end here
+            assert not may(existing={'o': {**ending['o'], time: None}})
+            assert not may(existing={'o': {k: v for k, v in ending['o'].items() if k != time}})
         assert may(existing={'o': {**shown, **card}}, windows=(done, {**done, 'existing_id': 'o'}))
         assert not may(existing=ending, windows=({**done, 'existing_id': 'card'},))
         assert not may(existing=ending, windows=({**done, '_v3_late_continuation': True},))
