@@ -26,6 +26,21 @@ class _LiveRecoveryState {
   /// A pendant start arrived inside a capture-fencing sync pass.
   bool deferredStart = false;
   bool deferredStartRunning = false;
+
+  /// Transcript stall watchdog: the socket it watches, its server frame and
+  /// sent audio byte counts at the last tick, when the frame count last moved,
+  /// and pendant audio time with no transcript.
+  Timer? stallTimer;
+  TranscriptSegmentSocketService? stallSocket;
+  int stallFrames = 0;
+  int stallAudioBytes = 0;
+  DateTime? stallFrameAt;
+  DateTime? stallTickAt;
+  Duration stallAudioWithoutTranscript = Duration.zero;
+
+  /// Stall reconnects since the last transcript. Survives the reconnect so a
+  /// backend that accepts sockets but never answers backs the watchdog off.
+  int stallRecoveries = 0;
 }
 
 /// Capture-recovery analytics; one registered event, bounded fields.
@@ -59,12 +74,26 @@ extension _CaptureLiveRecovery on CaptureController {
   /// Close codes the server sends for a session that cannot resume by itself.
   static const _terminalCloseCodes = {1008, 4001, 4002, 4004, 4005};
 
+  /// Listen sends a text heartbeat every 10 s on every session, speech or not,
+  /// so three missed while audio flows is a stalled server, not a quiet room.
+  static const _stallSocketSilence = Duration(seconds: 30);
+
+  /// Pendant audio time with no transcript, counted only for pendants that stop
+  /// sending in silence. Half the wedge monitor's 2 minute window, so a
+  /// reconnect is tried before `bytes_sent_no_transcript` flags.
+  static const _stallTranscriptSilence = Duration(seconds: 60);
+  static const _stallTick = Duration(seconds: 10);
+
+  /// Each stall reconnect with no transcript since doubles both limits, up to 8x.
+  static const _stallMaxBackoffSteps = 3;
+
   void _installLiveRecovery() {
     lifetime.listen<void>(_connectivity.networkChanges, (_) => _kickLiveRecovery('network_change'));
     OrphanAudioRoute.sink = _onOrphanAudio;
     lifetime.own(() {
       if (identical(OrphanAudioRoute.sink, _onOrphanAudio)) OrphanAudioRoute.sink = null;
       _liveRecovery.kickTimer?.cancel();
+      _clearTranscriptStallWatchdog();
     });
   }
 
@@ -174,6 +203,138 @@ extension _CaptureLiveRecovery on CaptureController {
     _liveRecovery.kickTimer?.cancel();
     _liveRecovery.kickTimer = null;
     _liveRecovery.kicks.clear();
+  }
+
+  /// Watch a ready socket for a stalled server. Only transports that count
+  /// server frames (the Omi Listen socket) are watched; others never arm.
+  void _armTranscriptStallWatchdog() {
+    final socket = _socket;
+    final counts = socket?.serverFrameCounts;
+    if (_captureControllerDisposed || socket == null || counts == null || socket.customSttMode) {
+      _clearTranscriptStallWatchdog();
+      return;
+    }
+    final now = _now();
+    final state = _liveRecovery
+      ..stallSocket = socket
+      ..stallFrames = counts.serverFrames
+      ..stallAudioBytes = socket.binaryAudioBytesSent
+      ..stallFrameAt = now
+      ..stallTickAt = now
+      ..stallAudioWithoutTranscript = Duration.zero;
+    state.stallTimer ??= _scheduling.periodic(_stallTick, (_) => _checkTranscriptStall());
+  }
+
+  void _clearTranscriptStallWatchdog() {
+    final state = _liveRecovery;
+    state.stallTimer?.cancel();
+    state.stallTimer = null;
+    state.stallSocket = null;
+    state.stallFrameAt = null;
+    state.stallTickAt = null;
+    state.stallAudioWithoutTranscript = Duration.zero;
+  }
+
+  void _noteTranscriptProgress() {
+    _liveRecovery
+      ..stallAudioWithoutTranscript = Duration.zero
+      ..stallRecoveries = 0;
+  }
+
+  /// Pendant live capture streaming to a ready socket. Paused, muted, batch,
+  /// phone mic, call, parked and sync-fenced capture are never judged.
+  bool get _transcriptStallWatchable {
+    if (_captureControllerDisposed || !_transcriptServiceReady || SyncWakeScope.syncOnly) return false;
+    final staged = _capture.stagedReadModel;
+    return recordingState == RecordingState.deviceRecord &&
+        staged.phase == CapturePhase.pendantLive &&
+        !staged.phoneOwnsCapture &&
+        !staged.callActive &&
+        _microphone == null &&
+        !isPaused &&
+        !_preferences.capturePolicy.muted &&
+        !_preferences.batchModeEnabled &&
+        !_mobileBatchOwnsSocketAudio &&
+        !_lockedPark.parked;
+  }
+
+  void _checkTranscriptStall() {
+    final state = _liveRecovery;
+    final socket = _socket;
+    final counts = socket?.serverFrameCounts;
+    if (socket == null || counts == null || !identical(socket, state.stallSocket)) {
+      _clearTranscriptStallWatchdog();
+      return;
+    }
+    final now = _now();
+    final lastTick = state.stallTickAt ?? now;
+    state.stallTickAt = now;
+    final watchable = _transcriptStallWatchable;
+    if (!watchable) state.stallRecoveries = 0;
+    final audioBytes = socket.binaryAudioBytesSent;
+    final audioSent = audioBytes != state.stallAudioBytes;
+    state.stallAudioBytes = audioBytes;
+    // A late tick means the process was suspended and queued frames are not
+    // delivered yet; an unwatched interval says nothing about the server.
+    if (!watchable || now.difference(lastTick) > _stallTick * 2) {
+      state
+        ..stallFrames = counts.serverFrames
+        ..stallFrameAt = now
+        ..stallAudioWithoutTranscript = Duration.zero;
+      return;
+    }
+    if (counts.serverFrames != state.stallFrames) {
+      state
+        ..stallFrames = counts.serverFrames
+        ..stallFrameAt = now;
+    }
+    if (!audioSent) return;
+    // A pendant that streams a quiet room sends audio with nothing to transcribe,
+    // so only one that stops sending in silence makes transcript silence a stall.
+    final device = _recordingDevice;
+    if (device != null && DeviceUtils.pausesAudioInSilence(device)) {
+      state.stallAudioWithoutTranscript += now.difference(lastTick);
+    }
+    final backoff = 1 << state.stallRecoveries.clamp(0, _stallMaxBackoffSteps);
+    final frameSilence = now.difference(state.stallFrameAt ?? now);
+    // A server that never sent its heartbeat is judged only by transcript silence.
+    if (counts.serverHeartbeats > 0 && frameSilence >= _stallSocketSilence * backoff) {
+      _recoverStalledTranscriptSocket(socket, 'socket_silent', frameSilence, counts.serverHeartbeats);
+    } else if (state.stallAudioWithoutTranscript >= _stallTranscriptSilence * backoff) {
+      _recoverStalledTranscriptSocket(
+          socket, 'no_transcript', state.stallAudioWithoutTranscript, counts.serverHeartbeats);
+    }
+  }
+
+  /// Close the stalled socket; the close path reconnects under the kicked
+  /// reconnect's backoff, rate limit and session guards.
+  void _recoverStalledTranscriptSocket(
+      TranscriptSegmentSocketService socket, String trigger, Duration silent, int heartbeats) {
+    _clearTranscriptStallWatchdog();
+    final attempt = ++_liveRecovery.stallRecoveries;
+    Logger.debug('[Capture] transcription socket stalled ($trigger, ${silent.inSeconds}s); reconnecting');
+    unawaited(DebugLogManager.logWarning('transcription_socket_stalled', {
+      'trigger': trigger,
+      'silent_seconds': silent.inSeconds,
+      'heartbeats': heartbeats,
+      'attempt': attempt,
+    }));
+    // Before stop() marks the socket intentional: the wedge monitor and the
+    // background socket health must count this close as a drop.
+    _completeWedgeSession(socket, intentional: false);
+    if (_socketHealthRecordingId case final id?) {
+      _backgroundSocketHealth.closed(_preferences.uid, id, background: _socketHealthBackground);
+    }
+    unawaited(() async {
+      try {
+        await socket.stop(reason: 'transcript stall watchdog');
+      } catch (error) {
+        Logger.debug('[Capture] stalled socket stop failed: $error');
+      }
+      // stop() drops the socket's listeners, so the close may never reach
+      // capture; every reconnect path skips a socket still marked ready.
+      if (!_captureControllerDisposed && identical(_socket, socket) && _transcriptServiceReady) onClosed();
+    }());
   }
 
   bool _orphanAudioAdmitted(String deviceId, {bool ignoreMute = false}) {

@@ -2237,6 +2237,7 @@ class CaptureController extends ChangeNotifier
       this,
       _CaptureSocketEventListener(controller: this, socket: socket, generation: socketEventGeneration),
     );
+    _armTranscriptStallWatchdog();
 
     // Notify the device connection that the socket reconnected after a network
     // outage so it can re-enable streaming if needed (e.g. Limitless pendant).
@@ -3472,6 +3473,7 @@ class CaptureController extends ChangeNotifier
     _keepAliveTimer?.cancel();
     _keepAliveTimer = null;
     _liveRecovery.kickTimer?.cancel();
+    _clearTranscriptStallWatchdog();
     _lockedPark.close();
     _removeRingCustodyListeners();
     final coordinator = RecordingTransferCoordinator.instance;
@@ -3715,6 +3717,7 @@ class CaptureController extends ChangeNotifier
     _localPreview.revoke();
     _socketCloseQueued = true;
     _transcriptServiceReady = false;
+    _clearTranscriptStallWatchdog();
     // Schedule recovery as soon as the transport closes. The serialized
     // capture queue may still be draining the connection that just ended.
     _startKeepAliveServices();
@@ -3756,6 +3759,9 @@ class CaptureController extends ChangeNotifier
 
     notifyListeners();
   }
+
+  @visibleForTesting
+  bool get transcriptStallWatchdogArmedForTesting => _liveRecovery.stallTimer != null;
 
   @visibleForTesting
   bool get keepAliveScheduledForTesting =>
@@ -3880,6 +3886,7 @@ class CaptureController extends ChangeNotifier
     _recordingTelemetry.observeSocketError();
     _transcriptionServiceStatuses = [];
     _transcriptServiceReady = false;
+    _clearTranscriptStallWatchdog();
     final wedgeSocket = _wedgeSession?.socket;
     if (wedgeSocket != null) _completeWedgeSession(wedgeSocket, intentional: wedgeSocket.stoppedIntentionally);
 
@@ -3899,6 +3906,7 @@ class CaptureController extends ChangeNotifier
     _transcriptionSocketRecovered();
     _recordingTelemetry.observeConnected();
     _transcriptServiceReady = true;
+    _armTranscriptStallWatchdog();
     final socket = _socket;
     if (socket != null && _wedgeSession?.socket != socket) {
       _beginWedgeSession(socket);
@@ -4872,7 +4880,10 @@ class CaptureController extends ChangeNotifier
 
   @override
   void onSegmentReceived(List<TranscriptSegment> newSegments) {
-    if (newSegments.any((segment) => segment.text.trim().isNotEmpty)) _armUplinkSilence();
+    if (newSegments.any((segment) => segment.text.trim().isNotEmpty)) {
+      _armUplinkSilence();
+      _noteTranscriptProgress();
+    }
     _processNewSegmentReceived(newSegments);
   }
 
