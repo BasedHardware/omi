@@ -14,7 +14,7 @@ import json
 import os
 import time
 from concurrent.futures import Future, wait
-from contextlib import ExitStack, contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from threading import Lock
 
 from cachetools import TTLCache
@@ -2494,7 +2494,8 @@ def delete_conversation(
         if accepting and _same_account_delete_running(uid, db_client):
             # Lock-free: no transaction on the gate the holder must release.
             return _accept_conversation_delete(uid, conversation_id, http_request, expected_exists=expected_exists)
-        with ExitStack() as held:
+        cut_owed = suppress(conversation_tombstones.RecordingCutOwed) if accepting else nullcontext()
+        with cut_owed, ExitStack() as held:
             try:
                 held.enter_context(gate)
             except Exception as error:
@@ -2516,6 +2517,8 @@ def delete_conversation(
                 # Only now is it physically gone: until here the marker keeps it on release follow-up.
                 conversation_tombstones.clear_legal_hold_deferral(uid, conversation_id)
             return Response(status_code=204, headers={'X-Omi-Delete-Outcome': 'tombstoned'})
+        # A retry would fail the same way until the recording has room. The runner comes back for the cut.
+        return _accept_conversation_delete(uid, conversation_id, http_request, expected_exists=expected_exists)
     except conversation_tombstones.ConversationDeleteTargetChanged as error:
         raise HTTPException(
             status_code=409, detail='Conversation changed during deletion; refresh and retry'
@@ -3549,6 +3552,9 @@ class _SearchRead:
         self.has_candidates = False
         self.timings_ms: dict[str, float] = {}
 
+    def mark_candidate(self) -> None:
+        self.has_candidates = True
+
     @contextmanager
     def time_step(self, name: str):
         started = time.monotonic()
@@ -3655,13 +3661,14 @@ async def _browse_speaker_conversations(
                 include_discarded=include_discarded,
                 budget=budget,
                 can_recover_locked=recovery.can_recover,
+                # A verified match on a skipped page still counts for the endpoint's timeout handling.
+                on_first_match=read.mark_candidate,
             ),
         )
         if not browse_results['items'] and scan_error is not None:
             raise scan_error
         if not browse_results['items'] and budget.exhaustion_reason == 'deadline':
             raise ListReadBudgetExhausted('deadline')
-        read.has_candidates = bool(browse_results['items'])
         browse_results['items'] = await _recover_search_hits(browse_results['items'], budget, read, recovery.heal)
         if budget.truncated and not browse_results['items']:
             browse_results['total_pages'] = browse_page

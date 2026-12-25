@@ -280,7 +280,267 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "expr": "sum(increase(omi_go_batch_session_audio_tasks_total{job=\"prod-omi-workerd\",outcome=\"overdue\"}[1h])) or vector(0)",
+          "expr": "max(omi_go_batch_session_audio_oldest_owed_seconds{job=\"prod-omi-workerd\"}) or vector(0)",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$A > 86400",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "math"
+        }
+      },
+      {
+        "refId": "D",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "D"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "C",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "D",
+          "type": "reduce"
+        }
+      }
+    ],
+    "updated": "2026-12-23T22:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "15m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "A Go Batch session still owes playable audio a day after publication.",
+      "threshold": "Oldest owed publication above 86400 seconds for 15m.",
+      "user_impact": "The transcript is there but the recording cannot be played, and the staged copy expires with the bucket lifecycle.",
+      "scope": "All live sessions with audio_retry_at set, including leased sessions and disabled dispatch. Every workerd replica reports the full backlog.",
+      "verification": "Compare omi_go_batch_session_audio_unsaved and omi_go_session_audio_sessions_total by outcome. Age uses last_result_at or last_chunk_at, so a newer publication resets the clock.",
+      "safe_next_action": "Check claim errors and saver throughput. If pull has stalled, scale go-playback-saver to zero and restore Cloud Tasks dispatch. Never settle a piece by hand.",
+      "dashboard_url": "https://monitor.omi.me/d/omi-core-features"
+    },
+    "labels": {
+      "component": "go-batch",
+      "impact": "infrastructure",
+      "severity": "ticket",
+      "instatus_component": "api",
+      "alert_identity": "omi-go-session-audio-overdue",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "two-lane-lead"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    },
+    "record": null
+  },
+  {
+    "uid": "omi-go-session-audio-unsaved-share",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Go-batch",
+    "title": "Go Batch saves are leaving speech without playable audio",
+    "condition": "D",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 21600,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "( sum(increase(omi_go_session_audio_chunks_total{cluster=\"__run__\",outcome=~\"no_retained_text|conflict|staged_missing|row_sync_off\"}[6h]) or increase(omi_go_session_audio_chunks_total{namespace=\"prod-omi-backend\",job=\"go-playback-saver\",outcome=~\"no_retained_text|conflict|staged_missing|row_sync_off\"}[6h])) / sum(increase(omi_go_session_audio_chunks_total{cluster=\"__run__\",outcome=~\"stored|present|no_retained_text|conflict|staged_missing|row_sync_off\"}[6h]) or increase(omi_go_session_audio_chunks_total{namespace=\"prod-omi-backend\",job=\"go-playback-saver\",outcome=~\"stored|present|no_retained_text|conflict|staged_missing|row_sync_off\"}[6h])) ) and sum(increase(omi_go_session_audio_chunks_total{cluster=\"__run__\",outcome=~\"no_retained_text|conflict|staged_missing|row_sync_off\"}[6h]) or increase(omi_go_session_audio_chunks_total{namespace=\"prod-omi-backend\",job=\"go-playback-saver\",outcome=~\"no_retained_text|conflict|staged_missing|row_sync_off\"}[6h])) >= 100 or vector(0)",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$A > 0.02",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "math"
+        }
+      },
+      {
+        "refId": "D",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "D"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "C",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "D",
+          "type": "reduce"
+        }
+      }
+    ],
+    "updated": "2026-12-23T23:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "30m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "More than 2% of the speech pieces that playable-audio saves handled in 6 hours ended without saved audio",
+      "threshold": "no_retained_text + conflict + staged_missing + row_sync_off as a share of all pieces with speech, over 6h, > 2% with at least 100 of them, for 30m. A provisional limit: no baseline exists before the first saves",
+      "user_impact": "Those parts of a recording have text but cannot be played, and the staged copy they could still be saved from expires with the bucket lifecycle.",
+      "scope": "gmp-cloud-run omi_go_session_audio_chunks_total from Cloud Run and the Batch playback saver. Pieces without words, failed pieces and saves refused by the owner's settings or a deletion are not counted.",
+      "verification": "Read the counter by outcome. conflict: other audio has the piece name. no_retained_text: none of its text is in the conversation. staged_missing: the staged copy is already gone. row_sync_off: the conversation's own row has cloud sync off. All but staged_missing are counted again in every later save of their recording, so count pieces with the audio_state query in backend-go/deploy/workerd/README.md. Series absent until this change is serving; provision after the workerd roll",
+      "safe_next_action": "Fix the cause before the staged copies expire: 14 days after arrival, 7 from 2027-01-06 UTC. conflict, no_retained_text and row_sync_off pieces are looked at again with their recording's next save. If the fix needs longer, extend the staging lifecycle first. Do not delete the object that holds the name, and do not settle a piece by hand.",
+      "dashboard_url": "https://monitor.omi.me/d/omi-core-features"
+    },
+    "labels": {
+      "component": "go-batch",
+      "impact": "infrastructure",
+      "severity": "ticket",
+      "instatus_component": "api",
+      "alert_identity": "omi-go-session-audio-unsaved-share",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "two-lane-lead"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    },
+    "record": null
+  },
+  {
+    "uid": "omi-go-session-audio-conflict",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Go-batch",
+    "title": "Go Batch met other audio under a piece's name",
+    "condition": "D",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 1800,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "sum(increase(omi_go_session_audio_chunks_total{cluster=\"__run__\",outcome=\"conflict\"}[30m]) or increase(omi_go_session_audio_chunks_total{namespace=\"prod-omi-backend\",job=\"go-playback-saver\",outcome=\"conflict\"}[30m])) or vector(0)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -350,18 +610,18 @@
         }
       }
     ],
-    "updated": "2026-12-23T22:00:00Z",
+    "updated": "2026-12-23T23:00:00Z",
     "noDataState": "OK",
     "execErrState": "KeepLast",
-    "for": "15m",
+    "for": "5m",
     "keep_firing_for": "0s",
     "annotations": {
-      "summary": "workerd is still asking Python to save the playable audio of a session published more than a day ago",
-      "threshold": "sum(increase(omi_go_batch_session_audio_tasks_total{outcome=overdue}[1h])) > 0, for 15m",
-      "user_impact": "The transcript is there but the recording cannot be played, and the staged copy expires with the bucket lifecycle.",
-      "scope": "gmp-cloud-run omi_go_batch_session_audio_tasks_total on job prod-omi-workerd. Covers every outcome Python leaves owed: failed, blocked, merging, target_changed and redirect_unresolved.",
-      "verification": "Read omi_go_session_audio_sessions_total by outcome for the reason. A session is asked for again every 15 min, so one stuck session keeps this firing. Pieces that a finished save could not store (conflict, no_retained_text, staged_missing, row_sync_off) do not fire it: read session_chunks.audio_state. Series absent until this change is serving; provision after the workerd roll",
-      "safe_next_action": "Find the sessions in workerd (audio_retry_at is set, published over a day ago) and search the backend-sync logs for event=go_session_audio. Do not settle a piece by hand: its staged audio may be the only copy.",
+      "summary": "A Go Batch piece was not saved: the audio stored at its start time is not proven to be the same",
+      "threshold": "Any conflict in 30 minutes, for 5 minutes. One piece can lose audio even at low traffic.",
+      "user_impact": "Part of a recording may be missing from playback: its saved audio could not be confirmed, and its staged copy expires.",
+      "scope": "gmp-cloud-run omi_go_session_audio_chunks_total from Cloud Run and the Batch playback saver. It reports recent conflicts and clears 30 minutes after the last one, whether or not the piece was saved since.",
+      "verification": "Check audio_state by count in backend-go/deploy/workerd/README.md. A piece that starts with the stored audio adds the rest and does not count, unless the rest starts under a millisecond later or meets other audio.",
+      "safe_next_action": "Compare the length and hash in the stored object's metadata with the staged piece before staging expires. Leave the existing object intact. Nothing retries the piece until its session is saved again.",
       "dashboard_url": "https://monitor.omi.me/d/omi-core-features"
     },
     "labels": {
@@ -369,7 +629,7 @@
       "impact": "infrastructure",
       "severity": "ticket",
       "instatus_component": "api",
-      "alert_identity": "omi-go-session-audio-overdue",
+      "alert_identity": "omi-go-session-audio-conflict",
       "tier": "agent",
       "audience": "agent",
       "owner": "two-lane-lead"
