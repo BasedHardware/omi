@@ -306,6 +306,8 @@ class PushToTalkManager: ObservableObject {
 
   // Double-tap detection
   private var lastOptionDownTime: TimeInterval = 0
+  private var isHoldKeyDown = false
+  private var isRecheckingUsageLimit = false
   private var lastOptionUpTime: TimeInterval = 0
   /// Uptime of the last modifier-only quick tap that did not start a turn.
   private var lastModifierQuickTapTime: TimeInterval = 0
@@ -714,6 +716,7 @@ class PushToTalkManager: ObservableObject {
         enterLockedListening()
       } else {
         lastOptionDownTime = now
+        isHoldKeyDown = true
         startListening()
       }
 
@@ -735,6 +738,7 @@ class PushToTalkManager: ObservableObject {
   }
 
   private func handleShortcutUp() {
+    isHoldKeyDown = false
     let now = ProcessInfo.processInfo.systemUptime
 
     switch phase {
@@ -783,13 +787,26 @@ class PushToTalkManager: ObservableObject {
   /// must be gated by it too — same as typed chat (ChatProvider / floating bar). Without this,
   /// a free user over 30 questions could keep talking for free. Posts the same usage-limit
   /// popup and returns true so the caller early-returns.
-  private func isBlockedByUsageLimit() -> Bool {
+  ///
+  /// Only a press the cached quota refuses waits here, while that quota is read again: an upgrade
+  /// on another device lifts it. `startIfLifted` then starts the refused press.
+  private func isBlockedByUsageLimit(startIfLifted: @escaping @MainActor () -> Void) -> Bool {
     guard isPushToTalkUsageLimitBlocked else { return false }
-    log("PushToTalkManager: PTT blocked — monthly free-tier chat limit reached")
-    // Re-read for the next press; an upgrade on another device leaves this snapshot blocking.
-    Task { await FloatingBarUsageLimiter.shared.syncQuota() }
-    NotificationCenter.default.post(
-      name: .showUsageLimitPopup, object: nil, userInfo: ["reason": "ptt"])
+    guard !isRecheckingUsageLimit else { return true }
+    isRecheckingUsageLimit = true
+    let ownerID = RuntimeOwnerIdentity.currentOwnerId()
+    Task { @MainActor in
+      await FloatingBarUsageLimiter.shared.syncQuota(waitingAtMost: .seconds(2))
+      isRecheckingUsageLimit = false
+      guard RuntimeOwnerIdentity.currentOwnerId() == ownerID else { return }
+      guard isPushToTalkUsageLimitBlocked else {
+        startIfLifted()
+        return
+      }
+      log("PushToTalkManager: PTT blocked — monthly free-tier chat limit reached")
+      NotificationCenter.default.post(
+        name: .showUsageLimitPopup, object: nil, userInfo: ["reason": "ptt"])
+    }
     return true
   }
 
@@ -798,7 +815,8 @@ class PushToTalkManager: ObservableObject {
       log("PushToTalkManager: startListening ignored — phase=\(String(describing: phase))")
       return
     }
-    if isBlockedByUsageLimit() { return }
+    // A key released during the wait, or an automation press, must not open the microphone late.
+    if isBlockedByUsageLimit(startIfLifted: { if self.isHoldKeyDown { self.startListening() } }) { return }
     _ = voiceTurnCoordinator.begin(intent: .hold)
     RealtimeHubController.shared.prefetchVoiceContextSnapshotIfNeeded()
     warmPTTInputRouting()
@@ -849,7 +867,12 @@ class PushToTalkManager: ObservableObject {
   }
 
   func enterLockedListening() {
-    if isBlockedByUsageLimit() { return }
+    if isBlockedByUsageLimit(startIfLifted: {
+      if !FloatingControlBarManager.shared.isVisible { FloatingControlBarManager.shared.show() }
+      self.enterLockedListening()
+    }) {
+      return
+    }
     RealtimeHubController.shared.prefetchVoiceContextSnapshotIfNeeded()
     warmPTTInputRouting()
     FloatingBarVoicePlaybackService.shared.interruptCurrentResponse()
