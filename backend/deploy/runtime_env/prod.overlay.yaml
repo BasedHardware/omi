@@ -679,6 +679,19 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         secrets:
+          # Task export renews Google Tasks and Asana sign-ins. Every service that can export needs all four.
+          GOOGLE_TASKS_CLIENT_ID: &google_tasks_client_id
+            secret: GOOGLE_TASKS_CLIENT_ID
+            version: latest
+          GOOGLE_TASKS_CLIENT_SECRET: &google_tasks_client_secret
+            secret: GOOGLE_TASKS_CLIENT_SECRET
+            version: latest
+          ASANA_CLIENT_ID: &asana_client_id
+            secret: ASANA_CLIENT_ID
+            version: latest
+          ASANA_CLIENT_SECRET: &asana_client_secret
+            secret: ASANA_CLIENT_SECRET
+            version: latest
           # Superwall custom store events (#27950): org API key, scope custom_store_events:write,
           # restricted to project 43156. Create version 1 before this merges; without it the deploy fails.
           SUPERWALL_CUSTOM_STORE_API_KEY: &superwall_custom_store_api_key
@@ -1333,6 +1346,10 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         secrets:
+          GOOGLE_TASKS_CLIENT_ID: *google_tasks_client_id
+          GOOGLE_TASKS_CLIENT_SECRET: *google_tasks_client_secret
+          ASANA_CLIENT_ID: *asana_client_id
+          ASANA_CLIENT_SECRET: *asana_client_secret
           # #29267. One QA owner for signed retries only. Version 1 selects nobody.
           RECORD_WAL_RETAIN_ORIGINAL_OWNER_KEY:
             secret: RECORD_WAL_ROLLOVER_S1_OWNER_KEY
@@ -1913,6 +1930,10 @@ overlay:
         service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
       backend-sync-backfill:
         secrets:
+          GOOGLE_TASKS_CLIENT_ID: *google_tasks_client_id
+          GOOGLE_TASKS_CLIENT_SECRET: *google_tasks_client_secret
+          ASANA_CLIENT_ID: *asana_client_id
+          ASANA_CLIENT_SECRET: *asana_client_secret
           GO_BATCH_SESSION_EDGE_KEY: *batch_session_edge_key
           GO_BATCH_SESSION_UID_ALLOWLIST: *batch_session_uid_allowlist
           GO_QUEUE_ERASE_RECOVERY_DATABASE_URL: *workerd_erase_recovery_v2
@@ -2414,6 +2435,10 @@ overlay:
       backend-integration:
         # Approved recovery-only binding; op1 pre-binds and verifies access before deploy.
         secrets:
+          GOOGLE_TASKS_CLIENT_ID: *google_tasks_client_id
+          GOOGLE_TASKS_CLIENT_SECRET: *google_tasks_client_secret
+          ASANA_CLIENT_ID: *asana_client_id
+          ASANA_CLIENT_SECRET: *asana_client_secret
           SUPERWALL_CUSTOM_STORE_API_KEY: *superwall_custom_store_api_key
           GO_BATCH_SESSION_EDGE_KEY: *batch_session_edge_key
           GO_BATCH_SESSION_UID_ALLOWLIST: *batch_session_uid_allowlist

@@ -653,7 +653,11 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     // From launch on, before any listen socket opens: Home may never mount on a background launch.
     ListenClientState.instance.onLifecycle(WidgetsBinding.instance.lifecycleState);
     if (!PhysicalQualification.enabled) {
-      _appSessionTelemetry.recordColdStart();
+      _appSessionTelemetry.recordColdStart(
+        firstFrameMs: !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS && AnalyticsManager.trackingEnabled
+            ? AppSessionTelemetry.iosFirstFrameMs()
+            : null,
+      );
       if (_patchesEnabled) {
         WidgetsBinding.instance.addPostFrameCallback((_) async {
           final updates = await _preparedUpdates;
@@ -784,10 +788,11 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     return MultiProvider(
       providers: appProviders(),
       builder: (context, child) {
-        final mode = context.watch<AppearanceProvider>().mode;
+        final appearance = context.watch<AppearanceProvider>();
+        final mode = appearance.shown;
         final platformBrightness = WidgetsBinding.instance.platformDispatcher.platformBrightness;
         final brightness = resolveAppearanceBrightness(mode, platformBrightness);
-        OmiColors.active = OmiColors.forBrightness(brightness);
+        OmiColors.active = OmiColors.forBrightness(brightness, fresh: appearance.fresh);
         return WithForegroundTask(
           child: MaterialApp(
             debugShowCheckedModeBanner: F.env == Environment.dev,
@@ -802,7 +807,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
               GlobalCupertinoLocalizations.delegate,
             ],
             supportedLocales: AppLocalizations.supportedLocales,
-            theme: buildOmiTheme(brightness: Brightness.light),
+            theme: buildOmiTheme(brightness: Brightness.light, fresh: appearance.fresh),
             darkTheme: buildOmiTheme(brightness: Brightness.dark),
             themeMode: mode,
             builder: (context, child) {
@@ -811,8 +816,12 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
                 return CustomErrorWidget(errorMessage: errorDetails.exceptionAsString());
               };
               final content = AnnotatedRegion<SystemUiOverlayStyle>(
-                value: brightness == Brightness.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
-                child: KeyedSubtree(key: ValueKey(brightness), child: child!),
+                value: brightness == Brightness.dark
+                    ? SystemUiOverlayStyle.light
+                    : appearance.fresh
+                        ? OmiFresh.systemBars
+                        : SystemUiOverlayStyle.dark,
+                child: KeyedSubtree(key: ValueKey(OmiColors.active), child: child!),
               );
               final guidedContent = BluetoothGuidanceListener(child: content);
               return PrimaryLanguageSync(

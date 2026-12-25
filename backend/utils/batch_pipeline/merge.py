@@ -37,6 +37,7 @@ from utils.batch_pipeline.result_protocol import merge_markers
 from utils.batch_pipeline.held_terminal import held_without_recovery
 from utils.batch_pipeline.correctness_metrics import record as record_correctness
 from utils.batch_pipeline.scheduler import owner_key, requeue_due_retry
+from utils.batch_pipeline.vendor_route_contracts import CUT_FIELD
 from utils.batch_pipeline.metrics import QueueMetrics
 from utils.observability.fallback import record_fallback
 
@@ -229,12 +230,23 @@ def _queued_gpu_head(job: dict, now: float) -> bool:
     )
 
 
+def _awaits_cut(job: dict) -> bool:
+    return job.get('state') == 'provider_pending' and bool(job.get(CUT_FIELD))
+
+
+def _passed_by_siblings(job: dict) -> bool:
+    """Later pieces of its recording go on without it: it is held, waits on deleted time, or was deleted."""
+    retired = job.get('state') == 'privacy_blocked' and job.get('merge_pending') is False
+    return retired or _awaits_cut(job) or held_without_recovery(job)
+
+
 def _gone(job: dict, now: float, wait: float) -> str | None:
     """Why an unready pending row cannot get its result within the head wait, or None.
 
     ``dead``: a terminal row that still holds its place. ``not_due``: queued or retrying, and not
-    leasable for longer than the wait. ``aged``: admitted ``MERGE_GONE_HEAD_SECONDS`` ago and still
-    without a result; a row in a lease-waiting state must also have sat that long on its own clock
+    leasable for longer than the wait, or waiting on deleted time. ``aged``: admitted
+    ``MERGE_GONE_HEAD_SECONDS`` ago and still without a result; a row in a lease-waiting state must
+    also have sat that long on its own clock
     (``_STARVED_CLOCKS``: due that long, or its lease expired that long ago), so a row that was
     requeued, released or leased recently keeps the wait, and so does a vendor-route unit about to
     be sent again (``_vendor_may_arrive``). A row on a GPU now, in a vendor call, or
@@ -244,6 +256,8 @@ def _gone(job: dict, now: float, wait: float) -> str | None:
         return None
     if state == 'dead':
         return 'dead'
+    if _awaits_cut(job):
+        return 'not_due'
     clock = job.get(_STARVED_CLOCKS[state]) if state in _STARVED_CLOCKS else None
     if state in ('ready', 'retry') and _number(clock) and clock - now > wait:
         return 'not_due'
@@ -383,7 +397,7 @@ def _native_predecessor(tx, job: dict, *, force_order: bool = False) -> dict | N
         if sibling == job['segment_id']:
             return None
         previous = tx.get('jobs', sibling)
-        if previous.get('state') != 'committed' and not held_without_recovery(previous):
+        if previous.get('state') != 'committed' and not _passed_by_siblings(previous):
             return previous if previous.get('segment_id') == sibling else {}
     return {}
 

@@ -2076,7 +2076,6 @@ _MISSING_GATEWAY_CLOUD_RUN_STATE = '''
         {"name": "CONVERSATION_SMART_MERGE_FLATTEN_ENABLED", "value": "true"},
         {"name": "SYNC_BRIDGE_CONTAINED_DONOR_MERGE_ENABLED", "value": "off"},
         {"name": "OMI_SHAPED_AGENT_MODE", "value": "on"},
-        {"name": "FIREBASE_SIGNER_SERVICE_ACCOUNT", "value": "dev-auth-token-signer@based-hardware.iam.gserviceaccount.com"},
         {"name": "CONVERSATION_REPROCESS_RESULT_CONTRACT_ENABLED", "value": "false"},
         {"name": "PROMETHEUS_SIDECAR_PORT", "value": "9090"},
         {"name": "PUBLIC_SHARED_CONVERSATION_CHAT_MODE", "value": "gateway"},
@@ -2406,7 +2405,6 @@ def test_cloud_run_workflow_validation_uses_custom_manifest_for_runtime_env_outp
         {"name": "CONVERSATION_SMART_MERGE_FLATTEN_ENABLED", "value": "true"},
         {"name": "SYNC_BRIDGE_CONTAINED_DONOR_MERGE_ENABLED", "value": "off"},
         {"name": "OMI_SHAPED_AGENT_MODE", "value": "on"},
-        {"name": "FIREBASE_SIGNER_SERVICE_ACCOUNT", "value": "dev-auth-token-signer@based-hardware.iam.gserviceaccount.com"},
         {"name": "CONVERSATION_REPROCESS_RESULT_CONTRACT_ENABLED", "value": "false"},
         {"name": "PROMETHEUS_SIDECAR_PORT", "value": "9090"},
         {"name": "OMI_LLM_GATEWAY_URL", "value": "http://172.16.63.232"},
@@ -2495,7 +2493,6 @@ def test_cloud_run_state_rejects_old_secret_versions(tmp_path):
         {"name": "CONVERSATION_SMART_MERGE_FLATTEN_ENABLED", "value": "true"},
         {"name": "SYNC_BRIDGE_CONTAINED_DONOR_MERGE_ENABLED", "value": "off"},
         {"name": "OMI_SHAPED_AGENT_MODE", "value": "on"},
-        {"name": "FIREBASE_SIGNER_SERVICE_ACCOUNT", "value": "dev-auth-token-signer@based-hardware.iam.gserviceaccount.com"},
         {"name": "CONVERSATION_REPROCESS_RESULT_CONTRACT_ENABLED", "value": "false"},
         {"name": "PROMETHEUS_SIDECAR_PORT", "value": "9090"},
         {"name": "OMI_LLM_GATEWAY_URL", "value": "http://172.16.63.232"},
@@ -4474,3 +4471,28 @@ def test_every_selector_checks_listen_drift(tmp_path, monkeypatch):
 
     assert any(e.scope == 'gke/backend-listen' for e in errors('all'))
     assert any(e.scope == 'gke/backend-listen' for e in errors('backend-integration'))
+
+
+def test_dev_backend_and_desktop_backend_forbid_firebase_signer_service_account():
+    """Dev OAuth routes through api.omi.me (prod); dev services must not declare or retain a prod custom-token signer."""
+    validator = load_validator()
+    manifest = validator._load_yaml(validator.DEFAULT_MANIFEST)
+    dev_backend = manifest['environments']['dev']['cloud_run']['services']['backend']
+    prod_backend = manifest['environments']['prod']['cloud_run']['services']['backend']
+
+    assert 'FIREBASE_SIGNER_SERVICE_ACCOUNT' not in (dev_backend.get('env') or {})
+    assert 'FIREBASE_SIGNER_SERVICE_ACCOUNT' in (dev_backend.get('forbidden_env') or [])
+    from scripts.runtime_env_validation.common import _remove_env_extra
+
+    assert ',FIREBASE_SIGNER_SERVICE_ACCOUNT' in _remove_env_extra('backend', dev_backend)
+    assert (
+        prod_backend['env']['FIREBASE_SIGNER_SERVICE_ACCOUNT']['value']
+        == 'backend-runtime@based-hardware.iam.gserviceaccount.com'
+    )
+
+    desktop_dev_workflow = (ROOT.parent / '.github/workflows/desktop_backend_auto_dev.yml').read_text(encoding='utf-8')
+    assert 'FIREBASE_SIGNER_SERVICE_ACCOUNT=dev-auth-token-signer@' not in desktop_dev_workflow
+    assert (
+        'FIREBASE_SIGNER_SERVICE_ACCOUNT,' in desktop_dev_workflow
+        or ',FIREBASE_SIGNER_SERVICE_ACCOUNT' in desktop_dev_workflow
+    )
