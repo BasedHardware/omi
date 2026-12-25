@@ -526,6 +526,7 @@ GOOGLE_OAUTH_SECRETS = '''\
 
 # POSTHOG_EVENTS_API_KEY is declared only for backend-integration
 # in deploy/runtime_env; deployed-state fixtures must scope it the same way.
+INTEGRATION_FRAMES_BUCKET = '        {"name": "BUCKET_SCREEN_FRAMES", "value": "based-hardware-prod-screen-frames"}'
 INTEGRATION_EVENTS_SECRET = (
     '        {"name": "POSTHOG_EVENTS_API_KEY", "valueFrom": {"secretKeyRef": '
     '{"name": "POSTHOG_EVENTS_API_KEY", "key": "latest"}}}'
@@ -541,7 +542,7 @@ def with_backend_integration_events_secret(payload: str) -> str:
         '{"name": "GOOGLE_MAPS_API_KEY", "key": "latest"}}}'
     )
     assert needle in tail, "backend-integration block is missing the shared secrets tail"
-    tail = tail.replace(needle, needle + ",\n" + INTEGRATION_EVENTS_SECRET, 1)
+    tail = tail.replace(needle, needle + ",\n" + INTEGRATION_EVENTS_SECRET + ",\n" + INTEGRATION_FRAMES_BUCKET, 1)
     return head + sep + tail
 
 

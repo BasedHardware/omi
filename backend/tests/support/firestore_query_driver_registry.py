@@ -3451,7 +3451,32 @@ _add(
     )
 )
 _add(
-    DriverEntry('database.screen_frames.get_conversation_screen_frames', base={'uid': UID, 'conversation_id': 'conv-1'})
+    DriverEntry(
+        'database.screen_frames.get_conversation_screen_frames',
+        base={'uid': UID, 'conversation_id': 'conv-1'},
+        domains={'transaction': [None, ref_transaction()]},
+    )
+)
+
+
+def _seed_screen_frame_merge(client, _combo, _trial):
+    for conversation_id in ('conv-1', 'conv-2'):
+        client.documents[f'users/{UID}/conversations/{conversation_id}'] = {'id': conversation_id}
+
+
+_add(
+    DriverEntry(
+        'database.screen_frames.move_conversation_screen_frames',
+        base={
+            'uid': UID,
+            'survivor_id': 'conv-1',
+            'donor_id': 'conv-2',
+            'frame_ids': ['frame-1'],
+            'bucket': 'bucket-1',
+            'choose': lambda present, arriving: (present, arriving),
+        },
+        setup=_seed_screen_frame_merge,
+    )
 )
 _add(
     DriverEntry(
