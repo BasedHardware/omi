@@ -13,6 +13,7 @@ this module opens no connection.
 """
 
 import database.redis_db as redis_db
+from database.redis_claims import claim_key
 
 # Longer than the 14-day window, so every claim outlives the window it guards.
 CLAIM_TTL_SECONDS = 30 * 24 * 60 * 60
@@ -41,7 +42,7 @@ def _day_key(day: str) -> str:
 
 def claim_conversation(uid: str, conversation_id: str) -> bool:
     """Atomically claim the one push a conversation may get. Claimed before the send, never refunded."""
-    return bool(redis_db.r.set(_conversation_key(uid, conversation_id), '1', nx=True, ex=CLAIM_TTL_SECONDS))
+    return claim_key(redis_db.r, _conversation_key(uid, conversation_id), CLAIM_TTL_SECONDS)
 
 
 def conversation_claimed(uid: str, conversation_id: str) -> bool:
@@ -51,7 +52,7 @@ def conversation_claimed(uid: str, conversation_id: str) -> bool:
 
 def claim_slot(uid: str, slot: int) -> bool:
     """Atomically claim the push of the account's ``slot``-th conversation (0-based). Never refunded."""
-    return bool(redis_db.r.set(_slot_key(uid, slot), '1', nx=True, ex=CLAIM_TTL_SECONDS))
+    return claim_key(redis_db.r, _slot_key(uid, slot), CLAIM_TTL_SECONDS)
 
 
 def slot_claimed(uid: str, slot: int) -> bool:

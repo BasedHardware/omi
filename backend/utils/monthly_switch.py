@@ -30,6 +30,7 @@ from typing import Any, Callable, Mapping, Optional
 import stripe
 
 from database import redis_db
+from database.redis_claims import claim_key
 from utils.billing_reads import stripe_read
 
 from models.users import PaymentIssueMonthlySwitch
@@ -75,7 +76,7 @@ def lock_key(uid: str) -> str:
 def try_acquire_lock(uid: str, token: str) -> bool:
     """One switch per user at a time, by a tap or by the server (utils/auto_monthly.py): two never
     charge twice. Redis errors propagate (no lock, no charge)."""
-    return redis_db.r.set(lock_key(uid), token, ex=LOCK_TTL_SECONDS, nx=True) is not None
+    return claim_key(redis_db.r, lock_key(uid), LOCK_TTL_SECONDS, value=token)
 
 
 def hold_lock(uid: str, token: str) -> bool:

@@ -116,6 +116,7 @@ from models.persona_sources import (
 )
 from database.webhook_health import clear_app_webhook_health
 from database.auth import get_user_from_uid
+from database.redis_claims import claim_key
 from database.redis_db import (
     request_deadline_redis_client,
     get_generic_cache,
@@ -1688,7 +1689,7 @@ def issue_zapier_connection(app_id: str, request: Request):
     if ttl <= 0:
         raise HTTPException(status_code=401, detail='Zapier setup credential expired')
     try:
-        consumed = request_deadline_redis_client().set(nonce_key(claims), '1', nx=True, ex=ttl)
+        consumed = claim_key(request_deadline_redis_client(), nonce_key(claims), ttl)
     except RedisError:
         raise HTTPException(status_code=503, detail='Zapier exchange is unavailable') from None
     if not consumed:
