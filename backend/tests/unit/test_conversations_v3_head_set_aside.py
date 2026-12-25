@@ -505,6 +505,37 @@ def test_a_closed_window_is_loaded_only_for_a_recording_that_still_owes_it(monke
     assert page.independent == frozenset()
 
 
+@pytest.mark.parametrize(
+    'window, read',
+    [
+        ({'status': 'in_progress'}, True),
+        ({'status': 'completed', 'v3_unlocked': True}, True),  # Provisional: this pass may still move its edges.
+        ({'status': 'completed'}, False),
+    ],
+)
+def test_an_unreadable_window_stops_the_pass_only_while_it_can_change(monkeypatch, window, read):
+    """The pointer outlives a closed window, so reading its transcript would fail every pass from then on."""
+    rows = {}
+    healthy(rows)
+    open_window(rows, heavy=False)
+    rows[C + 'do'].update(window)
+    decode = store.decode_row
+
+    def unreadable(uid, snapshot, **options):
+        if snapshot.id == 'do':
+            raise store.TranscriptBlobAbsent('synthetic unavailable blob')
+        return decode(uid, snapshot, **options)
+
+    monkeypatch.setattr(store, 'decode_row', unreadable)
+    monkeypatch.setattr(store, 'account_deletion_blocks_user_work', lambda *a: False)
+    if read:
+        with pytest.raises(store.TranscriptBlobAbsent):
+            store.load('u', firestore_client=MemoryQuery(rows))
+    else:
+        recordings, existing, _ = store.load('u', firestore_client=MemoryQuery(rows))
+        assert 'c' in recordings and set(existing) == {'dc'}
+
+
 def test_a_head_is_named_only_when_the_other_lane_loaded_nothing():
     assert service._pinned(Conflict(BUDGET), 'a', True).head == 'a'
     assert service._pinned(Conflict(BUDGET), 'a', False).head is None

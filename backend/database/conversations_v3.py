@@ -1585,11 +1585,14 @@ def load(
     if opened:
         existing[opened['id']] = opened
     elif state.get('open_id') and not conversation_id:
-        opened = _decode_builder_candidate(uid, coll.document(state['open_id']).get(), defer_multipart=defer_multipart)
         # Only a commit moves the pointer, so a parked owner's can outlive its window. A window closed since is no
         # root of the pass: its closure would count against every seed, and no head is ever named beside a root.
-        # A recording it still owes brings it in through its own claims and time.
-        if opened and not locked_claimant(opened):
+        # A recording it still owes brings it in through its own claims and time. It is not decoded either: the
+        # pointer stays, so a transcript that cannot be read would fail every pass.
+        snapshot = coll.document(state['open_id']).get()
+        if not locked_claimant(snapshot.to_dict() or {}):
+            opened = _decode_builder_candidate(uid, snapshot, defer_multipart=defer_multipart)
+        if opened:
             existing[opened['id']] = opened
             if unlocked_page is not None:
                 unlocked_page.independent = _direct_documents(opened)
