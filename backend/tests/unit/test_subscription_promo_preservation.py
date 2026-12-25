@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastapi import HTTPException
 
+from config import shopify_prepaid_grant
 from config.subscription_promo import (
     PROMO_FIELD,
     effective_promo_subscription_payload,
@@ -99,6 +100,18 @@ def test_promo_normalization_and_projection_boundaries():
     assert promo_subscription_payload({**promo, 'expires_at': datetime(2027, 4, 30, 19, 2, 54)}, now=now) is None
     assert promo_subscription_payload({**promo, 'expires_at': True}, now=now) is None
     assert promo_subscription_payload(_future_promo(now, plan='basic'), now=now) is None
+
+
+@pytest.mark.parametrize('end', [None, 0])
+def test_a_grant_counts_beside_a_paid_row_without_an_end(end):
+    """The claim accepts this account, so its readers must not hide the grant it just used up."""
+    now = datetime(2026, 12, 15, 0, 0, tzinfo=timezone.utc)
+    stored = {'plan': 'plus', 'status': 'active', 'current_period_end': end}
+    assert not shopify_prepaid_grant.has_live_paid_plan(stored, None, now)
+    promo = _future_promo(now, plan='unlimited_v2')
+    assert effective_promo_subscription_payload(stored, promo, now=now)['plan'] == 'unlimited_v2'
+    # Without a grant the stored row is returned as it is, so nobody's own plan is taken away.
+    assert effective_promo_subscription_payload(stored, None, now=now) == stored
 
 
 def test_effective_promo_keeps_active_commercial_paid_and_restores_on_basic_or_lapse():

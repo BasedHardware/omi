@@ -132,6 +132,7 @@ def cases(now):
         ('promo expired', {'subscription_promo': {'plan': 'plus', 'expires_at': earlier}}, {}),
         ('promo under live paid', {**paid('architect'), 'subscription_promo': {'plan': 'plus', 'expires_at': later}}, {}),
         ('promo after lapse', {**paid('architect', earlier), 'subscription_promo': {'plan': 'operator', 'expires_at': later}}, {}),
+        ('promo beside paid without end', {'subscription': {'plan': 'architect', 'status': 'active'}, 'subscription_promo': {'plan': 'operator', 'expires_at': later}}, {}),
         ('promo not active', {'subscription_promo': {'plan': 'plus', 'expires_at': later, 'status': 'revoked'}}, {}),
         ('promo future grant', {'subscription_promo': {'plan': 'plus', 'expires_at': later, 'granted_at': later - 60}}, {}),
         ('promo bad grant', {'subscription_promo': {'plan': 'plus', 'expires_at': later, 'granted_at': 'x'}}, {}),

@@ -85,19 +85,18 @@ def promo_subscription_payload(promo: Any, *, now: datetime | None = None) -> di
     }
 
 
-def _has_active_paid_access(subscription: Mapping[str, Any], now: datetime) -> bool:
-    plan = subscription.get('plan', 'basic')
-    if plan in ('basic', 'free'):
+def has_active_paid_access(subscription: Any, now: datetime) -> bool:
+    """The one rule for a stored paid plan: active or trialing, with a period end that has not passed.
+
+    A missing or zero end is not paid, as in ``plan_catalog._paid_period_still_open``. A plan set to
+    cancel at the end of its period stays paid until then. This never changes the stored row.
+    """
+    if not isinstance(subscription, Mapping) or (subscription.get('plan') or 'basic') in ('basic', 'free'):
         return False
-    status = subscription.get('status', 'active')
-    if status not in ('active', 'trialing'):
+    if (subscription.get('status') or 'active') not in ('active', 'trialing'):
         return False
     end = subscription.get('current_period_end')
-    if end is None:
-        return True
-    if isinstance(end, bool) or not isinstance(end, (int, float)):
-        return False
-    return end >= now.timestamp()
+    return isinstance(end, (int, float)) and not isinstance(end, bool) and bool(end) and end >= now.timestamp()
 
 
 def effective_promo_subscription_payload(
@@ -106,7 +105,7 @@ def effective_promo_subscription_payload(
     """Compose ``subscription_promo`` as a fallback floor when ``subscription`` has no active paid access."""
     clock = now or datetime.now(timezone.utc)
     original = dict(subscription)
-    if not promo or _has_active_paid_access(original, clock):
+    if not promo or has_active_paid_access(original, clock):
         return original
     projected = promo_subscription_payload(promo, now=clock)
     return projected if projected is not None else original

@@ -37,9 +37,9 @@ func PromoFloor(sub Subscription, raw any, now time.Time) (Subscription, error) 
 	return Subscription{Plan: plan, Active: true, End: &expires}, nil
 }
 
-// activePaid is _has_active_paid_access on the parsed row. A paid plan with no end is left as it is.
+// activePaid is has_active_paid_access on the parsed row: a missing or zero end is not paid.
 func activePaid(sub Subscription, now time.Time) bool {
-	return sub.Plan != Basic && sub.Active && (sub.End == nil || float64(*sub.End) >= seconds(now))
+	return sub.Plan != Basic && sub.Active && sub.End != nil && *sub.End != 0 && float64(*sub.End) >= seconds(now)
 }
 
 // grantClock is _parse_timestamp: positive whole seconds, ok false otherwise. int() of a

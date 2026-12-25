@@ -261,7 +261,7 @@
    },
    "user": {
     "subscription": {
-     "current_period_end": 1799936540,
+     "current_period_end": 1800790006,
      "plan": "unlimited",
      "status": "active"
     }
@@ -292,7 +292,7 @@
    },
    "user": {
     "subscription": {
-     "current_period_end": 1799936540,
+     "current_period_end": 1800790006,
      "plan": "architect",
      "status": "active"
     }
@@ -316,7 +316,7 @@
    "usage": {},
    "user": {
     "subscription": {
-     "current_period_end": 1799936540,
+     "current_period_end": 1800790006,
      "plan": "pro",
      "status": "active"
     }
@@ -346,7 +346,7 @@
    },
    "user": {
     "subscription": {
-     "current_period_end": 1799936540,
+     "current_period_end": 1800790006,
      "plan": "operator",
      "status": "active"
     }
@@ -370,7 +370,7 @@
    "usage": {},
    "user": {
     "subscription": {
-     "current_period_end": 1799936540,
+     "current_period_end": 1800790006,
      "plan": "plus",
      "status": "active"
     }
@@ -400,7 +400,7 @@
    },
    "user": {
     "subscription": {
-     "current_period_end": 1799936540,
+     "current_period_end": 1800790006,
      "plan": "unlimited_v2",
      "status": "active"
     }
@@ -424,7 +424,7 @@
    "usage": {},
    "user": {
     "subscription": {
-     "current_period_end": 1794752540,
+     "current_period_end": 1795606006,
      "plan": "operator",
      "status": "active"
     }
@@ -448,7 +448,7 @@
    "usage": {},
    "user": {
     "subscription": {
-     "current_period_end": 1799936540,
+     "current_period_end": 1800790006,
      "plan": "operator",
      "status": "inactive"
     }
@@ -540,8 +540,8 @@
    "usage": {},
    "user": {
     "subscription_promo": {
-     "expires_at": 1799936540,
-     "granted_at": 1794752540,
+     "expires_at": 1800790006,
+     "granted_at": 1795606006,
      "plan": "plus"
     }
    }
@@ -565,7 +565,7 @@
    "user": {
     "subscription_promo": {
      "expires_at": {
-      "$time": "2026-12-18T14:22:20Z"
+      "$time": "2026-12-28T11:26:46Z"
      },
      "plan": "operator"
     }
@@ -589,7 +589,7 @@
    "usage": {},
    "user": {
     "subscription_promo": {
-     "expires_at": 1794752540,
+     "expires_at": 1795606006,
      "plan": "plus"
     }
    }
@@ -612,12 +612,12 @@
    "usage": {},
    "user": {
     "subscription": {
-     "current_period_end": 1799936540,
+     "current_period_end": 1800790006,
      "plan": "architect",
      "status": "active"
     },
     "subscription_promo": {
-     "expires_at": 1799936540,
+     "expires_at": 1800790006,
      "plan": "plus"
     }
    }
@@ -640,12 +640,39 @@
    "usage": {},
    "user": {
     "subscription": {
-     "current_period_end": 1794752540,
+     "current_period_end": 1795606006,
      "plan": "architect",
      "status": "active"
     },
     "subscription_promo": {
-     "expires_at": 1799936540,
+     "expires_at": 1800790006,
+     "plan": "operator"
+    }
+   }
+  },
+  {
+   "body": {
+    "allowed": true,
+    "is_overage_plan": true,
+    "limit": 500.0,
+    "percent": 0.0,
+    "plan": "Pro",
+    "plan_type": "operator",
+    "reset_at": 1798761600,
+    "unit": "questions",
+    "used": 0.0
+   },
+   "name": "promo beside paid without end",
+   "python_reads": 3,
+   "status": 200,
+   "usage": {},
+   "user": {
+    "subscription": {
+     "plan": "architect",
+     "status": "active"
+    },
+    "subscription_promo": {
+     "expires_at": 1800790006,
      "plan": "operator"
     }
    }
@@ -668,7 +695,7 @@
    "usage": {},
    "user": {
     "subscription_promo": {
-     "expires_at": 1799936540,
+     "expires_at": 1800790006,
      "plan": "plus",
      "status": "revoked"
     }
@@ -692,8 +719,8 @@
    "usage": {},
    "user": {
     "subscription_promo": {
-     "expires_at": 1799936540,
-     "granted_at": 1799936480,
+     "expires_at": 1800790006,
+     "granted_at": 1800789946,
      "plan": "plus"
     }
    }
@@ -716,7 +743,7 @@
    "usage": {},
    "user": {
     "subscription_promo": {
-     "expires_at": 1799936540,
+     "expires_at": 1800790006,
      "granted_at": "x",
      "plan": "plus"
     }
@@ -740,7 +767,7 @@
    "usage": {},
    "user": {
     "subscription_promo": {
-     "expires_at": 1799936540,
+     "expires_at": 1800790006,
      "plan": "basic"
     }
    }
@@ -767,7 +794,7 @@
      "subscription_id": "sub_1"
     },
     "subscription": {
-     "current_period_end": 1799936540,
+     "current_period_end": 1800790006,
      "plan": "operator",
      "status": "active",
      "stripe_subscription_id": "sub_1"
@@ -820,7 +847,7 @@
      "subscription_id": "sub_1"
     },
     "subscription": {
-     "current_period_end": 1799936540,
+     "current_period_end": 1800790006,
      "plan": "operator",
      "status": "active",
      "stripe_subscription_id": "sub_1"
@@ -948,5 +975,5 @@
    "user": {}
   }
  ],
- "now": "2026-12-15T14:22:20.171211Z"
+ "now": "2026-12-25T11:26:46.214787Z"
 }

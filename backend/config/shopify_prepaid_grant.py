@@ -27,7 +27,7 @@ import secrets
 from datetime import datetime
 from typing import Any, Mapping, Optional
 
-from config.subscription_promo import promo_subscription_payload
+from config.subscription_promo import has_active_paid_access, promo_subscription_payload
 
 ENV = 'SHOPIFY_PREPAID_GRANT_MODE'
 SECRET_ENV = 'SHOPIFY_WEBHOOK_SECRET'
@@ -155,12 +155,4 @@ def token_hash(token: str) -> str:
 
 def has_live_paid_plan(subscription: Any, promo: Any, now: datetime) -> bool:
     """A live stored paid plan (Stripe or Google Play row) or an unexpired promotional grant."""
-    if isinstance(subscription, Mapping):
-        plan = subscription.get('plan') or 'basic'
-        status = subscription.get('status') or 'active'
-        end = subscription.get('current_period_end')
-        # Same rule as plan_catalog._paid_period_still_open: a missing, zero or past period end is not paid.
-        if plan not in ('basic', 'free') and status in ('active', 'trialing'):
-            if isinstance(end, (int, float)) and not isinstance(end, bool) and end and end >= now.timestamp():
-                return True
-    return promo_subscription_payload(promo, now=now) is not None
+    return has_active_paid_access(subscription, now) or promo_subscription_payload(promo, now=now) is not None
