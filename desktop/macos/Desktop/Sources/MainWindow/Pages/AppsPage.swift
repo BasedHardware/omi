@@ -976,7 +976,6 @@ struct ImportConnector: Identifiable {
   let brand: ConnectorBrand
   let metricText: String?
   let actionTitle: String
-  let isConnected: Bool
 
   static let all: [ImportConnector] = [
     ImportConnector(
@@ -986,8 +985,7 @@ struct ImportConnector: Identifiable {
       description: "Import events and recurring routines.",
       brand: .calendar,
       metricText: nil,
-      actionTitle: "Connect",
-      isConnected: false
+      actionTitle: "Connect"
     ),
     ImportConnector(
       id: "email",
@@ -996,8 +994,7 @@ struct ImportConnector: Identifiable {
       description: "Import email history and follow-ups.",
       brand: .gmail,
       metricText: nil,
-      actionTitle: "Connect",
-      isConnected: false
+      actionTitle: "Connect"
     ),
     ImportConnector(
       id: "local-files",
@@ -1006,8 +1003,7 @@ struct ImportConnector: Identifiable {
       description: "Index documents, code, and working folders.",
       brand: .localFiles,
       metricText: nil,
-      actionTitle: "Connect",
-      isConnected: false
+      actionTitle: "Connect"
     ),
     ImportConnector(
       id: "apple-notes",
@@ -1016,8 +1012,7 @@ struct ImportConnector: Identifiable {
       description: "Import your notes.",
       brand: .appleNotes,
       metricText: nil,
-      actionTitle: "Connect",
-      isConnected: false
+      actionTitle: "Connect"
     ),
     ImportConnector(
       id: "x",
@@ -1026,8 +1021,7 @@ struct ImportConnector: Identifiable {
       description: "Connect your X account so Omi learns from your tweets and bookmarks.",
       brand: .x,
       metricText: nil,
-      actionTitle: "Connect",
-      isConnected: false
+      actionTitle: "Connect"
     ),
     ImportConnector(
       id: "chatgpt",
@@ -1036,8 +1030,7 @@ struct ImportConnector: Identifiable {
       description: "Paste a memory export into Omi.",
       brand: .chatgpt,
       metricText: nil,
-      actionTitle: "Connect",
-      isConnected: false
+      actionTitle: "Connect"
     ),
     ImportConnector(
       id: "claude",
@@ -1046,8 +1039,7 @@ struct ImportConnector: Identifiable {
       description: "Paste a memory export into Omi.",
       brand: .claude,
       metricText: nil,
-      actionTitle: "Connect",
-      isConnected: false
+      actionTitle: "Connect"
     ),
   ]
 }
