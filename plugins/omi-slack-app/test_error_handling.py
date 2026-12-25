@@ -164,6 +164,34 @@ class SlackErrorHandlingTests(unittest.TestCase):
                 self.assertEqual(res, {"success": False, "error": "Failed to refresh channels"})
                 self.storage_mock.save_user.assert_not_called()
 
+    def test_a_command_finished_by_the_idle_timer_tells_the_user(self):
+        """Most spoken commands end by the timer, which has no webhook answer to report through."""
+        sent = {"ok": True, "message": {}}
+        for extracted, reply, expected in (
+            (("C1", "general", "hello team"), sent, "✅ Message sent to #general: hello team"),
+            (("C1", "general", "hello team"), {"ok": False, "error": "not_in_channel"}, "❌ Failed: not_in_channel"),
+            ((None, "marketting", "hello team"), sent, "❌ No single channel matches '#marketting'; say the full channel name"),
+            ((None, None, "hello team"), sent, "✅ Message sent to #general: hello team"),
+            (("C1", "general", ""), sent, "❌ No valid message content"),
+            (RuntimeError("secret detail"), sent, "❌ Failed: Internal error sending message"),
+        ):
+            with self.subTest(expected=expected):
+                main = self.main_mod
+                self.storage_mod.sessions = {"s1": {"message_mode": "recording", "uid": "u1", "accumulated_text": "x"}}
+                self.storage_mod.SimpleSessionStorage.get_session_idle_time.return_value = 6
+                self.storage_mock.get_user.return_value = {"uid": "u1", "access_token": "t", "selected_channel": "C123"}
+                self.sdk.conversations_list.return_value = {"ok": True, "channels": [{"id": "C123", "name": "general"}]}
+                self.sdk.chat_postMessage.return_value = reply
+                main.message_detector.ai_extract_message_and_channel = AsyncMock(side_effect=[extracted])
+                post = Mock(return_value=Mock(status_code=200))
+                # The monitor loops forever: let one pass through, then stop it at the next sleep.
+                with patch.object(main.asyncio, "sleep", AsyncMock(side_effect=[None, asyncio.CancelledError()])), patch.object(
+                    main.requests, "post", post, create=True
+                ), patch.dict(os.environ, {"OMI_APP_ID": "app", "OMI_APP_SECRET": "synthetic"}):
+                    with self.assertRaises(asyncio.CancelledError):
+                        asyncio.run(main.monitor_session_timeouts())
+                self.assertEqual(post.call_args.kwargs["params"], {"uid": "u1", "message": expected})
+
     def test_logout_hides_raw_exception(self):
         self.storage_mod.save_users.side_effect = RuntimeError("corrupted database file /etc/shadow")
         res = asyncio.run(self.main_mod.logout(self._authed_request("test-uid"), uid="test-uid"))
