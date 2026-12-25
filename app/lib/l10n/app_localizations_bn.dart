@@ -16093,12 +16093,12 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String freeHistoryNoticeBody(String date, int days, String page) {
-    return '$date থেকে ফ্রি প্ল্যানে শেষ $days দিনের নোট দেখা যাবে। পুরোনো নোট লুকানো থাকে, মুছে ফেলা হয় না। Pro সেগুলো সব আবার দেখায়। আপনি যেকোনো সময় সেটিংসে $page থেকে সবকিছু এক্সপোর্ট করতে পারেন।';
+    return '$date থেকে ফ্রি প্ল্যানে শেষ $days দিনের নোট দেখা যাবে। পুরোনো নোট লুকানো থাকে, মুছে ফেলা হয় না। Pro সেগুলো সব আবার দেখায়। আপনি যেকোনো সময় সেটিংসে $page থেকে আপনার নোটগুলো এক্সপোর্ট করতে পারেন।';
   }
 
   @override
   String olderNotesSafe(String page) {
-    return 'কিছুই মুছে ফেলা হয়নি। আপনি সেটিংসে $page থেকে সবকিছু এক্সপোর্ট করতে পারেন।';
+    return 'এই পরিবর্তনে কিছুই মুছে ফেলা হয় না। আপনি সেটিংসে $page থেকে আপনার নোটগুলো এক্সপোর্ট করতে পারেন।';
   }
 
   @override

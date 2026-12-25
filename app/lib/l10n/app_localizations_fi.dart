@@ -16108,12 +16108,12 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String freeHistoryNoticeBody(String date, int days, String page) {
-    return '$date alkaen ilmainen paketti näyttää viimeisten $days päivän muistiinpanot. Vanhemmat muistiinpanot piilotetaan, niitä ei poisteta. Pro näyttää ne kaikki taas. Voit viedä kaiken milloin tahansa asetuksissa kohdassa $page.';
+    return '$date alkaen ilmainen paketti näyttää viimeisten $days päivän muistiinpanot. Vanhemmat muistiinpanot piilotetaan, niitä ei poisteta. Pro näyttää ne kaikki taas. Voit viedä muistiinpanosi milloin tahansa asetuksissa kohdassa $page.';
   }
 
   @override
   String olderNotesSafe(String page) {
-    return 'Mitään ei ole poistettu. Voit viedä kaiken asetuksissa kohdassa $page.';
+    return 'Tämä muutos ei poista mitään. Voit viedä muistiinpanosi asetuksissa kohdassa $page.';
   }
 
   @override

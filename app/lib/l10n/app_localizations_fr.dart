@@ -16241,12 +16241,12 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String freeHistoryNoticeBody(String date, int days, String page) {
-    return 'À partir du $date, l\'offre gratuite affiche les notes des $days derniers jours. Les notes plus anciennes sont masquées, pas supprimées. Pro les affiche toutes de nouveau. Vous pouvez tout exporter à tout moment dans Réglages, sous $page.';
+    return 'À partir du $date, l\'offre gratuite affiche les notes des $days derniers jours. Les notes plus anciennes sont masquées, pas supprimées. Pro les affiche toutes de nouveau. Vous pouvez exporter vos notes à tout moment dans Réglages, sous $page.';
   }
 
   @override
   String olderNotesSafe(String page) {
-    return 'Rien n\'est supprimé. Vous pouvez tout exporter dans Réglages, sous $page.';
+    return 'Ce changement ne supprime rien. Vous pouvez exporter vos notes dans Réglages, sous $page.';
   }
 
   @override

@@ -16140,12 +16140,12 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String freeHistoryNoticeBody(String date, int days, String page) {
-    return 'Od $date besplatni plan prikazuje bilješke iz posljednjih $days dana. Starije bilješke su skrivene, a ne izbrisane. Pro ih ponovno prikazuje sve. Sve možete izvesti u bilo kojem trenutku u postavkama, u odjeljku „$page”.';
+    return 'Od $date besplatni plan prikazuje bilješke iz posljednjih $days dana. Starije bilješke su skrivene, a ne izbrisane. Pro ih ponovno prikazuje sve. Svoje bilješke možete izvesti u bilo kojem trenutku u postavkama, u odjeljku „$page”.';
   }
 
   @override
   String olderNotesSafe(String page) {
-    return 'Ništa nije izbrisano. Sve možete izvesti u postavkama, u odjeljku „$page”.';
+    return 'Ova promjena ništa ne briše. Svoje bilješke možete izvesti u postavkama, u odjeljku „$page”.';
   }
 
   @override

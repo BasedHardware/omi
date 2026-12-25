@@ -16143,12 +16143,12 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String freeHistoryNoticeBody(String date, int days, String page) {
-    return 'Mulai $date, pelan percuma menunjukkan nota daripada $days hari terakhir. Nota yang lebih lama disembunyikan, bukan dipadamkan. Pro menunjukkan semuanya semula. Anda boleh mengeksport semuanya pada bila-bila masa dalam Tetapan, di bawah $page.';
+    return 'Mulai $date, pelan percuma menunjukkan nota daripada $days hari terakhir. Nota yang lebih lama disembunyikan, bukan dipadamkan. Pro menunjukkan semuanya semula. Anda boleh mengeksport nota anda pada bila-bila masa dalam Tetapan, di bawah $page.';
   }
 
   @override
   String olderNotesSafe(String page) {
-    return 'Tiada apa-apa dipadamkan. Anda boleh mengeksport semuanya dalam Tetapan, di bawah $page.';
+    return 'Perubahan ini tidak memadamkan apa-apa. Anda boleh mengeksport nota anda dalam Tetapan, di bawah $page.';
   }
 
   @override

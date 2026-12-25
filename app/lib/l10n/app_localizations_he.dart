@@ -15981,12 +15981,12 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String freeHistoryNoticeBody(String date, int days, String page) {
-    return 'החל מ-$date, התוכנית החינמית מציגה הערות מ-$days הימים האחרונים. הערות ישנות יותר מוסתרות, לא נמחקות. Pro מציג שוב את כולן. אפשר לייצא הכול בכל עת בהגדרות, תחת $page.';
+    return 'החל מ-$date, התוכנית החינמית מציגה הערות מ-$days הימים האחרונים. הערות ישנות יותר מוסתרות, לא נמחקות. Pro מציג שוב את כולן. אפשר לייצא את ההערות שלך בכל עת בהגדרות, תחת $page.';
   }
 
   @override
   String olderNotesSafe(String page) {
-    return 'שום דבר לא נמחק. אפשר לייצא הכול בהגדרות, תחת $page.';
+    return 'השינוי הזה לא מוחק שום דבר. אפשר לייצא את ההערות שלך בהגדרות, תחת $page.';
   }
 
   @override

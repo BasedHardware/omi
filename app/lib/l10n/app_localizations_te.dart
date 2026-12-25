@@ -16166,12 +16166,12 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String freeHistoryNoticeBody(String date, int days, String page) {
-    return '$date నుండి, ఉచిత ప్లాన్ గత $days రోజుల గమనికలను చూపుతుంది. పాత గమనికలు దాచబడతాయి, తొలగించబడవు. Pro వాటన్నింటినీ మళ్లీ చూపుతుంది. సెట్టింగ్‌లలో $page కింద మీరు ఎప్పుడైనా అన్నింటినీ ఎగుమతి చేయవచ్చు.';
+    return '$date నుండి, ఉచిత ప్లాన్ గత $days రోజుల గమనికలను చూపుతుంది. పాత గమనికలు దాచబడతాయి, తొలగించబడవు. Pro వాటన్నింటినీ మళ్లీ చూపుతుంది. సెట్టింగ్‌లలో $page కింద మీరు ఎప్పుడైనా మీ గమనికలను ఎగుమతి చేయవచ్చు.';
   }
 
   @override
   String olderNotesSafe(String page) {
-    return 'ఏదీ తొలగించలేదు. సెట్టింగ్‌లలో $page కింద మీరు అన్నింటినీ ఎగుమతి చేయవచ్చు.';
+    return 'ఈ మార్పు దేనినీ తొలగించదు. సెట్టింగ్‌లలో $page కింద మీరు మీ గమనికలను ఎగుమతి చేయవచ్చు.';
   }
 
   @override

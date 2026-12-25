@@ -16096,12 +16096,12 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String freeHistoryNoticeBody(String date, int days, String page) {
-    return 'Alates $date näitab tasuta pakett viimase $days päeva märkmeid. Vanemad märkmed on peidetud, mitte kustutatud. Pro näitab neid kõiki uuesti. Saad kõik igal ajal eksportida seadetes jaotises $page.';
+    return 'Alates $date näitab tasuta pakett viimase $days päeva märkmeid. Vanemad märkmed on peidetud, mitte kustutatud. Pro näitab neid kõiki uuesti. Saad oma märkmed igal ajal eksportida seadetes jaotises $page.';
   }
 
   @override
   String olderNotesSafe(String page) {
-    return 'Midagi pole kustutatud. Saad kõik eksportida seadetes jaotises $page.';
+    return 'See muudatus ei kustuta midagi. Saad oma märkmed eksportida seadetes jaotises $page.';
   }
 
   @override

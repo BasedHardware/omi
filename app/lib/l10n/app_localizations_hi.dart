@@ -16084,12 +16084,12 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String freeHistoryNoticeBody(String date, int days, String page) {
-    return '$date से मुफ़्त प्लान पिछले $days दिनों के नोट दिखाएगा। पुराने नोट छिपाए जाते हैं, हटाए नहीं जाते। Pro उन सभी को फिर से दिखाता है। आप कभी भी सेटिंग में $page से सब कुछ एक्सपोर्ट कर सकते हैं।';
+    return '$date से मुफ़्त प्लान पिछले $days दिनों के नोट दिखाएगा। पुराने नोट छिपाए जाते हैं, हटाए नहीं जाते। Pro उन सभी को फिर से दिखाता है। आप कभी भी सेटिंग में $page से अपने नोट एक्सपोर्ट कर सकते हैं।';
   }
 
   @override
   String olderNotesSafe(String page) {
-    return 'कुछ भी हटाया नहीं गया है। आप सेटिंग में $page से सब कुछ एक्सपोर्ट कर सकते हैं।';
+    return 'इस बदलाव से कुछ भी हटाया नहीं जाता। आप सेटिंग में $page से अपने नोट एक्सपोर्ट कर सकते हैं।';
   }
 
   @override

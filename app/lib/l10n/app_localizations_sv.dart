@@ -16113,12 +16113,12 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String freeHistoryNoticeBody(String date, int days, String page) {
-    return 'Från och med $date visar gratisplanen anteckningar från de senaste $days dagarna. Äldre anteckningar döljs, de raderas inte. Pro visar alla igen. Du kan när som helst exportera allt i Inställningar, under $page.';
+    return 'Från och med $date visar gratisplanen anteckningar från de senaste $days dagarna. Äldre anteckningar döljs, de raderas inte. Pro visar alla igen. Du kan när som helst exportera dina anteckningar i Inställningar, under $page.';
   }
 
   @override
   String olderNotesSafe(String page) {
-    return 'Inget är raderat. Du kan exportera allt i Inställningar, under $page.';
+    return 'Den här ändringen raderar ingenting. Du kan exportera dina anteckningar i Inställningar, under $page.';
   }
 
   @override

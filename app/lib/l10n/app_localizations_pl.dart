@@ -16150,12 +16150,12 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String freeHistoryNoticeBody(String date, int days, String page) {
-    return 'Od $date bezpłatny plan pokazuje notatki z ostatnich $days dni. Starsze notatki są ukryte, a nie usunięte. Pro znów pokazuje wszystkie. Wszystko możesz w każdej chwili wyeksportować w Ustawieniach, w sekcji $page.';
+    return 'Od $date bezpłatny plan pokazuje notatki z ostatnich $days dni. Starsze notatki są ukryte, a nie usunięte. Pro znów pokazuje wszystkie. Swoje notatki możesz w każdej chwili wyeksportować w Ustawieniach, w sekcji $page.';
   }
 
   @override
   String olderNotesSafe(String page) {
-    return 'Nic nie zostało usunięte. Wszystko możesz wyeksportować w Ustawieniach, w sekcji $page.';
+    return 'Ta zmiana niczego nie usuwa. Swoje notatki możesz wyeksportować w Ustawieniach, w sekcji $page.';
   }
 
   @override

@@ -16007,12 +16007,12 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String freeHistoryNoticeBody(String date, int days, String page) {
-    return 'بدءًا من $date، تعرض الخطة المجانية ملاحظات آخر $days يومًا. تُخفى الملاحظات الأقدم ولا تُحذف. تعيد Pro عرضها كلها. يمكنك تصدير كل شيء في أي وقت من الإعدادات، ضمن $page.';
+    return 'بدءًا من $date، تعرض الخطة المجانية ملاحظات آخر $days يومًا. تُخفى الملاحظات الأقدم ولا تُحذف. تعيد Pro عرضها كلها. يمكنك تصدير ملاحظاتك في أي وقت من الإعدادات، ضمن $page.';
   }
 
   @override
   String olderNotesSafe(String page) {
-    return 'لم يُحذف أي شيء. يمكنك تصدير كل شيء من الإعدادات، ضمن $page.';
+    return 'لا يحذف هذا التغيير أي شيء. يمكنك تصدير ملاحظاتك من الإعدادات، ضمن $page.';
   }
 
   @override

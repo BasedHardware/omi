@@ -16027,12 +16027,12 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String freeHistoryNoticeBody(String date, int days, String page) {
-    return 'ตั้งแต่ $date แพ็กเกจฟรีจะแสดงโน้ตจาก $days วันที่ผ่านมา โน้ตที่เก่ากว่าจะถูกซ่อน ไม่ได้ถูกลบ Pro จะแสดงทั้งหมดอีกครั้ง คุณส่งออกทั้งหมดได้ทุกเมื่อในการตั้งค่า ในหัวข้อ $page';
+    return 'ตั้งแต่ $date แพ็กเกจฟรีจะแสดงโน้ตจาก $days วันที่ผ่านมา โน้ตที่เก่ากว่าจะถูกซ่อน ไม่ได้ถูกลบ Pro จะแสดงทั้งหมดอีกครั้ง คุณส่งออกโน้ตของคุณได้ทุกเมื่อในการตั้งค่า ในหัวข้อ $page';
   }
 
   @override
   String olderNotesSafe(String page) {
-    return 'ไม่มีสิ่งใดถูกลบ คุณส่งออกทั้งหมดได้ในการตั้งค่า ในหัวข้อ $page';
+    return 'การเปลี่ยนแปลงนี้ไม่ลบสิ่งใด คุณส่งออกโน้ตของคุณได้ในการตั้งค่า ในหัวข้อ $page';
   }
 
   @override

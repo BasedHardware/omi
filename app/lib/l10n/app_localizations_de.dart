@@ -16228,12 +16228,12 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String freeHistoryNoticeBody(String date, int days, String page) {
-    return 'Ab dem $date zeigt der kostenlose Tarif Notizen der letzten $days Tage. Ältere Notizen werden ausgeblendet, nicht gelöscht. Pro zeigt sie alle wieder an. Du kannst jederzeit alles in den Einstellungen unter „$page“ exportieren.';
+    return 'Ab dem $date zeigt der kostenlose Tarif Notizen der letzten $days Tage. Ältere Notizen werden ausgeblendet, nicht gelöscht. Pro zeigt sie alle wieder an. Du kannst deine Notizen jederzeit in den Einstellungen unter „$page“ exportieren.';
   }
 
   @override
   String olderNotesSafe(String page) {
-    return 'Nichts wurde gelöscht. Du kannst alles in den Einstellungen unter „$page“ exportieren.';
+    return 'Diese Änderung löscht nichts. Du kannst deine Notizen in den Einstellungen unter „$page“ exportieren.';
   }
 
   @override

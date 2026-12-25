@@ -15851,12 +15851,12 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String freeHistoryNoticeBody(String date, int days, String page) {
-    return '$dateから、無料プランでは過去$days日間のメモが表示されます。それより前のメモは非表示になりますが、削除はされません。Proならすべて再び表示されます。設定の「$page」からいつでもすべてエクスポートできます。';
+    return '$dateから、無料プランでは過去$days日間のメモが表示されます。それより前のメモは非表示になりますが、削除はされません。Proならすべて再び表示されます。設定の「$page」からいつでもメモをエクスポートできます。';
   }
 
   @override
   String olderNotesSafe(String page) {
-    return '何も削除されていません。設定の「$page」からすべてエクスポートできます。';
+    return 'この変更で削除されるものはありません。設定の「$page」からメモをエクスポートできます。';
   }
 
   @override

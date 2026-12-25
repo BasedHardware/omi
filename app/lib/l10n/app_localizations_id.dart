@@ -16118,12 +16118,12 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String freeHistoryNoticeBody(String date, int days, String page) {
-    return 'Mulai $date, paket gratis menampilkan catatan dari $days hari terakhir. Catatan yang lebih lama disembunyikan, bukan dihapus. Pro menampilkan semuanya kembali. Anda dapat mengekspor semuanya kapan saja di Pengaturan, di bagian $page.';
+    return 'Mulai $date, paket gratis menampilkan catatan dari $days hari terakhir. Catatan yang lebih lama disembunyikan, bukan dihapus. Pro menampilkan semuanya kembali. Anda dapat mengekspor catatan Anda kapan saja di Pengaturan, di bagian $page.';
   }
 
   @override
   String olderNotesSafe(String page) {
-    return 'Tidak ada yang dihapus. Anda dapat mengekspor semuanya di Pengaturan, di bagian $page.';
+    return 'Perubahan ini tidak menghapus apa pun. Anda dapat mengekspor catatan Anda di Pengaturan, di bagian $page.';
   }
 
   @override

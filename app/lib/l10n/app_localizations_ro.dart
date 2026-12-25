@@ -16173,12 +16173,12 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String freeHistoryNoticeBody(String date, int days, String page) {
-    return 'Începând cu $date, planul gratuit arată notele din ultimele $days de zile. Notele mai vechi sunt ascunse, nu șterse. Pro le arată din nou pe toate. Poți exporta totul oricând în Setări, la $page.';
+    return 'Începând cu $date, planul gratuit arată notele din ultimele $days de zile. Notele mai vechi sunt ascunse, nu șterse. Pro le arată din nou pe toate. Îți poți exporta notele oricând în Setări, la $page.';
   }
 
   @override
   String olderNotesSafe(String page) {
-    return 'Nimic nu a fost șters. Poți exporta totul în Setări, la $page.';
+    return 'Această schimbare nu șterge nimic. Îți poți exporta notele în Setări, la $page.';
   }
 
   @override

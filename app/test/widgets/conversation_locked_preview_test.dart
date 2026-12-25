@@ -199,7 +199,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Older than 30 days'), findsOneWidget);
     expect(find.textContaining('Pro shows the older ones again.'), findsOneWidget);
-    expect(find.textContaining('Nothing is deleted. You can export everything in Settings, under Data & Privacy.'),
+    expect(
+        find.textContaining(
+            "This change doesn't delete anything. You can export your notes in Settings, under Data & Privacy."),
         findsOneWidget);
     expect(find.text('See plans'), findsOneWidget);
   });
@@ -210,7 +212,7 @@ void main() {
     await pumpRow(tester, body: HomeOlderNotesRowView(row: HomeOlderNotesRow(day: DateTime(2020, 1, 1), count: 1)));
     await tester.tap(find.text('1 older note'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Nothing is deleted.'), findsOneWidget);
+    expect(find.textContaining("This change doesn't delete anything."), findsOneWidget);
     expect(find.textContaining('Pro'), findsNothing);
     expect(find.text('See plans'), findsNothing);
   });
@@ -225,7 +227,7 @@ void main() {
     expect(find.text('Upgrade'), findsNothing);
     await tester.tap(find.byKey(const Key('locked_preview_action')));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Nothing is deleted.'), findsOneWidget);
+    expect(find.textContaining("This change doesn't delete anything."), findsOneWidget);
   });
 
   test('the reason survives the wire and the cache; other locks have none', () {

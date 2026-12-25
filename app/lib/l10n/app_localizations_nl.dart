@@ -16148,12 +16148,12 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String freeHistoryNoticeBody(String date, int days, String page) {
-    return 'Vanaf $date toont het gratis abonnement notities van de afgelopen $days dagen. Oudere notities worden verborgen, niet verwijderd. Pro toont ze allemaal weer. Je kunt altijd alles exporteren in Instellingen, onder $page.';
+    return 'Vanaf $date toont het gratis abonnement notities van de afgelopen $days dagen. Oudere notities worden verborgen, niet verwijderd. Pro toont ze allemaal weer. Je kunt altijd je notities exporteren in Instellingen, onder $page.';
   }
 
   @override
   String olderNotesSafe(String page) {
-    return 'Er is niets verwijderd. Je kunt alles exporteren in Instellingen, onder $page.';
+    return 'Deze wijziging verwijdert niets. Je kunt je notities exporteren in Instellingen, onder $page.';
   }
 
   @override

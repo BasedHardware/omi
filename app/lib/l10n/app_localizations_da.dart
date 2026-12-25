@@ -16092,12 +16092,12 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String freeHistoryNoticeBody(String date, int days, String page) {
-    return 'Fra $date viser gratisplanen noter fra de seneste $days dage. Ældre noter er skjult, ikke slettet. Pro viser dem alle igen. Du kan når som helst eksportere alt i Indstillinger under $page.';
+    return 'Fra $date viser gratisplanen noter fra de seneste $days dage. Ældre noter er skjult, ikke slettet. Pro viser dem alle igen. Du kan når som helst eksportere dine noter i Indstillinger under $page.';
   }
 
   @override
   String olderNotesSafe(String page) {
-    return 'Intet er slettet. Du kan eksportere alt i Indstillinger under $page.';
+    return 'Denne ændring sletter ikke noget. Du kan eksportere dine noter i Indstillinger under $page.';
   }
 
   @override

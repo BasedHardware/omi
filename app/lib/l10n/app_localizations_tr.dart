@@ -16114,12 +16114,12 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String freeHistoryNoticeBody(String date, int days, String page) {
-    return '$date tarihinden itibaren ücretsiz plan son $days günün notlarını gösterir. Eski notlar gizlenir, silinmez. Pro hepsini yeniden gösterir. Her şeyi istediğin zaman Ayarlar\'da, $page bölümünden dışa aktarabilirsin.';
+    return '$date tarihinden itibaren ücretsiz plan son $days günün notlarını gösterir. Eski notlar gizlenir, silinmez. Pro hepsini yeniden gösterir. Notlarını istediğin zaman Ayarlar\'da, $page bölümünden dışa aktarabilirsin.';
   }
 
   @override
   String olderNotesSafe(String page) {
-    return 'Hiçbir şey silinmedi. Her şeyi Ayarlar\'da, $page bölümünden dışa aktarabilirsin.';
+    return 'Bu değişiklik hiçbir şeyi silmez. Notlarını Ayarlar\'da, $page bölümünden dışa aktarabilirsin.';
   }
 
   @override

@@ -16235,12 +16235,12 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String freeHistoryNoticeBody(String date, int days, String page) {
-    return 'Simula $date, ipinapakita ng libreng plan ang mga note mula sa nakaraang $days araw. Itinatago ang mga mas lumang note, hindi binubura. Ipinapakita muli ng Pro ang lahat ng ito. Maaari mong i-export ang lahat anumang oras sa Settings, sa ilalim ng $page.';
+    return 'Simula $date, ipinapakita ng libreng plan ang mga note mula sa nakaraang $days araw. Itinatago ang mga mas lumang note, hindi binubura. Ipinapakita muli ng Pro ang lahat ng ito. Maaari mong i-export ang iyong mga note anumang oras sa Settings, sa ilalim ng $page.';
   }
 
   @override
   String olderNotesSafe(String page) {
-    return 'Walang binura. Maaari mong i-export ang lahat sa Settings, sa ilalim ng $page.';
+    return 'Walang binubura ang pagbabagong ito. Maaari mong i-export ang iyong mga note sa Settings, sa ilalim ng $page.';
   }
 
   @override

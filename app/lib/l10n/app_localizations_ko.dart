@@ -15866,12 +15866,12 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String freeHistoryNoticeBody(String date, int days, String page) {
-    return '$date부터 무료 요금제는 최근 $days일의 메모를 보여줍니다. 이전 메모는 숨겨지며 삭제되지 않습니다. Pro를 사용하면 모두 다시 표시됩니다. 설정의 $page에서 언제든지 모두 내보낼 수 있습니다.';
+    return '$date부터 무료 요금제는 최근 $days일의 메모를 보여줍니다. 이전 메모는 숨겨지며 삭제되지 않습니다. Pro를 사용하면 모두 다시 표시됩니다. 설정의 $page에서 언제든지 메모를 내보낼 수 있습니다.';
   }
 
   @override
   String olderNotesSafe(String page) {
-    return '삭제된 것은 없습니다. 설정의 $page에서 모두 내보낼 수 있습니다.';
+    return '이 변경으로 삭제되는 것은 없습니다. 설정의 $page에서 메모를 내보낼 수 있습니다.';
   }
 
   @override

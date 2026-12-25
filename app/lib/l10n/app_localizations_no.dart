@@ -16102,12 +16102,12 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String freeHistoryNoticeBody(String date, int days, String page) {
-    return 'Fra $date viser gratisplanen notater fra de siste $days dagene. Eldre notater er skjult, ikke slettet. Pro viser alle igjen. Du kan når som helst eksportere alt i Innstillinger, under $page.';
+    return 'Fra $date viser gratisplanen notater fra de siste $days dagene. Eldre notater er skjult, ikke slettet. Pro viser alle igjen. Du kan når som helst eksportere notatene dine i Innstillinger, under $page.';
   }
 
   @override
   String olderNotesSafe(String page) {
-    return 'Ingenting er slettet. Du kan eksportere alt i Innstillinger, under $page.';
+    return 'Denne endringen sletter ikke noe. Du kan eksportere notatene dine i Innstillinger, under $page.';
   }
 
   @override

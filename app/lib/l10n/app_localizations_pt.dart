@@ -16133,12 +16133,12 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String freeHistoryNoticeBody(String date, int days, String page) {
-    return 'A partir de $date, o plano gratuito mostra as notas dos últimos $days dias. As notas mais antigas ficam ocultas, não são excluídas. O Pro mostra todas de novo. Você pode exportar tudo a qualquer momento em Configurações, em $page.';
+    return 'A partir de $date, o plano gratuito mostra as notas dos últimos $days dias. As notas mais antigas ficam ocultas, não são excluídas. O Pro mostra todas de novo. Você pode exportar suas notas a qualquer momento em Configurações, em $page.';
   }
 
   @override
   String olderNotesSafe(String page) {
-    return 'Nada foi excluído. Você pode exportar tudo em Configurações, em $page.';
+    return 'Esta mudança não exclui nada. Você pode exportar suas notas em Configurações, em $page.';
   }
 
   @override

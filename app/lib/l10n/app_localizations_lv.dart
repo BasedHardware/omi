@@ -16134,12 +16134,12 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String freeHistoryNoticeBody(String date, int days, String page) {
-    return 'Sākuma datums: $date. No šīs dienas bezmaksas plāns rāda pēdējo $days dienu piezīmes. Vecākās piezīmes tiek paslēptas, nevis dzēstas. Pro atkal parāda tās visas. Visu jebkurā laikā varat eksportēt iestatījumos, sadaļā “$page”.';
+    return 'Sākuma datums: $date. No šīs dienas bezmaksas plāns rāda pēdējo $days dienu piezīmes. Vecākās piezīmes tiek paslēptas, nevis dzēstas. Pro atkal parāda tās visas. Savas piezīmes jebkurā laikā varat eksportēt iestatījumos, sadaļā “$page”.';
   }
 
   @override
   String olderNotesSafe(String page) {
-    return 'Nekas nav dzēsts. Visu varat eksportēt iestatījumos, sadaļā “$page”.';
+    return 'Šīs izmaiņas neko nedzēš. Savas piezīmes varat eksportēt iestatījumos, sadaļā “$page”.';
   }
 
   @override

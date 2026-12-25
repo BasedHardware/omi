@@ -28332,13 +28332,13 @@ abstract class AppLocalizations {
   /// Notice text. date is a month and day; page is the Data & Privacy settings group.
   ///
   /// In en, this message translates to:
-  /// **'Starting {date}, the free plan shows notes from the last {days} days. Older notes are hidden, not deleted. Pro shows all of them again. You can export everything at any time in Settings, under {page}.'**
+  /// **'Starting {date}, the free plan shows notes from the last {days} days. Older notes are hidden, not deleted. Pro shows all of them again. You can export your notes at any time in Settings, under {page}.'**
   String freeHistoryNoticeBody(String date, int days, String page);
 
   /// Dialog text: the older notes still exist and can be exported. {page} is the name of the Data & Privacy settings page.
   ///
   /// In en, this message translates to:
-  /// **'Nothing is deleted. You can export everything in Settings, under {page}.'**
+  /// **'This change doesn\'t delete anything. You can export your notes in Settings, under {page}.'**
   String olderNotesSafe(String page);
 
   /// Status line on a Home row whose transcription or summary has been running much longer than normal. Shown instead of 'Transcribing…' or 'Writing summary…'.

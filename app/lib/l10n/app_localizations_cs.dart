@@ -16101,12 +16101,12 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String freeHistoryNoticeBody(String date, int days, String page) {
-    return 'Od $date zobrazuje bezplatný tarif poznámky za posledních $days dní. Starší poznámky jsou skryté, ne smazané. Pro je znovu zobrazí všechny. Vše můžete kdykoli exportovat v Nastavení, v části $page.';
+    return 'Od $date zobrazuje bezplatný tarif poznámky za posledních $days dní. Starší poznámky jsou skryté, ne smazané. Pro je znovu zobrazí všechny. Své poznámky můžete kdykoli exportovat v Nastavení, v části $page.';
   }
 
   @override
   String olderNotesSafe(String page) {
-    return 'Nic není smazáno. Vše můžete exportovat v Nastavení, v části $page.';
+    return 'Tato změna nic nemaže. Své poznámky můžete exportovat v Nastavení, v části $page.';
   }
 
   @override

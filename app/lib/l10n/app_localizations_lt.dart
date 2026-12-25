@@ -16126,12 +16126,12 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String freeHistoryNoticeBody(String date, int days, String page) {
-    return 'Nuo $date nemokamas planas rodo pastarųjų $days dienų užrašus. Senesni užrašai paslepiami, o ne ištrinami. „Pro“ vėl rodo juos visus. Viską bet kada galite eksportuoti nustatymuose, skiltyje „$page“.';
+    return 'Nuo $date nemokamas planas rodo pastarųjų $days dienų užrašus. Senesni užrašai paslepiami, o ne ištrinami. „Pro“ vėl rodo juos visus. Savo užrašus bet kada galite eksportuoti nustatymuose, skiltyje „$page“.';
   }
 
   @override
   String olderNotesSafe(String page) {
-    return 'Niekas neištrinta. Viską galite eksportuoti nustatymuose, skiltyje „$page“.';
+    return 'Šis pakeitimas nieko neištrina. Savo užrašus galite eksportuoti nustatymuose, skiltyje „$page“.';
   }
 
   @override

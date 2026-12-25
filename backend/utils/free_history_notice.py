@@ -23,7 +23,7 @@ NOTICE_ID = 'free-history-notice-v1'
 TITLE = 'Older notes will need Pro'
 BODY = (
     'Starting {date}, the free plan shows notes from the last {days} days. Older notes are hidden, not deleted. '
-    'Pro shows all of them again. You can export everything at any time in Settings, under Data & Privacy.'
+    'Pro shows all of them again. You can export your notes at any time in Settings, under Data & Privacy.'
 )
 
 

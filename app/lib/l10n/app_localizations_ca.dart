@@ -16183,12 +16183,12 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String freeHistoryNoticeBody(String date, int days, String page) {
-    return 'A partir del dia $date, el pla gratuït mostra les notes dels últims $days dies. Les notes més antigues s\'amaguen, no se suprimeixen. Pro les torna a mostrar totes. Pots exportar-ho tot en qualsevol moment a Configuració, a $page.';
+    return 'A partir del dia $date, el pla gratuït mostra les notes dels últims $days dies. Les notes més antigues s\'amaguen, no se suprimeixen. Pro les torna a mostrar totes. Pots exportar les teves notes en qualsevol moment a Configuració, a $page.';
   }
 
   @override
   String olderNotesSafe(String page) {
-    return 'No s\'ha suprimit res. Pots exportar-ho tot a Configuració, a $page.';
+    return 'Aquest canvi no suprimeix res. Pots exportar les teves notes a Configuració, a $page.';
   }
 
   @override

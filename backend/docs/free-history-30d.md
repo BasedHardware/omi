@@ -21,8 +21,10 @@ free, it was told at least 7 days ago, the date it was shown has come, and the r
 - `stage` is `notice` (only tells accounts) or `hide` (also hides, for the accounts already told).
 - `starts_on` is the one date in the app and in the email. A day begins at 12:00 UTC here, when it has begun in every
   time zone. Moving it later makes everybody wait. Do not move it earlier once a notice was shown.
-- `min_version` names the first **store** build of each app that words a hidden note. `1.0.700+1234` also
-  compares the build. A Shorebird patch does not change the version, so a patch cannot be named here. Leave out
+- `min_version` names the first **store** build of each app that words a hidden note. That build must also contain the
+  "export your notes" wording (the PR after #30334): the older text promises an export of everything, and the export
+  file has text and no sound. `1.0.700+1234` also compares the build. Use it: a version number can be reused for
+  several builds. A Shorebird patch does not change the version, so a patch cannot be named here. Leave out
   `macos` and `windows` until those apps have the wording.
 - The rollout percentage picks accounts by the store's stable hash. 90 keeps a 10% control.
 - Not free: a paid plan, a trial, a prepaid or promotional grant, an active own-key setup, a marketplace
@@ -102,7 +104,7 @@ keeps the English):
 
 > **Older notes will need Pro**
 > Starting January 18, the free plan shows notes from the last 30 days. Older notes are hidden, not deleted. Pro
-> shows all of them again. You can export everything at any time in Settings, under Data & Privacy.
+> shows all of them again. You can export your notes at any time in Settings, under Data & Privacy.
 >
 > [OK]
 
@@ -112,12 +114,13 @@ Email text (draft, not approved; `{date}` is `starts_on`):
 >
 > Hi,
 >
-> From {date}, the free plan shows your notes from the last 30 days.
+> From {date}, the free plan shows your notes (conversations) from the last 30 days.
 >
-> Older notes will be hidden. We do not delete them. If you get Pro, all of them come back right away.
+> Older notes will be hidden. This change doesn't delete anything. If you get Pro, all of them come back right
+> away.
 >
-> You can also export everything for free. In the app, open Settings, then Data & Privacy, then Export All Data.
-> Links you already shared keep working.
+> You can also export your notes for free. In the app, open Settings, then Data & Privacy, then Export All Data. The
+> file has the text, not the sound. Links you already shared keep working.
 >
 > Questions? Just reply to this email.
 >

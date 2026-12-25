@@ -16102,12 +16102,12 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String freeHistoryNoticeBody(String date, int days, String page) {
-    return 'Từ $date, gói miễn phí hiển thị ghi chú trong $days ngày qua. Ghi chú cũ hơn sẽ bị ẩn, không bị xóa. Pro hiển thị lại tất cả. Bạn có thể xuất mọi thứ bất cứ lúc nào trong Cài đặt, ở mục $page.';
+    return 'Từ $date, gói miễn phí hiển thị ghi chú trong $days ngày qua. Ghi chú cũ hơn sẽ bị ẩn, không bị xóa. Pro hiển thị lại tất cả. Bạn có thể xuất ghi chú của bạn bất cứ lúc nào trong Cài đặt, ở mục $page.';
   }
 
   @override
   String olderNotesSafe(String page) {
-    return 'Không có gì bị xóa. Bạn có thể xuất mọi thứ trong Cài đặt, ở mục $page.';
+    return 'Thay đổi này không xóa gì cả. Bạn có thể xuất ghi chú của bạn trong Cài đặt, ở mục $page.';
   }
 
   @override

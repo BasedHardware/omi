@@ -16115,12 +16115,12 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String freeHistoryNoticeBody(String date, int days, String page) {
-    return '$date سے مفت پلان پچھلے $days دنوں کے نوٹس دکھائے گا۔ پرانے نوٹس چھپائے جاتے ہیں، حذف نہیں کیے جاتے۔ Pro ان سب کو دوبارہ دکھاتا ہے۔ آپ کسی بھی وقت ترتیبات میں $page کے تحت سب کچھ ایکسپورٹ کر سکتے ہیں۔';
+    return '$date سے مفت پلان پچھلے $days دنوں کے نوٹس دکھائے گا۔ پرانے نوٹس چھپائے جاتے ہیں، حذف نہیں کیے جاتے۔ Pro ان سب کو دوبارہ دکھاتا ہے۔ آپ کسی بھی وقت ترتیبات میں $page کے تحت اپنے نوٹس ایکسپورٹ کر سکتے ہیں۔';
   }
 
   @override
   String olderNotesSafe(String page) {
-    return 'کچھ بھی حذف نہیں ہوا۔ آپ ترتیبات میں $page کے تحت سب کچھ ایکسپورٹ کر سکتے ہیں۔';
+    return 'اس تبدیلی سے کچھ بھی حذف نہیں ہوتا۔ آپ ترتیبات میں $page کے تحت اپنے نوٹس ایکسپورٹ کر سکتے ہیں۔';
   }
 
   @override

@@ -15832,12 +15832,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String freeHistoryNoticeBody(String date, int days, String page) {
-    return '从$date起，免费方案显示最近 $days 天的笔记。较早的笔记会被隐藏，不会被删除。升级 Pro 后可再次查看全部笔记。你可以随时在设置的“$page”中导出全部内容。';
+    return '从$date起，免费方案显示最近 $days 天的笔记。较早的笔记会被隐藏，不会被删除。升级 Pro 后可再次查看全部笔记。你可以随时在设置的“$page”中导出你的笔记。';
   }
 
   @override
   String olderNotesSafe(String page) {
-    return '没有删除任何内容。你可以在设置的“$page”中导出全部内容。';
+    return '此更改不会删除任何内容。你可以在设置的“$page”中导出你的笔记。';
   }
 
   @override

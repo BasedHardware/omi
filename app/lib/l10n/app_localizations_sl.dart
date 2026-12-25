@@ -16128,12 +16128,12 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String freeHistoryNoticeBody(String date, int days, String page) {
-    return 'Začetek: $date. Od takrat brezplačni paket prikazuje zapiske zadnjih $days dni. Starejši zapiski so skriti, ne izbrisani. Pro znova prikaže vse. Vse lahko kadar koli izvozite v nastavitvah, v razdelku »$page«.';
+    return 'Začetek: $date. Od takrat brezplačni paket prikazuje zapiske zadnjih $days dni. Starejši zapiski so skriti, ne izbrisani. Pro znova prikaže vse. Svoje zapiske lahko kadar koli izvozite v nastavitvah, v razdelku »$page«.';
   }
 
   @override
   String olderNotesSafe(String page) {
-    return 'Nič ni izbrisano. Vse lahko izvozite v nastavitvah, v razdelku »$page«.';
+    return 'Ta sprememba ne izbriše ničesar. Svoje zapiske lahko izvozite v nastavitvah, v razdelku »$page«.';
   }
 
   @override

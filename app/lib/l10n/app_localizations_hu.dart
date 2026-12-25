@@ -16160,12 +16160,12 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String freeHistoryNoticeBody(String date, int days, String page) {
-    return 'Kezdőnap: $date. Ettől kezdve az ingyenes csomag az elmúlt $days nap jegyzeteit mutatja. A régebbi jegyzetek rejtve lesznek, nem törlődnek. A Pro újra megmutatja mindet. Bármikor exportálhatsz mindent a Beállításokban, itt: $page.';
+    return 'Kezdőnap: $date. Ettől kezdve az ingyenes csomag az elmúlt $days nap jegyzeteit mutatja. A régebbi jegyzetek rejtve lesznek, nem törlődnek. A Pro újra megmutatja mindet. Bármikor exportálhatod a jegyzeteidet a Beállításokban, itt: $page.';
   }
 
   @override
   String olderNotesSafe(String page) {
-    return 'Semmi sem törlődött. Mindent exportálhatsz a Beállításokban, itt: $page.';
+    return 'Ez a változás semmit sem töröl. A jegyzeteidet exportálhatod a Beállításokban, itt: $page.';
   }
 
   @override
