@@ -21,10 +21,13 @@ import {
 } from './outbox'
 import type { ConversationSyncState, LocalConversation } from '../../../../shared/types'
 
-/** Give up on AUTOMATIC retries after this many attempts. The row stays visible
- * as 'Sync failed'; the user can push it again with the explicit per-row "Retry
- * sync" action (resyncConversation), which resets the attempt counter. */
+/** Give up on frequent AUTOMATIC retries after this many attempts. The user can push the
+ * row again with the explicit per-row "Retry sync" action (resyncConversation), which
+ * resets the attempt counter. */
 export const MAX_AUTO_SYNC_ATTEMPTS = 10
+/** A row that gave up without an answer about itself (see mayStillArrive) goes on once a
+ * day, up to this many attempts in all. */
+export const MAX_SLOW_SYNC_ATTEMPTS = MAX_AUTO_SYNC_ATTEMPTS + 30
 
 const RETRYABLE: ConversationSyncState[] = ['pending', 'posting', 'failed', 'unconfirmed']
 
@@ -219,13 +222,29 @@ async function driveConversation(
 const RETRY_PASS_MIN_INTERVAL_MS = 60_000
 let nextRetryPassAt = 0
 let retryPassRunning = false
-// Rows that ran out of attempts against a server that was down get another try this often.
-const GIVEN_UP_RETRY_INTERVAL_MS = 60 * 60_000
-let nextGivenUpRetryAt = 0
+// When given-up rows may be tried again. Stored, so that a restart does not start over.
+const SLOW_RETRY_INTERVAL_MS = 24 * 60 * 60_000
+const SLOW_RETRY_AT_KEY = 'omi.syncSlowRetryAt'
 
-/** Out of attempts because the server was down or busy, which says nothing about the row. */
-function gaveUpOnOutage(c: LocalConversation): boolean {
-  return /^(compacted: )?HTTP (401|408|429|502|503|504)\b/.test(c.syncError ?? '')
+function slowRetryIsDue(now: number): boolean {
+  const next = Number(localStorage.getItem(SLOW_RETRY_AT_KEY) ?? 0)
+  // Further off than one interval: the clock was set back.
+  return !(now < next && next - now <= SLOW_RETRY_INTERVAL_MS)
+}
+
+/** Whether the last attempt says nothing against the row: its answer was lost, so the server
+ * may have it (syncConversation looks there before it sends again), or the server was down. */
+function mayStillArrive(c: LocalConversation): boolean {
+  return (
+    c.syncState === 'unconfirmed' ||
+    c.syncState === 'posting' ||
+    /^(compacted: )?HTTP (401|408|429|502|503|504)\b/.test(c.syncError ?? '')
+  )
+}
+
+/** No automatic retry is left, so only the person can send this row again. */
+export function isOutOfRetries(c: LocalConversation): boolean {
+  return (c.syncAttempts ?? 0) >= MAX_SLOW_SYNC_ATTEMPTS
 }
 
 /** Rows that need the cloud list go last, so a failing list cannot hold back the others;
@@ -258,7 +277,7 @@ export async function retryUnsyncedConversations(
 
 async function runRetryPass(locals: LocalConversation[], now: number): Promise<boolean> {
   nextRetryPassAt = now + RETRY_PASS_MIN_INTERVAL_MS
-  const retryGivenUp = now >= nextGivenUpRetryAt
+  const slowRetryDue = slowRetryIsDue(now)
   const startedAt = Date.now()
   const pass: RetryPass = { outage: null }
   let anyDone = false
@@ -267,8 +286,8 @@ async function runRetryPass(locals: LocalConversation[], now: number): Promise<b
     const outOfAttempts = (c.syncAttempts ?? 0) >= MAX_AUTO_SYNC_ATTEMPTS
     const freshAttempts = outOfAttempts && refusedForSize(c)
     if (outOfAttempts && !freshAttempts) {
-      if (!retryGivenUp || !gaveUpOnOutage(c)) continue
-      nextGivenUpRetryAt = now + GIVEN_UP_RETRY_INTERVAL_MS
+      if (!slowRetryDue || !mayStillArrive(c) || isOutOfRetries(c)) continue
+      localStorage.setItem(SLOW_RETRY_AT_KEY, String(now + SLOW_RETRY_INTERVAL_MS))
     }
     try {
       const out = await driveConversation(c.id, freshAttempts, pass)
@@ -285,9 +304,8 @@ async function runRetryPass(locals: LocalConversation[], now: number): Promise<b
   return anyDone
 }
 
-/** Test hook: reset the throttle (module state persists across tests). */
+/** Test hook: forget what a restart forgets (module state persists across tests). */
 export function __resetRetryThrottle(): void {
   nextRetryPassAt = 0
   retryPassRunning = false
-  nextGivenUpRetryAt = 0
 }

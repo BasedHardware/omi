@@ -75,8 +75,10 @@ local_only ─▶ pending ─▶ posting ─▶ done
 - A retry pass sends one request per row, with none of the API client's own retries. The
   first answer that points at the server (no answer, 401, 408, 429, 502, 503, 504) ends the
   pass, and the next pass waits for its Retry-After. Rows with fewer attempts go first.
-- Auto-retries stop after `MAX_AUTO_SYNC_ATTEMPTS` (10), except that a row whose last error
-  was such an outage is tried again hourly. The row stays visible as
+- Frequent auto-retries stop after `MAX_AUTO_SYNC_ATTEMPTS` (10). A row whose last error was
+  such an outage, or whose answer was lost (`unconfirmed`, so the cloud list is checked before
+  it is sent again), goes on once a day, also across restarts, up to `MAX_SLOW_SYNC_ATTEMPTS`
+  (40) in all. After that the row stays visible as
   **Sync failed** with a **Retry** action (`resyncConversation`, resets the
   attempt counter via `claimConversationForPosting(id, resetAttempts=true)`).
 - The server accepts at most 500 segments, so `compactSegments` merges neighbours
@@ -101,7 +103,7 @@ local_only ─▶ pending ─▶ posting ─▶ done
   in-flight / unconfirmed), **Sync failed**, or the legacy **Not synced**.
 - On each list load: awaiting-sync rows whose cloud twin appeared are adopted as
   `done` and hidden (the cloud row wins); a throttled retry pass (≥60s apart,
-  ≤10 attempts/row) pushes stragglers.
+  ≤10 attempts/row, then daily) pushes stragglers.
 - **Backfill**: when legacy `local_only` recordings exist, a quiet banner offers
   "Sync past recordings" (`lib/sync/backfill.ts`) — segments are synthesized
   from the saved display transcript, each row is queued (`pending`, segments

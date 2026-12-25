@@ -24,7 +24,9 @@ vi.mock('../recordingRecovery', () => ({
 
 import * as gate from '../../../../main/ipc/uploadGate'
 import {
+  MAX_SLOW_SYNC_ATTEMPTS,
   __resetRetryThrottle,
+  isOutOfRetries,
   resyncConversation,
   retryUnsyncedConversations,
   syncLocalConversation
@@ -55,6 +57,7 @@ beforeEach(() => {
   recovery.enabled = true
   recovery.track.mockClear()
   __resetRetryThrottle()
+  localStorage.clear()
   post.mockReset().mockResolvedValue({ data: { id: 'cloud-new' } })
   listRecent.mockReset().mockResolvedValue({ data: [] })
   store = new Map()
@@ -225,7 +228,7 @@ describe('recordings over the server segment limit', () => {
 
 describe('a retry pass over a backlog', () => {
   const MINUTE = 60_000
-  const HOUR = 60 * MINUTE
+  const DAY = 24 * 60 * MINUTE
   const answer = (status?: number, headers = {}): object => ({
     isAxiosError: true,
     message: 'timeout of 12000ms exceeded',
@@ -299,15 +302,55 @@ describe('a retry pass over a backlog', () => {
     expect(post).toHaveBeenCalledTimes(2)
   })
 
-  it('tries a row that gave up during an outage again, hourly while it lasts', async () => {
-    const givenUp = { syncState: 'failed', syncAttempts: 10, syncError: 'HTTP 503' } as const
-    backlog(1, givenUp)
-    post.mockRejectedValue(answer(503))
+  /** One pass after a restart, which forgets everything that is not stored. */
+  const passAfterRestart = (now: number): Promise<boolean> => {
+    __resetRetryThrottle()
+    return retryUnsyncedConversations(rows(), now)
+  }
+
+  it.each([
+    ['failed', 'HTTP 503', 503],
+    ['unconfirmed', 'timeout of 12000ms exceeded', undefined]
+  ] as const)('tries a given-up %s row once a day, also across restarts', async (...given) => {
+    const [syncState, syncError, status] = given
+    backlog(1, { syncState, syncAttempts: 10, syncError })
+    post.mockRejectedValue(answer(status))
     const start = Date.now()
-    for (const at of [0, HOUR / 2, HOUR]) await retryUnsyncedConversations(rows(), start + at)
+    for (const at of [0, DAY / 24, DAY / 2, DAY]) await passAfterRestart(start + at)
     expect(post).toHaveBeenCalledTimes(2)
     post.mockResolvedValue({ data: { id: 'cloud-new' } })
-    expect(await retryUnsyncedConversations(rows(), start + 2 * HOUR)).toBe(true)
+    expect(await passAfterRestart(start + 2 * DAY)).toBe(true)
+  })
+
+  it('looks for a given-up upload on the server before it sends it again', async () => {
+    backlog(1, { syncState: 'posting', syncAttempts: 10 }) // the app closed on the tenth try
+    listRecent.mockResolvedValue({
+      data: [
+        { id: 'cloud-0', source: 'desktop', external_data: { from_segments_client_session_id: 'row-0' } }
+      ]
+    })
+    expect(await retryUnsyncedConversations(rows())).toBe(true)
+    expect(rows()[0]).toMatchObject({ syncState: 'done', cloudId: 'cloud-0' })
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it('stops for good after a limit, and then leaves it to the person', async () => {
+    backlog(1, { syncState: 'unconfirmed', syncAttempts: MAX_SLOW_SYNC_ATTEMPTS - 1 })
+    post.mockRejectedValue(answer())
+    const start = Date.now()
+    expect(isOutOfRetries(rows()[0])).toBe(false)
+    for (const day of [0, 1, 2]) await passAfterRestart(start + day * DAY)
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(isOutOfRetries(rows()[0])).toBe(true)
+  })
+
+  it('does not wait for a date far ahead after the clock was set back', async () => {
+    backlog(1, { syncState: 'failed', syncAttempts: 10, syncError: 'HTTP 503' })
+    post.mockRejectedValue(answer(503))
+    const start = Date.now()
+    await passAfterRestart(start + 400 * DAY)
+    await passAfterRestart(start)
+    expect(post).toHaveBeenCalledTimes(2)
   })
 
   it('leaves a row alone that gave up for a reason of its own', async () => {

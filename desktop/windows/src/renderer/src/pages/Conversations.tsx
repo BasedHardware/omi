@@ -25,7 +25,11 @@ import {
 } from '../lib/pageCache'
 import { getCacheUid } from '../lib/persistentCache'
 import { hideSyncedLocals, reconcileSyncedLocals } from '../lib/sync/conversationsReconcile'
-import { resyncConversation, retryUnsyncedConversations } from '../lib/sync/conversationSync'
+import {
+  isOutOfRetries,
+  resyncConversation,
+  retryUnsyncedConversations
+} from '../lib/sync/conversationSync'
 import { backfillCandidates, runBackfill, type BackfillProgress } from '../lib/sync/backfill'
 import {
   applyFilters,
@@ -91,6 +95,7 @@ function summarize(segments: { text: string }[] | undefined): string {
 function syncBadgeFor(c: LocalConversation): 'pending' | 'failed' | undefined {
   if (c.kind === 'chat') return undefined
   const s = c.syncState
+  if (s === 'unconfirmed' && isOutOfRetries(c)) return 'failed' // offers Retry
   if (s === 'pending' || s === 'posting' || s === 'unconfirmed') return 'pending'
   if (s === 'failed') return 'failed'
   return undefined
