@@ -13364,7 +13364,7 @@ class AppLocalizationsEl extends AppLocalizations {
   String get paywallTrialHeadline => 'Δείτε πώς λειτουργεί η δωρεάν δοκιμή σας.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Unlimited περιλήψεις, για πάντα';
+  String get paywallTrialSlideSummariesTitle => 'Unlimited περιλήψεις, πάντα ανοιχτές με το Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>

@@ -3414,6 +3414,8 @@ def _process_conversation_steps(
     payload = _normal_persist_payload(conversation, clear_terminal_marker=clear_stale_terminal_marker)
     if explicit:
         payload['v3_quiet_repair'] = False
+        # The person asked for the tasks of an old conversation. Their webhooks and apps must not get it as a new one.
+        payload['v3_created_withheld'] = True
     if settle_manual_deferral:
         payload['deferred'] = False
     if user_kept and not conversation.discarded:

@@ -13323,7 +13323,7 @@ class AppLocalizationsRu extends AppLocalizations {
   String get paywallTrialHeadline => 'Вот как работает ваша бесплатная пробная версия.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Безлимитные сводки, хранятся вечно';
+  String get paywallTrialSlideSummariesTitle => 'Безлимитные сводки, всегда открыты в Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>
