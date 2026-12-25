@@ -810,7 +810,7 @@ async def refresh_lists(
             selected_list=user.get("selected_list"),
             available_workspaces=workspaces,
             available_lists=lists,
-            available_members=members
+            available_members=members or None  # a workspace always has members; none means the call failed
         )
 
         return {"success": True, "lists_count": len(lists)}

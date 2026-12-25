@@ -122,12 +122,11 @@ class ClickUpClient:
 
                 return workspaces
             else:
-                print(f"❌ Error getting workspaces: {response.status_code}", flush=True)
-                return []
+                raise Exception(f"Error getting workspaces: {response.status_code}")
 
         except Exception as e:
             print(f"❌ Error getting workspaces: {type(e).__name__}", flush=True)
-            return []
+            raise
 
     def get_spaces(self, access_token: str, team_id: str) -> List[Dict]:
         """Get all spaces in a workspace."""
@@ -158,12 +157,11 @@ class ClickUpClient:
 
                 return space_list
             else:
-                print(f"❌ Error getting spaces: {response.status_code}", flush=True)
-                return []
+                raise Exception(f"Error getting spaces: {response.status_code}")
 
         except Exception as e:
             print(f"❌ Error getting spaces: {type(e).__name__}", flush=True)
-            return []
+            raise
 
     def get_lists(self, access_token: str, space_id: str) -> List[Dict]:
         """Get all lists in a space."""
@@ -195,19 +193,18 @@ class ClickUpClient:
 
                 return list_data
             else:
-                print(f"❌ Error getting lists: {response.status_code}", flush=True)
-                return []
+                raise Exception(f"Error getting lists: {response.status_code}")
 
         except Exception as e:
             print(f"❌ Error getting lists: {type(e).__name__}", flush=True)
-            return []
+            raise
 
     def get_folders(self, access_token: str, space_id: str) -> List[Dict]:
         """
         Get all folders in a space. ClickUp embeds each folder's lists in this
         response, so it is one call per space rather than one per folder.
 
-        Unlike the sibling getters this raises on failure: get_all_lists has to
+        Raises on failure, like the sibling getters: get_all_lists has to
         tell "no folders" from "the folder request failed", or a transient error
         would silently drop every folder list from the picker.
         """
@@ -261,8 +258,8 @@ class ClickUpClient:
         a picker can show "Folder / List"; `name` stays the bare list name
         because task_detector matches spoken list names against it.
 
-        Returns [] if any folder request fails: a picker silently missing whole
-        folders misleads more than an empty one.
+        Raises if any request fails: the caller stores the result, and a picker
+        silently missing spaces or folders misleads more than keeping the old one.
         """
         all_lists = []
 
@@ -307,7 +304,7 @@ class ClickUpClient:
                         })
             except Exception as e:
                 print(f"❌ Error getting folder lists for space {space_id}: {e}", flush=True)
-                return []
+                raise
 
         return all_lists
 

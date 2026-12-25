@@ -63,13 +63,14 @@ class GitHubClientTests(unittest.TestCase):
         self.assertEqual(get.call_args_list[0].kwargs["params"], {"per_page": 2, "sort": "updated", "page": 1})
         self.assertEqual(get.call_args_list[1].kwargs["params"], {"per_page": 2, "sort": "updated", "page": 2})
 
-    def test_list_user_repos_returns_empty_on_api_error(self):
+    def test_list_user_repos_raises_on_api_error(self):
         client = github_client.GitHubClient()
 
         with patch.object(github_client.requests, "get", return_value=FakeResponse([], status_code=500)), patch.object(
             github_client, "print"
         ):
-            self.assertEqual(client.list_user_repos("token"), [])
+            with self.assertRaises(Exception):
+                client.list_user_repos("token")
 
     def test_list_user_repos_accepts_empty_complete_page(self):
         client = github_client.GitHubClient()
@@ -91,11 +92,11 @@ class GitHubClientTests(unittest.TestCase):
                 FakeResponse([], status_code=500),
             ],
         ), patch.object(github_client, "print"):
-            self.assertEqual(client.list_user_repos("token"), [])
+            with self.assertRaises(Exception):
+                client.list_user_repos("token")
 
-    def test_list_user_repos_returns_empty_on_malformed_item(self):
-        # A page item missing keys the projection requires must fail closed
-        # inside _get_paginated's boundary, not raise out of the fetcher.
+    def test_list_user_repos_raises_on_malformed_item(self):
+        # A page item missing keys the projection requires is a failure, not an empty list.
         client = github_client.GitHubClient()
 
         with patch.object(
@@ -103,7 +104,8 @@ class GitHubClientTests(unittest.TestCase):
             "get",
             return_value=FakeResponse([{"name": "no-owner"}]),
         ), patch.object(github_client, "print"):
-            self.assertEqual(client.list_user_repos("token"), [])
+            with self.assertRaises(Exception):
+                client.list_user_repos("token")
 
     def test_get_repo_labels_follows_next_page(self):
         client = github_client.GitHubClient()
@@ -175,9 +177,10 @@ class GitHubClientTests(unittest.TestCase):
                 FakeResponse([], status_code=500),
             ],
         ), patch.object(github_client, "print"):
-            self.assertEqual(client.get_repo_labels_with_details("token", "owner/repo"), [])
+            with self.assertRaises(Exception):
+                client.get_repo_labels_with_details("token", "owner/repo")
 
-    def test_get_repo_labels_with_details_returns_empty_on_malformed_item(self):
+    def test_get_repo_labels_with_details_raises_on_malformed_item(self):
         client = github_client.GitHubClient()
 
         with patch.object(
@@ -185,7 +188,8 @@ class GitHubClientTests(unittest.TestCase):
             "get",
             return_value=FakeResponse([{"description": "no name or color"}]),
         ), patch.object(github_client, "print"):
-            self.assertEqual(client.get_repo_labels_with_details("token", "owner/repo"), [])
+            with self.assertRaises(Exception):
+                client.get_repo_labels_with_details("token", "owner/repo")
 
     def test_create_issue_exception_returns_stable_error(self):
         client = github_client.GitHubClient()

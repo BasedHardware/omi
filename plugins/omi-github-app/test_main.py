@@ -991,6 +991,20 @@ class ChatToolExceptionHandlingTests(unittest.TestCase):
             self.assertEqual(resp.error, "Failed to list repositories due to an internal error.")
             self.assertNotIn("leaked-host", resp.error)
 
+    def test_github_failure_is_not_reported_as_an_empty_account(self):
+        refused = types.SimpleNamespace(status_code=502, links={}, json=lambda: {})
+        user = {"access_token": "tok", "available_repos": [], "selected_repo": "acme/one"}
+        with patch.object(main.SimpleUserStorage, "get_user", return_value=user), patch.object(
+            _requests, "get", return_value=refused
+        ), patch.object(main.SimpleUserStorage, "save_user") as save_user:
+            repos = call_tool("/tools/list_repos", {"uid": "u1"})
+            self.assertEqual(repos.error, "Failed to list repositories due to an internal error.")
+            labels = call_tool("/tools/list_labels", {"uid": "u1", "repo": "acme/one"})
+            self.assertEqual(labels.error, "Failed to list labels due to an internal error.")
+            refreshed = asyncio.run(main.refresh_repos(_settings_request(), uid="u1"))
+        self.assertEqual(refreshed, {"success": False, "error": "Failed to refresh repositories"})
+        save_user.assert_not_called()
+
     def test_tool_list_issues_exception_returns_stable_error(self):
         with authed(), patch.object(
             main.github_client, "list_issues", side_effect=RuntimeError("query error: leaked-query")

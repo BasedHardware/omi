@@ -95,9 +95,8 @@ class GitHubClient:
     ) -> List[Any]:
         """
         Fetch every page of a GitHub list endpoint by following `next` links,
-        mapping each item through `project`. Returns [] on any page or item
-        failure — a truncated or malformed list misleads callers more than
-        an empty one.
+        mapping each item through `project`. Raises on any page or item
+        failure, so callers can tell it from an empty list.
         """
         try:
             items = []
@@ -115,8 +114,7 @@ class GitHubClient:
                 )
 
                 if response.status_code != 200:
-                    print(f"[WARN] Could not fetch {resource}: {response.status_code}")
-                    return []
+                    raise Exception(f"Could not fetch {resource}: {response.status_code}")
 
                 items.extend(project(item) for item in response.json())
 
@@ -129,7 +127,7 @@ class GitHubClient:
 
         except Exception as e:
             print(f"[WARN] Error fetching {resource}: {e}")
-            return []
+            raise
 
     def list_user_repos(self, access_token: str, per_page: int = 100) -> List[Dict]:
         """
@@ -154,15 +152,19 @@ class GitHubClient:
     def get_repo_labels(self, access_token: str, repo_full_name: str) -> List[str]:
         """
         Fetch all labels from a repository.
-        Returns list of label names.
+        Returns list of label names, or [] on failure: labels only decorate a
+        new issue, so they must not stop it from being created.
         """
-        return self._get_paginated(
-            access_token,
-            f"/repos/{repo_full_name}/labels",
-            {"per_page": 100},
-            "labels",
-            lambda label: label["name"],
-        )
+        try:
+            return self._get_paginated(
+                access_token,
+                f"/repos/{repo_full_name}/labels",
+                {"per_page": 100},
+                "labels",
+                lambda label: label["name"],
+            )
+        except Exception:
+            return []
     
     async def create_issue(
         self,
