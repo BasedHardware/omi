@@ -278,8 +278,8 @@ export async function startVoiceSession(preferred?: VoiceProvider): Promise<void
   // it in the BACKGROUND and start THIS session from the cached value. A cache
   // miss omits the card rather than adding a network round-trip to PTT latency.
   refreshAboutUserCard()
-  // No explicit lane (the UI path) → honor the user's provider setting, resolving
-  // 'auto' to the cached concrete pick (macOS effectiveProvider). An explicit
+  // No explicit lane (the UI path) → use the cached daily pick (macOS
+  // effectiveProvider). An explicit
   // provider (a forced-lane caller / test) bypasses the selector entirely.
   const preferredProvider = preferred ?? resolveEffectiveVoiceProvider()
   const mySeq = ++startSeq

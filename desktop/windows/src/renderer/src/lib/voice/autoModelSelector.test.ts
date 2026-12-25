@@ -13,15 +13,12 @@ import {
   currentPick,
   resolveEffectiveVoiceProvider
 } from './autoModelSelector'
-import { setPreferences } from '../preferences'
 
 const PICK_DATE_KEY = 'realtimeOmniAutoPickDate'
 
 beforeEach(() => {
   localStorage.clear()
   get.mockReset()
-  // Reset the settings-level provider to the default ('auto') each test.
-  setPreferences({ voiceProvider: 'auto' })
 })
 
 describe('autoModelSelector — core pick', () => {
@@ -111,28 +108,8 @@ describe('autoModelSelector — 24h TTL / refreshIfStale', () => {
   })
 })
 
-describe('autoModelSelector — a concrete setting bypasses the selector', () => {
-  it('returns the pinned provider even when a different Auto pick is cached', async () => {
-    get.mockResolvedValue({ data: { provider: 'gptRealtime2' } })
-    await refresh() // Auto pick would be 'openai'
-    setPreferences({ voiceProvider: 'gemini' })
+describe('autoModelSelector — no cached pick', () => {
+  it('resolves to gemini', () => {
     expect(resolveEffectiveVoiceProvider()).toBe('gemini')
-    setPreferences({ voiceProvider: 'openai' })
-    expect(resolveEffectiveVoiceProvider()).toBe('openai')
-  })
-
-  it('Auto with no cached pick resolves to gemini', () => {
-    expect(resolveEffectiveVoiceProvider()).toBe('gemini')
-  })
-
-  // Regression: preferences are a hand-editable localStorage blob with no
-  // per-field validation, so an unrecognized value must NOT be passed through as
-  // a lane (it would reach the session machine and fail at mint). Unknown = Auto,
-  // matching Mac's RealtimeOmniProvider(rawValue:) → nil decode.
-  it('treats an unrecognized persisted provider as Auto rather than a lane', async () => {
-    get.mockResolvedValue({ data: { provider: 'gptRealtime2' } })
-    await refresh()
-    setPreferences({ voiceProvider: 'grok' as unknown as 'auto' })
-    expect(resolveEffectiveVoiceProvider()).toBe('openai') // the Auto pick, not 'grok'
   })
 })

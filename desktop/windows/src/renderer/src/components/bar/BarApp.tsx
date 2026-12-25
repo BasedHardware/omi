@@ -90,12 +90,6 @@ export function BarApp(): React.JSX.Element {
   const [genesisNonce, setGenesisNonce] = useState(0)
   const [failNonce, setFailNonce] = useState(0)
   const [continuous, setContinuous] = useState(() => !!getPreferences().continuousRecording)
-  // Speak replies to TYPED bar questions too (macOS
-  // floatingBarTypedQuestionVoiceAnswersEnabled, default off). PTT/voice replies
-  // are always spoken regardless; this only governs typed submits below.
-  const [typedVoice, setTypedVoice] = useState(
-    () => !!getPreferences().floatingBarTypedVoiceEnabled
-  )
   const [chat, setChat] = useState<BarChatState>(EMPTY_CHAT)
   const [view, setView] = useState<'list' | 'conversation' | 'agent'>('list')
   // Which floating agent pill's transcript is open (view === 'agent'). Its id
@@ -127,7 +121,6 @@ export function BarApp(): React.JSX.Element {
   }, [])
 
   useEffect(() => onPreferencesChange((p) => setContinuous(!!p.continuousRecording)), [])
-  useEffect(() => onPreferencesChange((p) => setTypedVoice(!!p.floatingBarTypedVoiceEnabled)), [])
   useEffect(() => {
     let active = true
     void auth.authStateReady().then(() => {
@@ -688,7 +681,7 @@ export function BarApp(): React.JSX.Element {
                     onClose={() => window.omiOverlay.hide()}
                     draft={draft}
                     setDraft={setDraft}
-                    onSubmit={(text) => sendFromBar(text, typedVoice)}
+                    onSubmit={(text) => sendFromBar(text, false)}
                     limitNotice={limitNotice}
                     pttNotice={voiceSup.chip || ptt.hint || ptt.error || hubOrb.hint || null}
                     pttKeyDown={ptt.onKeyDown}

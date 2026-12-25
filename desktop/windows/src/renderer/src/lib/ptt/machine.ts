@@ -267,7 +267,7 @@ export const initialLockState: LockState = { phase: 'idle' }
 
 export type LockEvent =
   /** A press was released as a tap; `holdMs` is how long it was down. */
-  | { type: 'TAP_RELEASED'; holdMs: number; doubleTapForLock: boolean }
+  | { type: 'TAP_RELEASED'; holdMs: number }
   /** A new press went down; `gapMs` is the time since the last tap-up. */
   | { type: 'PRESS_DOWN'; gapMs: number }
   /** The pending-lock decision window elapsed with no second tap. */
@@ -293,9 +293,9 @@ const lockStay = (state: LockState): LockStep => ({ state, effects: [] })
 export function reduceLock(s: LockState, e: LockEvent): LockStep {
   switch (e.type) {
     case 'TAP_RELEASED': {
-      // Only a fast tap while the setting is on opens the window; a slower tap is
-      // an ordinary tap and never latches.
-      if (s.phase === 'idle' && e.doubleTapForLock && e.holdMs < TAP_TO_LOCK_MAX_MS) {
+      // Only a fast tap opens the window; a slower tap is an ordinary tap and
+      // never latches.
+      if (s.phase === 'idle' && e.holdMs < TAP_TO_LOCK_MAX_MS) {
         return { state: { phase: 'pendingLock' }, effects: [{ kind: 'armWindow' }] }
       }
       return lockStay(s)

@@ -334,8 +334,7 @@ describe('assembleTranscript', () => {
 
 describe('reduceLock (tap-to-lock latch)', () => {
   const kinds = (effects: LockEffect[]): string[] => effects.map((e) => e.kind)
-  const tap = (holdMs: number, doubleTapForLock = true) =>
-    reduceLock(initialLockState, { type: 'TAP_RELEASED', holdMs, doubleTapForLock })
+  const tap = (holdMs: number) => reduceLock(initialLockState, { type: 'TAP_RELEASED', holdMs })
   const pending: LockState = { phase: 'pendingLock' }
   const locked: LockState = { phase: 'locked' }
 
@@ -347,12 +346,6 @@ describe('reduceLock (tap-to-lock latch)', () => {
 
   it('a tap at/over the tap-to-lock ceiling (0.25s) does NOT open the window', () => {
     const step = tap(250)
-    expect(step.state.phase).toBe('idle')
-    expect(step.effects).toEqual([])
-  })
-
-  it('never latches when doubleTapForLock is off', () => {
-    const step = tap(100, /* doubleTapForLock */ false)
     expect(step.state.phase).toBe('idle')
     expect(step.effects).toEqual([])
   })
