@@ -143,6 +143,15 @@ async def test_speech_without_words_is_counted_only_when_nothing_else_holds_the_
     assert outcomes == ['working'] * 2
 
 
+async def test_the_question_names_the_recording_as_go_does(workerd):
+    await attempt(waiting(), now=READY, current=row(source='friend_com', client_device_id=None))
+    await attempt(waiting(), now=READY, current=row(source=None))
+    assert [(asked['source'], asked['client_device_id']) for asked in workerd.asked] == [
+        ('friend_com', ''),
+        ('omi', 'phone'),
+    ]
+
+
 @pytest.mark.parametrize(
     'reply, outcome',
     [
@@ -408,6 +417,24 @@ async def test_the_drain_admits_the_record_after_two_quiet_hours(monkeypatch, ad
     await live.drain_recordings(store)
     assert routed.await_count == 1
     assert [unit[:2] for unit in routed.await_args.args[3]] == [(START, 100.0)]
+
+
+@pytest.mark.parametrize(
+    'held, outcome', [([piece('a', HELD - 5, FINISH)], 'overlap'), ([piece('a', HELD + 5, FINISH)], 'hole')]
+)
+async def test_the_drain_compares_the_pieces_with_the_decoded_audio(
+    monkeypatch, admission, workerd, outcomes, held, outcome
+):
+    """The object's clock is enough to start decoding, but not to admit the record."""
+    workerd.held = held
+    store, segment, walks, routed = admission
+    clock = [ACCEPTED]
+    monkeypatch.setattr(live.time, 'time', lambda: clock[0])
+    await live.drain_recordings(store)
+    clock[0] = READY
+    await live.drain_recordings(store)
+    assert outcomes == ['recent', outcome] and len(walks) == 1
+    assert store.rows['jobs', segment]['state'] == 'record_pending' and not routed.await_count
 
 
 async def test_the_drain_keeps_waiting_with_the_switch_off(monkeypatch, admission, workerd):
