@@ -655,7 +655,7 @@ enum MemoryBankConnector {
   @discardableResult
   private static func ensureOpenClawSoulNote(workspace: URL) throws -> Bool {
     let url = workspace.appendingPathComponent("SOUL.md")
-    var soul = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+    var soul = try readIfPresent(url)
     if soul.contains(marker) { return false }
     if !soul.isEmpty && !soul.hasSuffix("\n") { soul += "\n" }
     soul += "\n" + openClawSoulBlock() + "\n"
@@ -696,11 +696,16 @@ enum MemoryBankConnector {
 
     // 1. Wire the Omi memory MCP into config.yaml (idempotent).
     let cfg = hermesDir.appendingPathComponent("config.yaml")
-    var content = (try? String(contentsOf: cfg, encoding: .utf8)) ?? ""
-    let alreadyWired = hermesEntryIsCurrent(content: content, key: key)
+    let content = try readIfPresent(cfg)
+    let updated = try upsertHermesEntry(content: content, key: key, configURL: cfg)
+    let alreadyWired = updated == content
     if !alreadyWired {
-      content = try upsertHermesEntry(content: content, key: key, configURL: cfg)
-      try content.write(to: cfg, atomically: true, encoding: .utf8)
+      if fm.fileExists(atPath: cfg.path) {
+        let backup = hermesDir.appendingPathComponent("config.yaml.omi-backup")
+        try? fm.removeItem(at: backup)
+        try fm.copyItem(at: cfg, to: backup)
+      }
+      try updated.write(to: cfg, atomically: true, encoding: .utf8)
     }
 
     // 2. Tell the agent to *use* it — append a "search Omi first" note to the
@@ -752,7 +757,7 @@ enum MemoryBankConnector {
   private static func ensureHermesSoulNote(hermesDir: URL) throws -> Bool {
     let fm = FileManager.default
     let url = hermesDir.appendingPathComponent("SOUL.md")
-    var soul = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+    var soul = try readIfPresent(url)
     if soul.contains(marker) { return false }
     if !soul.isEmpty && !soul.hasSuffix("\n") { soul += "\n" }
     soul += "\n" + hermesSoulBlock() + "\n"
@@ -770,42 +775,74 @@ enum MemoryBankConnector {
     """
   }
 
-  private static func hermesEntry(key: String) -> String {
-    """
-      omi-memory:
-        command: npx
-        args: ["-y", "mcp-remote", "\(mcpURL)", "--header", "Authorization: Bearer \(key)"]
-    """
+  /// A file that exists but cannot be read must stop the connect, never count as empty.
+  private static func readIfPresent(_ url: URL) throws -> String {
+    guard FileManager.default.fileExists(atPath: url.path) else { return "" }
+    do {
+      return try String(contentsOf: url, encoding: .utf8)
+    } catch {
+      throw ConnectError.invalidConfig("Omi couldn't read \(displayPath(for: url)), so nothing was changed.")
+    }
   }
 
-  private static func hermesEntryIsCurrent(content: String, key: String) -> Bool {
-    content.contains(hermesEntry(key: key))
+  private static func hermesEntry(key: String, indent: String = "  ") -> [String] {
+    [
+      "\(indent)omi-memory:",
+      "\(indent)  command: npx",
+      "\(indent)  args: [\"-y\", \"mcp-remote\", \"\(mcpURL)\", \"--header\", \"Authorization: Bearer \(key)\"]",
+    ]
+  }
+
+  private static func indentWidth(_ line: String) -> Int { line.prefix { $0 == " " }.count }
+
+  /// Lines of the entry that starts at `start`, without the blank lines after it. An entry
+  /// Omi once wrote less indented than its neighbours swallowed them; stop at the first
+  /// one, which reads as a bare key with deeper lines below it.
+  private static func hermesEntryRange(_ lines: [String], from start: Int, to limit: Int) -> Range<Int> {
+    var end = start + 1
+    var index = start + 1
+    while index < limit {
+      let line = lines[index]
+      let trimmed = line.trimmingCharacters(in: .whitespaces)
+      if !trimmed.isEmpty {
+        guard indentWidth(line) > indentWidth(lines[start]) else { break }
+        if indentWidth(line) == indentWidth(lines[start + 1]), trimmed.hasSuffix(":"),
+          !["args:", "env:", "headers:", "tools:", "sampling:"].contains(trimmed),
+          index + 1 < limit, indentWidth(lines[index + 1]) > indentWidth(line)
+        {
+          break
+        }
+        end = index + 1
+      }
+      index += 1
+    }
+    return start..<end
   }
 
   private static func upsertHermesEntry(content: String, key: String, configURL: URL) throws -> String {
-    let entry = hermesEntry(key: key)
     var lines = content.components(separatedBy: "\n")
     let hadTrailingNewline = content.hasSuffix("\n")
 
     if let sectionIndex = lines.firstIndex(where: { isTopLevelYAMLKey($0, named: "mcp_servers") }) {
-      let nextTopLevelIndex =
+      var nextTopLevelIndex =
         lines[(sectionIndex + 1)...]
         .firstIndex(where: { !$0.isEmpty && !$0.hasPrefix(" ") && !$0.hasPrefix("\t") }) ?? lines.endIndex
-      if let existingIndex = lines[(sectionIndex + 1)..<nextTopLevelIndex].firstIndex(where: { $0 == "  omi-memory:" })
-      {
-        var endIndex = existingIndex + 1
-        while endIndex < nextTopLevelIndex {
-          let line = lines[endIndex]
-          if line.hasPrefix("    ") || line.isEmpty {
-            endIndex += 1
-          } else {
-            break
-          }
-        }
-        lines.replaceSubrange(existingIndex..<endIndex, with: entry.components(separatedBy: "\n"))
-      } else {
-        lines.insert(contentsOf: entry.components(separatedBy: "\n"), at: sectionIndex + 1)
+      var insertIndex = sectionIndex + 1
+      if let existingIndex = lines[insertIndex..<nextTopLevelIndex].firstIndex(where: {
+        $0.trimmingCharacters(in: .whitespaces) == "omi-memory:"
+      }) {
+        let existing = hermesEntryRange(lines, from: existingIndex, to: nextTopLevelIndex)
+        lines.removeSubrange(existing)
+        nextTopLevelIndex -= existing.count
+        insertIndex = existingIndex
       }
+      // Entries of one YAML mapping must share their indentation.
+      let neighbour = lines[(sectionIndex + 1)..<nextTopLevelIndex].first {
+        let trimmed = $0.trimmingCharacters(in: .whitespaces)
+        return !trimmed.isEmpty && !trimmed.hasPrefix("#")
+      }
+      let indent = neighbour.map { String($0.prefix { $0 == " " }) } ?? "  "
+      lines.insert(contentsOf: hermesEntry(key: key, indent: indent), at: insertIndex)
       var updated = lines.joined(separator: "\n")
       if hadTrailingNewline && !updated.hasSuffix("\n") { updated += "\n" }
       return updated
@@ -819,7 +856,7 @@ enum MemoryBankConnector {
 
     var updated = content
     if !updated.isEmpty && !updated.hasSuffix("\n") { updated += "\n" }
-    updated += "\nmcp_servers:\n" + entry
+    updated += "\nmcp_servers:\n" + hermesEntry(key: key).joined(separator: "\n")
     if hadTrailingNewline || content.isEmpty { updated += "\n" }
     return updated
   }
