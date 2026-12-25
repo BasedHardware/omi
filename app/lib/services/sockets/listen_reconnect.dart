@@ -1,3 +1,5 @@
+// Measure phone Listen drops without driving the socket lifecycle.
+// Carry one report through retries until the next successful upgrade.
 import 'package:flutter/widgets.dart';
 
 import 'package:omi/services/connectivity_service.dart';
