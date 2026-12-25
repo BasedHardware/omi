@@ -197,22 +197,29 @@ async def test_the_pieces_must_cover_the_tail_and_nothing_python_holds(workerd, 
 
 
 @pytest.mark.parametrize(
-    'held',
+    'held, seconds',
     [
-        [piece('a', HELD - 0.1, HELD + 30), piece('b', HELD + 29, FINISH)],
-        [piece('a', HELD + 1, HELD + 30), piece('b', HELD + 31, FINISH - 0.1)],
-        [piece('a', HELD, FINISH), piece('b', HELD + 10, HELD + 20)],
+        ([piece('a', HELD - 0.1, HELD + 30), piece('b', HELD + 29, FINISH)], 50),
+        ([piece('a', HELD + 1, HELD + 30), piece('b', HELD + 31, FINISH - 0.1)], 47.9),
+        ([piece('a', HELD, FINISH), piece('b', HELD + 10, HELD + 20)], 50),
     ],
 )
-async def test_whole_second_file_clocks_do_not_hold_the_record(workerd, held):
+async def test_whole_second_file_clocks_do_not_hold_the_record(monkeypatch, workerd, held, seconds):
+    counted = Mock()
+    monkeypatch.setattr(go_tail, 'SECONDS', counted)
     workerd.held = held
     assert await settled(workerd)
+    # Audio that two pieces hold, or Python too, counts once.
+    assert sum(call.args[0] for call in counted.labels().inc.call_args_list) == pytest.approx(seconds)
 
 
 async def test_audio_between_two_python_units_is_no_overlap(workerd):
     workerd.held.append(piece('c', START + 40, START + 60))
     units = ((START, 40.0, []), (START + 60, 40.0, []))
     assert await settled(workerd, units=units)
+    for start, end in ((START + 39, START + 60), (START + 40, START + 61)):
+        workerd.held[-1] = piece('c', start, end)
+        assert not await settled(workerd, units=units)
 
 
 async def test_a_new_piece_starts_the_two_hours_again(workerd, outcomes):
