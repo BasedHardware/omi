@@ -27,19 +27,46 @@ def _block_source(block):
     return None
 
 
+def _metadata(row):
+    metadata = _field(row, 'metadata')
+    if isinstance(metadata, str) and metadata.lstrip().startswith('{'):
+        try:
+            metadata = json.loads(metadata)
+        except ValueError:
+            return {}
+    return metadata if isinstance(metadata, Mapping) else {}
+
+
 def _block_containers(row):
     if not isinstance(row, Mapping):
         return
     if isinstance(row.get('content_blocks'), list):
         yield row
-    metadata = row.get('metadata')
-    if isinstance(metadata, str) and metadata.lstrip().startswith('{'):
-        try:
-            metadata = json.loads(metadata)
-        except ValueError:
-            return
-    if isinstance(metadata, Mapping) and isinstance(metadata.get('content_blocks'), list):
+    metadata = _metadata(row)
+    if isinstance(metadata.get('content_blocks'), list):
         yield metadata
+
+
+def _public_sources(row):
+    """More references to a conversation. The owner keeps these cards, so only a public read checks them."""
+    for container in _block_containers(row):
+        for block in container['content_blocks']:
+            # Stored by the Mac app, which leaves memories_id empty.
+            yield _field(block, 'conversationId')
+            if _field(block, 'type') == 'citation' and _field(block, 'kind') == 'conversation':
+                yield _field(block, 'sourceId')
+            if _field(_field(block, 'subject'), 'kind') == 'capture':
+                yield _field(_field(block, 'subject'), 'id')
+            # An answer that edited a conversation stores no memories_id either, only this receipt.
+            if _field(block, 'targetKind') == 'conversation':
+                yield _field(block, 'targetId')
+    # A conversation attached to the question (Mac), or evidence for the answer (Windows).
+    metadata = _metadata(row)
+    for entries in (metadata.get('resources'), _field(metadata.get('evidence'), 'references')):
+        for entry in entries if isinstance(entries, list) else ():
+            yield _field(entry, 'conversationId')
+            if _field(entry, 'referenceKind') == 'conversation':
+                yield _field(entry, 'sourceID')
 
 
 def memory_conversation_ids(row):
@@ -113,6 +140,10 @@ class SourceRemoved(LookupError):
 def filter_chat_sources(uid: str, messages: list[dict], *, client, public: bool = False) -> set[str]:
     """Preserve the answer while removing unavailable supplemental references."""
     ids = {key for msg in messages for key in memory_conversation_ids(msg) if isinstance(key, str) and key}
+    if public:
+        ids.update(key for msg in messages for key in _public_sources(msg) if isinstance(key, str) and key)
+        # A document id has no slash, so this names no conversation. Asking for its marker would always fail.
+        ids = {key for key in ids if '/' not in key}
     removed = deleted_ids(uid, ids, client=client) if ids else set()
     if removed and public:
         # The text can quote the source, so removing the reference is not enough for a stranger.
@@ -120,7 +151,7 @@ def filter_chat_sources(uid: str, messages: list[dict], *, client, public: bool 
     hydrate = set()
     for msg in messages:
         if 'memories_id' in msg:
-            msg['memories_id'] = [key for key in msg['memories_id'] if key not in removed]
+            msg['memories_id'] = [key for key in msg['memories_id'] or () if key not in removed]
             hydrate.update(msg['memories_id'])
         if 'memories' in msg and removed:
             msg['memories'] = [item for item in msg['memories'] if _field(item, 'id') not in removed]

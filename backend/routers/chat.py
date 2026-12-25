@@ -1861,6 +1861,7 @@ def get_shared_chat_messages(token: str):
         # Hide the whole share: the messages around that answer can repeat what it said.
         raise HTTPException(status_code=404, detail='Share link expired or not found') from exc
     except Exception as exc:
+        logger.warning('shared chat unavailable error_type=%s', type(exc).__name__)
         raise HTTPException(status_code=503, detail='Shared chat unavailable') from exc
 
     messages = []
