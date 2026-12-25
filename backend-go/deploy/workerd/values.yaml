@@ -40,6 +40,9 @@ intake:
   # Turn on only after every reader and rollback build reads parts (SCA-2520).
   multipartWrites: ""
   multipartWriteCohort: ""
+  # true reads the cohort from the runtime secret instead, so a list of user IDs never enters Git or the release values.
+  # A missing key admits nobody. Pods read it when they start.
+  multipartWriteCohortSecret: false
   # Optional override for GO_BATCH_VENDOR_CONCURRENCY, vendor calls per pod: "N" is shared by both vendors, "M+S" gives
   # Modulate M and Soniox S. The total is at most 32; the binary defaults to a shared 2. Prod sets it in values-prod.yaml.
   vendorConcurrency: ""

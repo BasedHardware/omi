@@ -84,12 +84,14 @@ class IdlePollTests(unittest.TestCase):
 
 class DispatchTests(unittest.TestCase):
     def test_cycle_carries_settings_and_excludes_android(self):
-        with patch.dict(os.environ, {"IOS_PHASED_JUMP_HOURS": "8", "ANDROID_THIN_LIMIT_HOURS": "16"}):
+        with patch.dict(os.environ, {"IOS_PHASED_JUMP_HOURS": "8", "ANDROID_THIN_LIMIT_HOURS": "16",
+                                     "ANDROID_HOLD_DECISION": "1950:aaa,p1"}):
             variables = dispatcher.build_payload("app", mode="ios-cycle", dry_run=False)["environment"]["variables"]
         self.assertEqual(variables["TRAIN_MODE"], "ios-cycle")
         self.assertEqual(variables["TRAIN_PIN_ANDROID"], "skip")
         self.assertEqual(variables["IOS_PHASED_JUMP_HOURS"], "8")
         self.assertEqual(variables["ANDROID_THIN_LIMIT_HOURS"], "16")
+        self.assertEqual(variables["ANDROID_HOLD_DECISION"], "1950:aaa,p1")
         with self.assertRaises(dispatcher.DispatchError):
             dispatcher.build_payload("app", mode="ios-cycle", dry_run=False, platform="android")
 
@@ -216,6 +218,21 @@ class DispatchTests(unittest.TestCase):
         sent = post.call_args.args[2]["environment"]["variables"]
         self.assertEqual(sent["TRAIN_CAPTURE_HEALTH_OVERRIDE"], "why")
         self.assertEqual(sent["TRAIN_PIN_IOS"], "1.0.566/1417")
+
+    def test_android_weekly_values_only_reach_android_release_runs(self):
+        value, started = "1.0.622/1950>crash: the app closes on start", "1.0.618/1877@2026-12-20T20:35Z"
+        with patch.dict(os.environ, {"ANDROID_WEEKLY_EXCEPTION": value, "ANDROID_RELEASE_STARTED": started}):
+            for options, expected in (
+                ({}, value), ({"platform": "android", "pin_android": "1.0.622/1950"}, value),
+                ({"platform": "ios", "pin_ios": "1.0.622/1951"}, None),
+                ({"mode": "ios-cycle"}, None), ({"mode": "promote-beta"}, None),
+            ):
+                with self.subTest(options=options):
+                    variables = dispatcher.build_payload("app", dry_run=False, **options)["environment"]["variables"]
+                    self.assertEqual(variables.get("ANDROID_WEEKLY_EXCEPTION"), expected)
+                    self.assertEqual(variables.get("ANDROID_RELEASE_STARTED"), expected and started)
+        with patch.dict(os.environ, {"ANDROID_WEEKLY_EXCEPTION": "", "ANDROID_RELEASE_STARTED": ""}):
+            self.assertNotIn("", dispatcher.build_payload("app", dry_run=False)["environment"]["variables"].values())
 
     def test_main_fails_without_a_token_and_before_any_request(self):
         with patch.dict(os.environ, {"CODEMAGIC_API_TOKEN": ""}), patch.object(dispatcher, "_api_post") as post:

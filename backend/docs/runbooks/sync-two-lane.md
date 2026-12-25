@@ -13,6 +13,8 @@ Historical recovery defaults are a 30-day lookback (prod sets `SYNC_BACKFILL_MAX
 
 Production deploys require `SYNC_BACKFILL_ALERT_NOTIFICATION_CHANNELS` as a comma-separated list of Cloud Monitoring notification-channel resource names. The workflow provisions log-based metrics and routed alert policies at 70% and 90%, then verifies each policy has a notification channel before traffic shifts.
 
+Every service that runs `main:app` serves both upload paths, so each one carries the same `SYNC_BACKFILL_MAX_AGE_SECONDS` as `backend-sync`: the load balancer sends `/v2/capture-receipts/upload` to `backend`. `tests/unit/test_upload_age_limit_parity.py` fails when one of them is shorter. To roll back, set only the production entries of `backend`, `backend-integration` and `backend-listen` to `'2592000'` and revert that test in the same change; leave `backend-sync` at 60 days.
+
 Backfill speech is written under the `sync_backfill` accounting source. Live hard restrictions read only `realtime` and `sync_fresh`. Existing lookback, BYOK, global capacity, and fair-use guards remain. No per-UID `backfill_paced` response is emitted by v2 admission. Mobile retains the WAL on a non-202 response and polls an accepted job normally; no client change is needed.
 
 ## Per-UID backfill dispatch

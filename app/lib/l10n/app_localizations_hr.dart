@@ -13312,7 +13312,7 @@ class AppLocalizationsHr extends AppLocalizations {
   String get paywallTrialHeadline => 'Evo kako radi vaša besplatna proba.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Neograničeni sažeci, zauvijek pohranjeni';
+  String get paywallTrialSlideSummariesTitle => 'Neograničeni sažeci, uvijek otvoreni uz Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>
