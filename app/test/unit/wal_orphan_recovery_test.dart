@@ -4868,6 +4868,8 @@ void main() {
     timers1[2].fire();
     await pumpEventQueue(times: 50);
     expect(scans, 0);
+    // The clock is shared: a tick of process 1 still writing its tail would wake at the later time and scan.
+    await sync1.stop();
 
     // Process 2 starts 30m later while streaming: keeps the persisted anchor (no reset).
     seconds += 30 * 60;
@@ -4889,6 +4891,8 @@ void main() {
     timers2[2].fire();
     await pumpEventQueue(times: 50);
     expect(scans, 0, reason: 'still inside two-hour window from persisted anchor');
+
+    await sync2.stop();
 
     // Process 3 starts 2h after Process 1's anchor while streaming: census is now due.
     seconds += 90 * 60;
