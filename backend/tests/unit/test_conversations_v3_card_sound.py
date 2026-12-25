@@ -4,10 +4,11 @@ from datetime import timedelta
 from types import SimpleNamespace
 from uuid import NAMESPACE_URL, uuid5
 
-from google.api_core.exceptions import FailedPrecondition
+from google.api_core.exceptions import FailedPrecondition, RetryError
 import pytest
 
 from database import conversations_v3 as store
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_conversations_v3_backfill import committed_rows
 from tests.unit.test_conversations_v3_review import AT, builder, source  # noqa: F401
 from utils.conversations import media_disclosure
@@ -39,9 +40,8 @@ def saved(*spans, fid='file', **extra):
 def recording(rid, words, files=(), **extra):
     segments = [{'id': f'{rid}-{a}', 'text': text, 'start': a, 'end': b} for a, b, text in words]
     base = {'client_device_id': 'pendant', 'source': 'omi', 'clock': 'device', 'private_cloud_sync_enabled': True}
-    return source(
-        rid, finished_at=at(60), transcript_segments=segments, audio_files=list(files), claims=[], **{**base, **extra}
-    )
+    base = {**base, 'finished_at': at(60)}
+    return source(rid, transcript_segments=segments, audio_files=list(files), claims=[], **{**base, **extra})
 
 
 def phone(files=(), words=((0, 60, COPY_WORDS),), **extra):
@@ -245,8 +245,9 @@ def card(cid='card', rids=('phone', 'live'), claims=None, pieces=(), **extra):
     }
 
 
-def settle(rows, *recordings, lines=()):
-    return card_sound.settle('u', rows, {row['id']: row for row in recordings}, lines)
+def settle(rows, *recordings, lines=(), existing=()):
+    loaded = {row['id']: row for row in recordings}
+    return card_sound.settle('u', rows, loaded, lines, {row['id']: row for row in existing})
 
 
 @pytest.mark.parametrize(
@@ -333,13 +334,58 @@ async def test_nothing_is_lent_when_there_are_too_many_recordings_to_check(unloa
     assert settled is row
 
 
-async def test_a_failed_read_lends_nothing_and_does_not_stop_the_pass(project, monkeypatch):
-    def failed(*_a):
-        raise FailedPrecondition('synthetic: the query requires an index')
+@pytest.fixture(params=['no index', 'retried too long', 'timed out', 'too many'])
+def unread(request, monkeypatch):
+    """The read of nearby recordings gives no answer. Returns how often it was asked."""
+    asked = []
+    failure = {
+        'no index': FailedPrecondition('synthetic: the query requires an index'),
+        'retried too long': RetryError('synthetic', None),
+        'timed out': TimeoutError('synthetic'),
+    }.get(request.param)
 
-    monkeypatch.setattr(card_sound, 'nearby', failed)
+    def answer(*_a):
+        asked.append(1)
+        if failure is not None:
+            raise failure
+
+    monkeypatch.setattr(card_sound, 'nearby', answer)
+    return asked
+
+
+async def test_a_failed_read_lends_nothing_and_does_not_stop_the_pass(project, unread):
     [row] = await project(phone(), live())
     assert played(row) == [('live', 20.0, 24.0)]
+    assert unread
+
+
+@pytest.mark.parametrize('fid', ['file', 'replaced'])
+async def test_a_failed_read_keeps_the_sound_the_card_already_played(unread, fid):
+    """The planner gives an open card, or one whose file was replaced, only the sound of its own words again."""
+    before = saved((0, 60), recording_id='live', recording_file_id='file')
+    lent = [{'recording_id': 'live', 'audio_file_id': 'file', 'start': 0.0, 'end': 50.0}]
+    stored_card = card(pieces=lent, audio_files=[before])
+    own = [{'recording_id': 'live', 'audio_file_id': fid, 'start': 20.0, 'end': 24.0}]
+    now = live([saved((0, 60), fid=fid)])
+    [settled] = settle([card(pieces=own)], phone(), now, existing=[stored_card])
+    assert played(settled) == [('live', 0.0, 50.0)]
+    gone = {**now, 'deleted_spans': [{'conversation_id': 'gone', 'start': at(5), 'end': at(10)}]}
+    [settled] = settle([card(pieces=own)], phone(), gone, existing=[stored_card])
+    assert played(settled) == [('live', 0.0, 5.0), ('live', 10.0, 50.0)], 'a moment deleted since is not kept'
+
+
+async def test_a_pass_waits_for_a_failing_read_once(monkeypatch):
+    asked = []
+
+    def failed(*_a):
+        asked.append(1)
+        raise TimeoutError
+
+    monkeypatch.setattr(card_sound, 'nearby', failed)
+    half = {'phone': [{'start': at(30), 'end': at(60)}], 'live': [{'start': at(40), 'end': at(44)}]}
+    other = {'phone': [{'start': at(0), 'end': at(30)}], 'live': [{'start': at(20), 'end': at(24)}]}
+    settle([card('first', claims=other), card('second', claims=half)], phone(), live())
+    assert asked == [1]
 
 
 async def test_a_pass_that_lends_nothing_reads_nothing(monkeypatch):
@@ -358,11 +404,100 @@ async def test_a_card_keeps_the_sound_of_a_card_it_absorbed():
     assert played(foreign) == [('live', 20.0, 24.0)]
 
 
-async def test_an_unreadable_deletion_lends_nothing(caplog):
+UNREADABLE = {'deleted_spans': [{'conversation_id': 'gone', 'start': None, 'end': at(5)}]}
+
+
+async def test_an_unreadable_deletion_silences_the_time_of_its_recording(unloaded):
+    third = {**recording('third', (), started_at=at(30), finished_at=at(40)), **UNREADABLE}
+    free = [('live', 0.0, 30.0), ('live', 40.0, 60.0)]
+    [settled] = settle([card()], phone(), live(), third)
+    assert played(settled) == free
+    unloaded.append(third)
+    [settled] = settle([card()], phone(), live())
+    assert played(settled) == free
     row = card()
-    [settled] = settle([row], phone(), live(deleted_spans=[{'start': None, 'end': at(5)}]))
-    assert settled is row
-    assert 'malformed' in caplog.text
+    assert settle([row], phone(), live(**UNREADABLE)) == [row]
+
+
+@pytest.mark.parametrize('switch', ['on', 'off'])
+async def test_a_deleted_moment_is_returned_beside_a_bad_row_and_with_the_switch_off(monkeypatch, switch):
+    monkeypatch.setenv('CONVERSATIONS_V3_CARD_SOUND', switch)
+    lent = [{'recording_id': 'live', 'audio_file_id': 'file', 'start': 0.0, 'end': 60.0}]
+    bad = {**recording('mac', (), client_device_id='mac'), **UNREADABLE}
+    gone = {**phone(), 'deleted_spans': [{'conversation_id': 'gone', 'start': at(30), 'end': at(40)}]}
+    [settled] = settle([card(pieces=lent)], gone, live(), bad)
+    assert played(settled) == [('live', 0.0, 30.0), ('live', 40.0, 60.0)]
+
+
+async def test_lent_sound_never_reaches_into_a_neighbour_by_a_rounded_edge():
+    start, end = timedelta(seconds=0.0004), timedelta(seconds=30.0006)
+    [settled] = settle([card(claims={'phone': [{'start': AT + start, 'end': AT + end}], 'live': []})], phone(), live())
+    assert played(settled) == [('live', 0.001, 30.0)]
+    [again] = settle([settled], phone(), live())
+    assert again is settled
+
+
+@pytest.mark.parametrize('neighbour', ['touching', 'another device'])
+async def test_deleting_a_card_with_lent_sound_leaves_its_living_neighbour_whole(project, monkeypatch, neighbour):
+    """The neighbour names the recording that lent the sound, so a deletion there would take its title and lines."""
+    if neighbour == 'touching':
+        cut = 60.0006
+        rows = [
+            phone(words=((0, cut, COPY_WORDS), (cut, 90, OTHER_WORDS)), finished_at=at(90)),
+            live([saved((0, 90))], words=((20, 24, LIVE_WORDS), (70, 74, 'four words more here')), finished_at=at(90)),
+        ]
+        spans = {'gone': (0, cut), 'kept': (cut, 90)}
+        claims = {
+            'phone': {'gone': (0, cut), 'kept': (cut, 90)},
+            'live': {'gone': (20, 24), 'kept': (70, 74)},
+        }
+    else:
+        rows = [
+            phone(),
+            live([saved((0, 99))], words=((20, 24, LIVE_WORDS), (90, 94, 'four words more here')), finished_at=at(99)),
+            recording('mac', ((28, 99, OTHER_WORDS),), client_device_id='mac', started_at=at(28), finished_at=at(99)),
+        ]
+        spans = {'gone': (0, 60), 'kept': (28, 99)}
+        claims = {'phone': {'gone': (0, 60)}, 'live': {'gone': (20, 24), 'kept': (90, 94)}, 'mac': {'kept': (28, 99)}}
+    recordings = {
+        row['id']: {
+            **row,
+            'recording': True,
+            'v3_pending': False,
+            'claims': [
+                {'conversation_id': cid, 'start': at(a), 'end': at(b)} for cid, (a, b) in claims[row['id']].items()
+            ],
+        }
+        for row in rows
+    }
+    cards = {
+        cid: card(
+            cid,
+            [rid for rid in claims if cid in claims[rid]],
+            {rid: [{'start': at(a), 'end': at(b)} for a, b in [own[cid]]] for rid, own in claims.items() if cid in own},
+            started_at=at(a),
+            finished_at=at(b),
+            v3_derived=True,
+            structured={'title': 'A title', 'overview': 'An overview'},
+            transcript_segments=[{'id': 'line', 'text': 'a line', 'start': 0.0, 'end': b - a}],
+        )
+        for cid, (a, b) in spans.items()
+    }
+    [borrower] = card_sound.settle('u', [cards['gone']], recordings, (), {})
+    assert max(end for _, _, end in played(borrower)) >= 60.0, 'it plays lent sound up to its last word'
+    path = lambda *steps: ('users', 'u', *steps)
+    client = StrictFirestore()
+    client.rows.update({path('conversations', rid): row for rid, row in recordings.items()})
+    client.rows[path('conversations', 'kept')] = cards['kept']
+    client.rows[path('conversations', 'gone')] = borrower
+    client.rows[path('deleted_conversations', 'gone')] = {'conversation_id': 'gone'}
+    monkeypatch.setattr(store.firestore, 'transactional', lambda body: body)
+    store.release_claims('u', borrower, firestore_client=client)
+
+    after = {rid: client.rows[path('conversations', rid)] for rid in recordings}
+    assert after['live']['deleted_spans'], 'the lent sound outside the neighbour went'
+    view = media_disclosure.project_card('u', 'kept', cards['kept'], firestore_client=Store(after), owner=True)
+    assert view is cards['kept']
 
 
 async def test_nothing_is_lent_while_a_named_recording_is_not_loaded():

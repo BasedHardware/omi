@@ -3163,17 +3163,31 @@ def _outside(intervals, cuts):
     return intervals
 
 
+def _surviving(intervals, protected):
+    """What of ``intervals`` may be erased. Unknown surviving coverage is not permission to erase."""
+    return [] if any(edge is None for span in protected for edge in span) else _outside(intervals, protected)
+
+
 def _played(row, rid, recording, claimed):
-    """When the conversation plays this recording; all its ``claimed`` time for a piece whose file was replaced since."""
-    files = {af['id']: af for af in recording.get('audio_files') or []}
+    """When the conversation plays this recording. A piece that says no time, or whose file was replaced since, may be
+    all the time it ``claimed``."""
     for piece in row.get('recording_pieces') or []:
-        if piece.get('recording_id') == rid:
-            file = files.get(piece.get('audio_file_id'))
-            origin = playback_origin(file, recording) if file else None
-            if origin is None or None in (piece.get('start'), piece.get('end')):
-                yield from claimed or [(row['started_at'], row['finished_at'])]
-            else:
-                yield tuple(origin + timedelta(seconds=piece[edge]) for edge in ('start', 'end'))
+        if piece.get('recording_id') != rid:
+            continue
+        try:
+            file = next(af for af in recording.get('audio_files') or [] if af.get('id') == piece.get('audio_file_id'))
+            origin = playback_origin(file, recording)
+            yield tuple(origin + timedelta(seconds=piece[edge]) for edge in ('start', 'end'))
+        except (ArithmeticError, AttributeError, KeyError, StopIteration, TypeError, ValueError):
+            yield from claimed or [(row['started_at'], row['finished_at'])]
+
+
+def _windows(client, coll, ids, tx):
+    """When each of these conversations runs. A deleted or missing one protects nothing."""
+    refs = [coll.document(cid) for cid in sorted(ids)]
+    found = client.get_all(refs, field_paths=['started_at', 'finished_at', 'deleted'], transaction=tx) if refs else ()
+    rows = {doc.id: doc.to_dict() or {} for doc in found if doc.exists}
+    return {cid: (row.get('started_at'), row.get('finished_at')) for cid, row in rows.items() if not row.get('deleted')}
 
 
 def release_claims(uid, row, *, firestore_client=None):
@@ -3219,6 +3233,21 @@ def release_claims(uid, row, *, firestore_client=None):
             for rid, snapshot in snapshots
         }
         claimed = [span for own in removed.values() for span in own]
+        # The sound a conversation plays goes with it, also where it owns no words of this recording.
+        lent = {
+            rid: [
+                part
+                for played in _played(current, rid, snapshot.to_dict() or {}, claimed)
+                for part in _surviving([played], removed[rid] or [(row['started_at'], row['finished_at'])])
+            ]
+            for rid, snapshot in snapshots
+        }
+        sharers = {
+            rid: {c['conversation_id'] for c in (snapshot.to_dict() or {}).get('claims') or []} - {row['id']}
+            for rid, snapshot in snapshots
+            if lent[rid]
+        }
+        windows = _windows(client, coll, set().union(*sharers.values()), tx)
         for rid, snapshot in snapshots:
             recording = snapshot.to_dict() or {}
             if not recording.get('recording'):
@@ -3226,14 +3255,12 @@ def release_claims(uid, row, *, firestore_client=None):
             claims = [c for c in recording.get('claims') or [] if c['conversation_id'] != row['id']]
             spans = list(recording.get('deleted_spans') or [])
             if not any(s.get('conversation_id') == row['id'] for s in spans):
-                intervals = removed[rid] or [(row['started_at'], row['finished_at'])]
-                # The sound a conversation plays goes with it, also where it owns no words of this recording.
-                for played in _played(current, rid, recording, claimed):
-                    intervals = [*intervals, *_outside([played], intervals)]
                 protected = [(claim.get('start'), claim.get('end')) for claim in claims]
-                # Unknown surviving coverage is not permission to erase.
-                unknown = any(edge is None for span in protected for edge in span)
-                intervals = [] if unknown else _outside(intervals, protected)
+                intervals = _surviving(removed[rid] or [(row['started_at'], row['finished_at'])], protected)
+                # A conversation shows nothing across a deletion on a recording it names, so lent sound goes only
+                # outside the whole time of the others here.
+                others = [windows[cid] for cid in sharers.get(rid, ()) if cid in windows]
+                intervals += _outside(_surviving(lent[rid], [*protected, *others]), intervals)
                 spans.extend({'conversation_id': row['id'], 'start': start, 'end': end} for start, end in intervals)
             deleted_copies = list(recording.get('v3_backfill_deleted_copies') or [])
             if recording.get('v3_backfill_run') and row['id'] not in deleted_copies:

@@ -15,7 +15,10 @@ later. A conversation took its sound only from the recordings that own its words
   that it already names. A moment is never lent when, on any recording of that device, it belongs to another
   conversation, to words nobody has placed yet or to a deleted conversation. A pass does not load a recording whose
   only conversation was deleted, so before it lends it reads the claims and deletions of the recordings of that time
-  (`database/conversations_v3_nearby.py`: one query per conversation that borrows, at most 301 rows, no transcript).
+  (`database/conversations_v3_nearby.py`: one query per conversation that borrows, at most 301 rows, no transcript, one
+  attempt of 5 seconds). When that read fails or finds too many rows, the conversation is lent only what it already
+  played before the pass, and the pass does not ask again. A deletion that names no time counts for the whole time of
+  its recording.
   Nothing is lent while a named recording is not loaded, or from sound with an untrusted clock, another lock state or
   another protection level.
 - **Return.** Lent sound is not owned. When late words or another recording give the moment to another conversation,
@@ -28,17 +31,19 @@ Only sound changes: claims, words, notes, summaries, minutes and transcription a
 
 **Deletion.** `store.release_claims` used to mark only the time a conversation claims on a recording as deleted. It now
 also marks what the conversation plays there, so lent sound goes with the conversation. For a piece whose file was
-replaced since, that is the time the conversation claims on any of its recordings. Time another conversation claims
-stays, as before.
+replaced since, or that names no time, that is the time the conversation claims on any of its recordings. Time another
+conversation claims stays, as before. A conversation shows no title and no line across a deletion on a recording it
+names, so lent sound is not marked inside the whole time of another living conversation that claims part of the same
+recording. No conversation plays that sound afterwards, but the recording itself still holds it.
 
 **Not covered.** Sound under a recording the conversation does not name; sound that was never saved; the clock of a
 copy that runs seconds off the live one, which moves the lent sound by as much; a deletion on a recording that began
 more than six hours before the moment and was not loaded.
 
 **Rollout.** `CONVERSATIONS_V3_CARD_SOUND` (default on, kill switch). There is no backfill: a conversation changes the
-next time a pass plans it. `off` stops lending. The next pass then keeps the sound already lent and plays the moments
-cut as doubled again.
+next time a pass plans it. `off` stops lending and playing once. The next pass then keeps the sound already lent, still
+returns a moment that belongs to something else by now, and plays the moments cut as doubled again.
 
-**Metric.** `omi_fallback_total{component="conversations_v3",from="card_sound"}` counts conversations that got
-no lent sound: `malformed` when a stored audio list could not be read, `unavailable` when the read of nearby recordings
-failed.
+**Metric.** `omi_fallback_total{component="conversations_v3",from="card_sound"}` counts `malformed` for each
+conversation whose stored audio list could not be read, and `unavailable` for each pass whose read of nearby recordings
+failed. Such a conversation may miss sound until the next pass plans it; nothing schedules that pass.

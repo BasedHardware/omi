@@ -11,10 +11,12 @@ from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
 from database._client import get_firestore_client
+from database.firestore_retry import FIRESTORE_NO_RETRY
 
 LONGEST = timedelta(hours=6)  # A recording that began earlier than this before the moment is not looked for.
 LIMIT = 300
-FIELDS = ('client_device_id', 'claims', 'deleted_spans')
+FIELDS = ('client_device_id', 'started_at', 'finished_at', 'claims', 'deleted_spans')
+TIMEOUT = 5.0  # seconds, one attempt: a builder pass waits for this
 
 
 def nearby(uid, left, right, loaded, *, firestore_client=None) -> list[dict] | None:
@@ -31,7 +33,7 @@ def nearby(uid, left, right, loaded, *, firestore_client=None) -> list[dict] | N
         .order_by('__name__')  # The index that serves this has the ids in ascending order.
         .select(FIELDS)
         .limit(LIMIT + 1)
-        .stream()
+        .stream(retry=FIRESTORE_NO_RETRY, timeout=TIMEOUT)
     )
     if len(snapshots) > LIMIT:
         return None

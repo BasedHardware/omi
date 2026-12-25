@@ -356,6 +356,7 @@ class StrictFirestoreDocument:
                     'structured',
                 ],
                 ['started_at', 'finished_at', 'discarded', 'deleted', 'sync_merged_into'],
+                ['started_at', 'finished_at', 'deleted'],
                 [
                     'started_at',
                     'finished_at',
@@ -778,7 +779,8 @@ class StrictFirestore:
         if timeout is not None:
             assert 0 < timeout <= 3 and retry is None
         # Whole-document BatchGet (no field mask), the folder-membership mask and the v3 size quarantine's
-        # pending-marker masks (a non-transactional read of one or two fields) are modelled.
+        # pending-marker masks (a non-transactional read of one or two fields) are modelled, and the times of the
+        # conversations that share a recording with a deleted one.
         if field_paths is not None and field_paths not in (
             _MOBILE_LATE_FIELDS,
             _STT_DISPATCH_FIELDS,
@@ -786,6 +788,7 @@ class StrictFirestore:
             ['folder_id'],
             ['v3_pending'],
             ['v3_pending', 'v3_pending_since'],
+            ['started_at', 'finished_at', 'deleted'],
         ):
             raise UnsupportedFirestoreOperationError('unsupported BatchGet field mask')
         snapshots = []

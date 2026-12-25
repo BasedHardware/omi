@@ -23,7 +23,9 @@ class Query:
 
     def limit(self, count):
         return SimpleNamespace(
-            stream=lambda: [SimpleNamespace(id=rid, to_dict=lambda row=row: row) for rid, row in self.rows][:count]
+            stream=lambda **_how: [SimpleNamespace(id=rid, to_dict=lambda row=row: row) for rid, row in self.rows][
+                :count
+            ]
         )
 
 

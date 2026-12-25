@@ -357,6 +357,36 @@ def test_delete_takes_the_sound_the_conversation_plays_beyond_its_words(strict, 
     assert joined == expected
 
 
+@pytest.mark.parametrize(
+    ('files', 'edge'),
+    [
+        ([{'started_at': AT}], 0.0),
+        ([{'id': 'file'}], 0.0),
+        ([{'id': 'file', 'started_at': AT}], 'text'),
+        ([{'id': 'file', 'started_at': AT}], None),
+        ([{'id': 'file', 'chunk_timestamps': [None]}], 0.0),
+    ],
+    ids=['no id', 'no start', 'a text offset', 'no offset', 'no timestamp'],
+)
+def test_malformed_sound_never_blocks_a_deletion(strict, files, edge):
+    """What goes is then the time of the conversation's words on any of its recordings."""
+    second = lambda n: AT + timedelta(seconds=n)
+    row = {
+        'id': 'c',
+        'v3_derived': True,
+        'v3_recording_ids': ['r'],
+        'started_at': AT,
+        'finished_at': second(60),
+        'recording_pieces': [{'recording_id': 'r', 'audio_file_id': 'file', 'start': edge, 'end': 60.0}],
+    }
+    strict.rows[('users', 'synthetic', 'deleted_conversations', 'c')] = {'conversation_id': 'c'}
+    claim = {'conversation_id': 'c', 'start': second(20), 'end': second(24)}
+    strict.rows[R] = {'recording': True, 'status': 'completed', 'audio_files': files, 'claims': [claim]}
+    store.release_claims('synthetic', row, firestore_client=strict)
+    assert strict.rows[R]['claims'] == []
+    assert strict.rows[R]['deleted_spans'] == [{**claim}]
+
+
 def test_merge_claim_transfer_is_idempotent_and_preserves_gaps(strict):
     sources = [{'id': 'a', 'v3_recording_ids': ['r']}, {'id': 'c', 'v3_recording_ids': ['r']}]
     target = {'id': 'merged', 'started_at': AT, 'finished_at': AT + timedelta(minutes=3)}
