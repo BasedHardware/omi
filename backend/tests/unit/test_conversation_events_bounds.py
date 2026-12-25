@@ -372,7 +372,7 @@ def _segment_assign_handler(conv):
 def manual_command_seam(router, monkeypatch):
     """Route contract uses real selection policy; transaction coverage is separate."""
 
-    def assign(uid, cid, **kwargs):
+    def assign(uid, cid, *, live_capture, **kwargs):
         convo = router.conv.deserialize_conversation({})
         raw = dict(
             status=getattr(convo, 'status', None),
