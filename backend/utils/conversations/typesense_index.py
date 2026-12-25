@@ -351,7 +351,7 @@ def _living_row(uid: str, conversation_id: str, *, firestore_client: Any = None)
         return None
     client = firestore_client if firestore_client is not None else _resolve_firestore_client()
     marker = client.collection("users").document(uid).collection("deleted_conversations").document(conversation_id)
-    return None if marker.get(field_paths=["deleted_at"]).exists else data
+    return None if marker.get().exists else data
 
 
 def _delete_entry(uid: str, conversation_id: str) -> None:

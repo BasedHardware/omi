@@ -19,9 +19,10 @@ they are the production database and the clients it resolved read exactly that o
 any other. The backend
 client settings (FIRESTORE_DATABASE_ID and the active credentials) choose the clients; the flags only check them.
 
-Firestore reads are capped at two per item and stop before ``--max-firestore-reads``. With ``--apply``, each item's
-reads are recorded in the checkpoint before they happen and count against that cap on every resume, including those of
-an interrupted item. A dry-run never writes the checkpoint and never opens a Typesense connection.
+Firestore reads are capped at three per item (account policy, conversation, deletion mark) and stop before
+``--max-firestore-reads``. With ``--apply``, each item's reads are recorded in the checkpoint before they happen and
+count against that cap on every resume, including those of an interrupted item. A dry-run never writes the checkpoint
+and never opens a Typesense connection.
 
 The run stops, and can be resumed with the same input and checkpoint, on: consecutive Typesense timeouts, the error
 rate, live search p95, live index-write timeouts, unreadable live metrics, or the read cap. Failed items are not
@@ -71,7 +72,7 @@ from utils.retrieval.lexical_recall import is_typesense_transient_error
 from utils.staging_fence import PROD_FIRESTORE_PROJECT
 
 PHASES = ('priority', 'cleanup', 'refresh')
-READS_PER_ITEM = 2
+READS_PER_ITEM = 3
 PROGRESS_EVERY_ITEMS = 1_000
 CHECKPOINT_VERSION = 2
 
