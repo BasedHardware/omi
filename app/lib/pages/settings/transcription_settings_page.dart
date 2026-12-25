@@ -38,6 +38,7 @@ import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/capture/phone_transcription_choice.dart';
 import 'package:omi/services/capture/stt_mode_resolver.dart';
+import 'package:omi/services/on_device/complete_download.dart';
 import 'package:omi/services/on_device/on_device_model.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/services/services.dart';
@@ -1396,27 +1397,18 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
       final contentLength = response.contentLength ?? (estimatedSizeMB * 1024 * 1024).toInt();
       int received = 0;
 
-      final file = File(filePath);
-      final sink = file.openWrite();
-
-      try {
-        await response.stream.listen((chunk) {
-          sink.add(chunk);
-          received += chunk.length;
-          if (mounted) {
-            setState(() {
-              _downloadProgress = received / contentLength;
-              _modelDownloadStatus = context.l10n.downloadingModelProgress(
-                modelName,
-                (received / 1024 / 1024).toStringAsFixed(1),
-                (contentLength / 1024 / 1024).toStringAsFixed(1),
-              );
-            });
-          }
-        }, cancelOnError: true).asFuture();
-      } finally {
-        await sink.close();
-      }
+      await saveCompleteDownload(response.stream, File(filePath), onChunk: (length) {
+        received += length;
+        if (!mounted) return;
+        setState(() {
+          _downloadProgress = received / contentLength;
+          _modelDownloadStatus = context.l10n.downloadingModelProgress(
+            modelName,
+            (received / 1024 / 1024).toStringAsFixed(1),
+            (contentLength / 1024 / 1024).toStringAsFixed(1),
+          );
+        });
+      });
 
       if (mounted) {
         setState(() {
