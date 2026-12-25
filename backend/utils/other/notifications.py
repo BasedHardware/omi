@@ -76,12 +76,19 @@ def local_day_bounds_utc(display_date, tz_name: Optional[str]):
     return start_date_utc, end_date_utc
 
 
-def _display_date_for_now(tz_name: Optional[str], at: Optional[datetime] = None):
-    """Calendar day the cron summarizes at this instant (noon split, then UTC fallback)."""
+def _display_date_for_now(tz_name: Optional[str], at: Optional[datetime] = None, group_hour: Optional[int] = None):
+    """Calendar day the cron summarizes at this instant (noon split, then UTC fallback).
+
+    ``group_hour`` is the local hour that the recipient's group was queued for at ``at``. A group that
+    waits while new time zone rules arrive has another hour on the clock now, perhaps across noon or
+    midnight. The hour it was queued for still gives its day.
+    """
     if tz_name:
         try:
             user_tz = pytz.timezone(tz_name)
             now_in_user_tz = at.astimezone(user_tz) if at is not None else datetime.now(user_tz)
+            if at is not None and group_hour is not None:
+                now_in_user_tz += timedelta(hours=(group_hour - now_in_user_tz.hour + 12) % 24 - 12)
             if now_in_user_tz.hour < 12:
                 return now_in_user_tz.date() - timedelta(days=1)
             return now_in_user_tz.date()
@@ -1101,7 +1108,11 @@ def _send_summary_notification(user_data: Tuple[Any, ...]) -> Optional[Tuple[str
     # user, suppressing their recap on mobile/web too (#9357). The desktop
     # trial only gates desktop features, not the recap the mobile app renders.
 
-    display_date = _display_date_for_now(user_tz_name, user_data[3] if len(user_data) > 3 else None)
+    display_date = _display_date_for_now(
+        user_tz_name,
+        user_data[3] if len(user_data) > 3 else None,
+        user_data[7] if len(user_data) > 7 else None,
+    )
     start_date_utc, end_date_utc = local_day_bounds_utc(display_date, user_tz_name)
     date_str = display_date.strftime('%Y-%m-%d')
 
@@ -1224,7 +1235,12 @@ async def _send_bulk_summary_notification(
                 run_blocking(
                     postprocess_executor,
                     _send_summary_notification,
-                    (*user_tokens, *(None for _ in range(max(0, 6 - len(user_tokens)))), delivery_completed[j]),
+                    (
+                        *user_tokens,
+                        *(None for _ in range(max(0, 6 - len(user_tokens)))),
+                        delivery_completed[j],
+                        target_hour,
+                    ),
                 ),
                 timeout=per_user_timeout,
             )

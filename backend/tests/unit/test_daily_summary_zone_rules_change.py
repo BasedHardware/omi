@@ -12,7 +12,7 @@ from typing import Any, Dict, List
 import pytest
 import pytz
 
-from tests.unit.test_daily_summary_job_resilience import _fixed_clock, _loaded_job, _schedule
+from tests.unit.test_daily_summary_job_resilience import FakeClock, _fixed_clock, _loaded_job, _schedule
 from utils.other import daily_summary_budget as budget
 
 VANCOUVER, CASABLANCA, NEW_YORK = 'America/Vancouver', 'Africa/Casablanca', 'America/New_York'
@@ -163,6 +163,96 @@ def test_a_stopped_first_run_starts_the_added_hour_again(night, monkeypatch):
     night.tick(_utc(26, 6, 0))
     assert night.got(VANCOUVER, 22) == ['2026-12-25']
     assert night.got(VANCOUVER, 23) == ['2026-12-25']
+
+
+def _pause_after(night, zone: str, hour: int, count: int, monkeypatch) -> Any:
+    """``count`` people at one hour, and a job that stops after eight recaps until ``clock.full`` is set."""
+    night.people = {f'{zone}:{i:02d}': (zone, hour) for i in range(count)}
+    clock = FakeClock()
+    clock.full = False
+    night.n.monotonic = clock
+    night.n.DAILY_SUMMARY_JOB_BUDGET_SECONDS = 8
+    generate = night.generate
+
+    def slow(*args, **kwargs):
+        clock.advance(0 if clock.full else 1)
+        return generate(*args, **kwargs)
+
+    monkeypatch.setattr(night.n, '_generate_and_store_daily_summary', slow)
+    return clock
+
+
+# Both groups change sides of noon, where the recap's day changes: 11:00 in Vancouver becomes 12:00, and
+# 12:00 in Casablanca becomes 11:00.
+@pytest.mark.parametrize('old_server_writes_again', [False, True], ids=['restart', 'old_server_after_new'])
+@pytest.mark.parametrize(
+    ('zone', 'hour', 'opens', 'days'),
+    [
+        (VANCOUVER, 11, _utc(26, 19), ['2026-12-25', '2026-12-26']),
+        (CASABLANCA, 12, _utc(26, 11), ['2026-12-26', '2026-12-27']),
+    ],
+    ids=['forward', 'back'],
+)
+def test_a_half_finished_group_keeps_its_day(night, monkeypatch, zone, hour, opens, days, old_server_writes_again):
+    count = 60
+    clock = _pause_after(night, zone, hour, count, monkeypatch)
+    night.tick(opens - TICK, old=True)
+    night.tick(opens, old=True)
+    assert 0 < len(night.pushes) < count, 'the group is half finished'
+    if old_server_writes_again:
+        night.tick(opens + TICK)
+        night.tick(opens + TICK + timedelta(minutes=5), old=True)
+        assert len(night.pushes) < count and 'zone_rules' not in _schedule(night.n)
+    clock.full = True
+    # The rest of that group, then the same hour by the new rules on the next day.
+    at = opens + 2 * TICK
+    while at < opens + 6 * TICK:
+        night.tick(at)
+        at += TICK
+    at = opens + timedelta(days=1, hours=-1) - TICK
+    while at < opens + timedelta(days=1, hours=1) + 2 * TICK:
+        night.tick(at)
+        at += TICK
+    got = {uid: [date for who, date in night.pushes if who == uid] for uid in night.people}
+    assert got == {uid: days for uid in night.people}
+
+
+def test_a_checkpoint_from_before_versions_keeps_the_day_of_its_group(night, monkeypatch):
+    _pause_after(night, VANCOUVER, 11, 6, monkeypatch).full = True
+    # As the old image writes it: 11:00 in Vancouver at UTC-8, two people sent, one owed a retry.
+    saved = {
+        'version': 2,
+        'admitted_utc': '2026-12-26T19:00:20+00:00',
+        'cohorts': [
+            {
+                'cohort_utc': '2026-12-26T19:00:20+00:00',
+                'parts': [
+                    {
+                        'hour': 11,
+                        'zones': [VANCOUVER],
+                        'uid': f'{VANCOUVER}:03',
+                        'retry_recipients': {f'{VANCOUVER}:00': False},
+                        'retry_only': False,
+                    }
+                ],
+                'legacy': {},
+            }
+        ],
+    }
+    night.n.summary_budget.write_job_cursor(night.n.summary_budget.job_cursor_key(), saved)
+    night.tick(_utc(26, 19, 15))
+    assert sorted(night.pushes) == [(f'{VANCOUVER}:{i:02d}', '2026-12-25') for i in (0, 3, 4, 5)]
+
+
+def test_the_day_comes_from_the_group_hour_on_every_hour():
+    """Moved an hour either way, every group keeps the day it had, midnight and noon included."""
+    with _loaded_job() as (n, _db, _redis, _fallbacks):
+        for zone in ZONES:
+            for quarter in range(96):
+                at = _utc(26, 0) + quarter * TICK
+                old = at.astimezone(_old_zone(zone))
+                day = old.date() - timedelta(days=old.hour < 12)
+                assert n._display_date_for_now(zone, at, old.hour) == day, (zone, old)
 
 
 def _saved(at: datetime, queue=(), **fields: Any) -> dict:
