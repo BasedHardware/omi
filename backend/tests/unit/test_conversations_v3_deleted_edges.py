@@ -1,5 +1,6 @@
 """Words left at the edge of a deleted conversation (``outline`` masks a recording's ``deleted_spans``)."""
 
+from copy import deepcopy
 from datetime import timedelta
 
 import pytest
@@ -9,6 +10,7 @@ from utils.conversations.v3 import outline
 from tests.unit.test_conversations_v3_claim_growth import strict, owners_import, path  # noqa: F401
 from tests.unit.test_conversations_v3_live_passes import (
     T0,
+    decoded,
     disable_live_title_unless_test_opts_in,  # noqa: F401
     reconcile_at,
 )
@@ -50,8 +52,52 @@ async def test_a_deleted_conversation_never_comes_back_or_blocks_the_rest(
     assert (result, len(cards(strict, 'a')), len(cards(strict, 'b'))) == ('committed', 0, 1)
 
 
+@pytest.mark.asyncio
+async def test_a_deleted_conversation_of_one_word_stays_deleted(strict, monkeypatch):  # noqa: F811
+    row = synced('a', T0, 1000, READY)
+    word = {**row['transcript_segments'][-1], 'id': 'p', 'text': 'bye', 'start': 4000.0, 'end': 4000.0}
+    row['transcript_segments'].append(word)
+    row['finished_at'] = T0 + timedelta(seconds=4000)
+    put(strict, row)
+    now = T0 + timedelta(hours=2)
+    assert await reconcile_at(strict, monkeypatch, now) == 'committed'
+    kept, alone = sorted(cards(strict, 'a'), key=lambda card: card['started_at'])
+    delete(strict, alone)
+    (span,) = strict.rows[path('a')]['deleted_spans']
+    assert span['start'] == span['end']
+    strict.rows[path('a')].update(v3_pending=True, v3_pending_since=now)
+    put(strict, synced('b', T0 + timedelta(hours=3), 1000, now + timedelta(hours=1, minutes=20)))
+    assert await reconcile_at(strict, monkeypatch, T0 + timedelta(hours=5)) == 'committed'
+    assert [card['id'] for card in cards(strict, 'a')] == [kept['id']]
+    assert len(cards(strict, 'b')) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_kept_card_that_starts_where_the_deleted_one_ended_keeps_its_first_word(
+    strict, monkeypatch
+):  # noqa: F811
+    row = synced('a', T0, 1000, READY)
+    SHAPES['first word without a length'](row['transcript_segments'])
+    put(strict, row)
+    assert await reconcile_at(strict, monkeypatch, READY + timedelta(minutes=30)) == 'committed'
+    (card,) = cards(strict, 'a')
+    claims = deepcopy(strict.rows[path('a')]['claims'])
+    lines = [line['id'] for line in decoded(card)]
+    assert lines[0] == 'p'
+    strict.rows[path('a')].update(
+        deleted_spans=[{'conversation_id': 'gone', 'start': T0 - timedelta(minutes=5), 'end': T0}],
+        v3_pending=True,
+        v3_pending_since=LATER,
+    )
+    assert await reconcile_at(strict, monkeypatch, T0 + timedelta(hours=4)) == 'committed'
+    (after,) = cards(strict, 'a')
+    assert (after['id'], [line['id'] for line in decoded(after)]) == (card['id'], lines)
+    assert strict.rows[path('a')]['claims'] == claims
+
+
 S = timedelta(seconds=1)
 TICK = timedelta(microseconds=1)
+NEAR = timedelta(milliseconds=10)
 
 
 @pytest.mark.parametrize(
@@ -64,8 +110,8 @@ TICK = timedelta(microseconds=1)
         # What was said right before and right after stays.
         (-9 * S, 0 * S, False),
         (10 * S, 19 * S, False),
-        (-S, -S, False),
-        (11 * S, 11 * S, False),
+        (-NEAR, -NEAR, False),
+        (10 * S + NEAR, 10 * S + NEAR, False),
     ],
 )
 def test_only_words_of_the_deleted_conversation_are_left_out(start, end, deleted):

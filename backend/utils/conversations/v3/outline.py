@@ -297,7 +297,7 @@ def sitdown(silence_gap):
 
 # Clock slack when matching the same speech captured by two recordings.
 DUPLICATE_OVERLAP_SLACK = timedelta(seconds=2)
-DELETED_EDGE = timedelta(milliseconds=1)  # stored times of the same word differ by a rounding
+DELETED_EDGE = timedelta(milliseconds=1)  # a margin for a time that was stored and read back
 
 
 def group_rids(group):
@@ -473,7 +473,7 @@ def _deleted(start, end, span):
 
     A line overlaps the span, or one of the two has no length and lies on its edge: recognizers give single words
     no length. Such a word left over as the first one plans the deleted conversation's own id again, which every
-    commit refuses, so the account gets no new cards. As the last one it comes back as a card.
+    commit refuses, and that can stop the account. As the last one it comes back as a card.
     """
     first, last = utc(span['start']), utc(span['end'])
     if start < last and end > first:
