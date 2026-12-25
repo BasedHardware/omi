@@ -57,11 +57,13 @@ class LocalAudioRetention {
   /// Keeps recordings from these dates on the phone until January 31, unless it is nearly full.
   /// The stored upload time alone cannot tell: a reply without a job leaves it empty and a later
   /// attempt replaces it. The recording time alone cannot either: a device clock can run ahead.
+  /// Audio released on a transcript match alone is kept the same way, without an end date.
   static bool keepsUploadWindow(Wal wal, int nowSeconds, int? freeBytes) =>
-      nowSeconds < _uploadWindowKeptUntil &&
       (freeBytes == null || freeBytes >= uploadWindowFloorBytes) &&
-      (wal.uploadedAt >= _uploadWindowStart || wal.syncedAt >= _uploadWindowStart) &&
-      (wal.timerStart <= _uploadWindowEnd || (wal.uploadedAt > 0 && wal.uploadedAt <= _uploadWindowEnd));
+      (wal.releasedByTranscriptOnly ||
+          nowSeconds < _uploadWindowKeptUntil &&
+              (wal.uploadedAt >= _uploadWindowStart || wal.syncedAt >= _uploadWindowStart) &&
+              (wal.timerStart <= _uploadWindowEnd || (wal.uploadedAt > 0 && wal.uploadedAt <= _uploadWindowEnd)));
 
   final int days;
   final int capBytes;

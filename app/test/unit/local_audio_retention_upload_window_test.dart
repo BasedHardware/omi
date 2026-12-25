@@ -357,6 +357,38 @@ void main() {
         await cleanUp([for (var i = 0; i < 3; i++) _sent(recorded, uploaded, bytes: 900 * _mb)]), everyElement(isTrue));
   });
 
+  /// Released because the transcript seems to cover it; null evidence is a row an older app wrote.
+  Wal matched(int daysAgo, {bool explicit = true}) {
+    final time = now.subtract(Duration(days: daysAgo));
+    final json = _sent(time, time, bytes: 900 * _mb).toJson()
+      ..remove('custody_sha256')
+      ..remove('last_diagnostic_receipt')
+      ..remove('audio_evidence');
+    return Wal.fromJson({
+      ...json,
+      'uploaded_at': 0,
+      'conversation_id': 'conversation',
+      if (explicit) 'audio_evidence': WalAudioEvidence.transcriptOnly.wireName,
+    });
+  }
+
+  for (final setting in [SharedPreferencesUtil.localAudioRecent, '']) {
+    test('${setting.isEmpty ? '30-day' : '7-day'} clean-up: a transcript match alone never frees a file', () async {
+      SharedPreferencesUtil().localAudioRetention = setting;
+      now = DateTime.utc(2027, 4, 1);
+      // Past the age, past 60 days, over the 2 GB cap, and with 1 GB free.
+      for (final space in [50 * 1024 * _mb, 1024 * _mb, LocalAudioRetention.uploadWindowFloorBytes, null]) {
+        free = space;
+        final rows = [
+          for (final days in [90, 45, 31])
+            for (final explicit in [true, false]) matched(days, explicit: explicit)
+        ];
+        expect(rows.every((wal) => wal.releasedByTranscriptOnly), isTrue);
+        expect(await cleanUp([...rows, before()]), [for (final _ in rows) true, false], reason: '$space bytes free');
+      }
+    });
+  }
+
   group('a person\'s own delete works as before', () {
     final deletes = <String, Future<void> Function(LocalWalSyncImpl phone, Wal wal)>{
       'one recording': (phone, wal) => phone.deleteWal(wal),
