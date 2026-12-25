@@ -739,6 +739,35 @@ final class TasksStoreOwnerBoundaryTests: XCTestCase {
   }
 
   @MainActor
+  func testCancelledLoadDoesNotBlockTheNextOne() async {
+    let store = TasksStore.shared
+    await prepareOwnerBoundaryTest(store: store)
+    let gate = TasksStorePauseGate()
+    let operations = { (page: [TaskActionItem], suspend: Bool) in
+      TasksStore.OwnerBoundOperations(
+        fetchPage: { _, _, _, _ in
+          if suspend { await gate.pause() }
+          return .init(items: page, hasMore: false)
+        },
+        syncPage: { _, _, _ in },
+        hardDeleteAbsent: { _, _ in 0 },
+        loadIncomplete: { _ in page })
+    }
+    let abandoned = Task { @MainActor in
+      await store.loadIncompleteTasks(allowInitialReconciliation: false, operations: operations([], true))
+    }
+    await gate.waitUntilStarted()
+    abandoned.cancel()
+    await gate.release()
+    await abandoned.value
+
+    XCTAssertFalse(store.isLoadingIncomplete)
+    await store.loadIncompleteTasks(
+      allowInitialReconciliation: false, operations: operations([task(id: "from-phone")], false))
+    XCTAssertEqual(store.incompleteTasks.map(\.id), ["from-phone"])
+  }
+
+  @MainActor
   func testSuspendedStartupPageCannotMutateCacheDefaultsOrUIAfterOwnerSwitch() async {
     let defaults = UserDefaults.standard
     let ownerASyncKey = "tasksFullSyncCompleted_v9_owner-a"

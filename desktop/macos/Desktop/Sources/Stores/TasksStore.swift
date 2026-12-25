@@ -1774,6 +1774,11 @@ class TasksStore: ObservableObject {
     let preservedNoDeadlineAPIOffset = incompleteSurfaceState.noDeadlineAPIOffset
 
     isLoadingIncomplete = true
+    // A cancelled load must not leave the flag set: every later load waits on it.
+    var ownsLoadingFlag = true
+    defer {
+      if ownsLoadingFlag, lease.generation == ownerOperationGeneration { isLoadingIncomplete = false }
+    }
     error = nil
     incompleteError = nil
     incompleteSurfaceState.reset()
@@ -1870,6 +1875,7 @@ class TasksStore: ObservableObject {
 
     guard isCurrent(lease) else { return }
     isLoadingIncomplete = false
+    ownsLoadingFlag = false
     NotificationCenter.default.post(name: .tasksPageDidLoad, object: nil)
 
     // Force reconciliation on initial load to clean up tasks deleted on other devices.
@@ -1980,6 +1986,9 @@ class TasksStore: ObservableObject {
     guard !isLoadingCompleted else { return }
 
     isLoadingCompleted = true
+    defer {
+      if lease.generation == ownerOperationGeneration { isLoadingCompleted = false }
+    }
     error = nil
     completedError = nil
     completedOffset = 0
@@ -2068,6 +2077,9 @@ class TasksStore: ObservableObject {
     guard !isLoadingDeleted else { return }
 
     isLoadingDeleted = true
+    defer {
+      if lease.generation == ownerOperationGeneration { isLoadingDeleted = false }
+    }
     error = nil
     deletedOffset = 0
 
