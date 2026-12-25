@@ -4200,6 +4200,10 @@ def update_conversation_summary(uid: str, conversation_id: str, app_id: Optional
                 conversation_ref,
                 {
                     'structured.overview': content,
+                    # Later processing keeps the user's own words, and a first summary is no longer
+                    # owed; clearing the text hands the overview back to Omi.
+                    'user_overview': content if content.strip() else None,
+                    **({'summary_due_at': None} if content.strip() else {}),
                     'structured.sections': firestore.DELETE_FIELD,
                     'updated_at': updated_at,
                     **cleared_native_visibility(doc_snapshot.to_dict() or {}, has_notes=bool(content.strip())),
