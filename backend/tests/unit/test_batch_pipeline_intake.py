@@ -1,11 +1,15 @@
 """Admission protocol fencing and rollback with synthetic content identities."""
 
 import asyncio
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 import threading
+import time
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import Mock
@@ -21,7 +25,7 @@ from database.sync_ledger import sync_content_ledger_ref
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from database.batch_pipeline_staging import artifact_id
 from database.batch_pipeline_upload_metrics import INTAKE_SILENCE_DROPS
-from utils.batch_pipeline import go_session, go_session_intake, intake, intake_silence
+from utils.batch_pipeline import backlog_release, go_session, go_session_intake, intake, intake_silence
 from utils.batch_pipeline.artifacts import ArtifactStore, ProtectionContext
 from utils.batch_pipeline.audio import audio_unit
 from utils.batch_pipeline.contracts import WorkItem, WorkResult
@@ -769,6 +773,154 @@ def test_an_upload_with_other_waiting_work_keeps_the_plain_queued_answer(cohort,
     allowance_upload(store, sibling_state)
     status = durable_status(store, 'synthetic-owner', 'bp_first')
     assert status['status'] == 'queued' and 'reason_code' not in status and status['poll_after_ms'] == 3000
+
+
+class GateStore(MemoryStore):
+    """Counts the gate reads a poll makes outside its own transaction."""
+
+    namespace = NAMESPACE
+
+    def __init__(self, gate):
+        super().__init__()
+        self.gate_reads = 0
+        self.rows['backlog_release', 'gate'] = gate
+
+    def run_read_only(self, body, *, deadline=None):
+        self.gate_reads += 1
+        return self.run(body)
+
+
+@pytest.fixture
+def release_gate(cohort, monkeypatch):
+    monkeypatch.setattr(backlog_release, '_observed', {})
+    for name in ('BATCH_PIPELINE_BACKLOG_RELEASE_METER_ENABLED', 'BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED'):
+        monkeypatch.delenv(name, raising=False)
+
+    def build(state='closed', age=0, sibling='committed', fresh=False, route='provider'):
+        now = time.time()
+        store = GateStore(
+            dict(
+                state=state,
+                rate_per_hour=1,
+                reach_seconds=0,
+                window=int((now - age) // 3600),
+                tokens_used=0,
+                updated_at=now - age,
+            )
+        )
+        works, binding = proposal()
+        beside = replace(works[0], segment_id='sibling', capture_at=works[0].capture_at + 30)
+        submit(store, [works[0], beside], replace(binding, segment_ids=('segment', 'sibling')))
+        store.rows['jobs', 'segment'].update(
+            state='result_ready', fresh_capture=fresh, stt_route={'stt_route': route}, merge_pending=True
+        )
+        store.rows['jobs', 'sibling'].update(state=sibling, fresh_capture=True)
+        return store
+
+    return build
+
+
+@pytest.mark.parametrize('fresh', [False, None])
+@pytest.mark.parametrize('sibling', ['committed', 'result_ready'])
+def test_upload_behind_the_closed_release_is_asked_about_hours_later(release_gate, fresh, sibling):
+    store = release_gate(fresh=fresh, sibling=sibling)
+    before = deepcopy(store.rows)
+    status = durable_status(store, 'synthetic-owner', 'bp_first', poll=True)
+    assert 4 * 3600 * 1000 <= status['poll_after_ms'] < 6 * 3600 * 1000
+    # Phones keep their copy while the answer is `processing`, and a reason code would change what they show.
+    assert status['status'] == 'processing' and 'reason_code' not in status
+    assert status['result'] is None and status['failed_segments'] == 0 and status['errors'] == []
+    assert store.rows == before
+    assert durable_status(store, 'synthetic-owner', 'bp_first', poll=True) == status
+    assert store.gate_reads == 1
+
+
+def test_the_long_interval_spreads_phones_and_one_phones_uploads():
+    def minutes(owner):
+        ids = [f'bp_{hashlib.sha256(f"{owner}/{index}".encode()).hexdigest()}' for index in range(230)]
+        return Counter(backlog_release.closed_poll_ms(job_id) // 60_000 for job_id in ids)
+
+    one, other = minutes('one'), minutes('other')
+    assert set(one) | set(other) <= set(range(240, 360))
+    # Evenly spread, 230 uploads are two a minute. The app itself allows 18.
+    assert max(one.values()) <= 9 and len(one) >= 80
+    assert one != other
+    first_uploads = Counter(
+        backlog_release.closed_poll_ms(f'bp_{hashlib.sha256(str(phone).encode()).hexdigest()}') // 60_000
+        for phone in range(1200)
+    )
+    assert max(first_uploads.values()) <= 30
+
+
+def test_a_new_recording_keeps_the_ordinary_answers_while_an_old_upload_waits(release_gate):
+    store = release_gate()
+    works, binding = proposal('bp_new', 'new')
+    submit(store, works, replace(binding, content_id='new-content'))
+    assert durable_status(store, 'synthetic-owner', 'bp_first', poll=True)['poll_after_ms'] >= 4 * 3600 * 1000
+    for state, answer in (('ready', 'queued'), ('leased', 'processing'), ('result_ready', 'processing')):
+        store.rows['jobs', 'new'].update(state=state, fresh_capture=True, stt_route={'stt_route': 'provider'})
+        status = durable_status(store, 'synthetic-owner', 'bp_new', poll=True)
+        assert (status['status'], status['poll_after_ms']) == (answer, 3000)
+
+
+def test_a_released_upload_answers_completed_even_while_the_gate_reads_closed(release_gate):
+    store = release_gate()
+    assert durable_status(store, 'synthetic-owner', 'bp_first', poll=True)['poll_after_ms'] >= 4 * 3600 * 1000
+    store.rows['jobs', 'segment'].update(state='committed', merge_pending=False)
+    committed = durable_status(store, 'synthetic-owner', 'bp_first', poll=True)
+    assert committed['status'] == 'processing' and committed['poll_after_ms'] == 3000
+    store.rows['content', 'synthetic-owner/content'].update(
+        status='completed',
+        result={
+            'new_memories': ['made'],
+            'updated_memories': [],
+            'failed_segments': 0,
+            'total_segments': 2,
+            'errors': [],
+        },
+    )
+    done = durable_status(store, 'synthetic-owner', 'bp_first', poll=True)
+    assert done['status'] == 'completed' and done['poll_after_ms'] == 0
+
+
+@pytest.mark.parametrize(
+    'case',
+    [
+        {'fresh': True},
+        {'route': 'parakeet'},
+        {'sibling': 'ready'},
+        {'sibling': 'leased'},
+        {'sibling': 'provider_pending'},
+    ],
+    ids=str,
+)
+def test_upload_that_can_still_move_keeps_the_ordinary_interval_without_a_gate_read(release_gate, case):
+    store = release_gate(**case)
+    status = durable_status(store, 'synthetic-owner', 'bp_first', poll=True)
+    assert status['status'] == 'processing' and status['poll_after_ms'] == 3000
+    assert store.gate_reads == 0
+
+
+@pytest.mark.parametrize('case', [{'state': 'open'}, {'age': 600}, {'state': 'unknown'}], ids=str)
+def test_a_gate_not_proven_closed_keeps_the_ordinary_interval(release_gate, case):
+    status = durable_status(release_gate(**case), 'synthetic-owner', 'bp_first', poll=True)
+    assert status['status'] == 'processing' and status['poll_after_ms'] == 3000
+
+
+def test_an_unreadable_gate_keeps_the_ordinary_interval(release_gate, monkeypatch):
+    store = release_gate()
+    monkeypatch.setattr(store, 'run_read_only', Mock(side_effect=TimeoutError))
+    status = durable_status(store, 'synthetic-owner', 'bp_first', poll=True)
+    assert status['status'] == 'processing' and status['poll_after_ms'] == 3000
+
+
+def test_opening_the_release_restores_the_ordinary_interval_within_a_minute(release_gate, monkeypatch):
+    store = release_gate()
+    assert durable_status(store, 'synthetic-owner', 'bp_first', poll=True)['poll_after_ms'] >= 4 * 3600 * 1000
+    store.rows['backlog_release', 'gate']['state'] = 'open'
+    read_at, closed = backlog_release._observed[NAMESPACE]
+    monkeypatch.setitem(backlog_release._observed, NAMESPACE, (read_at - 60, closed))
+    assert durable_status(store, 'synthetic-owner', 'bp_first', poll=True)['poll_after_ms'] == 3000
 
 
 @pytest.fixture

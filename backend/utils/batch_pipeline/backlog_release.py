@@ -3,6 +3,8 @@
 import logging
 import math
 import random
+import time
+import zlib
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TypeGuard, cast
@@ -30,6 +32,15 @@ WINDOW = Gauge('omi_batch_pipeline_backlog_token_window', 'Epoch hour of observe
 # refills a worker only spends previously debited credit on one small document.
 BLOCK = 16
 TOKEN_KEYS = tuple(f'prepaid-{index:02d}' for index in range(16))
+HEARTBEAT_SECONDS = 180  # A gate document older than this has no live writer.
+# A transcribed upload behind the closed release changes only when an operator opens it, and the release then
+# takes days to drain. Phones obey any hint and forget it at a restart; they already ask only every six hours
+# about an upload held on the server.
+CLOSED_POLL_MIN_MS = 4 * 60 * 60 * 1000
+CLOSED_POLL_MAX_MS = 6 * 60 * 60 * 1000
+OBSERVED_SECONDS = 60
+OBSERVE_TIMEOUT_SECONDS = 2
+_observed: dict[str, tuple[float, bool]] = {}  # Namespace -> (monotonic read time, closed).
 TOKENS_PER_DOCUMENT_MIN = 60  # One release a minute does not contend, so a small rate keeps one exact count.
 
 
@@ -94,7 +105,7 @@ class Gate:
     def refusal(self, job: dict, now: float) -> str | None:
         if self.state != 'open':
             return 'closed'
-        if not 0 <= now - self.updated_at < 180:
+        if not 0 <= now - self.updated_at < HEARTBEAT_SECONDS:
             return 'stale'
         if self.mode == 'allowlist_only' and job.get('owner_key') not in self.owner_keys:
             return 'allowlist'
@@ -166,6 +177,42 @@ def read(tx, job: dict, now: Callable[[], float], source: str, *, store) -> tupl
         if reason:
             return None, reason
     return gate, None
+
+
+def observed_closed(store) -> bool:
+    """Whether the release is closed right now, for a poll hint only: never authority to hold or commit a row.
+
+    The services that answer polls do not carry the release configuration, so this reads the document the
+    heartbeat refreshes. One read serves a process for a minute, and it is a snapshot outside the poll's
+    transaction because a lock there would contend with the heartbeat and every token refill. A gate that is
+    open, stale, missing or unreadable answers False, which keeps the ordinary poll interval.
+    """
+    checked = _observed.get(store.namespace)
+    if checked is not None and 0 <= time.monotonic() - checked[0] < OBSERVED_SECONDS:
+        return checked[1]
+    try:
+        row = store.run_read_only(
+            lambda tx: tx.get('backlog_release', 'gate'), deadline=time.monotonic() + OBSERVE_TIMEOUT_SECONDS
+        )
+        gate = Gate.parse(row) if row else None
+        closed = gate is not None and gate.state == 'closed' and 0 <= time.time() - gate.updated_at < HEARTBEAT_SECONDS
+    except Exception:
+        record_fallback(
+            component='firestore_read',
+            from_mode='backlog_gate',
+            to_mode='default_poll_interval',
+            reason='unavailable',
+            outcome='degraded',
+            log=logger,
+        )
+        closed = False
+    _observed[store.namespace] = (time.monotonic(), closed)
+    return closed
+
+
+def closed_poll_ms(job_id: str) -> int:
+    """Four to six hours, fixed per upload, so neither phones nor one phone's uploads come back together."""
+    return CLOSED_POLL_MIN_MS + zlib.crc32(job_id.encode()) % (CLOSED_POLL_MAX_MS - CLOSED_POLL_MIN_MS)
 
 
 def spend(tx, gate: Gate, pick: Callable[[int], int] = random.randrange) -> str | None:
