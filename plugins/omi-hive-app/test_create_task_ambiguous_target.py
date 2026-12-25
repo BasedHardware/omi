@@ -143,6 +143,19 @@ class CreateTaskAmbiguousParentTests(unittest.TestCase):
         self.assertIn("Design handoff", response.error)
         self.module.hive_rest_request.assert_not_called()
 
+    def test_exact_name_wins_over_a_longer_name(self):
+        self.module.search_tasks = Mock(return_value=[task("t1", "Launch", "p1"), task("t2", "Launch plan", "p1")])
+        self.module.hive_rest_request = Mock(return_value={"_id": "task-1"})
+        response = self.run_create(parent_task_name="launch ")
+        self.assertIsNone(response.error)
+        self.assertEqual(self.module.hive_rest_request.call_args.kwargs["data"]["parentId"], "t1")
+
+    def test_two_tasks_with_the_same_exact_name_refuse(self):
+        self.module.search_tasks = Mock(return_value=[task("t1", "Launch", "p1"), task("t2", "Launch", "p1")])
+        response = self.run_create(parent_task_name="Launch")
+        self.assertIn("more than one task", response.error)
+        self.module.hive_rest_request.assert_not_called()
+
     def test_match_in_a_different_project_is_not_used_as_a_fallback(self):
         # Regression: the old code fell through to found_tasks[0] from any
         # project when nothing matched in the target project.

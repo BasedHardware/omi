@@ -856,6 +856,10 @@ async def tool_hive_create_task(request: Request):
             # parent's project, so a same-named task in a different project
             # is not a candidate, not a fallback.
             project_tasks = [t for t in found_tasks if t.project_id == target_project.id]
+            wanted = parent_task_name.strip().lower()
+            exact_matches = [t for t in project_tasks if (t.name or "").strip().lower() == wanted]
+            if len(exact_matches) == 1:
+                project_tasks = exact_matches
 
             if len(project_tasks) == 1:
                 parent_id = project_tasks[0].id
