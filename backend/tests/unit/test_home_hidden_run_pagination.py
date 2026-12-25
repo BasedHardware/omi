@@ -1275,6 +1275,37 @@ def test_stream_interrupted_with_unverified_candidates(monkeypatch, routes, hybr
     assert error.value.status_code == 503
 
 
+@pytest.mark.parametrize('at_once', [True, False])
+def test_tail_cut_by_the_budget_is_not_the_end_of_the_list(monkeypatch, routes, hybrid, at_once):
+    data, cutoff, legacy = recent_owner(recent_visible=6, recent_hidden=0, tail_visible=60, tail_hidden=0)
+    hybrid['cutoff'] = cutoff
+    monkeypatch.setattr(db, 'db', CountingQuery(data))
+    original, streams = CountingQuery.stream, []
+
+    def expired():
+        raise DeadlineExceeded('504')
+        yield
+
+    def stalled_tail(self, **kwargs):
+        streams.append(self)
+        if len(streams) != 2:
+            return original(self, **kwargs)
+        if at_once:
+            raise DeadlineExceeded('504')
+        return expired()  # Firestore reports it with the first row
+
+    monkeypatch.setattr(CountingQuery, 'stream', stalled_tail)
+    body, response = call_route(routes, request=home_request('auto'), limit=PAGE)
+    assert [row['id'] for row in body] == legacy[:6]
+    assert response.headers['X-Omi-Has-More'] == 'true'
+
+    rest, response = call_route(
+        routes, request=home_request('indexed'), cursor=response.headers['X-Omi-Next-Cursor'], limit=PAGE
+    )
+    assert response.headers['X-Omi-Home-Page-Mode'] == 'indexed'
+    assert [row['id'] for row in rest] == legacy[6 : 6 + PAGE]
+
+
 def test_empty_collection_check_is_not_reused_on_next_request(monkeypatch):
     data, visible = owner(before=60, hidden=0, after=0)
     query = CountingQuery(data)

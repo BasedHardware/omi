@@ -3562,6 +3562,9 @@ def get_home_hybrid_conversations(
     consumed = recent_report.get('storage_rows') or 0
     tail_report: Dict[str, Any] = {}
     tail_rows = read('tail', limit - len(recent_rows), None, tail_report, consumed_before=consumed)
+    if consumed and not tail_report.get('storage_rows') and getattr(options.get('budget'), 'truncated', False):
+        # The budget ran out before the tail gave a row. That is not the end: go on after the recent rows.
+        tail_report.update(has_more=True, next_cursor=recent_report.get('next_cursor'))
     cursor_page.update(
         storage_rows=consumed + (tail_report.get('storage_rows') or 0),
         has_more=bool(tail_report.get('has_more')),
