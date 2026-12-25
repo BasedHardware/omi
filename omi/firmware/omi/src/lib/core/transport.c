@@ -665,6 +665,9 @@ static bool adv_name_pending;
 static uint8_t adv_name_retries;
 #define ADV_NAME_RETRY_LIMIT 5
 #define ADV_NAME_RETRY_MS 100
+#define ADV_START_RETRY_MS 5000
+static atomic_t adv_start_pending;
+static void advertising_began(void);
 
 static int apply_advertising_name(bool start)
 {
@@ -705,6 +708,16 @@ static int apply_advertising_name(bool start)
 static void adv_name_update_work_handler(struct k_work *work)
 {
     ARG_UNUSED(work);
+    if (atomic_get(&adv_start_pending)) {
+        /* Advertising never started this boot. The main loop feeds the watchdog,
+         * so nothing else would make the pendant reachable again: keep trying. */
+        if (apply_advertising_name(true)) {
+            k_work_reschedule(&adv_name_update_work, K_MSEC(ADV_START_RETRY_MS));
+        } else if (atomic_cas(&adv_start_pending, 1, 0)) {
+            advertising_began();
+        }
+        return;
+    }
     int err = apply_advertising_name(false);
     bool retry = false;
     k_spinlock_key_t key = k_spin_lock(&adv_name_lock);
@@ -2249,6 +2262,7 @@ int transport_off()
     (void) k_work_cancel_delayable(&battery_work);
 #endif
     (void) k_work_cancel_delayable(&mtu_recheck_work);
+    atomic_clear(&adv_start_pending);
     (void) k_work_cancel_delayable(&adv_name_update_work);
 
     // Stop pusher thread when transport is turned off
@@ -2354,6 +2368,17 @@ int transport_start_safe(void)
 }
 
 // periodic advertising
+
+/* The first successful start, at boot or from the retry worker. */
+static void advertising_began(void)
+{
+    advertising_started = true;
+    k_spinlock_key_t key = k_spin_lock(&link_tx_lock);
+    (void) omi_link_tx_fsm_on_adv_started(&link_tx_fsm);
+    k_spin_unlock(&link_tx_lock, key);
+    LOG_INF("Advertising successfully started");
+}
+
 int transport_start()
 {
     omi_boot_identity_prepare();
@@ -2468,16 +2493,12 @@ int transport_start()
     stage_advertising_name(app_settings_get_device_name());
     err = apply_advertising_name(true);
     if (err) {
-        LOG_ERR("Transport advertising failed to start (err %d), continuing without BLE", err);
+        LOG_ERR("Transport advertising failed to start (err %d), retrying in the background", err);
         // Non-fatal: continue with pusher and ring buffer so offline recording works
+        atomic_set(&adv_start_pending, 1);
+        k_work_reschedule(&adv_name_update_work, K_MSEC(ADV_START_RETRY_MS));
     } else {
-        advertising_started = true;
-        {
-            k_spinlock_key_t key = k_spin_lock(&link_tx_lock);
-            (void) omi_link_tx_fsm_on_adv_started(&link_tx_fsm);
-            k_spin_unlock(&link_tx_lock, key);
-        }
-        LOG_INF("Advertising successfully started");
+        advertising_began();
     }
 
 #ifdef CONFIG_OMI_ENABLE_BATTERY

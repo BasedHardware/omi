@@ -95,16 +95,30 @@ static int k_work_reschedule(struct k_work_delayable *work, int delay)
     ++submissions;
     return 1;
 }
+typedef int atomic_t;
+#define atomic_get(a) (*(a))
+#define atomic_set(a, v) (*(a) = (v))
+static bool atomic_cas(atomic_t *a, int from, int to)
+{
+    return *a == from ? (*a = to, true) : false;
+}
 static int bt_set_name(const char *name);
 static int bt_le_adv_update_data(const struct bt_data *, size_t, const struct bt_data *, size_t);
 static int bt_le_adv_start(const void *, const struct bt_data *, size_t, const struct bt_data *, size_t);
 #include "advertising.inc"
+static unsigned began;
+static void advertising_began(void)
+{
+    assert(lock_depth == 0);
+    ++began;
+}
 static const char *expected;
 static const char *interleave;
 static bool in_set_name;
 static bool advertising_enabled = true;
 static bool bluetooth_rx;
 static char applied_name[MAX_DEVICE_NAME_LEN];
+static unsigned starts;
 
 static int bt_set_name(const char *name)
 {
@@ -145,6 +159,7 @@ static int
 bt_le_adv_start(const void *params, const struct bt_data *ad, size_t ad_len, const struct bt_data *sd, size_t sd_len)
 {
     (void) params;
+    ++starts;
     return bt_le_adv_update_data(ad, ad_len, sd, sd_len);
 }
 
@@ -243,4 +258,24 @@ int main(void)
     advertising_enabled = true;
     assert(apply_advertising_name(true) == 0); /* The boot path uses the saved name. */
     assert(strcmp(applied_name, expected) == 0);
+
+    /* Advertising that fails at boot is started again until it works: the main
+     * loop feeds the watchdog, so no reset would bring the pendant back. */
+    advertising_enabled = false;
+    starts = 0;
+    atomic_set(&adv_start_pending, 1);
+    k_work_reschedule(&adv_name_update_work, ADV_START_RETRY_MS);
+    for (unsigned i = 0; i < 100; ++i) {
+        run_work();
+        assert(scheduled && scheduled_delay == ADV_START_RETRY_MS && began == 0);
+    }
+    assert(starts == 100);
+    advertising_enabled = true;
+    run_work();
+    assert(starts == 101 && began == 1 && !scheduled);
+    /* From here on the worker only updates the name. */
+    update_advertising_name(expected);
+    run_work();
+    assert(starts == 101 && began == 1);
+    puts("advertising that failed at boot is retried until it starts");
 }
