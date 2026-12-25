@@ -16166,6 +16166,39 @@ class AppLocalizationsTe extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => 'సురక్షితంగా ఉంది · ప్రాసెసింగ్ ఆగింది';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count పాత గమనికలు',
+      one: '1 పాత గమనిక',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => '30 రోజుల కంటే పాతది · తొలగించలేదు';
+
+  @override
+  String get olderNotesTitle => '30 రోజుల కంటే పాతవి';
+
+  @override
+  String get olderNotesPlan => 'ఉచిత ప్లాన్ గత 30 రోజుల గమనికలను చూపుతుంది. Pro పాత వాటిని మళ్లీ చూపుతుంది.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'పాత గమనికలకు Pro అవసరం అవుతుంది';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return '$date నుండి, ఉచిత ప్లాన్ గత $days రోజుల గమనికలను చూపుతుంది. పాత గమనికలు దాచబడతాయి, తొలగించబడవు. Pro వాటన్నింటినీ మళ్లీ చూపుతుంది. సెట్టింగ్‌లలో $page కింద మీరు ఎప్పుడైనా అన్నింటినీ ఎగుమతి చేయవచ్చు.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'ఏదీ తొలగించలేదు. సెట్టింగ్‌లలో $page కింద మీరు అన్నింటినీ ఎగుమతి చేయవచ్చు.';
+  }
+
+  @override
   String get homeTakingLonger => 'సాధారణం కంటే ఎక్కువ సమయం పడుతోంది';
 
   @override

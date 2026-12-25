@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { useToast } from '@/components/ui/Toast';
+import { useSessionToast } from '@/components/ui/useSessionToast';
 import {
   getDeveloperWebhook,
   getDeveloperWebhooksStatus,
@@ -19,6 +19,7 @@ import {
   exportAllData,
   deleteKnowledgeGraph,
 } from '@/lib/api';
+import { cacheSession } from '@/lib/cache';
 import type { DeveloperWebhooks, DeveloperApiKey, McpApiKey } from '@/types/user';
 
 /**
@@ -27,7 +28,7 @@ import type { DeveloperWebhooks, DeveloperApiKey, McpApiKey } from '@/types/user
  * own destination; the behavior is unchanged.
  */
 export function useDeveloperSettings() {
-  const { showToast } = useToast();
+  const { showToast } = useSessionToast();
   const [isLoading, setIsLoading] = useState(true);
   const [isExporting, setIsExporting] = useState(false);
   const [apiKeys, setApiKeys] = useState<DeveloperApiKey[]>([]);
@@ -178,8 +179,10 @@ export function useDeveloperSettings() {
   const handleExportData = async () => {
     if (isExporting) return;
     setIsExporting(true);
+    const isCurrentSession = cacheSession();
     try {
       const blob = await exportAllData();
+      if (!isCurrentSession()) return;
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;

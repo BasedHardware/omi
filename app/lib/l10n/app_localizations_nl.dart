@@ -16148,6 +16148,40 @@ class AppLocalizationsNl extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => 'Veilig bewaard · verwerking gepauzeerd';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count oudere notities',
+      one: '1 oudere notitie',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Meer dan 30 dagen oud · niet verwijderd';
+
+  @override
+  String get olderNotesTitle => 'Ouder dan 30 dagen';
+
+  @override
+  String get olderNotesPlan =>
+      'Het gratis abonnement toont notities van de afgelopen 30 dagen. Pro toont de oudere weer.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Voor oudere notities is Pro nodig';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'Vanaf $date toont het gratis abonnement notities van de afgelopen $days dagen. Oudere notities worden verborgen, niet verwijderd. Pro toont ze allemaal weer. Je kunt altijd alles exporteren in Instellingen, onder $page.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Er is niets verwijderd. Je kunt alles exporteren in Instellingen, onder $page.';
+  }
+
+  @override
   String get homeTakingLonger => 'Duurt langer dan gebruikelijk';
 
   @override
