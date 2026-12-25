@@ -64,7 +64,13 @@ def world(restore_store, monkeypatch):  # noqa: F811
         'data_protection_level': 'standard',
         'sync_content_revision': 4,
         'summary_output_present': True,
-        'structured': {'title': 'Old title', 'overview': 'Old overview.', 'action_items': [], 'events': []},
+        'structured': {
+            'title': 'Old title',
+            'overview': 'Old overview.',
+            'sections': [],
+            'action_items': [],
+            'events': [],
+        },
         'transcript_segments': deepcopy(SPEECH),
         'photos': [],
     }
@@ -250,11 +256,15 @@ def test_an_edited_title_and_summary_stay(world):
     assert (world.card['user_title'], world.card['user_overview']) == ('My title', 'My words.')
 
 
-@pytest.mark.xfail(strict=False, reason='waits for audit finding R1-05: the summary route stores no user_overview')
-def test_a_summary_edited_through_the_app_stays(world):
-    world.card['structured']['overview'] = 'My words.'  # All that PATCH /v1/conversations/{id}/summary writes today.
+def test_a_summary_rewritten_before_the_edit_route_marked_it_stays(world):
+    world.card['structured']['overview'] = 'My words.'
     world.rebuild(KEEP)
-    assert world.card['structured']['overview'] == 'My words.'
+    assert world.card['structured']['overview'] == 'New overview with late words.'  # Generated notes keep the key.
+
+    world.card['structured']['overview'] = 'My words.'
+    del world.card['structured']['sections']  # All that PATCH /v1/conversations/{id}/summary left before R1-05.
+    world.rebuild(KEEP)
+    assert world.card['structured']['overview'] == world.card['user_overview'] == 'My words.'
 
 
 def test_a_chosen_template_stays(world):

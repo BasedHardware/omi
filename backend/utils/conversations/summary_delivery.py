@@ -93,6 +93,18 @@ def late_rebuild(conversation_id: str) -> Row:
     return late if late and late['conversation_id'] == conversation_id else {}
 
 
+def unmarked_owner_overview(existing: Row) -> str | None:
+    """A summary the owner rewrote before the edit route stored ``user_overview``.
+
+    That route drops the notes' ``sections`` key, and every writer of generated notes stores it.
+    """
+    structured = existing.get('structured')
+    if existing.get('user_overview') or not isinstance(structured, dict) or 'sections' in structured:
+        return None
+    overview = structured.get('overview')
+    return overview if isinstance(overview, str) and overview.strip() else None
+
+
 def late_reminder_passed(conversation_id: str, due_at: Any) -> bool:
     """Words that landed over a day after the conversation ended never remind about a time already passed."""
     return bool(due_at and late_rebuild(conversation_id).get('quiet') and due_at <= datetime.now(timezone.utc))

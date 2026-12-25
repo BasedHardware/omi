@@ -2418,10 +2418,13 @@ def persist_processing_result_with_lifecycle(
                 write_data['structured'] = structured
             structured['title'] = user_title
 
+        late = summary_delivery.late_rebuild(conversation_data['id'])
+        if late and (rewritten := summary_delivery.unmarked_owner_overview(existing)):
+            existing = {**existing, 'user_overview': rewritten}
+            write_data['user_overview'] = rewritten
         if existing.get('user_overview'):
             write_data.setdefault('structured', {})['overview'] = existing['user_overview']
 
-        late = summary_delivery.late_rebuild(conversation_data['id'])
         if late.get('keep_tasks') and isinstance(write_data.get('structured'), dict):
             # The notes list the same tasks as before, because the rebuild makes no rows for new ones.
             write_data['structured']['action_items'] = (existing.get('structured') or {}).get('action_items') or []
