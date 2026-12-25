@@ -22,6 +22,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | signInFailureDetail | Sign In Failure Detail | provider, error_code | active | onboarding-activation-funnel |
 | onboardingNotificationRequest | Onboarding Notification Request | stage | active | onboarding-activation-funnel |
 | onboardingPermissionResult | Onboarding Permission Result | permission, granted, permanently_denied, services_disabled | active | onboarding-activation-funnel |
+| onboardingWaitingRoom | Onboarding Waiting Room | action | active | onboarding-activation-funnel |
 | devicePairingBlocked | Device Pairing Blocked | reason, android_sdk, ios_version | active | onboarding-activation-funnel |
 | deviceScanEmpty | Device Scan Empty | after_seconds | active | onboarding-activation-funnel |
 | deviceScanEmptyDiagnosis | Device Scan Empty Diagnosis | scan_outcome, peripherals_seen | active | device-scan-empty-diagnosis |
@@ -276,6 +277,8 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | agentConnectOptionTapped | Agent Connect Option Tapped | surface, option | active | agent-connect |
 | agentKeyCreated | Agent Key Created | agent, method | active | agent-connect |
 | onboardingAiToolsAnswered | Onboarding AI Tools Answered | chatgpt, claude, coding_agents, personal_agents, other, none | active | agent-connect |
+| onboardingAboutYouAnswered | Onboarding About You Answered | work, meetings, memory, tasks, studying | active | onboarding-activation-funnel |
+| onboardingOrderShown | Onboarding Order Shown | order | active | onboarding-activation-funnel |
 | homeAgentCardShown | Home Agent Card Shown | none | active | agent-connect |
 | homeAgentCardTapped | Home Agent Card Tapped | none | active | agent-connect |
 | homeAgentCardDismissed | Home Agent Card Dismissed | none | active | agent-connect |

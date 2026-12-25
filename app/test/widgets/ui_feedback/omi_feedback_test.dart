@@ -102,6 +102,7 @@ void main() {
     OmiFeedback.error(captured, 'Failed');
     await tester.pumpAndSettle();
     expect(shownSnackBar(tester).backgroundColor, isNull, reason: 'the theme surface, colour lives on the icon');
+    expect(shownSnackBar(tester).closeIconColor, isNull, reason: "the theme's colour, readable in light and dark");
     expect(shownSnackBar(tester).behavior, SnackBarBehavior.floating);
   });
 
