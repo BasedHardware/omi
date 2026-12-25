@@ -97,14 +97,15 @@ abstract final class PhoneSttChoice {
     if (onPhone && prefs.uid.isNotEmpty && !prefs.getStringList('deletedAccountUids').contains(prefs.uid)) {
       accounts[prefs.uid] = {for (final key in _keys) key: prefs.getString(key)};
     }
-    await prefs.saveString(_accountsKey, jsonEncode(accounts));
-    if (!onPhone) return {_accountsKey};
+    final kept = {if (accounts.isNotEmpty) _accountsKey};
+    if (accounts.isNotEmpty) await prefs.saveString(_accountsKey, jsonEncode(accounts));
+    if (!onPhone) return kept;
     final next = CustomSttConfig.fromJson(config.toJson()..remove('language'));
     for (final key in ['paywallOnDeviceSttConfigId', _byHandKey]) {
       if (prefs.getString(key) == config.sttConfigId) await prefs.saveString(key, next.sttConfigId);
     }
     await prefs.saveString('customSttConfig', jsonEncode(next.toJson()));
-    return {..._keys, _accountsKey};
+    return {..._keys, ...kept};
   }
 
   /// [uid] signed in. Takes effect at once, before anything can record.

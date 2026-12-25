@@ -26,7 +26,7 @@ final _leave = <String, Future<void> Function()>{
 
 /// The decision capture makes before it opens a socket.
 Future<SttModeDecision> _nextRecording() => SttModeResolver(
-      flagReader: () => false,
+      flagReader: () => true,
       killSwitchReader: () async => false,
       readinessReader: ({String? language}) async => FreemiumReadiness.ready,
     ).decide(persistedCustomStt: SharedPreferencesUtil().customSttConfig, codec: BleAudioCodec.opus);
