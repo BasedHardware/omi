@@ -373,7 +373,12 @@ def test_speech_change_before_commit_and_deleting_friend_are_fenced(env, monkeyp
 def test_unreadable_transcript_skipped_before_valid_speech(env, caplog):
     assert referrals.apply('bob', inviter='alice')
     broken = StrictFirestoreSnapshot(
-        {**speech(), 'transcript_segments': b'private-unreadable', 'transcript_segments_compressed': True}
+        {
+            **speech(),
+            'created_at': datetime(2026, 1, 1, tzinfo=timezone.utc),
+            'transcript_segments': b'private-unreadable',
+            'transcript_segments_compressed': True,
+        }
     )
     broken.id = 'broken'
     env.newer.append(broken)
