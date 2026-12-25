@@ -233,6 +233,8 @@ def queue(client, legacy, versions):
 
 
 def moderate(client, app_id, uid, approved, version):
+    from .apps import is_creator_deletion_blocked_for_write
+
     ref, draft_ref = _refs(client, app_id)
 
     @transactional
@@ -245,6 +247,7 @@ def moderate(client, app_id, uid, approved, version):
             or app.get('uid') != uid
             or app.get('private') is not False
             or _version(snap, app) != version
+            or is_creator_deletion_blocked_for_write(uid, client=client, transaction=tx)
         ):
             return None
         draft = draft_ref.get(transaction=tx).to_dict()

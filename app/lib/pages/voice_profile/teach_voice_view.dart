@@ -330,13 +330,22 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
         });
       }
     }
+    final fresh = OmiFreshScope.of(context);
+    // While another recording runs or the Omi is paused, the talk instructions would contradict the notice below.
+    final talk = _phase != _Phase.busy && _phase != _Phase.paused && _phase != _Phase.needsDevice;
     return widget.frame(
       context,
       [
         // One instruction and a few example topics, never questions to read out: the reader just talks.
-        Semantics(header: true, child: Text(l10n.firstMemoryFreeTalkTitle, style: OmiType.title1)),
-        // While another recording runs or the Omi is paused, the talk instructions would contradict the notice below.
-        if (_phase != _Phase.busy && _phase != _Phase.paused && _phase != _Phase.needsDevice) ...[
+        if (fresh)
+          OmiFreshHead(
+            kicker: l10n.freshKickerFirstRecording,
+            title: l10n.firstMemoryFreeTalkTitle,
+            body: talk ? l10n.firstMemoryFreeTalkDevice : null,
+          )
+        else
+          Semantics(header: true, child: Text(l10n.firstMemoryFreeTalkTitle, style: OmiType.title1)),
+        if (talk && !fresh) ...[
           const SizedBox(height: OmiSpacing.xs),
           Text(
             l10n.firstMemoryFreeTalkDevice,
@@ -451,8 +460,75 @@ class _LiveTranscript extends StatelessWidget {
   /// "Listening through your Omi" or "... phone": where the words come from.
   final String source;
 
+  Widget _freshCard(BuildContext context) => OmiFreshCard(
+        selected: true,
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 8,
+                  height: 8,
+                  margin: const EdgeInsets.all(5),
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: listening ? OmiFresh.blue : OmiFresh.faint,
+                    boxShadow: [if (listening) const BoxShadow(color: OmiFresh.blueHalo, spreadRadius: 5)],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    source,
+                    style: OmiFresh.label.copyWith(color: listening ? OmiFresh.blue : OmiFresh.muted),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 18),
+            ValueListenableBuilder<double>(
+              valueListenable: level,
+              builder: (context, value, _) => TweenAnimationBuilder<double>(
+                tween: Tween(end: listening ? 0.12 + 0.88 * value.clamp(0.0, 1.0) : 0.0),
+                duration: OmiMotion.of(context).quick,
+                builder: (context, value, _) =>
+                    OmiFreshWave(color: listening ? OmiFresh.blue : OmiFresh.faint, level: value, height: 44),
+              ),
+            ),
+            const SizedBox(height: 18),
+            SizedBox(
+              height: 140,
+              child: ValueListenableBuilder<String>(
+                valueListenable: text,
+                builder: (context, value, _) {
+                  const style = OmiFresh.speech;
+                  final empty = value.trim().isEmpty;
+                  return Align(
+                    alignment: empty ? AlignmentDirectional.topStart : AlignmentDirectional.bottomStart,
+                    child: SingleChildScrollView(
+                      reverse: !empty,
+                      physics: const NeverScrollableScrollPhysics(),
+                      child: Semantics(
+                        liveRegion: !empty,
+                        child: Text(
+                          empty ? context.l10n.firstMemoryTranscriptPlaceholder : value,
+                          style: empty ? style.copyWith(color: OmiFresh.faint) : style,
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
+    if (OmiFreshScope.of(context)) return _freshCard(context);
     final light = Theme.of(context).brightness == Brightness.light;
     return Container(
       width: double.infinity,

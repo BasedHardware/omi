@@ -39,7 +39,7 @@ def db(monkeypatch):
     )
     monkeypatch.setattr(apps, 'get_firestore_client', lambda: db)
     monkeypatch.setattr(service, 'get_app_by_id_db', lambda key: deepcopy(db.rows.get(('plugins_data', key))))
-    monkeypatch.setattr(service, 'account_deletion_blocks_user_work', lambda uid, *, fresh: False)
+    monkeypatch.setattr(service, 'account_deletion_blocks_user_work', lambda uid, *, fresh=False: False)
     monkeypatch.setattr(redis_db, 'r', fakeredis.FakeRedis())
     for module in (service, routes):
         monkeypatch.setattr(module, 'is_tester', lambda uid: uid == 'tester')
@@ -89,6 +89,14 @@ def test_mismatch_has_no_writes(db, key, value):
     before = deepcopy(db.rows)
     assert apps.apply_versioned_app_review('one', 'owner', True, seen) is None
     assert not db.transactions[-1].has_written and db.rows == before
+
+
+def test_deleted_creator_cannot_be_promoted(db):
+    apps.update_app_in_db({'id': 'one', 'name': 'Pending'})
+    db.rows[('account_deletions', 'owner')] = {'wipe_status': 'completed'}
+    before = deepcopy(db.rows)
+    assert apps.apply_versioned_app_review('one', 'owner', True, version(db)) is None
+    assert db.rows == before
 
 
 def test_reject_revert_and_metadata(db):

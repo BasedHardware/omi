@@ -9,7 +9,9 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
+from fastapi import HTTPException
 
+from database.conversation_markers import ConversationMarkersUnavailable
 from models.conversation import CreateConversationResponse
 from models.conversation_enums import ConversationStatus
 from utils.conversations.v3 import end_answer
@@ -139,6 +141,18 @@ def test_route_answers_with_the_ended_conversation_when_the_cut_is_stored(route)
     assert answer.conversation.id == 'open-conversation' and answer.conversation.tile_state == 'writing'
     assert out.headers == {end_answer.ACCEPTED_HEADER: 'conversation'}
     assert route.calls == [('wake', 'cut-1')], 'the builder is still woken once for the cut'
+
+
+def test_route_asks_the_app_to_send_the_end_again_when_a_deletion_marker_cannot_be_read(route, monkeypatch):
+    def unreadable(uid):
+        raise ConversationMarkersUnavailable('synthetic')
+
+    monkeypatch.setattr(route.conversations, 'retrieve_in_progress_conversation', unreadable)
+    with pytest.raises(HTTPException) as raised:
+        route.conversations.process_in_progress_conversation(request=None, uid='u', response=response())
+    assert raised.value.status_code == 503 and raised.value.headers == {'Retry-After': '2'}
+    # The phone sends End again only on this code.
+    assert raised.value.detail['code'] == 'conversation_processing_retryable'
 
 
 def test_route_marks_the_end_pending_when_nothing_has_landed(route):

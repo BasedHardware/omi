@@ -70,6 +70,7 @@ def _loaded_oauth_router() -> Iterator[tuple[ModuleType, ModuleType, ModuleType]
         is_user_app_enabled=lambda _uid, _app_id: True,
         get_is_user_paid_app=lambda _app_id, _uid: True,
         is_tester=lambda _uid: False,
+        is_app_creator_deletion_blocked=lambda _app: False,
     )
     app_model = _module(
         'models.app',

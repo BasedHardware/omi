@@ -918,6 +918,132 @@ class RunIOSTests(unittest.TestCase):
                     attach.assert_called_once_with("pend")
                     release.assert_called_once_with("pend", "1.0.621")
 
+    def _during_phase(self, *, value="1.0.553/1>1.0.554", env=None, scoped=True, age_hours=30, state="ACTIVE",
+                      verdict="proceed", dry_run=False, asc=None, **patches):
+        """Run the train against a live 1.0.553 (1) rollout under the 168h window; return (summary, log, store calls)."""
+        started = (datetime.now(timezone.utc) - timedelta(hours=age_hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        phase = {"id": "phase", "attributes": {"phasedReleaseState": state, "startDate": started}}
+        health = lambda platform, *, build, stage="hop": train.release_health.HealthVerdict(
+            platform, build, stage, verdict if stage == "hop" else "proceed", f"live health {verdict}", ()
+        )
+        environ = {
+            "IOS_SUBMIT_DURING_PHASE": value, "IOS_SUBMIT_IMMEDIATELY": "false", "TRAIN_PLATFORM": "ios",
+            "TRAIN_PIN_IOS": "1.0.554/1334", **(env or {}),
+        }
+        store = Mock()
+        store.submit.return_value = "new-version"
+        replaced = {
+            "IOS_PHASED_JUMP_HOURS": 168, "ios_phased_release": lambda _: phase, "evaluate_rollout_health": health,
+            "submit_ios_candidate": store.submit, "_complete_phased_release": store.complete,
+            "_pause_phased_release": store.pause, "_attach_phased_release": store.attach,
+            "_release_approved_version": store.release, "wait_for_version_state": Mock(), "run_ios_canary": Mock(),
+            "check_ios_replacement": Mock(), **patches,
+        }
+        with patch.dict(os.environ, {k: v for k, v in environ.items() if v is not None}), patch.multiple(
+            train, **replaced
+        ), patch.object(promote, "require_notes", return_value="- New thing"), patch.object(
+            promote, "record_review_submission"
+        ), _APPROVED_BUILD, redirect_stdout(io.StringIO()) as output:
+            for name in [k for k, v in environ.items() if v is None]:
+                os.environ.pop(name, None)
+            try:
+                summary = train.run_ios(
+                    dry_run=dry_run, release_date="2026-10-06", scoped_daily=scoped, asc=asc or FakeASC(live_responses())
+                )
+            except train.TrainError as exc:
+                summary = str(exc)
+        return summary, output.getvalue(), [name for name, _, _ in store.mock_calls]
+
+    def test_the_named_pair_is_submitted_for_manual_release_during_the_phase(self):
+        summary, _, calls = self._during_phase()
+        self.assertEqual(summary, "ios=submit 1.0.554 (1334) WAITING_FOR_REVIEW (MANUAL)")
+        self.assertEqual(calls, ["submit"])
+        summary, output, calls = self._during_phase(dry_run=True)
+        self.assertEqual(summary, "ios=dry-run:submit 1.0.554 (1334)")
+        self.assertIn("[leave] phased rollout is 30.0h old", output)
+        self.assertEqual(calls, [])
+
+    def test_only_the_exact_pair_with_an_exact_scoped_pin_may_submit_during_the_phase(self):
+        for value in ("", "1.0.553/2>1.0.554", "1.0.552/1>1.0.554", "1.0.553/1>1.0.555"):
+            with self.subTest(value=value):
+                summary, _, calls = self._during_phase(value=value)
+                self.assertRegex(summary, "^ios=hold .phased rollout is 30.0h old")
+                self.assertEqual(calls, [])
+        for value in ("1.0.553/1", "1.0.553>1.0.554", "1.0.553/1>1.0.554/1334", "true", "1.0.553/1>1.0.554,1.0.555"):
+            with self.subTest(value=value):
+                summary, output, calls = self._during_phase(value=value)
+                self.assertIn("ios=hold (phased rollout is 30.0h old", summary)
+                self.assertIn("IOS_SUBMIT_DURING_PHASE must be X.Y.Z/build>X.Y.Z", output)
+                self.assertEqual(calls, [])
+        # Scheduled runs have neither a scope nor a pin. A pin without its scope does not qualify either.
+        for env in ({"TRAIN_PLATFORM": "", "TRAIN_PIN_IOS": ""}, {"TRAIN_PLATFORM": ""},
+                    {"TRAIN_PLATFORM": "", "TRAIN_PIN_IOS": "", "TRAIN_MODE": "ios-cycle", "IOS_SUBMIT_IMMEDIATELY": "true"}):
+            with self.subTest(env=env):
+                summary, _, calls = self._during_phase(env=env, scoped=False)
+                self.assertIn("ios=hold (phased rollout is 30.0h old", summary)
+                self.assertEqual(calls, [])
+        summary, _, calls = self._during_phase(ios_version_build_number=lambda _: None)
+        self.assertIn("ios=hold", summary)
+        self.assertEqual(calls, [])
+
+    def _assert_exception_ignored_without_the_soak(self, immediate):
+        for soaked in (True, False):
+            with self.subTest(soaked=soaked):
+                summary, _, calls = self._during_phase(
+                    env={"IOS_SUBMIT_IMMEDIATELY": immediate}, ios_build_beta_soak_ready=lambda _: (soaked, "2h")
+                )
+                self.assertIn("ios=hold (phased rollout is 30.0h old", summary)
+                self.assertIn("IOS_SUBMIT_DURING_PHASE ignored because IOS_SUBMIT_IMMEDIATELY is not false", summary)
+                self.assertEqual(calls, [])
+
+    def test_submission_exception_is_ignored_when_immediate_submission_is_unset(self):
+        self._assert_exception_ignored_without_the_soak(None)
+
+    def test_submission_exception_is_ignored_when_immediate_submission_is_true(self):
+        self._assert_exception_ignored_without_the_soak("true")
+
+    def test_every_other_hold_survives_the_submission_exception(self):
+        unreadable = Mock(side_effect=train.TrainError("phase lookup failed"))
+        cases = (
+            ("PAUSED", {"state": "PAUSED"}, []),
+            ("INACTIVE", {"state": "INACTIVE"}, []),
+            ("phase lookup failed", {"ios_phased_release": unreadable}, []),
+            ("AUTO_PAUSED", {"verdict": "halt"}, ["pause"]),
+            ("live health hold", {"verdict": "hold"}, []),
+            ("phased jump held", {"verdict": "hold", "age_hours": 169}, []),
+            ("operator brake", {"ios_phased_release_paused": lambda _: True}, []),
+            ("paywall hidden", {"ios_paywall_hidden": lambda *_: True}, []),
+            ("waiting-beta-soak", {"ios_build_beta_soak_ready": lambda _: (False, "2h")}, []),
+            ("unverified PostHog sampling", {"_sampling_ready": lambda *_, **__: False}, []),
+        )
+        for reason, options, expected in cases:
+            with self.subTest(reason=reason):
+                summary, _, calls = self._during_phase(**options)
+                self.assertIn(reason, summary)
+                self.assertEqual(calls, expected)
+
+    def test_an_approved_successor_is_never_released_while_the_phase_is_active(self):
+        for hold in ("", "1.0.554/1334"):
+            for scoped in (True, False):
+                env = {"IOS_PENDING_RELEASE_HOLD": hold}
+                if not scoped:
+                    env |= {"TRAIN_PLATFORM": "", "TRAIN_PIN_IOS": ""}
+                approved = {
+                    "asc": FakeASC(live_responses(
+                        states={train.PENDING_STATE: [version("pend", "1.0.554", train.PENDING_STATE)]},
+                        extra={("GET", "/v1/builds/b1334/appStoreVersion"): {"id": "pend"}},
+                    )),
+                    "env": env, "scoped": scoped,
+                }
+                with self.subTest(hold=hold, scoped=scoped):
+                    summary, _, calls = self._during_phase(**approved)
+                    self.assertIn("ios=hold (phased rollout is 30.0h old", summary)
+                    self.assertEqual(calls, [])
+                    # Once the window or Apple ends the rollout, only the operator hold keeps the successor back.
+                    released = [] if hold else ["attach", "release"]
+                    self.assertEqual(self._during_phase(**approved, age_hours=169)[2], ["complete", *released])
+                    self.assertEqual(self._during_phase(**approved, state="COMPLETE")[2], released)
+
     def test_approved_visibility_before_attach_and_again_before_release(self):
         for answers, dry in [([False, True], False), ([False, None], True), ([False, False, True], False)]:
             with self.subTest(answers=answers), _APPROVED_BUILD, patch.object(

@@ -149,3 +149,29 @@ def test_real_contention_advances_the_phase_once(world):
 
     assert {(event['accepted'], event['lifecycle_sequence']) for event in events} == {(True, 1)}
     assert _stored(client, uid)['lifecycle_sequence'] == 1
+
+
+def test_a_reconnect_does_not_go_back_to_a_recording_the_user_deleted(world, monkeypatch):
+    db, client, uid = world
+    from database import listen_continuations
+    from utils.conversations import lifecycle
+
+    now = datetime.now(timezone.utc)
+    user = client.document(f'users/{uid}')
+    user.collection('conversations').document('conversation').set(
+        {'status': 'in_progress', 'source': 'omi', 'client_device_id': 'phone', 'finished_at': now}
+    )
+    resolve = lambda **kwargs: listen_continuations.resolve_live_continuation(
+        uid, 'rec', source='omi', device_id='phone', now=now, timeout=120, firestore_client=client, **kwargs
+    )
+    reopen = lambda: lifecycle.open_live_recording_session(uid, 'rec', 'conversation', firestore_client=client)
+    reopen()
+    pointer = {'conversation_id': 'conversation', 'recording_session_id': 'rec'}
+    assert resolve(proposed=pointer) == (pointer, None)
+    assert not reopen()['conversation_snapshot'].get('deleted')
+
+    # The delete got as far as its marker: the row still says it is being recorded.
+    user.collection('deleted_conversations').document('conversation').set({'id': 'conversation'})
+    assert reopen()['conversation_snapshot']['deleted'] is True
+    assert resolve() == (None, None)
+    assert 'deleted' not in user.collection('conversations').document('conversation').get().to_dict()

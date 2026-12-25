@@ -57,6 +57,7 @@ from database.conversations import get_conversations
 from database._client import db as firestore_db
 from utils.memory.memory_service import MemoryService
 from database.redis_db import (
+    get_app_cache_by_id,
     POPULAR_APPS_CACHE_KEY,
     get_enabled_apps,
     get_app_reviews_or_none,
@@ -107,6 +108,34 @@ from utils.marketplace_reviewers import parse_marketplace_reviewers, is_marketpl
 import logging
 
 logger = logging.getLogger(__name__)
+
+
+def is_app_creator_deletion_blocked(
+    app: Optional[Dict[str, Any]], *, fail_closed: bool = True, fresh: bool = False
+) -> bool:
+    """Return True when the app or persona's creator is blocked by an account-deletion marker.
+
+    Preserved ``plugins_data`` records stay in Firestore after their creator's account is
+    deleted; this shared fence ensures they are neither visible nor usable in the product.
+    When ``fail_closed`` is True, an unavailable deletion authority hides the record.
+    """
+    if not isinstance(app, dict):
+        return False
+    creator_uid = app.get('uid')
+    if not isinstance(creator_uid, str) or not creator_uid.strip():
+        return False
+    try:
+        blocked = (
+            account_deletion_blocks_user_work(creator_uid, fresh=True)
+            if fresh
+            else account_deletion_blocks_user_work(creator_uid)
+        )
+        return bool(blocked)
+    except Exception as error:
+        if not fail_closed:
+            raise
+        logger.warning('app hidden because deletion authority is unavailable type=%s', type(error).__name__)
+        return True
 
 
 def active_app_creator_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -560,7 +589,7 @@ def get_available_app_model_by_id(app_id: str, uid: str | None) -> Optional[App]
 
 def marketplace_record_for_viewer(app: dict, uid: str | None) -> dict | None:
     owner = app.get('uid')
-    if isinstance(owner, str) and account_deletion_blocks_user_work(owner, fresh=True):
+    if is_app_creator_deletion_blocked(app, fresh=True):
         return None
     restricted = app.get('private') or app.get('approved') is not True or app.get('has_draft')
     preview = bool(uid and (owner == uid or (restricted and is_tester(uid))))
@@ -992,7 +1021,7 @@ def is_audio_bytes_app_enabled(uid: str):
 
 def get_persona_by_uid(uid: str):
     persona = get_persona_by_uid_db(uid)
-    if persona:
+    if persona and not is_app_creator_deletion_blocked(persona):
         return persona
     return None
 
@@ -1336,7 +1365,22 @@ def verify_api_key(app_id: str, api_key: str) -> bool:
         api_key = api_key[3:]
     hashed_key = hashlib.sha256(api_key.encode()).hexdigest()
     stored_key = get_api_key_by_hash_db(app_id, hashed_key)
-    return stored_key is not None
+    if stored_key is None:
+        return False
+    try:
+        app = None
+        try:
+            app = get_app_cache_by_id(app_id)
+        except Exception:
+            app = None
+        if not isinstance(app, dict) or not app:
+            app = get_app_by_id_db(app_id)
+        if not app or is_app_creator_deletion_blocked(app, fail_closed=False):
+            return False
+    except Exception as error:
+        logger.warning('verify_api_key temporary check error type=%s', type(error).__name__)
+        raise HTTPException(status_code=503, detail='Temporarily unable to verify app status') from error
+    return True
 
 
 def app_has_action(app: Optional[Dict[str, Any]], action_name: str) -> bool:

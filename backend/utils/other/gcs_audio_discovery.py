@@ -94,6 +94,8 @@ def list_chunk_inventory(
                 if skipped is not None:
                     skipped.append({'reason': 'name'})
             else:
+                if skipped is not None:
+                    entry['record_sample_rate'] = (blob.metadata or {}).get('record_sample_rate')
                 if source_metadata and hasattr(blob, 'metadata'):
                     entry['metadata'] = dict(blob.metadata or {})
                     entry['metageneration'] = getattr(blob, 'metageneration', None)
