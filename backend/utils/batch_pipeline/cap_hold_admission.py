@@ -27,7 +27,7 @@ from utils.sync.legacy_dark import LegacySyncMode
 
 logger = logging.getLogger(__name__)
 
-HeldOutcome = Literal['admitted', 'already_admitted', 'covered', 'privacy_blocked', 'deferred', 'retry']
+HeldOutcome = Literal['admitted', 'already_admitted', 'covered', 'privacy_blocked', 'deferred', 'waiting', 'retry']
 # Sealing/staging live sources are not immutable yet; the recovery worker returns early for them too.
 _UNSEALED = frozenset({'staging', 'sealing'})
 # Terminal or legacy-owned states: never (re-)admitted.
@@ -190,11 +190,14 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
         'go_missing_target',
         'python_intake_refused',
     ):
+        # A missing target belongs to this hold and never comes back, so the release moves on.
+        # Refused Python intake covers every hold the owner has, so the release waits for it.
+        outcome: HeldOutcome = 'waiting' if branch == 'python_intake_refused' else 'deferred'
         try:
-            logger.warning('event=cap_hold_admission outcome=deferred code=%s', branch)
+            logger.warning('event=cap_hold_admission outcome=%s code=%s', outcome, branch)
         except Exception:
             pass
-        return HeldAdmission('deferred')
+        return HeldAdmission(outcome)
     try:
         logger.warning('event=cap_hold_admission outcome=retry code=%s', code or 'none')
     except Exception:

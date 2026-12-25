@@ -119,10 +119,12 @@ RELEASE_DECISIONS = (
     'legacy_started',
     'not_idle',
     'fleet_budget',
+    'intake_waiting',
 )
 RELEASE = Counter(
     'omi_held_content_backlog_release',
-    'Automatic release decisions per recording; granted is the only one that spends budget',
+    'Automatic release decisions per recording; granted is the only one that spends budget. '
+    'intake_waiting: a manual or automatic release paused because intake took no held audio',
     ['decision'],
 )
 for _decision in RELEASE_DECISIONS:

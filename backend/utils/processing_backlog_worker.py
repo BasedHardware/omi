@@ -30,12 +30,17 @@ from utils.observability.reasons import BacklogChoiceOutcome, HeldRecoverySkipOu
 
 logger = logging.getLogger(__name__)
 PAGE = 10
+# Every held file is refused the same way while intake is closed to the owner, so one file asks again
+# after 10 minutes, doubling to 6 hours. A retry is the only thing a waiting release spends.
+INTAKE_WAIT_SECONDS = 600
+INTAKE_WAIT_MAX_SECONDS = 6 * 3600
 
 
 class AttemptOutcome(Enum):
     COMPLETE = 'complete'
     DEFERRED = 'deferred'
     SKIPPED = 'skipped'
+    WAITING = 'waiting'
     RETRY = 'retry'
 
 
@@ -45,6 +50,9 @@ def _skip_refund_updates(job: dict[str, Any], item: dict[str, Any], *, now: floa
     units = item.get('units')
     if isinstance(units, bool) or not isinstance(units, (int, float)) or not math.isfinite(units) or units <= 0:
         return updates
+    priority_units = item.get('priority_units')
+    if priority_units:
+        updates['release_priority_units'] = float(job.get('release_priority_units') or 0) + priority_units
     remaining = job.get('remaining')
     if (
         remaining is not None
@@ -60,6 +68,18 @@ def _skip_refund_updates(job: dict[str, Any], item: dict[str, Any], *, now: floa
             if not isinstance(day_units, bool) and isinstance(day_units, (int, float)) and math.isfinite(day_units):
                 updates['release_day_units'] = max(0.0, day_units - units)
     return updates
+
+
+def _intake_wait_updates(job: dict[str, Any], item: dict[str, Any]) -> dict[str, Any]:
+    """Put a refused hold back as the release's next one and pause before asking intake again."""
+    count = int((job.get('intake_wait') or {}).get('count') or 0) + 1
+    pause = min(INTAKE_WAIT_MAX_SECONDS, INTAKE_WAIT_SECONDS * 2 ** min(count - 1, 10))
+    return {
+        **_skip_refund_updates(job, item),
+        # Pages run newest first, then by descending name: this name sorts just before the hold's own.
+        'cursor_audio': {'at': item['at'], 'id': item['id'] + '0'},
+        'intake_wait': {'count': count, 'until': time.time() + pause},
+    }
 
 
 def _cursor_problem(cursor) -> str | None:
@@ -229,6 +249,8 @@ async def _process(uid, item) -> AttemptOutcome:
     try:
         recovered = await cap_hold_recovery.recover_selected(uid, snap)
     except cap_hold_recovery.HeldAdmissionDeferred as error:
+        if error.reason == 'waiting':
+            return AttemptOutcome.WAITING
         logger.warning(
             'event=processing_backlog outcome=hold_skipped uid=%s hold_id=%s reason=%s',
             uid,
@@ -311,6 +333,10 @@ async def run(
             logger.warning('event=processing_backlog outcome=finish_deferred exception_type=%s', type(exc).__name__)
             return False
 
+    async def finish_after_failure():
+        # A failed visit must not end a release that is still waiting for intake.
+        return False if job.get('intake_wait') else await finish()
+
     async def attempt(item):
         if await run_blocking(db_executor, account_deletion_blocks_user_work, uid):
             return False
@@ -328,6 +354,10 @@ async def run(
         finally:
             backlog_release.source.reset(token_source)
             backlog_release.normal_priority.reset(token_priority)
+        if outcome is AttemptOutcome.WAITING:
+            record_release('intake_waiting')
+            await save(_intake_wait_updates(job, item))
+            return False
         if outcome is AttemptOutcome.SKIPPED:
             # Never admitted (privacy fence or unsupported Go missing target): keep the hold intact,
             # clear the reservation, and refund the units reserved for it in one fenced checkpoint.
@@ -335,7 +365,8 @@ async def run(
         if outcome in (AttemptOutcome.COMPLETE, AttemptOutcome.DEFERRED):
             # A returned deferred result is known complete, unlike a busy lease
             # or an ambiguous application failure. Its queue row stays waiting.
-            return await save({'reserved': {}})
+            opened = item['kind'] == 'audio' and outcome is AttemptOutcome.COMPLETE and job.get('intake_wait')
+            return await save({'reserved': {}, **({'intake_wait': {}} if opened else {})})
         return False
 
     fence_lost = asyncio.Event()
@@ -396,8 +427,13 @@ async def run(
         pages = await run_blocking(db_executor, _page, uid, 'audio', job.get('cursor_audio'))
         pages += await run_blocking(db_executor, _page, uid, 'text', job.get('cursor_text'))
         examined = [_candidate(kind, snap) for kind, snap in pages]
+        waiting = (job.get('intake_wait') or {}).get('until', 0) > time.time() and any(
+            row['kind'] == 'audio' for row in examined
+        )
+        if waiting and job.get('pending_upgrade'):
+            return await finish()  # Take the larger choice now: it lapses with the month.
         candidates = sorted(
-            examined,
+            [row for row in examined if not waiting or row['kind'] != 'audio'],
             key=lambda row: (_timestamp(row['at']), row['id']),
             reverse=True,
         )[:limit]
@@ -490,6 +526,8 @@ async def run(
                     return False  # Nothing advanced: the next sweep asks again for this same recording.
                 item['normal_priority'] = release.normal_priority
                 item['release'] = 'trial' if job.get('trial_grant') else 'conversion'
+                if release.normal_priority:
+                    item['priority_units'] = min(item['units'], float(job.get('release_priority_units') or 0))
                 updates.update(release.updates)
             updates.update(reserved=item, remaining=None if remaining is None else max(0, remaining - item['units']))
             if not await save(updates):
@@ -498,7 +536,7 @@ async def run(
                 return False
         if len(candidates) == limit:
             return True
-        return await finish()
+        return False if waiting else await finish()
 
     continuation = False
     heartbeat = asyncio.create_task(renew(), name='processing_backlog_lease')
@@ -517,7 +555,7 @@ async def run(
             exc.live,
             exc.settled,
         )
-        continuation = await finish()
+        continuation = await finish_after_failure()
     except Exception as exc:
         # The traceback names the failing call and, for a rejected query, the
         # server's reason; the type alone could not type the InvalidArgument
@@ -528,7 +566,7 @@ async def run(
             type(exc).__name__,
             exc_info=True,
         )
-        continuation = await finish()
+        continuation = await finish_after_failure()
     finally:
         heartbeat.cancel()
         await asyncio.gather(heartbeat, return_exceptions=True)

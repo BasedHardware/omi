@@ -177,6 +177,7 @@ def start(
             'cursor_audio': None,
             'cursor_text': None,
             'rolled_into': None,
+            'intake_wait': {},
         }
         if current.get('state') != 'processing':
             stage_queue_rows(tx, 'processing_backlog_choices', 'in')
