@@ -264,9 +264,31 @@ def test_a_stretch_is_not_asked_for_forever_whatever_goes_wrong(phone, monkeypat
     assert resent_audio.wanted(UID, 0) == ([], None) and phone.send(window=window) == 'not_needed'
 
 
-def test_a_long_upload_is_refused_before_it_is_decoded(phone, monkeypatch):
-    monkeypatch.setattr(resent_audio, 'MAX_FRAMES', 2399)  # The three files hold 24 seconds in frames of 10 ms.
-    assert phone.send() == 'unproven'
+def _sent(phone):
+    ((_, window),) = phone.pages[0]['windows'].items()
+    return window['attempts'], window.get('days', 0)
+
+
+@pytest.mark.parametrize('limit, value', [('MAX_FRAMES', 2399), ('MAX_SECONDS', 23.9)])
+def test_an_upload_that_is_too_long_costs_a_day_and_no_try(phone, monkeypatch, limit, value):
+    monkeypatch.setattr(resent_audio, limit, value)  # The three files hold 24 seconds in frames of 10 ms.
+    for _ in range(resent_audio.MAX_ATTEMPTS + 1):
+        assert phone.send() == 'unproven' and _sent(phone) == (0, 1)
+
+
+@pytest.mark.parametrize('kind', ['opus_16000_1_fs480', 'opus_16000_1_fs1600000000', 'pcm16_1_1_fs160', 'pcm8_1_1_fs1'])
+def test_a_frame_size_or_rate_that_no_recorder_writes_is_never_decoded(phone, kind):
+    path = phone.folder / f'audio_omi_{kind}_{int(START)}.bin'
+    path.write_bytes(struct.pack('<I', 8) + b'\x59' * 8)
+    assert resent_audio.prove(UID, [str(path)], phone.pieces) == ({}, False)
+
+
+def test_the_length_of_an_upload_is_what_its_frames_can_play(tmp_path):
+    names = ('opus_16000_1_fs320', 'opus_16000_1', 'pcm16_8000_1_fs160', 'pcm8_8000_1_fs160')
+    paths = [tmp_path / f'audio_omi_{name}_{int(START)}.bin' for name in names]
+    for path in paths:
+        path.write_bytes((struct.pack('<I', 16) + b'x' * 16) * 100)
+    assert [resent_audio._seconds(str(path), 100) for path in paths] == [2.0, 1.0, 0.1, 0.2]
 
 
 @pytest.mark.parametrize('status', [403, 503])
@@ -430,15 +452,23 @@ def test_an_account_without_a_user_row_is_left_alone(phone):
     assert audio_resend.consent(UID) is None and resent_audio.wanted(UID, 0) == ([], None)
 
 
-def test_cloud_sync_switched_off_right_before_the_write_stores_nothing(phone, monkeypatch):
-    fetch = resent_audio._ResentSave.fetch
+@pytest.mark.parametrize(
+    'why, result, left',  # ``left``: of the first piece, written before the change. What may be held is never erased.
+    [('sync off', 'not_needed', 0), ('sync off and on again', 'not_needed', 0), ('a legal hold', 'later', 1)],
+)
+@pytest.mark.parametrize('piece', [0, 1])
+def test_a_change_right_before_a_write_stores_nothing_more(phone, monkeypatch, why, result, left, piece):
+    fetch, fetched = resent_audio._ResentSave.fetch, []
 
-    def switched(save, item):
-        phone.world.user['private_cloud_sync_enabled'] = False
+    def changed(save, item):
+        if len(fetched) == piece:
+            for path, fields in ALONE[why].items():
+                phone.world.client.rows.setdefault(path, {}).update(fields)
+        fetched.append(item)
         return fetch(save, item)
 
-    monkeypatch.setattr(resent_audio._ResentSave, 'fetch', switched)
-    assert phone.send() == 'not_needed' and phone.world.stored == {}
+    monkeypatch.setattr(resent_audio._ResentSave, 'fetch', changed)
+    assert phone.send() == result and len(phone.world.stored) == left * piece
 
 
 def test_an_ended_hold_keeps_nobody_out(phone):
@@ -627,11 +657,29 @@ def test_the_same_name_twice_is_refused(http, phone):
 
 
 @pytest.mark.parametrize(
-    'count, size', [(audio_resend_endpoint.MAX_FILES + 1, 1), (2, audio_resend_endpoint.MAX_BODY // 2 + 1)]
+    'count, size, name',
+    [
+        (audio_resend_endpoint.MAX_FILES + 1, 1, 'audio_omi_{}.bin'),
+        (2, audio_resend_endpoint.MAX_BODY // 2 + 1, 'audio_omi_{}.bin'),
+        (2, 1, 'audio_omi_{}.wav'),
+    ],
 )
-def test_an_upload_over_the_limits_is_refused(http, phone, count, size):
-    files = [('files', (f'audio_omi_pcm16_16000_1_fs160_{int(START) + i}.bin', b'x' * size)) for i in range(count)]
-    assert http.post(f'{PATH}/{phone.window}', files=files).status_code in (400, 413)
+def test_an_upload_that_is_refused_unread_costs_a_day_too(http, phone, count, size, name):
+    files = [('files', (name.format(int(START) + i), b'x' * size)) for i in range(count)]
+    window = phone.window
+    for day in range(resent_audio.MAX_DAYS):
+        phone.day = f'2026-12-{day + 10}'
+        assert http.post(f'{PATH}/{window}', files=files).status_code == 400 and _sent(phone) == (0, day + 1)
+    phone.day = '2026-12-30'
+    assert http.get(PATH).json()['windows'] == []
+    assert phone.pages[0]['sent']['d20261210'] == {'uploads': 1, 'bytes': 0}
+    assert http.post(f'{PATH}/{window}', files=files).status_code == 400 and _sent(phone) == (0, day + 1)
+
+
+def test_a_refused_upload_of_an_account_that_is_left_alone_writes_nothing(http, phone):
+    phone.world.user['private_cloud_sync_enabled'] = False
+    assert http.post(f'{PATH}/{phone.window}', data=b'x', headers={'Content-Type': 'text/plain'}).status_code == 415
+    assert _sent(phone) == (0, 0) and 'sent' not in phone.pages[0]
 
 
 @pytest.mark.parametrize('window', ['0', 'x.w' + '0' * 15, '0.windows', '0.w' + '0' * 15 + '.pieces'])
@@ -656,7 +704,8 @@ def test_the_paths_need_an_account_and_come_before_the_job_status_path():
     app = FastAPI()
     app.include_router(audio_resend_endpoint.router)
     assert auth.get_current_user_uid not in app.dependency_overrides
-    assert TestClient(app).get(PATH).status_code == 401
+    client = TestClient(app)
+    assert client.get(PATH).status_code == 401 and client.post(f'{PATH}/0.w{"0" * 15}').status_code == 401
 
 
 def test_a_phone_says_how_much_it_still_has_and_nothing_else(http, phone):

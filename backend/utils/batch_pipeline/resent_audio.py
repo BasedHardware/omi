@@ -9,7 +9,9 @@ Nothing here transcribes, creates a conversation or spends an allowance.
 """
 
 import logging
+import math
 import os
+import re
 import shutil
 import sys
 import time
@@ -30,6 +32,7 @@ from utils.batch_pipeline import go_session, go_session_audio, piece_audio
 from utils.batch_pipeline.audio import RATE, AudioUnit, audio_unit
 from utils.batch_pipeline.capture_decode import decode_units, validated_frame_count
 from utils.other import storage
+from utils.sync.input_limits import OPUS_FRAME_SAMPLES, sync_pcm_format
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +52,10 @@ for _result in RESULTS:
 
 MAX_ATTEMPTS = 3  # Uploads of one stretch without a proof before the server stops asking for it.
 MAX_DAYS = 10  # Days on which one stretch may be sent, whatever happens to it, failures of the server included.
-MAX_FRAMES = 200_000  # Two files of fifteen minutes in 10 ms frames and some room, before anything is decoded.
+# Two files of fifteen minutes in 10 ms frames and some room, and what one decoding may hold. Both are counted before
+# anything is decoded.
+MAX_FRAMES = 200_000
+MAX_SECONDS = 3600
 WAV_HEADER = 44
 # One device's files start at whole seconds, so neighbours can overlap by up to a second.
 SIDE_BY_SIDE = 2.0
@@ -109,10 +115,11 @@ def prove(uid: str, paths: list[str], pieces: list[dict]) -> tuple[dict[str, byt
 
     Files of two pendants worn at the same time interrupt each other on one clock, so what the whole upload does not
     prove is looked for in each device's files alone. Where one device name still covers two recordings of the same
-    time, nobody can tell the files apart, and a miss says nothing about the sound the phone has.
+    time, nobody can tell the files apart, and a miss says nothing about the sound the phone has. Neither does an upload
+    that is too long to be decoded.
     """
-    if sum(map(_frames, paths)) > MAX_FRAMES:
-        return {}, True
+    if not _fits(paths):
+        return {}, False
     devices: dict[str, list[str]] = {}
     for path in paths:
         devices.setdefault(''.join(os.path.basename(path).split('_')[1:2]), []).append(path)  # audio_<device>_...
@@ -133,11 +140,27 @@ def prove(uid: str, paths: list[str], pieces: list[dict]) -> tuple[dict[str, byt
     return proven, not mixed
 
 
+def _fits(paths: list[str]) -> bool:
+    frames = [_frames(path) for path in paths]
+    return sum(frames) <= MAX_FRAMES and sum(map(_seconds, paths, frames)) <= MAX_SECONDS
+
+
 def _frames(path: str) -> int:
     try:
         return validated_frame_count(path)
     except ValueError:
         return 0  # Broken: ``_decode`` refuses it before it decodes anything.
+
+
+def _seconds(path: str, frames: int) -> float:
+    """The longest these frames can play. The name gives the size of each, so one that no recorder writes has no end."""
+    name = os.path.basename(path)
+    if pcm := sync_pcm_format(name):
+        rate, width = pcm
+        return (os.path.getsize(path) - 4 * frames) / (rate * width) if 8000 <= rate <= 48000 else math.inf
+    size = re.search(r'_fs(\d+)', name)
+    samples = int(size.group(1)) if size else 160
+    return frames * samples / RATE if samples in OPUS_FRAME_SAMPLES else math.inf
 
 
 def _decode(paths: list[str]) -> list[AudioUnit]:
@@ -193,14 +216,14 @@ def _undeleted(uid: str, row: dict, segments: list[dict]) -> list[dict]:
 class _ResentSave(go_session_audio.Save):
     """A save that takes a piece's sound from the phone and never puts it over sound the conversation has."""
 
-    def __init__(self, *args, wavs: dict[str, bytes]):
+    def __init__(self, *args, wavs: dict[str, bytes], consent: int):
         super().__init__(*args)
         if self.target != self.origin:
             raise _Merged
         whole = len(self.segments)
         self.segments = _undeleted(self.uid, self.row, self.segments)
         self.cut = len(self.segments) < whole
-        self.wavs = wavs
+        self.wavs, self.consent = wavs, consent
         self._taken: list[tuple[float, float]] | None = None
 
     def run(self, pieces):
@@ -208,6 +231,18 @@ class _ResentSave(go_session_audio.Save):
             # A line split after it was transcribed can hide that a part is gone: store line by line, never whole.
             pieces = [{**piece, 'segments': sys.maxsize} for piece in pieces]
         return super().run(pieces)
+
+    def policy(self) -> tuple[str | None, str]:
+        """Cloud sync that went off and on again shows only in the version: to this list it is still off."""
+        refusal, level = super().policy()
+        if refusal is None:
+            version = audio_resend.consent(self.uid)
+            if version is None:
+                # Nothing more is stored, and nothing is erased: it may be a legal hold.
+                raise BatchPrivacyBlocked('left_alone')
+            if version != self.consent:
+                return 'sync_off', ''
+        return refusal, level
 
     def fetch(self, item) -> bytes:
         return self.wavs[item.segment_id]
@@ -240,7 +275,9 @@ def _bounds(chunk: dict) -> tuple[float, float]:
     return span['start'], span['start'] + span['samples'] / span['sample_rate']
 
 
-def _save_session(uid: str, session: str, origin: str, pieces: list[dict], wavs: dict[str, bytes]) -> Tally[str]:
+def _save_session(
+    uid: str, session: str, origin: str, pieces: list[dict], wavs: dict[str, bytes], consent: int
+) -> Tally[str]:
     """What happened to one session's proven pieces, by outcome."""
     owned = go_session.owns_pieces(uid, session, [piece['key'] for piece in pieces])
     if owned is None:
@@ -264,7 +301,7 @@ def _save_session(uid: str, session: str, origin: str, pieces: list[dict], wavs:
             origin,
             listed,
             time.monotonic() + go_session_audio.SAVE_SECONDS,
-            make=lambda *args: _ResentSave(*args, wavs=wavs),
+            make=lambda *args: _ResentSave(*args, wavs=wavs, consent=consent),
         )
     except _Merged:
         return Tally(refused=len(pieces))
@@ -284,12 +321,30 @@ def _save_session(uid: str, session: str, origin: str, pieces: list[dict], wavs:
     return counts
 
 
-def receive(uid: str, window_id: str, paths: list[str]) -> Result:
-    """The answer for one stretch: a member of ``RESULTS``. Raises when the phone should try again soon."""
+def _window(uid: str, window_id: str) -> tuple[int, str, dict | None, dict | None]:
+    """Its page number and its name, and the page and the stretch while a phone may still send it."""
     page, _, name = window_id.partition('.')
     row = audio_resend.read(uid, int(page))
     window = row['windows'].get(name) if row else None
-    if row is None or window is None or _given_up(window):
+    return int(page), name, row, None if window is None or _given_up(window) else window
+
+
+def _begin(uid: str, page: int, name: str, window: dict, size: int) -> None:
+    today = _today()
+    audio_resend.begin(uid, page, name, today, first=window.get('day') != today, size=size)
+
+
+def turned_away(uid: str, window_id: str) -> None:
+    """An upload that was refused before it could be read, for its size or its names. Its day counts like any other."""
+    page, name, row, window = _window(uid, window_id)
+    if row is not None and window is not None and _consented(uid, row):
+        _begin(uid, page, name, window, 0)
+
+
+def receive(uid: str, window_id: str, paths: list[str]) -> Result:
+    """The answer for one stretch: a member of ``RESULTS``. Raises when the phone should try again soon."""
+    page, name, row, window = _window(uid, window_id)
+    if row is None or window is None:
         WINDOWS.labels('not_needed').inc()
         return 'not_needed'
     if not _consented(uid, row):
@@ -297,9 +352,7 @@ def receive(uid: str, window_id: str, paths: list[str]) -> Result:
         WINDOWS.labels('later').inc()
         return 'later'
     pieces = window['pieces']
-    # First, so that a try that crashes counts too.
-    today, size = _today(), sum(map(os.path.getsize, paths))
-    audio_resend.begin(uid, int(page), name, today, first=window.get('day') != today, size=size)
+    _begin(uid, page, name, window, sum(map(os.path.getsize, paths)))  # First, so that a try that crashes counts too.
     wavs, counted = prove(uid, paths, pieces)
     counts: Tally[str] = Tally(unproven=len(pieces) - len(wavs))
     sessions: dict[tuple[str, str], list[dict]] = {}
@@ -308,19 +361,22 @@ def receive(uid: str, window_id: str, paths: list[str]) -> Result:
             sessions.setdefault((piece['session'], piece['conversation_id']), []).append(piece)
     for (session, origin), group in sessions.items():
         # Read again: proving takes seconds, and the owner may have switched or deleted something meanwhile.
-        counts += _save_session(uid, session, origin, group, wavs) if _consented(uid, row) else Tally(later=len(group))
+        if _consented(uid, row):
+            counts += _save_session(uid, session, origin, group, wavs, row['consent'])
+        else:
+            counts['later'] += len(group)
     result: Result
     if counts['later']:
         result = 'later'
     elif counts['unproven']:
         result = 'unproven'
         if window.get('attempts', 0) + 1 >= MAX_ATTEMPTS and counted:
-            audio_resend.finish(uid, int(page), name)
+            audio_resend.finish(uid, page, name)
         elif counted:
-            audio_resend.missed(uid, int(page), name)
+            audio_resend.missed(uid, page, name)
     else:
         result = 'stored' if counts['stored'] or counts['present'] else 'not_needed'
-        audio_resend.finish(uid, int(page), name)
+        audio_resend.finish(uid, page, name)
     for outcome, count in counts.items():
         PIECES.labels(outcome).inc(count)
     WINDOWS.labels(result).inc()

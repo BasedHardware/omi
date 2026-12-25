@@ -12,22 +12,24 @@ import shutil
 from tempfile import TemporaryDirectory
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, File, HTTPException, Path, Query, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from pydantic import BaseModel, Field
+from starlette.datastructures import FormData, UploadFile
 
 from config.reliability_experiments import AUDIO_RESEND_FLAG_KEY, enabled
 from utils.executors import db_executor, run_blocking, sync_executor
-from utils.multipart import MB, MultipartLimits, MultipartMaxPartSizeRoute, max_part_size, multipart_limits
+from utils.multipart import MB, MultipartLimits, parse_multipart_form
 from utils.other import endpoints as auth
 from utils.other.owned_paths import is_sync_path_segment
 from utils.sync.files import get_timestamp_from_path
 
 logger = logging.getLogger(__name__)
-router = APIRouter(route_class=MultipartMaxPartSizeRoute)
+router = APIRouter()
 
 # A stretch is at most five minutes, but files are only ever sent whole: many of ten seconds, or two of fifteen minutes.
 MAX_FILES = 80
 MAX_BODY = 64 * MB  # Two files of fifteen minutes, raw 16 kHz.
+LIMITS = MultipartLimits(max_files=MAX_FILES, max_fields=0, max_body_size=MAX_BODY)
 MAX_PAGE = 99
 
 
@@ -86,12 +88,25 @@ async def report_audio_resend_held(
     await run_blocking(db_executor, lambda: _pipeline().report(uid, page, held.windows, held.seconds))
 
 
-def _receive(uid: str, window_id: str, files: list[UploadFile]) -> Result:
-    names = [file.filename or '' for file in files]
-    if len(set(names)) != len(names) or not all(map(_valid_name, names)):
+async def _form(request: Request) -> FormData:
+    """The files, read by hand and not by the route: after the account is known, so that a refusal counts for it too."""
+    if not request.headers.get('content-type', '').lower().startswith('multipart/form-data'):
+        raise HTTPException(status_code=415, detail='Upload the files as multipart/form-data.')
+    form = await parse_multipart_form(request, max_part_size=MAX_BODY, limits=LIMITS)
+    names = [file.filename or '' for file in _files(form)]
+    if not names or len(set(names)) != len(names) or not all(map(_valid_name, names)):
+        await form.close()
         raise HTTPException(status_code=400, detail='Invalid sync file')
+    return form
+
+
+def _files(form: FormData) -> list[UploadFile]:
+    return [part for part in form.getlist('files') if isinstance(part, UploadFile)]
+
+
+def _receive(uid: str, window_id: str, files: list[UploadFile]) -> Result:
     with TemporaryDirectory() as scratch:
-        paths = [os.path.join(scratch, name) for name in names]
+        paths = [os.path.join(scratch, file.filename or '') for file in files]
         for path, file in zip(paths, files):
             with open(path, 'wb') as out:
                 shutil.copyfileobj(file.file, out)
@@ -106,15 +121,21 @@ def _valid_name(name: str) -> bool:
 
 
 @router.post('/v2/sync-local-files/audio-resend/{window_id}', response_model=AudioResendResult, include_in_schema=False)
-@max_part_size(MAX_BODY)
-@multipart_limits(MultipartLimits(max_files=MAX_FILES, max_fields=0, max_body_size=MAX_BODY))
 async def receive_audio_resend(
     window_id: Annotated[str, Path(pattern=r'^[0-9]{1,2}\.w[0-9a-f]{15}$')],
-    files: Annotated[list[UploadFile], File()],
+    request: Request,
     uid: str = Depends(admitted),
 ) -> AudioResendResult:
     try:
-        return AudioResendResult(result=await run_blocking(sync_executor, _receive, uid, window_id, files))
+        try:
+            form = await _form(request)
+        except HTTPException:
+            await run_blocking(db_executor, lambda: _pipeline().turned_away(uid, window_id))
+            raise
+        try:
+            return AudioResendResult(result=await run_blocking(sync_executor, _receive, uid, window_id, _files(form)))
+        finally:
+            await form.close()
     except HTTPException:
         raise
     except Exception as error:

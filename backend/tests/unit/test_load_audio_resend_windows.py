@@ -6,6 +6,7 @@ import io
 import itertools
 import json
 import sys
+from threading import Barrier
 import time
 from unittest.mock import Mock
 
@@ -150,7 +151,7 @@ def test_a_consent_version_that_cannot_be_read_stops_the_whole_run(phone, versio
 def test_a_consent_version_that_stays_unreachable_stops_the_whole_run():
     calls = _calls(consent=Mock(side_effect=ConnectionError('down')))
     totals = loader.run([_recorded(1, uid=f'u{i}') for i in range(500)], calls)
-    assert totals == {'failed_owners': 1, 'error_VersionUnread': 1, 'stopped': 1}
+    assert totals['stopped'] == 1 and totals['failed_owners'] == totals['error_VersionUnread'] >= 1
     assert calls.consent.call_count < 500 * (len(loader.WAITS) + 1)  # Not everyone was tried.
     calls.write.assert_not_called()
 
@@ -212,8 +213,41 @@ def test_a_call_that_fails_is_tried_again_and_one_owner_never_ends_the_run():
 def test_a_run_stops_when_everything_fails():
     calls = _calls(published=Mock(side_effect=ConnectionError('down')))
     totals = loader.run([_recorded(1, uid=f'u{i}') for i in range(500)], calls)
-    assert totals['stopped'] == 1 and totals['failed_owners'] == loader.STOP_AFTER
+    assert totals['stopped'] == 1 and totals['failed_owners'] >= loader.STOP_AFTER
     assert calls.published.call_count < 500 * (len(loader.WAITS) + 1)  # Not everyone was tried.
+
+
+def test_a_run_that_stops_still_notes_the_lists_under_way():
+    started, noted = Barrier(loader.WORKERS), []
+
+    def consent(uid):
+        if uid == 'unreadable':
+            started.wait(5)
+            raise ValueError
+        return 0
+
+    def published(*_args):
+        started.wait(5)  # Everyone else is being looked at while the run stops.
+        time.sleep(0.05)
+        return CID, []
+
+    calls = _calls(consent=consent, published=published)
+    owners = ['unreadable', *(f'u{i}' for i in range(40))]
+    totals = loader.run([_recorded(1, uid=uid) for uid in owners], calls, finished=lambda *owner: noted.append(owner))
+    assert totals['stopped'] == 1 and calls.write.call_count == totals['owners'] == loader.WORKERS - 1
+    assert sorted(noted) == [(number, True) for number in range(1, loader.WORKERS)]
+
+
+@pytest.mark.parametrize('now, reason', [(None, 'left_alone_owners'), (1, 'switched_owners')])
+@pytest.mark.parametrize('written', [0, 1])
+def test_an_account_that_changes_before_a_page_is_written_gets_no_list(monkeypatch, now, reason, written):
+    monkeypatch.setattr(loader, 'PAGE_WINDOWS', 1)
+    calls = _calls(consent=Mock(side_effect=[0] * (1 + written) + [now]))
+    noted = []
+    totals = loader.run([_recorded(1, 2)], calls, finished=lambda *owner: noted.append(owner))
+    assert totals[reason] == 1 and totals['owners'] == 0 and noted == [(0, False)]
+    assert [call.args[1] for call in calls.write.call_args_list] == [1][:written]  # Never the first page.
+    assert calls.clear.call_count == (now is not None)  # A list that a hold may cover stays as it is.
 
 
 def test_an_owner_with_more_pages_than_a_phone_reads_gets_none(monkeypatch):

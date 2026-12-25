@@ -245,16 +245,20 @@ def load(uid: str, rows: list[dict], calls: Calls, totals: Counter, slots: Slots
     if slots.left is not None and slots.left <= 0:
         totals['owners_not_reached'] += 1
         return None
-    try:
-        version = calls.again(calls.consent, uid)
-    except Exception as error:
-        raise VersionUnread(type(error).__name__) from error
-    if version is None:
-        totals['left_alone_owners'] += 1  # Nothing is changed: it may be a legal hold, and no phone gets this list.
-        return False
-    if version != 0:
-        totals['switched_owners'] += 1
-        clear()
+
+    def allowed() -> bool:
+        try:
+            version = calls.again(calls.consent, uid)
+        except Exception as error:
+            raise VersionUnread(type(error).__name__) from error
+        if version is None:
+            totals['left_alone_owners'] += 1  # Nothing is changed: it may be a legal hold, and no phone gets a list.
+        elif version != 0:
+            totals['switched_owners'] += 1
+            clear()
+        return version == 0
+
+    if not allowed():
         return False
     pieces = wanted(uid, rows, calls, totals)
     if not pieces:
@@ -271,7 +275,9 @@ def load(uid: str, rows: list[dict], calls: Calls, totals: Counter, slots: Slots
     if calls.write is not None:
         # The last page first: a phone that asks meanwhile never sees an end that is not there yet.
         for number in reversed(range(len(found))):
-            calls.again(calls.write, uid, number, found[number], last=number == len(found) - 1, consent=version)
+            if not allowed():  # Read again for every page: the account may have been deleted since the last look.
+                return False
+            calls.again(calls.write, uid, number, found[number], last=number == len(found) - 1, consent=0)
     clear(len(found))
     totals.update(owners=1, pieces=len(pieces), pages=len(found), windows=sum(map(len, found)))
     return True
@@ -281,41 +287,46 @@ def run(rows: list[dict], calls: Calls, *, leave_out=frozenset(), done=(), limit
     """``load`` for each owner, several at a time.
 
     ``done`` are the numbers of owners to skip, ``limit`` is how many others may get a list, and ``finished`` is told
-    each number that is done now and whether that owner got one.
+    each number that is done now and whether that owner got one, also those still under way when a run stops.
     """
     owners: dict[str, list[dict]] = {}
     for row in rows:
         owners.setdefault(row['uid'], []).append(row)
     totals: Counter = Counter()
-    slots = Slots(limit)
+    slots, noting = Slots(limit), Lock()
 
-    def one(number: int, uid: str) -> tuple[int, bool | None, Exception | None, Counter]:
+    def one(number: int, uid: str) -> tuple[Exception | None, Counter]:
         counts: Counter = Counter()
         try:
             if uid in leave_out:  # Also one that is done: taking a list back is never skipped.
                 if calls.clear is not None:
                     calls.again(calls.clear, uid)
-                return number, None, None, Counter(left_out_owners=1)
+                return None, Counter(left_out_owners=1)
             if number in done:
-                return number, None, None, Counter(done_before_owners=1)
-            return number, load(uid, owners[uid], calls, counts, slots), None, counts
+                return None, Counter(done_before_owners=1)
+            listed = load(uid, owners[uid], calls, counts, slots)
         except Exception as error:
-            return number, None, error, Counter({'failed_owners': 1, f'error_{type(error).__name__}': 1})
+            return error, Counter({'failed_owners': 1, f'error_{type(error).__name__}': 1})
+        if listed is not None and finished is not None:
+            with noting:  # At once and by the one who wrote it: a run that stops still waits for the lists under way.
+                finished(number, listed)
+        return None, counts
 
     failures = 0
     pool = ThreadPoolExecutor(WORKERS if limit is None else max(1, min(WORKERS, limit)))
+    futures = [pool.submit(one, *owner) for owner in enumerate(owners)]
     try:
-        for future in as_completed([pool.submit(one, *owner) for owner in enumerate(owners)]):
-            number, listed, error, counts = future.result()
-            totals.update(counts)
-            if listed is not None and finished is not None:
-                finished(number, listed)
+        for future in as_completed(futures):
+            error, _ = future.result()
             failures = failures + 1 if error else 0
             if failures >= STOP_AFTER or isinstance(error, VersionUnread):
                 totals['stopped'] = 1
                 break
     finally:
         pool.shutdown(cancel_futures=True)
+    for future in futures:
+        if not future.cancelled():
+            totals.update(future.result()[1])
     return +totals
 
 

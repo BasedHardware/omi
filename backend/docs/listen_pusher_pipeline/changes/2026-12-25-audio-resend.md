@@ -14,21 +14,26 @@
   first. Stricter than other saves: a merged recording stays as it is, and so does a stretch whose card the owner
   deleted (`deleted_spans`), even while its words are still in the recording. A piece that would overlap sound already stored in the conversation is left out (`conflict`).
 - **Left alone:** accounts that ever switched cloud sync off since its version is counted, with any deletion marker or
-  request, or with a legal hold. Read when the list is written, for every list and report, and twice for every upload.
-  They get an empty list, and an upload is answered `later` with nothing stored.
+  request, or with a legal hold. Read when the list is written (again before each page), for every list and report,
+  twice for every upload and around every write. They get an empty list, and an upload is answered `later` with nothing
+  stored. If cloud sync goes off, or off and on again, while pieces are written, what was just written is erased.
 - **How much a phone still has:** `POST /v2/sync-local-files/audio-resend/{page}/held` takes a number of stretches and
   their seconds, kept on the page. No names, no times. The page also adds up the uploads and bytes of each day.
 - **What it never does:** transcribe, create a conversation, use an allowance, or tell a phone to delete its copy.
 - **Answers:** `stored`, `not_needed`, `unproven` (asked for three times at most) and `later`. The first two remove the
   stretch from the list. A temporary failure is a 503 with `Retry-After`. Whatever the answer, one stretch is asked for
   on at most ten different days, server errors included; the day is written down before anything is decoded.
+- **Too much for one upload:** more than 80 files or 64 MB is a 400, more than 200,000 frames or an hour of sound is
+  `unproven`. Both cost the stretch a day and none of its three tries. The app leaves such a stretch out. The frame size
+  and rate in a file's name count only where they are ones a recorder writes.
 - **The list:** `users/{uid}/audio_resend/{page}`, written by `scripts/load_audio_resend_windows.py`, erased with the
   account. `--record` first writes the times and line counts to a private file, so a save that settles a piece as
   `staged_missing` before the list is written changes nothing. It calls one address of workerd's that reads, one session
   at a time, and never opens Firestore. Only owners whose consent version is missing or 0 get a list, and a version that
   can't be read stops the run. The list itself is a dry run by default and
   takes only the input whose checksum it is given. Failed calls are tried again, and a stopped run goes on where it was.
-  A daily and a total number of lists limit every run that writes.
+  A daily and a total number of lists limit every run that writes, and a run that stops still counts the lists that
+  were being written.
 - **Refactor:** `go_session_audio.save` is split into listing, `attempt` and settling, so both callers share one save. Its
-  behavior is unchanged.
+  behavior is unchanged. `Save.policy` is what a save asks before and after each write, so this one can ask more.
 - **Watch:** `omi_audio_resend_pieces_total{outcome}` and `omi_audio_resend_windows_total{result}`.

@@ -382,10 +382,13 @@ class Save:
         if self.obligation is None:
             self.obligation = session_audio_purge_jobs.owe(self.uid, self.target)
 
+    def policy(self) -> tuple[str | None, str]:
+        return _policy(self.client, self.uid, self.row)
+
     def check_owner(self) -> tuple[str | None, str]:
-        """``_policy`` now. The owner may have turned sync off while the last piece was uploaded, so what this save
+        """``policy`` now. The owner may have turned sync off while the last piece was uploaded, so what this save
         wrote since the previous look is then erased: those generations only, never an object it found."""
-        refusal, level = _policy(self.client, self.uid, self.row)
+        refusal, level = self.policy()
         if refusal == 'sync_off' and self.unchecked:
             with storage.audio_purge_gate(self.uid):
                 for _, blob in self.unchecked:
