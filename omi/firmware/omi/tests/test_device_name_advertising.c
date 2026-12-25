@@ -263,19 +263,19 @@ int main(void)
      * loop feeds the watchdog, so no reset would bring the pendant back. */
     advertising_enabled = false;
     starts = 0;
-    atomic_set(&adv_start_pending, 1);
-    k_work_reschedule(&adv_name_update_work, ADV_START_RETRY_MS);
+    assert(!scheduled && !atomic_get(&adv_start_pending));
+    assert(apply_advertising_name(true) != 0);
     for (unsigned i = 0; i < 100; ++i) {
+        assert(scheduled && scheduled_delay == 5000 && began == 0);
         run_work();
-        assert(scheduled && scheduled_delay == ADV_START_RETRY_MS && began == 0);
     }
-    assert(starts == 100);
+    assert(starts == 101);
     advertising_enabled = true;
     run_work();
-    assert(starts == 101 && began == 1 && !scheduled);
+    assert(starts == 102 && began == 1 && !scheduled);
     /* From here on the worker only updates the name. */
     update_advertising_name(expected);
     run_work();
-    assert(starts == 101 && began == 1);
+    assert(starts == 102 && began == 1);
     puts("advertising that failed at boot is retried until it starts");
 }

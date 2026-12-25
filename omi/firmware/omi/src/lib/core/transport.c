@@ -669,7 +669,7 @@ static uint8_t adv_name_retries;
 static atomic_t adv_start_pending;
 static void advertising_began(void);
 
-static int apply_advertising_name(bool start)
+static int push_advertising_name(bool start)
 {
     char snapshot[MAX_DEVICE_NAME_LEN];
     k_spinlock_key_t key = k_spin_lock(&adv_name_lock);
@@ -705,13 +705,24 @@ static int apply_advertising_name(bool start)
     return result;
 }
 
+static int apply_advertising_name(bool start)
+{
+    int err = push_advertising_name(start);
+    if (start && err) {
+        /* The main loop feeds the watchdog, so no reset would make the pendant
+         * reachable again. Armed only by an attempt that failed: a caller that
+         * chose not to advertise is never overridden. */
+        atomic_set(&adv_start_pending, 1);
+        k_work_reschedule(&adv_name_update_work, K_MSEC(ADV_START_RETRY_MS));
+    }
+    return err;
+}
+
 static void adv_name_update_work_handler(struct k_work *work)
 {
     ARG_UNUSED(work);
     if (atomic_get(&adv_start_pending)) {
-        /* Advertising never started this boot. The main loop feeds the watchdog,
-         * so nothing else would make the pendant reachable again: keep trying. */
-        if (apply_advertising_name(true)) {
+        if (push_advertising_name(true)) {
             k_work_reschedule(&adv_name_update_work, K_MSEC(ADV_START_RETRY_MS));
         } else if (atomic_cas(&adv_start_pending, 1, 0)) {
             advertising_began();
@@ -2493,10 +2504,8 @@ int transport_start()
     stage_advertising_name(app_settings_get_device_name());
     err = apply_advertising_name(true);
     if (err) {
-        LOG_ERR("Transport advertising failed to start (err %d), retrying in the background", err);
+        LOG_ERR("Transport advertising failed to start (err %d), continuing without BLE", err);
         // Non-fatal: continue with pusher and ring buffer so offline recording works
-        atomic_set(&adv_start_pending, 1);
-        k_work_reschedule(&adv_name_update_work, K_MSEC(ADV_START_RETRY_MS));
     } else {
         advertising_began();
     }

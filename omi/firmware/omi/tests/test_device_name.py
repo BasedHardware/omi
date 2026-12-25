@@ -29,11 +29,7 @@ def main():
                 # Execute the production disconnect scheduling hook, if present.
                 # The pre-fix source has no hook and must fail the resume test.
                 hook = "advertising_name_disconnected();"
-                # A failed boot start must arm the retry, and power-off must disarm it.
-                boot = transport.split("int transport_start()", 1)[1].split("\n}", 1)[0]
-                failed = boot.split("err = apply_advertising_name(true);", 1)[1].split("} else {", 1)[0]
-                assert "atomic_set(&adv_start_pending, 1);" in failed
-                assert "k_work_reschedule(&adv_name_update_work" in failed
+                # Power-off must disarm the start retry before it takes Bluetooth down.
                 off = transport.split("int transport_off()", 1)[1].split("\n}", 1)[0]
                 assert off.index("atomic_clear(&adv_start_pending);") < off.index("k_work_cancel_delayable(&adv_name_update_work)")
                 (out / "disconnected.inc").write_text(hook if hook in disconnected else "")
