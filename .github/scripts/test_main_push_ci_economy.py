@@ -48,14 +48,12 @@ sys.path.insert(0, str(REPO_ROOT / ".github/actions/ci-tier"))
 from backend_unit_scope import covers  # noqa: E402
 
 PR_CANCEL = "${{ github.event_name == 'pull_request' }}"
-# SCA-9202: a manual run on a branch shares the group of that branch's own PR, so
-# a push or a second dispatch cancels it. Manual runs on main never cancel.
+# SCA-9202: manual runs on non-main branches use their own `dispatch-<ref>`
+# group so a newer dispatch cancels the older one while PR runs share a group
+# only with PR runs and can never be cancelled or evicted by a dispatch.
 BRANCH_DISPATCH = "github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'"
-BRANCH_KEY = "(" + BRANCH_DISPATCH + " && format('branch-{0}', github.ref_name))"
-PR_KEY = (
-    "github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository && "
-    "format('branch-{0}', github.head_ref) || format('pr-{0}', github.event.pull_request.number))"
-)
+BRANCH_KEY = "(" + BRANCH_DISPATCH + " && format('dispatch-{0}', github.ref_name))"
+PR_KEY = "github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number)"
 BRANCH_CANCEL = "${{ github.event_name == 'pull_request' || (" + BRANCH_DISPATCH + " && inputs.nightly_main_sha == '') }}"
 NIGHTLY_SUFFIX = "${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}"
 

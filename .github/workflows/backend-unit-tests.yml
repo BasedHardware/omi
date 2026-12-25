@@ -563,9 +563,12 @@ jobs:
   backend-unit-shard:
     name: Backend unit shard ${{ matrix.shard }}/${{ needs.ci-tier.outputs.unit_shard_count }}
     needs: ci-tier
-    # Pull requests and manual runs use backend-unit-shard-pr below.
+    # Ordinary pull requests and manual runs use backend-unit-shard-pr below;
+    # merge groups, main pushes, nightly runs, and same-repo train/* PRs keep 8.
     if: >-
-      ${{ (github.event_name == 'merge_group' || github.event_name == 'push' || inputs.nightly_main_sha != '') &&
+      ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+          (github.event_name == 'merge_group' || github.event_name == 'push' || inputs.nightly_main_sha != '' ||
+           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/'))) &&
           (needs.ci-tier.outputs.applies == 'true' && needs.ci-tier.outputs.unit_inline != 'true')
       }}
     runs-on: ubuntu-latest
@@ -864,7 +867,7 @@ jobs:
     needs: ci-tier
     if: >-
       ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
-          (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.nightly_main_sha == '')) &&
+          ((github.event_name == 'pull_request' && !(github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/'))) || (github.event_name == 'workflow_dispatch' && inputs.nightly_main_sha == '')) &&
           (needs.ci-tier.outputs.applies == 'true' && needs.ci-tier.outputs.unit_inline != 'true')
       }}
     runs-on: ubuntu-latest

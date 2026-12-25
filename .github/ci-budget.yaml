@@ -519,7 +519,7 @@
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 1,
-      "if": "${{ (github.event_name == 'merge_group' || github.event_name == 'push' || inputs.nightly_main_sha != '') &&\n    (needs.ci-tier.outputs.applies == 'true' && needs.ci-tier.outputs.unit_inline != 'true')\n}}",
+      "if": "${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&\n    (github.event_name == 'merge_group' || github.event_name == 'push' || inputs.nightly_main_sha != '' ||\n     (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/'))) &&\n    (needs.ci-tier.outputs.applies == 'true' && needs.ci-tier.outputs.unit_inline != 'true')\n}}",
       "matrix": {
         "shard": "${{ fromJSON(needs.ci-tier.outputs.unit_shards) }}"
       },
@@ -541,7 +541,7 @@
       "expected_merge_group_runs_per_day": 0,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 130,
-      "if": "${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&\n    (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.nightly_main_sha == '')) &&\n    (needs.ci-tier.outputs.applies == 'true' && needs.ci-tier.outputs.unit_inline != 'true')\n}}",
+      "if": "${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&\n    ((github.event_name == 'pull_request' && !(github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/'))) || (github.event_name == 'workflow_dispatch' && inputs.nightly_main_sha == '')) &&\n    (needs.ci-tier.outputs.applies == 'true' && needs.ci-tier.outputs.unit_inline != 'true')\n}}",
       "matrix": {
         "shard": "${{ fromJSON(needs.ci-tier.outputs.unit_shards) }}"
       },
