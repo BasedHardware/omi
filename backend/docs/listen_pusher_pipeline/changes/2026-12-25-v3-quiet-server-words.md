@@ -20,10 +20,12 @@ card the person opens, and a history backfill.
 
 A phone upload can join the server's recording. While its words are the newest, the card is ordinary. Once a later run
 of the server ends (`record_audio_partial.applied_at`), it is the server that is late again. A run over the whole
-recording leaves no such time, so a recording with an upload stays ordinary after it.
+recording leaves no such time, so a recording with an upload stays ordinary after it. The uploaded sound can start such
+a run itself. If that run ends before the builder's next pass, the card is quiet although the phone just brought the
+words.
 
-With `RECORD_TOKEN_LEASE_MODE` on, a phone can also append sound to a closed recording, and nothing on the row says when.
-The mode is off. Before it is turned on, that append needs a time of its own that this rule reads.
+With `RECORD_TOKEN_LEASE_MODE` or `RECORD_GAP_FILL` on, a phone can also add sound to a closed recording, and nothing on
+the row says when. Both are off. Before one is turned on, that sound needs a time of its own that this rule reads.
 
 Deploy it after the rule for cards of a stuck builder (`quiet_late.py`): that change writes `applied_at` and keeps a
 quiet card from being announced when the person regenerates it.

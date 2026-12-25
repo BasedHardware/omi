@@ -8,7 +8,7 @@ from datetime import timedelta
 import pytest
 
 from utils.batch_pipeline.live_projection import replace_record
-from utils.conversations.v3 import quiet_server
+from utils.conversations.v3 import quiet_server, service
 from tests.unit.test_conversations_v3_claim_growth import strict, owners_import, path  # noqa: F401
 from tests.unit.test_conversations_v3_live_passes import (
     T0,
@@ -195,6 +195,37 @@ async def test_a_quiet_card_stays_quiet_when_it_is_built_again(strict, monkeypat
 
 
 @pytest.mark.asyncio
+async def test_a_card_that_is_still_open_is_not_marked(strict, monkeypatch):  # noqa: F811
+    put(strict, kept('old', T0, NOW))
+    (card,) = await built(strict, monkeypatch, NOW + timedelta(minutes=1), 'old')
+    assert planner_open(card) and not card.get('v3_quiet_repair')
+    (card,) = await built(strict, monkeypatch, NOW + timedelta(minutes=30), 'old')
+    assert not planner_open(card) and card['v3_quiet_repair'] is True
+
+
+@pytest.mark.asyncio
+async def test_a_short_card_that_stays_off_home_is_not_marked(strict, monkeypatch):  # noqa: F811
+    row = kept('old', T0, READY)
+    first, last = row['transcript_segments'][0], row['transcript_segments'][15]
+    short = [{**first, 'text': 'yes'}, {**last, 'text': 'ok'}]
+    hidden = await written(strict, monkeypatch, {**row, 'transcript_segments': short})
+    more = [short[0], {**row['transcript_segments'][5], 'text': 'no'}, short[1]]
+    strict.rows[path('old')].update(transcript_segments=more, v3_speech_landed_at=NOW, v3_pending=True)
+    (card,) = await built(strict, monkeypatch, NOW + timedelta(minutes=30), 'old')
+    assert card['id'] == hidden['id'] and card['home_hidden'] and len(card['transcript_segments']) == 3
+    assert not card.get('v3_quiet_repair')
+
+
+@pytest.mark.asyncio
+async def test_a_quarantined_card_is_not_marked(strict, monkeypatch):  # noqa: F811
+    """Sound from before the account was paired is held back and hidden. It has no notes to be quiet about."""
+    monkeypatch.setattr(service, '_resolve_quarantine_anchor', lambda uid, recordings: NOW)
+    put(strict, kept('old', T0, NOW, capture_time_trust='untrusted'))
+    (card,) = await built(strict, monkeypatch, NOW + timedelta(minutes=30), 'old')
+    assert card['home_hidden_reason'] == 'pre_account_untrusted_capture' and not card.get('v3_quiet_repair')
+
+
+@pytest.mark.asyncio
 async def test_a_card_is_marked_only_when_the_server_is_done_with_it(strict, monkeypatch):  # noqa: F811
     put(strict, kept('old', T0, NOW, **left_out_a_part(runs=2, applied=1)))
     (card,) = await built(strict, monkeypatch, NOW + timedelta(minutes=30), 'old')
@@ -246,10 +277,12 @@ async def test_a_backfill_is_not_marked(strict, monkeypatch):  # noqa: F811
         ({'v3_speech_landed_at': READY}, True),
         ({'v3_speech_landed_at': NOW}, False),
         ({'v3_speech_landed_at': READY, 'record_audio_partial': {'applied_at': NOW}}, False),
+        ({'v3_speech_landed_at': NOW, 'record_audio_partial': {'applied_at': READY}}, False),
         ({'v3_speech_landed_at': READY, 'v3_pending_since': NOW}, True),
         ({'v3_speech_landed_at': NOW, 'v3_pending_since': READY}, False),
         ({'v3_pending_since': READY}, True),
         ({'_v3_revision': NOW}, False),
+        ({'_v3_revision': READY}, True),
         ({}, False),
         (kept('b', T0, NOW, record_audio_closed=False), False),
     ],
@@ -266,6 +299,15 @@ def test_the_day_is_counted_from_the_end_of_the_sound_and_of_the_card(sound_ago,
     row = {'finished_at': NOW - timedelta(hours=card_ago), 'v3_recording_ids': ['a']}
     quiet_server.mark(row, {'a': source}, NOW)
     assert row.get('v3_quiet_repair', False) is quiet
+
+
+def test_the_servers_own_end_of_the_sound_counts_and_an_upload_without_a_landing_time_changes_nothing():
+    source = kept('a', T0, NOW, finished_at=NOW - timedelta(hours=1))
+    row = {'finished_at': END, 'v3_recording_ids': ['a']}
+    quiet_server.mark(row, {'a': source}, NOW)
+    assert row['v3_quiet_repair'] is True
+    joined = kept('a', T0, None, sync_recorded_end_at=END, **left_out_a_part())
+    assert quiet_server.sound_stored_at(joined) == END
 
 
 def test_a_backfill_and_a_card_without_server_sound_are_left_alone():

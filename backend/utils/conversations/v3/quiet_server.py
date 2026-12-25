@@ -65,7 +65,8 @@ def mark(row, recordings, now):
     stored = [sound_stored_at(source) for source in sources]
     if not any(stored):
         return
-    ready = [_clock(row.get('finished_at'))]
-    ready += [at or words_landed_at(source) for at, source in zip(stored, sources)]
-    if all(ready) and now - max(ready) > AFTER:
+    stamps = [_clock(row.get('finished_at'))]
+    stamps += [at or words_landed_at(source) for at, source in zip(stored, sources)]
+    ready = [at for at in stamps if at is not None]
+    if len(ready) == len(stamps) and now - max(ready) > AFTER:
         row[QUIET_FIELD] = True
