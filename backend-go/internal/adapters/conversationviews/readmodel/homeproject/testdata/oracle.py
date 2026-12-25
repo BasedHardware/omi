@@ -473,6 +473,19 @@ LIST_CASES = [
         {},
     ),
     (
+        'held-for-notes-go-session',
+        provisional(
+            id='c',
+            sync_batch_session_id='c',
+            summary_due_at=NOW.timestamp() - 80 * 3600,
+            has_content=True,
+            summary_first_pending_at=NOW.timestamp() - 80 * 3600,
+            finished_at=ago(minutes=5),
+        ),
+        None,
+        {},
+    ),
+    (
         'held-for-notes-bridge',
         provisional(
             sync_bridge_pending={'target_id': 'conv-target'},

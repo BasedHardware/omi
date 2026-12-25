@@ -5950,6 +5950,154 @@
   },
   {
    "admission": null,
+   "case": "held-for-notes-go-session/show_held=false",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "created_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "discarded": false,
+    "finished_at": {
+     "$dt": "2026-12-14T11:55:00+00:00"
+    },
+    "has_content": true,
+    "home_step": "noise",
+    "id": "c",
+    "started_at": {
+     "$dt": "2026-12-13T11:50:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": "So I was thinking about",
+     "title_provenance": "server_minimum"
+    },
+    "summary_due_at": 1796961600.0,
+    "summary_first_pending_at": 1796961600.0,
+    "sync_batch_session_id": "c",
+    "transcript_segments": [
+     {
+      "end": 2.5,
+      "id": "seg-1",
+      "is_user": false,
+      "speaker": "SPEAKER_00",
+      "start": 0.0,
+      "text": "We planned the week."
+     }
+    ]
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "discarded": false,
+    "finished_at": {
+     "$dt": "2026-12-14T11:55:00+00:00"
+    },
+    "has_content": true,
+    "id": "c",
+    "started_at": {
+     "$dt": "2026-12-13T11:50:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": "So I was thinking about",
+     "title_provenance": "server_minimum"
+    },
+    "summary_due_at": 1796961600.0,
+    "summary_first_pending_at": 1796961600.0,
+    "sync_batch_session_id": "c",
+    "transcript_segments": [
+     {
+      "end": 2.5,
+      "id": "seg-1",
+      "is_user": false,
+      "speaker": "SPEAKER_00",
+      "start": 0.0,
+      "text": "We planned the week."
+     }
+    ]
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "held-for-notes-go-session/show_held=true",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "created_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "discarded": false,
+    "finished_at": {
+     "$dt": "2026-12-14T11:55:00+00:00"
+    },
+    "has_content": true,
+    "home_step": "writing_notes",
+    "id": "c",
+    "started_at": {
+     "$dt": "2026-12-13T11:50:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": "So I was thinking about",
+     "title_provenance": "server_minimum"
+    },
+    "summary_due_at": 1796961600.0,
+    "summary_first_pending_at": 1796961600.0,
+    "sync_batch_session_id": "c",
+    "transcript_segments": [
+     {
+      "end": 2.5,
+      "id": "seg-1",
+      "is_user": false,
+      "speaker": "SPEAKER_00",
+      "start": 0.0,
+      "text": "We planned the week."
+     }
+    ]
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "discarded": false,
+    "finished_at": {
+     "$dt": "2026-12-14T11:55:00+00:00"
+    },
+    "has_content": true,
+    "id": "c",
+    "started_at": {
+     "$dt": "2026-12-13T11:50:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": "So I was thinking about",
+     "title_provenance": "server_minimum"
+    },
+    "summary_due_at": 1796961600.0,
+    "summary_first_pending_at": 1796961600.0,
+    "sync_batch_session_id": "c",
+    "transcript_segments": [
+     {
+      "end": 2.5,
+      "id": "seg-1",
+      "is_user": false,
+      "speaker": "SPEAKER_00",
+      "start": 0.0,
+      "text": "We planned the week."
+     }
+    ]
+   },
+   "show_held": true
+  },
+  {
+   "admission": null,
    "case": "held-for-notes-bridge/show_held=false",
    "env": {},
    "kind": "list",

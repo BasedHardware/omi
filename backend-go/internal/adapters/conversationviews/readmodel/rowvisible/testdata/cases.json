@@ -6193,6 +6193,364 @@
    "want": true
   },
   {
+   "case": "visible-held-by-go-session-none",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "has_content": true,
+    "id": "conv-go",
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title": "Short note",
+     "title_provenance": "server_minimum"
+    },
+    "summary_due_at": {
+     "$f": 1797310800.123456
+    },
+    "sync_batch_session_id": "conv-go"
+   },
+   "fn": "visible",
+   "options": {},
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "visible-held-by-go-session-presentation",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "has_content": true,
+    "id": "conv-go",
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title": "Short note",
+     "title_provenance": "server_minimum"
+    },
+    "summary_due_at": {
+     "$f": 1797310800.123456
+    },
+    "sync_batch_session_id": "conv-go"
+   },
+   "fn": "visible",
+   "options": {
+    "presentation": true
+   },
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "visible-held-by-go-session-include-discarded",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "has_content": true,
+    "id": "conv-go",
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title": "Short note",
+     "title_provenance": "server_minimum"
+    },
+    "summary_due_at": {
+     "$f": 1797310800.123456
+    },
+    "sync_batch_session_id": "conv-go"
+   },
+   "fn": "visible",
+   "options": {
+    "include_discarded": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-held-by-go-session-show-held",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "has_content": true,
+    "id": "conv-go",
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title": "Short note",
+     "title_provenance": "server_minimum"
+    },
+    "summary_due_at": {
+     "$f": 1797310800.123456
+    },
+    "sync_batch_session_id": "conv-go"
+   },
+   "fn": "visible",
+   "options": {
+    "show_held": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-held-by-go-session-live-row-none",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "has_content": true,
+    "id": "conv-go",
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title": "Short note",
+     "title_provenance": "server_minimum"
+    },
+    "summary_due_at": {
+     "$f": 1797310800.123456
+    },
+    "sync_batch_session_id": "conv-other"
+   },
+   "fn": "visible",
+   "options": {},
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "visible-held-by-go-session-live-row-presentation",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "has_content": true,
+    "id": "conv-go",
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title": "Short note",
+     "title_provenance": "server_minimum"
+    },
+    "summary_due_at": {
+     "$f": 1797310800.123456
+    },
+    "sync_batch_session_id": "conv-other"
+   },
+   "fn": "visible",
+   "options": {
+    "presentation": true
+   },
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "visible-held-by-go-session-live-row-include-discarded",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "has_content": true,
+    "id": "conv-go",
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title": "Short note",
+     "title_provenance": "server_minimum"
+    },
+    "summary_due_at": {
+     "$f": 1797310800.123456
+    },
+    "sync_batch_session_id": "conv-other"
+   },
+   "fn": "visible",
+   "options": {
+    "include_discarded": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-held-by-go-session-live-row-show-held",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "has_content": true,
+    "id": "conv-go",
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title": "Short note",
+     "title_provenance": "server_minimum"
+    },
+    "summary_due_at": {
+     "$f": 1797310800.123456
+    },
+    "sync_batch_session_id": "conv-other"
+   },
+   "fn": "visible",
+   "options": {
+    "show_held": true
+   },
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "visible-held-by-go-session-no-debt-none",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "has_content": true,
+    "id": "conv-go",
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title": "Short note",
+     "title_provenance": "server_minimum"
+    },
+    "summary_due_at": null,
+    "sync_batch_session_id": "conv-go"
+   },
+   "fn": "visible",
+   "options": {},
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "visible-held-by-go-session-no-debt-presentation",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "has_content": true,
+    "id": "conv-go",
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title": "Short note",
+     "title_provenance": "server_minimum"
+    },
+    "summary_due_at": null,
+    "sync_batch_session_id": "conv-go"
+   },
+   "fn": "visible",
+   "options": {
+    "presentation": true
+   },
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "visible-held-by-go-session-no-debt-include-discarded",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "has_content": true,
+    "id": "conv-go",
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title": "Short note",
+     "title_provenance": "server_minimum"
+    },
+    "summary_due_at": null,
+    "sync_batch_session_id": "conv-go"
+   },
+   "fn": "visible",
+   "options": {
+    "include_discarded": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-held-by-go-session-no-debt-show-held",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "has_content": true,
+    "id": "conv-go",
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title": "Short note",
+     "title_provenance": "server_minimum"
+    },
+    "summary_due_at": null,
+    "sync_batch_session_id": "conv-go"
+   },
+   "fn": "visible",
+   "options": {
+    "show_held": true
+   },
+   "origin": "boundary",
+   "want": false
+  },
+  {
    "case": "visible-held-by-bridge-none",
    "fields": {
     "created_at": {
@@ -15888,6 +16246,261 @@
      "last_content_at": 0
     },
     "sync_relevance": "keep"
+   },
+   "fn": "detail",
+   "include_discarded": false,
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "detail-held-by-go-session-omitted",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "has_content": true,
+    "id": "conv-go",
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title": "Short note",
+     "title_provenance": "server_minimum"
+    },
+    "summary_due_at": {
+     "$f": 1797310800.123456
+    },
+    "sync_batch_session_id": "conv-go"
+   },
+   "fn": "detail",
+   "include_discarded": null,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-held-by-go-session-true",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "has_content": true,
+    "id": "conv-go",
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title": "Short note",
+     "title_provenance": "server_minimum"
+    },
+    "summary_due_at": {
+     "$f": 1797310800.123456
+    },
+    "sync_batch_session_id": "conv-go"
+   },
+   "fn": "detail",
+   "include_discarded": true,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-held-by-go-session-false",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "has_content": true,
+    "id": "conv-go",
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title": "Short note",
+     "title_provenance": "server_minimum"
+    },
+    "summary_due_at": {
+     "$f": 1797310800.123456
+    },
+    "sync_batch_session_id": "conv-go"
+   },
+   "fn": "detail",
+   "include_discarded": false,
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "detail-held-by-go-session-live-row-omitted",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "has_content": true,
+    "id": "conv-go",
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title": "Short note",
+     "title_provenance": "server_minimum"
+    },
+    "summary_due_at": {
+     "$f": 1797310800.123456
+    },
+    "sync_batch_session_id": "conv-other"
+   },
+   "fn": "detail",
+   "include_discarded": null,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-held-by-go-session-live-row-true",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "has_content": true,
+    "id": "conv-go",
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title": "Short note",
+     "title_provenance": "server_minimum"
+    },
+    "summary_due_at": {
+     "$f": 1797310800.123456
+    },
+    "sync_batch_session_id": "conv-other"
+   },
+   "fn": "detail",
+   "include_discarded": true,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-held-by-go-session-live-row-false",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "has_content": true,
+    "id": "conv-go",
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title": "Short note",
+     "title_provenance": "server_minimum"
+    },
+    "summary_due_at": {
+     "$f": 1797310800.123456
+    },
+    "sync_batch_session_id": "conv-other"
+   },
+   "fn": "detail",
+   "include_discarded": false,
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "detail-held-by-go-session-no-debt-omitted",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "has_content": true,
+    "id": "conv-go",
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title": "Short note",
+     "title_provenance": "server_minimum"
+    },
+    "summary_due_at": null,
+    "sync_batch_session_id": "conv-go"
+   },
+   "fn": "detail",
+   "include_discarded": null,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-held-by-go-session-no-debt-true",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "has_content": true,
+    "id": "conv-go",
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title": "Short note",
+     "title_provenance": "server_minimum"
+    },
+    "summary_due_at": null,
+    "sync_batch_session_id": "conv-go"
+   },
+   "fn": "detail",
+   "include_discarded": true,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-held-by-go-session-no-debt-false",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "has_content": true,
+    "id": "conv-go",
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title": "Short note",
+     "title_provenance": "server_minimum"
+    },
+    "summary_due_at": null,
+    "sync_batch_session_id": "conv-go"
    },
    "fn": "detail",
    "include_discarded": false,
