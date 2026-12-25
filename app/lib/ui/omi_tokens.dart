@@ -28,7 +28,7 @@ import 'package:flutter/services.dart';
 /// - No hard-coded colours in app/lib outside this file; `test/unit/color_token_guard_test.dart`
 ///   holds the allow-list.
 ///
-/// `AppStyles` and `ResponsiveHelper` predate these tokens. Do not add new uses of them.
+/// `AppStyles` predates these tokens. Do not add new uses of it.
 ///
 /// Resolved values for one appearance. The dark values are the original Omi tokens.
 @immutable
@@ -171,6 +171,10 @@ abstract final class OmiColors {
   static Color get dangerSurface => active.dangerSurface;
   static Color get live => active.live;
   static Color get highlight => active.highlight;
+
+  /// The storage meter's near-full bands, the same in both appearances.
+  static const Color storageWarning = Color(0xFFF59E0B);
+  static const Color storageCritical = Color(0xFFEF4444);
 }
 
 /// Omi's type ramp, modelled on iOS text styles so that sizes land where the app's text already
