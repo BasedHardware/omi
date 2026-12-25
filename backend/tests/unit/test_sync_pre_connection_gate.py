@@ -27,6 +27,8 @@ def owner(admission, monkeypatch):
     state = {
         'created': lambda: float(CREATED),
         'cloud': True,
+        'conversation': lambda: None,
+        'storage': lambda: None,
         'stored': [],
         'staged': staged,
     }
@@ -34,10 +36,11 @@ def owner(admission, monkeypatch):
     monkeypatch.setattr(gate.users_db, 'get_user_private_cloud_sync_enabled', lambda uid: state['cloud'])
 
     def archive(uid, raw, prefix, name, details):
+        state['storage']()
         state['stored'].append((f'{prefix}/{uid}/{name}', raw, details))
 
     monkeypatch.setattr(gate, 'archive_capture_bytes', archive)
-    monkeypatch.setattr(gate, 'recovery_source_conversation', lambda *a: None)
+    monkeypatch.setattr(gate, 'recovery_source_conversation', lambda *a: state['conversation']())
     return http, state
 
 
@@ -96,9 +99,9 @@ def test_an_original_written_while_its_conversation_is_deleted_is_erased(owner, 
     assert blob.delete.call_args.kwargs['if_generation_match'] == 7
 
 
-def test_nothing_is_stored_for_a_deleted_conversation(owner, tmp_path, monkeypatch):
+def test_nothing_is_stored_for_a_deleted_conversation(owner, tmp_path):
     http, state = owner
-    monkeypatch.setattr(gate, 'recovery_source_conversation', Mock(side_effect=gate.BatchPrivacyBlocked('synthetic')))
+    state['conversation'] = Mock(side_effect=gate.BatchPrivacyBlocked('synthetic'))
     assert send(http, recording(tmp_path, BEFORE), conversation_id='gone').status_code == 202
     assert not state['stored'] and state['staged']
 
@@ -143,13 +146,9 @@ def test_anything_that_may_be_the_owners_is_transcribed(owner, tmp_path, case):
     assert not state['stored'] and len(state['staged']) == len(paths)
 
 
-def test_the_phone_retries_when_the_original_cannot_be_stored(owner, tmp_path, monkeypatch):
+def test_the_phone_retries_when_the_original_cannot_be_stored(owner, tmp_path):
     http, state = owner
-
-    def fail(*_):
-        raise OSError('synthetic storage failure')
-
-    monkeypatch.setattr(gate, 'archive_capture_bytes', fail)
+    state['storage'] = Mock(side_effect=OSError('synthetic storage failure'))
     response = send(http, recording(tmp_path, BEFORE))
     assert response.status_code == 503 and response.headers['Retry-After']
     assert not state['staged']

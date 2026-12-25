@@ -15,8 +15,9 @@ The first connection is not used as the limit: the server can hear of it late
 
 Known limits, where the owner's own sound is stored and not shown: an Omi that still holds
 older dated sound, when that date plus the unread sound after it lands inside the window;
-and a phone clock slow by more than the allowed skew, for as long after the account began
-as the clock is slow beyond it.
+a phone clock slow by more than the allowed skew, for as long after the account began as
+the clock is slow beyond it; and a person who made a new account (the old one deleted, or
+another way to sign in) and brings sound from the hours before it.
 """
 
 from __future__ import annotations
