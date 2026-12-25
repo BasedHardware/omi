@@ -208,6 +208,32 @@ final class AccountCutoverControlTests: XCTestCase {
     XCTAssertEqual(try accountCutoverFallbackCount(), beforeCount)
   }
 
+  func testFirstFetchFailureIsRetriedWithoutTheUser() async {
+    let retryGate = AsyncStream<Void>.makeStream()
+    var fetches = 0
+    let manager = AccountCutoverControlManager(
+      fetchControl: {
+        fetches += 1
+        if fetches < 3 { throw URLError(.notConnectedToInternet) }
+        return AccountCutoverControl.legacyDefault
+      },
+      currentOwnerID: { "owner-a" },
+      waitForBootstrapRetry: { for await _ in retryGate.stream { return } }
+    )
+    let admitted = expectation(description: "control arrives on a later retry")
+    let observation = manager.$bootstrapPhase.sink { if $0 == .ready { admitted.fulfill() } }
+    defer { observation.cancel() }
+
+    await manager.bindCurrentOwnerAndRefresh()
+    XCTAssertFalse(manager.isProductShellAdmitted)
+    retryGate.continuation.yield()
+    retryGate.continuation.yield()
+
+    await fulfillment(of: [admitted], timeout: 5)
+    XCTAssertEqual(fetches, 3)
+    XCTAssertTrue(manager.isProductShellAdmitted)
+  }
+
   func testAllowingControlDoesNotMountABlockingOverlay() async {
     let manager = AccountCutoverControlManager(
       fetchControl: { AccountCutoverControl.legacyDefault },

@@ -159,12 +159,18 @@ final class AccountCutoverControlManager: ObservableObject {
   private var boundOwnerID: String?
   private var refreshGeneration: UInt64 = 0
   private var hasAuthoritativeControl = false
+  private var bootstrapRetry: Task<Void, Never>?
+  private let waitForBootstrapRetry: @Sendable () async -> Void
   let generationAuthority = AccountCutoverGenerationAuthority()
 
   init(
     fetchControl: @escaping () async throws -> AccountCutoverControl = AccountCutoverControlManager.defaultFetch,
-    currentOwnerID: @escaping () -> String? = { RuntimeOwnerIdentity.currentOwnerId() }
+    currentOwnerID: @escaping () -> String? = { RuntimeOwnerIdentity.currentOwnerId() },
+    waitForBootstrapRetry: @escaping @Sendable () async -> Void = {
+      await NetworkReachability.waitForRetry(seconds: 30)
+    }
   ) {
+    self.waitForBootstrapRetry = waitForBootstrapRetry
     self.fetchControl = fetchControl
     self.currentOwnerID = currentOwnerID
   }
@@ -291,6 +297,17 @@ final class AccountCutoverControlManager: ObservableObject {
             "bootstrap_phase": bootstrapPhase == .ready ? "ready" : "pending",
           ]
         )
+      } else {
+        // Nothing records until the first control lands, and a Mac left in the
+        // background may not be activated for hours.
+        bootstrapRetry?.cancel()
+        bootstrapRetry = Task { [weak self, waitForBootstrapRetry] in
+          await waitForBootstrapRetry()
+          guard !Task.isCancelled, let self, self.boundOwnerID == refreshOwnerID,
+            self.bootstrapPhase == .pending
+          else { return }
+          await self.refresh()
+        }
       }
     }
   }
