@@ -5588,6 +5588,14 @@ class AppLocalizationsHi extends AppLocalizations {
   String get photoLibrary => 'फोटो लाइब्रेरी';
 
   @override
+  String taskAppNotDefault(String appName) {
+    return 'आपकी पसंद सहेज ली गई है, लेकिन $appName को अभी आपके कार्य नहीं मिल रहे हैं।';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'फ़ाइल चुनें';
 
   @override

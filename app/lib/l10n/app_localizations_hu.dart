@@ -5643,6 +5643,14 @@ class AppLocalizationsHu extends AppLocalizations {
   String get photoLibrary => 'Fotótár';
 
   @override
+  String taskAppNotDefault(String appName) {
+    return 'A választásod mentve, de a(z) $appName még nem kapja meg a feladataidat.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Fájl kiválasztása';
 
   @override

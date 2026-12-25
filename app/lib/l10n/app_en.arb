@@ -6821,6 +6821,19 @@
     "@photoLibrary": {
         "description": "Action sheet option to select from photo library"
     },
+    "taskAppNotDefault": "Your choice is saved, but {appName} isn't getting your tasks yet.",
+    "@taskAppNotDefault": {
+        "description": "Error after choosing the list or workspace for a task app (ClickUp, Asana): the choice was saved, but making the app the one that receives tasks failed. Shown with a Try Again button.",
+        "placeholders": {
+            "appName": {
+                "type": "String"
+            }
+        }
+    },
+    "chooseAList": "Choose a list",
+    "@chooseAList": {
+        "description": "Button on a connected task app that cannot receive tasks until the person picks where they go"
+    },
     "chooseFile": "Choose File",
     "@chooseFile": {
         "description": "Action sheet option to choose a file"

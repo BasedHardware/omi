@@ -6678,6 +6678,8 @@
     "@photoLibrary": {
         "description": "Action sheet option to select from photo library"
     },
+    "taskAppNotDefault": "Vaša izbira je shranjena, vendar {appName} še ne prejema vaših opravil.",
+    "chooseAList": "Choose a list",
     "chooseFile": "Izberite datoteko",
     "@chooseFile": {
         "description": "Action sheet option to choose a file"

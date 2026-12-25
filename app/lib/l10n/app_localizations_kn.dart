@@ -5635,6 +5635,14 @@ class AppLocalizationsKn extends AppLocalizations {
   String get photoLibrary => 'ಛಾಯಾ ಲೈಬ್ರೇರಿ';
 
   @override
+  String taskAppNotDefault(String appName) {
+    return 'ನಿಮ್ಮ ಆಯ್ಕೆಯನ್ನು ಉಳಿಸಲಾಗಿದೆ, ಆದರೆ $appName ಇನ್ನೂ ನಿಮ್ಮ ಕಾರ್ಯಗಳನ್ನು ಪಡೆಯುತ್ತಿಲ್ಲ.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'ಫೈಲ್ ಆರಿಸಿ';
 
   @override

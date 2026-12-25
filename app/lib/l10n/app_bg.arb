@@ -1732,6 +1732,8 @@
     "noChatAppsEnabled": "Няма активирани чат приложения.\nДокоснете \"Активиране на приложения\" за добавяне.",
     "disable": "Деактивирай",
     "photoLibrary": "Фотогалерия",
+    "taskAppNotDefault": "Изборът ви е запазен, но {appName} все още не получава задачите ви.",
+    "chooseAList": "Choose a list",
     "chooseFile": "Избери файл",
     "connectAiAssistantsToYourData": "Свържи AI асистенти към твоите данни",
     "oAuth": "OAuth",

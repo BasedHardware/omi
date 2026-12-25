@@ -1732,6 +1732,8 @@
     "noChatAppsEnabled": "Vestlusrakendusi pole lubatud.\nPuudutage rakenduste lisamiseks \"Luba rakendused\".",
     "disable": "Keela",
     "photoLibrary": "Fotokogu",
+    "taskAppNotDefault": "Sinu valik on salvestatud, kuid {appName} ei saa veel sinu ülesandeid.",
+    "chooseAList": "Choose a list",
     "chooseFile": "Vali fail",
     "connectAiAssistantsToYourData": "Ühendage AI-assistendid oma andmetega",
     "oAuth": "OAuth",

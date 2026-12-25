@@ -1732,6 +1732,8 @@
     "noChatAppsEnabled": "Nicio aplicație de chat activată.\nApasă pe \"Activează aplicații\" pentru a adăuga.",
     "disable": "Dezactivează",
     "photoLibrary": "Bibliotecă foto",
+    "taskAppNotDefault": "Alegerea ta este salvată, dar {appName} nu primește încă sarcinile tale.",
+    "chooseAList": "Choose a list",
     "chooseFile": "Alege fișier",
     "connectAiAssistantsToYourData": "Conectează asistenții AI la datele tale",
     "oAuth": "OAuth",

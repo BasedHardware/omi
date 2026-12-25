@@ -1732,6 +1732,8 @@
     "noChatAppsEnabled": "Aucune application de chat activée.\nAppuyez sur \"Activer les applications\" pour en ajouter.",
     "disable": "Désactiver",
     "photoLibrary": "Photothèque",
+    "taskAppNotDefault": "Votre choix est enregistré, mais {appName} ne reçoit pas encore vos tâches.",
+    "chooseAList": "Choose a list",
     "chooseFile": "Choisir un fichier",
     "connectAiAssistantsToYourData": "Connectez des assistants IA à vos données",
     "oAuth": "OAuth",

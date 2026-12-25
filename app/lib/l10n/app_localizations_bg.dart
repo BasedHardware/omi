@@ -5631,6 +5631,14 @@ class AppLocalizationsBg extends AppLocalizations {
   String get photoLibrary => 'Фотогалерия';
 
   @override
+  String taskAppNotDefault(String appName) {
+    return 'Изборът ви е запазен, но $appName все още не получава задачите ви.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Избери файл';
 
   @override

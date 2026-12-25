@@ -1732,6 +1732,8 @@
     "noChatAppsEnabled": "Чат-приложения не включены.\nНажмите \"Включить приложения\", чтобы добавить.",
     "disable": "Отключить",
     "photoLibrary": "Фотогалерея",
+    "taskAppNotDefault": "Ваш выбор сохранён, но {appName} пока не получает ваши задачи.",
+    "chooseAList": "Choose a list",
     "chooseFile": "Выбрать файл",
     "connectAiAssistantsToYourData": "Подключите ИИ-ассистентов к вашим данным",
     "oAuth": "OAuth",

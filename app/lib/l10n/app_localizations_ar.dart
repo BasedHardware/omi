@@ -5570,6 +5570,14 @@ class AppLocalizationsAr extends AppLocalizations {
   String get photoLibrary => 'مكتبة الصور';
 
   @override
+  String taskAppNotDefault(String appName) {
+    return 'تم حفظ اختيارك، لكن $appName لا يستقبل مهامك بعد.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'اختر ملف';
 
   @override

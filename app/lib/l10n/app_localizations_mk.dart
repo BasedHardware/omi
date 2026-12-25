@@ -5637,6 +5637,14 @@ class AppLocalizationsMk extends AppLocalizations {
   String get photoLibrary => 'Библиотека на фотографии';
 
   @override
+  String taskAppNotDefault(String appName) {
+    return 'Вашиот избор е зачуван, но $appName сè уште не ги добива вашите задачи.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Избери датотека';
 
   @override

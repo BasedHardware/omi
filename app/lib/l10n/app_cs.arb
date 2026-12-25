@@ -1732,6 +1732,8 @@
     "noChatAppsEnabled": "Žádné chat aplikace nejsou povoleny.\nKlepněte na \"Povolit aplikace\" pro přidání.",
     "disable": "Zakázat",
     "photoLibrary": "Knihovna fotek",
+    "taskAppNotDefault": "Vaše volba je uložená, ale {appName} zatím nedostává vaše úkoly.",
+    "chooseAList": "Choose a list",
     "chooseFile": "Vybrat soubor",
     "connectAiAssistantsToYourData": "Připojte AI asistenty k vašim datům",
     "oAuth": "OAuth",

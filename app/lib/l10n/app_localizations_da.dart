@@ -5599,6 +5599,14 @@ class AppLocalizationsDa extends AppLocalizations {
   String get photoLibrary => 'Billedbibliotek';
 
   @override
+  String taskAppNotDefault(String appName) {
+    return 'Dit valg er gemt, men $appName modtager ikke dine opgaver endnu.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Vælg fil';
 
   @override

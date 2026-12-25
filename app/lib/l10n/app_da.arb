@@ -1732,6 +1732,8 @@
     "noChatAppsEnabled": "Ingen chat apps aktiveret.\nTryk på \"Aktiver apps\" for at tilføje.",
     "disable": "Deaktiver",
     "photoLibrary": "Billedbibliotek",
+    "taskAppNotDefault": "Dit valg er gemt, men {appName} modtager ikke dine opgaver endnu.",
+    "chooseAList": "Choose a list",
     "chooseFile": "Vælg fil",
     "connectAiAssistantsToYourData": "Forbind AI-assistenter til dine data",
     "oAuth": "OAuth",

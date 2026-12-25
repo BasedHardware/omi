@@ -1732,6 +1732,8 @@
     "noChatAppsEnabled": "Nav iespējotas tērzēšanas lietotnes.\nPieskarieties \"Iespējot lietotnes\", lai pievienotu.",
     "disable": "Atspējot",
     "photoLibrary": "Fotoattēlu bibliotēka",
+    "taskAppNotDefault": "Jūsu izvēle ir saglabāta, bet {appName} vēl nesaņem jūsu uzdevumus.",
+    "chooseAList": "Choose a list",
     "chooseFile": "Izvēlēties failu",
     "connectAiAssistantsToYourData": "Savienojiet AI asistentus ar saviem datiem",
     "oAuth": "OAuth",

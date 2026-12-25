@@ -1732,6 +1732,8 @@
     "noChatAppsEnabled": "ไม่มีแอปแชทที่เปิดใช้งาน\nแตะ \"เปิดใช้งานแอป\" เพื่อเพิ่ม",
     "disable": "ปิดใช้งาน",
     "photoLibrary": "คลังภาพ",
+    "taskAppNotDefault": "บันทึกตัวเลือกของคุณแล้ว แต่ {appName} ยังไม่ได้รับงานของคุณ",
+    "chooseAList": "Choose a list",
     "chooseFile": "เลือกไฟล์",
     "connectAiAssistantsToYourData": "เชื่อมต่อผู้ช่วย AI กับข้อมูลของคุณ",
     "oAuth": "OAuth",

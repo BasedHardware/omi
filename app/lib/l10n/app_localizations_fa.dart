@@ -5611,6 +5611,14 @@ class AppLocalizationsFa extends AppLocalizations {
   String get photoLibrary => 'کتابخانه عکس';
 
   @override
+  String taskAppNotDefault(String appName) {
+    return 'انتخاب شما ذخیره شد، اما $appName هنوز کارهای شما را دریافت نمی‌کند.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'انتخاب فایل';
 
   @override

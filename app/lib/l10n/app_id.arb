@@ -1732,6 +1732,8 @@
     "noChatAppsEnabled": "Tidak ada aplikasi obrolan yang diaktifkan.\nKetuk \"Aktifkan Aplikasi\" untuk menambahkan.",
     "disable": "Nonaktifkan",
     "photoLibrary": "Galeri Foto",
+    "taskAppNotDefault": "Pilihan Anda tersimpan, tetapi {appName} belum menerima tugas Anda.",
+    "chooseAList": "Choose a list",
     "chooseFile": "Pilih File",
     "connectAiAssistantsToYourData": "Hubungkan asisten AI ke data Anda",
     "oAuth": "OAuth",

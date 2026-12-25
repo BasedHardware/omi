@@ -5625,6 +5625,14 @@ class AppLocalizationsNl extends AppLocalizations {
   String get photoLibrary => 'Fotobibliotheek';
 
   @override
+  String taskAppNotDefault(String appName) {
+    return 'Je keuze is opgeslagen, maar $appName ontvangt je taken nog niet.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Bestand kiezen';
 
   @override

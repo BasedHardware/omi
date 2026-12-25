@@ -1732,6 +1732,8 @@
     "noChatAppsEnabled": "Nincs engedélyezett chat alkalmazás.\nKoppintson az \"Alkalmazások engedélyezése\" gombra a hozzáadáshoz.",
     "disable": "Letiltás",
     "photoLibrary": "Fotótár",
+    "taskAppNotDefault": "A választásod mentve, de a(z) {appName} még nem kapja meg a feladataidat.",
+    "chooseAList": "Choose a list",
     "chooseFile": "Fájl kiválasztása",
     "connectAiAssistantsToYourData": "AI asszisztensek csatlakoztatása az adataidhoz",
     "oAuth": "OAuth",

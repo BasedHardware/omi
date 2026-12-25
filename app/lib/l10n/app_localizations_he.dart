@@ -5569,6 +5569,14 @@ class AppLocalizationsHe extends AppLocalizations {
   String get photoLibrary => 'ספריית תמונות';
 
   @override
+  String taskAppNotDefault(String appName) {
+    return 'הבחירה שלך נשמרה, אבל $appName עדיין לא מקבל את המשימות שלך.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'בחר קובץ';
 
   @override

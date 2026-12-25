@@ -746,6 +746,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'checkingRecording',
     'checkoutExistingSubscription',
     'checksForAudioFiles',
+    'chooseAList',
     'chooseAnyFileType',
     'chooseFile',
     'chooseFromGallery',
@@ -5176,6 +5177,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'syncStepUploadingAmount': ['done', 'total'],
     'tagOtherSegmentsFromSpeaker': ['selected', 'total'],
     'tagSpeaker': ['speakerId'],
+    'taskAppNotDefault': ['appName'],
     'taskDueDate': ['date'],
     'taskProjectAuto': ['name'],
     'tasksDeleteSelected': ['count'],
@@ -8323,6 +8325,9 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get checksForAudioFiles =>
       RemoteCopy.active?.text('checksForAudioFiles', localeName) ?? super.checksForAudioFiles;
+
+  @override
+  String get chooseAList => RemoteCopy.active?.text('chooseAList', localeName) ?? super.chooseAList;
 
   @override
   String get chooseAnyFileType => RemoteCopy.active?.text('chooseAnyFileType', localeName) ?? super.chooseAnyFileType;
@@ -22187,6 +22192,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get taskAddedToTasks => RemoteCopy.active?.text('taskAddedToTasks', localeName) ?? super.taskAddedToTasks;
+
+  @override
+  String taskAppNotDefault(String appName) =>
+      RemoteCopy.active?.format('taskAppNotDefault', localeName, [appName]) ?? super.taskAppNotDefault(appName);
 
   @override
   String taskDueDate(String date) =>

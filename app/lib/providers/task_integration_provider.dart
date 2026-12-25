@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:omi/services/integrations/connection_read.dart';
 
 import 'package:omi/backend/http/api/task_integrations.dart';
+import 'package:omi/pages/settings/connection_row.dart';
 import 'package:omi/pages/settings/task_integrations_page.dart';
 import 'package:omi/services/integrations/apple_reminders_service.dart';
 import 'package:omi/services/integrations/asana_service.dart';
@@ -16,6 +17,7 @@ import 'package:omi/utils/platform/platform_service.dart';
 class TaskIntegrationProvider extends ChangeNotifier {
   final Future<bool> Function(String appKey) _setDefaultTaskIntegration;
   final Future<TaskIntegrationsResponse?> Function() _fetchStatus;
+  final Future<bool> Function(String appKey, Map<String, dynamic> details) _saveDetails;
   final bool _supportsAppleReminders;
   final Future<bool> Function() _readApplePermission;
   final Duration statusTimeout;
@@ -35,11 +37,13 @@ class TaskIntegrationProvider extends ChangeNotifier {
   TaskIntegrationProvider({
     Future<bool> Function(String appKey)? setDefaultTaskIntegrationFn,
     Future<TaskIntegrationsResponse?> Function()? fetchStatus,
+    Future<bool> Function(String appKey, Map<String, dynamic> details)? saveDetails,
     bool? supportsAppleReminders,
     Future<bool> Function()? readApplePermission,
     this.statusTimeout = const Duration(seconds: 45),
   })  : _setDefaultTaskIntegration = setDefaultTaskIntegrationFn ?? setDefaultTaskIntegration,
         _fetchStatus = fetchStatus ?? getTaskIntegrations,
+        _saveDetails = saveDetails ?? saveTaskIntegration,
         _supportsAppleReminders = supportsAppleReminders ?? PlatformService.isApple,
         _readApplePermission = readApplePermission ?? (() => AppleRemindersService().hasPermission()),
         _selectedApp = (supportsAppleReminders ?? PlatformService.isApple)
@@ -106,14 +110,12 @@ class TaskIntegrationProvider extends ChangeNotifier {
       );
       AsanaService().setAuthenticated(
         _connectionDetails['asana']?['connected'] == true,
-        userGid: _connectionDetails['asana']?['user_gid'],
       );
       GoogleTasksService().setAuthenticated(
         _connectionDetails['google_tasks']?['connected'] == true,
       );
       ClickUpService().setAuthenticated(
         _connectionDetails['clickup']?['connected'] == true,
-        userId: _connectionDetails['clickup']?['user_id'],
       );
 
       // Resolving a cloud export needs the server's saved destination, not
@@ -159,6 +161,11 @@ class TaskIntegrationProvider extends ChangeNotifier {
   Future<void> _defaultWrites = Future.value();
   int _defaultChoice = 0;
 
+  /// The app whose list is saved while making it the default failed. Cleared once any default is
+  /// chosen, so a later save tries again instead of leaving it connected with no tasks sent.
+  TaskIntegrationApp? _owedDefault;
+  bool owesDefault(TaskIntegrationApp app) => _owedDefault == app;
+
   /// Set default app and save to backend.
   ///
   /// Only publishes the selection after the server accepts it so local state
@@ -168,6 +175,7 @@ class TaskIntegrationProvider extends ChangeNotifier {
   Future<bool> setSelectedApp(TaskIntegrationApp app) async {
     final generation = _sessionGeneration;
     final choice = ++_defaultChoice;
+    if (_owedDefault != app) _owedDefault = null;
     final previous = _defaultWrites;
     final written = Completer<void>();
     _defaultWrites = written.future;
@@ -189,6 +197,7 @@ class TaskIntegrationProvider extends ChangeNotifier {
       _inFlightLoad = null;
       _isLoading = false;
       _selectedApp = app;
+      _owedDefault = null;
       _hasConfirmedDefault = true;
       notifyListeners();
       return true;
@@ -241,7 +250,7 @@ class TaskIntegrationProvider extends ChangeNotifier {
   Future<bool> saveConnectionDetails(String appKey, Map<String, dynamic> details) async {
     final generation = _sessionGeneration;
     try {
-      final success = await saveTaskIntegration(appKey, details);
+      final success = await _saveDetails(appKey, details);
       if (generation != _sessionGeneration) return false;
       if (success) {
         _connectionDetails[appKey] = details;
@@ -255,6 +264,18 @@ class TaskIntegrationProvider extends ChangeNotifier {
     }
   }
 
+  /// Saves where an app's tasks go; true once the server has it. The first choice finishes
+  /// connecting the app, so it also becomes the default: [owesDefault] says when that part failed.
+  Future<bool> saveDestination(TaskIntegrationApp app, Map<String, dynamic> destination) async {
+    final finishing = statusOf(app) != ConnectionStatus.connected || owesDefault(app);
+    final saved = await saveConnectionDetails(app.key, {...?getConnectionDetails(app.key), ...destination});
+    if (saved && finishing) {
+      _owedDefault = app;
+      await setSelectedApp(app);
+    }
+    return saved;
+  }
+
   /// Delete connection details from backend
   Future<bool> deleteConnection(String appKey) async {
     final generation = _sessionGeneration;
@@ -263,6 +284,7 @@ class TaskIntegrationProvider extends ChangeNotifier {
       if (generation != _sessionGeneration) return false;
       if (success) {
         _connectionDetails.remove(appKey);
+        if (_owedDefault?.key == appKey) _owedDefault = null;
         notifyListeners();
         return true;
       }
@@ -273,23 +295,28 @@ class TaskIntegrationProvider extends ChangeNotifier {
     }
   }
 
-  /// Check if an app is connected/authenticated
-  bool isAppConnected(TaskIntegrationApp app) {
-    switch (app) {
-      case TaskIntegrationApp.appleReminders:
-        return _appleRemindersPermission;
-      case TaskIntegrationApp.todoist:
-        return TodoistService().isAuthenticated;
-      case TaskIntegrationApp.asana:
-        return AsanaService().isAuthenticated && _connectionDetails.containsKey(app.key);
-      case TaskIntegrationApp.googleTasks:
-        return GoogleTasksService().isAuthenticated && _connectionDetails.containsKey(app.key);
-      case TaskIntegrationApp.clickup:
-        return ClickUpService().isAuthenticated && _connectionDetails.containsKey(app.key);
-      default:
-        return false;
+  /// Whether tasks can reach [app] right now. The server keeps an app it can no longer sign in to
+  /// as `connected: false`; one that was never connected has no entry.
+  ConnectionStatus statusOf(TaskIntegrationApp app) {
+    final details = _connectionDetails[app.key];
+    if (app == TaskIntegrationApp.appleReminders && _appleRemindersPermission) return ConnectionStatus.connected;
+    if (details is! Map) return ConnectionStatus.notConnected;
+    if (app == TaskIntegrationApp.appleReminders) {
+      return details['connected'] == true ? ConnectionStatus.reconnect : ConnectionStatus.notConnected;
     }
+    if (details['connected'] != true) return ConnectionStatus.reconnect;
+    // An older server leaves these ids out; only an explicit null says nothing is chosen.
+    bool unset(String id) => details.containsKey(id) && details[id] == null;
+    return switch (app) {
+      TaskIntegrationApp.asana when unset('workspace_gid') => ConnectionStatus.chooseList,
+      TaskIntegrationApp.clickup when unset('list_id') => ConnectionStatus.chooseList,
+      // Signing in is what picks the Google Tasks list.
+      TaskIntegrationApp.googleTasks when unset('default_list_id') => ConnectionStatus.reconnect,
+      _ => ConnectionStatus.connected,
+    };
   }
+
+  bool isAppConnected(TaskIntegrationApp app) => statusOf(app) == ConnectionStatus.connected;
 
   Future<void> updateAppleRemindersPermission({bool? granted}) async {
     final generation = _sessionGeneration;
@@ -312,9 +339,7 @@ class TaskIntegrationProvider extends ChangeNotifier {
   }
 
   /// Trigger a refresh (called after OAuth completes)
-  void refresh() {
-    loadFromBackend();
-  }
+  Future<void> refresh() => loadFromBackend(forceRefresh: true);
 
   void clearUserData() {
     _sessionGeneration++;
@@ -327,6 +352,7 @@ class TaskIntegrationProvider extends ChangeNotifier {
     _hasLoadError = false;
     _selectedApp = _supportsAppleReminders ? TaskIntegrationApp.appleReminders : TaskIntegrationApp.googleTasks;
     _hasConfirmedDefault = false;
+    _owedDefault = null;
     _connectionDetails = {};
     _isLoading = false;
     _hasLoaded = false;

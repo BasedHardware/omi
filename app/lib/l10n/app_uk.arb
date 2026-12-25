@@ -1732,6 +1732,8 @@
     "noChatAppsEnabled": "Чат-застосунки не ввімкнено.\nНатисніть \"Увімкнути застосунки\", щоб додати.",
     "disable": "Вимкнути",
     "photoLibrary": "Бібліотека фото",
+    "taskAppNotDefault": "Ваш вибір збережено, але {appName} поки не отримує ваші завдання.",
+    "chooseAList": "Choose a list",
     "chooseFile": "Обрати файл",
     "connectAiAssistantsToYourData": "Підключіть AI асистентів до ваших даних",
     "oAuth": "OAuth",

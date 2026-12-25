@@ -5659,6 +5659,14 @@ class AppLocalizationsTl extends AppLocalizations {
   String get photoLibrary => 'Photo Library';
 
   @override
+  String taskAppNotDefault(String appName) {
+    return 'Na-save ang iyong pinili, pero hindi pa natatanggap ng $appName ang iyong mga gawain.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Pumili ng File';
 
   @override

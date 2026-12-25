@@ -1732,6 +1732,8 @@
     "noChatAppsEnabled": "لا توجد تطبيقات دردشة مفعلة.\nاضغط على \"تمكين التطبيقات\" لإضافة بعضها.",
     "disable": "تعطيل",
     "photoLibrary": "مكتبة الصور",
+    "taskAppNotDefault": "تم حفظ اختيارك، لكن {appName} لا يستقبل مهامك بعد.",
+    "chooseAList": "Choose a list",
     "chooseFile": "اختر ملف",
     "connectAiAssistantsToYourData": "ربط مساعدي الذكاء الاصطناعي ببياناتك",
     "oAuth": "OAuth",

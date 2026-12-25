@@ -6678,6 +6678,8 @@
     "@photoLibrary": {
         "description": "Action sheet option to select from photo library"
     },
+    "taskAppNotDefault": "Na-save ang iyong pinili, pero hindi pa natatanggap ng {appName} ang iyong mga gawain.",
+    "chooseAList": "Choose a list",
     "chooseFile": "Pumili ng File",
     "@chooseFile": {
         "description": "Action sheet option to choose a file"

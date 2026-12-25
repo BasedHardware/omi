@@ -5620,6 +5620,14 @@ class AppLocalizationsUr extends AppLocalizations {
   String get photoLibrary => 'فوٹو لائبریری';
 
   @override
+  String taskAppNotDefault(String appName) {
+    return 'آپ کا انتخاب محفوظ ہو گیا ہے، لیکن $appName کو ابھی آپ کے کام نہیں مل رہے۔';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'فائل منتخب کریں';
 
   @override
