@@ -38,11 +38,11 @@ permissions:
 
 concurrency:
   # PRs cancel their own older runs. A manual run on a branch shares the group
-  # of that branch's own PR, so a push or a second dispatch cancels it
-  # (SCA-9202). Scheduled, merge-queue, nightly and manual main runs keep
-  # per-run groups.
-  group: backend-hermetic-e2e-${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository && format('branch-{0}', github.head_ref) || format('pr-{0}', github.event.pull_request.number)) || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && format('branch-{0}', github.ref_name)) || format('run-{0}', github.run_id) }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && inputs.nightly_main_sha == '') }}
+  # of that branch's main-targeting PR, so a push cancels it while a manual
+  # dispatch can never cancel an in-progress PR run (SCA-9202). Scheduled,
+  # merge-queue, nightly and manual main runs keep per-run groups.
+  group: backend-hermetic-e2e-${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && format('branch-{0}', github.head_ref) || format('pr-{0}', github.event.pull_request.number)) || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && format('branch-{0}', github.ref_name)) || format('run-{0}', github.run_id) }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # Abort a stalled git HTTP transfer instead of hanging. Hosted-runner fetches

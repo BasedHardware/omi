@@ -102,14 +102,16 @@ concurrency:
   # group with cancel-in-progress false: the running suite finishes and only
   # the newest pending main SHA runs next, so a burst of merges no longer
   # queues a full superseded suite for every intermediate SHA. A manual run on
-  # a branch shares the group of that branch's own PR, so a push or a second
-  # dispatch cancels the older run (SCA-9202). Manual runs on main and merge
+  # a non-main branch shares that branch's main-targeting PR group so a push to
+  # the PR cancels the older dispatch immediately (SCA-9202), while
+  # cancel-in-progress stays pull_request-only so a manual dispatch can never
+  # cancel an in-progress PR's required check. Manual runs on main and merge
   # groups keep independent groups: a group is keyed by
   # its exact head SHA and can neither cancel another group nor a main push.
   # Sharing the push group would let a dispatch evict the newest pending push
   # run, and a cancelled push check fails scripts/pre_push_ci_verified.py.
-  group: backend-unit-tests-${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository && format('branch-{0}', github.head_ref) || format('pr-{0}', github.event.pull_request.number)) || (github.event_name == 'merge_group' && format('merge-group-{0}', github.event.merge_group.head_sha)) || (github.event_name == 'push' && github.ref) || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && format('branch-{0}', github.ref_name)) || format('run-{0}', github.run_id) }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && inputs.nightly_main_sha == '') }}
+  group: backend-unit-tests-${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && format('branch-{0}', github.head_ref) || format('pr-{0}', github.event.pull_request.number)) || (github.event_name == 'merge_group' && format('merge-group-{0}', github.event.merge_group.head_sha)) || (github.event_name == 'push' && github.ref) || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && format('branch-{0}', github.ref_name)) || format('run-{0}', github.run_id) }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # Abort a git HTTP transfer that stays under 1 KB/s for 60 s, so actions/checkout
