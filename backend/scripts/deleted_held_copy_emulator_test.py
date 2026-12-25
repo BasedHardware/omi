@@ -34,6 +34,7 @@ from database import (
     cap_hold_redrive as redrive_store,
     conversation_batch_purge_jobs as purge_jobs,
     conversation_tombstones,
+    conversations_v3,
     go_conversation_purge,
     held_copy_deletions,
     legal_holds,
@@ -753,6 +754,67 @@ def source_of_a_manual_merge_deleted_on_a_second_phone(owner):
     assert owner.kept_reason() == 'unknown', owner.kept_reason()
 
 
+def card_deleted_while_a_manual_merge_takes_its_recording(owner):
+    """The merged card holds the interval now, so the copy waits until nothing claims the recording."""
+    start = purge_jobs._now()
+    spans = {name: {'started_at': start, 'finished_at': start + timedelta(minutes=1)} for name in ('source', 'kept')}
+    for order in ('delete first', 'merge first'):
+        claims = [
+            {'conversation_id': card, 'start': span['started_at'], 'end': span['finished_at']}
+            for card, span in spans.items()
+        ]
+        owner.conversation('recording', recording=True, status='completed', claims=claims)
+        for card in (*spans, 'merged'):
+            span = spans.get(card, spans['source'])
+            owner.conversation(card, v3_derived=True, status='completed', v3_recording_ids=['recording'], **span)
+        owner.python_upload('bp_one', ['recording'])
+        path = owner.held('h', job='bp_one')
+        source = owner.user.collection('conversations').document('source')
+        steps = [
+            lambda: conversation_tombstones.accept_deletion(owner.uid, 'source', firestore_client=owner.client),
+            lambda: conversations_v3.transfer_claims(
+                owner.uid,
+                [{'id': 'source', **(source.get().to_dict() or {})}],
+                {'id': 'merged'},
+                firestore_client=owner.client,
+            ),
+        ]
+        for step in steps if order == 'delete first' else reversed(steps):
+            step()
+        go_conversation_purge.delete_document(owner.client, source, owner.uid, 'source', 'merged')
+        owner.delete('source')
+        owner.sweep(slow_pass_arrived=True)
+        owner.assert_kept(path)
+        recording = owner.user.collection('conversations').document('recording')
+        holders = {claim['conversation_id'] for claim in (recording.get().to_dict() or {})['claims']}
+        assert holders == {'merged', 'kept'}, (order, holders)
+        for card in ('merged', 'kept'):
+            owner.delete(card)
+            owner.sweep(slow_pass_arrived=True)
+            owner.assert_kept(path)
+        assert not (recording.get().to_dict() or {})['claims'], order
+        owner.delete('recording')
+        owner.sweep()
+        owner.assert_erased(path)
+        for row in owner.user.collection('deleted_conversations').stream():
+            row.reference.delete()
+
+
+def source_deleted_while_its_manual_merge_runs(owner):
+    """The owner's deletion wins over the merge, which then removes the row."""
+    owner.conversation('gone', status='completed')
+    owner.conversation('joined', external_data={'merge_metadata': {'source_conversation_ids': ['gone', 'two']}})
+    owner.python_upload('bp_one', ['gone'])
+    path = owner.held('h', job='bp_one')
+    conversation_tombstones.accept_deletion(owner.uid, 'gone', firestore_client=owner.client)
+    source = owner.user.collection('conversations').document('gone')
+    assert (source.get().to_dict() or {})['deleted']
+    go_conversation_purge.delete_document(owner.client, source, owner.uid, 'gone', 'joined')
+    owner.delete('gone')
+    owner.sweep()
+    owner.assert_erased(path)
+
+
 def broken_merge_data_does_not_stop_the_purge(owner):
     for index, row in enumerate(({'claims': True}, {'claims': [{'conversation_id': 'a/b'}]}, {'sync_merged_into': 7})):
         name = f'gone-{index}'
@@ -1113,6 +1175,8 @@ CASES = (
     go_copies_that_no_delete_touched,
     source_that_a_merge_removed,
     source_of_a_manual_merge_deleted_on_a_second_phone,
+    card_deleted_while_a_manual_merge_takes_its_recording,
+    source_deleted_while_its_manual_merge_runs,
     broken_merge_data_does_not_stop_the_purge,
     source_of_a_deleted_conversation,
     unreadable_receipt_stays_owed_after_the_last_pass,

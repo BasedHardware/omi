@@ -1118,6 +1118,19 @@
       "source": "Bounded by the parts of one upload, at most 128. Only a purge that erases an upload record with a waiting hold reads them. The busiest hour had 1,641 deletes, and most of their owners hold no copy.",
       "retention": "Adds no rows. The namespace store and its purge own these collections.",
       "reviewed": "2026-12-24"
+    },
+    {
+      "site": "backend/database/held_copy_deletions.py",
+      "expression": "f'{namespace}_intakes'",
+      "collection_pattern": "batch_pipeline_*_intakes",
+      "owner": "backend/listen",
+      "unit": "part of an upload that a manual merge erases for an owner with a held copy",
+      "reads_per_unit_budget": 5,
+      "reads_per_day_budget": 25000,
+      "basis": "planning-bound",
+      "source": "One array_contains query with limit 5 and no fields per erased part. A part belongs to one upload. It runs only for an owner who has a hold row.",
+      "retention": "Adds no rows. The namespace store and its purge own this collection.",
+      "reviewed": "2026-12-25"
     }
   ],
   "exempt": [
