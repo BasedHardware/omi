@@ -150,6 +150,9 @@ class PgSimStore(SimStore):
     def due(self, state: str, now: float, limit: int = 100) -> list[str]:
         return self.pg.due(state, now, limit)
 
+    def due_records(self, now: float, limit: int = 100, *, above: float | None = None) -> list[tuple[str, float]]:
+        return self.pg.due_records(now, limit, above=above)
+
     def due_page(self, state: str, now: float, limit: int = 100, after=None) -> list[tuple[str, Any]]:
         return self.pg.due_page(state, now, limit, after)
 

@@ -193,6 +193,10 @@ the old full-page behavior. Privacy blocking, partial-page waits and
 `RECORD_DRAIN_PRIVACY_DEFER_SECONDS` (default 900) remain independent.
 See [drain pacing](changes/2026-11-14-record-drain-pacing.md).
 
+Within a pass, rows a seal woke (`available_at` 0) are claimed before the
+backlog, for at most half the page. `RECORD_DRAIN_WOKEN_FIRST=off` restores one
+shuffled page. See [woken first](changes/2026-12-24-record-drain-woken-first.md).
+
 [Inventory overflow](changes/2026-12-18-inventory-overflow.md) retries after
 60s, 5m at 10m, daily past 1h. `RECORD_DRAIN_INVENTORY_BACKOFF=off` restores
 60s; rows already deferred stay 24h unless `available_at` resets. Compare [admission retries](changes/2026-12-11-audio-discovery-admission.md)

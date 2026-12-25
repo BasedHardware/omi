@@ -16,7 +16,6 @@ import json
 import logging
 import math
 import os
-import random
 import threading
 import time
 
@@ -91,6 +90,7 @@ from utils.batch_pipeline.source_audio import (
     validate_reference,
     batch_timing_store,
 )
+from utils.batch_pipeline.record_drain_page import select_records
 from utils.batch_pipeline.record_barrier import precheck_fragment_tail, validate_record_tail
 from utils.batch_pipeline.record_wal_source import attest
 from utils.batch_pipeline.record_language import authorize_record_language, prove_manifest
@@ -1451,10 +1451,9 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
             await drain_one(segment)
 
     try:
-        segments = await run_blocking(db_executor, store.due, 'record_pending', time.time(), batch_size)
         # Every replica selects the same oldest page; a per-replica order plus
         # the per-row lease keeps replicas from admitting the same rows at once.
-        random.shuffle(segments)
+        segments = await run_blocking(db_executor, select_records, store, time.time(), batch_size)
         remaining = iter(segments)
         # Join every worker even on failure; a retry must not overlap unfinished
         # work from this pass. Across replicas the existing intake/partial CAS

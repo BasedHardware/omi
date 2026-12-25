@@ -561,6 +561,13 @@ def entries():
             body_digest='6082abc15cee6736e23fa3554fbaa74ce65f751082a884e67416eda0757bc5ea',
         ),
         CoveredByEntry(
+            'database.batch_pipeline_store.FirestoreStore.due_records',
+            covered_by=('database.batch_pipeline_store.due_records',),
+            reason='promotes parked recoveries through the guarded scan, then delegates its arguments to the named query builder',
+            expect_observed=False,
+            body_digest='7e2e2ce79eb79b8b81b18de6231d08abc3cc871a43d6ef2a107f2bfeebf289e0',
+        ),
+        CoveredByEntry(
             'database.batch_pipeline_store.FirestoreStore.oldest',
             covered_by=('database.batch_pipeline_store.oldest',),
             reason='thin store adapter delegates unchanged query arguments to the named query builder',
@@ -800,6 +807,11 @@ def entries():
                 'limit': [1, 100, 500, 999],
                 'promote_recoveries': [False, True],
             },
+            neutrals={'now': (1.0, 'timestamp operand only')},
+        ),
+        DriverEntry(
+            'database.batch_pipeline_store.due_records',
+            domains={'namespace': namespaces, 'limit': [1, 100, 500, 999], 'above': [None, 0]},
             neutrals={'now': (1.0, 'timestamp operand only')},
         ),
         DriverEntry(

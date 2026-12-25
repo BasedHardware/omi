@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import io
 import json
+import random
 import wave
 from unittest.mock import AsyncMock, Mock, call
 
@@ -15,7 +16,8 @@ import pytest
 
 from config.batch_pipeline import live_record_enabled_for
 from database.batch_pipeline_intake import AdmissionDisabled, admit
-from database.batch_pipeline_store import due
+from database.batch_pipeline_store import FirestoreStore, due
+from database.jobstore.codec import canonical
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
 from utils.batch_pipeline.live import record_identity, register_recording
@@ -35,7 +37,7 @@ async def test_drain_bounds_concurrency_and_passes_slow_partial(monkeypatch, cap
 
     monkeypatch.setenv('RECORD_DRAIN_CONCURRENCY', '4')
     # This fixture deliberately starts the blocking partial in the first group.
-    monkeypatch.setattr(live.random, 'shuffle', lambda segments: None)
+    monkeypatch.setattr(random, 'shuffle', lambda segments: None)
     store = MemoryStore()
     for i in range(10):
         store.rows['jobs', str(i)] = {
@@ -93,7 +95,7 @@ async def test_drain_shuffles_selected_page_before_admission(monkeypatch):
 
     monkeypatch.setenv('RECORD_DRAIN_BATCH', '3')
     monkeypatch.setenv('RECORD_DRAIN_CONCURRENCY', '1')
-    monkeypatch.setattr(live.random, 'shuffle', lambda segments: segments.reverse())
+    monkeypatch.setattr(random, 'shuffle', lambda segments: segments.reverse())
     # Paging/shuffle test: no-op admissions; pacing is covered in test_record_drain_pacing.
     monkeypatch.setenv('RECORD_DRAIN_IDLE_WITHOUT_PROGRESS', 'off')
     store = MemoryStore()
@@ -120,7 +122,7 @@ async def test_drain_joins_workers_before_propagating_store_failure(monkeypatch,
     from utils.batch_pipeline import live
 
     monkeypatch.setenv('RECORD_DRAIN_CONCURRENCY', '2')
-    monkeypatch.setattr(live.random, 'shuffle', lambda segments: segments.reverse() if reverse else None)
+    monkeypatch.setattr(random, 'shuffle', lambda segments: segments.reverse() if reverse else None)
     store = MemoryStore()
     store.rows['jobs', 'bad'] = {'owner_id': 'synthetic-bad', 'state': 'record_pending', 'available_at': 0}
     store.rows['jobs', 'slow'] = {'owner_id': 'synthetic-slow', 'state': 'record_pending', 'available_at': 0}
@@ -173,7 +175,7 @@ async def test_drain_emits_one_identifier_free_pass_on_query_failure(monkeypatch
         raise RuntimeError('synthetic-private-message')
 
     store = MemoryStore()
-    monkeypatch.setattr(store, 'due', unavailable)
+    monkeypatch.setattr(store, 'due_records', unavailable)
     with caplog.at_level('INFO', logger=live.__name__), pytest.raises(RuntimeError):
         await live.drain_recordings(store)
     assert len(caplog.records) == 1
@@ -226,6 +228,28 @@ def test_due_record_page_keeps_available_at_order_and_accepts_larger_batch(state
     assert query.stream.call_count == len(states)
 
 
+@pytest.mark.parametrize(
+    'above,reads', [(None, ['record_recovery_waiting', 'record_pending']), (0, ['record_pending'])]
+)
+def test_due_records_keeps_the_page_bounds_and_promotes_only_on_the_first_read(monkeypatch, above, reads):
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    query = Mock()
+    for step in ('collection', 'where', 'order_by', 'limit'):
+        getattr(query, step).return_value = query
+    row = Mock(id='synthetic')
+    row.to_dict.return_value = {'available_at': 0}
+    query.stream.side_effect = [[]] * (len(reads) - 1) + [[row]]
+    store = FirestoreStore('batch_pipeline_dev', firestore_client=query)
+    # Firestore keeps the seal's int 0; the Postgres column answers 0.0. Parity compares their encodings.
+    assert canonical(store.due_records(1000, 999, above=above)) == canonical([('synthetic', 0.0)])
+    states = [request.args[2] for request in query.where.call_args_list if request.args[0] == 'state']
+    assert states == reads
+    assert (call('available_at', '>', 0) in query.where.call_args_list) is (above == 0)
+    assert query.where.call_args == call('available_at', '<=', 1000)
+    assert query.order_by.call_args == call('available_at')
+    assert query.limit.call_args == call(500)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize('count,full', [(2, True), (1, False), (0, False)])
 async def test_record_drain_uses_configured_page_and_reports_full(monkeypatch, count, full):
@@ -238,19 +262,19 @@ async def test_record_drain_uses_configured_page_and_reports_full(monkeypatch, c
     for i in range(count):
         store.rows['jobs', str(i)] = {'owner_id': f'synthetic-{i}', 'state': 'record_pending', 'available_at': 0}
     calls = []
-    original_due = store.due
+    original_due = store.due_records
 
-    def due(state, now, limit):
-        calls.append((state, limit))
-        return original_due(state, now, limit)
+    def due_records(now, limit, *, above=None):
+        calls.append((limit, above))
+        return original_due(now, limit, above=above)
 
     async def no_admission(*args):
         return None
 
-    monkeypatch.setattr(store, 'due', due)
+    monkeypatch.setattr(store, 'due_records', due_records)
     monkeypatch.setattr(live, 'admit_recording', no_admission)
     assert await live.drain_recordings(store) is full
-    assert calls == [('record_pending', 2)]
+    assert calls == [(2, None)] + [(1, 0)] * full
     assert store.due('record_pending', live.time.time(), 100) == []
 
 
@@ -1273,7 +1297,7 @@ async def test_privacy_fenced_claim_does_not_stop_the_worker(monkeypatch):
 
     monkeypatch.setenv('RECORD_DRAIN_CONCURRENCY', '1')
     monkeypatch.setenv('RECORD_DRAIN_BATCH', '2')
-    monkeypatch.setattr(live.random, 'shuffle', lambda segments: segments.sort())
+    monkeypatch.setattr(random, 'shuffle', lambda segments: segments.sort())
     store = MemoryStore()
     for segment in ('a-fenced', 'b-ok'):
         store.rows['jobs', segment] = {
