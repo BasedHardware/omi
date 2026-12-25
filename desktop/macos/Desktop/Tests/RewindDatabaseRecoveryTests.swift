@@ -152,6 +152,45 @@ final class RewindDatabaseRecoveryTests: XCTestCase {
     XCTAssertEqual(migrated.chunks, ["Videos/chunk-0.mp4", "Videos/chunk-1.mp4", "Videos/chunk-2.mp4"])
   }
 
+  func testFallbackKeepsUnsentRecordingsTasksAndMemories() async throws {
+    let ownerID = "rewind-recovery-\(UUID().uuidString)"
+    let corrupted = scratch.appendingPathComponent("corrupted.db").path
+    let recovered = scratch.appendingPathComponent("recovered.db").path
+    try writeFullyMigratedDatabase(at: corrupted, ownerID: ownerID, screenshots: 2)
+    let source = try DatabaseQueue(path: corrupted)
+    let now = Date(timeIntervalSince1970: 1_700_000_000)
+    try await source.write { db in
+      let session = try TranscriptionSessionRecord(startedAt: now, source: "desktop").inserted(db)
+      try db.execute(
+        sql: """
+          INSERT INTO transcription_segments (sessionId, speaker, text, startTime, endTime, segmentOrder, createdAt)
+          VALUES (?, 0, 'unsent words', 0, 1, 0, ?)
+          """, arguments: [session.id, now])
+      _ = try ActionItemRecord(description: "Unsent task", screenshotId: 2).inserted(db)
+      _ = try MemoryRecord(content: "Unsent memory").inserted(db)
+    }
+    try source.close()
+
+    _ = await RewindDatabase.rebuildScreenshotsFromCorruptedDatabase(
+      at: corrupted, into: recovered, ownerID: ownerID)
+    let records = RewindDatabase.salvageUserRecords(from: corrupted, into: recovered, ownerID: ownerID)
+
+    XCTAssertEqual(records, 4)
+    XCTAssertTrue(try migrateToCompletion(recovered, ownerID: ownerID).completed)
+    let queue = try DatabaseQueue(path: recovered)
+    defer { try? queue.close() }
+    try await queue.read { db in
+      XCTAssertEqual(
+        try String.fetchAll(
+          db,
+          sql: "SELECT text FROM transcription_segments JOIN transcription_sessions s ON s.id = sessionId"),
+        ["unsent words"])
+      XCTAssertEqual(try ActionItemRecord.fetchAll(db).map(\.description), ["Unsent task"])
+      XCTAssertEqual(try MemoryRecord.fetchAll(db).map(\.content), ["Unsent memory"])
+      XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM screenshots"), 2)
+    }
+  }
+
   // MARK: - End to end
 
   /// A corrupted `omi.db` whose `.recover` dump is far larger than a pipe buffer: the open

@@ -893,7 +893,7 @@ actor RewindDatabase {
 
   /// Rebuild a usable database at `recoveredPath` from the corrupted file moved aside to
   /// `corruptedPath`: first with a bounded `sqlite3 .recover`, then, if that fails, by
-  /// copying the screenshots table directly.
+  /// copying screenshots, recordings, tasks and memories directly.
   private func attemptDataRecovery(from corruptedPath: String?, to recoveredPath: String) async -> DataRecoveryResult {
     Self.removeDatabaseFiles(at: recoveredPath)
     guard let corruptedPath else {
@@ -925,10 +925,11 @@ actor RewindDatabase {
     Self.removeDatabaseFiles(at: recoveredPath)
     let salvaged = await Self.rebuildScreenshotsFromCorruptedDatabase(
       at: corruptedPath, into: recoveredPath, ownerID: ownerID)
-    guard salvaged > 0 else {
+    let records = Self.salvageUserRecords(from: corruptedPath, into: recoveredPath, ownerID: ownerID)
+    guard salvaged > 0 || records > 0 else {
       return DataRecoveryResult(screenshotCount: nil, method: "fresh_db", failureReason: failureReason)
     }
-    log("RewindDatabase: Salvaged \(salvaged) screenshot records from corrupted database")
+    log("RewindDatabase: Salvaged \(salvaged) screenshots and \(records) other records from corrupted database")
     return DataRecoveryResult(screenshotCount: salvaged, method: "salvaged_screenshots", failureReason: failureReason)
   }
 
