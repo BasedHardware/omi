@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:clock/clock.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
@@ -161,8 +162,54 @@ void main() {
     });
   });
 
+  final start = DateTime.utc(2026, 12, 13);
+  final end = DateTime.utc(2027, 1, 8);
+  const gb = 1024 * _mb;
+  LocalAudioRetention policyAt(DateTime date, [Object? payload]) =>
+      withClock(Clock.fixed(date), () => LocalAudioRetention.fromPayload(payload));
+
+  test('hold includes Dec 13 and ends at midnight UTC even on first launch after expiry', () {
+    for (final time in [start, end.subtract(const Duration(seconds: 1))]) {
+      expect(policyAt(time).days, 30);
+      expect(policyAt(time).capBytes, 10 * gb);
+    }
+    for (final time in [start.subtract(const Duration(seconds: 1)), end, end.add(const Duration(seconds: 1))]) {
+      expect(policyAt(time).days, 7);
+      expect(policyAt(time).capBytes, 2 * gb);
+    }
+  });
+
+  test('a stuck in-window clock still trims oldest first by cap and low disk', () {
+    final policy = policyAt(start, {'days': 1, 'cap_mb': 256});
+    final old = _wal(8);
+    final fresh = _wal(2);
+    final expired = _wal(31);
+    final copy = Wal(
+        timerStart: _now - 7 * _day,
+        seconds: 0,
+        codec: BleAudioCodec.opus,
+        storage: WalStorage.disk,
+        playbackCopy: true);
+    expect(policy.select([fresh, old, expired, copy], nowSeconds: _now, sizeOf: (_) => 5 * gb), [copy, expired]);
+    expect(policy.select([fresh, old], nowSeconds: _now, sizeOf: (_) => 6 * gb), [old]);
+    expect(policy.select([fresh, old], nowSeconds: _now, sizeOf: (_) => gb, freeBytes: 2 * gb - 1), [old]);
+    expect(policyAt(start, {'low_disk': false}).lowDiskEnabled, isFalse);
+  });
+
+  test('clock years behind keeps future recordings by age but restores the normal cap', () {
+    final past = DateTime.utc(2001);
+    expect(policyAt(past).expiresByAge(_wal(8), past.millisecondsSinceEpoch ~/ 1000), isFalse);
+    expect(policyAt(past).capBytes, 2 * gb);
+  });
+
+  test('fast clock beyond the window resumes normal age and cap early', () {
+    final policy = policyAt(DateTime.utc(2030));
+    expect(policy.expiresByAge(_wal(8), _now), isTrue);
+    expect(policy.select([_wal(1)], nowSeconds: _now, sizeOf: (_) => 3 * gb), hasLength(1));
+  });
+
   test('remote tuning is clamped defensively; anything unreadable keeps the defaults', () {
-    final tuned = LocalAudioRetention.fromPayload('{"days": 3, "cap_mb": 1024.0, "low_disk": false}');
+    final tuned = policyAt(end, '{"days": 3, "cap_mb": 1024.0, "low_disk": false}');
     expect(tuned.days, 3);
     expect(tuned.capBytes, 1024 * _mb);
     expect(tuned.lowDiskEnabled, isFalse);
@@ -175,7 +222,7 @@ void main() {
       '{"days": 2.5, "cap_mb": "512", "low_disk": "no"}',
       {'days': double.nan, 'cap_mb': -1, 'low_disk': 0},
     ]) {
-      final value = LocalAudioRetention.fromPayload(payload);
+      final value = policyAt(end, payload);
       expect(value.days, LocalAudioRetention.defaultDays, reason: '$payload');
       expect(value.capBytes, LocalAudioRetention.defaultCapBytes, reason: '$payload');
       expect(value.lowDiskEnabled, isTrue, reason: '$payload');
@@ -189,7 +236,11 @@ void main() {
     expect(LocalAudioRetention.estimatedBytes(pcm..storageTotalBytes = 1234), 1234);
   });
 
+  final registerTest = test;
   group('ledger sweep', () {
+    // Exercise the ordinary policy regardless of the date on the CI runner.
+    void test(String name, Future<void> Function() body) => registerTest(name, () => withClock(Clock.fixed(end), body));
+
     late LocalWalSyncImpl sync;
     late Directory documents;
     var v2Off = false;
@@ -222,6 +273,18 @@ void main() {
         retentionV2Off: () => v2Off,
         playbackCopyPath: (filePath) async => '${documents.path}/${filePath!.split('/').last}',
       );
+    });
+
+    test('a launch without flags holds confirmed audio only for recent installs', () async {
+      final prefs = SharedPreferencesUtil();
+      prefs.localAudioRetention = SharedPreferencesUtil.localAudioRecent;
+      final old = _wal(8);
+      sync.testWals = [old, _wal(31)];
+      await withClock(Clock.fixed(start), () async {
+        expect(await sync.enforceSyncedCopyRetentionForTesting(), 1);
+        expect(sync.testWals, [old]);
+      });
+      expect(await sync.enforceSyncedCopyRetentionForTesting(), 1);
     });
 
     test('new installs: the 7-day policy deletes expired confirmed audio and keeps everything else', () async {

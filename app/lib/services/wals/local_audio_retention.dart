@@ -1,3 +1,4 @@
+import 'package:clock/clock.dart';
 import 'dart:convert';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart' show BleAudioCodec;
@@ -19,7 +20,12 @@ class LocalAudioRetention {
     this.days = defaultDays,
     this.capBytes = defaultCapBytes,
     this.lowDiskEnabled = true,
-  });
+  }) : _playbackDays = days;
+
+  const LocalAudioRetention._duringHold(this.lowDiskEnabled)
+      : days = 30,
+        capBytes = 10 * 1024 * 1024 * 1024,
+        _playbackDays = defaultDays;
 
   static const defaultDays = 7;
   static const speechRetentionSeconds = 60 * Duration.secondsPerDay;
@@ -47,14 +53,26 @@ class LocalAudioRetention {
   static const killSwitchFlag = 'local_audio_retention_v2_off';
 
   final int days;
+  final int _playbackDays;
   final int capBytes;
 
   /// Whether low disk frees retained audio before its time (the payload can turn this off).
   final bool lowDiskEnabled;
 
+  /// New installs only. Bound both ends so a clock years behind cannot
+  /// extend the hold indefinitely. The payload cannot exceed these limits.
+  static LocalAudioRetention fromPayload(Object? payload) {
+    final policy = _parse(payload);
+    final time = clock.now();
+    if (time.isBefore(DateTime.utc(2026, 12, 13)) || !time.isBefore(DateTime.utc(2027, 1, 8))) {
+      return policy;
+    }
+    return LocalAudioRetention._duringHold(policy.lowDiskEnabled);
+  }
+
   /// Reads a remote payload defensively: days 1–30 and cap 256 MB–10 GB (whole numbers, ints or
   /// integral doubles), `low_disk` a boolean. Any other value, type or shape keeps that default.
-  static LocalAudioRetention fromPayload(Object? payload) {
+  static LocalAudioRetention _parse(Object? payload) {
     Object? data = payload;
     if (data is String) {
       try {
@@ -167,7 +185,7 @@ class LocalAudioRetention {
   }
 
   bool expiresByAge(Wal wal, int nowSeconds) =>
-      wal.timerStart + wal.seconds <= nowSeconds - days * Duration.secondsPerDay &&
+      wal.timerStart + wal.seconds <= nowSeconds - (wal.playbackCopy ? _playbackDays : days) * Duration.secondsPerDay &&
       (wal.playbackCopy || wal.syncedAt <= nowSeconds - confirmationGraceSeconds) &&
       !ageProtected(wal, nowSeconds);
 
