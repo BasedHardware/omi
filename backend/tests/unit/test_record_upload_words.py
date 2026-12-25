@@ -499,14 +499,42 @@ def test_short_words_between_the_lines_of_two_uploads_do_not_mix_them():
     assert text(land(recording(*phone), server)) == text({'transcript_segments': server})
 
 
-def test_somebody_who_repeats_a_line_that_begins_inside_another_one_is_not_a_second_upload():
-    # The clock of the phone is 5 s off, so only the words show which line is which.
-    talk = lambda scope, late: [
-        line(scope, late, late + 3, ' '.join(WORDS[:10])),
-        line(scope, late + 1.5, late + 7.5, ' '.join(WORDS[10:30])),
+PHRASES = [' '.join(f'{word}{index}' for word in WORDS[:10]) for index in range(8)]
+
+
+@pytest.mark.parametrize('delay', [2.4, 3, 4])
+@pytest.mark.parametrize('scope, late', [(SERVER + '-earlier', -0.2), (AGAIN, 0.2)], ids=['server text', 'copy'])
+def test_somebody_who_repeats_every_phrase_beside_a_second_transcript_is_not_a_second_upload(scope, late, delay):
+    # The first person talks on, and the server wrote only that one.
+    talk = lambda scope, late, **extra: [
+        line(scope, round(4.3 * i + late, 2), round(4.3 * i + 4 + late, 2), words, **extra)
+        for i, words in enumerate(PHRASES[:3])
     ]
-    echo = line(AGAIN, 8.5, 14.5, ' '.join(WORDS[10:30]), speaker_id=1)
-    assert text(land(recording(*talk(PHONE, 5), echo), talk(SERVER, 0))).count(echo['text']) == 2
+    echo = [{**entry, 'id': f'echo-{entry["id"]}'} for entry in talk(PHONE, 1 + delay, speaker_id=1)]
+    landed = text(land(recording(*talk(PHONE, 1), *talk(scope, 1 + late), *echo), talk(SERVER, 0.8)))
+    assert [landed.count(entry['text']) for entry in echo] == [2] * len(echo)
+
+
+def test_somebody_who_repeats_after_each_phrase_does_not_take_the_words_of_a_second_transcript():
+    # The clock of the phone is 2 s off. Only his lines stay beside the server text.
+    talk = lambda scope, late, **extra: [
+        line(scope, round(8.5 * i + late, 2), round(8.5 * i + 4 + late, 2), words, **extra)
+        for i, words in enumerate(PHRASES[:3])
+    ]
+    echo = [{**entry, 'id': f'echo-{entry["id"]}'} for entry in talk(PHONE, 5.7, speaker_id=1)]
+    landed = land(recording(*talk(PHONE, 2), *talk(SERVER + '-earlier', 0), *echo), talk(SERVER, 0))
+    assert sorted(text(landed)) == sorted(PHRASES[:3] * 2)
+    assert {entry['id'] for entry in echo} <= {entry['id'] for entry in landed['transcript_segments']}
+
+
+@pytest.mark.parametrize('step', [60, 100])
+def test_a_talk_does_not_stand_twice_when_the_clock_steps_back_between_two_pieces(step):
+    talk = lambda scopes, step: [
+        line(scopes[i // 4], 110 + 5 * i - step * (i // 4), 114 + 5 * i - step * (i // 4), words)
+        for i, words in enumerate(PHRASES)
+    ]
+    landed = land(recording(*talk([PHONE, AGAIN], step)), talk([SERVER, SERVER], 0))
+    assert text(landed) == PHRASES
 
 
 def unscoped(*lines):

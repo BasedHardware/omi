@@ -12,7 +12,8 @@
   - the server had no sound for the whole line, on the phone's clock or on the corrected one;
   - the server had no sound for at least 0.3 s of it, and lacks a word within 3 s of that pause, or the line has only one
     or two words.
-- Words pair in order, at most 10 s off the line, or 3 s if the line has fewer than 8 words. The server's words have
+- Words pair in the order of the server's clock (the phone's can step back between two pieces), at most 10 s off the
+  line, or 3 s if the line has fewer than 8 words. The server's words have
   their own instants (`spoken`, handed over in memory by the projector), so a pause inside a server line does not matter.
   Stored lines have none: their words are spread evenly. A sentence of 8 words or more that was said again within 10 s
   goes if the phone brought only that one. Another word at the same time is not evidence.
@@ -22,8 +23,10 @@
   what the server wrote of it is phrases of 5 words or more that an overlapping line already stands for, at most half
   the length of the phrase away from it. Further away it is one if at least half of it, and of another such line within
   30 s that is as late (give or take 0.75 s on the phone's clock), lies over lines of another piece of the upload: one
-  piece has a sound once. A line with fewer words in a row goes with a second copy at most 10 s from it that is as late.
-  Someone who repeats what another one says keeps his lines, unless he is half the length of a phrase behind or less.
+  piece has a sound once, so a line that mostly says again what its own piece already has is another voice. A line with
+  fewer words in a row goes with a second copy at most 10 s from it that is as late. Someone who repeats what another
+  one says keeps his lines, also beside a second transcript, unless he is half the length of a phrase behind or less. If
+  the sound was uploaded twice, that limit is up to about 2 s.
   Where the scopes of the pieces are gone (past 256 lines), he also needs a pause of the other one, or another delay each
   time.
 - A sound uploaded twice on two clocks 1 s apart or more can still stand twice in part: lines the transcripts word

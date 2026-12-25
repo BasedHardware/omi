@@ -125,7 +125,8 @@ def _compared(placed, heard):
     """Every line with its words and, per word, the index of the server word it is, or None; and those indexes, each
     with the instant the phone has for the word."""
     # Lines of one transcript that overlap are two speakers, so each server word stands for one of them only, or they
-    # are one sound that was uploaded twice. The lines of a copy are as late as each other, so they stay together.
+    # are one sound that was uploaded twice. So the lines of each unit stay together. Where nothing tells the units
+    # apart, the lines of a copy do: they are as late as each other.
     strands: list = []
     instants = [at for at, *_ in heard]
     placed = sorted(placed, key=lambda entry: (entry[3]['start'], -entry[3]['end'], entry[2]))
@@ -134,7 +135,9 @@ def _compared(placed, heard):
         if _overlap(entry[3], placed) >= 1 / 2:
             late = _late(entry, _paired([line], heard, MATCH_SECONDS)[0], instants, heard)
         for entries, words, lates in strands:
-            if entries[-1][3]['end'] <= entry[3]['start'] + EDGE_SECONDS and _as_late(lates[-1], late):
+            last = entries[-1][3]
+            follows = _scope(last) == _scope(entry[3]) and last['end'] <= entry[3]['start'] + EDGE_SECONDS
+            if follows and _as_late(lates[-1], late):
                 break
         else:
             strands.append(([], [], [None]))
@@ -143,11 +146,16 @@ def _compared(placed, heard):
         words.append(line)
         lates.append(lates[-1] if late is None else late)
     used: dict[int, float] = {}
+    said: dict[str, set] = {}  # Per unit, the server words that its lines are so far.
     result: list = []
     for order, (entries, words, _) in enumerate(strands):
         pairs = _paired(words, heard, MATCH_SECONDS)
+        scope = _scope(entries[0][3])
+        known = said.get(scope, set()) if scope else set()
+        said[scope] = known.union(match for found in pairs for match in found if match is not None)
         if any(match in used for found in pairs for match in found):
-            own = [index for index, copy in enumerate(_again(entries, pairs, heard, used, strands[:order])) if not copy]
+            copies = _again(entries, pairs, heard, used, strands[:order], known)
+            own = [index for index, copy in enumerate(copies) if not copy]
             free = [index for index in range(len(heard)) if index not in used]
             again = _paired([words[index] for index in own], [heard[index] for index in free], MATCH_SECONDS)
             for index, found in zip(own, again):
@@ -182,11 +190,12 @@ def _as_late(one, other) -> bool:
     return one is None or other is None or abs(one - other) <= SAME_LATE_SECONDS
 
 
-def _again(entries, pairs, heard, used, earlier) -> list[bool]:
+def _again(entries, pairs, heard, used, earlier, known) -> list[bool]:
     """Which lines are a sound that was uploaded twice: most of what the server wrote of the line is phrases that an
     overlapping line already stands for. Someone who repeats a phrase at once says it about its own length later: that is
-    no second copy, unless at least half of it and of another line near it, as late, is over the first one. A line with
-    fewer words in a row goes with a copy."""
+    no second copy, unless at least half of it and of another line near it, as late, is over the first one. Then he is
+    another voice still if most of it is words that his own unit already has (``known``). A line with fewer words in a
+    row goes with a copy."""
     late, whole, close, over = [], [], [], []
     for entry, found in zip(entries, pairs):
         matches = _size(heard[match] for match in found if match is not None)
@@ -197,12 +206,14 @@ def _again(entries, pairs, heard, used, earlier) -> list[bool]:
             if same
         ]
         phrases = [run for run in runs if _size(heard[match] for _, match in run) >= PHRASE_WORDS]
-        whole.append(_size(heard[match] for run in phrases for _, match in run) > matches / 2)
+        size = _size(heard[match] for run in phrases for _, match in run)
+        whole.append(size > matches / 2)
         most = _size(heard[match] for match in taken if match is not None) > matches / 2
         late.append(_late(entry, taken, used, heard, PHRASE_WORDS if whole[-1] else 0) if most else None)
         length = max((run[-1][0][0] - run[0][0][0] for run in phrases), default=0.0)
         close.append(whole[-1] and abs(late[-1]) <= max(length, 1.0) / 2)
-        over.append(whole[-1] and any(_overlap(entry[3], strand) >= 1 / 2 for strand, *_ in earlier))
+        voice = _size(heard[match] for run in phrases for _, match in run if match in known) > size / 2
+        over.append(whole[-1] and not voice and any(_overlap(entry[3], strand) >= 1 / 2 for strand, *_ in earlier))
     lines = [line for *_, line in entries]
 
     def beside(index, reach, among):
@@ -310,6 +321,16 @@ def _clock_offset(lines, server, origin):
 def _paired(lines, heard, reach) -> list[list[int | None]]:
     """Per word of the lines, which server word it is: the same words pair in order, each server word only once,
     up to ``reach`` seconds off the line. Another word at the same time is no evidence that this one was heard."""
+    # In the order of the server's clock. The phone's can step back between two units.
+    order = sorted(range(len(lines)), key=lambda index: lines[index][0][0] if lines[index] else 0.0)
+    result: list = [[] for _ in lines]
+    matches = iter(_matches([lines[index] for index in order], heard, reach))
+    for index in order:
+        result[index] = [next(matches) for _ in lines[index]]
+    return result
+
+
+def _matches(lines, heard, reach) -> list[int | None]:
     instants = [at for at, *_ in heard]
     best, steps = [0.0], []  # best[j]: the best score so far with the first j server words.
     for words in lines:
@@ -343,5 +364,4 @@ def _paired(lines, heard, reach) -> list[list[int | None]]:
         paired = j > low and row[j - low - 1] == PAIRED
         j -= paired
         found.append(j if paired else None)
-    matches = iter(found[::-1])
-    return [[next(matches) for _ in words] for words in lines]
+    return found[::-1]
