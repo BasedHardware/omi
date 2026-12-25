@@ -105,12 +105,19 @@ static bool atomic_cas(atomic_t *a, int from, int to)
 static int bt_set_name(const char *name);
 static int bt_le_adv_update_data(const struct bt_data *, size_t, const struct bt_data *, size_t);
 static int bt_le_adv_start(const void *, const struct bt_data *, size_t, const struct bt_data *, size_t);
+static void safe_mode_main_loop_ready(bool advertising);
 #include "advertising.inc"
 static unsigned began;
 static void advertising_began(void)
 {
     assert(lock_depth == 0);
     ++began;
+}
+static unsigned self_tests;
+static void safe_mode_main_loop_ready(bool advertising)
+{
+    assert(advertising && lock_depth == 0 && began == 1);
+    ++self_tests;
 }
 static const char *expected;
 static const char *interleave;
@@ -272,10 +279,10 @@ int main(void)
     assert(starts == 101);
     advertising_enabled = true;
     run_work();
-    assert(starts == 102 && began == 1 && !scheduled);
+    assert(starts == 102 && began == 1 && self_tests == 1 && !scheduled);
     /* From here on the worker only updates the name. */
     update_advertising_name(expected);
     run_work();
-    assert(starts == 102 && began == 1);
+    assert(starts == 102 && began == 1 && self_tests == 1);
     puts("advertising that failed at boot is retried until it starts");
 }

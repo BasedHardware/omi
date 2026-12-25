@@ -140,7 +140,8 @@ On a normal boot, successful advertising plus reaching the main loop starts
 a 60-second trial (`CONFIG_OMI_SAFE_MODE_GOOD_UPTIME_S`). Passing clears the RAM
 attempt count and stamps GOOD once for that version. No BLE connection is
 required. An advertising error still allows the existing offline startup but
-cannot pass the self-test. No repeated NVS retry loop is added.
+cannot pass the self-test; the start is retried every 5 seconds, and the trial
+begins when a retry succeeds. No repeated NVS retry loop is added.
 
 `omi/bootstate` is one 24-byte settings value: LE32 state (1 SAFE, 2 GOOD,
 3 TRIAL), LE32 latch reason (0 none, 1 crash loop, 2 button, 3 simulator), and

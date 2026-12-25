@@ -726,6 +726,9 @@ static void adv_name_update_work_handler(struct k_work *work)
             k_work_reschedule(&adv_name_update_work, K_MSEC(ADV_START_RETRY_MS));
         } else if (atomic_cas(&adv_start_pending, 1, 0)) {
             advertising_began();
+            /* main() reported "not advertising", so the self-test has not started.
+             * It still passes only while the main loop polls it. */
+            safe_mode_main_loop_ready(true);
         }
         return;
     }

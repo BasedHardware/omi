@@ -472,6 +472,17 @@ int main(void)
     now = 999999;
     safe_mode_poll();
     assert(retained.count == 1 && writes == 0); /* no advertising => never GOOD */
+    /* A late advertising start begins the full self-test from that moment. */
+    safe_mode_main_loop_ready(true);
+    now += CONFIG_OMI_SAFE_MODE_GOOD_UPTIME_S * 1000 - 1;
+    safe_mode_poll();
+    assert(retained.count == 1 && writes == 0);
+    now++;
+    safe_mode_poll();
+    assert(retained.count == 0);
+
+    clean();
+    boot(0, true);
     for (int i = 0; i < 100; i++) {
         boot(NRF_RESET_RESETREAS_SREQ_MASK, false);
         assert(!active && retained.count == 1);
