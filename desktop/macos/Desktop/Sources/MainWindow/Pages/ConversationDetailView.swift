@@ -843,6 +843,8 @@ struct ConversationDetailView: View {
     // renders a dedicated empty state for `.empty`, so there is no blank gap.
     overviewSection
 
+    ConversationTypedNotes(conversationID: displayConversation.id)
+
     ConversationPhotoGallery(
       conversationID: displayConversation.id,
       photos: displayConversation.photos
