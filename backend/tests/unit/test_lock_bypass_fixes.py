@@ -1308,6 +1308,8 @@ class TestNotificationLlmLockFilter:
 class TestIntegrationSearchLockRedaction:
     """Integration search/list endpoints must redact title/overview for locked conversations."""
 
+    @patch('utils.conversations.media_disclosure.get_firestore_client', new=MagicMock())
+    @patch('utils.conversations.media_disclosure.deleted_ids', new=lambda *a, **kw: set())
     def test_integration_search_redacts_locked_title_overview(self):
         """Integration search re-fetches full convos — must also blank title/overview."""
         import database.conversations as conversations_db
@@ -1528,6 +1530,8 @@ class TestPersonaGenerationLockFilter:
 class TestIntegrationListLockRedaction:
     """get_conversations_via_integration must redact locked conversation content."""
 
+    @patch('utils.conversations.media_disclosure.get_firestore_client', new=MagicMock())
+    @patch('utils.conversations.media_disclosure.deleted_ids', new=lambda *a, **kw: set())
     def test_integration_list_redacts_locked_title_overview(self):
         """Integration list must blank title/overview/action_items/events/transcript for locked."""
         import copy

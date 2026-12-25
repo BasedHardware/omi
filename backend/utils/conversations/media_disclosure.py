@@ -9,7 +9,10 @@ from database import conversation_tombstones
 from database._client import get_firestore_client
 from database.batch_account_authority_schema import recording_policy_denies
 from database.conversation_disclosure import disclose, project_intervals, transcript_fits_card
+from database.conversation_markers import ConversationMarkersUnavailable, deleted_ids
 from utils.conversations import pre_pairing_quarantine as pairing
+
+_READ_ERRORS = (GoogleAPICallError, RetryError, TimeoutError)
 
 PAIRING_FIELDS = (
     'pre_pairing_quarantined',
@@ -25,8 +28,8 @@ PAIRING_FIELDS = (
 )
 
 
-def pairing_allows(uid: str, row: dict[str, Any], *, firestore_client: Any = None) -> bool:
-    """Old untrusted captures may predate the stored quarantine marker."""
+def pairing_allows(uid: str, row: dict[str, Any], *, firestore_client: Any = None, strict: bool = False) -> bool:
+    """Old untrusted captures may predate the stored quarantine marker. ``strict`` raises a failed read."""
     if pairing.is_pre_pairing_quarantined(row):
         return False
     if row.get('capture_time_trust') != 'untrusted' or row.get('manual_end'):
@@ -40,7 +43,11 @@ def pairing_allows(uid: str, row: dict[str, Any], *, firestore_client: Any = Non
         if row.get('v3_derived'):
             return not pairing.should_quarantine_derived(row, [row], anchor)
         return not pairing.should_quarantine_untrusted_conversation(row, anchor)
-    except (GoogleAPICallError, RetryError, TimeoutError, ValueError, OverflowError):
+    except _READ_ERRORS:
+        if strict:
+            raise
+        return False
+    except (ValueError, OverflowError):
         return False
 
 
@@ -63,6 +70,8 @@ _SOURCE_FIELDS = [
 
 _Window = tuple[datetime, datetime]
 _Source = tuple[dict[str, Any] | None, bool]
+# Sources by id and deletion markers by path, read once for a page of cards.
+_Page = tuple[dict[str, _Source], dict[str, bool]]
 
 
 def _interval(span: object) -> _Window:
@@ -206,7 +215,7 @@ def _load(client: Any, user: Any, ids: list[str]) -> dict[str, _Source]:
     }
 
 
-def _resolve_source(uid: str, rid: str, client: Any, user: Any, sources: dict[str, _Source]) -> _Source:
+def _resolve_source(uid: str, rid: str, client: Any, user: Any, sources: dict[str, _Source], strict: bool) -> _Source:
     """Follow only same-owner merge donors with reciprocal live lineage."""
     seen: set[str] = set()
     for _ in range(16):
@@ -224,7 +233,7 @@ def _resolve_source(uid: str, rid: str, client: Any, user: Any, sources: dict[st
             or source.get('v3_audio_erased')
             or source.get('v3_audio_purge_pending')
             or source.get('is_locked')
-            or not pairing_allows(uid, source, firestore_client=client)
+            or not pairing_allows(uid, source, firestore_client=client, strict=strict)
         )
         target = source.get('sync_merged_into')
         if target or seen:
@@ -281,8 +290,12 @@ def project_card(
     firestore_client: Any = None,
     owner: bool = False,
     resolved_merges: dict[str, str] | None = None,
+    page: _Page | None = None,
 ) -> dict[str, Any] | None:
-    """Verify live reciprocal sources with masked reads, then check each card segment."""
+    """Verify live reciprocal sources with masked reads, then check each card segment.
+
+    With ``page`` a failed read raises instead of hiding the card.
+    """
     ids = row.get('v3_recording_ids')
     if ids is None or ids == []:
         return row
@@ -292,7 +305,7 @@ def project_card(
         client = firestore_client if firestore_client is not None else get_firestore_client()
         user = client.collection('users').document(uid)
         markers = user.collection('deleted_conversations')
-        sources = _load(client, user, ids)
+        sources = page[0] if page else _load(client, user, ids)
         others: dict[str, list[dict[str, Any]]] = {}
         allowed: list[_Window] = []
         removed: list[_Window] = []
@@ -302,7 +315,7 @@ def project_card(
         redirects: dict[str, str] = {}
         withheld = uncertain = False
         for rid in dict.fromkeys(ids):
-            source, blocked = _resolve_source(uid, rid, client, user, sources)
+            source, blocked = _resolve_source(uid, rid, client, user, sources, page is not None)
             if source is None:
                 uncertain = True
             elif blocked:
@@ -316,7 +329,8 @@ def project_card(
         if others:
             # Intent can precede claim removal. A partial batch response is not clearance.
             refs = [markers.document(other) for other in others]
-            intents = {doc.reference.path: doc.exists for doc in client.get_all(refs, field_paths=['id'])}
+            found = [] if page else client.get_all(refs, field_paths=['id'])
+            intents = page[1] if page else {doc.reference.path: doc.exists for doc in found}
             for ref in refs:
                 if intents[ref.path]:
                     removed.extend(_interval(claim) for claim in others[ref.id])
@@ -338,20 +352,71 @@ def project_card(
         if view is row and resolved_merges is not None:
             resolved_merges.update(redirects)
         return view
-    except (GoogleAPICallError, RetryError, TimeoutError, KeyError, ValueError, OverflowError):
+    except _READ_ERRORS:
+        if page:
+            raise
+        return None
+    except (KeyError, ValueError, OverflowError):
         return None
 
 
-def is_visible(uid: str, cid: str | None, row: dict[str, Any]) -> bool:
-    """A deletion marker revokes access even if the document still exists."""
+def is_visible(uid: str, cid: str | None, row: dict[str, Any], *, marked: bool | None = None) -> bool:
+    """A deletion marker revokes access even if the document still exists. ``marked`` is that marker, already read."""
     if cid is None or not _valid_id(cid):
         return False
     if row.get('deleted') or row.get('v3_audio_erased') or row.get('v3_audio_purge_pending'):
         return False
+    if marked is not None:
+        return not marked and pairing_allows(uid, row, strict=True)
     try:
         return pairing_allows(uid, row) and not conversation_tombstones.is_deleted(uid, cid)
-    except (GoogleAPICallError, RetryError, TimeoutError):
+    except _READ_ERRORS:
         return False
+
+
+def visible_cards(uid: str, rows: list[dict[str, Any]], *, owner: bool = False) -> list[dict[str, Any]]:
+    """What a reader may see of a page: ``is_visible``, then ``project_card``, with the reads of the page in batches.
+
+    Rows need ``v3_recording_ids``, ``started_at``, ``finished_at`` and the decoded ``transcript_segments``. A query
+    that leaves out ``v3_recording_ids`` gets nothing cut. Raises ConversationMarkersUnavailable if a source or a
+    deletion marker cannot be read, so a failed read never looks like a shorter list. A locked row comes back as
+    stored: the caller must withhold its text.
+    """
+    if not rows:
+        return []
+    client = get_firestore_client()
+    user = client.collection('users').document(uid)
+    markers = user.collection('deleted_conversations')
+    sources: dict[str, _Source] = {}
+
+    def ids(values: object, key: str | None = None) -> set[str]:
+        items = values if isinstance(values, list) else []
+        if key:
+            items = [item.get(key) for item in items if isinstance(item, dict)]
+        return {item for item in items if _valid_id(item)}
+
+    try:
+        wanted = set[str]().union(*(ids(row.get('v3_recording_ids')) for row in rows))
+        while wanted := wanted - sources.keys():
+            sources.update(_load(client, user, [*wanted]))
+            # The claims of a merged recording are on the one it was merged into.
+            wanted = ids([source for source, _ in sources.values()], 'sync_merged_into')
+        claims = [source.get('claims') for source, _ in sources.values() if source]
+        cids = ids(rows, 'id').union(*(ids(group, 'conversation_id') for group in claims))
+        deleted = deleted_ids(uid, cids, client=client)
+        page = sources, {markers.document(cid).path: cid in deleted for cid in cids}
+        cards = [
+            (
+                row
+                if row.get('is_locked')
+                else project_card(uid, row['id'], row, firestore_client=client, owner=owner, page=page)
+            )
+            for row in rows
+            if is_visible(uid, row.get('id'), row, marked=row.get('id') in deleted)
+        ]
+    except (*_READ_ERRORS, KeyError) as exc:
+        raise ConversationMarkersUnavailable('Conversation visibility unavailable') from exc
+    return [card for card in cards if card is not None]
 
 
 def audio_allowed(uid: str, cid: str, row: dict[str, Any], *, trim_source: bool = False) -> bool:
