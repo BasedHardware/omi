@@ -1,26 +1,19 @@
 import type {
   AdapterAttemptResult,
   AdapterBindingHandle,
-  CancelDispatchResult,
-  OpenedBinding,
   RuntimeAdapter,
 } from "../adapters/interface.js";
-import type { ContextSnapshotProjection, OutboundMessage, OutboundMessageDraft } from "../protocol.js";
+import type { ContextSnapshotProjection, OutboundMessageDraft } from "../protocol.js";
 import { AdapterRegistry } from "./adapter-registry.js";
 import { generateAgentId } from "./sqlite-store.js";
 import {
-  AdapterRuntimeError,
   attachWorkerRecycle,
   failureFromError,
   workerRecycleDisposition,
   type RuntimeFailure,
 } from "./failures.js";
 import {
-  clearOwnerSurfaceState,
-  importLegacyMainChatSessions,
   resolveSurfaceSession,
-  type LegacyMainChatSessionEntry,
-  type ResolveSurfaceSessionInput,
 } from "./surface-session.js";
 import {
   conversationIdForOwnedSurfaceSession,
@@ -55,26 +48,20 @@ import type {
   AgentRun,
   AgentSession,
   AgentStore,
-  AgentGrant,
   NewAgentArtifact,
-  NewAgentGrant,
   RunAttempt,
   RunStatus,
   AttemptStatus,
   DelegationStatus,
   DesktopAttentionOverride,
-  NewDesktopCoordinatorDispatch,
   DesktopCoordinatorDispatch,
   DesktopArtifactDelivery,
   DesktopMemoryCandidate,
   DesktopTaskCandidate,
 } from "./types.js";
 import type { QueueRunInput } from "./desktop-action-queue.js";
-import { buildDesktopActionQueue } from "./desktop-action-queue.js";
 import type { DesktopContextPacketBuildInput } from "./desktop-context-packet.js";
 import { OmiArtifactStorage } from "./artifact-storage.js";
-import { writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import {
   ACTIVE_STATUSES,
   TERMINAL_STATUSES,
@@ -96,8 +83,6 @@ import {
   runFromRow,
   delegationFromRow,
   delegationValues,
-  buildDelegatedPrompt,
-  requiredChildSessionId,
   attemptFromRow,
   bindingFromRow,
   eventFromRow,
@@ -107,19 +92,12 @@ import {
   desktopMemoryCandidateFromRow,
   desktopTaskCandidateFromRow,
   desktopAttentionOverrideFromRow,
-  dispatchToQueueInput,
-  deliveryToQueueInput,
-  memoryCandidateToQueueInput,
-  taskCandidateToQueueInput,
-  overrideToQueueInput,
   updateByColumns,
   queueRunGoalText,
   stringValue,
   numberValue,
   nullableString,
   nullableNumber,
-  nullableText,
-  text,
   refreshMcpAttemptContext,
   mcpServersForBinding,
   canonicalAdapterEventType,
@@ -132,17 +110,9 @@ import type {
   KernelSessionResolutionInput,
   ExecuteAgentRunInput,
   KernelRunResult,
-  CancelRunResult,
-  ListSessionsInput,
-  KernelSessionSummary,
-  GetRunInput,
-  KernelRunDetails,
   InspectArtifactsInput,
   PersistArtifactInput,
   UpdateArtifactLifecycleInput,
-  SendAgentMessageInput,
-  SpawnBackgroundAgentInput,
-  SpawnBackgroundAgentResult,
   DelegateAgentInput,
   DelegateAgentResult,
   BeginExternalSurfaceRunInput,

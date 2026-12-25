@@ -42,7 +42,6 @@ import type {
   ExternalSurfaceRunBeginMessage,
   ExternalSurfaceToolInvokeMessage,
   ExternalSurfaceRunCompleteMessage,
-  OutboundMessage,
   OutboundMessageDraft,
   QueryMessage,
   WarmupMessage,
@@ -89,8 +88,7 @@ import {
   journalTerminalizationDisposition,
 } from "./protocol.js";
 import { startOAuthFlow, type OAuthFlowHandle } from "./oauth-flow.js";
-import { isProductionAdapterId, type PromptBlock, type RuntimeAdapter } from "./adapters/interface.js";
-import { detectImageMimeType } from "./mime-detect.js";
+import { isProductionAdapterId, type RuntimeAdapter } from "./adapters/interface.js";
 import {
   AcpError,
   AcpRuntimeAdapter,

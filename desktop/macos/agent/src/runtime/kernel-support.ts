@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { RuntimeAdapter } from "../adapters/interface.js";
 import { AdapterRuntimeError } from "./failures.js";
 import { StaleAdapterBindingError } from "./kernel-types.js";
-import type { OutboundMessage, OutboundMessageDraft } from "../protocol.js";
+import type { OutboundMessageDraft } from "../protocol.js";
 import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import type { AgentStore, RunStatus, AttemptStatus, DelegationMode, DelegationStatus, ResumeFidelity, ArtifactRole, RunMode, ArtifactLifecycleState, DesktopCandidateStatus, DesktopAttentionOverride } from "./types.js";
@@ -21,7 +21,7 @@ import type {
 } from "./types.js";
 import type { ExecuteAgentRunInput } from "./kernel-types.js";
 import type { DesktopContextSnippetInput } from "./desktop-context-packet.js";
-import type { QueueArtifactDeliveryInput, QueueCandidateInput, QueueDispatchInput, QueueOverrideInput, QueueRunInput } from "./desktop-action-queue.js";
+import type { QueueArtifactDeliveryInput, QueueCandidateInput, QueueDispatchInput, QueueOverrideInput } from "./desktop-action-queue.js";
 
 export const ACTIVE_STATUSES: readonly RunStatus[] = ["queued", "starting", "running", "waiting_input", "waiting_approval", "cancelling"];
 export const TERMINAL_STATUSES: readonly RunStatus[] = ["succeeded", "failed", "cancelled", "timed_out", "orphaned"];

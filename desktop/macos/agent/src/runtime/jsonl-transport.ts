@@ -3,14 +3,12 @@ import type { PromptBlock } from "../adapters/interface.js";
 import { detectImageMimeType } from "../mime-detect.js";
 import type {
   CancelAckMessage,
-  ErrorMessage,
   InvalidateSessionMessage,
   OutboundMessage,
   OutboundMessageDraft,
   ProtocolVersion,
   QueryMessage,
   QueryScopedOutbound,
-  ResultMessage,
   WarmupMessage,
 } from "../protocol.js";
 import { PROTOCOL_VERSION } from "../protocol.js";
@@ -125,11 +123,6 @@ const QUERY_WIRE_FIELDS = new Set([
   "expectedCapabilityVersion",
   "reasoningEffort",
 ]);
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 
 export class JsonlTransport {
   private readonly kernel: AgentRuntimeKernel;

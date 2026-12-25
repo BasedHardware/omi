@@ -23,7 +23,7 @@ import {
   projectToolResultPayload,
   toolResultBudgetBytes,
 } from "./tool-result-projector.js";
-import { agentControlCapabilityManifest, agentControlInputSchema } from "./control-tool-manifest.js";
+import { agentControlCapabilityManifest } from "./control-tool-manifest.js";
 import type { McpServerBuildContext } from "./jsonl-transport.js";
 import {
   parseAgentSpawnProducerJournalDescriptor,

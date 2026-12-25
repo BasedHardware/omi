@@ -301,7 +301,6 @@ export class PiMonoAdapter implements HarnessAdapter {
   private nextPromptGeneration = 1;
   private nextRequestId = 1;
   private eventHandler: EventCallback | null = null;
-  private toolExecutor: ToolExecutor | null = null;
   /** Unresolved required control obligations for the active turn. */
   private requiredAgentControlFailures = new Map<string, string>();
   private requiredControlInputs = new Map<string, Record<string, unknown>>();
@@ -631,7 +630,6 @@ export class PiMonoAdapter implements HarnessAdapter {
     this.reportedPromptModels.clear();
     this.lastForwardedTextChar = null;
     this.awaitingContinuationText = false;
-    this.toolExecutor = onToolCall;
     this.requiredAgentControlFailures.clear();
     this.requiredControlInputs.clear();
     this.currentAbortController = new AbortController();
@@ -687,7 +685,6 @@ export class PiMonoAdapter implements HarnessAdapter {
       this.activePromptGeneration = 0;
       this.currentAbortController = null;
       this.eventHandler = null;
-      this.toolExecutor = null;
       this.clearRelayContext(relayContext?.capabilityRef);
       throw error;
     }
@@ -714,7 +711,6 @@ export class PiMonoAdapter implements HarnessAdapter {
           this.finishPublicWebProgress(this.activePublicWebTurn, "failed");
           this.activePublicWebTurn = null;
           this.eventHandler = null;
-          this.toolExecutor = null;
           try {
             this.sendCommand({ type: "abort" });
           } catch {
@@ -1309,7 +1305,6 @@ export class PiMonoAdapter implements HarnessAdapter {
       }) : new Error(errorMessage));
       this.providerFailureCode = undefined;
       this.eventHandler = null;
-      this.toolExecutor = null;
       return;
     }
 
@@ -1344,7 +1339,6 @@ export class PiMonoAdapter implements HarnessAdapter {
       this.activePublicWebTurn = null;
       pending.reject(new Error(controlFailure));
       this.eventHandler = null;
-      this.toolExecutor = null;
       return;
     }
 
@@ -1388,7 +1382,6 @@ export class PiMonoAdapter implements HarnessAdapter {
     pending.resolve(result);
 
     this.eventHandler = null;
-    this.toolExecutor = null;
   }
 
   private finishPublicWebProgress(

@@ -1,7 +1,6 @@
 import {
   adapterCredentialScopeFor,
   isProductionAdapterId,
-  type AdapterCredentialScope,
   type ProductionAdapterId,
 } from "../adapters/interface.js";
 
