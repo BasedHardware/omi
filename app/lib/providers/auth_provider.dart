@@ -198,6 +198,7 @@ class AuthenticationProvider extends BaseProvider {
     bool ended() => check != _deletionCheck || _requiresReauthentication || _auth.currentUser?.uid != uid;
     if (ended()) return;
     _deletionRepeat.next(() async {
+      if (ended()) return;
       final result = await _askDeletionStatus(uid, allowCachedOfflineAccount: false);
       if (ended()) return;
       if (result is! ApiSuccess<AccountDeletionStatus>) return _askDeletionStatusLater(uid, check);

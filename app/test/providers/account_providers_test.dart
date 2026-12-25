@@ -20,6 +20,7 @@ import 'package:omi/providers/auth_provider.dart';
 import 'package:omi/providers/folder_provider.dart';
 import 'package:omi/providers/messaging_channels_provider.dart';
 import 'package:omi/providers/user_provider.dart';
+import 'package:omi/services/auth_service.dart';
 import 'package:omi/ui/ui.dart';
 
 import '../helpers/account_sign_in_fixture.dart';
@@ -99,6 +100,7 @@ void main() {
   testWidgets('a late "being deleted" closes the app and every page on top of it', (tester) async {
     SharedPreferences.setMockInitialValues({'uid': 'known', 'onboardingCompleted': true});
     await SharedPreferencesUtil.init();
+    AuthService.installLocalHarnessTokenGateway(const KnownAccountGateway('known'));
     OmiColors.active = OmiColors.forBrightness(Brightness.light);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     final auth = KnownAccountAuth('known', answer: () async => http.Response('', 503));

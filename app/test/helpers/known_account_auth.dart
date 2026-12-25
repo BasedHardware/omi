@@ -7,6 +7,7 @@ import 'package:omi/backend/http/api/account_deletion.dart';
 import 'package:omi/backend/http/api_fallback.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/providers/auth_provider.dart';
+import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/account_deletion_data.dart';
 
 /// The account a phone was already using when the app started, with the real "is it being deleted?" check
@@ -35,6 +36,18 @@ class KnownAccountAuth extends AuthenticationProvider {
         fallback: (event) => fallbacks.add(event.reason),
         allowCachedOfflineAccount: allowCachedOfflineAccount,
       );
+}
+
+/// Firebase still names [uid] as the signed-in user.
+class KnownAccountGateway implements AuthTokenGateway {
+  const KnownAccountGateway(this.uid);
+  final String uid;
+  @override
+  AuthUserSnapshot? get currentUser => AuthUserSnapshot(uid: uid);
+  @override
+  Future<RefreshedAuthToken?> forceRefresh() async => null;
+  @override
+  Future<void> signOut() async {}
 }
 
 Future<http.Response> serverSaysNothing() => Completer<http.Response>().future;
@@ -70,6 +83,8 @@ class _User implements User {
   String? get email => null;
   @override
   String? get displayName => null;
+  @override
+  UserMetadata get metadata => UserMetadata(null, null);
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

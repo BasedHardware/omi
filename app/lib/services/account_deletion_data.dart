@@ -4,12 +4,18 @@ import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/http/shared.dart' show accountDeletionCodes;
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
+import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/startup_auth.dart';
 
 const _tooSlow = ApiFailure<AccountDeletionStatus>(ApiProblem(ApiProblemKind.transport, detail: 'too_slow'));
+const _refused = ApiFailure<AccountDeletionStatus>(ApiProblem(ApiProblemKind.authTerminal));
+
+/// Ending a refused session takes a few seconds, and only then does the request itself return.
+ApiResult<AccountDeletionStatus> _noAnswerInTime() =>
+    AuthService.instance.captureSessionSnapshot() == null ? _refused : _tooSlow;
 
 /// With [allowCachedOfflineAccount] (see [canUseCachedAccountOffline]) a server that gives no clear answer in time
 /// does not keep the app closed (see [AccountDeletionStatus.unanswered]).
@@ -20,7 +26,7 @@ Future<ApiResult<AccountDeletionStatus>> readAccountDeletionForSignIn({
 }) async {
   final answer = api.status();
   final result =
-      await (allowCachedOfflineAccount ? answer.timeout(startupAuthTimeout, onTimeout: () => _tooSlow) : answer);
+      await (allowCachedOfflineAccount ? answer.timeout(startupAuthTimeout, onTimeout: _noAnswerInTime) : answer);
   if (result case ApiFailure<AccountDeletionStatus>(:final problem)) {
     if (accountDeletionCodes.contains(problem.detail)) {
       return const ApiSuccess(AccountDeletionStatus(pendingDeletion: true));

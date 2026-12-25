@@ -13,6 +13,7 @@ import 'package:omi/backend/http/api_fallback.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/http/shared.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/account_cutover/account_cutover_control.dart';
 import 'package:omi/services/account_cutover/account_cutover_control_client.dart';
 import 'package:omi/services/account_cutover/account_cutover_gate.dart';
 import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
@@ -39,8 +40,10 @@ void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({'uid': 'known', 'onboardingCompleted': true});
     await SharedPreferencesUtil.init();
-    AuthService.installLocalHarnessTokenGateway(_Gateway());
+    AuthService.installLocalHarnessTokenGateway(const KnownAccountGateway('known'));
     cutover.resetForTesting();
+    AccountCutoverRuntime.controlClientOverrideForTesting = AccountCutoverControlClient(
+        fetch: () async => AccountCutoverFetchResult.success(AccountCutoverControl.legacyDefault()));
   });
   tearDown(cutover.resetForTesting);
 
@@ -73,7 +76,8 @@ void main() {
       addTearDown(auth.dispose);
       final status = await start(auth);
       expect((status!.answered, status.pendingDeletion), (false, false));
-      expect((status.unanswered, auth.fallbacks), (reason, [reason]));
+      expect(status.unanswered, reason);
+      expect(auth.fallbacks, [reason]);
 
       final someoneElse = KnownAccountAuth('new', answer: answer);
       addTearDown(someoneElse.dispose);
@@ -236,13 +240,4 @@ void main() {
     expect(cutover.decision, AccountCutoverGateDecision.allowProductTraffic);
     auth.dispose();
   });
-}
-
-class _Gateway implements AuthTokenGateway {
-  @override
-  AuthUserSnapshot? get currentUser => const AuthUserSnapshot(uid: 'known');
-  @override
-  Future<RefreshedAuthToken?> forceRefresh() async => null;
-  @override
-  Future<void> signOut() async {}
 }
