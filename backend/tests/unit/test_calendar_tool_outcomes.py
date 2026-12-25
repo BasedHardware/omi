@@ -88,6 +88,89 @@ async def _create():
     return await ct.create_calendar_event_tool.coroutine(title='Design sync', config=CONFIG, **WHEN)
 
 
+async def _lines(calls):
+    """The last progress line of each tool call, run through the chat loop as one turn."""
+    tools = {f'{verb}_calendar_event{"s" if verb == "get" else ""}_tool': verb for verb, _ in calls}
+    registry = {name: getattr(ct, name) for name in tools}
+    names = {verb: name for name, verb in tools.items()}
+    callback = MagicMock(put_thought=AsyncMock(), end=AsyncMock())
+    guard = MagicMock(should_warn_user=MagicMock(return_value=None))
+    await agentic.execute_independent_tool_calls(
+        [{'name': names[verb], 'input': args} for verb, args in calls],
+        name_of=lambda call: call['name'],
+        input_of=lambda call: call['input'],
+        id_of=lambda call: call['name'],
+        result_factory=lambda call, result: result,
+        tool_registry=registry,
+        configurable=dict(CONFIG['configurable']),
+        safety_guard=guard,
+        callback=callback,
+        full_response=[],
+    )
+    return [call.args[0] for call in callback.put_thought.await_args_list][len(calls) :]
+
+
+async def _line(verb, **args):
+    return (await _lines([(verb, args)]))[-1]
+
+
+def _hide_team_calendar(google, monkeypatch):
+    async def request(method, url, *args, **kwargs):
+        if 'team%40example.com' in url:
+            raise GoogleAPIError(403, 'forbidden')
+        return await google(method, url, *args, **kwargs)
+
+    monkeypatch.setattr(ct, 'google_api_request', request)
+    monkeypatch.setattr(ct, 'read_ids', AsyncMock(return_value=['primary', 'team@example.com']))
+
+
+def _google_answers(monkeypatch, *answers):
+    """The real transport; every create is saved on its first arrival, then the scripted answer is given."""
+    saved, script = {}, list(answers)
+
+    async def request(method, url, headers, json=None, params=None):
+        answer = script.pop(0) if script else 200
+        if isinstance(answer, httpx.ConnectError):
+            raise answer
+        if method == 'POST' and answer not in (401, 403):
+            if json['id'] in saved:
+                return httpx.Response(409, json={'error': 'duplicate'})
+            saved[json['id']] = json
+        if isinstance(answer, Exception):
+            raise answer
+        return httpx.Response(answer, json=dict(json or {}, htmlLink='https://calendar.example/e'))
+
+    monkeypatch.setattr(ct, 'google_api_request', transport.google_api_request)
+    monkeypatch.setattr(transport, 'get_auth_client', lambda: MagicMock(request=request))
+    monkeypatch.setattr(transport.asyncio, 'sleep', AsyncMock())
+    return saved
+
+
+LOST = httpx.ReadTimeout('answer lost')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'answers',
+    [[LOST, None, 401], [LOST, None, 403], [LOST, None, LOST, LOST, LOST], [LOST, 401]],
+    ids=['read-needs-new-token', 'read-refused', 'read-lost', 'repeat-needs-new-token'],
+)
+async def test_a_lost_answer_never_leads_to_a_second_event(google, monkeypatch, answers):
+    saved = _google_answers(monkeypatch, *answers)
+
+    assert 'Successfully created calendar event: Design sync' in await _create()
+    assert len(saved) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('then', [[403], [httpx.ConnectError('down')] * 2], ids=['refused', 'unreachable'])
+async def test_a_refused_repeat_does_not_prove_that_nothing_was_created(google, monkeypatch, then):
+    saved = _google_answers(monkeypatch, LOST, *then)
+
+    assert await _create() == ct.CREATE_UNCONFIRMED
+    assert len(saved) == 1
+
+
 @pytest.mark.asyncio
 async def test_several_matches_can_be_told_apart_and_picked(google):
     google.add('evt-a', 'Standup', days=1, location='Room 1')
@@ -245,13 +328,7 @@ async def test_an_unreadable_selected_calendar_is_admitted(google, monkeypatch, 
     if has_event:
         google.add('evt-a', 'Standup')
 
-    async def request(method, url, *args, **kwargs):
-        if 'team%40example.com' in url:
-            raise GoogleAPIError(403, 'forbidden')
-        return await google(method, url, *args, **kwargs)
-
-    monkeypatch.setattr(ct, 'google_api_request', request)
-    monkeypatch.setattr(ct, 'read_ids', AsyncMock(return_value=['primary', 'team@example.com']))
+    _hide_team_calendar(google, monkeypatch)
 
     text = await ct.get_calendar_events_tool.coroutine(config=CONFIG)
 
@@ -261,28 +338,50 @@ async def test_an_unreadable_selected_calendar_is_admitted(google, monkeypatch, 
 
 @pytest.mark.asyncio
 async def test_the_progress_line_matches_what_happened(google):
-    async def line(name, result):
-        callback = MagicMock(put_thought=AsyncMock())
-        await agentic._emit_calendar_status(callback, name, result)
-        return callback.put_thought.await_args.args[0]
-
-    read = lambda: ct.get_calendar_events_tool.coroutine(config=CONFIG)
-    assert await line('get_calendar_events_tool', await read()) == 'No events found'
-    assert await line('create_calendar_event_tool', await _create()) == 'Event created successfully'
+    assert await _line('get') == 'No events found'
+    assert await _line('create', title='Design sync', **WHEN) == 'Event created successfully'
     google.events.clear()
     google.add('evt-a', '✅ Error review')
     google.add('evt-b', '✅ Error review')
-    assert await line('get_calendar_events_tool', await read()) == 'Found calendar events'
-    choose = await _update(event_title='review', title='New')
-    assert await line('update_calendar_event_tool', choose) == 'No event updated'
-    assert await line('update_calendar_event_tool', await _update(event_id='evt-a', title='New')) == (
-        'Event updated successfully'
-    )
-    assert await line('delete_calendar_event_tool', await _delete(event_id='gone')) == 'No event deleted'
-    assert await line('delete_calendar_event_tool', await _delete(event_id='evt-a')) == 'Event deleted successfully'
+    assert await _line('get') == 'Found calendar events'
+    assert await _line('update', event_title='review', title='New') == 'No event updated'
+    assert await _line('update', event_id='evt-a', title='New') == 'Event updated successfully'
+    assert await _line('delete', event_id='gone') == 'No event deleted'
+    assert await _line('delete', event_id='evt-a') == 'Event deleted successfully'
     google.fail.update(GET=[GoogleAPIError(500, 'down')], POST=[httpx.ReadTimeout('t')])
-    assert await line('get_calendar_events_tool', await read()) == 'Could not read the calendar'
-    assert await line('create_calendar_event_tool', await _create()) == 'Event not confirmed'
+    assert await _line('get') == 'Could not read the calendar'
+    assert await _line('create', title='Design sync', **WHEN) == 'Event not confirmed'
+
+
+@pytest.mark.asyncio
+async def test_the_progress_line_admits_an_unreadable_calendar(google, monkeypatch):
+    _hide_team_calendar(google, monkeypatch)
+
+    assert await _line('get') == 'Could not read the whole calendar'
+
+
+@pytest.mark.asyncio
+async def test_the_progress_line_admits_a_delete_that_only_partly_worked(google):
+    google.add('evt-a', 'Standup', days=1)
+    google.add('evt-b', 'Standup', days=2)
+    google.fail['DELETE'] = [GoogleAPIError(400, 'no')]
+
+    assert await _line('delete', event_title='Standup') == 'Some events could not be deleted'
+
+
+@pytest.mark.asyncio
+async def test_parallel_reads_keep_their_own_progress_lines(google, monkeypatch):
+    google.add('evt-a', 'Standup')
+    calls = [('get', {}), ('delete', {'event_id': 'gone'}), ('update', {'event_id': 'evt-a', 'title': 'New'})]
+
+    assert await _lines(calls) == ['Found calendar events', 'No event deleted', 'Event updated successfully']
+
+
+@pytest.mark.asyncio
+async def test_an_installed_apps_calendar_tool_gets_no_line_of_ours():
+    callback = MagicMock(put_thought=AsyncMock())
+    await agentic._emit_calendar_status(callback, 'app1_get_calendar', None)
+    callback.put_thought.assert_not_awaited()
 
 
 @pytest.mark.asyncio
