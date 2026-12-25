@@ -461,6 +461,19 @@ def test_an_account_deletion_fails_while_its_entries_cannot_be_removed(world):
     assert world.index == {}
 
 
+def test_a_write_that_starts_after_an_account_was_erased_puts_nothing_back(world):
+    """No deletion mark either: an erased account keeps none, and older deletions never had one."""
+    world.talk('a')
+    late = dict(world.index['a'])
+    world.rows.clear()
+    account_deletion.purge_user_conversation_index(UID)
+    typesense_index.sync_conversation_index_after_write(UID, 'a')
+    assert world.index == {}
+    world.upsert(late)  # One left behind goes with the next look, without a mark.
+    typesense_index.sync_conversation_index_after_write(UID, 'a')
+    assert world.index == {}
+
+
 def test_an_account_wipe_erases_its_own_retry_rows_and_no_other(world):
     batch = world.batch()
     search_index_retry.arm(batch, world, UID, ['a', 'b'])
