@@ -1,7 +1,7 @@
 """Google Play subscription purchases bound to Omi accounts.
 
-One document per purchase token (keyed by its SHA-256). ``uid`` is written once by an exclusive
-create, so a token can never move to a second account. ``users/{uid}.play_current_purchase``
+One document per purchase token (keyed by its SHA-256). ``uid`` is written once, by an exclusive
+create or an atomic claim of a row that has none, so a token can never move to a second account. ``users/{uid}.play_current_purchase``
 names the token that owns the user's current Play entitlement; ``play_pending_purchase`` a token
 whose payment Google has not cleared; ``play_billing_customer`` that the user ever held a Play
 subscription (trial history). ``play_billing_accounts/{obfuscated id}`` maps the id the app hands
@@ -38,15 +38,20 @@ def get_purchase(token_hash: str, *, firestore_client: Optional[Any] = None) -> 
 
 
 def bind_purchase(token_hash: str, uid: str, record: Mapping[str, Any], *, firestore_client: Optional[Any] = None):
-    """Bind the token to ``uid``. Returns the owning uid (``uid`` itself when this call or an earlier one bound it)."""
+    """Bind the token to ``uid``. Returns the owning uid (``uid`` itself when this call or an earlier one bound it).
+
+    A row a notification stored before any account claimed the token has no owner: the first caller claims it.
+    """
     client = firestore_client or _client.get_firestore_client()
     ref = client.collection(COLLECTION).document(token_hash)
     try:
         ref.create({**dict(record), 'uid': uid})
         return uid
     except (AlreadyExists, Conflict):
-        existing = ref.get().to_dict() or {}
-        owner = existing.get('uid')
+        if compare_and_set(token_hash, 'uid', uid, lambda owner: not owner, firestore_client=client):
+            owner = uid
+        else:
+            owner = (ref.get().to_dict() or {}).get('uid')
         if owner == uid:
             ref.set({key: value for key, value in record.items() if key != 'uid'}, merge=True)
         return owner
