@@ -65,6 +65,7 @@ import {
   setConversationTitle,
   deleteCloudConversation
 } from '../lib/conversations/mutations'
+import { unfinishedRecordingTitle } from '../lib/conversations/detailFormat'
 import { FolderTabsStrip } from '../components/conversations/FolderTabsStrip'
 import { DateFilterButton } from '../components/conversations/DateFilterButton'
 import { ConversationListRow } from '../components/conversations/ConversationListRow'
@@ -119,7 +120,7 @@ function cloudToRow(c: CloudConversation | ConversationSearchItem): Conversation
   const created = c.created_at ? new Date(c.created_at).getTime() : 0
   return {
     id: c.id,
-    title: c.structured?.title || 'Untitled conversation',
+    title: unfinishedRecordingTitle(c) || c.structured?.title || 'Untitled conversation',
     emoji: c.structured?.emoji || undefined,
     subtitle: c.created_at ? new Date(c.created_at).toLocaleString() : '',
     preview:

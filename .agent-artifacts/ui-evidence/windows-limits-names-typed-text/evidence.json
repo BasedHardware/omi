@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-desktop-windows-unfinished-names.png",
+      "platform": "desktop-windows",
+      "description": "Conversation list, before above after",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "002-desktop-windows-monthly-limit-popup.png",
+      "platform": "desktop-windows",
+      "description": "Popup now shown at the monthly limit with an accepted Deepgram key; before, none",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "003-desktop-windows-monthly-limit-live-view.png",
+      "platform": "desktop-windows",
+      "description": "Live view at the monthly limit, before above after",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "004-desktop-windows-live-note-kept.png",
+      "platform": "desktop-windows",
+      "description": "A note typed before the first words, before above after",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "005-desktop-windows-paid-plan-needed.png",
+      "platform": "desktop-windows",
+      "description": "Conversation that needs a paid plan, before above after",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    }
+  ]
+}
