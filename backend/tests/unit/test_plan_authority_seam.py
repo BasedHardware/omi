@@ -21,7 +21,7 @@ from models.users import PlanType
 from tests.support.dream_firestore import DreamFirestore
 from tests.unit.fixtures.shadow_usage_firestore import Store as UsageStore
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
-from utils import fair_use
+from utils import backfill_hours_cap, fair_use
 from utils.batch_pipeline import allowance_hold
 
 BACKEND = Path(__file__).resolve().parents[2]
@@ -85,7 +85,6 @@ PYTHON_STORED_ROW_CALLERS = {
     'routers/yearly_switch.py': 'changes the Stripe subscription',
     'services/users/account_deletion.py': 'cancels the Stripe subscription',
     'utils/auto_monthly_runner.py': 'changes the Stripe subscription',
-    'utils/backfill_hours_cap.py': 'a miss lifts a daily cap, it never blocks',
     'utils/enrichment/held_backlog.py': 'orders background work; off by default',
     'utils/promotion_redemption.py': 'changes the Stripe subscription',
 }
@@ -165,6 +164,11 @@ def speech_limits(user, monkeypatch):
     return plan
 
 
+def daily_backfill_limit(user, monkeypatch):
+    valid_plan(user, monkeypatch)
+    return backfill_hours_cap._plan_for(UID).value
+
+
 def proactive_messages(user, monkeypatch):
     return proactivity_v2.active_plan(user, NOW)
 
@@ -185,7 +189,7 @@ def parked_audio(user, monkeypatch):
 
 
 # Every Python reader that turns the user document into a plan.
-READERS = [valid_plan, speech_limits, proactive_messages, usage_meter, parked_audio]
+READERS = [valid_plan, speech_limits, daily_backfill_limit, proactive_messages, usage_meter, parked_audio]
 
 
 def dream_admission(user, monkeypatch):

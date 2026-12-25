@@ -169,7 +169,7 @@ def _plan_for(uid: str) -> Any:
     # Lazy module import: see the import note at the top of this file.
     import database.users as users_db
 
-    subscription = users_db.get_user_subscription(uid, read_only=True)
+    subscription = users_db.get_user_valid_subscription(uid, provision=False)
     return getattr(subscription, 'plan', None)
 
 
