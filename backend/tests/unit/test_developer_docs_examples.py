@@ -281,6 +281,8 @@ def test_protocol_page_codecs_match_firmware_and_app():
     # The firmware that sent these is only in the Git history (firmware/firmware_v1.0/src at
     # 9997bdcde3): PCM is two bytes per sample and mu-law one.
     assert {number: codecs[number][2] for number in (0, 1, 10, 11)} == {0: 16, 1: 16, 10: 8, 11: 8}
+    # At 8 kHz a 10 ms frame is 80 samples: that firmware drops every other one of its 160.
+    assert codecs[11] == ('Mu-law', 8, 8, 80)
     # The app reads codec 1 differently from that firmware, and the page has to say so. If the
     # app changes, change the warning too.
     assert codecs[1] == ('PCM', 8, 16, 80)
