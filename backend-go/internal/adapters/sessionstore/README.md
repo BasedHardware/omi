@@ -36,7 +36,8 @@ A session owes a save of its playable audio while `sessions.audio_retry_at` is s
 audio sets it and asks Python for a save, unless one is already out: later revisions wait for its answer, and a save
 that never answers is asked for again after 15 minutes. Which pieces a save gets depends only on
 `session_chunks.audio_state`, never on capture time, so a piece that finishes late or moves to another session is
-included. NULL is a piece no save has settled.
+included. NULL is a piece no save has settled. A piece due for erasure (`staging_purge_at`) is never given to a save,
+also not after its owner switched storage on again (`TestAPieceDueForErasureIsNotSavedOnceStorageIsOnAgain` in workerd).
 
 | `audio_state` | Meaning | Asked for again |
 | --- | --- | --- |

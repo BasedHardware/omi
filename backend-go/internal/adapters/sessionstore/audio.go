@@ -24,9 +24,10 @@ const (
 	transcribed = `c.state='complete' AND c.result IS NOT NULL AND NOT COALESCE(c.metadata ? 'phone_retry_blocked',false)`
 	// unsavedAudio is a published piece of s whose audio is not settled. A piece whose text was not in the
 	// conversation, whose name holds other audio, or whose conversation has cloud sync off or lists no
-	// saved audio, is looked at again whenever its session is saved.
+	// saved audio, is looked at again whenever its session is saved. A piece due for erasure is not saved:
+	// its owner had switched storage off, and switching it on again does not take the erasure back.
 	unsavedAudio = `c.uid=s.uid AND c.session_id=s.session_id AND ` + transcribed + ` AND COALESCE(c.result_revision,0)<=s.flushed
-		AND (c.audio_state IS NULL OR c.audio_state IN ('no_retained_text','conflict','row_sync_off','unlisted_card'))`
+		AND c.staging_purge_at IS NULL AND (c.audio_state IS NULL OR c.audio_state IN ('no_retained_text','conflict','row_sync_off','unlisted_card'))`
 )
 
 // AudioStates are the settled outcomes of one piece, and stay queryable on its
