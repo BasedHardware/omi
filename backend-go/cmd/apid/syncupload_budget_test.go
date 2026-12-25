@@ -72,9 +72,11 @@ func TestSyncUploadFirestoreBudget(t *testing.T) {
 		new, replay int
 	}{
 		// origin/main a18285fb measured 26 and 18 here.
-		{name: "no-target", new: 12, replay: 6},
+		// A new upload adds the v3 verdict: the deletion marker and the cohort document,
+		// which one process reads at most once a minute.
+		{name: "no-target", new: 14, replay: 6},
 		// origin/main a18285fb measured record+34 and record+24 here.
-		{name: "one-target", query: "?conversation_id=a", new: record + 16, replay: record + 8},
+		{name: "one-target", query: "?conversation_id=a", new: record + 18, replay: record + 8},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var bill firestoreBill
