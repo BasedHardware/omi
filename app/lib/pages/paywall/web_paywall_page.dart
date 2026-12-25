@@ -117,7 +117,7 @@ class _WebPaywallPageState extends State<WebPaywallPage> {
       platform: Platform.isIOS ? 'ios' : (Platform.isAndroid ? 'android' : 'other'),
       locale: Localizations.localeOf(context).toLanguageTag(),
       name: SharedPreferencesUtil().givenName,
-      freeMinutes: (usage.subscription?.transcriptionSecondsLimit ?? 0) ~/ 60,
+      freeMinutes: usage.subscription?.freeCloudMinutes ?? 0,
       offer: _offer,
     );
     final controller = WebViewController()

@@ -114,9 +114,9 @@ def _refresh(uid: str, cid: str):
         raise HTTPException(402, 'A paid plan is required to access this conversation.')
     # A background refresh may publish and retire debt after the route's first
     # empty read. Always read back metadata, even if its marker is already gone.
-    if not row.get('audio_files') and version is not None:
+    if not row.get('audio_files') and version is not None and applied != 'too_large':
         raise MetadataPending('input_missing' if applied == 'no_objects' else 'unavailable')
-    if applied is True:
+    if applied in (True, 'too_large'):  # Listing a refused list again finds the same pieces.
         try:
             debt.retire_observed(uid, cid, observed_update_time=version)
         except Exception:

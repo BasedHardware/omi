@@ -273,6 +273,19 @@ void main() {
     expect(prompt(), HomePrompt.monthlyMove);
   });
 
+  test('the end of the cloud week waits for money and audio at risk, and outranks the plan choice', () {
+    HomePrompt? prompt({bool p = false, bool a = false}) => homePrompt(
+        paymentIssue: p,
+        phoneOnlyAlert: a,
+        cloudWindowEnding: true,
+        planChoice: true,
+        voiceProfileMissing: true,
+        reviewWaiting: true);
+    expect(prompt(p: true), HomePrompt.payment);
+    expect(prompt(a: true), HomePrompt.phoneOnly);
+    expect(prompt(), HomePrompt.cloudWindowEnding);
+  });
+
   test('a locked row in Today outranks Review and the empty-slot rows, not money or setup prompts', () {
     HomePrompt? prompt({bool p = false, bool m = false, bool o = false, bool r = false}) => homePrompt(
         paymentIssue: p,
