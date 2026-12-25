@@ -140,13 +140,18 @@ class AuthenticationProvider extends BaseProvider {
   Future<ApiResult<AccountDeletionStatus>> _readDeletionStatusForOwner(String? uid) async {
     if (uid == null || uid.isEmpty) return const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
     final prefs = SharedPreferencesUtil();
-    final result = await readAccountDeletionForSignIn(
-      allowCachedOfflineAccount: canUseCachedAccountOffline(
-        uid: uid,
-        startupUid: _startupUid,
-        pendingUid: prefs.getStringList(_pendingDeletionUidsKey).contains(uid) ? uid : '',
-        onboardingCompleted: prefs.onboardingCompleted,
+    final auth = AuthService.instance;
+    final result = await readForSettledSession(
+      read: () => readAccountDeletionForSignIn(
+        allowCachedOfflineAccount: canUseCachedAccountOffline(
+          uid: uid,
+          startupUid: _startupUid,
+          pendingUid: prefs.getStringList(_pendingDeletionUidsKey).contains(uid) ? uid : '',
+          onboardingCompleted: prefs.onboardingCompleted,
+        ),
       ),
+      session: () => auth.captureSessionSnapshot(expectedUid: uid),
+      isCurrent: auth.isSessionSnapshotCurrent,
     );
     if (_auth.currentUser?.uid != uid) return const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
     if (result case ApiSuccess<AccountDeletionStatus>(:final data)) {
