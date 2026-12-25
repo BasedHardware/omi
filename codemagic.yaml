@@ -3076,6 +3076,9 @@ workflows:
         BRAKE_VERSION_CODE: "0"
         BRAKE_USER_FRACTION: "unset"
         BRAKE_SUPERSEDES_VERSION_CODE: "0"
+        BRAKE_NOTES_LINE: "unset"
+        ANDROID_WEEKLY_EXCEPTION: "unset"
+        ANDROID_RELEASE_STARTED: "unset"
         CONFIRM: "not-confirmed"
     working_directory: app
     scripts:

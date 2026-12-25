@@ -13270,6 +13270,9 @@ class AppLocalizationsFa extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'تماس‌های تلفنی خود را با Omi ضبط کنید';
+
+  @override
   String get paywallTrialHeadline => 'نحوه کارکرد دوره آزمایشی رایگان شما';
 
   @override
@@ -16095,6 +16098,40 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get homeLockedSubtitleNoPlans => 'در جای امن · پردازش موقتاً متوقف است';
+
+  @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count یادداشت قدیمی‌تر',
+      one: '۱ یادداشت قدیمی‌تر',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'بیش از ۳۰ روز پیش · حذف نشده';
+
+  @override
+  String get olderNotesTitle => 'قدیمی‌تر از ۳۰ روز';
+
+  @override
+  String get olderNotesPlan =>
+      'طرح رایگان یادداشت‌های ۳۰ روز گذشته را نشان می‌دهد. Pro یادداشت‌های قدیمی‌تر را دوباره نشان می‌دهد.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'یادداشت‌های قدیمی‌تر به Pro نیاز خواهند داشت';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'از $date، طرح رایگان یادداشت‌های $days روز گذشته را نشان می‌دهد. یادداشت‌های قدیمی‌تر پنهان می‌شوند، نه حذف. Pro همه را دوباره نشان می‌دهد. می‌توانید هر زمان همه‌چیز را در تنظیمات، بخش $page، برون‌بری کنید.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'چیزی حذف نشده است. می‌توانید همه‌چیز را در تنظیمات، بخش $page، برون‌بری کنید.';
+  }
 
   @override
   String get homeTakingLonger => 'بیشتر از معمول طول می‌کشد';

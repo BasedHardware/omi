@@ -1,17 +1,29 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/widgets.dart';
 import 'package:provider/provider.dart';
 
+import 'package:omi/backend/http/api_fallback.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/models/subscription.dart';
+import 'package:omi/pages/home/home_prompt_gate.dart' show kPromptBlockingCallStates;
 import 'package:omi/pages/paywall/paywall_pacing.dart';
 import 'package:omi/pages/paywall/paywall_router.dart';
+import 'package:omi/providers/action_items_provider.dart';
+import 'package:omi/providers/capture_provider.dart';
+import 'package:omi/providers/conversation_provider.dart';
+import 'package:omi/providers/device_provider.dart';
+import 'package:omi/providers/memories_provider.dart';
+import 'package:omi/providers/phone_call_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/app_review_service.dart';
+import 'package:omi/services/experiments/server_experiments.dart';
 import 'package:omi/ui/prompts/prompt_queue.dart';
+import 'package:omi/utils/enums.dart';
+import 'package:omi/utils/logger.dart';
 import 'package:omi/widgets/freemium_switch_dialog.dart';
 
 /// A moment a free Omi owner has just felt what the paid plan keeps.
@@ -28,6 +40,33 @@ enum PaywallMoment {
   final String source;
 
   /// How long the screen settles before the offer slides up.
+  final Duration beat;
+}
+
+/// A feature a free reader reached for, where Omi Pro is shown before (or, for the ones with a [beat],
+/// just after) the feature does exactly what it does today. Nothing here is locked by it.
+enum ProMoment {
+  speakerNaming('speaker_naming', beat: _settle),
+
+  /// The plan has no call left (free accounts have none at all): offered on every tap, not once.
+  phoneCalls('phone_calls'),
+  summaryTemplate('summary_template'),
+  regenerateSummary('regenerate_summary'),
+  export('export'),
+  chatAttachment('chat_attachment'),
+  taskIntegration('task_integration'),
+  calendar('calendar'),
+  dailyRecap('daily_recap', beat: _settle),
+  transcriptTab('transcript_tab', beat: _settle);
+
+  const ProMoment(this.source, {this.beat = Duration.zero});
+
+  static const _settle = Duration(milliseconds: 400);
+
+  /// The paywall `source` that analytics and Superwall see.
+  final String source;
+
+  /// How long the screen settles after the reader left something, before the offer opens.
   final Duration beat;
 }
 
@@ -102,6 +141,159 @@ abstract final class ValueMomentPaywall {
       !conversation.discarded &&
       !conversation.deleted;
 
+  /// The server-assigned experiment that turns Pro moments on (`product/experiments/pro-moments.md`).
+  static const enabledFlag = 'pro-moments';
+
+  /// No Pro moment within this of any other paywall, so there is at most one a day.
+  static const proMomentGap = Duration(hours: 24);
+
+  /// At most this many Pro moments in [proMomentSpan]. The phone-call limit is outside both.
+  static const proMomentCap = 4;
+  static const proMomentSpan = Duration(days: 30);
+
+  static ProMoment? _proMomentInHand;
+
+  /// Shows Omi Pro at [moment] when this account may see it, and completes when the reader is back
+  /// and their action should go on: at once for everyone else, and after any error or slow answer.
+  /// False only for a second tap while the first one's paywall is still on its way.
+  /// With [liveScreen] (the live transcript) even background wear holds the offer back.
+  static Future<bool> proMoment(BuildContext context, ProMoment moment, {bool liveScreen = false}) async {
+    if (_proMomentInHand == moment) return false;
+    if (_proMomentInHand != null || !mayShowPro(context, moment, liveScreen: liveScreen)) return true;
+    _proMomentInHand = moment;
+    try {
+      final navigator = Navigator.of(context);
+      if (moment.beat > Duration.zero) await Future<void>.delayed(Duration.zero);
+      final screen = _topRoute(navigator);
+      if (moment.beat > Duration.zero) await Future<void>.delayed(moment.beat);
+      bool stillAllowed() =>
+          context.mounted &&
+          navigator.mounted &&
+          identical(_topRoute(navigator), screen) &&
+          mayShowPro(context, moment, liveScreen: liveScreen);
+      if (!context.mounted || !stillAllowed()) return true;
+      final capture = context.read<CaptureProvider?>();
+      await PaywallRouter.openProMoment(
+        context,
+        source: moment.source,
+        stillAllowed: stillAllowed,
+        hasOmi: pairedOmi(),
+        omiRecording: () => capture?.recordingState == RecordingState.deviceRecord,
+        onShown: () => _proMomentShown(moment),
+      );
+    } catch (error) {
+      // omi-ux-allow: silent-catch -- the reader asked for their action, which goes on; the failure is counted
+      Logger.warning('Pro moment ${moment.source} skipped: $error');
+      recordFallback(const ProMomentFallbackEvent());
+    } finally {
+      _proMomentInHand = null;
+    }
+    return true;
+  }
+
+  /// Whether [moment] would open a paywall for this account right now. Every unknown answer is no.
+  static bool mayShowPro(BuildContext context, ProMoment moment, {bool liveScreen = false}) {
+    final prefs = SharedPreferencesUtil();
+    if (ServerExperiments.instance.arm(enabledFlag, fallback: 'control', known: const {'control', 'test'}) != 'test') {
+      return false;
+    }
+    if (prefs.uid.isEmpty || !prefs.onboardingCompleted) return false;
+    final usage = context.read<UsageProvider?>();
+    final subscription = usage?.subscription;
+    if (usage == null || subscription == null || !usage.showSubscriptionUI || usage.billingProviderUnknown) {
+      return false;
+    }
+    if (subscription.subscription.plan != PlanType.basic ||
+        subscription.subscription.prepaid ||
+        !subscription.trialEligible) {
+      return false;
+    }
+    if (_recording(context, liveScreen: liveScreen) || _deleting(context)) return false;
+    // A store review asked for while they read is never stacked with a paywall.
+    if (moment.beat > Duration.zero && AppReviewService().requestedThisSession) return false;
+    if (moment == ProMoment.phoneCalls) return !PaywallPacing.shownRecently(within: Duration.zero);
+    if (PaywallPacing.shownRecently(within: proMomentGap)) return false;
+    final since = DateTime.now().subtract(proMomentSpan).millisecondsSinceEpoch;
+    final shown = _proMomentsShown();
+    return !shown.any((entry) => entry.source == moment.source) &&
+        shown.where((entry) => entry.at >= since).length < proMomentCap;
+  }
+
+  /// Counts a "Regenerate" and returns whether this account had regenerated a summary before.
+  static bool regeneratedBefore() {
+    final key = 'summaryRegenerated:${SharedPreferencesUtil().uid}';
+    if (SharedPreferencesUtil().getBool(key)) return true;
+    unawaited(SharedPreferencesUtil().saveBool(key, true));
+    return false;
+  }
+
+  /// The payload field of the arm with the platforms (`ios`, `android`) where an Omi worn in the
+  /// background does not hold an offer back. Absent: it does.
+  static const backgroundWearField = 'allow_background_wear';
+
+  /// Something records, is paused or is unknown, a call is on, or a pendant update is installing.
+  /// Only an Omi worn in the background does not count, where the server allows that platform.
+  static bool _recording(BuildContext context, {required bool liveScreen}) {
+    final capture = context.read<CaptureProvider?>();
+    final device = context.read<DeviceProvider?>();
+    if (capture == null || device == null) return true;
+    if (PromptQueue.instance.blocked() ||
+        device.isFirmwareUpdateInProgress ||
+        capture.isCallActive ||
+        kPromptBlockingCallStates.contains(PhoneCallProvider.callStateListenable.value)) {
+      return true;
+    }
+    final idle = capture.liveCaptureSource == null &&
+        !capture.isPendantBatchRecording &&
+        const {RecordingState.stop, RecordingState.error}.contains(capture.recordingState);
+    return !idle && (liveScreen || !_wornInBackground(capture) || !_backgroundWearAllowed);
+  }
+
+  /// A pendant that records because it is worn. Not one its wearer resumed, paused or starts with a
+  /// double tap, and not a recording kept on the pendant.
+  static bool _wornInBackground(CaptureProvider capture) =>
+      capture.recordingState == RecordingState.deviceRecord &&
+      (capture.liveCaptureSource == ConversationSource.omi.name ||
+          capture.liveCaptureSource == ConversationSource.friend.name) &&
+      !capture.isPendantBatchRecording &&
+      !capture.isPaused &&
+      !capture.pendantResumedByHand &&
+      !SharedPreferencesUtil().doubleTapPausesMuting;
+
+  static bool get _backgroundWearAllowed =>
+      ServerExperiments.instance.value<List<dynamic>>(enabledFlag, backgroundWearField,
+          fallback: const []).contains(defaultTargetPlatform.name.toLowerCase());
+
+  /// A deleted conversation, task or memory can still be undone or is on its way to the server.
+  static bool _deleting(BuildContext context) =>
+      (context.read<ConversationProvider?>()?.hasPendingDeletes ?? false) ||
+      (context.read<ActionItemsProvider?>()?.hasStagedDeletes ?? false) ||
+      context.read<MemoriesProvider?>()?.lastDeletedMemory != null;
+
+  static Route<dynamic>? _topRoute(NavigatorState navigator) {
+    Route<dynamic>? top;
+    navigator.popUntil((route) {
+      top = route;
+      return true;
+    });
+    return top;
+  }
+
+  static String get _proMomentsShownKey => 'proMomentsShown:${SharedPreferencesUtil().uid}';
+
+  /// The Pro moments this account has seen on this phone, as `source:ms`.
+  static List<({String source, int at})> _proMomentsShown() => [
+        for (final entry in SharedPreferencesUtil().getStringList(_proMomentsShownKey))
+          if (entry.split(':') case [final source, final at]) (source: source, at: int.tryParse(at) ?? 0),
+      ];
+
+  static void _proMomentShown(ProMoment moment) {
+    if (moment == ProMoment.phoneCalls) return;
+    final shown = SharedPreferencesUtil().getStringList(_proMomentsShownKey);
+    unawaited(SharedPreferencesUtil()
+        .saveStringList(_proMomentsShownKey, [...shown, '${moment.source}:${DateTime.now().millisecondsSinceEpoch}']));
+  }
+
   static String _spentKey(PaywallMoment moment) => 'paywallMomentSpent:${moment.source}:${SharedPreferencesUtil().uid}';
 
   static bool _spent(PaywallMoment moment) => SharedPreferencesUtil().getBool(_spentKey(moment));
@@ -157,4 +349,18 @@ abstract final class ValueMomentPaywall {
     if (subscription.subscription.plan != PlanType.basic) return false;
     return moment == PaywallMoment.freeCap || subscription.trialEligible;
   }
+}
+
+/// A Pro moment whose paywall failed, so the tapped action went on without it.
+class ProMomentFallbackEvent extends FallbackEvent {
+  const ProMomentFallbackEvent();
+  @override
+  Map<String, String> toFields() => {
+        'component': 'other',
+        'area': 'other',
+        'from': 'pro_moment',
+        'to': 'none',
+        'reason': 'error',
+        'outcome': ApiFallbackOutcome.recovered.name,
+      };
 }

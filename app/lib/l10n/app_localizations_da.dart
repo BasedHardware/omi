@@ -13258,6 +13258,9 @@ class AppLocalizationsDa extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Optag dine telefonopkald med Omi';
+
+  @override
   String get paywallTrialHeadline => 'Sådan fungerer din gratis prøveperiode.';
 
   @override
@@ -16091,6 +16094,39 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get homeLockedSubtitleNoPlans => 'Gemt sikkert · behandling sat på pause';
+
+  @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ældre noter',
+      one: '1 ældre note',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Over 30 dage gammel · ikke slettet';
+
+  @override
+  String get olderNotesTitle => 'Ældre end 30 dage';
+
+  @override
+  String get olderNotesPlan => 'Gratisplanen viser noter fra de seneste 30 dage. Pro viser de ældre igen.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Ældre noter kræver Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'Fra $date viser gratisplanen noter fra de seneste $days dage. Ældre noter er skjult, ikke slettet. Pro viser dem alle igen. Du kan når som helst eksportere alt i Indstillinger under $page.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Intet er slettet. Du kan eksportere alt i Indstillinger under $page.';
+  }
 
   @override
   String get homeTakingLonger => 'Tager længere tid end sædvanligt';

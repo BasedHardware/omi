@@ -23727,6 +23727,12 @@ abstract class AppLocalizations {
   /// **'Omi Pro'**
   String get paywallTrialBrand;
 
+  /// Headline of the trial paywall opened from the phone-call screens. Free accounts have no calls, so it never says 'keep recording'.
+  ///
+  /// In en, this message translates to:
+  /// **'Record your phone calls with Omi'**
+  String get paywallPhoneCallsHeadline;
+
   /// Paywall headline
   ///
   /// In en, this message translates to:
@@ -28346,6 +28352,48 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Kept safe · processing paused'**
   String get homeLockedSubtitleNoPlans;
+
+  /// Title of the one Home row that stands for a day of notes older than the free plan shows. {count} is how many.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 older note} other{{count} older notes}}'**
+  String homeOlderNotesTitle(int count);
+
+  /// Second line of that Home row. The notes are hidden, not deleted. Separate the phrases with a middle dot.
+  ///
+  /// In en, this message translates to:
+  /// **'Over 30 days old · not deleted'**
+  String get homeOlderNotesSubtitle;
+
+  /// Title of the dialog shown when a hidden older note is tapped.
+  ///
+  /// In en, this message translates to:
+  /// **'Older than 30 days'**
+  String get olderNotesTitle;
+
+  /// Dialog text about the plans, shown only where the app sells plans.
+  ///
+  /// In en, this message translates to:
+  /// **'The free plan shows notes from the last 30 days. Pro shows the older ones again.'**
+  String get olderNotesPlan;
+
+  /// Title of the notice a free account gets at least 7 days before its older notes are hidden.
+  ///
+  /// In en, this message translates to:
+  /// **'Older notes will need Pro'**
+  String get freeHistoryNoticeTitle;
+
+  /// Notice text. date is a month and day; page is the Data & Privacy settings group.
+  ///
+  /// In en, this message translates to:
+  /// **'Starting {date}, the free plan shows notes from the last {days} days. Older notes are hidden, not deleted. Pro shows all of them again. You can export everything at any time in Settings, under {page}.'**
+  String freeHistoryNoticeBody(String date, int days, String page);
+
+  /// Dialog text: the older notes still exist and can be exported. {page} is the name of the Data & Privacy settings page.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing is deleted. You can export everything in Settings, under {page}.'**
+  String olderNotesSafe(String page);
 
   /// Status line on a Home row whose transcription or summary has been running much longer than normal. Shown instead of 'Transcribing…' or 'Writing summary…'.
   ///
