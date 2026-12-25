@@ -15,13 +15,16 @@ func (f coverFixture) conversation(id string, fields map[string]any) {
 	}
 }
 
+// iPhone is a device ID as the app builds it.
+const iPhone = "ios_0123abcd"
+
 // recording is a live recording that starts at start, whose words over the held seconds all landed.
 func recording(start float64, held ...span) map[string]any {
 	spans := []any{}
 	for _, s := range held {
 		spans = append(spans, map[string]any{"start": s.start, "end": s.end})
 	}
-	return map[string]any{"started_at": moment(start), "source": "omi", "client_device_id": "phone", "has_content": true, "record_sealed_at": start + 0.5,
+	return map[string]any{"started_at": moment(start), "source": "omi", "client_device_id": iPhone, "has_content": true, "record_sealed_at": start + 0.5,
 		"record_units_landed_seal_at": start + 0.5, "record_audio_closed": true, "audio_files": []any{map[string]any{"chunk_spans": spans}}}
 }
 
@@ -49,7 +52,7 @@ func TestReleaseSetsAsideOnlyAudioAConversationHolds(t *testing.T) {
 		"a deleted recording":                    {with(same, "deleted", true), 40},
 		"one that Go joined":                     {with(same, "sync_batch_session_id", "another"), 40},
 		"another source":                         {with(same, "source", "phone"), 0},
-		"another phone in another room":          {with(same, "client_device_id", "second"), 0},
+		"another phone in another room":          {with(same, "client_device_id", "ios_0123abce"), 0},
 		"a recording of an unknown phone":        {with(same, "client_device_id", nil), 0},
 		"a recording without words":              {with(same, "has_content", false), 0},
 		"audio stored, no unit landed":           {with(same, "record_units_landed_seal_at", nil), 0},
@@ -126,23 +129,39 @@ func TestAudioSetAsideStaysClosedUntilAnOperatorClearsIt(t *testing.T) {
 	}
 }
 
-// Without an exact time and a known phone nothing shows a repeat, so that audio is released as before.
+// Without an exact time and an ID that only one phone has nothing shows a repeat, so that audio is released as before.
 func TestAudioOfAnUnknownTimeOrPhoneIsNotCompared(t *testing.T) {
-	for name, metadata := range map[string]string{
-		"a guessed time":   `metadata||'{"untrusted_capture":true}'`,
-		"an unknown phone": `metadata-'client_device_id'`,
-		"another phone":    `metadata||'{"client_device_id":"second"}'`,
+	phone := func(id string) string { return `metadata||'{"client_device_id":"` + id + `"}'` }
+	for name, tc := range map[string]struct {
+		metadata string
+		recorded any // the phone of a recording with the same seconds
+	}{
+		"a guessed time":                         {`metadata||'{"untrusted_capture":true}'`, iPhone},
+		"an unknown phone":                       {`metadata-'client_device_id'`, nil},
+		"another phone":                          {phone("ios_0123abce"), iPhone},
+		"two Android phones with one firmware":   {phone("android_0123abcd"), "android_0123abcd"},
+		"two iPhones that were not unlocked yet": {phone("ios_e3b0c442"), "ios_e3b0c442"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newCoverFixture(t)
-			f.conversation("c", recording(1000, span{1000, 1040}))
-			f.conversation("unknown", with(recording(1000, span{1000, 1040}), "client_device_id", nil))
+			f.conversation("c", with(recording(1000, span{1000, 1040}), "client_device_id", tc.recorded))
 			admitRecording(t, f.Store, "owner", 1000, 40)
-			f.exec("UPDATE session_chunks SET metadata=" + metadata)
+			f.exec("UPDATE session_chunks SET metadata=" + tc.metadata)
 			if got := f.release("payment", fullCover, false); got != (PaidRelease{State: "processing", Chunks: 1, Seconds: 40}) {
 				t.Fatalf("release = %+v", got)
 			}
 		})
+	}
+}
+
+// A short file can be mostly new with only a few seconds of it.
+func TestAFileWithMoreNewThanRepeatedAudioIsReleased(t *testing.T) {
+	f := newCoverFixture(t)
+	f.conversation("c", recording(900, span{900, 1005.5}, span{2000, 2006.5}))
+	admitRecording(t, f.Store, "owner", 1000, 12)
+	admitRecording(t, f.Store, "owner", 2000, 12)
+	if got := f.release("payment", fullCover, false); got != (PaidRelease{State: "processing", Chunks: 1, Seconds: 12, Recorded: 1, RecordedSeconds: 6.5, LeftSeconds: 5.5}) {
+		t.Fatalf("release = %+v", got)
 	}
 }
 

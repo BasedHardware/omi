@@ -19,7 +19,6 @@ import (
 // the same words into a second conversation and can charge them twice, so a covered
 // release sets it aside. already_recorded is how many of its seconds were there.
 // Zero is an operator's answer that the chunk is wanted after all: it is not checked again.
-// A chunk with more than newSeconds that no conversation has is released whole.
 const alreadyRecorded = `COALESCE((c.metadata->>'already_recorded')::float8>0,false)`
 
 // setAside is a repeat that a release closed. Its upload reads as held, not failed, so
@@ -27,6 +26,10 @@ const alreadyRecorded = `COALESCE((c.metadata->>'already_recorded')::float8>0,fa
 // failed is a failure: a release that does not know the key reopens the chunk with it, which
 // clears the deadline.
 const setAside = `(c.state='failed' AND c.authorized_at IS NULL AND c.allowance_deadline IS NOT NULL AND ` + alreadyRecorded + `)`
+
+// oneIPhone is a chunk whose device ID names one phone. An Android ID is a hash of the firmware label, which
+// any phone of that model can share, and an iPhone that was not unlocked yet has the hash of an empty name.
+const oneIPhone = `COALESCE(c.metadata->>'client_device_id' ~ '^ios_[0-9a-f]{8}$' AND c.metadata->>'client_device_id'<>'ios_e3b0c442',false)`
 
 // setAsideSQL settles repeats as an ended hold does, so that nothing waits for them.
 // Unlike an ended hold they stay closed.
@@ -44,7 +47,8 @@ const (
 	longestRecording = 12 * 3600.0
 	// A chunk is a repeat when more than a tenth of it, or two seconds, is there already.
 	repeatShare, repeatSeconds = 0.1, 2.0
-	// Audio that no conversation has must not wait for long: the bucket deletes it.
+	// Audio that no conversation has must not wait for long: the bucket deletes it. A chunk
+	// with more of it than this, or than of the repeat, is released whole.
 	newSeconds = 10.0
 )
 
@@ -61,8 +65,8 @@ type coveredChunk struct {
 	generation int64
 	at         span
 	by         capture
-	// dated is false for a chunk whose capture time is a guess or whose device is not known, which
-	// cannot show a repeat, for one that is not a phone upload and for one an operator cleared.
+	// dated is false for a chunk whose capture time is a guess or whose device ID does not name one
+	// phone, which cannot show a repeat, for one that is no phone upload and for one an operator cleared.
 	dated bool
 }
 
@@ -235,7 +239,7 @@ func repeated(chunk span, spans []span) (seconds float64) {
 		seconds += min(s.end, chunk.end) - max(s.start, chunk.start)
 	}
 	whole := chunk.end - chunk.start
-	if seconds <= min(repeatSeconds, repeatShare*whole) || whole-seconds > newSeconds {
+	if seconds <= min(repeatSeconds, repeatShare*whole) || whole-seconds > min(newSeconds, seconds) {
 		return 0
 	}
 	return seconds

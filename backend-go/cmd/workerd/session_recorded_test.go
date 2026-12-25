@@ -19,7 +19,7 @@ func newRecordedFixture(t *testing.T) *resendFixture {
 	f, db := newResendFixture(t), docstoretest.Open(t)
 	for path, fields := range map[string]map[string]any{
 		"users/owner": {},
-		"users/owner/conversations/live": {"started_at": time.UnixMicro(int64(handoverKeyStart * 1e6)), "source": "omi", "client_device_id": "phone", "has_content": true,
+		"users/owner/conversations/live": {"started_at": time.UnixMicro(int64(handoverKeyStart * 1e6)), "source": "omi", "client_device_id": "ios_0123abcd", "has_content": true,
 			"record_sealed_at": handoverKeyStart + 20, "record_units_landed_seal_at": handoverKeyStart + 20, "record_audio_closed": true,
 			"audio_files": []any{map[string]any{"chunk_spans": []any{map[string]any{"start": handoverKeyStart, "end": handoverKeyStart + 10}}}}},
 	} {

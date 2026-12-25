@@ -39,7 +39,7 @@ func admitRecording(t *testing.T, s *Store, uid string, start, duration float64)
 		key := session.Key(uid, start, sha256.Sum256([]byte("clip")))
 		_, _, err := s.Admit(t.Context(), sc.Admitting(), session.Chunk{UID: uid, Key: key, CaptureStart: start, CaptureEnd: start + duration,
 			State: session.Pending, Route: session.GPU, Object: session.ObjectRef{URI: "gs://test/clip", Generation: 1},
-			Metadata: json.RawMessage(`{"client_device_id":"phone"}`)})
+			Metadata: json.RawMessage(`{"client_device_id":"` + iPhone + `"}`)})
 		return err
 	})
 	if err != nil {
