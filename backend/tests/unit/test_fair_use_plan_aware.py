@@ -162,7 +162,7 @@ class TestHardRestrictionUsesPlanCaps:
         ) as fair_use_db, patch.object(
             fair_use_mod, 'get_rolling_speech_ms'
         ) as get_speech, patch.object(
-            fair_use_mod.users_db, 'get_existing_user_subscription', return_value=subscription
+            fair_use_mod.users_db, 'get_user_valid_subscription', return_value=subscription
         ):
             fair_use_db.get_fair_use_state.return_value = state
             get_speech.return_value = _totals(**{window: cap})
