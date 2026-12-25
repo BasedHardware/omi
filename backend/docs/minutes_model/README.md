@@ -2,8 +2,9 @@
 
 `Minutes.tla` is an exact model of how one owner's minutes are counted by Go and Python together: uploads, signed
 allowances, held audio, reservations, settlements, failures and resends, the usage publisher, a new month, a changed
-plan, a live recording of the same audio, and workers that die between two steps. TLC visits every order of those
-events. Each action cites the code it stands for; when that code changes order, change the action too.
+plan, a live recording of the same audio and how it writes its count, and workers that die between two steps. TLC
+visits every order of those events. Each action cites the code it stands for; when that code changes order, change
+the action too.
 
 ## Run it
 
@@ -26,6 +27,9 @@ Both take seconds and find no error. Set `Fault` in the configuration to one of 
 | `no_cursor` | `ShownIsCharged` | two deliveries publish the same reading |
 | `first_contact` | `ShownIsCharged` | an owner's first file is transcribed before publishing has a starting point |
 | `local_month` | `SameMonth` | the month turns for one side |
+| `live_reply` | `ChargedOnce` | a live minute is written, the reply is lost, it is written again |
+| `live_last_write` | `ShownIsCharged` | a live recording's last write fails |
+| `live_plan` | `NobodyRefusedEarly` | the plan cannot be read during a live recording with minutes left |
 | `no_expiry` | `FileEnds` (Liveness) | a file is held and no upload brings a decision |
 
 ## What each promise rests on
@@ -50,6 +54,9 @@ Both take seconds and find no error. Set `Fault` in the configuration to one of 
 - `go_repeat_not_held` is how Go's admission works: it compares only audio it held. A file that arrives while minutes
   are left, with audio a live recording already has, is transcribed and charged again. The edge leaves out frames that
   the phone's own frame numbers prove were captured (`utils/capture/batch_coverage.py`), when it has those numbers.
+
+- The three `live_` faults are open in `routers/listen/runtime.py`. The run without a fault assumes that a live count
+  is written exactly once and that an unreadable plan stops nobody.
 
 Not modelled: unlimited owners, support credit, prepaid codes, buying and refunds, own provider keys, account erasure,
 two phones, more than two files.

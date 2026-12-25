@@ -25,7 +25,8 @@ VARIABLES
   month,     \* the UTC month, as Python and the app read it
   goMonth,   \* as Go reads it
   limit,     \* what the plan allows a month
-  live,      \* a sealed live recording has the audio of x
+  live,      \* a live recording has the audio of x
+  unsaved,   \* seconds it transcribed and has not written to Firestore
   sends,     \* per file: uploads so far
   request,   \* per file: a signed claim on its way to Go, or No
   engine,    \* per file: who took it first
@@ -44,14 +45,14 @@ VARIABLES
   \* What really happened. No code reads these.
   charge,    \* per file: how many times its audio was charged, live included
   truth,     \* per month: seconds of speech transcribed for the owner
-  wrong      \* a file was held although nothing explained it
+  wrong      \* a file was held, or a live recording stopped, although nothing explained it
 
-vars == <<month, goMonth, limit, live, sends, request, engine, chunk, job, claim, reserved, spoken, metered, used,
+vars == <<month, goMonth, limit, live, unsaved, sends, request, engine, chunk, job, claim, reserved, spoken, metered, used,
           added, cursor, start, reader, deaths, fails, moves, charge, truth, wrong>>
 time  == <<month, goMonth, limit, moves>>
 goV   == <<chunk, claim, reserved, spoken, metered>>
 fire  == <<used, added, cursor, start, reader>>
-phone == <<live, sends, request, engine>>
+phone == <<live, unsaved, sends, request, engine>>
 luck  == <<deaths, fails>>
 
 No      == [none |-> TRUE]
@@ -62,7 +63,7 @@ Min(a, b) == IF a < b THEN a ELSE b
 Total(S, f(_)) == (IF "x" \in S THEN f("x") ELSE 0) + (IF "y" \in S THEN f("y") ELSE 0)
 
 Init ==
-  /\ month = 1 /\ goMonth = 1 /\ limit \in {Small, Large} /\ live = FALSE
+  /\ month = 1 /\ goMonth = 1 /\ limit \in {Small, Large} /\ live = FALSE /\ unsaved = 0
   /\ sends = [f \in Files |-> 0] /\ request = [f \in Files |-> No] /\ engine = [f \in Files |-> "none"]
   /\ chunk = [f \in Files |-> Empty] /\ job = [f \in Files |-> "none"] /\ claim = NoClaim
   /\ reserved = [m \in Months |-> 0] /\ spoken = [m \in Months |-> 0] /\ metered = [m \in Months |-> 0]
@@ -90,13 +91,22 @@ NewPlan ==
   /\ moves < MaxMoves /\ moves' = moves + 1 /\ limit' = IF limit = Small THEN Large ELSE Small
   /\ UNCHANGED <<month, goMonth, phone, job, goV, fire, luck, charge, truth, wrong>>
 
-(* A live recording of x is transcribed and debited by Python while minutes are left, before the phone sends the
-   file: backend/routers/listen/runtime.py *)
+(* A live recording of x starts while minutes are left, before the phone sends the file. It writes what it used once
+   a minute and once at the end: backend/routers/listen/runtime.py _flush_usage, database/user_usage.py
+   update_hourly_usage. The seconds belong to the month they are written in. *)
 Live ==
-  /\ ~live /\ sends["x"] = 0 /\ Left(month) > 0 /\ live' = TRUE
-  /\ used' = [used EXCEPT ![month] = @ + Speech["x"]] /\ truth' = [truth EXCEPT ![month] = @ + Speech["x"]]
-  /\ charge' = [charge EXCEPT !["x"] = @ + 1]
-  /\ UNCHANGED <<time, sends, request, engine, job, goV, added, cursor, start, reader, luck, wrong>>
+  /\ ~live /\ sends["x"] = 0 /\ Left(month) > 0 /\ live' = TRUE /\ unsaved' = Speech["x"]
+  /\ UNCHANGED <<time, sends, request, engine, job, goV, fire, luck, charge, truth, wrong>>
+LiveSave(written, again) ==
+  /\ unsaved > 0 /\ unsaved' = IF again THEN unsaved ELSE 0
+  /\ used' = [used EXCEPT ![month] = @ + (IF written THEN unsaved ELSE 0)]
+  /\ truth' = [truth EXCEPT ![month] = @ + unsaved] /\ charge' = [charge EXCEPT !["x"] = @ + 1]
+  /\ UNCHANGED <<time, live, sends, request, engine, job, goV, added, cursor, start, reader, luck, wrong>>
+LiveFaults ==
+  \/ Is("live_reply") /\ LiveSave(TRUE, TRUE)          \* the write landed and its reply did not
+  \/ Is("live_last_write") /\ LiveSave(FALSE, FALSE)   \* the last write failed and nobody repeats it
+  \/ /\ Is("live_plan") /\ live /\ Left(month) > 0     \* the plan cannot be read, which counts as no minutes left
+     /\ wrong' = TRUE /\ UNCHANGED <<time, phone, job, goV, fire, luck, charge, truth>>
 
 -----------------------------------------------------------------------------
 (* THE UPLOAD *)
@@ -121,7 +131,7 @@ Sign(f) ==
   /\ request' = [request EXCEPT ![f] =
        [month |-> month, limit |-> limit,
         seconds |-> IF Left(month) = 0 \/ Is("unsigned") THEN 0 ELSE Left(month) + (IF Is("no_add_back") THEN 0 ELSE added[month])]]
-  /\ UNCHANGED <<time, live, job, goV, fire, luck, charge, truth, wrong>>
+  /\ UNCHANGED <<time, live, unsaved, job, goV, fire, luck, charge, truth, wrong>>
 
 (* settleReservedSQL: a settled chunk gives back what it did not use, once. *)
 Owes(m) == {f \in Files : chunk[f].state \in {"complete", "failed"} /\ chunk[f].month = m /\ chunk[f].reserved > 0
@@ -159,7 +169,7 @@ Admit(f) ==
      ELSE /\ chunk' = [row EXCEPT ![f] = [Empty EXCEPT !.state = "held"]]
           /\ reserved' = [reserved EXCEPT ![m] = Settled(m)]
           /\ wrong' = (wrong \/ Taken(m) < q.limit)
-  /\ UNCHANGED <<time, live, sends, engine, job, spoken, metered, fire, luck, charge, truth>>
+  /\ UNCHANGED <<time, live, unsaved, sends, engine, job, spoken, metered, fire, luck, charge, truth>>
 
 (* Any other upload, here a silent one, brings the latest decision too. *)
 OtherUpload ==
@@ -168,7 +178,7 @@ OtherUpload ==
 
 LoseRequest(f) ==   \* the edge dies, or Go never gets the request
   /\ request[f] # No /\ deaths < MaxDeaths /\ deaths' = deaths + 1 /\ request' = [request EXCEPT ![f] = No]
-  /\ UNCHANGED <<time, live, sends, engine, job, goV, fire, fails, charge, truth, wrong>>
+  /\ UNCHANGED <<time, live, unsaved, sends, engine, job, goV, fire, fails, charge, truth, wrong>>
 
 -----------------------------------------------------------------------------
 (* GO *)
@@ -246,7 +256,7 @@ Queue(f) ==
   /\ MaySend(f, "py") /\ job[f] \in {"none", "failed"}
   /\ sends' = [sends EXCEPT ![f] = @ + 1] /\ engine' = [engine EXCEPT ![f] = "py"]
   /\ job' = [job EXCEPT ![f] = "queued"]
-  /\ UNCHANGED <<time, live, request, goV, fire, luck, charge, truth, wrong>>
+  /\ UNCHANGED <<time, live, unsaved, request, goV, fire, luck, charge, truth, wrong>>
 Start(f) ==
   /\ job[f] = "queued" /\ job' = [job EXCEPT ![f] = IF Left(month) > 0 THEN "running" ELSE "held"]
   /\ UNCHANGED <<time, phone, goV, fire, luck, charge, truth, wrong>>
@@ -270,7 +280,7 @@ Process(f) ==
 
 -----------------------------------------------------------------------------
 Next ==
-  \/ NewMonth \/ LateMonth \/ NewPlan \/ Live \/ ForgetClaim \/ OtherUpload
+  \/ NewMonth \/ LateMonth \/ NewPlan \/ Live \/ LiveSave(TRUE, FALSE) \/ LiveFaults \/ ForgetClaim \/ OtherUpload
   \/ \E f \in Files : Sign(f) \/ Admit(f) \/ LoseRequest(f) \/ Release(f) \/ Expire(f) \/ Lease(f) \/ GoDies(f)
        \/ GoFails(f) \/ Settle(f) \/ Queue(f) \/ Start(f) \/ PyDies(f) \/ PyFails(f) \/ Save(f) \/ Process(f)
   \/ \E r \in Readers : Read(r) \/ Publish(r) \/ ReaderDies(r)
@@ -308,7 +318,7 @@ Fair ==
   /\ \A f \in Files : /\ WF_vars(Admit(f)) /\ WF_vars(Expire(f)) /\ WF_vars(Lease(f)) /\ WF_vars(Settle(f))
                       /\ WF_vars(Start(f)) /\ WF_vars(Save(f))
   /\ \A r \in Readers : WF_vars(Read(r)) /\ WF_vars(Publish(r))
-FairSpec == Spec /\ Fair
+FairSpec == Spec /\ WF_vars(LiveSave(TRUE, FALSE)) /\ Fair
 
 (* A file is finished, is shown as waiting by Python, or is back with the phone, which kept it. *)
 FileEnds == \A f \in Files :
