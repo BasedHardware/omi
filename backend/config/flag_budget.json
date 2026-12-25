@@ -24,7 +24,7 @@
     "config/batch_language_recovery.py": "planscost"
   },
   "seed_review_by": "2026-11-15",
-  "budget": 145,
+  "budget": 144,
   "names": {
     "GOOGLE_CLOUD_PROJECT": {
       "owner": "Mobile",
@@ -771,9 +771,6 @@
       "seeded": "2026-10-25"
     },
     "BUCKET_BATCH_PIPELINE": {
-      "seeded": "2026-10-25"
-    },
-    "BUCKET_PRIVATE_CLOUD_SYNC": {
       "seeded": "2026-10-25"
     },
     "CAP_HOLD_DURABLE_REDRIVE_ENABLED": {
@@ -1737,6 +1734,10 @@
     },
     "BATCH_PIPELINE_PROJECTION_PUMP_ENABLED": {
       "on": "2026-12-09",
+      "replaced_by": null
+    },
+    "BUCKET_PRIVATE_CLOUD_SYNC": {
+      "on": "2026-12-25",
       "replaced_by": null
     }
   }

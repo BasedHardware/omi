@@ -64,13 +64,6 @@
       "why": "pre-existing; unreviewed"
     },
     {
-      "path": "utils/batch_pipeline/artifacts.py",
-      "function": "ArtifactStore.fetch_audio",
-      "name": "BUCKET_PRIVATE_CLOUD_SYNC",
-      "count": 1,
-      "why": "pre-existing; unreviewed"
-    },
-    {
       "path": "utils/batch_pipeline/compute_client.py",
       "function": "from_env",
       "name": "BATCH_PIPELINE_ADMISSION_API_URL",

@@ -3,8 +3,23 @@
 import os
 
 
-def private_archive_bucket() -> str:
-    return os.getenv('BUCKET_PRIVATE_CLOUD_SYNC', 'omi-private-cloud-sync')
+class PrivateArchiveBucketUnset(RuntimeError):
+    """This server has no private audio storage, so nothing was saved, read or erased."""
+
+    def __init__(self) -> None:
+        super().__init__('BUCKET_PRIVATE_CLOUD_SYNC is not configured')
+
+
+def private_archive_bucket() -> str | None:
+    """The configured bucket name. ``None`` (no default) on a server without private audio storage."""
+    return (os.getenv('BUCKET_PRIVATE_CLOUD_SYNC') or '').strip() or None
+
+
+def required_private_archive_bucket() -> str:
+    """For saving and erasing: an unset bucket must fail, never look like an empty one."""
+    if name := private_archive_bucket():
+        return name
+    raise PrivateArchiveBucketUnset
 
 
 def canonical_regional_bucket() -> str:
@@ -14,8 +29,13 @@ def canonical_regional_bucket() -> str:
     return name
 
 
+def configured_archive_buckets() -> tuple[str, ...]:
+    """For recognising an address: only names this server has, possibly none. Erasure uses the next one."""
+    return tuple(filter(None, (private_archive_bucket(), canonical_regional_bucket())))
+
+
 def canonical_archive_buckets() -> tuple[str, ...]:
-    private = private_archive_bucket()
+    private = required_private_archive_bucket()
     regional = canonical_regional_bucket()
     return (private, regional) if regional else (private,)
 

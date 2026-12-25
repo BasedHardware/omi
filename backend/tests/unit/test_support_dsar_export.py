@@ -377,6 +377,15 @@ def test_raw_live_is_exported_even_when_chunks_exist_for_its_conversation(seams)
     assert archive.read("audio/chunks/conv1/1700000001.000.bin") == b"raw-pcm-bytes"
 
 
+@pytest.mark.parametrize('read', [dsar_export._audio_blobs, dsar_export._custody_audio_blobs])
+def test_export_refuses_without_the_private_bucket(monkeypatch, read):
+    monkeypatch.delenv('BUCKET_PRIVATE_CLOUD_SYNC', raising=False)
+    client = FakeClient({})
+    with pytest.raises(RuntimeError, match='BUCKET_PRIVATE_CLOUD_SYNC is not configured'):
+        read(client, UID)
+    assert client.listed == []
+
+
 def test_regional_raw_live_is_exported_when_the_private_bucket_has_none(seams, monkeypatch):
     seams.objects.clear()
     monkeypatch.setenv("BUCKET_AUDIO_CANONICAL_REGIONAL", "omi-audio-regional")

@@ -124,6 +124,15 @@ func (b *batch) uploadUnit(received clock.Clock) (apix.Unit, error) {
 	return synchttp.UploadUnit(ports, intake, userstail.BYOKHeaders())
 }
 
+// recordBuckets has no default name: record audio is read only from a configured private bucket.
+func recordBuckets() (batch, private string, err error) {
+	batch, private = os.Getenv("BUCKET_BATCH_PIPELINE"), strings.TrimSpace(os.Getenv("BUCKET_PRIVATE_CLOUD_SYNC"))
+	if batch != "" && private == "" {
+		return "", "", errors.New("reading record audio requires BUCKET_PRIVATE_CLOUD_SYNC")
+	}
+	return batch, private, nil
+}
+
 func (b *batch) uploadParts(received clock.Clock) (*syncintake.Store, synchttp.Ports, error) {
 	stage, err := syncStage()
 	if err != nil || b.uploadPool == nil || b.audioPool == nil || b.jobs == nil || b.uploadObjects == nil || b.redis == nil || b.secret == "" {
@@ -171,11 +180,11 @@ func (b *batch) uploadParts(received clock.Clock) (*syncintake.Store, synchttp.P
 		Usage:   b.syncSpeech,
 	}
 	if objects, ok := b.uploadObjects.(batchobjects.SessionObjects); ok {
-		private := os.Getenv("BUCKET_PRIVATE_CLOUD_SYNC")
-		if private == "" {
-			private = "omi-private-cloud-sync"
+		batchBucket, private, bucketErr := recordBuckets()
+		if bucketErr != nil {
+			return nil, synchttp.Ports{}, bucketErr
 		}
-		intake.Artifacts = syncintake.RecordArtifacts{Objects: objects.Objects, Bucket: os.Getenv("BUCKET_BATCH_PIPELINE"), Codec: objects.Codec,
+		intake.Artifacts = syncintake.RecordArtifacts{Objects: objects.Objects, Bucket: batchBucket, Codec: objects.Codec,
 			Private: private, Regional: os.Getenv("BUCKET_AUDIO_CANONICAL_REGIONAL"), Derived: os.Getenv("BUCKET_AUDIO_DERIVED")}
 	}
 	if err = uploadLimits(intake); err != nil {

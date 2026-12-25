@@ -150,7 +150,10 @@ class Ops:
     """Serving-path operations against the configured buckets and Firestore."""
 
     def __init__(self) -> None:
-        from config.record_wal_storage import canonical_regional_bucket, private_archive_bucket
+        from config.record_wal_storage import (
+            canonical_regional_bucket,
+            required_private_archive_bucket as private_archive_bucket,
+        )
 
         self.private = private_archive_bucket()
         self.regional = canonical_regional_bucket()

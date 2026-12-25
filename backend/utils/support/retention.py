@@ -19,7 +19,10 @@ from typing import Any
 
 from google.cloud.firestore_v1 import FieldFilter
 
-from config.record_wal_storage import canonical_regional_bucket, private_archive_bucket
+from config.record_wal_storage import (
+    canonical_regional_bucket,
+    required_private_archive_bucket as private_archive_bucket,
+)
 from database.account_deletion_marker import account_deletion_firestore_client
 
 try:  # optional: backup coverage is best-effort

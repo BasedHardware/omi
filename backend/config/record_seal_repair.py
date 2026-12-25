@@ -4,6 +4,7 @@ import json
 import os
 
 from config import record_partial
+from config.record_wal_storage import required_private_archive_bucket
 
 # Admission has zero upload grace; use the existing partial proof wait instead.
 JOBS_MIN_AGE_SECONDS = record_partial.WAIT_SECONDS
@@ -59,3 +60,4 @@ def cursor_secret() -> bytes:
 def require_runtime():
     if os.getenv('FIRESTORE_EMULATOR_HOST') or os.getenv('OMI_ENV_STAGE') != 'prod':
         raise ValueError('production in-cluster runtime required')
+    required_private_archive_bucket()

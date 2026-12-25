@@ -148,7 +148,7 @@ def object_get_reader(reader: Reader) -> Iterator[None]:
         _reader.reset(token)
 
 
-def instrument_storage_session(session, bucket_name: str) -> None:
+def instrument_storage_session(session, bucket_name: str | None) -> None:
     """Observe prepared requests after auth without changing the SDK transport."""
     send = session.send
     bucket_roles = {

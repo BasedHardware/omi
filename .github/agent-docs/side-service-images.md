@@ -15,6 +15,10 @@ Use `ref=main`, `environment=prod`, and the workflow defaults for all other inpu
 Use lowercase full commit IDs, `sha256:` plus 64 lowercase hex digits for each digest and the live
 positive decimal Deployment or Job generation. A lane requires its variable to equal `true`.
 
+Before a record-seal roll, run the
+[private audio bucket check](../../backend/docs/runbooks/worker-image-only-release.md#check-the-private-audio-bucket-first):
+the image refuses to start without `BUCKET_PRIVATE_CLOUD_SYNC`, and this mode never adds it.
+
 1. Check holds, quarantine, the service lease and the source range. Wait for batch drain and successful
    batch verification before dispatching seal. Keep batch idle until seal verification finishes.
 2. For a forward roll, use `0` as the last field. Record the entire dispatch and the Actions run ID.

@@ -15,7 +15,7 @@ from google.cloud.firestore_v1 import FieldFilter
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from database.operator_firestore import operator_firestore_database
-from config.record_wal_storage import private_archive_bucket
+from config.record_wal_storage import required_private_archive_bucket as private_archive_bucket
 from database import conversation_batch_purge_jobs as jobs
 from database.batch_pipeline_conversation_purge import DEPENDENT_TABLES, DISCOVER_TABLES
 from database.batch_pipeline_privacy import privacy_owner_key

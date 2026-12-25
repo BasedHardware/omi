@@ -28,6 +28,7 @@ from prometheus_client.metrics_core import Metric
 from prometheus_client.parser import text_string_to_metric_families
 from prometheus_client.registry import Collector
 
+from config.record_wal_storage import required_private_archive_bucket
 from config.stt_cap_dispatch import execution_admission_configured as cap_dispatch_enabled, offline_enforcement_enabled
 from utils.other.private_sync_get_metrics import CALLS, OBJECT_GETS
 from utils.observability.stt_cap_dispatch import AUDIO_SECONDS
@@ -747,6 +748,8 @@ def main() -> None:
     store = FirestoreStore(namespace)
     if not os.getenv('FIRESTORE_EMULATOR_HOST') and not os.getenv('OMI_FIRESTORE_DATA_PLANE_PROJECT'):
         raise RuntimeError('explicit customer data-plane project required')
+    # Retained audio lives here: a worker without it must not start and lease work.
+    required_private_archive_bucket()
     # Keep the validated lazy store for legacy Go artifact authorization.
     # Session-staged Go audio and results use generation-pinned storage directly.
     if python_scheduler_enabled():
