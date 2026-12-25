@@ -198,7 +198,12 @@ Map<String, Object?> _dryRunCounts(
     'files_observed': total.json,
     'audio_files_outside_sqlite': reportable ? missing : null,
     if (reportable)
-      'offline_sync_coverage': {'proven_unsent': 0, 'ambiguous': ambiguous, 'unknown_owner': missing - ambiguous},
+      'offline_sync_coverage': {
+        'proven_unsent': 0,
+        'ambiguous': ambiguous,
+        'unknown_owner': missing - ambiguous,
+        'sqlite_rows': sqliteRows.length,
+      },
     'source_kind': buckets(sources),
     'capture_age_days': buckets(ages),
     'file_predicate': buckets(reasons),
