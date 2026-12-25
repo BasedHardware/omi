@@ -899,7 +899,9 @@ def drop_refused_stamp(conversation: Any, records: Iterable[dict[str, Any]] = ()
     participants and is never touched. The key is set to None because the persist write merges maps.
     """
     external_data = getattr(conversation, 'external_data', None)
-    stamp = external_data.get('calendar_meeting_context') if isinstance(external_data, dict) else None
+    if not isinstance(external_data, dict):
+        return
+    stamp = external_data.get('calendar_meeting_context')
     if not isinstance(stamp, dict) or not stamp or 'participants' in stamp:
         return
     identity = (stamp.get('calendar_event_id'), stamp.get('calendar_source'))
