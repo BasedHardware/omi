@@ -95,7 +95,7 @@ func (p *batchProof) serve(t *testing.T) http.HandlerFunc {
 		}
 		w.Header().Set("X-Omi-Notes-Daily-Usage", "gateway")
 		w.Header().Set("X-Omi-Idempotency-Key", key)
-		if _, err := w.Write([]byte(`{"choices":[{"message":{"content":"{\"title\":\"Amber sample\",\"overview\":\"Ship on Tuesday.\",\"sections\":[],\"action_items\":[{\"description\":\"Ship sample\",\"source_segment_ids\":[\"s0\",\"fake\"]}]}"}}]}`)); err != nil {
+		if _, err := w.Write([]byte(`{"choices":[{"message":{"content":"{\"title\":\"Amber sample\",\"overview\":\"Ship on Tuesday.\",\"sections\":[],\"action_items\":[{\"description\":\"Ship sample\",\"due_at\":\"in 3 days\",\"due_words\":\"on Tuesday\",\"source_segment_ids\":[\"s0\",\"fake\"]}]}"}}]}`)); err != nil {
 			t.Error(err)
 		}
 	}
@@ -428,6 +428,17 @@ func checkBatchBudget(t *testing.T, source map[string]any, reads, writes int32, 
 	structured, ok := source["structured"].(map[string]any)
 	if !ok || structured["title"] != python.Title || structured["overview"] != python.Overview || source["summary_title_provenance"] != "generated" || source["summary_output_present"] != true {
 		t.Fatalf("notes differ from Python: %+v", structured)
+	}
+	tasks, ok := structured["action_items"].([]any)
+	if !ok || len(tasks) != 1 {
+		t.Fatalf("task lost: %+v", structured["action_items"])
+	}
+	task, ok := tasks[0].(map[string]any)
+	if !ok {
+		t.Fatal("unreadable task")
+	}
+	if due, ok := task["due_at"].(time.Time); !ok || due.UTC().Format("15:04") != "09:00" {
+		t.Fatalf("the spoken day did not reach the saved row: %+v", task)
 	}
 	gotR, gotW := reads+gateway["v2"].Reads+effects.Reads, writes+gateway["v2"].Writes+effects.Writes
 	maxR, maxW := python.Reads+gateway["python"].Reads, python.Writes+gateway["python"].Writes
