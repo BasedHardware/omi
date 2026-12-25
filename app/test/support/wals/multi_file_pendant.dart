@@ -79,7 +79,11 @@ class MultiFilePendant {
   /// What arrives for a packet that was sent.
   List<List<int>> Function(List<int> packet)? onAir;
 
+  /// The end byte after a file never comes.
+  bool losesEnd = false;
+
   int lists = 0;
+  final reads = <Recording>[];
   final deletes = <Recording>[];
   void Function(Recording file)? onPhoneDelete;
 
@@ -103,6 +107,9 @@ class MultiFilePendant {
 
   void _notify(List<int> value) => link?._deliver(value);
 
+  /// Something that arrives without a command.
+  void send(List<int> value) => _notify(value);
+
   void command(List<int> data) {
     switch (data[0]) {
       case 0x10:
@@ -111,6 +118,7 @@ class MultiFilePendant {
         if (_list.isEmpty) _list = [...files];
         if (data[1] >= _list.length) return _notify([5]);
         _reading = _list[data[1]];
+        reads.add(_reading!);
         _readBy = link;
         _next = ByteData.sublistView(Uint8List.fromList(data), 2).getUint32(0);
         _notify([0]);
@@ -208,7 +216,7 @@ class MultiFilePendant {
       ];
       at?.call('own delete');
     }
-    _notify([100]);
+    if (!losesEnd) _notify([100]);
     at?.call('end');
     _reading = null;
   }

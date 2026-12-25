@@ -292,7 +292,13 @@ class StoragePacketSpool {
   // The encoder iterates twice, once to size its output and once to fill it.
   // Replay from the same cursor each time so it holds only the encoded chunk
   // and one packet, with frame views that point into that packet.
-  Iterable<Uint8List> readChunk(int count) => _StorageChunk(this, _cursor, count);
+  Iterable<Uint8List> readChunk(int count) => chunksFromHere()(count);
+
+  /// Chunks of any length that all begin where reading is now, whichever is read first.
+  Iterable<Uint8List> Function(int count) chunksFromHere() {
+    final here = _cursor;
+    return (count) => _StorageChunk(this, here, count);
+  }
 
   Iterable<Uint8List> _readFrames(_PacketCursor start, int count) sync* {
     var (readPosition: readPosition, offset: offset, skipFrames: skipFrames) = start;

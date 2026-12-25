@@ -39,8 +39,9 @@ killed app or a full disk stays, named for its account, and is saved before the 
 deletion removes it. Spool bytes confer no custody or permission to delete the pendant copy.
 An older app version left a spool without an owner in the temporary folder. It stays there, is never
 published, and goes with any account deletion.
-A file is deleted only when exactly the listed length arrived, no block came twice in a row, and a continued
-read went on in the block the last one stopped in. Otherwise what arrived is saved, nothing is deleted, and the
+A file is deleted only when exactly the listed length arrived, no block came twice in a row, a continued
+read went on in the block the last one stopped in, and the pendant sent its end byte (a timeout is not one).
+All of this is checked once more after the phone stopped listening. Otherwise what arrived is saved, nothing is deleted, and the
 next read starts at zero. A checkpoint without a version is from an app that could stop inside a block, so its
 read starts at zero too.
 Lists, reads and deletes take turns. File numbers shift after every delete, so a DELETE follows a fresh
@@ -55,7 +56,11 @@ packet that did not arrive whole, and checked by the digest of its last packet. 
 the card says it never sent that far, it starts at 0. What is left after a checkpoint stays listed, however short.
 A read starts once nothing has arrived for half a second, so late packets of an earlier one cannot count.
 CLEAR needs exactly the size that was read, without a packet that came twice in a row or is out of number, on the link it was read on, and counts only after the pendant's 200 answer.
-A card with a packet that does not decode or follow is read once by the app and again only when the person asks.
+
+Beside each checkpoint, `DeviceFileLog` notes which frames were saved, with their digest, and which reads
+failed. Audio that is read again is compared with it and not saved twice. A file or card that fails does not
+hold up the others. The app reads it three times, then once a day, until its size changes or a read gets
+further than all before it. A person can always ask for it.
 
 An ordinary live pendant shutdown can retain a tail even when every frame was sent over the socket.
 When automatic cloud sync is allowed, that tail joins the pending WAL queue and stays off Home's manual list.

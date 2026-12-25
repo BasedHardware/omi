@@ -339,15 +339,12 @@ void main() {
       final card = _SubscribedStorageDevice(script: [chatter]);
       final local = _FakeLocalSync();
       final head = storageWal(totalBytes: 4 * 440);
-      final later = storageWal(fileNum: 2, timerStart: head.timerStart + 60);
       final timers = <_ManualTimer>[];
       final sync = storageSyncWith(local, card, head, transferTimer: (delay, callback) {
         final timer = _ManualTimer(delay, callback);
         timers.add(timer);
         return timer;
-      })
-        ..testWals = [head, later];
-      card.holds([head, later]);
+      });
       final failure = expectLater(sync.syncAll(), throwsException);
       await card.firstPacketHandled.future;
       expect(timers, hasLength(1));
@@ -363,17 +360,13 @@ void main() {
       await failure;
       expect(card.stops, 1);
       expect(card.deletes, isEmpty);
-      expect(
-          card.writes,
-          [
-            [1, 0x11, 0]
-          ],
-          reason: 'never skip past the unread head');
+      expect(card.writes, [
+        [1, 0x11, 0]
+      ]);
       expect(local.added, isEmpty);
       expect(head.storageOffset, 0);
       expect(head.status, WalStatus.miss);
-      expect(later.fileNum, 2);
-      expect(await sync.getMissingWals(), [head, later]);
+      expect(await sync.getMissingWals(), [head]);
       expect(timers.every((timer) => !timer.isActive), isTrue);
       await card.controller.close();
       await sync.stop();
@@ -746,7 +739,7 @@ void main() {
     addTearDown(card.controller.close);
     final local = _FakeLocalSync()..spoolLimit = 0;
     final wal = storageWal(timerStart: 1704067200);
-    await expectLater(storageSyncWith(local, card, wal).syncWal(wal: wal), throwsStateError);
+    await expectLater(storageSyncWith(local, card, wal).syncWal(wal: wal), throwsException);
     expect(card.writes, isEmpty);
     expect(card.deletes, isEmpty);
     expect(local.spoolReservation, 0);

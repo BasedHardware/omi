@@ -9,6 +9,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/devices/connectors/omi_connection.dart';
+import 'package:omi/services/wals/device_file_log.dart';
+import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/storage_download_checkpoint.dart';
 import 'package:omi/services/wals/storage_packet_spool.dart';
 import 'package:omi/services/wals/storage_sync.dart';
@@ -55,6 +57,7 @@ void main() {
   });
 
   tearDown(() async {
+    DeviceFileLog.now = DateTime.now;
     messenger.setMockMethodCallHandler(paths, null);
     if (folder.existsSync()) folder.deleteSync(recursive: true);
   });
@@ -368,10 +371,19 @@ void main() {
       pendant
         ..files = [file]
         ..chunk = 220;
+      // That app had saved everything up to there.
+      await phone.persistDeviceChunk(
+          source: (await sync.getMissingWals()).first,
+          frames: [
+            for (var i = 0; i < 1995; i++) [0xb8, i >> 8, i & 0xff, ...List.filled(36, file.sample)]
+          ],
+          timerStart: file.start,
+          admittedGeneration: 1,
+          nextCollisionSequence: () => 0,
+          stampFileDigest: true);
       await quickly(syncUntilDone);
-      expect(await phone.audio([file]), {
-        file.start: {1: 2000}
-      });
+      expect(phone.framesOf(file), 2000, reason: 'nothing is saved twice');
+      expect(await phone.numbers(file), {for (var i = 0; i < 2000; i++) i});
       expect(pendant.files, isEmpty);
     });
 
@@ -390,6 +402,131 @@ void main() {
         });
         expect(await phone.numbers(), {for (var i = 0; i < 2000; i++) i});
         expect(pendant.files, isEmpty);
+      });
+    }
+  });
+
+  group('a file that keeps failing', () {
+    // It really holds the same block twice in a row, so no read of it can be trusted. The pendant
+    // still records to it, and without a date it comes before all others.
+    late Recording bad;
+
+    setUp(() async {
+      bad = Recording(0, 400, 9);
+      bad.bytes.setRange(100 * 440, 101 * 440, bad.bytes, 99 * 440);
+      pendant = MultiFilePendant([bad, ...recorded], recording: bad);
+      sync = open();
+    });
+
+    Future<bool> syncOnce() async {
+      await sync.refreshWalsFromDevice();
+      return sync.syncAll().then((_) => true, onError: (_) => false);
+    }
+
+    int reads() => pendant.reads.where((file) => identical(file, bad)).length;
+
+    test('does not hold up the others, is saved once, and is read three times, then once a day', () async {
+      await quickly(() async {
+        expect(await syncOnce(), isFalse);
+        expect(pendant.files, [bad]);
+        expect(phone.saved.fold(0, (total, wal) => total + wal.totalFrames), 4000 + 8200);
+        for (var i = 0; i < 5; i++) {
+          await syncOnce();
+        }
+        expect(reads(), 3);
+
+        sync = open(); // The app starts again.
+        expect(await syncOnce(), isTrue, reason: 'nothing to retry, so the app does not come back every minute');
+        expect(await sync.getMissingWals(), hasLength(1), reason: 'still there for the person');
+        expect(reads(), 3);
+
+        for (final day in [1, 2]) {
+          DeviceFileLog.now = () => DateTime.now().add(Duration(days: day, minutes: day));
+          for (var i = 0; i < 3; i++) {
+            await syncOnce();
+          }
+          expect(reads(), 3 + day);
+        }
+        expect(phone.saved.fold(0, (total, wal) => total + wal.totalFrames), 4000 + 8200, reason: 'saved once');
+        expect(pendant.deletes, isEmpty);
+      });
+    });
+
+    test('is tried again for another account, when it changed, and when the person asks', () async {
+      await quickly(() async {
+        for (var i = 0; i < 4; i++) {
+          await syncOnce();
+        }
+        expect(reads(), 3);
+        await expectLater(sync.syncWal(wal: (await sync.getMissingWals()).single), throwsException);
+        expect(reads(), 4);
+        await SharedPreferencesUtil.rawPreferences!.setString('uid', 'someone else');
+        await syncOnce();
+        expect(reads(), 5);
+        await SharedPreferencesUtil.rawPreferences!.setString('uid', 'owner');
+        await syncOnce();
+        expect(reads(), 5);
+        final longer = Recording(0, 600, 9);
+        pendant = MultiFilePendant([longer]);
+        sync = open();
+        expect(await syncOnce(), isTrue);
+        expect(pendant.files, isEmpty);
+      });
+    });
+
+    test('is not one that a weak link only lets come further each time', () async {
+      await quickly(() async {
+        final long = Recording(0, 1000, 7);
+        pendant = MultiFilePendant([long]);
+        sync = open();
+        for (var reached = 100; reached < 1000; reached += 100) {
+          var sent = 0;
+          pendant.onAir = (packet) {
+            if (++sent == reached) pendant.link?.drop();
+            return [packet];
+          };
+          expect(await syncOnce(), isFalse);
+          while (pendant.link?.up != true) {
+            await Future<void>.delayed(const Duration(milliseconds: 100));
+          }
+        }
+        pendant.onAir = null;
+        expect(await syncOnce(), isTrue);
+        expect(await phone.numbers(), {for (var i = 0; i < 10000; i++) i});
+        expect(phone.saved.fold(0, (total, wal) => total + wal.totalFrames), 10000, reason: 'saved once');
+      });
+    });
+  });
+
+  group('the phone deletes only after the pendant said the read is over', () {
+    final file = recorded.first;
+    final foreign = [0, 0, 0, 9, ...file.bytes.sublist(0, 440)];
+    final faults = <String, void Function()>{
+      'a packet of another file comes before the end byte': () => pendant
+        ..ownDeleteTime = const Duration(seconds: 8)
+        ..at = (point) {
+          if (point == 'sent') Timer(const Duration(seconds: 4), () => pendant.send(foreign));
+        },
+      'the end byte never comes': () => pendant.losesEnd = true,
+    };
+    for (final MapEntry(key: name, value: fault) in faults.entries) {
+      test(name, () async {
+        // The one it records to, so only the phone deletes it.
+        pendant = MultiFilePendant([file], recording: file);
+        fault();
+        sync = open();
+        await quickly(() async {
+          await sync.refreshWalsFromDevice();
+          await expectLater(sync.syncAll(), throwsException);
+          expect(phone.framesOf(file), 2000);
+          expect(pendant.deletes, isEmpty);
+          pendant
+            ..at = null
+            ..losesEnd = false;
+          await syncUntilDone();
+        });
+        expect(pendant.files, isEmpty);
+        expect(phone.framesOf(file), 2000, reason: 'saved once');
       });
     }
   });

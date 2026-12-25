@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
@@ -13,6 +14,7 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
+import 'package:omi/services/wals/device_file_log.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/storage_download_checkpoint.dart';
 import 'package:omi/services/wals/storage_packet_spool.dart';
@@ -32,7 +34,7 @@ class StorageSyncImpl implements StorageSync {
 
   StreamSubscription? _storageStream;
   Completer<bool>? _activeTransfer;
-  Completer<void>? _activeEnd;
+  Completer<bool>? _activeEnd;
   String? _activeSyncDeviceId;
   DeviceConnection? _activeSyncConnection;
   int? _activeSyncEpoch;
@@ -112,7 +114,7 @@ class StorageSyncImpl implements StorageSync {
         transfer.complete(false);
       }
       final end = _activeEnd;
-      if (end != null && !end.isCompleted) end.complete();
+      if (end != null && !end.isCompleted) end.complete(false);
       unawaited(_requestFirmwareStopSync());
     }
   }
@@ -553,6 +555,7 @@ class StorageSyncImpl implements StorageSync {
               nowSeconds: left.nowSeconds,
               existingRun: wal.clockRun);
           await _SpoolSaver(this, wal, spool,
+                  log: await _logOf(owner, wal),
                   cursor: cursor,
                   resumable: checkpoint != null,
                   owner: owner,
@@ -566,6 +569,27 @@ class StorageSyncImpl implements StorageSync {
         await spool.close();
       }
       await left.delete();
+    }
+  }
+
+  static Future<DeviceFileLog> _logOf(String owner, Wal wal) async =>
+      DeviceFileLog.open(await StorageDownloadCheckpoint.fileFor(owner, wal));
+
+  /// An app version without the log can have saved a part before the update: its chunks are in the
+  /// index, one after the other from the start of the recording. Each counts only if its digest fits.
+  static Future<void> _noteSavedBefore(DeviceFileLog log, Wal wal, LocalWalSync localSync, String owner) async {
+    final rows = [
+      for (final row in await localSync.getAllWals())
+        if (row.device == wal.device && row.ownerUid == owner && row.timerStart >= wal.timerStart) row
+    ]..sort((a, b) => a.timerStart.compareTo(b.timerStart));
+    var frames = 0;
+    for (final row in rows) {
+      if (row.timerStart != wal.timerStart + frames ~/ wal.codec.getFramesPerSecond()) continue;
+      if (row.fileSha256 case final digest?
+          when await localSync.hasDurableWal(row, admittedGeneration: localSync.sessionGeneration)) {
+        await log.saved(frames, row.totalFrames, digest);
+        frames += row.totalFrames;
+      }
     }
   }
 
@@ -607,10 +631,13 @@ class StorageSyncImpl implements StorageSync {
       wals.sort((a, b) => a.timerStart.compareTo(b.timerStart));
       if (wals.isEmpty) return null;
       DebugLogManager.logInfo('StorageSync: Starting sync of ${wals.length} files');
+      final session = _localSync?.sessionGeneration;
+      var failed = false;
       for (int i = 0; i < wals.length; i++) {
         if (_isCancelled) break;
 
         final wal = wals[i];
+        if (!(await _logOf(SharedPreferencesUtil().uid, wal)).mayRead(wal.storageTotalBytes)) continue;
         Logger.debug(
           'StorageSync: Downloading file ${i + 1}/${wals.length} (index=${wal.fileNum}, size=${wal.storageTotalBytes})',
         );
@@ -621,12 +648,16 @@ class StorageSyncImpl implements StorageSync {
           continue;
         }
 
-        // If transfer was interrupted (BLE disconnect), save what we have and stop
+        // A file that fails does not hold up the others, unless the link went with it.
         if (!complete) {
-          Logger.debug('StorageSync: File ${wal.fileNum} incomplete, stopping download phase');
+          Logger.debug('StorageSync: File ${wal.fileNum} incomplete');
           listener.onWalUpdated();
           if (_isCancelled) break;
-          throw Exception('Device transfer incomplete');
+          failed = true;
+          if (!_onActiveLink || _localSync?.sessionGeneration != session) break;
+          // The answer to the STOP would read as an empty list.
+          await Future<void>.delayed(const Duration(milliseconds: 500));
+          continue;
         }
 
         wal.status = WalStatus.synced;
@@ -635,6 +666,7 @@ class StorageSyncImpl implements StorageSync {
         await _clearTransferredFile(wal);
         listener.onWalUpdated();
       }
+      if (failed && !_isCancelled) throw Exception('Device transfer incomplete');
     } catch (e) {
       Logger.debug('StorageSync: Error during sync: $e');
       DebugLogManager.logError(e, null, 'StorageSync failed', {'device': _device?.id});
@@ -647,6 +679,11 @@ class StorageSyncImpl implements StorageSync {
     return resp;
   }
 
+  bool get _onActiveLink =>
+      _activeSyncConnection != null &&
+      _device?.id == _activeSyncDeviceId &&
+      _epochOf(_activeSyncConnection!) == _activeSyncEpoch;
+
   /// Runs once [wal] is saved, so it leaves the device list whatever happens here.
   /// The pendant deletes a file it has sent, except the one it is still recording
   /// to and one it failed to delete. Only such a file gets a DELETE, by its number
@@ -656,11 +693,7 @@ class StorageSyncImpl implements StorageSync {
     _listed = null;
     _wals = _wals.where((w) => !identical(w, wal)).toList();
     final connection = _activeSyncConnection;
-    bool sameSource() =>
-        connection != null &&
-        !_isCancelled &&
-        _device?.id == _activeSyncDeviceId &&
-        _epochOf(connection) == _activeSyncEpoch;
+    bool sameSource() => connection != null && !_isCancelled && _onActiveLink;
     try {
       if (before == null || !sameSource() || !await _listFiles(connection!)) return;
       final numbers = _numbersOf(wal);
@@ -683,8 +716,9 @@ class StorageSyncImpl implements StorageSync {
 
   Future<void> _removeCheckpoint(Wal wal) async {
     try {
-      final checkpoint = await StorageDownloadCheckpoint.forWal(wal);
-      if (checkpoint != null) await StorageDownloadCheckpoint.remove(checkpoint);
+      final checkpoint = await StorageDownloadCheckpoint.fileFor(SharedPreferencesUtil().uid, wal);
+      await StorageDownloadCheckpoint.remove(checkpoint);
+      await DeviceFileLog.remove(checkpoint);
     } catch (e) {
       Logger.debug('StorageSync: checkpoint cleanup failed after device delete: $e');
     }
@@ -787,10 +821,16 @@ class StorageSyncImpl implements StorageSync {
     if (numbers.isEmpty) return null;
     wal.fileNum = numbers.first;
 
+    final log = await _logOf(owner, wal);
+    if (log.isEmpty && useDeviceTime) await _noteSavedBefore(log, wal, localSync, owner);
+
     final bytes = wal.storageTotalBytes - wal.storageOffset;
     var release =
         await localSync.reserveStorageSpool(StoragePacketSpool.spaceFor(bytes), admittedGeneration: admittedGeneration);
-    if (release == null) throw StateError('Storage admission refused for LittleFS packet spool');
+    if (release == null) {
+      Logger.debug('StorageSync: no room for file ${wal.fileNum}');
+      return false; // A smaller one may still fit.
+    }
 
     StorageSpoolFile? spoolFile;
     StoragePacketSpool? spool;
@@ -803,10 +843,11 @@ class StorageSyncImpl implements StorageSync {
       if (_isCancelled || attachment != _attachmentGeneration || localSync.sessionGeneration != admittedGeneration) {
         return false;
       }
-      return await _receiveFile(
+      final complete = await _receiveFile(
         wal,
         connection,
         spool,
+        log: log,
         resume: resume,
         checkpoint: checkpoint,
         cursor: checkpoint ?? spoolFile.cursor,
@@ -818,6 +859,11 @@ class StorageSyncImpl implements StorageSync {
         fileIndex: fileIndex,
         totalFiles: totalFiles,
       );
+      if (!complete) {
+        _listed = null; // The pendant may have deleted it all the same.
+        if (!_isCancelled) await log.failed(wal.storageTotalBytes);
+      }
+      return complete;
     } finally {
       try {
         if (spool != null) {
@@ -845,6 +891,7 @@ class StorageSyncImpl implements StorageSync {
     Wal wal,
     DeviceConnection connection,
     StoragePacketSpool spool, {
+    required DeviceFileLog log,
     required StorageDownloadPosition? resume,
     required File? checkpoint,
     required File cursor,
@@ -860,11 +907,12 @@ class StorageSyncImpl implements StorageSync {
     final chunkSize = sdcardChunkSizeSecs * fps;
     final completer = Completer<bool>();
     _activeTransfer = completer;
-    final end = Completer<void>();
+    final end = Completer<bool>(); // True only for the pendant's own end byte.
     _activeEnd = end;
     var offset = wal.storageOffset;
     var receivedFrames = resume?.frames ?? 0;
     final saver = _SpoolSaver(this, wal, spool,
+        log: log,
         cursor: cursor,
         resumable: checkpoint != null,
         owner: owner,
@@ -932,7 +980,7 @@ class StorageSyncImpl implements StorageSync {
         if (value.length == 1) {
           if (value[0] == 100 && !end.isCompleted) {
             if (staging) receivedFrames += spool.finish();
-            end.complete();
+            end.complete(true);
           }
           if (completer.isCompleted) return;
           Logger.debug(
@@ -1048,7 +1096,7 @@ class StorageSyncImpl implements StorageSync {
         );
         completer.complete(true);
       }
-      if (!end.isCompleted) end.complete();
+      if (!end.isCompleted) end.complete(false);
     });
 
     timeoutTimer = _transferTimer(_firstAudioTimeout, () {
@@ -1109,11 +1157,12 @@ class StorageSyncImpl implements StorageSync {
       await saveRest();
       // A command that arrives while the pendant deletes the file it just sent can
       // hit the next recording, so wait for its end byte. A LIST settles it after that.
-      if (complete && !writeFailed && !_isCancelled && !end.isCompleted) {
+      var ended = false;
+      if (complete && !writeFailed && !_isCancelled) {
         endTimer = _transferTimer(_ownDeleteTimeout, () {
-          if (!end.isCompleted) end.complete();
+          if (!end.isCompleted) end.complete(false);
         });
-        await end.future;
+        ended = await end.future;
       }
       await _stopListening();
       // In the last block the pendant can have sent, and deleted, what did not arrive.
@@ -1127,7 +1176,10 @@ class StorageSyncImpl implements StorageSync {
         Logger.debug('StorageSync: No opus frames parsed for file ${wal.fileNum} ($offset raw bytes)');
         return false;
       }
-      final transferComplete = complete &&
+      // Nothing more is heard now, so this also covers what came while saving and before the end byte.
+      final transferComplete = ended &&
+          offset == wal.storageTotalBytes &&
+          !hasError &&
           !spool.misplaced &&
           !_isCancelled &&
           !writeFailed &&
@@ -1152,11 +1204,11 @@ class StorageSyncImpl implements StorageSync {
 
   int _storageFileSeq = 0;
 
-  Future<void> _writeChunkDurably(Wal wal, Iterable<List<int>> chunk, int timerStart, int admittedGeneration,
+  Future<Wal> _writeChunkDurably(Wal wal, Iterable<List<int>> chunk, int timerStart, int admittedGeneration,
       {String? clockRun, Future<void> Function(Wal)? beforeRegistration}) async {
     final localSync = _localSync;
     if (localSync == null) throw StateError('LocalWalSync unavailable; chunk cannot be proven durable');
-    await localSync.persistDeviceChunk(
+    return localSync.persistDeviceChunk(
         source: wal,
         frames: chunk,
         timerStart: timerStart,
@@ -1172,12 +1224,14 @@ class StorageSyncImpl implements StorageSync {
 /// packet it ends in, so whoever continues starts exactly there.
 class _SpoolSaver {
   _SpoolSaver(this._sync, this._wal, this._spool,
-      {required File cursor,
+      {required DeviceFileLog log,
+      required File cursor,
       required bool resumable,
       required String owner,
       required int generation,
       required this.frames})
-      : _cursor = cursor,
+      : _log = log,
+        _cursor = cursor,
         _resumable = resumable,
         _owner = owner,
         _generation = generation;
@@ -1185,6 +1239,7 @@ class _SpoolSaver {
   final StorageSyncImpl _sync;
   final Wal _wal;
   final StoragePacketSpool _spool;
+  final DeviceFileLog _log;
   final File _cursor;
 
   /// Whether a later read of the file may start at the position in [_cursor].
@@ -1200,21 +1255,31 @@ class _SpoolSaver {
     final chunkSize = sdcardChunkSizeSecs * fps;
     while (received() - frames >= chunkSize || (includeTail && received() > frames)) {
       final available = received() - frames;
-      final count = available >= chunkSize ? chunkSize : available;
       try {
+        final chunks = _spool.chunksFromHere();
+        final known = _log.known(frames, available, chunks);
+        final count = known > 0 ? known : math.min(available, chunkSize);
+        StorageDownloadPosition? reached() => _spool.packetDigest.isEmpty
+            ? null
+            : (
+                offset: _spool.offset,
+                skipFrames: _spool.skipFrames,
+                frames: frames + count,
+                packetDigest: _spool.packetDigest,
+              );
         StorageDownloadPosition? prepared;
-        await _sync._writeChunkDurably(_wal, _spool.readChunk(count), start + frames ~/ fps, _generation,
-            clockRun: clockRun, beforeRegistration: (chunk) async {
-          if (_spool.packetDigest.isEmpty) return;
-          final position = (
-            offset: _spool.offset,
-            skipFrames: _spool.skipFrames,
-            frames: frames + count,
-            packetDigest: _spool.packetDigest,
-          );
-          await StorageDownloadCheckpoint.prepare(_cursor, position, chunk, _owner);
-          prepared = position;
-        });
+        if (known > 0) {
+          prepared = reached();
+        } else {
+          final saved = await _sync._writeChunkDurably(_wal, chunks(count), start + frames ~/ fps, _generation,
+              clockRun: clockRun, beforeRegistration: (chunk) async {
+            final position = reached();
+            if (position == null) return;
+            await StorageDownloadCheckpoint.prepare(_cursor, position, chunk, _owner);
+            prepared = position;
+          });
+          await _log.saved(frames, count, saved.fileSha256!);
+        }
         frames += count;
         final position = prepared;
         if (position == null) continue;

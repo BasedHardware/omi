@@ -11,6 +11,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/devices/connectors/omi_connection.dart';
+import 'package:omi/services/wals/device_file_log.dart';
 import 'package:omi/services/wals/sdcard_wal_sync.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
@@ -39,6 +40,10 @@ class _Pendant implements OmiDeviceConnection {
   final cutShort = <int>{}; // packets that arrive incomplete, once
   final missed = <int>{}; // packets that never arrive, once
   final skipped = <int>{}; // packets the pendant fails to send, once
+  int? endsAfter; // packets it can read of the card, every time
+  List<int> endAnswer = [100];
+  bool surplusAfterEnd = false;
+  bool stallsAfterAnswer = false; // the answer to READ is all that comes, before the write returns
   void Function(String point)? at;
   void Function(List<int> cleared)? onClear;
   void Function(List<int>)? _onBytes;
@@ -90,6 +95,10 @@ class _Pendant implements OmiDeviceConnection {
       return true;
     }
     if (command == 3) return true;
+    if (stallsAfterAnswer) {
+      _onBytes?.call([0]);
+      return true;
+    }
     _deliverAll(surplus);
     // The firmware waits before it sends, so the write returns first.
     _sending++;
@@ -107,7 +116,7 @@ class _Pendant implements OmiDeviceConnection {
   Future<void> _send(int read, int first) async {
     var again = 0;
     final drop = dropAfter;
-    for (var i = first; i < card.length && read == _reads; i++) {
+    for (var i = first; i < math.min(card.length, endsAfter ?? card.length) && read == _reads; i++) {
       if (i % 50 == 0) {
         await Future<void>.delayed(Duration.zero);
         if (i % 200 == 0) at?.call('packet');
@@ -127,7 +136,8 @@ class _Pendant implements OmiDeviceConnection {
     for (; again > 0; again--) {
       _onBytes?.call(_packet(card.last));
     }
-    _onBytes?.call([100]);
+    _onBytes?.call(endAnswer);
+    if (surplusAfterEnd) _onBytes?.call(_packet(card.last));
   }
 
   // Each frame carries its packet number.
@@ -241,7 +251,10 @@ void main() {
     pendant = _Pendant(600); // 3000 frames
     phone = _Phone();
   });
-  tearDown(() => dir.deleteSync(recursive: true));
+  tearDown(() {
+    DeviceFileLog.now = DateTime.now;
+    dir.deleteSync(recursive: true);
+  });
 
   SDCardWalSyncImpl launchApp() => SDCardWalSyncImpl(_Listener())
     ..testConnection = pendant
@@ -382,30 +395,90 @@ void main() {
     await expectEverythingOnce();
   });
 
-  test('a card read to its end past a bad packet is kept, and the app reads it again only after it grows', () async {
+  test('a card read past a packet cut short is read again, and only what follows that packet is saved again', () async {
     final sync = launchApp()..setDevice(device);
     await sync.getMissingWals();
     pendant.cutShort.add(100);
     await expectLater(sync.syncAll(), throwsA(anything));
     expect(pendant.card, hasLength(600));
-    expect(phone.saved.toSet(), {
-      for (var i = 0; i < 600; i++)
-        if (i != 100) i
-    });
+    expect(phone.saved, hasLength(599 * _framesPerPacket));
 
-    final saved = phone.saved.length;
     sync.setDevice(device);
     await sync.getMissingWals();
     await sync.syncAll();
-    expect(phone.saved, hasLength(saved));
-
-    pendant
-      ..recordsWhileAway = 200
-      ..drop();
-    await reconnectAndSync(sync);
-    expect(phone.saved.toSet(), {for (var i = 0; i < 800; i++) i});
+    expect(phone.saved.toSet(), {for (var i = 0; i < 600; i++) i});
+    expect(phone.saved.where((packet) => packet < 100), hasLength(100 * _framesPerPacket));
     expect(pendant.card, isEmpty);
   });
+
+  for (final firmware in ['3.0.15', '3.0.16']) {
+    final device = BtDevice(id: 'p1', name: 'Omi', type: DeviceType.omi, rssi: -40, firmwareRevision: firmware);
+
+    Future<Object?> syncOnce(SDCardWalSyncImpl sync) async {
+      sync.setDevice(device);
+      await sync.getMissingWals();
+      return fastStall(() => sync.syncAll().then<Object?>((_) => null, onError: (Object e) => e));
+    }
+
+    test('$firmware: a card that keeps failing is saved once, and read three times, then once a day', () async {
+      pendant.endsAfter = 300;
+      final sync = launchApp();
+      for (var i = 0; i < 5; i++) {
+        await syncOnce(sync);
+      }
+      expect(pendant._reads, 3);
+      expect(await syncOnce(launchApp()), isNull, reason: 'also after the app started again');
+      expect(pendant._reads, 3);
+      DeviceFileLog.now = () => DateTime.now().add(const Duration(days: 1, minutes: 1));
+      await syncOnce(sync);
+      await syncOnce(sync);
+      expect(pendant._reads, 4);
+      expect(phone.saved, hasLength(300 * _framesPerPacket));
+      expect(pendant.card, hasLength(600));
+
+      expect(await sync.getMissingWals(), hasLength(1), reason: 'still there for the person');
+      sync.prepareManualRetry();
+      await syncOnce(sync);
+      expect(pendant._reads, 5);
+
+      SharedPreferencesUtil().uid = 'other';
+      phone.saved.clear();
+      await syncOnce(sync);
+      expect(pendant._reads, 6);
+      expect(phone.saved, hasLength(300 * _framesPerPacket));
+
+      SharedPreferencesUtil().uid = 'owner';
+      pendant
+        ..endsAfter = null
+        ..card.addAll([for (var i = 600; i < 800; i++) i]); // It recorded more, so it is not the same.
+      phone.saved.clear();
+      expect(await syncOnce(sync), isNull);
+      expect(phone.saved.toSet(), {for (var i = 300; i < 800; i++) i});
+      expect(pendant.card, isEmpty);
+    });
+
+    test('$firmware: an answer that comes before the write returns does not leave the read waiting for good', () async {
+      pendant.stallsAfterAnswer = true;
+      final sync = launchApp()..setDevice(device);
+      await sync.getMissingWals();
+      final result = await fastStall(() => sync.syncAll().then<Object?>((_) => null, onError: (Object e) => e))
+          .timeout(const Duration(seconds: 10), onTimeout: () => 'still waiting');
+      expect(result, isA<TimeoutException>());
+    });
+
+    final notTheEnd = <String, void Function()>{
+      'another answer than the end': () => pendant.endAnswer = [4],
+      'a packet after the end': () => pendant.surplusAfterEnd = true,
+    };
+    for (final MapEntry(key: name, value: fault) in notTheEnd.entries) {
+      test('$firmware: a card is not cleared after $name', () async {
+        fault();
+        expect(await syncOnce(launchApp()), isNotNull);
+        expect(pendant.card, hasLength(600));
+        expect(phone.saved, hasLength(3000));
+      });
+    }
+  }
 
   test('a packet that never arrived is noticed and the card is read from its start', () async {
     final sync = launchApp()..setDevice(device);
@@ -484,34 +557,6 @@ void main() {
     pendant = _Pendant(150);
     final sync = launchApp()..setDevice(device);
     expect(await sync.getMissingWals(), isEmpty);
-  });
-
-  test('a card with a bad packet stays on offer, for the person and for another account', () async {
-    final sync = launchApp()..setDevice(device);
-    await sync.getMissingWals();
-    pendant.cutShort.add(100);
-    await expectLater(sync.syncAll(), throwsA(anything));
-    final saved = phone.saved.length;
-
-    sync.setDevice(device);
-    expect(await sync.getMissingWals(), hasLength(1));
-    await sync.syncAll();
-    expect(phone.saved, hasLength(saved), reason: 'the app does not keep reading it by itself');
-    expect(pendant.card, hasLength(600));
-
-    SharedPreferencesUtil().uid = 'other';
-    phone.saved.clear();
-    pendant.cutShort.add(100);
-    await expectLater(sync.syncAll(), throwsA(anything));
-    expect(phone.saved, hasLength(saved));
-
-    SharedPreferencesUtil().uid = 'owner';
-    sync.prepareManualRetry();
-    sync.setDevice(device);
-    await sync.getMissingWals();
-    await sync.syncAll();
-    expect(phone.saved.toSet(), {for (var i = 0; i < 600; i++) i});
-    expect(pendant.card, isEmpty);
   });
 
   test('a card that is not the one just read is not cleared', () async {

@@ -23,8 +23,11 @@ class StorageDownloadCheckpoint {
     final owner = SharedPreferencesUtil().uid;
     // Multiple unsynchronized firmware filenames can be listed as timestamp 0.
     if (owner.isEmpty || wal.timerStart <= 0) return null;
-    return File('${(await directory()).path}/${keyFor(owner, wal)}.json');
+    return fileFor(owner, wal);
   }
+
+  static Future<File> fileFor(String owner, Wal wal) async =>
+      File('${(await directory()).path}/${keyFor(owner, wal)}.json');
 
   /// Where this phone and account got to on the card of firmware before 3.0.17,
   /// which holds one file. The packet digest tells a card cleared since then.
