@@ -23,6 +23,7 @@
 /// | Dates, durations, speaker names | `OmiDateFormat.of(context)`, `OmiDuration`, `SpeakerNames` |
 /// | Startup / background prompts | `PromptQueue.instance.enqueue` |
 /// | A permission pre-prompt (reason, Allow, Open Settings) | `OmiPermissionRow` |
+/// | First run and the device tour (the omi.me look) | `OmiFreshPage` with `OmiFreshHead`, `OmiFreshCard`, `OmiFreshOption`, `OmiFreshRow` (`omi_fresh*.dart`) |
 /// | A `Route` object | `omiPageRoute(builder:)`; to push a page use `routeToPage` |
 ///
 /// Page backgrounds are `OmiColors.surface0` (also the scaffold default); never read
@@ -57,6 +58,9 @@ export 'feedback/omi_setting_write.dart';
 export 'format/omi_date_format.dart';
 export 'format/omi_duration.dart';
 export 'format/speaker_names.dart';
+export 'omi_fresh.dart';
+export 'omi_fresh_cards.dart';
+export 'omi_fresh_pendant.dart';
 export 'omi_routes.dart';
 export 'prompts/prompt_queue.dart';
 export 'omi_theme.dart';

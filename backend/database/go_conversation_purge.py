@@ -23,20 +23,28 @@ REDIRECT_FIELDS = (
 
 
 def stored_cloud_sync(row) -> dict:
-    """The row's flag for a copy of it. A missing one stays missing: a Go upload has none until its audio is saved."""
+    """The row's flag for a copy of it. A missing one stays missing: older Go uploads have none until their audio is saved."""
     flag = row.get('private_cloud_sync_enabled')
     return {} if flag is None else {'private_cloud_sync_enabled': bool(flag)}
+
+
+def made_by_go(row) -> bool:
+    """Go names a conversation it creates after its session. It can also join one that a live recording made."""
+    session = row.get(GO_SESSION_BINDING)
+    return bool(session) and row.get('id', session) == session
 
 
 def merged_cloud_sync(rows) -> bool:
     """Whether the row that rows are merged into has cloud sync. It permits playback and voice learning.
 
-    Go admits an upload only while its owner's sync is on or never set, and leaves the flag off the row it creates.
-    Such a row counts as on, unless a source says it was recorded with sync off.
+    Go admits an upload only while its owner's sync is on or never set. The rows it created before Dec 25, 2026 lack
+    the flag and count as on. With a source that is off, the flag of a conversation Go made doesn't count: the merge
+    keeps the stricter setting.
     """
-    flags = [row.get('private_cloud_sync_enabled') for row in rows]
-    unset = any(flag is None and row.get(GO_SESSION_BINDING) for flag, row in zip(flags, rows))
-    return any(flags) or (unset and False not in flags)
+    flags = [(row.get('private_cloud_sync_enabled'), row) for row in rows]
+    if any(flag is False for flag, _ in flags):
+        return any(flag and not made_by_go(row) for flag, row in flags)
+    return any(flag or (flag is None and row.get(GO_SESSION_BINDING)) for flag, row in flags)
 
 
 def arm(writer, client, uid, conversation_id, row):
@@ -105,7 +113,9 @@ def _living_survivor(transaction, user_ref, conversation_id):
     return None
 
 
-def delete_document(client, conversation_ref, uid, conversation_id, merged_into=None, *, erase_later=False):
+def delete_document(
+    client, conversation_ref, uid, conversation_id, merged_into=None, *, erase_later=False, merge_claim=None
+):
     """Read the binding and remove the conversation in the same commit as the notice.
 
     A merge is not a deletion. While the merged row lives, a Go-bound source keeps a redirect with
@@ -124,8 +134,13 @@ def delete_document(client, conversation_ref, uid, conversation_id, merged_into=
 
     @firestore.transactional
     def commit(transaction):
-        snapshot = conversation_ref.get(field_paths=fields, transaction=transaction)
+        # A guarded merge also needs the writer tokens and revision from this same snapshot.
+        snapshot = conversation_ref.get(
+            field_paths=None if merge_claim is not None else fields, transaction=transaction
+        )
         row = snapshot.to_dict() or {}
+        if merge_claim is not None:
+            merge_claim.check(client, transaction, uid, conversation_id, row)
         survivor = None
         if merged_into and row.get(GO_SESSION_BINDING):
             user_ref = client.collection('users').document(uid)

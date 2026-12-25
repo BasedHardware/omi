@@ -6,6 +6,8 @@ from unittest.mock import Mock
 import pytest
 
 from config import historical_tier
+from database import llm_usage
+from tests.unit.test_cap_hold_batch_debit import projection as cap_hold_projection
 from tests.unit.test_batch_pipeline_projection_donor_dedupe import batch_projection  # noqa: F401
 from tests.unit.test_conversations_v3_review import builder, source  # noqa: F401
 from tests.unit.test_historical_summary_open import Gates
@@ -106,6 +108,18 @@ def test_new_untrusted_batch_row(batch_projection, monkeypatch, released, enable
     assert '_batch_historical_only' not in stored
     assert receipt['enrichment_required'] is (not expected)
     assert bool(receipt.get('silent_redrive')) is expected
+
+
+@pytest.mark.parametrize('released', [True, False])
+def test_released_speech_stays_out_of_the_live_fair_use_windows(monkeypatch, released):
+    """Old speech is not speech spoken now; it must not throttle or classify the owner's next session."""
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    monkeypatch.setattr(llm_usage, 'resolve_usage_plan_id', lambda *args, **kwargs: 'plan')
+    store, binding = cap_hold_projection(None)
+    store.client.rows['batch_pipeline_dev_results', 'seg']['backlog_release'] = released
+    accounting = store.prepare_accounting(binding, 1_796_860_800.0)  # 2026-12-10
+    assert accounting['seconds'] > 0
+    assert accounting['fair_use_seconds'] == (0 if released else accounting['seconds'])
 
 
 def test_already_summarized_row_keeps_its_notes_and_suppresses_stale_work(batch_projection, monkeypatch):

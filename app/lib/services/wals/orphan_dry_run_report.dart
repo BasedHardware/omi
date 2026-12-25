@@ -154,6 +154,7 @@ class OrphanDryRunReporter {
             provenUnsent: coverage['proven_unsent'] as int,
             ambiguous: coverage['ambiguous'] as int,
             unknownOwner: coverage['unknown_owner'] as int,
+            sqliteRows: coverage['sqlite_rows'] as int,
           );
           // Exclusive creation arbitrates concurrent reporters. A sign-out
           // clears preferences but must not cause another observation.
