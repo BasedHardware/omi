@@ -51,8 +51,7 @@ from database.legal_holds import (
 from utils.other.account_gate_http import account_gate_busy_http_exception
 from utils.review_projection import retry_user_segment_vectors
 from database.firestore_read_metrics import FirestoreReadSite
-from utils.conversations import end_checkpoint
-from utils.conversations import speaker_budget
+from utils.conversations import end_checkpoint, speaker_budget
 from config import historical_tier
 from config.firestore_read_levers import lever_enabled
 from config import reliability_experiments
@@ -249,7 +248,7 @@ from utils.conversations.v3 import service as v3_service
 from utils.conversations.v3 import triggers as v3_triggers
 from utils.conversations.v3.finish import finish_live_window
 from database import conversations_v3_live, conversations_v3_processing
-from utils.conversations import list_page_headers
+from utils.conversations import list_page_headers, list_telemetry
 
 router = APIRouter()
 
@@ -1525,7 +1524,6 @@ def get_conversations(
 ):
     if start_date is not None and end_date is not None and aware_datetime(start_date) > aware_datetime(end_date):
         raise HTTPException(status_code=400, detail="start_date must be earlier than or equal to end_date")
-    logger.info(f'get_conversations {uid} {limit} {offset} {statuses} {sources} {folder_id} {starred}')
     # force convos statuses to processing, completed on the empty filter
     if len(statuses) == 0:
         statuses = "processing,completed"
@@ -1666,24 +1664,47 @@ def get_conversations(
     def rewind_prepared(count):
         del prepared[-count:]
 
+    trace = list_telemetry.HomeReads(budget) if default_home and not cursor and not offset else None
+
+    def record_unavailable():
+        if trace is not None:
+            list_telemetry.record_slow_home_owner(
+                uid,
+                home=True,
+                paging='first',
+                total_ms=int((time.monotonic() - read_started) * 1000),
+                budget=budget,
+                hidden=page.get('hidden_rows'),
+                trace=trace,
+                status=503,
+            )
+
+    def unavailable():
+        record_unavailable()
+        return HTTPException(status_code=503, detail='Conversation list temporarily unavailable')
+
+    run_read = trace.worker(read_page, 'read') if trace is not None else read_page
+
     compact_marker_prefix = False
     try:
         raw, page_result, show_held = (
-            _within_list_page_deadline(read_page, read_deadline, executor=conversation_list_executor)
+            _within_list_page_deadline(run_read, read_deadline, executor=conversation_list_executor)
             if wall_budget
-            else read_page()
+            else run_read()
         )
         scanned = prepared.copy()
         # The production reader publishes every accepted row. An empty scan
         # may still advance over hidden rows, represented by page_result.
         rows = [row for row, _ in scanned if row is not None] if scanned else raw
     except (ConversationMarkersUnavailable, ListReadBudgetExhausted) as error:
+        if trace is not None and isinstance(error, ListReadBudgetExhausted):
+            trace.stop_waiting('read')
         # The worker can still be running. Only on_prepared checkpoints have
         # passed visibility and preparation, including during a lean refill.
         scanned = [(row, checkpoint) for row, checkpoint in prepared.copy() if row is not None]
         if isinstance(error, ConversationMarkersUnavailable):
             if not scanned or not error.budget_or_timeout:
-                raise HTTPException(status_code=503, detail='Conversation list temporarily unavailable') from error
+                raise unavailable() from error
             budget.mark_partial()
             compact_marker_prefix = (
                 limit == 50
@@ -1693,7 +1714,7 @@ def get_conversations(
                 and list_transcript.owner_certified(uid)
             )
         elif budget.visibility_pending and not scanned:
-            raise HTTPException(status_code=503, detail='Conversation list temporarily unavailable') from error
+            raise unavailable() from error
         else:
             budget.mark_exhausted(error.reason)
         record_fallback(
@@ -1761,13 +1782,19 @@ def get_conversations(
         if not wall_budget:
             redact_conversations_for_list([row for row, _ in finished])
 
+    run_finish = trace.worker(finish_page, 'finish') if trace is not None else finish_page
     try:
         if wall_budget:
-            _within_list_page_deadline(finish_page, finish_deadline, executor=db_executor)
+            _within_list_page_deadline(run_finish, finish_deadline, executor=db_executor)
         else:
-            finish_page()
+            run_finish()
         conversations = [row for row, _ in finished]
+    except _PaidLockRecoveryUnavailable:
+        record_unavailable()
+        raise
     except ListReadBudgetExhausted as error:
+        if trace is not None:
+            trace.stop_waiting('finish')
         compact_marker_prefix = False
         budget.mark_exhausted(error.reason)
         record_fallback(
@@ -1792,7 +1819,7 @@ def get_conversations(
         (budget.truncated and (limit > 50 or (budget.used_deadline_queries and not compact_marker_prefix)))
         or (limit > 50 and len(conversations) < limit and page_result.get('has_more'))
     ):
-        raise HTTPException(status_code=503, detail='Conversation list temporarily unavailable')
+        raise unavailable()
 
     if default_home and not offset and cursor is None and not budget.truncated and _pending_audio_served(uid, request):
         # Experiment pending_audio_card: audio on the server that is not a conversation yet. The row is
@@ -1830,13 +1857,15 @@ def get_conversations(
     paging = 'cursor_requested' if cursor is not None else 'offset' if offset else 'first'
     OMI_CONVERSATION_LIST_PAGES_TOTAL.labels(paging, str(include_discarded).lower()).inc()
     # Read meter: what one list page cost. Counts and timings only, never the owner or the query.
+    total_ms = int((time.monotonic() - read_started) * 1000)
+    meter_page = 'cursor' if cursor else ('offset' if offset else 'first')
     logger.info(
         'conversation_list_read home=%s indexed_home=%s home_branch=%s paged=%s limit=%d docs=%s storage_rows=%s '
         'hidden=%s rows=%d truncated=%s read_ms=%d total_ms=%d compact_rows=%d',
         default_home,
         read_mode == 'indexed',
         page_result.get('home_branch') or '-',
-        'cursor' if cursor else ('offset' if offset else 'first'),
+        meter_page,
         limit,
         getattr(budget, 'docs_scanned', None),
         page_result.get('storage_rows'),
@@ -1844,8 +1873,17 @@ def get_conversations(
         len(conversations),
         budget.truncated,
         (read_done - read_started) * 1000,
-        (time.monotonic() - read_started) * 1000,
+        total_ms,
         sum('home_list_transcript_evidence' in row for row in conversations),
+    )
+    list_telemetry.record_slow_home_owner(
+        uid,
+        home=default_home,
+        paging=meter_page,
+        total_ms=total_ms,
+        budget=budget,
+        hidden=page_result.get('hidden_rows'),
+        trace=trace,
     )
     if preserve_unknown:
         # The generated SDK's default list response remains Conversation.
