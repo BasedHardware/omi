@@ -1,0 +1,3 @@
+{
+  "change": "Fixed recordings waiting for a restart to finish uploading after the local database had a problem"
+}
