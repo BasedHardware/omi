@@ -1,7 +1,7 @@
 ---
 title: "GitHub"
 icon: "github"
-description: "Create GitHub issues using voice commands through your Omi device"
+description: "Create and manage GitHub issues from Omi chat"
 ---
 
 <CardGroup cols={2}>
@@ -15,14 +15,11 @@ description: "Create GitHub issues using voice commands through your Omi device"
 
 ## Features
 
-- Voice-activated: say "Feedback Post" and describe your problem
-- AI-powered: collects 5 segments for detailed feedback, then generates a title and description
+- Chat tools: ask Omi to create an issue, list or read issues, or add a comment
 - OAuth authentication: secure GitHub OAuth 2.0 integration
 - Repository selection: choose which repo receives issues during setup
 - Flexible settings: change the target repository any time from the homepage
-- Smart formatting: AI extracts key information and formats the issue
-- Silent collection: notifies you only when the issue is created
-- Mobile-first UI: a responsive design for all devices
+- Automatic labels: AI picks from the labels your repository already has
 
 ## Quick start
 
@@ -36,112 +33,21 @@ description: "Create GitHub issues using voice commands through your Omi device"
   <Step title="Select repository">
     Choose the repository where issues should be created
   </Step>
-  <Step title="Start reporting issues">
-    - Say: "Feedback Post, the app keeps crashing when I upload photos..."
-    - Keep describing the problem naturally for 15-20 seconds
-    - AI processes your speech and creates a formatted issue
-    - You get a notification with the issue link.
+  <Step title="Ask Omi">
+    In Omi chat, say what you want:
+    - "Create an issue for the login bug"
+    - "Show me recent issues"
+    - "Add a comment to issue #42"
   </Step>
 </Steps>
 
-### Trigger phrases
+The app does not listen to your conversations. It acts only when you ask in chat.
 
-<AccordionGroup>
-  <Accordion title="Supported voice triggers">
-    - "Feedback Post"
-    - "Create Issue"
-    - "Report Issue"
-    - "File Issue"
-    - "New Issue"
-  </Accordion>
-</AccordionGroup>
-
-### How it works
-
-The app collects and processes your feedback:
-1. Detects "Feedback Post" → Starts collecting
-2. Automatically collects 5 segments (15-20 seconds of detailed speech)
-3. Sends all segments to AI
-4. AI generates professional title and detailed description
-5. Creates GitHub issue with "voice-feedback" label
-6. Notifies you with the issue link.
-
-<Note>
-**Example Workflow:**
-
-You: "Feedback Post, the search function isn't working"
-*[collecting silently...]*
-
-You: "when I type in the search bar nothing happens"
-*[collecting silently...]*
-
-You: "I've tried on both Chrome and Safari"
-*[collecting silently...]*
-
-You: "and it worked fine last week but now"
-*[collecting silently...]*
-
-You: "it's completely broken on all browsers"
-*→ AI processes all 5 segments*
-
-**AI Generated Issue:**
-- **Title:** "Search function not working across browsers"
-- **Description:** The search function is currently not working. When typing in the search bar, no results appear. This issue has been tested on both Chrome and Safari browsers. The search functionality was working correctly last week but is now completely non-functional across all browsers.
-
-→ Issue created!
-</Note>
-
-## AI Processing
-
-The app uses OpenAI to generate issues:
-
-1. **Collection** - Gathers 5 segments (~15-20 seconds) for detailed context
-2. **Title Generation** - Creates concise, descriptive title
-3. **Description Formatting** - Structures problem statement professionally
-4. **Cleanup** - Removes filler words, fixes grammar, adds proper formatting
-
-**Example Transformation:**
-
-<CodeGroup>
-```text Voice Input (5 segments)
-"the app keeps crashing when I um try to upload photos 
-it happens every single time on my iPhone 14 like 
-the app just freezes for a second and then 
-it completely closes and this started happening 
-after the latest update yesterday"
-```
-
-```markdown AI-Generated GitHub Issue
-Title: App crashes when uploading photos on iPhone 14
-
-Description:
-The app consistently crashes during photo uploads. When attempting to 
-upload a photo, the app freezes briefly and then closes completely. 
-This issue occurs every time on iPhone 14 and started after the latest 
-update.
-
-Labels: voice-feedback
-```
-</CodeGroup>
-
-## How segments work
-
-**Omi sends transcripts in segments** as you speak. The app:
-- Detects "Feedback Post" trigger
-- Collects exactly 5 segments
-- Silent during collection (no spam)
-- AI processes all 5 together
-- One notification on completion
-
-**Why 5 segments?**
-- Allows detailed problem description
-- Captures ~15-20 seconds of speech
-- Gives context for better issue formatting
-- AI has full information for title/description generation
+To use a repository other than your default one, name it as `owner/repo`.
 
 ### Refreshing the repository list
 
-Click "Refresh Repos" to:
+Click "Refresh Repositories" to:
 - Fetch latest list from GitHub
 - Include newly created repositories
 - Update repository access permissions
@@ -173,12 +79,12 @@ Click "Refresh Repos" to:
   </Accordion>
 
   <Accordion title="Issue not creating">
-    - Verify the repository exists and you have write access
+    - Verify the repository exists and that you can create issues in it
     - Ensure OAuth app has correct permissions
   </Accordion>
 
   <Accordion title="Repository not in list">
-    - Click "Refresh Repos" button on the homepage
+    - Click "Refresh Repositories" button on the homepage
     - Ensure you have push access to the repository
     - Verify GitHub OAuth app permissions are correctly set
   </Accordion>

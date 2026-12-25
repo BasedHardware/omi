@@ -117,8 +117,7 @@ Your endpoint receives a POST request with the memory object:
     {
       "text": "Let's discuss the project timeline.",
       "speaker": "SPEAKER_00",
-      "speakerId": 0,
-      "speaker_name": "John",
+      "speaker_id": 0,
       "is_user": false,
       "start": 10.0,
       "end": 15.0
@@ -137,12 +136,14 @@ Your endpoint receives a POST request with the memory object:
     ],
     "events": []
   },
-  "apps_response": [],
+  "apps_results": [],
   "discarded": false,
-  "folder_id": "folder_uuid",
-  "folder_name": "Work"
+  "folder_id": "folder_uuid"
 }
 ```
+
+The Conversation Events webhook in Developer Settings also adds `speaker_name` to each
+segment and `folder_name` to the conversation. Installed apps do not receive these two fields.
 
 <Tip>
 Check out the [Notion CRM example](https://github.com/BasedHardware/Omi/blob/main/plugins/oauth/conversation_created.py) for a complete implementation.
@@ -167,9 +168,10 @@ This does not change the existing unsigned protocol for unregistered integration
 Process conversation transcripts as they occur, enabling real-time analysis and actions.
 
 <Note>
-  This trigger requires an active live-listen session. Historical or
-  store-and-forward uploads, including Limitless Pendant WAL uploads, do not
-  replay transcript segments through the real-time webhook.
+  Segments usually arrive while the user speaks. When Omi transcribes a recording
+  after it is captured, segments can arrive later. Do not rely on this trigger for
+  recordings uploaded from device storage, such as a Limitless Pendant. Audio captured more
+  than two hours earlier is not sent.
 </Note>
 
 <AccordionGroup>
@@ -204,30 +206,36 @@ Process conversation transcripts as they occur, enabling real-time analysis and 
 
 ### Webhook payload
 
-Your endpoint receives transcript segments with session context:
+Your endpoint receives an object with a `segments` array:
 
-`POST /your-endpoint?session_id=abc123&uid=user123`
+`POST /your-endpoint?uid=user123`
 
 ```json
-[
-  {
-    "text": "I think we should prioritize the mobile app.",
-    "speaker": "SPEAKER_00",
-    "speakerId": 0,
-    "is_user": false,
-    "start": 10.0,
-    "end": 15.0
-  },
-  {
-    "text": "Agreed, let's start with iOS.",
-    "speaker": "SPEAKER_01",
-    "speakerId": 1,
-    "is_user": true,
-    "start": 16.0,
-    "end": 18.0
-  }
-]
+{
+  "session_id": "user123",
+  "segments": [
+    {
+      "text": "I think we should prioritize the mobile app.",
+      "speaker": "SPEAKER_00",
+      "speaker_id": 0,
+      "is_user": false,
+      "start": 10.0,
+      "end": 15.0
+    },
+    {
+      "text": "Agreed, let's start with iOS.",
+      "speaker": "SPEAKER_01",
+      "speaker_id": 1,
+      "is_user": true,
+      "start": 16.0,
+      "end": 18.0
+    }
+  ]
+}
 ```
+
+`session_id` is the user's `uid`. It is the same for every conversation, so it does not tell
+you when a new conversation starts.
 
 ### Implementation tips
 
@@ -236,8 +244,8 @@ Real-time processors require careful design to avoid performance issues.
 </Warning>
 
 <CardGroup cols={2}>
-  <Card title="Use session_id" icon="key">
-    Track context across multiple calls using the session_id parameter
+  <Card title="Group by user" icon="key">
+    Track context across multiple calls using the `uid` query parameter
   </Card>
   <Card title="Avoid redundancy" icon="copy">
     Implement logic to prevent processing the same segments twice
@@ -299,13 +307,10 @@ To produce a playable WAV file, prepend a WAV header and concatenate the receive
 
 ### Configuring delivery frequency
 
-You can control how often audio is sent via the Omi app Developer Settings:
+For the **Audio Bytes** webhook in Developer Settings, the **Interval (seconds)** field sets how
+often Omi sends audio. Omi splits each interval into one-second requests and sends them in order.
 
-```
-url,seconds
-```
-
-For example: `https://your-endpoint.com/audio,5` sends audio every 5 seconds.
+Installed apps receive audio every few seconds. They cannot change that interval.
 
 <Info>
 For a complete implementation, see the [Audio Streaming Guide](/doc/developer/apps/AudioStreaming).
@@ -315,22 +320,26 @@ For a complete implementation, see the [Audio Streaming Guide](/doc/developer/ap
 
 Receive a structured daily recap of a user's conversations, delivered at most once per day at the user's configured notification hour. The webhook only fires on days where the user actually had recorded, transcribed conversations — see *Delivery conditions* below.
 
+<Note>
+Day Summary is a personal webhook that you set in Developer Settings. It is not a trigger event, so an app you submit cannot receive it.
+</Note>
+
 <AccordionGroup>
   <Accordion title="How it works" icon="gear">
-    1. An hourly cron job runs at minute 0 of every UTC hour
+    1. A scheduled job runs through the day
     2. For each user whose local time matches their configured notification hour, Omi generates a comprehensive daily summary using an LLM
     3. Your webhook receives the summary
     4. Your server can store, display, or forward it to external services
 
-    **Day selection logic:** If the user's local time is before noon (12:00), the summary covers the *previous* day's conversations; at noon or later it covers *today's* conversations.
+    **Day selection logic:** If the user's local time is before noon (12:00), the summary is dated the *previous* day; at noon or later it is dated *today*. It covers finished conversations that no earlier summary covered, so it can include some from the days before.
 
-    **Timezone requirement (scheduled delivery only):** The hourly cron job selects recipients by matching configured timezones to the current UTC hour, so users without a timezone are skipped by the schedule. The manual "Generate Summary" trigger described in the testing section falls back to UTC day boundaries and works without a configured timezone.
+    **Timezone requirement:** The job selects recipients by their configured timezone, so users without a timezone are skipped.
 
     **Delivery conditions (when the webhook does *not* fire):**
-    - The user has no conversations for the selected day
-    - All conversations for the day are either locked or have no transcribed speech
-    - The user has no FCM push token registered. The cron path filters out token-less users when picking recipients, and the manual "Generate Summary" endpoint returns HTTP 400 in that case — the daily summary pipeline currently treats push delivery as a hard prerequisite for firing the webhook
-    - A delivery for the same `(uid, date)` has already been started — Omi acquires an atomic Redis lock *before* the LLM call (TTL 2 hours), so any subsequent cron tick within that window is a no-op even if the earlier run hasn't finished or ended up skipping for one of the reasons above
+    - The user has no new conversations to summarize
+    - All of those conversations are either locked or have no transcribed speech
+    - A summary for that day already exists, for example because the user tapped **Generate Summary**
+    - Omi could not deliver the summary notification to the user's devices
 
     Treat days without a webhook delivery as "no recap available" rather than a failure — receivers should not assume the webhook fires every day.
   </Accordion>
@@ -394,7 +403,7 @@ The `summary_json` object has this shape (also reflects what `summary` represent
 {
   "id": "550e8400-e29b-41d4-a716-446655440000",
   "date": "2024-01-15",
-  "created_at": "2024-01-15T22:00:00.000000",
+  "created_at": "2024-01-15T22:00:00.000000+00:00",
   "headline": "Productive day with three focused work sessions",
   "overview": "You had a productive day that included a project planning meeting, a deep-work coding session, and a team retrospective.",
   "day_emoji": "💼",
@@ -439,9 +448,10 @@ The `summary_json` object has this shape (also reflects what `summary` represent
   ],
   "locations": [
     {
-      "name": "Home office",
+      "address": "San Francisco, CA, USA",
       "latitude": 37.7749,
       "longitude": -122.4194,
+      "conversation_id": "conv_abc123",
       "time": "09:30"
     }
   ]
@@ -449,18 +459,17 @@ The `summary_json` object has this shape (also reflects what `summary` represent
 ```
 
 <Info>
-The top-level `created_at` is the webhook send timestamp in UTC, with an explicit `+00:00` offset (e.g. `2024-01-15T22:00:00.123456+00:00`). The `created_at` *inside* `summary_json` (and inside the legacy `summary` string) is the timestamp when the summary object was built by the LLM pipeline; it is also UTC but emitted as a naive ISO 8601 string with no offset suffix. The two will be very close in time but are technically distinct timestamps.
+The top-level `created_at` is when Omi sent the webhook. The `created_at` *inside* `summary_json` is when Omi built the summary. Both are UTC with a `+00:00` offset.
 </Info>
 
 ## Creating an integration app
 
 <Steps>
   <Step title="Choose your trigger type" icon="toggle-on">
-    Decide which integration type(s) you need:
-    - **Memory Trigger**: Process completed conversations
-    - **Real-Time Transcript**: React to live speech
+    In the app form, select **External Integration**, then pick a **Trigger Event**:
+    - **Conversation Creation**: Process completed conversations
+    - **Transcript Processed**: React to live speech
     - **Audio Bytes**: Process raw audio
-    - **Day Summary**: Receive a daily recap of conversations
   </Step>
   <Step title="Set up your endpoint" icon="server">
     Create a webhook endpoint that can receive POST requests. For testing, use [webhook.site](https://webhook.site) or [webhook-test.com](https://webhook-test.com/).
@@ -489,7 +498,7 @@ The top-level `created_at` is the webhook send timestamp in UTC, with an explici
     ```
   </Step>
   <Step title="Test your integration" icon="flask">
-    Use developer mode to test without creating new memories (see testing section below)
+    Send sample events before you use a device (see testing section below)
   </Step>
   <Step title="Submit your app" icon="rocket">
     Publish through the Omi mobile app
@@ -511,9 +520,11 @@ omi app serve                   # a receiver on http://127.0.0.1:8787
 omi app send memory_created --to http://127.0.0.1:8787/webhook
 ```
 
-`send` posts the sample body with the same query parameters, content type and
-`Idempotency-Key` header the backend uses, prints the status and your response,
-and exits non-zero when the response is not 2xx. With `--to` pointing at your
+`send` posts the sample body with the query parameters, content type and
+`Idempotency-Key` header that Developer Settings webhooks use. Deliveries to installed
+apps do not carry `Idempotency-Key`; completed conversations carry
+`X-Omi-Idempotency-Key` instead. The command prints the status and your response, and exits
+non-zero when the response is not 2xx. With `--to` pointing at your
 own endpoint, the day summary no longer waits for the delivery hour and the
 real-time transcript no longer waits for someone to speak.
 
@@ -537,17 +548,18 @@ receipt.
 ### End to end, from the app
 
 <Steps>
-  <Step title="Enable developer mode" icon="code">
-    Open Omi app → Settings → Enable Developer Mode → Developer Settings
+  <Step title="Open Developer Settings" icon="code">
+    Open the Omi app → Settings → Developer Settings → Webhooks
   </Step>
   <Step title="Set webhook URL" icon="link">
-    - **Memory Triggers**: Enter URL in "Memory Creation Webhook"
-    - **Real-Time**: Enter URL in "Real-Time Transcript Webhook"
-    - **Audio Bytes**: Enter URL (optionally with `,seconds` suffix) in "Audio Bytes Webhook"
-    - **Day Summary**: Enter URL in "Day Summary Webhook"
+    Turn on the webhook, enter your URL, then tap **Save**:
+    - **Memory Triggers**: "Conversation Events"
+    - **Real-Time**: "Real-time Transcript"
+    - **Audio Bytes**: "Audio Bytes"
+    - **Day Summary**: "Day Summary"
   </Step>
   <Step title="Test memory triggers" icon="bell">
-    Go to any memory → Tap 3-dot menu → Developer Tools → Trigger webhook with existing data
+    Record a short conversation. Your endpoint receives it after Omi finishes processing. To test without recording, use `omi app send memory_created`.
   </Step>
   <Step title="Test real-time" icon="bolt">
     Start speaking - your endpoint receives updates immediately
@@ -555,7 +567,7 @@ receipt.
 </Steps>
 
 <Note>
-The Day Summary webhook only fires on the scheduled cron path. The in-app "Generate Summary" trigger (Settings → Daily Summary → ⋮ menu) regenerates the summary on demand but does *not* currently POST to the developer webhook. The fastest way to validate a receiver is to enable the webhook, set its delivery hour to the next upcoming hour, and wait for the next cron tick.
+The Day Summary webhook only fires on the schedule. **Generate Summary** in the app does *not* send the webhook, and a day that already has a summary does not get one later. To test with real data, enable the webhook, set the Daily Summary delivery time to the next hour, and wait. Do not generate that day's summary yourself first.
 </Note>
 
 <Tip>
@@ -568,7 +580,7 @@ When submitting your integration app:
 
 | Field | Required | Description |
 |-------|----------|-------------|
-| **Webhook URL** | Yes | Your POST endpoint for receiving data |
+| **Webhook URL** | If you pick a trigger event | Your POST endpoint for receiving data |
 | **Setup Completed URL** | No | GET endpoint returning `{"is_setup_completed": boolean}` |
 | **Auth URL** | No | URL for user authentication (uid appended automatically) |
 | **Setup Instructions** | No | Text or link explaining how to configure your app |

@@ -31,7 +31,7 @@ flowchart LR
 
 <AccordionGroup>
   <Accordion title="How chat prompts work" icon="gear">
-    When a user chats with Omi while your app is enabled:
+    When a user installs your app and selects it in chat:
 
     1. Your prompt is injected into the system context
     2. Omi adopts the personality/expertise you defined
@@ -88,7 +88,7 @@ You are a creative writing mentor. You:
 
 ## Memory prompts
 
-Memory prompts analyze conversations and extract specific information based on your criteria. They run after each conversation is processed.
+Memory prompts analyze conversations and extract specific information based on your criteria. Omi runs a memory prompt automatically only when the user has set your app as their default summarization app. Otherwise, the user runs it on a conversation by choosing your app for its summary.
 
 ```mermaid
 flowchart LR
@@ -201,17 +201,17 @@ You can create apps with both chat AND memory prompts for comprehensive function
 ### Testing memory prompts
 
 <Steps>
-  <Step title="Enable developer mode" icon="code">
-    Open the Omi app → Settings → Enable Developer Mode
+  <Step title="Turn on developer tools" icon="code">
+    Open the Omi app → Settings → Developer Settings → Experimental → turn on **Conversation Developer Tools**
   </Step>
   <Step title="Open a memory" icon="brain">
     Navigate to any existing memory in your app
   </Step>
   <Step title="Access developer tools" icon="wrench">
-    Tap the 3-dot menu (top right) → Developer Tools section
+    Tap the 3-dot menu (top right) → **Test Prompt**
   </Step>
   <Step title="Run your prompt" icon="play">
-    Test your memory prompt against the existing conversation
+    Paste your memory prompt and run it against the existing conversation
   </Step>
 </Steps>
 
@@ -235,10 +235,10 @@ You can create apps with both chat AND memory prompts for comprehensive function
     Create your app with visibility set to private
   </Step>
   <Step title="Enable your app" icon="toggle-on">
-    Install and enable your private app
+    Install your private app
   </Step>
   <Step title="Chat normally" icon="comments">
-    Start a conversation and verify the behavior matches expectations
+    Select your app in chat, send a message, and verify the behavior matches expectations
   </Step>
   <Step title="Iterate" icon="arrows-rotate">
     Refine your prompt based on the responses

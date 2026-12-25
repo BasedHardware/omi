@@ -17,7 +17,7 @@ sequenceDiagram
 
     App->>User: Redirect to /v1/oauth/authorize
     User->>Omi: Visit authorization page
-    Omi->>Firebase: User logs in (Google/Apple)
+    Omi->>Firebase: User logs in
     Firebase-->>Omi: Firebase ID token
     Omi->>Omi: Exchange token for uid
     Omi->>User: Redirect to App Home URL
@@ -80,9 +80,8 @@ Before implementing OAuth, ensure you have:
   <Step title="User authenticates and consents" icon="user-check">
     On the Omi authorization page, the user:
 
-    1. Logs in with their Firebase credentials (Google or Apple)
-    2. Reviews the permissions your app is requesting
-    3. Grants or denies access
+    1. Reviews the permissions your app is requesting
+    2. Signs in to their Omi account, which grants access
 
     **Example permissions shown to users:**
     - "Engage in chat conversations with Omi"
@@ -92,27 +91,7 @@ Before implementing OAuth, ensure you have:
     - "Access and read your stored memories"
   </Step>
   <Step title="Token exchange" icon="arrows-rotate">
-    After user approval, Omi's authorization page handles the token exchange internally:
-
-    ```http
-    POST https://api.omi.me/v1/oauth/token
-    Content-Type: application/x-www-form-urlencoded
-
-    firebase_id_token=FIREBASE_TOKEN&app_id=YOUR_APP_ID&state=YOUR_STATE
-    ```
-
-    **Response:**
-    ```json
-    {
-      "uid": "USER_UNIQUE_ID",
-      "redirect_url": "YOUR_APP_HOME_URL",
-      "state": "YOUR_STATE_IF_PROVIDED"
-    }
-    ```
-
-    <Note>
-    This step is handled automatically by Omi's authorization page - you don't need to implement this yourself.
-    </Note>
+    Omi's authorization page exchanges the sign-in for the user's `uid`. You do not call the token endpoint yourself.
   </Step>
   <Step title="User redirected to your app" icon="arrow-left">
     The user's browser is redirected to your App Home URL with query parameters:
@@ -254,7 +233,7 @@ When a user completes the OAuth flow, Omi automatically attempts to enable your 
   </Card>
 </CardGroup>
 
-Configure these settings in the Omi developer portal or during app submission:
+Configure these settings in the Omi app, when you create your app or on its **Manage App** page:
 
 | Field | Location | Description |
 |-------|----------|-------------|
@@ -279,10 +258,6 @@ Configure these settings in the Omi developer portal or during app submission:
   </Card>
 </CardGroup>
 
-<Warning>
-Never expose your App ID in client-side code where it could be extracted. While the App ID itself isn't secret, it should be treated as sensitive for your integration's integrity.
-</Warning>
-
 ## Troubleshooting
 
 <AccordionGroup>
@@ -290,9 +265,10 @@ Never expose your App ID in client-side code where it could be extracted. While 
     **Possible causes:**
     - App Home URL not configured or incorrect
     - App Home URL doesn't use HTTPS
-    - User denied permissions
+    - User closed the page without signing in
+    - Setup is not complete, or the app is private or paid (see [Automatic app enablement](#automatic-app-enablement))
 
-    **Solution:** Verify your App Home URL in the developer portal
+    **Solution:** Verify your App Home URL on the **Manage App** page
   </Accordion>
   <Accordion title="State parameter mismatch" icon="circle-question">
     **Possible causes:**

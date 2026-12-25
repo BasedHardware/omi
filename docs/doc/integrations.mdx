@@ -249,14 +249,15 @@ Now, let's integrate your device into the Omi app's modular architecture.
     enum DeviceType {
       omi,
       openglass,
-      frame,
       appleWatch,
-      plaud,
+      // ... other devices
       xyz, // Add your new device type here
     }
     ```
 
-    Also update `getTypeOfBluetoothDevice` function and create a helper (e.g., `isXyzDevice`) to identify your device during Bluetooth scans.
+    Then teach the Bluetooth scan about your device in `app/lib/services/devices/discovery/native_bluetooth_discoverer.dart`. Add a helper (e.g., `_isXyz`) and use it in both `_isSupportedPeripheral` and `_peripheralToDevice`.
+
+    Run `flutter analyze` and add your device to every `switch` it reports.
   </Step>
   <Step title="Create your device connection class" icon="code">
     Create `app/lib/services/devices/connectors/xyz_connection.dart`:
@@ -296,8 +297,15 @@ Now, let's integrate your device into the Omi app's modular architecture.
       @override
       Future<int> performRetrieveBatteryLevel() async {
         // Most devices use standard BLE Battery Service
-        return super.performRetrieveBatteryLevel();
+        final data = await transport.readCharacteristic(
+          batteryServiceUuid,
+          batteryLevelCharacteristicUuid
+        );
+        return data.isNotEmpty ? data[0] : -1;
       }
+
+      // DeviceConnection has more abstract methods, such as button, camera,
+      // LED, and microphone gain. Override each one, or the class won't compile.
     }
     ```
   </Step>
@@ -307,7 +315,7 @@ Now, let's integrate your device into the Omi app's modular architecture.
     ```dart
     class DeviceConnectionFactory {
       static DeviceConnection? create(BtDevice device) {
-        switch (device.type) {
+        switch (resolveDeviceType(device)) {
           // ... other cases
           case DeviceType.appleWatch:
             return AppleWatchDeviceConnection(device, transport);
@@ -323,7 +331,7 @@ Now, let's integrate your device into the Omi app's modular architecture.
 </Steps>
 
 <Info>
-Refer to `app/lib/services/devices/connectors/omi_connection.dart` for a complete example of a complex device implementation.
+Refer to `app/lib/services/devices/connectors/omi_connection.dart` for a complete example of a complex device implementation, or to `friend_pendant_connection.dart` in the same folder for a small one that overrides every required method.
 </Info>
 
 ## Part 3: Testing and contribution

@@ -115,14 +115,10 @@ Test the integration flow without writing any server code.
     Get the app from the [App Store](https://apps.apple.com/us/app/friend-ai-wearable/id6502156163) or [Google Play](https://play.google.com/store/apps/details?id=com.friend.ios).
   </Step>
   <Step title="Create your app" icon="plus">
-    In the Omi app: **Explore → Create an App**
-
-    <Note>
-    If you don't see "Explore", go to Settings and select "Connect Device" first.
-    </Note>
+    In the Omi app: **Settings → Integrations → Create Your Own App**
   </Step>
   <Step title="Configure and install" icon="gear">
-    1. Select a capability (e.g., "Real-time Transcript")
+    1. Select the **External Integration** capability and the **Transcript Processed** trigger event
     2. Paste your webhook.site URL
     3. Install the app
   </Step>
@@ -137,7 +133,7 @@ Learn from real apps built by the community.
 
 <CardGroup cols={2}>
   <Card title="Slack integration" icon="hashtag" href="https://h.omi.me/apps/01K7GFKJ2JJVYH7868HW81GY7X">
-    Post conversation summaries and memories to Slack channels.
+    Send Slack messages by voice or from Omi chat.
 
     [View Source Code →](https://github.com/BasedHardware/omi/tree/main/plugins/omi-slack-app)
   </Card>
@@ -147,7 +143,7 @@ Learn from real apps built by the community.
     [View Source Code →](https://github.com/BasedHardware/omi/tree/main/plugins/zapier)
   </Card>
   <Card title="GitHub" icon="github" href="https://h.omi.me/apps/01K7BHKJR79KQQW7ZZGZX7GCGD">
-    Create issues and manage PRs from your conversations.
+    Create and manage GitHub issues from Omi chat.
 
     [View Source Code →](https://github.com/aaravgarg/omi-github-app)
   </Card>

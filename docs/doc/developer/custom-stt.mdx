@@ -4,7 +4,7 @@ icon: "waveform-lines"
 description: "The WebSocket protocol your own speech-to-text service must speak to work as a custom transcription provider in the Omi app."
 ---
 
-You can point the Omi phone app at your own real-time transcription service (**Settings → Developer Settings → Transcription → Custom**). The app streams audio straight to your service, shows the segments you return, and forwards them to the Omi backend as suggested transcripts.
+You can point the Omi phone app at your own real-time transcription service (**Settings → Recording & Transcription → Transcription → Cloud Provider**, then choose **Custom**). The app streams audio straight to your service, shows the segments you return, and forwards them to the Omi backend as suggested transcripts. The app also sends the audio to Omi unless you turn off **Send raw audio to Omi** on the same page.
 
 ```mermaid
 flowchart LR
@@ -37,13 +37,12 @@ A JSON object with a `segments` array:
 |-------|------|----------|---------|
 | `text` | string | Yes | Transcribed text |
 | `speaker` | string | No | Speaker label, such as `SPEAKER_00` |
-| `start` | float | No | Start time in seconds |
-| `end` | float | No | End time in seconds |
+| `start` | float | No | Start time in seconds. Send it: without it, every segment starts at `0`. |
+| `end` | float | No | End time in seconds. Send it with `start`. |
 
 <Warning>
 - Send an object with a `segments` key. A bare array is rejected.
 - Omit `type`, or set it to `"Results"`. Messages with any other `type` are ignored.
-- The connection closes after 90 seconds without activity.
 </Warning>
 
 ## Related

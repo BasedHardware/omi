@@ -67,7 +67,7 @@ Send immediate messages to specific users. Use them for alerts, updates, and res
 
 <Steps>
   <Step title="Get credentials" icon="key">
-    You'll need your App ID and App Secret from the Omi developer portal.
+    You'll need your App ID and an app API key. In the Omi app, open your app's **Manage App** page and tap **Create Key** under API Keys. The key is your App Secret.
 
     ```bash
     export OMI_APP_ID="your_app_id"
@@ -88,7 +88,7 @@ Send immediate messages to specific users. Use them for alerts, updates, and res
     ```
   </Step>
   <Step title="Handle response" icon="check">
-    Check the response status code to confirm delivery.
+    A `200` means Omi accepted the notification. It does not confirm that the user's device received it.
   </Step>
 </Steps>
 
@@ -156,7 +156,7 @@ Send immediate messages to specific users. Use them for alerts, updates, and res
 Context-aware, AI-generated notifications that use user data during real-time conversations. You provide a prompt template, and Omi generates the personalized message.
 
 <Info>
-Unlike direct notifications, proactive notifications require an app with specific capabilities and user-granted permissions.
+Unlike direct notifications, proactive notifications require an app with specific capabilities.
 </Info>
 
 <AccordionGroup>
@@ -168,7 +168,7 @@ Unlike direct notifications, proactive notifications require an app with specifi
     - Meeting action item reminders
   </Accordion>
   <Accordion title="How it works" icon="gear">
-    1. User installs your app and grants permissions
+    1. User installs your app
     2. During conversations, Omi sends transcripts to your webhook
     3. Your webhook analyzes the transcript and returns a prompt template
     4. Omi fills in user context (name, facts, etc.) and generates the notification
@@ -209,34 +209,40 @@ Your webhook receives real-time transcripts and returns notification prompts:
 
 **Incoming Request:**
 ```
-POST /your-webhook?session_id=abc123&uid=user123
+POST /your-webhook?uid=user123
 ```
 
 **Request Body:**
 ```json
 {
-  "session_id": "abc123",
+  "session_id": "user123",
   "segments": [
     {"text": "What do you think about this approach?", "speaker": "SPEAKER_01", "is_user": false}
   ]
 }
 ```
 
+`session_id` is the user's `uid`. It is the same for every conversation.
+
 **Response (when you want to send a notification):**
 ```json
 {
-  "session_id": "abc123",
+  "session_id": "user123",
   "notification": {
     "prompt": "You are mentoring {{user_name}}. Based on {{user_facts}} and {{user_context}}, provide brief actionable advice in 50 words.",
-    "params": ["user_name", "user_facts", "user_context"]
+    "params": ["user_name", "user_facts", "user_context"],
+    "context": {"question": "advice about this approach"}
   }
 }
 ```
 
+To fill `{{user_context}}`, set `context.question` to what Omi should look up in the user's past
+conversations. Without a question, `{{user_context}}` is empty.
+
 **Response (when no notification needed):**
 ```json
 {
-  "session_id": "abc123"
+  "session_id": "user123"
 }
 ```
 
@@ -261,7 +267,7 @@ POST /your-webhook?session_id=abc123&uid=user123
         segments: List[TranscriptSegment]
 
     @app.post("/webhook")
-    def handle_transcript(data: WebhookRequest, uid: str, session_id: str):
+    def handle_transcript(data: WebhookRequest, uid: str):
         # Combine all segments into transcript
         transcript = " ".join([s.text for s in data.segments]).lower()
 
@@ -273,7 +279,8 @@ POST /your-webhook?session_id=abc123&uid=user123
                     "prompt": """You are a helpful mentor for {{user_name}}.
                     Based on their goals ({{user_facts}}) and the current discussion ({{user_context}}),
                     provide specific, actionable advice in under 100 words.""",
-                    "params": ["user_name", "user_facts", "user_context"]
+                    "params": ["user_name", "user_facts", "user_context"],
+                    "context": {"question": transcript}
                 }
             }
 
@@ -304,7 +311,8 @@ POST /your-webhook?session_id=abc123&uid=user123
             prompt: `You are a helpful mentor for {{user_name}}.
               Based on their goals ({{user_facts}}) and the discussion ({{user_context}}),
               provide specific advice in under 100 words.`,
-            params: ['user_name', 'user_facts', 'user_context']
+            params: ['user_name', 'user_facts', 'user_context'],
+            context: { question: transcript }
           }
         });
       }
@@ -319,14 +327,13 @@ POST /your-webhook?session_id=abc123&uid=user123
 ### Testing
 
 <Steps>
-  <Step title="Enable developer mode" icon="code">
-    Open Omi app → Settings → Developer Mode
+  <Step title="Create your app" icon="code">
+    Create a private app with the **External Integration** and **Notification** capabilities. Choose the **Transcript Processed** trigger, enter your webhook URL, and select the scopes you need.
+
+    The Real-time Transcript webhook in Developer Settings cannot test this. It ignores the `notification` field.
   </Step>
   <Step title="Install your app" icon="download">
-    Install your app in Developer Mode and grant requested scopes
-  </Step>
-  <Step title="Set webhook URL" icon="link">
-    Configure your webhook URL in Developer Settings
+    Install the app on your own account
   </Step>
   <Step title="Trigger notifications" icon="microphone">
     Start a conversation and say trigger phrases (e.g., "what do you think?")
@@ -337,7 +344,7 @@ POST /your-webhook?session_id=abc123&uid=user123
 </Steps>
 
 <Note>
-**Rate Limit:** 1 proactive notification per user per app every 30 seconds.
+**Rate Limit:** 1 proactive notification per user per app every 30 seconds. Each user also has a daily limit that all apps share.
 </Note>
 
 ## Best practices
@@ -371,9 +378,11 @@ POST /your-webhook?session_id=abc123&uid=user123
 
 | Code | Meaning | Solution |
 |------|---------|----------|
-| 401 | Unauthorized | Verify API credentials and Bearer token format |
-| 404 | User not found | Check that user ID exists and has your app installed |
-| 429 | Rate limited | Implement rate limiting with exponential backoff |
+| 401 | Missing or malformed header | Send `Authorization: Bearer <YOUR_APP_SECRET>` |
+| 403 | Invalid key, or the user has not installed your app | Check the key, and check that the user has your app installed |
+| 404 | App not found | Check the App ID |
+| 422 | Missing parameter | Send both `uid` and `message` |
+| 429 | Hourly limit for this app and user reached | Wait the number of seconds in the `Retry-After` header |
 | 500 | Server error | Retry with backoff, check Omi status page |
 
 <AccordionGroup>
@@ -388,9 +397,9 @@ POST /your-webhook?session_id=abc123&uid=user123
     **Check these:**
     - App has `proactive_notification` capability enabled
     - User has installed your app
-    - User has granted requested scopes
+    - The app has the scopes listed in `params`
     - Webhook is returning proper response format
-    - Prompt is at least 5 characters
+    - The user has not reached the daily limit
   </Accordion>
   <Accordion title="Notifications not contextual" icon="circle-question">
     **Solutions:**

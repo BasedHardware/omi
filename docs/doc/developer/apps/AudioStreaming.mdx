@@ -6,7 +6,7 @@ description: "Stream raw audio bytes from your Omi device to any backend for cus
 
 ## Overview
 
-Omi allows you to stream audio bytes from your DevKit directly to your backend or any external service. This enables custom audio processing like:
+Omi allows you to stream audio bytes from your Omi device to your backend or any external service. This enables custom audio processing like:
 
 <CardGroup cols={2}>
   <Card title="Custom speech recognition" icon="microphone">
@@ -70,10 +70,14 @@ The sample rate is passed as a query parameter so your endpoint can handle diffe
   </Step>
   <Step title="Configure in the Omi app" icon="mobile">
     1. Open the Omi app
-    2. Go to **Settings** → **Developer Mode**
-    3. Scroll to **Realtime audio bytes**
-    4. Enter your webhook URL
-    5. Set the **Every x seconds** field (e.g., `10` for 10-second chunks)
+    2. Go to **Settings** → **Developer Settings** → **Webhooks**
+    3. Turn on **Audio Bytes** and enter your webhook URL
+    4. Set **Interval (seconds)** to how often Omi should send audio
+    5. Tap **Save**
+
+    <Note>
+    Omi splits each interval into one-second requests. With an interval of `10`, your endpoint receives ten requests in a row, in order. [Accumulate them](#accumulating-chunks) if you need longer audio.
+    </Note>
   </Step>
   <Step title="Test your integration" icon="flask">
     Start speaking while wearing your Omi device. Audio bytes should arrive at your webhook at the configured interval.
@@ -144,6 +148,10 @@ A complete example that saves audio files to Google Cloud Storage.
   </Step>
   <Step title="Fork the example repository" icon="code-fork">
     Fork [github.com/mdmohsin7/omi-audio-streaming](https://github.com/mdmohsin7/omi-audio-streaming)
+
+    <Warning>
+    The example saves one file per request and names it by the current second. Omi sends several one-second requests in a row, so files can overwrite each other and audio is lost. Before you use it, change the code to accumulate audio or to give each file a unique name.
+    </Warning>
   </Step>
   <Step title="Clone and deploy" icon="cloud-arrow-up">
     Clone the repository and deploy to your preferred cloud provider (GCP, AWS, DigitalOcean) or run locally with ngrok.
@@ -159,13 +167,13 @@ A complete example that saves audio files to Google Cloud Storage.
     | `GCS_BUCKET_NAME` | Your GCS bucket name |
   </Step>
   <Step title="Configure the Omi app" icon="mobile">
-    Set the endpoint in Developer Settings → Realtime audio bytes:
+    Set the endpoint in Settings → Developer Settings → Webhooks → **Audio Bytes**:
     ```
     https://your-deployment-url.com/audio
     ```
   </Step>
   <Step title="Verify" icon="check">
-    Audio files should now appear in your GCS bucket every X seconds (based on your configured interval).
+    Audio files should now appear in your GCS bucket while you record.
   </Step>
 </Steps>
 
@@ -173,7 +181,7 @@ A complete example that saves audio files to Google Cloud Storage.
 
 <AccordionGroup>
   <Accordion title="Custom speech recognition" icon="microphone">
-    Feed audio to your own ASR models for specialized vocabulary or languages:
+    Feed audio to your own ASR models for specialized vocabulary or languages. Accumulate requests first, because each one holds about one second:
 
     ```python
     import whisper
@@ -270,7 +278,7 @@ A complete example that saves audio files to Google Cloud Storage.
     Network issues may cause gaps. Design your processing to handle incomplete audio.
   </Card>
   <Card title="Buffer appropriately" icon="layer-group">
-    Choose chunk interval based on your use case. Larger chunks = fewer requests but higher latency.
+    A longer interval adds latency but does not reduce the number of requests. Accumulate audio on your server.
   </Card>
   <Card title="Monitor usage" icon="chart-line">
     Audio streaming generates significant data. Monitor storage and bandwidth costs.

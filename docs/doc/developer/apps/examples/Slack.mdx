@@ -15,13 +15,12 @@ description: "Send Slack messages using voice commands through your Omi device"
 
 ## Features
 
-- Voice-activated: say "Send message" and speak naturally
+- Voice-activated: say "Send Slack message" and speak naturally
 - **AI-Powered Channel Matching** - AI intelligently matches spoken channel names to your workspace
 - OAuth authentication: secure Slack OAuth 2.0 integration
 - Channel selection: set a default channel or name one in the voice command
 - Flexible settings: change channels any time from the homepage
 - Smart message extraction: AI removes filler words and formats the message
-- Silent collection: notifies you only when the message is sent
 - Mobile-first UI: a responsive, Slack-themed design
 
 ## Quick start
@@ -37,9 +36,9 @@ description: "Send Slack messages using voice commands through your Omi device"
     Choose a default channel (optional - you can specify in voice)
   </Step>
   <Step title="Start messaging">
-    - Say: "Send message to general saying hello team!"
-    - Say: "Post in marketing that the campaign is live"
-    - Say: "Slack message to random saying great idea!"
+    - Say: "Send Slack message to general saying hello team!"
+    - Say: "Post in Slack to marketing that the campaign is live"
+    - Say: "Post Slack message to random saying great idea!"
   </Step>
 </Steps>
 
@@ -47,6 +46,7 @@ description: "Send Slack messages using voice commands through your Omi device"
 
 <AccordionGroup>
   <Accordion title="Supported voice triggers">
+    The app reacts only to these phrases:
     - "Send Slack message" - "Send Slack message to general saying..."
     - "Post Slack message" - "Post Slack message in marketing that..."
     - "Post in Slack" - "Post in Slack to random saying..."
@@ -63,7 +63,7 @@ The app processes your voice commands:
    - Message content (cleaned and formatted)
 4. Fetches the channel list automatically. New channels work immediately.
 5. Posts message to Slack
-6. Notifies you with confirmation!
+6. Notifies you with the result if it collected all 5 segments. After a pause, the message is sent without a notification, and you are not told if sending fails, so check Slack.
 
 <Note>
 **Example Workflow:**
@@ -90,13 +90,12 @@ You: "hope everyone is having a great day"
 1. Install the Slack app from the Omi App Store
 2. Authenticate your Slack workspace
 3. Select a default channel (optional)
-4. Say: "Send message to general saying hello team!"
-5. Wait for AI processing (happens silently)
-6. Get a notification with confirmation!
+4. Say: "Send Slack message to general saying hello team!"
+5. Check the channel in Slack
 
 ## AI Processing
 
-The app uses OpenAI for processing:
+The app uses an LLM for processing:
 
 1. **Channel Matching** - Fuzzy matches spoken channel names to workspace channels
 2. **Message Extraction** - Extracts clean message content from voice segments
@@ -120,15 +119,13 @@ Message: "Hello team, hope you're all doing great today"
 **Omi sends transcripts in segments** as you speak. The app:
 - Detects trigger phrase (Send Slack message / Post Slack message / Post in Slack)
 - Collects up to 5 segments MAX
-- Processes early if 5+ second gap detected (minimum 2 segments)
+- Processes early if 5+ second gap detected
 - Silent during collection (no spam)
 - AI processes all collected segments together
-- One notification on completion
 
 **Smart Collection:**
 - **Max segments:** 5 (including trigger)
 - **Timeout:** 5 seconds of silence → processes immediately
-- **Minimum:** 2 segments (trigger + content)
 - **Duration:** ~5-20 seconds depending on speech
 - **Auto-refresh:** Fetches latest channels every time (new channels work immediately!)
 
@@ -137,16 +134,16 @@ Message: "Hello team, hope you're all doing great today"
 ### Specifying the channel by voice
 
 You can always specify the channel in your voice command:
-- "Send message to **general** saying hello"
-- "Post in **marketing** that campaign is live"
-- "Message to **engineering** about the bug fix"
+- "Send Slack message to **general** saying hello"
+- "Post in Slack to **marketing** that campaign is live"
+- "Post Slack message to **engineering** about the bug fix"
 
-AI will fuzzy match to your workspace channels!
+AI will fuzzy match to your workspace channels. If more than one channel matches, the app sends nothing. Say the full channel name.
 
 ### Using a default channel
 
 Set a default channel in settings, then just say:
-- "Send message saying quick update for everyone"
+- "Send Slack message saying quick update for everyone"
 - Message goes to your default channel
 
 ### Refreshing the channel list
@@ -159,10 +156,7 @@ You can also manually refresh:
 
 ### Switching workspaces
 
-Click "Switch Workspace" to:
-- Connect to a different Slack workspace
-- Re-authenticate with new team
-- Switch between multiple workspaces easily
+Click "Logout & Clear Data", then connect again and choose the other workspace.
 
 ## Security and privacy
 
@@ -191,7 +185,7 @@ Click "Switch Workspace" to:
   </Accordion>
 
   <Accordion title="Message not sending">
-    - Verify channel exists and bot has access
+    - Verify the channel exists and you are a member. The app posts as you.
     - Ensure Slack app has correct scopes
   </Accordion>
 
