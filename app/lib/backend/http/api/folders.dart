@@ -29,6 +29,8 @@ Future<Folder?> createFolderApi({required String name, String? description, Stri
     url: '${Env.apiBaseUrl}v1/folders',
     headers: {},
     method: 'POST',
+    // This route has no idempotency key: resending after a lost answer adds a second folder.
+    retries: 0,
     body: jsonEncode({
       'name': name,
       if (description != null) 'description': description,
