@@ -597,7 +597,7 @@ void main() {
       expect(wavFile.existsSync(), isFalse);
     });
 
-    test('sign-out drops a pending note and its in-flight transcript', () async {
+    test('the end of a sign-in drops an in-flight transcript, and the note waits for its owner', () async {
       final wavFile = await createPendingWav('sign_out_pending.wav');
       final pending = Completer<String>();
       final started = Completer<void>();
@@ -622,10 +622,27 @@ void main() {
 
       expect(provider.state, VoiceRecorderState.idle);
       expect(provider.transcript, isEmpty);
-      expect(wavFile.existsSync(), isFalse);
-      expect(SharedPreferencesUtil().getString('voice_recorder_pending_wav_path'), isEmpty);
       expect(transcriptCallbackCalled, isFalse);
       expect(closeCalled, isFalse, reason: 'the signed-out chat page is not called back');
+      expect(wavFile.existsSync(), isTrue);
+
+      await provider.checkPendingRecording();
+      expect(provider.state, VoiceRecorderState.pendingRecovery);
+      await provider.discardRecording();
+      expect(wavFile.existsSync(), isFalse);
+      expect(SharedPreferencesUtil().getString('voice_recorder_pending_wav_path'), isEmpty);
+    });
+
+    test('looking for a pending note again leaves a transcription alone', () async {
+      await createPendingWav('look_again.wav');
+      final pending = Completer<String>();
+      final provider = VoiceRecorderProvider(transcriber: (_) => pending.future);
+      await provider.checkPendingRecording();
+      final retry = provider.retry();
+      await provider.checkPendingRecording();
+      expect(provider.state, VoiceRecorderState.transcribing);
+      pending.complete('');
+      await retry;
     });
 
     test('a disposed widget clears only its own callbacks', () async {

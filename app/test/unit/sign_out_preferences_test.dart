@@ -245,6 +245,136 @@ void main() {
     });
   });
 
+  group('a sign-in that ends without Sign Out', () {
+    const typedIn = {
+      'chatMessageDraft': 'half a question',
+      'voice_recorder_pending_wav_path': '/no/such/note.wav',
+      'globalSearchRecentQueries': ['dentist'],
+      'otaWifiSsid': 'home',
+      'otaWifiPassword': 'secret',
+      'webhookOnConversationCreated': 'https://hook.example/a',
+      'webhookOnTranscriptReceived': 'https://hook.example/b',
+      'webhookAudioBytes': 'https://hook.example/c',
+      'webhookAudioBytesDelay': '5',
+      'webhookDaySummary': 'https://hook.example/d',
+      'conversationEventsToggled': true,
+      'transcriptsToggled': true,
+      'audioBytesToggled': true,
+      'daySummaryToggled': true,
+    };
+    late SharedPreferences prefs;
+
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({'uid': 'user-123', 'btDevice': '{"id":"AA:BB"}', ...typedIn});
+      await SharedPreferencesUtil.init();
+      prefs = await SharedPreferences.getInstance();
+    });
+
+    Future<Set<String>> kept() async {
+      await prefs.reload();
+      return prefs.getKeys().intersection(typedIn.keys.toSet());
+    }
+
+    test('keeps what the account typed in until the same person is back', () async {
+      SharedPreferencesUtil().clearUserDisplayCache();
+      SharedPreferencesUtil().clearUserDisplayCache(); // a session can end twice
+      expect(await kept(), typedIn.keys);
+      SharedPreferencesUtil().uid = 'user-123';
+      expect(await kept(), typedIn.keys);
+      expect(prefs.getString('btDevice'), '{"id":"AA:BB"}');
+    });
+
+    for (final (name, end) in <(String, void Function())>[
+      ('after the session expired', () => SharedPreferencesUtil().clearUserDisplayCache()),
+      ('while the previous uid was still saved', () {}),
+    ]) {
+      test('drops it when another account signs in $name', () async {
+        SharedPreferencesUtil().cachedTranscriptionVocabulary = ['first'];
+        end();
+        SharedPreferencesUtil().uid = 'another-user';
+        expect(await kept(), isEmpty);
+        expect(SharedPreferencesUtil().cachedTranscriptionVocabulary, isEmpty);
+        expect(prefs.getString('uid'), 'another-user');
+        expect(prefs.getString('btDevice'), '{"id":"AA:BB"}');
+      });
+    }
+
+    test('drops what no account is known for, and keeps the language chosen before signing in', () async {
+      await prefs.remove('uid');
+      SharedPreferencesUtil().userPrimaryLanguage = 'fr';
+      SharedPreferencesUtil().uid = 'another-user';
+      expect(await kept(), isEmpty);
+      expect(SharedPreferencesUtil().userPrimaryLanguage, 'fr');
+    });
+
+    test('drops the recording of an unfinished voice note with it', () async {
+      Future<void> deleted(File file) async {
+        for (var i = 0; i < 1000 && file.existsSync(); i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(file.existsSync(), isFalse);
+      }
+
+      final folder = Directory.systemTemp.createTempSync('omi-voice-note');
+      addTearDown(() => folder.deleteSync(recursive: true));
+      final note = File('${folder.path}/note.wav')..writeAsBytesSync([1]);
+      await prefs.setString('voice_recorder_pending_wav_path', note.path);
+      SharedPreferencesUtil().uid = 'user-123';
+      await pumpEventQueue();
+      expect(note.existsSync(), isTrue);
+      SharedPreferencesUtil().uid = 'another-user';
+      await deleted(note);
+
+      note.writeAsBytesSync([1]);
+      await prefs.setString('voice_recorder_pending_wav_path', note.path);
+      await clearPreferencesForSignOut();
+      await deleted(note);
+    });
+
+    test('is not mistaken for the first person by a later sign-in', () async {
+      SharedPreferencesUtil().clearUserDisplayCache();
+      SharedPreferencesUtil().uid = 'another-user';
+      SharedPreferencesUtil().chatMessageDraft = 'theirs';
+      await prefs.remove('uid'); // a wipe cut short right after this
+      SharedPreferencesUtil().uid = 'user-123';
+      expect(await kept(), isEmpty);
+    });
+
+    test('keeps it when the same account signs in again', () async {
+      SharedPreferencesUtil().uid = 'user-123';
+      expect(await kept(), typedIn.keys);
+    });
+  });
+
+  test('a different account during onboarding resets the phone but keeps whose audio is on it', () async {
+    SharedPreferences.setMockInitialValues({
+      'uid': 'user-123',
+      'btDevice': '{"id":"AA:BB"}',
+      'deviceName': 'Omi',
+      'chatMessageDraft': 'half a question',
+      'pairedDeviceIds:user-123': ['AA:BB'],
+      deletedAccountUidsKey: ['dead-a'],
+      WalFileManager.ownerStampPendingKey: 'user-123',
+      'localRecordingJobs': '[]',
+      'localRecordingJobsCorrupt': '[]',
+    });
+    await SharedPreferencesUtil.init();
+    await clearPreferencesForDifferentAccount();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+    expect(prefs.getKeys(), {
+      'localRecordingJobs',
+      'localRecordingJobsCorrupt',
+      'deletedAccountUids',
+      'wal_owner_stamp_pending_uid',
+      'paired_device_receipts',
+    });
+    expect(await readDeletedAccountUids(), ['dead-a']);
+    final onboarding = File('lib/pages/onboarding/wrapper.dart').readAsStringSync();
+    expect(onboarding, contains('await clearPreferencesForDifferentAccount();'));
+    expect(onboarding, isNot(contains('SharedPreferencesUtil().clear(')));
+  });
+
   test('the keep-list holds no credentials', () {
     for (final key in kPreferencesKeptOnSignOut) {
       expect(key.toLowerCase(), isNot(contains('token')));

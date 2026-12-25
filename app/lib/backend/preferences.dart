@@ -7,7 +7,7 @@
 // their token after upgrade.
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show Platform;
+import 'dart:io' show File, Platform;
 
 import 'package:collection/collection.dart';
 import 'package:crypto/crypto.dart' show sha256;
@@ -1922,6 +1922,15 @@ class SharedPreferencesUtil {
     _scopeLegacyUserData(ownerUid);
     _conversationCacheReadSession++;
     cachedConversations = <ServerConversation>[];
+    _clearUnownedCopies();
+    _preferences?.remove('cachedMemories');
+    if (ownerUid.isNotEmpty) _preferences?.remove(_userScopedKey('cachedMemories', ownerUid));
+    if (ownerUid.isNotEmpty) _preferences?.remove(_userScopedKey(_yourDaysCacheKey, ownerUid));
+    _preferences?.remove(_cachedConversationsOwnerKey);
+  }
+
+  /// Copies of what the server has, saved without a name on them.
+  void _clearUnownedCopies() {
     cachedMessages = <ServerMessage>[];
     cachedPeople = <Person>[];
     cachedPeopleStatsTruncated = false;
@@ -1936,11 +1945,52 @@ class SharedPreferencesUtil {
     lastUsedSummarizationAppId = '';
     preferredSummarizationAppId = '';
     calendarEnabled = false;
-    _preferences?.remove('cachedMemories');
-    if (ownerUid.isNotEmpty) _preferences?.remove(_userScopedKey('cachedMemories', ownerUid));
-    if (ownerUid.isNotEmpty) _preferences?.remove(_userScopedKey(_yourDaysCacheKey, ownerUid));
-    _preferences?.remove(_cachedConversationsOwnerKey);
   }
+
+  /// Whose [_typedInKeys] are saved while there is no uid.
+  static const _lastOwnerKey = 'lastSignedInUid';
+
+  /// Whose [_typedInKeys] are saved: the signed-in account's, or the last one's after its session ended.
+  String get typedInOwner => uid.isEmpty ? getString(_lastOwnerKey) : uid;
+
+  /// Runs before the uid changes. What someone typed in waits for them while there is no uid, and goes
+  /// before anybody else starts.
+  void _handOver(String next) {
+    if (next.isEmpty) {
+      if (uid.isNotEmpty) _preferences?.setString(_lastOwnerKey, uid);
+      return;
+    }
+    if (next == typedInOwner) return;
+    // With no uid the copies already went when the sign-in ended.
+    if (uid.isNotEmpty) _clearUnownedCopies();
+    _deleteVoiceNote();
+    for (final key in _typedInKeys) {
+      _preferences?.remove(key);
+    }
+    _preferences?.remove(_lastOwnerKey);
+  }
+
+  static const _voiceNoteKey = 'voice_recorder_pending_wav_path';
+  void _deleteVoiceNote() => File(getString(_voiceNoteKey)).delete().ignore();
+
+  /// The chat draft, an unfinished voice note, recent searches, the Wi-Fi for updates and the developer
+  /// webhooks.
+  static const _typedInKeys = [
+    'chatMessageDraft',
+    _voiceNoteKey,
+    'globalSearchRecentQueries',
+    'otaWifiSsid',
+    'otaWifiPassword',
+    'webhookOnConversationCreated',
+    'webhookOnTranscriptReceived',
+    'webhookAudioBytes',
+    'webhookAudioBytesDelay',
+    'webhookDaySummary',
+    'conversationEventsToggled',
+    'transcriptsToggled',
+    'audioBytesToggled',
+    'daySummaryToggled',
+  ];
 
   static const String _yourDaysCacheKey = 'yourDaysCache';
 
@@ -2073,6 +2123,7 @@ class SharedPreferencesUtil {
   Future<bool> saveString(String key, String value) async {
     if (key == 'uid') {
       _appsListRevision++;
+      _handOver(value);
       if (value != uid) {
         _conversationCacheReadSession++;
         _confirmedConversationDeletes.clear();
@@ -2121,6 +2172,7 @@ class SharedPreferencesUtil {
     _appsListRevision++;
     final prefs = _preferences;
     if (prefs == null) return false;
+    _deleteVoiceNote();
     // "Use a Different Account" resets even device settings. The pending owner belongs to the
     // recording index and must survive until its stamp commits. The upload identity is the phone's,
     // not the account's: recordings still waiting here are refused under any other.

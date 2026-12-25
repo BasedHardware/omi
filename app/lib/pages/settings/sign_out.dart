@@ -59,6 +59,21 @@ const Set<String> kPreferencesKeptOnSignOut = {
   WalFileManager.ownerStampPendingKey,
 };
 
+/// What tells whose audio is still on this phone, and who connected its devices. "Use a Different Account"
+/// resets the phone's settings too, but never these.
+const Set<String> kRecordingMarkers = {
+  'localRecordingJobs',
+  'localRecordingJobsCorrupt',
+  deletedAccountUidsKey,
+  SharedPreferencesUtil.pairedDeviceReceiptsKey,
+};
+
+/// "Use a Different Account" during onboarding: clears the preferences store except [kRecordingMarkers].
+Future<void> clearPreferencesForDifferentAccount() async {
+  await SharedPreferencesUtil().keepPairedDeviceReceipts();
+  await SharedPreferencesUtil().clear(keep: kRecordingMarkers);
+}
+
 /// Clears the preferences store except [kPreferencesKeptOnSignOut] (see there).
 Future<void> clearPreferencesForSignOut() async {
   await SharedPreferencesUtil().keepPairedDeviceReceipts();

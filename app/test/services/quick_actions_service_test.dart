@@ -269,6 +269,41 @@ void main() {
     capture.dispose();
   });
 
+  testWidgets('a shortcut does nothing once the sign-in has ended', (tester) async {
+    final device = _Device()..connected = true;
+    final capture = _Capture();
+    final native = _QuickActions();
+    var signedIn = false;
+    final service = QuickActionsService.forTesting(quickActions: native, isSignedIn: () => signedIn);
+    late BuildContext context;
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        ChangeNotifierProvider<DeviceProvider>.value(value: device),
+        ChangeNotifierProvider<CaptureProvider>.value(value: capture),
+      ],
+      child: MaterialApp(
+        navigatorKey: globalNavigatorKey,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Builder(builder: (ctx) {
+          context = ctx;
+          return const SizedBox();
+        }),
+      ),
+    ));
+    service.initialize(context);
+    native.handler!('mute');
+    await tester.pump();
+    expect(capture.toggles, isEmpty);
+    signedIn = true;
+    native.handler!('mute');
+    await tester.pump();
+    expect(capture.toggles, ['pause']);
+    await tester.pumpWidget(const SizedBox());
+    device.dispose();
+    capture.dispose();
+  });
+
   testWidgets('a failed mute or unmute shortcut is reported as a non-fatal, not left uncaught', (tester) async {
     final device = _Device()..connected = true;
     final capture = _Capture()..toggleError = StateError('Unable to confirm device mute capabilities');

@@ -129,15 +129,31 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
   ChatPageContext? _chatScope;
   Timer? _draftSaveTimer;
 
+  /// Whose words the composer holds. Empty when no account is saved on this phone: then no draft is shown or
+  /// saved. This page can close after another account signed in.
+  late final String _draftAccount;
+  bool get _ownsDraft => _draftAccount.isNotEmpty && prefs.typedInOwner == _draftAccount;
+  late final int _accountEpoch;
+
+  /// This account's sent text while its reply is awaited. It stays saved, so an ended session does not lose it.
+  String? _awaitedDraft(MessageProvider? provider) {
+    final awaited = provider?.awaitedDraft;
+    return awaited?.account == _draftAccount ? awaited?.text : null;
+  }
+
   @override
   bool get wantKeepAlive => true;
 
   @override
   void initState() {
     WidgetsBinding.instance.addObserver(this);
+    _draftAccount = prefs.uid;
+    _accountEpoch = context.read<MessageProvider>().accountEpoch;
     if (widget.initialDraft != null) {
       textController.text = widget.initialDraft!;
-    } else if (prefs.chatMessageDraft.isNotEmpty) {
+    } else if (_draftAccount.isNotEmpty &&
+        prefs.chatMessageDraft.isNotEmpty &&
+        prefs.chatMessageDraft != _awaitedDraft(context.read<MessageProvider>())) {
       // Keep typed input across app close/kill; cleared only after a send is
       // accepted (see _sendMessageUtil).
       textController.text = prefs.chatMessageDraft;
@@ -173,6 +189,8 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
       }
       // Sync Apple Health data if connected (ensures fresh data for health queries)
       _syncAppleHealthIfConnected();
+      // A voice note kept while this person was signed out is offered again.
+      if (_ownsDraft) unawaited(context.read<VoiceRecorderProvider>().checkPendingRecording());
       // Auto-start voice recording if requested (e.g., from home chat bar mic button)
       if (widget.autoStartVoice && _isInitialLoad) {
         _runLater(const Duration(milliseconds: 300), () {
@@ -232,8 +250,11 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
   }
 
   void _persistDraft() {
-    if (!mounted) return;
-    prefs.chatMessageDraft = textController.text;
+    if (!mounted || !_ownsDraft) return;
+    final typed = textController.text;
+    // Once its session has ended, an empty composer leaves the saved text alone.
+    if (typed.isEmpty && (prefs.uid.isEmpty || _messageProvider?.accountEpoch != _accountEpoch)) return;
+    prefs.chatMessageDraft = typed.isEmpty ? _awaitedDraft(_messageProvider) ?? '' : typed;
   }
 
   /// The keyboard shrinks the viewport after the initial jump to the bottom,
@@ -835,10 +856,8 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
       textController.clear();
       await provider.stopReply(superseded: true);
       if (!mounted) return;
-      if (provider.chatMutationInProgress) {
-        if (textController.text.isEmpty) textController.text = draft;
-        return;
-      }
+      if (textController.text.isEmpty) textController.text = draft;
+      if (provider.chatMutationInProgress) return;
     }
     // Guard against re-entry (rapid double-tap of send, voice→transcribeSuccess
     // race firing onTranscriptReady twice, etc.). Without this the chat could
@@ -860,7 +879,8 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
     // so the post-send decision below can compare against it exactly.
     final draftText = textController.text;
     _draftSaveTimer?.cancel();
-    prefs.chatMessageDraft = draftText;
+    if (_ownsDraft) prefs.chatMessageDraft = draftText;
+    final awaited = provider.awaitedDraft = (account: _draftAccount, text: draftText);
     if (currentContext != null) {
       text = 'Context: "$currentContext"\n\n$text';
     }
@@ -880,6 +900,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
 
     // A newer message may already own the composer if this reply was replaced.
     if (turn != _sendTurn) return;
+    if (provider.awaitedDraft == awaited) provider.awaitedDraft = null;
     provider.clearSelectedFiles();
     provider.setSendingMessage(false);
     // The persisted draft is cleared only once the server accepted the send: a
@@ -889,6 +910,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
     final reply = provider.messages.length > messageCountBeforeReply ? provider.messages.last : null;
     final accepted = reply != null && !provider.isReplyFailed(reply) && !provider.isChatQuotaExceeded;
     _draftSaveTimer?.cancel();
+    if (!_ownsDraft) return;
     // Never clobber a newer draft the user typed while this reply streamed:
     // the persisted copy is only replaced when it still holds this send's
     // composer text (accepted: clear it; failed: keep it restorable).

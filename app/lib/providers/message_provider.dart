@@ -137,6 +137,12 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
   bool showTypingIndicator = false;
   bool sendingMessage = false;
 
+  /// What was typed for the message whose reply is awaited, and by whom. No chat page offers it as a draft.
+  ({String account, String text})? awaitedDraft;
+
+  /// Goes up when the chat of the signed-in account ends.
+  int accountEpoch = 0;
+
   /// Set while a typed reply streams; completing it stops that reply.
   Completer<void>? _replyCancel;
   ProductOutcome _replyStopOutcome = ProductOutcome.cancelled;
@@ -555,6 +561,8 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
   }
 
   void clearUserData() {
+    accountEpoch++;
+    awaitedDraft = null;
     _chatAtCap = null;
     _chatQuotaExceeded = false;
     _readAloud.revoke();
