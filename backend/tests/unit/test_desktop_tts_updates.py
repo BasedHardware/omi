@@ -2,7 +2,7 @@ import pytest
 from fastapi import HTTPException
 
 from routers import desktop_tts_updates as router
-from routers.desktop_tts_updates import ReleaseInfo, _appcast_xml, _is_allowed_openai_voice, _manual_download_url
+from routers.desktop_tts_updates import ReleaseInfo, _appcast_xml, _manual_download_url
 
 
 def _release(**overrides):
@@ -16,12 +16,6 @@ def _release(**overrides):
     }
     values.update(overrides)
     return ReleaseInfo(**values)
-
-
-def test_openai_tts_voices_match_rust_contract():
-    assert _is_allowed_openai_voice("marin")
-    assert _is_allowed_openai_voice("cedar")
-    assert not _is_allowed_openai_voice("BAMYoBHLZM7lJgJAmFz0")
 
 
 def test_appcast_deduplicates_staging_and_preserves_stable_default_channel():
@@ -53,40 +47,6 @@ def test_manual_download_prefers_explicit_dmg_then_github_zip_derivation():
     assert _manual_download_url(_release()) == "https://example.com/Omi.dmg"
 
 
-@pytest.mark.parametrize('upstream_status', [500, 502, 503, 504, 529, None])
-def test_legacy_tts_attempts_provider_once_on_failure(monkeypatch, upstream_status):
-    import httpx
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
-
-    app = FastAPI()
-    app.include_router(router.router)
-    app.dependency_overrides[router.get_current_user_uid] = lambda: 'synthetic-owner'
-    real_client = httpx.AsyncClient
-    calls = []
-
-    def transport(request):
-        calls.append(request)
-        if upstream_status is None:
-            raise httpx.ReadTimeout('synthetic timeout', request=request)
-        return httpx.Response(upstream_status)
-
-    monkeypatch.setenv('OPENAI_API_KEY', 'synthetic-provider-key')
-    monkeypatch.setattr(router, 'get_tts_provider', lambda: 'legacy')
-    monkeypatch.setattr(router, 'generated_compute_configured', lambda: False)
-    monkeypatch.setattr(router, 'get_byok_key', lambda _: None)
-    monkeypatch.setattr(router, 'run_blocking', _run_blocking)
-    monkeypatch.setattr(
-        router.httpx, 'AsyncClient', lambda **kwargs: real_client(transport=httpx.MockTransport(transport), **kwargs)
-    )
-
-    with TestClient(app) as client:
-        response = client.post('/v1/tts/synthesize', json={'text': 'hello', 'voice_id': 'cedar'})
-
-    assert response.status_code == (upstream_status or 502)
-    assert len(calls) == 1
-
-
 async def _audio_chunks():
     yield b'mp3'
 
@@ -98,7 +58,9 @@ async def _run_blocking(_executor, function, *_args, **_kwargs):
 
 
 @pytest.mark.asyncio
-async def test_desktop_route_uses_shared_gemini_stream_and_style(monkeypatch):
+@pytest.mark.parametrize('provider', ['gemini', 'legacy'])
+async def test_desktop_answers_through_gemini_whatever_the_phone_provider_is(monkeypatch, provider):
+    monkeypatch.setenv('TTS_PROVIDER', provider)
     calls = []
 
     async def open_stream(**kwargs):
@@ -110,8 +72,6 @@ async def test_desktop_route_uses_shared_gemini_stream_and_style(monkeypatch):
         return await _run_blocking(executor, function, *args, **kwargs)
 
     monkeypatch.setattr(router, 'run_blocking', run_blocking)
-    monkeypatch.setattr(router, 'get_byok_key', lambda _provider: None)
-    monkeypatch.setattr(router, 'get_tts_provider', lambda: 'gemini')
     monkeypatch.setattr(router, 'open_gemini_mp3_stream', open_stream)
 
     response = await router.tts_synthesize(
@@ -132,41 +92,7 @@ async def test_desktop_route_uses_shared_gemini_stream_and_style(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_desktop_legacy_rollback_maps_unknown_voice_to_fixed_openai_default(monkeypatch):
-    payloads = []
-
-    class _FakeUpstream:
-        is_error = False
-        status_code = 200
-        content = b'mp3'
-
-    async def fake_openai(payload, _api_key):
-        payloads.append(payload)
-        return _FakeUpstream()
-
-    monkeypatch.setattr(router, 'run_blocking', _run_blocking)
-    monkeypatch.setattr(router, 'get_byok_key', lambda _provider: None)
-    monkeypatch.setattr(router, '_openai_tts', fake_openai)
-    monkeypatch.setenv('TTS_PROVIDER', 'legacy')
-    monkeypatch.setenv('OPENAI_API_KEY', 'sk-test')
-
-    response = await router.tts_synthesize(router.TtsSynthesizeRequest(text='hello', voice_id='future_voice'), uid='u')
-
-    assert response.status_code == 200
-    assert payloads[0]['voice'] == 'cedar'
-
-
-@pytest.mark.asyncio
-async def test_desktop_legacy_rollback_still_rejects_invalid_voice_names(monkeypatch):
-    monkeypatch.setenv('TTS_PROVIDER', 'legacy')
-
-    with pytest.raises(HTTPException) as exc_info:
-        await router.tts_synthesize(router.TtsSynthesizeRequest(text='hello', voice_id='bad voice'), uid='u')
-    assert exc_info.value.status_code == 400
-
-
-@pytest.mark.asyncio
-async def test_desktop_gemini_does_not_treat_openai_byok_as_funding(monkeypatch):
+async def test_desktop_always_applies_the_rate_limit(monkeypatch):
     calls = []
 
     async def run_blocking(_executor, function, *_args, **kwargs):
@@ -177,8 +103,6 @@ async def test_desktop_gemini_does_not_treat_openai_byok_as_funding(monkeypatch)
         return _audio_chunks()
 
     monkeypatch.setattr(router, 'run_blocking', run_blocking)
-    monkeypatch.setattr(router, 'get_byok_key', lambda _provider: 'user-openai-key')
-    monkeypatch.setattr(router, 'get_tts_provider', lambda: 'gemini')
     monkeypatch.setattr(router, 'open_gemini_mp3_stream', open_stream)
 
     await router.tts_synthesize(router.TtsSynthesizeRequest(text='hello', voice_id='shimmer'), uid='u')
@@ -192,8 +116,6 @@ async def test_desktop_gemini_provider_401_cannot_invalidate_omi_session(monkeyp
         raise router.TtsUpstreamError(401)
 
     monkeypatch.setattr(router, 'run_blocking', _run_blocking)
-    monkeypatch.setattr(router, 'get_byok_key', lambda _provider: None)
-    monkeypatch.setattr(router, 'get_tts_provider', lambda: 'gemini')
     monkeypatch.setattr(router, 'open_gemini_mp3_stream', fail_stream)
 
     with pytest.raises(HTTPException) as exc_info:
@@ -209,7 +131,7 @@ def test_desktop_route_rejects_overlong_instructions(monkeypatch):
     app = FastAPI()
     app.include_router(router.router)
     app.dependency_overrides[router.get_current_user_uid] = lambda: 'synthetic-owner'
-    monkeypatch.setattr(router, 'get_tts_provider', lambda: pytest.fail('provider selected'))
+    monkeypatch.setattr(router, 'run_blocking', lambda *_a, **_k: pytest.fail('request admitted'))
 
     with TestClient(app) as client:
         response = client.post(

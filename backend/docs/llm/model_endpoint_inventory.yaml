@@ -473,14 +473,13 @@ surfaces:
   funding_owner: omi
   fallback_on_deny: none_unwired
   call_sites:
-  - routers/desktop_tts_updates.py::host:api.openai.com
   - utils/tts.py::host:generativelanguage.googleapis.com
-  current_provider_model: Gemini API gemini-3.8-flash-lite-tts by default; legacy rollback uses OpenAI gpt-4o-mini-tts
-    on desktop and ElevenLabs on mobile
-  request_shape: streaming GenerateContent AUDIO PCM transcoded to audio/mpeg; provider-specific legacy requests behind TTS_PROVIDER=legacy
+  current_provider_model: Gemini API gemini-3.8-flash-lite-tts by default; legacy rollback uses ElevenLabs on mobile
+    only
+  request_shape: streaming GenerateContent AUDIO PCM transcoded to audio/mpeg; ElevenLabs requests on mobile behind TTS_PROVIDER=legacy
   gateway_lane_capability_needed: Gemini API streaming TTS with audio output (not currently available on Vertex AI)
   migration_status: direct Gemini API key path because the selected TTS model is unavailable on Vertex; desktop remains subscription-gated,
-    mobile remains request and character rate-limited, and legacy providers remain as a temporary rollback
+    mobile remains request and character rate-limited, and ElevenLabs remains as the mobile fallback
   test_guardrail_coverage: backend/tests/unit/test_tts_synthesis.py, backend/tests/unit/test_tts.py, backend/tests/unit/test_desktop_tts_updates.py,
     and backend/tests/unit/test_llm_gateway_coverage_guardrails.py
 - surface: wrapped_generation

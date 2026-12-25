@@ -119,7 +119,7 @@ class TtsRequestLog:
 
 
 def get_tts_provider() -> TtsProvider:
-    """Read the mutable rollback switch at request time."""
+    """Read the mobile fallback switch at request time. Desktop always uses Gemini."""
 
     provider = os.getenv('TTS_PROVIDER', 'gemini').strip().lower()
     if provider not in {'gemini', 'legacy'}:

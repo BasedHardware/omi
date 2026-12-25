@@ -47,8 +47,6 @@ SDK_RESOURCES = {
 EXCEPTIONS = {
     ('backend/routers/desktop_realtime.py', '<module>', 'api.openai.com'): 1,
     ('backend/routers/desktop_realtime.py', 'mint_session', 'OpenAI URL _OPENAI_CLIENT_SECRETS_URL'): 1,
-    ('backend/routers/desktop_tts_updates.py', '<module>', 'api.openai.com'): 1,
-    ('backend/routers/desktop_tts_updates.py', '_openai_tts', 'OpenAI URL _OPENAI_TTS_URL'): 1,
     ('backend/routers/omni_relay.py', '<module>', 'api.openai.com'): 1,
     ('backend/routers/omni_relay.py', '_upstream', 'OpenAI URL OPENAI_URL'): 1,
     ('backend/scripts/finops/vendor/openai_admin.py', '<module>', 'api.openai.com'): 1,

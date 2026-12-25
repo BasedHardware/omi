@@ -61,7 +61,6 @@ DIRECT_PROVIDER_ALLOWLIST = {
     DirectUse('routers/desktop_proxy.py', 'GEMINI_API_KEY'),
     DirectUse('routers/desktop_realtime.py', 'GEMINI_API_KEY'),
     DirectUse('routers/desktop_realtime.py', 'OPENAI_API_KEY'),
-    DirectUse('routers/desktop_tts_updates.py', 'OPENAI_API_KEY'),
     # utils/llm/providers.py ChatGoogleGenerativeAI and utils/llm/clients.py
     # AsyncAnthropic / ChatAnthropic constructions moved behind lazy SDK
     # materializers inside the same gateway seam files (deferred heavy imports),
