@@ -3502,6 +3502,9 @@ class _SearchRead:
         self.has_candidates = False
         self.timings_ms: dict[str, float] = {}
 
+    def mark_candidate(self) -> None:
+        self.has_candidates = True
+
     @contextmanager
     def time_step(self, name: str):
         started = time.monotonic()
@@ -3608,13 +3611,14 @@ async def _browse_speaker_conversations(
                 include_discarded=include_discarded,
                 budget=budget,
                 can_recover_locked=recovery.can_recover,
+                # A verified match on a skipped page still counts for the endpoint's timeout handling.
+                on_first_match=read.mark_candidate,
             ),
         )
         if not browse_results['items'] and scan_error is not None:
             raise scan_error
         if not browse_results['items'] and budget.exhaustion_reason == 'deadline':
             raise ListReadBudgetExhausted('deadline')
-        read.has_candidates = bool(browse_results['items'])
         browse_results['items'] = await _recover_search_hits(browse_results['items'], budget, read, recovery.heal)
         if budget.truncated and not browse_results['items']:
             browse_results['total_pages'] = browse_page
