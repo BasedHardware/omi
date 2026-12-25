@@ -30,13 +30,12 @@ def _get_redis() -> Optional['redis.Redis']:
         return None
 
     if _redis_client is None:
-        try:
-            _redis_client = redis.from_url(redis_url, decode_responses=True)
-            _redis_client.ping()  # Test connection
-            print("Connected to Redis")
-        except Exception as e:
-            print(f"Redis connection failed: {e}, falling back to file storage")
-            return None
+        # No fallback to files when Redis is configured: the next call would look
+        # in Redis and not find what was saved.
+        client = redis.from_url(redis_url, decode_responses=True)
+        client.ping()  # Test connection
+        _redis_client = client
+        print("Connected to Redis")
 
     return _redis_client
 
