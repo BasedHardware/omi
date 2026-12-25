@@ -259,10 +259,11 @@ def speaker_role_projection(
     )
 
 
-# Scripts written without spaces between words: Thai, Lao, Myanmar, Khmer, kana and Han. Each character stands alone,
-# so a phrase cut from the middle of a sentence compares the way a phrase of spaced words does.
+# Scripts whose words have no space around them: Thai, Lao, Myanmar, Khmer, kana and Han have none at all, and Hangul
+# writes particles and endings onto the word. Each character stands alone, so a phrase cut from the middle of a sentence
+# compares the way a phrase of spaced words does.
 UNSPACED_CHARACTER = re.compile(
-    '[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3005-\u3007\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003ffff]'
+    '[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3005-\u3007\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff\U00020000-\U0003ffff]'
 )
 
 

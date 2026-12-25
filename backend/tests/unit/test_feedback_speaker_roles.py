@@ -396,6 +396,7 @@ def test_authoritative_roles_keep_existing_remote_channel_demotion(monkeypatch):
         ('跟你说过我从小就对花生过敏一点都不能碰', '我从小就对花生过敏'),
         ('そういえば来週の水曜に大阪へ引っ越すんですよ', '来週の水曜に大阪へ引っ越す'),
         ('ผมแพ้ถั่วลิสงตั้งแต่เด็กครับ', 'แพ้ถั่วลิสง'),
+        ('지난달에 리옹으로 이사했다고 얘기했나', '지난달에 리옹으로 이사했다'),
         ('嗯，我下周三要去上海 for the trade fair', '下周三要去上海 for the trade fair'),
     ],
 )
