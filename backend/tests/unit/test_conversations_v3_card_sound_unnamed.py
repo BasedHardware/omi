@@ -396,6 +396,22 @@ def test_deleting_the_borrower_deletes_the_sound_it_borrowed(strict):  # noqa: F
 SPAN = {'started_at': at(0), 'finished_at': at(20)}
 
 
+@pytest.mark.parametrize('shared', [True, False])
+@pytest.mark.parametrize('claim', [(60, 120), (60, 60), (None, 120), (60, None), (None, None)])
+@pytest.mark.parametrize('piece, marked', [({}, [(60, 120)]), ({'end': 60.0}, [])])
+def test_a_deletion_marks_only_time_that_lasts_on_the_lender(strict, shared, claim, piece, marked):  # noqa: F811
+    """A mark without a start before its end hides every conversation of the lender, whatever the claim or piece says."""
+    row = written(strict)
+    [own] = row['recording_pieces']
+    row = strict.rows[(*C, 'card')] = {**row, 'recording_pieces': [{**own, **piece}]}
+    start, end = (None if second is None else at(second) for second in claim)
+    lender = strict.rows[(*C, 'live')]
+    lender['claims'] = [{'conversation_id': 'card', 'start': start, 'end': end}, *([EARLIER] if shared else [])]
+    live = delete(strict, row)
+    assert [(s['start'], s['end']) for s in live['deleted_spans']] == [(at(a), at(b)) for a, b in marked]
+    assert live['claims'] == ([EARLIER] if shared else []) and live['v3_audio_purge_pending'] is not shared
+
+
 def test_deleting_the_other_conversation_leaves_only_the_borrowers_own_time(strict):  # noqa: F811
     row = written(strict)
     live = delete(strict, {'id': 'earlier', 'v3_derived': True, 'v3_recording_ids': ['live'], **SPAN})
