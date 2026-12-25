@@ -19,11 +19,16 @@ def test_source_tasks_move_unless_the_merged_conversation_was_deleted(monkeypatc
     monkeypatch.setattr(action_items, 'move_action_items_to_conversation', calls.move)
     monkeypatch.setattr(merge.conversation_tombstones, 'is_deleted', lambda uid, cid: deleted and cid == 'merged')
     monkeypatch.setattr(merge, '_delete_tasks', calls.delete)
+    done, still_open = {'id': 'done', 'completed': True}, {'id': 'open', 'completed': False}
+    monkeypatch.setattr(action_items, 'get_action_items_by_conversation', lambda uid, cid: [done, still_open])
+    monkeypatch.setattr(action_items, 'mirror_completion_to_conversation', calls.mirror)
     merge._move_tasks('u', 'source', 'merged')
     names = [name for name, _args, _kwargs in calls.mock_calls]
     # The move comes first: a delete that starts after it finds the tasks itself.
-    assert names == (['move', 'delete'] if deleted else ['move'])
+    assert names == (['move', 'delete'] if deleted else ['move', 'mirror'])
     calls.move.assert_called_once_with('u', 'source', 'merged')
+    if not deleted:
+        calls.mirror.assert_called_once_with('u', 'done', True, done)
 
 
 @pytest.mark.parametrize(

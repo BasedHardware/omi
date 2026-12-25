@@ -18,3 +18,8 @@ Found by checking every order of events in a conversation's life. See the
   ones: finished tasks came back open, deleted ones came back, typed ones vanished, and without a rewrite of the notes all
   of them vanished. Tasks are now extracted during a merge only when no source ever had notes, for example when two
   hidden fragments become one conversation.
+- Rewriting a conversation's notes (reprocess, a template, a recovery run) leaves alone the tasks a person finished,
+  cancelled, typed or edited. It used to replace every task, so finished ones came back open and typed or edited ones were
+  lost. New tasks that say the same as a kept one are dropped, and a finished task stays ticked in the rewritten notes.
+  An edited task whose words changed much can still get its original beside it; a deleted task can still come back,
+  because nothing records it.

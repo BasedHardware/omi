@@ -63,6 +63,8 @@ def writer(monkeypatch):
         lambda uid, data, document_ids=None: [(document_ids or [None])[0] or "new-task"][: len(data)],
     )
     monkeypatch.setattr(process_conversation.action_items_db, "delete_action_items_for_conversation", MagicMock())
+    monkeypatch.setattr(process_conversation.action_items_db, "delete_action_items_batch", MagicMock())
+    monkeypatch.setattr(process_conversation.action_items_db, "mirror_completion_to_conversation", MagicMock())
     monkeypatch.setattr(
         process_conversation.action_items_db,
         "get_action_items_by_ids",
@@ -98,6 +100,8 @@ def test_replacing_a_conversation_task_cancels_the_replaced_reminder(monkeypatch
     writer.sync_action_item_reminder.assert_called_once_with(
         user_id="uid-1", action_item_id="old-open", description="", completed=True, due_at=None
     )
+    # The finished task is the person's: only the others are replaced.
+    writer.action_items_db.delete_action_items_batch.assert_called_once_with("uid-1", ["old-open", "old-undated"])
 
 
 def test_a_kept_task_is_rescheduled_once_and_only_dropped_rows_are_cancelled(monkeypatch, writer):

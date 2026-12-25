@@ -32,7 +32,7 @@ import database.action_items as action_items_db
 import database.vector_db as vector_db
 from utils import task_sync
 from utils.conversations import action_item_identity, process_conversation, smart_merge
-from utils.conversations.action_item_identity import identity_key, plan_replacement
+from utils.conversations.action_item_identity import identity_key, persons_tasks, plan_replacement
 from utils.conversations.processing_trigger import PROCESSING_MODES, ProcessingTrigger
 
 UID = 'uid-identity'
@@ -379,6 +379,51 @@ def test_a_reprocess_that_extracts_nothing_leaves_the_existing_tasks_alone(world
     assert world.external == [BUDGET]
 
 
+def test_a_rewrite_leaves_the_tasks_a_person_finished_cancelled_typed_or_edited(world, monkeypatch):
+    mirrored = []
+    monkeypatch.setattr(
+        action_items_db,
+        'mirror_completion_to_conversation',
+        lambda uid, task_id, done, task: mirrored.append(task_id) if done else None,
+    )
+    world.process('conv-1', [_item(BUDGET), _item(VENUE), _item(NOTES), _item('Order the projector')])
+    ids = world.ids()
+    later = datetime.now(timezone.utc) + timedelta(hours=1)
+    rows = world.store.docs
+    path = f'users/{UID}/action_items/'
+    rows[path + ids[BUDGET]].update(completed=True, status='completed', updated_at=later)
+    rows[path + ids[VENUE]].update(description='Book the venue for Saturday', updated_at=later)
+    rows[path + ids[NOTES]].update(status='cancelled', updated_at=later)
+    rows[path + 'typed'] = {
+        **rows[path + ids[BUDGET]],
+        'description': 'Buy paint',
+        'source': 'manual',
+        'completed': False,
+        'status': 'active',
+    }
+    kept = {i: dict(rows[path + i]) for i in (ids[BUDGET], ids[VENUE], ids[NOTES], 'typed')}
+    world.external.clear()
+
+    world.process('conv-1', [_item(BUDGET), _item(NOTES), _item('Hire a band')])
+
+    tasks = world.store.tasks('conv-1')
+    assert {i: row for i, row in tasks.items() if i in kept} == kept
+    # What nobody touched is replaced as before, and nothing already listed is made twice or sent again.
+    assert [row['description'] for i, row in tasks.items() if i not in kept] == ['Hire a band']
+    assert world.external == ['Hire a band']
+    # The rewritten notes list the finished task as open until it is ticked there too.
+    assert mirrored == [ids[BUDGET]]
+
+    world.external.clear()
+    world.process('conv-1', [_item(BUDGET)])  # nothing new to add
+    assert world.store.tasks('conv-1') == kept and world.external == []
+
+
+def test_saving_an_export_marker_is_not_an_edit(world):
+    world.process('conv-1', [_item(BUDGET), _item(VENUE)])
+    assert persons_tasks([{'id': i, **row} for i, row in world.store.tasks().items()]) == []
+
+
 def test_a_task_in_another_conversation_never_lends_its_identity(world):
     world.process('conv-1', [_item(BUDGET)])
     world.process('conv-2', [_item(BUDGET)])
@@ -607,7 +652,7 @@ def test_apple_states_recreate_without_carrying_stale_markers(world, marker):
     world.default_app = 'apple_reminders'
     world.process('conv-1', [_item(BUDGET, DUE)])
     old_id = world.ids()[BUDGET]
-    action_items_db.update_action_item(UID, old_id, {**marker, 'completed': True})
+    action_items_db.update_action_item(UID, old_id, marker)
     if (
         marker.get('export_platform') == 'asana'
         and marker.get('sync_requested') is True
@@ -621,7 +666,13 @@ def test_apple_states_recreate_without_carrying_stale_markers(world, marker):
     assert new_id != old_id and old_id not in world.store.tasks()
     row = world.store.tasks()[new_id]
     assert not {'exported', 'export_platform', 'apple_reminder_id'} & row.keys()
-    assert row['completed'] is False  # main also resets completion to the extraction
+    assert world.apple_pushes == [[old_id], [new_id]]
+
+    # Once finished, the row and its link stay as they are, and no other copy is pushed.
+    world.store.docs[f'users/{UID}/action_items/{new_id}'].update(marker, completed=True, status='completed')
+    finished = deepcopy(world.store.tasks())
+    world.process('conv-1', [_item(BUDGET, DUE)])
+    assert world.store.tasks() == finished
     assert world.apple_pushes == [[old_id], [new_id]]
 
 

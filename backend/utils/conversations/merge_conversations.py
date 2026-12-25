@@ -1205,6 +1205,10 @@ def _move_tasks(uid: str, conversation_id: str, target_id: str) -> None:
     # finds the moved tasks, or this finds the mark.
     if conversation_tombstones.is_deleted(uid, target_id):
         _delete_tasks(uid, target_id, strict=True)
+        return
+    for item in action_items_db.get_action_items_by_conversation(uid, target_id):
+        if item.get('completed'):  # Notes rewritten by the merge list it as open.
+            action_items_db.mirror_completion_to_conversation(uid, item['id'], True, item)
 
 
 def _delete_conversation_and_related_data(

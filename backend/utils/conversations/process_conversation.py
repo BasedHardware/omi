@@ -276,7 +276,12 @@ from utils.conversations.task_export_age import conversation_ended_at, skip_old_
 from utils.task_intelligence import conversation_capture
 from utils.conversations.action_item_refresh import preserve as preserve_refresh_tasks
 from utils.conversations.action_item_extraction import action_items_for_write, filter_extracted_items
-from utils.conversations.action_item_identity import ReplacementPlan, plan_replacement
+from utils.conversations.action_item_identity import (
+    ReplacementPlan,
+    not_yet_listed,
+    persons_tasks,
+    plan_replacement,
+)
 from utils.conversations.calendar_linking import get_overlapping_calendar_event
 from utils.conversations.meeting_treatment import (
     MIN_MEETING_DURATION_SECONDS,
@@ -2308,12 +2313,23 @@ def _write_action_items(
         return
 
     old_items = action_items_db.get_action_items_by_conversation(uid, conversation.id)
+    kept = persons_tasks(old_items)
+    if kept:
+        kept_ids = {item['id'] for item in kept}
+        old_items = [item for item in old_items if item['id'] not in kept_ids]
+        action_items_data = not_yet_listed(action_items_data, kept)
+        for item in kept:
+            if item.get('completed'):  # The new notes list it as open.
+                action_items_db.mirror_completion_to_conversation(uid, item['id'], True, item)
     # A task that survives re-extraction keeps its id and export marker (no re-send).
     identity = plan_replacement(conversation.id, action_items_data, old_items, trigger)
     old_ids = [item['id'] for item in old_items]
     if old_ids:
         delete_action_item_vectors_batch(uid, old_ids)
-    action_items_db.delete_action_items_for_conversation(uid, conversation.id)
+    if kept:
+        action_items_db.delete_action_items_batch(uid, old_ids)
+    else:
+        action_items_db.delete_action_items_for_conversation(uid, conversation.id)
     try:
         for item in old_items:
             # Replaced rows may own client reminders, cancelled only by the deletion data
@@ -2331,6 +2347,8 @@ def _write_action_items(
         # conversation its new extraction.
         logger.error(f"Error cancelling replaced task reminders for {conversation.id}: {e}")
 
+    if not identity.items:
+        return
     action_item_ids = action_items_db.create_action_items_batch(uid, identity.items, **identity.create_kwargs())
     _deliver_written_action_items(uid, conversation, identity, action_item_ids)
 

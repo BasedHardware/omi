@@ -35,6 +35,9 @@ written, so an attempt that fails there queues nothing for its retry to repeat.
 This is best-effort export: overlapping deliveries and an unconfirmed provider create
 still need provider-side idempotency. First processing keeps today's order and arguments.
 
+The person's tasks. A row the person finished, cancelled, typed or edited is never replaced
+(``persons_tasks``): it stays as it is, and a new item that says the same is dropped.
+
 An unexpected planner exception falls back to the kill-switch plan (fresh ids, every
 row delivered, today's order), so the planner can never cost a conversation its tasks.
 
@@ -48,6 +51,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
 
 from config.action_item_identity_key import identity_key
+from config.action_item_similarity import near_duplicate
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.metrics import OMI_ACTION_ITEM_IDENTITY_TOTAL
 from utils.observability.fallback import record_fallback
@@ -85,6 +89,38 @@ def _instant(value: object) -> Optional[int]:
 def _preference(row: Mapping[str, Any]) -> tuple[bool, bool, int, str]:
     created = _instant(row.get('created_at'))
     return (not row.get('exported'), created is None, created or 0, str(row.get('id')))
+
+
+# Saving an export marker stamps ``updated_at`` too, moments after the export's own time.
+_EXPORT_STAMP_US = 60 * 1_000_000
+
+
+def _edited(row: Mapping[str, Any]) -> bool:
+    if _apple_linked(row):
+        return False  # The Reminders sync stamps these rows as well, so an edit cannot be told apart.
+    created, updated = _instant(row.get('created_at')), _instant(row.get('updated_at'))
+    if created is None or updated is None or updated <= created:
+        return False
+    exported = _instant(row.get('export_date'))
+    return exported is None or not 0 <= updated - exported <= _EXPORT_STAMP_US
+
+
+def persons_tasks(rows: Sequence[Mapping[str, Any]]) -> List[Mapping[str, Any]]:
+    """The rows a person finished, cancelled, typed or edited. A new extraction must leave them alone."""
+    return [
+        row
+        for row in rows
+        if row.get('completed')
+        or row.get('status') in ('completed', 'cancelled')
+        or row.get('source') not in (None, 'legacy', 'conversation')
+        or _edited(row)
+    ]
+
+
+def not_yet_listed(items: Sequence[Dict[str, Any]], kept: Sequence[Mapping[str, Any]]) -> List[Dict[str, Any]]:
+    """The new items that no kept row already says."""
+    said = [row.get('description') for row in kept]
+    return [item for item in items if not any(near_duplicate(item.get('description'), text) for text in said)]
 
 
 @dataclass(frozen=True)
