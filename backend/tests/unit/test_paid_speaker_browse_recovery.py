@@ -1,5 +1,6 @@
 """Exercise paid recovery through the real speaker-search HTTP route, hermetically."""
 
+import time
 from contextlib import contextmanager
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -69,9 +70,7 @@ def scenario(monkeypatch, request):
     monkeypatch.setattr(recovery.redis_db, 'set_credits_invalidation_signal', signal)
     monkeypatch.setattr(recovery.conversations_db, 'update_conversation', write)
     monkeypatch.setattr(routes.conversations_db, 'get_conversation', lambda uid, cid, **kw: deepcopy(rows.get(cid)))
-    request_budget = SimpleNamespace(
-        remaining_seconds=5.75, truncated=False, exhaustion_reason=None, observe=MagicMock()
-    )
+    request_budget = routes.ListReadBudget(deadline_monotonic=time.monotonic() + 5.75)
     monkeypatch.setattr(routes, 'list_read_budget_for_request', lambda *a, **kw: request_budget)
 
     def get_person(uid, pid, *, budget):
@@ -218,7 +217,7 @@ def test_no_matching_recoverable_lock_adds_no_entitlement_dependency(scenario, k
 
 
 def test_truncated_scan_header_is_preserved(scenario):
-    scenario.budget.truncated = True
+    scenario.budget.mark_partial()
     response = _browse(scenario)
     assert response.status_code == 200, response.text
     assert response.headers['X-Omi-List-Truncated'] == 'true'
@@ -231,4 +230,24 @@ def test_missing_named_person_is_still_404_before_any_recovery(scenario, monkeyp
         response = client.post('/v1/conversations/search', json={'query': '', 'speaker_id': 'missing-person'})
     assert response.status_code == 404
     scenario.subscription.assert_not_called()
+    scenario.write.assert_not_called()
+
+
+@pytest.mark.parametrize('failure', ['timeout', 'incomplete', 'first_timeout'])
+def test_browse_marker_failure_preserves_only_verified_prefix(scenario, monkeypatch, failure):
+    def scan(*args, **kwargs):
+        if failure != 'first_timeout':
+            yield _row('verified', scenario.speaker, is_locked=False)
+        if failure == 'incomplete':
+            raise routes.ConversationMarkersUnavailable()
+        raise routes.ConversationMarkersUnavailable() from TimeoutError()
+
+    monkeypatch.setattr(routes.conversation_scan_db, 'speaker_browse_scan', scan)
+    response = _browse(scenario, per_page=2)
+    if failure == 'timeout':
+        assert response.status_code == 200, response.text
+        assert response.headers['X-Omi-List-Truncated'] == 'true'
+        assert [row['id'] for row in response.json()['items']] == ['verified']
+    else:
+        assert response.status_code == 503
     scenario.write.assert_not_called()
