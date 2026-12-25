@@ -337,6 +337,38 @@ describe('Account billing keeps paid identity separate from the allowance', () =
       expect(screen.getByText(RENEWS)).toBeTruthy();
     });
 
+    describe('once Manage Billing has opened', () => {
+      async function manageBilling() {
+        await resume();
+        mocks.portal.mockResolvedValueOnce({ url: 'https://billing.test/portal' });
+        vi.stubGlobal('open', vi.fn().mockReturnValue({}));
+        fireEvent.click(
+          screen.getByRole('button', { name: 'Manage Billing & Invoices' }),
+        );
+        await waitFor(() => expect(window.open).toHaveBeenCalledOnce());
+      }
+      const comeBack = () => act(async () => void fireEvent.focus(window));
+
+      it('keeps the confirmation until the plan is read again', async () => {
+        await manageBilling();
+        expect(screen.getByText(RENEWS)).toBeTruthy();
+        await comeBack(); // the plan cannot be read
+        expect(screen.getByText(RENEWS)).toBeTruthy();
+      });
+
+      it('replaces the confirmation with the newer answer', async () => {
+        await manageBilling();
+        expect(screen.getByText(RENEWS)).toBeTruthy();
+        mocks.read.mockResolvedValue({
+          ...mocks.subscription,
+          current_period_end: at(12, 31),
+        });
+        await comeBack();
+        expect(screen.getByText('Renews Dec 31, 2027')).toBeTruthy();
+        expect(screen.queryByText(RENEWS)).toBeNull();
+      });
+    });
+
     it('says the plan ends when a newer read says so', async () => {
       await resume();
       mocks.portal.mockResolvedValueOnce({ url: 'https://billing.test/portal' });

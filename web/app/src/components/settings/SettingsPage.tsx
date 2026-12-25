@@ -841,8 +841,8 @@ function UsageChart({
 type PlanUsageTab = 'plan' | 'usage';
 
 // Reads the plan again. `ending` is what a confirmed cancel (true) or resume (false)
-// already said about it, and stands until that read answers.
-type SubscriptionUpdate = (ending?: boolean) => void;
+// already said about it, and stands until that read answers. Says whether it did.
+type SubscriptionUpdate = (ending?: boolean) => Promise<boolean>;
 
 function UnknownPlanCard() {
   return (
@@ -1049,11 +1049,12 @@ export function UsageSectionContent({
     try {
       const result = await getCustomerPortal();
       if (result?.url) {
-        // The plan can be changed there, so what this page confirmed may no longer hold.
-        if (window.open(result.url, '_blank')) setRenewalConfirmation(null);
-        const handleFocus = () => {
-          onSubscriptionUpdate();
+        window.open(result.url, '_blank');
+        const handleFocus = async () => {
           window.removeEventListener('focus', handleFocus);
+          // The plan can be changed there, so the answer that is read now replaces
+          // what this page confirmed. Until there is one, the confirmation stands.
+          if (await onSubscriptionUpdate()) setRenewalConfirmation(null);
         };
         window.addEventListener('focus', handleFocus);
       } else {
@@ -1942,10 +1943,12 @@ export function SettingsPage() {
       if (read === subscriptionRead.current) {
         if (usageData) setAllUsage(usageData);
         if (sub) setSubscription(sub);
+        return sub != null;
       }
     } catch (error) {
       console.error('Failed to refresh subscription:', error);
     }
+    return false;
   };
 
   const handleCopyUserId = () => {
