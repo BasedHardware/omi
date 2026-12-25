@@ -26,6 +26,7 @@ from utils.sync.assignment_errors import SyncAssignmentSuperseded
 pytestmark = pytest.mark.integration
 AT = datetime(2026, 12, 1, 9, tzinfo=timezone.utc)
 RID, OTHER = 'recording', 'other-recording'
+_update_conversation = conversations.update_conversation  # The purge world stubs it.
 MINUTE = timedelta(minutes=1)
 SECRET = 'synthetic secret'
 
@@ -67,21 +68,27 @@ def _card(plane, cid, first, last, recordings=(RID,), **fields):
 
 
 def _batch(plane, files, cid, segment):
-    """A finished batch unit of ``cid``: its job, result, intake, artifact and the object the artifact names."""
+    """A finished batch unit of ``cid``: its job, result, intake, artifact and the object the artifact names.
+
+    As for an ordinary upload, job and result start under an id made from the capture time. No conversation ever has
+    it: ``conversation_ids`` says where the speech went, and the artifact, written before, names only the first id.
+    """
     path = f'batch-pipeline/batch_pipeline_prod/owners/{plane.key}/result/{segment}'
     files.blob(path).upload_from_string(SECRET.encode())
     uri = f'gs://{files.name}/{path}'
     owner = {'owner_key': plane.key, 'owner_id': plane.uid}
+    captured = f'captured-{segment}'
+    ids = {'conversation_id': captured, 'conversation_ids': [cid]}
     rows = {
         'owners': (plane.key, {'owner_key': plane.key, 'projection_watermark': 'none'}),
         'jobs': (
             segment,
-            {**owner, 'segment_id': segment, 'conversation_id': cid, 'state': 'completed', 'priority': 2},
+            {**owner, 'segment_id': segment, **ids, 'state': 'completed', 'priority': 2},
         ),
-        'results': (segment, {**owner, 'segment_id': segment, 'conversation_id': cid, 'result_uri': uri}),
+        'results': (segment, {**owner, 'segment_id': segment, **ids, 'result_uri': uri}),
         'artifacts': (
             f'{segment}-result',
-            {**owner, 'segment_id': segment, 'conversation_ids': [cid], 'uri': uri, 'kind': 'result'},
+            {**owner, 'segment_id': segment, 'conversation_ids': [captured], 'uri': uri, 'kind': 'result'},
         ),
         'intakes': (f'bp_{segment}', {**owner, 'conversation_id': cid, 'segment_ids': [segment]}),
     }
@@ -397,7 +404,7 @@ def test_a_failure_after_the_sound_is_retried_until_the_words_are_gone(
     sound = _store(world, bucket, RID)
     _batch(world, world.files, RID, 'unit')
     delete('card')
-    name = {'marking': 'plan', 'emptying': 'erase_words', 'children': 'delete_collection_recursive'}[fails]
+    name = {'marking': 'plan', 'emptying': 'empty_row', 'children': 'delete_collection_recursive'}[fails]
     failed = _counted('failed')
     with monkeypatch.context() as broken:
 
@@ -588,3 +595,234 @@ def test_without_a_dispatcher_the_purge_itself_erases_the_batch_files(world, del
     _purge(world)
     assert SECRET not in _said(world) and _pending(world) is False
     assert _batch_left(world, world.files, 'unit') == set()
+
+
+def _photo(plane, name, taken, rid=RID, child='photos'):
+    time = {'created_at' if child == 'photos' else 'captured_at': taken} if taken else {}
+    _row(plane, rid).collection(child).document(name).set({'id': name, 'description': SECRET, **time})
+
+
+@pytest.mark.parametrize('child', ['photos', 'screen_frames'])
+@pytest.mark.parametrize('taken', [AT + 9 * MINUTE, AT - MINUTE, None], ids=['later', 'earlier', 'no time'])
+def test_a_picture_outside_what_the_owner_deleted_keeps_the_recording(
+    world, delete, bucket, taken, child  # noqa: F811
+):
+    _recording(world, [_claim('card', 0, 5)], [_line(RID, 0)])
+    _photo(world, 'outside', taken, child=child)
+    _card(world, 'card', 0, 5)
+    sound = _store(world, bucket, RID)
+    _batch(world, world.files, RID, 'unit')
+    before = _counted('kept_other_pictures')
+    delete('card')
+    _purge(world)
+    _kept(world, 'kept_other_pictures', before)
+    assert not sound.exists()
+    assert {photo.id for photo in _row(world, RID).collection(child).stream()} >= {'outside'}
+
+
+def _interrupted(plane, monkeypatch, step='empty_row'):
+    """The purge marks the recording and stops before ``step``."""
+
+    def crash(*_args, **_kwargs):
+        raise RuntimeError('synthetic crash')
+
+    with monkeypatch.context() as during:
+        during.setattr(text_erasure, step, crash)
+        with pytest.raises(RuntimeError, match='synthetic crash'):
+            _purge(plane)
+    assert _row(plane, RID).get().to_dict()[STATE_FIELD] == 'owed'
+
+
+def _marked(world, delete, monkeypatch):
+    _recording(world, [_claim('card', 0, 5)], [_line(RID, 0)])
+    _card(world, 'card', 0, 5)
+    _batch(world, world.files, RID, 'unit')
+    delete('card')
+    _interrupted(world, monkeypatch)
+
+
+@pytest.mark.parametrize('settled', [False, True])
+def test_a_marked_recording_refuses_new_words(world, delete, monkeypatch, settled):
+    """The live writer and the plain update, between two attempts and after the last one."""
+    _marked(world, delete, monkeypatch)
+    if settled:
+        _finish(world, monkeypatch)
+    row = lambda: {k: v for k, v in _row(world, RID).get().to_dict().items() if not k.startswith('home_')}
+    before = row()
+    late = [_line('late', 400)]
+    client = {'firestore_client': world.client}
+    assert conversations.update_conversation_segments(world.uid, RID, late, **client) is False
+    assert conversations.update_conversation_segments(world.uid, RID, late, live_segments=late, **client) is False
+    monkeypatch.setattr(conversations, 'db', world.client)
+    for words in ({'transcript_segments': late}, {'structured': {'title': SECRET}}, {'a_later_field': [SECRET]}):
+        _update_conversation(world.uid, RID, words)
+        assert row() == before
+    _update_conversation(world.uid, RID, {'v3_audio_purge_attempts': 3})  # What holds no words is still written.
+    assert row() == {**before, 'v3_audio_purge_attempts': 3}
+    if not settled:
+        _finish(world, monkeypatch)
+    assert SECRET not in _said(world)
+
+
+def test_words_that_landed_between_two_attempts_stay_and_keep_the_deletion_open(world, delete, monkeypatch):
+    """A writer that knows nothing of the mark. The retry looks again before it erases anything."""
+    _marked(world, delete, monkeypatch)
+    encoded = _encoded(world.uid, {'id': RID, 'transcript_segments': [_line(RID, 0), _line('late', 400)]})
+    _row(world, RID).update({'transcript_segments': encoded['transcript_segments']})
+    before = _counted('kept_landed_after_delete')
+    with pytest.raises(text_erasure.WordsLanded):
+        _purge(world)
+    assert f'{SECRET} 400' in _said(world) and _pending(world) is True
+    assert _counted('kept_landed_after_delete') == before + 1
+    assert [photo.id for photo in _row(world, RID).collection('photos').stream()] == ['p']
+
+
+def test_a_recording_that_got_words_again_never_counts_as_finished(world, delete, monkeypatch):
+    _marked(world, delete, monkeypatch)
+    with pytest.raises(recording_text.RecordingFilesPending):
+        _purge(world)
+    _run_batch_purges(monkeypatch, world)
+    settle = text_erasure.settle
+
+    def landed_first(*args, **kwargs):
+        encoded = _encoded(world.uid, {'id': RID, 'transcript_segments': [_line('late', 400)]})
+        _row(world, RID).update({'transcript_segments': encoded['transcript_segments']})
+        return settle(*args, **kwargs)
+
+    monkeypatch.setattr(text_erasure, 'settle', landed_first)
+    with pytest.raises(store.Conflict):
+        _purge(world)
+    assert _pending(world) is True and _row(world, RID).get().to_dict()[STATE_FIELD] == 'owed'
+
+
+@pytest.mark.parametrize('fails', ['active', 'unreadable'])
+def test_the_hold_is_read_in_the_transaction_that_empties_the_row(world, delete, monkeypatch, fails):
+    """``place_legal_hold`` waits for the gate; this hold is written past it, right before the transaction."""
+    _marked(world, delete, monkeypatch)
+    hold = world.client.collection(legal_holds.LEGAL_HOLDS_COLLECTION).document(world.uid)
+    _hold(world, active=False)
+    valid, empty = hold.get().to_dict(), text_erasure._assert_gate
+
+    def gate_checked(uid):
+        empty(uid)
+        hold.set({**valid, 'active': True} if fails == 'active' else {'active': 'perhaps'})
+
+    monkeypatch.setattr(text_erasure, '_assert_gate', gate_checked)
+    with pytest.raises((legal_holds.LegalHoldActive, legal_holds.LegalHoldAuthorityUnavailable)):
+        _purge(world)
+    assert SECRET in _said(world) and _pending(world) is True
+
+
+@pytest.mark.parametrize('dispatched', [True, False])
+@pytest.mark.parametrize('recorded', [True, False], ids=['the owner deleted it', 'nothing says why it is gone'])
+def test_a_unit_that_names_a_missing_conversation(world, delete, monkeypatch, recorded, dispatched):
+    """A merge removes its sources too, so a missing row alone does not prove that nobody needs the unit."""
+    monkeypatch.setattr(cloud_tasks, 'is_conversation_batch_purge_dispatch_configured', lambda: dispatched)
+    _recording(world, [_claim('card', 0, 5)], [_line(RID, 0)])
+    _card(world, 'card', 0, 5)
+    _batch(world, world.files, RID, 'unit')
+    for table in ('jobs', 'results'):
+        ref = world.client.collection(f'batch_pipeline_prod_{table}').document('unit')
+        ref.update({'conversation_ids': [RID, 'missing']})
+    if recorded:
+        intent = conversation_tombstones._tombstone_payload('missing', {}, by_owner=True)
+        _row(world, RID).parent.parent.collection('deleted_conversations').document('missing').set(intent)
+    before = _counted('unit_kept_unproven')
+    delete('card')
+    _finish(world, monkeypatch)
+    row = _row(world, RID).get().to_dict()
+    assert SECRET not in _said(world)
+    if recorded:
+        assert _batch_left(world, world.files, 'unit') == set() and row[STATE_FIELD] == 'erased'
+        assert _counted('unit_kept_unproven') == before
+        return
+    assert _batch_left(world, world.files, 'unit') == ALL('unit') and row[STATE_FIELD] == 'files_kept'
+    assert [(kept['unit'], kept['reason']) for kept in row[KEPT_FIELD]] == [('unit', 'kept_unproven')]
+    assert _counted('unit_kept_unproven') == before + 1
+
+
+def _later(monkeypatch, plane):
+    """The delayed pass, two days on."""
+    now = datetime.now(timezone.utc) + timedelta(days=2)
+    monkeypatch.setattr(purge_jobs, '_now', lambda: now)
+    outcomes = _run_batch_purges(monkeypatch, plane)
+    assert list(plane.client.collection(purge_jobs.COLLECTION).where('uid', '==', plane.uid).stream()) == []
+    return outcomes
+
+
+@pytest.mark.parametrize('custody', [False, True], ids=['by the owner', 'custody, no owner mark'])
+def test_the_delayed_pass_erases_what_a_worker_wrote_after_the_first(
+    world, delete, bucket, monkeypatch, custody
+):  # noqa: F811
+    fields = {'record_wal_retained_donors': []} if custody else {}
+    _recording(world, [_claim('card', 0, 5)], [_line(RID, 0)], **fields)
+    if custody:
+        monkeypatch.setattr(store, 'has_retained_custody', lambda row: bool(row.get('recording')))
+    _card(world, 'card', 0, 5)
+    _batch(world, world.files, RID, 'unit')
+    if custody:
+        conversation_tombstones.record_deletion(world.uid, 'card')
+        store.release_claims(world.uid, _row(world, 'card').get().to_dict(), firestore_client=world.client)
+        with pytest.raises(service.AudioPurgeIntakesPending):
+            _purge(world)
+        assert set(_run_batch_purges(monkeypatch, world)) == {'purged'}
+        _purge(world)
+    else:
+        delete('card')
+        _finish(world, monkeypatch)
+    assert _batch_left(world, world.files, 'unit') == set()
+    _batch(world, world.files, RID, 'late-unit')
+    assert _later(monkeypatch, world) and _batch_left(world, world.files, 'late-unit') == set()
+
+
+def test_an_upload_still_running_keeps_the_deletion_open_until_its_file_is_gone(world, delete, monkeypatch):
+    """The worker registers a file before it writes it. The receipt outlives the first purge and leads to the file."""
+    _recording(world, [_claim('card', 0, 5)], [_line(RID, 0)])
+    _card(world, 'card', 0, 5)
+    _batch(world, world.files, RID, 'unit')
+    receipt = world.client.collection('batch_pipeline_prod_artifacts').document('unit-result')
+    until = datetime.now(timezone.utc) + timedelta(hours=1)
+    receipt.update({'write_pending_until': until})
+    delete('card')
+    with pytest.raises(recording_text.RecordingFilesPending):
+        _purge(world)
+    assert 'artifact_pending' in _run_batch_purges(monkeypatch, world)
+    row = receipt.get().to_dict()
+    assert row['erasure_requested'] is True and row['cleanup_after'] == until and 'expires_at' not in row
+    written = world.files.blob(row['uri'].split('/', 3)[3])
+    written.upload_from_string(SECRET.encode())
+    with pytest.raises(recording_text.RecordingFilesPending):
+        _purge(world)
+    receipt.update({'write_pending_until': datetime.now(timezone.utc) - MINUTE})
+    _finish(world, monkeypatch)
+    assert not receipt.get().exists and not written.exists()
+
+
+@pytest.mark.parametrize(
+    'names, reason',
+    [
+        ([RID, 'merged'], 'kept_other_conversation'),  # Its speech is in a recording that was merged into a living one.
+        ([RID, 'ours'], 'kept_other_conversation'),  # A deletion that is not the owner's.
+        (None, 'kept_unproven'),  # Nothing says where the speech went.
+    ],
+    ids=['merged into a living one', 'deleted by us', 'no destination'],
+)
+def test_a_unit_stays_unless_it_names_only_what_the_owner_deleted(world, delete, monkeypatch, names, reason):
+    _recording(world, [_claim('card', 0, 5)], [_line(RID, 0)])
+    _card(world, 'card', 0, 5)
+    _recording(world, [_claim('living', 0, 5)], [_line(OTHER, 0)], rid=OTHER, sync_merged_from=['merged'])
+    _row(world, 'merged').set({'recording': True, 'deleted': True, 'sync_merged_into': OTHER})
+    _row(world, 'ours').set({'recording': True, 'deleted': True})
+    intent = conversation_tombstones._tombstone_payload('ours', {}, by_owner=False)
+    _row(world, RID).parent.parent.collection('deleted_conversations').document('ours').set(intent)
+    _batch(world, world.files, RID, 'unit')
+    ids = {'conversation_ids': names or firestore.DELETE_FIELD}
+    if names is None:
+        ids['projection_binding'] = {'target_conversation_id': RID, 'owner_id': world.uid}
+    for table in ('jobs', 'results'):
+        world.client.collection(f'batch_pipeline_prod_{table}').document('unit').update(ids)
+    delete('card')
+    _finish(world, monkeypatch)
+    assert SECRET not in _said(world) and _batch_left(world, world.files, 'unit') == ALL('unit')
+    row = _row(world, RID).get().to_dict()
+    assert row[STATE_FIELD] == 'files_kept' and [kept['reason'] for kept in row[KEPT_FIELD]] == [reason]

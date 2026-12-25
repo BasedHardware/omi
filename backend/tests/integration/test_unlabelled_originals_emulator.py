@@ -271,3 +271,41 @@ def test_a_crash_while_erasing_keeps_the_link(world, archive, delete, monkeypatc
             _finish(world, monkeypatch)
     assert blob.exists()
     assert world.client.collection('batch_pipeline_prod_intakes').document('bp_unit').get().exists
+
+
+def test_a_hold_placed_between_two_kept_originals_saves_the_second(world, archive, delete, monkeypatch):  # noqa: F811
+    """Each file takes the account gate anew, and the gate reads the hold."""
+    from database import legal_holds
+    from utils.batch_pipeline import retention
+
+    _spoken(world, RID, 'card', 'unit')
+    _spoken(world, OTHER, 'unrelated', 'other-unit')
+    first, second = _original(world, archive, 'first'), _original(world, archive, 'second')
+    _upload(world, first, [RID], failed_segments=1)
+    intake = world.client.collection('batch_pipeline_prod_intakes').document('bp_unit')
+    intake.update({'raw_capture_paths': [first.name, second.name]})
+    delete('card')
+    _finish(world, monkeypatch)
+    assert first.exists() and second.exists() and _settled(world) == 'files_kept'
+    sync_content_document(world.client, world.uid, 'content-unit').update({'result.failed_segments': 0})
+    delete('unrelated')
+    legal_holds.place_legal_hold(world.uid, issuer='legal_hold_service', active=False)
+    hold = world.client.collection(legal_holds.LEGAL_HOLDS_COLLECTION).document(world.uid)
+    released, real = hold.get().to_dict(), retention.delete_batch_object
+
+    def held_after_the_first(uid, uri, **kwargs):
+        done = real(uid, uri, **kwargs)
+        if 'raw-mobile-batch' in uri:
+            hold.set({**released, 'active': True})
+        return done
+
+    with monkeypatch.context() as during:
+        during.setattr(retention, 'delete_batch_object', held_after_the_first)
+        with pytest.raises(legal_holds.LegalHoldActive):
+            _finish(world, monkeypatch, OTHER)
+    assert [first.exists(), second.exists()].count(True) == 1 and _settled(world) == 'files_kept'
+    assert _row(world, OTHER).get().to_dict()['v3_audio_purge_pending'] is True
+    hold.set(released)
+    _finish(world, monkeypatch, OTHER)
+    assert not first.exists() and not second.exists()
+    assert _settled(world) == _settled(world, OTHER) == 'erased'

@@ -75,7 +75,7 @@ from utils.encryption import encrypt, decrypt
 from utils.firestore_document_size import estimate_firestore_document_bytes
 from utils.home_feed.projection import stamp as stamp_home_display
 from database import go_conversation_purge, session_audio_purge_jobs
-from database.conversation_batch_purge_jobs import arm_fields, job_ref
+from database.conversation_batch_purge_jobs import arm_fields, job_ref, post_window_job
 from database.record_wal_merge import adds_original_claim, original_claims_changed, projection_blocked
 from config.record_wal_duplicate import (
     MERGE_PLAN_FIELD,
@@ -3855,6 +3855,9 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
                 if not armed[owner]:
                     # Each owner's tombstone above is the obligation runner's deletion intent.
                     tx.set(job_ref(client, uid, owner), arm_fields(uid, owner))
+                    # The delayed pass takes what a worker writes around the first one, as after a user's delete.
+                    late_ref, late_fields = post_window_job(client, uid, owner)
+                    tx.set(late_ref, late_fields, merge=True)
                     armed[owner] = True
             owed = 'armed'
         if owed and owed != row.get(AUDIO_PURGE_INTAKES_FIELD):

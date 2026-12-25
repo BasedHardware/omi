@@ -33,6 +33,9 @@ def _counted():
     except text_erasure.WordsUnreadable:
         OUTCOMES.labels(Outcome.KEPT_UNREADABLE).inc()
         raise
+    except text_erasure.WordsLanded:
+        OUTCOMES.labels(Outcome.KEPT_LANDED_AFTER_DELETE).inc()
+        raise
     except Exception:
         OUTCOMES.labels(Outcome.FAILED).inc()
         raise
@@ -50,11 +53,13 @@ def erase(uid, rid) -> tuple[str, ...]:
         for reason in plan.kept:
             OUTCOMES.labels(reason).inc()
         for owner in plan.owners:
+            text_erasure.empty_row(uid, owner, plan.deletions)
+            legal_holds.assert_destructive_gate_still_ours(uid, legal_holds.AUDIO_GATE_KIND)
             photos = conversations.get_conversation_photos(uid, owner) or []
             pixels = [photo['storage_id'] for photo in photos if photo.get('storage_id')]
             frame_requests.persist_conversation_frame_deletion_outbox(uid, owner, pixels)
             delete_conversation_screen_frames(uid, owner)
-            text_erasure.erase_words(uid, owner)
+            text_erasure.erase_children(uid, owner)
     return plan.owners
 
 
@@ -75,5 +80,6 @@ def finish_files(uid, owners) -> None:
                 batch_pipeline_purge.purge_batch_owner(uid, conversation_id=owner)
     with _counted():
         batch_unlabelled_originals.retry_kept(uid)
-    for state in text_erasure.settle(uid, owners):
-        OUTCOMES.labels(Outcome(state)).inc()
+        states, units = text_erasure.settle(uid, owners)
+    for outcome in (*states, *(f'unit_{reason}' for reason in units)):
+        OUTCOMES.labels(Outcome(outcome)).inc()

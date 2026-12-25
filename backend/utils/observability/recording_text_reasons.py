@@ -15,9 +15,13 @@ class RecordingTextOutcome(StrEnum):
     KEPT_NO_OWNER_EVIDENCE = 'kept_no_owner_evidence'
     KEPT_LANDED_AFTER_DELETE = 'kept_landed_after_delete'
     KEPT_OTHER_WORDS = 'kept_other_words'
+    KEPT_OTHER_PICTURES = 'kept_other_pictures'
     KEPT_MERGED = 'kept_merged'
     # Not finished: tried again until someone looks at the row.
     KEPT_UNREADABLE = 'kept_unreadable'
+    # A batch unit that outlives the recording: another conversation needs it, or nobody can tell.
+    UNIT_KEPT_OTHER_CONVERSATION = 'unit_kept_other_conversation'
+    UNIT_KEPT_UNPROVEN = 'unit_kept_unproven'
     UNKNOWN = 'unknown'
 
 

@@ -10,6 +10,7 @@ from database import conversations_v3_text_erasure as text_erasure
 from database.batch_shared_units import SharedUnits
 from database.conversations_v3_source_fence import SOURCE_FENCE_FIELDS
 from utils.conversations import media_disclosure
+from utils.observability.recording_text_reasons import OriginalOutcome as Original
 from utils.observability.recording_text_reasons import RecordingTextOutcome as Outcome
 
 AT = datetime(2026, 12, 1, tzinfo=timezone.utc)
@@ -115,9 +116,11 @@ class _Store:
         ({'sync_merged_into': 'living'}, None, True),
         ({'deleted': True, 'sync_merged_into': 'gone'}, None, False),
         ({'deleted': True}, {'deleted_by_owner': True}, False),
+        (None, {'deleted_by_owner': True}, False),
         ({'deleted': True}, {'conversation_id': 'other'}, True),  # We deleted it, so its words may be the last.
         ({'deleted': True, 'v3_text_erasure': 'erased'}, None, False),
-        (None, None, False),
+        (None, None, True),  # A merge removes rows too.
+        (None, {'conversation_id': 'other'}, True),
     ],
 )
 def test_a_shared_unit_stays_while_another_recording_needs_it(other, tombstone, stays):
@@ -136,3 +139,82 @@ def test_a_shared_unit_stays_while_another_recording_needs_it(other, tombstone, 
     # A conversation that is no raw recording is purged as before.
     rows[(*user, 'conversations', 'gone')] = {'v3_derived': True}
     assert SharedUnits(_Store(rows), 'u', 'prod', ['gone']).keep(['gone'], {}, 'unit') is False
+
+
+@pytest.mark.parametrize('at', [AT + 30 * MINUTE, None], ids=['outside', 'no time'])
+def test_one_picture_outside_the_deletion_keeps_everything(at):
+    span, inside = [(AT + MINUTE, AT + 2 * MINUTE)], AT + 1.5 * MINUTE
+    row = {'started_at': AT, 'data_protection_level': 'standard', 'transcript_segments': []}
+    assert text_erasure._reason_to_keep('u', row, span, AT + 60 * MINUTE, [inside]) is None
+    reason = text_erasure._reason_to_keep('u', row, span, AT + 60 * MINUTE, [inside, at])
+    assert reason is Outcome.KEPT_OTHER_PICTURES
+
+
+@pytest.mark.parametrize(
+    'words', [{'transcript_segments': [SAID]}, {'structured.title': SAID}, {'later_field': [SAID]}]
+)
+def test_an_emptied_row_takes_no_words(words):
+    assert text_erasure.holds_words(words)
+    assert not text_erasure.holds_words(
+        {'v3_audio_purge_pending': False, 'audio_files': [], 'v3_audio_purge_attempts': 2}
+    )
+
+
+CAPTURED = {'conversation_id': 'captured', 'conversation_ids': ['gone']}
+LIVING, UNPROVEN = Original.KEPT_OTHER_CONVERSATION, Original.KEPT_UNPROVEN
+
+
+def _both(*ids):
+    return {**CAPTURED, 'conversation_ids': ['gone', *ids]}
+
+
+@pytest.mark.parametrize(
+    'job, result, row, record, reason',
+    [
+        (CAPTURED, CAPTURED, None, None, None),
+        (CAPTURED, {}, None, None, None),
+        # With a row or a deletion record of its own it is judged like every other id.
+        (CAPTURED, CAPTURED, {'recording': True}, None, LIVING),
+        (CAPTURED, CAPTURED, {'deleted': True, 'sync_merged_into': 'living'}, None, LIVING),
+        (CAPTURED, CAPTURED, None, {'conversation_id': 'captured'}, UNPROVEN),
+        (CAPTURED, CAPTURED, None, {'deleted_by_owner': True}, None),
+        # Its speech went there once, and nothing says why the row is gone.
+        (_both('captured'), CAPTURED, None, None, UNPROVEN),
+        (CAPTURED, {**CAPTURED, 'projection': {'conversation_id': 'captured'}}, None, None, UNPROVEN),
+        # The owner has to have deleted every place its speech went to.
+        (_both('theirs'), CAPTURED, None, None, None),
+        (_both('theirs', 'living'), CAPTURED, None, None, LIVING),
+        (_both('theirs', 'merged'), CAPTURED, None, None, LIVING),
+        (_both('theirs', 'ours'), CAPTURED, None, None, LIVING),
+        (_both('theirs', 'unknown'), CAPTURED, None, None, UNPROVEN),
+        # The unit does not say where its speech went.
+        ({'conversation_id': 'captured'}, {'projection': {'conversation_id': 'gone'}}, None, None, UNPROVEN),
+        ({**CAPTURED, 'conversation_ids': []}, {}, None, None, UNPROVEN),
+    ],
+)
+def test_the_id_of_the_capture_time_is_no_conversation_once_the_speech_has_one(job, result, row, record, reason):
+    conversations, records = ('users', 'u', 'conversations'), ('users', 'u', 'deleted_conversations')
+    rows = {
+        (*conversations, 'gone'): {'recording': True, 'deleted': True},
+        (*conversations, 'living'): {'recording': True},
+        (*conversations, 'merged'): {'recording': True, 'deleted': True, 'sync_merged_into': 'living'},
+        (*conversations, 'ours'): {'recording': True, 'deleted': True},
+        (*records, 'ours'): {'conversation_id': 'ours'},
+        (*records, 'theirs'): {'deleted_by_owner': True},
+        ('prod_jobs', 'unit'): job,
+        ('prod_results', 'unit'): result,
+    }
+    if row is not None:
+        rows[(*conversations, 'captured')] = row
+    if record is not None:
+        rows[(*records, 'captured')] = record
+    shared = SharedUnits(_Store(rows), 'u', 'prod', ['gone'])
+    assert shared.reason(['gone'], job, 'unit') is reason
+    # The file was registered before the speech had a conversation, so it names the first id only.
+    assert shared.reason(['gone'], {'segment_id': 'unit', 'conversation_ids': ['captured']}, 'unit') is reason
+
+
+@pytest.mark.parametrize('job, fed', [(CAPTURED, {'gone'}), ({'conversation_id': 'captured'}, {'captured'})])
+def test_an_upload_fed_the_conversations_its_units_name(job, fed):
+    shared = SharedUnits(_Store({('prod_jobs', 'unit'): job}), 'u', 'prod', ['gone'])
+    assert shared.fed_by({'segment_ids': ['unit']}) == fed

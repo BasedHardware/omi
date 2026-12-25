@@ -92,16 +92,28 @@ ERASED_FLAGS = frozenset({'transcript_segments_compressed', 'transcript_parts_pr
 KEPT_CHILDREN = frozenset({'record_custody_recoveries'})
 
 
+# Where pictures are stored under a conversation, and the field that says when each was taken.
+PICTURES = {'photos': 'created_at', 'screen_frames': 'captured_at'}
+
+
+class WordsLanded(RuntimeError):
+    """Speech reached a recording already marked for erasure: it stays, and the purge stays open."""
+
+
 class WordsUnreadable(RuntimeError):
     """The stored words cannot be compared with what the owner deleted: they stay, and the purge stays open."""
 
 
 @dataclass(frozen=True)
 class Plan:
-    """``owners``: the rows to empty, the recording last. ``kept``: why a row keeps its words."""
+    """``owners``: the rows to empty, the recording last. ``kept``: why a row keeps its words.
+
+    ``deletions``: the deleted intervals and the first deletion, which every word is compared with.
+    """
 
     owners: tuple[str, ...] = ()
     kept: tuple[Outcome, ...] = ()
+    deletions: tuple[list[tuple[datetime, datetime]], datetime] | None = None
 
 
 def _assert_gate(uid):
@@ -127,6 +139,10 @@ def _deletions(user, row):
     return merged, min(deleted_at)
 
 
+def _deleted(spans, start, end) -> bool:
+    return any(left - EDGE <= start and end <= right + EDGE for left, right in spans)
+
+
 def _spoken(uid, row):
     """When each stored word group was spoken. Raises ValueError for a transcript that cannot be read here."""
     raw = row.get('transcript_segments') or []
@@ -143,19 +159,29 @@ def _spoken(uid, row):
             yield origin + timedelta(seconds=start), origin + timedelta(seconds=end)
 
 
-def _reason_to_keep(uid, row, spans, first_deletion) -> Outcome | None:
-    """Every word must lie in what the owner deleted, and must have been there when they deleted it."""
+def _taken(ref):
+    """When each picture under a conversation was taken; None for one that does not say."""
+    for child, field in PICTURES.items():
+        for picture in ref.collection(child).select([field]).stream():
+            at = (picture.to_dict() or {}).get(field)
+            yield at if isinstance(at, datetime) else None
+
+
+def _reason_to_keep(uid, row, spans, first_deletion, taken=()) -> Outcome | None:
+    """Every word and picture must lie in what the owner deleted, and the words must have been there by then."""
     landed = row.get(SPEECH_LANDED_FIELD)
     if isinstance(landed, datetime) and landed > first_deletion:
         return Outcome.KEPT_LANDED_AFTER_DELETE
     try:
         for start, end in _spoken(uid, row):
-            if not any(left - EDGE <= start and end <= right + EDGE for left, right in spans):
+            if not _deleted(spans, start, end):
                 return Outcome.KEPT_OTHER_WORDS
     except transcript_multipart.MultipartReadExpired:
         raise  # A slow read, not a broken transcript: the purge is tried again.
     except ValueError as error:
         raise WordsUnreadable('stored transcript of a deleted recording') from error
+    if not all(at and _deleted(spans, at, at) for at in taken):
+        return Outcome.KEPT_OTHER_PICTURES
     return None
 
 
@@ -188,18 +214,19 @@ def plan(uid, rid, *, dispatched, firestore_client=None) -> Plan:
     if row.get(STATE_FIELD) in (ERASED, FILES_KEPT):
         return Plan()  # Settled before; only the pending bit was left.
     if row.get(STATE_FIELD) == OWED:
+        # An earlier attempt decided this. ``empty_row`` compares the words once more before they go.
         sources = [cid for cid in _merged_ids(row, rid) if (read(cid).to_dict() or {}).get(STATE_FIELD) == OWED]
-        return Plan(owners=(*sources, rid))
+        return Plan(owners=(*sources, rid), deletions=_deletions(user, row))
     if row.get('sync_merged_into'):
         return Plan(kept=(Outcome.KEPT_MERGED,))  # They go with the recording this one leads to.
     deletions = _deletions(user, row)
     if deletions is None:
         return Plan(kept=(Outcome.KEPT_NO_OWNER_EVIDENCE,))
-    reason = _reason_to_keep(uid, row, *deletions)
+    reason = _reason_to_keep(uid, row, *deletions, taken=_taken(rows.document(rid)))
     if reason:
         return Plan(kept=(reason,))
     reasons = {
-        source: _reason_to_keep(uid, read(source).to_dict() or {}, *deletions)
+        source: _reason_to_keep(uid, read(source).to_dict() or {}, *deletions, taken=_taken(rows.document(source)))
         for source in _merged_sources(rid, row, read)
     }
     owners = [*(source for source, why in reasons.items() if why is None), rid]
@@ -229,7 +256,7 @@ def plan(uid, rid, *, dispatched, firestore_client=None) -> Plan:
     _assert_gate(uid)
     for start in range(0, len(owners), MARK_BATCH):
         mark(client.transaction(), owners[start : start + MARK_BATCH])
-    return Plan(owners=tuple(owners), kept=tuple(why for why in reasons.values() if why))
+    return Plan(owners=tuple(owners), kept=tuple(why for why in reasons.values() if why), deletions=deletions)
 
 
 def _keeps(field, value) -> bool:
@@ -258,27 +285,47 @@ def without_words(row: Mapping[str, Any]) -> dict[str, Any]:
     return patch
 
 
-def erase_words(uid, cid, *, firestore_client=None) -> None:
-    """Empty one row marked OWED, then its children and its corrections. Safe to repeat."""
+def holds_words(patch: Mapping[str, Any]) -> bool:
+    """Whether a write would leave on an emptied row what its erasure took off."""
+    return bool(without_words(patch))
+
+
+def empty_row(uid, cid, deletions, *, firestore_client=None) -> None:
+    """Take the words off one row marked OWED. Safe to repeat.
+
+    The transaction reads the hold and the gate, and compares the words with ``deletions`` again: an earlier attempt
+    may have marked the row long ago.
+    """
     client = firestore_client or store.get_firestore_client()
-    user = client.collection('users').document(uid)
-    ref = user.collection('conversations').document(cid)
+    ref = client.collection('users').document(uid).collection('conversations').document(cid)
+    kind = legal_holds.AUDIO_GATE_KIND
 
     @firestore.transactional
     def empty(tx):
+        token = legal_holds.current_destructive_operation_token(uid, kind=kind)
+        legal_holds.assert_destructive_operation_transaction(tx, client, uid=uid, kind=kind, token=token)
         row = ref.get(transaction=tx).to_dict() or {}
         if row.get(STATE_FIELD) != OWED or not row.get('deleted') or row.get('claims'):
             raise store.Conflict('recording_changed')
         patch = without_words(row)
+        if patch and (deletions is None or _reason_to_keep(uid, row, *deletions)):
+            raise WordsLanded('a deleted recording got words before it was emptied')
         if patch:
             tx.update(ref, patch)
 
     _assert_gate(uid)
     empty(client.transaction())
-    for child in ref.collections():
+
+
+def erase_children(uid, cid, *, firestore_client=None) -> None:
+    """Erase the children and the corrections of an emptied row. Safe to repeat."""
+    client = firestore_client or store.get_firestore_client()
+    user = client.collection('users').document(uid)
+    for child in user.collection('conversations').document(cid).collections():
         if child.id not in KEPT_CHILDREN:
             _assert_gate(uid)
             delete_collection_recursive(child, client=client)
+    _assert_gate(uid)
     user.collection('transcript_corrections').document(cid).delete()
 
 
@@ -288,8 +335,8 @@ def files_owed(uid, owners, *, firestore_client=None) -> bool:
     return any(snapshot.exists for snapshot in client.get_all([job_ref(client, uid, cid) for cid in owners]))
 
 
-def settle(uid, owners, *, firestore_client=None) -> list[str]:
-    """Write the last state of every emptied row, the recording last, and return the states.
+def settle(uid, owners, *, firestore_client=None) -> tuple[list[str], list[str]]:
+    """Write the last state of every emptied row, the recording last. Return the states, and why batch units stay.
 
     ERASED says that nothing is left anywhere. A recording never says so while a file of its own, or of a row merged
     into it, is still kept.
@@ -299,13 +346,18 @@ def settle(uid, owners, *, firestore_client=None) -> list[str]:
 
     @firestore.transactional
     def write(tx):
-        kept = {cid: (rows.document(cid).get(transaction=tx).to_dict() or {}).get(KEPT_FIELD) or [] for cid in owners}
+        found = {cid: rows.document(cid).get(transaction=tx).to_dict() or {} for cid in owners}
+        left = {cid: without_words(row) for cid, row in found.items()}
+        if any('transcript_segments' in patch for patch in left.values()):
+            raise store.Conflict('recording_changed')  # Some writer put words on the row again.
+        kept = {cid: row.get(KEPT_FIELD) or [] for cid, row in found.items()}
         own = {file_of(link) for link in kept[owners[-1]]}
         merged = {file_of(link): link for cid in owners for link in kept[cid] if file_of(link) not in own}
         kept[owners[-1]] = [*kept[owners[-1]], *merged.values()]
         for cid, links in kept.items():
             state = {STATE_FIELD: FILES_KEPT, KEPT_FIELD: links} if links else {STATE_FIELD: ERASED}
-            tx.update(rows.document(cid), state)
-        return [FILES_KEPT if links else ERASED for links in kept.values()]
+            tx.update(rows.document(cid), {**left[cid], **state})
+        units = [entry['reason'] for entry in kept[owners[-1]] if entry.get('unit')]
+        return [FILES_KEPT if links else ERASED for links in kept.values()], units
 
     return write(client.transaction())

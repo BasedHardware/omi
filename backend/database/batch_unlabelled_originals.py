@@ -170,10 +170,10 @@ def retry_kept(uid: str, *, firestore_client: Any = None) -> None:
             continue  # Its own recording keeps the link. It must not hold up the deletion that runs now.
         if outcome in KEPT:
             continue
-        if uris:
+        for uri in uris:
+            # Taking the gate reads the hold, so a hold that begins between two files keeps the next one.
             with legal_holds.destructive_operation_gate(uid, kind=GATE_KIND):
-                for uri in uris:
-                    delete_batch_object(uid, uri)
+                delete_batch_object(uid, uri)
         ORIGINALS.labels(outcome).inc()
         gone.append(name)
     for cid, links in originals.kept().items():
