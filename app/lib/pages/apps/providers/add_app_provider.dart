@@ -22,6 +22,14 @@ import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/widgets/extensions/string.dart';
 
+/// The form shows only the first setup step's address, and the server stores the list as sent: keep
+/// that step's name and every other step the app already has.
+@visibleForTesting
+List<Map<String, dynamic>> authStepsToSend(List<AuthStep> loaded, {required String url, required String appName}) => [
+      if (url.isNotEmpty) {'url': url, 'name': loaded.isEmpty ? 'Setup $appName' : loaded.first.name},
+      for (final step in loaded.skip(1)) {'url': step.url, 'name': step.name},
+    ];
+
 class AddAppProvider extends ChangeNotifier {
   final Future<bool> Function(String appId, String keyId) _deleteApiKeyServer;
   final Future<List<AppApiKey>> Function(String appId) _listApiKeysServer;
@@ -497,33 +505,28 @@ class AddAppProvider extends ChangeNotifier {
   bool isFormValid() {
     if (capabilitySelected() && (imageFile != null || imageUrl != null) && appCategory != null) {
       if (metadataKey.currentState != null && metadataKey.currentState!.validate()) {
-        bool isValid = false;
+        // Every chosen capability must be complete, in whatever order they were chosen.
+        bool isValid = true;
         for (var capability in selectedCapabilities) {
           if (capability.id == 'external_integration') {
-            isValid = true;
-            if (triggerEvent == null && actions.isEmpty) {
-              isValid = false;
-            } else if (triggerEvent != null) {
-              isValid = true;
-              if (externalIntegrationKey.currentState != null) {
-                isValid = externalIntegrationKey.currentState!.validate();
-              } else {
-                isValid = false;
-              }
+            if (triggerEvent != null) {
+              isValid &= externalIntegrationKey.currentState?.validate() ?? false;
+            } else {
+              isValid &= !_integrationDoesNothing;
             }
           }
           if (capability.id == 'chat') {
-            isValid = chatPromptController.text.isNotEmpty;
+            isValid &= chatPromptController.text.isNotEmpty;
           }
           if (capability.id == 'memories') {
-            isValid = conversationPromptController.text.isNotEmpty;
+            isValid &= conversationPromptController.text.isNotEmpty;
           }
           if (capability.id == 'proactive_notification') {
-            isValid = selectedScopes.isNotEmpty && selectedCapabilities.length > 1;
+            isValid &= selectedScopes.isNotEmpty && selectedCapabilities.length > 1;
           }
         }
         if (isPaid) {
-          isValid = formKey.currentState!.validate() && selectePaymentPlan != null;
+          isValid &= formKey.currentState!.validate() && selectePaymentPlan != null;
         }
         return isValid;
       } else {
@@ -533,6 +536,13 @@ class AddAppProvider extends ChangeNotifier {
       return false;
     }
   }
+
+  /// No trigger and no action, which the server refuses for a new app. An app that already runs on
+  /// its chat tools alone can still be edited.
+  bool get _integrationDoesNothing =>
+      triggerEvent == null &&
+      actions.isEmpty &&
+      (_originalApp == null || chatToolsManifestUrlController.text.trim().isEmpty);
 
   bool validateForm() {
     if (formKey.currentState!.validate()) {
@@ -575,24 +585,24 @@ class AddAppProvider extends ChangeNotifier {
         return false;
       }
       for (var capability in selectedCapabilities) {
-        if (capability.title == 'chat') {
+        if (capability.id == 'chat') {
           if (chatPromptController.text.isEmpty) {
             AppSnackbar.showSnackbarError(globalNavigatorKey.currentContext!.l10n.addAppEnterChatPrompt);
             return false;
           }
         }
-        if (capability.title == 'memories') {
+        if (capability.id == 'memories') {
           if (conversationPromptController.text.isEmpty) {
             AppSnackbar.showSnackbarError(globalNavigatorKey.currentContext!.l10n.addAppEnterConversationPrompt);
             return false;
           }
         }
-        if (capability.title == 'external_integration') {
-          if (triggerEvent == null) {
+        if (capability.id == 'external_integration') {
+          if (_integrationDoesNothing) {
             AppSnackbar.showSnackbarError(globalNavigatorKey.currentContext!.l10n.addAppSelectTriggerEvent);
             return false;
           }
-          if (webhookUrlController.text.isEmpty) {
+          if (triggerEvent != null && webhookUrlController.text.isEmpty) {
             AppSnackbar.showSnackbarError(globalNavigatorKey.currentContext!.l10n.addAppEnterWebhookUrl);
             return false;
           }
@@ -646,15 +656,12 @@ class AddAppProvider extends ChangeNotifier {
           'setup_instructions_file_path': instructionsController.text.trim(),
           'app_home_url': appHomeUrlController.text.trim(),
           'chat_tools_manifest_url': chatToolsManifestUrlController.text.trim(),
-          'auth_steps': [],
+          'auth_steps': authStepsToSend(
+            _originalApp?.externalIntegration?.authSteps ?? const [],
+            url: authUrlController.text,
+            appName: appNameController.text,
+          ),
         };
-        if (authUrlController.text.isNotEmpty) {
-          data['external_integration']['auth_steps'] = [];
-          data['external_integration']['auth_steps'].add({
-            'url': authUrlController.text,
-            'name': 'Setup ${appNameController.text}',
-          });
-        }
 
         // Add actions if they exist
         if (actions.isNotEmpty) {
@@ -754,15 +761,12 @@ class AddAppProvider extends ChangeNotifier {
           'setup_instructions_file_path': instructionsController.text.trim(),
           'app_home_url': appHomeUrlController.text.trim(),
           'chat_tools_manifest_url': chatToolsManifestUrlController.text.trim(),
-          'auth_steps': [],
+          'auth_steps': authStepsToSend(
+            _originalApp?.externalIntegration?.authSteps ?? const [],
+            url: authUrlController.text,
+            appName: appNameController.text,
+          ),
         };
-        if (authUrlController.text.isNotEmpty) {
-          data['external_integration']['auth_steps'] = [];
-          data['external_integration']['auth_steps'].add({
-            'url': authUrlController.text,
-            'name': 'Setup ${appNameController.text}',
-          });
-        }
 
         // Add actions if they exist
         if (actions.isNotEmpty) {
@@ -923,6 +927,8 @@ class AddAppProvider extends ChangeNotifier {
         thumbnailIds.add(result['thumbnail_id']!);
         checkValidity();
         Logger.debug('🖼️ Thumbnail uploaded successfully');
+      } else {
+        AppSnackbar.showSnackbarError(globalNavigatorKey.currentContext!.l10n.addAppErrorSelectingThumbnailRetry);
       }
       setIsUploadingThumbnail(false);
     } on PlatformException catch (e) {
