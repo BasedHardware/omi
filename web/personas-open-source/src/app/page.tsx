@@ -8,7 +8,6 @@
 // ------------------------------------------------------------------------------------
 
 import { SetStateAction, useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { db } from '@/lib/firebase';
 import {
   collection,
@@ -16,9 +15,6 @@ import {
   query,
   where,
   getDocs,
-  orderBy,
-  startAfter,
-  limit,
   doc,
   setDoc,
   or,
@@ -26,14 +22,12 @@ import {
 } from 'firebase/firestore';
 import { toast } from 'sonner';
 import { PostHog } from '@/lib/posthog';
-import { useInView } from 'react-intersection-observer';
 import { ulid } from 'ulid';
 import { auth, googleProvider } from '@/lib/firebase';
 import { Header } from '@/components/Header';
 import { InputArea } from '@/components/InputArea';
-import { ChatbotList } from '@/components/ChatbotList';
 import { Footer } from '@/components/Footer';
-import { Chatbot, TwitterProfile, LinkedinProfile } from '@/types/profiles';
+import { TwitterProfile, LinkedinProfile } from '@/types/profiles';
 import { PreorderBanner } from '@/components/shared/PreorderBanner';
 import { Button } from '@/components/ui/button';
 import {
@@ -107,74 +101,9 @@ const fetchTwitterTimeline = async (screenname: string, idToken: string) => {
   }
 };
 
-const PlatformSelectionModal = ({
-  isOpen,
-  onClose,
-  platforms,
-  onSelect,
-  mode,
-}: {
-  isOpen: boolean;
-  onClose: () => void;
-  platforms: { twitter: boolean; linkedin: boolean };
-  onSelect: (platform: 'twitter' | 'linkedin') => void;
-  mode: 'create' | 'add';
-}) => (
-  <div
-    className={`fixed inset-0 flex items-center justify-center bg-black bg-opacity-50 ${
-      isOpen ? '' : 'hidden'
-    }`}
-  >
-    <div className="w-full max-w-md rounded-lg bg-zinc-900 p-6">
-      <h2 className="mb-4 text-xl font-bold">
-        {mode === 'create' ? 'Select Platform' : 'Add Additional Profile'}
-      </h2>
-      <p className="mb-6 text-zinc-400">
-        {mode === 'create'
-          ? 'This handle is available on multiple platforms. Which one would you like to use?'
-          : 'We found an additional profile for this handle. Would you like to add it?'}
-      </p>
-      <div className="space-y-4">
-        {platforms.twitter && (
-          <button
-            onClick={() => onSelect('twitter')}
-            className="flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 py-2 text-white hover:bg-blue-700"
-          >
-            Twitter Profile
-          </button>
-        )}
-        {platforms.linkedin && (
-          <button
-            onClick={() => onSelect('linkedin')}
-            className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#0077b5] py-2 text-white hover:bg-[#006399]"
-          >
-            LinkedIn Profile
-          </button>
-        )}
-        <button onClick={onClose} className="w-full text-zinc-400 hover:text-white">
-          Cancel
-        </button>
-      </div>
-    </div>
-  </div>
-);
-
 export default function HomePage() {
-  const router = useRouter();
-  const [chatbots, setChatbots] = useState<Chatbot[]>([]);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [error, setError] = useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = useState<string>('');
   const [isCreating, setIsCreating] = useState(false);
-  const [hasMore, setHasMore] = useState(true);
-  const [lastDoc, setLastDoc] = useState<any>(null);
-  const { ref, inView } = useInView();
   const [handle, setHandle] = useState('');
-  //modal state variables
-  const [showPlatformModal, setShowPlatformModal] = useState(false);
-  const [pendingCleanHandle, setPendingCleanHandle] = useState<string | null>(null);
-  const [availablePlatforms] = useState({ twitter: true, linkedin: true });
-  const [platformSelectionMode] = useState<'create' | 'add'>('create');
   const [currentUserUid, setCurrentUserUid] = useState<string | null>(null);
   const [isAnonymous, setIsAnonymous] = useState<boolean>(true);
   const [authInitialized, setAuthInitialized] = useState<boolean>(false);
@@ -307,32 +236,6 @@ export default function HomePage() {
 
   const handleInputChange = (e: { target: { value: SetStateAction<string> } }) => {
     setHandle(e.target.value);
-  };
-
-  //function to retrieve the document id from Firestore.
-  const getProfileDocId = async (
-    cleanHandle: string,
-    category: 'twitter' | 'linkedin',
-  ): Promise<string | null> => {
-    const q = query(
-      collection(db, 'plugins_data'),
-      where('username', '==', cleanHandle.toLowerCase()),
-      where('connected_accounts', 'array-contains', category),
-    );
-
-    const q2 = query(
-      collection(db, 'plugins_data'),
-      where('username', '==', cleanHandle.toLowerCase()),
-      where('category', '==', category),
-    );
-
-    const [querySnapshot1, querySnapshot2] = await Promise.all([getDocs(q), getDocs(q2)]);
-
-    if (!querySnapshot1.empty || !querySnapshot2.empty) {
-      const doc = querySnapshot1.empty ? querySnapshot2.docs[0] : querySnapshot1.docs[0];
-      return doc.id;
-    }
-    return null;
   };
 
   //helper functions to extract handles from specific platforms
@@ -477,25 +380,6 @@ export default function HomePage() {
     }
   };
 
-  //handler for modal selection.
-  const handlePlatformSelect = async (platform: 'twitter' | 'linkedin') => {
-    if (pendingCleanHandle) {
-      const existingId = await checkExistingProfile(pendingCleanHandle, platform);
-      if (existingId) {
-        toast.success('Profile already exists, redirecting...');
-        const uid = await getUid();
-        if (uid) openChatGPTWithUid(uid);
-        else toast.error('Could not get user ID to redirect.');
-      } else {
-        toast.error('No profiles found for the given handle.');
-      }
-    }
-    setShowPlatformModal(false);
-    setPendingCleanHandle(null);
-  };
-
-  const BOTS_PER_PAGE = 50;
-
   useEffect(() => {
     // Track the page view
     PostHog.track('Page View', {
@@ -509,110 +393,6 @@ export default function HomePage() {
     // Identify once the Firebase uid is available.
     if (currentUserUid) PostHog.identify(currentUserUid);
   }, [currentUserUid]);
-
-  const fetchChatbots = async (isInitial = true) => {
-    try {
-      const chatbotsCollection = collection(db, 'plugins_data');
-      let q = query(chatbotsCollection, orderBy('sub_count', 'desc'));
-
-      if (!isInitial && lastDoc) {
-        q = query(q, startAfter(lastDoc), limit(BOTS_PER_PAGE));
-      } else {
-        q = query(q, limit(BOTS_PER_PAGE));
-      }
-
-      const querySnapshot = await getDocs(q);
-
-      // Single Map for all bots, keyed by lowercase username and category
-      const allBotsMap = new Map();
-
-      querySnapshot.docs.forEach((doc) => {
-        const bot = { id: doc.id, ...doc.data() } as Chatbot;
-        const normalizedUsername = bot.username?.toLowerCase().trim();
-        const category = bot.category;
-
-        if (!normalizedUsername || !bot.name) return;
-
-        const key = `${normalizedUsername}-${category}`;
-        const existingBot = allBotsMap.get(key);
-
-        // Only update if new bot has higher sub_count
-        if (!existingBot || (bot.sub_count || 0) > (existingBot.sub_count || 0)) {
-          allBotsMap.set(key, bot);
-        }
-      });
-
-      const uniqueBots = Array.from(allBotsMap.values());
-
-      if (isInitial) {
-        setChatbots(uniqueBots);
-      } else {
-        setChatbots((prev) => {
-          const masterMap = new Map();
-
-          // First add existing bots to master map
-          prev.forEach((bot) => {
-            const username = bot.username?.toLowerCase().trim();
-            const category = bot.category;
-            if (username) {
-              const key = `${username}-${category}`;
-              masterMap.set(key, bot);
-            }
-          });
-
-          // Then add new bots, only updating if sub_count is higher
-          uniqueBots.forEach((bot) => {
-            const username = bot.username?.toLowerCase().trim();
-            const category = bot.category;
-            if (username) {
-              const key = `${username}-${category}`;
-              const existingBot = masterMap.get(key);
-              if (!existingBot || (bot.sub_count || 0) > (existingBot.sub_count || 0)) {
-                masterMap.set(key, bot);
-              }
-            }
-          });
-
-          return Array.from(masterMap.values()).sort(
-            (a, b) => (b.sub_count || 0) - (a.sub_count || 0),
-          );
-        });
-      }
-
-      setLastDoc(querySnapshot.docs[querySnapshot.docs.length - 1]);
-      setHasMore(querySnapshot.docs.length === BOTS_PER_PAGE);
-    } catch (error: any) {
-      console.error('Error fetching chatbots:', error);
-      setError('Failed to load chatbots.');
-      toast.error('Failed to load chatbots.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchChatbots();
-  }, []);
-
-  useEffect(() => {
-    if (inView && hasMore && !loading) {
-      fetchChatbots(false);
-    }
-  }, [inView]);
-
-  const handleChatbotClick = (bot: Chatbot) => {
-    router.push(`/chat?id=${encodeURIComponent(bot.id)}`);
-  };
-
-  const filteredChatbots = chatbots.filter(
-    (bot) =>
-      bot.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (bot.username && bot.username.toLowerCase().includes(searchQuery.toLowerCase())),
-  );
-
-  const redirectToChat = (id: string) => {
-    router.push(`/chat?id=${encodeURIComponent(id)}`);
-  };
 
   const fetchTwitterProfile = async (twitterHandle: string) => {
     if (!twitterHandle) return false;
@@ -1279,17 +1059,6 @@ Recent activity on Linkedin:\n"${enhancedDesc}" which you can use for your perso
         </div>
       </div>
       <Footer />
-      {/* Render the modal */}
-      <PlatformSelectionModal
-        isOpen={showPlatformModal}
-        onClose={() => {
-          setShowPlatformModal(false);
-          setPendingCleanHandle(null);
-        }}
-        platforms={availablePlatforms}
-        onSelect={handlePlatformSelect}
-        mode={platformSelectionMode}
-      />
       {showLoginPrompt && <LoginPrompt />}
     </div>
   );
