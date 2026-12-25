@@ -1,0 +1,96 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-web-windows-light-before.png",
+      "platform": "web",
+      "description": "Before, Windows width, light: Google only",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "002-web-windows-light-after.png",
+      "platform": "web",
+      "description": "After, Windows width, light: Google and Apple",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "003-web-windows-dark-before.png",
+      "platform": "web",
+      "description": "Before, Windows width, dark",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "004-web-windows-dark-after.png",
+      "platform": "web",
+      "description": "After, Windows width, dark",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "005-web-android-light-before.png",
+      "platform": "web",
+      "description": "Before, Android width, light",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "006-web-android-light-after.png",
+      "platform": "web",
+      "description": "After, Android width, light",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "007-web-android-dark-before.png",
+      "platform": "web",
+      "description": "Before, Android width, dark",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "008-web-android-dark-after.png",
+      "platform": "web",
+      "description": "After, Android width, dark",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "009-web-refused-account-before.png",
+      "platform": "web",
+      "description": "Before: a refused account leaves no Google or Apple button",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "010-web-refused-account-after.png",
+      "platform": "web",
+      "description": "After: a refused account can be changed",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "011-web-closed-window-after.png",
+      "platform": "web",
+      "description": "After: the sign-in window was closed (before: no message)",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "012-web-library-blocked-after.png",
+      "platform": "web",
+      "description": "After: the sign-in library is blocked (before: no message)",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "013-web-in-app-browser-after.png",
+      "platform": "web",
+      "description": "After: opened inside another Android app, with the note under the buttons",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    }
+  ]
+}
