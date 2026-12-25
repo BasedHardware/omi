@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { cn, urlWithUidParam } from '@/lib/utils';
-import { getApp, enableApp, disableApp, reEnableApp } from '@/lib/api';
+import { errorDetail, getApp, enableApp, disableApp, reEnableApp } from '@/lib/api';
 import type { App } from '@/types/apps';
 import { clearAppsCache } from '@/components/apps/AppsExplorer';
 import { AppDisabledNotice } from '@/components/apps/AppDisabledNotice';
@@ -73,7 +73,7 @@ export function AppDetail({ appId }: AppDetailProps) {
   const [error, setError] = useState<string | null>(null);
   const [isReEnabling, setIsReEnabling] = useState(false);
   const [reEnableError, setReEnableError] = useState<string | null>(null);
-  const [launchError, setLaunchError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const launchOwner = useRef(0);
 
   // Check if user owns this app
@@ -107,6 +107,7 @@ export function AppDetail({ appId }: AppDetailProps) {
     if (!app) return;
 
     setIsToggling(true);
+    setActionError(null);
     try {
       if (app.enabled) {
         await disableApp(app.id);
@@ -121,6 +122,14 @@ export function AppDetail({ appId }: AppDetailProps) {
       }
     } catch (err) {
       console.error('Failed to toggle app:', err);
+      setActionError(
+        errorDetail(
+          err,
+          app.enabled
+            ? 'Could not remove this app. Try again.'
+            : 'Could not install this app. Try again.',
+        ),
+      );
     } finally {
       setIsToggling(false);
     }
@@ -159,11 +168,11 @@ export function AppDetail({ appId }: AppDetailProps) {
     if (!uid) return;
     const tab = window.open('', '_blank');
     if (!tab) {
-      setLaunchError('Allow pop-ups for Omi, then try again.');
+      setActionError('Allow pop-ups for Omi, then try again.');
       return;
     }
     tab.opener = null;
-    setLaunchError(null);
+    setActionError(null);
     try {
       const fresh = await getApp(appId);
       if (owner !== launchOwner.current) {
@@ -182,12 +191,12 @@ export function AppDetail({ appId }: AppDetailProps) {
       if (url) tab.location.href = url;
       else {
         tab.close();
-        setLaunchError("This app's link is unavailable. Try again.");
+        setActionError("This app's link is unavailable. Try again.");
       }
     } catch {
       tab.close();
       if (owner === launchOwner.current)
-        setLaunchError('Could not refresh this app. Try again.');
+        setActionError('Could not refresh this app. Try again.');
     }
   };
 
@@ -375,6 +384,23 @@ export function AppDetail({ appId }: AppDetailProps) {
                   </button>
                 )}
 
+                {app.is_paid && !app.is_user_paid && !app.enabled && app.payment_link && (
+                  <a
+                    href={app.payment_link}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={cn(
+                      'rounded-xl px-4 py-2.5 font-medium',
+                      'border border-bg-quaternary',
+                      'text-text-secondary hover:bg-bg-tertiary',
+                      'flex items-center gap-2 transition-colors',
+                    )}
+                  >
+                    <ExternalLink className="h-4 w-4" />
+                    Purchase
+                  </a>
+                )}
+
                 {app.enabled && app.external_integration?.app_home_url && (
                   <button
                     type="button"
@@ -391,9 +417,9 @@ export function AppDetail({ appId }: AppDetailProps) {
                   </button>
                 )}
               </div>
-              {launchError && (
+              {actionError && (
                 <p role="alert" className="mt-2 text-sm text-text-secondary">
-                  {launchError}
+                  {actionError}
                 </p>
               )}
             </div>

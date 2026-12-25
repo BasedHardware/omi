@@ -88,6 +88,11 @@ export class ApiHttpError extends Error {
   }
 }
 
+/** The server's own explanation of a failed request, or `fallback` when it sent none. */
+export function errorDetail(error: unknown, fallback: string): string {
+  return (error instanceof ApiHttpError && error.detail) || fallback;
+}
+
 /**
  * Make an authenticated API request
  */
