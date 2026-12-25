@@ -12,7 +12,7 @@ import struct
 import wave
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 from datetime import datetime, timedelta
 from typing import Dict, Optional
 import html
@@ -86,6 +86,13 @@ audio_buffers: Dict[str, bytes] = defaultdict(bytes)
 audio_sample_rates: Dict[str, int] = {}
 audio_buffer_created: Dict[str, datetime] = {}
 
+# The audio each conversation took out of the live buffer, kept until Dropbox has it, for at most
+# AUDIO_BUFFER_TTL_SECONDS. The entry then stays a day without audio, so that another delivery of
+# the conversation never takes the recording that is running by then.
+MAX_HELD_AUDIO_BYTES = 100 * 1024 * 1024  # for all users together; the oldest goes first
+HELD_AUDIO_MARK_SECONDS = 24 * 3600
+held_audio: Dict[Tuple[str, str], Tuple[datetime, Optional[bytes]]] = {}
+
 
 def create_wav_file(audio_bytes: bytes, sample_rate: int = 16000) -> bytes:
     """Convert raw PCM16 audio to WAV format."""
@@ -112,9 +119,36 @@ def get_and_clear_audio(uid: str) -> Optional[bytes]:
     return None
 
 
+def take_audio(uid: str, conversation_id: str) -> Optional[bytes]:
+    """The conversation's own audio. Only its first delivery takes it from the live buffer."""
+    _evict_stale_audio_buffers()
+    key = (uid, conversation_id)
+    if key not in held_audio:
+        held_audio[key] = (datetime.now(timezone.utc), get_and_clear_audio(uid))
+        excess = sum(len(audio or b"") for _, audio in held_audio.values()) - MAX_HELD_AUDIO_BYTES
+        for oldest, (taken, audio) in list(held_audio.items()):
+            if excess <= 0:
+                break
+            excess -= len(audio or b"")
+            held_audio[oldest] = (taken, None)
+    return held_audio[key][1]
+
+
+def release_audio(uid: str, conversation_id: str) -> None:
+    """Dropbox has the audio or will never take it."""
+    if (uid, conversation_id) in held_audio:
+        held_audio[uid, conversation_id] = (held_audio[uid, conversation_id][0], None)
+
+
 def _evict_stale_audio_buffers() -> None:
     """Remove audio buffers that have exceeded TTL."""
     now = datetime.now(timezone.utc)
+    for key, (taken, _audio) in list(held_audio.items()):
+        age = (now - taken).total_seconds()
+        if age > HELD_AUDIO_MARK_SECONDS:
+            del held_audio[key]
+        elif age > AUDIO_BUFFER_TTL_SECONDS:
+            release_audio(*key)
     stale_uids = [
         uid for uid, created in audio_buffer_created.items()
         if (now - created).total_seconds() > AUDIO_BUFFER_TTL_SECONDS
@@ -597,10 +631,11 @@ async def update_settings(request: Request, uid: str = Query(...)):
 # ============== Webhook Endpoint ==============
 
 
-def unsaved(client: DropboxClient) -> EndpointResponse:
+def unsaved(client: DropboxClient, uid: str, conversation_id: str) -> EndpointResponse:
     """Have Omi deliver the conversation again when Dropbox may take it then. Files are overwritten, not doubled."""
     if client.unavailable:
         raise HTTPException(status_code=503, detail="Dropbox is unavailable")
+    release_audio(uid, conversation_id)
     return EndpointResponse(message="")
 
 
@@ -651,6 +686,10 @@ async def on_conversation_created(
         print(f"[WEBHOOK] Nothing to save (all disabled)")
         return EndpointResponse(message="")
 
+    # Before the first call to Dropbox: what arrives from now on belongs to the next conversation.
+    conversation_id = conversation.id or str(conversation.created_at)
+    audio_wav = take_audio(uid, conversation_id) if save_audio else None
+
     # Create Dropbox client
     client = DropboxClient(access_token)
 
@@ -665,14 +704,14 @@ async def on_conversation_created(
     success, error = client.ensure_folder_exists(root_path)
     if not success:
         print(f"[WEBHOOK] ERROR: Failed to create root folder: {error}")
-        return unsaved(client)
+        return unsaved(client, uid, conversation_id)
     print(f"[WEBHOOK] Root folder OK")
 
     # Create conversation folder
     result, error = client.create_folder(conv_path)
     if error and "already_exists" not in str(result):
         print(f"[WEBHOOK] ERROR: Failed to create conversation folder: {error}")
-        return unsaved(client)
+        return unsaved(client, uid, conversation_id)
     print(f"[WEBHOOK] Conversation folder created")
 
     files_saved = []
@@ -707,10 +746,6 @@ async def on_conversation_created(
 
     # Save audio if available
     if save_audio:
-        # Evict stale buffers before reading
-        _evict_stale_audio_buffers()
-        held = (audio_buffers.get(uid), audio_sample_rates.get(uid), audio_buffer_created.get(uid))
-        audio_wav = get_and_clear_audio(uid)
         if audio_wav:
             print(f"[WEBHOOK] Uploading audio.wav ({len(audio_wav)} bytes)")
             result, error = client.upload_file(
@@ -719,19 +754,16 @@ async def on_conversation_created(
             )
             if error:
                 print(f"[WEBHOOK] ERROR uploading audio: {error}")
-                if client.unavailable:
-                    # Keep the only copy for the next delivery.
-                    for store, value in zip((audio_buffers, audio_sample_rates, audio_buffer_created), held):
-                        if value is not None:
-                            store[uid] = value
             else:
+                release_audio(uid, conversation_id)
                 print(f"[WEBHOOK] Audio uploaded successfully")
                 files_saved.append("audio")
         else:
             print(f"[WEBHOOK] No audio available for this conversation")
 
     if client.unavailable:
-        return unsaved(client)
+        return unsaved(client, uid, conversation_id)
+    release_audio(uid, conversation_id)
 
     # Return notification message
     if files_saved:
