@@ -14,6 +14,7 @@ os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7
 from database import _client as firestore_client_module
 from database import conversation_disclosure
 from database import conversations as conversations_db
+from database import conversations_v3
 from database import folders as folders_db
 from database.cells.adapters.folders import CellFolders
 from database.ports.folders import FolderEntity
@@ -340,15 +341,28 @@ def folder(monkeypatch):
 
 
 def donor(folder, row_id, minute, **fields):
+    """An old conversation after the real v3 conversion patch; it keeps its folder."""
     folder.add(
         row_id,
         minute,
-        recording=True,
-        backfill_superseded=True,
+        **conversations_v3.backfill_conversion({'_v3_backfill_run': 'run', '_v3_backfill_prior': {}}),
         transcript_segments=[line('s0', 0, SECRET)],
         structured={'title': SECRET, 'overview': SECRET},
         **fields,
     )
+
+
+def claims(*copies):
+    return [{'conversation_id': cid, 'start': T0, 'end': T0 + timedelta(minutes=1)} for cid in copies]
+
+
+def converted_copy(folder, row_id, minute, **fields):
+    """As the conversion writes it: the folder stays behind on the donor."""
+    folder.add(row_id, minute, v3_derived=True, backfilled=True, folder_id=None, **fields)
+
+
+def count(folder, folder_id='work'):
+    return folders_db.update_folder_conversation_count(UID, folder_id)
 
 
 def ids(response):
@@ -364,6 +378,70 @@ def test_a_converted_donor_never_comes_back_in_its_folder(folder, include_discar
     response = folder.page(include_discarded=include_discarded)
 
     assert ids(response) == ['copy'] and SECRET not in response.text
+
+
+def test_a_living_copy_takes_its_donors_place_in_the_folder(folder):
+    folder.add('newer', 9)
+    donor(folder, 'donor', 5, claims=claims('copy'))
+    converted_copy(folder, 'copy', 5)
+    folder.add('older', 1)
+
+    response = folder.page()
+
+    assert ids(response) == ['newer', 'copy', 'older'] and SECRET not in response.text
+    assert response.json()[1]['folder_id'] == 'work'
+    assert [ids(folder.page(limit=1, offset=n)) for n in range(4)] == [['newer'], ['copy'], ['older'], []]
+    assert count(folder) == 3
+
+
+@pytest.mark.parametrize('state', ['released', 'flagged', 'marked'])
+def test_a_copy_the_owner_deleted_leaves_the_folder_with_its_donor(folder, state):
+    """Deletion marks the copy, then takes its claim off the donor, then removes the row."""
+    donor(folder, 'donor', 1, claims=[] if state == 'released' else claims('copy'), deleted_spans=[cut(0, 60)])
+    if state != 'released':
+        converted_copy(folder, 'copy', 1, deleted=state == 'flagged')
+    folder.store.rows[f'{folder.root}/deleted_conversations/copy'] = {'conversation_id': 'copy'}
+
+    response = folder.page(include_discarded=True)
+
+    assert ids(response) == [] and SECRET not in response.text
+    if state != 'marked':  # The count follows the row's own flag, as for every other card.
+        assert count(folder) == 0
+
+
+def test_a_missing_copy_never_brings_its_donor_back(folder):
+    donor(folder, 'donor', 1, claims=claims('copy'))
+
+    response = folder.page(include_discarded=True)
+
+    assert ids(response) == [] and SECRET not in response.text
+    assert count(folder) == 0
+
+
+def test_split_and_joined_copies_are_listed_once_each(folder):
+    """One donor cut into two, and a hundred and fifty joined into one across storage reads."""
+    donor(folder, 'split', 500, claims=claims('part-1', 'part-2'))
+    converted_copy(folder, 'part-1', 500)
+    converted_copy(folder, 'part-2', 500)
+    for number in range(150):
+        donor(folder, f'donor-{number}', number, claims=claims('joined'))
+    converted_copy(folder, 'joined', 0)
+
+    assert ids(folder.page()) == ['part-1', 'part-2', 'joined']
+    assert count(folder) == 3
+
+
+def test_a_copy_the_owner_filed_stays_where_the_owner_put_it(folder):
+    donor(folder, 'donor', 1, claims=claims('moved', 'unfiled', 'sorted-here', 'sorted-elsewhere'))
+    folder.add('moved', 1, v3_derived=True, folder_id='personal', folder_user_set=True)
+    folder.add('unfiled', 1, v3_derived=True, folder_id=None, folder_user_set=True)
+    folder.add('sorted-here', 1, v3_derived=True)
+    folder.add('sorted-elsewhere', 1, v3_derived=True, folder_id='personal')
+
+    response = folder.page()
+
+    assert sorted(ids(response)) == ['sorted-elsewhere', 'sorted-here']
+    assert count(folder) == 2
 
 
 def test_pages_count_visible_rows_only(folder):
@@ -390,10 +468,8 @@ def test_folder_count_equals_the_list(folder):
     folder.add('duplicate-elsewhere', 8, dream_duplicate_of='card-1', folder_id='personal')
     folder.add('discarded', 9, discarded=True)
 
-    count = folders_db.update_folder_conversation_count(UID, 'work')
-
     assert ids(folder.page()) == ['card-2', 'card-1']
-    assert count == 2 == folder.store.rows[f'{folder.root}/folders/work']['conversation_count']
+    assert count(folder) == 2 == folder.store.rows[f'{folder.root}/folders/work']['conversation_count']
 
 
 def test_a_deletion_marker_hides_a_folder_row(folder):
@@ -414,17 +490,19 @@ def test_an_unreadable_deletion_marker_serves_no_folder_page(folder, monkeypatch
 
 def test_the_cell_folder_reader_follows_the_same_rule():
     rows = {
-        'donor': stored('donor', [], folder_id='work', recording=True),
+        'donor': stored('donor', [], folder_id='work', recording=True, claims=claims('copy', 'missing')),
+        'copy': stored('copy', [], folder_id=None, v3_derived=True),
         'card': stored('card', [], folder_id='work'),
         'older': stored('older', [], folder_id='work'),
     }
     cells = CellFolders.__new__(CellFolders)
     cells.store = SimpleNamespace(
-        query=lambda *a, limit=None, offset=0, **k: list(rows.items())[offset:][:limit],
+        query=lambda *a, **k: [item for item in rows.items() if item[1]['folder_id'] == 'work'],
         state={'conversations': rows, 'folders': {}},
     )
+    cells.receipt, cells.save = lambda *a: (None, None), lambda *a: None
     listed = CellFolders.conversations_in_folder.__wrapped__
 
-    assert [r['id'] for r in listed(cells, 'work', limit=1)] == ['card']
-    assert [r['id'] for r in listed(cells, 'work', limit=1, offset=1)] == ['older']
-    assert sum(folders_db.counts_in_folder(row) for row in rows.values()) == 2
+    assert [r['id'] for r in listed(cells, 'work', limit=1)] == ['copy']
+    assert [r['id'] for r in listed(cells, 'work', limit=2, offset=1)] == ['card', 'older']
+    assert CellFolders.refresh_conversation_count.__wrapped__(cells, 'work') == 3

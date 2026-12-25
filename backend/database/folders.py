@@ -8,7 +8,7 @@ import json
 import logging
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict, Iterable, List, Optional, Set, cast
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Set, cast
 
 from google.api_core.exceptions import NotFound
 from google.cloud import firestore
@@ -32,6 +32,18 @@ logger = logging.getLogger(__name__)
 
 # Rows one storage read of a folder page fetches at most; hidden rows are passed over in further reads.
 _FOLDER_SCAN_ROWS = 100
+# Copies one batch read fetches at most, and what the count needs of them.
+_COPY_READ_ROWS = 300
+_COPY_COUNT_FIELDS = (
+    'folder_id',
+    'folder_user_set',
+    'discarded',
+    'recording',
+    'deleted',
+    'dream_duplicate_of',
+    'status',
+    'pre_pairing_quarantined',
+)
 
 
 def _typed_doc(doc: Any) -> Dict[str, Any]:
@@ -48,6 +60,39 @@ def counts_in_folder(row: dict[str, Any]) -> bool:
         or row.get('status') == 'failed'
         or row.get('pre_pairing_quarantined')
     )
+
+
+def copy_ids(row: Mapping[str, Any]) -> list[str]:
+    """The conversations cut from a raw recording."""
+    claims = row.get('claims') if row.get('recording') else None
+    found = [claim.get('conversation_id') for claim in claims or [] if isinstance(claim, dict)]
+    return [cid for cid in dict.fromkeys(found) if cid]
+
+
+def filed_by_source(copy: Mapping[str, Any], folder_id: str) -> bool:
+    """Whether a copy is listed in its converted source's folder.
+
+    The v3 conversion leaves ``folder_id`` on the hidden source and gives the copy none, so without
+    this a living conversation would vanish from its folder. A copy the owner filed (or took out of
+    every folder) follows that choice, and one already stored in this folder is listed as itself.
+    """
+    return not copy.get('folder_user_set') and copy.get('folder_id') != folder_id
+
+
+def with_copies(
+    rows: Iterable[tuple[str, dict[str, Any]]], copies: Mapping[str, dict[str, Any]], folder_id: str, shown: Set[str]
+) -> list[tuple[str, dict[str, Any]]]:
+    """Folder rows with every raw recording replaced, in its place, by its copies not ``shown`` yet."""
+    result: list[tuple[str, dict[str, Any]]] = []
+    for row_id, row in rows:
+        if not row.get('recording'):
+            result.append((row_id, row))
+            continue
+        for cid in copy_ids(row):
+            if cid in copies and cid not in shown and filed_by_source(copies[cid], folder_id):
+                shown.add(cid)
+                result.append((cid, {**copies[cid], 'folder_id': copies[cid].get('folder_id') or folder_id}))
+    return result
 
 
 def _order_key(value: Any) -> tuple:
@@ -356,13 +401,29 @@ class FirestoreFolders:
         write_port_mutation(self.owner, self.transaction, mutation_id, digest, 'folders', '')
         return rows
 
+    def _copies(
+        self, recordings: Iterable[dict[str, Any]], fields: Iterable[str] | None = None
+    ) -> dict[str, dict[str, Any]]:
+        """Stored copies of these raw recordings by id; one that no longer exists is left out."""
+        ref = self.owner.collection('conversations')
+        ids = list(dict.fromkeys(cid for row in recordings for cid in copy_ids(row)))
+        options = {'transaction': self.transaction} if self.transaction is not None else {}
+        found: dict[str, dict[str, Any]] = {}
+        for start in range(0, len(ids), _COPY_READ_ROWS):
+            refs = [ref.document(cid) for cid in ids[start : start + _COPY_READ_ROWS]]
+            for doc in self.client.get_all(refs, field_paths=fields, **options):
+                if doc.exists:
+                    found[doc.id] = _typed_doc(doc)
+        return found
+
     def conversations_in_folder(
         self, folder_id: str, *, limit: int = 100, offset: int = 0, include_discarded: bool = False
     ) -> list[dict]:
         """One page of the conversations a person may see, newest first.
 
         ``limit`` and ``offset`` count visible rows. A raw recording, a deleted conversation or any
-        other hidden row is passed over, so it neither shortens a page nor shifts the next one.
+        other hidden row is passed over, so it neither shortens a page nor shifts the next one. The
+        source of a converted conversation gives its place to the copies cut from it.
         """
         # database.conversations imports this module.
         from database.conversations import is_visible_conversation
@@ -372,17 +433,17 @@ class FirestoreFolders:
             query = query.where(filter=FieldFilter('discarded', '==', False))
         query = query.order_by('created_at', direction=firestore.Query.DESCENDING)
         rows: list[dict] = []
+        shown: Set[str] = set()
         wanted = offset + limit
         size, last = min(wanted, _FOLDER_SCAN_ROWS), None
         while len(rows) < wanted:
             page = query if last is None else query.start_after(last)
             docs = list(self._stream(page.limit(size)))
+            stored = [(doc.id, _typed_doc(doc)) for doc in docs]
             visible = [
-                {**data, 'id': doc.id}
-                for doc in docs
-                if is_visible_conversation(
-                    data := _typed_doc(doc), include_discarded=include_discarded, presentation=True
-                )
+                {**data, 'id': row_id}
+                for row_id, data in with_copies(stored, self._copies(row for _, row in stored), folder_id, shown)
+                if is_visible_conversation(data, include_discarded=include_discarded, presentation=True)
             ]
             gone = deleted_ids(self.space_id, [row['id'] for row in visible], client=self.client)
             rows.extend(row for row in visible if row['id'] not in gone)
@@ -392,10 +453,10 @@ class FirestoreFolders:
         return rows[offset:wanted]
 
     def _count(self, folder_id: str) -> int:
-        """Conversations the default folder list shows, without reading the folder.
+        """Conversations the default folder list shows, without reading the ordinary ones.
 
-        A converted account keeps one raw recording per old conversation, so those are counted, not
-        read. The other hidden rows are few and can carry several marks, so they are united by id.
+        Raw recordings are read for the copies that stand in for them. The other hidden rows are few
+        and can carry several marks, so they are united by id.
         Short bridge holds stay counted: nothing refreshes the count when one ends.
         """
         conversations = self.owner.collection('conversations')
@@ -421,8 +482,15 @@ class FirestoreFolders:
                 row = _typed_doc(doc)
                 if row.get('folder_id') == folder_id and row.get('discarded') is False and not row.get('recording'):
                     hidden.add(doc.id)
-        recordings = total(listed.where(filter=FieldFilter('recording', '==', True)))
-        return max(0, total(listed) - recordings - len(hidden))
+        recordings = [
+            _typed_doc(doc)
+            for doc in self._stream(
+                listed.where(filter=FieldFilter('recording', '==', True)).select(['recording', 'claims'])
+            )
+        ]
+        copies = self._copies(recordings, _COPY_COUNT_FIELDS).values()
+        standing_in = sum(counts_in_folder(copy) and filed_by_source(copy, folder_id) for copy in copies)
+        return max(0, total(listed) - len(recordings) - len(hidden)) + standing_in
 
     def refresh_conversation_count(
         self, folder_id: str, *, expected_revision: int | None = None, mutation_id: str | None = None
