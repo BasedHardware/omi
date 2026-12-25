@@ -139,6 +139,29 @@ func TestOptionalAudioDropsNewBytesOnlyWhenNothingIsQueued(t *testing.T) {
 	}
 }
 
+func TestFlushAudioQueuesTheEndOfTheRecordingOnce(t *testing.T) {
+	t.Parallel()
+	s := NewSession(Params{SampleRate: 16000}, "session-test", false, Settings{AudioApps: true, WebhookSeconds: new(5)}, newDrops())
+	handle(t, s, audioFrame(0, make([]byte, 32000)))
+	if s.Audio.Len() != 0 {
+		t.Fatal("one second must not fill either interval")
+	}
+	s.FlushAudio()
+	s.FlushAudio()
+	items := s.Audio.Take()
+	if len(items) != 2 || items[0].Kind != AudioApp || items[1].Kind != AudioWebhook ||
+		len(items[0].Data) != 32000 || len(items[1].Data) != 32000 || items[1].SampleRate != 16000 {
+		t.Fatalf("end of the recording: %+v", len(items))
+	}
+	for _, item := range items {
+		s.Audio.Release(len(item.Data))
+	}
+	s.Close()
+	if s.Audio.Used() != 0 {
+		t.Fatalf("budget still held: %d", s.Audio.Used())
+	}
+}
+
 func TestUsersWithoutAudioConsumersBufferNothing(t *testing.T) {
 	t.Parallel()
 	s := NewSession(Params{SampleRate: 16000}, "session-test", false, Settings{}, newDrops())

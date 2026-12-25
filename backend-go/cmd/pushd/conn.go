@@ -112,6 +112,7 @@ func (c *connection) run(ctx context.Context) {
 	}
 
 	c.receive(ctx)
+	c.session.FlushAudio()
 	close(stop)
 	if c.custody != nil {
 		// Every call the receive loop made has returned: the tail commits once, then the
