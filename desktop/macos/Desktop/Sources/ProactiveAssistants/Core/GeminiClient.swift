@@ -401,7 +401,7 @@ actor GeminiClient {
   /// Get Firebase auth header for proxy requests
   private func authHeader(authorization: RuntimeOwnerAuthorizationSnapshot? = nil) async throws -> String {
     let authService = await MainActor.run { AuthService.shared }
-    if let authorization {
+    if let authorization = authorization ?? RecordingOwnerScope.authorization {
       guard RuntimeOwnerIdentity.isAuthorizationCurrent(authorization) else { throw CancellationError() }
       let header = try await authService.getAuthHeader(expectedUserId: authorization.ownerID)
       guard RuntimeOwnerIdentity.isAuthorizationCurrent(authorization) else { throw CancellationError() }

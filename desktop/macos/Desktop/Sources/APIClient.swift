@@ -117,7 +117,7 @@ actor APIClient {
       requireAuth: requireAuth,
       forceRefreshAuth: forceRefreshAuth,
       includeBYOK: includeBYOK,
-      expectedAuthOwnerId: expectedAuthOwnerId
+      expectedAuthOwnerId: expectedAuthOwnerId ?? RecordingOwnerScope.authorization?.ownerID
     )
   }
 
@@ -554,7 +554,9 @@ actor APIClient {
     retriedAuth: Bool,
     authPolicy: RequestAuthPolicy
   ) async throws -> URLRequest? {
+    // A rejection of an earlier session's credential says nothing about the current one.
     if retriedAuth {
+      try validateExpectedOwner(authPolicy)
       await invalidateSessionAfterUnauthorized(
         endpoint: endpointLabel(for: request),
         signOutOn401: authPolicy.signOutOn401
@@ -565,7 +567,7 @@ actor APIClient {
     do {
       var retry = request
       let authHeader: String
-      if let expectedOwnerId = authPolicy.expectedAuthOwnerId {
+      if let expectedOwnerId = authPolicy.expectedAuthOwnerId ?? RecordingOwnerScope.authorization?.ownerID {
         authHeader = try await authService.getAuthHeader(
           forceRefresh: true,
           expectedUserId: expectedOwnerId
@@ -577,6 +579,7 @@ actor APIClient {
       retry.setValue(authHeader, forHTTPHeaderField: "Authorization")
       return retry
     } catch AuthError.notSignedIn {
+      try validateExpectedOwner(authPolicy)
       await invalidateSessionAfterUnauthorized(
         endpoint: endpointLabel(for: request),
         signOutOn401: authPolicy.signOutOn401
@@ -748,6 +751,7 @@ actor APIClient {
   /// so never let that response flow into the new owner's local state.
   nonisolated func validateExpectedOwner(_ authPolicy: RequestAuthPolicy) throws {
     try ScreenTaskWorkAuthority.require()
+    try RecordingOwnerScope.requireAuthorization()
     if let authorizationSnapshot = authPolicy.authorizationSnapshot {
       guard RuntimeOwnerIdentity.isAuthorizationCurrent(authorizationSnapshot) else {
         throw AuthError.userChangedDuringRequest
