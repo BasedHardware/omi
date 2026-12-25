@@ -34,6 +34,7 @@ import database.action_items as action_items_db
 import database.redis_db as redis_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
 import database.users as users_db
+from utils.ai_profile_refresh import forget_profile_after_deletion
 from utils.agent_capabilities.errors import TRANSCRIPT_EDIT_HTTP_ERRORS
 from database import conversation_tombstones, home_visibility_index
 from database.conversation_markers import ConversationMarkersUnavailable
@@ -2572,6 +2573,7 @@ def _accept_conversation_delete(
 ) -> Response:
     # Hide + tombstone + owe the cascade in one commit; the obligation runner erases it.
     conversation_tombstones.accept_deletion(uid, conversation_id, expected_exists=expected_exists)
+    forget_profile_after_deletion(uid, conversation_id)
     # Mode change, not a failure: the user's delete is done; derived-data erasure is deferred.
     record_fallback(
         component='other',
@@ -2686,6 +2688,7 @@ def _delete_conversation_under_gate(
     if cascade:
         # Commit intent before retraction or cleanup; failures must never undo this guard.
         conversation_tombstones.record_deletion(uid, conversation_id, expected_exists=expected_exists)
+        forget_profile_after_deletion(uid, conversation_id)
         # Prompt vectors are derived evidence; purge immediately after intent.
         delete_owner_prompt_embedding_cache(uid, conversation_id)
 
@@ -2775,6 +2778,7 @@ def _delete_conversation_under_gate(
             peer_kinds=frozenset({'explicit_memory_deletion'}),
         ):
             conversation_tombstones.record_deletion(uid, conversation_id, expected_exists=expected_exists)
+            forget_profile_after_deletion(uid, conversation_id)
             delete_owner_prompt_embedding_cache(uid, conversation_id)
             source_ids = []
             if os.getenv('BUCKET_CANONICAL_AUDIO'):

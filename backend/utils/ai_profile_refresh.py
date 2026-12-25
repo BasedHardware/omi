@@ -13,6 +13,8 @@ so they never occupy more than that many postprocessing workers, and a skipped o
 retried by the next trigger. A refresh then needs the owner's hourly automatic cooldown
 key (so a failure is not retried in a loop), the short in-progress lock that it shares
 with the explicit route, and generated-compute admission. Redis errors fail closed.
+A deleted conversation removes the profile it may be in (``forget_profile_after_deletion``) and one
+refresh follows a minute after the last deletion, outside the hourly cooldown.
 ``AI_PROFILE_BACKEND_REFRESH_ENABLED=false`` stops automatic refreshes; the explicit
 ``POST /v1/users/ai-profile/refresh`` keeps working under its own fail-closed rate limit.
 """
@@ -26,6 +28,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 from uuid import uuid4
 
+from fastapi import HTTPException
+
 import database.action_items as action_items_db
 import database.chat as chat_db
 import database.conversation_tombstones as conversation_tombstones_db
@@ -34,12 +38,14 @@ import database.goals as goals_db
 import database.redis_db as redis_db
 import database.users as users_db
 from database._client import get_firestore_client
+from database.ai_profile_deletion import deletion_mark
 from database.conversation_effect_fence import (
     ConversationEffectFenced,
     ConversationEffectSource,
     ConversationEffectSourceChanged,
     ProfileConversationInput,
 )
+from database.conversation_sources import visible_records
 from models.knowledge_ledger_policy import is_prompt_memory_eligible, is_prompt_memory_visible
 from models.memories import MemoryDB
 from utils.executors import postprocess_executor, submit_with_context
@@ -48,6 +54,7 @@ from utils.llm import ai_user_profile as profile_llm
 from utils.llm import background_flex
 from utils.memory.memory_service import MemoryService
 from utils.observability.ai_profile import SOURCE_FENCE_RETRY_EXHAUSTED
+from utils.other.deferred_delete import DeferredDeleter
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +71,18 @@ IN_PROGRESS_TTL_SECONDS = 10 * 60
 AUTOMATIC_COOLDOWN_SECONDS = 60 * 60
 MAX_CONCURRENT_AUTOMATIC = 2
 MAX_INDEPENDENT_ATTEMPTS = 3
+# One refresh for deletions in a row: it starts once none has followed for this long.
+QUIET_AFTER_DELETION = timedelta(seconds=60)
+MAX_ATTEMPTS_AFTER_DELETION = 5
+_RETRY_AFTER_DELETION = {
+    'busy',
+    'locked',
+    'lock_unavailable',
+    'superseded',
+    'source_fenced',
+    'ai_profile_synthesis_failed',
+    'error',
+}
 
 _automatic_slots = threading.BoundedSemaphore(MAX_CONCURRENT_AUTOMATIC)
 
@@ -153,6 +172,7 @@ def _memories(uid: str) -> list[tuple[str, str]]:
 
 def _tasks(uid: str) -> list[str]:
     items = action_items_db.get_action_items(uid, limit=TASK_LIMIT) or []
+    items = visible_records(uid, items, client=get_firestore_client())
     return [
         f"[{'done' if item.get('completed') else 'todo'}/{item.get('priority') or 'medium'}] {item.get('description')}"
         for item in items
@@ -203,7 +223,7 @@ def _conversations(uid: str, now: datetime) -> tuple[list[str], tuple[ProfileCon
 
 
 def _messages(uid: str) -> list[str]:
-    rows = chat_db.get_messages(uid, limit=MESSAGE_LIMIT) or []
+    rows = chat_db.get_messages(uid, limit=MESSAGE_LIMIT, for_answer=True) or []
     return [f"[{row.get('sender')}] {row.get('text')}" for row in rows if row.get('text')]
 
 
@@ -235,6 +255,7 @@ def collect_sources(
 def _generate(uid: str, *, effect_source: ConversationEffectSource | None = None) -> tuple[dict, bool]:
     """Synthesize and write; returns (stored profile, written). Raises ``RefreshError`` without writing."""
     now = datetime.now(timezone.utc)
+    mark = deletion_mark(uid)
     previous = users_db.get_ai_user_profile_fresh(uid) or {}
     previous_text = str(previous.get('profile_text') or '').strip()
     sources, conversation_inputs = collect_sources(uid, now)
@@ -265,7 +286,12 @@ def _generate(uid: str, *, effect_source: ConversationEffectSource | None = None
     # The user may have edited or deleted the profile while the model ran; their
     # change wins (atomically) and is folded in by the next refresh.
     if not users_db.write_ai_user_profile_if_unchanged(
-        uid, previous_text, profile, effect_source=effect_source, conversation_inputs=conversation_inputs
+        uid,
+        previous_text,
+        profile,
+        effect_source=effect_source,
+        conversation_inputs=conversation_inputs,
+        deletion_mark=mark,
     ):
         logger.info('event=ai_profile_refresh outcome=superseded uid=%s', uid)
         return users_db.get_ai_user_profile_fresh(uid) or {}, False
@@ -423,3 +449,56 @@ def schedule_refresh(
     except Exception as error:
         logger.warning('event=ai_profile_refresh outcome=schedule_error uid=%s exc=%s', uid, type(error).__name__)
         return False
+
+
+def forget_profile_after_deletion(uid: str, conversation_id: str) -> None:
+    """Drop the profile a deleted conversation may be in, then write a new one.
+
+    Call it once the deletion is recorded. A failure answers the retryable 503, so no
+    deletion is confirmed while the old text is still there.
+    """
+    try:
+        owed = users_db.forget_ai_user_profile(uid, conversation_id)
+    except Exception as error:
+        logger.warning('event=ai_profile_after_deletion outcome=not_removed exc=%s', type(error).__name__)
+        raise HTTPException(503, 'Conversation storage deletion is busy, please retry') from error
+    if owed:
+        _after_deletion.schedule((uid, 1), QUIET_AFTER_DELETION.total_seconds())
+
+
+def _start_after_deletion(item: tuple[str, int]) -> None:
+    submit_with_context(postprocess_executor, _refresh_after_deletion, *item)
+
+
+def _refresh_after_deletion(uid: str, attempt: int) -> str:
+    """Write the profile a deletion removed. Any process that lost this leaves it to the next ordinary trigger."""
+    quiet = QUIET_AFTER_DELETION.total_seconds()
+    try:
+        if not automatic_refresh_enabled():
+            return 'disabled'
+        mark = deletion_mark(uid)
+        if mark is not None and datetime.now(timezone.utc) - mark < QUIET_AFTER_DELETION:
+            return 'later_deletion'  # That deletion scheduled its own refresh.
+        if not _automatic_slots.acquire(blocking=False):
+            outcome = 'busy'
+        else:
+            try:
+                outcome = _refresh_under_cooldown(uid, None)
+            finally:
+                _automatic_slots.release()
+    except ConversationEffectSourceChanged:
+        outcome = 'source_fenced'
+    except ConversationEffectFenced:
+        outcome = 'account_fenced'
+    except RefreshError as error:
+        outcome = error.code
+    except Exception as error:
+        logger.warning('event=ai_profile_after_deletion outcome=error exc=%s', type(error).__name__)
+        outcome = 'error'
+    if outcome in _RETRY_AFTER_DELETION and attempt < MAX_ATTEMPTS_AFTER_DELETION:
+        _after_deletion.schedule((uid, attempt + 1), quiet)
+    logger.info('event=ai_profile_after_deletion outcome=%s attempt=%d', outcome, attempt)
+    return outcome
+
+
+_after_deletion = DeferredDeleter(_start_after_deletion, name='ai-profile-after-deletion')

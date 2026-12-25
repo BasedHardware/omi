@@ -105,7 +105,7 @@ def test_cache_aligned_history_counts_only_visible_rows_in_the_session():
     ) as get_messages:
         assert chat_db.get_cache_aligned_messages("u1", app_id="app-1", chat_session_id="session-1") == visible_messages
     # 19 visible rows select an 11-row epoch, regardless of the automatic count.
-    get_messages.assert_called_once_with("u1", limit=11, app_id="app-1", chat_session_id="session-1")
+    get_messages.assert_called_once_with("u1", limit=11, app_id="app-1", chat_session_id="session-1", for_answer=True)
     messages_ref.select.assert_called_once_with(
         ['reported', 'sender', 'metadata', 'message_source', 'type', 'content_blocks']
     )
@@ -124,7 +124,7 @@ def test_cache_aligned_history_excludes_reported_rows_without_overfetching_visib
         chat_db, "get_messages", return_value=visible_messages
     ) as get_messages:
         assert chat_db.get_cache_aligned_messages("u1", app_id="app-1") == visible_messages
-    get_messages.assert_called_once_with("u1", limit=16, app_id="app-1", chat_session_id=None)
+    get_messages.assert_called_once_with("u1", limit=16, app_id="app-1", chat_session_id=None, for_answer=True)
 
 
 def test_cache_aligned_history_without_session_is_scoped_to_app():

@@ -705,7 +705,9 @@ def _process_proactive_notification(uid: str, app: App, data, ownership=None):
         # from here, so an unguarded build silently dropped the proactive notification every run
         # until the bad row aged out of the last-10 window. deserialize_many_safe (#8882) is the
         # shared safe-deserialize path for exactly this class.
-        chat_messages = list(reversed(Message.deserialize_many_safe(get_app_messages(uid, app.id, limit=10))))
+        chat_messages = list(
+            reversed(Message.deserialize_many_safe(get_app_messages(uid, app.id, limit=10, for_answer=True)))
+        )
 
     # Build prompt with substitutions
     for param in filter_scopes:

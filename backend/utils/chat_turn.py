@@ -20,7 +20,7 @@ from utils.executors import db_executor, llm_executor, run_blocking
 from utils import feature_activity
 from config.on_demand_gates import CHAT
 from utils.messaging.receipt_presentation import app_receipt_text
-from utils.chat_citations import resolve_conversation_citations
+from utils.chat_citations import cited_conversations, resolve_conversation_citations
 from fastapi import HTTPException
 from utils.closing_streaming_response import ClosingStreamingResponse, closing_async_stream
 import database.chat as chat_db
@@ -502,7 +502,7 @@ def run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opti
 
         # Persist the message document before linking it into the session so a
         # failed write never leaves a dangling id in the session's message_ids.
-        _persist_message(uid, ai_message.model_dump())
+        _persist_message(uid, {**ai_message.model_dump(), **cited_conversations(memories)})
         if chat_session:
             chat_db.add_message_to_chat_session(uid, chat_session.id, ai_message.id)
         for receipt in callback_data.get('action_receipts', ()):

@@ -383,6 +383,7 @@ def _route_app(monkeypatch, body):
     for name in (
         'delete_owner_prompt_embedding_cache',
         'delete_conversation_screen_frames',
+        'forget_profile_after_deletion',
         'delete_conversation_and_frame_evidence',
         'delete_privacy_conversation_audio',
         'delete_vector',
@@ -606,6 +607,7 @@ def _real_route_app(monkeypatch):
     for name in (
         'delete_owner_prompt_embedding_cache',
         'delete_conversation_screen_frames',
+        'forget_profile_after_deletion',
         'delete_conversation_and_frame_evidence',
         'delete_privacy_conversation_audio',
         'delete_vector',

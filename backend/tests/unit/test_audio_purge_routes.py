@@ -12,6 +12,7 @@ from database import legal_holds as holds
 from routers import conversations, developer
 from services import conversation_frame_evidence
 from tests.unit.test_audio_purge_gate import Clock, GATE, KIND, UID, blob, db, excluded, write
+from utils import ai_profile_refresh
 from utils.other import storage
 from utils.other.account_gate_app import register_account_gate_handlers
 from utils.screen_frames import store as screen_frames
@@ -58,6 +59,7 @@ def endpoint(request, db, monkeypatch):
     monkeypatch.setattr(storage.audio_packs, 'delete_conversation', untracked)
     frames = Mock(side_effect=untracked)
     monkeypatch.setattr(screen_frames if dev else conversations, 'delete_conversation_screen_frames', frames)
+    monkeypatch.setattr(ai_profile_refresh if dev else conversations, 'forget_profile_after_deletion', Mock())
     bucket = Mock()
     bucket.name = 'private'
     monkeypatch.setattr(storage, 'uses_real_gcs_bucket', lambda _: True)

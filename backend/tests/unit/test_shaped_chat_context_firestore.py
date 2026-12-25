@@ -46,7 +46,7 @@ def test_scoped_source_pages_and_encrypted_state_compare_and_swap(store):
     rows2, cursor2, more = store.source_page('u', 's', '20', cursor, limit=40)
     assert len(rows2) == 12 and cursor2['id'] == '19' and not more
     state = store.load('u', 's')
-    state['summary'] = 'private continuity'
+    state.update(summary='private continuity', sources=[], sources_at='2026-10-14T00:00:00+00:00')
     store.save('u', 's', state, 0)
     raw = store.messaging.user('u').collection('chat_sessions').document('s').get().to_dict()
     assert 'private continuity' not in raw['shaped_context']

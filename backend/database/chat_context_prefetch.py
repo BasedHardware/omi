@@ -3,13 +3,18 @@
 import json
 import time
 
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
+
+from google.cloud.firestore_v1 import FieldFilter
 
 from database.account_deletion_marker import account_deletion_document
 from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
 from utils import encryption
 
 RPC_SECONDS = 1.0
+# More deletions than this since a summary was written: write it again rather than compare.
+MAX_NEW_DELETIONS = 200
 FENCE_FIELDS = [
     'id',
     'channel_link_id',
@@ -81,6 +86,34 @@ def _fence(row, account, documents):
     }
 
 
+def sources_read_at():
+    """Lower bound for deletions a summary may have missed; the minute covers clock differences."""
+    return (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+
+
+def without_deleted_sources(messaging, uid, state, timeout=RPC_SECONDS):
+    """Forget a summary once a conversation it draws on is deleted. The next refresh writes it again.
+
+    A failed read raises, so the caller goes without the summary. One written before
+    sources were kept can't be checked and is written again.
+    """
+    if not state.get('summary'):
+        return state
+    if 'sources_at' not in state:
+        return {}
+    recent = (
+        messaging.user(uid)
+        .collection('deleted_conversations')
+        .where(filter=FieldFilter('deleted_at', '>=', datetime.fromisoformat(state['sources_at'])))
+        .select([])
+        .limit(MAX_NEW_DELETIONS)
+    )
+    deleted = {doc.id for doc in recent.stream(timeout=timeout, retry=no_retry())}
+    if len(deleted) == MAX_NEW_DELETIONS or not deleted.isdisjoint(state['sources']):
+        return {}
+    return state
+
+
 def load(messaging, uid, session_id):
     deadline = time.monotonic() + RPC_SECONDS
     ref = messaging.user(uid).collection('chat_sessions').document(session_id)
@@ -99,6 +132,10 @@ def load(messaging, uid, session_id):
     state = json.loads(encryption.decrypt(row['shaped_context'], uid)) if row.get('shaped_context') else {}
     if state.get('generation', 0) != fence['generation']:
         state = {}
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError()
+    state = without_deleted_sources(messaging, uid, state, remaining)
     return dict(state, generation=fence['generation'], revision=fence['revision'], prefetch_fence=fence)
 
 

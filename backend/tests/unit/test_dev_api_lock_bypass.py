@@ -308,6 +308,7 @@ class TestDevApiConversationLockEnforcement:
         with (
             patch('database.legal_holds.destructive_operation_gate', lambda *a, **k: nullcontext()),
             patch('database.batch_pipeline_purge.purge_record_wal_owner') as wal_purge,
+            patch('utils.ai_profile_refresh.forget_profile_after_deletion'),
         ):
             result = delete_conversation_endpoint(conversation_id='conv-1', uid='test-uid')
         assert result == {"success": True}

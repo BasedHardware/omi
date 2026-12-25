@@ -8,6 +8,7 @@ from google.cloud.firestore_v1 import FieldFilter
 from database.messaging import MessagingStore
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
 from database import chat as chat_db
+from database.conversation_sources import answer_sources, reusable_messages
 from utils import encryption
 from database import chat_context_prefetch
 
@@ -45,6 +46,7 @@ class ChatContextStore:
         state = json.loads(encryption.decrypt(row['shaped_context'], uid)) if row.get('shaped_context') else {}
         if state.get('generation', 0) != version:
             state = {}
+        state = chat_context_prefetch.without_deleted_sources(self.messaging, uid, state)
         return dict(state, generation=version, revision=row.get('shaped_context_revision', 0))
 
     def save(self, uid, session_id, state, expected_revision):
@@ -91,14 +93,20 @@ class ChatContextStore:
             )
         documents = list(query.limit(limit).stream())
         messages = []
-        for doc in documents:
-            row = doc.to_dict() or {}
-            if row.get('reported') is not True and not chat_db.is_automatic_chat_message(row):
-                row = chat_db.decrypt_message_payload(row, uid)
-                text = row.get('text', '')
-                if row.get('files_id'):
-                    text += '\n[Files attached: ' + ', '.join(row['files_id']) + ']'
-                messages.append({'role': 'assistant' if row.get('sender') == 'ai' else 'user', 'content': text})
+        rows = [doc.to_dict() or {} for doc in documents]
+        rows = [r for r in rows if r.get('reported') is not True and not chat_db.is_automatic_chat_message(r)]
+        for row in reusable_messages(uid, rows, client=self.messaging.db):
+            row = chat_db.decrypt_message_payload(row, uid)
+            text = row.get('text', '')
+            if row.get('files_id'):
+                text += '\n[Files attached: ' + ', '.join(row['files_id']) + ']'
+            messages.append(
+                {
+                    'role': 'assistant' if row.get('sender') == 'ai' else 'user',
+                    'content': text,
+                    'sources': answer_sources(row),
+                }
+            )
         next_cursor = (
             {'id': documents[-1].id, 'at': documents[-1].to_dict()['created_at'].isoformat()} if documents else cursor
         )

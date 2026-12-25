@@ -1,13 +1,16 @@
 """Check explicit conversation references on bounded pages of derived records."""
 
 import json
+import logging
 import re
 from collections.abc import Mapping
+from itertools import chain
 from typing import TypeVar
 
-from database.conversation_markers import BATCH_READ_SECONDS, deleted_ids
+from database.conversation_markers import BATCH_READ_SECONDS, ConversationMarkersUnavailable, deleted_ids
 from database.firestore_retry import FIRESTORE_NO_RETRY
 
+logger = logging.getLogger(__name__)
 T = TypeVar('T')
 
 # A stored tool call keeps its input and output as text that can be cut anywhere, so it cannot be parsed.
@@ -55,7 +58,7 @@ def _block_containers(row):
 
 
 def _public_sources(row):
-    """More references to a conversation. The owner keeps these cards, so only a public read checks them."""
+    """More references to a conversation. The owner keeps these cards; a public read and a model's reuse check them."""
     for container in _block_containers(row):
         for block in container['content_blocks']:
             # Stored by the Mac app, which leaves memories_id empty.
@@ -104,6 +107,8 @@ def memory_conversation_ids(row):
     linked = _field(memory, 'memories_id')
     if isinstance(linked, (list, tuple)):
         yield from linked
+    # Every cited conversation; memories_id stops at the cards a client shows.
+    yield from _field(memory, 'cited_conversation_ids') or ()
     for source in _field(memory, 'provenance') or ():
         if _field(source, 'kind') == 'conversation':
             yield _field(source, 'id')
@@ -154,6 +159,32 @@ def visible_records(uid: str, rows: list[T], *, client, budget=None, summaries: 
         return rows
     removed = deleted_ids(uid, ids, client=client, budget=budget)
     return [row for row, linked in zip(rows, refs) if linked.isdisjoint(removed)]
+
+
+def answer_sources(message) -> set[str]:
+    """Conversations a stored answer cites. The person's own messages are their own words."""
+    if message.get('sender') == 'human':
+        return set()
+    cited = chain(memory_conversation_ids(message), _public_sources(message))
+    return {key for key in cited if isinstance(key, str) and _names_a_document(key)}
+
+
+def reusable_messages(uid: str, messages: list[dict], *, client) -> list[dict]:
+    """Leave out answers that cite a deleted conversation when old chat feeds new text.
+
+    The chat itself keeps them. If the deletion records can't be read, every answer
+    that cites a conversation is left out.
+    """
+    refs = [answer_sources(message) for message in messages]
+    ids = set().union(*refs)
+    if not ids:
+        return messages
+    try:
+        removed = deleted_ids(uid, ids, client=client)
+    except ConversationMarkersUnavailable:
+        logger.warning('event=chat_answer_reuse outcome=deletion_state_unavailable')
+        removed = ids
+    return [message for message, cited in zip(messages, refs) if cited.isdisjoint(removed)]
 
 
 class SourceRemoved(LookupError):

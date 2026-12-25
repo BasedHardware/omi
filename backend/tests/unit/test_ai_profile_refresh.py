@@ -80,6 +80,7 @@ def wired(monkeypatch):
     monkeypatch.setattr(refresh.redis_db, 'release_ai_profile_refresh_lock', lock.release)
     monkeypatch.setattr(refresh.redis_db, 'try_acquire_ai_profile_auto_cooldown', lock.cooldown)
     monkeypatch.setattr(refresh, 'generated_compute_allowed', lambda uid, feature: True)
+    monkeypatch.setattr(refresh, 'deletion_mark', lambda uid: None)
     monkeypatch.setattr(
         refresh,
         'collect_sources',
@@ -672,7 +673,7 @@ def test_independent_refresh_survives_a_cross_instance_cooldown(
         collected.append(sampled)
         return sources, (sampled,)
 
-    def write(uid, expected_text, profile, *, effect_source, conversation_inputs):
+    def write(uid, expected_text, profile, *, effect_source, conversation_inputs, deletion_mark):
         attempts.append(effect_source)
         assert conversation_inputs == (collected[len(attempts) - 1],)
         if effect_source is not None:

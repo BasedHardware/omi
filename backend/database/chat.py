@@ -1,4 +1,4 @@
-from database.conversation_sources import SourceRemoved as SourceRemoved, filter_chat_sources
+from database.conversation_sources import SourceRemoved as SourceRemoved, filter_chat_sources, reusable_messages
 from database.chat_history_window import (
     cache_aligned_history_limit as cache_aligned_history_limit,
 )
@@ -321,7 +321,7 @@ def add_summary_message(text: str, uid: str) -> Message:
 
 @prepare_for_read(decrypt_func=_prepare_message_for_read)
 def get_app_messages(
-    uid: str, app_id: str, limit: int = 20, include_conversations: bool = False
+    uid: str, app_id: str, limit: int = 20, include_conversations: bool = False, for_answer: bool = False
 ) -> List[Dict[str, Any]]:
     """Return an app's newest visible messages, up to ``limit``.
 
@@ -383,6 +383,8 @@ def get_app_messages(
         if len(documents) < batch_limit:
             break
 
+    if for_answer:
+        return reusable_messages(uid, messages, client=db)
     conversations_id = filter_chat_sources(uid, messages, client=db)
     if not include_conversations:
         return messages
@@ -416,6 +418,7 @@ def get_messages(
     include_conversations: bool = False,
     app_id: Optional[str] = None,
     chat_session_id: Optional[str] = None,
+    for_answer: bool = False,
 ) -> List[Dict[str, Any]]:
     """Return a visible chat page with offset counted only in visible rows.
 
@@ -426,6 +429,9 @@ def get_messages(
     spirit as ``get_messages_reconcile_page``) until ``offset`` visible rows are
     skipped and ``limit`` visible rows are collected. Automatic rows do not
     consume that budget; a finite automatic prefix cannot masquerade as EOF.
+
+    ``for_answer`` is for text a model reads, not for a chat screen: answers that cite
+    a deleted conversation are left out, so the page can be shorter than ``limit``.
     """
     logger.info(f'get_messages {uid} {limit} {offset} {app_id} {include_conversations}')
     user_ref = db.collection('users').document(uid)
@@ -490,6 +496,8 @@ def get_messages(
         if len(documents) < batch_limit:
             break
 
+    if for_answer:
+        return reusable_messages(uid, messages, client=db)
     conversations_id = filter_chat_sources(uid, messages, client=db)
     if not include_conversations:
         return messages

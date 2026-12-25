@@ -20,6 +20,8 @@ from database.chat_context_reads import get_recent_activity
 from utils.executors import db_executor, get_executor_metrics, run_blocking
 from utils.messaging import context
 
+STORED = {'summary': 'Stored continuity', 'sources': ['kept'], 'sources_at': '2026-10-16T00:00:00+00:00'}
+
 
 @pytest.fixture
 def sdk(monkeypatch):
@@ -67,8 +69,9 @@ def sdk(monkeypatch):
 
     api = MagicMock()
     api.batch_get_documents.side_effect = batch_get
+    api.run_query.side_effect = lambda **kwargs: iter(())  # No deletion since the summary.
     monkeypatch.setattr(client, '_firestore_api_internal', api)
-    monkeypatch.setattr(snapshots.encryption, 'decrypt', lambda *args: json.dumps({'summary': 'Stored continuity'}))
+    monkeypatch.setattr(snapshots.encryption, 'decrypt', lambda *args: json.dumps(STORED))
     messaging = SimpleNamespace(db=client, user=lambda uid: client.collection('users').document(uid))
     yield SimpleNamespace(
         client=client, store=ChatContextStore(messaging=messaging), rows=rows, created=created, epoch=epoch, calls=calls
