@@ -557,17 +557,22 @@ def test_created_webhook_is_sent_during_processing_without_an_observer(monkeypat
     assert delivered == [("uid", result)]
 
 
-def test_created_webhook_observer_holds_the_webhook_until_the_caller_sends_it(monkeypatch):
-    """A merge can still delete its target after processing: a transfer conflict rolls
-    it back. Its created webhook must wait for the caller instead of going out here."""
+def test_a_merge_holds_its_tasks_goals_and_webhook_until_the_record_is_permanent(monkeypatch):
+    """A merge can still delete its target after processing: a failed step or a transfer conflict
+    rolls it back. Nothing that outlives the record may start before the caller says it stays."""
     held: list = []
 
-    result, delivered = _run_merge_created_webhook_flow(monkeypatch, created_webhook_observer=held.append)
+    result, delivered = _run_merge_created_webhook_flow(monkeypatch, when_permanent=held.append)
 
+    save_tasks, count_goals = process_conversation._save_action_items, process_conversation.update_goal_progress
     assert delivered == []
-    assert len(held) == 1, "exactly one created-webhook send must be handed to the caller"
-    held[0]()
+    save_tasks.assert_not_called()
+    count_goals.assert_not_called()
+    for start in held:
+        start()
     assert delivered == [("uid", result)]
+    save_tasks.assert_called_once()
+    count_goals.assert_called_once()
 
 
 def _explicit_selection_flow_conversation():

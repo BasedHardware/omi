@@ -194,9 +194,9 @@ class TestExtractionSeamFanOut:
         # projections remain independent postprocess destinations.
         assert "_extract_memories(uid, conversation, **live_kwargs)" in source
         assert "submit_with_context(postprocess_executor, _extract_memories" not in source
-        assert "submit_with_context(postprocess_executor, _save_action_items" in source
+        assert "submit_when_permanent(_save_action_items" in source
         assert "_save_action_items(uid, conversation, people, trigger, automatic_retry=automatic_retry)" in source
-        assert "submit_with_context(postprocess_executor, update_goal_progress" in source
+        assert "submit_when_permanent(update_goal_progress" in source
 
     def test_fan_out_invokes_memory_action_item_and_goal_paths_separately(self):
         """Functional: mocked postprocess submits must hit three different callables."""

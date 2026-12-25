@@ -18,6 +18,7 @@ import os
 import time
 import json
 from contextlib import AbstractContextManager, nullcontext, suppress
+from contextvars import copy_context
 import re
 import sys
 import uuid
@@ -3007,7 +3008,7 @@ def _process_conversation_steps(
     capture_group_refresh_fence: tuple[str, int, str] | None = None,
     recovery_transcript_decoded: bool = True,
     prior_relevance_decision: Mapping[str, Any] | None = None,
-    created_webhook_observer: Callable[[Callable[[], None]], None] | None = None,
+    when_permanent: Callable[[Callable[[], None]], None] | None = None,
     first_party_only: bool = False,
     automatic_retry: bool = False,
     derived_effects_transcript_sha256: str | None = None,
@@ -3544,6 +3545,14 @@ def _process_conversation_steps(
     live_kwargs = effect_kwargs or {'effect_source': UndeletedConversation(conversation.id)}
     # User reprocess preserves template results on failure.
 
+    def submit_when_permanent(effect: Callable[..., Any], *args: Any, **kwargs: Any) -> None:
+        """Start it now, or hand it to a caller that can still roll this record back (a merge target)."""
+        if when_permanent is None:
+            submit_with_context(postprocess_executor, effect, *args, **kwargs)
+        else:
+            context = copy_context()  # The caller starts it after this run's scopes have closed.
+            when_permanent(lambda: context.run(submit_with_context, postprocess_executor, effect, *args, **kwargs))
+
     def derived_effects_steps() -> Steps[None]:
         # Nothing rebuilds these effects, so an unreadable marker must not raise or return here. What leaves the
         # account (reminders, task export, the created webhook) has its own look right before it is sent.
@@ -3712,9 +3721,9 @@ def _process_conversation_steps(
                 if payload.get(finalization_tasks.PENDING_JOB):
                     _save_action_items(uid, conversation, people, trigger, finalization_job_id=finalization_fence[0])
             else:
-                submit_with_context(postprocess_executor, _save_action_items, uid, conversation, people, trigger)
+                submit_when_permanent(_save_action_items, uid, conversation, people, trigger)
             if not (template_only or app_failed):
-                submit_with_context(postprocess_executor, update_goal_progress, uid, conversation, **live_kwargs)
+                submit_when_permanent(update_goal_progress, uid, conversation, **live_kwargs)
             # Daily backend-owned AI profile refresh: no-op unless stale, bounded per process.
             ai_profile_refresh.schedule_refresh(uid, **effect_kwargs)
         yield
@@ -3750,12 +3759,7 @@ def _process_conversation_steps(
             def _run_webhook():
                 asyncio.run(conversation_created_webhook(uid, conversation))
 
-            if created_webhook_observer is None:
-                submit_with_context(postprocess_executor, _run_webhook)
-            else:
-                # The caller can still roll this record back (a merge target);
-                # it sends the webhook only once the record is permanent.
-                created_webhook_observer(lambda: submit_with_context(postprocess_executor, _run_webhook))
+            submit_when_permanent(_run_webhook)
 
     if defer_derived_effects:
         if derived_effects_observer is not None:

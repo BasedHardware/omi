@@ -207,8 +207,15 @@
       "path": "utils/conversations/process_conversation.py",
       "function": "_process_conversation_steps.derived_effects_steps",
       "kind": "submit_with_context",
-      "count": 5,
-      "why": "pre-existing; unreviewed; durability risk: structured vector, action items, goal progress and created webhook are fire-and-forget on postprocess_executor; the created webhook is submitted from one of two mutually exclusive sites (directly, or by the merge via created_webhook_observer once it can no longer roll back, #22415), so still at most once per run"
+      "count": 1,
+      "why": "pre-existing; unreviewed; durability risk: the structured vector is fire-and-forget on postprocess_executor"
+    },
+    {
+      "path": "utils/conversations/process_conversation.py",
+      "function": "_process_conversation_steps.submit_when_permanent",
+      "kind": "submit_with_context",
+      "count": 1,
+      "why": "The existing action items, goal progress and created webhook submissions moved behind one helper; durability risk unchanged: fire-and-forget on postprocess_executor. A merge starts them itself once it can no longer roll back (#22415), so each still runs at most once per run"
     },
     {
       "path": "utils/conversations/process_conversation.py",

@@ -475,8 +475,8 @@ def perform_merge_async(
             conversations_db.store_conversation_photos(uid, new_conversation_id, new_conversation.photos)
 
         # 8. Process conversation to generate title, summary, action items, memories, etc.
-        # Its created webhook is held until a failure can no longer roll the record back.
-        created_webhook_sends: List[Callable[[], None]] = []
+        # Its tasks, goal progress and created webhook are held until a failure can no longer roll the record back.
+        held_effects: List[Callable[[], None]] = []
         if reprocess or new_conversation.manual_end:
             # A failure here raises: the rollback removes this record and gives the sources back.
             making_summary = True
@@ -486,7 +486,7 @@ def perform_merge_async(
                     new_conversation.language or "en",
                     new_conversation,
                     trigger=ProcessingTrigger.MERGE,
-                    created_webhook_observer=created_webhook_sends.append,
+                    when_permanent=held_effects.append,
                 )
             making_summary = False
         else:
@@ -514,11 +514,11 @@ def perform_merge_async(
 
         # transfer() returns only once committed, so failure handling now keeps the merged
         # record; had it raised, the rollback would have deleted it. Announce it only now.
-        for send_created_webhook in created_webhook_sends:
+        for start_effect in held_effects:
             try:
-                send_created_webhook()
+                start_effect()
             except Exception as e:
-                logger.error(f"Error sending created webhook for merged conversation {new_conversation_id}: {e}")
+                logger.error(f"Error starting a held effect for merged conversation {new_conversation_id}: {e}")
 
         # 9. Delete ALL source conversations and their related data.
         # One history pass for the whole merge: the per-source scan would
