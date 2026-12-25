@@ -53,24 +53,24 @@ def delete_voice_samples_taught_from(
     """Forget every person's sample cut from these conversations: its audio, its words and its voiceprint.
 
     ``conversation_ids`` go with this delete. ``merge_sources`` were merged by hand into the deleted one and
-    ``merge_ancestors`` are all that those had absorbed. A merge takes its sources over together, so while one
-    can still come back, all of them can, each with its ancestors, and their samples stay.
+    ``merge_ancestors`` are all that those had absorbed. While a merge is running its sources can still come
+    back, so a sample cut from such a source stays, and so does every ancestor's.
 
     A sample is the deleted speech itself, and the app plays it. Samples from other conversations stay.
     """
     own_ids, merge_sources = dict.fromkeys(conversation_ids), list(merge_sources)
     merged_ids = [i for i in dict.fromkeys([*merge_sources, *merge_ancestors]) if i not in own_ids]
     client = get_firestore_client()
-    unfinished = None
+    coming_back: Optional[set[str]] = None
     for person in list_people(client, uid, include_dismissed=True):
         for conversation_id in (*own_ids, *merged_ids):
             segment_ids = teaching_segment_ids_for_deleted_sample(person, conversation_id)
             if not segment_ids:
                 continue
             if conversation_id not in own_ids:
-                if unfinished is None:
-                    unfinished = any(_keeps_its_own_row(client, uid, source_id) for source_id in merge_sources)
-                if unfinished:
+                if coming_back is None:
+                    coming_back = {i for i in merge_sources if _keeps_its_own_row(client, uid, i)}
+                if conversation_id in coming_back or (coming_back and conversation_id not in merge_sources):
                     continue
             paths = person.get('speech_samples') or []
             if person.get(POOL_KEY) is not None:

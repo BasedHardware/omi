@@ -312,6 +312,26 @@ def test_deleting_a_merge_of_a_merge_reaches_the_first_conversation(taught, buck
     assert not bucket.files
 
 
+def test_a_third_merge_still_names_the_first_conversation(monkeypatch):
+    first = _merged(monkeypatch, [_source(SOURCE, 5), _source('b', 4)])
+    second = _merged(monkeypatch, [first, _source('c', 3)])
+    third = _merged(monkeypatch, [second, _source('d', 2)])
+    assert {SOURCE, 'b', first['id'], 'c', second['id'], 'd'} == set(
+        third['external_data']['merge_metadata']['ancestor_conversation_ids']
+    )
+
+
+def test_a_source_that_is_gone_loses_its_voices_while_another_can_come_back(taught, bucket):
+    rows = taught.store.rows
+    del rows[taught.conversation_path]
+    rows[(*taught.conversation_path[:-1], 'b')] = {'id': 'b', 'status': 'merging'}
+    kept = add_person(taught, 'kept', ('b', 'b.wav'))
+    before = deepcopy(rows[kept])
+    delete_voice_samples_taught_from(UID, ['merged'], merge_sources=[SOURCE, 'b'], merge_ancestors=[SOURCE, 'b'])
+    assert_forgotten(taught, taught.person_path)
+    assert rows[kept] == before
+
+
 def test_the_stored_ancestry_is_bounded(monkeypatch):
     donors = [f'donor-{number}' for number in range(2000)]
     merged = _merged(monkeypatch, [_source('a', 2, sync_merged_from=donors), _source('b', 1)])
