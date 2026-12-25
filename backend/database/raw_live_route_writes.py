@@ -3,6 +3,7 @@
 from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 
+from config.record_wal_storage import raw_live_regional_bucket
 from database._client import get_firestore_client
 from database.conversation_tombstones import COLLECTION as TOMBSTONES
 from database.legal_holds import DestructiveGateTakeover, audio_purge_authority, external_write_fence
@@ -25,6 +26,9 @@ def reserve(uid, cid, path, choose_bucket):
                     raise ValueError('raw-live reservation protection changed')
                 return prior
             row = {'conversation_id': cid, 'bucket': choose_bucket(), 'path': path}
+            # Private reservations never publish. Their Listen writer token tracks the hold.
+            if row['bucket'] == raw_live_regional_bucket():
+                row['pending_for'] = cid
             tx.create(ref, row)
             return row
 
@@ -52,7 +56,7 @@ def publish(uid, cid, receipt):
                 if prior != receipt:
                     raise ValueError('raw-live custody receipt changed')
                 return
-            tx.update(ref, {'published_for': cid, 'receipt': receipt})
+            tx.update(ref, {'published_for': cid, 'receipt': receipt, 'pending_for': firestore.DELETE_FIELD})
 
     commit(client.transaction())
 

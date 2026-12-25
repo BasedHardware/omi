@@ -2,6 +2,20 @@
   "unreleased": [],
   "releases": [
     {
+      "version": "0.12.599",
+      "date": "2026-12-25",
+      "changes": [
+        "Corrected the message shown before a memory is made public"
+      ]
+    },
+    {
+      "version": "0.12.598",
+      "date": "2026-12-25",
+      "changes": [
+        "Bug fixes and improvements"
+      ]
+    },
+    {
       "version": "0.12.597",
       "date": "2026-12-24",
       "changes": [

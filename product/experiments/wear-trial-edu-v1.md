@@ -1,5 +1,7 @@
 # Trial education sequence (`wear-trial-edu-v1`)
 
+**Closed 2026-12-25 by Nik: successful, goes to everyone.** Numbers are in the [ended tests](README.md#ended-tests); the text below is the plan as registered.
+
 Nik asked for this on 2026-12-17: every new trial owner gets a sequence of pushes and emails that
 teaches the product, always on. This file covers the push half. Omi Support owns the emails and
 uses the same arm rule, so the holdout gets neither channel.

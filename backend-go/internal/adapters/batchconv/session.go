@@ -160,6 +160,9 @@ func (s SessionWriter) createSessionPlaceholder(tx *docstore.Tx, path string, us
 		"transcript_segments": []any{}, "is_locked": row.Metadata.Locked || truthy(original["is_locked"]),
 		"client_device_id": row.Metadata.ClientDeviceID, "language": row.Metadata.Language,
 		"client_platform": nil, "geolocation": nil,
+		// ownerPolicy above refuses an owner whose cloud sync is off. Without this field Python reads the
+		// recording as off and never listens for whose voice it holds.
+		"private_cloud_sync_enabled": true,
 	}
 	if row.Metadata.ClientPlatform != "" {
 		fields["client_platform"] = row.Metadata.ClientPlatform
@@ -383,6 +386,7 @@ func (s SessionWriter) sessionFields(row session.Session, spans []rules.SessionS
 	switch {
 	case stored["recording"] != true:
 		completeFirstText(fields, row, stored, s.Clock.Now())
+		rules.RearmSummary(stored, fields, s.Clock.Now())
 	case len(segments) > 0 || row.Live:
 		rules.PublishSessionV3(fields, stored, !row.Live, s.Clock.Now())
 	}

@@ -1,4 +1,8 @@
 {
+  "backend/scripts/repair_live_archive.py:user_conversations": {
+    "policy": "operator",
+    "reason": "Private job list scoped to the source recording and its claimed cards."
+  },
   "backend/database/action_item_refresh.py:collection": {
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
@@ -190,6 +194,10 @@
   "backend/database/lifecycle_metrics_queries.py:collection_group": {
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
+  },
+  "backend/database/listen_audio_writers.py:collection": {
+    "policy": "storage",
+    "reason": "Listen registration and settlement read the owner-scoped capture by ID to serialize custody metadata with manual merge. No content is projected to a client."
   },
   "backend/database/listen_batch_reconnect.py:collection": {
     "policy": "both",
@@ -1214,5 +1222,9 @@
   "backend/utils/conversations/merge_conversations.py:get_conversation_raw_snapshot": {
     "policy": "both",
     "reason": "Merge custody: reads only the Go session binding, scoped to the owner, to decide whether a merged source keeps its redirect. Never returned on product reads."
+  },
+  "backend/database/conversation_sources.py:collection": {
+    "policy": "both",
+    "reason": "Owner-scoped by-id read of only the deletion and merge fields of the conversations behind a publicly shared chat. Any row, recording or product card, can be the source, and a missing or deleted one closes the link."
   }
 }

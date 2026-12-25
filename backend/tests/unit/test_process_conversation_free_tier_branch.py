@@ -40,6 +40,7 @@ from models.structured import Structured
 from models.transcript_segment import TranscriptSegment
 
 from testing.import_isolation import AutoMockModule, load_module_fresh, package_submodule_stubs, stub_modules
+from tests.unit.memory_import_isolation import make_database_client_stub
 
 import utils.managed_compute as managed_compute
 
@@ -59,16 +60,14 @@ def _build_fakes() -> dict[str, ModuleType]:
 
     refresh = ModuleType('utils.conversations.action_item_refresh')
     refresh.preserve = lambda *a, **k: False
+    refresh.count_left_alone = lambda *a, **k: None
     add('utils.conversations.action_item_refresh', refresh)
 
     database_pkg = ModuleType('database')
     database_pkg.__path__ = [str(_BACKEND / 'database')]  # type: ignore[attr-defined]
     add('database', database_pkg)
 
-    client_mod = ModuleType('database._client')
-    client_mod.db = MagicMock(name='db')
-    client_mod.get_firestore_client = lambda: client_mod.db
-    client_mod.get_data_plane_firestore_client = lambda: client_mod.db
+    client_mod = make_database_client_stub()
     client_mod.document_id_from_seed = lambda seed: 'seed-id'
     client_mod.run_transactional = MagicMock()
     add('database._client', client_mod)
