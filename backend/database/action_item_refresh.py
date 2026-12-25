@@ -232,26 +232,34 @@ def stage_rewrite(space_tx: Any, user: Any, snapshot: Any, items: list[dict], pa
 
     The caller has written nothing yet. One query inside the transaction decides what each task is now,
     so it also sees a task finished, typed or moved elsewhere while the notes were being written.
+    A conversation deleted or discarded meanwhile gets nothing. One the person is restoring is still marked
+    discarded here, with ``sync_relevance_user_kept``. Tasks and a receipt of an earlier account generation
+    are not compared with anything, and those tasks stay.
     """
     tasks, conversation = space_tx.action_items, typed_doc(snapshot)
+    discarded = conversation.get('discarded') and not conversation.get('sync_relevance_user_kept')
+    if not snapshot.exists or conversation.get('deleted') or discarded:
+        return Rewrite()
     patch, result = dict(patch or {}), Rewrite()
     if items:
         generation = int(tasks.read_control().get('account_generation', 0))
         query = user.collection('action_items').where(filter=FieldFilter('conversation_id', '==', snapshot.id))
         found = list(query.limit(LIMIT + 1).stream(transaction=space_tx.transaction))
         rows = {row.id: typed_doc(row) for row in found}
+        rows = {task_id: row for task_id, row in rows.items() if row.get('account_generation', 0) == generation}
         prior = conversation.get(RECEIPT) or {}
-        if prior.get('full') or (rows and max(len(rows), len(items)) > LIMIT):
+        prior = prior if prior.get('generation') == generation else {}
+        if prior.get('full') or len(found) > LIMIT or (rows and len(items) > LIMIT):
             receipt = {'keys': {}, **prior, 'generation': generation, 'full': True}
             result = Rewrite(kept=len(rows))
         else:
             untouched = {
                 row.id
                 for row in found
-                if row.create_time == row.update_time
+                if row.id in rows
+                and row.create_time == row.update_time
                 and rows[row.id].get('source') == 'conversation'
                 and not rows[row.id].get('completed')
-                and rows[row.id].get('account_generation', 0) == generation
             }
             ledger, creates, stay, removed = policy.rewrite(rows, untouched, items, prior)
             created = {uuid.uuid4().hex: item for item in creates}
@@ -271,7 +279,7 @@ def stage_rewrite(space_tx: Any, user: Any, snapshot: Any, items: list[dict], pa
             )
         if receipt != prior and (receipt['keys'] or receipt.get('full')):
             patch[RECEIPT] = receipt
-    if patch and snapshot.exists:
+    if patch:
         space_tx.transaction.update(snapshot.reference, patch)
     return result
 
@@ -283,7 +291,8 @@ def replace(uid: str, conversation_id: str, items: list[dict], *, firestore_clie
     ref = user.collection('conversations').document(conversation_id)
 
     def write(space_tx):
-        snapshot = ref.get(field_paths=[RECEIPT, 'structured.action_items'], transaction=space_tx.transaction)
+        fields = [RECEIPT, 'structured.action_items', 'deleted', 'discarded', 'sync_relevance_user_kept']
+        snapshot = ref.get(field_paths=fields, transaction=space_tx.transaction)
         return stage_rewrite(space_tx, user, snapshot, items)
 
     store = FirestoreSpaceStore(uid, firestore_client=client)

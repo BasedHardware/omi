@@ -83,22 +83,57 @@ def rewrite(
 
 
 def follow_person(lines: list, ledger: dict[str, list[str]], rows: dict[str, dict]) -> list:
-    """The task list inside new notes, with finished, reworded and deleted tasks as the person left them."""
-    followed = []
-    for line in lines:
-        text = line.get('description') if isinstance(line, dict) else line
-        task_ids = ledger.get(key(text))
-        row = next((rows[i] for i in task_ids or () if i in rows and not rows[i].get('deleted')), None)
-        if task_ids and row is None:
+    """The task list inside new notes, with each line as the person left its task.
+
+    A line that names its task shows that one. Any other takes one task known by its words, each task once,
+    the closest first: the same words now, then the same due time, then the same completion. A line whose
+    tasks are all taken, deleted, cancelled or superseded is left out. Ids alone are no reason to rewrite
+    the list, because a changed list makes the next notes run pay for the same notes again.
+    """
+    hidden = ('cancelled', 'superseded')
+    shown = {i: row for i, row in rows.items() if not row.get('deleted') and row.get('status') not in hidden}
+    known = set(rows).union(*ledger.values())
+    items = [line if isinstance(line, dict) else {'description': line} for line in lines]
+    named = [item.get('target_task_id') in known for item in items]
+    options = [
+        [item['target_task_id']] if name else ledger.get(key(item.get('description')), [])
+        for item, name in zip(items, named)
+    ]
+
+    def distance(pair: tuple[int, str]) -> tuple[bool, ...]:
+        item, row = items[pair[0]], shown[pair[1]]
+        return (
+            not named[pair[0]],
+            key(row.get('description')) != key(item.get('description')),
+            row.get('due_at') != item.get('due_at'),
+            bool(row.get('completed')) != bool(item.get('completed')),
+        )
+
+    chosen: dict[int, str] = {}
+    for n, task_id in sorted(((n, i) for n, ids in enumerate(options) for i in ids if i in shown), key=distance):
+        if n not in chosen and task_id not in chosen.values():
+            chosen[n] = task_id
+    followed, changed = [], False
+    for n, line in enumerate(lines):
+        if n not in chosen:
+            if options[n]:
+                changed = True
+            else:
+                followed.append(line)
             continue
-        if row and isinstance(line, dict):
-            done = bool(row.get('completed'))
-            if key(row.get('description')) != key(text):
-                line = {**line, 'description': row['description']}
-            if bool(line.get('completed')) != done:
-                line = {**line, 'completed': done, 'completed_at': row.get('completed_at')}
-        followed.append(line)
-    return followed
+        if not isinstance(line, dict):
+            followed.append(line)
+            continue
+        row, patch = shown[chosen[n]], {}
+        if key(row.get('description')) != key(line.get('description')):
+            patch['description'] = row['description']
+        if bool(row.get('completed')) != bool(line.get('completed')):
+            patch.update(completed=bool(row.get('completed')), completed_at=row.get('completed_at'))
+        if row.get('due_at') != line.get('due_at'):
+            patch.update(due_at=row.get('due_at'), due=row.get('due'))
+        changed = changed or bool(patch)
+        followed.append({**line, **patch, 'target_task_id': chosen[n]})
+    return followed if changed else lines
 
 
 def protected_donor(row: dict, aliases: list[str]) -> bool:

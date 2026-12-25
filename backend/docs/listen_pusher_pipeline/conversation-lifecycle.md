@@ -567,7 +567,10 @@ leaves either the old tasks or the new ones, and of two workers the second sees 
 - **Tasks linked to an outside app always stay.** That app may hold changes Omi has not read yet. New items are delivered.
 - **The receipt is joined, never replaced.** When it would pass 200 identities or 400 ids, or a conversation with tasks passes
   200 rows, it is marked `full`: later notes, refreshes included, then leave that conversation's tasks alone.
-- **The notes' `structured.action_items` follow the person:** done and reworded tasks show so, deleted ones are left out.
+- **The notes' `structured.action_items` follow the person:** done, reworded and redated tasks show so; deleted, cancelled and
+  superseded ones are left out. A line is matched by `target_task_id`, else to one task by words, due time and completion.
+- **A deleted or discarded conversation gets no tasks**, except one being restored (`sync_relevance_user_kept`).
+- **Tasks and receipts of an earlier account generation stay as they are and block nothing.**
 
 With prior rows, delivery is queued only after the task vectors are written; a retry delivers again what is still untouched.
 With N rows, S of them staying and A new, a rewrite reads the conversation, the control document (twice when A > 0), N rows and

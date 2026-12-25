@@ -305,6 +305,62 @@ def test_a_deleted_task_stays_deleted_when_there_are_too_many_to_remember(person
     assert person.rows() == before
 
 
+@pytest.mark.parametrize('trigger', [REPROCESS, 'second finish'])
+@pytest.mark.parametrize('gone', ['removed', 'deleted', 'discarded'])
+def test_a_conversation_deleted_while_its_notes_were_being_written_gets_no_tasks(person, monkeypatch, gone, trigger):
+    person.notes('Send the quote')
+    before = person.rows()
+    remove = {
+        'removed': person.ref.delete,
+        'deleted': lambda: person.ref.update({'deleted': True}),
+        'discarded': lambda: person.ref.update({'discarded': True, 'sync_relevance_user_kept': False}),
+    }
+    _before_the_commit(monkeypatch, remove[gone])
+    person.notes('Buy paint', trigger=trigger)
+    assert person.rows() == before
+
+
+def test_a_discarded_conversation_being_restored_gets_its_tasks(person):
+    person.ref.set({'discarded': True, 'sync_relevance_user_kept': True})  # Hidden until the restore finishes.
+    person.notes('Buy paint')
+    assert person.said() == ['Buy paint']
+
+
+def test_tasks_with_the_same_words_each_show_their_own_state(person):
+    monday, friday, sunday = (NOW + timedelta(days=days) for days in (1, 5, 7))
+    twice = [('Buy paint', monday), ('Buy paint', friday)]
+    person.notes(*twice, 'Call the plumber', 'Send the quote')
+    ids = {row['due_at']: i for i, row in person.rows().items()}
+    assert action_items.update_action_item(person.uid, ids[friday], {'completed': True})
+    person.edit('Call the plumber', due_at=sunday)
+    person.edit('Send the quote', status='cancelled')
+    conversation = person.notes(*reversed(twice), 'Call the plumber', 'Send the quote')
+    listed = person.ref.get().to_dict()['structured']['action_items']
+    assert [(i['description'], i['due_at'], i['completed'], i['target_task_id']) for i in listed] == [
+        ('Buy paint', friday, True, ids[friday]),
+        ('Buy paint', monday, False, ids[monday]),
+        ('Call the plumber', sunday, False, person.task('Call the plumber')),
+    ]
+    assert [item.model_dump() for item in conversation.structured.action_items] == listed
+
+
+@pytest.mark.parametrize('trigger', [REPROCESS, 'second finish'])
+@pytest.mark.parametrize('left', ['task', 'full receipt'])
+def test_a_task_from_before_an_account_reset_does_not_block_a_new_one(person, left, trigger):
+    person.notes('Buy paint', trigger='second finish')
+    person.edit('Buy paint', completed=True)
+    if left == 'full receipt':
+        person.ref.update({'action_item_refresh.full': True})
+    old = person.rows()
+    person.user.collection('task_intelligence_control').document('state').set({'account_generation': 1})
+    for _ in range(2):
+        person.notes('Buy paint', trigger=trigger)
+        rows = person.rows()
+        assert {i: rows.pop(i, None) for i in old} == old
+        assert [(row['description'], row['account_generation']) for row in rows.values()] == [('Buy paint', 1)]
+        assert person.listed() == [('Buy paint', False)]
+
+
 def test_notes_without_tasks_leave_the_tasks_and_no_receipt(person):
     person.notes(trigger='second finish')
     assert 'action_item_refresh' not in person.ref.get().to_dict()
