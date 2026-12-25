@@ -105,6 +105,13 @@ extension _ConversationHomeFetch on ConversationProvider {
     };
   }
 
+  /// The newest page, or a failed read when the server's time ran out before its first row. Such an
+  /// answer says nothing about the list. Taken as a page, it shows an empty Home and ends paging.
+  /// As a 503 it keeps the rows on screen and is read again.
+  _HomePage _newestPage(_HomePage page) => page.truncated && page.storageCount == 0 && page.items.isEmpty
+      ? _packTypedConversationList(const ApiFailure(ApiProblem(ApiProblemKind.server)))
+      : page;
+
   /// [since] bounds the read to rows created at or after it (the recent-rows refresh); the
   /// default reads the newest page.
   Future<_HomePage> _getConversationsFromServer({DateTime? since}) async {
@@ -126,7 +133,8 @@ extension _ConversationHomeFetch on ConversationProvider {
         folderId: selectedFolderId,
         starred: showStarredOnly ? true : null,
       );
-      return _packTypedConversationList(typed, storageCount: storageCount, page: page);
+      final read = _packTypedConversationList(typed, storageCount: storageCount, page: page);
+      return since == null ? _newestPage(read) : read;
     }
     final fetcher = _conversationListFetcher;
     if (fetcher != null) {
