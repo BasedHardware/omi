@@ -70,7 +70,9 @@ set `IOS_SUBMIT_DURING_PHASE` to the live version, its build and the candidate
 version, for example `1.0.621/1926>1.0.622`. Then dispatch `train` with
 `platform=ios` and `pin_ios=X.Y.Z/build` of the candidate, first with
 `dry_run=true`. The value lifts only the age hold (`IOS_PHASED_JUMP_HOURS`), only for that
-pair and only in a run with that pin, so scheduled runs never use it. A paused or
+pair and only in a run with that pin, so scheduled runs never use it. It needs
+`IOS_SUBMIT_IMMEDIATELY=false`, which keeps the 20 hours in TestFlight. With any other
+value, or none, it is ignored and the summary says so. A paused or
 unreadable rollout, unreadable or bad live health, a hidden paywall, unverified sampling
 and the beta soak still stop the run. The live rollout is left alone and the new
 version is submitted for `MANUAL` release. A malformed value is logged and ignored.

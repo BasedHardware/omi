@@ -1608,11 +1608,15 @@ def run_ios(
     jump_note = "phased release disabled"
     if PHASED_RELEASE and not urgent:
         # plan.submit is empty once a version is in review or approved, so this never reaches a release.
-        phased_action, jump_reason = ios_phased_release_action(
-            live_id,
-            submit_during_phase=scoped_pin is not None and plan is not None and plan.submit is not None
-            and ios_submit_during_phase(state.live_version, live_build, plan.submit.version),
+        during_phase = (
+            scoped_pin is not None and plan is not None and plan.submit is not None
+            and ios_submit_during_phase(state.live_version, live_build, plan.submit.version)
         )
+        # Any other value, or none, submits without the 20 hours in TestFlight.
+        soak_kept = os.environ.get("IOS_SUBMIT_IMMEDIATELY", "").strip().lower() == "false"
+        phased_action, jump_reason = ios_phased_release_action(live_id, submit_during_phase=during_phase and soak_kept)
+        if during_phase and not soak_kept:
+            jump_reason += "; IOS_SUBMIT_DURING_PHASE ignored because IOS_SUBMIT_IMMEDIATELY is not false"
         log(f"live phased rollout check: [{phased_action}] {jump_reason}")
         jump_note = jump_reason
         if phased_action == "pause":

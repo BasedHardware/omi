@@ -939,9 +939,13 @@ class RunIOSTests(unittest.TestCase):
             "_release_approved_version": store.release, "wait_for_version_state": Mock(), "run_ios_canary": Mock(),
             "check_ios_replacement": Mock(), **patches,
         }
-        with patch.dict(os.environ, environ), patch.multiple(train, **replaced), patch.object(
-            promote, "require_notes", return_value="- New thing"
-        ), patch.object(promote, "record_review_submission"), _APPROVED_BUILD, redirect_stdout(io.StringIO()) as output:
+        with patch.dict(os.environ, {k: v for k, v in environ.items() if v is not None}), patch.multiple(
+            train, **replaced
+        ), patch.object(promote, "require_notes", return_value="- New thing"), patch.object(
+            promote, "record_review_submission"
+        ), _APPROVED_BUILD, redirect_stdout(io.StringIO()) as output:
+            for name in [k for k, v in environ.items() if v is None]:
+                os.environ.pop(name, None)
             try:
                 summary = train.run_ios(
                     dry_run=dry_run, release_date="2026-10-06", scoped_daily=scoped, asc=asc or FakeASC(live_responses())
@@ -981,6 +985,22 @@ class RunIOSTests(unittest.TestCase):
         summary, _, calls = self._during_phase(ios_version_build_number=lambda _: None)
         self.assertIn("ios=hold", summary)
         self.assertEqual(calls, [])
+
+    def _assert_exception_ignored_without_the_soak(self, immediate):
+        for soaked in (True, False):
+            with self.subTest(soaked=soaked):
+                summary, _, calls = self._during_phase(
+                    env={"IOS_SUBMIT_IMMEDIATELY": immediate}, ios_build_beta_soak_ready=lambda _: (soaked, "2h")
+                )
+                self.assertIn("ios=hold (phased rollout is 30.0h old", summary)
+                self.assertIn("IOS_SUBMIT_DURING_PHASE ignored because IOS_SUBMIT_IMMEDIATELY is not false", summary)
+                self.assertEqual(calls, [])
+
+    def test_submission_exception_is_ignored_when_immediate_submission_is_unset(self):
+        self._assert_exception_ignored_without_the_soak(None)
+
+    def test_submission_exception_is_ignored_when_immediate_submission_is_true(self):
+        self._assert_exception_ignored_without_the_soak("true")
 
     def test_every_other_hold_survives_the_submission_exception(self):
         unreadable = Mock(side_effect=train.TrainError("phase lookup failed"))
