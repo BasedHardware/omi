@@ -161,6 +161,7 @@ jobs:
           fi
 
       - name: Validate desktop Calendar API key secret
+        if: vars.DESKTOP_CALENDAR_KEY_RETIRED != 'true'
         env:
           PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
         run: |
@@ -280,7 +281,7 @@ jobs:
             --subnet=${{ vars.CLOUD_RUN_VPC_SUBNET }}
             --vpc-egress=private-ranges-only
             --service-account=dev-backend-runtime@based-hardware-dev.iam.gserviceaccount.com
-            --remove-secrets=AGENT_ANTHROPIC_API_KEY,AGENT_GEMINI_API_KEY,DESKTOP_LEGACY_ANTHROPIC_KEY,/secrets/firebase/service-account.json
+            --remove-secrets=AGENT_ANTHROPIC_API_KEY,AGENT_GEMINI_API_KEY,DESKTOP_LEGACY_ANTHROPIC_KEY,/secrets/firebase/service-account.json${{ vars.DESKTOP_CALENDAR_KEY_RETIRED == 'true' && ',GOOGLE_CALENDAR_API_KEY' || '' }}
             --remove-env-vars=GOOGLE_APPLICATION_CREDENTIALS,SERVICE_ACCOUNT_JSON,FIREBASE_AUTH_CREDENTIALS_PATH,OMI_DESKTOP_RELEASE_TAG,OMI_DESKTOP_RELEASE_SHA,OMI_DESKTOP_RELEASE_CHANNEL,AGENT_VM_TRUSTED_HEALTH_CHANNEL,AGENT_GCS_BUCKET,GCE_SERVICE_ACCOUNT,GCE_RUNTIME_SERVICE_ACCOUNT,GCE_PROJECT_ID,AGENT_VM_BOOT_IMAGE,AGENT_VM_STARTUP_URI,AGENT_VM_RELEASE_ID,AGENT_VM_IMAGE_DIGEST,AGENT_VM_STARTUP_SHA256,AGENT_VM_STOP_AUDIENCE,AGENT_VM_PROVISIONING_ENABLED
           env_vars: |
             STT_CAP_DISPATCH_ENFORCEMENT=false
@@ -333,7 +334,7 @@ jobs:
             REDIS_DB_PORT=REDIS_DB_PORT:latest
             PINECONE_HOST=PINECONE_HOST:latest
             ANTHROPIC_API_KEY=DESKTOP_ANTHROPIC_API_KEY:latest
-            GOOGLE_CALENDAR_API_KEY=DESKTOP_GOOGLE_CALENDAR_API_KEY:latest
+            ${{ vars.DESKTOP_CALENDAR_KEY_RETIRED != 'true' && 'GOOGLE_CALENDAR_API_KEY=DESKTOP_GOOGLE_CALENDAR_API_KEY:latest' || '' }}
             OMI_LLM_GATEWAY_SERVICE_TOKEN=OMI_LLM_GATEWAY_SERVICE_TOKEN:latest
             METRICS_SECRET=METRICS_SECRET:latest
             POSTHOG_PROJECT_API_KEY=POSTHOG_PROJECT_API_KEY:latest
@@ -698,6 +699,7 @@ jobs:
 
       - name: Read serving API-key field
         env:
+          CALENDAR_KEY_RETIRED: ${{ vars.DESKTOP_CALENDAR_KEY_RETIRED }}
           BASE_URL: ${{ env.DEVELOPMENT_DESKTOP_BACKEND_URL }}
         run: |
           set -euo pipefail
@@ -734,6 +736,8 @@ jobs:
           token = ""
 
           present = "unknown"
+          calendar_expected = os.environ.get("CALENDAR_KEY_RETIRED", "").lower() != "true"
+          calendar_matches = False
           if status is not None and 200 <= status < 300:
               try:
                   payload = json.loads(body)
@@ -742,11 +746,13 @@ jobs:
               else:
                   if isinstance(payload, dict):
                       present = str("anthropic_api_key" in payload).lower()
+                      calendar_matches = ("google_calendar_api_key" in payload) == calendar_expected
                       payload.clear()
 
           print(f"http_status={status if status is not None else 'unavailable'}")
           print(f"anthropic_api_key_present={present}")
-          if status is None or not 200 <= status < 300 or present != "false":
+          print(f"calendar_compatibility_matches={calendar_matches}")
+          if status is None or not 200 <= status < 300 or present != "false" or not calendar_matches:
               sys.exit(1)
           PY
 

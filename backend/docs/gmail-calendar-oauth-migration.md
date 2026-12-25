@@ -1,6 +1,10 @@
 # Gmail + Calendar: cookie-scraping → Google OAuth (migration plan)
 
-Status: **planned** · Scope: desktop onboarding "connect your context" import.
+Status: **historical proposal** · Scope: desktop onboarding "connect your context" import.
+
+The [Calendar rollout](google-calendar-selection.md#mac-consent-and-compatibility-rollout)
+supersedes the Calendar phases and fallback below. Calendar reads require OAuth.
+The Gmail path is unchanged.
 
 Ponytail note: this plan is deliberately reuse-first. It builds almost nothing new —
 it wires the desktop to OAuth infra the backend already ships. Sections marked

@@ -6,12 +6,11 @@ Issue: #20195. This is separate from Google OAuth approval/configuration #12354.
 
 `GET/PUT /v1/calendar/google/calendars` owns calendar discovery and explicit read
 selection. Google CalendarList is paginated with `minAccessRole=reader`, including
-hidden readable calendars; free/busy-only and deleted entries are excluded. The
-already requested `calendar` OAuth scope covers this call; no scope is widened.
-Narrowing Calendar to `calendar.events.readonly` plus
-`calendar.calendarlist.readonly` (added by explicit incremental consent) belongs
-to the dedicated Calendar project/client work, not this change; until then this
-selection rides the consent bundle users already granted.
+hidden readable calendars. Free/busy-only and deleted entries are excluded.
+Existing Google grants with the full Calendar scope still work. New macOS
+imports request only `calendar.events.readonly` and
+`calendar.calendarlist.readonly`. The second permission powers this picker.
+This consent grants no write or Contacts capability.
 
 Both routes are rate limited per Omi user at 10 requests/minute
 (`google_calendar:selection`). Each read enumerates up to 20 CalendarList pages
@@ -88,14 +87,39 @@ creation destination and does not remove previously imported memories.
 | macOS | Apps → Calendar import panel; shared owner-authorized API client and grant reader; settings/onboarding/import/chat reads consume the same backend selection |
 | Windows/Linux | Settings → Integrations → Google Calendar; same authenticated API and owner fence; server tools use the shared read authority |
 
-The macOS cookie reader remains available only when the backend confirms that
-the Omi account has no Google grant and no saved read selection. The integration
-status exposes `read_selection_configured` even after disconnection; a saved or
-unverifiable scope requires reconnect/error, never browser fallback.
-Failure of an existing grant/status read must not silently import another
-browser account's unselected calendar. The presently unreferenced
-`GoogleCalendarReadAdapter` is not a serving path; future adoption must consume
-this same authority rather than reintroducing a primary-only source.
+macOS requires a grant even for primary-only reads. Missing or revoked consent
+returns the user to the same optional connection sheet in Apps, onboarding and
+Settings → Advanced → Google Calendar. Disconnect deletes the shared Omi
+integration across devices and keeps imported memories and calendar choices.
+The Google Account link also lets users revoke access at the provider. Google
+[revocation applies across a project](https://developers.google.com/identity/protocols/oauth2/web-server#tokenrevoke),
+so the app does not silently revoke unrelated Google permissions.
+
+## Mac consent and compatibility rollout
+
+1. Confirm both [read scopes](https://developers.google.com/workspace/calendar/api/auth)
+   in Google Auth Platform for the production `GOOGLE_CLIENT_ID` used by
+   `/v1/auth/authorize`. Keep basic sign-in unchanged. The Calendar action uses
+   `/v1/integrations/google_calendar_read/oauth-url` and the existing
+   `/v2/integrations/google-calendar/callback`. Test approval, refusal,
+   a selected-calendar read and revocation with a test account. Obtain
+   approval for the Mac screen and copy before the automatic Beta train.
+2. Deploy the additive API and desktop-backend changes before the Mac release.
+   Leave `DESKTOP_CALENDAR_KEY_RETIRED` unset. Updated clients send
+   `legacy_calendar=false` on config reads. Requests from released clients
+   without the parameter still get the prior response. Windows and mobile
+   have no runtime consumer of that field.
+3. Ship Mac Beta and Stable. Check the minimum supported build and traffic
+   for requests without the opt-out, excluding release probes. A new release
+   alone is insufficient evidence that old installations have updated.
+4. Only when no released client depends on the field, set the environment
+   variable in GitHub Actions configuration `DESKTOP_CALENDAR_KEY_RETIRED=true`
+   for development and then production, redeploying desktop-backend in each.
+   The workflows skip validation and binding of the old secret and explicitly
+   remove the Cloud Run binding. Confirm that an authenticated config read
+   without the parameter omits the Calendar field and still returns Firebase.
+   Check only field presence. Never print key values or response bodies.
+   Rolling back to a dependent client requires restoring the binding first.
 
 ## Implementation and verification checklist
 

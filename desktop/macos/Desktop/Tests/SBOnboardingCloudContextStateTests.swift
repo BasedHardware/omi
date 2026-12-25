@@ -61,7 +61,7 @@ final class SBOnboardingCloudContextStateTests: XCTestCase {
   func testMemoryContextRowsRouteToCanonicalImportConnectors() {
     XCTAssertEqual(SBOnboardingModel.contextConnectionRoute(for: "chatgpt"), .importConnector("chatgpt"))
     XCTAssertEqual(SBOnboardingModel.contextConnectionRoute(for: "claude"), .importConnector("claude"))
-    XCTAssertEqual(SBOnboardingModel.contextConnectionRoute(for: "calendar"), .direct)
+    XCTAssertEqual(SBOnboardingModel.contextConnectionRoute(for: "calendar"), .importConnector("calendar"))
     XCTAssertEqual(SBOnboardingModel.contextConnectionRoute(for: "gmail"), .direct)
     XCTAssertEqual(SBOnboardingModel.importConnectorID(forGoogleContextID: "calendar"), "calendar")
     XCTAssertEqual(SBOnboardingModel.importConnectorID(forGoogleContextID: "gmail"), "email")
@@ -98,7 +98,7 @@ final class SBOnboardingCloudContextStateTests: XCTestCase {
     XCTAssertEqual(resolution.state, "error")
     XCTAssertEqual(
       resolution.detail,
-      "Couldn't verify Google Calendar. Check your browser session and connection, then retry."
+      "Couldn’t verify Google Calendar. Check your connection and try again."
     )
     XCTAssertFalse(resolution.shouldOpenSignIn)
   }

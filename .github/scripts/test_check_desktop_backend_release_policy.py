@@ -315,7 +315,8 @@ class DesktopBackendReleasePolicyTests(unittest.TestCase):
                 self.assertTrue(any(f"{pinecone_key}=" in error for error in errors), errors)
 
         missing_removal = self.prod.replace(
-            "            --remove-secrets=PINECONE_API_KEY,PINECONE_HOST,AGENT_ANTHROPIC_API_KEY,AGENT_GEMINI_API_KEY,DESKTOP_LEGACY_ANTHROPIC_KEY,/secrets/firebase/service-account.json\n",
+            "            --remove-secrets=PINECONE_API_KEY,PINECONE_HOST,AGENT_ANTHROPIC_API_KEY,AGENT_GEMINI_API_KEY,DESKTOP_LEGACY_ANTHROPIC_KEY,/secrets/firebase/service-account.json"
+            "${{ vars.DESKTOP_CALENDAR_KEY_RETIRED == 'true' && ',GOOGLE_CALENDAR_API_KEY' || '' }}\n",
             "",
             1,
         )

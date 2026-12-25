@@ -139,13 +139,13 @@ final class BrowserGoogleSessionTests: XCTestCase {
   }
 
   func testSuccessfulSharedSafeStorageGrantIsReadOnceAcrossExplicitGoogleConsumers() {
-    // This is the exact shared Chrome Safe Storage identity Calendar and Gmail
+    // This is the exact shared Chrome Safe Storage identity Gmail profiles
     // derive through `BrowserKeychainCache.password(for:account:)`; prefix it
     // only to keep the test isolated from a real user credential.
     let cacheKey = "BrowserGoogleSessionTests.\(UUID().uuidString)\u{0}Chrome Safe Storage\u{0}Chrome"
     var keychainReads = 0
 
-    let calendarPassword = BrowserKeychainCache.shared.password(for: cacheKey, userInitiated: true) {
+    let firstPassword = BrowserKeychainCache.shared.password(for: cacheKey, userInitiated: true) {
       keychainReads += 1
       return "granted"
     }
@@ -154,7 +154,7 @@ final class BrowserGoogleSessionTests: XCTestCase {
       return "granted"
     }
 
-    XCTAssertEqual(calendarPassword, "granted")
+    XCTAssertEqual(firstPassword, "granted")
     XCTAssertEqual(gmailPassword, "granted")
     // A second loader would be a second Keychain authorization request. Both
     // consumers must reuse the original successful grant and exact secret.
@@ -260,7 +260,7 @@ final class BrowserGoogleSessionTests: XCTestCase {
             {
                 'domain': '.google.com',
                 'name': 'SAPISID',
-                'value': 'calendar-cookie',
+                'value': 'matching-cookie',
                 'path': '/',
                 'secure': True,
             },
@@ -268,10 +268,10 @@ final class BrowserGoogleSessionTests: XCTestCase {
         jar = make_cookie_jar(cookies)
         value = cookie_value_for_request(
             jar,
-            'https://clients6.google.com/calendar/v3/calendars/primary/events',
+            'https://mail.google.com/mail/u/0/',
             ('SAPISID', '__Secure-3PAPISID'),
         )
-        assert value == 'calendar-cookie', value
+        assert value == 'matching-cookie', value
         """
 
     let result = try BrowserPythonRunner.run(script: script, arguments: [])

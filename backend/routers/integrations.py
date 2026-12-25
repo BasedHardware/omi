@@ -27,7 +27,12 @@ from utils.llm.gateway_error_contract import (
     is_byok_rate_limit_gateway_error,
 )
 from utils.executors import run_blocking, db_executor, llm_executor
-from utils.integrations_registry import oauth_authorization_query, resolve_integration_provider, scope_consent_pending
+from utils.integrations_registry import (
+    CALENDAR_READ_SCOPES,
+    oauth_authorization_query,
+    resolve_integration_provider,
+    scope_consent_pending,
+)
 from utils.retrieval.tools.google_utils import (
     GMAIL_READONLY_SCOPE,
     GOOGLE_INTEGRATION_KEY,
@@ -97,6 +102,7 @@ def render_oauth_response(
     else:
         error_messages: Dict[str, str] = {
             'missing_code': 'No authorization code received from {}.'.format(config['name']),
+            'calendar_consent': 'Omi needs permission to read calendar names and events. Return to Omi to retry.',
             'invalid_state': 'Invalid or expired authentication request.',
             'config_error': '{} OAuth not properly configured.'.format(config['name']),
             'server_error': 'An error occurred during authentication.',
@@ -478,6 +484,11 @@ def get_oauth_url(app_key: str, uid: str = Depends(auth.get_current_user_uid)):
     A derived integration (Gmail) authorizes through the grant it rides on, so the
     whole flow — state, provider config and callback — runs under the source key.
     """
+    # Use a distinct initiation key so older servers reject the request
+    # instead of silently returning the broader Calendar + Contacts prompt.
+    calendar_read = app_key == 'google_calendar_read'
+    if calendar_read:
+        app_key = GOOGLE_INTEGRATION_KEY
     if app_key in DERIVED_INTEGRATIONS:
         app_key, required_scope = DERIVED_INTEGRATIONS[app_key]
         # A consent screen that omits the scope would report success and leave this integration disconnected.
@@ -502,6 +513,8 @@ def get_oauth_url(app_key: str, uid: str = Depends(auth.get_current_user_uid)):
     try:
         state_key = f"oauth_state:{state_token}"
         state_data = {'uid': uid, 'app_key': provider_key, 'created_at': datetime.now(timezone.utc).isoformat()}
+        if calendar_read:
+            state_data['consent'] = 'calendar_read'
         redis_db.r.setex(state_key, OAUTH_STATE_EXPIRY, json.dumps(state_data))
     except Exception as e:
         logger.error(f'ERROR: Failed to store OAuth state in Redis: {e}')
@@ -522,6 +535,8 @@ def get_oauth_url(app_key: str, uid: str = Depends(auth.get_current_user_uid)):
         'state': state_token,
     }
     params.update(oauth_authorization_query(provider))
+    if calendar_read:
+        params['scope'] = ' '.join(CALENDAR_READ_SCOPES)
 
     if oauth.get('requires_pkce'):
         code_verifier = secrets.token_urlsafe(32)
@@ -630,6 +645,13 @@ async def handle_oauth_callback(
                 # scope-derived integrations (Gmail) can tell granted from merely requested.
                 'granted_scopes': (token_data.get('scope') or '').split(),
             }
+
+            if state_data.get('consent') == 'calendar_read':
+                # Never merge a new account's access token with a previous
+                # account's refresh token, or activate partial consent.
+                if not refresh_token or set(integration_data['granted_scopes']) != set(CALENDAR_READ_SCOPES):
+                    return render_oauth_response(request, app_key, success=False, error_type='calendar_consent')
+                integration_data.update(reauth_required=False, reauth_reason=None)
 
             if refresh_token:
                 integration_data['refresh_token'] = refresh_token
