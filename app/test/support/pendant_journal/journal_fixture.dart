@@ -86,7 +86,7 @@ class FakeJournalHost extends PendantJournalHost {
   bool? cloud = true;
   bool sending = true;
   String signedIn = 'owner-a';
-  int clock = 1000000;
+  int clock = DateTime.now().millisecondsSinceEpoch - 3600000;
 
   @override
   bool enrolled() => flag;
