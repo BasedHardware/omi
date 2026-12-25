@@ -334,3 +334,50 @@ describe('an edit that cannot be sent yet', () => {
     expect(waiting()).toEqual([])
   })
 })
+
+describe('an edit of a task that is then deleted', () => {
+  it('is cancelled with the task and never sent', async () => {
+    const { engine } = await start()
+    mode = 'offline'
+    engine.updateTask('b1', { description: B })
+    await flush()
+    engine.deleteTask('b1')
+    expect(waiting()).toEqual([])
+    await flush()
+    mode = 'up'
+    await engine.scheduleBackgroundSync()
+    expect(writes()).toEqual([])
+  })
+
+  it.each(['GET', 'PATCH'])('is dropped when the delete comes during its %s', async (method) => {
+    const { engine } = await start()
+    const route = h.netFetch.getMockImplementation()!
+    let release = (): void => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    h.netFetch.mockImplementation(async (url: string, init: { method: string }) => {
+      const answer = await route(url, init)
+      if (init.method === method) await held
+      return answer
+    })
+    engine.updateTask('b1', { description: B })
+    await flush()
+    engine.deleteTask('b1')
+    await flush()
+    release()
+    await flush()
+    expect(writes()).toHaveLength(method === 'PATCH' ? 1 : 0)
+    expect(local()).toBeUndefined() // the late answer does not bring the task back
+  })
+
+  it('is forgotten when another device deleted the task', async () => {
+    const { engine } = await start()
+    mode = 'offline'
+    engine.updateTask('b1', { description: B })
+    await flush()
+    mode = 'up'
+    remote = null
+    await engine.scheduleBackgroundSync()
+    expect(writes()).toEqual([])
+    expect(waiting()).toEqual([])
+  })
+})

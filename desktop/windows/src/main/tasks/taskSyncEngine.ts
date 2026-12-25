@@ -24,7 +24,8 @@
 //              REVERT the local completion.
 //   - update : edit local → PATCH; on failure keep-local and send again at the next
 //              sync, unless another device changed the field since (its value wins).
-//   - delete : HARD-delete local → DELETE; on failure keep-local-deleted.
+//   - delete : HARD-delete local and cancel its waiting edits → DELETE; on failure
+//              keep-local-deleted.
 //
 // SYNC MODEL (the Firestore-read fix): local reads NEVER trigger a backend
 // listing. A single throttled background sync (≤1 per 5 min + in-flight dedup)
@@ -916,7 +917,9 @@ async function sendEdits(
 ): Promise<boolean> {
   const uid = taskOwner()
   if (!uid || !getBackendSession()) return false
-  const waiting = (): PendingEdit[] => getPendingEdits(uid, backendId)
+  // Deleting a task removes its rows, so look again after every wait.
+  const waiting = (): PendingEdit[] =>
+    isTombstoned(backendId) ? [] : getPendingEdits(uid, backendId)
   if (waiting().length === 0) return true
   const external = getAbortSignal()
   const path = `/v1/action-items/${encodeURIComponent(backendId)}`
@@ -928,6 +931,7 @@ async function sendEdits(
     let item = read.ok ? ((await read.json()) as BackendActionItem) : null
     if (getSessionEpoch() !== epoch) return false
     const edits = waiting()
+    if (edits.length === 0) return true // deleted during the read
     if (!item) {
       edits.forEach(dropPendingEdit) // deleted on another device
       return true
@@ -953,6 +957,7 @@ async function sendEdits(
       } else {
         item = (await res.json()) as BackendActionItem
         if (getSessionEpoch() !== epoch) return false
+        if (waiting().length === 0) return true // deleted while the request was out
         for (const e of sent) answerEdit(e, true)
       }
     }
@@ -995,7 +1000,7 @@ async function retryPendingEdits(evenLocked = false): Promise<void> {
   }
 }
 
-/** Delete a task: HARD-delete locally and evict its embeddings (FIX ii), then DELETE
+/** Delete a task: HARD-delete locally, with its waiting edits, and evict its embeddings (FIX ii), then DELETE
  *  in the background. On FAILURE keep the local deletion (Mac behavior) — the row is
  *  already gone locally. */
 export function deleteTask(backendId: string): void {

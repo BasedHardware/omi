@@ -734,12 +734,13 @@ export function dropPendingEditOn(d: TaskStoreDb, edit: PendingEdit): void {
 /** HARD-delete an action item by backend_id (Mac's "delete" is a raw DELETE, not a
  *  soft flag). FIX (ii): returns the deleted local ids so the caller can evict them
  *  from the in-memory embedding index. `deletedBy` is accepted for call-site parity
- *  but unused (a hard delete keeps no tombstone). */
+ *  but unused (a hard delete keeps no tombstone). Also cancels the task's waiting edits. */
 export function deleteActionItemByBackendIdOn(
   d: TaskStoreDb,
   backendId: string,
   _deletedBy?: string | null
 ): number[] {
+  cachedStmt(d, 'DELETE FROM task_pending_edits WHERE backend_id = ?').run(backendId)
   return deleteByBackendIdOn(d, 'action_items', backendId)
 }
 
