@@ -8,7 +8,6 @@ const h = vi.hoisted(() => ({
   invalidateConversationsCache: vi.fn(),
   clearPendingConversations: vi.fn(),
   clearUserScopedPreferences: vi.fn(),
-  clearMemoryCache: vi.fn(),
   resetOnboarding: vi.fn()
 }))
 
@@ -20,7 +19,6 @@ vi.mock('./preferences', () => ({
   clearUserScopedPreferences: h.clearUserScopedPreferences,
   resetOnboarding: h.resetOnboarding
 }))
-vi.mock('./localAgentMemoryCache', () => ({ clearMemoryCache: h.clearMemoryCache }))
 
 import { reconcileAccountForSignIn, teardownUserData } from './authTeardown'
 import { cache as memoriesCache } from './memoriesCache'
@@ -45,7 +43,6 @@ beforeEach(() => {
   h.invalidateConversationsCache.mockClear()
   h.clearPendingConversations.mockClear()
   h.clearUserScopedPreferences.mockClear()
-  h.clearMemoryCache.mockClear()
   h.resetOnboarding.mockClear()
   ;(globalThis as { window: { omi: unknown } }).window.omi = {
     wipeUserData,
@@ -79,7 +76,6 @@ describe('teardownUserData', () => {
     expect(codingAgentSignOut).toHaveBeenCalledTimes(1)
     expect(h.invalidateConversationsCache).toHaveBeenCalledTimes(1)
     expect(h.clearPendingConversations).toHaveBeenCalledTimes(1)
-    expect(h.clearMemoryCache).toHaveBeenCalledTimes(1)
     expect(h.clearUserScopedPreferences).toHaveBeenCalledTimes(1)
 
     expect(localStorage.getItem('omi-chat-infinite-id')).toBeNull()

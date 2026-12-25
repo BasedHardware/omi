@@ -7,7 +7,6 @@
 //
 // This is the NUCLEAR path. A 401 (dead session) takes the LIGHT path instead
 // (authSession.forceReauth) and never wipes data.
-import { clearMemoryCache } from './localAgentMemoryCache'
 import { clearPendingConversations, invalidateConversationsCache } from './pageCache'
 import { clearUserScopedPreferences, resetOnboarding } from './preferences'
 import { CHAT_INFINITE_ID_KEY } from './chatStorageKeys'
@@ -79,11 +78,10 @@ export async function teardownUserData(): Promise<void> {
     console.warn('[auth-teardown] codingAgentSignOut failed:', (e as Error).message)
   }
   // 3. In-memory module caches so the current window reflects the wipe without a
-  //    relaunch (the Conversations list, pending placeholders, the chat-grounding
-  //    memory cache, and the Memories page's module-singleton cache).
+  //    relaunch (the Conversations list, pending placeholders, and the
+  //    Memories page's module-singleton cache).
   invalidateConversationsCache()
   clearPendingConversations()
-  clearMemoryCache()
   resetMemoriesCache()
   resetGoalsCache()
   // 4. Per-uid cold-start snapshots (persistentCache): the last-known page data
