@@ -1,6 +1,6 @@
-"""Prod diarizer and nllb-translation must not pay for callerless internal ALBs.
+"""The prod diarizer must not pay for a callerless internal ALB.
 
-Both services moved their callers to the shared internal gateway
+It moved its callers to the shared internal gateway
 (prod-omi-internal-gateway, 172.16.160.20) and ClusterIP DNS. Their per-service
 gce-internal ingresses had no callers left and billed a proxy instance each
 (~$1.61/day per rule). This pins the retirement: the prod ingresses stay
@@ -17,7 +17,6 @@ ROOT = Path(__file__).resolve().parents[3]
 
 RETIRED_INGRESSES = {
     'diarizer': 'prod-diarizer-ilb-ip-address',
-    'nllb-translation': 'prod-nllb-translation-ilb-ip-address',
 }
 GATEWAY_NAME = 'prod-omi-internal-gateway'
 

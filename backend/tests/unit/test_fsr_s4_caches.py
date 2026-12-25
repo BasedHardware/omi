@@ -17,10 +17,10 @@ from fastapi.testclient import TestClient
 from google.cloud.firestore_v1.transforms import Increment
 
 from database import _client, account_deletion_marker as deletion, monthly_usage_observation
-from database import desktop_update_policy, firestore_snapshot_query, serving_query_reads, user_usage, users
+from database import firestore_snapshot_query, serving_query_reads, user_usage, users
 from models.users import PlanType, Subscription
 from services.monthly_usage_shadow import install_month_shadow
-from routers import users as router, payment, desktop_prompts, updates
+from routers import users as router, payment, desktop_prompts
 from utils.other import endpoints as auth
 from database import fsr_read_cache as cache
 from utils import subscription
@@ -85,13 +85,13 @@ class Ref:
     def collection(self, name):
         return Ref(self.store, self.path + '/' + name)
 
-    def get(self, fields=None, transaction=None):
+    def get(self, field_paths=None, transaction=None):
         if transaction is not None and transaction.pending:
             raise RuntimeError('Firestore transactions must read before writing')
         self.store.reads.append(self.path)
         data = self.store.docs.get(self.path)
-        if fields is not None and data is not None:
-            data = {key: value for key, value in data.items() if key in fields}
+        if field_paths is not None and data is not None:
+            data = {key: value for key, value in data.items() if key in field_paths}
         return Snapshot(self.path, data)
 
     def where(self, *args, filter=None):
@@ -275,7 +275,8 @@ def test_byok_cache_invalidated_by_real_deactivation_writer(env, monkeypatch):
     assert len(env[0].reads) == 2
 
 
-@pytest.mark.parametrize('enabled,expected', [(False, 10), (True, 2)])
+# Each uncached total also reads the month document for the seconds Go published.
+@pytest.mark.parametrize('enabled,expected', [(False, 15), (True, 3)])
 def test_usage_month_counts_and_writer_never_undercounts(env, monkeypatch, enabled, expected):
     store, _ = env
     date = datetime(2026, 10, 16, tzinfo=timezone.utc)
@@ -649,33 +650,22 @@ def test_request_writer_invalidates_shared_snapshot_and_return_value(env, monkey
             await scope.aclose()
 
     asyncio.run(request())
-    assert len(env[0].reads) == 2
+    assert len(env[0].reads) == 3  # one is the paid save reading the plan it replaces
 
 
-@pytest.mark.parametrize('enabled,expected', [(False, 12), (True, 3)])
-def test_desktop_serving_config_read_counts_and_platform_isolation(env, monkeypatch, enabled, expected):
+@pytest.mark.parametrize('enabled,expected', [(False, 8), (True, 2)])
+def test_desktop_serving_config_read_counts_and_copies(env, monkeypatch, enabled, expected):
     if enabled:
         enable(monkeypatch, 'serving_config_cache')
     store, _ = env
     store.docs['desktop_prompts/a'] = {'active': True, 'question': 'A', 'type': 'banner'}
     store.docs['desktop_prompts/b'] = {'active': True, 'question': 'B', 'type': 'stars'}
-    store.docs['desktop_update_policy/current'] = {
-        'active': True,
-        'maximum_build_number': 100,
-        'severity': 'required',
-        'platforms': ['macos'],
-    }
     for _ in range(4):
         prompts = serving_query_reads.list_active_desktop_prompt_snapshots(firestore_client=store)
         assert len(prompts) == 2
         doc = prompts[0].to_dict()
         doc['question'] = 'mutated'
-        policy = desktop_update_policy.get_desktop_update_policy(50, firestore_client=store)
-        assert policy['active']
-        policy['severity'] = 'none'
     assert len(store.reads) == expected
-    assert not desktop_update_policy.get_desktop_update_policy(200, firestore_client=store)['active']
-    assert not desktop_update_policy.get_desktop_update_policy(50, 'windows', firestore_client=store)['active']
     assert (
         serving_query_reads.list_active_desktop_prompt_snapshots(firestore_client=store)[0].to_dict()['question'] == 'A'
     )
@@ -699,13 +689,12 @@ def test_serving_config_expires_and_does_not_serve_stale_after_error(env, monkey
 @pytest.mark.parametrize(
     'route,enabled,expected',
     [
-        ('trial', False, 2),
-        ('trial', True, 1),
         # +1 per request (this case issues two) for the trial-eligibility read of
         # stripe_customer_id; it joins the entitlement projection when request_read_dedupe
         # is on, so the deduped budget below is unchanged.
-        ('subscription', False, 14),
-        ('subscription', True, 5),
+        # +1 per uncached month total for the seconds Go published.
+        ('subscription', False, 16),
+        ('subscription', True, 6),
     ],
 )
 def test_real_users_endpoints_read_count_with_auth(env, monkeypatch, route, enabled, expected):
@@ -749,7 +738,6 @@ def test_real_users_endpoints_read_count_with_auth(env, monkeypatch, route, enab
         },
     )
     app = FastAPI()
-    app.add_api_route('/v1/users/me/trial', router.get_user_trial_status)
     app.add_api_route('/v1/users/me/subscription', router.get_user_subscription_endpoint)
     with TestClient(app) as client:
         for _ in range(2):
@@ -811,13 +799,21 @@ def test_failed_writer_end_leaves_persistent_fence(env, monkeypatch):
     monkeypatch.setattr(cache, '_redis', lambda: real)
     assert users.get_user_subscription('u').plan == PlanType.operator
     assert users.get_user_subscription('u').plan == PlanType.operator
-    assert len(env[0].reads) == 3
+    assert len(env[0].reads) == 4  # one is the paid save reading the plan it replaces
 
 
 @pytest.mark.parametrize('dedupe', [False, True])
-@pytest.mark.parametrize('grace,reason', [(False, 'plan_allowance_exhausted'), (True, 'admitted')])
+@pytest.mark.parametrize(
+    'grace,paired_days_ago,reason',
+    [
+        (False, None, 'plan_allowance_exhausted'),
+        (True, None, 'admitted'),
+        (False, 6, 'admitted'),
+        (False, 8, 'plan_allowance_exhausted'),
+    ],
+)
 async def test_default_monthly_credits_shadow_real_funding_without_an_extra_read(
-    env, monkeypatch, dedupe, grace, reason
+    env, monkeypatch, dedupe, grace, paired_days_ago, reason
 ):
     store, _ = env
     monkeypatch.delenv('CLOUD_ADMISSION_GATE_ENABLED', raising=False)
@@ -834,6 +830,8 @@ async def test_default_monthly_credits_shadow_real_funding_without_an_extra_read
             'expires_at': start + 172800,
             'consumed_at': None,
         }
+    if paired_days_ago is not None:
+        store.docs['users/u']['first_device_paired_at'] = time.time() - paired_days_ago * 86400
 
     def count():
         return REGISTRY.get_sample_value('omi_cloud_admission_shadow_total', {'reason': reason}) or 0
@@ -913,18 +911,6 @@ def test_desktop_prompts_endpoint_config_reads(env, monkeypatch, enabled, expect
     for _ in range(4):
         response = desktop_prompts.get_desktop_prompts(uid='u')
         assert [prompt.id for prompt in response.prompts] == ['a', 'b']
-    assert len(store.reads) == expected
-
-
-@pytest.mark.parametrize('enabled,expected', [(False, 4), (True, 1)])
-def test_desktop_update_policy_endpoint_config_reads(env, monkeypatch, enabled, expected):
-    if enabled:
-        enable(monkeypatch, 'serving_config_cache')
-    store, _ = env
-    monkeypatch.setattr(desktop_update_policy, 'get_firestore_client', lambda: store)
-    store.docs['desktop_update_policy/current'] = {'active': True, 'maximum_build_number': 100, 'severity': 'required'}
-    for _ in range(4):
-        assert updates.get_desktop_update_policy_endpoint(platform='macos', current_build=50)['active']
     assert len(store.reads) == expected
 
 
@@ -1042,7 +1028,7 @@ def test_fresh_entitlement_refresh_discards_auth_memo_but_dedupes(env, monkeypat
             await scope.aclose()
 
     asyncio.run(request())
-    assert len(env[0].reads) == 2
+    assert len(env[0].reads) == 3  # one is the paid save reading the plan it replaces
 
 
 @pytest.mark.parametrize('delay', [5, 31])

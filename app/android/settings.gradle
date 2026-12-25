@@ -40,3 +40,31 @@ plugins {
 include ":app"
 // Patched flutter_sound_core; replaces the JitPack artifact (see build.gradle).
 include ":flutter_sound_core"
+
+// Android selects its default voice before onInit. flutter_tts 4.2.5 repeats that
+// selection on the main looper (two blocking voice-list reads) and can overwrite
+// an explicit choice just drained from the queue. Patch only the startup/reconnect
+// listener in this checkout. Keep setEngine and the shared pub cache untouched.
+def tts = project(':flutter_tts')
+def upstream = tts.projectDir
+def localTts = file('.gradle/omi-flutter-tts/android')
+def pluginPath = 'src/main/kotlin/com/eyedeadevelopment/fluttertts/FlutterTtsPlugin.kt'
+def source = new File(upstream, pluginPath).getText('UTF-8').replace('\r\n', '\n')
+def digest = java.security.MessageDigest.getInstance('SHA-256').digest(source.getBytes('UTF-8')).encodeHex().toString()
+if (digest != '69ca98ab7faa70e0ec40c502d73a40d0d428d1c0c97b3e6e3f317b696f230700' ||
+        !new File(upstream.parentFile, 'pubspec.yaml').readLines().contains('version: 4.2.5')) {
+    throw new GradleException('flutter_tts changed. Recheck the Android startup listener before updating its patch.')
+}
+def listener = source.indexOf('private val onInitListenerWithoutCallback:')
+def start = source.indexOf('                try {', listener)
+def end = source.indexOf('            } else {', start)
+def patched = source.substring(0, start) + source.substring(end)
+['build.gradle', 'gradle.properties', 'src/main/AndroidManifest.xml', pluginPath].each { path ->
+    def target = new File(localTts, path)
+    def content = path == pluginPath ? patched.getBytes('UTF-8') : new File(upstream, path).bytes
+    if (!target.exists() || !java.util.Arrays.equals(target.bytes, content)) {
+        target.parentFile.mkdirs()
+        target.bytes = content
+    }
+}
+tts.projectDir = localTts

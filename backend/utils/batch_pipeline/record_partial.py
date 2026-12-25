@@ -257,6 +257,7 @@ async def drain_partial(store, pending, current, client, artifacts, units_reader
             updated,
             now=now,
             applied=bool(updated['complete']),
+            completed_page=(ledger, content),
         )
         event('completed' if changed else 'state_changed', late=run['generation'] > 1)
         return {'outcome': 'partial'}

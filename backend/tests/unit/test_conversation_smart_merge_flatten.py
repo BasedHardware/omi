@@ -19,7 +19,7 @@ import pytest
 
 from config import conversation_smart_merge as config
 from config import merge_ancestry
-from config.record_wal_duplicate import SETTLED_FIELD
+from config.record_wal_duplicate import DEVICE_ORIGINAL_FIELD, SETTLED_FIELD
 from database import conversations as conversations_db
 from database.legal_holds import DestructiveOperationInProgress
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreDocument
@@ -454,6 +454,21 @@ def test_smart_merge_refuses_to_repoint_a_settled_wal_donor(world):
     assert world.finish('n') is False
     assert _rows_without_decision(world) == before
     assert not world.retracted
+
+
+@pytest.mark.parametrize('held', ['p', 'n', 'g1'])
+def test_smart_merge_leaves_a_conversation_with_saved_phone_audio(world, held):
+    _setup_pair(world)
+    world.raw(held)[DEVICE_ORIGINAL_FIELD] = 1
+    before = _rows_without_decision(world)
+    # Refused, so the finalizer goes on to finish the newer conversation by itself.
+    assert world.finish('n') is False
+    assert _rows_without_decision(world) == before
+    assert not world.retracted
+    # With the mark cleared, the same pair merges.
+    del world.raw(held)[DEVICE_ORIGINAL_FIELD]
+    world.raw('n').pop('smart_merge', None)
+    assert world.finish('n') is True
 
 
 def test_flatten_replay_does_not_duplicate_cleanup(world):

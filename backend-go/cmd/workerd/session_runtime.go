@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/api/cloudtasks/v2"
@@ -36,8 +37,11 @@ type sessionRuntime struct {
 	steps   *prometheus.CounterVec
 	purger  sessionPurger
 	custody *custodyCollector
+	ages    *ageCollector
 	writer  batchconv.SessionWriter
 	records *recordPublisher
+
+	chunkRecovery chunkRecovery
 	// nativeRecord runs the promotion pass; record kinds are admitted only when on.
 	nativeRecord  bool
 	nativeSummary *batchEnrichment
@@ -46,9 +50,13 @@ type sessionRuntime struct {
 	gpu               sessionGPU
 	vendors           map[session.Route]sessionVendor
 	vendorConcurrency int
+	sonioxConcurrency int
 	seeder            retentionSeeder
+	audio             *audioTasks
 	close             func()
 }
+
+var errPrivacyMigrationLock = errors.New("privacy_migration_lock_timeout")
 
 func migrateSession(ctx context.Context, databaseURL string) error {
 	pool, err := pgxpool.New(ctx, databaseURL)
@@ -59,7 +67,11 @@ func migrateSession(ctx context.Context, databaseURL string) error {
 	if err := sessionstore.New(pool, nil).Migrate(ctx); err != nil {
 		return err
 	}
-	return sessionprivacy.New(pool).Migrate(ctx)
+	privacyErr := sessionprivacy.New(pool).Migrate(ctx)
+	if pg, ok := errors.AsType[*pgconn.PgError](privacyErr); ok && pg.Code == "55P03" {
+		return errPrivacyMigrationLock
+	}
+	return privacyErr
 }
 
 func newCustodyFailures() *prometheus.CounterVec {
@@ -92,24 +104,26 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	codec := crypt.New(cfg.encryptionSecret)
 	objects := batchobjects.SessionObjects{Objects: storage.Objects, Bucket: s.bucket, Namespace: s.namespace, Codec: codec}
 	store.Plans = &sessionstore.PlanReader{Docs: docs, Clock: clock.System{}}
+	store.Copies = objects
 	ops, intakes, invalid, steps, paidReleases := registerSessionMetrics(registry, store)
-	custody := newCustodyCollector(store, clock.System{})
-	custodyFailures := newCustodyFailures()
-	registry.MustRegister(custody, custodyFailures)
+	sampler, custody, ages, custodyFailures, err := registerSamplers(registry, store, cfg)
+	if err != nil {
+		closeRuntime()
+		return nil, err
+	}
 	gpu := sessionGPU{logger: logger, queue: q, store: store, objects: objects, lease: cfg.policy.Lease, maxAttempts: cfg.policy.MaxAttempts, language: newLanguageGate(sessionstore.PreferenceReader{Docs: docs}, registry)}
-	ambientText := prometheus.NewHistogram(prometheus.HistogramOpts{
-		Name:    "omi_batch_pipeline_fresh_ambient_admitted_to_text_seconds",
-		Help:    "Unit admission to first committed speech assignment for fresh ambient audio",
-		Buckets: []float64{1, 2, 5, 10, 20, 30, 45, 60, 90, 120, 150, 180, 300, 600, 1800, 3600, 86400},
-	})
-	registry.MustRegister(ambientText)
+	ambientText := newAmbientText(registry)
 	writer := batchconv.SessionWriter{Docs: docs, CheckJournal: sessionstore.CheckJournal, Codec: codec, Clock: clock.System{},
 		ObserveAmbientText: ambientText.Observe,
 		Count:              func(path, op string, n int) { ops.WithLabelValues(path, op).Add(float64(n)) },
+		PartsEnabled:       s.parts,
 	}
 	privacy.DiscardProvisional = writer.ProvisionalCleanup(q)
-	vendors := sessionVendors(s, registry, &gpu, logger, store)
-	edge := sessionHTTP{queue: q, store: store, clock: clock.System{}, secret: []byte(s.edgeKey), vendor: vendors, byok: s.byok, admitUpload: privacy.Admit,
+	vendors := sessionVendors(s, registry, &gpu, sampler, logger, store)
+	edge := sessionHTTP{queue: q, store: store, clock: clock.System{}, secret: []byte(s.edgeKey), vendor: vendors, byok: s.byok, admitUpload: privacy.AdmitPrepared,
+		ownerPending: func(ctx context.Context, uid string) (bool, error) {
+			return sessionprivacy.OwnerPending(ctx, docs, uid)
+		},
 		nativeRecord:   s.nativeRecord,
 		intake:         session.Intake{Queue: q, Store: store, Objects: objects},
 		observeInvalid: func(detail string) { invalid.WithLabelValues(detail).Inc() },
@@ -129,27 +143,53 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	}
 	registerSessionPrivacy(mux, privacyAuth, privacy)
 	registerRecordRetention(mux, privacyAuth, store)
-	purger := sessionPurger{store: privacy, queue: q, docs: docs, objects: objects, purgeMetrics: newPurgeMetrics(registry)}
+	registerSessionCoverDue(mux, privacyAuth, store)
+	purger := sessionPurger{store: privacy, queue: q, docs: docs, objects: objects, gate: eraseGate(docs), purgeMetrics: newPurgeMetrics(registry)}
 	outbox, err := openSessionOutbox(ctx, s.summary, writer)
 	if err != nil {
 		closeRuntime()
 		return nil, err
 	}
 	outbox.Observe = registerBatchCandidates(registry)
+	writer.WakeV3 = v3Waker(outbox, steps)
 	closeWakes, err := openReceiptWakes(ctx, cfg, store, registry, logger)
 	if err != nil {
 		closeRuntime()
 		return nil, err
 	}
 	records := &recordPublisher{writer: batchconv.RecordWriter{SessionWriter: writer}, logger: logger, publicationSchedule: newPublicationSchedule(registry)}
-	return &sessionRuntime{handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, custody: custody, writer: writer, records: records,
-		nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, vendorConcurrency: s.vendorConcurrency, outbox: outbox, close: func() { closeWakes(); closeRuntime() }}, nil
+	return &sessionRuntime{chunkRecovery: s.chunkRecovery, handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, custody: custody, ages: ages, writer: writer, records: records,
+		nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, vendorConcurrency: s.vendorConcurrency, sonioxConcurrency: s.sonioxConcurrency, outbox: outbox, audio: openAudioTasks(s.saveAudio, registry, outbox, store), close: func() { closeWakes(); sampler.Close(ctx); closeRuntime() }}, nil
 }
 
-func sessionVendors(s sessionConfig, registry *prometheus.Registry, gpu *sessionGPU, logger *slog.Logger, staging speech.SonioxStaging) map[session.Route]sessionVendor {
+func newAmbientText(registry *prometheus.Registry) prometheus.Histogram {
+	h := prometheus.NewHistogram(prometheus.HistogramOpts{
+		Name:    "omi_batch_pipeline_fresh_ambient_admitted_to_text_seconds",
+		Help:    "Unit admission to first committed speech assignment for fresh ambient audio",
+		Buckets: []float64{1, 2, 5, 10, 20, 30, 45, 60, 90, 120, 150, 180, 300, 600, 1800, 3600, 86400},
+	})
+	registry.MustRegister(h)
+	return h
+}
+
+// registerSamplers exports the leader-gated fleet samples and the audio counters.
+func registerSamplers(registry *prometheus.Registry, store *sessionstore.Store, cfg config) (*leader, *custodyCollector, *ageCollector, *prometheus.CounterVec, error) {
+	sampler := &leader{dsn: cfg.databaseURL}
+	custody := newCustodyCollector(store, clock.System{}, sampler)
+	ages := newAgeCollector(store, sampler, cfg.policy.MaxAttempts)
+	failures := newCustodyFailures()
+	registry.MustRegister(custody, ages, sampler.collector(), failures)
+	if err := store.RegisterAudioEvents(registry); err != nil {
+		return nil, nil, nil, nil, errors.New("could not register session audio counters")
+	}
+	return sampler, custody, ages, failures, nil
+}
+
+func sessionVendors(s sessionConfig, registry *prometheus.Registry, gpu *sessionGPU, sampler *leader, logger *slog.Logger, staging speech.SonioxStaging) map[session.Route]sessionVendor {
+	gpu.store.ObserveDeletion = newDeletionMetrics(registry)
 	var count429 map[session.Route]func()
 	if s.routeMetrics {
-		count429 = registerRoutes(registry, gpu)
+		count429 = registerRoutes(registry, gpu, sampler)
 	}
 	vendors := make(map[session.Route]sessionVendor)
 	vendors[session.Modulate] = speech.NewReservedModulate(s.modulateKey, count429[session.Modulate])
@@ -185,7 +225,7 @@ func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.S
 	}
 	steps = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_session_steps_total",
 		Help: "Go Batch session publication and summary dispatch attempts by result."}, []string{"phase", "outcome"})
-	for _, phase := range []string{"publish", "summarize", "promote"} {
+	for _, phase := range []string{"publish", "summarize", "promote", "v3_wake"} {
 		for _, outcome := range []string{"ok", "error"} {
 			steps.WithLabelValues(phase, outcome)
 		}
@@ -211,6 +251,7 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 	store := sessionstore.New(pool, q)
 	store.DisableAmbientIdleOnly = cfg.session.disableAmbientIdleOnly
 	store.SecondTranscriber = cfg.session.secondTranscriber
+	store.KeepStagedAudio = cfg.session.keepStagedAudio
 	if stall := cfg.postFenceStall; stall > 0 {
 		store.AfterFence = func(ctx context.Context, handle string) {
 			slog.Warn("go_batch_fault_post_fence_stall", "handle", handle, "stall", stall)
@@ -233,7 +274,17 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 		privacyPool.Close()
 		return nil, sessionprivacy.Store{}, nil, nil, errors.New("could not open session document adapter")
 	}
+	deletions, err := docstore.OpenDeletionReader(ctx, docstore.Config{Project: cfg.firestoreProject, Database: cfg.firestoreDatabase}, accounting)
+	if err != nil {
+		pool.Close()
+		privacyPool.Close()
+		return nil, sessionprivacy.Store{}, nil, nil, errors.Join(err, docs.Close())
+	}
+	store.ReadDeletion = deletions.Deleted
 	closeRuntime := func() {
+		if closeErr := deletions.Close(); closeErr != nil {
+			logger.Warn("could not close session deletion reader")
+		}
 		pool.Close()
 		privacyPool.Close()
 		if closeErr := docs.Close(); closeErr != nil {
@@ -245,12 +296,27 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 		return nil, sessionprivacy.Store{}, nil, nil, errors.New("session log schema is unavailable")
 	}
 	privacy := sessionprivacy.New(privacyPool)
-	if readyErr := privacy.Ready(startup); readyErr != nil {
+	if readyErr := errors.Join(privacy.Ready(startup), privacy.PurgeReady(startup)); readyErr != nil {
 		closeRuntime()
 		return nil, sessionprivacy.Store{}, nil, nil, errors.New("session privacy schema is unavailable")
 	}
 	store.NativeDocs = docs
 	return store, privacy, docs, closeRuntime, nil
+}
+
+// v3Waker bounds the wake: a publication holds its session while it runs, and Python's
+// sweep covers a wake that fails.
+func v3Waker(outbox batchfollow.SessionOutbox, steps *prometheus.CounterVec) func(context.Context, queue.Admitting, session.Session) {
+	return func(ctx context.Context, a queue.Admitting, row session.Session) {
+		ctx, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		outcome := "ok"
+		if err := outbox.WakeV3(ctx, a, row); err != nil {
+			outcome = "error"
+			slog.WarnContext(ctx, "go_batch_v3_wake", "cause", sessionFailureCause(err))
+		}
+		steps.WithLabelValues("v3_wake", outcome).Inc()
+	}
 }
 
 func openSessionOutbox(ctx context.Context, dispatch batchfollow.Dispatch, writer batchconv.SessionWriter, opts ...option.ClientOption) (batchfollow.SessionOutbox, error) {
@@ -275,10 +341,14 @@ func openSessionOutbox(ctx context.Context, dispatch batchfollow.Dispatch, write
 }
 
 func (s *sessionRuntime) startVendors(ctx context.Context, group *sync.WaitGroup) {
-	// Both routes pin connections in the same queue pool. Either can fill
-	// the vendor budget, but together they must leave the original pool free.
-	slots := make(chan struct{}, s.vendorConcurrency)
+	// Both routes pin connections in the same queue pool. Together they must
+	// leave the original pool free, so vendorConcurrency bounds their sum.
+	shared := make(chan struct{}, s.vendorConcurrency-s.sonioxConcurrency)
 	for route, adapter := range s.vendors {
+		slots := shared
+		if route == session.Soniox && s.sonioxConcurrency > 0 {
+			slots = make(chan struct{}, s.sonioxConcurrency)
+		}
 		group.Go(func() { s.gpu.runVendor(ctx, route, adapter, slots) })
 	}
 }
@@ -289,17 +359,28 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 	}
 	var group sync.WaitGroup
 	s.startVendors(ctx, &group)
+	if s.chunkRecovery.on() {
+		group.Go(func() { s.recoverChunks(ctx, logger) })
+	}
 	group.Go(func() { s.tick(ctx, logger, "summary", 10*time.Second, s.summarize) })
 	group.Go(func() { s.tick(ctx, logger, "retention_seed", 10*time.Second, s.retentionPass) })
+	if s.audio != nil {
+		group.Go(func() { s.tick(ctx, logger, "session_audio", time.Minute, s.saveAudio) })
+	}
 	if s.nativeRecord {
 		group.Go(func() { s.tick(ctx, logger, "promote", time.Second, s.promote) })
 	}
-	group.Go(func() { s.tick(ctx, logger, "compute_expiry", 15*time.Second, s.store.ExpireAuthorized) })
+	group.Go(func() { s.tick(ctx, logger, "compute_expiry", 15*time.Second, s.expireCompute) })
+	group.Go(func() { s.tick(ctx, logger, "reopen_hidden", time.Minute, s.store.ReopenHidden) })
 	if soniox, ok := s.vendors[session.Soniox].(*speech.ReservedSoniox); ok {
 		group.Go(func() { s.tick(ctx, logger, "soniox_staging", 30*time.Second, soniox.SweepStaging) })
 	}
 	group.Go(func() { s.tick(ctx, logger, "privacy_purge", 15*time.Second, s.purger.pass) })
 	group.Go(func() { s.tick(ctx, logger, "custody_counts", time.Minute, s.custody.refresh) })
+	group.Go(func() { s.tick(ctx, logger, "age_sample", 30*time.Second, s.ages.refresh) })
+	if s.gpu.routes != nil {
+		group.Go(func() { s.tick(ctx, logger, "route_depth", time.Minute, s.gpu.routes.refresh) })
+	}
 	group.Go(func() {
 		s.tick(ctx, logger, "privacy_refresh", time.Minute, func(ctx context.Context) error {
 			pass, cancel := context.WithTimeout(ctx, 9*time.Minute)
@@ -309,6 +390,10 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 	})
 	s.tick(ctx, logger, "publish", time.Second, s.publish)
 	group.Wait()
+}
+
+func (s *sessionRuntime) expireCompute(ctx context.Context) error {
+	return s.store.ExpireAuthorized(ctx, s.gpu.attemptCap())
 }
 
 func (s *sessionRuntime) tick(ctx context.Context, logger *slog.Logger, operation string, interval time.Duration, pass func(context.Context) error) {
@@ -366,4 +451,10 @@ func (s *sessionRuntime) observeStep(phase string, err error) {
 		}
 		s.steps.WithLabelValues(phase, outcome).Inc()
 	}
+}
+
+func newDeletionMetrics(registry *prometheus.Registry) func(string, string) {
+	checks := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_session_vendor_deletion_checks_total", Help: "Deletion checks by boundary and outcome, including discarded provider replies."}, []string{"stage", "outcome"})
+	registry.MustRegister(checks)
+	return func(stage, outcome string) { checks.WithLabelValues(stage, outcome).Inc() }
 }

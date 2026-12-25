@@ -186,7 +186,9 @@ async def _project_owner(owner_id: str) -> bool:
 
     try:
         service = await run_blocking(sync_executor, serving_for_stage, current_stage())
-        walk = await service.drain_settled_async(owner_id, origin='wake', started=started)
+        # A retry (the claim was busy) peeks the claim before the merge drain; the last try drains as before.
+        options = {'claim_first': True} if 0 < tries < len(BUSY_RETRY_DELAYS) else {}
+        walk = await service.drain_settled_async(owner_id, origin='wake', started=started, **options)
     except Exception:
         _busy.pop(owner_id, None)
         _count('walk_error')

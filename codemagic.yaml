@@ -105,7 +105,7 @@ workflows:
 
       - name: Installs pod
         script: |
-          cd ios && pod install --repo-update
+          cd ios && (pod install || pod install --repo-update)
 
       - name: Resolve next version from TestFlight + App Store
         script: |
@@ -180,11 +180,18 @@ workflows:
               $PROVENANCE_ARGS
           fi
 
+      - name: Verify exported iOS system imports before TestFlight
+        script: |
+          set -euo pipefail
+          ipas=(build/ios/ipa/*.ipa)
+          python3 scripts/verify_ios_system_imports.py "${ipas[@]}"
+          mkdir build/ios/testflight
+          mv "${ipas[@]}" build/ios/testflight/
+
     artifacts:
-      - build/ios/ipa/*.ipa
+      - build/ios/testflight/*.ipa
       - /tmp/xcodebuild_logs/*.log
       - flutter_drive.log
-      - $HOME/Library/Developer/Xcode/DerivedData/**/Build/**/*.dSYM
     publishing:
       scripts:
         - name: Upload debug symbols to Firebase Crashlytics
@@ -543,7 +550,7 @@ workflows:
 
       - name: Installs pod
         script: |
-          cd ios && pod install --repo-update
+          cd ios && (pod install || pod install --repo-update)
 
       - name: Flutter build ipa
         script: |
@@ -600,11 +607,18 @@ workflows:
               $PROVENANCE_ARGS
           fi
 
+      - name: Verify exported iOS system imports before TestFlight
+        script: |
+          set -euo pipefail
+          ipas=(build/ios/ipa/*.ipa)
+          python3 scripts/verify_ios_system_imports.py "${ipas[@]}"
+          mkdir build/ios/testflight
+          mv "${ipas[@]}" build/ios/testflight/
+
     artifacts:
-      - build/ios/ipa/*.ipa
+      - build/ios/testflight/*.ipa
       - /tmp/xcodebuild_logs/*.log
       - flutter_drive.log
-      - $HOME/Library/Developer/Xcode/DerivedData/**/Build/**/*.dSYM
     publishing:
       scripts:
         - name: Upload debug symbols to Firebase Crashlytics
@@ -1172,7 +1186,7 @@ workflows:
 
       - name: Installs pod
         script: |
-          cd ios && pod install --repo-update
+          cd ios && (pod install || pod install --repo-update)
 
       - name: Patch iOS app with Shorebird
         script: |
@@ -1723,6 +1737,7 @@ workflows:
           success: true
           failure: false
 
+  # Match the Play build host. Cross-host builds changed libwhisper.so on all three ABIs.
   android-prod-patch:
     name: Stage Android production patch
     instance_type: mac_mini_m2
@@ -3061,6 +3076,9 @@ workflows:
         BRAKE_VERSION_CODE: "0"
         BRAKE_USER_FRACTION: "unset"
         BRAKE_SUPERSEDES_VERSION_CODE: "0"
+        BRAKE_NOTES_LINE: "unset"
+        ANDROID_WEEKLY_EXCEPTION: "unset"
+        ANDROID_RELEASE_STARTED: "unset"
         CONFIRM: "not-confirmed"
     working_directory: app
     scripts:

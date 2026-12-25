@@ -17,7 +17,7 @@ from fastapi import HTTPException, Response
 import pytest
 
 from database import conversation_tombstones as tombstones
-from database import user_data_deletion
+from database import owner_data_registry, user_data_deletion
 from database.account_deletion_operational_holds import StoragePrefixPurgeBlocked, StoragePrefixPurgeError
 from database.legal_holds import (
     DestructiveGateTakeover,
@@ -176,6 +176,7 @@ def store(monkeypatch):
     monkeypatch.setattr('database.batch_pipeline_purge.purge_batch_owner', MagicMock())
     store.rows['users/u/conversations/c'] = {
         'created_at': 'original-time',
+        'started_at': 'original-start',
         'external_data': {'from_segments_client_session_id': 'session', 'calendar_event': 'private'},
         'transcript_segments': [{'text': 'private'}],
         'structured': {'title': 'private'},
@@ -188,7 +189,8 @@ def store(monkeypatch):
 def test_tombstone_contains_only_identity_and_point_lookup_is_owner_scoped(store):
     tombstones.record_deletion('u', 'c')
     row = store.rows['users/u/deleted_conversations/c']
-    assert set(row) == {'conversation_id', 'deleted_at', 'client_session_id', 'created_at'}
+    assert set(row) == {'conversation_id', 'deleted_at', 'client_session_id', 'created_at', 'started_at'}
+    assert row['started_at'] == 'original-start'
     assert row['client_session_id'] == 'session'
     assert tombstones.is_deleted('u', 'c')
     assert not tombstones.is_deleted('other-user', 'c')
@@ -381,13 +383,66 @@ def test_background_audio_purge_reports_provider_outcome_once(error, outcome, re
     logger.exception.assert_not_called()
 
 
+def background_purge_with_error(error):
+    obligations = MagicMock()
+    logger = MagicMock()
+    namespace = {
+        'delete_privacy_conversation_audio': MagicMock(side_effect=error),
+        'conversation_tombstones': obligations,
+        'DestructiveOperationInProgress': DestructiveOperationInProgress,
+        'DestructiveGateTakeover': DestructiveGateTakeover,
+        'LegalHoldActive': LegalHoldActive,
+        'LegalHoldAuthorityUnavailable': LegalHoldAuthorityUnavailable,
+        'logger': logger,
+    }
+    background_purge = function('routers/conversations.py', '_delete_privacy_audio_after_response', namespace)
+    return background_purge, obligations, logger
+
+
+@pytest.mark.parametrize('error', [ValueError('invalid bucket'), InvalidArgument('invalid object')])
+def test_background_audio_purge_propagates_unrelated_errors(error):
+    background_purge, obligations, logger = background_purge_with_error(error)
+
+    with pytest.raises(type(error), match='invalid'):
+        background_purge('u', 'c', source_ids=['donor'])
+
+    obligations.defer_audio_erasure.assert_not_called()
+    logger.info.assert_not_called()
+
+
+@pytest.mark.parametrize('revision', ['owed', None])
+@pytest.mark.parametrize(
+    'error',
+    [
+        DestructiveOperationInProgress(),
+        DestructiveGateTakeover(),
+        LegalHoldAuthorityUnavailable(),
+        Aborted('contention'),
+        ValueError('Failed to commit transaction in 5 attempts.'),
+    ],
+)
+def test_background_audio_purge_defers_busy_gate(error, revision):
+    background_purge, obligations, logger = background_purge_with_error(error)
+
+    background_purge('u', 'c', source_ids=['donor'], owed_revision=revision)
+
+    obligations.settle_audio_purge.assert_not_called()
+    if revision is None:
+        obligations.defer_audio_erasure.assert_called_once_with('u', 'c', source_ids=['donor'])
+    else:
+        obligations.defer_audio_erasure.assert_not_called()
+    logger.info.assert_called_once_with('event=conversation_audio_purge outcome=gate_busy')
+
+
 def test_account_wipe_enumerates_tombstones_even_without_root(store, monkeypatch):
     tombstones.record_deletion('u', 'c')
     data_plane = Store()
+    store.rows['users/u/conversations/c/pipeline_ledger/live_archive_repair'] = {'payload': b'private'}
     data_plane.rows['rollout_cohorts/u'] = {'cohorts': {'dev': {'batch-pipeline': True}}}
-    monkeypatch.setattr(user_data_deletion, 'search_apps_db', lambda _uid, my_apps: [])
+    monkeypatch.setattr(user_data_deletion, '_creator_owned_apps', lambda _uid, _client: [])
     monkeypatch.setattr(user_data_deletion, 'get_data_plane_firestore_client', lambda: data_plane)
     monkeypatch.setattr(user_data_deletion, 'purge_plugin_user_state', lambda *_a: None)
+    monkeypatch.setattr(owner_data_registry, 'owner_stores', lambda: ())  # this fake selects ids only
     data_plane.rows['llm_gateway_attempts/own'] = {'keyed_notes_owner': 'u'}
     data_plane.rows['llm_gateway_attempts/other'] = {'keyed_notes_owner': 'other'}
     job_path = 'conversation_finalization_jobs'
@@ -535,7 +590,7 @@ def test_developer_delete_purges_prompt_evidence_audio_screen_frames_and_vectors
             'services.conversation_frame_evidence': frame_evidence,
         }
     ):
-        result = delete('c', 'u')
+        result = delete('c', False, 'u')
 
     assert result == {"success": True}
     assert calls == ['prompt', 'audio', 'frames', 'parent']
@@ -587,7 +642,7 @@ def test_developer_delete_commits_tombstone_before_cleanup_failure(store, monkey
         }
     ):
         with pytest.raises(RuntimeError, match='cleanup failed'):
-            delete('c', 'u')
+            delete('c', False, 'u')
     assert tombstones.is_deleted('u', 'c')
 
 

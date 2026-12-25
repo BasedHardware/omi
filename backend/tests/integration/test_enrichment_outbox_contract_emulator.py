@@ -403,7 +403,6 @@ def test_account_erasure_removes_detached_receipts_and_active_obligations(
     monkeypatch.setattr('database.batch_pipeline_purge.purge_batch_owner', lambda _uid: None)
     monkeypatch.setattr(user_data_deletion, 'get_data_plane_firestore_client', lambda: client)
     monkeypatch.setattr(user_data_deletion, 'account_authority_writer_enabled', lambda: False)
-    monkeypatch.setattr(user_data_deletion, 'search_apps_db', lambda *a, **kw: [])
     monkeypatch.setattr(user_data_deletion, 'delete_generic_cache', lambda *a: None)
     real_purge = user_data_deletion.purge_finalization_jobs
 

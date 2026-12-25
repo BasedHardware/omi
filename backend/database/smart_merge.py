@@ -31,6 +31,7 @@ from google.api_core.exceptions import FailedPrecondition
 
 from database import conversations as conversations_db
 from database import smart_merge_audit as audit_db
+from database.conversation_effect_fence import ConversationEffectSourceChanged, require_conversation_not_tombstoned
 from database.quiet_check_retirement import stop_quiet_check_for_conversation
 from database._client import get_firestore_client
 from database.transcript_pointer import run_preloaded_transactional as run_transactional
@@ -39,7 +40,7 @@ from database.firestore_index_registry import (
     CONVERSATIONS_SMART_MERGE_PARTITION_QUERY,
 )
 from database.people_stats_cache import invalidate_people_stats_cache
-from config.record_wal_duplicate import has_retained_custody
+from config.record_wal_duplicate import has_device_original, has_retained_custody
 from config.sync_live_dedupe import sync_live_dedupe_active_for
 from utils.conversations.smart_merge_policy import rebase_donor_segments
 from utils.conversations.summary_delivery import rearm_on_revision_change
@@ -404,7 +405,13 @@ def absorb_conversation(
             return AbsorbResult('rejected', 'conversation_not_eligible')
         if not survivor_raw or survivor_raw.get('deleted'):
             return AbsorbResult('rejected', 'survivor_changed')
-        if has_retained_custody(donor_raw) or has_retained_custody(survivor_raw):
+        # The user's deletion can precede the row's own ``deleted``: neither side of a deleted pair moves.
+        for cid, reason in ((donor_id, 'conversation_not_eligible'), (survivor_id, 'survivor_changed')):
+            try:
+                require_conversation_not_tombstoned(transaction, client, uid, cid)
+            except ConversationEffectSourceChanged:
+                return AbsorbResult('rejected', reason)
+        if any(has_retained_custody(row) or has_device_original(row) for row in (donor_raw, survivor_raw)):
             return AbsorbResult('rejected', 'conversation_not_eligible')
         # Corrections own captured segment anchors. Intake must not absorb or
         # re-key either side underneath an encrypted correction receipt.
@@ -431,7 +438,7 @@ def absorb_conversation(
                 ancestor_id: collection.document(ancestor_id).get(transaction=transaction).to_dict()
                 for ancestor_id in union_ancestors
             }
-            if any(has_retained_custody(row) for row in ancestor_rows.values()):
+            if any(has_retained_custody(row) or has_device_original(row) for row in ancestor_rows.values()):
                 return AbsorbResult('rejected', 'conversation_not_eligible')
         else:
             ancestor_rows = {}

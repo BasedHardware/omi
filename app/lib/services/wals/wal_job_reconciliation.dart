@@ -83,9 +83,10 @@ extension _WalJobCompletion on LocalWalSyncImpl {
           // Keeps a longer server hint: defer only ever moves a deadline later.
           _jobPoller.defer(watchedId, ReceiptWaiter.backstop.inMilliseconds);
         }
-        // Baseline reads the handle from the first member after the fetch.
-        final jobId = longPoll ? watchedId : members.first.jobId;
-        if (longPoll && !members.any((w) => _stillUploadedUnder(w, jobId))) continue;
+        // Bind every poll to the requested handle, even if a row changed jobs during the GET.
+        final jobId = watchedId;
+        if (!members.any((w) => _stillUploadedUnder(w, jobId))) continue;
+        if (fetch.outcome == SyncJobFetchOutcome.ok && fetch.status?.jobId != jobId) continue;
         final memberWalIds = members.map((w) => w.id).toList();
         switch (fetch.outcome) {
           case SyncJobFetchOutcome.throttled:
@@ -213,6 +214,17 @@ extension _WalJobCompletion on LocalWalSyncImpl {
               );
             }
             if (terminalPolicy == SyncJobTerminalPolicy.acknowledge) {
+              // Processing, transcript output and legacy empty results alone cannot release original audio.
+              final verifiedBundle = s.reasonCode == 'original_stored' &&
+                  RegExp(r'^bp_wh_[0-9a-f]{64}$').hasMatch(jobId) &&
+                  s.totalFiles == members.length &&
+                  s.failedSegments == 0 &&
+                  s.error == null &&
+                  s.result != null &&
+                  !s.result!.heldAudio &&
+                  s.result!.failedSegments == 0 &&
+                  s.result!.errors.isEmpty &&
+                  members.every((w) => _stillUploadedUnder(w, jobId) && w.custodyDigest?.length == 64);
               if (s.result != null) completed.add(s.result!);
               DebugLogManager.logEvent('reconcile_poll', {
                 'jobId': jobId,
@@ -247,10 +259,11 @@ extension _WalJobCompletion on LocalWalSyncImpl {
                 heldChanged |= w.holdForUser;
                 if (s.result?.speechDetectedNoText == true) w.markSpeechDetectedNoText();
                 w.status = WalStatus.synced;
-                w.audioEvidence = WalAudioEvidence.serverAudio;
+                if (verifiedBundle) w.audioEvidence = WalAudioEvidence.serverAudio;
                 w.holdForUser = false;
                 w.jobId = null;
                 if (w.syncedAt == 0) w.syncedAt = _now().millisecondsSinceEpoch ~/ 1000;
+                unawaited(_uploadGate.settleFailedHold(w.filePath));
                 if (_isCurrent(generation)) listener.onWalSynced(w);
               }
             } else {
@@ -279,6 +292,7 @@ extension _WalJobCompletion on LocalWalSyncImpl {
                 changed = true;
                 heldChanged |= w.holdForUser;
                 final hadJob = w.jobId;
+                final failedHold = w.allowanceHeld || w.allowanceHeldUntil > 0 || _uploadGate.failedHold(w.filePath);
                 if (permanentInput) {
                   w.markUnsupportedAudio();
                   w.lastRetryAt = nowSecs;
@@ -286,7 +300,12 @@ extension _WalJobCompletion on LocalWalSyncImpl {
                   w.status = WalStatus.miss;
                   w.jobId = null;
                   if (!admissionPaced) {
-                    w.retryCount += 1;
+                    // The daily wait paces a failed hold, so it spends no quick retries.
+                    if (failedHold) {
+                      unawaited(_uploadGate.deferFailedHold(w.filePath));
+                    } else {
+                      w.retryCount += 1;
+                    }
                     w.lastRetryAt = nowSecs;
                   }
                 }
@@ -302,7 +321,8 @@ extension _WalJobCompletion on LocalWalSyncImpl {
                   'capacityLimited': capacityLimited,
                   'admissionPaced': admissionPaced,
                   'permanentInput': permanentInput,
-                  'retryCountBumped': !admissionPaced,
+                  'failedHold': failedHold,
+                  'retryCountBumped': !admissionPaced && !failedHold,
                 });
               }
             }

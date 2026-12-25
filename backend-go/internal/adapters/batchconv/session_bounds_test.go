@@ -75,6 +75,13 @@ func TestSessionNativeAssignment(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if !tc.named {
+				id, matchErr := writer.MatchDevice(ctx, a, row)
+				if matchErr != nil || (id == "native") != tc.contained {
+					t.Fatalf("match: %q %v", id, matchErr)
+				}
+				row.DeviceTarget = &id
+			}
 			target, err := writer.Initialize(ctx, a, row)
 			if err != nil || target.Live != tc.contained {
 				t.Fatalf("initialize: %+v %v", target, err)

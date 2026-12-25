@@ -84,6 +84,11 @@ def _writer(kind: str, reason: str, bump_owner: str | tuple[str, ...] | None = N
 # not_live: the write targets another document, is fenced on a non-live status, only touches
 # fields the socket does not watch, or is the socket's own lease renewal.
 INVENTORY: dict[str, Writer] = {
+    'backend/scripts/repair_live_archive.py::Recording.repair': _writer(
+        BUMP,
+        'The operator commits words and visibility under the same epoch fence as claim and undo.',
+        'backend/scripts/repair_live_archive.py::Recording.commit',
+    ),
     'backend/database/action_item_refresh_policy.py::plan': _writer(
         NOT_LIVE,
         "A pure planner with no I/O. It returns receipt, create and patch dicts for action-item task rows, never conversation rows. 'status' is a task field (action_item_refresh_policy.py:103)",
@@ -440,6 +445,14 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         "(2) deleted patch (:88) only applies to merge sources fenced status=='merging' (review_overlay_merge.py:73); without a merge job, expected={} (:44); donors fenced deleted (:80)",
     ),
+    'backend/database/mobile_late_marker.py::mark_pending': _writer(
+        NOT_LIVE,
+        'Updates only recording_sessions/{sid}.mobile_late_upload after an expired lease. No conversation write.',
+    ),
+    'backend/database/recording_sessions.py::_create_or_get_recording_session_txn': _writer(
+        NOT_LIVE,
+        "Marks 'deleted' only on its local copy of the row, for the answer to a reconnect. The transaction writes the session row and external_data, never 'deleted'",
+    ),
     'backend/database/recording_sessions.py::tombstone_and_delete_empty_conversation': _writer(
         BUMP,
         'Deletes an empty in_progress row (fenced status in_progress/processing :313; transaction.delete :375)',
@@ -463,6 +476,10 @@ INVENTORY: dict[str, Writer] = {
     'backend/database/review_memory_hygiene.py::set_undone': _writer(
         NOT_LIVE,
         '(1) memory_items/review_changes docs (review_memory_hygiene.py:335,361,401,408)',
+    ),
+    'backend/database/server_batch_audio.py::close_missing_window': _writer(
+        BUMP,
+        'Sets the watched closed flag server_batch_audio_closed when finalization stops waiting for the first live window; the producer socket can still hold the row',
     ),
     'backend/database/server_batch_audio.py::close_server_batch_audio': _writer(
         BUMP,
@@ -508,6 +525,10 @@ INVENTORY: dict[str, Writer] = {
     'backend/routers/action_items.py::_batch_mutation_response': _writer(
         NOT_LIVE,
         'Builds an HTTP response dict (action_items.py:89). Nothing is written.',
+    ),
+    'backend/routers/apps.py::create_app': _writer(
+        NOT_LIVE,
+        'Writes the review status through add_app_to_db to plugins_data/{app_id}, never to a conversation.',
     ),
     'backend/routers/conversations.py::delete_action_item': _writer(
         NOT_LIVE,
@@ -846,7 +867,7 @@ def candidates(source: str, relative_path: str) -> dict[str, ast.AST]:
 
 def _tree_candidates(tree: ast.Module, source: str, relative_path: str) -> dict[str, ast.AST]:
     lines = source.splitlines()
-    helpers = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
+    helpers: dict[str, ast.AST] = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     found = {}
     for name, unit in _units(tree):
         start = min([unit.lineno, *(decorator.lineno for decorator in unit.decorator_list)])
@@ -887,7 +908,7 @@ def violations(found: dict[str, ast.AST], units: dict[str, ast.AST], inventory: 
 
 
 def source_files() -> list[Path]:
-    files: list[Path] = []
+    files: list[Path] = [REPO_ROOT / 'backend/scripts/repair_live_archive.py']
     for root in SOURCE_ROOTS:
         files.extend((REPO_ROOT / root).rglob('*.py'))
     return sorted(path for path in files if '__pycache__' not in path.parts)

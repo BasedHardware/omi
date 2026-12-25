@@ -73,14 +73,28 @@ def defer_batch_purges(uid: str) -> Iterator[List[str]]:
         _DEFERRED_BATCH_PURGES.reset(token)
 
 
+def deletion_metadata(conversation_id: str, row: dict, now: datetime) -> dict:
+    """Keep the start bound for lost device matches, without copying donor IDs or content."""
+    marker = {
+        'conversation_id': conversation_id,
+        'deleted_at': now,
+        'created_at': row.get('created_at'),
+        'started_at': row.get('started_at'),
+    }
+    # A manual merge names its sources in merge_metadata. Its own times come
+    # from one source and cannot exclude the others.
+    external = row.get('external_data')
+    if row.get('sync_merged_from') or (isinstance(external, dict) and external.get('merge_metadata')):
+        marker['has_merged_sources'] = True
+    return marker
+
+
 def _tombstone_payload(conversation_id: str, row: dict) -> dict:
     # Store identity only, never transcript, structured data, or calendar identity.
     external = row.get('external_data') or {}
     return {
-        'conversation_id': conversation_id,
-        'deleted_at': datetime.now(timezone.utc),
+        **deletion_metadata(conversation_id, row, datetime.now(timezone.utc)),
         'client_session_id': external.get('from_segments_client_session_id'),
-        'created_at': row.get('created_at'),
     }
 
 
@@ -130,6 +144,7 @@ def accept_deletion(
             field_paths=[
                 'external_data',
                 'created_at',
+                'started_at',
                 'deleted',
                 'sync_merged_from',
                 'sync_merged_into',
@@ -307,6 +322,7 @@ def _in_transaction(client: Any, body: Any) -> Any:
 @cache_writer('tombstone_negative_cache')
 def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = False) -> None:
     from database.go_conversation_purge import GO_SESSION_BINDING, arm
+    from database.session_audio_purge_jobs import covered_by_delete, schedule
 
     user = db.collection('users').document(uid)
     conversation_ref = user.collection('conversations').document(conversation_id)
@@ -324,42 +340,45 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
             post_window_job(db, uid, conversation_id),
         )
 
-    def arm_jobs(writer, row):
-        arm(writer, db, uid, conversation_id, row)
-        for reference, fields in obligations:
-            writer.set(reference, fields, merge=True)
-
-    if expected_exists:
+    if expected_exists or deferred is not None:
 
         def body(transaction):
             row_snapshot = conversation_ref.get(transaction=transaction)
-            if not row_snapshot.exists or (row_snapshot.to_dict() or {}).get('sync_merged_into'):
+            row = row_snapshot.to_dict() or {}
+            if expected_exists and (not row_snapshot.exists or row.get('sync_merged_into')):
                 raise ConversationDeleteTargetChanged(conversation_id)
             tombstone = tombstone_ref.get(transaction=transaction)
-            row = row_snapshot.to_dict() or {}
+            # A merged source is on the list of the conversation it merged into.
+            owes_audio = deferred is not None and not row.get('sync_merged_into')
+            covered = covered_by_delete(transaction, db, uid, conversation_id) if owes_audio else []
             for reference, fields in obligations:
                 snapshot = reference.get(transaction=transaction)
                 if not snapshot.exists and not fields.get('post_window'):
                     stage_queue_rows(transaction, 'conversation_batch_purge', 'in')
             if not tombstone.exists:
                 transaction.create(tombstone_ref, _tombstone_payload(conversation_id, row))
-            arm_jobs(transaction, row)
+            # A retried delete preserves the original tombstone and re-arms both passes.
+            arm(transaction, db, uid, conversation_id, row)
+            for reference, fields in obligations:
+                transaction.set(reference, fields, merge=True)
+            if owes_audio:
+                schedule(transaction, db, uid, row.get('sync_merged_from') or [], conversation_id, covered)
             return row
 
         row = _in_transaction(db, body)
     else:
         row = conversation_ref.get().to_dict() or {}
         tombstone_payload = _tombstone_payload(conversation_id, row)
-        if deferred is not None or row.get(GO_SESSION_BINDING):
+        if row.get(GO_SESSION_BINDING):
             try:
                 batch = db.batch()
                 batch.create(tombstone_ref, tombstone_payload)
-                arm_jobs(batch, row)
+                arm(batch, db, uid, conversation_id, row)
                 batch.commit()
             except AlreadyExists:
-                # Retried deletes preserve the original tombstone and re-arm both passes.
+                # A retried delete preserves the original tombstone.
                 batch = db.batch()
-                arm_jobs(batch, row)
+                arm(batch, db, uid, conversation_id, row)
                 batch.commit()
         else:
             try:

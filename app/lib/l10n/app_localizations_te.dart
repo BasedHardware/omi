@@ -34,6 +34,10 @@ class AppLocalizationsTe extends AppLocalizations {
   String get deleteConversationTitle => 'సంభాషణను తొలగించాలా?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'మీ ఖాతా మరియు సింక్ చేసిన అన్ని పరికరాల నుంచి క్లౌడ్ కాపీలు తొలగించబడతాయి. రద్దు చేసే సమయం ముగిశాక వాటిని తిరిగి పొందలేరు.';
+
+  @override
   String get deleteConversationMessage => 'ఇది సంబంధిత జ్ఞాపకాలు, పనులు మరియు ఆడియో ఫైల్‌లను కూడా తొలగిస్తుంది.';
 
   @override
@@ -9116,7 +9120,7 @@ class AppLocalizationsTe extends AppLocalizations {
   String get syncStatusRetrying => 'ప్రాసెస్ చేయలేకపోయింది — మళ్లీ ప్రయత్నిస్తోంది';
 
   @override
-  String get syncStatusFailed => 'విఫలమైంది — Retry నొక్కండి';
+  String get syncStatusFailed => 'అప్‌లోడ్ విఫలమైంది';
 
   @override
   String get syncStatusFileUnavailable => 'ఫైల్ అందుబాటులో లేదు';
@@ -9397,6 +9401,29 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get deviceOnboardingStatusTurningOff => 'ఆఫ్ అవుతోంది…';
+
+  @override
+  String get deviceRecordingAfterSetup => 'సెటప్ తర్వాత రికార్డింగ్ ప్రారంభించడానికి Omi బటన్‌ను రెండుసార్లు నొక్కండి.';
+
+  @override
+  String get deviceRecordingAutomatic => 'ఎల్లప్పుడూ ఆన్‌లో';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi ఆటోమేటిక్‌గా రికార్డ్ చేస్తుంది.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'రికార్డింగ్ స్థితిని నిర్ధారించలేకపోయాం. కనెక్షన్ తనిఖీ చేసి మళ్లీ ప్రయత్నించండి.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Omi ఎప్పుడు రికార్డ్ చేయాలి?';
+
+  @override
+  String get deviceRecordingOnDemand => 'అవసరమైనప్పుడు';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'ఫోన్ కనెక్ట్ అయి ఉన్నప్పుడు, రికార్డింగ్ ప్రారంభించడానికి లేదా పాజ్ చేయడానికి Omi బటన్‌ను రెండుసార్లు నొక్కండి.';
 
   @override
   String get deviceOnboardingDoubleTapTitle => 'డబుల్ ట్యాప్‌ను అనుకూలీకరించండి';
@@ -13144,7 +13171,7 @@ class AppLocalizationsTe extends AppLocalizations {
   String get firstCaptureDescription => 'Choose how you want to capture your first conversation.';
 
   @override
-  String get firstCaptureOmi => 'I Have an Omi';
+  String get firstCaptureOmi => 'నా దగ్గర Omi ఉంది';
 
   @override
   String get firstCapturePhone => 'This Phone';
@@ -13299,6 +13326,9 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get paywallTrialBrand => 'Omi Pro';
+
+  @override
+  String get paywallPhoneCallsHeadline => 'Omi తో మీ ఫోన్ కాల్‌లను రికార్డ్ చేయండి';
 
   @override
   String get paywallTrialHeadline => 'మీ ఉచిత ట్రయల్ ఎలా పనిచేస్తుందో ఇక్కడ ఉంది.';
@@ -13575,6 +13605,30 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get onboardingConnectTapToConnect => 'కనెక్ట్ చేయడానికి మీ Omi ని ట్యాప్ చేయండి.';
+
+  @override
+  String get waitingRoomTitle => 'ప్రారంభించడానికి మీకు Omi కావాలి';
+
+  @override
+  String get waitingRoomBody => 'ఇది మీరు ధరించే చిన్న పెండెంట్. ఇది మీ సంభాషణలను సారాంశాలుగా, పనులుగా మారుస్తుంది.';
+
+  @override
+  String get waitingRoomOrderedTitle => 'మీ Omi దారిలో ఉంది';
+
+  @override
+  String get waitingRoomOrderedBody => 'అది వచ్చాక, ఇక్కడికి తిరిగి వచ్చి కనెక్ట్ చేయండి. సుమారు ఒక నిమిషం పడుతుంది.';
+
+  @override
+  String get waitingRoomArrived => 'నా Omi వచ్చింది';
+
+  @override
+  String get waitingRoomStepOrdered => 'ఆర్డర్ చేయబడింది';
+
+  @override
+  String get waitingRoomTrackOrder => 'ఆర్డర్‌ను ట్రాక్ చేయండి';
+
+  @override
+  String get waitingRoomTrackOrderDetail => 'మీరు ఆర్డర్ చేసిన ఇమెయిల్‌తో సైన్ ఇన్ చేయండి';
 
   @override
   String get onboardingNoOmiYet => 'ఇంకా మీ Omi లేదా?';
@@ -14470,7 +14524,7 @@ class AppLocalizationsTe extends AppLocalizations {
   String get syncRejectionTooLarge => 'చాలా పెద్దది';
 
   @override
-  String get syncCardUploadsPaused => 'అప్‌లోడ్‌లు కొద్దిసేపు నిలిచిపోయాయి — అవి స్వయంచాలకంగా కొనసాగుతాయి';
+  String get syncCardUploadsPaused => 'అప్‌లోడ్‌లు కొద్దిసేపు నిలిచిపోయాయి. అవి స్వయంచాలకంగా కొనసాగుతాయి.';
 
   @override
   String episodeContinues(Object title) {
@@ -15378,7 +15432,7 @@ class AppLocalizationsTe extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'Omi ఇంకా రికార్డ్ చేస్తోంది.';
+  String get freeCapBody => 'మీ ఉచిత క్లౌడ్ ట్రాన్స్‌క్రిప్షన్ తాత్కాలికంగా ఆగింది.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15393,10 +15447,10 @@ class AppLocalizationsTe extends AppLocalizations {
   String get freeCapProWaiting => 'వేచి ఉన్న మీ రికార్డింగ్‌లను ట్రాన్స్‌క్రైబ్ చేస్తుంది';
 
   @override
-  String get planChoiceRowTitle => 'Omi ఇంకా రికార్డ్ చేస్తోంది';
+  String get planChoiceRowTitle => 'ట్రాన్స్‌క్రిప్షన్ ఎలా కొనసాగించాలో ఎంచుకోండి';
 
   @override
-  String get planChoiceRowSubtitle => 'ట్రాన్స్‌క్రిప్షన్ ఎలా కొనసాగించాలో ఎంచుకోండి';
+  String get planChoiceRowSubtitle => 'Omi Pro లేదా ఈ ఫోన్‌లో';
 
   @override
   String get freeCapPhoneSubtitle => 'ఉచితం. మీరు తిరిగి మార్చే వరకు ఆన్‌లో ఉంటుంది.';
@@ -16115,7 +16169,40 @@ class AppLocalizationsTe extends AppLocalizations {
   String get homeLockedSubtitle => 'సురక్షితంగా ఉంచబడింది · చదవడానికి అన్‌లాక్ చేయండి';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'సురక్షితంగా ఉంచబడింది · ప్రక్రియ చేయడానికి అప్‌గ్రేడ్ చేయండి';
+  String get homeLockedSubtitleNoPlans => 'సురక్షితంగా ఉంది · ప్రాసెసింగ్ ఆగింది';
+
+  @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count పాత గమనికలు',
+      one: '1 పాత గమనిక',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => '30 రోజుల కంటే పాతది · తొలగించలేదు';
+
+  @override
+  String get olderNotesTitle => '30 రోజుల కంటే పాతవి';
+
+  @override
+  String get olderNotesPlan => 'ఉచిత ప్లాన్ గత 30 రోజుల గమనికలను చూపుతుంది. Pro పాత వాటిని మళ్లీ చూపుతుంది.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'పాత గమనికలకు Pro అవసరం అవుతుంది';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return '$date నుండి, ఉచిత ప్లాన్ గత $days రోజుల గమనికలను చూపుతుంది. పాత గమనికలు దాచబడతాయి, తొలగించబడవు. Pro వాటన్నింటినీ మళ్లీ చూపుతుంది. సెట్టింగ్‌లలో $page కింద మీరు ఎప్పుడైనా అన్నింటినీ ఎగుమతి చేయవచ్చు.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'ఏదీ తొలగించలేదు. సెట్టింగ్‌లలో $page కింద మీరు అన్నింటినీ ఎగుమతి చేయవచ్చు.';
+  }
 
   @override
   String get homeTakingLonger => 'సాధారణం కంటే ఎక్కువ సమయం పడుతోంది';
@@ -16495,7 +16582,7 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'ఈ నెల క్లౌడ్ నిమిషాల పరిమితిని మించాయి. మీ ఫోన్ ఛార్జ్ అవుతున్నప్పుడు దీన్ని ఉచితంగా ట్రాన్స్‌క్రైబ్ చేస్తుంది.';
+      'Omi దీన్ని మీ ఫోన్‌లోనే ఉంచింది. మీ ఫోన్ ఛార్జ్ అవుతున్నప్పుడు దీన్ని ఉచితంగా ట్రాన్స్‌క్రైబ్ చేస్తుంది.';
 
   @override
   String get phoneKeptAudioTranscribing => 'ఈ ఫోన్‌లో ట్రాన్స్‌క్రైబ్ చేస్తోంది…';
@@ -16508,10 +16595,10 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get phoneKeptAudioUnsupported =>
-      'ఈ ఫోన్‌లో దీన్ని ట్రాన్స్‌క్రైబ్ చేయడం సాధ్యం కాదు. ఈ నెల నిమిషాలు ఉపయోగించండి లేదా అప్‌గ్రేడ్ చేయండి.';
+      'ఈ ఫోన్‌లోనే ట్రాన్స్‌క్రైబ్ చేయడం సాధ్యం కాదు. క్లౌడ్ ట్రాన్స్‌క్రిప్షన్ కోసం Omi Proకి అప్‌గ్రేడ్ చేయండి.';
 
   @override
-  String get processOnPhoneNow => 'ఇప్పుడే ఫోన్‌లో ప్రాసెస్ చేయండి';
+  String get processOnPhoneNow => 'ఈ ఫోన్‌లో ట్రాన్స్‌క్రైబ్ చేయండి';
 
   @override
   String get useThisMonthsMinutes => 'ఈ నెల నిమిషాలు ఉపయోగించండి';
@@ -17620,6 +17707,177 @@ class AppLocalizationsTe extends AppLocalizations {
   String get diagnosticsHistoryUnavailable => 'కనెక్షన్ చరిత్ర అందుబాటులో లేదు';
 
   @override
+  String get beeAudioKeyTitle => 'Bee ఆడియో కీ';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Bee ఫర్మ్‌వేర్ 0.6.1 మరియు తర్వాతి వెర్షన్‌లు ఆడియోను ఎన్‌క్రిప్ట్ చేస్తాయి. Omi మీ బ్రేస్‌లెట్ కీతో ఈ ఫోన్‌లోనే దాన్ని డిక్రిప్ట్ చేస్తుంది. ఇప్పటికే కీ ఉన్న బ్రేస్‌లెట్ కొత్త కీని అంగీకరించదు, కాబట్టి అది ఇప్పటికే ఉపయోగిస్తున్న కీ Omi కి అవసరం. మీ Bee లాగిన్‌తో దాన్ని పొందండి, లేదా మీ వద్ద ఉంటే పేస్ట్ చేయండి. కీని ఒక్కసారి మాత్రమే పొందాలి, ఆ తర్వాత అది మళ్లీ ఉపయోగించబడుతుంది.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'ఈ బ్రేస్‌లెట్‌కు ఏ కీ సేవ్ చేయబడలేదు';
+
+  @override
+  String get beeAudioKeyStoredToken => 'సేవ్ చేయబడింది: పూర్తి Bee కీ టోకెన్';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'సేవ్ చేయబడింది: 16-బైట్ ఆడియో కీ';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'చివరి కనెక్షన్: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'మీ Bee లాగిన్‌తో కీని పొందండి';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Bee యాప్ పంపే అవే అభ్యర్థనలను Omi పంపుతుంది. మీ సెషన్ టోకెన్ (Bee యాప్ అభ్యర్థనలోని x-bee-token హెడర్) మరియు రికవరీ పాస్‌ఫ్రేజ్‌ను పేస్ట్ చేయండి, లేదా అదే అభ్యర్థనలోని x-bee-proof మరియు x-bee-secret విలువలను ఇవ్వండి. ఇవి Bee సర్వర్‌లకు మాత్రమే వెళ్తాయి, సేవ్ చేయబడవు. పొందిన కీ మాత్రమే ఈ ఫోన్ సురక్షిత స్టోరేజ్‌లో ఉంచబడుతుంది.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Omi దాని పరికర IDని చదవగలిగేలా ముందుగా బ్రేస్‌లెట్‌ను కనెక్ట్ చేయండి.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'సెషన్ టోకెన్ (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'రికవరీ పాస్‌ఫ్రేజ్';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'లేదా, పాస్‌ఫ్రేజ్‌కు బదులుగా:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'రుజువు (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'రహస్యం (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'కీని పొందండి';
+
+  @override
+  String get beeAudioKeyFetching => 'పొందుతోంది...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'మీ వద్ద ఇప్పటికే ఉన్న కీని పేస్ట్ చేయండి';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      '16-బైట్ ఆడియో కీని లేదా పూర్తి 108-బైట్ Bee కీ టోకెన్‌ను hex లేదా base64 రూపంలో పేస్ట్ చేయండి. పూర్తి కీ ఇన్‌స్టాల్ ఫ్రేమ్ కూడా పనిచేస్తుంది, ప్రారంభంలోని 18 C0 ఆటోమేటిక్‌గా తీసివేయబడుతుంది.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'కీ లేదా కీ టోకెన్';
+
+  @override
+  String get beeAudioKeyInvalid => 'hex లేదా base64 రూపంలో 16-బైట్ కీ లేదా 108-బైట్ Bee కీ టోకెన్ అవసరం.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'ఈ కీ టోకెన్ వేరే బ్రేస్‌లెట్ కోసం జారీ చేయబడింది.';
+
+  @override
+  String get beeAudioKeySave => 'కీని సేవ్ చేయండి';
+
+  @override
+  String get beeAudioKeyReplace => 'కీని మార్చండి';
+
+  @override
+  String get beeAudioKeyCopy => 'కీని కాపీ చేయండి';
+
+  @override
+  String get beeAudioKeyRemove => 'కీని తీసివేయండి';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Bee ఆడియో కీని తీసివేయాలా?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'మీరు మళ్లీ కీని జోడించే వరకు Omi ఈ బ్రేస్‌లెట్ ఆడియోను డిక్రిప్ట్ చేయలేదు. బ్రేస్‌లెట్‌లోని కీ మారదు. కీని ఉంచుకోవాలనుకుంటే ముందుగా దాన్ని కాపీ చేయండి.';
+
+  @override
+  String get beeAudioKeySaved =>
+      'కీ సేవ్ చేయబడింది. దాన్ని ఉపయోగించడానికి బ్రేస్‌లెట్‌ను డిస్‌కనెక్ట్ చేసి మళ్లీ కనెక్ట్ చేయండి.';
+
+  @override
+  String get beeAudioKeyCopied => 'కీ కాపీ చేయబడింది. దాన్ని ప్రైవేట్ చోట ఉంచండి.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'కీని సేవ్ చేయలేకపోయాము.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'కీని పొందలేకపోయాము. మళ్లీ ప్రయత్నించండి.';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee సెషన్ టోకెన్‌ను అంగీకరించలేదు. కొత్తదాన్ని కాపీ చేసి మళ్లీ ప్రయత్నించండి.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'ఈ ఖాతా కోసం Bee రికవరీ కీని ఇవ్వలేదు.';
+
+  @override
+  String get beeFetchWrongPassphrase => 'రికవరీ పాస్‌ఫ్రేజ్ సరిపోలలేదు. పదాలను తనిఖీ చేసి మళ్లీ ప్రయత్నించండి.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee రుజువు మరియు రహస్యాన్ని అంగీకరించలేదు.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'Bee ప్రతిస్పందనలో ఈ బ్రేస్‌లెట్ కోసం కీ టోకెన్ లేదు.';
+
+  @override
+  String get beeFetchNetwork => 'Bee సర్వర్‌లను చేరుకోలేకపోయాము. మీ కనెక్షన్‌ను తనిఖీ చేసి మళ్లీ ప్రయత్నించండి.';
+
+  @override
+  String get beeFetchServerError => 'Bee సర్వర్ లోపాన్ని ఇచ్చింది. తర్వాత మళ్లీ ప్రయత్నించండి.';
+
+  @override
+  String get beeEncryptionReady => 'ఎన్‌క్రిప్ట్ చేసిన ఆడియో పనిచేస్తోంది.';
+
+  @override
+  String get beeEncryptionAwaitingAudio =>
+      'కీ సెట్ చేయబడింది. నిర్ధారించడానికి బ్రేస్‌లెట్ నుండి ఆడియో కోసం వేచి ఉంది.';
+
+  @override
+  String get beeEncryptionOpus => 'బ్రేస్‌లెట్ Opus ఆడియోను పంపుతుంది, దాన్ని Omi ఇంకా Bee నుండి డీకోడ్ చేయదు.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'సురక్షిత ID అభ్యర్థనకు బ్రేస్‌లెట్ స్పందించలేదు.';
+
+  @override
+  String get beeEncryptionSealedNoKey =>
+      'బ్రేస్‌లెట్‌లో ఇప్పటికే కీ ఉంది. దాన్ని ఇక్కడ పొందండి లేదా పేస్ట్ చేయండి, ఆపై మళ్లీ కనెక్ట్ చేయండి.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'బ్రేస్‌లెట్‌లో ఇంకా కీ లేదు, దానికి పూర్తి 108-బైట్ Bee కీ టోకెన్ అవసరం. మీ Bee లాగిన్‌తో దాన్ని పొందండి.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'కీ ఇన్‌స్టాల్‌కు బ్రేస్‌లెట్ స్పందించలేదు.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'బ్రేస్‌లెట్ కీ టోకెన్‌ను తిరస్కరించింది.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'బ్రేస్‌లెట్ సెషన్ nonce పంపలేదు.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'ఆడియో వస్తోంది కానీ డిక్రిప్ట్ కావడం లేదు. సేవ్ చేసిన కీ బహుశా ఈ బ్రేస్‌లెట్‌ది కాదు.';
+
+  @override
+  String get beeEncryptionSetupFailed =>
+      'ఎన్‌క్రిప్ట్ చేసిన ఆడియో సెటప్ విఫలమైంది. మళ్లీ ప్రయత్నించడానికి మళ్లీ కనెక్ట్ చేయండి.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return 'మీ $name ఫర్మ్‌వేర్ v$versionలో నడుస్తోంది, ఇది దాని ఆడియోను ఎన్‌క్రిప్ట్ చేస్తుంది.\n\nబ్రేస్‌లెట్ ఆడియో కీ దొరికిన తర్వాత Omi దాన్ని డీకోడ్ చేయగలదు: పరికర సెట్టింగ్‌లను తెరిచి, Bee ఆడియో కీని నొక్కి, మీ Bee లాగిన్‌తో కీని పొందండి లేదా మీ వద్ద ఉన్న కీని పేస్ట్ చేయండి, ఆపై మళ్లీ కనెక్ట్ చేయండి.\n\nకీని జోడించే వరకు, ఈ ఫర్మ్‌వేర్‌తో ఆడియో రికార్డింగ్ పనిచేయదు.';
+  }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'కీని కాపీ చేయాలా?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'ఈ కీ ఉన్న ఎవరైనా మీ బ్రేస్‌లెట్ ఆడియోను డిక్రిప్ట్ చేయగలరు, ఇతర యాప్‌లు క్లిప్‌బోర్డ్‌ను చదవగలవు. వెంటనే దాన్ని ఒక ప్రైవేట్ చోట పేస్ట్ చేయండి. Omi 1 నిమిషం తర్వాత క్లిప్‌బోర్డ్‌ను క్లియర్ చేస్తుంది.';
+
+  @override
   String get restoreNoPlanHint =>
       'యాక్టివ్ ప్లాన్ కనుగొనబడలేదు. మీ కొనుగోలులో Pro ఉందా? లింక్ లేదా కోడ్ కోసం మీ ఆర్డర్ ఇమెయిల్‌ను చెక్ చేయండి.';
 
@@ -17651,4 +17909,400 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'పునరుద్ధరణ పూర్తి కాలేదు';
+
+  @override
+  String get freePlanPhoneOnlyDesc =>
+      'మీ ఫ్రీ ప్లాన్ మీ ఫోన్‌లోనే ట్రాన్స్‌క్రైబ్ చేస్తుంది. క్లౌడ్‌లో ట్రాన్స్‌క్రైబ్ చేయడానికి అప్‌గ్రేడ్ చేయండి.';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'ప్రతి నొక్కడం, ఈ నెల నిమిషాలను వాడి, ఒక రికార్డింగ్‌ను సారాంశం లేకుండా ట్రాన్‌స్క్రిప్ట్‌గా మారుస్తుంది.';
+
+  @override
+  String get phoneKeptAudioLinkedSubtitle =>
+      'ఈ ఆడియో సేవ్ చేసిన సంభాషణలకు చెందినది కాబట్టి మీ ఫోన్ దీన్ని ట్రాన్స్‌క్రైబ్ చేయలేకపోతుంది. క్లౌడ్ ట్రాన్స్‌క్రిప్షన్ కోసం Omi Proకి అప్‌గ్రేడ్ చేయండి.';
+
+  @override
+  String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount) {
+    return 'మీ ఫోన్ ఛార్జ్ అవుతున్నప్పుడు $freeAmount ని ఉచితంగా ట్రాన్స్‌క్రైబ్ చేస్తుంది. మిగిలిన $linkedAmount సేవ్ చేసిన సంభాషణలకు చెందినది, దానికి Omi Pro అవసరం.';
+  }
+
+  @override
+  String get continueOnThisPhone => 'ఈ ఫోన్‌లో కొనసాగించండి';
+
+  @override
+  String cloudTranscriptionEndsOn(String date) {
+    return 'క్లౌడ్ ట్రాన్స్‌క్రిప్షన్ $date నాటికి ముగుస్తుంది';
+  }
+
+  @override
+  String cloudTranscriptionThrough(String date) {
+    return 'క్లౌడ్ ట్రాన్స్‌క్రిప్షన్ $date వరకు';
+  }
+
+  @override
+  String get cloudWindowPaywallBody =>
+      'Omi Proతో తక్షణ క్లౌడ్ ట్రాన్‌స్క్రిప్ట్‌లను కొనసాగించండి. లేకపోతే Omi, డివైస్‌లోనే జరిగే అపరిమిత ఉచిత ట్రాన్స్‌క్రిప్షన్‌కి మారుతుంది — మీ ఫోన్ ఛార్జ్ అవుతున్నప్పుడు రాత్రి వేళలో స్వయంచాలకంగా, లేదా ఎప్పుడైనా కోరినప్పుడు (బ్యాటరీ వాడుతుంది).';
+
+  @override
+  String cloudWindowPaywallUnsupportedBody(String date) {
+    return 'ఈ ఫోన్‌లోనే ట్రాన్స్‌క్రైబ్ చేయడం సాధ్యం కాదు. $date తర్వాత కూడా ట్రాన్స్‌క్రైబ్ చేసుకోవడానికి Omi Proకి అప్‌గ్రేడ్ చేయండి.';
+  }
+
+  @override
+  String get phoneHelpUnsupportedTitle => 'ఈ ఫోన్ ట్రాన్స్‌క్రైబ్ చేయలేకపోవడం ఎందుకు?';
+
+  @override
+  String get phoneHelpAndroid17Body =>
+      'క్రాష్‌లను నివారించడానికి Android 17లో ఆఫ్‌లైన్ ట్రాన్స్‌క్రిప్షన్ తాత్కాలికంగా పాజ్ చేయబడింది. మీ రికార్డింగ్‌లు మీ ఫోన్‌లో సురక్షితంగా ఉంటాయి — లేదా తక్షణ క్లౌడ్ ట్రాన్స్‌క్రిప్షన్ కోసం Omi Proకి అప్‌గ్రేడ్ చేయండి.';
+
+  @override
+  String get phoneHelpProcessorBody =>
+      'డివైస్‌లోనే ట్రాన్స్‌క్రిప్షన్‌కి సపోర్ట్ చేసే 64-బిట్ ఫోన్ ప్రొసెసర్ అవసరం. మీ రికార్డింగ్‌లు మీ ఫోన్‌లో సురక్షితంగా ఉంటాయి — లేదా తక్షణ క్లౌడ్ ట్రాన్స్‌క్రిప్షన్ కోసం Omi Proకి అప్‌గ్రేడ్ చేయండి.';
+
+  @override
+  String get phoneHelpUnavailableBody =>
+      'ఈ ఫోన్ లేదా భాష కోసం డివైస్‌లోనే ట్రాన్స్‌క్రిప్షన్ ఇంకా అందుబాటులో లేదు. మీ రికార్డింగ్‌లు మీ ఫోన్‌లో సురక్షితంగా ఉంటాయి — లేదా తక్షణ క్లౌడ్ ట్రాన్స్‌క్రిప్షన్ కోసం Omi Proకి అప్‌గ్రేడ్ చేయండి.';
+
+  @override
+  String get phoneHelpLinkedTitle => 'మీ ఫోన్ దీన్ని ట్రాన్స్‌క్రైబ్ చేయలేకపోవడం ఎందుకు?';
+
+  @override
+  String get phoneHelpLinkedBody =>
+      'ఈ ఆడియో క్లౌడ్‌లో ఇప్పటికే సేవ్ చేయబడిన సంభాషణలకు చెందిన అదనపు మాట. మీ ఫోన్‌లో దీన్ని ట్రాన్స్‌క్రైబ్ చేస్తే నకిలీ సంభాషణలు ఏర్పడతాయి. దీన్ని మీ సేవ్ చేసిన సంభాషణలలో స్వయంచాలకంగా విలీనం చేయడానికి Omi Proకి అప్‌గ్రేడ్ చేయండి.';
+
+  @override
+  String get phoneHelpHowTitle => 'ఫోన్ ట్రాన్స్‌క్రిప్షన్ ఎలా పనిచేస్తుంది';
+
+  @override
+  String get phoneHelpChargingTitle => 'ఛార్జ్ అవుతున్నప్పుడు రాత్రి వేళలో ఉచితం';
+
+  @override
+  String get phoneHelpChargingBody =>
+      'ఫోన్ ఛార్జర్‌కి కనెక్ట్ అయి ఉన్నప్పుడు Omi, ఉంచిన రికార్డింగ్‌లను స్వయంచాలకంగా ట్రాన్స్‌క్రైబ్ చేస్తుంది (స్పీచ్ మోడల్‌ను డౌన్‌లోడ్ చేయడానికి ఒక్కసారి Wi-Fi అవసరం).';
+
+  @override
+  String get phoneHelpOnDemandTitle => 'కావాలనుకున్నప్పుడు ఎప్పుడైనా';
+
+  @override
+  String phoneHelpOnDemandBody(String button) {
+    return 'వెంటనే ప్రాసెస్ చేయడానికి $button నొక్కండి (బ్యాటరీ వాడుతుంది).';
+  }
+
+  @override
+  String get phoneHelpProTitle => 'Omi Proతో తక్షణమే';
+
+  @override
+  String get phoneHelpProBody =>
+      'ఛార్జర్ కోసం వేచి ఉండాల్సరలేదు — రియల్-టైమ్ క్లౌడ్ ట్రాన్‌స్క్రిప్ట్‌లు మరియు స్పీకర్ లేబుల్స్ కోసం అప్‌గ్రేడ్ చేయండి.';
+
+  @override
+  String get leadAgentTitle => 'లీడ్ ఏజెంట్';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'మీ పెండెంట్‌ను నొక్కి మాట్లాడండి. మీరు చెప్పినది $nameకి చేరుతుంది మరియు అది దాని స్వంత చాట్‌లో స్పందిస్తుంది.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name ఇంకా వాయిస్ సెటప్ చేయలేదు. ఈ ప్రాంప్ట్‌ను కాపీ చేసి $nameకి పేస్ట్ చేయండి. అంత వరకు మీరు చెప్పేది దాని కోసం వేచి ఉంటుంది.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'వాయిస్ సెటప్ ప్రాంప్ట్‌ను కాపీ చేయండి';
+
+  @override
+  String get leadAgentStatusListening => 'లీడ్ · వింటున్నది';
+
+  @override
+  String get leadAgentStatusWebhook => 'లీడ్ · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'లీడ్ · ఆఫ్‌లైన్‌లో క్యూ అవుతోంది';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'వాయిస్ సిద్ధంగా ఉంది';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return '$nameకి పంపబడింది';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return '$nameకి పంపబడింది · చేరింది';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return '$nameకి పంపబడింది · క్యూలో ఉంది';
+  }
+
+  @override
+  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+
+  @override
+  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+
+  @override
+  String personaSourcesPublicBody(String name) {
+    return '“$name” is public. People who chat with it can learn from anything it uses.';
+  }
+
+  @override
+  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+
+  @override
+  String personaSourcesPublishBody(String name) {
+    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+  }
+
+  @override
+  String get personaSourcesPublicOnly => 'Use Public Data Only';
+
+  @override
+  String get personaSourcesPublicOnlyDetail =>
+      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+
+  @override
+  String get personaSourcesAllow => 'Allow Private Data';
+
+  @override
+  String get personaSourcesAllowDetail =>
+      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+
+  @override
+  String get personaSourcesLater =>
+      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+
+  @override
+  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+
+  @override
+  String get personaSourcesSetting => 'Public Persona';
+
+  @override
+  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+
+  @override
+  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+
+  @override
+  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+
+  @override
+  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+
+  @override
+  String get freshNoOmiGetOne => 'Omi లేదా? ఒకటి తీసుకోండి';
+
+  @override
+  String get freshKickerPrivacy => 'గోప్యత';
+
+  @override
+  String get freshDataEncrypted => 'ఎన్‌క్రిప్ట్ చేయబడింది';
+
+  @override
+  String get freshDataEncryptedDetail => 'పంపేటప్పుడు, నిల్వలో కూడా';
+
+  @override
+  String get freshDataOpenSource => 'ఓపెన్ సోర్స్';
+
+  @override
+  String get freshDataOpenSourceDetail => 'ఇది ఏం చేస్తుందో ఎవరైనా చూడవచ్చు';
+
+  @override
+  String get freshDataDelete => 'ఎప్పుడైనా తొలగించండి';
+
+  @override
+  String get freshDataDeleteDetail => 'ఏదైనా సంభాషణ లేదా మీ డేటా మొత్తం';
+
+  @override
+  String get freshKickerImportant => 'ముఖ్యం';
+
+  @override
+  String get freshPermissionsTitle => 'నోటిఫికేషన్‌లు, లొకేషన్ ఆన్ చేయండి';
+
+  @override
+  String get freshPermissionsNoteIphone => 'మీ iPhone ఒక్కోదానికి అనుమతి అడుగుతుంది.';
+
+  @override
+  String get freshPermissionsNotePhone => 'మీ ఫోన్ ఒక్కోదానికి అనుమతి అడుగుతుంది.';
+
+  @override
+  String get freshSampleNotification => 'Samతో సంభాషణ: 3 తదుపరి పనులు';
+
+  @override
+  String get freshSamplePlace => 'Samతో కాఫీ';
+
+  @override
+  String get freshSamplePlaceDetail => 'సిటీ సెంటర్ · ఉదయం 10:30';
+
+  @override
+  String get freshNotificationsOffTitle => 'నోటిఫికేషన్‌లు ఆఫ్‌లో ఉన్నాయి';
+
+  @override
+  String get freshNotificationsOffBody => 'సారాంశం లేదా పని సిద్ధమైనప్పుడు మీకు తెలియదు.';
+
+  @override
+  String get freshLocationOffTitle => 'లొకేషన్ ఆఫ్‌లో ఉంది';
+
+  @override
+  String get freshLocationOffBody => 'మీ సంభాషణలు ఎక్కడ జరిగాయో కనిపించదు.';
+
+  @override
+  String get freshTurnOnInSettings => 'సెట్టింగ్‌లలో ఆన్ చేయండి';
+
+  @override
+  String get freshContinueWithout => 'ఇది లేకుండా కొనసాగించండి';
+
+  @override
+  String get freshMoreLanguages => 'మరిన్ని భాషలు';
+
+  @override
+  String get freshRedLightReady => 'ఎరుపు లైట్ అంటే కనెక్ట్ చేయడానికి సిద్ధంగా ఉందని అర్థం.';
+
+  @override
+  String get freshKickerTour => 'పరిచయం';
+
+  @override
+  String get freshTourBody => 'చేసి చూసే చిన్న పరిచయం. సుమారు 2 నిమిషాలు.';
+
+  @override
+  String get freshKickerAsk => 'అడగండి';
+
+  @override
+  String get freshAskTitle => 'Omi మీ ప్రశ్నలకు సమాధానం ఇవ్వగలదు';
+
+  @override
+  String get freshOneShortPress => 'ఒకసారి చిన్నగా నొక్కండి';
+
+  @override
+  String get freshAskOutLoud => 'ఏదైనా బయటికి అడగండి';
+
+  @override
+  String get freshPressAgain => 'పూర్తయ్యాక బటన్‌ను మళ్లీ నొక్కండి';
+
+  @override
+  String get freshVoiceOffDetail => 'సమాధానాలు స్క్రీన్‌పైనే ఉంటాయి';
+
+  @override
+  String get freshVoiceHeadphonesDetail => 'ప్రైవేట్‌గా, మీ చెవులకు మాత్రమే';
+
+  @override
+  String get freshVoiceAlwaysDetail => 'హెడ్‌ఫోన్‌లు లేనప్పుడు ఫోన్ స్పీకర్';
+
+  @override
+  String get freshKickerPower => 'ఆన్ / ఆఫ్';
+
+  @override
+  String get freshTurnOffTitle => 'మీ Omiని ఎలా ఆఫ్ చేయాలో చూద్దాం';
+
+  @override
+  String get freshTurnOffDetail => 'లైట్ ఆరిపోయి Omi ఆఫ్ అవుతుంది';
+
+  @override
+  String get freshTurnOnTitle => 'మీ Omiని ఎలా ఆన్ చేయాలో చూద్దాం';
+
+  @override
+  String get freshTurnOnPress => 'బటన్‌ను ఒకసారి నొక్కండి';
+
+  @override
+  String get freshTurnOnDetail => 'Omi కంపించి మళ్లీ రికార్డింగ్ ప్రారంభిస్తుంది';
+
+  @override
+  String get freshLightBlue => 'నీలం';
+
+  @override
+  String get freshLightRed => 'ఎరుపు';
+
+  @override
+  String get freshLightNone => 'లైట్ లేదు';
+
+  @override
+  String get freshLightReady => 'కనెక్ట్ చేయడానికి సిద్ధం';
+
+  @override
+  String get freshDoubleTapTitle => 'డబుల్ ట్యాప్ ఏం చేయాలో ఎంచుకోండి';
+
+  @override
+  String get freshMuteDetail => 'గోప్యత కావాలనుకున్నప్పుడు రికార్డింగ్ పాజ్ చేయండి';
+
+  @override
+  String get freshEndDetail => 'దీన్ని సేవ్ చేసి కొత్తది ప్రారంభించండి';
+
+  @override
+  String get freshStarDetail => 'దీన్ని ముఖ్యమైనదిగా గుర్తించండి';
+
+  @override
+  String get freshAskSummary => 'నొక్కండి, మాట్లాడండి, మళ్లీ నొక్కండి';
+
+  @override
+  String get freshVoiceAnswers => 'వాయిస్ సమాధానాలు';
+
+  @override
+  String get freshHoldButton => 'బటన్‌ను నొక్కి పట్టుకోండి';
+
+  @override
+  String get freshReplay => 'ఈ పరిచయాన్ని సెట్టింగ్‌లలో ఎప్పుడైనా మళ్లీ చూడవచ్చు.';
+
+  @override
+  String get freshKickerFirstRecording => 'మొదటి రికార్డింగ్';
+
+  @override
+  String get freshWorkTitle => 'మీరు ఏం చేస్తుంటారు?';
+
+  @override
+  String get freshWorkFounder => 'వ్యవస్థాపకులు';
+
+  @override
+  String get freshWorkManager => 'మేనేజర్';
+
+  @override
+  String get freshWorkEngineer => 'ఇంజనీర్';
+
+  @override
+  String get freshWhyTitle => 'Omi ఎందుకు?';
+
+  @override
+  String get freshChooseAny => 'ఒకటి లేదా మరిన్ని ఎంచుకోండి';
+
+  @override
+  String get freshWhyMeetings => 'మీటింగ్‌లు';
+
+  @override
+  String get freshWhyStudying => 'చదువు';
+
+  @override
+  String get freshKickerOneQuestion => 'ఒక ప్రశ్న';
+
+  @override
+  String get freshKickerAiTools => 'AI సాధనాలు';
+
+  @override
+  String get freshAiToolsTitle => 'మీ AIకి చెవులు ఇవ్వండి';
+
+  @override
+  String freshAiToolsConnect(String app) {
+    return '$appను కనెక్ట్ చేయండి';
+  }
+
+  @override
+  String get freshKickerAlmostThere => 'దాదాపు పూర్తయింది';
+
+  @override
+  String get freshUseOnMac => 'మీ Macలో Omi వాడండి';
+
+  @override
+  String get freshWhileYouWait => 'మీరు వేచి ఉండే సమయంలో';
+
+  @override
+  String get freshTrialReminder => 'మీ ట్రయల్ ముగిసే ముందు మేము మీకు గుర్తు చేస్తాము.';
 }

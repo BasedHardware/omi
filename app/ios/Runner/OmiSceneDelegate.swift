@@ -59,6 +59,11 @@ final class OmiSceneDelegate: FlutterSceneDelegate {
         }
     }
 
+    override func sceneDidDisconnect(_ scene: UIScene) {
+        (UIApplication.shared.delegate as? AppDelegate)?.detachBleFromFlutter()
+        super.sceneDidDisconnect(scene)
+    }
+
     override func sceneDidEnterBackground(_ scene: UIScene) {
         OmiBluetoothLaunchDiagnostics.record("background")
         super.sceneDidEnterBackground(scene)

@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 from google.api_core.exceptions import NotFound, PreconditionFailed
 
+from database import conversation_tombstones
 from utils.other import playback_cache as cache
 from utils.sync import playback_build as build
 
@@ -82,10 +83,11 @@ def test_changed_version_gets_immutable_key_and_strict_source_validation(monkeyp
 
 
 @pytest.fixture
-def route_app():
+def route_app(monkeypatch):
     from fastapi import FastAPI
     from routers import sync
 
+    monkeypatch.setattr(conversation_tombstones, "is_deleted", lambda uid, cid: False)
     app = FastAPI()
     app.include_router(sync.router)
     app.dependency_overrides[sync.verify_audio_merge_cloud_tasks_oidc] = lambda: 0
@@ -773,7 +775,12 @@ async def test_empty_sealed_projection_repairs_on_first_http_open(monkeypatch, r
     ):
         monkeypatch.setenv(key, 'true' if enabled else 'false')
     app.dependency_overrides[sync.auth.get_current_user_uid] = lambda: 'synthetic'
-    row = {'audio_files': [], 'record_lane_owner': 'batch_live_v1', 'record_audio_closed': True}
+    row = {
+        'audio_files': [],
+        'record_lane_owner': 'batch_live_v1',
+        'private_cloud_sync_enabled': True,
+        'record_audio_closed': True,
+    }
     monkeypatch.setattr(sync.conversations_db, 'get_conversation', lambda *a, **kw: dict(row))
 
     def readback(*args, **kwargs):
@@ -843,6 +850,7 @@ async def test_empty_sealed_projection_repairs_on_first_http_open(monkeypatch, r
             assert response.json() == {
                 'audio_files': [],
                 'conversation_audio': None,
+                'original_file_ids': [],
                 'poll_after_ms': 5000 if enabled else None,
             }
             deletion.assert_not_called()

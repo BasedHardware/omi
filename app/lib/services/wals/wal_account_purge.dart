@@ -182,6 +182,33 @@ extension _WalAccountPurge on LocalWalSyncImpl {
     return gone;
   }
 
+  /// Ring markers the app wrote but died before indexing: they can hold raw pendant
+  /// bytes (PENDANT_RING_CUSTODY.md §11) and no row leads to them. Only a file that
+  /// names one of [owners] goes; a file that cannot be read is left alone.
+  Future<int> _purgeUnindexedRingMarkers(Set<String> owners, int generation) async {
+    var removed = 0;
+    try {
+      final indexed = {for (final wal in _ledgerRows) walStoredFileKey(wal.fileBasename)};
+      final documents = await getApplicationDocumentsDirectory();
+      await for (final entry in documents.list(followLinks: false)) {
+        if (!_isCurrent(generation)) break;
+        final name = path.basename(entry.path);
+        if (entry is! File || !isRingMarkerName(name) || indexed.contains(walStoredFileKey(name))) continue;
+        try {
+          if (!ringMarkerNamesOwner(await entry.readAsBytes(), owners)) continue;
+          if (!_isCurrent(generation)) break;
+          await entry.delete();
+          removed++;
+        } catch (_) {
+          // The next load after the deletion tries again.
+        }
+      }
+    } catch (error) {
+      Logger.debug('Ring marker purge deferred: ${error.runtimeType}');
+    }
+    return removed;
+  }
+
   Future<LiveWalReceiptPurgeResult> _purgeUnindexedAccountWals(
     Set<String> owners,
     int generation, {
@@ -191,7 +218,7 @@ extension _WalAccountPurge on LocalWalSyncImpl {
     if (owners.isEmpty || !_isCurrent(generation)) {
       return (removed: 0, referenceScanIncomplete: false);
     }
-    var removed = await _purgeBatchJournals(owners, generation);
+    var removed = await _purgeBatchJournals(owners, generation) + await _purgeUnindexedRingMarkers(owners, generation);
     if (!LiveWalReceipt.purgeEnabled || !_isCurrent(generation)) {
       return (removed: removed, referenceScanIncomplete: false);
     }

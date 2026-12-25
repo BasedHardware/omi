@@ -34,6 +34,10 @@ class AppLocalizationsId extends AppLocalizations {
   String get deleteConversationTitle => 'Hapus Percakapan?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'Salinan di cloud akan dihapus dari akun Anda dan semua perangkat yang disinkronkan. Penghapusan bersifat permanen setelah waktu untuk membatalkan habis.';
+
+  @override
   String get deleteConversationMessage => 'Ini juga akan menghapus kenangan, tugas, dan file audio terkait.';
 
   @override
@@ -9072,7 +9076,7 @@ class AppLocalizationsId extends AppLocalizations {
   String get syncStatusRetrying => 'Gagal diproses — mencoba lagi';
 
   @override
-  String get syncStatusFailed => 'Gagal — ketuk Coba Lagi';
+  String get syncStatusFailed => 'Unggahan gagal';
 
   @override
   String get syncStatusFileUnavailable => 'File tidak tersedia';
@@ -9352,6 +9356,28 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get deviceOnboardingStatusTurningOff => 'Mematikan…';
+
+  @override
+  String get deviceRecordingAfterSetup => 'Setelah penyiapan, tekan tombol Omi dua kali untuk mulai merekam.';
+
+  @override
+  String get deviceRecordingAutomatic => 'Selalu aktif';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi merekam secara otomatis.';
+
+  @override
+  String get deviceRecordingChoiceFailed => 'Status rekaman tidak dapat dikonfirmasi. Periksa koneksi dan coba lagi.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Kapan Omi merekam?';
+
+  @override
+  String get deviceRecordingOnDemand => 'Saat diperlukan';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Saat ponsel terhubung, tekan tombol Omi dua kali untuk memulai atau menjeda rekaman.';
 
   @override
   String get deviceOnboardingDoubleTapTitle => 'Sesuaikan Ketuk Dua Kali';
@@ -13102,7 +13128,7 @@ class AppLocalizationsId extends AppLocalizations {
   String get firstCaptureDescription => 'Choose how you want to capture your first conversation.';
 
   @override
-  String get firstCaptureOmi => 'I Have an Omi';
+  String get firstCaptureOmi => 'Saya Punya Omi';
 
   @override
   String get firstCapturePhone => 'This Phone';
@@ -13257,6 +13283,9 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get paywallTrialBrand => 'Omi Pro';
+
+  @override
+  String get paywallPhoneCallsHeadline => 'Rekam panggilan telepon Anda dengan Omi';
 
   @override
   String get paywallTrialHeadline => 'Begini cara kerja uji coba gratis Anda.';
@@ -13533,6 +13562,32 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get onboardingConnectTapToConnect => 'Ketuk Omi kamu untuk menghubungkan.';
+
+  @override
+  String get waitingRoomTitle => 'Anda perlu Omi untuk memulai';
+
+  @override
+  String get waitingRoomBody =>
+      'Ini liontin kecil yang Anda pakai. Omi mengubah percakapan Anda menjadi ringkasan dan tugas.';
+
+  @override
+  String get waitingRoomOrderedTitle => 'Omi Anda sedang dalam perjalanan';
+
+  @override
+  String get waitingRoomOrderedBody =>
+      'Saat sudah tiba, kembali ke sini dan hubungkan. Hanya butuh sekitar satu menit.';
+
+  @override
+  String get waitingRoomArrived => 'Omi Saya Sudah Tiba';
+
+  @override
+  String get waitingRoomStepOrdered => 'Sudah dipesan';
+
+  @override
+  String get waitingRoomTrackOrder => 'Lacak Pesanan';
+
+  @override
+  String get waitingRoomTrackOrderDetail => 'Masuk dengan email yang Anda pakai untuk memesan';
 
   @override
   String get onboardingNoOmiYet => 'Belum punya Omi?';
@@ -14421,7 +14476,7 @@ class AppLocalizationsId extends AppLocalizations {
   String get syncRejectionTooLarge => 'Terlalu besar';
 
   @override
-  String get syncCardUploadsPaused => 'Unggahan dijeda sejenak — akan dilanjutkan otomatis';
+  String get syncCardUploadsPaused => 'Unggahan dijeda sejenak. Akan dilanjutkan otomatis.';
 
   @override
   String episodeContinues(Object title) {
@@ -15330,7 +15385,7 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'Omi masih merekam.';
+  String get freeCapBody => 'Transkripsi cloud gratis Anda dijeda.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15345,10 +15400,10 @@ class AppLocalizationsId extends AppLocalizations {
   String get freeCapProWaiting => 'Mentranskripsi rekaman Anda yang menunggu';
 
   @override
-  String get planChoiceRowTitle => 'Omi masih merekam';
+  String get planChoiceRowTitle => 'Pilih cara melanjutkan transkripsi';
 
   @override
-  String get planChoiceRowSubtitle => 'Pilih cara melanjutkan transkripsi';
+  String get planChoiceRowSubtitle => 'Omi Pro atau di ponsel ini';
 
   @override
   String get freeCapPhoneSubtitle => 'Gratis. Tetap aktif sampai Anda beralih kembali.';
@@ -16067,7 +16122,41 @@ class AppLocalizationsId extends AppLocalizations {
   String get homeLockedSubtitle => 'Tersimpan aman · buka kunci untuk membaca';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Tersimpan aman · upgrade paket untuk memprosesnya';
+  String get homeLockedSubtitleNoPlans => 'Tersimpan aman · pemrosesan dijeda';
+
+  @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count catatan lama',
+      one: '1 catatan lama',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Lebih dari 30 hari · tidak dihapus';
+
+  @override
+  String get olderNotesTitle => 'Lebih lama dari 30 hari';
+
+  @override
+  String get olderNotesPlan =>
+      'Paket gratis menampilkan catatan dari 30 hari terakhir. Pro menampilkan kembali yang lebih lama.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Catatan lama akan memerlukan Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'Mulai $date, paket gratis menampilkan catatan dari $days hari terakhir. Catatan yang lebih lama disembunyikan, bukan dihapus. Pro menampilkan semuanya kembali. Anda dapat mengekspor semuanya kapan saja di Pengaturan, di bagian $page.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Tidak ada yang dihapus. Anda dapat mengekspor semuanya di Pengaturan, di bagian $page.';
+  }
 
   @override
   String get homeTakingLonger => 'Memakan waktu lebih lama dari biasanya';
@@ -16447,7 +16536,7 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'Melebihi menit cloud bulan ini. Ponsel Anda akan mentranskripsikannya gratis saat mengisi daya.';
+      'Omi menyimpan ini di ponsel Anda. Ponsel Anda mentranskripsinya secara gratis saat mengisi daya.';
 
   @override
   String get phoneKeptAudioTranscribing => 'Mentranskripsikan di ponsel ini…';
@@ -16460,10 +16549,10 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get phoneKeptAudioUnsupported =>
-      'Ponsel ini tidak bisa mentranskripsikannya. Gunakan menit bulan ini atau tingkatkan paket.';
+      'Ponsel ini tidak bisa melakukan transkripsi di perangkat. Upgrade ke Omi Pro untuk transkripsi cloud.';
 
   @override
-  String get processOnPhoneNow => 'Transkripsikan Sekarang di Ponsel';
+  String get processOnPhoneNow => 'Transkripsi di Ponsel Ini';
 
   @override
   String get useThisMonthsMinutes => 'Gunakan Menit Bulan Ini';
@@ -17573,6 +17662,175 @@ class AppLocalizationsId extends AppLocalizations {
   String get diagnosticsHistoryUnavailable => 'Riwayat koneksi tidak tersedia';
 
   @override
+  String get beeAudioKeyTitle => 'Kunci audio Bee';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Firmware Bee 0.6.1 dan yang lebih baru mengenkripsi audio. Omi mendekripsinya di ponsel ini dengan kunci gelang Anda. Gelang yang sudah memiliki kunci tidak akan menerima kunci baru, jadi Omi memerlukan kunci yang sudah digunakannya. Ambil kunci dengan login Bee Anda, atau tempel jika Anda memilikinya. Kunci hanya perlu diambil sekali dan digunakan kembali setelahnya.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'Tidak ada kunci tersimpan untuk gelang ini';
+
+  @override
+  String get beeAudioKeyStoredToken => 'Tersimpan: token kunci Bee lengkap';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'Tersimpan: kunci audio 16 byte';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'Koneksi terakhir: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'Ambil kunci dengan login Bee Anda';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi membuat permintaan yang sama seperti aplikasi Bee. Tempel token sesi Anda (header x-bee-token dari permintaan aplikasi Bee) dan frasa pemulihan Anda, atau nilai x-bee-proof dan x-bee-secret dari permintaan yang sama. Data ini hanya dikirim ke server Bee dan tidak disimpan. Hanya kunci yang diambil yang disimpan, di penyimpanan aman ponsel ini.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Hubungkan gelang terlebih dahulu agar Omi dapat membaca ID perangkatnya.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'Token sesi (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'Frasa pemulihan';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'Atau, sebagai ganti frasa pemulihan:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'Bukti (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'Rahasia (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'Ambil kunci';
+
+  @override
+  String get beeAudioKeyFetching => 'Mengambil...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'Tempel kunci yang sudah Anda miliki';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      'Tempel kunci audio 16 byte atau token kunci Bee lengkap 108 byte, dalam format hex atau base64. Seluruh frame pemasangan kunci juga bisa, awalan 18 C0 akan dihapus otomatis.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'Kunci atau token kunci';
+
+  @override
+  String get beeAudioKeyInvalid =>
+      'Diperlukan kunci 16 byte atau token kunci Bee 108 byte, dalam format hex atau base64.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'Token kunci ini diterbitkan untuk gelang lain.';
+
+  @override
+  String get beeAudioKeySave => 'Simpan kunci';
+
+  @override
+  String get beeAudioKeyReplace => 'Ganti kunci';
+
+  @override
+  String get beeAudioKeyCopy => 'Salin kunci';
+
+  @override
+  String get beeAudioKeyRemove => 'Hapus kunci';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Hapus kunci audio Bee?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'Omi tidak dapat mendekripsi audio dari gelang ini sampai Anda menambahkan kunci lagi. Kunci di gelang tidak berubah. Salin kunci terlebih dahulu jika Anda ingin menyimpannya.';
+
+  @override
+  String get beeAudioKeySaved => 'Kunci disimpan. Putuskan lalu hubungkan kembali gelang untuk menggunakannya.';
+
+  @override
+  String get beeAudioKeyCopied => 'Kunci disalin. Simpan di tempat pribadi.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'Tidak dapat menyimpan kunci.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'Tidak dapat mengambil kunci. Coba lagi.';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee tidak menerima token sesi. Salin token baru dan coba lagi.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee tidak mengembalikan kunci pemulihan untuk akun ini.';
+
+  @override
+  String get beeFetchWrongPassphrase => 'Frasa pemulihan tidak cocok. Periksa kata-katanya dan coba lagi.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee tidak menerima bukti dan rahasia.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'Balasan Bee tidak berisi token kunci untuk gelang ini.';
+
+  @override
+  String get beeFetchNetwork => 'Tidak dapat menjangkau server Bee. Periksa koneksi Anda dan coba lagi.';
+
+  @override
+  String get beeFetchServerError => 'Server Bee mengembalikan kesalahan. Coba lagi nanti.';
+
+  @override
+  String get beeEncryptionReady => 'Audio terenkripsi berfungsi.';
+
+  @override
+  String get beeEncryptionAwaitingAudio => 'Kunci diatur. Menunggu audio dari gelang untuk memastikannya.';
+
+  @override
+  String get beeEncryptionOpus => 'Gelang mengirim audio Opus, yang belum dapat didekode Omi dari Bee.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'Gelang tidak menjawab permintaan ID aman.';
+
+  @override
+  String get beeEncryptionSealedNoKey =>
+      'Gelang sudah memiliki kunci. Ambil atau tempel kunci di sini, lalu hubungkan kembali.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'Gelang belum memiliki kunci dan memerlukan token kunci Bee lengkap 108 byte. Ambil dengan login Bee Anda.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'Gelang tidak merespons pemasangan kunci.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'Gelang menolak token kunci.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'Gelang tidak mengirim nonce sesi.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'Audio masuk tetapi tidak dapat didekripsi. Kunci yang tersimpan kemungkinan bukan milik gelang ini.';
+
+  @override
+  String get beeEncryptionSetupFailed => 'Penyiapan audio terenkripsi gagal. Hubungkan kembali untuk mencoba lagi.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return '$name Anda menjalankan firmware v$version, yang mengenkripsi audionya.\n\nOmi dapat mendekodenya setelah memiliki kunci audio gelang: buka Pengaturan Perangkat, ketuk Kunci audio Bee, ambil kunci dengan login Bee Anda atau tempel kunci yang sudah Anda miliki, lalu hubungkan kembali.\n\nSebelum kunci ditambahkan, perekaman audio tidak akan berfungsi dengan firmware ini.';
+  }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Salin kunci?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Siapa pun yang memiliki kunci ini dapat mendekripsi audio gelang Anda, dan aplikasi lain dapat membaca papan klip. Segera tempel kunci di tempat pribadi. Omi menghapus papan klip setelah 1 menit.';
+
+  @override
   String get restoreNoPlanHint =>
       'Tidak ditemukan paket aktif. Apakah pembelian Anda menyertakan Pro? Periksa email pesanan Anda untuk tautan atau kode.';
 
@@ -17604,4 +17862,400 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Pemulihan tidak selesai';
+
+  @override
+  String get freePlanPhoneOnlyDesc =>
+      'Paket gratis Anda melakukan transkripsi di ponsel Anda. Upgrade untuk transkripsi di cloud.';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'Setiap kali ditekan, satu rekaman diubah menjadi transkrip, tanpa ringkasan, menggunakan menit bulan ini.';
+
+  @override
+  String get phoneKeptAudioLinkedSubtitle =>
+      'Audio ini milik percakapan yang sudah disimpan, jadi ponsel Anda tidak bisa mentranskripsinya. Upgrade ke Omi Pro untuk transkripsi cloud.';
+
+  @override
+  String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount) {
+    return 'Ponsel Anda mentranskripsi $freeAmount secara gratis saat mengisi daya. $linkedAmount sisanya milik percakapan yang sudah disimpan dan membutuhkan Omi Pro.';
+  }
+
+  @override
+  String get continueOnThisPhone => 'Lanjutkan di Ponsel Ini';
+
+  @override
+  String cloudTranscriptionEndsOn(String date) {
+    return 'Transkripsi cloud berakhir pada $date';
+  }
+
+  @override
+  String cloudTranscriptionThrough(String date) {
+    return 'Transkripsi cloud hingga $date';
+  }
+
+  @override
+  String get cloudWindowPaywallBody =>
+      'Pertahankan transkrip cloud instan dengan Omi Pro. Jika tidak, Omi beralih ke transkripsi di perangkat gratis tanpa batas — otomatis di malam hari saat ponsel Anda mengisi daya, atau kapan saja sesuai permintaan (menggunakan baterai).';
+
+  @override
+  String cloudWindowPaywallUnsupportedBody(String date) {
+    return 'Ponsel ini tidak bisa melakukan transkripsi di perangkat. Upgrade ke Omi Pro untuk terus mentranskripsi setelah $date.';
+  }
+
+  @override
+  String get phoneHelpUnsupportedTitle => 'Mengapa ponsel ini tidak bisa mentranskripsi';
+
+  @override
+  String get phoneHelpAndroid17Body =>
+      'Transkripsi offline dijeda sementara di Android 17 untuk mencegah crash. Rekaman Anda tetap tersimpan dengan aman di ponsel Anda — atau upgrade ke Omi Pro untuk transkripsi cloud instan.';
+
+  @override
+  String get phoneHelpProcessorBody =>
+      'Transkripsi di perangkat membutuhkan prosesor ponsel 64-bit yang didukung. Rekaman Anda tetap tersimpan dengan aman di ponsel Anda — atau upgrade ke Omi Pro untuk transkripsi cloud instan.';
+
+  @override
+  String get phoneHelpUnavailableBody =>
+      'Transkripsi di perangkat belum tersedia untuk ponsel atau bahasa ini. Rekaman Anda tetap tersimpan dengan aman di ponsel Anda — atau upgrade ke Omi Pro untuk transkripsi cloud instan.';
+
+  @override
+  String get phoneHelpLinkedTitle => 'Mengapa ponsel Anda tidak bisa mentranskripsi ini';
+
+  @override
+  String get phoneHelpLinkedBody =>
+      'Audio ini adalah ucapan tambahan untuk percakapan yang sudah disimpan di cloud. Mentranskripsinya di ponsel Anda akan membuat percakapan duplikat. Upgrade ke Omi Pro untuk menggabungkannya secara otomatis ke percakapan tersimpan Anda.';
+
+  @override
+  String get phoneHelpHowTitle => 'Cara kerja transkripsi ponsel';
+
+  @override
+  String get phoneHelpChargingTitle => 'Gratis semalaman saat mengisi daya';
+
+  @override
+  String get phoneHelpChargingBody =>
+      'Omi mentranskripsi rekaman yang disimpan secara otomatis saat terhubung ke daya (butuh Wi-Fi sekali untuk mengunduh model ucapan).';
+
+  @override
+  String get phoneHelpOnDemandTitle => 'Sesuai permintaan kapan saja';
+
+  @override
+  String phoneHelpOnDemandBody(String button) {
+    return 'Ketuk $button untuk memproses langsung (menggunakan baterai).';
+  }
+
+  @override
+  String get phoneHelpProTitle => 'Instan dengan Omi Pro';
+
+  @override
+  String get phoneHelpProBody =>
+      'Upgrade untuk transkrip cloud real-time dan label pembicara tanpa menunggu pengisi daya.';
+
+  @override
+  String get leadAgentTitle => 'Agen Utama';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Ketuk Pendant Anda dan bicara. $name menerima apa yang Anda ucapkan dan membalas di chatnya sendiri.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name belum menyiapkan suara. Salin prompt ini dan tempelkan ke $name. Apa pun yang Anda ucapkan sebelum itu akan menunggunya.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Salin prompt penyiapan suara';
+
+  @override
+  String get leadAgentStatusListening => 'Utama · Mendengarkan';
+
+  @override
+  String get leadAgentStatusWebhook => 'Utama · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Utama · Mengantre saat offline';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Suara siap';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Terkirim ke $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Terkirim ke $name · Diterima';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Terkirim ke $name · Mengantre';
+  }
+
+  @override
+  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+
+  @override
+  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+
+  @override
+  String personaSourcesPublicBody(String name) {
+    return '“$name” is public. People who chat with it can learn from anything it uses.';
+  }
+
+  @override
+  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+
+  @override
+  String personaSourcesPublishBody(String name) {
+    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+  }
+
+  @override
+  String get personaSourcesPublicOnly => 'Use Public Data Only';
+
+  @override
+  String get personaSourcesPublicOnlyDetail =>
+      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+
+  @override
+  String get personaSourcesAllow => 'Allow Private Data';
+
+  @override
+  String get personaSourcesAllowDetail =>
+      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+
+  @override
+  String get personaSourcesLater =>
+      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+
+  @override
+  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+
+  @override
+  String get personaSourcesSetting => 'Public Persona';
+
+  @override
+  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+
+  @override
+  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+
+  @override
+  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+
+  @override
+  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+
+  @override
+  String get freshNoOmiGetOne => 'Belum punya Omi? Dapatkan di sini';
+
+  @override
+  String get freshKickerPrivacy => 'Privasi';
+
+  @override
+  String get freshDataEncrypted => 'Terenkripsi';
+
+  @override
+  String get freshDataEncryptedDetail => 'Saat dikirim dan disimpan';
+
+  @override
+  String get freshDataOpenSource => 'Sumber terbuka';
+
+  @override
+  String get freshDataOpenSourceDetail => 'Siapa pun bisa memeriksa fungsinya';
+
+  @override
+  String get freshDataDelete => 'Hapus kapan saja';
+
+  @override
+  String get freshDataDeleteDetail => 'Percakapan mana pun, atau semua data Anda';
+
+  @override
+  String get freshKickerImportant => 'Penting';
+
+  @override
+  String get freshPermissionsTitle => 'Aktifkan notifikasi dan lokasi';
+
+  @override
+  String get freshPermissionsNoteIphone => 'iPhone Anda akan meminta izin satu per satu.';
+
+  @override
+  String get freshPermissionsNotePhone => 'Ponsel Anda akan meminta izin satu per satu.';
+
+  @override
+  String get freshSampleNotification => 'Obrolan dengan Sam: 3 tindak lanjut';
+
+  @override
+  String get freshSamplePlace => 'Ngopi dengan Sam';
+
+  @override
+  String get freshSamplePlaceDetail => 'Pusat kota · 10.30';
+
+  @override
+  String get freshNotificationsOffTitle => 'Notifikasi nonaktif';
+
+  @override
+  String get freshNotificationsOffBody => 'Anda tidak akan tahu saat ringkasan atau tugas sudah siap.';
+
+  @override
+  String get freshLocationOffTitle => 'Lokasi nonaktif';
+
+  @override
+  String get freshLocationOffBody => 'Percakapan Anda tidak akan menampilkan tempat terjadinya.';
+
+  @override
+  String get freshTurnOnInSettings => 'Aktifkan di Pengaturan';
+
+  @override
+  String get freshContinueWithout => 'Lanjutkan tanpa ini';
+
+  @override
+  String get freshMoreLanguages => 'Bahasa lainnya';
+
+  @override
+  String get freshRedLightReady => 'Lampu merah berarti Omi siap dihubungkan.';
+
+  @override
+  String get freshKickerTour => 'Tur';
+
+  @override
+  String get freshTourBody => 'Tur singkat sambil praktik. Sekitar 2 menit.';
+
+  @override
+  String get freshKickerAsk => 'Tanya';
+
+  @override
+  String get freshAskTitle => 'Omi bisa menjawab pertanyaan Anda';
+
+  @override
+  String get freshOneShortPress => 'Satu tekan singkat';
+
+  @override
+  String get freshAskOutLoud => 'Tanyakan apa saja dengan suara';
+
+  @override
+  String get freshPressAgain => 'Tekan tombol lagi setelah selesai';
+
+  @override
+  String get freshVoiceOffDetail => 'Jawaban hanya tampil di layar';
+
+  @override
+  String get freshVoiceHeadphonesDetail => 'Pribadi, hanya di telinga Anda';
+
+  @override
+  String get freshVoiceAlwaysDetail => 'Speaker ponsel saat tidak ada headphone';
+
+  @override
+  String get freshKickerPower => 'Daya';
+
+  @override
+  String get freshTurnOffTitle => 'Mari belajar cara mematikan Omi';
+
+  @override
+  String get freshTurnOffDetail => 'Lampu padam dan Omi mati';
+
+  @override
+  String get freshTurnOnTitle => 'Mari belajar cara menyalakan Omi';
+
+  @override
+  String get freshTurnOnPress => 'Tekan tombol sekali';
+
+  @override
+  String get freshTurnOnDetail => 'Omi bergetar dan mulai merekam lagi';
+
+  @override
+  String get freshLightBlue => 'Biru';
+
+  @override
+  String get freshLightRed => 'Merah';
+
+  @override
+  String get freshLightNone => 'Tidak menyala';
+
+  @override
+  String get freshLightReady => 'Siap dihubungkan';
+
+  @override
+  String get freshDoubleTapTitle => 'Pilih fungsi ketuk dua kali';
+
+  @override
+  String get freshMuteDetail => 'Jeda rekaman saat Anda butuh privasi';
+
+  @override
+  String get freshEndDetail => 'Simpan dan mulai yang baru';
+
+  @override
+  String get freshStarDetail => 'Tandai sebagai penting';
+
+  @override
+  String get freshAskSummary => 'Tekan, bicara, tekan lagi';
+
+  @override
+  String get freshVoiceAnswers => 'Jawaban suara';
+
+  @override
+  String get freshHoldButton => 'Tahan tombol';
+
+  @override
+  String get freshReplay => 'Ulangi tur ini kapan saja di Pengaturan.';
+
+  @override
+  String get freshKickerFirstRecording => 'Rekaman pertama';
+
+  @override
+  String get freshWorkTitle => 'Apa pekerjaan Anda?';
+
+  @override
+  String get freshWorkFounder => 'Pendiri';
+
+  @override
+  String get freshWorkManager => 'Manajer';
+
+  @override
+  String get freshWorkEngineer => 'Insinyur';
+
+  @override
+  String get freshWhyTitle => 'Mengapa Omi?';
+
+  @override
+  String get freshChooseAny => 'Boleh pilih beberapa';
+
+  @override
+  String get freshWhyMeetings => 'Rapat';
+
+  @override
+  String get freshWhyStudying => 'Belajar';
+
+  @override
+  String get freshKickerOneQuestion => 'Satu pertanyaan';
+
+  @override
+  String get freshKickerAiTools => 'Alat AI';
+
+  @override
+  String get freshAiToolsTitle => 'Beri AI Anda telinga';
+
+  @override
+  String freshAiToolsConnect(String app) {
+    return 'Hubungkan $app';
+  }
+
+  @override
+  String get freshKickerAlmostThere => 'Hampir selesai';
+
+  @override
+  String get freshUseOnMac => 'Gunakan Omi di Mac Anda';
+
+  @override
+  String get freshWhileYouWait => 'Sambil menunggu';
+
+  @override
+  String get freshTrialReminder => 'Kami akan mengingatkan Anda sebelum uji coba berakhir.';
 }

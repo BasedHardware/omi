@@ -32,19 +32,6 @@ class ProactivityFeedItem(ProactivityModel):
         return value.isoformat().replace('+00:00', 'Z')
 
 
-class ProactivityFeedResponse(ProactivityModel):
-    schema_version: Literal[1] = 1
-    enabled: bool
-    items: list[ProactivityFeedItem]
-    next_cursor: str
-    has_more: bool
-    server_time: AwareDatetime
-
-    @field_serializer('server_time')
-    def serialize_time(self, value: datetime) -> str:
-        return value.isoformat().replace('+00:00', 'Z')
-
-
 class ProactivityOutcomeRequest(ProactivityModel):
     event_id: UUID
     action: Literal[

@@ -309,9 +309,9 @@ the limiter's Redis script, workerd's reply and the class-B Firestore client are
 records [`python.json`](testdata/statuspoll/python.json). `TestStatusPollMatchesPython` serves
 each recorded workerd reply (queued, processing, completed with and without
 `speech_detected_no_text`, partial failure, failed or owner-cancelled, `allowance_held` queued
-and processing, empty lane) through the unit and compares status, body bytes and `Retry-After`,
-plus the 404, 503, 429 and 422 answers and the Redis key. Workerd emits no `frame_outcomes_v1`,
-`batch_unit_held` or `batch_artifact_missing` for a session, so those class-A rows have no
+and processing, `batch_unit_held`, empty lane) through the unit and compares status, body bytes and `Retry-After`,
+plus the 404, 503, 429 and 422 answers and the Redis key. Workerd emits no `frame_outcomes_v1`
+or `batch_artifact_missing` for a session, so those class-A rows have no
 session form. The class-B answers (malformed `bp_go_` with no row, over 128 characters, a seeded
 ledger row with a view, privacy-blocked, authority-blocked, cancelled, without a view, two rows,
 Python engine) are recorded as Python serves them today, for the cleanup PR; Python's own pins
@@ -402,8 +402,11 @@ read-only status login alone is insufficient.
 `GO_BATCH_SESSION_UID_ALLOWLIST` with exactly one protected owner, and both
 `BATCH_PIPELINE_ENABLED` and `BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED` set to
 `true` to admit external uploads. A missing ramp, a closed account or an
-unsupported upload never transfers custody. One retry at explicit zero can
-start handback. Further retries drain one sealed page each.
+unsupported upload never transfers custody. The percentage decides only a first
+move; an owner already in Go custody stays on Go, and no ramp change starts a
+handback. `rollout_cohorts/go-batch-intake` (`open: true`, exact production
+document) must be present; absent or malformed means 503 and the device keeps
+its audio. A parked `to_python` owner still drains one sealed page per retry.
 
 Add `POST /v1/sync-local-files` for the retired 410 and
 `PUT /v2/sync-local-files` for the metadata-only probe. A 204 asks the

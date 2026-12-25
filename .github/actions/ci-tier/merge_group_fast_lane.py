@@ -21,8 +21,16 @@ from pathlib import Path, PurePosixPath
 # A shell edit can change how the suite runs (backend/test.sh,
 # scripts/run-unit-ci.sh): run everything. Python edits go to the selector.
 SHELL_SUFFIXES = (".sh",)
+# The backend suite never runs a script from the Go tree, and Backend Go Checks
+# and the manifest own those. Such a script forces the full suite only when a
+# unit test names it (6 of 88 merge groups on 2026-12-21/22).
+SHELL_OUTSIDE_SUITE = ("backend-go/",)
 # Test-selection machinery: an edit here can change what "selected" means.
 FULL_PREFIXES = (".github/actions/ci-tier/", ".github/workflows/backend-unit-tests.yml", "scripts/")
+# Data under scripts/ that only its own manifest check reads. Every new test
+# file that imports production code may add a line here, which sent 17 of 88
+# merge groups to the full suite on 2026-12-21/22.
+NOT_SELECTION_MACHINERY = ("scripts/backend_test_imports_prod_baseline.txt",)
 # Any other .github/ file runs the full suite only when a backend unit test
 # names it and no workflow contract (backend/testing/workflow_contracts.json)
 # selects every such reader. A blanket ".github/" sent 49 of 103 merge groups
@@ -70,20 +78,24 @@ def decide(paths):
     contracts = None
     for path in paths:
         name = path.rsplit("/", 1)[-1]
-        if path.endswith(SHELL_SUFFIXES):
+        outside_suite = path in NOT_SELECTION_MACHINERY or (
+            path.endswith(SHELL_SUFFIXES) and path.startswith(SHELL_OUTSIDE_SUITE)
+        )
+        if path.endswith(SHELL_SUFFIXES) and not outside_suite:
             return False, f"{path} is a shell script"
-        if path.startswith(FULL_PREFIXES):
+        if path.startswith(FULL_PREFIXES) and not outside_suite:
             return False, f"{path} is test-selection machinery"
         if name.startswith(FULL_NAMES):
             return False, f"{path} is a dependency input"
-        if path.startswith(".github/"):
+        if path.startswith(".github/") or outside_suite:
             if texts is None:
                 try:
                     texts = _unit_test_texts()
                     contracts = json.loads((REPO_ROOT / CONTRACTS).read_text(encoding="utf-8"))["workflows"]
                 except (OSError, ValueError, KeyError) as error:
                     return False, f"{path} is CI configuration and its unit-test readers are unknown ({error})"
-            unselected = ci_file_unselected_readers(path, texts, contracts)
+            # A test may join a path from its parts, so a file name alone counts as a reader here.
+            unselected = ci_file_unselected_readers(name if outside_suite else path, texts, contracts)
             if unselected:
                 return False, f"{path} is read by {unselected[0]}, which no workflow contract selects for it"
     return True, f"none of {len(paths)} changed paths is shell, a dependency input, test-selection machinery or CI read by an unselected unit test; selecting from the group diff"

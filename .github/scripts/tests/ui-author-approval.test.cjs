@@ -68,7 +68,6 @@ test('comment filtering matches the implementation approver IDs; reviews trigger
   const workflow = readFileSync(join(__dirname,'../../workflows/ui-author-approval.yml'),'utf8');
   const source = readFileSync(join(__dirname,'../ui-author-approval.cjs'),'utf8');
   const resolveJob = workflow.split('  resolve:\n')[1].split('\n  guard:\n')[0];
-  const priorityJob = workflow.split('  priority:\n')[1].split('\n  resolve:\n')[0];
   const declarations = Object.fromEntries([...source.matchAll(/const (NIK_ID|ACTOR_ID|ARYAN_ID|PETER_ID) = (\d+);/g)]
     .map(([,name,id]) => [name,Number(id)]));
   assert.deepEqual(declarations,{ACTOR_ID:9387252,NIK_ID:43514161,PETER_ID:20745917,ARYAN_ID:106255197});
@@ -87,10 +86,6 @@ test('comment filtering matches the implementation approver IDs; reviews trigger
   assert.ok(commentIds,'the comment condition must list the allowed approver IDs');
   assert.deepEqual(sorted(commentIds[1]),approverIds);
   assert.equal(workflow.match(/ref: \$\{\{ github\.workflow_sha \}\}/g)?.length,2);
-  // Priority routing: every approver's command comment; the author policy stays the one shared with
-  // mobile-pr-checks.yml and mobile-app-checks.yml (scripts/ci/test_nightly_main_workflow.py).
-  const priorityComment = [...priorityJob.matchAll(/github\.event\.comment\.user\.id == (\d+)/g)].map(([,id]) => Number(id));
-  assert.deepEqual(priorityComment.sort((a,b) => a-b),approverIds);
   // Both jobs load the shared path rules next to the script.
   assert.equal(workflow.match(/\n            \.github\/scripts\/ui-paths\.json\n/g)?.length,2);
 });
@@ -2023,7 +2018,8 @@ test('the request job concludes inline when no PR needs approval, and dispatches
 
 test('a newer request during the inline check keeps the inline success from overwriting it', async () => {
   const f = filesFixture([{filename:'backend/main.py'}]);
-  f.github.rest.actions = {createWorkflowDispatch:async () => assert.fail('no worker needed')};
+  const dispatched = [];
+  f.github.rest.actions = {createWorkflowDispatch:async ({inputs}) => dispatched.push(inputs)};
   const compare = f.github.rest.repos.compareCommitsWithBasehead;
   f.github.rest.repos.compareCommitsWithBasehead = async args => {
     // Another request (a /reject-ui, a new review) supersedes this one mid-check.
@@ -2034,6 +2030,30 @@ test('a newer request during the inline check keeps the inline success from over
   await run.requestEvaluation(f);
   assert.ok(!f.statuses.some(s => s.state === 'success'));
   assert.equal(f.statuses.at(-1).description,'Checking account-scoped UI approval');
+  // The worker then judges the evidence the newer request brought.
+  f.github.rest.repos.compareCommitsWithBasehead = compare;
+  await run.evaluateDispatch({github:f.github,context:{...f.context,payload:{inputs:dispatched[0]}}});
+  assert.notEqual(f.statuses.at(-1).state,'pending');
+});
+
+test('a status read that lags its write still ends in a decision, not a pending status', async () => {
+  const f = filesFixture([{filename:'backend/main.py'}]);
+  const dispatched = [];
+  f.github.rest.actions = {createWorkflowDispatch:async ({inputs}) => dispatched.push(inputs)};
+  await f.github.rest.repos.createCommitStatus({...f.context.repo,sha:f.p.head.sha,state:'success',
+    context:'UI author approval',description:'an earlier decision'});
+  const iterator = f.github.paginate.iterator;
+  let reads = 0;
+  f.github.paginate.iterator = (method,args) => {
+    if (method !== f.github.rest.repos.listCommitStatusesForRef || reads++) return iterator(method,args);
+    // The first read misses the pending status written just before it.
+    return (async function* () { yield {data:f.statuses.slice(0,1)}; })();
+  };
+  await run.requestEvaluation(f);
+  assert.equal(dispatched.length,1);
+  await run.evaluateDispatch({github:f.github,context:{...f.context,payload:{inputs:dispatched[0]}}});
+  assert.equal(f.statuses.at(-1).state,'success');
+  assert.notEqual(f.statuses.at(-1).description,'an earlier decision');
 });
 
 test('same-head PRs come from the commit index when it lists the trigger, else from every open PR', async () => {

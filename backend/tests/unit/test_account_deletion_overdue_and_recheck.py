@@ -7,13 +7,20 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import fakeredis
 from google.cloud import firestore
 import pytest
+import redis
 
 from database import account_deletion_recheck as recheck_db
+from database import account_deletion_transitions as transitions
+from database import redis_db
 from database.pinecone_partition_state import PartitionKey
 from services.users import account_deletion_recheck as recheck
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+from utils.conversations import typesense_index
+from utils.memory import atom_keyword_index
+from database import owner_data_registry
 
 MONITORING_DIR = Path(__file__).resolve().parents[2] / 'deploy' / 'monitoring'
 NOW = datetime(2026, 1, 31, 12, 0, tzinfo=timezone.utc)
@@ -27,8 +34,16 @@ CLEAN = {
     'gcs_buckets_checked': [],
     'gcs_nonempty_buckets': [],
     'vector_nonempty_namespaces': [],
+    'search_nonempty_indexes': [],
+    'redis_keys': [],
     'probe_errors': [],
 }
+
+
+@pytest.fixture(autouse=True)
+def _no_declared_root_stores(monkeypatch):
+    # The fakes here model users/{uid} only; test_owner_data_registry_emulator covers the declared stores.
+    monkeypatch.setattr(owner_data_registry, 'owner_stores', lambda: ())
 
 
 class _Markers:
@@ -71,15 +86,66 @@ def test_overdue_scan_counts_every_unfinished_deletion_past_the_limit_from_its_f
                     'wipe_intent_at': NOW - timedelta(days=3),
                     'created_at': NOW - timedelta(days=90),
                 },
-                'at-the-limit': {'wipe_status': 'running', 'wipe_intent_at': NOW - timedelta(days=20)},
-                'in-grace': {'wipe_status': 'pending_deletion', 'wipe_intent_at': NOW - timedelta(days=5)},
+                'at-the-limit': {'wipe_status': 'running', 'wipe_intent_at': NOW - timedelta(hours=72)},
+                'past-the-limit': {'wipe_status': 'running', 'wipe_intent_at': NOW - timedelta(hours=73)},
+                'blocked-today': {'wipe_status': 'blocked_operational_hold', 'wipe_intent_at': NOW},
+                'billing-today': {'wipe_status': 'billing_failed', 'wipe_intent_at': NOW},
+                # A grace deletion is late only after its due time.
+                'in-grace': {
+                    'wipe_status': 'pending_deletion',
+                    'wipe_intent_at': NOW - timedelta(days=13),
+                    'wipe_due_at': NOW + timedelta(days=1),
+                },
+                'just-due': {
+                    'wipe_status': 'retrying',
+                    'wipe_intent_at': NOW - timedelta(days=17),
+                    'grace_actions_completed_at': NOW - timedelta(days=16),
+                    'wipe_due_at': NOW - timedelta(days=3),
+                },
+                'past-due': {
+                    'wipe_status': 'pending_deletion',
+                    'wipe_intent_at': NOW - timedelta(days=18),
+                    'wipe_due_at': NOW - timedelta(days=4),
+                },
+                # A due time keeps nothing quiet after 20 days.
+                'late-due': {
+                    'wipe_status': 'pending_deletion',
+                    'wipe_intent_at': NOW - timedelta(days=21),
+                    'wipe_due_at': NOW + timedelta(days=1),
+                },
+                # Requested with grace, restored, then requested at once: the old due time is not this request's.
+                'inherited-due': {
+                    'wipe_status': 'failed',
+                    'wipe_intent_at': NOW - timedelta(days=4),
+                    'grace_actions_completed_at': NOW - timedelta(days=6),
+                    'wipe_restored_at': NOW - timedelta(days=5),
+                    'wipe_requested_erase_now': False,
+                    'wipe_due_at': NOW + timedelta(days=8),
+                },
+                'erase-now': {
+                    'wipe_status': 'running',
+                    'wipe_intent_at': NOW - timedelta(days=10),
+                    'wipe_requested_erase_now': True,
+                    'wipe_due_at': NOW - timedelta(days=1),
+                },
+                # Moving again: a hold was released, or the T+7 check handed the wipe back.
+                'released-hold': {
+                    'wipe_status': 'running',
+                    'wipe_intent_at': NOW - timedelta(days=9),
+                    'wipe_blocked_at': NOW - timedelta(days=2),
+                },
+                're-wiped': {
+                    'wipe_status': 'failed',
+                    'wipe_intent_at': NOW - timedelta(days=7),
+                    'wipe_completed_at': NOW - timedelta(days=2),
+                },
                 'naive-date': {'wipe_status': 'pending', 'wipe_intent_at': datetime(2025, 1, 1)},
                 'finished': {'wipe_status': 'completed', 'wipe_intent_at': NOW - timedelta(days=90)},
             }
         ),
     )
 
-    assert (found.active, found.blocked, found.billing_failed, found.undated) == (1, 1, 1, 1)
+    assert (found.active, found.blocked, found.billing_failed, found.undated) == (5, 2, 2, 1)
     assert found.oldest_age_days == {'active': 31, 'blocked': 25, 'billing_failed': 28}
 
 
@@ -140,7 +206,9 @@ class _Bucket:
 @pytest.fixture
 def stores(monkeypatch):
     """Configured, empty stores; a test fills ``objects`` / ``vectors`` or breaks a bucket."""
-    state = SimpleNamespace(objects={}, vectors=set(), broken=set(), queries=0, transient=set())
+    state = SimpleNamespace(
+        objects={}, vectors=set(), broken=set(), queries=0, transient=set(), indexed={}, unsearchable=set()
+    )
 
     class _Index:
         def describe_index_stats(self):
@@ -153,6 +221,14 @@ def stores(monkeypatch):
                 state.transient.discard(namespace)
                 return {'matches': [{'id': 'v'}]}
             return {'matches': [{'id': 'v'}] if namespace in state.vectors else []}
+
+    def collection(name):
+        def search(query):
+            if name in state.unsearchable:
+                raise ConnectionError('timed out')
+            return {'found': state.indexed.get((name, query['filter_by']), 0), 'hits': []}
+
+        return SimpleNamespace(documents=SimpleNamespace(search=search))
 
     for name in ('BUCKET_CANONICAL_AUDIO', 'BUCKET_AUDIO_DERIVED', 'BUCKET_FRAME_REQUESTS', 'BUCKET_OMIGLASS'):
         monkeypatch.delenv(name, raising=False)
@@ -173,6 +249,13 @@ def stores(monkeypatch):
     monkeypatch.setattr(recheck.storage_util, '_get_storage_client', lambda: client)
     monkeypatch.setattr(recheck.vector_db, 'index', _Index())
     monkeypatch.setattr(recheck, '_VECTOR_SETTLE_SECONDS', 0)
+    monkeypatch.setenv('TYPESENSE_HOST', 'index.invalid')
+    monkeypatch.setenv('TYPESENSE_API_KEY', 'key')
+    names = (typesense_index.CONVERSATION_TYPESENSE_COLLECTION, atom_keyword_index.memories_collection_name())
+    search_client = SimpleNamespace(collections={name: collection(name) for name in names})
+    monkeypatch.setattr(typesense_index, '_typesense_client', lambda: search_client)
+    monkeypatch.setattr(atom_keyword_index, '_typesense_client', lambda: search_client)
+    monkeypatch.setattr(redis_db, 'r', fakeredis.FakeRedis())
     return state
 
 
@@ -272,6 +355,73 @@ def test_a_vector_still_visible_right_after_its_delete_is_not_a_leftover(stores)
     assert recheck.verify_account_deletion(UID, firestore_client=_UserTree())['clean'] is True
 
 
+SEARCH_INDEXES = {
+    'conversations': typesense_index.CONVERSATION_TYPESENSE_COLLECTION,
+    'memories': atom_keyword_index.memories_collection_name(),
+}
+
+
+@pytest.mark.parametrize('name', SEARCH_INDEXES)
+def test_a_row_left_in_a_search_index_is_found(stores, name):
+    stores.indexed[SEARCH_INDEXES[name], 'userId:=`someone-else`'] = 3
+    assert recheck.verify_account_deletion(UID, firestore_client=_UserTree())['clean'] is True
+
+    stores.indexed[SEARCH_INDEXES[name], f'userId:=`{UID}`'] = 1
+    result = recheck.verify_account_deletion(UID, firestore_client=_UserTree())
+    assert result['search_nonempty_indexes'] == [name]
+    assert result['residual'] is True and result['clean'] is False
+
+
+@pytest.mark.parametrize('name', SEARCH_INDEXES)
+def test_a_search_index_that_does_not_answer_is_an_error_not_a_clean_result(stores, name):
+    stores.unsearchable.add(SEARCH_INDEXES[name])
+    result = recheck.verify_account_deletion(UID, firestore_client=_UserTree())
+    assert result['probe_errors'] == [f'search_index:{name}:ConnectionError']
+    assert result['clean'] is False and result['residual'] is False
+
+
+@pytest.mark.parametrize('name', SEARCH_INDEXES)
+def test_a_search_index_that_does_not_answer_never_hides_a_leftover_in_the_other(stores, name):
+    (other,) = set(SEARCH_INDEXES) - {name}
+    stores.unsearchable.add(SEARCH_INDEXES[name])
+    stores.indexed[SEARCH_INDEXES[other], f'userId:=`{UID}`'] = 1
+    result = recheck.verify_account_deletion(UID, firestore_client=_UserTree())
+    assert result['search_nonempty_indexes'] == [other] and result['residual'] is True
+    assert result['probe_errors'] == [f'search_index:{name}:ConnectionError']
+
+
+@pytest.mark.parametrize(
+    'probe', [typesense_index.user_has_indexed_conversations, atom_keyword_index.user_has_indexed_memories]
+)
+def test_a_search_index_without_its_settings_or_a_count_is_an_error(stores, monkeypatch, probe):
+    empty = SimpleNamespace(documents=SimpleNamespace(search=lambda _query: {}))
+    client = SimpleNamespace(collections={name: empty for name in SEARCH_INDEXES.values()})
+    monkeypatch.setattr(typesense_index, '_typesense_client', lambda: client)
+    monkeypatch.setattr(atom_keyword_index, '_typesense_client', lambda: client)
+    with pytest.raises(KeyError):
+        probe(UID)
+    monkeypatch.delenv('TYPESENSE_HOST')
+    with pytest.raises(RuntimeError):
+        probe(UID)
+
+
+def test_a_leftover_redis_key_is_found_without_naming_the_account(stores):
+    redis_db.set_user_preferred_app(UID, 'app')
+    redis_db.set_user_preferred_app('someone-else', 'app')
+    result = recheck.verify_account_deletion(UID, firestore_client=_UserTree())
+
+    assert result['redis_keys'] == ['user:{uid}:preferred_app']
+    assert result['residual'] is True and result['clean'] is False
+
+
+def test_an_unreachable_redis_is_an_error_not_a_clean_result(stores, monkeypatch):
+    monkeypatch.setattr(redis_db, 'r', redis.Redis(host='127.0.0.1', port=1))  # nothing listens there
+    result = recheck.verify_account_deletion(UID, firestore_client=_UserTree())
+
+    assert result['probe_errors'] == ['redis:ConnectionError']
+    assert result['clean'] is False and result['residual'] is False
+
+
 def test_a_missing_vector_index_is_an_error_not_a_clean_result(stores, monkeypatch):
     monkeypatch.setattr(recheck.vector_db, 'index', None)
     result = recheck.verify_account_deletion(UID, firestore_client=_UserTree())
@@ -291,7 +441,9 @@ def test_t0_records_the_result_and_preserves_already_armed_t7(monkeypatch, caplo
         }
     )
     monkeypatch.setattr(
-        recheck, 'verify_account_deletion', lambda *_a, **_kw: CLEAN | {'clean': False, 'residual': True}
+        recheck,
+        'verify_account_deletion',
+        lambda *_a, **_kw: CLEAN | {'clean': False, 'residual': True, 'search_nonempty_indexes': ['memories']},
     )
     with caplog.at_level('ERROR', logger=recheck.logger.name):
         recheck.run_t0_check(UID, firestore_client=db, now=NOW)
@@ -301,6 +453,7 @@ def test_t0_records_the_result_and_preserves_already_armed_t7(monkeypatch, caplo
     assert row['post_delete_t7_status'] == 'pending'
     assert row['post_delete_t7_due_at'] == armed_due
     assert 'event=account_deletion_recheck_failed stage=t0' in caplog.text
+    assert ' search_indexes=1 ' in caplog.text
     assert UID not in caplog.text
 
 
@@ -344,6 +497,8 @@ def test_a_finished_t7_check_is_recorded_and_leaves_the_due_query(monkeypatch, r
     db = StrictFirestore({('account_deletions', UID): _due_row()})
     monkeypatch.setattr(recheck_db, 'list_due_t7_rechecks', lambda **_kw: [_due_row(uid=UID)])
     monkeypatch.setattr(recheck, 'verify_account_deletion', lambda *_a, **_kw: CLEAN | result)
+    # A sign-in that exists again keeps leftovers as a recorded result; the re-run is tested below.
+    monkeypatch.setattr(recheck, '_sign_in_exists', lambda _uid: True)
 
     assert recheck.run_due_t7_checks(firestore_client=db, now=NOW)[status] == 1
     row = db.rows[('account_deletions', UID)]
@@ -574,3 +729,34 @@ def test_monitoring_manifests_match_the_logged_events():
     kind_extractor = overdue_metric['labelExtractors']['kind']
     pattern = re.search(r'"(kind=[^"]+)"', kind_extractor).group(1)
     assert re.search(pattern, 'event=account_deletion_overdue kind=billing_failed count=1').group(1) == 'billing_failed'
+
+
+@pytest.mark.parametrize('signed_up_again', [False, True])
+def test_t7_leftovers_hand_the_wipe_back_unless_the_sign_in_exists_again(monkeypatch, signed_up_again):
+    reopened = []
+
+    def get_user(uid):
+        if not signed_up_again:
+            raise recheck.firebase_auth.UserNotFoundError('absent')
+
+    monkeypatch.setattr(recheck.firebase_auth, 'get_user', get_user)
+    monkeypatch.setattr(recheck, 'reopen_user_deletion_wipe', lambda uid, _check: reopened.append(uid) or True)
+    monkeypatch.setattr(recheck.recheck_db, 'list_due_t7_rechecks', lambda **_kw: [{'uid': UID}])
+    monkeypatch.setattr(recheck.recheck_db, 'record_t7_recheck', lambda *_a, **_kw: 'residual_found')
+    monkeypatch.setattr(recheck, '_storage_targets', lambda *_a, **_kw: [])
+    monkeypatch.setattr(recheck, 'verify_account_deletion', lambda *_a, **_kw: {**CLEAN, 'residual': True})
+    recheck.run_due_t7_checks(now=NOW)
+    assert reopened == ([] if signed_up_again else [UID])
+
+
+def test_a_wipe_is_handed_back_once_so_a_stuck_leftover_stays_residual(monkeypatch):
+    writes = []
+    monkeypatch.setattr(transitions, 'write_account_authority', lambda _txn, _ref, patch, **_kw: writes.append(patch))
+    row = {'wipe_status': 'completed'}
+    doc_ref = SimpleNamespace(get=lambda **_kw: SimpleNamespace(exists=True, to_dict=lambda: dict(row)))
+    reopen = lambda: transitions._reopen_wipe_txn.to_wrap(None, doc_ref, {'residual': True}, operation_id='op')
+
+    assert reopen() is True
+    row.update(writes[-1], wipe_status='completed')  # the second wipe finished; the leftover is still there
+    assert reopen() is False
+    assert len(writes) == 1

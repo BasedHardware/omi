@@ -115,6 +115,7 @@ def test_partial_is_distinct_from_complete_and_api_exposes_it(source):
     model = Conversation(**{**row, 'created_at': row['started_at']})
     assert model.model_dump()['record_audio_partial']['reason'] == 'tail_lagging'
     assert pending(source)['state'] == 'record_pending'
+    assert pending(source)['enqueued_at'] == NOW
     assert pending(source)['partial_reason'] == 'tail_lagging'
     assert finish(source) == 'already_partial'
     assert repair.seal_refusal(pending(source), row) == 'already_partial'
@@ -364,6 +365,16 @@ def test_initial_partial_rejects_invalid_alignment_on_both_clocks(source, invali
     assert incoming['transcript_segments'][0] == {**segment, 'id': 'invalid', 'text': 'Cannot place', **invalid}
 
 
+@pytest.mark.parametrize('enqueued_at', [NOW - 100, 0, None])
+def test_partial_finish_preserves_existing_admission_even_when_undated(source, enqueued_at):
+    assert live.register_recording('synthetic', source[1].rows[ROW], store=source[0], now=NOW - 100, server_flags=FLAGS)
+    job = pending(source)
+    job['enqueued_at'] = enqueued_at
+    source[0].run(lambda tx: tx.put('jobs', job['segment_id'], job))
+    assert finish(source) == 'partial_finished'
+    assert pending(source)['enqueued_at'] == enqueued_at
+
+
 @pytest.mark.parametrize('state', ['record_pending', 'partial_retired'])
 def test_real_repair_skips_unchanged_partial_inventory_but_rearms_upload_revision(source, state):
     assert finish(source) == 'partial_finished'
@@ -593,7 +604,7 @@ async def test_live_drainer_never_overwrites_hourly_inventory_schedule(source, a
     assert finish(source) == 'partial_finished'
     await audio.drain()
     monkeypatch.setattr(live.time, 'time', lambda: NOW + 3600)
-    monkeypatch.setattr(source[0], 'due', lambda *args: [pending(source)['segment_id']])
+    monkeypatch.setattr(source[0], 'due_records', lambda *args, **kwargs: [(pending(source)['segment_id'], 1.0)])
     if listing_error:
 
         def unavailable(*args, **kwargs):
@@ -777,7 +788,8 @@ async def test_real_staging_admission_worker_late_audio_and_serial_receipts(sour
     store.run(lambda tx: tx.put('content', 'synthetic/' + content, {'status': 'completed'}))
     await audio.drain()
     assert pending(source)['partial_run']['complete']
-    assert source[1].rows[ROW]['record_audio_partial']['applied_generation'] == 1
+    mark = source[1].rows[ROW]['record_audio_partial']
+    assert mark['applied_generation'] == 1 and mark['applied_at'] == datetime.fromtimestamp(NOW, timezone.utc)
     audio.add(101)
     await audio.drain(now=NOW + 3600)
     await audio.drain(now=NOW + 3600)
@@ -1186,6 +1198,38 @@ async def test_frames_fill_interior_gap_after_complete_seal_and_schedule_real_wo
     assert worker.process_batch([item])[0].segment_id == item.segment_id
     assert saved[item.segment_id]['words'] and not failures
     assert source[0].run(lambda tx: tx.get('jobs', original['segment_id'])) == original
+
+
+async def test_audio_sent_twice_does_not_move_when_the_repair_ended(source, audio):
+    from utils.batch_pipeline.record_lease_append import wake_partial
+
+    audio.add(100)
+    assert finish(source) == 'partial_finished'
+    await audio.drain()
+    await audio.drain()
+    content = record_partial.page_content(pending(source)['partial_run'])
+    source[0].run(lambda tx: tx.put('content', 'synthetic/' + content, {'status': 'completed'}))
+    await audio.drain()
+    ended = source[1].rows[ROW]['record_audio_partial']
+    assert ended['applied_at'] == datetime.fromtimestamp(NOW, timezone.utc)
+    # Two days later the phone sends a piece the server has. The card waited for nothing.
+    wake_partial(source[0], 'synthetic', 'record', NOW + 2 * 86400)
+    await audio.drain(now=NOW + 2 * 86400)
+    await audio.drain(now=NOW + 2 * 86400)
+    mark = source[1].rows[ROW]['record_audio_partial']
+    assert mark['applied_generation'] == mark['generation'] > ended['generation']
+    assert mark['applied_at'] == ended['applied_at']
+
+
+def test_audio_added_after_a_repair_keeps_when_that_repair_ended(source):
+    assert finish(source) == 'partial_finished'
+    ended = {'generation': 2, 'applied_generation': 2, 'applied_at': datetime.fromtimestamp(NOW, timezone.utc)}
+    row = source[1].rows[ROW]
+    row['record_audio_partial'].update(ended)
+    row['record_upload_revision'] = (row.get('record_upload_revision') or 0) + 1
+    assert finish(source) == 'partial_finished'
+    mark = source[1].rows[ROW]['record_audio_partial']
+    assert mark['upload_revision'] == row['record_upload_revision'] and ended.items() <= mark.items()
 
 
 def test_crashed_post_seal_producer_has_partial_finish_exit_on_recovery_coordinator(source, monkeypatch):

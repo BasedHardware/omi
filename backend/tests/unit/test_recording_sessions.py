@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 import copy
 import threading
 from dataclasses import dataclass, field
+from functools import partial
 from types import SimpleNamespace
 from typing import Any
 
@@ -126,6 +127,32 @@ def test_retry_keeps_one_canonical_recording_session_binding(recording_store):
     assert first == retry
     assert first['mapping_conflict'] is False
     assert len(recording_store.documents) == 1
+
+
+@pytest.mark.parametrize('marked', [False, True])
+def test_a_reconnect_sees_the_deletion_marker_before_the_row_says_deleted(recording_store, marked):
+    row = {'id': 'conversation', 'status': 'in_progress'}
+    recording_store.documents[('users', 'uid', 'conversations', 'conversation')] = row
+    open_session = partial(
+        recording_sessions.create_or_get_recording_session,
+        'uid',
+        'session',
+        'conversation',
+        firestore_client=recording_store,
+        include_conversation_snapshot=True,
+    )
+    assert not open_session()['conversation_snapshot'].get('deleted')
+    if marked:
+        recording_store.documents[('users', 'uid', 'deleted_conversations', 'conversation')] = {'id': 'conversation'}
+
+        # A new device has not written its recording ID into the row yet.
+        recording_store.documents[('users', 'uid', 'conversations', 'conversation')].pop('external_data', None)
+    before = copy.deepcopy(recording_store.documents)
+
+    assert bool(open_session()['conversation_snapshot'].get('deleted')) is marked
+    if marked:
+        # Neither the row nor the session's lease changes: the delete owns them.
+        assert recording_store.documents == before
 
 
 def test_session_open_atomically_marks_the_conversation_before_a_recovery_sweep(recording_store):
@@ -799,3 +826,36 @@ def test_empty_cleanup_preserves_protected_or_sync_owned_rows(recording_store, f
         'uid', 'conversation', 'recording', firestore_client=recording_store
     )
     assert recording_store.documents[path] == row
+
+
+@pytest.mark.parametrize('evidence', ['preview', 'pending', 'uploading', 'archived'])
+def test_empty_exit_waits_for_mobile_capture(recording_store, monkeypatch, evidence):
+    now = datetime.now(timezone.utc)
+    monkeypatch.setattr(recording_sessions, '_now', lambda: now)
+    path = ('users', 'uid', 'conversations', 'conversation')
+    recording_store.documents[path] = _stored_conversation([])
+    recording_sessions.create_or_get_recording_session(
+        'uid', 'recording', 'conversation', firestore_client=recording_store
+    )
+    binding = recording_store.documents[('users', 'uid', 'recording_sessions', 'recording')]
+    row = recording_store.documents[path]
+    if evidence == 'preview':
+        row['mobile_batch_wait_until'] = now + timedelta(hours=1)
+    elif evidence == 'pending':
+        binding['capture_end'] = {'pending_wals': 1}
+    elif evidence == 'uploading':
+        row['record_upload_sessions'] = {'custody:upload': {}}
+    else:
+        row['mobile_batch_archived'] = True
+
+    def cleanup():
+        return recording_sessions.tombstone_and_delete_empty_conversation(
+            'uid', 'conversation', 'recording', firestore_client=recording_store
+        )
+
+    assert not cleanup()
+    assert binding['lifecycle_phase'] == 'in_progress'
+    assert path in recording_store.documents
+    assert 'has_content' not in row or not row['has_content']
+    now += timedelta(hours=2)
+    assert cleanup() is (evidence == 'preview')

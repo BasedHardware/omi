@@ -19,6 +19,8 @@ from utils.fair_use import (
     get_enforcement_stage,
     is_dg_budget_exhausted,
 )
+from config.policy.kill_switches import cloud_admission_enabled
+from utils.observability.stt_cap_dispatch import record_cloud_admission_refusal
 from utils.subscription import has_transcription_credits
 from utils.transcribe_decisions import (
     normalize_language,
@@ -95,6 +97,8 @@ async def load_listen_connect_base(
         user_has_credits = True
     else:
         user_has_credits = await run_blocking(db_executor, has_transcription_credits, uid, source=source)
+        if not user_has_credits and await run_blocking(db_executor, cloud_admission_enabled, uid):
+            record_cloud_admission_refusal('unknown', 'listen_refused', 'named')
 
     transcription_prefs = await run_blocking(db_executor, get_user_transcription_preferences, uid)
 

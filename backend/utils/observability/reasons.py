@@ -450,6 +450,16 @@ class ConsumerReason(StrEnum):
     EMPTY_OUTPUT_BLOCKED = 'empty_output_blocked'
     V3_CUSTODY_CONFLICT = 'v3_custody_conflict'
     TRANSCRIPT_UNREADABLE = 'transcript_unreadable'
+    LATE_WORDS_OFF = 'late_words_off'
+
+
+class LateNotesSkipReason(StrEnum):
+    """Why an extra notes run for late words was not made."""
+
+    UNKNOWN = 'unknown'
+    LIMIT = 'limit'
+    UNREADABLE = 'unreadable'
+    EXPIRED = 'expired'
 
 
 class RampReason(StrEnum):
@@ -481,6 +491,22 @@ class HeldRecoverySkipOutcome(StrEnum):
     TEXT_OUT_OF_SCOPE = 'text_out_of_scope'
     # Intended: Free owners never recover (David, 2026-11-01). Kept out of the recovery gate.
     NOT_PAID = 'not_paid'
+
+
+class TemporaryFileReason(StrEnum):
+    """One attempt to protect or erase a chat voice message or an import archive that did not go the normal way."""
+
+    UNKNOWN = 'unknown'
+    # At upload.
+    PROTECTED = 'protected'  # The owner is under a legal hold.
+    UNVERIFIED = 'unverified'  # The hold could not be read: the file expires later instead.
+    UNPROTECTED = 'unprotected'  # The protection failed or could not be confirmed.
+    # The erase left the file.
+    HOLD = 'hold'
+    BUSY = 'busy'
+    NO_OWNER = 'no_owner'
+    NO_GENERATION = 'no_generation'
+    OTHER = 'other'
 
 
 class BacklogChoiceOutcome(StrEnum):
@@ -687,6 +713,7 @@ class SyncPlaybackAudioFilesOutcome(StrEnum):
     HELD = 'held'
     GONE = 'gone'
     NO_CHUNKS = 'no_chunks'
+    TOO_LARGE = 'too_large'
     ERROR = 'error'
 
 
@@ -809,6 +836,19 @@ class VendorHoldOutcome(StrEnum):
     REDRIVEN = 'redriven'
     REROUTED_GPU = 'rerouted_gpu'
     RELEASED = 'released'
+
+
+class DispatchRefusalReason(StrEnum):
+    """Why no byte of a unit's audio may be sent to a vendor (``..._vendor_dispatch_blocked_total{outcome}``).
+
+    ``deleted`` is final for the unit; the others wait and check again. The Go sender uses the same values.
+    """
+
+    UNKNOWN = 'unknown'
+    DELETED = 'deleted'
+    SPAN_OVERLAP = 'span_overlap'
+    SPAN_UNKNOWN = 'span_unknown'
+    UNAVAILABLE = 'unavailable'
 
 
 class LiveSttReason(StrEnum):

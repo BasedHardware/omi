@@ -5,14 +5,19 @@
 // regression drops 120 Hz frames on iOS. Each case here runs the hot path at N_small=20 and
 // N_large=6,800 (or 1,000 segments) and asserts deterministic operation counts only (no wall
 // clock), so it never flakes on a busy runner. Extend this file when you fix a new hot path.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
+import 'package:shared_preferences_platform_interface/types.dart';
 
+import 'package:omi/backend/http/api/sync_upload_refusal.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/recording_park_preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/pages/conversations/recording_blocks.dart';
@@ -24,8 +29,10 @@ import 'package:omi/services/capture/capture_wedge_monitor.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/recording_wait_deferrals.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
+import 'package:omi/services/wals/sync_upload_batch.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/wals/wal_active_slices.dart';
 import 'package:omi/services/wals/wal_cold_history.dart';
 import 'package:omi/services/wals/wal_coverage_waits.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
@@ -106,6 +113,31 @@ class _NoopListener implements IWalSyncListener {
   void onWalSynced(Wal wal, {ServerConversation? conversation}) {}
 }
 
+/// Counts writes of the recording waits, each of which encodes every wait.
+class _WaitWrites extends SharedPreferencesStorePlatform {
+  _WaitWrites(this.inner);
+  final SharedPreferencesStorePlatform inner;
+  int count = 0;
+
+  @override
+  Future<bool> setValue(String valueType, String key, Object value) {
+    if (key.contains(recordingWaitsKey)) count++;
+    return inner.setValue(valueType, key, value);
+  }
+
+  @override
+  Future<bool> remove(String key) => inner.remove(key);
+  @override
+  Future<bool> clear() => inner.clear();
+  @override
+  Future<Map<String, Object>> getAll() => inner.getAll();
+  @override
+  Future<bool> clearWithParameters(ClearParameters parameters) => inner.clearWithParameters(parameters);
+  @override
+  Future<Map<String, Object>> getAllWithParameters(GetAllParameters parameters) =>
+      inner.getAllWithParameters(parameters);
+}
+
 class _Cold implements WalColdHistory {
   _Cold(this.rows);
   final List<Wal> rows;
@@ -123,6 +155,20 @@ class _Cold implements WalColdHistory {
 
   @override
   Future<T> coldHistorySummary<T>(T Function(List<Wal> rows) summarize) async => summarize(rows);
+}
+
+class _HeldTimer implements Timer {
+  _HeldTimer(List<void Function()> held, void Function() callback) {
+    held.add(() {
+      if (isActive) callback();
+    });
+  }
+  @override
+  bool isActive = true;
+  @override
+  int get tick => 0;
+  @override
+  void cancel() => isActive = false;
 }
 
 /// Iterable that counts how many elements its consumers pull.
@@ -264,6 +310,111 @@ void main() {
       if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
     });
 
+    /// [n] WALs of [n] ~/ 20 recordings, each upload answered by [answer].
+    Future<LocalWalSyncImpl> backlog(int n, RecordingWaitDeferrals deferrals, DateTime Function() now,
+        FutureOr<void> Function(int upload) answer) async {
+      final bytes = List<int>.filled(32, 1);
+      var uploads = 0;
+      final gate = SyncUploadGate(
+        limiter: SyncRateLimiter.instance,
+        uploader: (files,
+            {onUploadProgress,
+            conversationId,
+            captureEvidence,
+            recordingSessionId,
+            audioStartSeconds,
+            audioEndSeconds,
+            claimLiveCapture = false,
+            geolocation}) async {
+          await answer(++uploads);
+          return UploadFilesResult.queued('job-$uploads');
+        },
+        fairUseStatusLoader: () async => {'stage': 'none'},
+        clock: now,
+        recordingWaits: deferrals,
+      );
+      final sync = LocalWalSyncImpl(_NoopListener(), uploadGate: gate, now: now);
+      sync.testWals = [
+        for (var i = 0; i < n; i++)
+          Wal(
+            timerStart: 1791000000 + i * 60,
+            codec: BleAudioCodec.opus,
+            seconds: 60,
+            totalFrames: 6000,
+            sampleRate: 16000,
+            channel: 1,
+            status: WalStatus.miss,
+            storage: WalStorage.disk,
+            device: 'omi-1',
+            filePath: 'audio_held_$i.bin',
+            conversationId: 'c-${i ~/ 20}',
+            recordingSessionId: 's-${i ~/ 20}',
+          ),
+      ];
+      for (var i = 0; i < n; i++) {
+        File('${tempDir.path}/audio_held_$i.bin').writeAsBytesSync(bytes);
+      }
+      return sync;
+    }
+
+    // iPhone checkup 2026-12-22: a refused backlog cost 11% of locked CPU. Every pass that ran out of work read
+    // the whole ledger once more, hashed two wait keys per WAL each time, and wrote every wait on each answer.
+    for (final n in sizes) {
+      test('$n WALs the server keeps asking to wait: one scan a pass, one wait write per window', () async {
+        SharedPreferences.setMockInitialValues({'uid': 'held-owner'});
+        await SharedPreferencesUtil.init();
+        final writes = _WaitWrites(SharedPreferencesStorePlatform.instance);
+        SharedPreferencesStorePlatform.instance = writes;
+        var now = DateTime.utc(2026, 12, 22, 3);
+        final waits = RecordingWaitDeferrals(() => now, persist: true);
+        final recordings = n ~/ 20;
+        final sync = await backlog(n, waits, () => now, (_) {
+          now = now.add(const Duration(milliseconds: 20));
+          throw const SyncUploadHttpException(503, 'wait',
+              reasonCode: recordCapturePending, recordingWaitSeconds: RecordingWaitDeferrals.maxServerWaitSeconds);
+        });
+        LocalWalSyncImpl.drainPendingChecksForTesting = 0;
+        LocalWalSyncImpl.drainPendingFullScansForTesting = 0;
+
+        // Real timers follow the wall clock: hold the write window's timer and fire it by hand.
+        final windows = <void Function()>[];
+        await runZoned(sync.syncAll,
+            zoneSpecification: ZoneSpecification(
+                createTimer: (self, parent, zone, duration, callback) =>
+                    duration > const Duration(seconds: 1) && duration <= RecordingWaitDeferrals.saveWindow
+                        ? _HeldTimer(windows, callback)
+                        : parent.createTimer(zone, duration, callback)));
+
+        expect(waits.hasActiveWaits, isTrue);
+        expect(LocalWalSyncImpl.drainPendingFullScansForTesting, 1,
+            reason: '$recordings refusals: no wait has ended, so nothing is worth a second look');
+        expect(LocalWalSyncImpl.drainPendingChecksForTesting, lessThan(5 * n + 20));
+        expect(writes.count, 1, reason: 'the first wait at once (was $recordings)');
+        expect(windows, hasLength(recordings > 1 ? 1 : 0), reason: 'the rest share one window');
+        for (final close in windows) {
+          close();
+        }
+        await pumpEventQueue();
+        expect(writes.count, recordings > 1 ? 2 : 1);
+        final restarted = RecordingWaitDeferrals(() => now, persist: true);
+        for (final wal in sync.testWals) {
+          final group = RecordingWaitDeferrals.key(recordingGroup: recordingWaitGroupKey(wal));
+          expect(restarted.isWaiting(group), isTrue, reason: 'every wait is durable once the window closes');
+        }
+
+        // Every later pass while they all wait: one scan, no hashing, no write, no request.
+        final hashes = RecordingWaitDeferrals.keyHashesForTesting;
+        LocalWalSyncImpl.drainPendingFullScansForTesting = 0;
+        for (var pass = 0; pass < 3; pass++) {
+          now = now.add(const Duration(seconds: 1));
+          await sync.syncAll();
+        }
+        expect(LocalWalSyncImpl.drainPendingFullScansForTesting, 3);
+        expect(RecordingWaitDeferrals.keyHashesForTesting - hashes, 0, reason: 'was 2 x $n per scan');
+        expect(writes.count, recordings > 1 ? 2 : 1);
+      }, timeout: const Timeout(Duration(minutes: 3)));
+    }
+
     for (final n in sizes) {
       test('$n admitted WALs: 10 batches with per-batch wait mutations scan the backlog at most once', () async {
         final now = DateTime.utc(2026, 12, 6, 12);
@@ -320,7 +471,7 @@ void main() {
         await sync.syncAll();
 
         expect(uploaded, [for (var i = 0; i < 10; i++) 'audio_backlog_$i.bin'], reason: 'oldest-first order');
-        expect(LocalWalSyncImpl.drainPendingFullScansForTesting, lessThanOrEqualTo(2));
+        expect(LocalWalSyncImpl.drainPendingFullScansForTesting, 1);
         expect(LocalWalSyncImpl.drainPendingChecksForTesting, lessThan(2 * n + 20),
             reason: 'O(N) once, not 10 x N (${10 * n})');
       });
@@ -402,6 +553,53 @@ void main() {
         expect(pager.holds(copy), isFalse, reason: 'an equal copy is not the loaded row');
         expect(_Row.equalityChecks, 0, reason: 'List.contains would compare O(N) rows per lookup');
         expect(_Row.hashReads, 0);
+      });
+    }
+  });
+
+  // iPhone checkup 2026-12-22: _walSlices rebuilt after every flush, upload and tail seal (4% of locked CPU), and
+  // the batch buffer's budget read walked every unacknowledged row (3%).
+  group('7. Ledger slices (WalActiveSlices) and the batch budget', () {
+    for (final n in sizes) {
+      test('$n WALs: 500 ledger edits, each followed by every hot read, visit only the edited rows', () {
+        final now = DateTime.utc(2026, 12, 22, 3);
+        final sync = LocalWalSyncImpl(_NoopListener(), now: () => now)..setDeviceInfo('omi-1', 'Omi');
+        Wal row(int i, {WalStorage storage = WalStorage.disk}) => Wal(
+              timerStart: 1780000000 + i * 60,
+              codec: BleAudioCodec.opus,
+              seconds: 60,
+              totalFrames: 6000,
+              status: WalStatus.miss,
+              storage: storage,
+              storageTotalBytes: 1000,
+              device: 'omi-1',
+              filePath: 'audio_omimobilebatch_$i.bin',
+            );
+        sync.testWals = [for (var i = 0; i < n; i++) row(i)];
+        expect(sync.unacknowledgedBatchUsage, (files: n, bytes: n * 1000));
+        final builds = walSliceBuildsForTesting, updates = walSliceRowUpdatesForTesting;
+        var files = n, inMemory = 0;
+        for (var edit = 0; edit < 500; edit++) {
+          final wals = sync.testWals;
+          switch (edit % 4) {
+            case 0: // a flushed tail
+              wals.add(row(n + edit, storage: WalStorage.mem));
+              inMemory++;
+            case 1: // written to disk
+              wals.last.storage = WalStorage.disk;
+              inMemory--;
+              files++;
+            case 2: // accepted
+              wals.last.status = WalStatus.uploaded;
+              files--;
+            case 3: // retired
+              wals.removeAt(wals.length - 1);
+          }
+          expect(sync.unacknowledgedBatchUsage, (files: files, bytes: files * 1000));
+          expect(sync.testPendantBufferedFrames, inMemory * 6000);
+        }
+        expect(walSliceBuildsForTesting - builds, 0, reason: 'was one full pass per edit');
+        expect(walSliceRowUpdatesForTesting - updates, lessThanOrEqualTo(1000));
       });
     }
   });

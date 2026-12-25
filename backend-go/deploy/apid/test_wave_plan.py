@@ -18,6 +18,18 @@ sys.path.insert(0, str(HERE))
 import canary  # noqa: E402
 import wave_plan  # noqa: E402
 
+
+@pytest.fixture(autouse=True)
+def nothing_graduated(monkeypatch, request):
+    """Plans below walk the stage mechanics of an ungraduated wave; the GRADUATED tests see the
+    contract's own markers."""
+    if request.node.originalname not in GRADUATED:
+        monkeypatch.setattr(wave_plan, "graduated", lambda w: [])
+        monkeypatch.setitem(canary.CONTRACT, "graduated", False)
+
+
+GRADUATED = {"test_a_wave_with_a_graduated_route_never_goes_below_100",
+             "test_a_wave_without_graduated_routes_keeps_its_inverse"}
 REAL_TRAFFIC = {"test_each_wave_needs_half_its_expected_requests_between_the_floor_and_the_ceiling",
                 "test_a_wave_below_the_request_floor_needs_a_named_acceptance"}
 
@@ -600,6 +612,8 @@ def test_boosted_rate_limits_match_python():
     for w in wave_plan.CONTRACT["waves"]:
         for r in w["routes"]:
             name = manifest.get((r["method"], r["pattern"]), {}).get("rate_limit", {}).get("policy_name")
+            if r.get("graduated"):  # no Python route, so no manifest entry: the policy must still be boosted
+                name = r.get("boostedRateLimit")
             if r["unit"] == "mcp-hosted":
                 # backend-integration runs at 1x even while backend runs at 100x.
                 expected = {("GET", "/v1/mcp/chat/wait"): "mcp:read", ("POST", "/v1/mcp"): "mcp:sse"}
@@ -728,6 +742,12 @@ def test_mcp_read_post_requires_direct_origin_and_matching_search_mode(tmp_path)
     assert not wave_plan.backend_drift(w, serving)[0]
     serving["backend-prod-00001"].append({"name": "OMI_PINECONE_ENABLED", "value": "true"})
     assert any("OMI_PINECONE_ENABLED" in err for err in wave_plan.backend_drift(w, serving)[0])
+
+
+def test_chart_accepts_the_mcp_search_forward_kill_switch(tmp_path):
+    env = [*wave_plan.wave("mcp-read-post")["env"], {"name": "OMI_GO_MCP_SEARCH_FORWARD", "value": "false"}]
+    objects = render(*PROD_INSTALL[:2], *wave_values(tmp_path, "mcp-read-post", env=env), *PROD_INSTALL[2:])
+    assert env[-1] in container(objects)["env"]
 
 
 def test_plan_keeps_other_services_rules_untouched():
@@ -937,7 +957,7 @@ def test_cli(tmp_path):
     audit = run("audit", tmp_path / "apid.json", tmp_path / "py.json")
     assert sorted(audit.pop("path_rule_unsafe")) == sorted(MCP_PATH_WARNINGS)
     assert audit == {"clean": True, "problems": []}
-    python.remove({"method": "GET", "path": "/v1/scores"})
+    python.remove({"method": "GET", "path": "/v1/daily-score"})
     (tmp_path / "py.json").write_text(json.dumps(python))
     assert subprocess.run([*cli, "audit", tmp_path / "apid.json", tmp_path / "py.json"], capture_output=True).returncode == 1
     assert subprocess.run([*cli, "plan", tmp_path / "map.json", "--wave", "2A", "--from-weight", "0", "--to-weight", "100"],
@@ -1119,6 +1139,26 @@ def test_transcript_percent_is_safe_only_for_the_exact_capture_poll():
         broader["name"] = name
         broader["routes"][0]["queryParameterMatches"][0]["exactMatch"] = "completed"
         assert "outside the capture poll" in wave_plan.backend_drift(broader, serving)[0][0]
+
+
+@pytest.mark.parametrize("name, value", [
+    ("OMI_HOME_VISIBILITY_INDEX_PERCENT", "1"), ("OMI_HOME_VISIBILITY_INDEX_ENABLED", "false")])
+def test_the_home_index_ramp_and_its_rollback_hold_only_the_default_home_list(name, value):
+    for wave in ("P1", "P2", "D1"):
+        serving = matching_backend(wave_plan.wave(wave))
+        serving["backend-prod-00001"].append({"name": name, "value": value})
+        problems, notes = wave_plan.backend_drift(wave_plan.wave(wave), serving)
+        assert problems == [] and any(name in n and "reported" in n for n in notes)
+        assert name not in wave_plan.apid_compared_names(wave_plan.wave(wave))
+    broader = deepcopy(wave_plan.wave("P1"))
+    del broader["routes"][0]["queryParameterMatches"]
+    problems, _ = wave_plan.backend_drift(broader, serving)
+    assert any(f"{name} is {value!r} on backend, None in apid" in p for p in problems)
+    # A chart that carries the value is not enough: the installed release must carry it too.
+    broader["env"] = [*broader["env"], {"name": name, "value": value}]
+    assert not any(name in p for p in wave_plan.backend_drift(broader, serving)[0])
+    stale = installed_manifest([e for e in broader["env"] if e["name"] != name])
+    assert wave_plan.apid_install_drift(broader, stale) == [f"{name} is None in the installed apid, {value!r} in the wave"]
 
 
 def test_transcript_certified_owners_still_hold_p1():
@@ -1394,3 +1434,26 @@ def test_sync_upload_requires_pinned_env_and_exact_writes(tmp_path):
     apid, python = dumps()
     next(r for r in apid if r["unit"] == "synchttp-upload")["writable"] = False
     assert any("exactly" in p for p in wave_plan.audit(apid, python)[0])
+
+
+# --- Graduated routes: the Python handler is deleted -----------------------------------------
+
+@pytest.mark.parametrize("name", ["2B", "2C", "receipts-wait", "2E"])
+def test_a_wave_with_a_graduated_route_never_goes_below_100(name):
+    w = wave_plan.wave(name)
+    assert wave_plan.graduated(w)
+    for frm, to in ((100, 0), (10, 0), (0, 10), (0, 0)):
+        live = snapshot(wave_plan.rule(w, frm)) if frm else snapshot()
+        with pytest.raises(ValueError, match="cannot go below 100%"):
+            wave_plan.plan(live, name, frm, to)
+    if name in PATH_NAMES:  # forward to 100 stays open
+        staged_wave = snapshot(wave_plan.rule(w, 10))
+        done = apply(staged_wave, wave_plan.plan(staged_wave, name, 10, 100))
+        assert wave_plan.current_weight(done, name) == 100
+
+
+def test_a_wave_without_graduated_routes_keeps_its_inverse():
+    w = wave_plan.wave("2D")
+    assert not wave_plan.graduated(w)
+    live = snapshot(wave_plan.rule(w, 100))
+    assert wave_plan.current_weight(apply(live, wave_plan.plan(live, "2D", 100, 0)), "2D") == 0

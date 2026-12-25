@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-connect-agent-lead-list.png",
+      "platform": "mobile-ios",
+      "description": "Connect an Agent list showing Lead · Listening status on OpenClaw",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-connect-agent-lead-sheet.png",
+      "platform": "mobile-ios",
+      "description": "Connected agent sheet with Lead Agent toggle and one-tap Copy Voice Setup Prompt",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-chat-routed-pill.png",
+      "platform": "mobile-ios",
+      "description": "Chat message bubble showing Sent to OpenClaw · Delivered status pill",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

@@ -46,6 +46,7 @@ def entries():
         DriverEntry(
             'utils.entity_pages.get_entity_page',
             base={'uid': UID, 'entity_id': 'project'},
+            neutrals={'budget': outside.BUDGET},
             patchers=(_project_dependencies,),
         ),
     )

@@ -167,6 +167,42 @@ queryable enqueue clock. Enrichment re-stamps `first_pending_at` on
 supersession or transfer. Terminal job, recovery and projection outcomes and
 the undated legacy claimed projection have no waiting-age buckets.
 
+## People with stuck recordings
+
+The stocks above count rows. `omi_stuck_people{symptom,cause,age}` counts distinct
+people, so judge a fix by this number. The hourly request measures it after the
+waiting ages (`backend/utils/sync/stuck_people.py`); panel "People with stuck
+recordings", alert `omi-stuck-people-rising`.
+[Why it exists](../listen_pusher_pipeline/changes/2026-12-22-stuck-people-count.md).
+
+| symptom | a person counts when |
+|---|---|
+| `refused_upload` | a file was first refused over a day ago, was never accepted, and was refused again in the last day |
+| `held_upload` | a server job accepted over a day ago has no final status |
+| `either` | one or both; the distinct union, so less than the sum |
+
+A person counts once per symptom, under the cause and age of their oldest stuck item.
+Plan holds, rate limits and day caps are excluded. Refusal causes come from the bounded
+answer attribution of `POST` and `PUT /v2/sync-local-files` and
+`POST /v2/capture-receipts/upload`. Held causes group job states in `HELD_CAUSES`.
+
+- **Read the newest observation per symptom**, as the panel does. A failed measurement
+  leaves the old observation to go stale; it never publishes zero.
+- **`refused_upload` is absent for the first 24 hours** after the recorder ships, and ages
+  start at that moment, so the 30-day bucket fills only after 30 days.
+- **Held age is a lower bound** outside `awaiting_recording`: it is the acceptance time of the
+  owner's first-captured job in the state, not a scan for the oldest acceptance.
+- **Not counted:** committed results that are not yet visible (`batch:committed_hidden`,
+  whose collection has no owner index), Go batch sessions, refusals produced outside the
+  application, and phones that made no attempt in the last day.
+
+Refusals live in Redis as `file hash -> first:last:cause` under a hashed owner, at most
+256 files per person, dropped three days after the last retry. No uid or filename is
+stored, logged or exported. The held count reads one job per person and state, two for
+`awaiting_recording`: about 11,500 reads a pass at the 2026-12-22 stock, or 276,000 a day. A
+person's limit-held jobs are skipped up to 50 deep. A pass stops at 20,000 reads and
+publishes nothing, so the ceiling is 480,000 a day.
+
 ## Cost
 
 At the ten-minute schedule, each count costs
@@ -181,15 +217,55 @@ pass of each UTC hour, so they cost about 111,000 reads per hour or
 2.7 million per day. The pass that claims the hour issues 81 counts; the other
 passes issue 65. Those passes republish the stored exact count
 (`batch-census:exact-count-value:<key>`, logged as `count_age_s`) with a fresh
-oldest-row age. A count from an earlier UTC hour, a malformed value or a
-Redis outage fails those two stocks closed, and their observation timestamp
-goes stale. A failed or missed hourly count therefore fails them closed until
-an hourly count succeeds. No earlier hour's count is carried forward. A stock
-with a clock adds 144 single-row lookups. The frame, vector, playback marker,
-and Dream stocks use only COUNT. At two million playback markers the marker
-stock costs approximately 288,000 reads per day. Closed provider receipts and
-delivered memory events incur zero census reads. The account-deletion cohort
-costs 288 reads/day while at or below 1,000 matching rows.
+oldest-row age. If a terminal stock has no valid count for the current UTC
+hour, the first later scheduler pass at least ten minutes after the hourly
+reservation may claim one full-count recovery for that stock. Redis admits at
+most one recovery claim per stock and hour, so concurrent workers cannot
+duplicate it. The count restarts all eight disjoint ranges at one new read
+time; partial ranges from the failed attempt are never combined. A valid
+current-hour cache skips the recovery. If the initial count and its one retry
+both fail, that stock stays closed for the rest of the hour and its observation
+timestamp goes stale. A count from an earlier UTC hour, a malformed value or a
+Redis outage is never published.
+
+On December 23, terminal count RPCs returned `DEADLINE_EXCEEDED` after
+17.6–18.3 seconds with a 20-second client timeout. Failures included the
+first range and later ranges pinned to the first response's read time.
+The two terminal stocks now each share their original 160 seconds across
+eight ranges per attempt. Each range gets the smallest of 30 seconds, the
+configured RPC timeout and the remaining monotonic budget. A configured
+timeout below 20 seconds also reduces the budget to eight times that timeout.
+An expired budget discards the entire attempt. If the pass finishes in a
+different UTC hour, it withholds both terminal readings. Compare `timeout_ms` with
+`elapsed_ms` in `batch_census_range` to check for earlier service deadlines.
+Reverting the SCA-10846 change restores the individual 20-second caps.
+
+The normal hourly allocation remains 81 count RPCs on the claiming pass and 65
+on each ordinary pass. A recovery pass can add up to eight RPCs per failed
+terminal stock, so the two stocks can add at most 16 RPCs in an hour. The
+six-pass hourly ceiling is therefore 422 RPCs (81 initial + four ordinary
+passes at 65 + one 65-RPC pass with up to 16 recovery RPCs). Each terminal
+stock can issue at most 16 range requests per UTC hour: eight for the initial
+attempt and eight for its one retry. Conservatively treating a failed full
+attempt as if all its ranges were billed, the terminal pair costs at most
+about 222,000 reads per hour or 5.4 million per day with a recovery every hour,
+compared with the current 111,000 per hour or 2.7 million per day without
+retries. This is an additional upper bound of 2.7 million reads per day and
+was approved by the Pipeline batch-custody owner in SCA-10341 comment
+`01a29c92-bbcc-7ea8-a59c-a639d70827e4` for PR #29557 at head
+`64350439ea35eeceb82846c996b292d6bda76aaa`. The owner extended that approval
+to this documentation-only successor; the runtime and test files are
+unchanged. The approved ceiling is one recovery attempt per missing terminal
+stock per UTC hour after ten minutes, at most 16 extra count RPCs/hour across
+both stocks and about 5.4 million terminal reads/day at current volumes. Revert
+PR #29557 to restore the prior budget.
+
+A stock with a clock adds 144 single-row lookups. The frame, vector, playback
+marker, and Dream stocks use only COUNT. At two million playback markers the
+marker stock costs approximately 288,000 reads per day. Closed provider
+receipts and delivered memory events incur zero census reads. The
+account-deletion cohort costs 288 reads/day while at or below 1,000 matching
+rows.
 
 The hourly scan adds 89 range COUNTs over 30 waiting stocks. The deep-backlog
 predicate already requires age over seven days, so its one-day and seven-day

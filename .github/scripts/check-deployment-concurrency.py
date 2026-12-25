@@ -98,7 +98,6 @@ LOCK_CONTRACTS = {
         "${{ inputs.operation == 'margin_scheduler' && 'margin-scheduler-prod' || format('deploy-cloud-run-finops-unit-cost-job-{0}', github.event.inputs.environment) }}"
     ),
     "gcp_models.yml": LockContract("deploy-gke-vad-${{ github.event.inputs.environment }}"),
-    "gcp_nllb_translation.yml": LockContract("deploy-gke-nllb-translation-${{ github.event.inputs.environment }}"),
     "gcp_notifications_job.yml": LockContract(
         "deploy-cloud-run-notifications-job-${{ github.event.inputs.environment }}"
     ),
@@ -1065,7 +1064,6 @@ def validate_shared_families(groups: dict[str, str]) -> list[str]:
         "gcp_llm_gateway.yml",
         "gcp_day3_reengagement_email_job.yml",
         "gcp_models.yml",
-        "gcp_nllb_translation.yml",
         "gcp_notifications_job.yml",
         "gcp_x_connector_sync_job.yml",
         "gcp_parakeet.yml",

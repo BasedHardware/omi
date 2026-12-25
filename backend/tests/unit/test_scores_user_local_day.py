@@ -76,24 +76,6 @@ class _Client:
 EVENING_IN_LOS_ANGELES = datetime(2025, 1, 15, 6, tzinfo=timezone.utc)
 
 
-def _scores(monkeypatch, time_zone, date):
-    monkeypatch.setattr(action_items_db, 'FieldFilter', _Filter)
-    client = _Client([{'completed': True, 'due_at': EVENING_IN_LOS_ANGELES, 'created_at': EVENING_IN_LOS_ANGELES}])
-    monkeypatch.setattr(action_items_db, 'get_firestore_client', lambda: client)
-    monkeypatch.setattr(notifications_db, 'get_user_time_zone', lambda uid: time_zone)
-    return scores_router.get_scores(date=date, uid='uid')
-
-
-def test_scores_count_a_task_on_the_users_local_day(monkeypatch):
-    assert _scores(monkeypatch, 'America/Los_Angeles', '2025-01-14')['daily']['total_tasks'] == 1
-    assert _scores(monkeypatch, 'America/Los_Angeles', '2025-01-15')['daily']['total_tasks'] == 0
-
-
-def test_scores_without_a_stored_time_zone_keep_the_utc_day(monkeypatch):
-    assert _scores(monkeypatch, None, '2025-01-14')['daily']['total_tasks'] == 0
-    assert _scores(monkeypatch, None, '2025-01-15')['daily']['total_tasks'] == 1
-
-
 def test_daily_score_counts_a_task_on_the_users_local_day(monkeypatch):
     monkeypatch.setattr(action_items_db, 'FieldFilter', _Filter)
     monkeypatch.setattr(

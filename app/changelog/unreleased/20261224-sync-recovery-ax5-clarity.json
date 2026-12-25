@@ -1,0 +1,3 @@
+{
+  "change": "Failed uploads have a clearer retry action, and Activity and Settings are easier to read at large text sizes."
+}

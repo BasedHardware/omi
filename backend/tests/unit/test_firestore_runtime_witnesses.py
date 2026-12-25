@@ -1,7 +1,7 @@
 """Runtime witnesses for the candidate and memory query-helper call surfaces,
 plus the vector-repair wiring sentinel.
 
-The candidates route and memory service witnesses execute the real owning
+The review sources and memory service witnesses execute the real owning
 functions with the query helper monkeypatched to capture signature-bound
 arguments; every captured call must fit a named ``CallerProfile`` in the
 driver registry. The vector-repair sentinel keeps the pending/expired outbox
@@ -20,11 +20,8 @@ from types import SimpleNamespace
 import pytest
 
 import database.memories as memories_db
-import database.task_recommendations as recommendation_db
-import routers.candidates as candidates_router
 import routers.conversations as conversations_router
 import utils.memory.memory_service as memory_service
-from database.candidates import CandidateStatus
 from database.firestore_index_registry import firebase_index_manifest
 from database.memory_vector_repair_outbox_worker import (
     VectorRepairOutboxWorkerTickConfig,
@@ -88,44 +85,7 @@ VECTOR_REPAIR_NEEDLES = ('memory_vector_repair_outbox_worker', 'vector_repair_ou
 _DRIVER_RESULT_CACHE: dict[tuple[str, int], tuple[object, object]] = {}
 _CURRENT_INDEX_MANIFEST = firebase_index_manifest()
 
-_CANDIDATE_STATUSES = [None, *CandidateStatus]
 _CANDIDATE_GENERATIONS = (0, 1)
-_CANDIDATE_SURFACES = (None, 'suggested')
-
-
-def _stub(monkeypatch: pytest.MonkeyPatch, owner: object, name: str, value: object) -> None:
-    monkeypatch.setattr(owner, name, value, raising=False)
-
-
-def _stub_candidates_deps(monkeypatch: pytest.MonkeyPatch, generation: int) -> None:
-    _stub(
-        monkeypatch,
-        candidates_router,
-        '_require_suggested_rollout',
-        lambda uid: SimpleNamespace(account_generation=generation),
-    )
-    _stub(
-        monkeypatch,
-        recommendation_db,
-        'list_active_override_dedupe_keys',
-        lambda uid, now=None, account_generation=None: set(),
-    )
-
-
-def _run_candidates_route(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
-    for generation in _CANDIDATE_GENERATIONS:
-        _stub_candidates_deps(monkeypatch, generation)
-        for candidate_status in _CANDIDATE_STATUSES:
-            for surface in _CANDIDATE_SURFACES:
-                trial(
-                    capture,
-                    candidates_router.list_candidates,
-                    candidate_status=candidate_status,
-                    limit=10,
-                    offset=0,
-                    surface=surface,
-                    uid='u1',
-                )
 
 
 def _run_legacy_read(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
@@ -200,14 +160,6 @@ WITNESSES: dict[str, CallerWitness] = {
             ('candidate-list',),
             1,
             _run_review_sources,
-        ),
-        CallerWitness(
-            'routers/candidates.py:list_candidates:database.candidates.list_candidates',
-            'database.candidates.list_candidates',
-            'database.candidates.list_candidates',
-            ('candidate-list', 'candidate-suggested'),
-            2,
-            _run_candidates_route,
         ),
         CallerWitness(
             'utils/memory/memory_service.py:_legacy_read_memories:database.memories.get_memories',
@@ -311,52 +263,6 @@ def test_named_witness_matches_runtime_call(key, monkeypatch):
         bound.update(names)
     unexercised = set(witness.profiles) - bound
     assert not unexercised, f'{key}: named profiles never exercised by the real caller: {sorted(unexercised)}'
-
-
-def test_candidates_surface_trials_match_expected_profiles(monkeypatch):
-    witness = WITNESSES['routers/candidates.py:list_candidates:database.candidates.list_candidates']
-    capture = install_capture(monkeypatch, witness)
-    profiles = _profile_named(witness.target, witness.profiles)
-    trials: list[tuple[str | None, CandidateStatus | None, int, dict]] = []
-    for generation in _CANDIDATE_GENERATIONS:
-        _stub_candidates_deps(monkeypatch, generation)
-        for candidate_status in _CANDIDATE_STATUSES:
-            for surface in _CANDIDATE_SURFACES:
-                trial(
-                    capture,
-                    candidates_router.list_candidates,
-                    candidate_status=candidate_status,
-                    limit=10,
-                    offset=0,
-                    surface=surface,
-                    uid='u1',
-                )
-                trials.append((surface, candidate_status, generation, capture.calls[-1]))
-    assert len(trials) == len(_CANDIDATE_GENERATIONS) * len(_CANDIDATE_STATUSES) * len(_CANDIDATE_SURFACES)
-    for surface, requested, generation, call in trials:
-        names = matching_profile_names(profiles, call)
-        if surface == 'suggested':
-            assert call['status'] is None, f'suggested surface forwarded status {call["status"]}'
-            assert 'candidate-suggested' in names
-        else:
-            expected = requested.value if isinstance(requested, CandidateStatus) else requested
-            assert call['status'] == expected, f'normal surface dropped status {requested}: {call}'
-            assert 'candidate-list' in names
-        assert call['account_generation'] is not None and call['account_generation'] == generation
-
-
-def test_suggested_profile_rejects_forwarded_status():
-    profiles = _profile_named('database.candidates.list_candidates', ('candidate-suggested',))
-    forwarded = {
-        'uid': 'u1',
-        'candidate_status': CandidateStatus.accepted,
-        'status': 'accepted',
-        'limit': 10,
-        'offset': 0,
-        'account_generation': 0,
-    }
-    names = matching_profile_names(profiles, forwarded)
-    assert 'candidate-suggested' not in names, 'a status-forwarding suggested call must not fit the suggested profile'
 
 
 def test_new_query_caller_fails_completeness(discovered_query_callers):

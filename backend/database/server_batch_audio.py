@@ -2,7 +2,7 @@
 
 import math
 from datetime import datetime, timezone
-from typing import Literal
+from typing import Any, Literal
 
 from google.cloud import firestore
 
@@ -12,11 +12,75 @@ from config.server_batch import (
     PREVIEW_CUSTODY_MARKER,
     has_retained_audio,
     language_compatible,
+    no_live_audio_evidence,
     owned as server_batch_owned,
 )
 from database._client import get_firestore_client, run_transactional, is_retryable_firestore_transaction_error
+from database.conversation_finalization_schema import FINALIZATION_JOBS_COLLECTION
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
+from database.go_conversation_purge import GO_SESSION_BINDING
 from database.home_feed_writer import note_stored_conversation
+
+
+def _bound_job(client, transaction, row, uid, conversation_id):
+    job_id = row.get('finalization_job_id')
+    if not isinstance(job_id, str) or not job_id or '/' in job_id:
+        return {}
+    job = client.collection(FINALIZATION_JOBS_COLLECTION).document(job_id).get(transaction=transaction).to_dict() or {}
+    if (
+        job.get('uid') != uid
+        or job.get('conversation_id') != conversation_id
+        or not row.get('finalization_revision')
+        or job.get('finalization_revision') != row['finalization_revision']
+    ):
+        return {}
+    return job
+
+
+def close_missing_window(uid, conversation_id, job_id, generation, epoch, *, go_session_id=None, firestore_client=None):
+    """Serialize the notes fallback against the first stamp. A winning stamp needs a fresh admission."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    ref = client.collection('users').document(uid).collection('conversations').document(conversation_id)
+
+    @firestore.transactional
+    def close(transaction):
+        row = ref.get(transaction=transaction).to_dict() or {}
+        if (
+            row.get('finalization_job_id') != job_id
+            or not server_batch_owned(row)
+            or has_retained_audio(row)
+            or any(row.get(k) for k in ('deleted', 'discarded', 'is_locked', 'uses_custom_stt'))
+            or not row.get('private_cloud_sync_enabled')
+        ):
+            return False
+        if go_session_id is not None:
+            # An upload, first frame or normal close that beat us needs fresh admission.
+            producer = listen_reconnect.producer(row)
+            lease = listen_reconnect.utc(producer.get('lease_expires_at'))
+            if (
+                row.get(GO_SESSION_BINDING) != go_session_id
+                or not no_live_audio_evidence(row)
+                or not row.get('transcript_segments')
+                or (producer and row.get('record_audio_closed') is True)
+                or (producer.get('phase') == 'active' and lease and lease > datetime.now(timezone.utc))
+            ):
+                return False
+        elif row.get('server_batch_audio_received') is not True:
+            return False
+        job = _bound_job(client, transaction, row, uid, conversation_id)
+        if (
+            job.get('status') != 'leased'
+            or job.get('dispatch_generation') != generation
+            or job.get('lease_epoch') != epoch
+            or not job.get('live_archive_wait_started_at')
+        ):
+            return False
+        if not row.get('server_batch_audio_closed'):
+            transaction.update(ref, {'server_batch_audio_closed': True})
+        return True
+
+    with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.SERVER_BATCH_AUDIO_CLOSE):
+        return run_transactional(client, close)
 
 
 def note_server_batch_audio(
@@ -54,6 +118,7 @@ def note_server_batch_audio(
             or any(row.get(key) for key in ('deleted', 'discarded', 'is_locked'))
         ):
             return False
+        late = row.get('status') in {'processing', 'completed'}
         if producer_token:
             if not listen_reconnect.producer(row):
                 return False
@@ -66,21 +131,34 @@ def note_server_batch_audio(
             ):
                 # The job owns the sealed window. Never move its bounds or reopen the row.
                 return 'finalized'
-            if row.get('status') != 'in_progress' or row.get('server_batch_audio_closed'):
+            if row.get('server_batch_audio_closed'):
                 return False
+            if row.get('status') != 'in_progress':
+                if (
+                    not late
+                    or row.get('server_batch_audio_received') is not True
+                    or 'server_batch_audio_start' in row
+                    or 'server_batch_audio_end' in row
+                    or _bound_job(client, transaction, row, uid, conversation_id).get('status')
+                    not in {'queued', 'leased'}
+                ):
+                    return False
+        elif late and row.get('server_batch_audio_closed') and not has_retained_audio(row):
+            return False
         first = min(start, row.get('server_batch_audio_start', start))
         last = max(end, row.get('server_batch_audio_end', end))
         started_at, finished_at = datetime.fromtimestamp(first, timezone.utc), datetime.fromtimestamp(
             last, timezone.utc
         )
-        patch = {
+        patch: dict[str, Any] = {
             'server_batch_audio_start': first,
             'server_batch_audio_end': last,
-            'started_at': started_at,
-            'finished_at': finished_at,
             'has_content': True,
             'server_batch_audio_received': True,
         }
+        # A late piece may cover only the beginning of a longer Go recording.
+        if not (late and producer_token):
+            patch.update(started_at=started_at, finished_at=finished_at)
         # A Python producer can resume a Go-created frame clock after rollback.
         # Extend only the exact committed span, never a speech or device clock.
         if (
@@ -141,6 +219,7 @@ def note_server_batch_audio_received(
                 listen_reconnect.producer(row)
                 and (row.get('status') != 'in_progress' or row.get('server_batch_audio_closed'))
             )
+            or (row.get('server_batch_audio_closed') and row.get(GO_SESSION_BINDING) and no_live_audio_evidence(row))
             or not listen_reconnect.write_owned(row, producer_token)
             or any(row.get(key) for key in ('deleted', 'discarded', 'is_locked'))
         ):

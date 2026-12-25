@@ -447,8 +447,10 @@ func decodeUsage(in apix.Input, now time.Time) (Usage, *apix.Error) {
 	}
 	local := now.In(loc)
 	today := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.UTC)
-	if delta := day.Sub(today); delta < -48*time.Hour || delta > 48*time.Hour {
-		return u, valueError("", "date must be within 2 days of today in the supplied timezone", json.RawMessage(in.Body))
+	// macOS retries each unsent day until it is accepted, so a late upload is normal. The year
+	// floor still rejects non-Gregorian date keys.
+	if delta := day.Sub(today); delta < -365*24*time.Hour || delta > 48*time.Hour {
+		return u, valueError("", "date must be within the past year or 2 days ahead in the supplied timezone", json.RawMessage(in.Body))
 	}
 	if e := checkDevice(u.Device); e != nil {
 		return u, e

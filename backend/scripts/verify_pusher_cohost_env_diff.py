@@ -113,6 +113,8 @@ _BATCH_PIPELINE_LISTEN_ONLY = frozenset(
         # Held expiry/requeue is owned by main.py maintenance/RPC and GPU workers;
         # pusher does not run the held maintenance loop or worker failure writer.
         'BATCH_HELD_DEAD_LETTER_ENABLED',
+        # Go usage is published by the enrichment route, which only main.py mounts.
+        'BATCH_GO_USAGE_PUBLISH_ENABLED',
         # The hourly census runs on the same main.py held maintenance lane.
         'BATCH_PARKED_JOB_SWEEPER_ENABLED',
         # main.py owns the record intake drain; pusher.main never starts it.
@@ -242,7 +244,6 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "GEMINI_API_KEY",
             "GROQ_API_KEY",
             "HOSTED_PUSHER_API_URL",
-            "HOSTED_TRANSLATION_API_URL",
             "HOSTED_VAD_API_URL",
             "LISTEN_FINALIZATION_BYOK_ABANDONMENT_ENABLED",
             "LISTEN_FINALIZATION_ORPHAN_STALE_SECONDS",
@@ -285,8 +286,12 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
     | _BATCH_PIPELINE_LISTEN_ONLY,
     "prod": frozenset(
         {
+            # Only Listen holds live socket audio while the deletion gate refuses writes.
+            "LIVE_AUDIO_HOLD_ENABLED",
             # Listen admits listend peers on its WebSocket receiver.
             "LISTEN_EDGE_ENABLED",
+            # Only Listen negotiates the desktop idle heartbeat on /v4/listen. Pusher never sees the control.
+            "LISTEN_IDLE_HEARTBEAT_ENABLED",
             # SCA-3881: only backend-listen builds the 860-child STT zero baseline;
             # pusher drops ~30k zero omi_fallback_total series.
             "OMI_FALLBACK_STT_ZERO_BASELINE",
@@ -493,9 +498,6 @@ PUSHER_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             # Manager references, not env literals); pusher keeps its public observe-only values.
             "STT_CAP_DISPATCH_ENFORCEMENT",
             "STT_CAP_DISPATCH_COHORT",
-            # Retired speaker-grouping shadow (#26828): Listen dropped the empty selector (SCA-5315);
-            # pusher still binds it empty until its own values are cleaned up.
-            "SPEAKER_GROUPING_SHADOW_UID_ALLOWLIST",
         }
     )
     | frozenset(PROD_FINAL_PASS_SHADOW_VALUES),
@@ -521,7 +523,7 @@ SHARED_VALUE_DIFF_ALLOWED: dict[str, frozenset[str]] = {
     # The 1% windowed-TDT canary is listen-only. Pusher retains its streaming
     # and prerecorded policy while allocated listen sessions may lead with TDT.
     # Backend-listen also owns the queue-age publisher; pusher remains disabled.
-    "prod": frozenset({"BUCKET_SPEECH_PROFILES", "DD_SERVICE", "STT_SERVICE_MODELS", "FSR_QUEUE_AGE_PUBLISHER"}),
+    "prod": frozenset({"DD_SERVICE", "STT_SERVICE_MODELS", "FSR_QUEUE_AGE_PUBLISHER"}),
 }
 
 

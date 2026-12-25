@@ -951,6 +951,11 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
         'MODULATE_API_KEY',
         'OMI_LLM_GATEWAY_SERVICE_TOKEN',
         'SONIOX_API_KEY',
+        # Task export renews Google Tasks and Asana sign-ins on every role that can export a task.
+        'GOOGLE_TASKS_CLIENT_ID',
+        'GOOGLE_TASKS_CLIENT_SECRET',
+        'ASANA_CLIENT_ID',
+        'ASANA_CLIENT_SECRET',
     }
     # Plugin Transport v2 backend issuer secrets (David, 2026-12-07: wire v2 Ed25519 keys + registry).
     plugin_transport = {
@@ -1057,6 +1062,7 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
             settle_older,
             locked_owners,
             recovery_dsn,
+            ('RECORD_WAL_RETAIN_ORIGINAL_OWNER_KEY', 'RECORD_WAL_ROLLOVER_S1_OWNER_KEY', '2'),
             ('RECORD_WAL_ROLLOVER_S1_OWNER_KEY', 'RECORD_WAL_ROLLOVER_S1_OWNER_KEY', '2'),
         }
         | batch_step0,

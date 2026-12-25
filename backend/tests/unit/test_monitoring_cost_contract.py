@@ -20,8 +20,12 @@ DROPPED = {'kubernetes_feature_enabled'} | {
 
 
 def test_no_committed_consumer_references_cost_drops():
-    usage = usage_map(DROPPED, consumer_files())
+    # The stack values file names these metrics in the drops themselves; only its rules read any.
+    usage = usage_map(DROPPED, [path for path in consumer_files() if path != VALUES])
     assert not {metric: paths for metric, paths in usage.items() if paths}
+    rule_files = yaml.safe_load(VALUES.read_text())['additionalPrometheusRulesMap'].values()
+    rules = [rule for rule_file in rule_files for group in rule_file['groups'] for rule in group['rules']]
+    assert not referenced_metrics('\n'.join(rule['expr'] for rule in rules), DROPPED)
 
 
 def test_cost_drop_policy_is_scoped_and_preserves_chart_default():

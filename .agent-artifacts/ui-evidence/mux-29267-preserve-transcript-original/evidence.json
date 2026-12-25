@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-android-early-storage-warning.png",
+      "platform": "mobile-android",
+      "description": "Flutter widget test in dark mode with Android styling. Live capture and Activity warnings shown together using synthetic low storage.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-early-storage-warning.png",
+      "platform": "mobile-ios",
+      "description": "Flutter widget test in light mode with iOS styling. Live capture and Activity warnings shown together using synthetic low storage.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

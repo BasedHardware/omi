@@ -1,3 +1,4 @@
+from database.conversation_sources import SourceRemoved as SourceRemoved, filter_chat_sources
 from database.chat_history_window import (
     cache_aligned_history_limit as cache_aligned_history_limit,
 )
@@ -351,7 +352,6 @@ def get_app_messages(
     hidden_row_seen = False
     cursor_snapshot: Any = None
     messages: List[Dict[str, Any]] = []
-    conversations_id: set[str] = set()
 
     while scanned < scan_budget and len(messages) < visible_limit:
         # A clean page reads exactly its requested visible rows, even when it
@@ -377,13 +377,13 @@ def get_app_messages(
                 hidden_row_seen = True
                 continue
             messages.append(message)
-            conversations_id.update(message.get('memories_id', []))
             if len(messages) == visible_limit:
                 break
 
         if len(documents) < batch_limit:
             break
 
+    conversations_id = filter_chat_sources(uid, messages, client=db)
     if not include_conversations:
         return messages
 
@@ -395,7 +395,7 @@ def get_app_messages(
     for doc in docs:
         if doc.exists:
             conversation: Dict[str, Any] = typed_message_document(doc)
-            conversations[conversation['id']] = conversation
+            conversations[doc.id] = conversation
 
     # Attach conversations to messages
     for message in messages:
@@ -453,7 +453,6 @@ def get_messages(
     visible_skipped = 0
     hidden_row_seen = False
     messages: List[Dict[str, Any]] = []
-    conversations_id: set[str] = set()
     files_id: set[str] = set()
     cursor_snapshot: Any = None
 
@@ -484,7 +483,6 @@ def get_messages(
                 visible_skipped += 1
                 continue
             messages.append(message)
-            conversations_id.update(message.get('memories_id', []))
             files_id.update(message.get('files_id', []))
             if len(messages) == limit:
                 break
@@ -492,6 +490,7 @@ def get_messages(
         if len(documents) < batch_limit:
             break
 
+    conversations_id = filter_chat_sources(uid, messages, client=db)
     if not include_conversations:
         return messages
 
@@ -503,7 +502,7 @@ def get_messages(
     for doc in docs:
         if doc.exists:
             conversation: Dict[str, Any] = typed_message_document(doc)
-            conversations[conversation['id']] = conversation
+            conversations[doc.id] = conversation
 
     # Attach conversations to messages
     for message in messages:
@@ -618,6 +617,7 @@ def get_messages_reconcile_page(
         has_more = True
     if next_cursor == cursor_message_id and not messages:
         next_cursor = None
+    filter_chat_sources(uid, messages, client=db)
     return messages, next_cursor, has_more
 
 
@@ -661,17 +661,19 @@ def iter_all_messages(uid: str, batch_size: int = 1000) -> Iterator[Dict[str, An
         cursor = snapshots[-1]
 
 
-def get_message(uid: str, message_id: str) -> tuple[Message, str] | None:
+def get_message(uid: str, message_id: str, *, public: bool = False) -> tuple[Message, str] | None:
     user_ref = db.collection('users').document(uid)
     message_ref = user_ref.collection('messages').where('id', '==', message_id).limit(1).stream()
     message_doc = next(message_ref, None)
     if not message_doc:
         return None
 
+    row = typed_message_document(message_doc)
+    filter_chat_sources(uid, [row], client=db, public=public)
     message = parse_snapshot_or_none(
         Message,
         message_doc,
-        payload_from_snapshot=lambda snapshot: _prepare_message_for_read(typed_message_document(snapshot), uid),
+        payload_from_snapshot=lambda _: _prepare_message_for_read(row, uid),
     )
     if message is None:
         return None

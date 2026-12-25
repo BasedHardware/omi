@@ -27,7 +27,7 @@ class Backfill:
             # Already pinned owners have always sent held WAVs to Go. Preserve
             # that route, including its period, even while enrollment is off.
             (backfill_route_enabled() or (self.pinned_hold and self.generation is None))
-            and external_session_cohort_contains(uid)
+            and external_session_cohort_contains(uid, established=self.pinned_hold)
             and not step0_session_cohort_contains(uid)
         )
 

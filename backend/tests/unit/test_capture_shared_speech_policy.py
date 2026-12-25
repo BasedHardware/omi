@@ -54,7 +54,6 @@ def store(monkeypatch):
     monkeypatch.setattr(groups_db, 'get_firestore_client', lambda: store)
     monkeypatch.setattr(speech_db, 'get_firestore_client', lambda: store)
     monkeypatch.setenv('CAPTURE_SHARED_SPEECH_PERCENT', '100')
-    monkeypatch.setenv('CAPTURE_GROUP_CONTAINMENT_MODE', 'off')
     for key in (
         'CROSS_DEVICE_GROUP_MIN_WORDS',
         'CROSS_DEVICE_GROUP_MIN_SHARED_TRIGRAMS',

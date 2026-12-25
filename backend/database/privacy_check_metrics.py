@@ -135,6 +135,33 @@ POST_WINDOW_CENSUS_OBSERVED_AT = Gauge(
 )
 
 
+SESSION_AUDIO_PURGE_PASSES = Counter(
+    'omi_go_session_audio_purge_passes_total',
+    'Dispatcher passes over the audio erasures owed by deletes and Go playable-audio saves, by whether one was overdue',
+    ['result'],
+)
+for _result in ('clear', 'overdue', 'error'):
+    SESSION_AUDIO_PURGE_PASSES.labels(_result)
+
+
+def observe_session_audio_overdue(collection, now) -> None:
+    # Imported here: this module loads with routers that never run the check.
+    from google.cloud.firestore_v1.base_query import FieldFilter
+
+    result = 'error'
+    try:
+        late = collection.where(filter=FieldFilter('overdue_at', '<=', now)).limit(1)
+        result = 'overdue' if list(late.stream(timeout=5, retry=None)) else 'clear'
+    except Exception as error:  # noqa: BLE001 - a failed count is counted and must not stop the dispatch
+        logger.warning('session audio purge check unavailable error_type=%s', type(error).__name__)
+    SESSION_AUDIO_PURGE_PASSES.labels(result).inc()
+
+
+def observe_session_audio_scan_failure() -> None:
+    """Count a due-job scan that failed before the overdue check could run."""
+    SESSION_AUDIO_PURGE_PASSES.labels('error').inc()
+
+
 def observe_post_window_pending(collection, schedule_field: str, phase: str) -> None:
     try:
         result = collection.order_by(schedule_field).count().get(timeout=5, retry=None)

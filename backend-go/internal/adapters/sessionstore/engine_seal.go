@@ -17,12 +17,43 @@ var (
 	ErrReceiptConflict = fmt.Errorf("durable session receipt conflicts with manifest: %w", session.ErrInvalid)
 )
 
+// A purge waiting on a live conversation erases nothing and may wait for good,
+// so it does not hold the epoch open. Any other unfinished purge does: it decides
+// which receipts are cancelled, and it may wait on a legal hold.
+const purgingOwner = `EXISTS (SELECT FROM session_privacy_purges WHERE uid=$1 AND finished_at IS NULL AND wait_reason IS DISTINCT FROM 'restore')`
+
+// A retained, fully published recording keeps its Go summary obligation.
+// The receipt transfer neither dispatches it nor marks it accepted.
+const drainedSQL = `SELECT NOT (
+			EXISTS (SELECT FROM session_chunks WHERE uid=$1 AND state IN ('pending','reserved')) OR
+			EXISTS (SELECT FROM sessions s WHERE uid=$1 AND deleted_at IS NULL AND empty_at IS NULL
+			    AND (revision<>flushed OR (summary_at IS NULL AND NOT (
+			        kind='native_record' AND revision>0 AND conversation_id IS NOT NULL AND conversation_id=target_conversation_id
+			        AND EXISTS (SELECT FROM session_record_retention r WHERE ` + recordingKey + ` AND r.blocked))))) OR
+			` + purgingOwner + `)`
+
 // SealEpoch rejects appends at or below epoch. The tenant row lock orders
-// this seal with the transaction that acknowledges an upload.
+// this seal with the transaction that acknowledges an upload. It reports
+// whether all of the epoch's work has settled.
 func (s *Store) SealEpoch(ctx context.Context, uid string, epoch int64) (bool, error) {
-	var drained bool
+	return s.sealEpoch(ctx, uid, epoch, s.lockAdmission, drainedSQL)
+}
+
+// SealEpochEarly seals like SealEpoch but reports whether the receipts are
+// final, not whether the epoch has drained. A seal freezes the committed
+// receipts, so only an unfinished purge can still change them. Work already in
+// the epoch carries on here: chunks and sessions do not depend on the seal.
+//
+// It also seals for an owner whose recording policy refuses Go. Nothing is
+// admitted, sent or published for them. An account being deleted stays refused.
+func (s *Store) SealEpochEarly(ctx context.Context, uid string, epoch int64) (bool, error) {
+	return s.sealEpoch(ctx, uid, epoch, s.lockSeal, "SELECT NOT "+purgingOwner)
+}
+
+func (s *Store) sealEpoch(ctx context.Context, uid string, epoch int64, lock func(context.Context, pgx.Tx, string) error, ready string) (bool, error) {
+	var done bool
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		if err := s.lockAdmission(ctx, tx, uid); err != nil {
+		if err := lock(ctx, tx, uid); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO session_engine_seals (uid,sealed_through) VALUES ($1,$2)
@@ -39,20 +70,12 @@ func (s *Store) SealEpoch(ctx context.Context, uid string, epoch int64) (bool, e
 			  AND (c.state='pending' OR (c.state='reserved' AND c.authorized_at IS NULL AND c.lease_until<=statement_timestamp()))`, uid); err != nil {
 			return err
 		}
-		// A retained, fully published recording keeps its Go summary obligation.
-		// The receipt transfer neither dispatches it nor marks it accepted.
-		return tx.QueryRow(ctx, `SELECT NOT (
-			EXISTS (SELECT FROM session_chunks WHERE uid=$1 AND state IN ('pending','reserved')) OR
-			EXISTS (SELECT FROM sessions s WHERE uid=$1 AND deleted_at IS NULL AND empty_at IS NULL
-			    AND (revision<>flushed OR (summary_at IS NULL AND NOT (
-			        kind='native_record' AND revision>0 AND conversation_id IS NOT NULL AND conversation_id=target_conversation_id
-			        AND EXISTS (SELECT FROM session_record_retention r WHERE `+recordingKey+` AND r.blocked))))) OR
-			EXISTS (SELECT FROM session_privacy_purges WHERE uid=$1 AND finished_at IS NULL))`, uid).Scan(&drained)
+		return tx.QueryRow(ctx, ready, uid).Scan(&done)
 	})
 	if err != nil {
 		return false, err
 	}
-	return drained, nil
+	return done, nil
 }
 
 // ExternalReceipt identifies an acknowledged Go upload in the Python ledger.
@@ -85,7 +108,8 @@ func registerReceipt(ctx context.Context, tx pgx.Tx, uid, handle string, details
 	return err
 }
 
-// SealedReceipts pages committed manifests after all acknowledged work has settled.
+// SealedReceipts pages the committed manifests of an epoch that SealEpoch or
+// SealEpochEarly reported ready.
 func (s *Store) SealedReceipts(ctx context.Context, uid string, epoch int64, after string) ([]ExternalReceipt, error) {
 	rows, err := s.pool.Query(ctx, `SELECT content_id,handle,cancelled FROM session_external_receipts
 		WHERE uid=$1 AND epoch=$2 AND committed AND content_id>$3 ORDER BY content_id LIMIT $4`, uid, epoch, after, sealReceiptPageSize)

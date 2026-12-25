@@ -78,7 +78,16 @@ def modulate_budget_refusal(status_code: int, body: str) -> bool:
 
 MODULATE_BATCH_URL = 'https://modulate-developer-apis.com/api/velma-2-stt-batch'
 MODULATE_BATCH_ERROR_KINDS = frozenset(
-    {'error', 'breaker_open', 'credit_refusal', 'rate_limited', 'error_5xx', 'timeout', 'invalid_response'}
+    {
+        'admission_refused',
+        'error',
+        'breaker_open',
+        'credit_refusal',
+        'rate_limited',
+        'error_5xx',
+        'timeout',
+        'invalid_response',
+    }
 )
 
 
@@ -127,6 +136,12 @@ async def modulate_batch_async(
     from utils.stt.allowance_watch import observe_async
     from utils.byok import get_byok_uid
 
+    from utils.batch_pipeline.vendor_admission import AdmissionRefused, before_post_async, AudioDispatch
+
+    try:
+        await before_post_async('modulate', burn_seconds)
+    except AdmissionRefused:
+        raise ModulateBatchError('admission_refused') from None
     await observe_async(get_byok_uid(), 'prerecorded', 'modulate', burn_seconds)
     data = {'speaker_diarization': str(diarize).lower()}
     hint = modulate_language_hint(language_hint)
@@ -135,6 +150,7 @@ async def modulate_batch_async(
     config = modulate_config(custom_terms)
     if config:
         data['config'] = config
+    guard = AudioDispatch()
     try:
         response = await client.post(
             MODULATE_BATCH_URL,
@@ -142,8 +158,11 @@ async def modulate_batch_async(
             files={'upload_file': (filename, BytesIO(audio_bytes), content_type)},
             data=data,
             timeout=MODULATE_TIMEOUT,
+            **guard.options(),
         )
     except Exception as error:
+        if guard.refused():
+            raise ModulateBatchError('admission_refused') from None
         record_vendor_burn(ENDPOINT_STT, 'error', burn_seconds)
         if fail_fast:
             record_breaker_other_failure(ENDPOINT_STT)

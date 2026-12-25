@@ -4,7 +4,8 @@ Python records `record_user_platform` and `record_client_device` in its auth dep
 `get_current_user_uid` and `get_current_user_uid_no_byok_validation`
 (backend/utils/other/endpoints.py), except on the two paths that dependency skips. This walks
 the real FastAPI dependency graph of every route apid declares (cmd/apid/testdata/routes.jsonl)
-and writes one row per route: the dependency that records, or null.
+and writes one row per route: the dependency that records, or null. A graduated route
+(deploy/apid/README.md, Graduated routes) has no Python handler to walk: its row is kept.
 
 Run from backend-go (no emulator or credential is used; the app is only imported):
   ENCRYPTION_SECRET=<32+ chars> ADMIN_KEY=<any> GOOGLE_CLOUD_PROJECT=demo-activity \
@@ -59,9 +60,20 @@ for route in app.routes:
                 found = None
             python.setdefault((method, shape(route.path)), set()).add(found)
 
+out = HERE / 'cmd/apid/python_activity.json'
+waves = json.loads((HERE / 'deploy/apid/waves.json').read_text())
+canary = json.loads((HERE / 'deploy/apid/canary.json').read_text())
+graduated = {(r['method'], r['pattern']) for w in waves['waves'] for r in w['routes'] if r.get('graduated')}
+if canary.get('graduated'):
+    graduated.add((canary['method'], canary['path']))
+recorded = {(r['method'], r['path']): r for r in map(json.loads, out.read_text().splitlines())}
+
 rows = []
 for line in (HERE / 'cmd/apid/testdata/routes.jsonl').read_text().splitlines():
     r = json.loads(line)
+    if (r['method'], r['path']) in graduated:
+        rows.append(recorded[r['method'], r['path']])
+        continue
     key = (r['method'], shape(r['path']))
     if key not in python and r['method'] == 'HEAD':
         key = ('GET', key[1])  # FastAPI serves HEAD from the GET route
@@ -72,7 +84,6 @@ for line in (HERE / 'cmd/apid/testdata/routes.jsonl').read_text().splitlines():
     assert len(found) == 1, (key, found)
     rows.append({'method': r['method'], 'path': r['path'], 'python': 'served', 'records': found.pop()})
 
-out = HERE / 'cmd/apid/python_activity.json'
 out.write_text(''.join(json.dumps(r, sort_keys=True) + '\n' for r in rows))
 print(f'{len(rows)} apid routes: {sum(1 for r in rows if r["records"])} record in Python, '
       f'{sum(1 for r in rows if r["python"] == "served" and not r["records"])} do not, '

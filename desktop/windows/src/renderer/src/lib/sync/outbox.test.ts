@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   buildFromSegmentsRequest,
   canTransition,
+  compactSegments,
   findCloudMatch,
   queueForSync,
   syncConversation,
@@ -77,18 +78,28 @@ describe('buildFromSegmentsRequest', () => {
     expect(req.finished_at).toBe('2026-07-10T12:05:00.000Z')
     expect(req.source).toBe('desktop') // the only provenance field that round-trips on prod
     expect(req.client_platform).toBe('windows')
-    expect(req.client_session_id).toBe('local-abc') // ignored on prod today; idempotency later
+    expect(req.client_session_id).toBe('local-abc')
     expect(req.language).toBe('en')
   })
 })
 
 describe('findCloudMatch', () => {
-  const local = { startedAt: Date.UTC(2026, 6, 10, 12, 0, 0), endedAt: Date.UTC(2026, 6, 10, 12, 5, 0), segmentCount: 2 }
+  const local = {
+    id: 'local-abc',
+    syncState: 'unconfirmed' as const,
+    startedAt: Date.UTC(2026, 6, 10, 12, 0, 0),
+    endedAt: Date.UTC(2026, 6, 10, 12, 5, 0),
+    segmentCount: 2
+  }
 
   it('matches on round-tripped started_at/finished_at within tolerance', () => {
     expect(
       findCloudMatch(local, [
-        { id: 'c1', started_at: '2026-07-10T12:00:00.500Z', finished_at: '2026-07-10T12:05:00.000Z' }
+        {
+          id: 'c1',
+          started_at: '2026-07-10T12:00:00.500Z',
+          finished_at: '2026-07-10T12:05:00.000Z'
+        }
       ])
     ).toBe('c1')
   })
@@ -96,18 +107,54 @@ describe('findCloudMatch', () => {
   it('rejects conversations outside the window (no false adoption)', () => {
     expect(
       findCloudMatch(local, [
-        { id: 'far', started_at: '2026-07-10T12:00:10.000Z', finished_at: '2026-07-10T12:05:00.000Z' },
-        { id: 'wrong-end', started_at: '2026-07-10T12:00:00.000Z', finished_at: '2026-07-10T12:09:00.000Z' },
+        {
+          id: 'far',
+          started_at: '2026-07-10T12:00:10.000Z',
+          finished_at: '2026-07-10T12:05:00.000Z'
+        },
+        {
+          id: 'wrong-end',
+          started_at: '2026-07-10T12:00:00.000Z',
+          finished_at: '2026-07-10T12:09:00.000Z'
+        },
         { id: 'no-start', started_at: null }
       ])
     ).toBeNull()
   })
 
+  it('prefers the original session key over a legacy timestamp match', () => {
+    const times = {
+      started_at: '2026-07-10T12:00:00.000Z',
+      finished_at: '2026-07-10T12:05:00.000Z'
+    }
+    expect(
+      findCloudMatch(local, [
+        { id: 'legacy', ...times },
+        {
+          id: 'mine',
+          ...times,
+          source: 'desktop',
+          external_data: { from_segments_client_session_id: local.id }
+        }
+      ])
+    ).toBe('mine')
+  })
+
   it('prefers an exact segment-count match, then the closest started_at', () => {
     expect(
       findCloudMatch(local, [
-        { id: 'close-wrong-count', started_at: '2026-07-10T12:00:00.100Z', transcript_segments: [1, 2, 3] },
-        { id: 'right-count', started_at: '2026-07-10T12:00:01.000Z', transcript_segments: [1, 2] }
+        {
+          id: 'close-wrong-count',
+          started_at: '2026-07-10T12:00:00.100Z',
+          finished_at: '2026-07-10T12:05:00.000Z',
+          transcript_segments: [1, 2, 3]
+        },
+        {
+          id: 'right-count',
+          started_at: '2026-07-10T12:00:01.000Z',
+          finished_at: '2026-07-10T12:05:00.000Z',
+          transcript_segments: [1, 2]
+        }
       ])
     ).toBe('right-count')
   })
@@ -204,5 +251,34 @@ describe('syncConversation', () => {
     const out = await syncConversation(conv({ segments: [] }), deps)
     expect(out.status).toBe('failed')
     expect(deps.post).not.toHaveBeenCalled()
+  })
+})
+
+describe('compactSegments', () => {
+  const many = (n: number): SyncSegment[] =>
+    Array.from({ length: n }, (_, i) => ({ ...SEGMENTS[i % 2], text: `t${i}`, start: i, end: i + 2 }))
+  const joined = (s: SyncSegment[]): string => s.map((x) => x.text).join(' ')
+
+  it('fits 502 segments into 500 with identical joined text and time span', () => {
+    const input = many(502)
+    const out = compactSegments(input)
+    expect(out).toHaveLength(500)
+    expect(joined(out)).toBe(joined(input))
+    expect(out[0].start).toBe(0)
+    expect(out[499].end).toBe(503)
+    const mixed = out.filter((s) => s.speaker === 'MIXED')
+    expect(mixed).toHaveLength(2)
+    expect(mixed[0]).toMatchObject({ speaker_id: null, is_user: false, person_id: null })
+  })
+
+  it('keeps the speaker of a single-speaker group and the latest end of overlapping lanes', () => {
+    const [a] = SEGMENTS
+    const out = compactSegments([{ ...a, end: 9 }, { ...a, start: 1, end: 2 }], 1)
+    expect(out).toEqual([{ ...a, text: 'hello hello', start: 0, end: 9 }])
+  })
+
+  it('returns a recording that already fits unchanged', () => {
+    const input = many(500)
+    expect(compactSegments(input)).toBe(input)
   })
 })

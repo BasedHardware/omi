@@ -364,7 +364,7 @@ class WorkflowContractTests(unittest.TestCase):
 
     def test_wait_precedes_merge_and_publication(self) -> None:
         wait_index = self._index("Wait for UI author approval on the exact changelog head")
-        merge_index = self._index("Merge the approved changelog PR at the exact head")
+        merge_index = self._index("Enqueue the approved changelog PR at the exact head")
         publish_index = self._index("Publish immutable tag from merged release source")
         self.assertLess(wait_index, merge_index)
         self.assertLess(merge_index, publish_index)
@@ -395,41 +395,37 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertEqual(self.workflow["permissions"]["statuses"], "read")
         wait_step = self.by_name["Wait for UI author approval on the exact changelog head"]
         self.assertEqual(wait_step["env"]["GH_TOKEN"], "${{ github.token }}")
-        merge_step = self.by_name["Merge the approved changelog PR at the exact head"]
+        merge_step = self.by_name["Enqueue the approved changelog PR at the exact head"]
         self.assertEqual(merge_step["env"]["GH_TOKEN"], "${{ steps.app-token.outputs.token }}")
 
-    def test_merge_is_queued_for_the_same_head_and_waits_for_completion(self) -> None:
-        step = self.by_name["Merge the approved changelog PR at the exact head"]
+    def test_enqueue_binds_the_same_head_and_never_waits_for_the_queue(self) -> None:
+        step = self.by_name["Enqueue the approved changelog PR at the exact head"]
         run = step["run"]
-        self.assertIn('--match-head-commit "$CHANGELOG_COMMIT"', run)
-        self.assertIn('--json state,baseRefName,headRefOid', run)
         self.assertIn('"OPEN main $CHANGELOG_COMMIT"', run)
         self.assertIn('gh pr merge "$PR_NUMBER" --match-head-commit "$CHANGELOG_COMMIT"', run)
-        self.assertNotIn('--admin', run)
-        self.assertIn('--json state,headRefOid', run)
-        self.assertIn('if [ "$PR_STATE" = "MERGED" ]', run)
-        self.assertIn('deadline=$((SECONDS + 600))', run)
+        self.assertNotIn("--admin", run)
+        self.assertNotIn("CHANGELOG_QUEUE_WAIT_EXPIRED", WORKFLOW.read_text(encoding="utf-8"))
         self.assertIn("needs_merge == 'true'", step["if"])
 
-    def test_queue_merge_does_not_assume_a_quiet_main_or_direct_merge(self) -> None:
-        step = self.by_name["Merge the approved changelog PR at the exact head"]
-        run = step["run"]
-        self.assertNotIn('BASE_SHA="${{ steps.approval.outputs.base_sha }}"', run)
-        self.assertNotIn("git ls-remote origin refs/heads/main", run)
-        self.assertIn('git merge-base --is-ancestor "$CHANGELOG_COMMIT" "$MERGED_MAIN_SHA"', run)
-        self.assertIn('git merge-base --is-ancestor "$MERGED_MAIN_SHA" origin/main', run)
-
-    def test_merge_checks_approved_head_ancestry_before_tagging(self) -> None:
-        step = self.by_name["Merge the approved changelog PR at the exact head"]
-        run = step["run"]
-        self.assertIn("CHANGELOG_MERGE_COMMIT_MISSING_APPROVED_HEAD", run)
-        self.assertIn("CHANGELOG_MERGE_COMMIT_NOT_ON_MAIN", run)
-        self.assertNotIn('${MERGED_MAIN_SHA}^1', run)
-        self.assertNotIn('${MERGED_MAIN_SHA}^2', run)
-        self.assertLess(
-            self._index("Merge the approved changelog PR at the exact head"),
-            self._index("Publish immutable tag from merged release source"),
+    def test_tagging_steps_run_only_once_the_changelog_is_on_main(self) -> None:
+        ready = (
+            "steps.plan.outputs.should_release == 'true' && (steps.changelog.outputs.changed == 'false' "
+            "|| steps.changelog-pr.outputs.needs_merge == 'false')"
         )
+        tagging = self.steps[self._index("Bind immutable planner evidence to merged release source") :]
+        self.assertEqual(len(tagging), 5)
+        for step in tagging:
+            self.assertEqual(step["if"].removeprefix("always() && "), ready, step["name"])
+
+    def test_queued_changelog_skips_every_pr_step(self) -> None:
+        self.assertIn(
+            "steps.changelog.outputs.queued != 'true'", self.by_name["Create or reuse the changelog sync PR"]["if"]
+        )
+        for name in (
+            "Wait for UI author approval on the exact changelog head",
+            "Enqueue the approved changelog PR at the exact head",
+        ):
+            self.assertIn("steps.changelog-pr.outputs.needs_merge == 'true'", self.by_name[name]["if"])
 
     def test_already_merged_changelog_accepts_a_batched_merge_commit(self) -> None:
         step = self.by_name["Create or reuse the changelog sync PR"]
@@ -449,7 +445,7 @@ class WorkflowContractTests(unittest.TestCase):
 
     def test_failed_wait_skips_merge_and_publication(self) -> None:
         for name in (
-            "Merge the approved changelog PR at the exact head",
+            "Enqueue the approved changelog PR at the exact head",
             "Bind immutable planner evidence to merged release source",
             "Publish immutable tag from merged release source",
             "Dispatch or reuse the exact-tag Codemagic build",
@@ -470,19 +466,6 @@ printf '%s\\n' "$*" >> "$GH_CALLS"
 if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
   case "$*" in
     *state,baseRefName,headRefOid*) printf '%s\\n' "$PR_SNAPSHOT" ;;
-    *mergeCommit*) printf '%s\\n' "$MERGE_SHA" ;;
-    *--json\\ url*) printf 'https://github.com/BasedHardware/omi/pull/25891\\n' ;;
-    *state,headRefOid*)
-      polls=0
-      [ ! -f "$POLL_COUNT" ] || polls=$(cat "$POLL_COUNT")
-      polls=$((polls + 1))
-      printf '%s\\n' "$polls" > "$POLL_COUNT"
-      if [ -f "$MERGE_MARKER" ] && [ "$polls" -ge 2 ]; then
-        printf 'MERGED %s\\n' "${POSTQUEUE_HEAD:-$HEAD}"
-      else
-        printf 'OPEN %s\\n' "${POSTQUEUE_HEAD:-$HEAD}"
-      fi
-      ;;
     *) printf '\\n' ;;
   esac
   exit 0
@@ -495,120 +478,223 @@ fi
 exit 0
 """
 
-FAKE_GIT = """#!/usr/bin/env bash
-set -euo pipefail
-printf '%s\\n' "$*" >> "$GIT_CALLS"
-case "$*" in
-  "merge-base --is-ancestor ${HEAD} ${MERGE_SHA}") test "$HEAD_IN_MERGE" = 1 ;;
-  "merge-base --is-ancestor ${MERGE_SHA} origin/main") test "$MERGE_ON_MAIN" = 1 ;;
-  *) exit 0 ;;
-esac
-"""
+def step_script(name: str) -> str:
+    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    return next(step["run"] for step in workflow["jobs"]["plan-and-tag"]["steps"] if step.get("name") == name)
 
 
-class MergeStepBehaviorTests(unittest.TestCase):
-    """Run the merge step's real shell against fake gh/git."""
+def write_fake_gh(directory: Path, body: str) -> Path:
+    bin_dir = directory / "bin"
+    bin_dir.mkdir()
+    path = bin_dir / "gh"
+    path.write_text(body, encoding="utf-8")
+    path.chmod(0o755)
+    return bin_dir
 
-    def _run(
-        self,
-        *,
-        head_in_merge: bool = True,
-        merge_on_main: bool = True,
-        pr_snapshot: str | None = None,
-        postqueue_head: str | None = None,
-    ) -> tuple[subprocess.CompletedProcess[str], Path, Path, Path]:
-        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-        step = next(
-            item for item in workflow["jobs"]["plan-and-tag"]["steps"]
-            if item.get("name") == "Merge the approved changelog PR at the exact head"
-        )
+
+class EnqueueStepBehaviorTests(unittest.TestCase):
+    """Run the enqueue step's real shell against a fake gh."""
+
+    def _run(self, pr_snapshot: str) -> tuple[subprocess.CompletedProcess[str], str, bool]:
         script = (
-            step["run"]
+            step_script("Enqueue the approved changelog PR at the exact head")
             .replace("${{ steps.changelog-pr.outputs.number }}", "25891")
             .replace("${{ steps.changelog.outputs.commit }}", HEAD)
         )
-        merge_sha = "5" * 40
-        directory = Path(tempfile.mkdtemp())
-        bin_dir = directory / "bin"
-        bin_dir.mkdir()
-        for name, body in (("gh", FAKE_GH), ("git", FAKE_GIT), ("sleep", "#!/usr/bin/env bash\nexit 0\n")):
-            path = bin_dir / name
-            path.write_text(body, encoding="utf-8")
-            path.chmod(0o755)
-        calls = directory / "calls"
-        merge_marker = directory / "merged"
-        poll_count = directory / "poll-count"
-        output = directory / "github-output"
-        output.write_text("", encoding="utf-8")
-        environment = {
-            "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
-            "GH_CALLS": str(calls),
-            "GIT_CALLS": str(calls),
-            "MERGE_MARKER": str(merge_marker),
-            "POLL_COUNT": str(poll_count),
-            "GITHUB_OUTPUT": str(output),
-            "PR_SNAPSHOT": pr_snapshot or f"OPEN main {HEAD}",
-            "MERGE_SHA": merge_sha,
-            "HEAD_IN_MERGE": "1" if head_in_merge else "0",
-            "MERGE_ON_MAIN": "1" if merge_on_main else "0",
-            "POSTQUEUE_HEAD": postqueue_head or HEAD,
-            "HEAD": HEAD,
-            "BASE": BASE,
-        }
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            bin_dir = write_fake_gh(directory, FAKE_GH)
+            calls = directory / "calls"
+            merge_marker = directory / "enqueued"
+            result = subprocess.run(
+                ["bash", "-c", script],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                env={
+                    "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
+                    "GH_CALLS": str(calls),
+                    "MERGE_MARKER": str(merge_marker),
+                    "PR_SNAPSHOT": pr_snapshot,
+                    "HEAD": HEAD,
+                },
+            )
+            return result, calls.read_text(encoding="utf-8"), merge_marker.exists()
+
+    def test_enqueues_once_and_exits_cleanly_while_the_pr_is_still_open(self) -> None:
+        result, calls, enqueued = self._run(f"OPEN main {HEAD}")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(enqueued)
+        self.assertEqual(calls.count("pr merge"), 1)
+        self.assertEqual(calls.count("pr view"), 1, "the queue must not be polled")
+        self.assertIn("CHANGELOG_PR_ENQUEUED pr=25891", result.stdout)
+
+    def test_changed_base_or_head_is_never_enqueued(self) -> None:
+        for snapshot in (f"OPEN release {HEAD}", f"OPEN main {OTHER_BASE}"):
+            with self.subTest(snapshot=snapshot):
+                result, calls, enqueued = self._run(snapshot)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("CHANGELOG_MERGE_PRECONDITION_CHANGED", result.stderr)
+                self.assertFalse(enqueued)
+                self.assertNotIn("pr merge", calls)
+
+
+VERSION = "0.12.593"
+
+
+class ChangelogStepBehaviorTests(unittest.TestCase):
+    """Run the changelog step's real shell, resolver and git against a real remote."""
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.directory = Path(temporary.name)
+        self.remote = self.directory / "remote.git"
+        self.repo = self.directory / "repo"
+        self.env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        self.env.update(
+            GIT_CONFIG_GLOBAL=os.devnull,
+            GIT_AUTHOR_NAME="t",
+            GIT_AUTHOR_EMAIL="t@example.com",
+            GIT_COMMITTER_NAME="t",
+            GIT_COMMITTER_EMAIL="t@example.com",
+        )
+        subprocess.run(["git", "init", "-q", "--bare", str(self.remote)], check=True, env=self.env)
+        subprocess.run(["git", "init", "-q", "-b", "main", str(self.repo)], check=True, env=self.env)
+        self.git("remote", "add", "origin", str(self.remote))
+        scripts = self.repo / ".github/scripts"
+        scripts.mkdir(parents=True)
+        for name in ("desktop-changelog.py", "resolve-desktop-changelog-sync.py"):
+            (scripts / name).write_text((ROOT / ".github/scripts" / name).read_text(encoding="utf-8"), encoding="utf-8")
+        (self.repo / "desktop/macos/changelog/releases").mkdir(parents=True)
+        (self.repo / "desktop/macos/CHANGELOG.json").write_text('{"unreleased": [], "releases": []}\n', encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "base")
+        self.source = self.desktop_merge("first")
+
+    def git(self, *args: str) -> str:
+        return subprocess.run(
+            ["git", "-C", str(self.repo), *args], check=True, capture_output=True, text=True, env=self.env
+        ).stdout.strip()
+
+    def desktop_merge(self, name: str) -> str:
+        self.git("checkout", "-q", "main")
+        fragment = self.repo / f"desktop/macos/changelog/unreleased/{name}.json"
+        fragment.parent.mkdir(parents=True, exist_ok=True)
+        fragment.write_text(json.dumps({"change": name}), encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-qm", name)
+        self.git("push", "-q", "origin", "main")
+        return self.git("rev-parse", "HEAD")
+
+    def run_step(self, source: str, refs: list[dict[str, object]], run_id: str = "1") -> tuple[dict[str, str], str]:
+        self.git("checkout", "-q", "--detach", source)
+        script = step_script("Commit changelog and prepare sync branch")
+        for expression, value in {
+            "steps.version.outputs.version": VERSION,
+            "steps.plan.outputs.source_sha": source,
+            "github.repository": "BasedHardware/omi",
+        }.items():
+            script = script.replace("${{ " + expression + " }}", value)
+        self.assertNotIn("${{", script)
+        run_dir = self.directory / f"run-{run_id}"
+        run_dir.mkdir()
+        output = run_dir / "output"
+        output.touch()
+        response = {"data": {"repository": {"refs": {"nodes": refs}}}}
+        bin_dir = write_fake_gh(run_dir, "#!/usr/bin/env bash\n[ \"$1 $2\" = 'api graphql' ] && cat \"$GH_RESPONSE\"\n")
+        (run_dir / "response.json").write_text(json.dumps(response), encoding="utf-8")
         result = subprocess.run(
             ["bash", "-c", script],
             capture_output=True,
             text=True,
-            env=environment,
-            cwd=directory,
+            cwd=self.repo,
+            timeout=60,
+            env={
+                **self.env,
+                "PATH": f"{bin_dir}:{self.env['PATH']}",
+                "GH_RESPONSE": str(run_dir / "response.json"),
+                "GITHUB_OUTPUT": str(output),
+                "GITHUB_REPOSITORY": "BasedHardware/omi",
+                "GITHUB_RUN_ID": run_id,
+                "RUNNER_TEMP": str(run_dir),
+            },
         )
-        return result, calls, merge_marker, output
-
-    def test_changed_pr_base_name_skips_merge_and_tag(self) -> None:
-        result, calls, merge_marker, output = self._run(
-            pr_snapshot=f"OPEN release {HEAD}"
-        )
-
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("CHANGELOG_MERGE_PRECONDITION_CHANGED", result.stderr)
-        self.assertFalse(merge_marker.exists())
-        self.assertNotIn("pr merge", calls.read_text(encoding="utf-8"))
-        self.assertNotIn("merged_main_sha", output.read_text(encoding="utf-8"))
-
-    def test_changed_pr_head_skips_queue_and_tag(self) -> None:
-        result, calls, merge_marker, output = self._run(pr_snapshot=f"OPEN main {OTHER_BASE}")
-
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("CHANGELOG_MERGE_PRECONDITION_CHANGED", result.stderr)
-        self.assertFalse(merge_marker.exists())
-        self.assertNotIn("pr merge", calls.read_text(encoding="utf-8"))
-        self.assertNotIn("merged_main_sha", output.read_text(encoding="utf-8"))
-
-    def test_queue_merge_missing_approved_head_skips_tag(self) -> None:
-        result, _, merge_marker, output = self._run(head_in_merge=False)
-
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("CHANGELOG_MERGE_COMMIT_MISSING_APPROVED_HEAD", result.stderr)
-        self.assertTrue(merge_marker.exists(), "the merge itself already happened")
-        self.assertNotIn("merged_main_sha", output.read_text(encoding="utf-8"))
-
-    def test_queue_merge_not_on_main_skips_tag(self) -> None:
-        result, _, merge_marker, output = self._run(merge_on_main=False)
-
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("CHANGELOG_MERGE_COMMIT_NOT_ON_MAIN", result.stderr)
-        self.assertTrue(merge_marker.exists())
-        self.assertNotIn("merged_main_sha", output.read_text(encoding="utf-8"))
-
-    def test_moving_main_and_batched_merge_publish_verified_evidence(self) -> None:
-        result, calls, merge_marker, output = self._run()
-
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue(merge_marker.exists())
-        self.assertGreaterEqual(calls.read_text(encoding="utf-8").count("--json state,headRefOid"), 2)
-        written = output.read_text(encoding="utf-8")
-        self.assertIn(f"merged_main_sha={'5' * 40}", written)
-        self.assertNotIn("base_sha=", written)
+        lines = output.read_text(encoding="utf-8").splitlines()
+        return dict(line.split("=", 1) for line in lines), result.stdout
+
+    def remote_changelog_branches(self) -> list[str]:
+        return self.git("ls-remote", "origin", "refs/heads/changelog/*").splitlines()
+
+    @staticmethod
+    def ref(outputs: dict[str, str], number: int, **fields: object) -> dict[str, object]:
+        pull = {"number": number, "headRefOid": outputs["commit"], "isInMergeQueue": False}
+        pull.update({"isCrossRepository": False, "autoMergeRequest": None, **fields})
+        return {"name": outputs["branch"], "associatedPullRequests": {"nodes": [pull]}}
+
+    def land(self, commit: str) -> str:
+        self.git("checkout", "-q", "main")
+        subject = f"Update desktop changelog for v{VERSION} [skip ci] (#29772)"
+        self.git("merge", "-q", "--no-ff", commit, "-m", subject)
+        self.git("push", "-q", "origin", "main")
+        return self.git("rev-parse", "HEAD")
+
+    def test_open_queued_pr_creates_no_second_branch_even_after_the_source_moves(self) -> None:
+        first, _ = self.run_step(self.source, [], "1")
+        self.assertEqual(first["source_sha"], self.source)
+        self.assertNotIn("queued", first)
+        moved = self.desktop_merge("second")
+
+        for run_id, queue_state in (
+            ("2", {"isInMergeQueue": True}),
+            ("3", {"autoMergeRequest": {"enabledAt": "2026-12-23T01:00:00Z"}}),
+        ):
+            for source in (self.source, moved):
+                with self.subTest(queue_state=queue_state, source=source):
+                    refs = [self.ref(first, 29772, **queue_state)]
+                    outputs, log = self.run_step(source, refs, f"{run_id}-{source[:7]}")
+                    self.assertEqual(outputs["queued"], "true")
+                    self.assertEqual(outputs["changed"], "true")
+                    self.assertIn("CHANGELOG_PR_ALREADY_OPEN pr=29772", log)
+        self.assertEqual(len(self.remote_changelog_branches()), 1)
+
+    def test_pr_dropped_by_the_queue_is_reused_at_its_own_head(self) -> None:
+        first, _ = self.run_step(self.source, [], "1")
+        outputs, _ = self.run_step(self.desktop_merge("second"), [self.ref(first, 29772)], "2")
+
+        self.assertEqual(outputs["queued"], "false")
+        for key in ("commit", "branch", "source_sha"):
+            self.assertEqual(outputs[key], first[key])
+        self.assertEqual(len(self.remote_changelog_branches()), 1)
+
+    def test_queued_duplicate_wins_and_unrelated_branches_are_ignored(self) -> None:
+        first, _ = self.run_step(self.source, [], "1")
+        refs = [
+            self.ref(first, 1),
+            self.ref(first, 2, isInMergeQueue=True),
+            self.ref({**first, "branch": f"changelog/v{VERSION}-$(id)"}, 0, isInMergeQueue=True),
+        ]
+        _, log = self.run_step(self.source, refs, "2")
+        self.assertIn("pr=2 queued=true", log)
+
+    def test_landed_changelog_resumes_on_its_own_source_despite_moves_and_open_duplicates(self) -> None:
+        first, _ = self.run_step(self.source, [], "1")
+        before_landing = self.desktop_merge("second")
+        merged = self.land(first["commit"])
+        after_landing = self.desktop_merge("third")
+
+        for run_id, source in (("2", self.source), ("3", before_landing), ("4", after_landing)):
+            with self.subTest(source=source):
+                outputs, _ = self.run_step(source, [self.ref(first, 29782, isInMergeQueue=True)], run_id)
+                self.assertEqual(outputs["already_on_main"], "true")
+                self.assertEqual(outputs["commit"], first["commit"])
+                self.assertEqual(outputs["source_sha"], self.source)
+                self.assertEqual(outputs["merged_main_sha"], merged)
+                self.assertEqual(outputs["pr_url"], "https://github.com/BasedHardware/omi/pull/29772")
+                self.assertNotIn("queued", outputs)
+        self.assertEqual(len(self.remote_changelog_branches()), 1)
 
 
 if __name__ == "__main__":

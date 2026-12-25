@@ -216,11 +216,11 @@ void main() {
     expect(find.textContaining('waiting on the server'), findsWidgets);
   });
 
-  testWidgets('an upload the server no longer holds reads Transcribing, with no allowance row', (tester) async {
+  testWidgets('an upload the server no longer holds reads Uploaded, with no allowance row', (tester) async {
     await pumpAt(
         tester, _held(lastMinute, 600, uploadedAt: next.subtract(const Duration(minutes: 1)))..allowanceHeldUntil = 0);
     expect(find.byKey(const Key('on_the_way_allowance_held')), findsNothing);
-    expect(find.text('Transcribing'), findsOneWidget);
+    expect(find.text('Uploaded'), findsOneWidget);
     expect(find.text('Waiting to process'), findsNothing);
     expect(find.text('Processing'), findsNothing);
   });

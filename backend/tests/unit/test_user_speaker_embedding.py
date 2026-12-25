@@ -54,6 +54,7 @@ class TestSetUserSpeakerEmbedding:
         call_args = mock_user_ref.update.call_args[0][0]
         assert call_args['speaker_embedding'] == [0.1, 0.2, 0.3, 0.4, 0.5]
         assert 'speaker_embedding_updated_at' in call_args
+        assert call_args['speaker_embedding_model_version'] == 'wespeaker-voxceleb-resnet34-LM:v2'
 
     def test_stores_large_embedding(self):
         """Should handle 512-dim embeddings (production size)."""

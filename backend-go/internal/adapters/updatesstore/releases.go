@@ -72,6 +72,7 @@ func Events() []Event {
 // Lister refreshes a release list from GitHub. internal/adapters/githubreleases implements it.
 type Lister interface {
 	List(ctx context.Context, live interface{ Err() error }, keep func(tag string) bool) rules.Refresh
+	ByTag(ctx context.Context, tag string) (release json.RawMessage, found bool)
 }
 
 // ReleaseLists serves release lists from the cache shared with Python, refreshing from
@@ -113,6 +114,33 @@ type Loaded struct {
 func (s *ReleaseLists) Load(ctx context.Context, call apix.Call, feed updates.Feed) (updates.ReleaseList, error) {
 	loaded, err := s.Read(ctx, call, feed)
 	return updates.ReleaseList{Releases: loaded.Releases, Source: loaded.Source}, err
+}
+
+// How long one release looked up by tag is cached, found or not.
+const (
+	byTagTTL     = time.Hour
+	byTagMissTTL = time.Minute
+)
+
+// ByTag implements updates.Releases. The answer is cached as a list of one release, or none.
+func (s *ReleaseLists) ByTag(ctx context.Context, _ apix.Call, tag string) (rules.Release, bool) {
+	const feed = updates.FeedDesktop
+	path := "github_release_by_tag:" + tag
+	raw, cached := s.read(ctx, feed, path)
+	if !cached {
+		ttl := byTagMissTTL
+		if release, found := s.github.ByTag(ctx, tag); found {
+			raw, ttl = []json.RawMessage{release}, byTagTTL
+		} else if ctx.Err() != nil {
+			return rules.Release{}, false // the request ended: not an answer worth caching
+		}
+		s.write(ctx, feed, path, raw, ttl)
+	}
+	releases := s.loaded(feed, raw, rules.ListFresh).Releases
+	if len(releases) == 0 {
+		return rules.Release{}, false
+	}
+	return releases[0], true
 }
 
 // Read returns the feed's releases and where they came from. A cached list is served as it

@@ -180,11 +180,6 @@ def test_mobile_prepare_accept_read_refresh_integrations_and_generation_contract
     candidate = client.get(f'/v1/candidates/{candidate_id}')
     assert candidate.status_code == 200
     assert candidate.json()['status'] == 'pending'
-    suggested = client.get('/v1/candidates?surface=suggested')
-    assert suggested.status_code == 200, suggested.text
-    # Unknown-confidence historical rows remain explicit summary gestures,
-    # rather than being promoted into the automatic high-confidence queue.
-    assert len(suggested.json()['candidates']) == (0 if legacy_string else 1)
     receipt = accept(client, candidate_id)
     assert receipt.status_code == 200, receipt.text
     task_id = receipt.json()['task_id']
@@ -201,7 +196,6 @@ def test_mobile_prepare_accept_read_refresh_integrations_and_generation_contract
     second = client.get('/v1/action-items?limit=1&offset=1').json()
     assert {first['action_items'][0]['id'], second['action_items'][0]['id']} == {task_id, 'phone-task'}
     assert first['has_more'] is True and second['has_more'] is False
-    assert client.get('/v1/candidates?surface=suggested').json()['candidates'] == []
     replay = accept(client, prepare(client))
     assert replay.status_code == 200 and replay.json()['task_id'] == task_id
     assert replay.json()['newly_resolved'] is False

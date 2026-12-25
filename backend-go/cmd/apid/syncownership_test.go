@@ -8,8 +8,15 @@ import (
 	"testing"
 )
 
+// open writes the operator's Go intake control, which a missing document keeps closed.
+func (f *uploads) open(t *testing.T, open bool) {
+	t.Helper()
+	f.put(t, "rollout_cohorts/go-batch-intake", map[string]any{"schema_version": 1, "environment": "prod", "open": open})
+}
+
 func (f *uploads) ramp(t *testing.T, percent any) {
 	t.Helper()
+	f.open(t, true)
 	f.put(t, "rollout_cohorts/_ramp", map[string]any{"revision": 1, "schema_version": 1, "envs": map[string]any{
 		"prod": map[string]any{"legacy_sync": "dark", "percents": map[string]any{
 			"go-batch-bucket-percent": percent, "batch-pipeline": 100, "legacy-sync": 100}}}})
@@ -99,48 +106,46 @@ func TestSyncUploadEnrollFences(t *testing.T) {
 	}
 }
 
-func TestSyncUploadResumeSealedHandback(t *testing.T) {
+// Production today: percent 0 and no go-batch-intake document. A deploy of this
+// code must keep an enrolled owner closed, then keep it on Go whatever the percent.
+func TestSyncUploadEnrolledOwnerIgnoresPercentButHonorsPause(t *testing.T) {
 	f := openUpload(t)
 	item := recordedUploads(t)[0]
-	retry := func() {
+	ownerPath := fmt.Sprintf("batch_pipeline_prod_owners/%x", sha256.Sum256([]byte(uploadOwner)))
+	closed := func(name string) {
 		t.Helper()
 		r := f.post(t, item, "")
-		if r.Code != 503 || len(f.objects.staged) != 0 {
-			t.Fatalf("handback accepted bytes: %d %s", r.Code, r.Body)
+		p := f.owner(t)
+		if r.Code != 503 || len(f.objects.staged) != 0 || p["batch_engine"] != "go" || p["batch_engine_epoch"] != int64(2) ||
+			p["go_batch_handback_cursor"] != nil {
+			t.Fatalf("%s: status %d, staged %d, owner %v", name, r.Code, len(f.objects.staged), p)
+		}
+		if f.db.Exists(t, "users/"+uploadOwner+"/sync_content_ledger/"+item.Content) {
+			t.Fatalf("%s: wrote a receipt", name)
 		}
 	}
-	for _, percent := range []any{nil, "0", 0.01} {
-		f.ramp(t, percent)
-		retry()
-		if f.owner(t)["batch_engine"] != "go" {
-			t.Fatal("unobserved rollback moved owner")
-		}
-	}
-	if _, err := f.b.audioPool.Exec(t.Context(), "INSERT INTO queue_tenants(uid) VALUES ($1)", uploadOwner); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.b.audioPool.Exec(t.Context(), `INSERT INTO session_external_receipts(uid,content_id,epoch,handle,keys,committed,cancelled)
-		SELECT $1,lpad(to_hex(i),64,'0'),2,'bp_go_'||lpad(to_hex(i),64,'0'),ARRAY['part'],true,i=1
-		FROM generate_series(1,101) AS i`, uploadOwner); err != nil {
-		t.Fatal(err)
-	}
+	// Current production values: percent 0, the new control absent.
 	f.ramp(t, 0)
-	retry()
-	ledger := "users/" + uploadOwner + "/sync_content_ledger/"
-	if p := f.owner(t); p["batch_engine"] != "to_python" || p["go_batch_handback_cursor"] != fmt.Sprintf("%064x", 100) ||
-		f.db.Exists(t, ledger+fmt.Sprintf("%064x", 101)) {
-		t.Fatal("expected one sealed page")
+	if _, err := f.db.Raw.Doc("rollout_cohorts/go-batch-intake").Delete(t.Context()); err != nil {
+		t.Fatal(err)
 	}
-	f.bind(t)
-	f.ramp(t, 100)
-	retry()
-	if f.owner(t)["batch_engine"] != "to_python" || !f.db.Exists(t, ledger+fmt.Sprintf("%064x", 101)) {
-		t.Fatal("did not resume parked owner")
+	closed("production values")
+	f.open(t, false)
+	closed("explicit pause")
+	f.put(t, "rollout_cohorts/go-batch-intake", map[string]any{"schema_version": 1, "environment": "prod", "open": "true"})
+	closed("malformed pause")
+	// An operator opens intake while the percent stays at zero.
+	for _, percent := range []any{0, "0", nil, 0.01} {
+		f.ramp(t, percent)
+		if r := f.post(t, item, ""); r.Code != 202 {
+			t.Fatalf("percent %v stopped an enrolled owner: %d %s", percent, r.Code, r.Body)
+		}
+		if p := f.owner(t); p["batch_engine"] != "go" || p["batch_engine_epoch"] != int64(2) || p["go_batch_handback_cursor"] != nil {
+			t.Fatalf("percent %v parked the owner: %v", percent, p)
+		}
 	}
-	retry()
-	if p := f.owner(t); p["batch_engine"] != "python" || p["batch_engine_epoch"] != int64(3) || p["go_batch_external"] != nil {
-		t.Fatalf("handback incomplete: %v", p)
-	}
+	f.put(t, ownerPath, map[string]any{"batch_engine": "go", "batch_engine_epoch": 2, "go_batch_external": true})
+	f.counts(t, 1, len(item.Digests))
 }
 
 func TestSyncUploadTornFirstWAL(t *testing.T) {

@@ -326,7 +326,11 @@ def _fetch_index_projection(
 
 
 def delete_conversation_index_doc(uid: str, conversation_id: str) -> bool:
-    """Remove one conversation from the index; ObjectNotFound counts as done.
+    """Remove this owner's index entry for one conversation; no matching entry counts as done.
+
+    The filter matches both the conversation id and the owner. Backticks quote
+    a filter value and cannot be escaped inside one, so an id holding a
+    backtick is not sent; the index has no such ids.
 
     Deliberately not gated on the write flag or the user policy: deletes are
     privacy hygiene and must keep flowing when dual-writes are disabled.
@@ -335,8 +339,12 @@ def delete_conversation_index_doc(uid: str, conversation_id: str) -> bool:
         return False
     if not typesense_configured():
         return False
+    if "`" in conversation_id:
+        return False
     try:
-        _typesense_client().collections[CONVERSATION_TYPESENSE_COLLECTION].documents[conversation_id].delete()
+        _typesense_client().collections[CONVERSATION_TYPESENSE_COLLECTION].documents.delete(
+            {"filter_by": f"id:=`{conversation_id}` && userId:=`{uid}`"}
+        )
         _count("deleted")
         return True
     except Exception as exc:
@@ -437,6 +445,26 @@ def sync_conversation_index_after_write(
         _record_index_fallback(exc)
         logger.warning("conversation Typesense sync failed uid=%s conversation_id=%s: %s", uid, conversation_id, exc)
         return False
+
+
+def user_has_indexed_conversations(uid: str) -> bool:
+    """Whether the index still answers for this owner. Raises when it cannot be asked."""
+    if not typesense_configured():
+        raise RuntimeError("Typesense env is not configured; the conversation index cannot be read")
+    result = _payload_or_empty(
+        _typesense_client()
+        .collections[CONVERSATION_TYPESENSE_COLLECTION]
+        .documents.search(
+            {
+                "q": "*",
+                "query_by": "userId",
+                "filter_by": f"userId:={_typesense_filter_literal(uid)}",
+                "include_fields": "id",
+                "per_page": 1,
+            }
+        )
+    )
+    return int(result["found"]) > 0
 
 
 def purge_user_conversation_index(uid: str, *, raise_on_failure: bool = False) -> int:

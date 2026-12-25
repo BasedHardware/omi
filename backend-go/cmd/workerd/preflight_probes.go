@@ -181,7 +181,11 @@ func probeSessionSchema(ctx context.Context, databaseURL string) error {
 	if err := sessionstore.New(pool, nil).Ready(ctx); err != nil {
 		return sessionSchemaError(err)
 	}
-	if err := sessionprivacy.New(pool).Ready(ctx); err != nil {
+	privacy := sessionprivacy.New(pool)
+	if err := privacy.Ready(ctx); err != nil {
+		return sessionSchemaError(err)
+	}
+	if err := privacy.PurgeReady(ctx); err != nil {
 		return sessionSchemaError(err)
 	}
 	return nil

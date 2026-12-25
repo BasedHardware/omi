@@ -121,6 +121,8 @@ class MessageServiceStatusEvent(MessageEvent):
     reason: Optional[str] = None
     retry_after: Optional[int] = None
 
+    # Echo the socket's negotiated text keepalive version only on ready.
+    idle_heartbeat: Optional[str] = None
     # Additive capability: absent on old servers means live-only on new clients.
     mobile_standard_batch: Optional[bool] = None
     # Explicit server custody mode; provider-less deferred streams are not batch-only.

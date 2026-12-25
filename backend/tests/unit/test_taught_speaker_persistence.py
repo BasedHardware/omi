@@ -150,6 +150,7 @@ def test_expanded_audio_is_verified_against_all_contributing_text(world):
     saved = world.store.rows[world.person_path]
     assert saved.get('speech_samples'), 'valid adjacent Portuguese speech must create a durable sample'
     assert saved['speaker_embedding'] == [1.0, 0.0, 0.0]
+    assert saved['speaker_embedding_model_version'] == 'wespeaker-voxceleb-resnet34-LM:v2'
 
 
 def test_deletion_invalidates_embedding_in_same_transaction(world):

@@ -379,8 +379,10 @@ class UserProvider with ChangeNotifier {
   }
 
   Future<void> optInForTrainingData() async {
+    final generation = _sessionGeneration;
     try {
       final success = await setTrainingDataOptIn();
+      if (generation != _sessionGeneration) return;
       if (success) {
         _trainingDataOptedIn = true;
         _trainingDataStatus = 'pending_review';
@@ -407,8 +409,10 @@ class UserProvider with ChangeNotifier {
     _isUpdatingSingleLanguageMode = true;
     notifyListeners();
 
+    final generation = _sessionGeneration;
     try {
       final success = await setTranscriptionPreferences(singleLanguageMode: value);
+      if (generation != _sessionGeneration) return false;
       if (success) {
         _singleLanguageMode = value;
         _syncToCache();
@@ -418,8 +422,10 @@ class UserProvider with ChangeNotifier {
       Logger.error('Failed to set single language mode: $e\n$stackTrace');
       return false;
     } finally {
-      _isUpdatingSingleLanguageMode = false;
-      notifyListeners();
+      if (generation == _sessionGeneration) {
+        _isUpdatingSingleLanguageMode = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -429,8 +435,10 @@ class UserProvider with ChangeNotifier {
     _isUpdatingVocabulary = true;
     notifyListeners();
 
+    final generation = _sessionGeneration;
     try {
       final success = await _vocabularySetter(vocabulary);
+      if (generation != _sessionGeneration) return false;
       if (success) {
         _transcriptionVocabulary = vocabulary;
         _syncToCache();
@@ -440,8 +448,10 @@ class UserProvider with ChangeNotifier {
       Logger.error('Failed to update transcription vocabulary: $e\n$stackTrace');
       return false;
     } finally {
-      _isUpdatingVocabulary = false;
-      notifyListeners();
+      if (generation == _sessionGeneration) {
+        _isUpdatingVocabulary = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -455,13 +465,16 @@ class UserProvider with ChangeNotifier {
     _isUpdatingVocabulary = true;
     notifyListeners();
 
+    final generation = _sessionGeneration;
     try {
-      await _loadTranscriptionPreferences(_sessionGeneration);
+      await _loadTranscriptionPreferences(generation);
     } finally {
-      _isUpdatingVocabulary = false;
-      notifyListeners();
+      if (generation == _sessionGeneration) {
+        _isUpdatingVocabulary = false;
+        notifyListeners();
+      }
     }
-    return _transcriptionVocabularyLoaded;
+    return generation == _sessionGeneration && _transcriptionVocabularyLoaded;
   }
 
   Future<bool> addVocabularyWords(List<String> words) async {
@@ -585,6 +598,7 @@ class UserProvider with ChangeNotifier {
   }
 
   Future<void> updateDataProtectionLevel(String targetLevel) async {
+    final generation = _sessionGeneration;
     if (_isMigrating) return;
 
     final ctx = globalNavigatorKey.currentContext;
@@ -598,6 +612,7 @@ class UserProvider with ChangeNotifier {
 
     try {
       await PrivacyApi.startMigration(targetLevel);
+      if (generation != _sessionGeneration) return;
 
       final l10n = ctx?.l10n;
       NotificationService.instance.showNotification(
@@ -611,6 +626,7 @@ class UserProvider with ChangeNotifier {
       );
 
       _migrationQueue = await PrivacyApi.checkMigration(targetLevel);
+      if (generation != _sessionGeneration) return;
       _processedCount = 0;
 
       if (_migrationQueue.isEmpty) {
@@ -627,6 +643,7 @@ class UserProvider with ChangeNotifier {
         final itemType = _getMigrationItemName(batch.first.type);
 
         await PrivacyApi.migrateObjectsBatch(batch);
+        if (generation != _sessionGeneration) return;
 
         _processedCount += batch.length;
         final percentage = ((_processedCount / migrationTotalCount) * 100).toInt();
@@ -640,6 +657,7 @@ class UserProvider with ChangeNotifier {
       notifyListeners();
       await _finalize(targetLevel);
     } catch (e, stackTrace) {
+      if (generation != _sessionGeneration) return;
       Logger.error('Failed to update data protection level: $e\n$stackTrace');
       _isMigrating = false;
       _migrationFailed = true;
@@ -660,7 +678,9 @@ class UserProvider with ChangeNotifier {
 
   Future<void> _finalize(String targetLevel) async {
     final ctx = globalNavigatorKey.currentContext;
+    final generation = _sessionGeneration;
     await PrivacyApi.finalizeMigration(targetLevel);
+    if (generation != _sessionGeneration) return;
     _dataProtectionLevel = targetLevel;
     _isMigrating = false;
     _migrationFailed = false;

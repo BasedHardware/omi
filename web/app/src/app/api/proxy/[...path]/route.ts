@@ -147,6 +147,12 @@ async function handleRequest(request: Request) {
         'Content-Disposition': contentDisposition,
       });
       if (
+        path.startsWith('v1/sync/audio/') &&
+        response.headers.get('cache-control') === 'private, no-store'
+      ) {
+        downloadHeaders.set('Cache-Control', 'private, no-store');
+      }
+      if (
         path === 'v1/users/export' &&
         requestUrl.searchParams.get('stream') === 'true'
       ) {
