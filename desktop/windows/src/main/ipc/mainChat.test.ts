@@ -31,7 +31,7 @@ import type {
   ResumeBindingInput,
   RuntimeAdapter
 } from '../codingAgent/interface'
-import type { MainChatEvent } from '../../shared/types'
+import type { MainChatEvent, MainChatResult } from '../../shared/types'
 import { DEFAULT_LOCAL_OWNER_ID } from '../agentKernel/controlTools'
 import { personalizationWithFallback, projectKernelEvent, runMainChatTurn } from './mainChat'
 
@@ -864,5 +864,114 @@ describe('runMainChatTurn', () => {
     expect(result.error).toMatch(/adapter not registered/i)
     expect(events.some((event) => event.type === 'accepted')).toBe(true)
     expect(events.some((event) => event.type === 'hosted_request_started')).toBe(false)
+  })
+})
+
+// "Screen Sharing in Chat" goes off while a chat is alive. The model side (binding +
+// anything in flight) forgets the screen; the visible chat stays.
+describe('runMainChatTurn — screen sharing switched off', () => {
+  const SCREEN = 'SCREEN: bank balance 4711'
+  const turn = (
+    kernel: AgentRuntimeKernel,
+    requestId: string,
+    prompt: string,
+    sharing: () => boolean,
+    emit: (e: MainChatEvent) => void = () => {}
+  ): Promise<MainChatResult> =>
+    runMainChatTurn({ requestId, prompt, cleanUserText: prompt, screenContext: SCREEN }, emit, {
+      kernel,
+      ownerId: OWNER,
+      isScreenSharingEnabled: sharing
+    })
+  const sent = (adapter: FakeAdapter): string[] =>
+    adapter.calls.executeAttempt.map((c) =>
+      c.prompt.map((block) => (block.type === 'text' ? block.text : '')).join('')
+    )
+
+  it('sends the screen text only while the switch is on, read again for every send', async () => {
+    const adapter = fakeAdapter({ reply: () => 'ok' })
+    const kernel = newKernel(adapter)
+    let on = true
+    await turn(kernel, 'r1', 'first', () => on)
+    on = false
+    await turn(kernel, 'r1', 'first', () => on) // the same message, sent again after a 429
+    expect(sent(adapter)[0]).toContain(SCREEN)
+    expect(sent(adapter)[1]).not.toContain(SCREEN)
+  })
+
+  it('starts a new model session for the next message and keeps the chat', async () => {
+    const adapter = fakeAdapter({ reply: () => 'the answer' })
+    const kernel = newKernel(adapter)
+    let on = true
+    await turn(kernel, 'r1', 'first', () => on)
+    await turn(kernel, 'r2', 'second', () => on)
+    expect(adapter.calls.openBinding).toHaveLength(1) // one live session, it holds the screen text
+
+    on = false
+    kernel.forgetSharedScreenData()
+    await turn(kernel, 'r3', 'third', () => on)
+
+    expect(adapter.calls.openBinding).toHaveLength(2)
+    expect(adapter.calls.executeAttempt[2].binding.adapterNativeSessionId).toBe('native-2')
+    expect(sent(adapter)[2]).toContain('first') // the visible chat is still its history
+    expect(sent(adapter)[2]).toContain('the answer')
+    expect(sent(adapter)[2]).not.toContain(SCREEN)
+    expect(kernel.getMainChatTurnTail(OWNER, 10, 'default').turns).toHaveLength(6)
+  })
+
+  it('leaves a chat alone that never received screen data', async () => {
+    const adapter = fakeAdapter()
+    const kernel = newKernel(adapter)
+    await turn(kernel, 'r1', 'first', () => false)
+    kernel.forgetSharedScreenData()
+    await turn(kernel, 'r2', 'second', () => false)
+    expect(adapter.calls.openBinding).toHaveLength(1)
+  })
+
+  it('forgets once: switching on and off again does not reset a clean session', async () => {
+    const adapter = fakeAdapter()
+    const kernel = newKernel(adapter)
+    await turn(kernel, 'r1', 'first', () => true)
+    kernel.forgetSharedScreenData()
+    await turn(kernel, 'r2', 'second', () => false)
+    kernel.forgetSharedScreenData()
+    await turn(kernel, 'r3', 'third', () => false)
+    expect(adapter.calls.openBinding).toHaveLength(2)
+  })
+
+  it('stops an answer that is being written from screen text', async () => {
+    const gate = makeGate()
+    const gates = { get: () => gate } as unknown as Map<string, Gate>
+    const adapter = fakeAdapter({ gates, stream: () => [{ type: 'text_delta', text: 'partial' }] })
+    const kernel = newKernel(adapter)
+    let forgotten = false
+    const result = await turn(
+      kernel,
+      'r1',
+      'first',
+      () => true,
+      (e) => {
+        if (e.type !== 'text_delta' || forgotten) return
+        forgotten = true
+        setImmediate(() => {
+          kernel.forgetSharedScreenData()
+          setImmediate(() => gate.release())
+        })
+      }
+    )
+    expect(result.terminalStatus).toBe('cancelled')
+    expect(adapter.calls.cancelAttempt).toHaveLength(1)
+  })
+
+  it('a tool result counts too, also for an agent that is not the chat', async () => {
+    const adapter = fakeAdapter()
+    const kernel = newKernel(adapter)
+    await turn(kernel, 'r1', 'first', () => false)
+    // What the tool relay does after any screen tool answered.
+    kernel.noteScreenDataShared(adapter.calls.executeAttempt[0].sessionId)
+    kernel.noteScreenDataShared('no-such-session')
+    kernel.forgetSharedScreenData()
+    await turn(kernel, 'r2', 'second', () => false)
+    expect(adapter.calls.openBinding).toHaveLength(2)
   })
 })

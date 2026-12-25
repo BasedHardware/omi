@@ -134,11 +134,17 @@ export function VoiceHubDriverHost(): null {
     // A7c wake: the machine resumed/unlocked — a socket warmed before suspend is likely
     // a zombie, so refresh it now (idle) rather than let the next press land on it dead.
     const un4 = window.omi?.onVoiceHubWake?.(() => driver.requestSessionRefresh('system_wake'))
+    // "Screen Sharing in Chat" went off: the voice session may still hold what its screen
+    // tools answered, so the next turn gets a new one.
+    const un5 = window.omi?.onScreenSharingOff?.(() =>
+      driver.requestSessionRefresh('screen_sharing_off')
+    )
     return () => {
       un1?.()
       un2?.()
       un3?.()
       un4?.()
+      un5?.()
     }
   }, [driver])
 

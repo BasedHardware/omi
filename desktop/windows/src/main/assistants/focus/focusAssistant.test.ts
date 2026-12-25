@@ -10,7 +10,8 @@ const h = vi.hoisted(() => ({
     focusEnabled: true,
     focusNotificationsEnabled: true,
     focusCooldownMinutes: 10,
-    focusExcludedApps: [] as string[]
+    focusExcludedApps: [] as string[],
+    screenAnalysisEnabled: true
   },
   showGlow: vi.fn(),
   notifyProactive: vi.fn(),
@@ -80,6 +81,7 @@ beforeEach(() => {
   h.settings.focusEnabled = true
   h.settings.focusNotificationsEnabled = true
   h.settings.focusExcludedApps = []
+  h.settings.screenAnalysisEnabled = true
   vi.clearAllMocks()
   h.persistFocusSession.mockReturnValue(1)
   h.readFrameImageBase64.mockResolvedValue('BASE64')
@@ -99,6 +101,31 @@ describe('a plan the server refuses', () => {
 
     await a.analyze(frame({ id: 2 }))
     expect(h.analyzeScreenshot).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('turned off while the plan is being checked', () => {
+  it.each([
+    ['Focus', () => (h.settings.focusEnabled = false)],
+    ['Focus notifications', () => (h.settings.focusNotificationsEnabled = false)],
+    ['Screen Analysis', () => (h.settings.screenAnalysisEnabled = false)],
+    ['an app exclusion', () => (h.settings.focusExcludedApps = ['Chrome'])]
+  ])('%s: sends no picture', async (_name, turnOff) => {
+    h.refused.mockImplementationOnce(async () => {
+      turnOff()
+      return false
+    })
+    await new FocusAssistant().analyze(frame())
+    expect(h.analyzeScreenshot).not.toHaveBeenCalled()
+  })
+
+  it('sends no picture when it is turned off while the picture is being read', async () => {
+    h.readFrameImageBase64.mockImplementationOnce(async () => {
+      h.settings.focusEnabled = false
+      return 'BASE64'
+    })
+    await new FocusAssistant().analyze(frame())
+    expect(h.analyzeScreenshot).not.toHaveBeenCalled()
   })
 })
 

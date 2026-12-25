@@ -35,17 +35,16 @@ import type {
 } from '../../shared/types'
 import type { TaskSearchResult } from '../assistants/tasks/toolBackends'
 import type { VectorHit } from '../rewind/vectorSearchMerge'
-import { executeReadOnlySql } from '../assistants/core/readOnlySql'
+import type { ScreenWordSearchOptions } from '../ipc/screenWordSearch'
+import { executeReadOnlySql, type QueryRunner } from '../assistants/core/readOnlySql'
+import { isMissingScreenData } from '../ipc/screenSqlSeal'
 import { startOfDayOffset, startOfLocalDay } from '../../renderer/src/lib/localDay'
 import type { BackendJsonResult, BackendToolRequest } from './backendTools'
 import {
   SCREEN_HISTORY_CAPABILITY,
-  dropScreenColumns,
   isScreenSharingEnabled,
-  queryReadsScreenData,
   requireScreenSharing,
-  screenSharingDeniedMessage,
-  withoutScreenTables
+  screenSharingDeniedMessage
 } from './screenSharingPolicy'
 
 // --- shared arg helpers ------------------------------------------------------
@@ -97,8 +96,8 @@ function formatDate(ts: number): string {
 // --- semantic_search / search_screen_history ---------------------------------
 
 export interface SemanticSearchDeps {
-  /** Word search over screen text, best match first. */
-  wordSearch: (query: string, limit: number) => Promise<RewindFrame[]>
+  /** Word search over screen text inside the date window (and app), best match first. */
+  wordSearch: (query: string, options: ScreenWordSearchOptions) => Promise<RewindFrame[]>
   /** Frames close in meaning, from vectors already stored on this PC; [] when none. */
   vectorSearch: (query: string, limit: number) => Promise<VectorHit[]>
 }
@@ -106,14 +105,12 @@ export interface SemanticSearchDeps {
 const DAY_MS = 24 * 60 * 60 * 1000
 /** Mac keeps only hits strictly above this cosine similarity (ChatToolExecutor:1025). */
 const SEMANTIC_SIMILARITY_THRESHOLD = 0.3
-/** Word hits to consider before the `days` / `app_filter` narrowing. */
-const WORD_SEARCH_CANDIDATES = 500
 
 function bindSemanticSearchDeps(deps?: Partial<SemanticSearchDeps>): SemanticSearchDeps {
   return {
     wordSearch:
       deps?.wordSearch ??
-      (async (q, limit) => (await import('../ipc/db')).searchRewindFrames(q, limit)),
+      (async (q, options) => (await import('../ipc/db')).searchScreenWords(q, options)),
     vectorSearch:
       deps?.vectorSearch ??
       (async (q, limit) => (await import('../rewind/embeddingService')).rewindVectorHits(q, limit))
@@ -121,9 +118,9 @@ function bindSemanticSearchDeps(deps?: Partial<SemanticSearchDeps>): SemanticSea
 }
 
 /**
- * `semantic_search` / `search_screen_history`. Word matches lead; frames that only
- * match by meaning (similarity above 0.3) follow. Applies the `days` + `app_filter`
- * narrowing and formats Mac's prose block (ChatToolExecutor:1036-1055): a header line
+ * `semantic_search` / `search_screen_history`. Word matches inside the `days` +
+ * `app_filter` window lead; older frames that still have a stored vector and match by
+ * meaning (similarity above 0.3) follow. Formats Mac's prose block (ChatToolExecutor:1036-1055): a header line
  * then one `N. [date] app - title (screenshot_id, ...)` row per hit with a 300-char
  * OCR `Content:` preview.
  */
@@ -139,11 +136,11 @@ export function createSemanticSearchExecutor(
     const limit = Math.min(Math.max(1, intArg(input.limit) ?? 15), 50)
     if (aborted(ctx)) return emptySemanticSearchMessage(query, days, appFilter)
 
+    const cutoff = Date.now() - days * DAY_MS
     const [words, vectors] = await Promise.all([
-      d.wordSearch(query, WORD_SEARCH_CANDIDATES),
+      d.wordSearch(query, { since: cutoff, app: appFilter || undefined, limit }),
       d.vectorSearch(query, Math.max(limit * 2, 20))
     ])
-    const cutoff = Date.now() - days * DAY_MS
     const appNeedle = appFilter?.toLowerCase() ?? null
     const seen = new Set<number | undefined>()
     const hits = [
@@ -553,7 +550,9 @@ export const AGENT_SQL_TABLE_ALLOWLIST: ReadonlySet<string> = new Set([
 
 export interface ExecuteSqlDeps {
   /** Read-only SELECT runner over omi.db (db.ts:runReadonlySelect). */
-  runQuery: (sql: string) => { columns: string[]; rows: unknown[][] }
+  runQuery: QueryRunner
+  /** The same, over a copy that holds no screen data (db.ts:runSelectWithoutScreenData). */
+  runWithoutScreen: QueryRunner
   isSharingEnabled: () => boolean
 }
 
@@ -565,23 +564,33 @@ export interface ExecuteSqlDeps {
  * (`runReadonlySelect`) re-checks `stmt.reader` as a second wall. Errors are
  * returned as `Error: …` strings so the tool loop continues.
  *
- * With "Screen Sharing in Chat" off, a query that names screen data is refused and
- * the other tables (tasks, conversations, memories, app usage) keep working.
+ * With "Screen Sharing in Chat" off, the query runs over a copy that has no screen data
+ * at all (screenSqlSeal.ts). Tasks, conversations, memories and app usage keep working.
  */
 export function createExecuteSqlExecutor(deps?: Partial<ExecuteSqlDeps>): ProductToolExecutor {
   return async (input) => {
-    const runQuery = deps?.runQuery ?? (await import('../ipc/db')).runReadonlySelect
     if ((deps?.isSharingEnabled ?? isScreenSharingEnabled)()) {
+      const runQuery = deps?.runQuery ?? (await import('../ipc/db')).runReadonlySelect
       return executeReadOnlySql(input.query, runQuery, AGENT_SQL_TABLE_ALLOWLIST)
     }
-    if (queryReadsScreenData(stringArg(input, 'query'), AGENT_SQL_TABLE_ALLOWLIST)) {
-      return screenSharingDeniedMessage('execute_sql', SCREEN_HISTORY_CAPABILITY)
-    }
-    return executeReadOnlySql(
+    const runWithoutScreen =
+      deps?.runWithoutScreen ?? (await import('../ipc/db')).runSelectWithoutScreenData
+    let askedForScreen = false
+    const answer = executeReadOnlySql(
       input.query,
-      dropScreenColumns(runQuery),
-      withoutScreenTables(AGENT_SQL_TABLE_ALLOWLIST)
+      (sql) => {
+        try {
+          return runWithoutScreen(sql)
+        } catch (error) {
+          askedForScreen = isMissingScreenData(error)
+          throw error
+        }
+      },
+      AGENT_SQL_TABLE_ALLOWLIST
     )
+    return askedForScreen
+      ? screenSharingDeniedMessage('execute_sql', SCREEN_HISTORY_CAPABILITY)
+      : answer
   }
 }
 

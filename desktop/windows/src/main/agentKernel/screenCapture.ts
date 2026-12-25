@@ -20,8 +20,8 @@
 // A one-shot model-invoked capture is NOT the pathological polling the Rewind
 // pipeline avoids (rewind/captureService.ts acquires frames in the renderer
 // because *polling* desktopCapturer froze the system). A single occasional grab
-// on a real tool call is the same shape as ipc/screen.ts's desktopCapturerOcr
-// fallback, which this mirrors.
+// on a real tool call is fine. This is the only place that takes a picture for chat,
+// voice or an agent, so the private-window check lives here.
 
 import { app, desktopCapturer, screen, type DesktopCapturerSource } from 'electron'
 import { mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'fs'
@@ -39,8 +39,7 @@ const JPEG_QUALITY = 80
 // The just-written file always survives (it is newer than the cutoff).
 const PRUNE_AGE_MS = 60 * 60 * 1000
 
-// Fallback capture size when the target display's pixel size can't be resolved —
-// matches the desktopCapturerOcr fallback in ipc/screen.ts.
+// Fallback capture size when the target display's pixel size can't be resolved.
 const DEFAULT_PIXEL_SIZE = { width: 1920, height: 1080 }
 
 interface TargetDisplay {
@@ -107,12 +106,28 @@ function pruneOldScreenshots(dir: string, nowMs: number): void {
   }
 }
 
+/** Rewind's exclusions, applied to the whole screen. A check that could not run
+ *  counts as private. Lazy import: the capture pipeline opens the database. */
+async function mayTakePicture(): Promise<boolean> {
+  try {
+    const { privateWindowOnScreen } = await import('../rewind/privateWindow')
+    return !(await privateWindowOnScreen())
+  } catch {
+    return false
+  }
+}
+
 /**
  * Capture the screen under the cursor to a JPEG file and return its absolute path.
  * Throws on failure (the relay turns a throw into an `Error: …` tool result, so the
  * model sees the same "Error: Failed to capture screen" shape macOS returns).
  */
 export async function captureScreenToFile(): Promise<string> {
+  if (!(await mayTakePicture())) {
+    throw new Error(
+      'No screenshot was taken: a private, login or excluded window is open, or Omi could not check which windows are open. The user can close or minimize it and ask again.'
+    )
+  }
   const target = cursorDisplay()
   const thumbnailSize = target?.pixelSize ?? DEFAULT_PIXEL_SIZE
   const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize })

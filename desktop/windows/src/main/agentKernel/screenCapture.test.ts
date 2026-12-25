@@ -26,13 +26,34 @@ const state = vi.hoisted(() => ({
     thumbnail: { isEmpty: () => boolean; toJPEG: (q: number) => Buffer }
   }>,
   cursorDisplayId: 1,
-  throwOnCursor: false
+  throwOnCursor: false,
+  front: { app: 'Notes', title: 'Notes', processName: 'notes' },
+  previousExe: null as string | null,
+  windows: [] as string[],
+  cannotListWindows: false,
+  pictures: 0
+}))
+
+vi.mock('../rewind/captureService', () => ({
+  foregroundWindow: async () => state.front,
+  captureExcludedApps: () => ['1Password', 'Signal'],
+  appFromExePath: (exe: string) => ({ app: exe.split('\\').pop(), processName: '' })
+}))
+vi.mock('../automation/foregroundTarget', () => ({
+  getAutomationTargetExePath: () => state.previousExe
 }))
 
 vi.mock('electron', () => ({
   app: { getPath: (): string => userDataDir },
   desktopCapturer: {
-    getSources: async (): Promise<typeof state.sources> => state.sources
+    getSources: async ({ types }: { types: string[] }): Promise<unknown[]> => {
+      if (types.includes('window')) {
+        if (state.cannotListWindows) throw new Error('no portal')
+        return state.windows.map((name, i) => ({ id: `window:${i}:0`, name }))
+      }
+      state.pictures++
+      return state.sources
+    }
   },
   screen: {
     getCursorScreenPoint: (): { x: number; y: number } => {
@@ -69,6 +90,11 @@ beforeEach(() => {
   state.sources = [fakeSource('screen:0', 1), fakeSource('screen:1', 2)]
   state.cursorDisplayId = 1
   state.throwOnCursor = false
+  state.front = { app: 'Notes', title: 'Notes', processName: 'notes' }
+  state.previousExe = null
+  state.windows = ['Omi', 'Notes']
+  state.cannotListWindows = false
+  state.pictures = 0
   rmSync(screenshotsDir, { recursive: true, force: true })
 })
 
@@ -113,5 +139,21 @@ describe('captureScreenToFile', () => {
   it('throws when the captured frame is empty', async () => {
     state.sources = [fakeSource('screen:0', 1, true)]
     await expect(captureScreenToFile()).rejects.toThrow('Failed to capture screen')
+  })
+})
+
+describe('private, login and excluded windows', () => {
+  it.each([
+    ['a login page is in front', () => (state.front.title = 'Log in to Example')],
+    ['an excluded app is in front', () => (state.front.app = '1Password')],
+    ['the user came to Omi from an excluded app', () => (state.previousExe = 'C:\\x\\signal.exe')],
+    ['a private window is open behind Omi', () => state.windows.push('Example - InPrivate')],
+    ['an excluded app is open behind Omi', () => state.windows.push('1Password')],
+    ['the open windows cannot be listed', () => (state.cannotListWindows = true)]
+  ])('takes no picture when %s', async (_name, arrange) => {
+    arrange()
+    await expect(captureScreenToFile()).rejects.toThrow('No screenshot was taken')
+    expect(state.pictures).toBe(0)
+    expect(existsSync(screenshotsDir)).toBe(false)
   })
 })

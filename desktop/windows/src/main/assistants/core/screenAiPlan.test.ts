@@ -71,13 +71,24 @@ describe('screenAiRefusedByPlan', () => {
     expect(await screenAiRefusedByPlan()).toBe(false)
   })
 
-  it('keeps a free answer through a failed re-read, but not for ever', async () => {
+  it('asks again every minute when the plan cannot be re-read, so an upgrade counts at once', async () => {
     h.fetch.mockResolvedValue(plan('basic'))
     await screenAiRefusedByPlan()
     h.fetch.mockResolvedValue(failure(503))
     vi.advanceTimersByTime(5 * MIN)
-    expect(await screenAiRefusedByPlan()).toBe(true)
-    vi.advanceTimersByTime(60 * MIN)
+    expect(await screenAiRefusedByPlan()).toBe(true) // one failed read is no upgrade
+    h.fetch.mockResolvedValue(plan('plus'))
+    vi.advanceTimersByTime(MIN)
+    expect(await screenAiRefusedByPlan()).toBe(false)
+  })
+
+  it('drops an old refusal within ten minutes while the plan stays unreadable', async () => {
+    h.fetch.mockResolvedValue(plan('basic'))
+    await screenAiRefusedByPlan()
+    h.fetch.mockResolvedValue(failure(503))
+    vi.advanceTimersByTime(5 * MIN)
+    await screenAiRefusedByPlan()
+    vi.advanceTimersByTime(5 * MIN)
     expect(await screenAiRefusedByPlan()).toBe(false)
   })
 

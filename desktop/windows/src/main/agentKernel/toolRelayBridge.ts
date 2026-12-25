@@ -49,6 +49,11 @@ import {
 } from './controlTools'
 import { productManifestEntry, type OmiToolTimeoutClass } from './omiToolManifest'
 import { createCaptureScreenExecutor } from './captureScreenExecutor'
+import {
+  SCREEN_HISTORY_CAPABILITY,
+  isScreenSharingEnabled,
+  screenSharingDeniedMessage
+} from './screenSharingPolicy'
 import { tierAProductToolExecutors, tierBProductToolExecutors } from './productToolExecutors'
 
 /** A single frame may not exceed this. Hostile input must not exhaust main's heap. */
@@ -129,6 +134,34 @@ export const defaultProductToolExecutors: ReadonlyMap<string, ProductToolExecuto
 export const WINDOWS_SERVICEABLE_PRODUCT_TOOLS: ReadonlySet<string> = new Set(
   defaultProductToolExecutors.keys()
 )
+
+/** Tools whose answer can hold screen data while "Screen Sharing in Chat" is on. */
+const SCREEN_DATA_TOOLS: ReadonlySet<string> = new Set([
+  'capture_screen',
+  'semantic_search',
+  'get_work_context',
+  'get_daily_recap',
+  'execute_sql'
+])
+
+/** Run a product tool for a session. A screen tool's answer is held back when the
+ *  switch went off while the tool was working, and otherwise noted on the session, so a
+ *  later switch-off resets it (kernel.forgetSharedScreenData). */
+async function runProductTool(
+  kernel: AgentRuntimeKernel,
+  name: string,
+  executor: ProductToolExecutor,
+  input: Record<string, unknown>,
+  ctx: ProductToolContext
+): Promise<string> {
+  const screenTool = SCREEN_DATA_TOOLS.has(name)
+  const wasSharing = screenTool && isScreenSharingEnabled()
+  const result = String(await executor(input, ctx))
+  if (!wasSharing) return result
+  if (!isScreenSharingEnabled()) return screenSharingDeniedMessage(name, SCREEN_HISTORY_CAPABILITY)
+  kernel.noteScreenDataShared(ctx.sessionId)
+  return result
+}
 
 /** Structured event for a relay fail-open/degrade path. There is no shared Windows
  *  recordFallback emitter yet (AGENTS.md fallback telemetry: emitters are
@@ -429,12 +462,13 @@ export class AgentToolRelayBridge {
 
     void (async () => {
       try {
-        const result = await executor(input, {
-          sessionId: authority.sessionId,
-          adapterId: authority.adapterId,
-          signal: controller.signal
-        })
-        finish(typeof result === 'string' ? result : String(result))
+        finish(
+          await runProductTool(this.kernel, name, executor, input, {
+            sessionId: authority.sessionId,
+            adapterId: authority.adapterId,
+            signal: controller.signal
+          })
+        )
       } catch (error) {
         finish(`Error: ${error instanceof Error ? error.message : String(error)}`)
       }
@@ -543,12 +577,11 @@ export async function executeHostTool(
     if (!executor) {
       return `Error: ${name} is not available on Windows yet`
     }
-    const result = await executor(input, {
+    return await runProductTool(ctx.kernel, name, executor, input, {
       sessionId: ctx.sessionId,
       adapterId: ctx.adapterId,
       signal: ctx.signal ?? new AbortController().signal
     })
-    return typeof result === 'string' ? result : String(result)
   } catch (error) {
     return `Error: ${error instanceof Error ? error.message : String(error)}`
   }

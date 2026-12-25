@@ -13,6 +13,7 @@ import { getAppSettings } from '../appSettings'
 import { getAgentRuntimeKernel, controlPlaneOwnerId } from '../agentKernel/controlPlane'
 import { DEFAULT_LOCAL_OWNER_ID } from '../agentKernel/controlTools'
 import { buildDesktopChatSystemPrompt, currentTimePrompt } from '../agentKernel/desktopChatPrompt'
+import { isScreenSharingEnabled } from '../agentKernel/screenSharingPolicy'
 import { formatTranscriptTail } from '../agentKernel/turnContext'
 import { recordFallback, type RecordFallback } from '../observability/fallback'
 import type { AgentRuntimeKernel } from '../agentKernel/kernel'
@@ -61,6 +62,8 @@ export interface MainChatTurnDeps {
    *  mainChat.test.ts must stay loadable under plain-node Vitest. Reads are fast
    *  sync SQLite; the async signature only covers the one-time dynamic import. */
   personalization?: () => Promise<string>
+  /** "Screen Sharing in Chat"; defaults to the live setting. */
+  isScreenSharingEnabled?: () => boolean
 }
 
 /**
@@ -323,7 +326,14 @@ export async function runMainChatTurn(
     // it never blocks a turn. Ordered context → history → current message, matching
     // Mac's top-down structure (facts first, then prior turns, then the new ask).
     const personalization = deps.personalization ? await deps.personalization() : ''
-    const contextBlocks = [personalization, history].filter(
+    // Read here, with no await before the send, so a switch-off (also one between two
+    // tries of the same message) is honoured. Noting it lets the switch-off reset
+    // this session later (kernel.forgetSharedScreenData).
+    const screenContext = (deps.isScreenSharingEnabled ?? isScreenSharingEnabled)()
+      ? (args.screenContext ?? '')
+      : ''
+    if (screenContext) kernel.noteScreenDataShared(session.agentSessionId)
+    const contextBlocks = [personalization, history, screenContext].filter(
       (block): block is string => typeof block === 'string' && block.length > 0
     )
     const promptWithContext = contextBlocks.length

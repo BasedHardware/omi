@@ -283,7 +283,7 @@ export function RewindTab(): React.JSX.Element {
         icon={Brain}
         dot={screenSynth?.enabled ? 'on' : 'off'}
         title="Screen activity → memories"
-        subtitle="Turns on-screen text into memories. Sends the text and window titles to Omi and its AI providers, with common private details removed from the text. Skips private windows. Off by default."
+        subtitle="Turns on-screen text into memories. Sends the text and window titles to Omi and its AI providers, with common private details removed from the text. Skips private windows. Needs a paid plan. Off by default."
         keywords="synthesis screen memories gemini"
         control={
           <Toggle
@@ -354,7 +354,6 @@ export function RewindTab(): React.JSX.Element {
             <button onClick={() => window.omi.insightTest()} className="btn-ghost self-start">
               Send a test notification
             </button>
-
           </div>
         )}
       </SettingRow>

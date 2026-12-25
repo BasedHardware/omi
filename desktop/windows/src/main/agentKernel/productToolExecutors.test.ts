@@ -7,6 +7,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import type { ActionItemRecord, RewindFrame } from '../../shared/types'
 import type { TaskSearchResult } from '../assistants/tasks/toolBackends'
+import type { ScreenWordSearchOptions } from '../ipc/screenWordSearch'
 import {
   createSemanticSearchExecutor,
   createSearchTasksExecutor,
@@ -17,6 +18,7 @@ import {
   createDeleteTaskExecutor,
   parseTaskToolId
 } from './productToolExecutors'
+import { productManifestEntry } from './omiToolManifest'
 import { defaultProductToolExecutors, WINDOWS_SERVICEABLE_PRODUCT_TOOLS } from './toolRelayBridge'
 
 const ctx = (signal?: AbortSignal) => ({
@@ -128,6 +130,27 @@ describe('semantic_search', () => {
     const recent = createSemanticSearchExecutor(deps())
     expect(await recent({ query: 'x', app_filter: 'safari' }, ctx())).toContain('Found 1')
     expect(await recent({ query: 'x', app_filter: 'word' }, ctx())).toContain('No matching')
+  })
+
+  it('hands the date and the app to the search, so they apply before its limit', async () => {
+    const wordSearch = vi.fn(async (_query: string, _options: ScreenWordSearchOptions) => [
+      invoice()
+    ])
+    const now = Date.now()
+    await createSemanticSearchExecutor(deps({ wordSearch }))(
+      { query: 'invoice total', days: 3, app_filter: 'Safari', limit: 5 },
+      ctx()
+    )
+    const [query, options] = wordSearch.mock.calls[0]
+    expect(query).toBe('invoice total')
+    expect(options).toMatchObject({ app: 'Safari', limit: 5 })
+    expect(Math.abs(options.since - (now - 3 * 24 * 60 * 60 * 1000))).toBeLessThan(5000)
+  })
+
+  it('does not promise the model a search by meaning', () => {
+    const entry = JSON.stringify(productManifestEntry('semantic_search'))
+    expect(entry).toMatch(/word search/i)
+    expect(entry).not.toMatch(/vector|similarity|fuzzy|by meaning/i)
   })
 
   it('short-circuits to the empty message when the signal is already aborted', async () => {

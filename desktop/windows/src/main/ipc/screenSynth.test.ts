@@ -7,7 +7,8 @@ const h = vi.hoisted(() => ({
   getState: vi.fn(),
   updateState: vi.fn(),
   advanceWatermark: vi.fn(),
-  recordRun: vi.fn()
+  recordRun: vi.fn(),
+  refused: vi.fn(async () => false)
 }))
 
 vi.mock('electron', () => ({ ipcMain: { handle: h.handle } }))
@@ -18,6 +19,8 @@ vi.mock('../screenSynth/state', () => ({
   advanceWatermark: h.advanceWatermark,
   recordRun: h.recordRun
 }))
+
+vi.mock('../assistants/core/screenAiPlan', () => ({ screenAiRefusedByPlan: h.refused }))
 
 import {
   buildSpatialOcrText,
@@ -128,7 +131,7 @@ describe('spatial OCR synthesis', () => {
   })
 
   it('uses the indexed private query and keeps duplicate tail timestamps as blank markers', async () => {
-    h.getState.mockReturnValue({ watermarkTs: 40 })
+    h.getState.mockReturnValue({ enabled: true, watermarkTs: 40 })
     const first = frame({ ts: 41 })
     const nearDuplicate = frame({
       ts: 42,
@@ -184,5 +187,43 @@ describe('spatial OCR synthesis', () => {
     )
     const shifted = 'ab'.repeat(50)
     expect(isNearDuplicateScreenText(shifted, `${shifted.slice(1)}${shifted[0]}`)).toBe(true)
+  })
+})
+
+describe('screenSynth:framesSince and the plan', () => {
+  const framesSince = async (): Promise<unknown[]> => {
+    registerScreenSynthHandlers()
+    return h.handle.mock.calls
+      .filter(([name]) => name === 'screenSynth:framesSince')
+      .at(-1)![1]()
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    h.getState.mockReturnValue({ enabled: true, watermarkTs: 7 })
+    h.listFrames.mockReturnValue([frame()])
+  })
+
+  it('hands out no screen text on a plan the server refuses, so nothing is uploaded', async () => {
+    h.refused.mockResolvedValue(true)
+    expect(await framesSince()).toEqual([])
+    expect(await framesSince()).toEqual([])
+    expect(h.listFrames).not.toHaveBeenCalled()
+  })
+
+  it('works again after a purchase, with no restart and nothing skipped', async () => {
+    h.refused.mockResolvedValueOnce(true).mockResolvedValue(false)
+    expect(await framesSince()).toEqual([])
+    expect(h.advanceWatermark).not.toHaveBeenCalled()
+    expect(await framesSince()).toHaveLength(1)
+    expect(h.listFrames).toHaveBeenCalledWith(8, expect.any(Number))
+  })
+
+  it('hands out nothing when it is turned off while the plan is being checked', async () => {
+    h.refused.mockImplementation(async () => {
+      h.getState.mockReturnValue({ enabled: false, watermarkTs: 7 })
+      return false
+    })
+    expect(await framesSince()).toEqual([])
   })
 })

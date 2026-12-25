@@ -23,7 +23,10 @@ vi.mock('../lib/firebase', () => ({
 }))
 vi.mock('../lib/pageCache', () => ({ invalidateConversationsCache: vi.fn() }))
 vi.mock('../lib/localAgent', () => ({ gatherLocalContext: async () => '' }))
-vi.mock('../lib/screenContext', () => ({ readCurrentScreen: async () => '' }))
+vi.mock('../lib/screenContext', () => ({
+  readCurrentScreen: async () => '',
+  screenTextIfStillShared: async (text: string) => text
+}))
 vi.mock('../lib/actionPlanner', () => ({
   looksLikeAction: () => false,
   looksLikeRawPlan: () => false,

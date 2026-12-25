@@ -25,7 +25,11 @@ const fbAuth = vi.hoisted(
 vi.mock('../lib/firebase', () => ({ auth: fbAuth }))
 vi.mock('../lib/pageCache', () => ({ invalidateConversationsCache: vi.fn() }))
 vi.mock('../lib/localAgent', () => ({ gatherLocalContext: async () => '' }))
-vi.mock('../lib/screenContext', () => ({ readCurrentScreen: async () => '' }))
+const screen = vi.hoisted(() => ({ text: '' }))
+vi.mock('../lib/screenContext', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/screenContext')>()),
+  readCurrentScreen: async () => screen.text
+}))
 vi.mock('../lib/actionPlanner', () => ({
   looksLikeAction: () => false,
   looksLikeRawPlan: () => false,
@@ -523,6 +527,39 @@ describe('useChat — legacy_sse rate-limit (429) auto-retry', () => {
         engine: 'legacy_sse'
       })
     } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('leaves the screen text out of a retry made after screen sharing went off', async () => {
+    vi.useFakeTimers()
+    let sharing = true
+    screen.text = 'SCREEN_CTX'
+    ;(window.omi as { getChatScreenshotSharing: unknown }).getChatScreenshotSharing = async () =>
+      sharing
+    try {
+      const sent: string[] = []
+      global.fetch = vi.fn(async (_url: unknown, init?: { body?: unknown }) => {
+        sent.push(String(init?.body))
+        return { ok: false, status: 429 } as unknown as Response
+      }) as unknown as typeof fetch
+      const { result } = renderHook(() => useChat())
+      let p!: Promise<void>
+      await act(async () => {
+        p = result.current.send('hi')
+        await pumpUntilBusy(result)
+      })
+      sharing = false
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000)
+        await p
+      })
+      expect(sent.length).toBeGreaterThan(1)
+      expect(sent[0]).toContain('SCREEN_CTX')
+      expect(sent.slice(1).join()).not.toContain('SCREEN_CTX')
+      expect(JSON.parse(sent[1])).toEqual({ text: 'hi' })
+    } finally {
+      screen.text = ''
       vi.useRealTimers()
     }
   })

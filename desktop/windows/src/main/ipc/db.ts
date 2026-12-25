@@ -35,6 +35,8 @@ import {
   recordVoiceTurnFailureOn,
   type VoiceTurnOutboxDb
 } from './voiceTurnOutbox'
+import { screenWordSearch, type ScreenWordSearchOptions } from './screenWordSearch'
+import { selectWithoutScreenData } from './screenSqlSeal'
 import { bufferToVector } from './taskEmbeddingVector'
 import {
   TASK_TABLES_SCHEMA,
@@ -1512,6 +1514,19 @@ export function searchRewindFrames(query: string, limit = 500): RewindFrame[] {
   })
 }
 
+/** The `semantic_search` tool's word search: date and app before the limit, no word
+ *  required. The Rewind search box keeps `searchRewindFrames` above. */
+export function searchScreenWords(query: string, options: ScreenWordSearchOptions): RewindFrame[] {
+  return timed('searchScreenWords', () => {
+    const search = screenWordSearch(query, options)
+    return search
+      ? (get()
+          .prepare(search.sql)
+          .all(...search.params) as RewindFrame[])
+      : []
+  })
+}
+
 /** Total captured frames, all time. A COUNT(*) rather than a row fetch: the Hub's
  *  stat ribbon needs the number only, and listRewindFrames would drag full rows
  *  (OCR text included) across IPC just to take a length. */
@@ -1585,14 +1600,8 @@ export function rewindImagePathsBetween(fromMs: number, toMs: number): string[] 
 
 export function deleteRewindFramesOlderThan(cutoffTs: number): RewindFrame[] {
   const d = get()
-  const select = cachedStmt(
-    d,
-    `SELECT ${REWIND_COLUMNS} FROM rewind_frames WHERE ts < ?`
-  )
-  const del = cachedStmt(
-    d,
-    'DELETE FROM rewind_frames WHERE ts < ?'
-  )
+  const select = cachedStmt(d, `SELECT ${REWIND_COLUMNS} FROM rewind_frames WHERE ts < ?`)
+  const del = cachedStmt(d, 'DELETE FROM rewind_frames WHERE ts < ?')
   const pruneOlderThan = d.transaction((cutoff: number) => {
     const doomed = select.all(cutoff) as RewindFrame[]
     del.run(cutoff)
@@ -1732,6 +1741,13 @@ export function runReadonlySelect(sql: string): { columns: string[]; rows: unkno
   const columns = stmt.columns().map((c) => c.name)
   const rows = stmt.raw().all() as unknown[][]
   return { columns, rows }
+}
+
+/** The chat agent's SELECT while "Screen Sharing in Chat" is off: it runs over a copy
+ *  that holds no screen data, never over omi.db itself. */
+export function runSelectWithoutScreenData(sql: string): { columns: string[]; rows: unknown[][] } {
+  get() // creates the file and finishes any recovery before it is copied from
+  return selectWithoutScreenData(new Database(':memory:'), dbFilePath(), sql)
 }
 
 /** Escape LIKE metacharacters so a denylist term matches literally under an

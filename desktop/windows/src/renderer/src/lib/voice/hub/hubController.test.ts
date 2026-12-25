@@ -432,6 +432,34 @@ describe('HubController — requestSessionRefresh (A7c wake / zombie-session ref
     expect(h.controller.isWarm()).toBe(true)
   })
 
+  it('switch-off mid-turn: a barge-in gets a new session, not the one that saw the screen', async () => {
+    const h = harness()
+    await warmed(h)
+    const stale = h.getSession()
+    h.controller.beginTurn(t1)
+    h.controller.sendToolResult('c1', 'capture_screen', 'bank page')
+    h.controller.requestSessionRefresh('screen_sharing_off')
+
+    h.controller.beginTurn(t2, { interrupting: true }) // t1 never terminated
+    h.controller.appendAudio(t2, frame(7))
+    expect(stale.toreDown).toBe(1)
+    expect(stale.begun).toHaveLength(1)
+    expect(stale.appended).toEqual([])
+
+    await tick()
+    const fresh = h.getSession()
+    expect(fresh).not.toBe(stale)
+    fresh.connect()
+    expect(fresh.begun).toEqual([{ interrupting: false }])
+    expect(fresh.appended).toEqual([frame(7)]) // the new turn loses no audio
+    expect(fresh.toolResults).toEqual([])
+
+    // Applied once: the turn's end does not rebuild again.
+    h.controller.voiceTurnDidTerminate(t2)
+    await tick()
+    expect(h.createSession).toHaveBeenCalledTimes(2)
+  })
+
   it('no warm session: is a no-op — wake never force-warms a disabled / signed-out hub', () => {
     const h = harness()
     // Never warmed (kill-switch off / signed out) → no session to refresh.

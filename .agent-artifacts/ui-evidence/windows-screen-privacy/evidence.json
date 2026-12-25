@@ -56,6 +56,13 @@
       "description": "Setup, screen step",
       "captured_by": "agent",
       "source": "playwright-e2e"
+    },
+    {
+      "file": "009-desktop-windows-notifications-memories.png",
+      "platform": "desktop-windows",
+      "description": "Settings, Notifications, Extract memories from your screen",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
     }
   ]
 }

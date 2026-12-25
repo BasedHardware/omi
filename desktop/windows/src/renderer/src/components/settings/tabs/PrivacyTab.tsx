@@ -60,7 +60,7 @@ export function PrivacyTab(): React.JSX.Element {
         icon={Activity}
         dot={usage?.enabled ? 'on' : 'off'}
         title="App-usage tracking"
-        subtitle="Records which apps you use on this PC (names only, not window titles) to improve memories. App names can be sent to Omi when you chat."
+        subtitle="Records which apps you use on this PC (names only, not window titles) to improve memories. App names can be sent to Omi when you chat and in the background."
         keywords="usage foreground app tracking privacy"
         control={
           <Toggle

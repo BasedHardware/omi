@@ -170,8 +170,15 @@ export class FocusAssistant implements ProactiveAssistant {
     // before the write, so a verdict formed under this session is discarded (not
     // written into the next user's data) if the user signs out mid-analysis.
     const sessionEpoch = getSessionEpoch()
+    // Read the settings again right before the upload: the plan check can take
+    // seconds, and the user may have turned this off meanwhile.
+    const maySend = (): boolean =>
+      getSessionEpoch() === sessionEpoch &&
+      this.isEnabled() &&
+      getAppSettings().screenAnalysisEnabled &&
+      !this.isExcludedApp(frame)
     if (await screenAiRefusedByPlan()) return
-    if (getSessionEpoch() !== sessionEpoch) return
+    if (!maySend()) return
 
     const imageBase64 = await readFrameImageBase64(frame)
     if (!imageBase64) {
@@ -184,6 +191,7 @@ export class FocusAssistant implements ProactiveAssistant {
     try {
       const context = await loadFocusContext(new Date())
       const prompt = buildFocusPrompt(context, this.history)
+      if (!maySend()) return
       analysis = await analyzeScreenshot(session, getFocusSystemPrompt(), prompt, imageBase64)
       // A real answer clears the error backoff.
       this.consecutiveErrors = 0

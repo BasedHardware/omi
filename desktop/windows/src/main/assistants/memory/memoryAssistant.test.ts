@@ -12,7 +12,8 @@ const h = vi.hoisted(() => ({
     memoryEnabled: true,
     memoryExtractionIntervalMin: 30,
     memoryMinConfidence: 0.7,
-    memoryExcludedApps: [] as string[]
+    memoryExcludedApps: [] as string[],
+    screenAnalysisEnabled: true
   },
   notificationsActive: vi.fn(() => true),
   readFrameImageBase64: vi.fn(async (): Promise<string | null> => 'BASE64'),
@@ -76,6 +77,7 @@ beforeEach(() => {
   h.settings.memoryExtractionIntervalMin = 30
   h.settings.memoryMinConfidence = 0.7
   h.settings.memoryExcludedApps = []
+  h.settings.screenAnalysisEnabled = true
   vi.clearAllMocks()
   h.notificationsActive.mockReturnValue(true)
   h.readFrameImageBase64.mockResolvedValue('BASE64')
@@ -91,6 +93,30 @@ describe('a plan the server refuses', () => {
     h.refused.mockResolvedValueOnce(true)
     await new MemoryAssistant().analyze(frame())
     expect(h.readFrameImageBase64).not.toHaveBeenCalled()
+    expect(h.extractMemory).not.toHaveBeenCalled()
+  })
+})
+
+describe('turned off while the plan is being checked', () => {
+  it.each([
+    ['Memory', () => (h.settings.memoryEnabled = false)],
+    ['Screen Analysis', () => (h.settings.screenAnalysisEnabled = false)],
+    ['an app exclusion', () => (h.settings.memoryExcludedApps = ['Slack'])]
+  ])('%s: sends no picture', async (_name, turnOff) => {
+    h.refused.mockImplementationOnce(async () => {
+      turnOff()
+      return false
+    })
+    await new MemoryAssistant().analyze(frame())
+    expect(h.extractMemory).not.toHaveBeenCalled()
+  })
+
+  it('sends no picture when it is turned off while the picture is being read', async () => {
+    h.readFrameImageBase64.mockImplementationOnce(async () => {
+      h.settings.memoryEnabled = false
+      return 'BASE64'
+    })
+    await new MemoryAssistant().analyze(frame())
     expect(h.extractMemory).not.toHaveBeenCalled()
   })
 })

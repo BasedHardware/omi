@@ -10,7 +10,8 @@ vi.mock('../appSettings', () => ({
 
 import { createExecuteSqlExecutor, createGetDailyRecapExecutor } from './productToolExecutors'
 import { requireScreenSharing } from './screenSharingPolicy'
-import { defaultProductToolExecutors } from './toolRelayBridge'
+import { defaultProductToolExecutors, executeHostTool } from './toolRelayBridge'
+import type { AgentRuntimeKernel } from './kernel'
 import type { FocusSessionRecord, InsightRecord } from '../../shared/types'
 
 const ctx = { sessionId: 's1', adapterId: 'pi-mono', signal: new AbortController().signal }
@@ -33,54 +34,17 @@ describe('sharing off', () => {
     }
   )
 
-  describe('execute_sql', () => {
-    const run = (query: string, columns = ['n'], rows: unknown[][] = [[1]]) => {
-      const runQuery = vi.fn(() => ({ columns, rows }))
-      return { runQuery, out: createExecuteSqlExecutor({ runQuery })({ query }, ctx) }
-    }
-
-    it.each([
-      'SELECT ocr_text FROM rewind_frames',
-      'SELECT * FROM main.rewind_frames',
-      "SELECT rowid FROM rewind_frames_fts WHERE rewind_frames_fts MATCH 'bank'",
-      'WITH t AS (SELECT app FROM rewind_frames) SELECT * FROM t',
-      'SELECT a.id FROM action_items a JOIN rewind_frames f ON f.id = a.screenshot_id',
-      'SELECT headline FROM insights',
-      'SELECT description FROM focus_sessions',
-      'SELECT window_title AS t FROM action_items',
-      'SELECT "context_summary" FROM memories'
-    ])('refuses screen data: %s', async (query) => {
-      const { runQuery, out } = run(query)
-      expect(denial(await out)).toMatchObject({ tool: 'execute_sql' })
-      expect(runQuery).not.toHaveBeenCalled()
-    })
-
-    it.each([
-      'SELECT description FROM action_items',
-      'SELECT content FROM memories',
-      'SELECT title FROM local_conversation',
-      'SELECT exe_name, total_seconds FROM app_usage'
-    ])('still answers: %s', async (query) => {
-      const { runQuery, out } = run(query)
-      expect(await out).toContain('1 row(s)')
-      expect(runQuery).toHaveBeenCalledTimes(1)
-    })
-
-    it('drops the screen columns from SELECT *', async () => {
-      const { out } = run(
-        'SELECT * FROM action_items',
-        ['id', 'description', 'window_title', 'context_summary'],
-        [[1, 'Send the deck', 'Bank statement', 'Reading a bank page']]
-      )
-      expect(await out).toContain('Send the deck')
-      expect(await out).not.toMatch(/bank/i)
-    })
-
-    it('keeps the normal errors for queries that were never allowed', async () => {
-      expect(await run('SELECT * FROM app_meta').out).toContain('not queryable')
-      expect(await run('DELETE FROM memories').out).toContain('read-only')
-      expect(await run('').out).toBe('Error: query is required')
-    })
+  // What the copy holds and leaves out is proven on real SQLite in screenSqlSeal.test.ts.
+  it('execute_sql never runs a query on the real database', async () => {
+    const runQuery = vi.fn(() => ({ columns: ['n'], rows: [[1]] }))
+    const runWithoutScreen = vi.fn(() => ({ columns: ['n'], rows: [[2]] }))
+    const exec = createExecuteSqlExecutor({ runQuery, runWithoutScreen })
+    expect(await exec({ query: 'SELECT content AS n FROM memories' }, ctx)).toContain('1 row(s)')
+    expect(await exec({ query: 'SELECT * FROM app_meta' }, ctx)).toContain('not queryable')
+    expect(await exec({ query: 'DELETE FROM memories' }, ctx)).toContain('read-only')
+    expect(await exec({ query: '' }, ctx)).toBe('Error: query is required')
+    expect(runQuery).not.toHaveBeenCalled()
+    expect(runWithoutScreen).toHaveBeenCalledTimes(1)
   })
 
   it('get_daily_recap leaves out what came off the screen and says so', async () => {
@@ -131,5 +95,52 @@ describe('sharing on', () => {
       ctx
     )
     expect(out).toContain('Docs')
+  })
+})
+
+describe('what a session was given from the screen', () => {
+  const dispatch = async (
+    tool: string,
+    answer: () => Promise<string>
+  ): Promise<[string, unknown[]]> => {
+    const noteScreenDataShared = vi.fn()
+    const out = await executeHostTool(
+      tool,
+      {},
+      {
+        kernel: { noteScreenDataShared } as unknown as AgentRuntimeKernel,
+        sessionId: 's1',
+        adapterId: 'pi-mono',
+        productExecutors: new Map([[tool, answer]])
+      }
+    )
+    return [out, noteScreenDataShared.mock.calls]
+  }
+
+  it.each([
+    'capture_screen',
+    'semantic_search',
+    'get_work_context',
+    'get_daily_recap',
+    'execute_sql'
+  ])(
+    'notes the session after %s answered, and holds the answer back if the switch went off meanwhile',
+    async (tool) => {
+      h.sharing = true
+      expect(await dispatch(tool, async () => 'bank page')).toEqual(['bank page', [['s1']]])
+      const [out, noted] = await dispatch(tool, async () => {
+        h.sharing = false
+        return 'bank page'
+      })
+      expect(denial(out)).toMatchObject({ tool, code: 'disabled_by_user_setting' })
+      expect(noted).toEqual([])
+    }
+  )
+
+  it('does not note other tools, or an answer given while the switch was off', async () => {
+    h.sharing = true
+    expect(await dispatch('get_memories', async () => 'tea')).toEqual(['tea', []])
+    h.sharing = false
+    expect(await dispatch('execute_sql', async () => 'tea')).toEqual(['tea', []])
   })
 })

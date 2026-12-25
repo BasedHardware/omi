@@ -7,10 +7,27 @@
 // persisted flag, returning the sanitized value so the renderer stays in sync with
 // what was actually stored.
 
-import { ipcMain } from 'electron'
-import { getAppSettings, setAppSettings } from '../appSettings'
+import { BrowserWindow, ipcMain } from 'electron'
+import { getAgentRuntimeKernel } from '../agentKernel/controlPlane'
+import { getAppSettings, onAppSettingsChanged, setAppSettings } from '../appSettings'
+
+/** Switched off: chats, agents and the voice call drop what they already read off the
+ *  screen. Whoever writes the setting, this runs. */
+function forgetScreenDataOnSwitchOff(): void {
+  let wasSharing = getAppSettings().chatScreenshotSharingEnabled
+  onAppSettingsChanged(({ chatScreenshotSharingEnabled: sharing }) => {
+    const switchedOff = wasSharing && !sharing
+    wasSharing = sharing
+    if (!switchedOff) return
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.webContents.send('chat:screenSharingOff')
+    }
+    getAgentRuntimeKernel().forgetSharedScreenData()
+  })
+}
 
 export function registerChatPrivacyHandlers(): void {
+  forgetScreenDataOnSwitchOff()
   ipcMain.handle(
     'chat:getScreenshotSharing',
     async () => getAppSettings().chatScreenshotSharingEnabled

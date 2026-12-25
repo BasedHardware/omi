@@ -19,7 +19,7 @@ const REFUSED_TTL_MS = 5 * 60_000
 const ALLOWED_TTL_MS = 30 * 60_000
 const RETRY_MS = 60_000
 /** How long a "refused" answer still counts while the plan cannot be re-read. */
-const REFUSED_MAX_AGE_MS = 60 * 60_000
+const REFUSED_MAX_AGE_MS = 10 * 60_000
 
 type Answer = { account: string; refused: boolean; readAt: number; checkAgainAt: number }
 

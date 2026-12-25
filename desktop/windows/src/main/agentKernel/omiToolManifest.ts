@@ -258,7 +258,7 @@ const swiftToolSurfacePatches: Record<string, OmiToolSurfacePatch> = {
         'Use for personal facts, app usage stats, time queries, task lookups, conversations, memories, aggregations, and anything structured.',
         'Supports FTS5 MATCH queries for keyword search; see the schema footer for FTS tables and patterns.',
         'SELECT queries auto-limit to 200 rows. UPDATE/DELETE require WHERE. DROP/ALTER/CREATE are blocked.',
-        'Prefer semantic_search for fuzzy screen-history questions and backend task tools for creating/updating tasks.'
+        'Prefer semantic_search for finding what was on the screen and backend task tools for creating/updating tasks.'
       ]
     )
   },
@@ -266,16 +266,16 @@ const swiftToolSurfacePatches: Record<string, OmiToolSurfacePatch> = {
     surfaces: ['desktop_chat', 'realtime_voice'],
     capabilityDoc: doc(
       'Semantic Search',
-      "Vector similarity search on the user's screen history.",
+      "Word search on the user's screen history: finds screens whose text has any of the words, best matches first.",
       [
-        'Use for fuzzy/conceptual questions about what the user saw, read, or worked on where exact SQL keywords will not work.',
-        'Examples: "reading about machine learning", "working on design mockups".',
+        'Use for questions about what the user saw, read, or worked on. It matches words, not meaning: pass the words likely to be on the screen, and try other words when nothing is found.',
+        'Examples: "machine learning training", "figma mockup".',
         'Parameters: query (required), days (default 7), app_filter (optional).'
       ]
     ),
     aliasCapabilityDocs: {
       search_screen_history: {
-        ...doc('Search Screen History', "Search the user's on-screen history by meaning.", [
+        ...doc('Search Screen History', "Search the words in the user's on-screen history.", [
           'Use for what the user saw, read, or worked on. Speak a short summary of the result.'
         ]),
         surfaces: ['realtime_voice']
@@ -283,7 +283,7 @@ const swiftToolSurfacePatches: Record<string, OmiToolSurfacePatch> = {
     },
     voice: {
       realtimeDescription:
-        "Search the user's on-screen history — what they saw, read, or worked on — by meaning. Use for 'when was I looking at X', 'find where I read about Y', 'what was I doing in app Z'. Returns matching moments with the app and context. Fast synchronous read. Speak the result."
+        "Search the user's on-screen history — what they saw, read, or worked on — by the words on the screen. Use for 'when was I looking at X', 'find where I read about Y', 'what was I doing in app Z'. Returns matching moments with the app and context. Fast synchronous read. Speak the result."
     }
   },
   get_daily_recap: {
@@ -669,7 +669,7 @@ const swiftToolSurfacePatches: Record<string, OmiToolSurfacePatch> = {
         ['x', 'y']
       )
     }
-  },
+  }
 }
 
 const swiftToolManifestDrafts: OmiToolManifestEntryDraft[] = [
@@ -681,7 +681,7 @@ const swiftToolManifestDrafts: OmiToolManifestEntryDraft[] = [
     promptSnippet: "execute_sql - Query the user's local omi.db SQLite database (SELECT only)",
     promptGuidelines: [
       'Use execute_sql for quantitative queries (counts, sums, date ranges, aggregations).',
-      'Use semantic_search instead for fuzzy or conceptual queries about screen content.'
+      'Use semantic_search instead to find what was on the screen.'
     ],
     latency: 'fast local',
     inputSchema: schema({ query: { type: 'string', description: 'SQL query to execute' } }, [
@@ -701,15 +701,16 @@ const swiftToolManifestDrafts: OmiToolManifestEntryDraft[] = [
     name: 'semantic_search',
     label: 'Semantic Search',
     description:
-      "Vector similarity search on the user's screen history. Use for fuzzy/conceptual queries about what the user saw on their computer.",
-    promptSnippet: 'semantic_search - Search screen history by meaning',
+      "Word search on the user's screen history. Finds screens whose text has any of the words, best matches first, within the last `days` and the given app. Use for what the user saw on their computer.",
+    promptSnippet: 'semantic_search - Search the words in the screen history',
     promptGuidelines: [
-      "Prefer semantic_search over execute_sql when the user asks about something they 'saw' or worked on."
+      "Prefer semantic_search over execute_sql when the user asks about something they 'saw' or worked on.",
+      'semantic_search matches words, not meaning: pass the words likely to be on the screen, and try other words when nothing is found.'
     ],
     latency: 'fast local',
     inputSchema: schema(
       {
-        query: { type: 'string', description: 'Natural language search query' },
+        query: { type: 'string', description: 'Words likely to be on the screen' },
         days: { type: 'number', description: 'Days to search back (default 7)' },
         app_filter: { type: 'string', description: 'Filter to a specific app' }
       },
@@ -1453,7 +1454,7 @@ const swiftToolManifestDrafts: OmiToolManifestEntryDraft[] = [
       'Requires local Rewind database; raw screenshot pixels still require separate approval.'
     ],
     adapters: piLocalApiAndScreenContextStdio()
-  },
+  }
 ]
 
 export const swiftToolManifest: OmiToolManifestEntry[] = finalizeManifestEntries(

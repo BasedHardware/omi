@@ -42,7 +42,13 @@ import {
   type MaterializedAgentCard
 } from './agentThreadCards'
 import { getVoiceSeedContext, getVoiceSeedSnapshot } from './turnContext'
-import { boundedLimit, parseJsonObject, placeholders, sessionFromRow } from './kernelSupport'
+import {
+  TERMINAL_STATUSES,
+  boundedLimit,
+  parseJsonObject,
+  placeholders,
+  sessionFromRow
+} from './kernelSupport'
 import type { AgentRun, AgentSession, ConversationTurn } from './types'
 import type {
   InvalidateBindingsInput,
@@ -52,6 +58,9 @@ import type {
   StaleProcessLocalBindingsInput,
   StaleProcessLocalBindingsResult
 } from './kernelTypes'
+
+const SCREEN_DATA_SHARED = 'session.screen_shared'
+const SCREEN_DATA_FORGOTTEN = 'session.screen_forgotten'
 
 export class KernelSessions extends KernelArtifacts {
   /**
@@ -415,6 +424,84 @@ export class KernelSessions extends KernelArtifacts {
     })
 
     return { sessionId: session?.sessionId, invalidatedBindingIds }
+  }
+
+  /** A session's model was given something from the screen (screen text with a chat
+   *  message, or the answer of a screen tool). Kept in the event log because native
+   *  agent sessions outlive the app. */
+  noteScreenDataShared(sessionId: string): void {
+    if (this.sessionsHoldingScreenData(sessionId).length > 0) return
+    if (this.store.allRows('SELECT 1 FROM sessions WHERE session_id = ?', [sessionId]).length === 0)
+      return
+    this.appendEvent({
+      sessionId,
+      runId: null,
+      attemptId: null,
+      type: SCREEN_DATA_SHARED,
+      payload: {}
+    })
+  }
+
+  /**
+   * "Screen Sharing in Chat" was switched off. Every session whose model saw screen data
+   * loses its live or resumable model session, and an answer still being written stops,
+   * so nothing already read goes out again. The transcript is untouched: the next message
+   * opens a new model session that starts from it.
+   */
+  forgetSharedScreenData(): void {
+    for (const sessionId of this.sessionsHoldingScreenData()) {
+      const active = this.store.allRows(
+        'SELECT binding_id FROM adapter_bindings WHERE session_id = ? AND status = ?',
+        [sessionId, 'active']
+      )
+      const now = Date.now()
+      this.withTransaction(() => {
+        for (const { binding_id } of active) {
+          this.updateBinding(String(binding_id), {
+            status: 'invalid',
+            invalidatedAtMs: now,
+            updatedAtMs: now
+          })
+        }
+        this.appendEvent({
+          sessionId,
+          runId: null,
+          attemptId: null,
+          type: SCREEN_DATA_FORGOTTEN,
+          payload: { invalidatedBindings: active.length }
+        })
+      })
+      const running = this.store.allRows(
+        `SELECT run_id FROM runs
+         WHERE session_id = ? AND status NOT IN (${placeholders(TERMINAL_STATUSES.length)})`,
+        [sessionId, ...TERMINAL_STATUSES]
+      )
+      for (const { run_id } of running) {
+        this.cancelRun(String(run_id)).catch((error) =>
+          console.error('[kernel] could not stop a run that holds screen data:', error)
+        )
+      }
+    }
+  }
+
+  /** Sessions given screen data since they last forgot it. */
+  private sessionsHoldingScreenData(sessionId?: string): string[] {
+    return this.store
+      .allRows(
+        `SELECT session_id FROM events
+         WHERE type IN (?, ?) ${sessionId ? 'AND session_id = ?' : ''}
+         GROUP BY session_id
+         HAVING MAX(CASE WHEN type = ? THEN event_seq ELSE 0 END) >
+                MAX(CASE WHEN type = ? THEN event_seq ELSE 0 END)`,
+        [
+          SCREEN_DATA_SHARED,
+          SCREEN_DATA_FORGOTTEN,
+          ...(sessionId ? [sessionId] : []),
+          SCREEN_DATA_SHARED,
+          SCREEN_DATA_FORGOTTEN
+        ]
+      )
+      .map((row) => String(row.session_id))
   }
 
   staleProcessLocalBindings(

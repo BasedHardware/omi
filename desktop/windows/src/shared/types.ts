@@ -847,6 +847,8 @@ export type OmiBridgeApi = {
    *  model-invoked capture_screen tool. Returns the stored value. */
   getChatScreenshotSharing: () => Promise<boolean>
   setChatScreenshotSharing: (enabled: boolean) => Promise<boolean>
+  /** Fires when "Screen Sharing in Chat" goes from on to off. Returns unsubscribe. */
+  onScreenSharingOff: (cb: () => void) => () => void
   /** Open a Stripe Checkout URL in a modal in-app window; resolves when the flow
    *  completes ('success'/'cancel' at the backend redirect) or the user closes it
    *  ('closed'). Only displays Stripe's hosted page — completes no payment. */
@@ -1559,9 +1561,12 @@ export type MainChatSendArgs = {
    *  the kernel run's requestId. Lets the renderer match a streaming turn to its
    *  send before the run's server-assigned runId arrives. */
   requestId: string
-  /** The already-context-prepended user prompt. PR-E2 assembles OCR/history
-   *  context; the main-chat door forwards this string to the adapter verbatim. */
+  /** The already-context-prepended user prompt. The main-chat door forwards this
+   *  string to the adapter verbatim. */
   prompt: string
+  /** Text read off the screen for this message. Separate from `prompt` because the
+   *  door puts it in only if "Screen Sharing in Chat" is still on when it sends. */
+  screenContext?: string
   /** The raw user message, BEFORE any OCR/context prepend. The main-chat door
    *  records THIS (not `prompt`) as the user turn on the kernel transcript, so the
    *  stored transcript stays clean of the contexted prompt while the adapter still

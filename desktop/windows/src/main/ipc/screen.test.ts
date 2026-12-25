@@ -49,8 +49,6 @@ vi.mock('../rewind/captureService', () => ({
 import { registerScreenHandlers } from './screen'
 
 const read = (): Promise<string> => state.handlers.get('screen:readNow')!()
-const screenshots = (): number =>
-  getSources.mock.calls.filter(([o]) => o.types.includes('screen')).length
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -104,30 +102,17 @@ describe('screen:readNow', () => {
   })
 })
 
-describe('the one-off screenshot, when Rewind has no frame', () => {
-  beforeEach(() => state.latestFrame.mockReturnValue(null))
-
-  it('is taken when nothing private is open', async () => {
-    await expect(read()).resolves.toBe('screen text')
-    expect(screenshots()).toBe(1)
-  })
-
-  it.each([
-    ['a login page is in front', () => (state.front.title = 'Log in to Example')],
-    ['an excluded app is in front', () => (state.front.app = '1Password')],
-    ['the user came to Omi from an excluded app', () => (state.previousExe = 'C:\\x\\signal.exe')],
-    ['a private window is open behind Omi', () => state.windows.push('Example - InPrivate')],
-    ['an excluded app is open behind Omi', () => state.windows.push('1Password')]
-  ])('is not taken when %s', async (_name, arrange) => {
-    arrange()
+describe('when Rewind has no frame', () => {
+  it('takes no screenshot for an ordinary message or for dictation', async () => {
+    state.latestFrame.mockReturnValue(null)
     await expect(read()).resolves.toBe('')
-    expect(screenshots()).toBe(0)
+    expect(getSources).not.toHaveBeenCalled()
     expect(state.ocr).not.toHaveBeenCalled()
   })
 
-  it('is not taken when the open windows cannot be listed', async () => {
-    getSources.mockRejectedValue(new Error('no portal'))
+  it('takes none when the stored picture cannot be read either', async () => {
+    state.readRewindFrame.mockRejectedValue(new Error('swept'))
     await expect(read()).resolves.toBe('')
-    expect(state.ocr).not.toHaveBeenCalled()
+    expect(getSources).not.toHaveBeenCalled()
   })
 })

@@ -12,6 +12,17 @@ const SCREEN_TIMEOUT_MS = 4000
 // prompt. The model only needs the gist of what's visible.
 const MAX_SCREEN_CHARS = 4000
 
+/** `screenText`, or '' when "Screen Sharing in Chat" went off since it was read. For a
+ *  send that waited (a retry after a rate limit). */
+export async function screenTextIfStillShared(screenText: string): Promise<string> {
+  if (!screenText) return ''
+  try {
+    return (await window.omi.getChatScreenshotSharing()) ? screenText : ''
+  } catch {
+    return ''
+  }
+}
+
 /**
  * Read the current screen's OCR text at send time and frame it as ambient context.
  * Attached to every message (the framing tells the model to ignore it unless the
