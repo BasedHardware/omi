@@ -57,6 +57,9 @@ func (s Snapshot) History(app, session string, limit, offset int) ([]Row, bool, 
 	if err != nil {
 		return nil, false, err
 	}
+	if err := s.dropDeleted(rows); err != nil {
+		return nil, false, err
+	}
 	for _, pair := range [][2]string{{"memories", "conversations"}, {"files", "files"}} {
 		if err := s.attach(rows, pair[0], pair[1]); err != nil {
 			return nil, false, err
@@ -126,6 +129,37 @@ func (s Snapshot) visible(q Query, limit, offset int) ([]Row, error) {
 		page, err = page.Next(q.Limit)
 	}
 	return nil, err
+}
+
+// dropDeleted removes conversation ids that have a deletion record from each message, so
+// neither the id nor the conversation is returned. Each distinct id is read once.
+func (s Snapshot) dropDeleted(rows []Row) error {
+	deleted := map[string]bool{}
+	for _, row := range rows {
+		ids := optional[[]any](row["memories_id"])
+		kept := make([]any, 0, len(ids))
+		for _, raw := range ids {
+			id, ok := raw.(string)
+			if ok && segment(id) {
+				gone, seen := deleted[id]
+				if !seen {
+					var err error
+					if gone, err = s.Get([]string{"deleted_conversations", id}, &Row{}); err != nil {
+						return err
+					}
+					deleted[id] = gone
+				}
+				if gone {
+					continue
+				}
+			}
+			kept = append(kept, raw)
+		}
+		if len(kept) != len(ids) {
+			row["memories_id"] = kept
+		}
+	}
+	return nil
 }
 
 func (s Snapshot) attach(rows []Row, key, collection string) error {

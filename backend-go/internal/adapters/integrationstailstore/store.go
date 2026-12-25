@@ -122,7 +122,7 @@ func window(collection, key string, start, end time.Time, projection ...string) 
 		{Field: key, Operator: ">=", Value: start}, {Field: key, Operator: "<=", Value: end}}}
 }
 
-// Coverage reads only the time bounds and discard flag.
+// Coverage reads only the time bounds and the discarded and deleted flags.
 func (s Store) Coverage(ctx context.Context, c apix.Call, start, end time.Time) ([]tail.Interval, error) {
 	root, err := docstore.Doc("users", c.Tenant())
 	if err != nil {
@@ -130,7 +130,7 @@ func (s Store) Coverage(ctx context.Context, c apix.Call, start, end time.Time) 
 	}
 	var out []tail.Interval
 	err = s.Docs.FencedRead(ctx, c, c.Tenant(), func(tx *docstore.Tx) error {
-		rows, e := tx.ScanChildren(root, window("conversations", "started_at", start, end, "started_at", "finished_at", "discarded"))
+		rows, e := tx.ScanChildren(root, window("conversations", "started_at", start, end, "started_at", "finished_at", "discarded", "deleted"))
 		if e != nil {
 			return e
 		}
@@ -138,7 +138,7 @@ func (s Store) Coverage(ctx context.Context, c apix.Call, start, end time.Time) 
 		for _, row := range rows {
 			a, aok := row.Fields["started_at"].(time.Time)
 			b, bok := row.Fields["finished_at"].(time.Time)
-			if aok && bok && b.After(a) && row.Fields["discarded"] != true {
+			if aok && bok && b.After(a) && row.Fields["discarded"] != true && row.Fields["deleted"] != true {
 				out = append(out, tail.Interval{Start: a, End: b})
 			}
 		}

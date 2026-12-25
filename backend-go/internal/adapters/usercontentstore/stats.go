@@ -25,7 +25,7 @@ func attachStats(tx docstore.TenantReadTx, people []record) error {
 	}
 	scan := docstore.GroupScan{
 		Collection: "conversations", Limit: 100, Orders: []docstore.ScanOrder{{Field: "created_at", Descending: true}}, DocumentIDDescending: true,
-		Fields: strings.Fields("discarded is_locked started_at created_at transcript_segments"),
+		Fields: strings.Fields("discarded deleted is_locked started_at created_at transcript_segments"),
 	}
 	for range 10 {
 		rows, err := tx.ScanChildren(nil, scan)
@@ -58,7 +58,7 @@ func attachStats(tx docstore.TenantReadTx, people []record) error {
 }
 
 func accumulateStats(conversation record, stats map[string]*personStats) {
-	if conversation["is_locked"] == true || conversation["discarded"] == true {
+	if conversation["is_locked"] == true || conversation["discarded"] == true || conversation["deleted"] == true {
 		return
 	}
 	segments, ok := conversation["transcript_segments"].([]any)
