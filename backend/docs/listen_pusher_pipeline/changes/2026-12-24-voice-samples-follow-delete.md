@@ -7,11 +7,22 @@ still names them. A sample still being cut is dropped by the deletion marker rea
 keeps the samples, and the merged row stores `merge_metadata.ancestor_conversation_ids` (at most 500) so that deleting
 it later also reaches conversations absorbed by earlier merges.
 
-The deletion marker must say it: `erases_voice_samples: True`. The delete route writes it for a cascade delete sent by
-an app in which only a tap deletes a conversation (`delete_was_tapped` in `utils/client_device.py`: iOS, Android, macOS,
-web). Every other delete, also from Windows and the developer API, leaves the field out and the samples stay. Later
-steps only read the field: the runner adds nothing, a retry never removes it, and an unreadable marker stops the delete
-before any sample is touched.
+The deletion marker must say it, in `erases_voice_samples`:
+
+| Value | Written by | Voice samples |
+| --- | --- | --- |
+| `True` | A cascade delete that a person started | Go with the conversation |
+| `False` | Any other delete, also from the developer API | Stay, until a person's delete of the same conversation |
+| absent | A merge, or a marker from before this change | Stay |
+
+A person started it if the app is one in which only a tap deletes a conversation (iOS, Android, macOS, web), or if the
+request says so with `X-Delete-Intent: person` (`delete_was_tapped` in `utils/client_device.py`). An app that also
+deletes by itself, such as Windows, sends this header only for a tap. Later steps only read the field: the runner adds
+nothing, a retry never turns `True` back, and an unreadable marker stops the delete before any sample is touched.
+
+A person's delete of a conversation whose row is already gone runs again if the marker says `False`. In every other
+case it answers `already_deleted`, as before. An upload that arrives for a conversation that a person had deleted loses
+its samples too, before its row goes.
 
 Under a legal hold the samples leave the person's visible fields when the delete is accepted, so nothing shows, plays or
 matches them, and the account export leaves them out. The person's row keeps them whole in `held_voice_samples` and no

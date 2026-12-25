@@ -194,7 +194,8 @@ def store(monkeypatch):
 def test_tombstone_contains_only_identity_and_point_lookup_is_owner_scoped(store):
     tombstones.record_deletion('u', 'c')
     row = store.rows['users/u/deleted_conversations/c']
-    assert set(row) == {'conversation_id', 'deleted_at', 'client_session_id', 'created_at', 'started_at'}
+    times = {'deleted_at', 'created_at', 'started_at'}
+    assert set(row) == {'conversation_id', 'client_session_id', 'erases_voice_samples', *times}
     assert row['started_at'] == 'original-start'
     assert row['client_session_id'] == 'session'
     assert tombstones.is_deleted('u', 'c')
@@ -208,12 +209,19 @@ def test_only_a_delete_that_a_person_started_covers_the_voice_samples_and_a_retr
     tombstones.record_deletion('u', 'c')
     marker = store.rows['users/u/deleted_conversations/c']
     first = dict(marker)
-    assert not tombstones.erases_voice_samples('u', 'c')
+    assert not tombstones.erases_voice_samples('u', 'c') and tombstones.left_voice_samples('u', 'c')
     tombstones.record_deletion('u', 'c', voice_samples_too=True)
     tombstones.record_deletion('u', 'c')
     assert marker == {**first, 'erases_voice_samples': True}
     assert tombstones.erases_voice_samples('u', 'c') and tombstones.erases_voice_samples('u', 'gone', 'c')
     assert not tombstones.erases_voice_samples('u', 'gone') and not tombstones.erases_voice_samples('other-user', 'c')
+    assert not tombstones.left_voice_samples('u', 'c') and not tombstones.left_voice_samples('u', 'gone')
+
+
+def test_the_marker_of_a_merged_source_says_nothing_about_voice_samples(store):
+    tombstones.record_deletion('u', 'c', voice_samples_too=None)
+    assert 'erases_voice_samples' not in store.rows['users/u/deleted_conversations/c']
+    assert not tombstones.left_voice_samples('u', 'c') and not tombstones.erases_voice_samples('u', 'c')
 
 
 def test_non_cascade_delete_purges_prompt_evidence_and_primary_audio_after_intent(store):

@@ -18,7 +18,8 @@ from database import live_privacy_lease
 from database.privacy_negative_cache import decide
 
 COLLECTION = 'deleted_conversations'
-# Only a delete that a person started writes this. Without it the voice samples taught from the conversation stay.
+# True only if a person started the delete. Without it the voice samples taught from the conversation stay. False says
+# that a delete left them, so a later tap can still take them. The marker of a merged source says nothing.
 ERASES_VOICE_SAMPLES = 'erases_voice_samples'
 
 
@@ -64,6 +65,12 @@ def erases_voice_samples(uid: str, *marker_ids: str) -> bool:
     return any((markers.document(i).get().to_dict() or {}).get(ERASES_VOICE_SAMPLES) is True for i in marker_ids)
 
 
+def left_voice_samples(uid: str, conversation_id: str) -> bool:
+    """Whether a delete that no person started has removed this conversation, and not a merge."""
+    marker = db.collection('users').document(uid).collection(COLLECTION).document(conversation_id)
+    return (marker.get().to_dict() or {}).get(ERASES_VOICE_SAMPLES) is False
+
+
 @contextmanager
 def defer_batch_purges(uid: str) -> Iterator[List[str]]:
     """Arm a durable purge obligation instead of running the purge inside ``record_deletion``.
@@ -97,13 +104,13 @@ def deletion_metadata(conversation_id: str, row: dict, now: datetime) -> dict:
     return marker
 
 
-def _tombstone_payload(conversation_id: str, row: dict, voice_samples_too: bool) -> dict:
+def _tombstone_payload(conversation_id: str, row: dict, voice_samples_too: Optional[bool]) -> dict:
     # Store identity only, never transcript, structured data, or calendar identity.
     external = row.get('external_data') or {}
     return {
         **deletion_metadata(conversation_id, row, datetime.now(timezone.utc)),
         'client_session_id': external.get('from_segments_client_session_id'),
-        **({ERASES_VOICE_SAMPLES: True} if voice_samples_too else {}),
+        **({} if voice_samples_too is None else {ERASES_VOICE_SAMPLES: voice_samples_too}),
     }
 
 
@@ -335,9 +342,12 @@ def _in_transaction(client: Any, body: Any) -> Any:
 
 @cache_writer('tombstone_negative_cache')
 def record_deletion(
-    uid: str, conversation_id: str, *, expected_exists: bool = False, voice_samples_too: bool = False
+    uid: str, conversation_id: str, *, expected_exists: bool = False, voice_samples_too: Optional[bool] = False
 ) -> None:
-    """Write the marker, or keep the one that is there. ``voice_samples_too`` as in ``accept_deletion``."""
+    """Write the marker, or keep the one that is there.
+
+    ``voice_samples_too`` as in ``accept_deletion``. None for a source of a merge, whose words and voices live on.
+    """
     from database.go_conversation_purge import GO_SESSION_BINDING, arm
     from database.session_audio_purge_jobs import covered_by_delete, schedule
 

@@ -2358,7 +2358,10 @@ def delete_conversation(
     except Exception as error:
         raise HTTPException(status_code=503, detail='Conversation storage deletion is busy, please retry') from error
     if deleted and observed_row is None:
-        return Response(status_code=204, headers={'X-Omi-Delete-Outcome': 'already_deleted'})
+        # Except when an app removed it by itself and now a person asks: that delete left the voice samples.
+        tapped = cascade and delete_was_tapped(http_request)
+        if not (tapped and conversation_tombstones.left_voice_samples(uid, conversation_id)):
+            return Response(status_code=204, headers={'X-Omi-Delete-Outcome': 'already_deleted'})
     if observed_row is not None and observed_row.get('sync_merged_into'):
         # Retained sync-bridge redirect: original audio belongs to the live survivor
         # (erased via sync_merged_from when the survivor is deleted). Never erase a

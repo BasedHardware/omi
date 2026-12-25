@@ -254,8 +254,9 @@ def _accept_behind_peer(cascade, conversation_id='c1'):
         return client.delete(f'/v1/conversations/{conversation_id}?cascade=true')
 
 
-def _delete_from(cascade, platform, query='?cascade=true'):
-    headers = {} if platform is None else {'X-App-Platform': platform}
+def _delete_from(cascade, platform, query='?cascade=true', intent=None):
+    headers = {'X-App-Platform': platform, 'X-Delete-Intent': intent}
+    headers = {name: value for name, value in headers.items() if value is not None}
     with TestClient(cascade.app) as client:
         assert client.delete(f'/v1/conversations/c1{query}', headers=headers).status_code == 204
 
@@ -279,14 +280,24 @@ def test_only_a_delete_that_a_person_tapped_says_the_voice_samples_go(
     if road == 'held':
         _hold(plane)
     _delete_from(cascade, platform, query)
-    assert _tombstone(plane, 'c1').get('erases_voice_samples') is (True if voices_too else None)
+    assert _tombstone(plane, 'c1')['erases_voice_samples'] is voices_too
+
+
+@pytest.mark.parametrize(
+    'query, intent, voices_too',
+    [('?cascade=true', 'person', True), ('?cascade=true', 'cleanup', False), ('?cascade=true', '', False)]
+    + [('', 'person', False)],
+)
+def test_an_app_that_also_deletes_by_itself_says_when_a_person_tapped(plane, cascade, query, intent, voices_too):
+    _delete_from(cascade, 'windows', query, intent)
+    assert _tombstone(plane, 'c1')['erases_voice_samples'] is voices_too
 
 
 def test_a_later_tap_adds_the_voice_samples_and_nothing_takes_them_back(plane, cascade):
     plane.docs[GATE_PATH] = _gate_doc()
     _delete_from(cascade, 'windows')
     first = dict(_tombstone(plane, 'c1'))
-    assert 'erases_voice_samples' not in first
+    assert first['erases_voice_samples'] is False
     _delete_from(cascade, 'ios')
     _delete_from(cascade, 'windows')
     assert _tombstone(plane, 'c1') == {**first, 'erases_voice_samples': True}
@@ -303,6 +314,36 @@ def test_a_later_tap_that_erases_at_once_adds_the_voice_samples_too(plane, casca
     plane.docs.pop(GATE_PATH)
     _delete_from(cascade, 'ios')
     assert cascade.erased == ['c1'] and _tombstone(plane, 'c1') == {**first, 'erases_voice_samples': True}
+
+
+@pytest.fixture
+def stored_rows(cascade, plane, monkeypatch):
+    read = lambda uid, cid, **_kwargs: plane.docs.get(_conversation_path(cid))  # noqa: E731
+    monkeypatch.setattr(conversations.conversations_db, 'get_conversation_raw_snapshot', read)
+
+
+@pytest.mark.parametrize('query', ['', '?cascade=true'])
+@pytest.mark.usefixtures('stored_rows')
+def test_a_tap_takes_the_voice_samples_of_a_conversation_that_an_app_had_removed_by_itself(plane, cascade, query):
+    _delete_from(cascade, 'windows', query)
+    assert _conversation_path('c1') not in plane.docs
+    first, erased = dict(_tombstone(plane, 'c1')), list(cascade.erased)
+    for platform, asked in (('windows', '?cascade=true'), (None, '?cascade=true'), ('ios', '')):
+        _delete_from(cascade, platform, asked)
+    assert cascade.erased == erased and _tombstone(plane, 'c1') == first
+    _delete_from(cascade, 'ios')
+    _delete_from(cascade, 'ios')
+    assert cascade.erased == [*erased, 'c1'], 'the second tap has nothing left to do'
+    assert _tombstone(plane, 'c1') == {**first, 'erases_voice_samples': True}
+
+
+@pytest.mark.usefixtures('stored_rows')
+def test_a_tap_on_a_conversation_that_a_merge_removed_changes_nothing(plane, cascade):
+    row = plane.docs.pop(_conversation_path('c1'))
+    marker = conversation_tombstones._tombstone_payload('c1', row, None)
+    plane.docs[f'users/{UID}/deleted_conversations/c1'] = dict(marker)
+    _delete_from(cascade, 'ios')
+    assert cascade.erased == [] and _tombstone(plane, 'c1') == marker and 'erases_voice_samples' not in marker
 
 
 def test_busy_peer_gate_accepts_without_waiting_and_erases_nothing(plane, cascade):
