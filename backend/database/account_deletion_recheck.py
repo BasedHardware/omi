@@ -98,7 +98,9 @@ def scan_overdue_deletions(*, firestore_client: Any = None, now: datetime | None
                 found.undated += 1
                 continue
             requested_at = min(fallbacks)
-        age = ts - requested_at
+        # A wipe that finished and then runs again starts a new age.
+        completed_at = data.get('wipe_completed_at')
+        age = ts - (max(requested_at, completed_at) if is_aware_datetime(completed_at) else requested_at)
         kind = _PARKED_STATUSES.get(str(data.get('wipe_status')), 'active')
         waited = ts - _last_start(data, requested_at)
         if kind == 'active' and age <= OVERDUE_DELETION_AFTER and waited <= STUCK_DELETION_AFTER:

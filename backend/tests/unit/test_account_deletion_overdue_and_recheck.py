@@ -136,13 +136,23 @@ def test_overdue_scan_counts_every_unfinished_deletion_past_the_limit_from_its_f
                     'wipe_intent_at': NOW - timedelta(days=7),
                     'wipe_completed_at': NOW - timedelta(days=2),
                 },
+                're-wiped-late': {
+                    'wipe_status': 'running',
+                    'wipe_intent_at': NOW - timedelta(days=60),
+                    'wipe_completed_at': NOW - timedelta(days=2),
+                },
+                're-wiped-and-stuck': {
+                    'wipe_status': 'running',
+                    'wipe_intent_at': NOW - timedelta(days=60),
+                    'wipe_completed_at': NOW - timedelta(days=4),
+                },
                 'naive-date': {'wipe_status': 'pending', 'wipe_intent_at': datetime(2025, 1, 1)},
                 'finished': {'wipe_status': 'completed', 'wipe_intent_at': NOW - timedelta(days=90)},
             }
         ),
     )
 
-    assert (found.active, found.blocked, found.billing_failed, found.undated) == (5, 2, 2, 1)
+    assert (found.active, found.blocked, found.billing_failed, found.undated) == (6, 2, 2, 1)
     assert found.oldest_age_days == {'active': 31, 'blocked': 25, 'billing_failed': 28}
 
 
