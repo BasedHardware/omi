@@ -495,20 +495,22 @@ async def send_client_displayed_notification_async(
     )
 
 
-async def send_subscription_paid_personalized_notification(user_id: str, data: Optional[Dict[str, Any]] = None) -> None:
-    """Send a personalized notification to all user's devices when unlimited subscription is purchased"""
-    # Get user name from Firebase Auth
-    name: str = "there"
+def _display_name(user_id: str) -> str:
+    """Name to greet the user by, or "there" when Firebase Auth has none or cannot be read."""
     try:
-        user = await run_blocking(postprocess_executor, _get_user, user_id)
+        user = _get_user(user_id)
         name = user.display_name
         if not name and user.email:
             name = user.email.split('@')[0].capitalize()
-        if not name:
-            name = "there"
+        return name or "there"
     except Exception as e:
         logger.error(f"Error getting user info from Firebase Auth: {e}")
-        name = "there"
+        return "there"
+
+
+async def send_subscription_paid_personalized_notification(user_id: str, data: Optional[Dict[str, Any]] = None) -> None:
+    """Send a personalized notification to all user's devices when unlimited subscription is purchased"""
+    name = await run_blocking(postprocess_executor, _display_name, user_id)
 
     # Generate welcome message for unlimited plan with user context
     title, body = await generate_notification_message(user_id, name, "unlimited")
@@ -524,17 +526,7 @@ async def send_credit_limit_notification(user_id: str) -> None:
         logger.info(f"Credit limit notification already sent recently for user {user_id}")
         return
 
-    name: str = "there"
-    try:
-        user = await run_blocking(postprocess_executor, _get_user, user_id)
-        name = user.display_name
-        if not name and user.email:
-            name = user.email.split('@')[0].capitalize()
-        if not name:
-            name = "there"
-    except Exception as e:
-        logger.error(f"Error getting user info from Firebase Auth: {e}")
-        name = "there"
+    name = await run_blocking(postprocess_executor, _display_name, user_id)
 
     # Generate personalized credit limit message
     title, body = await generate_credit_limit_notification(user_id, name)
@@ -556,17 +548,7 @@ async def send_silent_user_notification(user_id: str) -> None:
         logger.info(f"Silent user notification already sent recently for user {user_id}")
         return
 
-    name: str = "there"
-    try:
-        user = await run_blocking(postprocess_executor, _get_user, user_id)
-        name = user.display_name
-        if not name and user.email:
-            name = user.email.split('@')[0].capitalize()
-        if not name:
-            name = "there"
-    except Exception as e:
-        logger.error(f"Error getting user info from Firebase Auth: {e}")
-        name = "there"
+    name = await run_blocking(postprocess_executor, _display_name, user_id)
 
     # Generate personalized credit limit message
     title, body = generate_silent_user_notification(name)
@@ -582,18 +564,7 @@ async def send_silent_user_notification(user_id: str) -> None:
 
 def send_training_data_submitted_notification(user_id: str) -> None:
     """Send a notification when user submits their training data opt-in request."""
-    # Get user name from Firebase Auth
-    name: str = "there"
-    try:
-        user = _get_user(user_id)
-        name = user.display_name
-        if not name and user.email:
-            name = user.email.split('@')[0].capitalize()
-        if not name:
-            name = "there"
-    except Exception as e:
-        logger.error(f"Error getting user info from Firebase Auth: {e}")
-        name = "there"
+    name = _display_name(user_id)
 
     title = "omi"
     body = f"Hey {name}! Thanks for your interest in our training data program. We've received your request and our team will review it shortly. We'll notify you as soon as it's approved!"
