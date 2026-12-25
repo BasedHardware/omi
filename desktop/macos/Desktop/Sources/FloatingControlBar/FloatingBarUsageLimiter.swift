@@ -64,6 +64,20 @@ final class FloatingBarUsageLimiter: ObservableObject {
     }
   }
 
+  /// `syncQuota` for a press that is waiting on the answer. A slow network must not hold it.
+  func syncQuota(waitingAtMost limit: Duration) async {
+    let (finished, signal) = AsyncStream.makeStream(of: Void.self)
+    Task {
+      await syncQuota()
+      signal.yield()
+    }
+    Task {
+      try? await Task.sleep(for: limit)
+      signal.yield()
+    }
+    for await _ in finished { return }
+  }
+
   /// Apply a quota snapshot directly (used by syncQuota and tests).
   func applyQuota(_ quota: APIClient.ChatUsageQuota) {
     serverQuota = quota
