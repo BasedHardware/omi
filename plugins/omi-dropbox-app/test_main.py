@@ -13,6 +13,7 @@ import asyncio
 import importlib.util
 import io
 import sys
+import threading
 import types
 import unittest
 import wave
@@ -42,6 +43,7 @@ class EndpointResponseStub:
     def __init__(self, result=None, error=None, **kwargs):
         self.result = result
         self.error = error
+        self.message = kwargs.get("message")
 
 
 class ResponseStandIn:
@@ -316,6 +318,43 @@ class TestEmptyFolderName(unittest.TestCase):
              patch.object(dropbox_main, "DropboxClient", return_value=client):
             asyncio.run(dropbox_main.on_conversation_created(conversation, uid="u1"))
         client.ensure_folder_exists.assert_called_once_with("/Omi Conversations")
+
+
+class TestSavingDoesNotBlockOthers(unittest.TestCase):
+    def test_dropbox_calls_run_outside_the_event_loop(self):
+        now = datetime(2026, 1, 25, tzinfo=timezone.utc)
+        segment = types.SimpleNamespace(text="hi", speaker="A", is_user=True, start=0, end=1)
+        conversation = types.SimpleNamespace(
+            structured=types.SimpleNamespace(title="Standup", overview="", action_items=[]),
+            discarded=False,
+            transcript_segments=[segment],
+            plugins_results=[],
+            created_at=now,
+            finished_at=now,
+        )
+        threads = []
+
+        def record(answer):
+            def call(*args):
+                threads.append(threading.current_thread())
+                return answer
+            return call
+
+        client = types.SimpleNamespace(
+            ensure_folder_exists=record((True, None)),
+            create_folder=record(({}, None)),
+            upload_file=record(({}, None)),
+        )
+        with patch.object(dropbox_main, "get_valid_access_token", return_value="tok"), \
+             patch.object(dropbox_main, "get_user_settings", return_value={}), \
+             patch.object(dropbox_main, "generate_summary_markdown", return_value="summary"), \
+             patch.object(dropbox_main, "generate_transcript_markdown", return_value="transcript"), \
+             patch.object(dropbox_main, "get_and_clear_audio", return_value=b"wav"), \
+             patch.object(dropbox_main, "DropboxClient", return_value=client):
+            response = asyncio.run(dropbox_main.on_conversation_created(conversation, uid="u1"))
+        self.assertEqual(response.message, "Saved to Dropbox: summary, transcript, audio")
+        self.assertEqual(len(threads), 5)
+        self.assertNotIn(threading.current_thread(), threads)
 
 
 class TestJSONPayloadGuards(unittest.TestCase):

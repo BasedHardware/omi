@@ -655,14 +655,14 @@ async def on_conversation_created(
     print(f"[WEBHOOK] Folder path: {conv_path}")
 
     # Ensure root folder exists
-    success, error = client.ensure_folder_exists(root_path)
+    success, error = await asyncio.to_thread(client.ensure_folder_exists, root_path)
     if not success:
         print(f"[WEBHOOK] ERROR: Failed to create root folder: {error}")
         return EndpointResponse(message="")
     print(f"[WEBHOOK] Root folder OK")
 
     # Create conversation folder
-    result, error = client.create_folder(conv_path)
+    result, error = await asyncio.to_thread(client.create_folder, conv_path)
     if error and "already_exists" not in str(result):
         print(f"[WEBHOOK] ERROR: Failed to create conversation folder: {error}")
         return EndpointResponse(message="")
@@ -674,7 +674,8 @@ async def on_conversation_created(
     if save_summary:
         summary_content = generate_summary_markdown(conversation)
         print(f"[WEBHOOK] Uploading summary.md ({len(summary_content)} bytes)")
-        result, error = client.upload_file(
+        result, error = await asyncio.to_thread(
+            client.upload_file,
             f"{conv_path}/summary.md",
             summary_content.encode("utf-8"),
         )
@@ -688,7 +689,8 @@ async def on_conversation_created(
     if save_transcript and conversation.transcript_segments:
         transcript_content = generate_transcript_markdown(conversation)
         print(f"[WEBHOOK] Uploading transcript.md ({len(transcript_content)} bytes)")
-        result, error = client.upload_file(
+        result, error = await asyncio.to_thread(
+            client.upload_file,
             f"{conv_path}/transcript.md",
             transcript_content.encode("utf-8"),
         )
@@ -705,7 +707,8 @@ async def on_conversation_created(
         audio_wav = get_and_clear_audio(uid)
         if audio_wav:
             print(f"[WEBHOOK] Uploading audio.wav ({len(audio_wav)} bytes)")
-            result, error = client.upload_file(
+            result, error = await asyncio.to_thread(
+                client.upload_file,
                 f"{conv_path}/audio.wav",
                 audio_wav,
             )
