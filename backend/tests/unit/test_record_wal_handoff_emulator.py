@@ -1680,11 +1680,10 @@ def test_original_receipt_survives_retries_and_late_write_is_swept(world, monkey
 
             assert bucket.blob(path).size == 0
 
-            # Local storage has no page iterator or creation time.
+            # Local storage has no page iterator.
             def listing(bucket, **kwargs):
                 assert kwargs['versions'] and kwargs['page_size'] == 128
                 orphan = bucket.blob(path)
-                orphan.time_created = datetime.now(timezone.utc)
                 return SimpleNamespace(pages=iter([[orphan]]), next_page_token=None)
 
             with monkeypatch.context() as patch:
