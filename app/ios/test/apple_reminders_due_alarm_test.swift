@@ -69,6 +69,10 @@ struct AppleRemindersDueAlarmTest {
         apply(moved, reminder)
         precondition(reminder.startDateComponents == start)
 
+        let marker = AppleRemindersService.taskMarker(owner: "alice", taskID: "task")
+        precondition(marker == AppleRemindersService.taskMarker(owner: "alice", taskID: "task"))
+        precondition(marker != AppleRemindersService.taskMarker(owner: "bob", taskID: "task"))
+
         let allDay = EKReminder(eventStore: store)
         allDay.dueDateComponents = DateComponents(year: 2030, month: 1, day: 2)
         apply(nil, allDay)

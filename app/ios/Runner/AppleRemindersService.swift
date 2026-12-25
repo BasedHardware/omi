@@ -76,6 +76,13 @@ class AppleRemindersService {
         }
     }
 
+    /// Saved with the reminder: one task of one account has one reminder, whichever path made it.
+    static func taskMarker(owner: String, taskID: String) -> URL? {
+        let identity = Data("\(owner.utf8.count):\(owner)\(taskID)".utf8)
+        let digest = SHA256.hash(data: identity).map { String(format: "%02x", $0) }.joined()
+        return URL(string: "omi-reminder://task/\(digest)")
+    }
+
     @discardableResult
     static func restoreDueAlarm(on reminder: EKReminder) -> Bool {
         guard !reminder.isCompleted, let components = reminder.dueDateComponents, components.hour != nil,
@@ -110,6 +117,8 @@ class AppleRemindersService {
         guard hasRemindersAccess() else { return [] }
         guard let calendar = eventStore.defaultCalendarForNewReminders() else { return [] }
 
+        let owner = UserDefaults.standard.string(forKey: "flutter.uid") ?? ""
+
         var createdReminders: [(EKReminder, String)] = [] // (reminder, actionItemId)
 
         for item in items {
@@ -124,6 +133,7 @@ class AppleRemindersService {
             reminder.title = reminderTitle
             reminder.notes = "From Omi"
             reminder.calendar = calendar
+            if !owner.isEmpty { reminder.url = Self.taskMarker(owner: owner, taskID: actionItemId) }
 
             Self.applyDueDate(dueDate, to: reminder)
 
@@ -329,9 +339,7 @@ class AppleRemindersService {
             return
         }
 
-        let identity = Data("\(owner.utf8.count):\(owner)\(taskID)".utf8)
-        let digest = SHA256.hash(data: identity).map { String(format: "%02x", $0) }.joined()
-        guard let marker = URL(string: "omi-reminder://task/\(digest)") else {
+        guard let marker = Self.taskMarker(owner: owner, taskID: taskID) else {
             result(FlutterError(code: "EXPORT_UNAVAILABLE", message: "Invalid task reminder identity", details: nil))
             return
         }
