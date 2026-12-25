@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 import pytest
 from google.cloud import firestore
 
-from database import _client, go_conversation_purge as purge
+from database import _client, go_conversation_purge as purge, legal_holds
 
 USER = ('users', 'u')
 SOURCE = (*USER, 'conversations', 'source')
@@ -226,24 +226,51 @@ def test_an_owners_deletion_owes_the_notice_without_a_binding(monkeypatch, row, 
     assert writer.set.called is owed
 
 
-def test_a_notice_pass_stops_at_its_budget(monkeypatch):
-    clock, sent = iter([0, 0, 15, 30]), []
+@pytest.mark.parametrize('conversation_id', [' padded', 'x' * 257])
+def test_an_id_go_refuses_owes_no_notice(monkeypatch, conversation_id):
     monkeypatch.setattr(purge, 'workerd_url', lambda: 'https://workerd')
-    monkeypatch.setattr(purge, 'time', SimpleNamespace(monotonic=lambda: next(clock)))
-    client = MagicMock()
+    writer = MagicMock()
+    purge.arm(writer, MagicMock(), 'u', conversation_id, {}, owner_deleted=True)
+    writer.set.assert_not_called()
+
+
+@pytest.fixture
+def notices(monkeypatch):
+    """Three due notices, ``a`` to ``c``, each of an owner of the same name, and the IDs that workerd was sent."""
+    sent, client = [], MagicMock()
     rows = [
         SimpleNamespace(
-            to_dict=lambda n=n: {'go_owner': 'u', 'conversation_id': n}, update_time=None, reference=MagicMock()
+            to_dict=lambda n=n: {'go_owner': n, 'conversation_id': n}, update_time=None, reference=MagicMock()
         )
         for n in 'abc'
     ]
     client.collection.return_value.where.return_value.order_by.return_value.limit.return_value.stream.return_value = (
         rows
     )
+    monkeypatch.setattr(purge, 'workerd_url', lambda: 'https://workerd')
     monkeypatch.setattr(_client, 'get_firestore_client', lambda: client)
-    monkeypatch.setattr('database.legal_holds.assert_account_deletion_permitted', lambda uid: None)
+    monkeypatch.setattr(legal_holds, 'assert_account_deletion_permitted', lambda uid: None)
     monkeypatch.setattr(
         'database.batch_go_privacy.push_conversation_deletion', lambda uid, cid, required: sent.append(cid) or True
     )
+    return SimpleNamespace(rows=rows, sent=sent)
+
+
+def test_a_notice_pass_stops_at_its_budget(monkeypatch, notices):
+    clock = iter([0, 0, 15, 30])
+    monkeypatch.setattr(purge, 'time', SimpleNamespace(monotonic=lambda: next(clock)))
     assert purge.reconcile() == 2
-    assert sent == ['a', 'b']
+    assert notices.sent == ['a', 'b']
+
+
+def test_an_unreadable_hold_delays_only_its_own_notice(monkeypatch, notices):
+    def permitted(uid):
+        if uid == 'a':
+            raise legal_holds.LegalHoldAuthorityUnavailable('unreadable')
+
+    monkeypatch.setattr(legal_holds, 'assert_account_deletion_permitted', permitted)
+    assert purge.reconcile() == 2
+    assert notices.sent == ['b', 'c']
+    kept = notices.rows[0].reference
+    kept.delete.assert_not_called()
+    assert set(kept.update.call_args.args[0]) == {'go_notice_due_at'}

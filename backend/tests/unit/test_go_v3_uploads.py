@@ -223,12 +223,15 @@ def test_go_wake_runs_the_builder_trigger_python_uses(wake):
     assert wake.changed.call_count == 1
 
 
-@pytest.mark.parametrize('bound', [True, False])
-def test_erasing_a_stamped_source_also_tells_go(monkeypatch, bound):
+@pytest.mark.parametrize('bound,go_runs', [(True, True), (True, False), (False, True), (False, False)])
+def test_erasing_a_source_also_tells_go(monkeypatch, bound, go_runs):
     strict = StrictFirestore()
+    monkeypatch.setattr(
+        store.go_conversation_purge, 'workerd_url', lambda: 'https://workerd.invalid' if go_runs else ''
+    )
     monkeypatch.setattr(store, 'get_firestore_client', lambda: strict)
     row = {'recording': True, 'status': 'completed', 'claims': [], 'v3_audio_purge_pending': True}
     strict.rows[('users', UID, 'conversations', 'go')] = {**row, **({'sync_batch_session_id': 'go'} if bound else {})}
     assert store.claim_audio_purge(UID, 'go', go_closed={'go'}, firestore_client=strict)
     notices = [value for value in strict.rows.values() if value.get('go_owner')]
-    assert [(n['go_owner'], n['conversation_id']) for n in notices] == ([(UID, 'go')] if bound else [])
+    assert [(n['go_owner'], n['conversation_id']) for n in notices] == ([(UID, 'go')] if bound or go_runs else [])

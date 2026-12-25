@@ -11,6 +11,7 @@ from config.go_batch import workerd_url
 
 GO_SESSION_BINDING = 'sync_batch_session_id'
 MAX_MERGE_HOPS = 16
+MAX_ID_BYTES = 256
 # Identity, policy and the merge job's own markers. Never words, titles or times.
 REDIRECT_FIELDS = (
     'uid',
@@ -47,6 +48,8 @@ def arm(writer, client, uid, conversation_id, row, *, owner_deleted=False):
     """
     if not (row.get(GO_SESSION_BINDING) or owner_deleted and workerd_url()):
         return
+    if conversation_id != conversation_id.strip() or len(conversation_id.encode()) > MAX_ID_BYTES:
+        return  # Go refuses such an ID, so it holds nothing under it and the notice would never be answered.
     from database.conversation_batch_purge_jobs import COLLECTION
 
     # Older dispatchers query due_at/post_window_due_at. Coalescers query uid.
@@ -182,7 +185,11 @@ def reconcile(limit: int = 40, budget_seconds: float = 20) -> int:
     from database._client import get_firestore_client
     from database.batch_go_privacy import push_conversation_deletion
     from database.conversation_batch_purge_jobs import COLLECTION
-    from database.legal_holds import LegalHoldActive, assert_account_deletion_permitted
+    from database.legal_holds import (
+        LegalHoldActive,
+        LegalHoldAuthorityUnavailable,
+        assert_account_deletion_permitted,
+    )
 
     client = get_firestore_client()
     now = datetime.now(timezone.utc)
@@ -206,6 +213,8 @@ def reconcile(limit: int = 40, budget_seconds: float = 20) -> int:
             acknowledged = push_conversation_deletion(uid, row['conversation_id'], required=True)
         except LegalHoldActive:
             wait = timedelta(hours=1)
+        except LegalHoldAuthorityUnavailable:
+            pass  # Unknown is not permitted. The row waits like an unanswered one, and the others still go.
 
         # A rearm that commits while this RPC is in flight is still owed.
         version = client.write_option(last_update_time=snapshot.update_time)
