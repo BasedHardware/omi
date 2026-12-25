@@ -343,6 +343,8 @@ function App(): React.JSX.Element {
               <>
                 <TitleBar variant="overlay" />
                 <Login />
+                {/* The shell's host is not mounted here; a failed sign-in still has to say so. */}
+                <ToastHost />
               </>
             )
           }
