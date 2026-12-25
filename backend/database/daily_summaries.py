@@ -35,7 +35,8 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 from google.cloud import firestore
 from google.api_core.exceptions import FailedPrecondition
 from utils.observability.fallback import record_fallback
-from utils.other.list_budget import ListReadBudget, budgeted_stream_iter
+from utils.other.list_budget import ListReadBudget, budgeted_document_get, budgeted_stream_iter
+from database.firestore_retry import FIRESTORE_NO_RETRY
 from database.firestore_index_registry import MCP_DAILY_RECORDINGS_QUERY
 from database.conversation_sources import visible_records
 from models.pre_pairing_quarantine import QUARANTINE_FIELD, is_pre_pairing_quarantined, utc_datetime
@@ -161,13 +162,16 @@ def get_daily_summary(uid: str, summary_id: str, *, for_delete: bool = False) ->
     return None
 
 
-def get_daily_summary_by_date(uid: str, date: str) -> Optional[Dict[str, Any]]:
+def get_daily_summary_by_date(
+    uid: str, date: str, *, read_budget: Optional[ListReadBudget] = None
+) -> Optional[Dict[str, Any]]:
     """
     Get a daily summary by date (YYYY-MM-DD format).
 
     Args:
         uid: User ID
         date: Date string in YYYY-MM-DD format
+        read_budget: Shared allowance for the date query and source verification.
 
     Returns:
         Summary data dict or None if not found
@@ -175,10 +179,10 @@ def get_daily_summary_by_date(uid: str, date: str) -> Optional[Dict[str, Any]]:
     user_ref = db.collection('users').document(uid)
     query = user_ref.collection(DAILY_SUMMARIES_COLLECTION).where(filter=FieldFilter('date', '==', date)).limit(5)
 
-    for doc in query.stream():
+    for doc in budgeted_stream_iter(query, read_budget):
         raw: object = doc.to_dict()
         if isinstance(raw, dict) and not _is_hidden_daily_summary(raw):
-            if visible_records(uid, [raw], client=db, summaries=True):
+            if visible_records(uid, [raw], client=db, summaries=True, budget=read_budget):
                 return cast(Dict[str, Any], raw)
     return None
 
@@ -346,18 +350,19 @@ def get_summaries_count(uid: str) -> int:
     return max(0, total - len(hidden_ids))
 
 
-def _count_quarantined_day_recordings(collection: Any, start: datetime, end: datetime) -> int:
+def _count_quarantined_day_recordings(
+    collection: Any, start: datetime, end: datetime, *, read_budget: Optional[ListReadBudget] = None
+) -> int:
     """Count non-discarded, non-recording quarantined conversations in ``[start, end]`` via single-field index."""
     start_utc = utc_datetime(start)
     end_utc = utc_datetime(end)
     if start_utc is None or end_utc is None:
         return 0
     count = 0
-    for snapshot in (
-        collection.where(filter=FieldFilter(QUARANTINE_FIELD, '==', True))
-        .select(['started_at', 'discarded', 'recording', QUARANTINE_FIELD, 'home_hidden_reason'])
-        .stream()
-    ):
+    query = collection.where(filter=FieldFilter(QUARANTINE_FIELD, '==', True)).select(
+        ['started_at', 'discarded', 'recording', QUARANTINE_FIELD, 'home_hidden_reason']
+    )
+    for snapshot in budgeted_stream_iter(query, read_budget):
         row = snapshot.to_dict() or {}
         if row.get('discarded') is not False or row.get('recording'):
             continue
@@ -368,17 +373,38 @@ def _count_quarantined_day_recordings(collection: Any, start: datetime, end: dat
     return count
 
 
-def get_day_recording_count(uid: str, start: datetime, end: datetime, *, firestore_client: Any = None) -> int:
+def get_day_recording_count(
+    uid: str,
+    start: datetime,
+    end: datetime,
+    *,
+    firestore_client: Any = None,
+    read_budget: Optional[ListReadBudget] = None,
+) -> int:
     """Aggregate all non-discarded, non-quarantined recordings by started_at, independent of list caps."""
     client = firestore_client if firestore_client is not None else get_firestore_client()
     collection = client.collection('users').document(uid).collection('conversations')
     query = MCP_DAILY_RECORDINGS_QUERY.build(
         collection, {'start': start, 'end': end, 'discarded': False}, field_filter_factory=FieldFilter
     )
+
+    def count_rows(source: Any) -> int:
+        aggregation = source.count()
+        if read_budget is None:
+            rows = aggregation.get()
+        else:
+            rows = aggregation.get(timeout=read_budget.rpc_timeout(), retry=FIRESTORE_NO_RETRY)
+            read_budget.charge()
+        return int(rows[0][0].value or 0)
+
     try:
-        total = int(query.count().get()[0][0].value or 0)
-        recordings = int(query.where(filter=FieldFilter('recording', '==', True)).count().get()[0][0].value or 0)
-        quarantined = _count_quarantined_day_recordings(collection, start, end) if total > recordings else 0
+        total = count_rows(query)
+        recordings = count_rows(query.where(filter=FieldFilter('recording', '==', True)))
+        quarantined = (
+            _count_quarantined_day_recordings(collection, start, end, read_budget=read_budget)
+            if total > recordings
+            else 0
+        )
         return max(0, total - recordings - quarantined)
     except FailedPrecondition:
         record_fallback(
@@ -391,13 +417,13 @@ def get_day_recording_count(uid: str, start: datetime, end: datetime, *, firesto
         )
         # Single-field fallback works during index rollout. Never turn a capped
         # scan into a count: fail explicitly if this fallback cannot finish.
-        snapshots = list(
+        fallback = (
             collection.where(filter=FieldFilter('started_at', '>=', start))
             .where(filter=FieldFilter('started_at', '<=', end))
             .select(['discarded', 'recording', QUARANTINE_FIELD, 'home_hidden_reason'])
             .limit(10001)
-            .stream()
         )
+        snapshots = list(budgeted_stream_iter(fallback, read_budget))
         if len(snapshots) > 10000:
             raise RuntimeError('daily_recording_count_incomplete: required index is not ready')
         return sum(
@@ -409,9 +435,12 @@ def get_day_recording_count(uid: str, start: datetime, end: datetime, *, firesto
         )
 
 
-def get_daily_summary_generation_status(uid: str, date: str, *, firestore_client: Any = None) -> Optional[dict]:
+def get_daily_summary_generation_status(
+    uid: str, date: str, *, firestore_client: Any = None, read_budget: Optional[ListReadBudget] = None
+) -> Optional[dict]:
     client = firestore_client if firestore_client is not None else get_firestore_client()
-    snapshot = client.collection('users').document(uid).collection('daily_summary_generation').document(date).get()
+    reference = client.collection('users').document(uid).collection('daily_summary_generation').document(date)
+    snapshot = budgeted_document_get(reference, read_budget)
     return snapshot.to_dict() if snapshot.exists else None
 
 

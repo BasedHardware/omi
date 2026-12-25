@@ -208,3 +208,8 @@ def record_drain_idle_without_progress_enabled() -> bool:
     Kill switch: RECORD_DRAIN_IDLE_WITHOUT_PROGRESS=off restores "every full page runs again".
     """
     return os.getenv('RECORD_DRAIN_IDLE_WITHOUT_PROGRESS', 'on').strip().lower() != 'off'
+
+
+def record_drain_woken_first_enabled() -> bool:
+    """Kill switch: RECORD_DRAIN_WOKEN_FIRST=false/0/off/no restores one shuffled page with no order between rows."""
+    return default_on('RECORD_DRAIN_WOKEN_FIRST')

@@ -86,6 +86,36 @@ func TestTenantGetMany(t *testing.T) {
 
 func everyRow(map[string]any) bool { return true }
 
+// One batch reads documents of different collections in the fenced snapshot, in path order.
+func TestTenantGetPaths(t *testing.T) {
+	b := open(t)
+	store, reads := meteredStore(t, b)
+	for _, path := range []string{"owner/conversations/a", "owner/deleted_conversations/a", "other/deleted_conversations/b"} {
+		if _, err := b.Raw.Doc("users/"+path).Set(t.Context(), map[string]any{"path": path}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := store.ReadTenant(t.Context(), &alive{tenant: "owner"}, func(tx docstore.TenantReadTx) error {
+		for _, bad := range []string{"", ".", "..", "a/b"} {
+			if _, err := tx.GetPaths([]string{"conversations", "a"}, []string{"conversations", bad}); !errors.Is(err, docstore.ErrPath) {
+				t.Errorf("id %q: %v", bad, err)
+			}
+		}
+		rows, err := tx.GetPaths([]string{"deleted_conversations", "a"}, []string{"deleted_conversations", "b"}, []string{"conversations", "a"})
+		if err != nil {
+			return err
+		}
+		if len(rows) != 3 || rows[0].Fields["path"] != "owner/deleted_conversations/a" || rows[1].Exists || rows[2].Fields["path"] != "owner/conversations/a" {
+			t.Errorf("rows %+v", rows)
+		}
+		return nil
+	})
+	want := map[string]int{"account_deletions:not_found": 1, "users/conversations:lookup": 1, "users/deleted_conversations:lookup": 1, "users/deleted_conversations:not_found": 1}
+	if err != nil || !maps.Equal(reads, want) {
+		t.Fatalf("reads %v, err %v", reads, err)
+	}
+}
+
 func TestReadGrantedActionItems(t *testing.T) {
 	b := open(t)
 	store, reads := meteredStore(t, b)
