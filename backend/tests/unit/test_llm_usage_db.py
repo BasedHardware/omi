@@ -224,38 +224,6 @@ def test_record_llm_usage_skips_zero_tokens():
     assert len(doc_ref.set_calls) == 0
 
 
-def test_get_daily_usage_returns_empty_when_not_exists():
-    """Test that get_daily_usage returns empty dict when no data exists."""
-    mock_doc = _FakeDocSnapshot({}, exists=False)
-    doc_ref = MagicMock()
-    doc_ref.get.return_value = mock_doc
-
-    with patch.object(llm_usage, 'db') as patched_db:
-        patched_db.collection.return_value.document.return_value.collection.return_value.document.return_value = doc_ref
-
-        result = llm_usage.get_daily_usage("test-user")
-
-    assert result == {}
-
-
-def test_get_daily_usage_returns_data_when_exists():
-    """Test that get_daily_usage returns data when it exists."""
-    expected_data = {
-        "chat": {"gpt-4_1-mini": {"input_tokens": 100, "output_tokens": 50}},
-        "last_updated": "2026-01-27T00:00:00Z",
-    }
-    mock_doc = _FakeDocSnapshot(expected_data, exists=True)
-    doc_ref = MagicMock()
-    doc_ref.get.return_value = mock_doc
-
-    with patch.object(llm_usage, 'db') as patched_db:
-        patched_db.collection.return_value.document.return_value.collection.return_value.document.return_value = doc_ref
-
-        result = llm_usage.get_daily_usage("test-user")
-
-    assert result == expected_data
-
-
 def test_get_top_features_returns_sorted_list():
     """Test that get_top_features returns features sorted by total tokens."""
     mock_docs = [
@@ -482,57 +450,3 @@ def test_get_usage_summary_skips_date_field():
     assert "date" not in result
     assert "last_updated" not in result
     assert "chat" in result
-
-
-def test_get_global_top_features_aggregates_across_users():
-    """Test that get_global_top_features aggregates usage across all users."""
-    mock_docs = [
-        _FakeDocSnapshot(
-            {
-                "chat": {"gpt-4": {"input_tokens": 100, "output_tokens": 50, "call_count": 5}},
-                "date": "2026-01-27",
-            }
-        ),
-        _FakeDocSnapshot(
-            {
-                "chat": {"gpt-4": {"input_tokens": 200, "output_tokens": 100, "call_count": 10}},
-                "rag": {"gpt-4": {"input_tokens": 50, "output_tokens": 25, "call_count": 2}},
-                "date": "2026-01-27",
-            }
-        ),
-    ]
-
-    with patch.object(llm_usage, 'db') as patched_db:
-        patched_db.collection_group.return_value.where.return_value.stream.return_value = iter(mock_docs)
-
-        result = llm_usage.get_global_top_features(days=30, limit=3)
-
-    assert len(result) == 2
-    # Chat should be first (450 total vs 75)
-    assert result[0]["feature"] == "chat"
-    assert result[0]["total_tokens"] == 450
-    assert result[1]["feature"] == "rag"
-    assert result[1]["total_tokens"] == 75
-
-
-def test_get_global_top_features_respects_limit():
-    """Test that get_global_top_features respects the limit parameter."""
-    mock_docs = [
-        _FakeDocSnapshot(
-            {
-                "chat": {"gpt-4": {"input_tokens": 300, "output_tokens": 100, "call_count": 10}},
-                "rag": {"gpt-4": {"input_tokens": 200, "output_tokens": 50, "call_count": 5}},
-                "notifications": {"gpt-4": {"input_tokens": 100, "output_tokens": 20, "call_count": 2}},
-                "date": "2026-01-27",
-            }
-        ),
-    ]
-
-    with patch.object(llm_usage, 'db') as patched_db:
-        patched_db.collection_group.return_value.where.return_value.stream.return_value = iter(mock_docs)
-
-        result = llm_usage.get_global_top_features(days=30, limit=2)
-
-    assert len(result) == 2
-    assert result[0]["feature"] == "chat"
-    assert result[1]["feature"] == "rag"
