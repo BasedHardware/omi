@@ -27,7 +27,6 @@ def notion(monkeypatch):
     """The plugins service's router. Its top-level modules share names with the backend's."""
     monkeypatch.syspath_prepend(str(PLUGINS))
     monkeypatch.syspath_prepend(str(PLUGINS / 'omi-plugin-sdk' / 'src'))
-    monkeypatch.setenv('OMI_NOTION_CRM_APP_ID', APP)
     with patch.dict(sys.modules):
         for name in [name for name in sys.modules if name.split('.')[0] in ('db', 'models', 'oauth', 'templates')]:
             del sys.modules[name]

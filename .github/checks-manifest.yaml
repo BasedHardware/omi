@@ -2372,7 +2372,7 @@ checks:
     reason: "_parse_categories logged and dropped unknown categories, and both dispatchers omit an empty filter, so get_memories(categories=[\"finance\"]) requested the unfiltered list and returned every memory; unknown categories must raise a value-naming ValueError before any request, as the date filters already do"
   - id: plugin-notion-setup-auth-tests
     command: ["bash", "scripts/run-plugin-notion-setup-tests.sh"]
-    triggers: ["plugins/oauth/**", "plugins/templates/setup_notion_crm.html", "plugins/plugin_transport_wire.py", "plugins/requirements.txt", "backend/utils/plugin_transport.py", "scripts/run-plugin-notion-setup-tests.sh", ".github/checks-manifest.yaml"]
+    triggers: ["plugins/oauth/**", "plugins/db.py", "plugins/templates/setup_notion_crm.html", "plugins/plugin_transport_wire.py", "plugins/requirements.txt", "backend/utils/plugin_transport.py", "scripts/run-plugin-notion-setup-tests.sh", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "Notion CRM setup and status open only from links the backend signed, and one browser finishes the setup it started; drive the real routes against the backend signer"
   - id: plugin-oauth-client-log-safety-tests

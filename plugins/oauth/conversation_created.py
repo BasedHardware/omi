@@ -124,8 +124,7 @@ async def callback_auth_notion_crm(request: Request, state: str = '', code: str 
     # Save
     if not spend_grant(grant):
         return _setup_link_error(request, LINK_EXPIRED)
-    store_notion_crm_api_key(uid, access_token)
-    store_notion_database_id(uid, database_id)
+    store_notion_crm_connection(uid, access_token, database_id)
     return templates.TemplateResponse(request=request, name="okpage.html", headers=PRIVATE_PAGE)
 
 

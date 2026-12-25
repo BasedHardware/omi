@@ -134,17 +134,16 @@ exchange preserves the prior slot. The backend accepts only signed grants on
 its plugin endpoints.
 
 The Notion CRM setup page and status route on the same service take only links
-signed for `OMI_NOTION_CRM_APP_ID`; there is no unsigned mode. The page ties its
+signed for the app `notion-crm`, a constant in `plugins/oauth/notion_setup_auth.py`;
+there is no unsigned mode. The page ties its
 OAuth state to a host-only cookie, so the redirect URI configured in Notion must
 use the host of the registered setup link. A setup grant saves one connection, and
 everything started from it ends 30 minutes after the link was issued. An unproven
 status request always gets `{"is_setup_completed": true}`, whatever the account,
 because installed apps show any other answer as a broken connection. The exception
 is an unexpired proof signed with a key the service lacks: it gets 503, so the
-backend does not enable the app while the keys are out of step. Register the app in
-`OMI_PLUGIN_TRANSPORT_JSON`, roll the issuing backend and confirm signed links
-arrive before deploying this check. To undo, restore the previous plugins
-revision before removing the registration.
+backend does not enable the app while the keys are out of step. Follow the
+[rollout and rollback order](#notion-crm-setup-check-rollout-and-rollback).
 
 `OMI_ZAPIER_AUTH_MODE=transition` preserves the legacy Zapier API path for enabled
 accounts without a v2 connection record and counts each fallback with
@@ -182,3 +181,48 @@ secrets and pCloud encryption keys. Zapier's opaque connections continue to
 work after the previous transport key is retired.
 
 See [pCloud deployment and persistence](../../plugins/omi-pcloud-app/README.md).
+
+### Notion CRM setup check: rollout and rollback
+
+Do each check on every plugins revision that serves traffic. The simplest way is
+to keep one revision at 100%.
+
+1. **Keys.** Confirm that `OMI_PLUGIN_VERIFY_KEYS` holds the backend's signing key,
+   by `kid` and key value. A revision that verifies deliveries must do so for
+   exactly `notion-crm`; if it reads `OMI_NOTION_CRM_APP_ID`, set that value first.
+2. **Registration.** Register the app and roll one issuer. Send one signed delivery
+   through it for a connected test account: the row must appear in Notion. A
+   revision that verifies deliveries must also not log it as unsigned. Then roll
+   the other issuers and confirm that the setup and status links in app details
+   carry `omi_token`. Wait for the old issuer instances to stop: the new status
+   route would answer `true` to their unsigned install check.
+3. **Candidate at 0%.** Give it a temporary tag. Signatures do not cover the host, so
+   open fresh links from app details on the tag URL. Status must be `false` for an
+   account that is not connected and `true` for a connected one, and the setup
+   page must open. `true` for both means that the proof was not accepted. If the
+   candidate verifies deliveries, also sign one in a backend runtime for an account
+   that is not connected and post it to the tag URL within 60 seconds: 200 means
+   accepted, and nothing is saved.
+4. **Cutover.** Move 100% of traffic in one step, never a split: setup and callback
+   must reach the same version. Remove every tag from older revisions, because
+   their tag URLs still accept unsigned setup. An old callback already running
+   can still save, so wait out the service's request timeout. The two versions
+   keep their OAuth states under different Redis prefixes, so neither accepts the
+   other's; a person caught in between starts again from the Omi app.
+5. **After the drain.** On the service URL, repeat the status checks, confirm that setup
+   without a proof gets 401, finish one setup and send one signed delivery.
+6. **Enforcing signed deliveries** comes last: when every serving revision verifies them
+   and the unsigned counter has stayed at zero.
+
+To roll back, keep the registration, the app ID and the verification keys in
+place, and restore a revision that has these setup checks. If there is none,
+close setup before restoring an older one: leave `NOTION_OAUTH_CLIENT_SECRET` out
+of the plugins revision. Notion then refuses every new connection, while saves
+continue with the stored keys. An older revision also tells any caller whether an
+account is connected, so return to a checked one soon. After a rollback, repeat
+the signed delivery and status checks on every serving revision.
+
+Never remove the registration while any serving revision has the setup check or
+refuses unsigned deliveries: the backend's unsigned status probe would always hear
+`true`, and refused saves are lost. Keep a verification key until no issuer signs with
+it and the links and delivery retries it signed have expired.

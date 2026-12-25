@@ -18,6 +18,7 @@ from redis.exceptions import RedisError
 import db
 from plugin_transport_wire import CLOCK_SKEW_SECONDS, check_launch, decode_token, nonce_key, verify_keyring
 
+APP_ID = 'notion-crm'  # The app's id in Omi, which the backend signs its links for.
 BROWSER_COOKIE = '__Host-omi_notion_setup'
 BROWSER_COOKIE_SECONDS = 3600
 # Everything started from one signed link ends this long after the backend issued it.
@@ -31,14 +32,11 @@ def _unavailable() -> HTTPException:
 def launch_claims(request: Request, uid: str, omi_token: str, scope: str) -> dict | None:
     """The claims of a link the backend signed for this account and address, else None."""
     try:
-        app_id = os.getenv('OMI_NOTION_CRM_APP_ID', '').strip()
-        if not app_id:
-            raise ValueError('Missing Notion CRM app ID')
         keys = verify_keyring(os.getenv('OMI_PLUGIN_VERIFY_KEYS', ''))
     except ValueError:
         raise _unavailable() from None
     try:
-        claims = decode_token(omi_token, app_id, scope, keys)
+        claims = decode_token(omi_token, APP_ID, scope, keys)
         check_launch(request, omi_token, uid, claims)
     except (ValueError, jwt.PyJWTError):
         return None

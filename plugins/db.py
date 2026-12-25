@@ -526,12 +526,14 @@ def _get_scalar(uid: str, field: str, fail_closed: bool = False) -> str | None:
     return _text(state.get(field)) or None
 
 
-def _set_scalar(uid: str, field: str, value: str) -> None:
+def _set_scalars(uid: str, **values: str) -> None:
+    """Write the fields together: all of them are stored, or none is."""
+
     def mutate(state):
-        state[field] = value
+        state.update(values)
 
     def legacy():
-        r.set(f'{field}:{uid}', value)
+        r.mset({f'{field}:{uid}': value for field, value in values.items()})
         return True
 
     _write_state(uid, mutate, legacy)
@@ -540,12 +542,8 @@ def _set_scalar(uid: str, field: str, value: str) -> None:
 # **********************************************************
 # ************ BASIC AUTH PLUGIN (NOTION) UTILS ************
 # **********************************************************
-def store_notion_crm_api_key(uid: str, api_key: str):
-    _set_scalar(uid, 'notion_crm_api_key', api_key)
-
-
-def store_notion_database_id(uid: str, database_id: str):
-    _set_scalar(uid, 'notion_database_id', database_id)
+def store_notion_crm_connection(uid: str, api_key: str, database_id: str):
+    _set_scalars(uid, notion_crm_api_key=api_key, notion_database_id=database_id)
 
 
 def get_notion_crm_api_key(uid: str) -> str:
@@ -556,9 +554,14 @@ def get_notion_database_id(uid: str) -> str:
     return _get_scalar(uid, 'notion_database_id')
 
 
+# Servers from before the browser check read `notion_state_token:` and would accept a state
+# without checking the browser or the setup link. A new prefix keeps the two apart.
+NOTION_STATE_PREFIX = 'notion_setup_state'
+
+
 def store_notion_state_token(state: str, signed_record: str, ttl: int):
     """Store a single-use Notion OAuth state record; it self-expires after ``ttl`` seconds."""
-    r.setex(f'notion_state_token:{state}', ttl, signed_record)
+    r.setex(f'{NOTION_STATE_PREFIX}:{state}', ttl, signed_record)
 
 
 def consume_notion_state_token(state: str) -> Optional[str]:
@@ -570,7 +573,7 @@ def consume_notion_state_token(state: str) -> Optional[str]:
     atomically, so only the first callback receives the record; every later one
     sees None.
     """
-    val = r.getdel(f'notion_state_token:{state}')
+    val = r.getdel(f'{NOTION_STATE_PREFIX}:{state}')
     return val.decode('utf-8') if val else None
 
 
@@ -656,7 +659,7 @@ def remove_zapier_subscribes(uid: str, target_url: str):
 
 
 def store_multion_user_id(uid: str, user_id: str):
-    _set_scalar(uid, 'multion_user_id', user_id)
+    _set_scalars(uid, multion_user_id=user_id)
 
 
 def get_multion_user_id(uid: str) -> str:

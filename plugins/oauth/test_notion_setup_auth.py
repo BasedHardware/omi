@@ -1,16 +1,20 @@
 """Notion CRM setup, callback and status against the backend's real link signer.
 
 Installed apps open the links the backend puts in the app's details, so the normal flow here
-starts from those links. Redis, Notion and the credential store are in-memory fakes.
+starts from those links. Redis and Notion are in-memory fakes.
 Run: bash scripts/run-plugin-notion-setup-tests.sh
 """
 
 from __future__ import annotations
 
+import contextlib
 import copy
+import hashlib
+import hmac
 import html
 import json
 import os
+import secrets
 import sys
 import time
 import types
@@ -22,6 +26,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from redis.exceptions import RedisError
 
 _plugins_dir = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(_plugins_dir), str(_plugins_dir / 'omi-plugin-sdk' / 'src'), str(_plugins_dir.parent)]
@@ -47,11 +52,27 @@ FIELDS = ('Title', 'Speakers', 'Category', 'Duration (seconds)', 'Overview')
 class FakeRedis:
     def __init__(self):
         self.store = {}
+        self.saves_left = None  # how many connection writes succeed before Redis fails; None is all
 
     def _live(self, key):
         return key in self.store and time.time() < self.store[key][1]
 
-    def set(self, key, value, *, nx, ex):
+    def _save(self, values):
+        if self.saves_left == 0:
+            raise RedisError('down')
+        if self.saves_left:
+            self.saves_left -= 1
+        self.store.update({key: (value.encode(), float('inf')) for key, value in values.items()})
+
+    def get(self, key):
+        return self.store[key][0] if self._live(key) else None
+
+    def mset(self, values):
+        self._save(values)
+
+    def set(self, key, value, *, nx=False, ex=None):
+        if ex is None:
+            return self._save({key: value})
         if nx and self._live(key):
             return None
         self.store[key] = (value, time.time() + ex)
@@ -64,6 +85,55 @@ class FakeRedis:
         value = self.store[key][0] if self._live(key) else None
         self.store.pop(key, None)
         return value
+
+
+class OldServer:
+    """The state code of the service before the browser check: plugins/db.py and plugins/oauth/client.py
+    at main f9e72814312, without docstrings. Its db functions are methods here."""
+
+    oauth_client_secret = notion_client.oauth_client_secret
+
+    def store_notion_state_token(self, state, signed_record, ttl):
+        plugin_db.r.setex(f'notion_state_token:{state}', ttl, signed_record)
+
+    def consume_notion_state_token(self, state):
+        val = plugin_db.r.getdel(f'notion_state_token:{state}')
+        return val.decode('utf-8') if val else None
+
+    def _state_mac(self, payload):
+        return hmac.new(
+            (self.oauth_client_secret or "").encode("utf-8"),
+            payload.encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+
+    def issue_state_token(self, uid, ttl=600):
+        token = secrets.token_urlsafe(32)
+        record = json.dumps(
+            {"uid": uid, "created_at": int(time.time()), "ttl": ttl},
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        self.store_notion_state_token(token, f"{record}.{self._state_mac(record)}", ttl)
+        return token
+
+    def consume_state_token(self, state):
+        if not state:
+            return None
+        raw = self.consume_notion_state_token(state)
+        if not raw:
+            return None
+        record_json, sep, mac = raw.rpartition(".")
+        if not sep or not record_json:
+            return None
+        if not hmac.compare_digest(self._state_mac(record_json), mac):
+            return None
+        try:
+            record = json.loads(record_json)
+        except ValueError:
+            return None
+        uid = record.get("uid") if isinstance(record, dict) else None
+        return uid if uid else None
 
 
 class FakeApp(types.SimpleNamespace):
@@ -91,27 +161,37 @@ def with_uid(url, uid=UID):
 class NotionSetupAuthTests(unittest.TestCase):
     def setUp(self):
         registry = json.dumps({APP_ID: {'base_url': BASE}})
-        env = {**config_for(), 'OMI_NOTION_CRM_APP_ID': APP_ID, 'OMI_PLUGIN_TRANSPORT_JSON': registry}
-        self.redis, self.saved = FakeRedis(), {}
+        env = {**config_for(), 'OMI_PLUGIN_TRANSPORT_JSON': registry}
+        self.redis = FakeRedis()
         for patcher in (
             patch.dict(os.environ, env),
             patch.object(plugin_db, 'r', self.redis),
             patch.object(notion_client, 'auth_url', 'https://api.notion.com/v1/oauth/authorize?client_id=c'),
             patch('oauth.client.requests.post', side_effect=notion_reply),
             patch('oauth.client.requests.get', side_effect=notion_reply),
-            patch.multiple(
-                conversation_created,
-                store_notion_crm_api_key=lambda uid, key: self.saved.setdefault(uid, {}).update(key=key),
-                store_notion_database_id=lambda uid, database: self.saved.setdefault(uid, {}).update(db=database),
-                get_notion_crm_api_key=lambda uid: self.saved.get(uid, {}).get('key'),
-                get_notion_database_id=lambda uid: self.saved.get(uid, {}).get('db'),
-            ),
         ):
             patcher.start()
             self.addCleanup(patcher.stop)
         cwd = chdir(_plugins_dir)
         cwd.__enter__()
         self.addCleanup(cwd.__exit__, None, None, None)
+
+    @property
+    def saved(self):
+        """The connections the service holds, read back through its own store."""
+        found = {
+            uid: {'key': plugin_db.get_notion_crm_api_key(uid), 'db': plugin_db.get_notion_database_id(uid)}
+            for uid in (UID, OTHER)
+        }
+        return {uid: connection for uid, connection in found.items() if any(connection.values())}
+
+    def connect(self, key='key', database='database'):
+        self.redis.store.update(
+            {
+                f'notion_crm_api_key:{UID}': (key.encode(), float('inf')),
+                f'notion_database_id:{UID}': (database.encode(), float('inf')),
+            }
+        )
 
     def browser(self):
         app = FastAPI()
@@ -275,10 +355,16 @@ class NotionSetupAuthTests(unittest.TestCase):
 
     def test_missing_configuration_fails_closed(self):
         urls = (self.link(), self.link(STATUS, scope='status'), f'{STATUS}?uid={UID}')
-        for name in ('OMI_NOTION_CRM_APP_ID', 'OMI_PLUGIN_VERIFY_KEYS'):
-            with patch.dict(os.environ, {name: ''}):
-                for url in urls:
-                    self.assertEqual(self.browser().get(url).status_code, 503)
+        with patch.dict(os.environ, OMI_PLUGIN_VERIFY_KEYS=''):
+            for url in urls:
+                self.assertEqual(self.browser().get(url).status_code, 503)
+
+    def test_a_missing_or_wrong_app_id_setting_changes_nothing(self):
+        for value in ('', 'notion'):
+            with self.subTest(value), patch.dict(os.environ, OMI_NOTION_CRM_APP_ID=value):
+                self.state(self.browser().get(self.link()))
+                answer = self.browser().get(self.link(STATUS, scope='status'))
+                self.assertEqual(answer.json(), {'is_setup_completed': False})
 
     # --- Callback ---
 
@@ -308,10 +394,33 @@ class NotionSetupAuthTests(unittest.TestCase):
         self.assertEqual(page.status_code, 401)
         self.assertEqual(self.saved[UID]['key'], 'token-for-code')
 
+    def test_old_and_new_servers_refuse_each_others_states(self):
+        old, browser = OldServer(), self.browser()
+        new_state = self.state(browser.get(self.link()))
+        self.assertIsNone(old.consume_state_token(new_state))
+        self.assertIn('Notion is connected', self.finish(browser, new_state).text)
+
+        old_state = old.issue_state_token(UID)
+        self.assert_expired(self.finish(browser, old_state, code='other'))
+        self.assertEqual(self.saved[UID]['key'], 'token-for-code')
+        self.assertEqual(old.consume_state_token(old_state), UID)  # not used up by the new server
+
+    def test_a_reconnect_that_fails_never_mixes_two_connections(self):
+        old, new = {'key': 'old-key', 'db': 'old-database'}, {'key': 'token-for-code', 'db': 'database'}
+        for saves, expected in ((0, old), (1, new)):
+            with self.subTest(saves=saves):
+                self.connect('old-key', 'old-database')
+                browser = self.browser()
+                state = self.state(browser.get(self.link()))
+                self.redis.saves_left = saves
+                with contextlib.suppress(RedisError):
+                    self.finish(browser, state)
+                self.assertEqual(self.saved[UID], expected)
+
     # --- Status ---
 
     def test_unproven_status_never_depends_on_the_account(self):
-        self.saved[UID] = {'key': 'key', 'db': 'database'}
+        self.connect()
         for uid in (UID, OTHER):
             for url in (f'{STATUS}?uid={uid}', self.link(uid=uid), self.link(STATUS, uid, 'status') + f'?uid={uid}'):
                 query = urlsplit(url).query
@@ -331,7 +440,7 @@ class NotionSetupAuthTests(unittest.TestCase):
                     self.assertEqual((answer.status_code, answer.json()), (200, {'is_setup_completed': True}))
 
     def test_signed_status_tells_the_truth(self):
-        self.saved[UID] = {'key': 'key', 'db': 'database'}
+        self.connect()
         for uid, connected in ((UID, True), (OTHER, False)):
             answer = self.browser().get(self.link(STATUS, uid, 'status'))
             self.assertEqual(answer.json(), {'is_setup_completed': connected})
