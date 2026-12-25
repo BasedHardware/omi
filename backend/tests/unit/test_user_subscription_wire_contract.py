@@ -16,7 +16,7 @@ from pydantic import ValidationError
 from config.plan_catalog import PLAN_TYPE_VALUES
 from models.users import HeldAudioSummary, PlanType, Subscription, UserSubscriptionResponse
 from routers.payment import PaymentSubscriptionResponse
-from utils import referrals
+from utils import new_owner_offer, referrals
 
 
 def _response(plan: PlanType) -> UserSubscriptionResponse:
@@ -337,12 +337,14 @@ def test_past_due_basic_needs_terminal_snapshot_for_same_subscription(
     assert done.wait(2)
 
 
+@pytest.mark.parametrize('pair', ['alice,bob', 'bob,carol', ''])
 def test_referral_cannot_delay_shopify_trial_protection_until_after_reconciliation(
-    env, referral_refresh, monkeypatch, subscription_http_route
+    env, referral_refresh, monkeypatch, subscription_http_route, pair
 ):
     route = subscription_http_route
     env.db.rows['users', env.uid]['subscription'] = {'plan': 'basic'}
     assert referrals.apply(env.uid, inviter='bob')
+    monkeypatch.setenv('PRO_REFERRAL_QA_UIDS', pair)
     monkeypatch.setenv(route.shopify_grant_config.ENV, 'on')
     claim = AsyncMock(return_value=False)
     monkeypatch.setattr(route.shopify_prepaid_grants, 'auto_claim_for_user', claim)
@@ -350,3 +352,28 @@ def test_referral_cannot_delay_shopify_trial_protection_until_after_reconciliati
     monkeypatch.setattr(route.users_db, 'get_user_subscription_promo', lambda uid: pytest.fail('extra promo read'))
     assert referral_refresh().status_code == 200
     claim.assert_awaited_once_with(env.uid)
+
+
+@pytest.mark.parametrize('pair', ['alice,bob', 'bob,carol', ''])
+@pytest.mark.parametrize('customer', [None, 'customer'])
+def test_referral_month_keeps_trial_eligibility(
+    env, referral_refresh, monkeypatch, subscription_http_route, pair, customer
+):
+    route = subscription_http_route
+    monkeypatch.setattr(route, '_never_subscribed', lambda uid: customer is None)
+    monkeypatch.setattr(new_owner_offer.users_db, 'get_stripe_customer_id', lambda uid: customer)
+    monkeypatch.setattr(new_owner_offer.play_subscriptions_db, 'get_user_fields', lambda uid: {})
+    env.db.rows['users', env.uid]['subscription'] = {'plan': 'basic'}
+
+    def eligibility():
+        return (
+            referral_refresh().json()['trial_eligible'],
+            new_owner_offer.reader_for(env.uid).trial_eligible,
+        )
+
+    before = eligibility()
+    assert before == (customer is None, customer is None)
+    assert referrals.apply(env.uid, inviter='bob')
+    monkeypatch.setenv('PRO_REFERRAL_QA_UIDS', pair)
+    assert referral_refresh().json()['subscription']['plan'] != 'basic'
+    assert eligibility() == before

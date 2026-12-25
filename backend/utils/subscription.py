@@ -44,7 +44,7 @@ from config.plan_catalog import (
     resolve_stripe_price_plan,
 )
 from models.stripe_subscription_write import StripeSubscriptionWrite
-from models.users import PlanType, SubscriptionStatus, Subscription, PlanLimits
+from models.users import PlanType, SubscriptionStatus, Subscription, PlanLimits, billing_view
 from utils.byok import get_byok_key, get_byok_uid, get_cached_byok_state, has_validated_byok_keys
 from utils.log_sanitizer import sanitize
 from utils.metrics import OMI_NEW_BUYER_CHECKOUT_REJECTED
@@ -53,7 +53,7 @@ from utils.transcription_allowance import FIRST_PAIRING_WINDOW_REASON, Transcrip
 from utils.observability.fallback import record_fallback
 import logging
 from config import ladder_v1 as ladder_policy
-from config import prepaid_code_redeem, prepaid_year, pro_referral
+from config import prepaid_code_redeem, prepaid_year
 from config.refactor_modes import default_on as refactor_default_on
 from config.stt_provider_policy import deepgram_cloud_serves_streaming
 from utils import ladder_v1
@@ -1270,12 +1270,6 @@ def _has_personal_recurring_subscription(subscription: Any) -> bool:
     return bool(sid) and not str(sid).startswith('pi_')
 
 
-def checkout_subscription(uid: str) -> Optional[Subscription]:
-    if pro_referral.enabled(uid):
-        return users_db.referral_subscription_views(uid)[1]
-    return users_db.get_user_valid_subscription(uid)
-
-
 @fresh_reader
 def new_buyer_single_plan_violation(uid: str, target_price_id: Optional[str]) -> Optional[str]:
     """Error text when checkout targets a retired plan, else None.
@@ -1290,7 +1284,7 @@ def new_buyer_single_plan_violation(uid: str, target_price_id: Optional[str]) ->
         return None
     if _target_price_is_unlimited_v2(target_price_id):
         return None
-    subscription = checkout_subscription(uid)
+    subscription = billing_view(users_db.get_user_valid_subscription(uid))
     if (
         subscription is not None
         and subscription.plan != PlanType.basic
@@ -1351,7 +1345,7 @@ def can_user_make_payment(uid: str, target_price_id: Optional[str] = None) -> Tu
     Returns:
         tuple: (can_pay: bool, reason: str)
     """
-    subscription = checkout_subscription(uid)
+    subscription = billing_view(users_db.get_user_valid_subscription(uid))
     # A live Google Play subscription is managed in Play; never start a second (Stripe) one.
     if subscription is not None and subscription.provider == 'play' and is_paid_plan(subscription.plan):
         return False, "Your Omi Pro subscription is billed through Google Play. Manage it in the Play Store."

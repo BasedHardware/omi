@@ -152,7 +152,7 @@ def _play_live(uid: str):
     if subscription_mutation.trial_overlap_enabled(uid):
         fields = (*fields, PROMO_FIELD)
     current, play_fields = users_db.get_existing_user_subscription_and_fields(uid, fields)
-    existing = pro_referral.commercial_fallback(play_fields.pop(PROMO_FIELD, None), admission_uid=uid)
+    existing = pro_referral.commercial_fallback(play_fields.pop(PROMO_FIELD, None))
     if promo_subscription_payload(existing):
         return True, current
     if play_stripe_guard.live_play_row(current):

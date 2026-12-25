@@ -11,7 +11,7 @@ from config import pro_referral as program, summary_guarantee
 from config.subscription_promo import effective_promo_subscription_payload
 from database import go_paid_release, shopify_prepaid_grants as shop, stripe_checkout, users
 from models.stripe_subscription_write import StripeSubscriptionWrite
-from models.users import Subscription
+from models.users import Subscription, billing_view
 from routers import payment, users as user_routes
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreDocument
 from tests.unit.test_referrals import env  # noqa: F401
@@ -117,7 +117,7 @@ def test_shopify_eligibility_at_entry_and_credit_after_profile_read(env, bob, mo
 
     monkeypatch.setattr(StrictFirestoreDocument, 'get', read)
     monkeypatch.setattr(shop, 'datetime', SimpleNamespace(now=lambda tz: clock))
-    for pair, referral in [('alice,bob', True), ('alice,bob', False), ('alice,carol', False), ('', False)]:
+    for pair, referral in [(p, r) for p in ('alice,bob', 'alice,carol', '') for r in (True, False)]:
         clock = start
         monkeypatch.setenv('PRO_REFERRAL_QA_UIDS', pair)
         bob.clear()
@@ -169,7 +169,7 @@ async def test_outstanding_purchase_banks_only_unused_referral(env, bob, monkeyp
         monkeypatch.setenv(user_routes.shopify_grant_config.ENV, 'on')
         monkeypatch.setattr(user_routes.shopify_prepaid_grants, 'auto_claim_for_user', auto_claim)
         bob['subscription'] = {'plan': 'basic'}
-        _, billing = users.referral_subscription_views('bob')
+        billing = billing_view(users.get_user_valid_subscription('bob'))
         assert await user_routes._auto_claim_shopify_grant('bob', SimpleNamespace(subscription=billing))
     else:
         assert claim() == shop.CLAIMED
@@ -180,6 +180,28 @@ async def test_outstanding_purchase_banks_only_unused_referral(env, bob, monkeyp
     resumed, roles = program.credit_patch(bob, now + program.MONTH + 1)
     assert not roles
     assert resumed['subscription_promo']['expires_at'] == now + program.MONTH + 1 + unused
+
+
+@pytest.mark.parametrize('first_week', ['true', 'false'])
+@pytest.mark.parametrize('pair', ['alice,bob', 'alice,carol', ''])
+def test_trial_then_prepaid_month_after_pair_change(env, bob, monkeypatch, pair, first_week):
+    monkeypatch.setenv(summary_guarantee.FIRST_WEEK_ENABLED_ENV, first_week)
+    assert referrals.apply('bob', inviter='alice')
+    monkeypatch.setenv('PRO_REFERRAL_QA_UIDS', pair)
+    now = int(time.time())
+    trial = {'customer': 'customer', 'id': 'trial', 'trial_end': now + 600}
+    bob['stripe_customer_id'] = 'customer'
+    # A failed first payment stores Basic. The free month keeps running and nothing is lost.
+    users.update_user_subscription('bob', {'plan': 'basic', 'stripe_subscription_id': 'trial'})
+    assert bob['subscription_promo']['status'] == 'active' and bob[program.CREDIT]['seconds'] == 0
+    paid = {'plan': 'unlimited_v2', 'status': 'active', 'current_period_end': now + 600}
+    users.update_user_subscription('bob', {**paid, 'stripe_subscription_id': 'trial'})
+    unused = bob[program.CREDIT]['seconds']
+    assert program.MONTH - 60 < unused <= program.MONTH and bob['subscription_promo']['status'] == 'paused'
+    env.db.rows[shop.COLLECTION, 'order'] = {'status': 'unclaimed', 'days': 30}
+    outcome, _ = shop.claim_grant('order', 'bob', method='manual', trial=trial, firestore_client=env.db)
+    assert outcome == shop.CLAIMED and bob['subscription_promo']['shopify_grant_id'] == 'order'
+    assert bob[program.CREDIT]['seconds'] == unused
 
 
 def test_missing_end_requires_repair_then_redeems(env, bob):
@@ -235,7 +257,8 @@ def test_purchase_cannot_replace_different_trial_during_referral(env, bob):
     assert bob['subscription_promo']['source'] == program.PROGRAM
 
 
-def test_referral_does_not_change_checkout_or_new_owner_admission(bob, monkeypatch):
+@pytest.mark.parametrize('pair', ['alice,bob', 'alice,carol', ''])
+def test_referral_does_not_change_checkout_or_new_owner_admission(bob, monkeypatch, pair):
     billing = payment.subscription_utils
     offer = payment.new_owner_offer
     bob['subscription'] = {'plan': 'basic'}
@@ -249,6 +272,7 @@ def test_referral_does_not_change_checkout_or_new_owner_admission(bob, monkeypat
 
     assert admission() == ((True, 'checked'), True)
     assert referrals.apply('bob', inviter='alice')
+    monkeypatch.setenv('PRO_REFERRAL_QA_UIDS', pair)
     assert users.get_user_valid_subscription('bob').plan == 'unlimited_v2'
     assert admission() == ((True, 'checked'), True)
     bob['subscription_promo']['source'] = 'partner'

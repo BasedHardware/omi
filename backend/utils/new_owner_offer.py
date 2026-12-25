@@ -25,9 +25,8 @@ from typing import Any, Callable, Iterable, Optional
 import database.new_owner_offers as new_owner_offers_db
 import database.play_subscriptions as play_subscriptions_db
 import database.users as users_db
-from models.users import PlanType
+from models.users import PlanType, billing_view
 from utils import local_currency
-from utils.subscription import checkout_subscription
 
 logger = logging.getLogger(__name__)
 
@@ -298,7 +297,7 @@ def reader_for(uid: str) -> Reader:
     """Read the reader's plan and billing history the way the subscription endpoint decides
     ``trial_eligible`` (``routers.users._never_subscribed``). Fails closed: a lookup that fails
     reads as billing history, so nobody is promised a price checkout would refuse."""
-    subscription = checkout_subscription(uid)
+    subscription = billing_view(users_db.get_user_valid_subscription(uid))
     plan_is_free = subscription is None or subscription.plan == PlanType.basic
     try:
         stripe_customer = bool(users_db.get_stripe_customer_id(uid))

@@ -2253,16 +2253,15 @@ def update_user_subscription(
     guard = check_stripe_write if expected_stripe_grace is not None or stripe_write is not None else None
     invalidate_subscription(uid)
     try:
-        protect_credit = pro_referral.enabled(uid)
-        needs_transaction = feature_enabled or guard or checkout_token or protect_credit
-        if not (needs_transaction or go_paid_release.above_free(subscription_data_to_store)):
+        paid = go_paid_release.above_free(subscription_data_to_store)
+        if not (feature_enabled or guard or checkout_token or paid):
             user_ref.update({'subscription': subscription_data_to_store})
             return None
 
         @transactional
         def apply_paid_subscription(transaction):
             fields = ['subscription']
-            if protect_credit:
+            if paid:
                 fields.extend([PROMO_FIELD, pro_referral.CREDIT])
             if stripe_write is not None:
                 fields.extend([STRIPE_RENEWAL_FIELD, 'stripe_customer_id'])
@@ -2283,7 +2282,7 @@ def update_user_subscription(
                 pro_referral.pause_patch(
                     data, subscription_data_to_store, int(datetime.now(timezone.utc).timestamp()), payment_status
                 )
-                if protect_credit
+                if paid
                 else {}
             )
             if stripe_write is not None and stripe_write.customer:
@@ -2971,15 +2970,6 @@ def get_user_valid_subscription(
     return _valid_subscription(uid, subscription, promo)
 
 
-def referral_subscription_views(uid: str) -> tuple[Optional[Subscription], Optional[Subscription]]:
-    """Resolve access and billing from the same snapshot, without an optional promo read."""
-    subscription, promo = _get_user_subscription_and_promo(uid)
-    access = _valid_subscription(uid, subscription, promo)
-    if promo and pro_referral.commercial_fallback(promo) is None:
-        return access, _valid_subscription(uid, subscription, None)
-    return access, access
-
-
 def _valid_subscription(
     uid: str, subscription: Optional[Subscription], promo: Optional[dict]
 ) -> Optional[Subscription]:
@@ -2994,7 +2984,12 @@ def _valid_subscription(
         original = subscription.model_dump()
         projected = effective_promo_subscription_payload(original, promo)
         if projected != original:
-            subscription = parse_payload_strict(Subscription, projected, document_path=f'users/{uid}')
+            granted = parse_payload_strict(Subscription, projected, document_path=f'users/{uid}')
+            if pro_referral.commercial_fallback(promo) is None:
+                granted._without_referral = (
+                    _valid_subscription(uid, subscription, None) or get_default_basic_subscription()
+                )
+            subscription = granted
 
     # Basic (free) plans are only valid if their status is active.
     if subscription.plan == PlanType.basic:

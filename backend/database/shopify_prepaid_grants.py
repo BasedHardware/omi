@@ -167,7 +167,6 @@ def claim_grant(
     Returns ``(outcome, ends_at)``. ``ends_at`` is set for ``claimed`` and ``already_mine``.
     """
     client = _client(firestore_client)
-    protect_credit = pro_referral.enabled(uid)
     clock = now or datetime.now(timezone.utc)
     grant_ref = _grants(client).document(grant_id)
     user_ref = client.collection('users').document(uid)
@@ -175,8 +174,7 @@ def claim_grant(
     @transactional
     def _claim(transaction) -> tuple[str, Optional[int]]:
         grant_snapshot = grant_ref.get(transaction=transaction)
-        fields = [*USER_FIELDS, pro_referral.CREDIT] if protect_credit else USER_FIELDS
-        user_snapshot = user_ref.get(transaction=transaction, field_paths=fields)
+        user_snapshot = user_ref.get(transaction=transaction, field_paths=[*USER_FIELDS, pro_referral.CREDIT])
         grant = grant_snapshot.to_dict() if grant_snapshot.exists else None
         if not grant or grant.get('shadow'):
             return MISSING, None
@@ -206,7 +204,7 @@ def claim_grant(
                 and stored.get('current_period_end') == trial['trial_end']
             ):
                 stored = {}
-        existing = pro_referral.commercial_fallback(user.get(PROMO_FIELD), admission_uid=uid)
+        existing = pro_referral.commercial_fallback(user.get(PROMO_FIELD))
         if grant_config.has_live_paid_plan(stored, existing, clock):
             return HAS_PLAN, None
         days = int(grant.get('days') or 0)
@@ -236,11 +234,7 @@ def claim_grant(
         }
         if user_snapshot.exists:
             # Eligibility uses the entry clock. Bank only time left at the actual write.
-            bank = (
-                pro_referral.bank_promo(user, int((now or datetime.now(timezone.utc)).timestamp()))
-                if protect_credit
-                else {}
-            )
+            bank = pro_referral.bank_promo(user, int((now or datetime.now(timezone.utc)).timestamp()))
             transaction.update(user_ref, {**bank, PROMO_FIELD: promo})
         else:
             transaction.set(user_ref, {PROMO_FIELD: promo}, merge=True)

@@ -8,9 +8,11 @@ import pytest
 from fastapi import FastAPI
 from fastapi.responses import RedirectResponse
 from fastapi.testclient import TestClient
+from google.api_core.exceptions import DeadlineExceeded
 
 from config import pro_referral as program
 from database import referrals as store
+from database.conversation_tombstones import COLLECTION as TOMBSTONES
 from routers import referrals as route
 from tests.unit.fixtures.strict_firestore_transaction import (
     StrictFirestore,
@@ -31,7 +33,7 @@ def env(monkeypatch):
     monkeypatch.setenv('PRO_REFERRAL_QA_UIDS', 'alice,bob')
     monkeypatch.setenv('REFERRAL_PUBLIC_BASE_URL', 'https://omi.me')
     db = StrictFirestore({('users', 'alice'): {'name': 'Test'}, ('users', 'bob'): {}}, require_begun=True)
-    db.rows[FIRST] = speech()
+    db.rows[FIRST] = {**speech(), 'created_at': datetime(2025, 1, 1, tzinfo=timezone.utc)}
     monkeypatch.setattr(StrictFirestoreSnapshot, 'update_time', datetime.now(timezone.utc), raising=False)
     queries = []
 
@@ -42,9 +44,14 @@ def env(monkeypatch):
             assert field in ('created_at', '__name__') and direction == 'DESCENDING'
             return self
 
+        def rows(self):
+            doc = StrictFirestoreSnapshot(db.rows[FIRST])
+            doc.id = 'first'
+            return [*ctx.newer, doc]
+
         def start_after(self, cursor):
             self.offset = next(
-                i + 1 for i, doc in enumerate(ctx.newer) if [doc.to_dict()['created_at'], doc.id] == cursor
+                i + 1 for i, doc in enumerate(self.rows()) if [doc.to_dict()['created_at'], doc.id] == cursor
             )
             return self
 
@@ -55,9 +62,10 @@ def env(monkeypatch):
         def stream(self, timeout, retry):
             queries.append('speech')
             assert timeout == 2 and retry is None
-            doc = StrictFirestoreSnapshot(db.rows[FIRST])
-            doc.id = 'first'
-            return [*ctx.newer, doc][self.offset : self.offset + self.count]
+            for i, doc in enumerate(self.rows()[self.offset : self.offset + self.count]):
+                if i == ctx.stall_after:
+                    raise DeadlineExceeded('slow page')
+                yield doc
 
     def where(collection, *, filter):
         assert collection._path == FIRST[:-1]
@@ -79,7 +87,9 @@ def env(monkeypatch):
     monkeypatch.setattr(route.firebase_admin.auth, 'get_user', lambda uid: account)
     app = FastAPI()
     app.include_router(route.router)
-    ctx = SimpleNamespace(uid='alice', account=account, db=db, events=events, queries=queries, newer=[])
+    ctx = SimpleNamespace(
+        uid='alice', account=account, db=db, events=events, queries=queries, newer=[], stall_after=None
+    )
     ctx.verify = Mock(side_effect=lambda token: {'uid': ctx.uid})
     monkeypatch.setattr(route.auth.auth, 'verify_id_token', ctx.verify)
     monkeypatch.setattr(route.auth, 'get_user_deletion_wipe_status', lambda uid: None)
@@ -415,9 +425,18 @@ def test_signup_at_exactly_one_day_is_too_old(env, monkeypatch):
     assert env.client.post(CLAIM, json=body).json()['claimed']
 
 
-@pytest.mark.parametrize('authorization', [None, 'malformed', 'Bearer invalid', 'Bearer outsider'])
+@pytest.mark.parametrize('authorization', [None, 'malformed', 'Bearer invalid', 'Bearer outage', 'Bearer outsider'])
 @pytest.mark.parametrize(
-    'method,path', [('GET', LINK), ('POST', CLAIM), ('POST', LINK), ('GET', CLAIM), ('GET', LINK + '/')]
+    'method,path',
+    [
+        ('GET', LINK),
+        ('POST', CLAIM),
+        ('POST', LINK),
+        ('GET', CLAIM),
+        ('GET', LINK + '/'),
+        ('GET', LINK + '%2F'),
+        ('POST', CLAIM + '%2f'),
+    ],
 )
 def test_non_qa_matches_unknown_route_without_writes(env, monkeypatch, authorization, method, path):
     env.client.headers.pop('Authorization')
@@ -425,6 +444,8 @@ def test_non_qa_matches_unknown_route_without_writes(env, monkeypatch, authoriza
     auth = route.auth
     if authorization == 'Bearer invalid':
         env.verify.side_effect = auth.InvalidIdTokenError('invalid')
+    elif authorization == 'Bearer outage':
+        env.verify.side_effect = auth.CertificateFetchError('certificates unavailable', None)
     writes = Mock()
     for name in (
         'record_user_platform',
@@ -479,3 +500,39 @@ def test_end_of_history_restarts_without_stale_cursor_rewind(env):
     env.newer.clear()
     env.db.rows[FIRST]['home_hidden'] = False
     assert referrals.apply('alice')
+
+
+@pytest.mark.parametrize('path', [LINK + '%2F', LINK + '%2f', CLAIM + '%2F'])
+def test_encoded_slash_is_hidden_from_the_pair_too(env, path):
+    method = 'POST' if path.startswith(CLAIM) else 'GET'
+    response = env.client.request(method, path, content='{}', follow_redirects=False)
+    assert response.status_code == 404 and response.json() == {'detail': 'Not Found'}
+    env.verify.assert_not_called()
+
+
+def test_newest_deleted_row_does_not_block_older_speech(env):
+    assert referrals.apply('bob', inviter='alice')
+    doc = StrictFirestoreSnapshot({**speech(), 'created_at': datetime(2026, 1, 1, tzinfo=timezone.utc)})
+    doc.id = 'gone'
+    env.newer.append(doc)
+    env.db.rows['users', 'bob', TOMBSTONES, 'gone'] = {}
+    assert not referrals.apply('alice')
+    assert env.db.rows['users', 'bob']['referral']['cursor'] == [doc.to_dict()['created_at'], 'gone']
+    assert 'referral_rewards' not in env.db.rows['users', 'alice']
+    assert referrals.apply('alice')
+    assert env.db.rows['users', 'bob']['referral']['outcome'] == 'earned'
+
+
+def test_slow_page_keeps_the_rows_already_checked(env):
+    assert referrals.apply('bob', inviter='alice')
+    hide_newer(env, 16)
+    env.stall_after = 0
+    with pytest.raises(DeadlineExceeded):
+        referrals.apply('alice')
+    assert 'cursor' not in env.db.rows['users', 'bob']['referral']
+    env.stall_after = 5
+    for name in ('row-012', 'row-007', 'row-002'):
+        assert not referrals.apply('alice')
+        assert env.db.rows['users', 'bob']['referral']['cursor'][1] == name
+    assert referrals.apply('alice')
+    assert len(env.db.rows['users', 'alice']['referral_rewards']) == 1

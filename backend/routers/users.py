@@ -126,6 +126,7 @@ from models.users import (
     PhoneCallQuota,
     LocationContextConsentResponse,
     LocationContextConsentUpdate,
+    billing_view,
 )
 from utils.phone_calls import get_quota_snapshot as get_phone_call_quota_snapshot
 from utils.default_summary_template import DEFAULT_SUMMARY_APP_ID, default_summary_app
@@ -1667,11 +1668,10 @@ async def _user_subscription_response(
             snapshot.get('id') if snapshot.get('status') in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES else None
         )
 
-        subscription, billing = await read_billing_db(users_db.referral_subscription_views, uid)
-        if billing is not subscription:
-            already_read['billing_subscription'] = billing or get_default_basic_subscription()
-    else:
-        subscription = await read_billing_db(get_user_valid_subscription, uid)
+    # Then re-evaluate using our normal "valid subscription" semantics.
+    subscription = await read_billing_db(get_user_valid_subscription, uid)
+    if (billing := billing_view(subscription)) is not subscription:
+        already_read['billing_subscription'] = billing
     # A copy: this object is remapped below for legacy clients (operator -> unlimited,
     # wire_plan_for_client), and the allowance must be resolved for the plan that is
     # actually subscribed, not the one the client is shown.
@@ -1797,7 +1797,7 @@ async def _user_subscription_response(
 
     show_subscription_ui = not await read_billing_db(should_hide_subscription_ui, uid, x_app_platform, x_app_version)
     # Read from the true plan, before the client remap below.
-    trial_eligible = subscription.plan == PlanType.basic and await read_billing_db(_never_subscribed, uid)
+    trial_eligible = billing_view(subscription).plan == PlanType.basic and await read_billing_db(_never_subscribed, uid)
 
     # Phone-call feature access + monthly free-tier usage snapshot.
     phone_quota_snapshot = await read_billing_db(get_phone_call_quota_snapshot, uid)

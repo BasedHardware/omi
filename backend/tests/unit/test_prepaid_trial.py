@@ -75,9 +75,9 @@ def trial(world, monkeypatch, subscription_locks):
 
 
 @pytest.mark.parametrize('provider', ['shopify', 'stripe'])
-@pytest.mark.parametrize('eligible', [True, False])
-def test_prepaid_trial_admission_with_referral(provider, eligible, trial, env, monkeypatch):
-    monkeypatch.setenv('PRO_REFERRAL_QA_UIDS', f'{BUYER},{UID}' if eligible else 'other,pair')
+@pytest.mark.parametrize('pair', [f'{BUYER},{UID}', 'other,pair', ''])
+def test_prepaid_trial_admission_with_referral(provider, pair, trial, env, monkeypatch):
+    monkeypatch.setenv('PRO_REFERRAL_QA_UIDS', pair)
     trial.row = Subscription()
     patch, _ = pro_referral.credit_patch({}, NOW - 60, 'friend')
     if provider == 'shopify':
@@ -85,11 +85,6 @@ def test_prepaid_trial_admission_with_referral(provider, eligible, trial, env, m
         user = env.store.rows['users', BUYER]
         user.update(patch, stripe_customer_id=trial.customer_id)
         token, _ = _one_grant(env)
-        if not eligible:
-            with pytest.raises(grants.ClaimError, match='has_plan'):
-                grants.claim_with_token(BUYER, token)
-            trial.stop.assert_not_called()
-            return
         grants.claim_with_token(BUYER, token)
         assert 0 < user[pro_referral.CREDIT]['seconds'] <= pro_referral.MONTH - 60
     else:
@@ -98,11 +93,6 @@ def test_prepaid_trial_admission_with_referral(provider, eligible, trial, env, m
             'get_existing_user_subscription_and_fields',
             lambda uid, fields: (trial.row, {key: patch[key] for key in fields if key in patch}),
         )
-        if not eligible:
-            with pytest.raises(codes.PrepaidCodeError, match='has_plan'):
-                codes.redeem_prepaid_code(UID, CODE)
-            trial.stop.assert_not_called()
-            return
         assert codes.redeem_prepaid_code(UID, CODE)['status'] == 'redeemed'
     assert trial.live['cancel_at'] == END
     trial.stop.assert_called_once()

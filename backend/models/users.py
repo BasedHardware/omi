@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Optional, List, Literal
 
-from pydantic import BaseModel, Field, model_serializer
+from pydantic import BaseModel, Field, PrivateAttr, model_serializer
 
 from config.plan_catalog import PlanType
 
@@ -154,6 +154,8 @@ class Subscription(BaseModel):
     provider: Optional[Literal['play']] = None
     # True for a prepaid no-card plan that ends on its own (nothing to renew or resubscribe); omitted otherwise.
     prepaid: Optional[bool] = None
+    # Set only while a Pro referral month grants this access. Never stored or served.
+    _without_referral: Optional['Subscription'] = PrivateAttr(default=None)
 
     @model_serializer(mode='wrap')
     def serialize_optional_provider(self, handler):
@@ -166,6 +168,12 @@ class Subscription(BaseModel):
             if data.get(key) is None:
                 data.pop(key, None)
         return data
+
+
+def billing_view(subscription: Optional[Subscription]) -> Optional[Subscription]:
+    """The plan a paid decision must see: the same object, unless a Pro referral month grants the access."""
+    base = subscription._without_referral if isinstance(subscription, Subscription) else None
+    return base or subscription
 
 
 class PricingOption(BaseModel):

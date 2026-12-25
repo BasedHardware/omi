@@ -1,6 +1,7 @@
 """Issue signed Pro invitations, preserve ordinary sign-in and verify new accounts."""
 
 import time
+from urllib.parse import unquote_to_bytes
 
 import firebase_admin.auth
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -21,8 +22,9 @@ class ReferralRoute(APIRoute):
         match, child = super().matches(scope)
         if self.endpoint is capture_referral:
             return match, child
-        # A partial match answers 405 and a trailing slash answers 307. Main has neither.
-        if match != Match.FULL or scope.get('raw_path', b'').endswith(b'/') or not program.qa_pair():
+        # A partial match answers 405 and a trailing slash, plain or encoded, answers 307. Main has neither.
+        slash = unquote_to_bytes(scope.get('raw_path', b'')).endswith(b'/')
+        if match != Match.FULL or slash or not program.qa_pair():
             return Match.NONE, {}
         return match, child
 
@@ -49,7 +51,7 @@ def _available(request: Request, _scope=Depends(auth.request_read_scope)) -> str
         uid = auth.get_current_user_uid_for_deletion_status(
             authorization=request.headers.get('authorization', ''), request=request, _read_scope=_scope
         )
-    except (HTTPException, ValueError):
+    except (HTTPException, ValueError, firebase_admin.auth.CertificateFetchError):
         raise HTTPException(status_code=404) from None
     if not program.enabled(uid):
         raise HTTPException(status_code=404)

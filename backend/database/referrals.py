@@ -13,6 +13,7 @@ from database._client import get_customer_firestore_client, run_transactional
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from database.conversation_effect_fence import (
     ConversationEffectFenced,
+    ConversationEffectSourceChanged,
     ProfileConversationInput,
     require_active_account,
 )
@@ -87,13 +88,25 @@ def recent_speech(friend: str, *, firestore_client: Any | None = None) -> Speech
     )
     if after:
         query = query.start_after(after)
-    for count, doc in enumerate(query.stream(timeout=2, retry=None), 1):
-        row = doc.to_dict() or {}
-        if qualifying_speech(friend, row):
-            speech = ProfileConversationInput(doc.id, row.get('sync_content_revision'), doc.update_time)
-            return SpeechPage(after, None, speech)
-        if count == _PAGE_SIZE:
-            return SpeechPage(after, [row['created_at'], doc.id])
+    cursor = after
+    try:
+        for count, doc in enumerate(query.stream(timeout=2, retry=None), 1):
+            row = doc.to_dict() or {}
+            speech = None
+            if qualifying_speech(friend, row):
+                speech = ProfileConversationInput(doc.id, row.get('sync_content_revision'), doc.update_time)
+            cursor = [row['created_at'], doc.id]
+            if speech or count == _PAGE_SIZE:
+                return SpeechPage(after, cursor, speech)
+    except Exception:
+        # Decoding shares the stream's 2 seconds. Keep the rows already checked, or a slow page repeats forever.
+        # The SDK raises more than API errors here: retry=None fails inside its own retry check.
+        if cursor == after:
+            raise
+        record_fallback(
+            component='other', from_mode='referral_page', to_mode='none', reason='unavailable', outcome='degraded'
+        )
+        return SpeechPage(after, cursor)
     # End of history. Restart at the newest row next time to pick up new or repaired speech.
     return SpeechPage(after, None) if after else None
 
@@ -143,11 +156,18 @@ def apply_referral(
                 and prior.get('binding') == binding
                 and not prior.get('outcome')
             ):
+                cursor, speech = page.cursor, page.speech
+                if speech:
+                    try:
+                        speech.validate(tx, client, partner)
+                        cursor = None
+                    except ConversationEffectSourceChanged:
+                        # Deleted or changed since the page was read. The next refresh continues after it.
+                        speech = None
                 # A slower refresh must not rewind a concurrent page advance.
-                if prior.get('cursor') == page.after and page.after != page.cursor:
-                    peer_patch['referral.cursor'] = page.cursor
-                if page.speech:
-                    page.speech.validate(tx, client, partner)
+                if prior.get('cursor') == page.after and page.after != cursor:
+                    peer_patch['referral.cursor'] = cursor
+                if speech:
                     rewards = [ts for ts in data.get('referral_rewards', []) if ts > now - program.MONTH]
                     patch['referral_pending'] = firestore.ArrayRemove([binding])
                     if len(rewards) >= 3:
