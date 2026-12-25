@@ -76,6 +76,8 @@ class _Pairing extends ChangeNotifier implements OnboardingProvider {
   @override
   bool isClicked = false;
   @override
+  bool get isConnectingWatch => false;
+  @override
   String? connectingToDeviceId;
   @override
   bool get isSettlingConnection => false;
