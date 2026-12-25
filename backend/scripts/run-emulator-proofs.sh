@@ -225,6 +225,8 @@ if [[ "$FIRESTORE_EMULATOR_HOST" == 127.0.0.1:* || "$FIRESTORE_EMULATOR_HOST" ==
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_record_retry_write_firestore.py
   run_proof "smart merge reads the deletion marker of both halves" \
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_smart_merge_deleted_marker_emulator.py
+  run_proof "conversation effects read the deletion marker (summary, tasks, export, push, memories)" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_deleted_conversation_effects_emulator.py
   run_proof "conversation purge (coalescing, pre-PR consumers, rollback and WAL)" \
     "$PYTHON" -m pytest -q -p no:cacheprovider \
     tests/integration/test_owner_data_registry_emulator.py \

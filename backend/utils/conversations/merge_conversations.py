@@ -259,6 +259,7 @@ def perform_merge_async(
 
     new_conversation_id: Optional[str] = None
     failure_phase = MergeFailurePhase.BEFORE_SOURCE_DELETION
+    making_summary = False
     try:
         checkpoint()
         # 1. Fetch all source conversations
@@ -474,25 +475,20 @@ def perform_merge_async(
             conversations_db.store_conversation_photos(uid, new_conversation_id, new_conversation.photos)
 
         # 8. Process conversation to generate title, summary, action items, memories, etc.
-        # Its created webhook is held until a failure can no longer roll the record back.
-        created_webhook_sends: List[Callable[[], None]] = []
+        # Its tasks, goal progress and created webhook are held until a failure can no longer roll the record back.
+        held_effects: List[Callable[[], None]] = []
         if reprocess or new_conversation.manual_end:
-            try:
-                with lifecycle_service.processing_admission_guard(uid, new_conversation_id, rollback_on_failure=False):
-                    processed_conversation = process_conversation(
-                        uid,
-                        new_conversation.language or "en",
-                        new_conversation,
-                        trigger=ProcessingTrigger.MERGE,
-                        created_webhook_observer=created_webhook_sends.append,
-                    )
-            except FinalizationOwnedElsewhere:
-                raise
-            except Exception as e:
-                logger.error(f"Error processing merged conversation: {e}")
-                # Even if processing fails, continue with cleanup
-                # Mark conversation as completed
-                lifecycle_service.complete(uid, new_conversation_id)
+            # A failure here raises: the rollback removes this record and gives the sources back.
+            making_summary = True
+            with lifecycle_service.processing_admission_guard(uid, new_conversation_id, rollback_on_failure=False):
+                processed_conversation = process_conversation(
+                    uid,
+                    new_conversation.language or "en",
+                    new_conversation,
+                    trigger=ProcessingTrigger.MERGE,
+                    when_permanent=held_effects.append,
+                )
+            making_summary = False
         else:
             # If not reprocessing, just mark as completed
             lifecycle_service.complete(uid, new_conversation_id)
@@ -518,11 +514,11 @@ def perform_merge_async(
 
         # transfer() returns only once committed, so failure handling now keeps the merged
         # record; had it raised, the rollback would have deleted it. Announce it only now.
-        for send_created_webhook in created_webhook_sends:
+        for start_effect in held_effects:
             try:
-                send_created_webhook()
+                start_effect()
             except Exception as e:
-                logger.error(f"Error sending created webhook for merged conversation {new_conversation_id}: {e}")
+                logger.error(f"Error starting a held effect for merged conversation {new_conversation_id}: {e}")
 
         # 9. Delete ALL source conversations and their related data.
         # One history pass for the whole merge: the per-source scan would
@@ -581,7 +577,7 @@ def perform_merge_async(
             # Recovery alone owns rollback of durable claims. A stale worker
             # must never complete sources belonging to a newer lease/job.
             logger.warning('event=conversation_merge outcome=recovery_pending exception_type=%s', type(e).__name__)
-            if isinstance(e, SkippedAudioNotCovered):
+            if making_summary or isinstance(e, SkippedAudioNotCovered):
                 _release_stopped_merge(merge_job_id, merge_lease_epoch)
             return False
         logger.error(f"Merge failed with exception: {e}")
@@ -597,7 +593,7 @@ def perform_merge_async(
 
 
 def _release_stopped_merge(job_id: str, epoch: int) -> None:
-    """Hand the sources back now: waiting out the lease can't change a stop on skipped audio."""
+    """Hand the sources back now: waiting out the lease can't change a failed summary or skipped audio."""
     try:
         lifecycle_service.merge_jobs.reconcile(job_id, owner_epoch=epoch)
     except Exception as e:

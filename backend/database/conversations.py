@@ -2267,14 +2267,11 @@ def persist_processing_result_with_lifecycle(
                 marker_exists=marker.exists, raw_status=(marker.to_dict() or {}).get('wipe_status')
             ):
                 return declined('deleted')
+        # A delete writes this marker first and can stop before it flags the row.
+        tombstone = user_ref.collection('deleted_conversations').document(conversation_data['id'])
+        if tombstone.get(transaction=transaction).exists:
+            return declined('deleted')
         if handback is not None:
-            if (
-                user_ref.collection('deleted_conversations')
-                .document(conversation_data['id'])
-                .get(transaction=transaction)
-                .exists
-            ):
-                return declined('deleted')
             try:
                 current = HandedBackNotes.from_row(uid, conversation_data['id'], existing)
             except NotesHandbackUnavailable:
