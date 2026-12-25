@@ -89,6 +89,7 @@ from database.users import get_stripe_connect_account_id
 from models.app import (
     GENERATED_PROMPT_MARK,
     App,
+    AppReview,
     UsageHistoryItem,
     UsageHistoryType,
     redact_app_credentials,
@@ -557,7 +558,7 @@ def get_available_app_model_by_id(app_id: str, uid: str | None) -> Optional[App]
     return _safe_build_app(dict(raw_app)) if raw_app else None
 
 
-def app_for_viewer(app: dict, uid: str | None) -> dict | None:
+def marketplace_record_for_viewer(app: dict, uid: str | None) -> dict | None:
     owner = app.get('uid')
     if isinstance(owner, str) and account_deletion_blocks_user_work(owner, fresh=True):
         return None
@@ -569,7 +570,7 @@ def app_for_viewer(app: dict, uid: str | None) -> dict | None:
 def get_available_app_by_id(app_id: str, uid: str | None, *, fresh: bool = False) -> Dict[str, Any] | None:
     # Keep the fresh keyword for existing callers. Every viewer lookup is authoritative.
     app = get_app_by_id_db(app_id)
-    return app_for_viewer(app, uid) if app else None
+    return marketplace_record_for_viewer(app, uid) if app else None
 
 
 def get_available_app_by_id_with_reviews(app_id: str, uid: str | None) -> Dict[str, Any] | None:
@@ -596,6 +597,69 @@ def get_available_app_by_id_with_reviews(app_id: str, uid: str | None) -> Dict[s
     apps_install = get_apps_installs_count([app['id']])
     app['installs'] = apps_install.get(app['id'], 0)
     return app
+
+
+def _pseudonymous_reviewer_id(app_id: str, reviewer_uid: str) -> str:
+    digest = hashlib.sha256(f'{app_id}:{reviewer_uid}'.encode('utf-8')).hexdigest()[:16]
+    return f'anon_{digest}'
+
+
+def _review_for_viewer(review: Any, *, app_id: str, app_owner_uid: Optional[str], viewer_uid: Optional[str]) -> Any:
+    """Keep real reviewer uid for the app owner or self; return a stable pseudonymous id otherwise."""
+    is_owner = viewer_uid is not None and viewer_uid == app_owner_uid
+    if isinstance(review, AppReview):
+        if is_owner or (viewer_uid is not None and review.uid == viewer_uid):
+            return review
+        anon_id = _pseudonymous_reviewer_id(app_id, review.uid) if review.uid else ''
+        return review.model_copy(update={'uid': anon_id})
+    if isinstance(review, dict):
+        raw_uid = review.get('uid')
+        if is_owner or (viewer_uid is not None and raw_uid == viewer_uid):
+            return dict(review)
+        projected = dict(review)
+        if isinstance(raw_uid, str) and raw_uid:
+            projected['uid'] = _pseudonymous_reviewer_id(app_id, raw_uid)
+        return projected
+    return review
+
+
+def reviews_for_viewer(
+    reviews: list[Any], *, app_id: str, app_owner_uid: Optional[str], viewer_uid: Optional[str]
+) -> list[Any]:
+    return [
+        _review_for_viewer(review, app_id=app_id, app_owner_uid=app_owner_uid, viewer_uid=viewer_uid)
+        for review in reviews
+    ]
+
+
+# No client reads these, so a response leaves them out for everyone. Buying an app takes only `payment_link`.
+_UNREAD_APP_FIELDS = (
+    'email',
+    'money_made',
+    'usage_count',
+    'payment_product_id',
+    'payment_price_id',
+    'payment_link_id',
+)
+
+
+def app_for_viewer(record: Optional[Dict[str, Any]], uid: str) -> Optional[App]:
+    """The whole App one signed-in person may read, or None if there is none for them.
+
+    Every route that returns an App to someone who may not own it builds it here. Other people's apps must be
+    public and approved, and come without their owner's fields. Chat, prompts and summaries use the stored record.
+    Chat and persona prompts stay readable: the desktop client applies them when chatting with the app.
+    """
+    app = _safe_build_app(record) if record else None
+    if not app:
+        return None
+    hidden: Dict[str, Any] = dict.fromkeys(_UNREAD_APP_FIELDS)
+    if app.uid != uid:
+        if app.private or not app.approved:
+            return None
+        hidden['memory_prompt'] = None
+        hidden['reviews'] = reviews_for_viewer(app.reviews, app_id=app.id, app_owner_uid=app.uid, viewer_uid=uid)
+    return app.model_copy(update=hidden)
 
 
 def get_public_unapproved_apps(uid: str) -> List[Dict[str, Any]]:

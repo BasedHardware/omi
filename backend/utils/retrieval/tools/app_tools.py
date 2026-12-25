@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field, create_model
 from langchain_core.tools import StructuredTool, BaseTool
 from langchain_core.runnables import RunnableConfig
 
-from utils.apps import app_for_viewer
+from utils.apps import marketplace_record_for_viewer
 from database.apps import commit_mcp_oauth_token_refresh, get_app_by_id_db, mark_mcp_sign_in_required
 from database.redis_db import (
     get_cached_user_geolocation,
@@ -625,7 +625,7 @@ def load_app_tools(uid: str) -> List[BaseTool]:
             continue
 
         stored = app_data
-        app_data = app_for_viewer(stored, uid)
+        app_data = marketplace_record_for_viewer(stored, uid)
         if not app_data or app_data.get('disabled'):
             continue
 
