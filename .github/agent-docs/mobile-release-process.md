@@ -65,6 +65,29 @@ stops before phase attachment and release. Android, TestFlight, App Review
 and active rollouts keep their usual checks. Delete the variable to restore
 normal admission on the next run. It is unset by default.
 
+To submit one iOS version while the previous one is still in its phased rollout,
+set `IOS_SUBMIT_DURING_PHASE` to the live version, its build and the candidate
+version, for example `1.0.621/1926>1.0.622`. Then dispatch `train` with
+`platform=ios` and `pin_ios=X.Y.Z/build` of the candidate, first with
+`dry_run=true`. The value lifts only the age hold (`IOS_PHASED_JUMP_HOURS`), only for that
+pair and only in a run with that pin, so scheduled runs never use it. It needs
+`IOS_SUBMIT_IMMEDIATELY=false`, which keeps the 20 hours in TestFlight. With any other
+value, or none, it is ignored and the summary says so. A paused or
+unreadable rollout, unreadable or bad live health, a hidden paywall, unverified sampling
+and the beta soak still stop the run. The live rollout is left alone and the new
+version is submitted for `MANUAL` release. A malformed value is logged and ignored.
+Delete it once the candidate is `WAITING_FOR_REVIEW`:
+
+```bash
+gh variable delete IOS_SUBMIT_DURING_PHASE --repo BasedHardware/omi
+```
+
+An approved candidate waits while the live rollout is younger than
+`IOS_PHASED_JUMP_HOURS`. When the rollout completes, at that age or by hand, the next
+train releases the candidate. To keep that decision with the operator, set
+`IOS_PENDING_RELEASE_HOLD` to the candidate's `X.Y.Z/build` before it is approved.
+The hold takes one build, so first make sure that it no longer protects another one.
+
 ### Urgent iOS fix and optional must-have notice
 
 For a declared production incident or customer blocker (ruling: R-20261211-01),
@@ -488,6 +511,48 @@ and increases. The train still checks health and can submit a confirmed halt
 at the existing fraction with `ERROR_IF_IN_REVIEW`. A known pending review
 stays parked. If Play rejects the halt, check the exact release in Play
 Console under Production → Releases → Manage release → Halt rollout.
+
+The train starts a new Google Play production version only seven days after the last
+release that reached more than 5% of people, because an update closes the running
+app. The seven days count from the first step that took that release past a 5% share.
+Raising the share of the version already rolling out, halts, internal uploads and
+Shorebird patches are not limited. What counts as reaching more than 5%:
+
+- A share of exactly 5% or less does not count.
+- A release halted at 10% counts only if more than 5% of phones ran it (Firebase
+  sessions of the last 28 days). The same goes for one that a later release replaced.
+- A release put to 100% by hand counts.
+- A held release that never went live still counts, because Play does not say that it never did.
+- A release started by hand blocks normal versions until its start is recorded.
+
+1877 passed 5% on 2026-12-20 20:35Z (Play log) and 1927 was halted before that, so
+1.0.622 may start from 2026-12-27 20:35Z.
+
+Play returns no dates. The train writes the time into the release name when it sees
+the release live above 5%. The commit time alone never counts as the start. Rounding
+and the time until the train looks make the limit end later, not earlier. If the start
+is unknown, or Firebase or Play cannot be read, the train holds and says why:
+`android=hold (<version> (<build>): weekly limit: ...)`. To record an unknown start, take
+the time from Play Console when the release was live above 5%, not when Send was pressed.
+Round it up to the next minute. The train refuses a time in the future or before the commit:
+
+```bash
+gh variable set ANDROID_RELEASE_STARTED --repo BasedHardware/omi --body '1.0.622/1950@2026-12-28T10:00Z'
+```
+
+Crashes, lost recordings, and sign-in or payment problems can go out earlier with the
+release owner's yes. Set `ANDROID_WEEKLY_EXCEPTION` to that exact version and build, one of
+the reasons `crash`, `lost-recordings`, `sign-in` or `payment`, and a short text:
+
+```bash
+gh variable set ANDROID_WEEKLY_EXCEPTION --repo BasedHardware/omi --body '1.0.630/2010>payment: checkout fails for everyone'
+```
+
+Any other value is reported and the train holds. The value lifts only this limit, not
+the health gate, and does nothing for another build. Delete it after the release with
+`gh variable delete ANDROID_WEEKLY_EXCEPTION --repo BasedHardware/omi`.
+`BRAKE_ACTION=stage` ([replacing a halted release](../../app/scripts/mobile_rollout_brake.md))
+keeps the same limit. Play Console does not, so check the date before starting a version there.
 
 Apple's native phased release runs from 1% on day 1 to 100% on day 7.
 The Android ladder takes about eight hours from first observed publication

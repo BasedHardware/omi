@@ -31,6 +31,7 @@ from google.api_core.exceptions import FailedPrecondition
 
 from database import conversations as conversations_db
 from database import smart_merge_audit as audit_db
+from database.conversation_effect_fence import ConversationEffectSourceChanged, require_conversation_not_tombstoned
 from database.quiet_check_retirement import stop_quiet_check_for_conversation
 from database._client import get_firestore_client
 from database.transcript_pointer import run_preloaded_transactional as run_transactional
@@ -404,6 +405,12 @@ def absorb_conversation(
             return AbsorbResult('rejected', 'conversation_not_eligible')
         if not survivor_raw or survivor_raw.get('deleted'):
             return AbsorbResult('rejected', 'survivor_changed')
+        # The user's deletion can precede the row's own ``deleted``: neither side of a deleted pair moves.
+        for cid, reason in ((donor_id, 'conversation_not_eligible'), (survivor_id, 'survivor_changed')):
+            try:
+                require_conversation_not_tombstoned(transaction, client, uid, cid)
+            except ConversationEffectSourceChanged:
+                return AbsorbResult('rejected', reason)
         if any(has_retained_custody(row) or has_device_original(row) for row in (donor_raw, survivor_raw)):
             return AbsorbResult('rejected', 'conversation_not_eligible')
         # Corrections own captured segment anchors. Intake must not absorb or
