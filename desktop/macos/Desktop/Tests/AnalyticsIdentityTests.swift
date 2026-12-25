@@ -12,6 +12,7 @@ final class AnalyticsIdentityTests: XCTestCase {
   private var originalPhase: AuthSessionPhase = .signedOut
   private let sent = SentEvents()
   private var owners: [String] = []
+  private var project = ""
 
   override func setUp() async throws {
     originalPhase = AuthState.shared.sessionPhase
@@ -27,18 +28,8 @@ final class AnalyticsIdentityTests: XCTestCase {
       recordsFallbackTelemetry: false)
     await RewindDatabase.shared.close()
 
-    let config = PostHogConfig(
-      projectToken: "analytics-identity-\(UUID().uuidString)", host: "https://posthog.invalid")
-    config.captureApplicationLifecycleEvents = false
-    config.captureScreenViews = false
-    config.preloadFeatureFlags = false
-    config.urlSessionConfiguration = PostHogFlagRequestBlocker.sessionConfiguration()
-    let sent = sent
-    config.setBeforeSend { event in
-      sent.add(event)
-      return nil
-    }
-    PostHogManager.shared.start(config)
+    project = "analytics-identity-\(UUID().uuidString)"
+    launchAnalytics()
   }
 
   override func tearDown() async throws {
@@ -59,17 +50,23 @@ final class AnalyticsIdentityTests: XCTestCase {
     let deleted = try await signIn("deleted")
     PostHogManager.shared.track("before")
     XCTAssertEqual(sent.owner(of: "before"), deleted)
+    finishScreenTask(of: deleted)
+    XCTAssertEqual(sent.owner(of: "Screen Task Frame Terminal"), deleted)
+    XCTAssertEqual(sent.owner(of: "Screen Task Delivery Completed"), deleted)
 
     sent.clear()
     auth.recordAcceptedAccountDeletion(ownerID: deleted)
     PostHogManager.shared.track("stopping the recording")
+    finishScreenTask(of: deleted)
     try await auth.signOut(acceptedAccountDeletion: true)
     PostHogManager.shared.track("signed-out screen")
     let next = try await signIn("next")
     PostHogManager.shared.track("next account")
+    finishScreenTask(of: deleted)
 
     XCTAssertFalse(sent.mentions(deleted))
     XCTAssertEqual(sent.owner(of: "next account"), next)
+    XCTAssertEqual(sent.owner(of: "Screen Task Frame Terminal"), "screen-task-unowned")
   }
 
   /// A crash or a failed cleanup leaves the accepted deletion to the next launch.
@@ -103,9 +100,13 @@ final class AnalyticsIdentityTests: XCTestCase {
     let first = try await signIn("first")
     sent.clear()
 
-    await auth.invalidateSession(reason: .postRefreshHTTP401)
+    answerRefresh(status: 400, #"{"error":{"message":"USER_NOT_FOUND"}}"#)
+    _ = try? await auth.getIdToken(forceRefresh: true)
     XCTAssertEqual(AuthState.shared.sessionPhase, .needsReauth)
     PostHogManager.shared.track("needs a new sign-in")
+    finishScreenTask(of: first)  // capture goes on after a lost session
+    for _ in 0..<1000 where sent.owner(of: "desktop_health_event") == nil { await Task.yield() }
+    XCTAssertNotNil(sent.owner(of: "desktop_health_event"))
     XCTAssertFalse(sent.mentions(first))
     XCTAssertEqual(sent.properties(of: "needs a new sign-in")["platform"] as? String, "macos")
 
@@ -132,16 +133,8 @@ final class AnalyticsIdentityTests: XCTestCase {
     XCTAssertEqual(sent.owner(of: "before"), "old-account")
 
     sent.clear()
-    auth.tokenRefreshHooks = AuthService.TokenRefreshHooks(dataForRequest: { _ in
-      let body =
-        "{\"id_token\":\"fresh\",\"refresh_token\":\"fresh\",\"expires_in\":\"3600\",\"user_id\":\"\(current)\"}"
-      return (
-        Data(body.utf8),
-        HTTPURLResponse(
-          url: URL(string: "https://securetoken.googleapis.com/v1/token")!, statusCode: 200, httpVersion: nil,
-          headerFields: nil)!
-      )
-    })
+    answerRefresh(
+      status: 200, #"{"id_token":"fresh","refresh_token":"fresh","expires_in":"3600","user_id":"\#(current)"}"#)
     await auth.retryRestoredSession()
     XCTAssertEqual(AuthState.shared.sessionPhase, .authenticated)
     PostHogManager.shared.track("after the launch")
@@ -149,14 +142,54 @@ final class AnalyticsIdentityTests: XCTestCase {
     XCTAssertEqual(sent.owner(of: "after the launch"), current)
   }
 
-  func testASignedOutMacThatStillCarriesAnOldAccountDropsItAtLaunch() async throws {
+  func testASignedOutMacThatStillCarriesAnOldAccountDropsItAtLaunch() {
     PostHogSDK.shared.identify("old-account")
-    UserDefaults.standard.set("old-account", forKey: .authUserId)
+    PostHogManager.shared.stopForTests()
     sent.clear()
-    await auth.configure()
-    XCTAssertEqual(AuthState.shared.sessionPhase, .needsReauth)
-    PostHogManager.shared.track("needs a new sign-in")
+    launchAnalytics()
+    PostHogManager.shared.track("App Launched")
+    XCTAssertNotNil(sent.owner(of: "App Launched"))
     XCTAssertFalse(sent.mentions("old-account"))
+  }
+
+  func testOnlyAnotherPersonIsDropped() async throws {
+    XCTAssertFalse(PostHogManager.shared.forgetPerson(), "nobody is signed in")
+    PostHogSDK.shared.identify("old-account")
+    let next = try await signIn("next")
+    PostHogManager.shared.track("next account")
+    XCTAssertEqual(sent.owner(of: "next account"), next)
+    XCTAssertFalse(PostHogManager.shared.forgetPerson(unless: next))
+  }
+
+  private func launchAnalytics() {
+    let config = PostHogConfig(projectToken: project, host: "https://posthog.invalid")
+    config.captureApplicationLifecycleEvents = false
+    config.captureScreenViews = false
+    config.preloadFeatureFlags = false
+    config.urlSessionConfiguration = PostHogFlagRequestBlocker.sessionConfiguration()
+    let sent = sent
+    config.setBeforeSend { event in
+      sent.add(event)
+      return nil
+    }
+    PostHogManager.shared.start(config)
+  }
+
+  private func finishScreenTask(of owner: String) {
+    PostHogManager.shared.screenTaskFrameTerminal(ownerID: owner, properties: [:])
+    PostHogManager.shared.screenTaskDeliveryCompleted(
+      ownerID: owner, completion: .init(provenance: .init(extractor: "legacy"), status: "pending"), deferred: true)
+  }
+
+  private func answerRefresh(status: Int, _ body: String) {
+    auth.tokenRefreshHooks = AuthService.TokenRefreshHooks(dataForRequest: { _ in
+      (
+        Data(body.utf8),
+        HTTPURLResponse(
+          url: URL(string: "https://securetoken.googleapis.com/v1/token")!, statusCode: status, httpVersion: nil,
+          headerFields: nil)!
+      )
+    })
   }
 
   private func signIn(_ name: String) async throws -> String {

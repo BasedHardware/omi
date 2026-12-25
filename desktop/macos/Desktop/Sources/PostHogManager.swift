@@ -48,6 +48,8 @@ class PostHogManager {
     }
     registerReleaseIdentity()
     isInitialized = true
+    // A signed-out Mac can still carry its last account from an older version.
+    if !UserDefaults.standard.bool(forKey: .authIsSignedIn) { forgetPerson() }
   }
 
   func stopForTests() {
@@ -260,15 +262,22 @@ class PostHogManager {
 
   func screenTaskFrameTerminal(ownerID: String?, properties: [String: Any]) {
     guard isInitialized else { return }
-    // A revocation outcome still belongs to its capture owner, never the account current at terminal time.
     PostHogSDK.shared.capture(
-      "Screen Task Frame Terminal", distinctId: ownerID ?? "screen-task-unowned", properties: properties)
+      "Screen Task Frame Terminal", distinctId: screenTaskPerson(ownerID), properties: properties)
   }
 
   func screenTaskDeliveryCompleted(ownerID: String, completion: ScreenTaskDeliveryCompletion, deferred: Bool) {
     guard isInitialized else { return }
     PostHogSDK.shared.capture(
-      "Screen Task Delivery Completed", distinctId: ownerID, properties: completion.properties(deferred: deferred))
+      "Screen Task Delivery Completed", distinctId: screenTaskPerson(ownerID),
+      properties: completion.properties(deferred: deferred))
+  }
+
+  /// An outcome belongs to its capture owner, never the account current at terminal time. Once that owner
+  /// signed out or was deleted, it belongs to nobody: PostHog would create the erased person again.
+  private func screenTaskPerson(_ ownerID: String?) -> String {
+    guard let ownerID, ownerID == PostHogSDK.shared.getDistinctId() else { return "screen-task-unowned" }
+    return ownerID
   }
 
   /// Analytics opt-out also withholds the screen-task flag lease, as the retired fresh flag read did.

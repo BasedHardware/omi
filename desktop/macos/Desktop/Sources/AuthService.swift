@@ -2293,12 +2293,13 @@ class AuthService {
             return token
           }
         }
+        NSLog("OMI AUTH: Definitive auth failure — invalidating session")
+        await invalidateSession(reason: .definitiveRefreshFailure)
+        // The account may be deleted, so its id is dropped before this is sent.
         DesktopDiagnosticsManager.shared.recordAuthSessionCleared(
           reason: "refresh_token_rejected",
           httpStatusCode: httpResponse.statusCode
         )
-        NSLog("OMI AUTH: Definitive auth failure — invalidating session")
-        await invalidateSession(reason: .definitiveRefreshFailure)
         throw AuthError.notSignedIn
       }
       throw AuthError.tokenExchangeFailed(httpResponse.statusCode)
