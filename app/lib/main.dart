@@ -405,6 +405,7 @@ Future _init() async {
     SharedPreferencesUtil().onboardingCompleted = true;
   }
 
+  final waiting = Stopwatch()..start();
   bool isAuth = await PhysicalQualification.startupStage(
     'resolve_auth',
     () => resolveStartupAuth(() => AuthService.instance.getIdToken()),
@@ -429,7 +430,8 @@ Future _init() async {
       await PhysicalQualification.startupStage(
         'bind_owner',
         // Nothing is on screen yet, so a slow answer must not hold the start.
-        () => AccountCutoverRuntime.instance.bindAuthenticatedOwner(bootstrapUser.uid, waitAtMost: startupAuthTimeout),
+        () => AccountCutoverRuntime.instance
+            .bindAuthenticatedOwner(bootstrapUser.uid, waitAtMost: startupTimeLeft(waiting)),
       );
     }
   }
@@ -603,6 +605,12 @@ final _preparedUpdates = PatchUpdates.prepare(
   onError: (error) => Logger.warning('Patch check failed: ${error.runtimeType}'),
 );
 
+/// The account check when the app comes back on screen. It replaces one that is still running, so it needs the same
+/// limit: without it, coming back during a slow start keeps Home closed until the request gives up.
+@visibleForTesting
+Future<void> checkAccountOnReturn(String? uid) =>
+    AccountCutoverRuntime.instance.bindAuthenticatedOwner(uid, waitAtMost: startupAuthTimeout);
+
 class MyApp extends StatefulWidget {
   const MyApp({super.key});
 
@@ -714,7 +722,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     // legacy/allow projection cannot admit one offline upload.
     final resumeUser = FirebaseAuth.instance.currentUser;
     final resumeOwner = (resumeUser != null && !resumeUser.isAnonymous) ? resumeUser.uid : null;
-    await AccountCutoverRuntime.instance.bindAuthenticatedOwner(resumeOwner);
+    await checkAccountOnReturn(resumeOwner);
     SyncReconciler.instance.onForeground();
     unawaited(SyncUploadGate.instance.reconcileFairUseStatus());
   }

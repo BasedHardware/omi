@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -8,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/main.dart' show checkAccountOnReturn;
 import 'package:omi/services/account_cutover/account_cutover_blocking_gate.dart';
 import 'package:omi/services/account_cutover/account_cutover_control.dart';
 import 'package:omi/services/account_cutover/account_cutover_control_client.dart';
@@ -72,6 +74,12 @@ void main() {
   });
   tearDown(runtime.resetForTesting);
 
+  Future<void> showApp(WidgetTester tester) => tester.pumpWidget(const MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: [Locale('en')],
+        home: AccountCutoverBlockingGate(child: Text('the app')),
+      ));
+
   /// The start of main.dart: it waits for the check, then shows the app.
   Future<void> startWithoutAnswer(WidgetTester tester, {bool onScreen = true}) async {
     if (onScreen) tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
@@ -83,13 +91,43 @@ void main() {
     expect(started, isFalse);
     await tester.pump(const Duration(seconds: 1));
     expect(started, isTrue);
-    await tester.pumpWidget(const MaterialApp(
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
-      supportedLocales: [Locale('en')],
-      home: AccountCutoverBlockingGate(child: Text('the app')),
-    ));
+    await showApp(tester);
     expect(app, findsOneWidget);
   }
+
+  testWidgets('a slow sign-in and a silent server together hold the start for ten seconds, not twenty', (tester) async {
+    final waiting = clock.stopwatch()..start();
+    Duration? started;
+    unawaited(() async {
+      await resolveStartupAuth(() => Future.delayed(const Duration(seconds: 9), () => 'token'));
+      await runtime.bindAuthenticatedOwner('owner-a', client: server.client, waitAtMost: startupTimeLeft(waiting));
+      started = waiting.elapsed;
+    }());
+    await tester.pump(const Duration(seconds: 30));
+    expect(started, startupAuthTimeout);
+    expect(startupTimeLeft(waiting), Duration.zero);
+    expect(File('lib/main.dart').readAsStringSync(), contains('waitAtMost: startupTimeLeft(waiting)'));
+  });
+
+  testWidgets('coming back during a slow check keeps the app closed for ten seconds more at most', (tester) async {
+    AccountCutoverRuntime.controlClientOverrideForTesting = server.client;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    unawaited(runtime.bindAuthenticatedOwner('owner-a', waitAtMost: startupAuthTimeout));
+    await showApp(tester);
+    await tester.pump(const Duration(seconds: 3));
+    unawaited(checkAccountOnReturn('owner-a'));
+    await tester.pump(startupAuthTimeout - const Duration(seconds: 1));
+    expect(app, findsNothing);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    expect(app, findsOneWidget);
+    expect(File('lib/main.dart').readAsStringSync(), contains('await checkAccountOnReturn(resumeOwner);'));
+
+    // The answer still counts when it comes.
+    await server.answer(tester, AccountCutoverFetchResult.success(_control(6, moving: true)));
+    expect(app, findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('the first question goes on, and its late answer is used', (tester) async {
     await startWithoutAnswer(tester);
@@ -135,7 +173,8 @@ void main() {
     for (final state in [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]) {
       tester.binding.handleAppLifecycleStateChanged(state);
     }
-    unawaited(runtime.refresh(client: server.client)); // What main.dart does on return.
+    AccountCutoverRuntime.controlClientOverrideForTesting = server.client;
+    unawaited(checkAccountOnReturn('owner-a'));
     await server.answer(tester, _noAnswer);
     await tester.pump(_firstRepeat);
     expect(server.requests, hasLength(3));
