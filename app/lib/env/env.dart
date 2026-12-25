@@ -137,7 +137,6 @@ abstract class Env {
 
   static String? get posthogApiKey => _instance.posthogApiKey;
 
-  // static String? get apiBaseUrl => 'https://omi-backend.ngrok.app/';
   static String? get apiBaseUrl {
     if (_apiBaseUrlOverride != null) return _apiBaseUrlOverride;
     if (_apiBaseUrlFromDefine.isNotEmpty) return _apiBaseUrlFromDefine;

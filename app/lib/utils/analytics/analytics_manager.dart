@@ -1877,8 +1877,6 @@ class AnalyticsManager {
   void useWithoutDeviceOnboardingFindDevices() =>
       const TypedEvents().emit(const UseWithoutDeviceOnboardingFindDevices());
 
-  // void pageViewed(String pageName) => startTimingEvent('Page View $pageName');
-
   void addedPerson() => const TypedEvents().emit(const AddedPerson());
 
   void removedPerson() => const TypedEvents().emit(const RemovedPerson());

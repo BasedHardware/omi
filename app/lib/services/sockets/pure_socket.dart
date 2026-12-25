@@ -230,7 +230,6 @@ class PureSocket implements IPureSocket {
 
   @override
   void onMessage(dynamic message) {
-    // Logger.debug("[Socket] Message $message");
     _listener?.onMessage(message);
   }
 

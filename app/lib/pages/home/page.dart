@@ -956,7 +956,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
         if (selectedApp == null || message.appId == selectedApp.id) {
           Provider.of<MessageProvider>(context, listen: false).addMessage(message);
         }
-        // chatPageKey.currentState?.scrollToBottom();
       }
     });
   }

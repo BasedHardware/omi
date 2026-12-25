@@ -749,8 +749,6 @@ class ConversationDetailProvider extends ChangeNotifier
   @override
   ConversationProvider? conversationProvider;
 
-  // late ServerConversation memory;
-
   DateTime selectedDate = clock.now();
   String? _cachedConversationId;
 
@@ -1074,7 +1072,6 @@ class ConversationDetailProvider extends ChangeNotifier
   Future<bool> persistTitleEdit(String conversationId, String title) => updateConversationTitle(conversationId, title);
 
   Future initConversation() async {
-    // updateLoadingState(true);
     titleController?.dispose();
     titleFocusNode?.dispose();
 
@@ -1098,7 +1095,6 @@ class ConversationDetailProvider extends ChangeNotifier
       precacheConversationAudio(conversation.id);
     }
 
-    // updateLoadingState(false);
     notifyListeners();
   }
 

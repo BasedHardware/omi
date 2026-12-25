@@ -222,7 +222,6 @@ class DeveloperModeProvider extends BaseProvider {
       savingSettingsLoading = false;
       return;
     }
-    // getUserWebhookUrl(type: 'audio_bytes_websocket').then((url) => webhookWsAudioBytes.text = url);
     _markWebhooksSaved();
     _lastDirty = hasUnsavedWebhookChanges;
     setIsLoading(false);
@@ -317,12 +316,6 @@ class DeveloperModeProvider extends BaseProvider {
       return false;
     }
 
-    // if (webhookWsAudioBytes.text.isNotEmpty && !isValidWebSocketUrl(webhookWsAudioBytes.text)) {
-    //   AppSnackbar.showSnackbarError('Invalid audio bytes websocket URL');
-    //   savingSettingsLoading = false;
-    //   notifyListeners();
-    //   return;
-    // }
     // Fields remain editable while the requests run. Only their submitted values can be
     // acknowledged; a newer edit must still offer Save and the discard confirmation.
     final submitted = _webhookText();
@@ -360,7 +353,6 @@ class DeveloperModeProvider extends BaseProvider {
     var w2 = saveWebhook('realtime_transcript', submitted['transcript']!.trim());
     var w3 = saveWebhook('memory_created', submitted['conversation']!.trim());
     var w4 = saveWebhook('day_summary', submitted['daySummary']!.trim());
-    // var w4 = setUserWebhookUrl(type: 'audio_bytes_websocket', url: webhookWsAudioBytes.text.trim());
     var webhooksSaved = false;
     try {
       webhooksSaved = !(await Future.wait([w1, w2, w3, w4])).contains(false);

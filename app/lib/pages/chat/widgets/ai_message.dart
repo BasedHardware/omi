@@ -577,18 +577,6 @@ class _NormalMessageWidgetState extends State<NormalMessageWidget> {
             padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
             child: shouldShowThinking ? _ThinkingLine(text: displayThinkingText) : const TypingIndicator(),
           ),
-        // !(showTypingIndicator && messageText.isEmpty)
-        //     ? Container(
-        //         margin: const EdgeInsets.only(bottom: 4.0),
-        //         child: Text(
-        //           formatChatTimestamp(createdAt),
-        //           style: TextStyle(
-        //             color: Colors.grey.shade500,
-        //             fontSize: 12,
-        //           ),
-        //         ),
-        //       )
-        //     : const SizedBox.shrink(),
         widget.messageText.isEmpty
             ? const SizedBox.shrink()
             : Padding(
@@ -705,16 +693,6 @@ class _MemoriesMessageWidgetState extends State<MemoriesMessageWidget> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // Padding(
-        //   padding: const EdgeInsets.only(bottom: 4.0),
-        //   child: Text(
-        //     formatChatTimestamp(widget.date),
-        //     style: TextStyle(
-        //       color: Colors.grey.shade500,
-        //       fontSize: 12,
-        //     ),
-        //   ),
-        // ),
         if (widget.message.thinkings.isNotEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
