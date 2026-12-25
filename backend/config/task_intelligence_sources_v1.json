@@ -288,7 +288,7 @@
         },
         {
           "path": "backend/utils/conversations/process_conversation.py",
-          "symbol": "action_items_db.delete_action_items_for_conversation",
+          "symbol": "action_items_db.delete_action_items_batch",
           "discover": true
         }
       ]
