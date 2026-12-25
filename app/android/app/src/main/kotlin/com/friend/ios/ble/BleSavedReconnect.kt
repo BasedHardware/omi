@@ -69,12 +69,27 @@ internal fun savedDeviceToRestore(
     return parts[0] to parts[1].toBoolean()
 }
 
-internal fun savedDeviceToRestore(context: Context): Pair<String, Boolean>? {
+internal fun savedDeviceToRestore(context: Context): Pair<String, Boolean>? =
+    savedDeviceToRestore(context, OmiBleForegroundService.isPersistentModeEnabled(context))
+
+private fun savedDeviceToRestore(context: Context, persistentMode: Boolean): Pair<String, Boolean>? {
     val prefs = context.getSharedPreferences("ble_config", Context.MODE_PRIVATE)
     return savedDeviceToRestore(
-        persistentMode = OmiBleForegroundService.isPersistentModeEnabled(context),
+        persistentMode = persistentMode,
         userDisconnected = prefs.getBoolean("user_disconnected", false),
         bluetoothGranted = ContextCompat.checkSelfPermission(context, "android.permission.BLUETOOTH_CONNECT") == 0,
         saved = prefs.getString("managed_device", null),
     )
+}
+
+/**
+ * True when an app update killed a live link that [savedDeviceToRestore] will not bring back.
+ * Every disconnect the app sees removes the session row, so a row left behind means the
+ * process died while connected. No row is kept while device health recording is off.
+ */
+internal fun updateCutLink(context: Context): Boolean {
+    if (OmiBleForegroundService.isPersistentModeEnabled(context)) return false
+    val address = savedDeviceToRestore(context, persistentMode = true)?.first ?: return false
+    return context.getSharedPreferences("ble_diagnostics", Context.MODE_PRIVATE)
+        .contains("session_${address.uppercase()}")
 }
