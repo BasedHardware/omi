@@ -457,6 +457,7 @@ def _delete_voice_sample(blob: Any) -> bool:
         return False
     except Exception as error:
         if isinstance(error, Forbidden) and names_a_hold(error):
+            logger.warning('event=voice_sample_delete outcome=held')
             raise VoiceSampleHeld('voice sample is held') from None
         logger.error('event=voice_sample_delete outcome=failed exception_type=%s', type(error).__name__)
         raise RuntimeError('voice sample delete failed') from None  # The storage error text names the path.

@@ -482,20 +482,15 @@ def test_a_held_delete_hides_the_voices_of_everything_joined_into_the_conversati
     assert taught.store.rows[kept] == before and bucket.asked == []
 
 
-def test_a_file_that_only_storage_holds_is_hidden_and_its_delete_stays_owed(taught, bucket, delete_row):
+def test_a_file_that_only_storage_holds_does_not_stop_the_delete(taught, bucket, delete_row):
     before = deepcopy(taught.store.rows[taught.person_path])
     other = add_person(taught, 'person-2', (SOURCE, 'a.wav'))
     bucket.files.add('a.wav')
-
-    def delete():
-        merge_conversations.delete_conversation_with_sync_sources(
-            UID, SOURCE, conversation_row=taught.store.rows[taught.conversation_path]
-        )
-
     bucket.before_delete = storage_hold
-    with pytest.raises(storage.VoiceSampleHeld):
-        delete()
-    assert delete_row == [] and set(taught.uploads) <= bucket.files
+    merge_conversations.delete_conversation_with_sync_sources(
+        UID, SOURCE, conversation_row=taught.store.rows[taught.conversation_path]
+    )
+    assert delete_row == [SOURCE] and bucket.files == set(taught.uploads)
     assert_forgotten(taught, other)
     assert_forgotten(taught, taught.person_path)
     held = held_copy(before, *taught.uploads)
@@ -506,12 +501,11 @@ def test_a_file_that_only_storage_holds_is_hidden_and_its_delete_stays_owed(taug
         speech_samples=['b.wav'], speech_sample_source={'conversation_id': 'kept', 'segment_ids': ['s1']}
     )
     bucket.before_delete = storage_hold
-    with pytest.raises(storage.VoiceSampleHeld):
-        delete_voice_samples_taught_from(UID, [SOURCE])
+    delete_voice_samples_taught_from(UID, [SOURCE])
     person = taught.store.rows[taught.person_path]
     assert person['held_voice_samples'] == held and person['speech_samples'] == ['b.wav']
 
-    delete()  # The hold has ended.
+    delete_voice_samples_taught_from(UID, [SOURCE])  # The hold has ended.
     person = taught.store.rows[taught.person_path]
     assert person['held_voice_samples'] == [] and person['speech_samples'] == ['b.wav']
-    assert delete_row == [SOURCE] and not bucket.files
+    assert not bucket.files

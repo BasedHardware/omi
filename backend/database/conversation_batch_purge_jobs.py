@@ -811,7 +811,7 @@ def run_erasure_job(
     only repeats finished steps behind the same gate. Raises on a retryable failure.
 
     ``hide(uid, conversation_id)`` runs when a legal hold keeps the delete from erasing. The hold can be newer
-    than the accepted delete, or the request could not hide everything itself. It must be safe to repeat.
+    than the accepted delete, or the request could not hide everything itself. It repeats at every check of the hold.
     """
     client = firestore_client if firestore_client is not None else get_firestore_client()
     claim, row, token = begin_run(job, generation, firestore_client=client, collection=ERASURE_COLLECTION)

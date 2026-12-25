@@ -61,13 +61,12 @@ def delete_voice_samples_taught_from(
 
     ``retain`` is for an account under a legal hold. The samples leave the person, so nothing shows, plays or
     matches them, but the person's row keeps them and no file is touched. The delete after the hold erases them.
-    A file that only storage holds is hidden the same way, but raises at the end, so the delete stays owed.
+    A sample whose file only storage holds is hidden and kept the same way, and the delete goes on.
     """
     own_ids, merge_sources = dict.fromkeys(conversation_ids), list(merge_sources)
     merged_ids = [i for i in dict.fromkeys([*merge_sources, *merge_ancestors]) if i not in own_ids]
     client = get_firestore_client()
     coming_back: Optional[set[str]] = None
-    storage_hold: Optional[VoiceSampleHeld] = None
     for person in list_people(client, uid, include_dismissed=True):
         for conversation_id in (*own_ids, *merged_ids):
             segment_ids = teaching_segment_ids_for_deleted_sample(person, conversation_id)
@@ -90,12 +89,9 @@ def delete_voice_samples_taught_from(
             try:
                 for path in paths:
                     delete_speech_profile_blob(path)
-            except VoiceSampleHeld as error:
+            except VoiceSampleHeld:
                 invalidate_person_speech_profile(uid, person['id'], conversation_id, segment_ids, retain=True)
-                storage_hold = error
                 continue
             for path in invalidate_person_speech_profile(uid, person['id'], conversation_id, segment_ids):
                 if path not in paths:
                     delete_speech_profile_blob(path)
-    if storage_hold is not None:
-        raise storage_hold

@@ -90,6 +90,7 @@ def test_a_file_under_a_storage_hold_is_told_apart_from_a_failure(service, caplo
     held = error is storage.VoiceSampleHeld
     assert type(raised.value) is error and service.deletes == 1
     assert bool([record for record in caplog.records if record.levelno >= logging.ERROR]) is not held
+    assert ('outcome=held' in caplog.text) is held
     assert PATH not in caplog.text and PATH not in str(raised.value)
 
 
