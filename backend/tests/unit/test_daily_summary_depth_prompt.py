@@ -161,3 +161,21 @@ def test_daily_synthesis_names_the_resolved_owner(ext, monkeypatch, user_name, n
     assert owner_lines == ([real.owner_rule('TestUser')] if named else [])
     if named:
         assert owner_lines[0].startswith("The account owner's name is TestUser.")
+
+
+@pytest.mark.parametrize(
+    'reply',
+    [
+        '{"headline": "Launch day", "overview": "Sam said \\"ship it\\" at noon.", "day_emoji": "X"}',
+        '{"headline": \\"Launch day\\", "overview": "Sam said ship it at noon.", "day_emoji": "X"}',
+    ],
+    ids=['quoted_phrase', 'needs_repair'],
+)
+def test_a_quoted_phrase_does_not_empty_the_recap(ext, reply):
+    _configure(ext)
+    ext.get_llm.return_value.invoke.return_value = SimpleNamespace(content=reply)
+
+    recap = ext.generate_comprehensive_daily_summary('user-1', [_Convo('conversation-1')], '2026-09-30')
+
+    assert recap['headline'] == 'Launch day'
+    assert 'ship it' in recap['overview']
