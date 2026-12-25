@@ -60,14 +60,14 @@
     {
       "file": "009-mobile-ios-home-resume-unconfirmed-dark.png",
       "platform": "mobile-ios",
-      "description": "After: Home, a Resume the pendant has not confirmed reads Waiting for device (dark)",
+      "description": "After: Home, a Resume the pendant has not confirmed reads Waiting for device, once (dark)",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
       "file": "010-mobile-ios-home-resume-unconfirmed-light.png",
       "platform": "mobile-ios",
-      "description": "After: Home, a Resume the pendant has not confirmed reads Waiting for device (light)",
+      "description": "After: Home, a Resume the pendant has not confirmed reads Waiting for device, once (light)",
       "captured_by": "agent",
       "source": "visual-audit"
     },
