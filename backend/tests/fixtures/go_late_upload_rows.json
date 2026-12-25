@@ -1,0 +1,162 @@
+{
+  "late": {
+    "age_seconds": 259201,
+    "capture_time_trust": "trusted",
+    "language": "en",
+    "text": "We should move the planning meeting to Thursday because the venue is booked on Wednesday",
+    "speech_seconds": 9,
+    "row": {
+      "processing_tier": "historical",
+      "terminal_no_derived_effects": true,
+      "summary_due_at": null,
+      "deferred": false,
+      "status": "completed",
+      "summary_output_present": false,
+      "summary_blocked_reason": "historical_on_open",
+      "summary_title_provenance": null,
+      "summary_first_pending_at": null,
+      "structured.title": "We should move the planning meeting to Thursday because the",
+      "structured.title_provenance": "historical_minimum"
+    },
+    "home_step": "ready"
+  },
+  "late_unknown_language": {
+    "age_seconds": 259201,
+    "capture_time_trust": "trusted",
+    "language": "multi",
+    "text": "Nos vemos en la plaza",
+    "speech_seconds": 6,
+    "row": {
+      "processing_tier": "historical",
+      "terminal_no_derived_effects": true,
+      "summary_due_at": null,
+      "deferred": false,
+      "status": "completed",
+      "summary_output_present": false,
+      "summary_blocked_reason": "historical_on_open",
+      "summary_title_provenance": null,
+      "summary_first_pending_at": null,
+      "structured.title": "Nos vemos en la plaza",
+      "structured.title_provenance": "historical_minimum"
+    },
+    "home_step": "ready"
+  },
+  "at_72_hours": {
+    "age_seconds": 259200,
+    "capture_time_trust": "trusted",
+    "language": "en",
+    "text": "We should move the planning meeting to Thursday because the venue is booked on Wednesday",
+    "speech_seconds": 9,
+    "row": {
+      "processing_tier": null,
+      "status": "completed",
+      "structured.title_provenance": "server_minimum"
+    },
+    "home_step": null
+  },
+  "untrusted_clock": {
+    "age_seconds": 259201,
+    "capture_time_trust": "untrusted",
+    "language": "en",
+    "text": "We should move the planning meeting to Thursday because the venue is booked on Wednesday",
+    "speech_seconds": 9,
+    "row": {
+      "processing_tier": null,
+      "status": "completed",
+      "structured.title_provenance": "server_minimum"
+    },
+    "home_step": null
+  },
+  "few_words": {
+    "age_seconds": 259201,
+    "capture_time_trust": "trusted",
+    "language": "en",
+    "text": "Okay thank you very much then",
+    "speech_seconds": 6,
+    "row": {
+      "processing_tier": "historical",
+      "terminal_no_derived_effects": true,
+      "summary_due_at": null,
+      "deferred": false,
+      "status": "completed",
+      "summary_output_present": false,
+      "structured.title_provenance": "server_minimum"
+    },
+    "home_step": "noise"
+  },
+  "few_seconds": {
+    "age_seconds": 259201,
+    "capture_time_trust": "trusted",
+    "language": "multi",
+    "text": "Nos vemos",
+    "speech_seconds": 2,
+    "row": {
+      "processing_tier": "historical",
+      "terminal_no_derived_effects": true,
+      "summary_due_at": null,
+      "deferred": false,
+      "status": "completed",
+      "summary_output_present": false,
+      "structured.title_provenance": "server_minimum"
+    },
+    "home_step": "noise"
+  },
+  "on_another_card": {
+    "age_seconds": 259201,
+    "capture_time_trust": "trusted",
+    "language": "en",
+    "text": "We should move the planning meeting to Thursday because the venue is booked on Wednesday",
+    "speech_seconds": 9,
+    "row": {
+      "processing_tier": "historical",
+      "terminal_no_derived_effects": true,
+      "summary_due_at": null,
+      "deferred": false,
+      "status": "completed",
+      "summary_output_present": false,
+      "structured.title_provenance": "server_minimum"
+    },
+    "home_step": "noise",
+    "card_text": "We should move the planning meeting to Thursday because the venue is booked on Wednesday."
+  },
+  "on_another_card_heard_differently": {
+    "age_seconds": 259201,
+    "capture_time_trust": "trusted",
+    "language": "en",
+    "text": "We should move the planning meeting to Thursday because the venue is booked on Wednesday",
+    "speech_seconds": 9,
+    "row": {
+      "processing_tier": "historical",
+      "terminal_no_derived_effects": true,
+      "summary_due_at": null,
+      "deferred": false,
+      "status": "completed",
+      "summary_output_present": false,
+      "structured.title_provenance": "server_minimum"
+    },
+    "home_step": "noise",
+    "card_text": "We should move the planning meeting to Thursday because the menu is booked on Wednesday"
+  },
+  "beside_another_card": {
+    "age_seconds": 259201,
+    "capture_time_trust": "trusted",
+    "language": "en",
+    "text": "We should move the planning meeting to Thursday because the venue is booked on Wednesday",
+    "speech_seconds": 9,
+    "row": {
+      "processing_tier": "historical",
+      "terminal_no_derived_effects": true,
+      "summary_due_at": null,
+      "deferred": false,
+      "status": "completed",
+      "summary_output_present": false,
+      "summary_blocked_reason": "historical_on_open",
+      "summary_title_provenance": null,
+      "summary_first_pending_at": null,
+      "structured.title": "We should move the planning meeting to Thursday because the",
+      "structured.title_provenance": "historical_minimum"
+    },
+    "home_step": "ready",
+    "card_text": "Please bring the blue folder and the spare keys when you visit the garden shed"
+  }
+}
