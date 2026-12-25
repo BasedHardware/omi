@@ -29,7 +29,7 @@ from collections.abc import Mapping, Sequence
 from enum import Enum
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union, cast
 
-from functools import cache, wraps
+from functools import cache, partial, wraps
 
 from fastapi import HTTPException
 
@@ -1280,6 +1280,7 @@ def extract_memories(
     *,
     effect_source: ConversationEffectSource | None = None,
     raise_when_extractor_unavailable: bool = False,
+    before_model_call: Callable[[], None] | None = None,
 ) -> None:
     """Extract one conversation's memories through the selected memory system.
 
@@ -1287,7 +1288,8 @@ def extract_memories(
     Inline finalization keeps going when the extractor fails. A caller that
     holds a durable retry obligation (the v3 memory stage) passes
     ``raise_when_extractor_unavailable`` so that failure stays retryable
-    instead of reading as "extracted, nothing to remember".
+    instead of reading as "extracted, nothing to remember". Its
+    ``before_model_call`` runs right before the paid call and may refuse it by raising.
     """
     if no_side_calls(conversation) or exclude_from_derived(uid, conversation, consumer='memories'):
         return
@@ -1344,6 +1346,8 @@ def extract_memories(
                 extraction_kwargs["effect_source"] = effect_source
             if parity_capture.enabled:
                 extraction_kwargs["parity_capture"] = parity_capture
+            if before_model_call is not None:
+                extraction_kwargs["before_model_call"] = before_model_call
             result = _extract_memories_inner(uid, conversation, **extraction_kwargs)
         parity_capture.observe(
             "inbound",
@@ -1773,6 +1777,7 @@ def _extract_memories_canonical(
     db_client: Any,
     parity_capture: SurfaceParityCapture | None = None,
     effect_source: ConversationEffectSource | None = None,
+    before_model_call: Callable[[], None] | None = None,
 ) -> ConversationMemoryExtractionResult:
     """Universal canonical extraction with one atomic source replacement."""
     from config.sync_reprocess import dedupe_enabled
@@ -1787,7 +1792,7 @@ def _extract_memories_canonical(
     )
     source = source_for_conversation(conversation)
     memory_service = MemoryService(db_client=db_client)
-    before_model_call = _memory_model_dispatch_guard(uid, db_client, effect_source)
+    before_model_call = _memory_model_dispatch_guard(uid, db_client, effect_source, before_model_call)
 
     language = users_db.get_user_language_preference(uid)
     if dedupe_enabled():
@@ -2240,14 +2245,16 @@ def _memory_extraction_client(effect_source: ConversationEffectSource | None) ->
     return getattr(db_client_module, 'db', None)
 
 
-def _memory_model_dispatch_guard(uid, db_client, effect_source):
+def _memory_model_dispatch_guard(uid, db_client, effect_source, before_model_call=None):
     """Revalidate deletion and source authority at the last boundary before a memory model call."""
     if effect_source is None:
-        return None
+        return before_model_call
 
     def check():
         require_active_account(None, db_client, uid)
         effect_source.validate(None, db_client, uid)
+        if before_model_call is not None:
+            before_model_call()
 
     return check
 
@@ -2258,6 +2265,7 @@ def _extract_memories_inner(
     *,
     parity_capture: SurfaceParityCapture | None = None,
     effect_source: ConversationEffectSource | None = None,
+    before_model_call: Callable[[], None] | None = None,
 ) -> ConversationMemoryExtractionResult:
     db_client = _memory_extraction_client(effect_source)
     memory_service = MemoryService(db_client=db_client)
@@ -2268,6 +2276,7 @@ def _extract_memories_inner(
         db_client=db_client,
         parity_capture=parity_capture,
         **({"effect_source": effect_source} if effect_source is not None else {}),
+        **({"before_model_call": before_model_call} if before_model_call is not None else {}),
     )
 
 
@@ -2412,6 +2421,10 @@ def _conversation_people(uid: str, conversation: Conversation) -> list[Person]:
     return Person.deserialize_many_safe(users_db.get_people_by_ids(uid, list(set(person_ids)))) if person_ids else []
 
 
+def _run_step(_name: str, run: Callable[..., Any]) -> None:
+    run()
+
+
 def apply_settled_enrichment(
     uid: str,
     conversation: Conversation,
@@ -2419,33 +2432,45 @@ def apply_settled_enrichment(
     include_vector: bool = True,
     people: Sequence[Person] | None = None,
     effect_source: ConversationEffectSource | None = None,
+    step: Callable[[str, Callable[..., Any]], None] = _run_step,
 ) -> None:
-    """Apply canonical enrichment and refresh the vector for demand enrichment by default."""
+    """Apply canonical enrichment and refresh the vector for demand enrichment by default.
+
+    ``step`` runs each named part, or skips one that an earlier attempt finished (lazy_enrichment.py).
+    """
     if v3_policy.flag(conversation, 'v3_quiet_repair'):
         return
-    if effect_source is None:
-        extract_memories(uid, conversation)
-    else:
-        extract_memories(uid, conversation, effect_source=effect_source)
+
+    def save_vector() -> None:
+        if save_structured_vector(uid, conversation) is False:
+            raise RuntimeError('conversation vector is not ready')
+
+    source = {'effect_source': effect_source} if effect_source is not None else {}
+    step('memories', partial(extract_memories, uid, conversation, **source))
     if people is None:
         people = _conversation_people(uid, conversation)
-    _save_action_items(uid, conversation, people, ProcessingTrigger.SYNC_UPDATE)
-    if include_vector and save_structured_vector(uid, conversation) is False:
-        raise RuntimeError('conversation vector is not ready')
+    step('tasks', partial(_save_action_items, uid, conversation, people, ProcessingTrigger.SYNC_UPDATE))
+    if include_vector:
+        step('vector', save_vector)
 
 
 def apply_eager_sync_enrichment(
-    uid: str, conversation: Conversation, *, effect_source: ConversationEffectSource
+    uid: str,
+    conversation: Conversation,
+    *,
+    effect_source: ConversationEffectSource,
+    step: Callable[[str, Callable[..., Any]], None] = _run_step,
 ) -> None:
     """Generate the ordinary sync effects for a revision reserved by workerd."""
     if v3_policy.flag(conversation, 'v3_quiet_repair'):
         return
     people = _conversation_people(uid, conversation)
-    trigger_conversation_apps(
-        uid, conversation, is_reprocess=True, people=people, language_code=conversation.language or 'en'
+    options = {'is_reprocess': True, 'people': people, 'language_code': conversation.language or 'en'}
+    step('app', partial(trigger_conversation_apps, uid, conversation, **options))
+    apply_settled_enrichment(
+        uid, conversation, include_vector=False, people=people, effect_source=effect_source, step=step
     )
-    apply_settled_enrichment(uid, conversation, include_vector=False, people=people, effect_source=effect_source)
-    update_goal_progress(uid, conversation, effect_source=effect_source)
+    step('goals', partial(update_goal_progress, uid, conversation, effect_source=effect_source))
     ai_profile_refresh.refresh_for_finalization(uid, effect_source=effect_source)
 
 
