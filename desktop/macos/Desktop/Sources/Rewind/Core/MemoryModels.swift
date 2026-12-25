@@ -57,6 +57,9 @@ struct MemoryRecord: Codable, FetchableRecord, PersistableRecord, Identifiable {
   var isDismissed: Bool
   var isLocked: Bool?
   var deleted: Bool
+  /// The user deleted this memory here and the server has not confirmed it yet.
+  /// `deleted` alone also covers rows a sync pruned, which must never be sent as deletes.
+  var deletePending = false
 
   // Timestamps
   var createdAt: Date
@@ -343,6 +346,8 @@ extension MemoryRecord {
     self.isRead = memory.isRead
     self.isDismissed = memory.isDismissed
     self.isLocked = memory.isLocked
+    // The server still has it, so only a delete waiting to be sent keeps it hidden.
+    if !deletePending { self.deleted = false }
 
     // Update timestamp
     self.updatedAt = memory.updatedAt

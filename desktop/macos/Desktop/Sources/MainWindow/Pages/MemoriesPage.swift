@@ -259,7 +259,7 @@ class MemoriesViewModel: ObservableObject {
   @Published var pendingDeleteMemory: ServerMemory? = nil
   @Published var undoTimeRemaining: Double = 0
   private var deleteTask: Task<Void, Never>? = nil
-  private var finalizingDeleteMemoryIDs = Set<String>()
+  var finalizingDeleteMemoryIDs = Set<String>()
   private var cancellables = Set<AnyCancellable>()
   private var hasLoadedInitially = false
   /// Once a v3 page succeeds, the visible list must advance through server
@@ -502,7 +502,7 @@ class MemoriesViewModel: ObservableObject {
 
   // MARK: - Initialization
 
-  private let deleteMemoryRequest: (String) async throws -> Void
+  let deleteMemoryRequest: (String) async throws -> Void
   private(set) var deferredDeleteRetry: MemoryDeleteRetryScheduler
   private(set) var reconcileRetry: MemoryReconcileRetryScheduler
 
@@ -533,6 +533,14 @@ class MemoriesViewModel: ObservableObject {
     NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
       .sink { [weak self] _ in
         Task { await self?.refreshMemoriesIfNeeded() }
+      }
+      .store(in: &cancellables)
+
+    // A delete the server never got goes out as soon as it can, whichever page is open.
+    NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+      .merge(with: NotificationCenter.default.publisher(for: .networkDidBecomeAvailable))
+      .sink { [weak self] _ in
+        Task { await self?.flushPendingDeletes() }
       }
       .store(in: &cancellables)
 
@@ -733,6 +741,7 @@ class MemoriesViewModel: ObservableObject {
 
       // Sync API results to local cache
       try await MemoryStorage.shared.syncServerMemories(apiMemories)
+      let shownMemories = await withoutPendingDeletes(apiMemories)
 
       guard isCurrentScope(token) else { return }
       log(
@@ -740,7 +749,7 @@ class MemoriesViewModel: ObservableObject {
       )
       memories = MemoryPageProjection.visibleMemories(
         cachedMemories: [],
-        serverMemories: apiMemories,
+        serverMemories: shownMemories,
         source: .authoritativeServer,
         lifecycleExposed: page.canonicalLifecycleExposed
       )
@@ -1159,6 +1168,7 @@ class MemoriesViewModel: ObservableObject {
     }
 
     // Step 2: Fetch from API in background and sync to local cache
+    await flushPendingDeletes()
     do {
       let fetchResult = try await fetchMemoriesPageDeviceScopeAware(
         limit: pageSize,
@@ -1193,11 +1203,12 @@ class MemoriesViewModel: ObservableObject {
       // the display authority; local rows are durable sync state only.
       do {
         try await MemoryStorage.shared.syncServerMemories(fetchedMemories)
+        let shownMemories = await withoutPendingDeletes(fetchedMemories)
         log("MemoriesViewModel: Synced \(fetchedMemories.count) memories to local cache")
 
         let visibleMemories = MemoryPageProjection.visibleMemories(
           cachedMemories: [],
-          serverMemories: fetchedMemories,
+          serverMemories: shownMemories,
           source: .authoritativeServer,
           lifecycleExposed: page.canonicalLifecycleExposed
         )
@@ -1570,8 +1581,9 @@ class MemoriesViewModel: ObservableObject {
       hasAuthoritativeServerProjection = true
       // Sync to local cache first
       try await MemoryStorage.shared.syncServerMemories(newMemories)
+      let shownMemories = await withoutPendingDeletes(newMemories)
 
-      let visibleNewMemories = displayMemories(newMemories.filter { layerAllowed($0, for: token) }, for: token)
+      let visibleNewMemories = displayMemories(shownMemories.filter { layerAllowed($0, for: token) }, for: token)
 
       // Then append to display
       memories = ServerPaging.appending(visibleNewMemories, to: memories, by: \.id)
@@ -1735,6 +1747,7 @@ class MemoriesViewModel: ObservableObject {
 
     do {
       try await deleteMemoryRequest(memory.id)
+      try? await MemoryStorage.shared.settlePendingDelete(backendId: memory.id)
       AnalyticsManager.shared.memoryDeleted(conversationId: memory.id)
       // The backend row is now gone, so the raw backend paging cursor is one
       // position too high — decrement it so the next API-backed loadMore() doesn't

@@ -2466,6 +2466,11 @@ actor RewindDatabase {
     migrator.registerMigration("addActionItemPendingEditFields") { db in
       try db.alter(table: "action_items") { t in t.add(column: "pendingEditFields", .text) }
     }
+    migrator.registerMigration("addMemoryDeletePending") { db in
+      try db.alter(table: "memories") { t in
+        t.add(column: "deletePending", .boolean).notNull().defaults(to: false)
+      }
+    }
     SiriMemoryExpirySchema.registerMigration(on: &migrator)
     LocalEmbeddingStore.registerMigration(on: &migrator)
     ProactivityRetirementMigration.registerMigration(on: &migrator)
