@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/l10n/app_localizations_en.dart';
+import 'package:omi/pages/onboarding/about_you/about_you_step.dart';
 import 'package:omi/pages/onboarding/ai_consent_widget.dart';
 import 'package:omi/pages/onboarding/ai_tools/ai_tools_step.dart';
 import 'package:omi/pages/onboarding/device_gate/device_gate_menu.dart';
@@ -16,6 +17,7 @@ import 'package:omi/pages/onboarding/find_device/page.dart';
 import 'package:omi/pages/onboarding/first_memory/first_memory_step.dart';
 import 'package:omi/pages/onboarding/found_omi/found_omi_widget.dart';
 import 'package:omi/pages/onboarding/name/name_widget.dart';
+import 'package:omi/pages/onboarding/permissions/fresh_permissions_step.dart';
 import 'package:omi/pages/onboarding/permissions/onboarding_permissions_panel.dart';
 import 'package:omi/pages/onboarding/permissions/permission_priming_step.dart';
 import 'package:omi/pages/onboarding/primary_language/primary_language_widget.dart';
@@ -39,10 +41,7 @@ final onboardingScenarios = <AuditScenario>[
     state: 'Signed-in fixture account that has not yet agreed',
     run: (a) async {
       await a.pump(
-        OnboardingStepShell(
-          backdrop: OnboardingBackdrop.welcome,
-          child: AiConsentWidget(onAgree: () {}, onUseDifferentAccount: () {}),
-        ),
+        AiConsentWidget(onAgree: () {}, onUseDifferentAccount: () {}),
         scaffold: false,
       );
       await a.shot('AI consent: Agree & Continue and Use a Different Account');
@@ -190,11 +189,11 @@ final onboardingScenarios = <AuditScenario>[
     state: 'Before the scan starts',
     run: (a) async {
       await a.pump(
-        PocketWakeStep(onNext: () {}, exit: _noOmiYet, menu: _accountMenu),
+        PocketWakeStep(onNext: () {}, onSkip: () {}),
         scaffold: true,
       );
       _expectPairingBackground(PocketWakeStep);
-      await a.shot("Wake: press loop, Continue, Having trouble?, Don't have your Omi yet?");
+      await a.shot("Wake: press loop, Continue, Having trouble?, Not now");
     },
   ),
   AuditScenario(
@@ -208,8 +207,7 @@ final onboardingScenarios = <AuditScenario>[
         AccessoryPairingStep(
           key: const ValueKey('picking'),
           onConnected: () {},
-          exit: _noOmiYet,
-          menu: _accountMenu,
+          onSkip: () {},
           pick: () => pending.future,
         ),
         scaffold: true,
@@ -220,15 +218,45 @@ final onboardingScenarios = <AuditScenario>[
         AccessoryPairingStep(
           key: const ValueKey('cancelled'),
           onConnected: () {},
-          exit: _noOmiYet,
-          menu: _accountMenu,
+          onSkip: () {},
           pick: () async => const AccessoryPick(AccessoryPickOutcome.cancelled),
         ),
         scaffold: true,
       );
       _expectPairingBackground(AccessoryPairingStep);
       expect(find.byKey(const Key('pairing_accessory_try_again')), findsOneWidget);
-      await a.shot("Sheet closed: Try again, Having trouble?, Don't have your Omi yet?", step: 'closed');
+      await a.shot("Sheet closed: Try again, Having trouble?, Not now", step: 'closed');
+    },
+  ),
+  AuditScenario(
+    id: 'onboarding-connect-first',
+    title: 'Connect-first onboarding: permissions, turn on Omi, no Omi found, about you',
+    page: 'lib/pages/onboarding/device_gate/device_gate_flow.dart (DeviceGateFlow)',
+    state: 'A new account; Apple\'s sheet closed with nothing on it',
+    run: (a) async {
+      await a.pump(
+        _connectFirst(FreshPermissionsStep(
+          goNext: () {},
+          source: _FixedPermissionsSource(all: OmiPermissionStatus.askable),
+        )),
+        scaffold: false,
+      );
+      await a.shot('Notifications and location on one page', step: 'permissions');
+      await a.pump(_connectFirst(PocketWakeStep(onNext: () {}, gate: _gate)), scaffold: false);
+      await a.shot("Turn on Omi: Continue, Don't have your Omi yet?, Help in the corner", step: 'wake');
+      await a.pump(
+        _connectFirst(AccessoryPairingStep(
+          onConnected: () {},
+          gate: _gate,
+          pick: () async =>
+              const AccessoryPick(AccessoryPickOutcome.cancelled, discovery: AccessoryDiscovery(filtered: true)),
+        )),
+        scaffold: false,
+      );
+      expect(find.byKey(const Key('pairing_accessory_try_again')), findsOneWidget);
+      await a.shot('No Omi found: what to check and Try again', step: 'none-found');
+      await a.pump(_connectFirst(AboutYouStep(goNext: () {})), scaffold: false);
+      await a.shot('What they do and what they want Omi for; Skip', step: 'about');
     },
   ),
   AuditScenario(
@@ -237,15 +265,15 @@ final onboardingScenarios = <AuditScenario>[
     page: 'lib/pages/onboarding/device_gate/device_waiting_room.dart (DeviceWaitingRoom)',
     state: 'A new account without an Omi, then the same reader after ordering one',
     run: (a) async {
-      Widget room({required bool ordered}) => DeviceWaitingRoom(
+      Widget room({required bool ordered}) => _connectFirst(DeviceWaitingRoom(
             key: ValueKey(ordered),
             ordered: ordered,
             onGetOmi: () async {},
             onOrderedChanged: (_) {},
             onTrackOrder: () {},
             onHaveOmi: () {},
-            menu: _accountMenu,
-          );
+            onUseMac: () {},
+          ));
       await a.pump(room(ordered: false), scaffold: false);
       await a.shot("Get Omi Device, I've Ordered Mine, I Have an Omi; no way past", step: 'offer');
       await a.pump(room(ordered: true), scaffold: false);
@@ -301,8 +329,17 @@ final onboardingScenarios = <AuditScenario>[
   ),
 ];
 
-final _noOmiYet = PairingExit(label: AppLocalizationsEn().onboardingNoOmiYet, onPressed: () {});
-final _accountMenu = DeviceGateMenu(onUseDifferentAccount: () async {});
+final _gate = DeviceGate(exitLabel: AppLocalizationsEn().onboardingNoOmiYet, onExit: () {});
+
+/// What connect-first onboarding puts around each of its pages.
+Widget _connectFirst(Widget page) => OmiFreshScope(
+      child: OmiFreshChrome(
+        progress: 0.48,
+        onBack: () {},
+        trailing: DeviceGateMenu(onUseDifferentAccount: () async {}),
+        child: page,
+      ),
+    );
 
 void _expectPairingBackground(Type pageType) {
   final page = find.byType(pageType).evaluate().single;

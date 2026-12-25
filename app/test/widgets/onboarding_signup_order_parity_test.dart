@@ -6,10 +6,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/app_globals.dart';
 import 'package:omi/backend/preferences.dart';
-import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/subscription.dart';
-import 'package:omi/pages/onboarding/name/name_widget.dart';
+import 'package:omi/pages/onboarding/device_gate/device_gate_flow.dart';
+import 'package:omi/pages/onboarding/found_omi/found_omi_widget.dart';
 import 'package:omi/pages/onboarding/variants/pocket/pocket_onboarding_flow.dart';
 import 'package:omi/pages/onboarding/variants/pocket/pocket_pairing_step.dart';
 import 'package:omi/pages/onboarding/wrapper.dart';
@@ -25,6 +25,7 @@ import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/billing/play_billing.dart';
+import 'package:omi/services/retention_tuning.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/utils/analytics/analytics_adapter.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
@@ -36,13 +37,13 @@ import '../support/fake_play_billing.dart';
 // relaunch. The flag store here says the placement rule is active and enrolls the account, and
 // the build is the default one, so this is also the proof that the rule alone changes nothing.
 //
-// Nothing in this file names the experiment's code.
+// Nothing in this file names the experiment's code: the same file passes against the app code of
+// the branch this change is based on.
 
 const _flag = 'onboarding-trial-paywall-after-connect';
 // An account the experiment's split would put after Connect, were it ever enrolled.
 const _uid = 'u3';
 const _pairingStep = 4;
-const _nameStep = 7;
 
 final class _SignedInGateway implements AuthTokenGateway {
   @override
@@ -95,6 +96,9 @@ class _EnrollingFlagStore
         AnalyticsResolvedFlagAdapter {
   int reloads = 0;
   final events = <String>[];
+
+  /// The order each new run was shown, while both are given out.
+  final orders = <Object?>[];
   bool _initialized = false;
 
   @override
@@ -104,8 +108,10 @@ class _EnrollingFlagStore
   Future<void> init() async => _initialized = true;
 
   @override
-  void track({required String eventName, Map<String, Object>? properties}) =>
-      events.add(eventName == r'$feature_flag_called' ? '$eventName:${properties?[r'$feature_flag']}' : eventName);
+  void track({required String eventName, Map<String, Object>? properties}) {
+    if (eventName == 'Onboarding Order Shown') orders.add(properties?['order']);
+    events.add(eventName == r'$feature_flag_called' ? '$eventName:${properties?[r'$feature_flag']}' : eventName);
+  }
 
   @override
   Future<String> settleIdentity(String? identity, {required bool reset}) async => identity ?? 'anonymous';
@@ -145,7 +151,6 @@ class _World {
   final bool stripeCatalog;
   final flags = _EnrollingFlagStore();
   late UsageProvider usage;
-  late DeviceProvider devices;
 
   /// Every key onboarding keeps for the account, with its value.
   Future<Map<String, Object>> stored() async {
@@ -205,12 +210,11 @@ Future<void> _boot(WidgetTester tester, _World world) async {
   world.usage = _Usage(subscriptionRequest: () async => _plan(world), playBilling: billing)
     ..debugSetAvailablePlans(world.stripeCatalog ? _catalog : {});
   await world.usage.fetchSubscription();
-  world.devices = DeviceProvider();
   await tester.pumpWidget(MultiProvider(
     providers: [
       ChangeNotifierProvider<UsageProvider>.value(value: world.usage),
       ChangeNotifierProvider<HomeProvider>(create: (_) => _OfflineHomeProvider()),
-      ChangeNotifierProvider<DeviceProvider>.value(value: world.devices),
+      ChangeNotifierProvider<DeviceProvider>(create: (_) => DeviceProvider()),
       ChangeNotifierProvider<OnboardingProvider>(create: (_) => OnboardingProvider()),
       ChangeNotifierProvider<CaptureProvider>(create: (_) => _IdleCapture()),
       ChangeNotifierProvider<ConversationProvider>(create: (_) => _NoConversations()),
@@ -226,14 +230,19 @@ Future<void> _boot(WidgetTester tester, _World world) async {
   await _settle(tester);
 }
 
-/// A new account on the consent screen, about to start onboarding at the Connect step.
-Future<_World> _signUp(WidgetTester tester, _World world) async {
+/// A new account on the consent screen, about to start onboarding at the Connect step, or where
+/// [stored] says.
+Future<_World> _signUp(WidgetTester tester, _World world, {Future<void> Function()? stored}) async {
   SharedPreferences.setMockInitialValues({});
   await SharedPreferencesUtil.init();
   SharedPreferencesUtil().uid = _uid;
   SharedPreferencesUtil().aiConsentGiven = false;
   SharedPreferencesUtil().onboardingCompleted = false;
-  await SharedPreferencesUtil().saveInt('onboarding/pocket/v4/resumeStep/$_uid', _pairingStep);
+  if (stored == null) {
+    await SharedPreferencesUtil().saveInt('onboarding/pocket/v3/resumeStep/$_uid', _pairingStep);
+  } else {
+    await stored();
+  }
   AnalyticsManager.resetForTesting();
   PackageInfo.setMockInitialValues(
       appName: 'Test', packageName: 'test', version: '1', buildNumber: '1', buildSignature: '');
@@ -266,11 +275,8 @@ Future<void> _close(WidgetTester tester, [Object? result]) async {
   await _settle(tester);
 }
 
-/// The reader's Omi connects, which is the way out of Connect; its button training was done before.
-Future<void> _connect(WidgetTester tester, _World world) async {
-  SharedPreferencesUtil().deviceOnboardingCompleted = true;
-  world.devices.connectedDevice = BtDevice(id: 'omi-1', name: 'Omi', type: DeviceType.omi, rssi: -40);
-  world.devices.setIsConnected(true);
+Future<void> _skipPairing(WidgetTester tester) async {
+  await tester.tap(find.byKey(const Key('pairing_wake_not_now')));
   await _settle(tester);
 }
 
@@ -285,11 +291,15 @@ void main() {
       // No connectivity plugin in tests; the services the pairing page reads are created first.
     }
   });
-  tearDown(AnalyticsManager.resetForTesting);
+  tearDown(() {
+    AnalyticsManager.resetForTesting();
+    RetentionTuning.resetForTesting();
+  });
 
-  const resume = 'onboarding/pocket/v4/resumeStep/$_uid';
+  const resume = 'onboarding/pocket/v3/resumeStep/$_uid';
   const paywall = 'onboarding/signupPaywall/$_uid';
   const downsell = 'onboarding/trialUpsell/$_uid';
+  const bypassed = 'onboarding/pocket/v3/voiceStepBypassed/$_uid';
   const consent = ['Onboarding Step AI Consent Completed', 'Onboarding Step Completed'];
   const opened = ['Paywall Variant Shown', 'Paywall Opened'];
 
@@ -323,12 +333,13 @@ void main() {
     expect(await world.stored(), {resume: _pairingStep, paywall: 'closed', downsell: true});
     expect(await world.events(tester), offered);
 
-    // Leaving Connect goes straight to the next step: this account has no name yet.
-    await _connect(tester, world);
+    // Leaving Connect goes straight to the next step. No Omi connected, so that is past the
+    // first-memory step, which could only ask to pair again.
+    await _skipPairing(tester);
     expect(find.byType(TrialPaywallPage), findsNothing);
     expect(find.byType(TrialUpsellContent), findsNothing);
-    expect(find.byType(NameWidget), findsOneWidget);
-    expect(await world.stored(), {resume: _nameStep, paywall: 'closed', downsell: true});
+    expect(find.byType(FoundOmiWidget), findsOneWidget);
+    expect(await world.stored(), {resume: _pairingStep + 2, paywall: 'closed', downsell: true, bypassed: true});
     expect(await world.events(tester), [...offered, 'Onboarding Step Pairing Completed']);
     // The rule was never asked.
     expect(world.flags.reloads, 0);
@@ -391,4 +402,71 @@ void main() {
       await tester.pump(const Duration(seconds: 11));
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
   }
+
+  // Which of the two orders a run gets (`onboarding_connect_first`, a percent of accounts), after the
+  // paywall was answered.
+  group('the order given out', () {
+    final prefs = SharedPreferencesUtil();
+    final gateStep = DeviceGateFlow.resumeKey(_uid);
+    Future<void> connectFirstStep(DeviceGateFlowStep step) => prefs.saveString(gateStep, step.name);
+
+    Future<_World> start(WidgetTester tester, {required int percent, Future<void> Function()? stored}) async {
+      final world = await _signUp(tester, _World(), stored: () async {
+        await prefs.saveString(paywall, 'closed');
+        await prefs.saveBool(downsell, true);
+        await stored?.call();
+      });
+      RetentionTuning.apply({'onboarding_connect_first': percent});
+      await _agree(tester);
+      await world.events(tester);
+      return world;
+    }
+
+    Future<void> expectOrder(WidgetTester tester, _World world,
+        {required bool connectFirst, List<Object?>? shown}) async {
+      expect(find.byType(DeviceGateFlow), connectFirst ? findsOneWidget : findsNothing);
+      expect(find.byType(PocketOnboardingFlow), connectFirst ? findsNothing : findsOneWidget);
+      await world.events(tester);
+      expect(world.flags.orders, shown);
+    }
+
+    testWidgets('100: a new run starts with an Omi, and says so once', (tester) async {
+      final world = await start(tester, percent: 100);
+      await expectOrder(tester, world, connectFirst: true, shown: ['connect_first']);
+    });
+
+    testWidgets('0: the shipped order, and nothing is counted', (tester) async {
+      final world = await start(tester, percent: 0);
+      await expectOrder(tester, world, connectFirst: false, shown: []);
+    });
+
+    testWidgets('an account outside the share gets the shipped order and is counted there', (tester) async {
+      var share = 100;
+      SharedPreferences.setMockInitialValues({'uid': _uid});
+      await SharedPreferencesUtil.init();
+      while (share > 1) {
+        RetentionTuning.apply({'onboarding_connect_first': share});
+        if (!RetentionTuning.picks(RetentionKnob.onboardingConnectFirst)) break;
+        share--;
+      }
+      RetentionTuning.resetForTesting();
+      final world = await start(tester, percent: share);
+      await expectOrder(tester, world, connectFirst: false, shown: ['previous']);
+    });
+
+    testWidgets('a run that began in the shipped order ends in it, and is not counted as new', (tester) async {
+      final world = await start(tester, percent: 100, stored: () => prefs.saveInt(resume, _pairingStep));
+      await expectOrder(tester, world, connectFirst: false, shown: []);
+    });
+
+    testWidgets('a run past Connect ends in the order it began in with the switch off', (tester) async {
+      final world = await start(tester, percent: 0, stored: () => connectFirstStep(DeviceGateFlowStep.name));
+      await expectOrder(tester, world, connectFirst: true, shown: []);
+    });
+
+    testWidgets('a relaunch before Connect is the same run: not counted again', (tester) async {
+      final world = await start(tester, percent: 100, stored: () => connectFirstStep(DeviceGateFlowStep.language));
+      await expectOrder(tester, world, connectFirst: true, shown: []);
+    });
+  });
 }

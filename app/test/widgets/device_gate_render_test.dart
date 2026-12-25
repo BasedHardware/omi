@@ -1,5 +1,5 @@
-// Every screen of onboarding's connect step on a small and a standard iPhone, light and dark, at the
-// default and the largest accessibility text: nothing overflows, the actions stay on screen at the
+// Every screen of onboarding's connect step on a small and a standard iPhone, at the default and the
+// largest accessibility text: nothing overflows, the actions stay on screen at the
 // default size and in reach at the largest. With `--dart-define=OMI_RENDER_OUTPUT=<dir>` it also writes
 // the PNGs used as PR evidence.
 import 'dart:async';
@@ -23,6 +23,7 @@ import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/services/devices/discovery/device_locator.dart';
+import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
 import '../../integration_test/visual_audit/fakes.dart' show AuditDeviceProvider;
@@ -34,35 +35,32 @@ const _phones = {
   'se': (size: Size(375, 667), top: 20.0, bottom: 0.0),
 };
 
-final _menu = DeviceGateMenu(onUseDifferentAccount: () async {});
-
-PairingExit _exit(BuildContext context) => PairingExit(label: context.l10n.onboardingNoOmiYet, onPressed: () {});
+DeviceGate _gate(BuildContext context) => DeviceGate(exitLabel: context.l10n.onboardingNoOmiYet, onExit: () {});
 
 BtDevice _device(String id) =>
     BtDevice(name: 'Omi', id: id, type: DeviceType.omi, rssi: 0, locator: DeviceLocator.bluetooth(deviceId: id));
 
+/// Back and Help, which the step puts around each of its screens.
+const _corners = ['onboarding_back', 'device_gate_menu'];
+
 /// Screen name: the screen, and the buttons that must be on it.
 final _screens = <String, ({Widget Function(BuildContext context) build, List<String> actions})>{
   '05-turn-on-omi': (
-    build: (context) => PocketWakeStep(onNext: () {}, exit: _exit(context), menu: _menu),
-    actions: ['pairing_wake_next', 'pairing_wake_trouble', 'pairing_wake_exit'],
+    build: (context) => PocketWakeStep(onNext: () {}, gate: _gate(context)),
+    actions: ['pairing_wake_next', 'pairing_wake_exit', ..._corners],
   ),
   '06-hold-omi-close': (
     build: (context) => AccessoryPairingStep(
           onConnected: () {},
-          exit: _exit(context),
-          menu: _menu,
-          onBack: () {},
+          gate: _gate(context),
           pick: () => Completer<AccessoryPick>().future,
         ),
-    actions: ['pairing_accessory_trouble', 'pairing_accessory_exit'],
+    actions: ['pairing_accessory_exit', ..._corners],
   ),
   '07-connected': (
     build: (context) => AccessoryPairingStep(
           onConnected: () {},
-          exit: _exit(context),
-          menu: _menu,
-          onBack: () {},
+          gate: _gate(context),
           pick: () async => AccessoryPick(AccessoryPickOutcome.picked, device: _device('ID-1')),
           connect: (_) async => true,
         ),
@@ -71,13 +69,11 @@ final _screens = <String, ({Widget Function(BuildContext context) build, List<St
   'no-omi-found': (
     build: (context) => AccessoryPairingStep(
           onConnected: () {},
-          exit: _exit(context),
-          menu: _menu,
-          onBack: () {},
+          gate: _gate(context),
           pick: () async =>
               const AccessoryPick(AccessoryPickOutcome.cancelled, discovery: AccessoryDiscovery(filtered: true)),
         ),
-    actions: ['pairing_accessory_try_again', 'pairing_accessory_trouble', 'pairing_accessory_exit'],
+    actions: ['pairing_accessory_try_again', 'pairing_accessory_exit', ..._corners],
   ),
   'a-waiting-room': (
     build: (context) => DeviceWaitingRoom(
@@ -86,9 +82,9 @@ final _screens = <String, ({Widget Function(BuildContext context) build, List<St
           onOrderedChanged: (_) {},
           onTrackOrder: () {},
           onHaveOmi: () {},
-          menu: _menu,
+          onUseMac: () {},
         ),
-    actions: ['waiting_room_get_omi', 'waiting_room_ordered', 'waiting_room_have_omi'],
+    actions: ['waiting_room_get_omi', 'waiting_room_ordered', 'waiting_room_have_omi', ..._corners],
   ),
   'c-omi-on-its-way': (
     build: (context) => DeviceWaitingRoom(
@@ -97,9 +93,9 @@ final _screens = <String, ({Widget Function(BuildContext context) build, List<St
           onOrderedChanged: (_) {},
           onTrackOrder: () {},
           onHaveOmi: () {},
-          menu: _menu,
+          onUseMac: () {},
         ),
-    actions: ['waiting_room_track_order', 'waiting_room_arrived', 'waiting_room_not_ordered'],
+    actions: ['waiting_room_track_order', 'waiting_room_mac', 'waiting_room_arrived', 'waiting_room_not_ordered'],
   ),
   'c-omi-on-its-way-customer': (
     build: (context) => DeviceWaitingRoom(
@@ -108,10 +104,10 @@ final _screens = <String, ({Widget Function(BuildContext context) build, List<St
           onOrderedChanged: (_) {},
           onTrackOrder: () {},
           onHaveOmi: () {},
-          menu: _menu,
-          exit: PairingExit(label: context.l10n.notNow, onPressed: () {}),
+          onUseMac: () {},
+          onSkip: () {},
         ),
-    actions: ['waiting_room_arrived', 'waiting_room_not_ordered', 'waiting_room_exit'],
+    actions: ['waiting_room_arrived', 'waiting_room_not_ordered', 'waiting_room_not_now'],
   ),
 };
 
@@ -119,7 +115,6 @@ Future<void> _pump(
   WidgetTester tester,
   Widget Function(BuildContext context) build, {
   required String phone,
-  Brightness brightness = Brightness.light,
   TargetPlatform platform = TargetPlatform.iOS,
   double textScale = 1,
   Locale locale = const Locale('en'),
@@ -136,10 +131,18 @@ Future<void> _pump(
         context: context,
         locale: locale,
         delegates: AppLocalizations.localizationsDelegates,
-        child: Builder(builder: build),
+        child: OmiFreshScope(
+          child: OmiFreshChrome(
+            progress: 0.48,
+            onBack: () {},
+            trailing: DeviceGateMenu(onUseDifferentAccount: () async {}),
+            child: Builder(builder: build),
+          ),
+        ),
       ),
     ),
-    brightness: brightness,
+    brightness: Brightness.light,
+    fresh: true,
     platform: platform,
     viewport: spec.size,
     includeDefaultProviders: false,
@@ -162,22 +165,19 @@ void main() {
 
   for (final phone in _phones.keys) {
     for (final entry in _screens.entries) {
-      for (final brightness in Brightness.values) {
-        testWidgets('${entry.key} on $phone, ${brightness.name}: every action on screen without scrolling',
-            (tester) async {
-          await _pump(tester, entry.value.build, phone: phone, brightness: brightness);
-          expect(tester.takeException(), isNull);
-          final spec = _phones[phone]!;
-          for (final key in entry.value.actions) {
-            final rect = tester.getRect(find.byKey(Key(key)));
-            expect(rect.bottom, lessThanOrEqualTo(spec.size.height - spec.bottom), reason: key);
-            expect(rect.height, greaterThanOrEqualTo(44), reason: key);
-            expect(find.byKey(Key(key)).hitTestable(), findsOneWidget, reason: key);
-          }
-          await captureRenderFrame(tester, '${entry.key}-$phone-${brightness.name}');
-          await tester.pump(const Duration(seconds: 1)); // the connected screen's hand-off
-        });
-      }
+      testWidgets('${entry.key} on $phone: every action on screen without scrolling', (tester) async {
+        await _pump(tester, entry.value.build, phone: phone);
+        expect(tester.takeException(), isNull);
+        final spec = _phones[phone]!;
+        for (final key in entry.value.actions) {
+          final rect = tester.getRect(find.byKey(Key(key)));
+          expect(rect.bottom, lessThanOrEqualTo(spec.size.height - spec.bottom), reason: key);
+          expect(rect.height, greaterThanOrEqualTo(44), reason: key);
+          expect(find.byKey(Key(key)).hitTestable(), findsOneWidget, reason: key);
+        }
+        await captureRenderFrame(tester, '${entry.key}-$phone');
+        await tester.pump(const Duration(seconds: 1)); // the connected screen's hand-off
+      });
 
       testWidgets('${entry.key} on $phone at the largest text, in German: every action in reach', (tester) async {
         await _pump(tester, entry.value.build, phone: phone, textScale: 53 / 17, locale: const Locale('de'));
@@ -194,7 +194,7 @@ void main() {
     testWidgets("Android's list on $phone: the way out is under the search", (tester) async {
       await _pump(
         tester,
-        (context) => ConnectDevicePage(onConnected: () {}, exit: _exit(context), menu: _menu),
+        (context) => ConnectDevicePage(onConnected: () {}, gate: _gate(context)),
         phone: phone,
         platform: TargetPlatform.android,
       );
@@ -206,11 +206,11 @@ void main() {
     });
   }
 
-  testWidgets('the account menu over the waiting room', (tester) async {
+  testWidgets('Help over the waiting room', (tester) async {
     await _pump(tester, _screens['a-waiting-room']!.build, phone: 'iphone16');
     await tester.tap(find.byKey(const Key('device_gate_menu')));
     await settleRenderFrames(tester);
     expect(find.byKey(const Key('device_gate_menu_account')).hitTestable(), findsOneWidget);
-    await captureRenderFrame(tester, 'd-account-menu');
+    await captureRenderFrame(tester, 'd-help');
   });
 }

@@ -15,9 +15,7 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/onboarding/ai_tools/ai_tools_step.dart';
 import 'package:omi/pages/onboarding/first_memory/first_memory_step.dart';
-import 'package:omi/pages/onboarding/name/name_widget.dart';
-import 'package:omi/pages/onboarding/permissions/permission_priming_step.dart';
-import 'package:omi/pages/onboarding/primary_language/primary_language_widget.dart';
+import 'package:omi/pages/onboarding/found_omi/found_omi_widget.dart';
 import 'package:omi/pages/onboarding/variants/pocket/pocket_onboarding_flow.dart';
 import 'package:omi/pages/onboarding/variants/pocket/pocket_pairing_step.dart';
 import 'package:omi/pages/onboarding/wrapper.dart';
@@ -68,22 +66,18 @@ const _signupUid = 'u1';
 const _bothUid = 'u9';
 const _serverArms = {_afterConnectUid: 'after_connect', 'u6': 'after_connect', _bothUid: 'both'};
 const _pairingStep = 4;
-
-/// Out of Connect, with the button training (and the offers before it) not finished.
-const _trainingStep = 9;
-
-/// The step after them: these accounts have no name yet.
-const _nameStep = 7;
-const _languageStep = 3;
 const _firstMemoryStep = 5;
-const _notificationsStep = 0;
+
+/// With no Omi connected the flow goes past the first-memory step (it could only ask to pair again).
+const _foundOmiStep = 6;
 
 String _placementKey(String uid) => 'onboarding/trialPaywallPlacement/$uid';
 String _paywallKey(String uid) => 'onboarding/signupPaywall/$uid';
 String _upsellKey(String uid) => 'onboarding/trialUpsell/$uid';
 String _secondPaywallKey(String uid) => 'onboarding/secondPaywall/$uid';
 String _planKey(String uid) => 'onboarding/paywallPlan/$uid';
-String _resumeKey(String uid) => 'onboarding/pocket/v4/resumeStep/$uid';
+String _resumeKey(String uid) => 'onboarding/pocket/v3/resumeStep/$uid';
+String _bypassKey(String uid) => 'onboarding/pocket/v3/voiceStepBypassed/$uid';
 
 /// No session: onboarding's completion cannot be saved, so a run that reaches its end stays on its
 /// last step instead of routing Home.
@@ -355,7 +349,7 @@ Future<void> _deliver(WidgetTester tester) async {
 /// One app launch for a signed-in account: a new process has no subscription until it reads one.
 /// [subscriptionRead] false leaves that read to the app (the launch-time read has not landed yet).
 Future<void> _boot(WidgetTester tester, _World world, {bool subscriptionRead = true}) async {
-  // A phone-sized surface.
+  // A phone-sized surface: the wake screen's Not Now sits below the default 800x600 test window.
   tester.view.physicalSize = world.surface;
   tester.view.devicePixelRatio = 3;
   addTearDown(tester.view.reset);
@@ -414,7 +408,6 @@ Future<_World> _launch(
     final value = entry.value;
     if (value is bool) await SharedPreferencesUtil().saveBool(entry.key(uid), value);
     if (value is String) await SharedPreferencesUtil().saveString(entry.key(uid), value);
-    if (value is int) await SharedPreferencesUtil().saveInt(entry.key(uid), value);
   }
   AnalyticsManager.resetForTesting();
   PackageInfo.setMockInitialValues(
@@ -450,11 +443,8 @@ Future<void> _agree(WidgetTester tester) async {
   await tester.pump();
 }
 
-/// The reader's Omi connects, which is the way out of Connect. Its button training was done before, so
-/// nothing else opens on the way to the next step.
-Future<void> _connect(WidgetTester tester, _World world) async {
-  SharedPreferencesUtil().deviceOnboardingCompleted = true;
-  world.omi(true);
+Future<void> _skipPairing(WidgetTester tester) async {
+  await tester.tap(find.byKey(const Key('pairing_wake_not_now')));
   await _settle(tester);
 }
 
@@ -492,24 +482,24 @@ void main() {
       expect(find.byType(PocketPairingStep), findsOneWidget);
     });
 
-    testWidgets('connecting an Omi shows the paywall, and the next step waits for it', (tester) async {
+    testWidgets('skipping pairing shows the paywall, and the next step waits for it', (tester) async {
       final world = await _launch(tester, step: _pairingStep, stored: _afterConnect);
-      await _connect(tester, world);
+      await _skipPairing(tester);
       expect(find.byType(TrialPaywallPage), findsOneWidget);
       expect(tester.widget<TrialPaywallPage>(find.byType(TrialPaywallPage)).source, 'onboarding');
-      expect(find.byType(NameWidget), findsNothing);
+      expect(find.byType(FoundOmiWidget), findsNothing);
       // Connect is done and the offer is on screen, each stored on its own: a kill here comes back
-      // to this paywall, not to a first connection.
-      expect(world.resumeStep, _trainingStep);
+      // to this paywall, not to Connect.
+      expect(world.resumeStep, _firstMemoryStep);
       expect(world.stored(_paywallKey), 'presented');
     });
 
-    testWidgets('a customer who goes on without an Omi gets the same paywall', (tester) async {
+    testWidgets('pairing an Omi shows the same paywall', (tester) async {
       await _launch(tester, step: _pairingStep, stored: _afterConnect);
-      tester.widget<PocketPairingStep>(find.byType(PocketPairingStep)).onDone(false);
+      tester.widget<PocketPairingStep>(find.byType(PocketPairingStep)).onDone(true);
       await _settle(tester);
       expect(find.byType(TrialPaywallPage), findsOneWidget);
-      expect(find.byType(NameWidget), findsNothing);
+      expect(find.byType(FoundOmiWidget), findsNothing);
     });
 
     testWidgets('leaving pairing twice in a row shows one paywall and nothing on top of it', (tester) async {
@@ -525,39 +515,64 @@ void main() {
       expect(world.count('Onboarding Step Pairing Completed'), 1);
     });
 
-    testWidgets('system Back after both offers stays on the next step: Connect is behind the reader', (tester) async {
+    testWidgets('system Back to Connect after both offers, then Not Now again: on to the next step, nothing twice',
+        (tester) async {
       final world = await _launch(tester, step: _pairingStep, stored: _afterConnect);
-      await _connect(tester, world);
+      await _skipPairing(tester);
       await _close(tester);
       await _close(tester, false);
-      expect(find.byType(NameWidget), findsOneWidget);
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
 
       await tester.binding.handlePopRoute();
       await _settle(tester);
-      expect(find.byType(NameWidget), findsOneWidget);
+      expect(find.byType(PocketPairingStep), findsOneWidget);
+      expect(find.byType(FoundOmiWidget), findsNothing);
+
+      await _skipPairing(tester);
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
       expect(find.byType(PocketPairingStep), findsNothing);
       expect(find.byType(TrialPaywallPage), findsNothing);
-      expect(world.resumeStep, _nameStep);
+      expect(find.byType(TrialUpsellContent), findsNothing);
       await _deliver(tester);
       expect(world.count('Paywall Opened'), 1);
       expect(world.count('Trial Upsell Shown'), 1);
-      expect(world.count('Onboarding Step Pairing Completed'), 1);
+      // The reader left Connect twice, one tap each time.
+      expect(world.count('Onboarding Step Pairing Completed'), 2);
     });
 
-    testWidgets('closing it offers the 30-day downsell, then the next step', (tester) async {
+    testWidgets('system Back to Connect while the paywall has no answer yet: leaving Connect again goes on',
+        (tester) async {
+      // Prices never loaded, so closing the paywall is not an answer and there is no downsell.
+      final world = await _launch(tester, step: _pairingStep, stored: _afterConnect, arrange: (w) => w.catalog = null);
+      await _skipPairing(tester);
+      expect(find.byType(TrialPaywallPage), findsOneWidget);
+      await _close(tester);
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
+      expect(world.stored(_paywallKey), 'presented');
+
+      await tester.binding.handlePopRoute();
+      await _settle(tester);
+      expect(find.byType(PocketPairingStep), findsOneWidget);
+      await _skipPairing(tester);
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
+      await _deliver(tester);
+      expect(world.count('Paywall Opened'), 1);
+    });
+
+    testWidgets('closing it offers the 30-day downsell, then the first-memory step', (tester) async {
       final world = await _launch(tester, step: _pairingStep, stored: _afterConnect);
-      await _connect(tester, world);
+      await _skipPairing(tester);
       await _close(tester);
       expect(find.byType(TrialPaywallPage), findsNothing);
       expect(world.stored(_paywallKey), 'closed');
       expect(find.byType(TrialUpsellContent), findsOneWidget);
-      expect(find.byType(NameWidget), findsNothing);
+      expect(find.byType(FoundOmiWidget), findsNothing);
 
       await _close(tester, false);
       expect(find.byType(TrialUpsellContent), findsNothing);
       expect(SharedPreferencesUtil().getBool(_upsellKey(world.uid)), isTrue);
-      expect(find.byType(NameWidget), findsOneWidget);
-      expect(world.resumeStep, _nameStep);
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
+      expect(world.resumeStep, _foundOmiStep);
       await _deliver(tester);
       expect(world.count('Paywall Opened'), 1);
       expect(world.count('Paywall Variant Shown'), 1);
@@ -565,16 +580,16 @@ void main() {
     });
 
     testWidgets('a relaunch on Connect after both were left does not offer them again', (tester) async {
-      final world = await _launch(tester, step: _pairingStep, stored: {
+      await _launch(tester, step: _pairingStep, stored: {
         _placementKey: 'after_connect',
         _paywallKey: 'closed',
         _upsellKey: true,
       });
       expect(find.byType(TrialPaywallPage), findsNothing);
-      await _connect(tester, world);
+      await _skipPairing(tester);
       expect(find.byType(TrialPaywallPage), findsNothing);
       expect(find.byType(TrialUpsellContent), findsNothing);
-      expect(find.byType(NameWidget), findsOneWidget);
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
     });
   });
 
@@ -583,9 +598,9 @@ void main() {
       final world = await _launch(tester, step: _pairingStep, stored: _afterConnect);
       // The plan is read again when the reader leaves Connect; the app dies while that is in flight.
       final held = world.account.hold = Completer<void>();
-      await _connect(tester, world);
+      await _skipPairing(tester);
       expect(find.byType(TrialPaywallPage), findsNothing);
-      expect(world.resumeStep, _trainingStep);
+      expect(world.resumeStep, _firstMemoryStep);
       expect(world.stored(_paywallKey), isEmpty);
       await _deliver(tester);
       expect(world.count('Paywall Opened'), 0);
@@ -596,7 +611,7 @@ void main() {
       await _relaunch(tester, world);
       expect(find.byType(PocketPairingStep), findsNothing);
       expect(find.byType(TrialPaywallPage), findsOneWidget);
-      expect(find.byType(NameWidget), findsNothing);
+      expect(find.byType(FoundOmiWidget), findsNothing);
       await _deliver(tester);
       expect(world.count('Paywall Opened'), 1);
       expect(world.count('Paywall Variant Shown'), 1);
@@ -605,7 +620,7 @@ void main() {
     testWidgets('killed right after the paywall rendered: the same paywall, no Connect, no second impression',
         (tester) async {
       final world = await _launch(tester, step: _pairingStep, stored: _afterConnect);
-      await _connect(tester, world);
+      await _skipPairing(tester);
       expect(find.byType(TrialPaywallPage), findsOneWidget);
 
       await _relaunch(tester, world);
@@ -625,7 +640,7 @@ void main() {
 
     testWidgets('killed with the downsell open: the same sheet, no paywall, no Connect, counted once', (tester) async {
       final world = await _launch(tester, step: _pairingStep, stored: _afterConnect);
-      await _connect(tester, world);
+      await _skipPairing(tester);
       await _close(tester);
       expect(find.byType(TrialUpsellContent), findsOneWidget);
 
@@ -639,30 +654,23 @@ void main() {
       expect(world.count('Onboarding Device Choice'), 1);
 
       await _close(tester, false);
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
       await _deliver(tester);
       expect(world.count('Trial Upsell Declined'), 1);
-      // The pendant reconnects by itself; the reader was let in already and may also go on without it.
-      expect(tester.widget<PocketPairingStep>(find.byType(PocketPairingStep)).mayLeave, isTrue);
-      await _connect(tester, world);
-      expect(find.byType(NameWidget), findsOneWidget);
-      expect(find.byType(TrialPaywallPage), findsNothing);
-      await _deliver(tester);
-      expect(world.count('Onboarding Step Pairing Completed'), 1);
-      expect(world.count('Onboarding Device Choice'), 1);
     });
 
     testWidgets('killed after the downsell was declined: straight to the next step, no plan read', (tester) async {
       final world = await _launch(tester, step: _pairingStep, stored: _afterConnect);
-      await _connect(tester, world);
+      await _skipPairing(tester);
       await _close(tester);
       await _close(tester, false);
-      expect(find.byType(NameWidget), findsOneWidget);
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
 
       final reads = world.account.reads;
       await _relaunch(tester, world, subscriptionRead: false);
       expect(find.byType(TrialPaywallPage), findsNothing);
       expect(find.byType(TrialUpsellContent), findsNothing);
-      expect(find.byType(NameWidget), findsOneWidget);
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
       expect(world.account.reads, reads);
       await _deliver(tester);
       expect(world.count('Paywall Opened'), 1);
@@ -671,23 +679,23 @@ void main() {
 
     testWidgets('killed after a purchase: no offer again', (tester) async {
       final world = await _launch(tester, step: _pairingStep, stored: _afterConnect);
-      await _connect(tester, world);
+      await _skipPairing(tester);
       world.account.plan = _subscription(plan: PlanType.unlimitedV2, trialEligible: false);
       await _close(tester, true);
       expect(world.stored(_paywallKey), 'purchased');
       expect(find.byType(TrialUpsellContent), findsNothing);
-      expect(find.byType(NameWidget), findsOneWidget);
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
 
       await _relaunch(tester, world);
       expect(find.byType(TrialPaywallPage), findsNothing);
       expect(find.byType(TrialUpsellContent), findsNothing);
-      expect(find.byType(NameWidget), findsOneWidget);
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
     });
 
     testWidgets('killed while the paywall waits for its prices: the same presentation comes back, counted once',
         (tester) async {
       final world = await _launch(tester, step: _pairingStep, stored: _afterConnect, arrange: (w) => w.catalog = null);
-      await _connect(tester, world);
+      await _skipPairing(tester);
       // The route is open with no price on it yet. It is already stored, with its arm, where it
       // was counted.
       expect(find.byType(TrialPaywallPage), findsOneWidget);
@@ -716,11 +724,11 @@ void main() {
     testWidgets('a paywall that never showed a price is not an answer: closing it stores none, and no downsell',
         (tester) async {
       final world = await _launch(tester, step: _pairingStep, stored: _afterConnect, arrange: (w) => w.catalog = null);
-      await _connect(tester, world);
+      await _skipPairing(tester);
       await _close(tester);
       expect(world.stored(_paywallKey), 'presented');
       expect(find.byType(TrialUpsellContent), findsNothing);
-      expect(find.byType(NameWidget), findsOneWidget);
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
       await _deliver(tester);
       expect(world.count('Trial Upsell Shown'), 0);
     });
@@ -755,7 +763,7 @@ void main() {
     testWidgets('the plan is read again when the reader leaves Connect', (tester) async {
       final world = await _launch(tester, step: _pairingStep, stored: _afterConnect);
       final reads = world.account.reads;
-      await _connect(tester, world);
+      await _skipPairing(tester);
       expect(world.account.reads, reads + 1);
       expect(find.byType(TrialPaywallPage), findsOneWidget);
     });
@@ -770,10 +778,10 @@ void main() {
         final world = await _launch(tester, step: _pairingStep, stored: _afterConnect);
         expect(world.usage.subscription!.trialEligible, isTrue); // what sign-up saw
         world.account.plan = plan;
-        await _connect(tester, world);
+        await _skipPairing(tester);
         expect(find.byType(TrialPaywallPage), findsNothing);
         expect(find.byType(TrialUpsellContent), findsNothing);
-        expect(find.byType(NameWidget), findsOneWidget);
+        expect(find.byType(FoundOmiWidget), findsOneWidget);
         expect(world.stored(_paywallKey), isEmpty);
         expect(SharedPreferencesUtil().getBool(_upsellKey(world.uid)), isFalse);
         await _deliver(tester);
@@ -786,35 +794,35 @@ void main() {
         (tester) async {
       final world = await _launch(tester, step: _pairingStep, stored: _afterConnect);
       final held = world.account.hold = Completer<void>();
-      await _connect(tester, world);
-      expect(find.byType(NameWidget), findsNothing);
+      await _skipPairing(tester);
+      expect(find.byType(FoundOmiWidget), findsNothing);
       await _settle(tester, 25);
       expect(find.byType(TrialPaywallPage), findsNothing);
-      expect(find.byType(NameWidget), findsOneWidget);
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
       expect(world.stored(_paywallKey), isEmpty);
 
       held.complete();
       await _settle(tester);
       expect(find.byType(TrialPaywallPage), findsNothing);
       expect(find.byType(TrialUpsellContent), findsNothing);
-      expect(find.byType(NameWidget), findsOneWidget);
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
     });
 
     testWidgets('a failed read offers nothing and stores nothing; the next launch asks again', (tester) async {
       final world = await _launch(tester, step: _pairingStep, stored: _afterConnect);
       world.account.offline = true;
-      await _connect(tester, world);
+      await _skipPairing(tester);
       // The plan from sign-up still says eligible, but it is not a fresh answer.
       expect(world.usage.subscription!.trialEligible, isTrue);
       expect(find.byType(TrialPaywallPage), findsNothing);
       expect(find.byType(TrialUpsellContent), findsNothing);
-      expect(find.byType(NameWidget), findsOneWidget);
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
       expect(world.stored(_paywallKey), isEmpty);
 
       world.account.offline = false;
       await _relaunch(tester, world);
       expect(find.byType(TrialPaywallPage), findsOneWidget);
-      expect(find.byType(NameWidget), findsNothing);
+      expect(find.byType(FoundOmiWidget), findsNothing);
     });
   });
 
@@ -834,13 +842,13 @@ void main() {
       await SharedPreferencesUtil().saveInt(_resumeKey(world.uid), _pairingStep);
       await _relaunch(tester, world);
       expect(find.byType(PocketPairingStep), findsOneWidget);
-      await _connect(tester, world);
+      await _skipPairing(tester);
       expect(find.byType(TrialPaywallPage), findsOneWidget);
       expect(tester.widget<TrialPaywallPage>(find.byType(TrialPaywallPage)).source, 'onboarding');
       await _close(tester);
       expect(find.byType(TrialPaywallPage), findsNothing);
       expect(find.byType(TrialUpsellContent), findsNothing);
-      expect(find.byType(NameWidget), findsOneWidget);
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
       expect(world.stored(_secondPaywallKey), 'closed');
       await _deliver(tester);
       expect(world.exposures, ['both']);
@@ -854,9 +862,9 @@ void main() {
       final world = await _launch(tester,
           uid: _bothUid, step: _pairingStep, stored: {_placementKey: 'both', _paywallKey: 'purchased'});
       world.account.plan = _subscription(plan: PlanType.unlimitedV2, trialEligible: false);
-      await _connect(tester, world);
+      await _skipPairing(tester);
       expect(find.byType(TrialPaywallPage), findsNothing);
-      expect(find.byType(NameWidget), findsOneWidget);
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
       expect(world.stored(_secondPaywallKey), isEmpty);
     });
 
@@ -864,22 +872,21 @@ void main() {
       final world = await _launch(tester,
           uid: _bothUid, step: _pairingStep, stored: {_placementKey: 'both', _paywallKey: 'closed', _upsellKey: true});
       world.account.plan = _subscription(plan: PlanType.unlimitedV2, trialEligible: false);
-      await _connect(tester, world);
+      await _skipPairing(tester);
       expect(find.byType(TrialPaywallPage), findsNothing);
-      expect(find.byType(NameWidget), findsOneWidget);
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
     });
 
     testWidgets('killed on the second paywall: it comes back before the next step, counted once', (tester) async {
       final world = await _launch(tester,
           uid: _bothUid, step: _pairingStep, stored: {_placementKey: 'both', _paywallKey: 'closed', _upsellKey: true});
-      await _connect(tester, world);
+      await _skipPairing(tester);
       expect(find.byType(TrialPaywallPage), findsOneWidget);
       await _relaunch(tester, world);
       expect(find.byType(TrialPaywallPage), findsOneWidget);
       expect(find.byType(PocketPairingStep), findsNothing);
       await _close(tester);
-      await _connect(tester, world);
-      expect(find.byType(NameWidget), findsOneWidget);
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
       await _relaunch(tester, world);
       expect(find.byType(TrialPaywallPage), findsNothing);
       await _deliver(tester);
@@ -892,9 +899,9 @@ void main() {
           step: _pairingStep,
           stored: {_placementKey: 'both', _paywallKey: 'closed', _upsellKey: true},
           arrange: (world) => world.server.arm = null);
-      await _connect(tester, world);
+      await _skipPairing(tester);
       expect(find.byType(TrialPaywallPage), findsNothing);
-      expect(find.byType(NameWidget), findsOneWidget);
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
       expect(world.stored(_secondPaywallKey), isEmpty);
     });
   });
@@ -967,13 +974,13 @@ void main() {
       await SharedPreferencesUtil().saveInt(_resumeKey(world.uid), _pairingStep);
       await _relaunch(tester, world);
       expect(find.byType(TrialPaywallPage), findsNothing);
-      await _connect(tester, world);
+      await _skipPairing(tester);
       // This reader has had no paywall: the one deferred past Connect is not lost with the rule.
       expect(find.byType(TrialPaywallPage), findsOneWidget);
       await _close(tester, false);
       expect(find.byType(TrialUpsellContent), findsOneWidget);
       await _close(tester);
-      expect(find.byType(NameWidget), findsOneWidget);
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
       // Once: a relaunch past Connect does not offer it again.
       await _relaunch(tester, world);
       expect(find.byType(TrialPaywallPage), findsNothing);
@@ -982,9 +989,9 @@ void main() {
     testWidgets('an arm that cannot be read offers nothing after Connect; the next launch asks again', (tester) async {
       final world = await _launch(tester, step: _pairingStep, stored: _afterConnect);
       world.server.offline = true;
-      await _connect(tester, world);
+      await _skipPairing(tester);
       expect(find.byType(TrialPaywallPage), findsNothing);
-      expect(find.byType(NameWidget), findsOneWidget);
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
       expect(world.stored(_paywallKey), isEmpty);
 
       world.server.offline = false;
@@ -999,10 +1006,10 @@ void main() {
           step: _pairingStep,
           stored: {_paywallKey: 'closed', _upsellKey: true},
           arrange: (world) => world.enroll());
-      await _connect(tester, world);
+      await _skipPairing(tester);
       expect(find.byType(TrialPaywallPage), findsNothing);
-      expect(find.byType(NameWidget), findsOneWidget);
-      expect(await world.keys(), {_paywallKey(world.uid), _upsellKey(world.uid)});
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
+      expect(await world.keys(), {_paywallKey(world.uid), _upsellKey(world.uid), _bypassKey(world.uid)});
       expect(world.server.asks, isEmpty);
       await _deliver(tester);
       expect(world.exposures, isEmpty);
@@ -1106,9 +1113,9 @@ void main() {
       await _close(tester, false);
       expect(find.byType(PocketPairingStep), findsOneWidget);
       expect(world.account.reads, 1);
-      await _connect(tester, world);
+      await _skipPairing(tester);
       expect(find.byType(TrialPaywallPage), findsNothing);
-      expect(find.byType(NameWidget), findsOneWidget);
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
       expect(world.account.reads, 1);
       await _deliver(tester);
       expect(world.count('Paywall Opened'), 1);
@@ -1157,103 +1164,155 @@ void main() {
 
     testWidgets('leaving pairing shows no paywall', (tester) async {
       final world = await _launch(tester, step: _pairingStep, stored: {_paywallKey: 'closed', _upsellKey: true});
-      await _connect(tester, world);
+      await _skipPairing(tester);
       expect(find.byType(TrialPaywallPage), findsNothing);
-      expect(find.byType(NameWidget), findsOneWidget);
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
       expect(world.account.reads, 1);
     });
   });
 
-  group('after Connect, the steps run in order', () {
-    const answered = <String Function(String), Object>{_paywallKey: 'closed', _upsellKey: true};
-    // The first of the permission steps, which come after the first conversation.
-    Finder notifications() => find.byType(PermissionPrimingStep);
-
-    Future<void> chooseLanguage(WidgetTester tester) async {
-      tester.widget<PrimaryLanguageWidget>(find.byType(PrimaryLanguageWidget)).goNext();
-      await _settle(tester);
-    }
-
-    testWidgets('the name, then the language; Back from the language never reaches Connect', (tester) async {
-      final world = await _launch(tester, step: _pairingStep, stored: answered);
-      await _connect(tester, world);
-      expect(find.byType(NameWidget), findsOneWidget);
-      expect(world.resumeStep, _nameStep);
-      tester.widget<NameWidget>(find.byType(NameWidget)).goNext();
-      await _settle(tester);
-      expect(find.byType(PrimaryLanguageWidget), findsOneWidget);
-      expect(world.resumeStep, _languageStep);
+  group('no Omi after Connect', () {
+    testWidgets('Not Now on Connect never asks to pair again; Back returns to Connect', (tester) async {
+      final world = await _launch(tester, step: _pairingStep, stored: {_paywallKey: 'closed', _upsellKey: true});
+      await _skipPairing(tester);
+      expect(find.byType(FirstMemoryStep), findsNothing);
+      expect(find.byKey(const Key('voice_profile_connect_device')), findsNothing);
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
+      expect(world.resumeStep, _foundOmiStep);
+      await _deliver(tester);
+      expect(world.count('Onboarding Step Pairing Completed'), 1);
+      expect(world.count('Onboarding First Memory Skipped'), 0);
 
       await tester.binding.handlePopRoute();
       await _settle(tester);
-      expect(find.byType(NameWidget), findsOneWidget);
-      await tester.binding.handlePopRoute();
-      await _settle(tester);
-      expect(find.byType(NameWidget), findsOneWidget);
-      expect(find.byType(PocketPairingStep), findsNothing);
+      expect(find.byType(PocketPairingStep), findsOneWidget);
+      expect(find.byType(FirstMemoryStep), findsNothing);
     });
 
-    testWidgets('with an Omi connected the language leads to the first-memory step, and Back reopens it',
+    testWidgets('a relaunch saved on the first-memory step resumes past it and stores that', (tester) async {
+      final world = await _launch(tester, step: _firstMemoryStep, stored: {_paywallKey: 'closed', _upsellKey: true});
+      expect(find.byType(FirstMemoryStep), findsNothing);
+      expect(find.byKey(const Key('voice_profile_needs_device')), findsNothing);
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
+      expect(world.resumeStep, _foundOmiStep);
+
+      // The Omi reconnects before the next launch: the reader already reached the survey and stays there.
+      world.omiAtLaunch = true;
+      await _relaunch(tester, world);
+      expect(world.devices.isConnected, isTrue);
+      expect(find.byType(FirstMemoryStep), findsNothing);
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
+      expect(world.resumeStep, _foundOmiStep);
+    });
+  });
+
+  group('Back after going past the first-memory step', () {
+    testWidgets('an Omi that connects on the survey: Back opens Connect and Connect stays', (tester) async {
+      final world =
+          await _launch(tester, step: _pairingStep, stored: {_paywallKey: 'closed', _upsellKey: true}, arrange: _wide);
+      SharedPreferencesUtil().deviceOnboardingCompleted = true;
+      await _skipPairing(tester);
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
+      world.omi(true);
+
+      await tester.binding.handlePopRoute();
+      await _settle(tester);
+      expect(find.byType(PocketPairingStep), findsOneWidget);
+      expect(find.byType(FirstMemoryStep), findsNothing);
+      expect(world.resumeStep, _pairingStep);
+      await _deliver(tester);
+      expect(world.count('Onboarding Step Pairing Completed'), 1);
+
+      // Leaving Connect again is a new choice, made from the connection now.
+      await _skipPairing(tester);
+      expect(find.byType(FirstMemoryStep), findsOneWidget);
+      expect(SharedPreferencesUtil().getBool(_bypassKey(world.uid)), isFalse);
+    });
+
+    testWidgets('relaunched on the survey with an Omi connected: Back opens Connect and Connect stays', (tester) async {
+      final world = await _launch(tester, step: _pairingStep, stored: {_paywallKey: 'closed', _upsellKey: true});
+      await _skipPairing(tester);
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
+      expect(SharedPreferencesUtil().getBool(_bypassKey(world.uid)), isTrue);
+
+      world.omiAtLaunch = true;
+      await _relaunch(tester, world);
+      expect(world.devices.isConnected, isTrue);
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await _settle(tester);
+      expect(find.byType(PocketPairingStep), findsOneWidget);
+      expect(find.byType(FirstMemoryStep), findsNothing);
+
+      // Killed on Connect: the next launch keeps it open too.
+      await _relaunch(tester, world);
+      expect(find.byType(PocketPairingStep), findsOneWidget);
+      expect(find.byType(FirstMemoryStep), findsNothing);
+    });
+  });
+
+  group('the connection when the next step opens', () {
+    testWidgets('an Omi connected at Connect opens the first-memory step; Back from the survey reopens it',
         (tester) async {
-      final world = await _launch(tester, step: _languageStep, stored: answered, arrange: (world) {
-        _wide(world);
-        world.omiAtLaunch = true;
-      });
-      expect(find.byType(PrimaryLanguageWidget), findsOneWidget);
-      await chooseLanguage(tester);
+      final world =
+          await _launch(tester, step: _pairingStep, stored: {_paywallKey: 'closed', _upsellKey: true}, arrange: _wide);
+      // The button walkthrough was already seen, so Skip goes straight to the survey.
+      SharedPreferencesUtil().deviceOnboardingCompleted = true;
+      world.omi(true);
+      tester.widget<PocketPairingStep>(find.byType(PocketPairingStep)).onDone(true);
+      await _settle(tester);
       expect(find.byType(FirstMemoryStep), findsOneWidget);
       expect(world.resumeStep, _firstMemoryStep);
 
       await tester.tap(find.byKey(const Key('first_memory_skip')));
       await _settle(tester);
-      expect(notifications(), findsOneWidget);
-      expect(world.resumeStep, _notificationsStep);
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
       await tester.binding.handlePopRoute();
       await _settle(tester);
       expect(find.byType(FirstMemoryStep), findsOneWidget);
 
-      // Gone by the next Back: the step could only ask to pair, so Back is the language.
+      // Gone by the next Back: the step could only ask to pair, so Back is Connect.
       await tester.tap(find.byKey(const Key('first_memory_skip')));
       await _settle(tester);
       world.omi(false);
       await tester.binding.handlePopRoute();
       await _settle(tester);
       expect(find.byType(FirstMemoryStep), findsNothing);
-      expect(find.byType(PrimaryLanguageWidget), findsOneWidget);
-    });
-
-    testWidgets('without an Omi connected the flow goes past the first-memory step', (tester) async {
-      final world = await _launch(tester, step: _languageStep, stored: answered);
-      await chooseLanguage(tester);
-      expect(find.byType(FirstMemoryStep), findsNothing);
-      expect(find.byKey(const Key('voice_profile_connect_device')), findsNothing);
-      expect(notifications(), findsOneWidget);
-      expect(world.resumeStep, _notificationsStep);
-      await _deliver(tester);
-      expect(world.count('Onboarding First Memory Skipped'), 0);
-    });
-
-    testWidgets('a relaunch saved on the first-memory step resumes past it and stores that', (tester) async {
-      final world = await _launch(tester, step: _firstMemoryStep, stored: answered);
-      expect(find.byType(FirstMemoryStep), findsNothing);
-      expect(find.byKey(const Key('voice_profile_needs_device')), findsNothing);
-      expect(notifications(), findsOneWidget);
-      expect(world.resumeStep, _notificationsStep);
-
-      // The Omi reconnects before the next launch: the reader already went on and stays there.
-      world.omiAtLaunch = true;
-      await _relaunch(tester, world);
-      expect(world.devices.isConnected, isTrue);
-      expect(find.byType(FirstMemoryStep), findsNothing);
-      expect(notifications(), findsOneWidget);
-      expect(world.resumeStep, _notificationsStep);
-    });
-
-    testWidgets('a run saved in the older order starts on Connect', (tester) async {
-      // Step 6 was the survey, near the end of that order.
-      await _launch(tester, stored: {...answered, (uid) => 'onboarding/pocket/v3/resumeStep/$uid': 6});
       expect(find.byType(PocketPairingStep), findsOneWidget);
-      expect(tester.widget<PocketPairingStep>(find.byType(PocketPairingStep)).mayLeave, isFalse);
+    });
+
+    testWidgets('an Omi that connects while the offer is open opens the first-memory step', (tester) async {
+      final world = await _launch(tester, step: _pairingStep, stored: _afterConnect, arrange: _wide);
+      await _skipPairing(tester);
+      expect(find.byType(TrialPaywallPage), findsOneWidget);
+      world.omi(true);
+      await _close(tester);
+      await _close(tester, false);
+      expect(find.byType(FirstMemoryStep), findsOneWidget);
+      expect(find.byType(FoundOmiWidget), findsNothing);
+      expect(world.resumeStep, _firstMemoryStep);
+    });
+
+    testWidgets('an Omi that drops while the offer is open goes past the first-memory step; Back goes to Connect',
+        (tester) async {
+      final world = await _launch(tester, step: _pairingStep, stored: _afterConnect);
+      world.omi(true);
+      tester.widget<PocketPairingStep>(find.byType(PocketPairingStep)).onDone(true);
+      await _settle(tester);
+      expect(find.byType(TrialPaywallPage), findsOneWidget);
+      world.omi(false);
+      await _close(tester);
+      await _close(tester, false);
+      expect(find.byType(FirstMemoryStep), findsNothing);
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
+      expect(world.resumeStep, _foundOmiStep);
+
+      // The reader came past the first-memory step, so Back is Connect.
+      await tester.binding.handlePopRoute();
+      await _settle(tester);
+      expect(find.byType(FirstMemoryStep), findsNothing);
+      expect(find.byType(PocketPairingStep), findsOneWidget);
     });
   });
 
@@ -1499,7 +1558,7 @@ void main() {
       expect(world.stored(_planKey), isEmpty);
       // The server now sends no placement arm for the account. The reader has had no paywall, so
       // the one deferred past Connect still shows, once, with its close control.
-      await _connect(tester, world);
+      await _skipPairing(tester);
       expect(find.byType(TrialPaywallPage), findsOneWidget);
       expect(close, findsOneWidget);
       await _deliver(tester);

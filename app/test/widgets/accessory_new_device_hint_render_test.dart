@@ -4,7 +4,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/l10n/app_localizations_en.dart';
 import 'package:omi/pages/capture/accessory_connect_panel.dart';
-import 'package:omi/pages/onboarding/device_gate/device_gate.dart';
 import 'package:omi/pages/onboarding/variants/pocket/accessory_pairing_step.dart';
 import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/services/devices/discovery/device_locator.dart';
@@ -86,11 +85,7 @@ void main() {
     addTearDown(() => AccessorySetup.instance = previous);
     await pumpOnboardingShell(
       tester,
-      AccessoryPairingStep(
-        onConnected: () {},
-        exit: PairingExit(label: _l10n.onboardingNoOmiYet, onPressed: () {}),
-        connect: (_) async => true,
-      ),
+      AccessoryPairingStep(onConnected: () {}, onSkip: () {}, connect: (_) async => true),
     );
     await settleRenderFrames(tester);
     expect(find.text(_l10n.pairingYourDevices), findsOneWidget);

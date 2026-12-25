@@ -46,8 +46,9 @@ const _defaultRenderBoundaryKey = ValueKey('omi_render_boundary');
 ThemeData renderEvidenceTheme({
   Brightness brightness = Brightness.dark,
   TargetPlatform platform = TargetPlatform.iOS,
+  bool fresh = false,
 }) {
-  final theme = buildOmiTheme(brightness: brightness);
+  final theme = buildOmiTheme(brightness: brightness, fresh: fresh);
   final systemFont = platform == TargetPlatform.iOS ? 'SF Pro Display' : 'Roboto';
   return theme.copyWith(
     platform: platform,
@@ -97,11 +98,12 @@ Future<void> captureRenderFrame(
 
 /// Pumps [home] inside the production theme, localizations, [defaultAuditProviders], iPhone
 /// viewport, and a [RepaintBoundary] ready for [captureRenderFrame]. Automatically resets viewport
-/// and [OmiColors.active] on teardown.
+/// and [OmiColors.active] on teardown. [fresh] is the light theme in the omi.me look.
 Future<void> pumpRenderApp(
   WidgetTester tester,
   Widget home, {
   Brightness brightness = Brightness.dark,
+  bool fresh = false,
   TargetPlatform platform = TargetPlatform.iOS,
   Size viewport = defaultRenderViewport,
   List<SingleChildWidget> providers = const [],
@@ -116,7 +118,7 @@ Future<void> pumpRenderApp(
   VisibilityDetectorController.instance.updateInterval = Duration.zero;
   addTearDown(() => VisibilityDetectorController.instance.updateInterval = previousVisibilityInterval);
   final previousPalette = OmiColors.active;
-  OmiColors.active = OmiColors.forBrightness(brightness);
+  OmiColors.active = OmiColors.forBrightness(brightness, fresh: fresh);
   addTearDown(() => OmiColors.active = previousPalette);
 
   final app = RepaintBoundary(
@@ -124,7 +126,7 @@ Future<void> pumpRenderApp(
     child: MaterialApp(
       debugShowCheckedModeBanner: false,
       navigatorKey: globalNavigatorKey,
-      theme: renderEvidenceTheme(brightness: brightness, platform: platform),
+      theme: renderEvidenceTheme(brightness: brightness, platform: platform, fresh: fresh),
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       home: home,

@@ -1,6 +1,6 @@
 // Onboarding's hard connect step: a new reader goes on only with an Omi connected. Without one there is
 // the waiting room, kept across launches; the readers who may pass it (a customer on a new phone, one
-// let in before, everyone while the tuning payload opens it) get "Not Now" instead.
+// let in before, everyone once the tuning payload no longer asks for an Omi first) get "Not Now" instead.
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -18,10 +18,11 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/l10n/app_localizations_en.dart';
+import 'package:omi/pages/onboarding/device_gate/device_gate_menu.dart';
 import 'package:omi/pages/onboarding/device_gate/device_gate_state.dart';
+import 'package:omi/pages/onboarding/device_gate/device_gate_step.dart';
 import 'package:omi/pages/onboarding/device_gate/device_waiting_room.dart';
 import 'package:omi/pages/onboarding/variants/pocket/accessory_pairing_step.dart';
-import 'package:omi/pages/onboarding/variants/pocket/pocket_pairing_step.dart';
 import 'package:omi/pages/onboarding/variants/pocket/pocket_wake_step.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
@@ -30,7 +31,6 @@ import 'package:omi/services/devices/models.dart' show omiServiceUuid;
 import 'package:omi/services/retention_tuning.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
-import 'package:omi/widgets/omi_pairing_help_sheet.dart';
 
 import '../support/recording_analytics.dart';
 
@@ -53,6 +53,8 @@ class _Devices extends ChangeNotifier implements DeviceProvider {
 
   @override
   bool get isConnected => _device != null;
+  @override
+  bool get isConnectedForAccount => isConnected;
   @override
   BtDevice? get connectedDevice => _device;
   @override
@@ -93,7 +95,7 @@ class _Pairing extends ChangeNotifier implements OnboardingProvider {
   @override
   bool get isSettlingConnection => settling != null;
   @override
-  bool isSettling(BtDevice device) => settling == device.id;
+  bool isSaving(BtDevice device) => settling == device.id;
   @override
   Future<bool> connectAuthorizedDevice(BtDevice device) {
     isClicked = true;
@@ -138,12 +140,13 @@ class _Gate {
   int otherAccount = 0;
   int standingReads = 0;
   int shopVisits = 0;
+  int backs = 0;
 
   /// The account the server knows; the store's answer (an order was placed).
   Future<DeviceGateStanding> Function() standing = () async => DeviceGateStanding.newcomer;
   bool orders = false;
 
-  Future<void> open(WidgetTester tester, {bool mayLeave = false}) async {
+  Future<void> open(WidgetTester tester, {bool mayLeave = false, bool canGoBack = false}) async {
     await tester.pumpWidget(MultiProvider(
       key: UniqueKey(), // a new launch: nothing in memory carries over
       providers: [
@@ -154,15 +157,17 @@ class _Gate {
         theme: buildOmiTheme(brightness: Brightness.light),
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: const [Locale('en')],
-        home: PocketPairingStep(
+        home: DeviceGateStep(
           onDone: done.add,
           onUseDifferentAccount: () async => otherAccount++,
           onAlreadyFinished: () => finishedBefore++,
+          onBack: canGoBack ? () => backs++ : null,
           mayLeave: mayLeave,
           readStanding: () {
             standingReads++;
             return standing();
           },
+          refreshTuning: () async {},
           openShop: (_) async {
             shopVisits++;
             return orders;
@@ -194,6 +199,11 @@ class _Gate {
   }
 }
 
+/// The share of accounts the tuning payload puts in connect-first onboarding.
+void _connectFirst(int percent) => RetentionTuning.apply({'onboarding_connect_first': percent});
+
+final _notNow = find.byKey(const Key('waiting_room_not_now'));
+
 Finder _exit(String screen) => find.byKey(Key('${screen}_exit'));
 String _label(WidgetTester tester, Finder button) => tester.widget<OmiButton>(button).label;
 
@@ -205,6 +215,7 @@ void main() {
     await SharedPreferencesUtil.init();
     SharedPreferencesUtil().uid = _uid;
     RetentionTuning.resetForTesting();
+    _connectFirst(100);
     AnalyticsManager.resetForTesting();
     PackageInfo.setMockInitialValues(
         appName: 'Test', packageName: 'test', version: '1', buildNumber: '1', buildSignature: '');
@@ -256,7 +267,7 @@ void main() {
       await gate.tap(tester, 'pairing_wake_exit');
       expect(find.byType(DeviceWaitingRoom), findsOneWidget);
       expect(find.text(_l10n.waitingRoomTitle), findsOneWidget);
-      expect(_exit('waiting_room'), findsNothing);
+      expect(_notNow, findsNothing);
       expect(find.text(_l10n.notNow), findsNothing);
       expect(gate.done, isEmpty);
     });
@@ -272,6 +283,22 @@ void main() {
       await _Gate.settle(tester);
       expect(find.byType(PocketWakeStep), findsOneWidget);
       expect(gate.done, isEmpty);
+      expect(find.byKey(const Key('onboarding_back')), findsNothing, reason: 'nothing to go back to');
+    });
+
+    testWidgets('Back on Turn on Omi goes to the step before, on the button and on system Back', (tester) async {
+      phone(tester);
+      await gate.open(tester, canGoBack: true);
+      await gate.tap(tester, 'onboarding_back');
+      expect(gate.backs, 1);
+      await gate.tap(tester, 'pairing_wake_exit');
+      await gate.tap(tester, 'onboarding_back');
+      expect(find.byType(PocketWakeStep), findsOneWidget);
+      expect(gate.backs, 1, reason: 'from the waiting room it only leads to Turn on Omi');
+      await tester.binding.handlePopRoute();
+      await _Gate.settle(tester);
+      expect(gate.backs, 2);
+      expect(gate.done, isEmpty);
     });
 
     testWidgets('goes on the moment the Omi connects', (tester) async {
@@ -286,11 +313,11 @@ void main() {
     testWidgets('an Omi that connects while the reader is in the help waits for them to come back', (tester) async {
       phone(tester);
       await gate.open(tester);
-      await gate.tap(tester, 'pairing_wake_trouble');
-      expect(find.byType(OmiPairingHelpSheet), findsOneWidget);
+      await gate.tap(tester, 'device_gate_menu');
+      expect(find.byType(PairingChecks), findsOneWidget);
       gate.devices.connect();
       await _Gate.settle(tester);
-      expect(find.byType(OmiPairingHelpSheet), findsOneWidget);
+      expect(find.byType(PairingChecks), findsOneWidget);
       expect(gate.done, isEmpty);
 
       await tester.binding.handlePopRoute();
@@ -307,12 +334,12 @@ void main() {
       await gate.open(tester);
       await gate.tap(tester, 'pairing_wake_next');
       final step = tester.widget<AccessoryPairingStep>(find.byType(AccessoryPairingStep));
-      await gate.tap(tester, 'pairing_accessory_trouble');
-      expect(find.byType(OmiPairingHelpSheet), findsOneWidget);
+      await gate.tap(tester, 'device_gate_menu');
+      expect(find.byType(PairingChecks), findsOneWidget);
 
       step.onConnected();
       await _Gate.settle(tester);
-      expect(find.byType(OmiPairingHelpSheet), findsNothing);
+      expect(find.byType(PairingChecks), findsNothing);
       expect(gate.done, [true]);
     });
 
@@ -350,7 +377,7 @@ void main() {
       await gate.open(tester);
       await gate.tap(tester, 'pairing_wake_next');
       expect(find.text(_l10n.pairingConnecting), findsOneWidget);
-      await gate.tap(tester, 'pairing_accessory_back');
+      await gate.tap(tester, 'onboarding_back');
       expect(find.byType(PocketWakeStep), findsOneWidget);
       expect(gate.pairing.stopped, [_pickedId], reason: 'or the next pick would fail while this one still runs');
       expect(givenBack, [_pickedId]);
@@ -365,7 +392,7 @@ void main() {
       gate.pairing.settle(_pickedId);
       gate.devices.connect();
       await _Gate.settle(tester);
-      await gate.tap(tester, 'pairing_accessory_back');
+      await gate.tap(tester, 'onboarding_back');
       expect(givenBack, isEmpty, reason: 'the app would keep an Omi that iOS no longer lets it reach');
       expect(gate.pairing.stopped, isEmpty);
 
@@ -414,7 +441,7 @@ void main() {
 
       await gate.open(tester);
       expect(find.text(_l10n.waitingRoomOrderedTitle), findsOneWidget);
-      expect(_exit('waiting_room'), findsNothing);
+      expect(_notNow, findsNothing);
       expect(gate.done, isEmpty);
       expect(await gate.waitingRoomActions(tester), ['shown', 'get_omi', 'ordered', 'shown']);
     });
@@ -511,11 +538,11 @@ void main() {
       gate.standing = () => answer.future;
       await DeviceWait.browsing.save(_uid);
       await gate.open(tester);
-      expect(_exit('waiting_room'), findsNothing);
+      expect(_notNow, findsNothing);
       answer.complete(DeviceGateStanding.customer);
       await _Gate.settle(tester);
-      expect(_label(tester, _exit('waiting_room')), _l10n.notNow);
-      await gate.tap(tester, 'waiting_room_exit');
+      expect(_label(tester, _notNow), _l10n.notNow);
+      await gate.tap(tester, 'waiting_room_not_now');
       expect(gate.done, [false]);
       expect(DeviceWait.of(_uid), DeviceWait.none);
     });
@@ -560,10 +587,10 @@ void main() {
       final answer = Completer<DeviceGateStanding>();
       gate.standing = () => answer.future;
       await gate.open(tester);
-      await gate.tap(tester, 'pairing_wake_trouble');
+      await gate.tap(tester, 'device_gate_menu');
       answer.complete(DeviceGateStanding.finished);
       await _Gate.settle(tester);
-      expect(find.byType(OmiPairingHelpSheet), findsNothing);
+      expect(find.byType(PairingChecks), findsNothing);
       expect(gate.finishedBefore, 1);
       gate.devices.connect();
       await _Gate.settle(tester);
@@ -578,37 +605,38 @@ void main() {
       expect(_label(tester, _exit('pairing_wake')), _l10n.notNow);
     });
 
-    testWidgets('everyone, while the tuning payload opens the gate', (tester) async {
+    testWidgets('everyone, once the tuning payload no longer asks for an Omi first', (tester) async {
       phone(tester);
-      RetentionTuning.apply({
-        'onboarding_skip': [RetentionTuning.deviceGate]
-      });
       await gate.open(tester);
+      expect(_label(tester, _exit('pairing_wake')), _l10n.onboardingNoOmiYet);
+      _connectFirst(0);
+      await _Gate.settle(tester);
       expect(_label(tester, _exit('pairing_wake')), _l10n.notNow);
       await gate.tap(tester, 'pairing_wake_exit');
       expect(gate.done, [false]);
     });
 
-    testWidgets('and when it opens the gate for a reader already in the waiting room', (tester) async {
+    testWidgets('and a reader already in the waiting room by then', (tester) async {
       phone(tester);
       await gate.open(tester);
       await gate.tap(tester, 'pairing_wake_exit');
-      expect(_exit('waiting_room'), findsNothing);
-      RetentionTuning.apply({
-        'onboarding_skip': [RetentionTuning.deviceGate]
-      });
+      expect(_notNow, findsNothing);
+      _connectFirst(0);
       await _Gate.settle(tester);
-      expect(_label(tester, _exit('waiting_room')), _l10n.notNow);
+      expect(_label(tester, _notNow), _l10n.notNow);
+      await gate.tap(tester, 'waiting_room_not_now');
+      expect(gate.done, [false]);
     });
   });
 
-  testWidgets('the account menu is on every screen; a different account asks before it signs out', (tester) async {
+  testWidgets('Help is on every screen, with the account in it; a different account asks before it signs out',
+      (tester) async {
     phone(tester);
     await gate.open(tester);
     expect(find.byKey(const Key('device_gate_menu')), findsOneWidget);
     await gate.tap(tester, 'pairing_wake_exit');
     await gate.tap(tester, 'device_gate_menu');
-    for (final row in ['mac', 'plan', 'support', 'account', 'delete']) {
+    for (final row in ['other_device', 'support', 'plan', 'account', 'delete']) {
       expect(find.byKey(Key('device_gate_menu_$row')), findsOneWidget, reason: row);
     }
     Future<void> answer(String button) async {

@@ -162,8 +162,8 @@ void main() {
       for (var i = 0; i < 300 && !provider.isSettlingConnection; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 10));
       }
-      expect(provider.isSettling(picked), isTrue);
-      expect(provider.isSettling(_device(id: 'AA:BB:CC:DD:EE:05', name: 'Omi')), isFalse);
+      expect(provider.isSaving(picked), isTrue);
+      expect(provider.isSaving(_device(id: 'AA:BB:CC:DD:EE:05', name: 'Omi')), isFalse);
 
       await releaseAccessory(picked, provider);
       expect(givenBack, isEmpty);

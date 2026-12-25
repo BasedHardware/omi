@@ -102,6 +102,8 @@ class PairingProvider extends BaseProvider with MessageNotifierMixin implements 
   Future<bool> recheckPermissionBlock() async => false;
   @override
   Future<bool> maySearch() async => true;
+  @override
+  bool get foundNothing => deviceList.isEmpty && enableInstructions && pairingFailureReason == null;
 }
 
 class PairingHomeProvider extends HomeProvider {

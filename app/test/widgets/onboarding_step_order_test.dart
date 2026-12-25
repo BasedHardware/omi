@@ -1,10 +1,13 @@
-// The order of the first-run steps around the pendant: Connect, then its button training at once, then
-// everything else; and where a relaunch in between comes back to. The sign-up paywall before it is in
-// onboarding_signup_order_parity_test.dart.
+// Connect-first onboarding: the permissions and the language, Connect, the pendant's button training at
+// once, the first conversation while it is in hand, then everything about the reader; where Back leads,
+// and where a relaunch in between comes back to. The order given out next to it and the sign-up paywall
+// before both are in onboarding_signup_order_parity_test.dart.
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:permission_handler/permission_handler.dart' show PermissionStatus;
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -12,15 +15,17 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/pages/onboarding/about_you/about_you_step.dart';
 import 'package:omi/pages/onboarding/ai_tools/ai_tools_step.dart';
+import 'package:omi/pages/onboarding/device_gate/device_gate_flow.dart';
 import 'package:omi/pages/onboarding/device_gate/device_gate_state.dart';
+import 'package:omi/pages/onboarding/device_gate/device_gate_step.dart';
 import 'package:omi/pages/onboarding/first_memory/first_memory_step.dart';
 import 'package:omi/pages/onboarding/found_omi/found_omi_widget.dart';
 import 'package:omi/pages/onboarding/interactive_device_onboarding/interactive_device_onboarding_wrapper.dart';
 import 'package:omi/pages/onboarding/name/name_widget.dart';
+import 'package:omi/pages/onboarding/permissions/fresh_permissions_step.dart';
 import 'package:omi/pages/onboarding/primary_language/primary_language_widget.dart';
-import 'package:omi/pages/onboarding/variants/pocket/pocket_onboarding_flow.dart';
-import 'package:omi/pages/onboarding/variants/pocket/pocket_pairing_step.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/device_provider.dart';
@@ -31,9 +36,7 @@ import 'package:omi/services/retention_tuning.dart';
 import 'package:omi/utils/enums.dart';
 
 const _uid = 'order-uid';
-const _resume = 'onboarding/pocket/v4/resumeStep/$_uid';
-const _trainingStep = 9;
-const _nameStep = 7;
+final _resume = DeviceGateFlow.resumeKey(_uid);
 
 class _Devices extends ChangeNotifier implements DeviceProvider {
   BtDevice? _device;
@@ -58,6 +61,8 @@ class _Devices extends ChangeNotifier implements DeviceProvider {
   @override
   bool get isConnected => _device != null;
   @override
+  bool get isConnectedForAccount => isConnected;
+  @override
   BtDevice? get connectedDevice => _device;
   @override
   BtDevice? get pairedDevice => _device;
@@ -73,6 +78,10 @@ class _Pairing extends ChangeNotifier implements OnboardingProvider {
   String? connectingToDeviceId;
   @override
   bool get isSettlingConnection => false;
+  @override
+  Future<void> askForNotificationPermissions() async {}
+  @override
+  Future<(bool, PermissionStatus)> askForLocationPermissions() async => (false, PermissionStatus.denied);
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -118,9 +127,9 @@ Future<_Devices> _open(
   WidgetTester tester, {
   Future<void> Function()? afterPairing,
   VoidCallback? onComplete,
-  double width = 393,
 }) async {
-  tester.view.physicalSize = Size(width * 3, 852 * 3);
+  // The rows are laid out in the test font, whose glyphs are wider than the app's.
+  tester.view.physicalSize = const Size(800 * 3, 1000 * 3);
   tester.view.devicePixelRatio = 3;
   addTearDown(tester.view.reset);
   final devices = _Devices();
@@ -137,7 +146,7 @@ Future<_Devices> _open(
     child: MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: const [Locale('en')],
-      home: PocketOnboardingFlow(
+      home: DeviceGateFlow(
         onComplete: ({required bool paywallShown}) async {
           onComplete?.call();
           return true;
@@ -166,9 +175,50 @@ Future<void> _connectedHere({String by = _uid}) async {
   await SharedPreferencesUtil().saveStringList('pairedDeviceIds:$by', ['omi-1']);
 }
 
-int get _saved => SharedPreferencesUtil().getInt(_resume, defaultValue: -1);
-Finder get _training => find.byType(InteractiveDeviceOnboardingWrapper);
-Finder get _connect => find.byType(PocketPairingStep);
+/// Whether the system lets Omi notify and read the location.
+void _allowed(bool allowed) {
+  const channel = MethodChannel('flutter.baseflow.com/permissions/methods');
+  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+    channel,
+    (call) async => switch (call.method) {
+      'checkServiceStatus' => 1,
+      'checkPermissionStatus' => allowed ? 1 : 0,
+      _ => null,
+    },
+  );
+}
+
+/// Finishes the step on screen the way its own button does, without what it saves or asks.
+Future<void> _finish(WidgetTester tester) async {
+  T? on<T extends Widget>() => tester.widgetList<T>(find.byType(T)).firstOrNull;
+  if (on<PrimaryLanguageWidget>() case final step?) {
+    step.goNext();
+  } else if (on<FirstMemoryStep>() case final step?) {
+    step.onDone(made: true);
+  } else if (on<NameWidget>() case final step?) {
+    step.goNext();
+  } else if (on<AboutYouStep>() case final step?) {
+    step.goNext();
+  } else if (on<FoundOmiWidget>() case final step?) {
+    step.goNext();
+  } else {
+    on<AiToolsStep>()!.goNext();
+  }
+  await _settle(tester);
+}
+
+Future<void> _systemBack(WidgetTester tester) async {
+  await tester.binding.handlePopRoute();
+  await _settle(tester);
+}
+
+String get _saved => SharedPreferencesUtil().getString(_resume);
+Future<void> _save(DeviceGateFlowStep step) => SharedPreferencesUtil().saveString(_resume, step.name);
+
+final _back = find.byKey(const Key('onboarding_back'));
+final _training = find.byType(InteractiveDeviceOnboardingWrapper);
+final _connect = find.byType(DeviceGateStep);
+bool _mayLeave(WidgetTester tester) => tester.widget<DeviceGateStep>(_connect).mayLeave;
 
 void main() {
   setUp(() async {
@@ -176,105 +226,206 @@ void main() {
     await SharedPreferencesUtil.init();
     SharedPreferencesUtil().uid = _uid;
     RetentionTuning.resetForTesting();
+    RetentionTuning.apply({'onboarding_connect_first': 100});
+    _allowed(true);
   });
   tearDown(RetentionTuning.resetForTesting);
 
-  testWidgets('a new run opens on Connect, before the name and everything else', (tester) async {
-    await _open(tester);
+  /// The payload that also leaves [steps] out.
+  void skip(List<String> steps) => RetentionTuning.apply({'onboarding_connect_first': 100, 'onboarding_skip': steps});
+
+  testWidgets('the whole run: every step once, in order, each stored for a relaunch', (tester) async {
+    var finished = 0;
+    final devices = await _open(tester, onComplete: () => finished++);
+    expect(find.byType(FreshPermissionsStep), findsNothing, reason: 'both are allowed');
+    expect(find.byType(PrimaryLanguageWidget), findsOneWidget);
+    expect(_saved, 'language');
+
+    await _finish(tester);
     expect(_connect, findsOneWidget);
-    expect(tester.widget<PocketPairingStep>(_connect).mayLeave, isFalse);
-    expect(find.byType(NameWidget), findsNothing);
-  });
+    expect(_mayLeave(tester), isFalse);
+    expect(_saved, 'connect');
 
-  testWidgets('the training opens the moment an Omi connects, and the name comes after it', (tester) async {
-    final devices = await _open(tester);
     devices.connect();
     await _settle(tester);
-    expect(_training, findsOneWidget);
-    expect(find.byType(NameWidget), findsNothing);
-    expect(_saved, _trainingStep);
+    expect(_training, findsOneWidget, reason: 'the moment the Omi connects');
+    expect(_saved, 'training');
 
     await _leaveTraining(tester);
     expect(_training, findsNothing);
-    expect(_connect, findsNothing);
-    expect(find.byType(NameWidget), findsOneWidget);
-    expect(_saved, _nameStep);
+    for (final (page, saved) in [
+      (FirstMemoryStep, 'firstMemory'),
+      (NameWidget, 'name'),
+      (AboutYouStep, 'about'),
+      (FoundOmiWidget, 'foundOmi'),
+      (AiToolsStep, 'aiTools'),
+    ]) {
+      expect(find.byType(page), findsOneWidget);
+      expect(_saved, saved);
+      expect(finished, 0);
+      await _finish(tester);
+    }
+    expect(finished, 1);
+    expect(_saved, isEmpty, reason: 'finished: nothing to come back to');
   });
 
-  testWidgets('killed in the training: the next launch waits for the pendant and opens the training again',
-      (tester) async {
-    final devices = await _open(tester);
-    devices.connect();
+  testWidgets('permissions come first; a refusal says so once and does not hold the reader', (tester) async {
+    _allowed(false);
+    await _open(tester);
+    expect(find.byType(FreshPermissionsStep), findsOneWidget);
+    expect(_back, findsNothing);
+    await tester.tap(find.byKey(const Key('onboarding_permissions_continue')));
     await _settle(tester);
-    expect(_training, findsOneWidget);
-
-    final again = await _open(tester);
-    expect(_training, findsNothing);
-    // They were let in already, so a pendant out of reach does not hold them.
-    expect(tester.widget<PocketPairingStep>(_connect).mayLeave, isTrue);
-    again.connect();
+    expect(find.byKey(const Key('onboarding_permissions_off')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('onboarding_permissions_without')));
     await _settle(tester);
-    expect(_training, findsOneWidget);
-    await _leaveTraining(tester);
-    expect(find.byType(NameWidget), findsOneWidget);
+    expect(find.byType(PrimaryLanguageWidget), findsOneWidget);
   });
 
-  group('a relaunch in the middle', () {
-    const language = 3;
+  group('Back', () {
+    Future<void> tapBack(WidgetTester tester) async {
+      await tester.tap(_back);
+      await _settle(tester);
+    }
+
+    testWidgets('before Connect leads through every step, also one with nothing left to ask', (tester) async {
+      await _open(tester);
+      await _finish(tester);
+      expect(_connect, findsOneWidget);
+      await tapBack(tester);
+      expect(find.byType(PrimaryLanguageWidget), findsOneWidget);
+      await _systemBack(tester);
+      expect(find.byType(FreshPermissionsStep), findsOneWidget, reason: 'it stays, although both are allowed');
+      expect(_back, findsNothing);
+      await _systemBack(tester);
+      expect(find.byType(FreshPermissionsStep), findsOneWidget);
+      await tester.tap(find.byKey(const Key('onboarding_permissions_continue')));
+      await _settle(tester);
+      expect(find.byType(PrimaryLanguageWidget), findsOneWidget);
+    });
+
+    testWidgets('after Connect never leads back into it, the training or the first recording', (tester) async {
+      SharedPreferencesUtil().deviceOnboardingCompleted = true;
+      final devices = await _open(tester);
+      await _finish(tester);
+      devices.connect();
+      await _settle(tester);
+      expect(find.byType(FirstMemoryStep), findsOneWidget);
+      expect(_back, findsNothing);
+      await _systemBack(tester);
+      expect(find.byType(FirstMemoryStep), findsOneWidget);
+
+      await _finish(tester);
+      expect(find.byType(NameWidget), findsOneWidget);
+      expect(_back, findsNothing);
+      await _systemBack(tester);
+      expect(find.byType(NameWidget), findsOneWidget);
+
+      await _finish(tester);
+      await _finish(tester);
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
+      await tapBack(tester);
+      expect(find.byType(AboutYouStep), findsOneWidget);
+      await tapBack(tester);
+      expect(find.byType(NameWidget), findsOneWidget);
+    });
+
+    testWidgets('goes past a step that is left out', (tester) async {
+      SharedPreferencesUtil().givenName = 'Sam';
+      skip(['found_omi']);
+      await _save(DeviceGateFlowStep.aiTools);
+      await _open(tester);
+      await tapBack(tester);
+      expect(find.byType(AboutYouStep), findsOneWidget);
+      expect(_back, findsNothing, reason: 'the name came from sign-in');
+    });
+  });
+
+  group('a relaunch', () {
+    testWidgets('killed in the training: it waits for the pendant and opens the training again', (tester) async {
+      await _save(DeviceGateFlowStep.connect);
+      final devices = await _open(tester);
+      devices.connect();
+      await _settle(tester);
+      expect(_training, findsOneWidget);
+
+      final again = await _open(tester);
+      expect(_training, findsNothing);
+      // They were let in already, so a pendant out of reach does not hold them.
+      expect(_mayLeave(tester), isTrue);
+      expect(_back, findsNothing);
+      again.connect();
+      await _settle(tester);
+      expect(_training, findsOneWidget);
+      await _leaveTraining(tester);
+      expect(find.byType(FirstMemoryStep), findsOneWidget);
+    });
+
+    testWidgets('killed in the training, then Not Now: on to the name without the pendant', (tester) async {
+      await _save(DeviceGateFlowStep.training);
+      await _open(tester);
+      await tester.tap(find.byKey(const Key('pairing_wake_exit')));
+      await _settle(tester);
+      expect(_training, findsNothing);
+      expect(find.byType(NameWidget), findsOneWidget);
+    });
+
     testWidgets('brings back the Omi connected before: the training and the first conversation need it',
         (tester) async {
       await _connectedHere();
-      for (final step in [_trainingStep, _nameStep, language]) {
-        await SharedPreferencesUtil().saveInt(_resume, step);
+      for (final step in [DeviceGateFlowStep.training, DeviceGateFlowStep.name, DeviceGateFlowStep.language]) {
+        await _save(step);
         final devices = await _open(tester);
-        expect(devices.reconnects, [('Onboarding', true)], reason: '$step');
+        expect(devices.reconnects, [('Onboarding', true)], reason: step.name);
       }
     });
 
     testWidgets('leaves alone an Omi that another account connected on this phone', (tester) async {
       await _connectedHere(by: 'someone-else');
+      await _save(DeviceGateFlowStep.connect);
       expect((await _open(tester)).reconnects, isEmpty);
-      expect(tester.widget<PocketPairingStep>(_connect).mayLeave, isFalse);
+      expect(_mayLeave(tester), isFalse);
     });
 
     testWidgets('never holds a reader at Connect for an Omi they connected here before', (tester) async {
-      // Killed before the step was stored, or saved by a build with the older order.
       await _connectedHere();
-      final devices = await _open(tester);
-      expect(tester.widget<PocketPairingStep>(_connect).mayLeave, isTrue);
-      expect(devices.reconnects, [('Onboarding', true)]);
+      await _save(DeviceGateFlowStep.connect); // killed before the next step was stored
+      await _open(tester);
+      expect(_mayLeave(tester), isTrue);
     });
 
-    group('of the first recording', () {
-      const firstRecording = 5;
-      Future<void> chooseLanguage(WidgetTester tester) async {
-        tester.widget<PrimaryLanguageWidget>(find.byType(PrimaryLanguageWidget)).goNext();
-        await _settle(tester);
+    testWidgets('of the first recording waits for the Omi at Connect, then opens the recording', (tester) async {
+      await _connectedHere();
+      SharedPreferencesUtil().deviceOnboardingCompleted = true;
+      await _save(DeviceGateFlowStep.firstMemory);
+      final devices = await _open(tester);
+      expect(_connect, findsOneWidget);
+      expect(_mayLeave(tester), isTrue);
+      expect(_saved, 'firstMemory', reason: 'another kill comes back to the same place');
+      devices.connect();
+      await _settle(tester);
+      expect(find.byType(FirstMemoryStep), findsOneWidget);
+    });
+
+    testWidgets('of the first recording goes past it when the payload leaves it out', (tester) async {
+      await _connectedHere();
+      skip(['first_memory']);
+      await _save(DeviceGateFlowStep.firstMemory);
+      await _open(tester);
+      expect(find.byType(NameWidget), findsOneWidget);
+      expect(_saved, 'name');
+    });
+
+    test('past Connect is one saved at the training or later', () async {
+      expect(DeviceGateFlow.resumesPastConnect(_uid), isFalse);
+      for (final step in DeviceGateFlowStep.values) {
+        await _save(step);
+        expect(DeviceGateFlow.savedStep(_uid), step);
+        expect(DeviceGateFlow.resumesPastConnect(_uid), step.index >= DeviceGateFlowStep.training.index,
+            reason: step.name);
       }
-
-      testWidgets('waits for the Omi on the language, then opens the recording', (tester) async {
-        await _connectedHere();
-        await SharedPreferencesUtil().saveInt(_resume, firstRecording);
-        // The recording's rows are laid out in the test font, whose glyphs are wider than the app's.
-        final devices = await _open(tester, width: 800);
-        expect(find.byType(PrimaryLanguageWidget), findsOneWidget);
-        expect(_saved, firstRecording, reason: 'another kill comes back to the same place');
-        devices.connect();
-        await chooseLanguage(tester);
-        expect(find.byType(FirstMemoryStep), findsOneWidget);
-      });
-
-      testWidgets('goes past it when the payload leaves it out', (tester) async {
-        await _connectedHere();
-        RetentionTuning.apply({
-          'onboarding_skip': ['first_memory']
-        });
-        await SharedPreferencesUtil().saveInt(_resume, firstRecording);
-        await _open(tester);
-        expect(find.byType(PrimaryLanguageWidget), findsNothing);
-        expect(find.byType(FirstMemoryStep), findsNothing);
-        expect(_saved, isNot(firstRecording));
-      });
+      await SharedPreferencesUtil().saveString(_resume, 'a step of another build');
+      expect(DeviceGateFlow.savedStep(_uid), isNull);
     });
   });
 
@@ -282,141 +433,126 @@ void main() {
     expect((await _open(tester)).reconnects, isEmpty);
   });
 
-  testWidgets('killed in the training, then Not Now: on to the name without the pendant', (tester) async {
-    final devices = await _open(tester);
-    devices.connect();
-    await _settle(tester);
-    await _open(tester);
-    await tester.tap(find.byKey(const Key('pairing_wake_exit')));
-    await _settle(tester);
-    expect(_training, findsNothing);
-    expect(find.byType(NameWidget), findsOneWidget);
-  });
+  group('between Connect and the next step', () {
+    Future<_Devices> atConnect(WidgetTester tester, {Future<void> Function()? afterPairing}) async {
+      await _save(DeviceGateFlowStep.connect);
+      return _open(tester, afterPairing: afterPairing);
+    }
 
-  testWidgets('an offer after Connect comes first, then the training', (tester) async {
-    final offer = Completer<void>();
-    final devices = await _open(tester, afterPairing: () => offer.future);
-    devices.connect();
-    await _settle(tester);
-    expect(_training, findsNothing);
-    expect(_saved, _trainingStep);
-    offer.complete();
-    await _settle(tester);
-    expect(_training, findsOneWidget);
-  });
-
-  testWidgets('no training for a pendant that dropped while the offer was open', (tester) async {
-    final offer = Completer<void>();
-    final devices = await _open(tester, afterPairing: () => offer.future);
-    devices.connect();
-    await _settle(tester);
-    devices.drop();
-    offer.complete();
-    await _settle(tester);
-    expect(_training, findsNothing);
-    expect(find.byType(NameWidget), findsOneWidget);
-  });
-
-  group('no training', () {
-    testWidgets('when it was done before', (tester) async {
-      SharedPreferencesUtil().deviceOnboardingCompleted = true;
-      final devices = await _open(tester);
+    testWidgets('an offer comes first, then the training', (tester) async {
+      final offer = Completer<void>();
+      final devices = await atConnect(tester, afterPairing: () => offer.future);
       devices.connect();
       await _settle(tester);
       expect(_training, findsNothing);
-      expect(find.byType(NameWidget), findsOneWidget);
+      expect(_saved, 'training');
+      offer.complete();
+      await _settle(tester);
+      expect(_training, findsOneWidget);
     });
 
-    testWidgets('for a device without the button', (tester) async {
-      final devices = await _open(tester);
-      devices.connect(name: 'Plaud', type: DeviceType.plaud);
+    testWidgets('no training and no recording for a pendant that dropped while the offer was open', (tester) async {
+      final offer = Completer<void>();
+      final devices = await atConnect(tester, afterPairing: () => offer.future);
+      devices.connect();
+      await _settle(tester);
+      devices.drop();
+      offer.complete();
       await _settle(tester);
       expect(_training, findsNothing);
       expect(find.byType(NameWidget), findsOneWidget);
     });
 
-    testWidgets('while the tuning payload leaves it out', (tester) async {
-      RetentionTuning.apply({
-        'onboarding_skip': ['device_tutorial']
+    for (final (reason, prepare, name, type) in [
+      (
+        'when it was done before',
+        () => SharedPreferencesUtil().deviceOnboardingCompleted = true,
+        'Omi',
+        DeviceType.omi,
+      ),
+      ('for a device without the button', () {}, 'Plaud', DeviceType.plaud),
+      ('while the tuning payload leaves it out', () => skip(['device_tutorial']), 'Omi', DeviceType.omi),
+    ]) {
+      testWidgets('no training $reason: straight to the first conversation', (tester) async {
+        prepare();
+        final devices = await atConnect(tester);
+        devices.connect(name: name, type: type);
+        await _settle(tester);
+        expect(_training, findsNothing);
+        expect(find.byType(FirstMemoryStep), findsOneWidget);
       });
-      final devices = await _open(tester);
-      devices.connect();
+    }
+
+    testWidgets('the kill switch lets a reader held there on without an Omi', (tester) async {
+      await atConnect(tester);
+      RetentionTuning.apply({'onboarding_connect_first': 0});
       await _settle(tester);
-      expect(_training, findsNothing);
+      await tester.tap(find.byKey(const Key('pairing_wake_exit')));
+      await _settle(tester);
       expect(find.byType(NameWidget), findsOneWidget);
+      expect(_saved, 'name');
     });
   });
 
-  testWidgets('a name from sign-in is not asked again: the language follows the training', (tester) async {
+  testWidgets('a name from sign-in is not asked again', (tester) async {
     SharedPreferencesUtil().givenName = 'Sam';
     SharedPreferencesUtil().deviceOnboardingCompleted = true;
+    await _save(DeviceGateFlowStep.connect);
     final devices = await _open(tester);
     devices.connect();
     await _settle(tester);
-    expect(find.byType(PrimaryLanguageWidget), findsOneWidget);
-    // Back has nothing before it to show, and Connect is not reopened.
-    await tester.binding.handlePopRoute();
-    await _settle(tester);
-    expect(find.byType(PrimaryLanguageWidget), findsOneWidget);
-    expect(_connect, findsNothing);
+    await _finish(tester);
+    expect(find.byType(AboutYouStep), findsOneWidget);
   });
 
   group('a step the tuning payload leaves out', () {
-    const foundOmi = 6, agents = 8;
-
-    Future<void> openAt(WidgetTester tester, int step, List<String> skip, {VoidCallback? onComplete}) async {
-      RetentionTuning.apply({'onboarding_skip': skip});
-      await SharedPreferencesUtil().saveInt(_resume, step);
+    Future<void> openAt(WidgetTester tester, DeviceGateFlowStep step, List<String> left,
+        {VoidCallback? onComplete}) async {
+      skip(left);
+      await _save(step);
       await _open(tester, onComplete: onComplete);
     }
 
-    Future<void> tap(WidgetTester tester, String key) async {
-      await tester.ensureVisible(find.byKey(Key(key)));
-      await tester.tap(find.byKey(Key(key)));
-      await _settle(tester);
-    }
-
     testWidgets('gives way to the next one', (tester) async {
-      await openAt(tester, foundOmi, ['found_omi']);
+      await openAt(tester, DeviceGateFlowStep.name, ['about']);
+      await _finish(tester);
+      expect(find.byType(FoundOmiWidget), findsOneWidget);
+      await openAt(tester, DeviceGateFlowStep.about, ['about', 'found_omi']);
       expect(find.byType(AiToolsStep), findsOneWidget);
-      expect(_saved, agents);
+      expect(_saved, 'aiTools');
     });
 
     testWidgets('as the last one: the step before it finishes onboarding', (tester) async {
       var finished = 0;
-      await openAt(tester, foundOmi, ['ai_tools'], onComplete: () => finished++);
+      await openAt(tester, DeviceGateFlowStep.foundOmi, ['ai_tools'], onComplete: () => finished++);
       expect(find.byType(FoundOmiWidget), findsOneWidget);
-      await tap(tester, 'found_omi_skip');
+      await _finish(tester);
       expect(find.byType(AiToolsStep), findsNothing);
       expect(finished, 1);
-      expect(_saved, -1, reason: 'finished: nothing to come back to');
+      expect(_saved, isEmpty);
     });
 
     testWidgets('while the reader was on it, the last: it stays, so onboarding ends on a tap', (tester) async {
       var finished = 0;
-      await openAt(tester, agents, ['found_omi', 'ai_tools'], onComplete: () => finished++);
+      await openAt(tester, DeviceGateFlowStep.aiTools, ['found_omi', 'ai_tools'], onComplete: () => finished++);
       expect(find.byType(AiToolsStep), findsOneWidget);
       expect(finished, 0);
-      await tap(tester, 'ai_tools_skip');
+      await tester.tap(find.byKey(const Key('ai_tools_none')));
+      await _settle(tester);
       expect(finished, 1);
     });
 
-    testWidgets('never Connect, the name or the language, whatever it lists', (tester) async {
-      final everything = RetentionList.onboardingSkip.allowed;
-      for (final (step, page) in [(4, PocketPairingStep), (_nameStep, NameWidget), (3, PrimaryLanguageWidget)]) {
-        await openAt(tester, step, everything);
+    testWidgets('never a permission, the language, Connect or the name, whatever it lists', (tester) async {
+      _allowed(false);
+      for (final (step, page) in [
+        (DeviceGateFlowStep.permissions, FreshPermissionsStep),
+        (DeviceGateFlowStep.language, PrimaryLanguageWidget),
+        (DeviceGateFlowStep.connect, DeviceGateStep),
+        (DeviceGateFlowStep.name, NameWidget),
+      ]) {
+        await openAt(tester, step, RetentionList.onboardingSkip.allowed);
         expect(find.byType(page), findsOneWidget, reason: '$page');
       }
     });
-  });
-
-  test('a relaunch past Connect is one saved at the training or later', () async {
-    expect(PocketOnboardingFlow.resumesPastPairing(_uid), isFalse);
-    await SharedPreferencesUtil().saveInt(_resume, 4);
-    expect(PocketOnboardingFlow.resumesPastPairing(_uid), isFalse);
-    for (final step in [_trainingStep, _nameStep, 3, 5, 0, 1, 2, 6, 8]) {
-      await SharedPreferencesUtil().saveInt(_resume, step);
-      expect(PocketOnboardingFlow.resumesPastPairing(_uid), isTrue, reason: '$step');
-    }
   });
 }

@@ -10,6 +10,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/pages/conversations/home/home_setup_reminder.dart';
 import 'package:omi/pages/home/widgets/quiet_payer_row.dart';
+import 'package:omi/pages/onboarding/variants/pocket/pocket_onboarding_flow.dart';
 import 'package:omi/pages/voice_profile/activation_capture.dart';
 import 'package:omi/pages/voice_profile/teach_voice_view.dart';
 import 'package:omi/services/experiments/pendant_absence.dart';
@@ -32,6 +33,8 @@ void main() {
     RetentionKnob.syncStallHours: 24,
     RetentionKnob.syncStallAlertCooldownHours: 24,
     RetentionKnob.updateToastAfterDays: 2,
+    RetentionKnob.onboardingConnectFirst: 0,
+    RetentionKnob.freshLook: 0,
   };
 
   late List<Map<String, String>> reported;
@@ -74,7 +77,7 @@ void main() {
           expect(parsed.values, {knob: ok}, reason: '${knob.wireName}=$ok');
           expect(parsed.faults, isEmpty);
         }
-        for (final bad in [knob.min - 1, knob.max + 1, 0, -1]) {
+        for (final bad in [knob.min - 1, knob.max + 1, if (knob.min > 0) 0, -1]) {
           final parsed = RetentionTuning.parse({knob.wireName: bad});
           expect(parsed.values, isEmpty, reason: '${knob.wireName}=$bad');
           expect(parsed.faults, {RetentionTuningFault.outOfRange});
@@ -156,7 +159,7 @@ void main() {
     test('only these ids can ever be listed', () {
       expect(
           order.allowed, ['voice_profile', 'device_guide', 'new_owner_offer', 'free_minutes', 'locked_row', 'review']);
-      expect(skip.allowed, ['device_gate', 'first_memory', 'device_tutorial', 'found_omi', 'ai_tools']);
+      expect(skip.allowed, ['first_memory', 'device_tutorial', 'about', 'found_omi', 'ai_tools']);
     });
 
     test('a valid list is kept in payload order, next to the numbers', () {
@@ -251,6 +254,62 @@ void main() {
       }, report: report);
       await AnalyticsManager().optOutTracking();
       expect(skip.value, isEmpty);
+    });
+
+    test('onboarding: a left-out step gives way to the next, the last one to the end of the flow', () {
+      const firstMemory = 5, foundOmi = 6, name = 7, agents = 8, done = -1;
+      expect(pocketOnboardingAfterSkips(foundOmi, const []), foundOmi);
+      expect(pocketOnboardingAfterSkips(agents, const []), agents);
+      expect(pocketOnboardingAfterSkips(foundOmi, const ['found_omi']), agents);
+      expect(pocketOnboardingAfterSkips(foundOmi, const ['ai_tools']), foundOmi);
+      expect(pocketOnboardingAfterSkips(agents, const ['ai_tools']), done);
+      expect(pocketOnboardingAfterSkips(foundOmi, const ['found_omi', 'ai_tools']), done);
+      // Nothing before "how did you find us" moves, whatever the list holds.
+      for (var page = 0; page <= 4; page++) {
+        expect(pocketOnboardingAfterSkips(page, skip.allowed), page);
+      }
+      expect(pocketOnboardingAfterSkips(name, skip.allowed), name);
+      expect(pocketOnboardingAfterSkips(firstMemory, const ['found_omi', 'ai_tools']), firstMemory);
+    });
+  });
+
+  group('the share of accounts that starts onboarding with an Omi', () {
+    const knob = RetentionKnob.onboardingConnectFirst;
+
+    /// Which of 1,000 accounts [percent] picks.
+    Future<Set<int>> picked(int percent) async {
+      final accounts = <int>{};
+      for (var i = 0; i < 1000; i++) {
+        await SharedPreferencesUtil().saveString('uid', 'account-$i');
+        RetentionTuning.apply({'onboarding_connect_first': percent}, report: report);
+        if (RetentionTuning.picks(knob)) accounts.add(i);
+      }
+      return accounts;
+    }
+
+    test('0 is nobody, 100 everybody, 90 about nine in ten', () async {
+      expect(await picked(0), isEmpty);
+      expect((await picked(90)).length, inInclusiveRange(870, 930));
+      expect(await picked(100), hasLength(1000));
+      expect(reported, isEmpty);
+    });
+
+    test('raising the number adds accounts and drops none', () async {
+      var before = await picked(5);
+      expect(before, isNotEmpty);
+      for (final percent in [10, 50, 90, 100]) {
+        final now = await picked(percent);
+        expect(now.containsAll(before), isTrue, reason: '$percent%');
+        expect(now.length, greaterThan(before.length), reason: '$percent%');
+        before = now;
+      }
+    });
+
+    test('nobody without a payload, and nobody signed out', () async {
+      expect(RetentionTuning.picks(knob), isFalse);
+      await signIn('');
+      RetentionTuning.apply({'onboarding_connect_first': 100}, report: report);
+      expect(RetentionTuning.picks(knob), isFalse);
     });
   });
 

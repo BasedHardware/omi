@@ -10,8 +10,8 @@ import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/providers/appearance_provider.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/settings/settings_groups.dart';
-import 'package:omi/ui/omi_theme.dart';
-import 'package:omi/ui/omi_tokens.dart';
+import 'package:omi/services/retention_tuning.dart';
+import 'package:omi/ui/ui.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -89,6 +89,61 @@ void main() {
     expect(resolveAppearanceBrightness(ThemeMode.system, Brightness.dark), Brightness.dark);
     expect(resolveAppearanceBrightness(ThemeMode.light, Brightness.dark), Brightness.light);
     expect(resolveAppearanceBrightness(ThemeMode.dark, Brightness.light), Brightness.dark);
+  });
+
+  test('first run is light whatever the reader chose, and their choice is back after it', () {
+    final provider = AppearanceProvider(read: () => 'dark', write: (_) async => fail('nothing is stored'));
+    addTearDown(provider.dispose);
+    var notifications = 0;
+    provider.addListener(() => notifications++);
+    provider
+      ..setFirstRun(true)
+      ..setFirstRun(true);
+    expect(notifications, 1);
+    expect(provider.shown, ThemeMode.light);
+    expect(provider.fresh, isTrue);
+    expect(provider.mode, ThemeMode.dark, reason: 'Settings still shows their choice');
+    provider.setFirstRun(false);
+    expect(provider.shown, ThemeMode.dark);
+    expect(provider.fresh, isFalse);
+  });
+
+  testWidgets('fresh_look switches the light palette and the wash behind Home while the app runs', (tester) async {
+    SharedPreferences.setMockInitialValues({'uid': 'reader'});
+    await SharedPreferencesUtil.init();
+    RetentionTuning.resetForTesting();
+    addTearDown(() {
+      RetentionTuning.resetForTesting();
+      OmiColors.active = OmiPalette.light;
+    });
+    final provider = AppearanceProvider(read: () => 'light', write: (_) async {});
+    addTearDown(provider.dispose);
+    OmiPalette shown(Brightness brightness) => OmiColors.forBrightness(brightness, fresh: provider.fresh);
+    await tester.pumpWidget(ListenableBuilder(
+      listenable: provider,
+      builder: (context, _) {
+        OmiColors.active = shown(Brightness.light);
+        return MaterialApp(
+          theme: buildOmiTheme(brightness: Brightness.light, fresh: provider.fresh),
+          home: HomeBackdrop(key: ValueKey(OmiColors.active), child: const Text('Home', key: Key('home'))),
+        );
+      },
+    ));
+    expect(OmiColors.active, OmiPalette.light);
+    expect(find.byType(OmiAuraWash), findsNothing);
+
+    RetentionTuning.apply({'fresh_look': 1});
+    await tester.pumpAndSettle();
+    expect(OmiColors.active, OmiPalette.fresh);
+    expect(find.byType(OmiAuraWash), findsOneWidget);
+    expect(find.text('Home'), findsOneWidget);
+    expect(Theme.of(tester.element(find.text('Home'))).scaffoldBackgroundColor, OmiPalette.fresh.surface0);
+    expect(shown(Brightness.dark), OmiPalette.dark, reason: 'dark mode is the same with it');
+
+    RetentionTuning.apply({'fresh_look': 0});
+    await tester.pumpAndSettle();
+    expect(OmiColors.active, OmiPalette.light);
+    expect(find.byType(OmiAuraWash), findsNothing);
   });
 
   testWidgets('Settings picker updates the theme and visible value without a restart', (tester) async {
