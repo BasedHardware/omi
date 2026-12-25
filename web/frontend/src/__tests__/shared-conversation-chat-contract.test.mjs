@@ -117,6 +117,24 @@ describe('public shared conversation chat frontend safety contract', () => {
     assert.doesNotMatch(componentSource, /chatWithMemory\(\{[^}]*transcript:/s);
   });
 
+  it('tells a signed-in user when they can ask again instead of to sign in', () => {
+    const tryAgainIn = componentSource.match(/function tryAgainIn[\s\S]*?\n}\n/)?.[0];
+    assert.ok(tryAgainIn);
+    const format = new Function(
+      `${tryAgainIn.replace('seconds: number', 'seconds')} return tryAgainIn;`,
+    )();
+    assert.equal(format(1), 'Try again in 1 second.');
+    assert.equal(format(45), 'Try again in 45 seconds.');
+    assert.equal(format(600), 'Try again in 10 minutes.');
+    assert.equal(format(86400), 'Try again in 24 hours.');
+    assert.match(
+      componentSource,
+      /setRetryAfter\(userIdToken \? response\.retryAfterSeconds \?\? null : null\)/,
+    );
+    assert.match(componentSource, /setLimitReason\(null\);\s*setRetryAfter\(null\);/);
+    assert.match(componentSource, /showSignIn =[^;]*retryAfter === null/);
+  });
+
   it('offers the shared-chat limit options and emits integration events without PostHog', () => {
     assert.match(componentSource, /Sign in with Omi to keep asking/);
     assert.match(componentSource, /getOmiInstallLink\(userAgent\)/);

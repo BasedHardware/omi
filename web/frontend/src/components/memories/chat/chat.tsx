@@ -35,6 +35,12 @@ function withCampaign(url: string) {
   return `${url}${url.includes('?') ? '&' : '?'}${CAMPAIGN}`;
 }
 
+function tryAgainIn(seconds: number) {
+  if (seconds < 120) return `Try again in ${seconds} second${seconds === 1 ? '' : 's'}.`;
+  if (seconds < 7200) return `Try again in ${Math.ceil(seconds / 60)} minutes.`;
+  return `Try again in ${Math.ceil(seconds / 3600)} hours.`;
+}
+
 export default function Chat({
   conversationId,
   transcript,
@@ -47,6 +53,7 @@ export default function Chat({
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [limitReason, setLimitReason] = useState<ChatLimitReason | null>(null);
+  const [retryAfter, setRetryAfter] = useState<number | null>(null);
   const [remaining, setRemaining] = useState(3);
   const [showScrollButton, setShowScrollButton] = useState(false);
   const [userAgent, setUserAgent] = useState('');
@@ -77,6 +84,16 @@ export default function Chat({
   useEffect(() => {
     onMessagesChange?.(messages.length > 0);
   }, [messages.length, onMessagesChange]);
+
+  // A signed-in user's limit ends by itself, so let them ask again when it does.
+  useEffect(() => {
+    if (retryAfter === null) return;
+    const timer = setTimeout(() => {
+      setLimitReason(null);
+      setRetryAfter(null);
+    }, retryAfter * 1000);
+    return () => clearTimeout(timer);
+  }, [retryAfter]);
 
   const submitQuestion = async (
     question: string,
@@ -121,6 +138,7 @@ export default function Chat({
       } else if (response.status === 'rate_limited') {
         pendingQuestion.current = { question, history };
         setLimitReason(response.reason);
+        setRetryAfter(userIdToken ? response.retryAfterSeconds ?? null : null);
         onChatEvent?.({ type: 'limit_card_shown', reason: response.reason });
       } else {
         setMessages((previous) => [
@@ -185,7 +203,7 @@ export default function Chat({
           { label: 'App Store', href: withCampaign(APP_STORE) },
           { label: 'Play Store', href: withCampaign(PLAY_STORE) },
         ];
-  const showSignIn = limitReason !== 'no_omi_account';
+  const showSignIn = limitReason !== 'no_omi_account' && retryAfter === null;
 
   return (
     <div className="sn-chat">
@@ -282,7 +300,9 @@ export default function Chat({
         <div className="sn-chat-limit" role="status">
           <h3 className="sn-cta-title">Keep asking with Omi</h3>
           <p className="sn-cta-copy">
-            You can explore this conversation further with Omi.
+            {retryAfter === null
+              ? 'You can explore this conversation further with Omi.'
+              : tryAgainIn(retryAfter)}
           </p>
           {showSignIn && (
             <button
