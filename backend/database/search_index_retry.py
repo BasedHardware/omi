@@ -69,11 +69,10 @@ def settle(snapshot: Any, *, firestore_client: Any) -> bool:
 def postpone(snapshot: Any, wait: timedelta | None = None, *, firestore_client: Any) -> None:
     """Look again after ``wait``, or after a delay that doubles with every failure."""
     attempts = int((snapshot.to_dict() or {}).get(ATTEMPTS_FIELD) or 0) + 1
-    if wait is None:
-        wait = min(SETTLE * 2 ** min(attempts - 1, 10), MAX_BACKOFF)
+    delay = wait if wait is not None else min(SETTLE * 2 ** min(attempts - 1, 10), MAX_BACKOFF)
     try:
         snapshot.reference.update(
-            {DUE_FIELD: datetime.now(timezone.utc) + wait, ATTEMPTS_FIELD: attempts},
+            {DUE_FIELD: datetime.now(timezone.utc) + delay, ATTEMPTS_FIELD: attempts},
             option=firestore_client.write_option(last_update_time=snapshot.update_time),
         )
     except (FailedPrecondition, NotFound):
