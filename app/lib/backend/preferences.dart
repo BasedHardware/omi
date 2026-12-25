@@ -41,6 +41,7 @@ import 'package:omi/env/physical_qualification.dart';
 
 part 'preferences_memory_deletes.dart';
 part 'transcription_preference.dart';
+part 'preferences_people.dart';
 
 typedef CapturePolicyBridge = Future<Object?> Function(String method, Map<String, Object> arguments);
 
@@ -1767,10 +1768,6 @@ class SharedPreferencesUtil {
   }
 
   List<Person> get cachedPeople => _decodeCachedList('cachedPeople', (json) => Person.fromJson(json));
-
-  Person? getPersonById(String id) {
-    return cachedPeople.firstWhereOrNull((element) => element.id == id);
-  }
 
   set cachedPeople(List<Person> value) {
     final List<String> people = value.map((e) => jsonEncode(e.toJson())).toList();
