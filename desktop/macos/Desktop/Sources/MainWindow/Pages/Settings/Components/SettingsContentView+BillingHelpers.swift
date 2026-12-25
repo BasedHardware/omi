@@ -984,6 +984,8 @@ extension SettingsContentView {
       } catch {
         logError("Failed to load backend settings", error: error)
         await MainActor.run {
+          if savedDailySummaryEnabled == nil { dailySummaryEnabledError = "Couldn't load this setting." }
+          if savedRecordingPermissionEnabled == nil { recordingPermissionError = "Couldn't load this setting." }
           isLoadingSettings = false
         }
       }

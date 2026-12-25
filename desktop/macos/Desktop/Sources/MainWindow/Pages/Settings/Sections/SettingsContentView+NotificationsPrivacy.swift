@@ -191,12 +191,21 @@ extension SettingsContentView {
 
             Spacer()
 
-            Toggle("", isOn: $dailySummaryEnabled)
-              .toggleStyle(OmiToggleStyle())
-              .labelsHidden()
-              .onChange(of: dailySummaryEnabled) { _, newValue in
-                updateDailySummarySettings(enabled: newValue)
+            let phase = AccountSwitchPhase(confirmed: savedDailySummaryEnabled, error: dailySummaryEnabledError)
+            if phase == .ready {
+              Toggle("", isOn: $dailySummaryEnabled)
+                .toggleStyle(OmiToggleStyle())
+                .labelsHidden()
+                .onChange(of: dailySummaryEnabled) { _, newValue in
+                  updateDailySummarySettings(enabled: newValue)
+                }
+            } else {
+              UnconfirmedAccountSwitch(
+                title: "Daily Summary", phase: phase, identifier: "notifications.dailysummary"
+              ) {
+                Task { await loadDailySummaryEnabled() }
               }
+            }
           }
 
           Text("Receive a daily summary of your conversations and activities")
@@ -210,7 +219,7 @@ extension SettingsContentView {
               .accessibilityIdentifier("notifications-dailysummary-save-error")
           }
 
-          if dailySummaryEnabled {
+          if savedDailySummaryEnabled != nil && dailySummaryEnabled {
             GlassSeparator()
 
             settingRow(
@@ -341,14 +350,31 @@ extension SettingsContentView {
         VStack(alignment: .leading, spacing: OmiSpacing.lg) {
           settingsCardHeader(icon: "shield", title: "Data Controls")
 
-          privacyToggleRow(
-            icon: "mic.fill",
-            title: "Store Recordings",
-            subtitle: "Allow Omi to store audio recordings of your conversations",
-            isOn: $recordingPermissionEnabled,
-            errorText: recordingPermissionError
-          ) { newValue in
-            updateRecordingPermission(newValue)
+          let phase = AccountSwitchPhase(
+            confirmed: savedRecordingPermissionEnabled, error: recordingPermissionError)
+          if phase == .ready {
+            privacyToggleRow(
+              icon: "mic.fill",
+              title: "Store Recordings",
+              subtitle: "Allow Omi to store audio recordings of your conversations",
+              isOn: $recordingPermissionEnabled,
+              errorText: recordingPermissionError
+            ) { newValue in
+              updateRecordingPermission(newValue)
+            }
+          } else {
+            privacySettingRow(
+              icon: "mic.fill",
+              title: "Store Recordings",
+              subtitle: "Allow Omi to store audio recordings of your conversations",
+              errorText: recordingPermissionError
+            ) {
+              UnconfirmedAccountSwitch(
+                title: "Store Recordings", phase: phase, identifier: "privacy.storerecordings"
+              ) {
+                Task { await loadRecordingPermission() }
+              }
+            }
           }
 
           GlassSeparator()
