@@ -69,6 +69,13 @@ describe("durable-queue substrate", () => {
     })).toBeUndefined();
   });
 
+  it("an outage that outlasts any attempt budget keeps retrying at the capped interval", () => {
+    for (const errorCode of ["backend_sync_failed", "backend_delete_failed", "backend_sync_cutover_blocked"]) {
+      expect(backendOutboxRetryAtMs({ attemptCount: 500, errorCode, nowMs: 7 }))
+        .toBe(7 + JOURNAL_OUTBOX_POLICY.maxBackoffMs);
+    }
+  });
+
   it("failures are never acked", () => {
     const outcome: ProcessOutcome = { kind: "reject", errorText: "hard fail", reason: "conflict" };
     expect(drainIsolated(["x"], () => outcome)[0]?.outcome.kind).not.toBe("ack");

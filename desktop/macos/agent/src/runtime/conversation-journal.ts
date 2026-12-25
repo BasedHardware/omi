@@ -2926,6 +2926,9 @@ function enqueueBackendConversationDelete(
   return operationId;
 }
 
+export const CONVERSATION_DELETE_MAX_AGE_MS = 24 * 60 * 60 * 1_000;
+export const CONVERSATION_DELETE_LAPSED_CODE = "conversation_delete_lapsed";
+
 export function drainBackendConversationDeleteOutbox(
   store: AgentStore,
   input: { ownerId: string; limit?: number; nowMs?: number; leaseMs?: number },
@@ -2935,6 +2938,16 @@ export function drainBackendConversationDeleteOutbox(
   const leaseMs = Math.max(1, input.leaseMs ?? DEFAULT_OUTBOX_LEASE_MS);
   const limit = boundedLimit(input.limit ?? 20);
   return store.withTransaction(() => {
+    // The server delete has no cutoff, so a clear landing days late would also
+    // remove what the user has since written on another device. Let it lapse and
+    // let the conversation sync again instead of holding it back for good.
+    store.execute(
+      `UPDATE backend_conversation_delete_outbox
+       SET status = 'delivered', last_error_code = ?, updated_at_ms = ?
+       WHERE owner_id = ? AND created_at_ms <= ?
+         AND (status = 'failed' OR (status IN ('pending', 'retrying') AND target_kind = 'messages'))`,
+      [CONVERSATION_DELETE_LAPSED_CODE, now, ownerId, now - CONVERSATION_DELETE_MAX_AGE_MS],
+    );
     const candidates = store.allRows(
       `SELECT operation_id
        FROM backend_conversation_delete_outbox
@@ -3000,6 +3013,14 @@ export function ackBackendConversationDeleteOutbox(
            delivered_at_ms = ?, updated_at_ms = ?
        WHERE operation_id = ?`,
       [now, now, input.operationId],
+    );
+    // This delete also covered whatever an earlier clear still owed the server.
+    store.execute(
+      `UPDATE backend_conversation_delete_outbox
+       SET status = 'delivered', delivered_at_ms = ?, updated_at_ms = ?
+       WHERE conversation_id = ? AND conversation_generation < ?
+         AND status IN ('pending', 'retrying', 'failed')`,
+      [now, now, current.conversationId, current.conversationGeneration],
     );
     store.execute(
       "DELETE FROM cleared_backend_turn_claims WHERE conversation_id = ? AND status = 'settled'",

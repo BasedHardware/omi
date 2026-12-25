@@ -1,0 +1,3 @@
+{
+  "change": "Fixed Mac chat no longer reaching your phone and the web after a short network or server outage, including when you cleared the chat during it"
+}

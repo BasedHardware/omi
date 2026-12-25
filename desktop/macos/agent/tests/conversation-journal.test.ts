@@ -21,6 +21,7 @@ import {
   drainBackendTurnOutbox,
   drainChatFirstDeferralOutbox,
   enqueueChatFirstDeferral,
+  failBackendConversationDeleteOutbox,
   failBackendTurnOutbox,
   failBackendReconcile,
   getJournalObservability,
@@ -3663,6 +3664,84 @@ describe("kernel conversation journal", () => {
       targetId: "server-session-1",
     });
     fixture.store.close();
+  });
+
+  describe("a clear the server did not accept", () => {
+    const DAY_MS = 24 * 60 * 60 * 1_000;
+
+    function clearAndFail(databasePath: string, errorCode: string) {
+      const store = new SqliteAgentStore({ databasePath, nowMs: () => 90 });
+      const fixture = insertSurface(store, "main_chat", "chat", "default");
+      clearJournalConversation(store, {
+        ownerId: fixture.ownerId,
+        conversationId: fixture.conversationId,
+        expectedGeneration: 1,
+        nowMs: 90,
+      });
+      const [claim] = drainBackendConversationDeleteOutbox(store, { ownerId: fixture.ownerId, nowMs: 91 });
+      failBackendConversationDeleteOutbox(store, { ...claim, errorCode, nowMs: 92 });
+      return fixture;
+    }
+
+    it("is sent again after a restart and then releases the chat", () => {
+      const databasePath = newDatabasePath();
+      const fixture = clearAndFail(databasePath, "backend_delete_failed");
+      fixture.store.close();
+
+      const store = new SqliteAgentStore({ databasePath, nowMs: () => 200 });
+      recordCompletedTextTurn({ ...fixture, store }, "turn-after-clear", "hello again", 201);
+      expect(drainBackendTurnOutbox(store, { nowMs: 202 })).toEqual([]);
+      const [claim] = drainBackendConversationDeleteOutbox(store, { ownerId: fixture.ownerId, nowMs: 202 });
+      ackBackendConversationDeleteOutbox(store, { ...claim, nowMs: 203 });
+      expect(drainBackendTurnOutbox(store, { nowMs: 204 })).toMatchObject([{ turnId: "turn-after-clear" }]);
+      store.close();
+    });
+
+    it("is covered by a later clear that succeeds", () => {
+      const fixture = clearAndFail(newDatabasePath(), "backend_delete_http_4xx");
+      const { store } = fixture;
+      clearJournalConversation(store, {
+        ownerId: fixture.ownerId,
+        conversationId: fixture.conversationId,
+        expectedGeneration: 2,
+        nowMs: 100,
+      });
+      const [claim] = drainBackendConversationDeleteOutbox(store, { ownerId: fixture.ownerId, nowMs: 101 });
+      ackBackendConversationDeleteOutbox(store, { ...claim, nowMs: 102 });
+      recordCompletedTextTurn(fixture, "turn-after-second-clear", "hello again", 103);
+      expect(drainBackendTurnOutbox(store, { nowMs: 104 })).toHaveLength(1);
+      store.close();
+    });
+
+    it("lapses after a day rather than deleting what was written elsewhere since", () => {
+      const fixture = clearAndFail(newDatabasePath(), "backend_delete_http_4xx");
+      const { store } = fixture;
+      recordCompletedTextTurn(fixture, "turn-much-later", "hello again", 100);
+      expect(drainBackendConversationDeleteOutbox(store, {
+        ownerId: fixture.ownerId,
+        nowMs: 90 + DAY_MS,
+      })).toEqual([]);
+      expect(drainBackendTurnOutbox(store, { nowMs: 91 + DAY_MS })).toHaveLength(1);
+      store.close();
+    });
+  });
+
+  it("revives a turn that ran out of upload attempts, but not one the server refused", () => {
+    const databasePath = newDatabasePath();
+    let store = new SqliteAgentStore({ databasePath, nowMs: () => 100 });
+    const fixture = insertSurface(store, "main_chat", "chat", "default");
+    for (const [turnId, errorCode] of [
+      ["turn-outage", "backend_sync_failed"],
+      ["turn-refused", "backend_sync_http_4xx"],
+    ] as const) {
+      recordCompletedTextTurn(fixture, turnId, turnId, 100);
+      const [claim] = drainBackendTurnOutbox(store, { nowMs: 100 });
+      failBackendTurnOutbox(store, { ...claim, errorCode, nowMs: 101 });
+    }
+    store.close();
+    store = new SqliteAgentStore({ databasePath, nowMs: () => 200 });
+    expect(drainBackendTurnOutbox(store, { nowMs: 200 })).toMatchObject([{ turnId: "turn-outage" }]);
+    store.close();
   });
 
   it("local-only clear purges local turns without enqueuing a backend delete", () => {
