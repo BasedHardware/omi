@@ -8,7 +8,7 @@ import logging
 import json
 from concurrent.futures import as_completed
 
-from utils.executors import llm_executor  # pyright: ignore[reportUnusedImport]
+from utils.executors import db_executor, llm_executor  # pyright: ignore[reportUnusedImport]
 
 logger = logging.getLogger(__name__)
 
