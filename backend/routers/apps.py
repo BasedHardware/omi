@@ -1053,6 +1053,12 @@ def get_popular_apps_endpoint(
     )
 
 
+def _author_name(user: dict) -> str:
+    """The author stored on a new app. App requires a string; display_name and email can both be null."""
+    email = user.get('email')
+    return user.get('display_name') or (email.split('@')[0] if email else None) or 'Anonymous'
+
+
 @router.post('/v1/apps', tags=['v1'], response_model=AppCreateResponse)
 @max_part_size(APP_IMAGE_MAX_PART_SIZE)
 def create_app(app_data: str = Form(...), file: UploadFile = File(...), uid=Depends(auth.get_current_user_uid)):
@@ -1065,10 +1071,8 @@ def create_app(app_data: str = Form(...), file: UploadFile = File(...), uid=Depe
     data['uid'] = uid
     if not data.get('author') and not data.get('email'):
         user = get_user_from_uid(uid) or {}
-        email = user.get('email')
-        # author is required + non-null on AppCreate; display_name/email can both be null.
-        data['author'] = user.get('display_name') or (email.split('@')[0] if email else None) or 'Anonymous'
-        data['email'] = email
+        data['author'] = _author_name(user)
+        data['email'] = user.get('email')
     if not data.get('is_paid'):
         data['is_paid'] = False
     else:
@@ -1153,7 +1157,7 @@ async def create_persona(
     data['uid'] = uid
     data['capabilities'] = ['persona']
     user = await run_blocking(db_executor, get_user_from_uid, uid) or {}
-    data['author'] = user.get('display_name', '')
+    data['author'] = _author_name(user)
     data['email'] = user.get('email')
 
     if 'username' not in data or data['username'] == '' or data['username'] is None:
@@ -1382,14 +1386,14 @@ async def get_or_create_user_persona(uid: str = Depends(auth.get_current_user_ui
     # Create persona data
     persona_data = {
         'id': persona_id,
-        'name': user.get('display_name', 'My Persona'),
+        'name': user.get('display_name') or 'My Persona',
         'username': await run_blocking(
             db_executor, increment_username, (user.get('display_name') or 'MyPersona').replace(' ', '').lower()
         ),
-        'description': f"This is {user.get('display_name', 'my')} personal AI clone.",
+        'description': f"This is {user.get('display_name') or 'my'} personal AI clone.",
         'image': '',  # Empty image as specified in the task
         'uid': uid,
-        'author': user.get('display_name', ''),
+        'author': _author_name(user),
         'email': user.get('email', ''),
         'approved': False,
         'status': 'under-review',
@@ -2444,7 +2448,7 @@ async def add_mcp_server(data: McpServerRequest, uid: str = Depends(auth.get_cur
     logo_url = await fetch_brandfetch_logo(domain) or ''
 
     app_id = str(ULID())
-    user = await run_blocking(db_executor, get_user_from_uid, uid)
+    user = await run_blocking(db_executor, get_user_from_uid, uid) or {}
 
     # Check for OAuth metadata
     oauth_meta = await discover_oauth_metadata(server_url)
@@ -2502,7 +2506,7 @@ async def add_mcp_server(data: McpServerRequest, uid: str = Depends(auth.get_cur
             'description': app_description,
             'image': logo_url,
             'uid': uid,
-            'author': user.get('display_name', ''),
+            'author': _author_name(user),
             'email': user.get('email', ''),
             'private': True,
             'approved': False,
@@ -2554,7 +2558,7 @@ async def add_mcp_server(data: McpServerRequest, uid: str = Depends(auth.get_cur
             'description': app_description,
             'image': logo_url,
             'uid': uid,
-            'author': user.get('display_name', ''),
+            'author': _author_name(user),
             'email': user.get('email', ''),
             'private': True,
             'approved': False,
