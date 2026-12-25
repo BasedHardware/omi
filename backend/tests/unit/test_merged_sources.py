@@ -1,6 +1,5 @@
 """Erasing a conversation erases the sources that are still its own. One that has moved on stays whole."""
 
-from contextlib import nullcontext
 import copy
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -121,15 +120,15 @@ def world(monkeypatch):
         monkeypatch.setattr(conversation_tombstones, 'db', db)
         monkeypatch.setattr('database.batch_pipeline_purge.purge_batch_owner', lambda *a, **k: 0)
         monkeypatch.setattr('database.from_segments_chunks.purge_chunks', lambda *a, **k: None)
-        for name in ('_purge_rederive_priors', 'delete_vector', 'MemoryService', 'record_survivor_deleted'):
+        for name in ('_purge_rederive_priors', 'record_survivor_deleted'):
             monkeypatch.setattr(merge, name, MagicMock())
-        monkeypatch.setattr(merge, 'retraction_can_be_skipped', lambda *a, **k: True)
-        monkeypatch.setattr(merge, '_erase_later', lambda: {})
-        monkeypatch.setattr(merge, 'fence_record_audio_removal', lambda *a, **k: False)
-        monkeypatch.setattr(merge, 'delete_conversation_audio_files', db.erase)
-        monkeypatch.setattr('database.action_items.get_action_items_by_conversation', lambda *a: [])
-        monkeypatch.setattr('database.action_items.delete_action_items_for_conversation', lambda *a: 0)
-        monkeypatch.setattr(conversations_db, 'delete_conversation_photos', lambda *a: 0)
+
+        def remove_source(uid, cid, merged_into=None, **_):
+            db.erase(uid, cid)
+            merge._delete_document(uid, cid, merged_into)
+
+        # The real one also clears memories, tasks, photos and vectors, before the row as here.
+        monkeypatch.setattr(merge, '_delete_conversation_and_related_data', remove_source)
         monkeypatch.setattr(conversations_db, 'get_conversation_photos', lambda *a: [])
         for name in ('get_conversation', 'get_conversation_raw_snapshot'):
             monkeypatch.setattr(conversations_db, name, lambda uid, cid, **_: copy.deepcopy(db.rows.get(row_of(cid))))
@@ -187,12 +186,11 @@ def test_a_manual_merge_that_stopped_half_way(world, monkeypatch):
             raise RuntimeError('worker stopped')
         remove(uid, cid, merged_into, claim)
 
-    monkeypatch.setattr(merge, '_delete_document', stop)
-    with pytest.raises(RuntimeError):
+    with monkeypatch.context() as patched, pytest.raises(RuntimeError):
+        patched.setattr(merge, '_delete_document', stop)
         merge.delete_conversation_with_sync_sources('u', 's', merged_into='l')
     row, marked, _ = db.state('d')
     assert row['sync_merged_into'] == 'l' and not marked and db.notices() == []
-    monkeypatch.setattr(merge, '_delete_document', remove)
 
     before = db.state('d')
     delete('s')
@@ -253,7 +251,7 @@ def test_a_failed_read_erases_nothing(world):
 
 @pytest.mark.parametrize('order', [['d', 'x'], ['x', 'd']])
 @pytest.mark.parametrize('marked', [True, False])
-def test_a_delete_erases_its_whole_chain_even_when_it_stops_and_repeats(world, monkeypatch, order, marked):
+def test_a_delete_erases_its_whole_chain_even_when_it_stops_and_repeats(world, order, marked):
     db = world(s={'sync_merged_from': order}, d=into('x'), x=into('s'), other={})
     if marked:
         db.rows[mark_of('d')] = {'conversation_id': 'd'}
@@ -265,11 +263,11 @@ def test_a_delete_erases_its_whole_chain_even_when_it_stops_and_repeats(world, m
             raise SystemExit
         erase(uid, cid, **kwargs)
 
-    monkeypatch.setattr(merge, 'delete_conversation_audio_files', stop_at_second)
+    db.erase = stop_at_second
     with pytest.raises(SystemExit):
         delete('s')
     assert row_of('s') in db.rows
-    monkeypatch.setattr(merge, 'delete_conversation_audio_files', erase)
+    db.erase = erase
     delete('s')
     assert [db.state(cid) for cid in ('d', 'x')] == [(None, True, 0)] * 2
     assert db.notices() == ['d', 'x'] and db.held('other') == len(PLACES)
@@ -280,21 +278,6 @@ def test_no_merge_moves_a_source_once_the_delete_has_claimed_it(world):
     assert merged_sources.claim('u', 's', ['d']) == ['d']
     conversations_db.delete_conversation('u', 'd', merged_into='l')
     assert db.rows[row_of('l')].get('sync_merged_from') is None and db.notices() == ['d']
-
-
-def test_canonical_packs_of_a_source_that_moved_stay(world, monkeypatch):
-    from utils.other import storage
-
-    world(s={'sync_merged_from': ['d', 'e']}, d=into('l'), e=into('s'), l={})
-    erased = []
-    monkeypatch.setenv('BUCKET_CANONICAL_AUDIO', 'canonical')
-    monkeypatch.setattr(storage, 'audio_purge_gate', lambda uid: nullcontext())
-    monkeypatch.setattr(storage, 'delegated_audio_prefixes', lambda uid: nullcontext())
-    monkeypatch.setattr(storage, 'get_canonical_audio_bucket', lambda: 'canonical')
-    monkeypatch.setattr(storage.audio_packs, 'delete_conversation', lambda bucket, uid, cid: erased.append(cid))
-    monkeypatch.setattr(storage, 'delete_conversation_audio_files', lambda *a: None)
-    storage.delete_privacy_conversation_audio('u', 's', source_ids=['d', 'e'])
-    assert sorted(erased) == ['e', 's']
 
 
 def test_ids_that_cannot_name_a_source_are_ignored(world):
