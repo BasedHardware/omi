@@ -331,9 +331,11 @@ void main() {
             RateLimitReason.dispatchHold => autoSync ? l.syncCardUploadsPaused : l.syncCardBackendBusy,
             RateLimitReason.fairUse => autoSync ? l.syncCardRateLimited : l.fairUseBannerStatus(l.syncCardBackendBusy),
             RateLimitReason.backendBusy => l.syncCardBackendBusy,
+            RateLimitReason.planRefused => l.syncCardBackendBusy,
             RateLimitReason.edgeThrottle => null, // Both views intentionally hide short edge throttles.
           };
           if (title != null) expectReadable(tester, title);
+          if (reason == RateLimitReason.planRefused) expectReadable(tester, l.phoneKeptAudioUnsupported);
           expect(find.text(l.syncCardThrottlePaused), findsNothing);
           expect(find.text(l.autoUploadOffAutoSync), autoSync ? findsNothing : findsOneWidget);
         }

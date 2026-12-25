@@ -2,7 +2,7 @@
 
 import hashlib
 
-from google.cloud.firestore_v1.base_query import FieldFilter, Or
+from google.cloud import firestore
 
 from config.record_wal_storage import canonical_regional_bucket
 from database._client import get_firestore_client
@@ -29,7 +29,7 @@ def committed_receipts(uid, cid, *, limit, timeout):
     return [
         snapshot.get('receipt')
         for snapshot in route_collection(get_firestore_client(), uid)
-        .where(filter=FieldFilter('published_for', '==', cid))
+        .where(filter=firestore.FieldFilter('published_for', '==', cid))
         .select(('receipt',))
         .limit(limit)
         .stream(timeout=timeout, retry=FIRESTORE_NO_RETRY)
@@ -38,7 +38,9 @@ def committed_receipts(uid, cid, *, limit, timeout):
 
 def committed_and_pending_routes(uid, cid, *, limit, timeout):
     """One read for both sets. A route without a receipt was reserved regionally and never published."""
-    either = Or([FieldFilter('published_for', '==', cid), FieldFilter('pending_for', '==', cid)])
+    either = firestore.Or(
+        [firestore.FieldFilter('published_for', '==', cid), firestore.FieldFilter('pending_for', '==', cid)]
+    )
     return [
         snapshot.to_dict()
         for snapshot in route_collection(get_firestore_client(), uid)

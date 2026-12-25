@@ -202,6 +202,18 @@ void main() {
     await shoot(tester, '10-muse-sign-in-sheet');
   });
 
+  for (final brightness in Brightness.values) {
+    testWidgets('10b Muse connected, ${brightness.name}', (tester) async {
+      await pump(tester, FakeAgentBackend(museConnected: true), brightness: brightness);
+      await tester.tap(find.byKey(const ValueKey('connect_agent_muse')));
+      await settle(tester);
+      await shoot(tester, '10b-muse-connected-${brightness.name}');
+      await tester.tap(find.byKey(const ValueKey('connect_muse_show_setup')));
+      await settle(tester);
+      await shoot(tester, '10c-muse-connected-setup-${brightness.name}');
+    });
+  }
+
   testWidgets('2 ChatGPT one-tap sheet', (tester) async {
     await pump(tester, FakeAgentBackend());
     await tester.tap(find.byKey(const ValueKey('connect_agent_chatgpt')));

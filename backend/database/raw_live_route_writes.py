@@ -4,7 +4,6 @@ from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 from config.record_wal_storage import raw_live_regional_bucket
-from config.refactor_modes import raw_live_receipt_recovery_enabled
 from database._client import get_firestore_client
 from database.conversation_tombstones import COLLECTION as TOMBSTONES
 from database.legal_holds import DestructiveGateTakeover, audio_purge_authority, external_write_fence
@@ -27,8 +26,10 @@ def reserve(uid, cid, path, choose_bucket):
                     raise ValueError('raw-live reservation protection changed')
                 return prior
             row = {'conversation_id': cid, 'bucket': choose_bucket(), 'path': path}
-            if row['bucket'] == raw_live_regional_bucket() and raw_live_receipt_recovery_enabled():
-                row['pending_for'] = cid  # Finds stored audio whose writer stops before publish.
+            # Private reservations never publish. Their Listen writer token tracks the hold.
+            # Always marked, never behind a recovery switch: conversation merges wait on it.
+            if row['bucket'] == raw_live_regional_bucket():
+                row['pending_for'] = cid
             tx.create(ref, row)
             return row
 
@@ -56,8 +57,7 @@ def publish(uid, cid, receipt):
                 if prior != receipt:
                     raise ValueError('raw-live custody receipt changed')
                 return
-            settled = {'pending_for': firestore.DELETE_FIELD} if 'pending_for' in row else {}
-            tx.update(ref, {'published_for': cid, 'receipt': receipt, **settled})
+            tx.update(ref, {'published_for': cid, 'receipt': receipt, 'pending_for': firestore.DELETE_FIELD})
 
     commit(client.transaction())
 

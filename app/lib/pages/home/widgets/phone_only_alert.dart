@@ -392,6 +392,7 @@ class _PhoneOnlySheetBodyState extends State<_PhoneOnlySheetBody> {
       // Out of allowance, a busy server or the edge throttle would refuse the rest the same way.
       if (outcome == LocalUploadOutcome.fairUseLimited ||
           outcome == LocalUploadOutcome.backendBusy ||
+          outcome == LocalUploadOutcome.planRefused ||
           outcome == LocalUploadOutcome.busy) {
         break;
       }
@@ -401,6 +402,8 @@ class _PhoneOnlySheetBodyState extends State<_PhoneOnlySheetBody> {
     final l = context.l10n;
     if (outcomes.contains(LocalUploadOutcome.fairUseLimited)) {
       OmiFeedback.error(context, l.fairUseBudgetExhausted);
+    } else if (outcomes.contains(LocalUploadOutcome.planRefused)) {
+      OmiFeedback.error(context, l.phoneKeptAudioUnsupported);
     } else if (outcomes.contains(LocalUploadOutcome.backendBusy) || outcomes.contains(LocalUploadOutcome.busy)) {
       AppReviewService().recordBadExperience(AppReviewBadExperience.captureFailure);
       OmiFeedback.error(context, l.msgUploadFileFailed);

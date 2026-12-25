@@ -84,12 +84,13 @@ type RouteDepth struct {
 	OldestSeconds                 float64
 }
 
-// Count only the active partial index. Probe eligibility in receipt order
-// so the age calculation can stop at the first runnable chunk per route.
+// Count only the active partial index. Probe each freshness class through session_claim_lane, which
+// leaves out parked chunks: in plain receipt order every probe first walks the whole parked backlog.
 const routeDepthSQL = `SELECT d.route,d.pending,d.reserved,d.live,
- COALESCE((SELECT GREATEST(0,extract(epoch FROM statement_timestamp()-c.received_at))::float8
+ COALESCE((SELECT max(o.age) FROM (VALUES (true),(false)) class(fresh) CROSS JOIN LATERAL (
+ SELECT GREATEST(0,extract(epoch FROM statement_timestamp()-c.received_at))::float8 AS age
  FROM session_chunks c
- WHERE c.route=d.route AND c.state IN ('pending','reserved') AND c.object_uri IS NOT NULL
+ WHERE c.route=d.route AND ` + fresh + `=class.fresh AND c.state IN ('pending','reserved') AND c.object_uri IS NOT NULL
  AND c.ready_at < 'infinity' AND c.ready_at<=statement_timestamp()
  AND c.allowance_deadline IS NULL AND c.authorized_at IS NULL
  AND (c.state='pending' OR c.lease_until<=statement_timestamp())
@@ -98,7 +99,7 @@ const routeDepthSQL = `SELECT d.route,d.pending,d.reserved,d.live,
  AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=c.uid AND p.refused)
  AND ((c.route<>'gpu' AND NOT ` + failedOnce + `) OR c.metadata->>'funding'='byok' OR EXISTS (
    SELECT FROM queue_tenants t WHERE t.uid=c.uid COLLATE "default" AND t.entitlement_check_at IS NULL))
- ORDER BY c.received_at LIMIT 1),0)
+ ORDER BY c.received_at,c.chunk_key LIMIT 1) o),0)
  FROM (SELECT route,count(*) FILTER (WHERE state='pending') pending,
  count(*) FILTER (WHERE state='reserved') reserved,
  count(*) FILTER (WHERE lease_until>statement_timestamp()) live

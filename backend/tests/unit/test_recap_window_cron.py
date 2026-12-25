@@ -1,14 +1,12 @@
-"""The scheduled recap covers everything since the previous recap (RECAP_WINDOW_MODE default)."""
+"""The scheduled recap takes the conversations no earlier recap covered, and records them."""
 
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 import utils.other.notifications as notif
-
-RUN_NOW = datetime(2026, 12, 3, 22, 0, tzinfo=timezone.utc)
 
 
 def _previous_end() -> datetime:
@@ -31,8 +29,7 @@ class _Convo:
 def fakes(monkeypatch):
     previous_end = _previous_end()
     previous_end_iso = previous_end.isoformat()
-    previous_date = previous_end.strftime('%Y-%m-%d')
-    monkeypatch.delenv('RECAP_WINDOW_MODE', raising=False)
+    previous_date = (previous_end - timedelta(days=1)).strftime('%Y-%m-%d')
     monkeypatch.setattr(notif.daily_summaries_db, 'set_daily_summary_generation_status', MagicMock())
     monkeypatch.setattr(notif, 'try_acquire_daily_summary_lock', lambda *_a, **_k: True)
     monkeypatch.setattr(notif, 'release_daily_summary_lock', lambda *_a: None)
@@ -44,16 +41,17 @@ def fakes(monkeypatch):
     )
     reads = []
 
-    def get_conversations(uid, *, start_date, end_date, date_field, limit=100, offset=0, cursor_page=None):
+    def index(uid, *, start_date, end_date, date_field, **_k):
         reads.append((date_field, start_date, end_date))
-        return [{'id': 'c1', 'status': 'completed'}, {'id': 'c2', 'status': 'processing'}]
+        recent = previous_end + timedelta(hours=1)
+        return [
+            {'id': 'c1', 'status': 'completed', 'started_at': recent},
+            {'id': 'c2', 'status': 'processing', 'started_at': recent},
+            {'id': 'busy', 'status': 'completed', 'started_at': previous_end - timedelta(hours=1)},
+        ]
 
-    monkeypatch.setattr(notif.conversations_db, 'get_conversations', get_conversations)
-    monkeypatch.setattr(
-        notif.conversations_db,
-        'get_conversations_by_id',
-        lambda uid, ids: [{'id': i, 'status': 'completed'} for i in ids],
-    )
+    monkeypatch.setattr(notif.conversations_db, 'get_conversations', index)
+    monkeypatch.setattr(notif.conversations_db, 'get_conversations_by_id', lambda uid, ids: [{'id': i} for i in ids])
     monkeypatch.setattr(notif, 'deserialize_conversations', lambda rows: [_Convo(r['id'], previous_end) for r in rows])
     generated = []
 
@@ -75,30 +73,32 @@ def fakes(monkeypatch):
     return SimpleNamespace(reads=reads, generated=generated, created=created, previous_end=previous_end)
 
 
-def test_scheduled_recap_reads_since_the_previous_recap(fakes, monkeypatch):
-    backfill = MagicMock()
-    monkeypatch.setattr(notif, '_backfill_recent_daily_summaries', backfill)
-
+def test_scheduled_recap_takes_uncovered_conversations_and_records_coverage(fakes):
     notif._send_summary_notification(('u1', [], 'America/New_York'))
 
-    start = fakes.previous_end
     assert [r[0] for r in fakes.reads] == ['started_at']
-    assert all(r[1] == start for r in fakes.reads)
     [run] = fakes.generated
-    assert run['start'] == start and run['end'] > start
-    assert sorted(run['ids']) == ['busy', 'c1', 'c2']
+    assert run['start'] == fakes.previous_end and run['end'] > run['start']
+    assert sorted(run['ids']) == ['busy', 'c1']
     [stored] = fakes.created
-    assert stored['window_start'] == start.isoformat()
+    assert stored['coverage_basis'] == notif.recap_window.COVERAGE_BASIS
+    assert stored['window_start'] == fakes.previous_end.isoformat()
     assert stored['window_end'] == run['end'].isoformat() == stored['covers_until']
-    assert stored['carry_conversation_ids'] == ['c2']
-    backfill.assert_not_called()
+    assert 'carry_conversation_ids' not in stored
 
 
-def test_kill_switch_restores_the_calendar_day(fakes, monkeypatch):
-    monkeypatch.setenv('RECAP_WINDOW_MODE', 'calendar_day')
-    monkeypatch.setattr(notif, '_backfill_recent_daily_summaries', MagicMock())
+def test_quietly_repaired_card_is_left_out_but_the_recap_push_and_webhook_still_go(fakes, monkeypatch):
+    monkeypatch.setattr(
+        notif.conversations_db,
+        'get_conversations_by_id',
+        lambda uid, ids: [{'id': i, 'v3_quiet_repair': i == 'busy'} for i in ids],
+    )
+    push, webhook = MagicMock(return_value=1), AsyncMock()
+    monkeypatch.setattr(notif, 'send_notification_result', push)
+    monkeypatch.setattr(notif, 'day_summary_webhook', webhook)
 
-    notif._send_summary_notification(('u1', [], 'UTC', RUN_NOW))
+    notif._send_summary_notification(('u1', ['token'], 'America/New_York'))
 
-    assert [r[0] for r in fakes.reads] == ['started_at']
-    assert 'window_start' not in fakes.created[0]
+    assert fakes.generated[0]['ids'] == ['c1']
+    push.assert_called_once()
+    webhook.assert_awaited_once()

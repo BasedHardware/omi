@@ -46,7 +46,8 @@ func (w Writer) reserve(ctx context.Context, uid, cid, path string) (route, erro
 		r.bucket = bucket
 		created := map[string]any{"conversation_id": cid, "bucket": bucket, "path": path}
 		if bucket != w.Bucket {
-			created["pending_for"] = cid // Lets Python publish the pack if this process stops first.
+			// A manual merge waits on this until the pack is published; Python publishes it if this process stops.
+			created["pending_for"] = cid
 		}
 		return tx.Create(ref, created)
 	})

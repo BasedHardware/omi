@@ -16482,7 +16482,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'Prekoračena je mesečna omejitev minut v oblaku. Telefon brezplačno prepiše posnetke med polnjenjem.';
+      'Omi je to shranil v vašem telefonu. Vaš telefon to brezplačno prepisuje med polnjenjem.';
 
   @override
   String get phoneKeptAudioTranscribing => 'Prepisovanje v tem telefonu…';
@@ -16495,10 +16495,10 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get phoneKeptAudioUnsupported =>
-      'Ta telefon ne more prepisati posnetka. Uporabite minute za ta mesec ali nadgradite paket.';
+      'Ta telefon ne more prepisovati na napravi. Nadgradite na Omi Pro za prepis v oblaku.';
 
   @override
-  String get processOnPhoneNow => 'Obdelaj zdaj v telefonu';
+  String get processOnPhoneNow => 'Prepiši na tem telefonu';
 
   @override
   String get useThisMonthsMinutes => 'Uporabi minute za ta mesec';
@@ -17801,6 +17801,91 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Obnovitev ni bila dokončana';
+
+  @override
+  String get freePlanPhoneOnlyDesc => 'Vaš brezplačni paket prepisuje v telefonu. Nadgradite za prepis v oblaku.';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'Vsak pritisk pretvori en posnetek v prepis, brez povzetka, in porabi minute tekočega meseca.';
+
+  @override
+  String get phoneKeptAudioLinkedSubtitle =>
+      'Ta zvok pripada shranjenim pogovorom, zato ga vaš telefon ne more prepisati. Nadgradite na Omi Pro za prepis v oblaku.';
+
+  @override
+  String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount) {
+    return 'Vaš telefon brezplačno prepisuje $freeAmount med polnjenjem. Preostali $linkedAmount pripadajo shranjenim pogovorom in potrebujejo Omi Pro.';
+  }
+
+  @override
+  String get continueOnThisPhone => 'Nadaljuj na tem telefonu';
+
+  @override
+  String cloudTranscriptionEndsOn(String date) {
+    return 'Prepis v oblaku se konča $date';
+  }
+
+  @override
+  String cloudTranscriptionThrough(String date) {
+    return 'Prepis v oblaku do $date';
+  }
+
+  @override
+  String get cloudWindowPaywallBody =>
+      'Ohranite takojšnje prepise v oblaku z Omi Pro. Sicer Omi preide na neomejen brezplačen prepis na napravi — samodejno čez noč med polnjenjem telefona ali na zahtevo kadar koli (porablja baterijo).';
+
+  @override
+  String cloudWindowPaywallUnsupportedBody(String date) {
+    return 'Ta telefon ne more prepisovati na napravi. Nadgradite na Omi Pro, da lahko prepisujete še po $date.';
+  }
+
+  @override
+  String get phoneHelpUnsupportedTitle => 'Zakaj ta telefon ne more prepisovati';
+
+  @override
+  String get phoneHelpAndroid17Body =>
+      'Prepis brez povezave je v Androidu 17 začasno ustavljen, da se preprečijo zrušitve. Vaši posnetki ostanejo varno v telefonu — ali nadgradite na Omi Pro za takojšen prepis v oblaku.';
+
+  @override
+  String get phoneHelpProcessorBody =>
+      'Prepis na napravi zahteva podprt 64-bitni procesor telefona. Vaši posnetki ostanejo varno v telefonu — ali nadgradite na Omi Pro za takojšen prepis v oblaku.';
+
+  @override
+  String get phoneHelpUnavailableBody =>
+      'Prepis na napravi za ta telefon ali jezik še ni na voljo. Vaši posnetki ostanejo varno v telefonu — ali nadgradite na Omi Pro za takojšen prepis v oblaku.';
+
+  @override
+  String get phoneHelpLinkedTitle => 'Zakaj tega vaš telefon ne more prepisati';
+
+  @override
+  String get phoneHelpLinkedBody =>
+      'Ta zvok je dodaten govor za pogovore, že shranjene v oblaku. Njegovo prepisovanje v telefonu bi ustvarilo podvojene pogovore. Nadgradite na Omi Pro, da se samodejno združi z vašimi shranjenimi pogovori.';
+
+  @override
+  String get phoneHelpHowTitle => 'Kako deluje prepis v telefonu';
+
+  @override
+  String get phoneHelpChargingTitle => 'Brezplačno čez noč med polnjenjem';
+
+  @override
+  String get phoneHelpChargingBody =>
+      'Omi samodejno prepisuje shranjene posnetke, ko je telefon priklopljen na polnilnik (enkrat potrebuje Wi-Fi za prenos govornega modela).';
+
+  @override
+  String get phoneHelpOnDemandTitle => 'Na zahtevo kadar koli';
+
+  @override
+  String phoneHelpOnDemandBody(String button) {
+    return 'Dotaknite se $button za takojšnjo obdelavo (porablja baterijo).';
+  }
+
+  @override
+  String get phoneHelpProTitle => 'Takoj z Omi Pro';
+
+  @override
+  String get phoneHelpProBody =>
+      'Nadgradite za prepise v oblaku v realnem času in oznake govorcev brez čakanja na polnilnik.';
 
   @override
   String get leadAgentTitle => 'Glavni agent';

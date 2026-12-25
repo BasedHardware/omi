@@ -106,7 +106,9 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
         // Held audio is not pending work (a kept recording waits for the phone, cloud-held audio may
         // have no recording here), but its cards must show even when nothing else is on its way.
         // Backup copies of saved conversations are not on their way (ruling David 2026-12-14).
-        final phonePending = p.hasPhoneOnlyPending || p.derivedWals.hasPhoneKeptWaiting;
+        // Audio only a paid plan can transcribe is the exception: nothing else would say why it waits.
+        final phonePending =
+            p.hasPhoneOnlyPending || p.derivedWals.hasPhoneKeptWaiting || linkedAudioNeedingPlan(context) > 0;
         // A server pause is not an upload: Offline Sync's cooldown title. It is a fact about the
         // cloud queue, not a promise, so phone-only recordings never hide it.
         final pausedTitle = online &&

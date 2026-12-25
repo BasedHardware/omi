@@ -310,7 +310,7 @@ def test_refusal_listing_used_by_finalization_recovers(world):
     assert refusals == [] and 'receipt' in _route(world)
 
 
-def test_switch_off_restores_the_previous_reservation_and_inventory(world):
+def test_switch_off_stops_recovery_and_keeps_the_merge_marker(world):
     world.monkeypatch.setenv(FLAG, 'false')
     world.monkeypatch.setattr(raw_live_routes, 'committed_and_pending_routes', None)
     _die(world, 'before_receipt')
@@ -318,6 +318,7 @@ def test_switch_off_restores_the_previous_reservation_and_inventory(world):
         'conversation_id': CID,
         'bucket': world.regional.name,
         'path': _route(world)['path'],
+        'pending_for': CID,  # Conversation merges wait on it, so no switch removes it.
     }
     counts = _counts()
     assert _strict(world) == [] and world.listings == [] and _counts() == counts

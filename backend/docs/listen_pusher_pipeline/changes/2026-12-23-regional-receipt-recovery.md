@@ -9,5 +9,5 @@ the existing fenced transaction (`utils/other/raw_live_recovery.py`). A recordin
 route runs the same number of queries as before and no extra listing. Ordinary playback listings
 do not publish.
 
-`RAW_LIVE_RECEIPT_RECOVERY_ENABLED=false` restores the previous behavior. Counters, limits and
+`RAW_LIVE_RECEIPT_RECOVERY_ENABLED=false` stops the recovery and keeps the field. Counters, limits and
 queries: [runbook](../../runbooks/audio-durable-outbox.md#regional-packs-without-a-receipt-sca-10567).
