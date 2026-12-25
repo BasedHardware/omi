@@ -256,12 +256,12 @@ void main() {
         );
 
     /// The provider choice ended [ago] seconds ago, after a day of use.
-    Future<void> usedOwnProvider({required int endedAgo, bool sinceEver = false}) async {
+    Future<void> usedOwnProvider({required int endedAgo}) async {
       SharedPreferences.setMockInitialValues({
         'uid': 'owner',
         'batchAudioDir': dir.path,
         OwnProviderPeriods.key: jsonEncode([
-          [sinceEver ? 0 : _now() - endedAgo - day, _now() - endedAgo]
+          [_now() - endedAgo - day, _now() - endedAgo]
         ]),
       });
       await SharedPreferencesUtil.init();
@@ -276,8 +276,9 @@ void main() {
     });
 
     test('back on Omi, a pendant clock that runs behind does not hold new recordings', () async {
-      await usedOwnProvider(endedAgo: 3600, sinceEver: true);
-      expect(OwnProviderHold.holds(await fromPendant(_now() - 3 * day)), isTrue, reason: 'may be from before');
+      await usedOwnProvider(endedAgo: 3600);
+      expect(OwnProviderHold.holds(await fromPendant(_now() - 600)), isFalse, reason: 'dated after the switch');
+      expect(OwnProviderHold.holds(await fromPendant(_now() - 3 * day)), isTrue, reason: 'may be from the period');
       OwnProviderPeriods.pendantEmpty('pendant');
       final fresh = await fromPendant(_now() - 3 * day);
       expect(fresh.ownProviderAt, 0);

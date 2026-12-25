@@ -23,15 +23,14 @@ abstract final class OwnProviderPeriods {
   static void approveRecorded() => unawaited(SharedPreferencesUtil().saveInt(_approvedKey, _nowSeconds()));
 
   /// The mark for a recording saved now: 0 when Omi transcribed, else when it was recorded. The
-  /// phone dated it itself, unless it comes from the storage of [pendant]. That clock can be wrong,
-  /// so what cannot be Omi's for sure counts as the own provider's.
+  /// phone dated it itself, unless it comes from the storage of [pendant]. That clock can be wrong:
+  /// until the pendant was seen empty, only a date after the last period makes sound Omi's.
   static int stamp(int start, int seconds, {String? pendant}) {
     if (isEmpty) return 0;
     if (pendant == null) return !covers(start, seconds) ? 0 : (start > 0 ? start : 1);
     final now = _nowSeconds();
     final emptied = SharedPreferencesUtil().getInt(_emptiedKey(pendant));
-    if (!_open && emptied >= _periods.last.$2! + _settle) return 0;
-    if (!_open && start > 0 && start <= now && !covers(start, seconds)) return 0;
+    if (_periods.last.$2 case final end? when emptied >= end + _settle || start >= end && start <= now) return 0;
     final approved = approvedUntil;
     return start > 0 && start <= approved && emptied < approved + _settle ? approved : now;
   }

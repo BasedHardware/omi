@@ -85,7 +85,7 @@ provider was selected still waits for a Sync (`OwnProviderHold`). It gets its ma
 that choice (`OwnProviderPeriods`) over sign-out and account changes; they decide
 the mark, and they alone decide for rows saved before marks existed. A pendant clock
 can be wrong: once the pendant was seen empty after the last period, what it sends
-is Omi's whatever its date; before that, a date that settles nothing waits. A
+is Omi's whatever its date; before that, only sound dated after the period is. A
 confirmed Sync covers everything recorded so far, also after a restart, until
 sign-out. Cancel keeps back only these recordings while Omi is selected. They read
 "Automatic upload off" in the status only when nothing else is pending. The server
