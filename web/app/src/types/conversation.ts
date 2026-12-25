@@ -138,6 +138,8 @@ export type Conversation = Omit<GeneratedConversation, 'structured'> & {
   structured: Structured;
   /** Optional server Home projection, independent of pipeline status. */
   home_step?: string | null;
+  /** Set when the audio has no transcript yet and a summary retry would be refused. */
+  transcription_wait?: 'overdue' | 'failed' | null;
 };
 
 /**
