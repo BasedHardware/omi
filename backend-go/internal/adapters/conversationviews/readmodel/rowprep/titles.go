@@ -5,7 +5,7 @@ import (
 	"maps"
 	"strings"
 	"time"
-	_ "time/tzdata" // the distroless apid image has no zoneinfo; Python reads its own tzdata
+	_ "time/tzdata" // only a fallback: the distroless image has newer zone files, and Go reads those first
 )
 
 // Neutral Home titles: utils/conversations/home_titles.neutralize_minimum_title, with its kill

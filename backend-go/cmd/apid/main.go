@@ -18,7 +18,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	_ "time/tzdata" // conversation reads render owners' time zones; never depend on the image's zoneinfo
+	_ "time/tzdata" // fallback for owners' time zones if the image has no zoneinfo; Go reads the image's first
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/firebaseauth"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/githubreleases"
