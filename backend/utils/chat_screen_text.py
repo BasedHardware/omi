@@ -7,6 +7,10 @@ line ends the block. A Windows build that follows the switch must open it with a
 """
 
 import logging
+from functools import wraps
+from typing import Any, Callable, Dict, TypeVar, cast
+
+F = TypeVar('F', bound=Callable[..., Any])
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +27,23 @@ def drop_screen_text(text: str) -> str:
         return text
     logger.info('chat_screen_text_dropped blocks=%d', len(blocks))
     return before + ''.join(block.partition('\n\n')[2] for block in blocks)
+
+
+def without_screen_text(message: Dict[str, Any]) -> Dict[str, Any]:
+    """A copy of a stored chat message for reading. Never write it back: the stored text stays whole."""
+    text = message.get('text')
+    return {**message, 'text': drop_screen_text(text)} if isinstance(text, str) else message
+
+
+def cut_screen_text_on_read(read: F) -> F:
+    """For readers of stored messages. A row that was only a block stays, with empty text, so pages keep their size."""
+
+    @wraps(read)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        rows = read(*args, **kwargs)
+        return rows if kwargs.get('keep_screen_text') else [without_screen_text(row) for row in rows]
+
+    return cast(F, wrapper)
 
 
 def drop_screen_text_from_messages(messages: object) -> None:

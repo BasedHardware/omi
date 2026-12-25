@@ -9,6 +9,7 @@ from database.messaging import MessagingStore
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
 from database import chat as chat_db
 from utils import encryption
+from utils.chat_screen_text import drop_screen_text
 from database import chat_context_prefetch
 
 
@@ -95,9 +96,11 @@ class ChatContextStore:
             row = doc.to_dict() or {}
             if row.get('reported') is not True and not chat_db.is_automatic_chat_message(row):
                 row = chat_db.decrypt_message_payload(row, uid)
-                text = row.get('text', '')
+                text = drop_screen_text(row.get('text') or '')
                 if row.get('files_id'):
                     text += '\n[Files attached: ' + ', '.join(row['files_id']) + ']'
+                if not text:
+                    continue
                 messages.append({'role': 'assistant' if row.get('sender') == 'ai' else 'user', 'content': text})
         next_cursor = (
             {'id': documents[-1].id, 'at': documents[-1].to_dict()['created_at'].isoformat()} if documents else cursor

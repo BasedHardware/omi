@@ -1,20 +1,29 @@
 """Screen text from released Windows apps never reaches the model or the saved chat."""
 
 import asyncio
+import copy
 import json
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from database import chat as chat_db, voice_chat_wake
+from database.chat_context import ChatContextStore
+from database.chat_context_reads import get_recent_activity
 from models.chat import SendMessageRequest
-from routers import chat, desktop_chat
-from utils import chat_turn
+from models.feedback import FeedbackContextPointer, FeedbackContextTurn, FeedbackTargetKind
+from routers import chat, chat_sessions, desktop_chat
+from utils import ai_profile_refresh, app_integrations, chat as chat_util, chat_turn, encryption, feedback_context
 from utils.chat_screen_text import drop_screen_text, drop_screen_text_from_messages
+from utils.llm import goals
+from utils.mcp_server.handlers.other import get_chat_messages
+from utils.messaging.context import digest_text
+from utils.messaging.history import search_history
 
 # `readCurrentScreen` in v1.0.35-windows, byte for byte. Every tagged Windows version ships the same file.
 WINDOWS_FIRST_LINE = (
@@ -147,3 +156,257 @@ def test_the_desktop_route_answers_from_the_cleaned_text(monkeypatch):
     body = {'model': 'omi-sonnet', 'messages': [{'role': 'user', 'content': sent(block('secret'), 'hi')}]}
     assert TestClient(app).post('/v2/chat/completions', json=body).status_code == 200
     assert len(seen) == 1 and 'secret' not in seen[0] and '"hi"' in seen[0]
+
+
+# Readers of blocks that were saved before the server cut them.
+
+
+class SavedMessages:
+    """`users/u/messages` without a write method. Rows are live, so an edit in place shows in the stored copy."""
+
+    def __init__(self, rows):
+        self.rows = rows
+
+    def _with(self, rows):
+        return SavedMessages(list(rows))
+
+    def where(self, field=None, _op=None, value=None, *, filter=None):
+        if filter is not None:  # every reader here filters by equality
+            field, value = filter.field_path, filter.value
+        return self._with(row for row in self.rows if row.get(field) == value)
+
+    def order_by(self, field, direction=None):
+        if field == '__name__':
+            return self
+        return self._with(sorted(self.rows, key=lambda row: row[field], reverse=direction == 'DESCENDING'))
+
+    def limit(self, count):
+        return self._with(self.rows[:count])
+
+    def select(self, _fields):
+        return self
+
+    def end_before(self, boundary):
+        return self._with(self.rows[: self.rows.index(boundary.to_dict())])
+
+    def start_after(self, document):
+        return self._with(self.rows[self.rows.index(document.to_dict()) + 1 :])
+
+    def stream(self, **_options):
+        return iter([SimpleNamespace(id=row['id'], to_dict=lambda row=row: row) for row in self.rows])
+
+
+SAVED_AT = datetime(2026, 12, 1, tzinfo=timezone.utc)
+QUESTION = 'the old question'
+UNTOUCHED = 'What is a [Screen context] block?'
+
+
+def saved_rows():
+    """Oldest first: an encrypted block with a question, an answer, a block alone, a message without a block."""
+    texts = [
+        ('human', encryption.encrypt(sent(block('secret balance'), QUESTION), 'u')),
+        ('ai', 'the old answer'),
+        ('human', block('secret alone')),
+        ('human', UNTOUCHED),
+    ]
+    rows = [
+        dict(id=f'm{i}', text=text, sender=sender, type='text', created_at=SAVED_AT + timedelta(minutes=i))
+        | dict(plugin_id=None, chat_session_id='s')
+        for i, (sender, text) in enumerate(texts)
+    ]
+    rows[0]['data_protection_level'] = 'enhanced'
+    return rows
+
+
+def replace(monkeypatch, target, **values):
+    for name, value in values.items():
+        monkeypatch.setattr(target, name, value)
+
+
+@pytest.fixture
+def saved(monkeypatch):
+    """The stored rows. Whatever the test reads, they must be the same afterwards."""
+    rows = saved_rows()
+    before = copy.deepcopy(rows)
+    client = MagicMock()
+    client.collection.return_value.document.return_value.collection.side_effect = lambda name: {
+        'messages': SavedMessages(rows)
+    }[name]
+    replace(monkeypatch, chat_db, db=client)
+    replace(monkeypatch, feedback_context, get_firestore_client=lambda: client)
+    yield rows
+    assert rows == before
+
+
+def read_goal_advice(monkeypatch):
+    replace(
+        monkeypatch, goals, vector_search=lambda *a, **k: [], conversations_db=MagicMock(), MemoryService=MagicMock()
+    )
+    return goals._get_goal_context('u', 'title')['chat_context']
+
+
+def read_summary(monkeypatch):
+    store = ChatContextStore(messaging=SimpleNamespace(user=lambda uid: chat_db.db.collection('users').document(uid)))
+    store.assert_access = lambda uid, session: None
+    messages, _, _ = store.source_page('u', 's', 'm3')
+    assert [m['role'] for m in messages] == ['user', 'assistant']  # the block alone is skipped
+    return json.dumps(messages) + UNTOUCHED
+
+
+def read_feedback_admin(monkeypatch):
+    turns = [
+        FeedbackContextTurn(
+            message_id=f'm{i}', sender='human', created_at=SAVED_AT, position='before', seconds_from_rated=0
+        )
+        for i in range(4)
+    ]
+    pointer = FeedbackContextPointer(
+        event_id='e', uid='u', target_kind=FeedbackTargetKind.chat_message, target_id='m1', turns=turns
+    )
+    shown = feedback_context.hydrate_context(pointer)
+    assert not shown.unavailable and shown.turns[2].text == ''
+    return shown.model_dump_json()
+
+
+def read_shared_link(monkeypatch):
+    share = {'uid': 'u', 'display_name': 'U', 'message_ids': ['m0', 'm1', 'm2', 'm3']}
+    replace(monkeypatch, chat, get_chat_share=lambda token: share, account_deletion_blocks_user_work=lambda uid: False)
+    shared = chat.get_shared_chat_messages('token')
+    assert shared['count'] == 4
+    return json.dumps(shared)
+
+
+def read_app_notification(monkeypatch):
+    prompts = []
+
+    def model(prompt):
+        prompts.append(prompt)
+        return SimpleNamespace(content='')
+
+    # The app's own chat is read by app id; the saved rows belong to the main one.
+    app = SimpleNamespace(
+        id=None,
+        name='App',
+        has_capability=lambda name: True,
+        filter_proactive_notification_scopes=lambda params: params,
+    )
+    replace(
+        monkeypatch,
+        app_integrations,
+        account_deletion_blocks_user_work=lambda uid: False,
+        generated_compute_allowed=lambda *a: True,
+        _hit_proactive_notification_rate_limits=lambda *a: False,
+        _proactive_daily_cap_reached=lambda uid: False,
+        get_prompt_memories=lambda uid: ('', ''),
+        track_usage=MagicMock(),
+        get_llm=lambda feature: SimpleNamespace(invoke=model),
+    )
+    app_integrations._process_proactive_notification('u', app, {'prompt': '{{user_chat}}', 'params': ['user_chat']})
+    return prompts[0]
+
+
+READERS = {
+    'mcp and developer reads': lambda _: json.dumps(get_chat_messages('u', {}), default=str),
+    'app notification': read_app_notification,
+    'shared link': read_shared_link,
+    'chat history': lambda _: json.dumps(chat_db.get_cache_aligned_messages('u', chat_session_id='s'), default=str),
+    'rolling summary': read_summary,
+    'activity digest': lambda _: digest_text(get_recent_activity('u')),
+    'goal advice': read_goal_advice,
+    'ai profile': lambda _: '\n'.join(ai_profile_refresh._messages('u')),
+    'feedback admin': read_feedback_admin,
+}
+
+
+@pytest.mark.parametrize('reader', READERS)
+def test_a_saved_block_is_cut_for_every_reader(saved, monkeypatch, reader):
+    text = READERS[reader](monkeypatch)
+    assert 'secret' not in text and 'OCR of what is on' not in text
+    assert QUESTION in text and 'the old answer' in text and UNTOUCHED in text
+
+
+def test_a_message_that_was_only_a_block_keeps_its_place_in_mcp_pages(saved):
+    first = get_chat_messages('u', {'limit': 2})
+    second = get_chat_messages('u', {'limit': 2, 'cursor': first['next_cursor']})
+    assert [(m['id'], m['text']) for m in first['messages']] == [('m3', UNTOUCHED), ('m2', '')]
+    assert [m['id'] for m in second['messages']] == ['m1', 'm0'] and 'next_cursor' not in second
+
+
+def test_chat_search_does_not_match_or_return_a_saved_block(saved):
+    assert search_history('u', 'secret') == []
+    assert [row['text'] for row in search_history('u', 'old question')] == [QUESTION]
+
+
+def isolate_voice_and_greetings(monkeypatch, seen):
+    async def stream(uid, messages, *a, **k):
+        seen.append([m.text for m in messages])
+        yield None
+
+    replace(
+        monkeypatch,
+        chat_util,
+        transcribe_voice_message_segment=lambda *a, **k: ('spoken', 'en'),
+        execute_graph_chat=lambda uid, messages, app: seen.append([m.text for m in messages]) or ('ok', False, []),
+        execute_graph_chat_stream=stream,
+        send_chat_message_notification=MagicMock(),
+        get_available_app_by_id=lambda *a: None,
+        initial_chat_message=lambda uid, app, history: seen.append(history) or 'hello',
+        track_usage=MagicMock(),
+    )
+    session = {'id': 's', 'created_at': SAVED_AT}
+    replace(
+        monkeypatch,
+        chat_db,
+        add_message=MagicMock(),
+        add_message_to_chat_session=MagicMock(),
+        get_chat_session=lambda *a, **k: session,
+        get_chat_session_by_id=lambda *a: session,
+    )
+    replace(monkeypatch, voice_chat_wake, publish_voice_message=AsyncMock())
+
+
+def test_voice_chat_answers_without_a_saved_block(saved, monkeypatch):
+    seen = []
+    isolate_voice_and_greetings(monkeypatch, seen)
+    chat_util.process_voice_message_segment('a.wav', 'u', 'en')
+
+    async def drain():
+        async for _ in chat_util.process_voice_message_segment_stream('a.wav', 'u', 'en', register_answer=MagicMock()):
+            pass
+
+    asyncio.run(drain())
+    assert seen == [[QUESTION, 'the old answer', UNTOUCHED]] * 2
+
+
+@pytest.mark.parametrize('session', [None, 's'])
+def test_a_greeting_is_written_without_a_saved_block(saved, monkeypatch, session):
+    seen = []
+    isolate_voice_and_greetings(monkeypatch, seen)
+    chat_util.initial_message_util('u', chat_session_id=session)
+    assert 'secret' not in seen[0] and QUESTION in seen[0] and UNTOUCHED in seen[0]
+
+
+def test_the_owner_and_the_export_still_get_everything_that_is_stored(saved, monkeypatch):
+    replace(monkeypatch, chat, resolve_chat_target=lambda *a: SimpleNamespace(app_id=None, session_id='s'))
+    replace(monkeypatch, chat_db, filter_chat_sources=lambda *a, **k: set())
+    stored = [UNTOUCHED, block('secret alone'), 'the old answer', sent(block('secret balance'), QUESTION)]
+    page = dict(app_id=None, limit=10, offset=0, uid='u')
+    # `include_conversations` reads other collections; the rows themselves come from the same page.
+    client = chat_db.db
+    client.get_all.return_value = []
+    client.collection.return_value.document.return_value.collection.side_effect = lambda name: (
+        SavedMessages(copy.deepcopy(saved)) if name == 'messages' else MagicMock()
+    )
+    assert [m.text for m in chat.get_messages(plugin_id=None, chat_session_id='s', **page)] == stored
+    assert [m.text for m in chat_sessions.get_messages(session_id='s', **page)] == stored
+    assert [m['text'] for m in chat_db.iter_all_messages('u')] == stored
+
+
+def test_a_protection_change_writes_the_whole_message_back(monkeypatch):
+    row = saved_rows()[2]
+    client = MagicMock()
+    client.get_all.return_value = [SimpleNamespace(exists=True, id='m2', reference='ref', to_dict=lambda: row)]
+    replace(monkeypatch, chat_db, db=client)
+    chat_db.migrate_chats_level_batch('u', ['m2'], 'enhanced')
+    written = client.batch.return_value.update.call_args.args[1]
+    assert encryption.decrypt(written['text'], 'u') == row['text']

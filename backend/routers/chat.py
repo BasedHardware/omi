@@ -392,6 +392,7 @@ def get_messages(
         include_conversations=True,
         app_id=compat_app_id,
         chat_session_id=chat_session_id,
+        keep_screen_text=True,
     )
     logger.info(f'get_messages {len(messages)} {compat_app_id}')
 
@@ -1869,7 +1870,7 @@ def get_shared_chat_messages(token: str):
             messages.append(
                 {
                     "id": message.id,
-                    "text": message.text,
+                    "text": drop_screen_text(message.text),
                     "sender": message.sender,
                     "created_at": message.created_at.isoformat() if message.created_at else None,
                 }

@@ -226,7 +226,9 @@ def get_messages(
 ):
     messages = chat_file_thumbnails.sign_message_chat_thumbnails(
         uid,
-        chat_db.get_messages(uid, app_id=app_id, chat_session_id=session_id, limit=limit, offset=offset),
+        chat_db.get_messages(
+            uid, app_id=app_id, chat_session_id=session_id, limit=limit, offset=offset, keep_screen_text=True
+        ),
     )
     # One malformed/legacy stored row must not 500 the whole desktop history page.
     return Message.deserialize_many_safe(
