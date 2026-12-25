@@ -85,8 +85,6 @@ struct AgentConnectionTestResult: Sendable {
 
 enum MemoryExportError: LocalizedError {
   case noMemories
-  case invalidNotionConfiguration
-  case invalidNotionResponse
   case invalidObsidianVault
   case requestFailed(String)
 
@@ -94,10 +92,6 @@ enum MemoryExportError: LocalizedError {
     switch self {
     case .noMemories:
       return "There are no memories available to export yet."
-    case .invalidNotionConfiguration:
-      return "Enter both a Notion integration token and a parent page ID."
-    case .invalidNotionResponse:
-      return "Notion returned an unexpected response."
     case .invalidObsidianVault:
       return "Choose a valid Obsidian vault folder first."
     case .requestFailed(let message):

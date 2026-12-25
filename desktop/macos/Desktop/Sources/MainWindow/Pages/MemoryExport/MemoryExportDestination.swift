@@ -729,8 +729,6 @@ enum MemoryExportDestination: String, CaseIterable, Identifiable, Sendable {
       .replacingOccurrences(of: "\n", with: "\\n")
   }
 
-  var notionTokenKey: String { "memoryExportNotionToken" }
-  var notionParentPageKey: String { "memoryExportNotionParentPageID" }
   var obsidianVaultPathKey: String { "memoryExportObsidianVaultPath" }
   var exportedCountKey: String { "memoryExportExportedCount.\(rawValue)" }
   var lastExportedAtKey: String { "memoryExportLastExportedAt.\(rawValue)" }
