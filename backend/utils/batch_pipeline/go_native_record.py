@@ -1340,9 +1340,10 @@ def _allowance_grant(uid):
     """
     if not kill_switch('BATCH_FREE_MONTHLY_GRANT_ENABLED', log=False):
         return None
+    period = datetime.now(timezone.utc).strftime('%Y-%m')  # before the usage read, as an upload's is
     allowance = resolve_transcription_allowance(uid, omi_funded=True, provision_subscription=False)
     if allowance.managed:
-        return 'funded', datetime.now(timezone.utc).strftime('%Y-%m')
+        return 'funded', period
     return UNRESOLVED if allowance.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS else None
 
 
