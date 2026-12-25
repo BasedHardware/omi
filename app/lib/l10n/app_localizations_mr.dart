@@ -17863,16 +17863,8 @@ class AppLocalizationsMr extends AppLocalizations {
       'चार्जरची प्रतीक्षा न करता रिअल-टाइम क्लाउड प्रतिलेखे आणि वक्ता लेबल्ससाठी अपग्रेड करा.';
 
   @override
-  String get leadAgentTitle => 'मुख्य एजंट';
-
-  @override
-  String leadAgentDescription(String name) {
-    return 'तुमच्या पेंडेंटवर टॅप करा आणि बोला. तुम्ही जे म्हणाल ते $name ला मिळते आणि त्याच्या स्वतःच्या चॅटमध्ये त्याचे उत्तर येते.';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return '$name कडे व्हॉइस अजून सेटअप झालेली नाही. हा प्रॉम्प्ट कॉपी करून $name कडे पेस्ट करा. त्याआधी तुम्ही जे म्हणाल ते रांगेत राहील.';
+    return '$name hasn\'t set up voice yet. Copy this prompt and paste it to $name so it can answer your pendant button.';
   }
 
   @override
@@ -17965,4 +17957,68 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+
+  @override
+  String get pendantButtonTitle => 'Pendant Button';
+
+  @override
+  String get pendantButtonOmi => 'Omi (Default)';
+
+  @override
+  String get pendantButtonOmiDetail => 'Answers your pendant button';
+
+  @override
+  String get pendantButtonLiveWebhook => 'Live · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => 'Live · Listening';
+
+  @override
+  String get pendantButtonQueuing => 'Ready · Queuing offline';
+
+  @override
+  String get pendantButtonNeedsSetup => 'Needs voice setup';
+
+  @override
+  String get pendantButtonSetUpAgent => 'Set up an agent for voice…';
+
+  @override
+  String get pendantButtonSetUpHint => 'Tap an agent in this list to connect it or copy its voice setup prompt.';
+
+  @override
+  String get pendantButtonSendTest => 'Send Test';
+
+  @override
+  String get pendantButtonTestDelivered => 'Delivered';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return 'Delivered in $latencyMs ms';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'Voice inbox not configured yet';
+
+  @override
+  String get pendantButtonTestNotListening => 'Agent not listening right now';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'Wake service unavailable — try again';
+
+  @override
+  String get pendantButtonTestTimeout => 'Timed out waiting for webhook';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'Webhook URL rejected';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhook returned $code';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'Too many tests. Wait a minute and try again.';
+
+  @override
+  String get pendantButtonTestFailed => 'Couldn\'t send the test. Try again.';
 }

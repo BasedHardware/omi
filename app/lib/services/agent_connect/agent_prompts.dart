@@ -142,7 +142,7 @@ ${_bullets(_dataRules)}''';
 String buildVoiceControlAddonPrompt(String mcpUrl, {required String agentName, String? keyPrefix}) {
   final key = keyPrefix == null || keyPrefix.isEmpty
       ? 'Use the Omi API key you already have (Authorization: Bearer <key>).'
-      : "Use your Omi API key starting with `$keyPrefix` (Authorization: Bearer <key>; the middle is hidden here). If you're using a different Omi API key, configure that one and tell me its exact name so I can select it as Lead Agent.";
+      : "Use your Omi API key starting with `$keyPrefix` (Authorization: Bearer <key>; the middle is hidden here). If you're using a different Omi API key, configure that one and tell me its exact name so I can pick it for my Pendant Button.";
   return '''$agentName, set up Omi Pendant Voice Control, so you receive what I say to my Omi pendant and reply to me in our own chat.
 $key Do not ask me for a new one, and never print it.
 ${_numbered(_voiceControlSteps(mcpUrl))}''';
