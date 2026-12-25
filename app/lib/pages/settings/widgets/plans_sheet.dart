@@ -44,6 +44,15 @@ import 'package:omi/utils/other/temp.dart';
 import 'package:omi/pages/settings/payment_webview_page.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 
+/// What a successful plan change did, from the server's answer: a schedule waits for the end of the
+/// period, a free trial keeps its end date, and anything else is charged and active now.
+String planChangeMessage(AppLocalizations l10n, Map<String, dynamic> result, String? newInterval) {
+  if (result['schedule_id'] != null) {
+    return newInterval == 'month' ? l10n.planChangeScheduledMonthlyMessage : l10n.planUpgradeScheduledMessage;
+  }
+  return (result['days_remaining'] as num? ?? 0) > 0 ? l10n.planChangedAfterTrialMessage : l10n.planChangedNowMessage;
+}
+
 /// The old sheet keeps "Plans & Billing". "Plans" is only the storefront title, and only while its flag is on.
 Future<String> plansSheetTitle(BuildContext context, {Future<bool> Function()? sheetEnabled}) async {
   final enabled = await (sheetEnabled ?? PlanStorefrontGate.sheetEnabled)();
@@ -616,7 +625,7 @@ class _PlansSheetState extends State<PlansSheet> {
         } else if (result != null) {
           setState(() => _promoCodeError = null);
           _promoCodeController.clear();
-          if (mounted) OmiFeedback.confirm(context, l10n.planUpgradeScheduledMessage);
+          if (mounted) OmiFeedback.confirm(context, planChangeMessage(l10n, result, billingInterval));
           PlatformManager.instance.analytics.upgradeSucceeded(
             previousPlan: currentSub.plan.wireName,
             newPlan: targetPlan,
