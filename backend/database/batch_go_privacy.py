@@ -3,6 +3,7 @@
 import hashlib
 import logging
 import os
+import time
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -15,6 +16,7 @@ from database.batch_account_authority_schema import (
     data_protection_denies,
     account_recording_policy_denies,
 )
+from database.go_conversation_purge import go_refuses_id
 
 logger = logging.getLogger(__name__)
 PATH = '/internal/batch/privacy'
@@ -22,6 +24,13 @@ GO_BATCH_CUSTODY = 'go_batch_custody'
 # Workerd's batchComputeTimeout allows 4 s for auth and the owner-locked enqueue.
 # Leave 1 s for the response within the purge run's 120 s finalization margin.
 CONVERSATION_DELETE_READ_SECONDS = 5
+# After a close that got no answer, how long the others wait without asking: one sweep asks for many recordings.
+CLOSE_SILENT_SECONDS = 30.0
+_close_silent_until = 0.0
+
+
+class NoticeRejected(RuntimeError):
+    """Workerd answered, and did not accept the notice."""
 
 
 def _target() -> tuple[str, str] | None:
@@ -144,7 +153,7 @@ def _send(target: tuple[str, str], body: dict, *, read_timeout: float = 2) -> No
             stream=True,
         ) as response:
             if response.status_code != 204:
-                raise RuntimeError('privacy notice rejected')
+                raise NoticeRejected('privacy notice rejected')
 
 
 def fence_record_retention(uid: str, conversation_id: str, operation_at: str, version: str, *, action: str) -> None:
@@ -203,6 +212,11 @@ def close_conversation(uid: str, conversation_id: str) -> bool:
 
     False also when workerd cannot be asked: the caller keeps the recording and asks again.
     """
+    global _close_silent_until
+    if go_refuses_id(conversation_id):
+        return True
+    if time.monotonic() < _close_silent_until:
+        return False
     try:
         target = _target()
         if target is None:
@@ -211,6 +225,8 @@ def close_conversation(uid: str, conversation_id: str) -> bool:
         _send((url + '/conversation-close', audience), {'uid': uid, 'conversation_id': conversation_id})
         return True
     except Exception as error:
+        if not isinstance(error, NoticeRejected):
+            _close_silent_until = time.monotonic() + CLOSE_SILENT_SECONDS
         logger.info('Go batch conversation close waits (%s)', type(error).__name__)
         return False
 

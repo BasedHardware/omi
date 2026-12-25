@@ -228,6 +228,17 @@ func (s Store) runPurge(ctx context.Context, tx pgx.Tx, uid, conversation string
 	if !fenced {
 		return nil, fencePurge(ctx, tx, uid, conversation)
 	}
+	if conversation != "" {
+		// Python sends a notice for every conversation its owner deletes. Without audio here there is
+		// nothing to erase, so do not take the account's erase gate.
+		var known bool
+		if err = tx.QueryRow(ctx, knownPurgeSQL, uid, conversation).Scan(&known); err != nil {
+			return nil, err
+		}
+		if !known {
+			return nil, finishPurge(ctx, tx, uid, conversation)
+		}
+	}
 	if err = work.permit(ctx, uid); err != nil {
 		return err, nil
 	}
@@ -335,6 +346,10 @@ const purgeChunksSQL = `SELECT chunk_key FROM (
 	SELECT c.chunk_key FROM session_chunks c WHERE c.uid=$1 AND c.session_id IS NULL AND c.state='silent'
 		AND c.metadata->>'conversation_id'=$2
 ) page ORDER BY chunk_key LIMIT $3`
+
+const knownPurgeSQL = `SELECT EXISTS(SELECT FROM sessions WHERE ` + matchesPurge + `)
+	OR EXISTS(SELECT FROM session_chunks WHERE uid=$1 AND session_id IS NULL AND state='silent' AND metadata->>'conversation_id'=$2)
+	OR EXISTS(SELECT FROM session_record_retention WHERE uid=$1 AND conversation_id=$2)`
 
 // Save the debit in the same transaction that removes its only evidence.
 // The session is already fenced, so use its last flushed revision here.

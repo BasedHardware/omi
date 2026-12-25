@@ -1142,8 +1142,12 @@ def delete_conversation_with_sync_sources(
     merged_into: Optional[str] = None,
     merge_claim=None,
     conversation_row: Optional[Dict] = None,
+    by_owner: bool = False,
 ) -> None:
-    """User/source deletion owns retained bridge artifacts, unlike raw DB deletion."""
+    """User/source deletion owns retained bridge artifacts, unlike raw DB deletion.
+
+    ``by_owner``: the owner asked for this delete, so it covers the merged sources too.
+    """
     # An explicit lake purge may already have removed the transcript object.
     # Reuse its raw inventory rather than losing donors through decoded reads.
     row = (
@@ -1160,7 +1164,7 @@ def delete_conversation_with_sync_sources(
             # prefix is removed. Leave the cascade retryable on write failure.
             # A merge keeps a Go-bound donor's words, and a tombstone would purge them.
             if not (merged_into and _go_bound(uid, source_id)):
-                conversation_tombstones.record_deletion(uid, source_id)
+                conversation_tombstones.record_deletion(uid, source_id, by_owner=by_owner, donor_of=conversation_id)
             _delete_conversation_and_related_data(
                 uid,
                 source_id,

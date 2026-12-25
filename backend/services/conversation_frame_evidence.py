@@ -76,7 +76,8 @@ def delete_conversation_and_frame_evidence(
     source_ids = [sid for sid in (conversation.get("sync_merged_from") or []) if sid != conversation_id]
     lake_wipe.purge_conversation_lake_objects(uid, conversation_id, source_ids)
     if default_deleter is not None:
-        default_deleter(uid, conversation_id, conversation_row=conversation)
+        # Only the owner's delete routes come here.
+        default_deleter(uid, conversation_id, conversation_row=conversation, by_owner=True)
     else:
         deleter(uid, conversation_id)
     for storage_id in storage_ids:
