@@ -92,8 +92,8 @@ from utils.conversations.v3 import (
     visibility,
     context,
 )
-from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, rederive_plan, summary_wake
-from utils.conversations.v3 import finish_landing, handoff, pass_budget, pass_timing, triggers, wake_coalesce
+from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, rederive_plan, summary_wake, wake_coalesce
+from utils.conversations.v3 import finish_landing, handoff, pass_budget, pass_timing, quiet_server, triggers
 from utils.conversations.v3 import end_priority, end_record, end_requests, live_tail, locked_append, size_check
 from utils.conversations.v3 import capture_device, capture_timezone, late_absorb, outline_calls, owner_language, retitle
 from utils.conversations.v3 import outline_replay, outline_reuse, size_park
@@ -1659,6 +1659,9 @@ async def _plan_projection(
                 and not quarantined_row
                 and any(policy.transcription_pending(recordings[l['conversation_id']]) for l in window['lines'])
             )
+            shown = bool(prior and prior.get('home_hidden') and not row.get('home_hidden'))
+            if ended and not (quarantined_row or outline_recovered) and (shown or needs_processing and not waiting):
+                quiet_server.mark(row, recordings, now)
             if ended and waiting and not quarantined_row and (not recovered_native_notes or rewrite):
                 row['tile_state'] = 'transcribing'
                 row['v3_process_pending'] = False
