@@ -3236,6 +3236,9 @@ class AppLocalizationsFa extends AppLocalizations {
   String get public => 'عمومی';
 
   @override
+  String get transcriptEditLimitReached => 'این رونوشت به سقف تعداد ویرایش‌ها رسیده است. تغییر شما ذخیره نشد.';
+
+  @override
   String get failedToSaveCheckConnection => 'ذخیره ناموفق بود. لطفا اتصال خود را بررسی کنید.';
 
   @override
@@ -13270,10 +13273,13 @@ class AppLocalizationsFa extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'تماس‌های تلفنی خود را با Omi ضبط کنید';
+
+  @override
   String get paywallTrialHeadline => 'نحوه کارکرد دوره آزمایشی رایگان شما';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'خلاصه‌های Unlimited، برای همیشه ذخیره می‌شوند';
+  String get paywallTrialSlideSummariesTitle => 'خلاصه‌های Unlimited، همیشه در دسترس با Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>

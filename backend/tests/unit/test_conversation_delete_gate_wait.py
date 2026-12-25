@@ -161,6 +161,9 @@ class _Client:
     def collection(self, name):
         return _Collection(self, name)
 
+    def get_all(self, references, field_paths=None, transaction=None):
+        return [reference.get(transaction=transaction, field_paths=field_paths) for reference in references]
+
     def transaction(self):
         return _Transaction(self)
 

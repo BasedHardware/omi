@@ -303,6 +303,10 @@
     "policy": "storage",
     "reason": "Reads bounded owner-scoped retained donors and their erasure fences before publishing the merge binding."
   },
+  "backend/database/recording_cuts.py:collection": {
+    "policy": "both",
+    "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
+  },
   "backend/database/recording_sessions.py:collection": {
     "policy": "both",
     "reason": "Explicit capture, recording, sync, finalization, custody, export or lifecycle-metadata storage exception."
@@ -1222,5 +1226,9 @@
   "backend/utils/conversations/merge_conversations.py:get_conversation_raw_snapshot": {
     "policy": "both",
     "reason": "Merge custody: reads only the Go session binding, scoped to the owner, to decide whether a merged source keeps its redirect. Never returned on product reads."
+  },
+  "backend/database/conversation_sources.py:collection": {
+    "policy": "both",
+    "reason": "Owner-scoped by-id read of only the deletion and merge fields of the conversations behind a publicly shared chat. Any row, recording or product card, can be the source, and a missing or deleted one closes the link."
   }
 }

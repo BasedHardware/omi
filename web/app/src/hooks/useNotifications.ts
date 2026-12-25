@@ -13,38 +13,21 @@ import {
   onForegroundMessage,
   getNotificationPermission,
 } from '@/lib/firebase';
-import { registerFCMToken, unregisterFCMToken } from '@/lib/api';
-import { cacheSession } from '@/lib/cache';
+import { registerFCMToken } from '@/lib/api';
+import { cacheSession, getCacheOwner } from '@/lib/cache';
 import {
   loadNotifications,
   saveNotifications as storeNotifications,
 } from '@/lib/notificationStorage';
+import {
+  registeredPushToken,
+  releaseOtherPushToken,
+  storePushToken,
+} from '@/lib/pushToken';
 import type { MessagePayload } from 'firebase/messaging';
 
 // Constants
 const MAX_NOTIFICATIONS = 100;
-const FCM_TOKEN_KEY = 'omi-fcm-token';
-
-/**
- * Get stored FCM token
- */
-function getStoredFCMToken(): string | null {
-  if (typeof window === 'undefined') return null;
-  return localStorage.getItem(FCM_TOKEN_KEY);
-}
-
-/**
- * Store FCM token
- */
-function storeFCMToken(token: string | null): void {
-  if (typeof window === 'undefined') return;
-
-  if (token) {
-    localStorage.setItem(FCM_TOKEN_KEY, token);
-  } else {
-    localStorage.removeItem(FCM_TOKEN_KEY);
-  }
-}
 
 /**
  * Convert FCM payload to OmiNotification
@@ -130,9 +113,6 @@ export interface UseNotificationsReturn {
   // Navigation
   navigateToNotification: (notification: OmiNotification) => void;
 
-  // Cleanup
-  unregisterToken: () => Promise<void>;
-
   // Debug - send a test notification to verify UI works
   sendTestNotification: () => void;
 }
@@ -148,6 +128,7 @@ export function useNotifications(): UseNotificationsReturn {
   const [isLoading, setIsLoading] = useState(true);
   const [fcmToken, setFcmToken] = useState<string | null>(null);
   const unsubscribeRef = useRef<(() => void) | null>(null);
+  const isMountedRef = useRef(true);
   // Saves belong to the sign-in that mounted this hook
   const [isCurrentSession] = useState(cacheSession);
   const saveNotifications = useCallback(
@@ -190,8 +171,43 @@ export function useNotifications(): UseNotificationsReturn {
     [router, saveNotifications],
   );
 
+  // Register this browser's push token for the signed-in account
+  const registerPushToken = useCallback(
+    async (requestToken: () => Promise<string | null>): Promise<string | null> => {
+      const owner = getCacheOwner();
+      if (!owner || !isCurrentSession()) return null;
+      await releaseOtherPushToken(owner);
+      const token = await requestToken();
+      if (!token || !isCurrentSession()) return null;
+      if (token !== registeredPushToken(owner)) {
+        storePushToken(owner, null);
+        try {
+          await registerFCMToken(token);
+          if (isCurrentSession()) storePushToken(owner, token);
+        } catch (error) {
+          console.error('Failed to register FCM token:', error);
+        }
+      }
+      return token;
+    },
+    [isCurrentSession],
+  );
+
+  const subscribeToMessages = useCallback(async () => {
+    if (!isMountedRef.current) return;
+    // One handler at a time, or a message would be shown twice
+    unsubscribeRef.current?.();
+    unsubscribeRef.current = null;
+    const unsubscribe = await onForegroundMessage(handleForegroundMessage);
+    if (!unsubscribe) return;
+    if (isMountedRef.current) unsubscribeRef.current = unsubscribe;
+    else unsubscribe();
+  }, [handleForegroundMessage]);
+
   // Initialize on mount
   useEffect(() => {
+    isMountedRef.current = true;
+
     async function init() {
       setIsLoading(true);
 
@@ -214,28 +230,11 @@ export function useNotifications(): UseNotificationsReturn {
       // This will initialize the service worker and messaging
       if (perm === 'granted' && hasNotificationSupport) {
         try {
-          // Get stored token BEFORE getting new one to compare
-          const storedToken = getStoredFCMToken();
-          const token = await getCurrentFCMToken();
+          const token = await registerPushToken(getCurrentFCMToken);
 
           if (token) {
             setFcmToken(token);
-
-            // Register with backend if token changed or first time
-            if (token !== storedToken) {
-              try {
-                await registerFCMToken(token);
-                storeFCMToken(token);
-              } catch (error) {
-                console.error('Failed to register FCM token:', error);
-              }
-            }
-
-            // Subscribe to foreground messages
-            const unsubscribe = await onForegroundMessage(handleForegroundMessage);
-            if (unsubscribe) {
-              unsubscribeRef.current = unsubscribe;
-            }
+            await subscribeToMessages();
           }
         } catch (error) {
           console.error('Failed to initialize FCM:', error);
@@ -248,11 +247,11 @@ export function useNotifications(): UseNotificationsReturn {
     init();
 
     return () => {
-      if (unsubscribeRef.current) {
-        unsubscribeRef.current();
-      }
+      isMountedRef.current = false;
+      unsubscribeRef.current?.();
+      unsubscribeRef.current = null;
     };
-  }, [handleForegroundMessage]);
+  }, [registerPushToken, subscribeToMessages]);
 
   // Request notification permission
   const requestPermissionHandler = useCallback(async (): Promise<boolean> => {
@@ -261,21 +260,12 @@ export function useNotifications(): UseNotificationsReturn {
     setIsLoading(true);
 
     try {
-      const token = await requestNotificationPermission();
+      const token = await registerPushToken(requestNotificationPermission);
 
       if (token) {
         setFcmToken(token);
-        storeFCMToken(token);
         setPermission('granted');
-
-        // Register token with backend
-        await registerFCMToken(token);
-
-        // Subscribe to foreground messages
-        const unsubscribe = await onForegroundMessage(handleForegroundMessage);
-        if (unsubscribe) {
-          unsubscribeRef.current = unsubscribe;
-        }
+        await subscribeToMessages();
 
         setIsLoading(false);
         return true;
@@ -290,7 +280,7 @@ export function useNotifications(): UseNotificationsReturn {
       setIsLoading(false);
       return false;
     }
-  }, [isSupported, handleForegroundMessage]);
+  }, [isSupported, registerPushToken, subscribeToMessages]);
 
   // Mark notification as read
   const markAsRead = useCallback(
@@ -343,21 +333,6 @@ export function useNotifications(): UseNotificationsReturn {
     [router, markAsRead],
   );
 
-  // Unregister token (for logout)
-  const unregisterToken = useCallback(async () => {
-    const token = fcmToken || getStoredFCMToken();
-    if (token) {
-      await unregisterFCMToken(token);
-      storeFCMToken(null);
-      setFcmToken(null);
-    }
-
-    if (unsubscribeRef.current) {
-      unsubscribeRef.current();
-      unsubscribeRef.current = null;
-    }
-  }, [fcmToken]);
-
   // Send a test notification (for debugging)
   const sendTestNotification = useCallback(() => {
     const testNotification: OmiNotification = {
@@ -403,7 +378,6 @@ export function useNotifications(): UseNotificationsReturn {
     clearNotification,
     clearAllNotifications,
     navigateToNotification,
-    unregisterToken,
     sendTestNotification,
   };
 }
