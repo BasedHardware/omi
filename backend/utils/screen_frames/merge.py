@@ -24,7 +24,6 @@ from google.api_core.exceptions import (
     ServerError,
     TooManyRequests,
 )
-from requests.exceptions import ConnectionError as StorageConnectionError, Timeout as StorageTimeout
 
 import database.conversation_merge_jobs as conversation_merge_jobs
 import database.conversation_tombstones as conversation_tombstones
@@ -59,8 +58,7 @@ _PASSING = (
     RetryError,
     ServerError,
     TooManyRequests,
-    StorageConnectionError,
-    StorageTimeout,
+    OSError,  # the storage client's lost connections and timeouts
 )
 
 

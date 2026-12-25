@@ -553,7 +553,7 @@ def test_a_host_that_cannot_move_pictures_still_finishes_the_bridge(world, monke
     counted.assert_called_once()
 
 
-@pytest.mark.parametrize('blocked_by', ['account gate', 'storage outage'])
+@pytest.mark.parametrize('blocked_by', ['account gate', ServiceUnavailable('try again'), OSError('connection lost')])
 def test_a_short_block_leaves_the_bridge_owing_only_its_pictures(world, monkeypatch, blocked_by):
     _redirect(world)
     world.frame('donor', 'a')
@@ -562,7 +562,7 @@ def test_a_short_block_leaves_the_bridge_owing_only_its_pictures(world, monkeypa
             busy = MagicMock(side_effect=legal_holds.DestructiveOperationInProgress('busy'))
             blocked.setattr(storage, 'owner_storage_write_gate', busy)
         else:
-            world.fail_copy_at, world.copy_error = 1, ServiceUnavailable('try again')
+            world.fail_copy_at, world.copy_error = 1, blocked_by
         # Both bridges leave a donor owed for this error instead of marking it clean.
         with pytest.raises(frames_db.ScreenFrameMovePending):
             merge.retract_sync_bridge_source(UID, 'donor')
