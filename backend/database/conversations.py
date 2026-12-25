@@ -1907,11 +1907,6 @@ def _collect_visible_conversation_page(
     return rows
 
 
-@set_data_protection_level(data_arg_name='conversation_data')
-@prepare_for_write(
-    data_arg_name='conversation_data', prepare_func=partial(_prepare_conversation_for_write, allow_offload=False)
-)
-@after_write('conversations')
 def _keep_user_owned_fields(write_data: dict, existing: Mapping[str, Any]) -> None:
     """Put the owner's own edits back into generated content before it is stored."""
     # A null existing value means "never user-set" (stub docs dump None
@@ -1949,6 +1944,11 @@ def _keep_user_owned_fields(write_data: dict, existing: Mapping[str, Any]) -> No
         write_data.setdefault('structured', {})['overview'] = existing['user_overview']
 
 
+@set_data_protection_level(data_arg_name='conversation_data')
+@prepare_for_write(
+    data_arg_name='conversation_data', prepare_func=partial(_prepare_conversation_for_write, allow_offload=False)
+)
+@after_write('conversations')
 def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
     from database.conversation_idle_policy import preserve_idle_processing_write
     from database.conversation_processing_result import privacy_neutral_update
