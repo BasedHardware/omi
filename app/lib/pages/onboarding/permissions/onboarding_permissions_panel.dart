@@ -23,6 +23,7 @@ enum OnboardingPermission { bluetooth, background, location, notifications }
 /// Reads and requests [OnboardingPermission]s. The default reads the platform directly and requests
 /// through [OnboardingProvider] (which keeps its telemetry and flags); tests pass a fake.
 abstract class OnboardingPermissionsSource {
+  List<OnboardingPermission> get permissions;
   Future<OmiPermissionStatus> status(OnboardingPermission permission);
   Future<void> request(OnboardingPermission permission);
 }
@@ -31,6 +32,13 @@ class PlatformOnboardingPermissionsSource implements OnboardingPermissionsSource
   PlatformOnboardingPermissionsSource(this.provider);
 
   final OnboardingProvider provider;
+
+  @override
+  List<OnboardingPermission> get permissions => [
+        if (Platform.isAndroid) OnboardingPermission.background,
+        OnboardingPermission.location,
+        OnboardingPermission.notifications,
+      ];
 
   @override
   Future<OmiPermissionStatus> status(OnboardingPermission permission) async {

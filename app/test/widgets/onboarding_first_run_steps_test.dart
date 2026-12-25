@@ -20,6 +20,8 @@ class _Source implements OnboardingPermissionsSource {
   final List<OnboardingPermission> requested = [];
 
   @override
+  List<OnboardingPermission> get permissions => const [OnboardingPermission.notifications];
+  @override
   Future<OmiPermissionStatus> status(OnboardingPermission permission) async => state;
   @override
   Future<void> request(OnboardingPermission permission) async {
