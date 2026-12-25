@@ -11,7 +11,6 @@ from google.api_core.retry import Retry
 from config.policy import kill_switch
 from database._client import get_firestore_client
 from database.sync_content_documents import LEDGER_RETENTION_DAYS
-from database.sync_ledger import is_valid_completed_sync_content_result
 from utils.sync.stage import collection_name, current_stage
 
 FINAL = 'final_conversation_ids'
@@ -84,7 +83,9 @@ def suppressed(result):
 
 
 def evidence(result, *, partial=False):
-    # Use the same proof for publication, cached completions and inventory.
+    # Loading sync_ledger with storage would bind sync_jobs to Redis before the runtime is configured.
+    from database.sync_ledger import is_valid_completed_sync_content_result
+
     if not partial and not is_valid_completed_sync_content_result(result):
         return 'unknown'
     if suppressed(result):
@@ -186,7 +187,13 @@ def publish(transaction, rows, result, previous=None, *, partial=False, complete
     for ref, joined, prior in rows:
         ids = destinations(result)
         proof = INCOMPLETE if prior.get('archive_cut') or suppressed(result) else evidence(result, partial=partial)
-        fields = {'due': time.time(), 'state': 'ready', 'partial': partial, 'offset': 0, 'empty': proof == 'empty'}
+        fields: dict = {
+            'due': time.time(),
+            'state': 'ready',
+            'partial': partial,
+            'offset': 0,
+            'empty': proof == 'empty',
+        }
         if not partial and proof == 'unknown' and not ids:
             fields['state'] = 'waiting'
         fields.update(transition(prior, fields['state']))

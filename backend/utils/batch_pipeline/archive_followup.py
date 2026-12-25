@@ -70,7 +70,7 @@ def settle(client, snapshot, blob, applied, edges, suppressed, uncertain, partia
         deleted = {cid for cid, state in states if state == 'deleted'}
         now = time.time()
         if suppressed:
-            debt = links.collection(client).document(links.key('missed', uid, blob.name, str(blob.generation)))
+            debt = ref.parent.document(links.key('missed', uid, blob.name, str(blob.generation)))
             previous = debt.get(transaction=tx).to_dict() or {}
             since = previous.get('since', now)
             cause = 'covered' if row.get('covered') and not applied else 'missed'
@@ -94,7 +94,7 @@ def settle(client, snapshot, blob, applied, edges, suppressed, uncertain, partia
         unknown = any(state == 'unknown' for _, state in states)
         if unknown and not changed and row.get('offset', 0) + 1 < len(row['paths']):
             # One missing destination must not strand unrelated siblings.
-            child = links.collection(client).document(links.key('retry', ref.id, blob.name, str(blob.generation)))
+            child = ref.parent.document(links.key('retry', ref.id, blob.name, str(blob.generation)))
             tx.set(
                 child,
                 {
@@ -159,8 +159,10 @@ def deliver(client, bucket, snapshot):
                 ledger = latest
         result = ledger.get('result') or {}
         proof = links.evidence(result)
+        joined = bool(ledger.get('coalescing'))
         if ledger.get('status') == 'completed':
             cut = links.ledger_cut(client, uid, canonical if canonical and authoritative else row['content'], ledger)
+            joined |= bool(cut.get('joined'))
             if cut['archive_cut']:
                 proof = links.INCOMPLETE
                 suppressed = True
@@ -185,7 +187,7 @@ def deliver(client, bucket, snapshot):
                 **({'expiry': expiry.timestamp(), 'ready_expiry': expiry.timestamp()} if expiry else {}),
                 'uncertain': True,
                 'suppressed': suppressed,
-                'legacy': links.legacy(result, joined=cut.get('joined') or ledger.get('coalescing')),
+                'legacy': links.legacy(result, joined=joined),
                 'partial': False,
                 'empty': proof == 'empty',
                 'due': time.time(),
@@ -285,7 +287,7 @@ async def sweep(lease=None, *, firestore_client=None):
     if not links.enabled():
         return False
     db = firestore_client if firestore_client is not None else get_firestore_client()
-    work = links.collection(db)
+    work = links.collection(client=db)
     deadline = time.monotonic() + 4
     page = await run_blocking(storage_executor, due, work, time.time())
     for index in range(0, len(page), 12):

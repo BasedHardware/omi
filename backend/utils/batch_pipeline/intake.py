@@ -78,6 +78,7 @@ from utils.sync.receipt_clock import (
 from utils.batch_pipeline.repair_lineage import language_proof, lineage_record
 from utils.batch_pipeline.packing_counterfactual import IntakePacking
 from utils.capture.batch_coverage import covered_response
+from utils.capture.sync_coverage import legacy_audio_trim
 from utils.sync.source_reuse_decode import decode_for_intake, eligible as source_reuse_eligible
 from utils.sync.receipt_provenance import upload_run
 from config.refactor_modes import serving_for
@@ -902,6 +903,27 @@ async def _mobile_upload_files(store, uid, content_id, paths, decode):
     return files
 
 
+async def _acknowledge_coverage(store, uid, content_id, overlap=None):
+    if overlap is None and not archive_links.enabled():
+        return
+
+    def acknowledge(tx):
+        if overlap is not None:
+            overlap.commit(tx)
+        archive_links.covered(tx, uid, content_id, ())
+
+    await run_blocking(db_executor, store.run, acknowledge)
+
+
+def _archive_context(uid, context, overlap, ceiling, per_file):
+    fields = {}
+    if context and context.get('capture_evidence_claims') and not legacy_audio_trim(uid):
+        fields['archive_cut'] = True
+    if overlap is not None and overlap.cuts:
+        fields['wal_overlap_repair'] = {'cuts': overlap.cuts, 'ceiling': ceiling, 'per_file': per_file}
+    return fields
+
+
 async def accept_upload(
     *,
     uid: str,
@@ -1581,16 +1603,10 @@ async def accept_upload(
             items.append(await stage_unit(unit, item, len(items)))
             phase = 'decode'
         if not items and overlap is not None and overlap.cuts:
-
-            def acknowledge(tx):
-                overlap.commit(tx)
-                archive_links.covered(tx, uid, content_id, ())
-
-            await run_blocking(db_executor, store.run, acknowledge)
+            await _acknowledge_coverage(store, uid, content_id, overlap)
             return covered_response()
         if not items and serving_for('CAPTURE_COVERAGE_MODE', uid):
-            if archive_links.enabled():
-                await run_blocking(db_executor, store.run, lambda tx: archive_links.covered(tx, uid, content_id, ()))
+            await _acknowledge_coverage(store, uid, content_id)
             return covered_response()
         binding = ProjectionBinding(
             owner_id=uid,
@@ -1647,17 +1663,7 @@ async def accept_upload(
             input_language=input_language,
             language=language,
         )
-        wal_overlap_repair = (
-            {
-                'cuts': overlap.cuts,
-                'ceiling': max_unit_seconds,
-                'per_file': per_file,
-            }
-            if overlap is not None and overlap.cuts
-            else None
-        )
-
-        cut = bool((intake_context or {}).get('capture_evidence_claims')) and serving_for('CAPTURE_COVERAGE_MODE', uid)
+        archive_context = _archive_context(uid, intake_context, overlap, max_unit_seconds, per_file)
 
         async def admit_prepared():
             return await run_blocking(
@@ -1684,8 +1690,7 @@ async def accept_upload(
                     **_end_checkpoint_metadata(intake_context),
                     'repair_lineage': lineage_record(intake_context),
                     'repair_languages': repair_languages,
-                    **({'archive_cut': True} if cut else {}),
-                    **({'wal_overlap_repair': wal_overlap_repair} if wal_overlap_repair is not None else {}),
+                    **archive_context,
                     **context_fields(intake_context),
                     # Funded period the owner's choice was made in (cap-hold re-entry); projection
                     # attributes usage to it across a month rollover (lane 6, Subscription ruling B).
