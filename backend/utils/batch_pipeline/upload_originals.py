@@ -57,7 +57,7 @@ def link(uid: str, paths: Collection[str], conversation_ids: set[str] | None) ->
     except (GoogleAPICallError, RetryError) as error:
         # What it says names the file, so only its type goes on.
         raise RuntimeError(f'original uploads not linked: {type(error).__name__}') from None
-    follow(uid, paths, links | (conversation_ids or set()))
+    follow(uid, paths, links)
 
 
 def link_finished(store: Any, binding: Any, result: dict[str, Any]) -> None:

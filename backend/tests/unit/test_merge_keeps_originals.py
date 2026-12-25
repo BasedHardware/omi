@@ -87,7 +87,8 @@ def world(audio_world, monkeypatch):  # noqa: F811
         world.removed.append((cid, world.labels()))
         world.rows.pop(cid, None)
 
-    def record_deletion(uid, cid, *, merged_into=None):
+    def record_deletion(uid, cid, *, merged_into=None, voice_samples_too=None):
+        assert not (merged_into and voice_samples_too)  # A merge keeps the voices too.
         markers[marker(cid)] = {'sync_merged_into': merged_into} if merged_into else BY_OWNER
 
     def merge_target(_uid, cid):
