@@ -13303,6 +13303,9 @@ class AppLocalizationsUk extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Записуйте телефонні дзвінки з Omi';
+
+  @override
   String get paywallTrialHeadline => 'Ось як працює ваша безкоштовна пробна версія.';
 
   @override
@@ -16132,6 +16135,39 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get homeLockedSubtitleNoPlans => 'У безпеці · обробку призупинено';
+
+  @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Старіші нотатки: $count',
+      one: '1 старіша нотатка',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Понад 30 днів · не видалено';
+
+  @override
+  String get olderNotesTitle => 'Старіші за 30 днів';
+
+  @override
+  String get olderNotesPlan => 'Безкоштовний план показує нотатки за останні 30 днів. Pro знову показує старіші.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Для старіших нотаток знадобиться Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'Від $date безкоштовний план показує нотатки за останні $days днів. Старіші нотатки приховано, а не видалено. Pro знову показує їх усі. Усе можна будь-коли експортувати в налаштуваннях, у розділі «$page».';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Нічого не видалено. Усе можна експортувати в налаштуваннях, у розділі «$page».';
+  }
 
   @override
   String get homeTakingLonger => 'Триває довше, ніж зазвичай';

@@ -188,6 +188,7 @@ def _install_stub_modules() -> None:
     exec_mod.db_executor = _shared_mock()
     exec_mod.stripe_executor = _shared_mock()
     exec_mod.run_blocking = _shared_mock()
+    exec_mod.start_background_task = _shared_mock()
 
     sanitizer_mod = sys.modules["utils.log_sanitizer"]
     sanitizer_mod.sanitize = lambda x: x

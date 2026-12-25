@@ -206,7 +206,7 @@ BODY_DIGEST = {
     'database.conversation_list_bookmarks.count_through': '9667645dbf5a01419eed9784db7d0a22e69667a6b039510d7ea8368d2de66f0b',
     'database.conversation_list_bookmarks.ids_through': 'f23e99920370f1283dce079c0f50cc04e2f1dea3913e3cc0eac9efc40d4c9d08',
     'database.recurring_voice_privacy._resume': 'ca26bc4bf706eb8e09c990ab240aadecf4d8af451da252d491bcfad3fff8066c',
-    'database.conversations.get_home_hybrid_conversations': 'f536592379af7d110aa675f996b00fbff3399e8f5ce65387e9ec798608c285c1',
+    'database.conversations.get_home_hybrid_conversations': '0c557298ee2c4a0764e61694c2ee1254af46942db7bf68934f81321702558247',
     'database.home_visibility_index._certify': '7f785d2bdb22f2cf0ab4f7cc8b01da1ede8c0506c65205f1d83fed33648ddc0d',
     'llm_gateway.gateway.idempotency._request_body': '821d003b89db821c83bd02ba648b9f4a0fba5081d9e450a7cac38192b6382abd',
     'database.legal_holds.list_legal_holds': 'adb83d85cbbabaa98a4d435147d92e2139b4e483c19a9c09e695c5f7fa4c517b',
@@ -236,7 +236,7 @@ BODY_DIGEST = {
     'database.batch_census_export._scope': '239ed05dc6fef88f4ed8a88b870867f37623329cb96d8b1131278a52a3652dc8',
     'database.batch_pipeline_allowance_migration.candidates': '04c9beae56ec6091544a2ec69a8ba170032dbe3670697b704db2f88d513bc5cb',
     'database.conversation_batch_purge_jobs.RunProgress.pending_segments': '86b3d882fe3c575b3a540bb00d1845c941c5256d99848c4dc89917eb707ff3cc',
-    'database.conversations._PageFill._run_lean': '772433aaab54cf200cccd36c08e18e260c385283e5c93ebee74b0775df961459',
+    'database.conversations._PageFill._run_lean': '2c7b3b263c68d88522bbeda8a13abd42338529cedd7deab74614a916b6ac60c6',
     'database.conversations.get_closest_fenced_conversation_to_timestamps': '11e1da68257e2f8aba2928086615a63e1f4cebcd77c0312aa83bc54f33e0753f',
     'database.conversations._unbound_candidate_id': '16ec60291c8e1d97894c21cc495a588196d584fe2f2c546bf3761269bcf91630',
     'database.conversations.assign_sync_conversation': '6fc5a9b1c608de9a213e5d07c66034e7971ff7600c531c039d214e069312e097',
@@ -1397,7 +1397,13 @@ _add(
     )
 )
 _add(DriverEntry('database.chat.get_chats_to_migrate', base={'uid': UID, 'target_level': 'level-2'}))
-_add(DriverEntry('database.chat.get_message', base={'uid': UID, 'message_id': 'msg-1'}))
+_add(
+    DriverEntry(
+        'database.chat.get_message',
+        base={'uid': UID, 'message_id': 'msg-1'},
+        neutrals={'public': (False, 'refuses the row after the reads; no filter effect')},
+    )
+)
 _add(DriverEntry('database.chat.get_message_count', base={'uid': UID}))
 _add(
     DriverEntry(

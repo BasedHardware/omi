@@ -471,6 +471,7 @@ def _prior(**updates):
         ({'home_hidden': False}, False),
         ({'v3_notes_written': False}, False),
         ({'v3_created_delivered_at': AT}, False),
+        ({'v3_created_withheld': True}, False),
     ],
 )
 async def test_hidden_window_with_notes_owes_delivery_when_it_first_shows(builder, monkeypatch, updates, owed):
