@@ -1,3 +1,7 @@
+// "Screen Sharing in Chat" for the tools that read screen history: which tables count as the
+// screen, and what the model is told when the switch is off or the app in front is excluded.
+
+import CoreGraphics
 import Foundation
 import GRDB
 
@@ -14,6 +18,31 @@ extension ChatToolExecutor {
 
   nonisolated static let screenHistoryDisabledMessage =
     "Screen Sharing in Chat is turned off, so chat and voice cannot read the screen or screen history. The user can turn on \"Screen Sharing in Chat\" in Settings → Floating Bar. Answer what you can without it and do not guess what was on the screen."
+
+  nonisolated static func screenHistoryDisabledResult(toolName: String) -> String {
+    executionPreconditionFailedMessage(
+      toolName: toolName,
+      reason: "screenshot_sharing_disabled",
+      message: screenHistoryDisabledMessage)
+  }
+
+  /// What `capture_screen` answers while an excluded app is in front, or nil when it may look.
+  static func captureRefusedForExcludedApp(context: ScreenContextTelemetryContext) -> String? {
+    guard ScreenSharingGate.currentBlock() == .appExcluded else { return nil }
+    ScreenContextToolTelemetry.trackToolResult(
+      toolName: "capture_screen",
+      context: context,
+      ok: false,
+      failureCode: .appExcluded,
+      permissionTCCGranted: CGPreflightScreenCaptureAccess()
+    )
+    return executionPreconditionFailedMessage(
+      toolName: "capture_screen",
+      reason: ScreenContextFailureCode.appExcluded.rawValue,
+      message:
+        "The app in front is on the user's Excluded Apps list, so no picture was taken. Tell the user you do not look at that app because it is excluded in Settings → Rewind. Do not guess what is on the screen."
+    )
+  }
 
   /// True when the statement reads any screen table. SQLite reports the tables a compiled
   /// statement touches, so views, joins, CTEs, and quoted names cannot hide one.

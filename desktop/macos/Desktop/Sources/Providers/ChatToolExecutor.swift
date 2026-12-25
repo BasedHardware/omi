@@ -872,13 +872,6 @@ class ChatToolExecutor {
     }
   }
 
-  nonisolated static func screenHistoryDisabledResult(toolName: String) -> String {
-    executionPreconditionFailedMessage(
-      toolName: toolName,
-      reason: "screenshot_sharing_disabled",
-      message: screenHistoryDisabledMessage)
-  }
-
   /// User-facing grant for the screen in chat, voice, and dictation. Stored in
   /// UserDefaults so the nonisolated policy check can read it synchronously;
   /// absent key means enabled (default on).
@@ -887,7 +880,7 @@ class ChatToolExecutor {
       || UserDefaults.standard.bool(forKey: DefaultsKey.chatScreenshotSharingEnabled)
   }
 
-  private nonisolated static func executionPreconditionFailedMessage(
+  nonisolated static func executionPreconditionFailedMessage(
     toolName: String,
     reason: String,
     message: String
@@ -952,21 +945,7 @@ class ChatToolExecutor {
     expectedOwnerID: String?
   ) async -> String {
     guard isExpectedOwnerCurrent(expectedOwnerID) else { return authorizedOwnerChangedResult() }
-    if ScreenSharingGate.currentBlock() == .appExcluded {
-      ScreenContextToolTelemetry.trackToolResult(
-        toolName: "capture_screen",
-        context: context,
-        ok: false,
-        failureCode: .appExcluded,
-        permissionTCCGranted: CGPreflightScreenCaptureAccess()
-      )
-      return executionPreconditionFailedMessage(
-        toolName: "capture_screen",
-        reason: ScreenContextFailureCode.appExcluded.rawValue,
-        message:
-          "The app in front is on the user's Excluded Apps list, so no picture was taken. Tell the user you do not look at that app because it is excluded in Settings → Rewind. Do not guess what is on the screen."
-      )
-    }
+    if let refusal = captureRefusedForExcludedApp(context: context) { return refusal }
     guard CGPreflightScreenCaptureAccess() else {
       ScreenContextToolTelemetry.trackToolResult(
         toolName: "capture_screen",
@@ -1912,7 +1891,7 @@ class ChatToolExecutor {
 
   // MARK: - Semantic Search
 
-  private struct ScreenHistorySearchResult: Sendable {
+  struct ScreenHistorySearchResult: Sendable {
     let screenshotId: Int64
     let score: Double
     let relevance: String
@@ -1979,19 +1958,10 @@ class ChatToolExecutor {
             relevance: "hybrid: \($0.matchedBy.rawValue)", isLocal: true)
         }
       } legacy: {
-        // Frames captured since document embeddings stopped have no stored vector, so words
-        // matched on this Mac come first and stored vectors only add what the words missed.
-        let vectors = try await dependencies.legacySearch(query, startDate, endDate, appFilter, max(limit * 2, 20))
-        let words = ((try? await dependencies.textSearch(query, startDate, endDate, appFilter, limit)) ?? [])
-          .compactMap(\.id)
-        return words.map {
-          ScreenHistorySearchResult(screenshotId: $0, score: 1, relevance: "match: text", isLocal: true)
-        }
-          + vectors.filter { !words.contains($0.screenshotId) }.map {
-            ScreenHistorySearchResult(
-              screenshotId: $0.screenshotId, score: Double($0.similarity),
-              relevance: "similarity: \(String(format: "%.2f", $0.similarity))", isLocal: false)
-          }
+        return mergedHistoryHits(
+          words: (try? await dependencies.textSearch(query, startDate, endDate, appFilter, limit)) ?? [],
+          vectors: try await dependencies.legacySearch(
+            query, startDate, endDate, appFilter, max(limit * 2, 20)))
       }
       guard isExpectedOwnerCurrent(expectedOwnerID) else { return authorizedOwnerChangedResult() }
 

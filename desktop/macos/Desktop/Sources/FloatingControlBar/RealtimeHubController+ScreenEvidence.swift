@@ -232,6 +232,17 @@ extension RealtimeHubController {
     return "gte_15s"
   }
 
+  /// The switch can be turned off after key-down, and a follow-up in a locked session has no
+  /// capture of its own. Either way the answer is "sharing is off", never the held picture.
+  func sharingOffScreenshotResult(for turnID: VoiceTurnID) -> String? {
+    guard !ChatToolExecutor.isChatScreenshotSharingEnabled else { return nil }
+    let sharingOff = RealtimeScreenEvidenceCapture.unavailable(
+      for: turnID, failure: .screenSharingDisabled
+    ).descriptor
+    rejectScreenEvidence(sharingOff, reason: "screenshot_sharing_disabled")
+    return screenshotToolResultTextForCurrentProvider(attachment: nil, unavailableEvidence: sharingOff)
+  }
+
   func rejectScreenEvidence(
     _ evidence: RealtimeScreenEvidenceDescriptor?,
     reason: String

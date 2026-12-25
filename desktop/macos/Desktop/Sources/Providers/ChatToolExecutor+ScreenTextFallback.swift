@@ -7,6 +7,22 @@ extension ChatToolExecutor {
     var count = 0
   }
 
+  /// Frames captured since document embeddings stopped have no stored vector, so words matched on
+  /// this Mac come first and stored vectors only add what the words missed.
+  nonisolated static func mergedHistoryHits(
+    words: [Screenshot], vectors: [(screenshotId: Int64, similarity: Float)]
+  ) -> [ScreenHistorySearchResult] {
+    let found = words.compactMap(\.id)
+    return found.map {
+      ScreenHistorySearchResult(screenshotId: $0, score: 1, relevance: "match: text", isLocal: true)
+    }
+      + vectors.filter { !found.contains($0.screenshotId) }.map {
+        ScreenHistorySearchResult(
+          screenshotId: $0.screenshotId, score: Double($0.similarity),
+          relevance: "similarity: \(String(format: "%.2f", $0.similarity))", isLocal: false)
+      }
+  }
+
   /// Vector search only sees frames that have a vector. A question about something read a moment
   /// ago ("the riddle on the first page") can miss the frame that has it. This searches the
   /// exact-text FTS index, which is written with the frame, newest first, so "seen seconds ago"

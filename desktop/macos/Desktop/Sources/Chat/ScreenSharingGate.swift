@@ -1,3 +1,6 @@
+// The one check that decides whether chat, voice, and dictation may use the screen right now:
+// the "Screen Sharing in Chat" switch first, then the Excluded Apps list.
+
 import AppKit
 import CoreGraphics
 import Foundation
