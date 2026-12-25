@@ -282,6 +282,7 @@ class StrictFirestoreDocument:
                     'sync_merged_into',
                     'status',
                     'merge_job_id',
+                    'merge_target_job_id',
                     'transcript_corrections_moved_to',
                     'sync_batch_session_id',
                 ],

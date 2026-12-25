@@ -37,3 +37,5 @@ Found by checking every order of events in a conversation's life. See the
   notes used to do. So a task that a person deletes or rewords no longer comes back in its first words when late speech
   or a reprocess brings new notes. A manual merge gives the merged conversation the receipts of its sources. Tasks made
   before this change are enrolled by the next notes, as before.
+- The merged conversation shows in the list while its notes are written, before the merge has its sources' words for
+  good. Deleting it then also answers 409. It used to say "deleted", and the merge then gave both sources back.

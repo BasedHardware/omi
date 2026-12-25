@@ -68,16 +68,22 @@ def merged_away(uid: str, conversation_id: str, *, firestore_client: Any = None)
     return merged and not tombstone.get(timeout=10).exists
 
 
-def holds_words_of(transaction: Any, client: Any, row: dict) -> bool:
-    """Whether a merge that still runs has copied this row's words and only has to replace the row.
+TARGET_JOB = 'merge_target_job_id'
 
-    A cleanup that gave up does not count: its sources stay visible, and their owner may delete them.
+
+def holds_words_of(transaction: Any, client: Any, row: dict) -> bool:
+    """Whether a merge that still runs keeps this row's words in another row as well.
+
+    So it is for a source once its words were taken, and for the merged row until then: a merge that is rolled
+    back shows its sources again. A cleanup that gave up does not count: its sources stay visible, and their
+    owner may delete them.
     """
-    job_id = row.get('merge_job_id')
-    if not job_id or not row.get('transcript_corrections_moved_to'):
+    source = bool(row.get('merge_job_id') and row.get('transcript_corrections_moved_to'))
+    job_id = row.get('merge_job_id') if source else row.get(TARGET_JOB)
+    if not job_id:
         return False
     job = client.collection(COLLECTION).document(job_id).get(transaction=transaction).to_dict() or {}
-    return job.get('phase') == 'source_cleanup' and job.get('status') in {'queued', 'leased'}
+    return (job.get('phase') == 'source_cleanup') is source and job.get('status') in {'queued', 'leased'}
 
 
 def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_client: Any = None) -> dict | None:

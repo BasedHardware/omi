@@ -253,3 +253,25 @@ def test_the_merged_conversation_knows_the_tasks_that_were_deleted_from_its_sour
         world.documents.document(cid).update({RECEIPT: {'generation': 0, 'keys': keys}})
     target = world.documents.document(world.merge('a', 'b')).get().to_dict()
     assert target[RECEIPT] == {'generation': 0, 'keys': {'paint': ['deleted-task', 'task'], 'plumber': ['other']}}
+
+
+def test_the_merged_conversation_cannot_be_deleted_before_its_sources_are_ready_to_go(world, monkeypatch):
+    for cid, offset in (('a', 0), ('b', 100)):
+        world.ordinary(cid, (offset, 10, 1))
+    world.seed()
+    seal, tried = review_overlay_merge.transfer, []
+
+    def delete_target_first(uid, sources, target, **kwargs):
+        for write in (conversation_tombstones.record_deletion, conversation_tombstones.accept_deletion):
+            with pytest.raises(
+                conversation_tombstones.ConversationDeleteTargetChanged
+            ):  # The app gets 409 and retries.
+                write(uid, target, expected_exists=True)
+            tried.append(target)
+        return seal(uid, sources, target, **kwargs)
+
+    monkeypatch.setattr(review_overlay_merge, 'transfer', delete_target_first)
+    target = world.merge('a', 'b')
+    assert tried == [target, target]
+    conversation_tombstones.record_deletion(world.uid, target, expected_exists=True)
+    assert conversation_tombstones.is_deleted(world.uid, target)

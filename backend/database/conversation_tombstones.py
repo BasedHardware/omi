@@ -159,6 +159,7 @@ def accept_deletion(
                 'sync_merged_into',
                 'status',
                 'merge_job_id',
+                'merge_target_job_id',
                 'transcript_corrections_moved_to',
                 GO_SESSION_BINDING,
             ],

@@ -27,7 +27,7 @@ from google.api_core import exceptions as google_exceptions
 
 import database.conversations as conversations_db
 from database.record_audio import fence_record_audio_removal
-from database import conversation_tombstones, conversations_v3_backfill_runs
+from database import conversation_merge_jobs, conversation_tombstones, conversations_v3_backfill_runs
 from database.conversation_merge_policy import source_has_merge_receipt
 from database._client import db as firestore_db
 from database.go_conversation_purge import REDIRECT_RULE_FIELDS, keeps_redirect, merged_cloud_sync
@@ -459,6 +459,8 @@ def perform_merge_async(
         merged_stub = omit_null_processing_state(new_conversation.model_dump())
         if placement_run:
             merged_stub[PLACEMENT_RUN_FIELD] = placement_run
+        if merge_job_id:
+            merged_stub[conversation_merge_jobs.TARGET_JOB] = merge_job_id
         lifecycle_service.create_processing_conversation(uid, merged_stub)
 
         # Build the conversation-level playback artifact for the merged conversation.
