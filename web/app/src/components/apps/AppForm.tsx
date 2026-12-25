@@ -467,6 +467,8 @@ export function AppForm({ mode, app }: AppFormProps) {
         category,
         capabilities: selectedCapabilities,
         private: isPrivate,
+        // Sent when off too: the server keeps any field that is missing.
+        is_paid: isPaid,
       };
 
       if (hasChat) {
@@ -500,7 +502,6 @@ export function AppForm({ mode, app }: AppFormProps) {
         data.source_code_url = sourceCodeUrl.trim();
       }
       if (isPaid) {
-        data.is_paid = true;
         data.price = parseFloat(price);
         data.payment_plan = paymentPlan;
       }
