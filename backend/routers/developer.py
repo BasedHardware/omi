@@ -2587,15 +2587,9 @@ def _hand_off_from_segments(uid: str, upload: _FromSegmentsUpload, *, client_kin
 
 
 def _send_uploaded_transcript(uid: str, upload: _FromSegmentsUpload, client_kind: str) -> None:
-    """Desktop on-device recordings never stream, so the realtime webhook and apps get the stored upload."""
+    """On-device Mac recordings never stream, so the realtime webhook and apps get the stored upload."""
     if upload.conversation is not None:
-        dispatch_uploaded_transcript(
-            uid,
-            upload.conversation,
-            upload.request.client_session_id,
-            client_kind,
-            conversations_db.get_conversation,
-        )
+        dispatch_uploaded_transcript(uid, upload.conversation, upload.request.client_session_id, client_kind)
 
 
 async def _await_from_segments(

@@ -394,6 +394,8 @@ def sinks(monkeypatch):
 
 
 MAC = {'X-App-Platform': 'macos'}
+WINDOWS = {'X-App-Platform': 'windows'}
+ON_DEVICE = 'macos-local-7-1767225600000'
 
 
 def _recent(**overrides):
@@ -401,36 +403,35 @@ def _recent(**overrides):
 
 
 @pytest.mark.parametrize('inline', [False, True], ids=['durable', 'inline'])
-def test_a_desktop_recording_reaches_the_realtime_webhook_and_apps_once(store, client, sinks, request, inline):
+def test_an_on_device_mac_recording_reaches_the_realtime_webhook_and_apps_once(store, client, sinks, request, inline):
     if inline:
         request.getfixturevalue('byok')
     developer.process_conversation.side_effect = lambda _uid, _language, conversation, **_kwargs: conversation
-    body = _recent()
+    body = _recent(client_session_id=ON_DEVICE)
 
     for _ in range(3):  # the app resends the same upload until it reads the finished conversation
         client.post(PATH, json=body, headers=MAC)
+        [conversation_id] = store.rows
+        store.rows[conversation_id]['status'] = ConversationStatus.completed
 
-    [conversation_id] = store.rows
     assert sinks.webhook == [('uid1', ['hello world'])]
     assert sinks.app == [('uid1', ['hello world'], conversation_id)]
 
 
-def test_a_cloud_session_the_socket_already_delivered_is_not_sent_again(store, client, sinks):
-    """Its lines are uploaded when reconciliation gives up. The live row has the client's own session id."""
-    store.rows['session-1'] = {'id': 'session-1', 'status': ConversationStatus.completed}
-
-    client.post(PATH, json=_recent(), headers=MAC)
-
-    assert len(store.rows) == 2
-    assert sinks.webhook == sinks.app == []
+SESSION = '6f0f4f0e-0000-4000-8000-000000000001'
 
 
 @pytest.mark.parametrize(
     ('body', 'headers'),
-    [(_body(), MAC), (_recent(), {'X-App-Platform': 'ios'})],
-    ids=['recorded long ago', 'phone upload'],
+    [
+        (_recent(client_session_id=f'local-{SESSION}'), WINDOWS),
+        (_recent(client_session_id=SESSION), MAC),
+        (_recent(), {'X-App-Platform': 'ios'}),
+        (_body(client_session_id=ON_DEVICE), MAC),
+    ],
+    ids=['Windows, maybe a rescued live session', 'Mac cloud session', 'phone', 'recorded long ago'],
 )
-def test_old_and_phone_uploads_are_not_sent_as_realtime_speech(store, client, sinks, body, headers):
+def test_an_upload_a_live_socket_may_have_delivered_is_not_sent(store, client, sinks, body, headers):
     client.post(PATH, json=body, headers=headers)
 
     assert len(store.rows) == 1
