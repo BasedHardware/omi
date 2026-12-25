@@ -5,8 +5,6 @@ The planners only read. A delete commits their writes together with the card's t
 
 from typing import Any
 
-from google.cloud import firestore
-
 # A deleted interval whose cut still waits for the erasure. Only the vendor send check reads it.
 SEND_BLOCKED = 'send_blocked_spans'
 
@@ -90,8 +88,10 @@ def _block_patch(recording, conversation_id, row):
     for spans in (recording.get(SEND_BLOCKED) or [], recording.get('deleted_spans') or []):
         if any(s.get('conversation_id') == conversation_id for s in spans):
             return {}
+    from google.cloud.firestore import ArrayUnion
+
     spans = _own_intervals(recording, conversation_id, row)
-    return {SEND_BLOCKED: firestore.ArrayUnion(spans)} if spans else {}
+    return {SEND_BLOCKED: ArrayUnion(spans)} if spans else {}
 
 
 def _recordings_of(client, uid, row):
