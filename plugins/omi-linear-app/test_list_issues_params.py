@@ -149,13 +149,16 @@ class ListIssuesParamsTests(unittest.TestCase):
         query, variables = calls[0]
         self.assertNotIn('filter', query)
         self.assertEqual(variables, {'first': 5})
-        # list_my_issues always filters on the viewer but only ever adds
-        # whitelisted state-type constants, never raw status text.
+        # list_my_issues always filters on the viewer; status text only ever
+        # travels as a variable, never inside the query.
         response, calls, _ = self.run_handler('tool_list_my_issues', {'status': 'done" } } { x'})
         self.assertIsNone(response.error)
         query, variables = calls[0]
         self.assertNotIn('done"', query)
-        self.assertEqual(variables['filter'], {'assignee': {'isMe': {'eq': True}}})
+        self.assertEqual(variables['filter'], {
+            'assignee': {'isMe': {'eq': True}},
+            'state': {'name': {'eqIgnoreCase': 'done" } } { x'}},
+        })
 
     def test_status_and_team_normalization(self):
         # Mapped status merges a structured state filter.
@@ -166,11 +169,16 @@ class ListIssuesParamsTests(unittest.TestCase):
             'assignee': {'isMe': {'eq': True}},
             'state': {'type': {'eq': 'started'}},
         })
-        # Non-string status must not crash the filter builder.
-        response, calls, _ = self.run_handler('tool_list_my_issues', {'status': 5})
-        self.assertIsNone(response.error)
-        _, variables = calls[0]
-        self.assertEqual(variables['filter'], {'assignee': {'isMe': {'eq': True}}})
+        # Any other status is matched by name instead of being dropped.
+        # A non-string status must not crash the filter builder.
+        for status, name in ((' in review ', 'in review'), (5, '5')):
+            response, calls, _ = self.run_handler('tool_list_my_issues', {'status': status})
+            self.assertIsNone(response.error)
+            _, variables = calls[0]
+            self.assertEqual(variables['filter'], {
+                'assignee': {'isMe': {'eq': True}},
+                'state': {'name': {'eqIgnoreCase': name}},
+            })
         # Team keys are trimmed and uppercased before becoming filter data.
         response, calls, _ = self.run_handler('tool_list_recent_issues', {'team': '  omi  '})
         self.assertIsNone(response.error)

@@ -767,17 +767,12 @@ async def tool_list_my_issues(request: Request):
         # Build filter as a structured variables object, never interpolated text
         filter_obj: Dict[str, Any] = {"assignee": {"isMe": {"eq": True}}}
         if status_filter:
-            status_lower = str(status_filter).lower()
-            state_types = {
-                "backlog": "backlog",
-                "todo": "unstarted",
-                "in progress": "started",
-                "done": "completed",
-                "cancelled": "canceled",
-            }
-            state_type = state_types.get(status_lower)
+            status_name = str(status_filter).strip()
+            state_type = STATE_TYPE_ALIASES.get(status_name.lower())
             if state_type:
                 filter_obj["state"] = {"type": {"eq": state_type}}
+            else:
+                filter_obj["state"] = {"name": {"eqIgnoreCase": status_name}}
         
         query = """
         query($first: Int!, $filter: IssueFilter) {
@@ -1338,7 +1333,7 @@ async def get_omi_tools_manifest():
                         },
                         "status": {
                             "type": "string",
-                            "description": "Filter by status: 'backlog', 'todo', 'in progress', 'done', 'cancelled'"
+                            "description": "Filter by status: 'backlog', 'todo', 'in progress', 'done', 'cancelled', or the name of a status in the workspace, such as 'In Review'"
                         }
                     },
                     "required": []
