@@ -222,9 +222,14 @@ class CancelTrialOfferBody extends StatelessWidget {
   static const _gradient = LinearGradient(
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
-    colors: [Color(0xFF4A97D6), Color(0xFF3A84CB), Color(0xFF2B70B8)],
+    colors: [
+      Color(0xFF4A97D6), // omi-ux-allow: color-literal -- offer banner blue
+      Color(0xFF3A84CB), // omi-ux-allow: color-literal -- offer banner blue
+      Color(0xFF2B70B8), // omi-ux-allow: color-literal -- offer banner blue
+    ],
   );
-  static const _onGradient = Color(0xFFFFFFFF);
+  static const _onGradient = Color(0xFFFFFFFF); // omi-ux-allow: color-literal -- text on the banner, both themes
+  static const _badgeText = Color(0xFF2563A8); // omi-ux-allow: color-literal -- offer banner blue on white
 
   static String title(BuildContext context, CancelFlowTestOffer offer) =>
       offer.kind == CancelFlowTestOffer.trialTo30 ? context.l10n.cancelTrialTitle30 : context.l10n.cancelTrialTitle45;
@@ -255,7 +260,7 @@ class CancelTrialOfferBody extends StatelessWidget {
                   child: Text(
                     l10n.cancelTrialBadge,
                     textAlign: TextAlign.center,
-                    style: OmiType.footnote.copyWith(color: const Color(0xFF2563A8), fontWeight: FontWeight.w700),
+                    style: OmiType.footnote.copyWith(color: _badgeText, fontWeight: FontWeight.w700),
                   ),
                 ),
                 const SizedBox(height: OmiSpacing.md),
@@ -276,7 +281,7 @@ class CancelTrialOfferBody extends StatelessWidget {
                       textAlign: TextAlign.center,
                       style: OmiType.title1.copyWith(
                         color: _onGradient,
-                        fontSize: 64,
+                        fontSize: 64, // omi-ux-allow: font-size-literal -- the offer's one display number
                         height: 1.1,
                         fontWeight: FontWeight.w800,
                       ),
