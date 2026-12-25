@@ -54,9 +54,10 @@ def normalized_text(text: Any) -> str:
 
 
 def long_enough_to_compare(normalized: str) -> bool:
-    """Whether a normalized text has MEMORY_MIN_TOKENS words. Two characters of an unspaced script count as one."""
+    """Whether a normalized text has MEMORY_MIN_TOKENS words, by its spaces or with two unspaced characters as one."""
     unspaced = len(UNSPACED_CHARACTER.findall(normalized))
-    return len(UNSPACED_CHARACTER.sub(' ', normalized).split()) + unspaced // 2 >= MEMORY_MIN_TOKENS
+    words = len(UNSPACED_CHARACTER.sub(' ', normalized).split()) + unspaced // 2
+    return max(words, len(normalized.split())) >= MEMORY_MIN_TOKENS
 
 
 def authorized_owner_segments(segments: Iterable[Any]) -> list[Any]:
