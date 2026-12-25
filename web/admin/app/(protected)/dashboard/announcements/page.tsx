@@ -75,6 +75,11 @@ import { ImageUpload } from "@/components/ui/image-upload";
 import { useAuthFetch } from "@/hooks/useAuthToken";
 import { uploadImage } from "@/lib/utils/upload";
 
+/** A stored time as the local value a datetime-local input expects. */
+function toLocalInputValue(iso?: string): string {
+  return iso ? format(new Date(iso), "yyyy-MM-dd'T'HH:mm") : "";
+}
+
 const Spinner = () => (
   <div className="mx-auto my-8 h-8 w-8 animate-spin rounded-full border-b-2 border-primary" />
 );
@@ -422,10 +427,8 @@ function AnnouncementFormDialog({
       // Populate display fields
       const display = editingAnnouncement.display;
       setPriority(display?.priority || 0);
-      setStartAt(display?.start_at ? display.start_at.slice(0, 16) : "");
-      setDisplayExpiresAt(
-        display?.expires_at ? display.expires_at.slice(0, 16) : ""
-      );
+      setStartAt(toLocalInputValue(display?.start_at));
+      setDisplayExpiresAt(toLocalInputValue(display?.expires_at));
       setDismissible(display?.dismissible !== false);
       setShowOnce(display?.show_once !== false);
 
@@ -549,7 +552,9 @@ function AnnouncementFormDialog({
         };
       }
 
-      // Build targeting object if any targeting fields are set
+      // Build targeting object if any targeting fields are set. An edit also
+      // sends it when the announcement already has one, so a cleared field is
+      // cleared on the server too.
       const testUidsArray = testUids
         ? testUids
             .split(",")
@@ -563,7 +568,8 @@ function AnnouncementFormDialog({
         firmwareVersionMax ||
         platforms.length > 0 ||
         trigger !== "version_upgrade" ||
-        testUidsArray.length > 0;
+        testUidsArray.length > 0 ||
+        !!editingAnnouncement?.targeting;
 
       const targeting: AnnouncementTargeting | undefined = hasTargeting
         ? {
@@ -589,7 +595,8 @@ function AnnouncementFormDialog({
         startAt ||
         displayExpiresAt ||
         !dismissible ||
-        !showOnce;
+        !showOnce ||
+        !!editingAnnouncement?.display;
 
       const display: AnnouncementDisplay | undefined = hasDisplay
         ? {
@@ -615,6 +622,8 @@ function AnnouncementFormDialog({
         : undefined;
       const legacyExpiresAt = displayExpiresAt
         ? new Date(displayExpiresAt).toISOString()
+        : editingAnnouncement?.display
+        ? null
         : undefined;
 
       const data: CreateAnnouncementData = {

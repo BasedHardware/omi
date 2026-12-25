@@ -85,7 +85,7 @@ export interface CreateAnnouncementData {
   app_version?: string;
   firmware_version?: string;
   device_models?: string[];
-  expires_at?: string;
+  expires_at?: string | null; // null clears the stored date
   // New optional targeting and display fields
   targeting?: AnnouncementTargeting;
   display?: AnnouncementDisplay;
@@ -98,7 +98,7 @@ export interface UpdateAnnouncementData {
   app_version?: string;
   firmware_version?: string;
   device_models?: string[];
-  expires_at?: string;
+  expires_at?: string | null; // null clears the stored date
   // New optional targeting and display fields
   targeting?: AnnouncementTargeting;
   display?: AnnouncementDisplay;
