@@ -1090,7 +1090,12 @@ struct LocalMcpDetailSheet: View {
           Spacer()
           Button {
             if confirmingDelete {
-              LocalMcpStore.removeServer(name: server.name)
+              do {
+                try LocalMcpStore.removeServer(name: server.name)
+              } catch {
+                errorText = error.localizedDescription
+                return
+              }
               Task {
                 await appProvider.fetchUserExtensions()
                 onDismiss()
