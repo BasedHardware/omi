@@ -25,7 +25,7 @@ from database.batch_pipeline_privacy import (
     privacy_owner_key,
 )
 from database.batch_pipeline_shadow_hook import mirror_refresh, purge_owner as purge_jobstore_owner
-from database.batch_pipeline_staging import artifact_id
+from database.batch_pipeline_staging import INTAKE_ORIGINALS_LINKED, artifact_id
 from database.batch_pipeline_allowance_hold import STATE as ALLOWANCE_HELD
 from database.batch_pipeline_detach import detach_job as _detach_job
 
@@ -127,8 +127,6 @@ INTAKE_SEGMENT_JSON_MAP = 'frame_outcome_runs_v1'  # JSON {segment_id: runs} (fr
 INTAKE_SEGMENT_ALIGNED = 'record_ranges'  # [{start, end}] in segment_ids order (record/live intakes)
 # The conversations that an upload's purged units went to and that still need its files (utils.batch_pipeline.upload_originals).
 INTAKE_ORIGINALS_USED_BY = 'originals_also_used_by'
-# Set when the upload is finished and the labels of its files name every conversation. A row from before has none.
-INTAKE_ORIGINALS_LINKED = 'originals_linked'
 INTAKE_RECORD_WAL_KINDS = frozenset({'record_wal_file', 'record_wal_reservation'})
 
 

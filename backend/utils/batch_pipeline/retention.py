@@ -32,7 +32,6 @@ from config.record_wal_storage import canonical_archive_buckets
 from database import rpc_deadline
 from database import batch_pipeline_privacy_queries as queries
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed, privacy_owner_key
-from database.batch_pipeline_purge import INTAKE_ORIGINALS_LINKED
 from database.batch_privacy_attempt import current_attempt
 from database import privacy_check_metrics
 from database.batch_pipeline_leader import LeaseGuard, LeaseLost
@@ -40,6 +39,7 @@ from database.batch_pipeline_shadow_hook import mirror_refresh
 from database import guarded_scan
 from database.guarded_scan import MAX_ERROR_LINES_PER_PASS, GuardedScan, ScanPass, legacy
 from database.batch_pipeline_staging import (
+    INTAKE_ORIGINALS_LINKED,
     observe_reservation,
     RESULT_RESERVATION_OUTCOMES,
     RESULT_RESERVATION_READS,

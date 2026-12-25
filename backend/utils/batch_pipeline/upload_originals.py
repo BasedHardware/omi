@@ -24,6 +24,7 @@ from database import (
     conversation_tombstones,
     session_audio_purge_jobs,
 )
+from database.batch_pipeline_staging import INTAKE_ORIGINALS_LINKED
 from utils.other import storage
 
 logger = logging.getLogger(__name__)
@@ -135,7 +136,7 @@ def link_before_purge(
     ``units``: the ``unit_use`` of units whose rows this purge has removed already.
     """
     paths = intake.get('raw_capture_paths')
-    if not paths or intake.get(batch_pipeline_purge.INTAKE_ORIGINALS_LINKED):
+    if not paths or intake.get(INTAKE_ORIGINALS_LINKED):
         return
     uses = [
         (units or {}).get(segment_id) or _unit_use(client, namespace, segment_id, deleted)
