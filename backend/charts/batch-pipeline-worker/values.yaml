@@ -4,6 +4,8 @@ enabled: false
 # Keep the first-week lane off on chart workloads until its activation gates pass.
 firstWeekSummaryGuaranteeEnabled: false
 audioDerivedBucket: ""
+# Archive that retained-audio references and record repair read. Every deployed stage names it explicitly.
+privateCloudSyncBucket: ""
 # GPU spend admission (POST /v2/batch-pipeline/authorize-compute) only, with the OIDC audience equal
 # to this URL; empty keeps it on worker.apiUrl. Every other worker RPC stays on worker.apiUrl
 # (SCA-5987 Track 1A). Top level so .github/scripts/worker_env_primary.py can revert it under CAS.
