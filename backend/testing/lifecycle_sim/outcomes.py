@@ -97,6 +97,8 @@ def _speakers(journey, cards) -> list[str]:
             said = said_on({'transcript_segments': [segment]})
             if not segment.get('speaker') and not segment.get('speaker_identity_status'):
                 found.append(f'no speaker result: {_spans(said)}')
+            if journey.named & set(said) and not segment.get('is_user'):
+                found.append(f'the name the person gave is gone: {_spans(journey.named & set(said))}')
             if len({voices.get(second) for second in said}) > 1:
                 found.append(f'two voices under one speaker: {_spans(said)}')
     return found

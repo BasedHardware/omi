@@ -326,16 +326,18 @@ def _conversation(uid, conversation_id):
     return users.document(uid).collection('conversations').document(conversation_id)
 
 
-def caption_live(uid: str, conversation_id: str, recording: dict, end: int, misheard: bool = False) -> bool:
+def caption_live(
+    uid: str, conversation_id: str, recording: dict, end: int, misheard: bool = False, missing: tuple | None = None
+) -> bool:
     """The listen socket's write of the live words so far, one line per speaker turn.
 
-    ``misheard``: the live recognizer gets every fifth word wrong, as another model than the batch one does.
+    ``missing``: seconds that never reached the server. ``misheard``: the live recognizer gets every fifth word wrong, as another model than the batch one does.
     """
     said = recordings.Recording(**{**recording, 'voices': tuple(recording['voices'])})
     lines: list[dict] = []
     for second in range(end):
         voice = said.voices[second]
-        if not voice:
+        if not voice or missing and missing[0] <= second < missing[1]:
             continue
         text = 'um' if misheard and second % 5 == 0 else recordings.spoken(said.number, second, voice)
         if lines and lines[-1]['speaker_id'] == voice - 1 and lines[-1]['end'] == second:
@@ -407,6 +409,11 @@ def upload_status(uid: str, job_id: str) -> tuple:
 
 def delete(uid: str, conversation_id: str) -> tuple:
     return _request('DELETE', f'/v1/conversations/{conversation_id}', uid)
+
+
+def name_speaker(uid: str, conversation_id: str, segment_id: str) -> tuple:
+    said_by_owner = {'segment_ids': [segment_id], 'assign_type': 'is_user', 'value': 'true'}
+    return _request('PATCH', f'/v1/conversations/{conversation_id}/segments/assign-bulk', uid, json=said_by_owner)
 
 
 def set_storage(uid: str, allowed: bool) -> tuple:

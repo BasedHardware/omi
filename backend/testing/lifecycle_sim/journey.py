@@ -33,9 +33,10 @@ class Plan:
     engine: str | None = None  # 'go' or 'python'
     kinds: tuple[str, ...] | None = None  # 'live', 'batch' or 'upload', one per recording
     trouble: float | None = None  # how often a step is broken
-    # 'delete', 'storage_off', 'garbage', 'bad', 'big', 'late', 'copy', 'switch', or 'misheard', which is never drawn
+    # 'delete', 'storage_off', 'garbage', 'bad', 'big', 'late', 'copy', 'switch', 'named', or 'misheard' (never drawn)
     extras: tuple[str, ...] | None = None
     known: bool | None = None  # whether Go Batch already serves this person
+    late_piece: int | None = None  # which half minute the phone brings late: 0 is the first
     quiet_last: bool = False  # let every other recording finish before the late words arrive
     only: tuple[str, ...] = ()  # break only these steps
     open: str = ''  # a bug nobody has fixed yet: how the one problem this journey must show begins
@@ -77,6 +78,7 @@ class Journey:
                     'late': 0.35,
                     'copy': 0.25,
                     'switch': 0.15,
+                    'named': 0.2,
                 }.items()
                 if rng.random() < odds
             )
@@ -85,6 +87,7 @@ class Journey:
         self.writes: Counter = Counter()  # how many writes each step usually makes, to aim faults
         self.surprises: list[str] = []
         self.deleted: set[tuple[int, int]] = set()
+        self.named: set[tuple[int, int]] = set()
         self.storage_off = False
         self.parts = self._people(plan.kinds or tuple(rng.choices(('live', 'batch', 'upload'), k=rng.randint(1, 3))))
         self.once: list = []
@@ -96,6 +99,8 @@ class Journey:
             self.once.append(self.send_garbage)
         if 'switch' in extras:
             self.once.append(self.switch_engine)
+        if 'named' in extras:
+            self.once.append(self.name_speaker)
 
     def describe(self) -> str:
         parts = ' '.join(f'{part.kind}:{len(part.said.voices)}s' for part in self.parts)
@@ -134,9 +139,12 @@ class Journey:
             return part
         part.todo = [(self.start,)]
         pieces = [(at, min(at + PIECE, length)) for at in range(0, length, PIECE)]
-        missing = pieces.pop() if 'late' in self.extras and len(pieces) > 1 else None
+        missing = None
+        if 'late' in self.extras and len(pieces) > 1:
+            index = self.rng.randrange(len(pieces)) if self.plan.late_piece is None else self.plan.late_piece
+            missing = pieces.pop(index)
         for start, end in pieces:
-            part.todo += [(self.save, start, end)] + ([(self.caption, end)] if kind == 'live' else [])
+            part.todo += [(self.save, start, end)] + ([(self.caption, end, missing)] if kind == 'live' else [])
         part.todo += [(self.end,), (self.close,)]
         if missing:
             part.todo += [(self.quiet,)] * self.plan.quiet_last + [(self.upload, *missing)]
@@ -204,9 +212,11 @@ class Journey:
             part.tokens.clear()  # that pusher is gone; the socket replays the same audio to a new one
         return ok
 
-    def caption(self, part: Part, end: int) -> bool:
+    def caption(self, part: Part, end: int, missing=None) -> bool:
         misheard = 'misheard' in self.extras
-        ok, _ = self.step('listen', 'caption_live', self.uid, part.conversation, asdict(part.said), end, misheard)
+        ok, _ = self.step(
+            'listen', 'caption_live', self.uid, part.conversation, asdict(part.said), end, misheard, missing
+        )
         part.captioned = end if ok else part.captioned
         return ok
 
@@ -271,6 +281,23 @@ class Journey:
             self.deleted |= said
             self.note('deleted', target, len(said), answer)
             return True
+        return ok and answer[0] < 500
+
+    def name_speaker(self) -> bool:
+        """The person says who spoke one line of a card."""
+        ok, seen = self.step('home', 'look', self.uid, calm=True)
+        lines = [
+            (card['card']['id'], line)
+            for card in (seen['cards'] if ok else [])
+            if card['status'] == 200
+            for line in card['card']['transcript_segments']
+        ]
+        if not lines:
+            return False
+        card, line = self.rng.choice(lines)
+        ok, answer = self.step('home', 'name_speaker', self.uid, card, line['id'])
+        if ok and answer[0] == 200:
+            self.named = set(outcomes.said_on({'transcript_segments': [line]}))
         return ok and answer[0] < 500
 
     def turn_storage_off(self) -> bool:
