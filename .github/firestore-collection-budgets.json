@@ -1099,10 +1099,10 @@
       "collection_pattern": "batch_pipeline_*",
       "owner": "backend/listen",
       "unit": "upload whose held copy a purge or the slow rotation is about to release",
-      "reads_per_unit_budget": 256,
+      "reads_per_unit_budget": 512,
       "reads_per_day_budget": 300000,
       "basis": "planning-bound",
-      "source": "Bounded by the parts of one upload, at most 128, in jobs and results. A purge reads them only for an upload with a waiting hold: the busiest hour had 1,641 deletes, and most of their owners hold no copy. The slow rotation reads the results once per finished hand-off, about 6,600 a day, right before it erases the copy.",
+      "source": "Bounded by the parts of one upload, at most 128, in jobs and results, each read twice in the worst case. A purge reads them only for an upload with a waiting hold, or of the backfill lane, whose hold may not name it yet: the busiest hour had 1,641 deletes, and most of their owners hold no copy. The slow rotation reads the results once per finished hand-off, about 6,600 a day, right before it erases the copy.",
       "retention": "Adds no rows. The namespace store and its purge own these collections.",
       "reviewed": "2026-12-25"
     },

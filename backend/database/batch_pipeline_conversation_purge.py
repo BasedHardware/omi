@@ -310,6 +310,7 @@ def purge_conversations(
                     snapshot.reference,
                     segments,
                     members,
+                    lane=data.get('lane'),
                     fence=authority.fence,
                     in_transaction=lambda body: _in_transaction(client, body),
                 )

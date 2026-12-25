@@ -627,10 +627,12 @@ async def finish_handoff(
         else:
             if not await run_blocking(db_executor, cap_hold_admission.handoff_projected, uid, job_id):
                 return False
-            # A deleted part can owe words after the rest is done. Its delete marks the row before the upload loses it.
+            # A deleted part can owe words after the rest is done. Its delete marks the row before the upload loses the
+            # part, so the upload is read first.
+            dropped = await run_blocking(db_executor, _dropped_words_owed, uid, job_id)
             current = {**current, **((await run_blocking(db_executor, snapshot.reference.get)).to_dict() or {})}
             marked = current.get(held_copy_deletions.KEPT) in held_copy_deletions.OWED_WORDS
-            owes_words = marked or await run_blocking(db_executor, _dropped_words_owed, uid, job_id)
+            owes_words = dropped or marked
     except Exception as error:
         logger.warning('event=cap_hold_handoff outcome=status_deferred exception_type=%s', type(error).__name__)
         if after_delete:

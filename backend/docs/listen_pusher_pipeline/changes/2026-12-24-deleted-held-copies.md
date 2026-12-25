@@ -26,20 +26,29 @@ which marks the copy before it erases a part that a living conversation still ne
 part, and with it the names, the copy stays, as `unknown` or `shared`. When a manual merge or a data-protection purge
 erases a whole upload record, its copy stays without a reason.
 
+Held audio is admitted first, and its hold names the upload a moment later. A purge in between finds no hold to mark.
+So whenever a deleted part still owes words to a living conversation, the purge also writes the reason on the upload
+record (`batch_pipeline_*_intakes.held_copy_kept`), in the commit that finds it and before the upload loses the part.
+Every later release reads it there. A missing upload record releases nothing. An older worker ignores the field.
+
 Projection can reach a part after its tombstone is written. It drops the words and can finish the upload, so a finished
 upload does not prove that every part has its words. A part whose words were dropped counts as one without words. The
 slow rotation checks this too, because it can come before the purge, and the Go merge worker purges no Python rows. It
-writes no reason there. It asks again on each round, and the copy goes once the living conversation is deleted.
+writes no reason there. It reads the upload before the hold, because a purge marks the hold before the upload loses the
+part, and a release refuses if the hold was marked meanwhile. It asks again on each round, and the copy goes once the living conversation is deleted.
 
 Deleting the last card of a v3 recording purges the recording itself. That purge used to skip the batch records unless
 the recording had custody, so an upload still waiting for its words kept its copy. `claim_audio_purge` now owes the
-batch purge for every owner with a copy behind an unfinished upload.
+batch purge for every owner with a copy behind an unfinished upload, whether or not that upload names the recording. So
+such an owner's other recordings wait for one batch purge too, about 80 reads for an owner with one upload and more
+with every batch row the owner has. Asking first which uploads name the recording would need all their parts inside
+the claim's transaction.
 
 Copies that no delete touched keep their place in the slow rotation. Every erase rechecks the legal hold and takes the
 background gate from [the earlier change](2026-12-24-background-erase-gate.md), so live audio stays open.
 
-Only conversations deleted since `HELD_COPY_DELETIONS_SINCE` (default 2026-12-27) lose their copy. The date must be
-later than the end of this rollout. Older ones, and those with no readable deletion date, stay and are counted, as
+Only conversations deleted since `HELD_COPY_DELETIONS_SINCE` (default 2026-12-30) lose their copy. The date must be
+later than the end of this rollout: an older worker's deletion does not say who still needs the audio. Older ones, and those with no readable deletion date, stay and are counted, as
 `shared_before_cutoff` when another part of the upload needs the audio too. The limit looks at the conversations that
 the upload still names when its copy is released. A part that an earlier deletion took out of the upload no longer
 counts, whatever its date. The value `all` removes the limit. A copy without words

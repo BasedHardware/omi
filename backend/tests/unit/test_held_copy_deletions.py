@@ -14,7 +14,7 @@ from database import conversation_tombstones, held_copy_deletions
 from utils.observability import held_content
 from utils.sync import cap_hold_recovery
 
-LIMIT = datetime(2026, 12, 27, tzinfo=timezone.utc)
+LIMIT = datetime(2026, 12, 30, tzinfo=timezone.utc)
 
 
 @pytest.mark.parametrize(
@@ -23,8 +23,8 @@ LIMIT = datetime(2026, 12, 27, tzinfo=timezone.utc)
         (None, LIMIT),
         ('', LIMIT),
         ('soon', LIMIT),
-        ('2026-12-28T08:00:00Z', LIMIT + timedelta(hours=32)),
-        ('2026-12-28', LIMIT + timedelta(days=1)),
+        ('2026-12-31T08:00:00Z', LIMIT + timedelta(hours=32)),
+        ('2026-12-31', LIMIT + timedelta(days=1)),
         (' ALL ', None),
     ],
 )
@@ -168,6 +168,26 @@ def test_a_shared_copy_waits_for_the_words_of_the_other_part(monkeypatch, kept, 
     assert held_copy_deletions.reason_gone(owner, 'ns', row) is gone
 
 
+@pytest.mark.parametrize(
+    ('job', 'upload', 'gone'),
+    [
+        ({}, {}, True),
+        ({'recovery_state': 'recovered'}, {}, True),
+        ({'recovery_state': 'held'}, {}, False),
+        ({'recovery_state': 'requested'}, {}, False),
+        ({}, {'held_copy_kept': 'merged'}, False),
+        ({}, {'held_copy_kept': 'claimed'}, False),
+        ({}, {'held_copy_kept': 'unknown'}, False),
+    ],
+)
+def test_a_shared_copy_waits_for_a_recovery_and_for_what_the_upload_remembers(job, upload, gone):
+    intakes = {'bp_x': {'segment_ids': ['p'], **upload}}
+    words = {'projection': {'state': 'ready'}}
+    owner = Owner({}, {'ns_intakes': intakes, 'ns_results': {'p': words}, 'ns_jobs': {'p': job}})
+    row = {'batch_job_id': 'bp_x', 'held_copy_kept': 'shared'}
+    assert held_copy_deletions.reason_gone(owner, 'ns', row) is gone
+
+
 def test_a_tombstone_names_who_can_still_need_the_audio():
     claims = [{'conversation_id': name, 'start': 1, 'end': 2} for name in ('card-b', 'card-a', 'card-b')]
     row = {'sync_merged_into': 'joined', 'claims': [*claims, 'odd']}
@@ -233,7 +253,9 @@ def test_waiting_copies_are_marked_minus_cleared():
 )
 def test_the_slow_rotation_keeps_a_finished_copy_only_for_a_living_conversation(monkeypatch, reasons, kept):
     monkeypatch.setattr(held_copy_deletions, 'dropped_words', lambda *_a: reasons)
-    assert held_copy_deletions.owed_after_projection(Owner({}, {'ns_intakes': {'bp_x': {}}}), 'ns', 'u', 'bp_x') is kept
+    for upload, owed in (({}, kept), ({'held_copy_kept': 'merged'}, True)):
+        owner = Owner({}, {'ns_intakes': {'bp_x': upload}})
+        assert held_copy_deletions.owed_after_projection(owner, 'ns', 'u', 'bp_x') is owed
 
 
 class Copies:

@@ -41,9 +41,10 @@ from database import (
 )
 from config.conversation_purge_switches import HELD_COPIES_SINCE
 from database.batch_pipeline_privacy import privacy_owner_key
-from utils.batch_pipeline import go_session, owner_cancel
-from utils.batch_pipeline.cap_hold_admission import held_content_id
+from utils.batch_pipeline import cap_hold_admission, go_session, owner_cancel
+from utils.batch_pipeline.cap_hold_admission import HeldAdmission, held_content_id
 from utils.observability.held_content import COPY_KEPT
+from utils.other import storage
 from utils.sync import cap_hold, cap_hold_recovery, cap_hold_redrive, held_copy_deletion, owner_cancel_legacy
 
 NS = 'batch_pipeline_prod'
@@ -738,6 +739,274 @@ def transcribed_part_that_also_names_an_earlier_deletion(owner):
             (owner.assert_kept if why else owner.assert_erased)(path)
 
 
+def merged_and_deleted(owner, name):
+    """``donor-…`` lives on inside a conversation that the person kept. ``gone-…`` is deleted later."""
+    donor, gone = f'donor-{name}', f'gone-{name}'
+    owner.conversation(donor, deleted=True, sync_merged_into=f'joined-{name}')
+    owner.conversation(f'joined-{name}', sync_merged_from=[donor])
+    owner.conversation(gone)
+    return donor, gone
+
+
+def hand_over(owner, hold_id, job, units, between=lambda: None):
+    """The real recovery of one held copy. ``between`` runs after the admission and before the hold names the upload."""
+
+    async def admit(_uid, _snapshot, _row):
+        upload = owner.client.collection(f'{NS}_intakes').document(job).get()
+        if not upload.exists:
+            owner.python_upload(job, units)
+        between()
+        return HeldAdmission('already_admitted' if upload.exists else 'admitted', job)
+
+    async def lane(*_args):
+        return 'sync'
+
+    async def paced(*_args):
+        return True
+
+    with ExitStack() as stack:
+        stack.enter_context(patch.object(cap_hold_admission, 'admit_held', admit))
+        stack.enter_context(patch.object(cap_hold_admission, 'enabled_for', lambda *_a, **_k: True))
+        stack.enter_context(patch.object(cap_hold_recovery, '_selected_lane', lane))
+        stack.enter_context(patch.object(cap_hold_recovery, '_new_dispatch_allowed', lambda *_a: True))
+        stack.enter_context(patch.object(cap_hold_recovery, '_handoff_paced', paced))
+        snapshot = owner.user.collection('stt_cap_holds').document(hold_id).get()
+        assert asyncio.run(cap_hold_recovery.recover_selected(owner.uid, snapshot))
+    row = snapshot.reference.get().to_dict() or {}
+    assert (row['state'], row['batch_job_id']) == ('batch_admitted', job), row
+
+
+def manual_merge(owner, conversation_id):
+    """What a manual merge does with a row that was merged into its source: it purges it there and then."""
+    conversation_tombstones.record_deletion(owner.uid, conversation_id)
+
+
+class Crash(Exception):
+    pass
+
+
+def crash(*_args, **_kwargs):
+    raise Crash()
+
+
+def upload_purged_before_its_hold_names_it(owner):
+    """The donor's purge can land before or after the hold names the upload. The copy stays in both orders."""
+    for purge in (Owner.delete, manual_merge):
+        for order in ('purge first', 'name first'):
+            name = f'{purge.__name__}-{order[:5].strip()}'
+            donor, gone = merged_and_deleted(owner, name)
+            path = owner.held(name, state='held')
+            erase = lambda: purge(owner, donor)  # noqa: B023,E731
+            if order == 'purge first':
+                hand_over(owner, name, f'bp_{name}', [donor, gone], erase)
+            else:
+                hand_over(owner, name, f'bp_{name}', [donor, gone])
+                erase()
+            upload = owner.client.collection(f'{NS}_intakes').document(f'bp_{name}').get().to_dict() or {}
+            assert upload['segment_ids'] == [f'bp_{name}-1'], (name, upload['segment_ids'])
+            owner.delete(gone)
+            owner.sweep(slow_pass_arrived=True)
+            owner.assert_kept(path)
+            assert owner.kept_reason(name) == 'merged', (name, owner.kept_reason(name))
+
+
+def recovery_that_dies_before_its_hold_names_the_upload(owner):
+    """The purge has landed, and the worker dies. The next one finds the upload and names it."""
+    for purge in (Owner.delete, manual_merge):
+        name = purge.__name__
+        donor, gone = merged_and_deleted(owner, name)
+        path = owner.held(name, state='held')
+
+        def purge_and_die():
+            purge(owner, donor)  # noqa: B023
+            raise Crash()
+
+        try:
+            hand_over(owner, name, f'bp_{name}', [donor, gone], purge_and_die)
+        except Crash:
+            pass
+        assert owner.states().count('held') == 1, owner.states()
+        owner.user.collection('stt_cap_holds').document(name).update({'next_attempt_at': 0})
+        hand_over(owner, name, f'bp_{name}', [donor, gone])
+        owner.delete(gone)
+        owner.sweep(slow_pass_arrived=True)
+        owner.assert_kept(path)
+        assert owner.kept_reason(name) == 'merged', (name, owner.kept_reason(name))
+
+
+def purge_that_dies_before_the_hold_names_the_upload(owner):
+    """The purge dies right before or right after the upload loses the part. Its next run finishes."""
+    trim, delete_job = conversation_purge._erase_intake_segments, inline_purge._delete_job
+
+    def after(step):
+        def run(*args, **kwargs):
+            step(*args, **kwargs)
+            raise Crash()
+
+        return run
+
+    for purge, module, step, dying in (
+        (Owner.delete, conversation_purge, '_erase_intake_segments', crash),
+        (Owner.delete, conversation_purge, '_erase_intake_segments', after(trim)),
+        (manual_merge, inline_purge, '_delete_job', crash),
+        (manual_merge, inline_purge, '_delete_job', after(delete_job)),
+    ):
+        name = f'{purge.__name__}-{"before" if dying is crash else "after"}'
+        donor, gone = merged_and_deleted(owner, name)
+        path = owner.held(name, state='held')
+
+        def purge_until_it_dies():
+            with patch.object(module, step, dying):  # noqa: B023
+                try:
+                    purge(owner, donor)  # noqa: B023
+                except Crash:
+                    return
+            raise AssertionError('the purge did not die')
+
+        hand_over(owner, name, f'bp_{name}', [donor, gone], purge_until_it_dies)
+        purge(owner, donor)
+        owner.delete(gone)
+        owner.sweep(slow_pass_arrived=True)
+        owner.assert_kept(path)
+
+
+def upload_purged_before_its_hold_names_it_completes_later(owner):
+    """The other part gets its words, so the slow rotation finds a finished upload and an unmarked hold."""
+    for purge in (Owner.delete, manual_merge):
+        name = purge.__name__
+        donor, other = merged_and_deleted(owner, name)
+        path = owner.held(name, state='held')
+        hand_over(owner, name, f'bp_{name}', [donor, other], lambda: purge(owner, donor))  # noqa: B023
+        owner.complete(f'bp_{name}', [other])
+        for _ in range(2):
+            owner.sweep(slow_pass_arrived=True)
+        owner.assert_kept(path)
+
+
+def upload_that_owes_nothing_purged_before_its_hold_names_it(owner):
+    """Control: both parts belong to deleted conversations, so the copy goes with the second."""
+    for purge in (Owner.delete, manual_merge):
+        name = purge.__name__
+        first, second = f'first-{name}', f'second-{name}'
+        owner.conversation(first)
+        owner.conversation(second)
+        path = owner.held(name, state='held')
+        hand_over(owner, name, f'bp_{name}', [first, second], lambda: purge(owner, first))  # noqa: B023
+        owner.delete(second)
+        owner.sweep(slow_pass_arrived=True)
+        owner.assert_erased(path)
+
+
+def slow_pass_with_an_old_row(owner):
+    """The rotation reads fifty rows and then works through them. A purge can mark one of them in between."""
+    owner.conversation('live')
+    for purge in (Owner.delete, manual_merge):
+        for moment in ('before', 'after'):
+            name = f'{purge.__name__}-{moment}'
+            donor, gone = merged_and_deleted(owner, name)
+            owner.python_upload(f'bp_{name}', [gone, donor, 'live'])
+            owner.transcribed(f'bp_{name}-2')
+            path = owner.held(name, job=f'bp_{name}')
+            owner.delete(gone)
+            row = owner.user.collection('stt_cap_holds').document(name).get()
+            assert row.to_dict()['held_copy_kept'] == 'shared', row.to_dict()
+            if moment == 'before':
+                purge(owner, donor)
+                asyncio.run(cap_hold_recovery.finish_handoff(owner.uid, row))
+            else:
+                parts_have_words = held_copy_deletions._have_words
+
+                def purged_meanwhile(tx, client, namespace, parts):
+                    if tx is None and len(parts) > 1:  # The rotation asks outside a transaction.
+                        purge(owner, donor)  # noqa: B023
+                        return parts_have_words(tx, client, namespace, [f'bp_{name}-2'])  # noqa: B023
+                    return parts_have_words(tx, client, namespace, parts)  # noqa: B023
+
+                with patch.object(held_copy_deletions, '_have_words', purged_meanwhile):
+                    asyncio.run(cap_hold_recovery.finish_handoff(owner.uid, row))
+            owner.assert_kept(path)
+            assert owner.kept_reason(name) == 'merged', (name, owner.kept_reason(name))
+
+
+def purge_between_the_two_reads_of_a_finished_upload(owner):
+    """Projection dropped the donor's words and finished the upload. The purge lands while the rotation looks at it."""
+    owner.known_to_batch()
+    dropped_words_owed = cap_hold_recovery._dropped_words_owed
+    for shared in (False, True):
+        for moment in ('before', 'after'):
+            name = f'{shared}-{moment}'
+            donor, other = merged_and_deleted(owner, name)
+            units = [donor, other] if shared else [donor]
+            owner.python_upload(f'bp_{name}', units, projected=True)
+            owner.transcribed(f'bp_{name}-0', **DROPPED)
+            if shared:
+                owner.transcribed(f'bp_{name}-1', conversation_id=other)
+            path = owner.held(name, job=f'bp_{name}')
+
+            def purged_meanwhile(uid, job):
+                if moment == 'before':  # noqa: B023
+                    owner.delete(donor)  # noqa: B023
+                owed = dropped_words_owed(uid, job)
+                if moment == 'after':  # noqa: B023
+                    owner.delete(donor)  # noqa: B023
+                return owed
+
+            with patch.object(cap_hold_recovery, '_dropped_words_owed', purged_meanwhile):
+                owner.sweep(slow_pass_arrived=True)
+            owner.assert_kept(path)
+            assert owner.kept_reason(name) == 'merged', (name, owner.kept_reason(name))
+
+
+def part_whose_result_names_a_living_conversation(owner):
+    """Only the result says where the words of this part belong. They could not be read, so the copy is needed."""
+    owner.known_to_batch()
+    owner.conversation('gone')
+    owner.conversation('live')
+    owner.python_upload('bp_one', ['gone'])
+    owner.transcribed('bp_one-0')
+    result = {'result': {'outcome': 'no_recoverable_speech'}}
+    owner.client.collection(f'{NS}_results').document('bp_one-0').update(result)
+    path = owner.held('h', job='bp_one')
+    owner.delete('gone')
+    owner.sweep(slow_pass_arrived=True)
+    owner.assert_kept(path)
+    assert owner.kept_reason() == 'shared', owner.kept_reason()
+
+
+def purge_that_lost_its_authority(owner):
+    """A purge stalls until its gate expires, and a legal hold is placed. Its late commit must change nothing."""
+    owner.conversation('live')
+    waiting_holds = held_copy_deletions._waiting
+    for units in (['gone'], ['gone', 'live']):
+        name = f'bp_{len(units)}'
+        gone = f'gone-{name}'
+        owner.conversation(gone)
+        owner.python_upload(name, [gone, *units[1:]])
+        if len(units) > 1:
+            owner.transcribed(f'{name}-1')
+        owner.held(name, job=name)
+        upload = owner.client.collection(f'{NS}_intakes').document(name)
+        hold = owner.user.collection('stt_cap_holds').document(name)
+        before = upload.get().to_dict(), hold.get().to_dict()
+
+        def stalled(client, uid, intake_id):
+            expire_erase_gate(owner)
+            legal_holds.place_legal_hold(owner.uid, issuer=ISSUER, active=True)
+            return waiting_holds(client, uid, intake_id)
+
+        with patch.object(held_copy_deletions, '_waiting', stalled):
+            try:
+                owner.delete(gone)
+            except AssertionError as error:
+                assert 'still owes work' in str(error), error
+            else:
+                raise AssertionError('the purge went on without its authority')
+        assert (upload.get().to_dict(), hold.get().to_dict()) == before, name
+        legal_holds.place_legal_hold(owner.uid, issuer=ISSUER, active=False)
+        owner.drain_purge()
+        assert (hold.get().to_dict() or {})['state'] == 'completed', name
+
+
 def merged_part_of_an_upload_that_completes_later(owner):
     """The rest of the upload gets its words. The usage is due, and the copy still owes the merged part its words."""
     owner.conversation('donor', deleted=True, sync_merged_into='joined')
@@ -820,7 +1089,8 @@ def shared_upload_whose_live_part_is_recovered(owner):
     path = shared_upload(owner, recovery='held')
     owner.assert_kept(path)
     assert owner.kept_reason() == 'shared', owner.kept_reason()
-    owner.client.collection(f'{NS}_jobs').document('bp_two-1').update({'recovery_state': firestore.DELETE_FIELD})
+    # A finished recovery leaves its mark on the job for good.
+    owner.client.collection(f'{NS}_jobs').document('bp_two-1').update({'recovery_state': 'recovered'})
     owner.sweep(slow_pass_arrived=True)
     owner.assert_erased(path)
 
@@ -1240,6 +1510,43 @@ def cancelled_upload_with_a_failed_erase(owner):
     owner.assert_erased(path)
 
 
+def legal_hold_stops_the_archives_of_a_cancelled_upload(owner):
+    """The hold is placed after the pass began, when the cancelled upload's originals are being listed."""
+    ledger = owner.user.collection('sync_content_ledger').document('content')
+    ledger.set({'job_id': 'legacy-1', 'status': 'held', 'dispatch_protocol': 'stt_cap_hold_v1', 'cap_hold_ids': ['h']})
+    owner.held('h', state='held')
+    original = f'raw-sync/{owner.uid}/original.wav'
+    stored = {original}
+
+    def listed(prefix, versions):
+        legal_holds.place_legal_hold(owner.uid, issuer=ISSUER, active=held)
+        blob = SimpleNamespace(name=original, generation=1, metageneration=1, metadata={'sync_job_id': 'legacy-1'})
+        blob.delete = lambda **_kwargs: stored.discard(original)
+        return [blob for name in stored if name.startswith(prefix)]
+
+    held = True
+    archives = SimpleNamespace(bucket=lambda _name: SimpleNamespace(list_blobs=listed))
+    with patch.object(storage, '_get_storage_client', lambda: archives):
+        result = owner_cancel.cancel_owner_upload(
+            owner.uid,
+            'legacy-1',
+            store=None,
+            eraser=SimpleNamespace(erase_hold=crash),
+            legacy=owner_cancel_legacy.FirestoreLegacyStore(owner.client),
+            now=time.time(),
+        )
+        assert result.erasure == 'pending'
+        owner.later()
+        owner.sweep()
+        assert stored == {original}, 'an original was erased under a legal hold'
+        assert owner.owed()
+        held = False
+        legal_holds.place_legal_hold(owner.uid, issuer=ISSUER, active=False)
+        owner.later()
+        owner.sweep()
+    assert not stored
+
+
 def waiting(reason):
     """How many copies the counter says wait for this reason."""
     marked, cleared = (COPY_KEPT.labels(reason=reason, change=change)._value.get() for change in ('marked', 'cleared'))
@@ -1437,6 +1744,16 @@ CASES = (
     shared_upload_whose_deleted_part_lost_its_job,
     transcribed_part_that_also_names_an_earlier_deletion,
     merged_part_of_an_upload_that_completes_later,
+    upload_purged_before_its_hold_names_it,
+    recovery_that_dies_before_its_hold_names_the_upload,
+    purge_that_dies_before_the_hold_names_the_upload,
+    upload_purged_before_its_hold_names_it_completes_later,
+    upload_that_owes_nothing_purged_before_its_hold_names_it,
+    slow_pass_with_an_old_row,
+    purge_between_the_two_reads_of_a_finished_upload,
+    part_whose_result_names_a_living_conversation,
+    purge_that_lost_its_authority,
+    legal_hold_stops_the_archives_of_a_cancelled_upload,
     transcribed_upload_with_an_unrelated_merge,
     shared_upload_whose_other_part_was_merged,
     upload_purged_together_with_a_merged_conversation,
