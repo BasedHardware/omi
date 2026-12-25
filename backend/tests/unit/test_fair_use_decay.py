@@ -178,7 +178,9 @@ def test_cache_miss_returns_decayed_stage(state_store):
 @pytest.mark.parametrize('initial_stage', ['none', 'warning'])
 def test_warning_entry_or_qualifying_violation_stamps_quiet_deadline(state_store, monkeypatch, initial_stage):
     state_store[PATH] = {'stage': initial_stage}
-    monkeypatch.setattr(store, 'get_violation_counts', lambda uid: {'violation_count_7d': 1, 'violation_count_30d': 1})
+    monkeypatch.setattr(
+        store, 'get_violation_counts', lambda uid, min_score: {'violation_count_7d': 1, 'violation_count_30d': 1}
+    )
     monkeypatch.setattr(store, 'create_fair_use_event', lambda uid, data: 'event')
     monkeypatch.setattr(store, 'get_fair_use_events', lambda uid, limit: [])
     monkeypatch.setattr(engine, 'get_rolling_speech_ms', lambda uid: {})
@@ -196,7 +198,7 @@ def test_qualifying_violation_survives_both_warning_decay_commit_orders(state_st
     state_store[PATH] = dict(expired_warning)
     events = []
 
-    def violation_counts(uid):
+    def violation_counts(uid, min_score):
         # Escalation has already read the warning when it asks for counts. Let
         # the real decay transaction commit before escalation's write.
         if decay_first:
@@ -222,6 +224,37 @@ def test_qualifying_violation_survives_both_warning_decay_commit_orders(state_st
     expected_action = 'warning' if decay_first else 'none'
     assert result['previous_stage'] == events[0]['previous_stage'] == expected_previous_stage
     assert result['action'] == events[0]['enforcement_action'] == expected_action
+
+
+@pytest.mark.parametrize(
+    'stage,earlier_scores,expected',
+    [
+        # Heavy but ordinary use between two high scores is not repeated misuse.
+        ('warning', [0.74, 0.1, 0.38, 0.05, 0.18, 0.02, None], 'warning'),
+        ('throttle', [0.74, 0.1, 0.38, 0.05, 0.18, 0.02, 0.78], 'throttle'),
+        # When every check scores high, the ladder is as fast as before.
+        ('warning', [0.9, 0.9], 'throttle'),
+        ('throttle', [0.9, 0.9, 0.7], 'restrict'),
+    ],
+)
+def test_only_high_scoring_checks_count_towards_the_next_stage(
+    state_store, monkeypatch, stage, earlier_scores, expected
+):
+    now = datetime.now(timezone.utc)
+    events = [
+        MagicMock(**{'to_dict.return_value': {'created_at': now - timedelta(hours=12), 'classifier': classifier}})
+        for classifier in [{'misuse_score': score} for score in earlier_scores] + [None]
+    ]
+    database = MagicMock()
+    database.collection().document().collection().where().stream.return_value = events
+    monkeypatch.setattr(store, 'db', database)
+    monkeypatch.setattr(store, 'create_fair_use_event', lambda uid, data: 'event')
+    monkeypatch.setattr(store, 'get_fair_use_events', lambda uid, limit: [])
+    monkeypatch.setattr(engine, 'get_rolling_speech_ms', lambda uid: {})
+    state_store[PATH] = {'stage': stage, f'{stage}_until': now + PERIOD}
+
+    assert engine.escalate_enforcement('decay-user', [], {'misuse_score': 0.78})['new_stage'] == expected
+    assert state_store[PATH]['stage'] == expected
 
 
 @pytest.mark.parametrize('stage', ['warning', 'throttle'])
