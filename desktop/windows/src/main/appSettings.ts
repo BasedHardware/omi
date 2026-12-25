@@ -45,12 +45,6 @@ export type AppSettings = {
    *  uses GitHub's /releases/latest, which excludes prereleases (stable only).
    *  Applied live by src/main/updater.ts on every write. */
   betaUpdatesEnabled: boolean
-  /** Track 3 (AI user profile): whether the once-daily synthesized "about the
-   *  user" doc auto-generates in the background. Default ON: the Focus assistant
-   *  is now the consumer — the profile grounds Focus's context block, so the
-   *  daily two-stage LLM call has a concrete payoff (a focus coach that knows who
-   *  the user is). Was default OFF while it had no consumer. */
-  aiProfileEnabled: boolean
   /** Track 3 (Focus assistant): whether Focus judges the screen at all. Default
    *  ON, mirroring Mac's `focusAssistantEnabled`. Gated further by
    *  `focusNotificationsEnabled` — see the AND-gate in focusAssistant.isEnabled. */
@@ -282,8 +276,6 @@ export function sanitizeAppSettings(raw: Partial<AppSettings> | null | undefined
     // `update_channel` = "stable". Absent/junk stays OFF — only an explicit true
     // opts into pre-release (beta) builds.
     betaUpdatesEnabled: r.betaUpdatesEnabled === true,
-    // Opt-OUT (!== false): default ON now that Focus consumes the profile.
-    aiProfileEnabled: r.aiProfileEnabled !== false,
     focusEnabled: r.focusEnabled !== false,
     focusNotificationsEnabled: r.focusNotificationsEnabled !== false,
     focusCooldownMinutes: sanitizeCooldownMinutes(r.focusCooldownMinutes),
