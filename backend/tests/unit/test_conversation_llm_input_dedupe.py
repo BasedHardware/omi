@@ -881,3 +881,63 @@ def test_translation_across_compatible_checkpoints(enabled, monkeypatch, stable)
     monkeypatch.setenv('MEMORY_MODEL_CALL_REUSE_ENABLED', 'false')
     check('disabled', False)
     assert skips._value.get() == before + 1
+
+
+@pytest.mark.parametrize(
+    ('preference', 'capture', 'text', 'expected'),
+    [
+        (
+            '',
+            'ko',
+            '다음 주 월요일에 새 공장을 방문하기로 했습니다.',
+            'MUST write all extracted memories/learnings in ko',
+        ),
+        ('en', 'ko', '다음 주 월요일에 새 공장을 방문하기로 했습니다.', 'memories/learnings in English'),
+        (
+            'ko',
+            'en',
+            'We agreed to visit the new factory next Monday.',
+            'MUST write all extracted memories/learnings in ko',
+        ),
+        ('', 'en', 'We agreed to visit the new factory next Monday.', 'memories/learnings in English'),
+        # A wrong capture tag the speech does not agree with stays English, as it does for the notes.
+        ('', 'ko', 'We agreed to visit the new factory next Monday.', 'memories/learnings in English'),
+    ],
+)
+def test_memories_use_the_language_the_notes_chose(
+    enabled, memory_stack, monkeypatch, preference, capture, text, expected
+):
+    from utils.llm import output_language, working_observations
+
+    pc, conversation, _service = memory_stack
+    monkeypatch.setattr(pc.users_db, 'get_user_language_preference', lambda *_: preference)
+    monkeypatch.setattr(dedupe, '_stored', lambda *_, **__: {})
+    monkeypatch.setattr(dedupe, 'l1_succeeded', Mock())
+    conversation.language = capture
+    conversation.transcript_segments[0].text = text
+    prompts = []
+    monkeypatch.setattr(
+        working_observations,
+        'extract_l1_memory_archive_items_from_text',
+        lambda **kwargs: prompts.append(kwargs['language_instruction']) or [],
+    )
+    pc._extract_memories_canonical('u', conversation, db_client=Mock())
+    assert len(prompts) == 1 and expected in prompts[0]
+    notes = output_language.resolve_output_language('u', capture, conversation.transcript_segments)
+    assert (notes in prompts[0]) if notes != 'en' else ('English.' in prompts[0] and 'MUST' not in prompts[0])
+
+
+def test_the_notes_language_does_not_buy_an_earlier_extraction_again(enabled, memory_stack, monkeypatch):
+    """Extractions made while an unset preference meant English keep their key."""
+    pc, conversation, _service = memory_stack
+    conversation.language = 'ko'
+    conversation.transcript_segments[0].text = '다음 주 월요일에 새 공장을 방문하기로 했습니다.'
+    row = {}
+    monkeypatch.setattr(dedupe, '_stored', lambda *_, **__: row)
+    monkeypatch.setattr(dedupe, 'l1_succeeded', lambda _u, _c, digest, **_: row.update({dedupe.L1_HASH: digest}))
+    extract = Mock(return_value=[])
+    monkeypatch.setattr(pc, 'extract_canonical_l1_memory_candidates', extract)
+    pc._extract_memories_canonical('u', conversation, db_client=Mock())  # preference 'en': the key '' used to get
+    monkeypatch.setattr(pc.users_db, 'get_user_language_preference', lambda *_: '')
+    pc._extract_memories_canonical('u', conversation, db_client=Mock())
+    extract.assert_called_once()

@@ -102,7 +102,7 @@ from utils.llm.finalization_notes_operation import notes_input_revision, notes_o
 from utils.llm.notes_short_clip import quiet_minimum, has_explicit_reminder
 from utils.llm.notes_short_clip_policy import english_word_floor, selected_summary_app
 from utils.conversations.minimum_derived import is_server_minimum, no_side_calls, skip_goal_call
-from utils.llm.output_language import normalize_language, resolve_output_language
+from utils.llm.output_language import capture_output_language, normalize_language, resolve_output_language
 from utils.conversations.deterministic_minimum import (
     build_deterministic_minimum_structured,
     build_deferred_structured,
@@ -1783,6 +1783,9 @@ def _extract_memories_canonical(
     before_model_call = _memory_model_dispatch_guard(uid, db_client, effect_source)
 
     language = users_db.get_user_language_preference(uid)
+    # With no preference, memories follow the notes' language. The fingerprint below keeps the preference alone: it
+    # already holds the capture language and segments, and a new key would buy every earlier extraction again.
+    memory_language = language or capture_output_language(conversation.language, conversation.transcript_segments)
     if dedupe_enabled():
         # Prevent the extractor's None fallback from resolving a second,
         # potentially different preference after we fingerprint the input.
@@ -1910,7 +1913,7 @@ def _extract_memories_canonical(
                 conversation.id,
                 conversation.transcript_segments,
                 user_name=user_name,
-                language=language,
+                language=memory_language,
                 strict=True,
                 prompt_prefix=prompt_prefix,
                 rejected_memory_examples=rejected_examples,
