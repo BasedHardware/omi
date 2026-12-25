@@ -9,8 +9,8 @@ from config.policy.batch import cohort_bucket
 # Percent of uploads measured, picked by content hash so it spreads across accounts and is stable across retries.
 SAMPLE_PERCENT = 1
 # Accounts pinned to Go are picked by account, then by content hash so that one day fits MAX_DAILY_SAMPLES.
-GO_ACCOUNT_PERCENT = 1
-GO_SAMPLE_PERCENT = 30
+GO_ACCOUNT_PERCENT = 5
+GO_SAMPLE_PERCENT = 6
 MAX_DOCUMENT_READS = 20
 MAX_DAILY_SAMPLES = 60_000 // MAX_DOCUMENT_READS
 

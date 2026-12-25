@@ -18,7 +18,9 @@ import pytest
 from config import batch_pipeline_refused_speech as config
 from database.batch_engine_pin import EnginePin
 from database import sync_record_wait_cache
+from database.sync_content_documents import sync_content_document
 from routers import sync as router
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_record_wal_handoff import ROW_PATH, UID, world  # noqa: F401
 from tests.unit.test_record_wal_rollover import (
     CID,
@@ -270,7 +272,7 @@ def pinned(refused, monkeypatch, capsys):
     monkeypatch.setattr(config, 'SAMPLE_PERCENT', 0)
     monkeypatch.setattr(config, 'GO_ACCOUNT_PERCENT', 100)
     monkeypatch.setattr(config, 'GO_SAMPLE_PERCENT', 100)
-    monkeypatch.setattr(measure, 'refused_speech_person', lambda uid: 7)
+    monkeypatch.setattr(measure, 'refused_speech_accounts', lambda *found: dict(accounts=1, seen=sum(found[2:])))
 
     def events(name='refused_speech_go'):
         found = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith('{')]
@@ -290,7 +292,6 @@ def test_a_go_account_is_reported_apart_with_no_identifier(pinned):
             severity='INFO',
             outcome='measured',
             phone_id='same',
-            person=7,
             plan='paid',
             age='new',
             covered=4.0,
@@ -298,6 +299,7 @@ def test_a_go_account_is_reported_apart_with_no_identifier(pinned):
             non_speech=16.0,
             edge_speech=1.5,
             edge_non_speech=8.5,
+            so_far=dict(accounts=1, seen=31.5),
         )
     ]
     pinned.send()
@@ -322,7 +324,6 @@ def test_each_refusal_says_whether_the_account_is_pinned(pinned, monkeypatch, de
     'path, change, outcome',
     [
         (UNIT, dict(state='queued'), 'unclear_unfinished'),
-        (UNIT, dict(go_native_record=dict(failed_segments=1)), 'unclear_go_partial'),
         (INTAKE, dict(segment_ids=[]), 'unclear_no_units'),
         (ROW_PATH, dict(external_data=dict(recording_origin_id='other')), 'unclear_restricted'),
     ],
@@ -331,8 +332,22 @@ def test_a_go_account_reports_why_a_file_was_skipped(pinned, path, change, outco
     pinned.rows[path].update(change)
     pinned.send()
     (event,) = pinned.events()
-    assert event == dict(event='refused_speech_go', severity='INFO', outcome=outcome, phone_id='same', person=7)
+    assert event == dict(event='refused_speech_go', severity='INFO', outcome=outcome, phone_id='same')
     assert not pinned.seen
+
+
+def ledger_path(record):
+    return sync_content_document(StrictFirestore({}), UID, record).path
+
+
+def test_a_neighbor_held_by_go_is_skipped_and_said_so(pinned):
+    neighbor = 'neighbor'
+    record, _ = measure.record_identity(UID, neighbor)
+    pinned.rows[(*ROW_PATH[:-1], neighbor)] = dict(pinned.rows[ROW_PATH], id=neighbor)
+    pinned.rows[ledger_path(record)] = dict(engine='go', kind='native_record')
+    pinned.generation_ids.append(neighbor)
+    pinned.send()
+    assert [event['outcome'] for event in pinned.events()] == ['unclear_go_held'] and not pinned.seen
 
 
 @pytest.mark.parametrize('case', ['switch', 'account', 'content'])
@@ -346,17 +361,28 @@ def test_a_go_account_outside_the_sample_costs_nothing(pinned, monkeypatch, case
     assert not pinned.markers and not pinned.dirs and not pinned.events() and not added(before)
 
 
-def test_a_sampled_person_keeps_one_number(monkeypatch):
+def test_only_totals_over_the_sampled_accounts_leave_redis(monkeypatch):
     rows, client = {}, MagicMock()
-    client.get.side_effect = rows.get
-    client.incr.side_effect = lambda key: rows.__setitem__(key, rows.get(key, 0) + 1) or rows[key]
-    client.set.side_effect = lambda key, value, **kwargs: rows.setdefault(key, value)
+    pipe = client.pipeline.return_value.__enter__.return_value
+    pipe.hincrbyfloat.side_effect = lambda key, account, value: (
+        rows.setdefault(key, {}).__setitem__(account, rows.get(key, {}).get(account, 0) + value) or pipe
+    )
+    pipe.expire.return_value = pipe.hgetall.return_value = pipe
+    names = ['sync:refused_speech:accounts:v1:same:' + kind for kind in ('audio', 'speech')]
+    pipe.execute.side_effect = lambda: [None] * 4 + [
+        {name.encode(): str(value).encode() for name, value in rows[key].items()} for key in names
+    ]
     monkeypatch.setattr(sync_record_wait_cache, '_marker_client', lambda: client)
-    number = sync_record_wait_cache.refused_speech_person
-    assert [number('one'), number('two'), number('one')] == [1, 2, 1]
-    assert not any('one' in key or 'two' in key for key in rows)
-    client.get.side_effect = ConnectionError
-    assert number('one') is None
+    add = sync_record_wait_cache.refused_speech_accounts
+    assert add('one', 'same', 60, 0) == dict(accounts=1, largest_share=1, speech_share=0, error=None)
+    add('one', 'same', 30, 0)
+    found = add('two', 'same', 10, 5)
+    assert (found['accounts'], found['largest_share'], found['speech_share']) == (2, 0.9, 0.05)
+    # Residuals are -4.5 and 4.5 seconds: sqrt(2 * 40.5) / 100.
+    assert found['error'] == pytest.approx(0.09)
+    assert not any('one' in account or 'two' in account for account in rows[names[0]])
+    pipe.execute.side_effect = ConnectionError
+    assert add('one', 'same', 1, 0) == {}
 
 
 def test_speech_beyond_the_clock_edge_is_certain(refused):

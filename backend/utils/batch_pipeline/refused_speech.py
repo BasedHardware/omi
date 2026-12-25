@@ -32,7 +32,7 @@ from config.recorded_time_tolerances import CLOCK_SKEW_SECONDS
 from database import users as users_db
 from database.batch_pipeline_privacy import read_batch_owner_snapshot
 from database.record_wal_duplicate import AuthorityReads, PointReads
-from database.sync_record_wait_cache import claim_refused_speech_marker, refused_speech_person
+from database.sync_record_wait_cache import claim_refused_speech_marker, refused_speech_accounts
 from database.sync_recording_lineage import get_recording_generations
 from utils.batch_pipeline.artifact_reads import ArtifactReadLimit
 from utils.batch_pipeline.record_gap_fill import RATE, source_units, wav_pcm
@@ -84,10 +84,11 @@ def _report(go, outcome, *, uid=None, plan=None, age=None, kinds=()) -> None:
             seconds.labels(plan, age, kind).inc(value)
         return
     event = {'event': 'refused_speech_go', 'severity': 'INFO', 'outcome': outcome, 'phone_id': go}
-    if uid is not None and outcome != 'repeat':  # a Redis call, so ``launch`` on the event loop passes no uid
-        event['person'] = refused_speech_person(uid)
     if kinds:
         event.update(plan=plan, age=age, **{kind: round(value, 1) for kind, value in kinds})
+        found = dict(kinds)
+        so_far = refused_speech_accounts(uid, go, sum(found.values()), found['speech'] + found['edge_speech'])
+        event['so_far'] = {key: value if value is None else round(value, 5) for key, value in so_far.items()}
     # A bare JSON line reaches Cloud Logging as jsonPayload. No id, trace, text or audio.
     sys.stdout.write(json.dumps(event, separators=(',', ':'), sort_keys=True) + '\n')
     sys.stdout.flush()
@@ -129,7 +130,7 @@ def _plan_class(uid, now) -> str:
     return 'paid' if is_paid_plan(subscription.plan) else 'free'
 
 
-def _covered_spans(store, uid, sid, cid, source, device, start, end) -> list[tuple[float, float]]:
+def _covered_spans(store, uid, sid, cid, source, device, start, end, go=None) -> list[tuple[float, float]]:
     """Time held by finished units of every conversation of this recording. Reads metadata only."""
     rows = get_recording_generations(
         uid,
@@ -170,7 +171,11 @@ def _covered_spans(store, uid, sid, cid, source, device, start, end) -> list[tup
                 or any(row.get(k) for k in ('deleted', 'discarded', 'is_locked', 'sync_merged_into'))
             ):
                 raise _Unclear('restricted')
-            segments = tx.get('intakes', 'bp_' + record_identity(uid, key)[0]).get('segment_ids', [])
+            content = record_identity(uid, key)[0]
+            # Go does not say which audio of a recording it holds has failed, so its time proves nothing here.
+            if go and tx.get('content', f'{uid}/{content}').get('engine') == 'go':
+                raise _Unclear('go_held')
+            segments = tx.get('intakes', 'bp_' + content).get('segment_ids', [])
             # An overlapping conversation without native units is transcribed elsewhere, not missing.
             if key in overlapping and not segments:
                 raise _Unclear('no_units')
@@ -182,9 +187,6 @@ def _covered_spans(store, uid, sid, cid, source, device, start, end) -> list[tup
                 if left < end and left + length > start:
                     if job.get('state') != 'committed':
                         raise _Unclear('unfinished')
-                    # Go commits a unit even when some of its segments failed, and does not say which.
-                    if (job.get('go_native_record') or {}).get('failed_segments'):
-                        raise _Unclear('go_partial')
                     spans.append((left, left + length))
         return spans
 
@@ -206,7 +208,7 @@ def measure(store, uid, sid, cid, source, device, content_id, offset, go, paths)
         raise _Unclear
     total = sum(len(pcm) / 2 / RATE for _, pcm in audio)
     end = max(at + len(pcm) / 2 / RATE for at, pcm in audio)
-    spans = _covered_spans(store, uid, sid, cid, source, device, min(at for at, _ in audio), end)
+    spans = _covered_spans(store, uid, sid, cid, source, device, min(at for at, _ in audio), end, go)
     near = [(left - CLOCK_EDGE_SECONDS, right + CLOCK_EDGE_SECONDS) for left, right in spans]
     speech = missing = edge_speech = edge = 0.0
     for at, pcm in audio:
@@ -235,11 +237,11 @@ def measure(store, uid, sid, cid, source, device, content_id, offset, go, paths)
 
 
 @no_provider_call
-def _run(store, uid, *args) -> None:
+def _run(*args) -> None:
     started = time.thread_time()
     outcome, go = 'failed', args[-2]
     try:
-        outcome = measure(store, uid, *args)
+        outcome = measure(*args)
     except _Unclear as error:
         outcome = 'unclear' if go is None else f"unclear_{error.args[0] if error.args else 'audio'}"
     except ArtifactReadLimit:
@@ -248,7 +250,7 @@ def _run(store, uid, *args) -> None:
         logger.info('event=refused_speech outcome=failed exception_type=%s', type(error).__name__)
     finally:
         if outcome != 'measured':
-            _report(go, outcome, uid=uid)
+            _report(go, outcome)
         cpu.inc(time.thread_time() - started)
 
 

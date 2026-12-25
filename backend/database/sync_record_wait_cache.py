@@ -110,18 +110,26 @@ def claim_refused_speech_marker(content_id: str) -> bool | None:
         return False
 
 
-def refused_speech_person(uid: str) -> int | None:
-    """A number that only tells the sampled accounts apart, in order of first use. It says nothing about who they are."""
-    key = f'sync:refused_speech:person:v1:{hashlib.sha256(uid.encode()).hexdigest()}'
+def refused_speech_accounts(uid: str, phone_id: str, audio: float, speech: float) -> dict:
+    """Add one file to its account and return totals over the sampled accounts. Only Redis can tell accounts apart.
+
+    ``error`` is the standard error of speech / audio with whole accounts as the unit, so a few heavy ones widen it.
+    """
+    key, account = f'sync:refused_speech:accounts:v1:{phone_id}', hashlib.sha256(uid.encode()).hexdigest()
     try:
-        client = _marker_client()
-        if client.get(key) is None:
-            number = client.incr('sync:refused_speech:people:v1')
-            client.expire('sync:refused_speech:people:v1', 60 * 86400)
-            client.set(key, number, ex=30 * 86400, nx=True)
-        return int(client.get(key))
+        with _marker_client().pipeline() as pipe:
+            for kind, value in (('audio', audio), ('speech', speech)):
+                pipe.hincrbyfloat(f'{key}:{kind}', account, value).expire(f'{key}:{kind}', 30 * 86400)
+            pipe.hgetall(f'{key}:audio').hgetall(f'{key}:speech')
+            *_, held, spoken = pipe.execute()
+        rows = [(float(value), float(spoken.get(name, 0))) for name, value in held.items()]
+        total, count = sum(a for a, _ in rows), len(rows)
+        share = sum(s for _, s in rows) / total
+        spread = sum((s - share * a) ** 2 for a, s in rows)
+        error = (spread * count / (count - 1)) ** 0.5 / total if count > 1 else None
+        return dict(accounts=count, largest_share=max(a for a, _ in rows) / total, speech_share=share, error=error)
     except Exception:
-        return None
+        return {}
 
 
 def cached_coverage_wait(key: str) -> bool:
