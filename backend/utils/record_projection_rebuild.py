@@ -7,6 +7,7 @@ import json
 import logging
 import re
 import threading
+from typing import Any
 
 from google.api_core.exceptions import FailedPrecondition, GoogleAPICallError, NotFound
 from google.cloud import firestore
@@ -205,9 +206,9 @@ def _cost(state):
     return state['total_reads'] * limits.READ_USD + state['total_listings'] * limits.LISTING_USD
 
 
-def _load_state(raw, now):
+def _load_state(raw, now) -> dict[str, Any]:
     """Spending is shared by both modes; each mode keeps its own place in the queue."""
-    state = {'total_reads': 0, 'total_listings': 0, 'day': None, 'day_reads': 0, 'modes': {}, **raw}
+    state: dict[str, Any] = {'total_reads': 0, 'total_listings': 0, 'day': None, 'day_reads': 0, 'modes': {}, **raw}
     day = now.date().isoformat()
     if state['day'] != day:
         state.update(day=day, day_reads=0)
