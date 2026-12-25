@@ -1,0 +1,13 @@
+{
+  "id": "app-opened-without-account-answer",
+  "kind": "question",
+  "owner": "kodjima33",
+  "events": [
+    "appOpenedWithoutAccountAnswer"
+  ],
+  "namespace_property": "$app_namespace",
+  "question": "How often does an account this phone already knows get into the app although the server has not answered one of the two questions asked before Home: the account's state, and whether it is being deleted? And why did the deletion question get no answer: no connection, too slow, or an error?",
+  "zero_policy": "Zero is expected on builds without the event. On newer builds a low, steady count is healthy, mostly offline. A jump in slow or error means the server is busy while people open the app.",
+  "query": "contracts/analytics/consumers/app-opened-without-account-answer.sql",
+  "posthog_query": "SELECT properties['account_state'], properties['deletion'], count(), count(DISTINCT person_id) FROM events WHERE event = 'App Opened Without Account Answer' AND properties['$app_namespace'] = '{app_namespace}' AND coalesce(properties['app_build'], properties['build_number']) = '{build_number}' GROUP BY properties['account_state'], properties['deletion']"
+}

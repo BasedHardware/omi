@@ -262,6 +262,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | walCustodyAudit | WAL Custody Audit | agree_covered, agree_pending, disagree, unknown, released | active | wal-custody-audit |
 | appForegroundEnded | App Foreground Ended | foreground_seconds, capturing_seconds | active | app-foreground-time |
 | accountCheckErrorShown | Account Check Error Shown | reason | active | account-check-error |
+| appOpenedWithoutAccountAnswer | App Opened Without Account Answer | account_state, deletion | active | app-opened-without-account-answer |
 | batteryReadingHidden | Battery Reading Hidden | reason | active | battery-reading-hidden |
 | conversationAudioReady | Conversation Audio Ready | source, local_coverage, load_ms, poll_count, conversation_age_hours | active | conversation-playback-readiness |
 | subscriptionCancelHelpTapped | Subscription Cancel Help Tapped | reason | active | subscription-funnel |

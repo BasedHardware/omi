@@ -262,7 +262,7 @@ void main() {
         productBuilder: (_) => _Product(onSetup: () => setups++),
         onFinished: () {},
         onRestored: () => restarts++,
-        onAdmitted: () => admissions++,
+        onAdmitted: (_) => admissions++,
         onErrorShown: errors.add,
       )));
       // The loading page never settles, so advance by hand.
