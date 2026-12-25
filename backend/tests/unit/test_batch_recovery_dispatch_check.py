@@ -26,7 +26,7 @@ from tests.unit.test_batch_pipeline_quarantine_recovery import (  # noqa: F401 (
     setup,
 )
 from tests.unit.test_soniox_batch import FILE, TRANSCRIPT, TRANSCRIPTION
-from utils.batch_pipeline import dispatch_hold, merge, vendor_admission, vendor_route_metrics
+from utils.batch_pipeline import dispatch_hold, merge, quarantine_recovery, vendor_admission, vendor_route_metrics
 from utils.batch_pipeline.contracts import ProjectionBinding
 from utils.batch_pipeline.held_terminal import refused_for_good
 from utils.stt import allowance_watch, batch_language, pre_recorded, soniox_batch
@@ -430,14 +430,14 @@ def test_only_an_answer_that_costs_nothing_leaves_the_intent_unspent(live, block
 
 
 @pytest.mark.parametrize('driver', ['async', 'sync'])
-@pytest.mark.parametrize('answer, unpaid', [(429, True), (httpx.ConnectTimeout, False)])
+@pytest.mark.parametrize('answer, unpaid', [(429, True), (429, False), (httpx.ConnectTimeout, False)])
 def test_a_refused_second_vendor_leaves_the_payment_as_the_first_one_did(
     live, blocked, monkeypatch, answer, unpaid, driver
 ):
     client, _, recovery, world = live
     fields = MARKS['broken_link'][0]
-    # Unpaid: the first vendor gets nothing and the second one's own retry is refused. Paid: the first vendor
-    # may have worked, and neither the free upload nor the lost connection after it takes that back.
+    # The second vendor's own retry is refused. Unpaid: the first vendor got nothing. Paid: it may have worked,
+    # and neither the free upload nor an unbilled answer or a lost connection after it takes that back.
     if unpaid:
         breaker = lambda service, *_: (_ for _ in ()).throw(vendor_admission.AdmissionRefused('synthetic'))
         monkeypatch.setattr(vendor_admission, 'before_post', lambda s, *a: breaker(s) if s == 'modulate' else None)
@@ -472,6 +472,34 @@ def test_a_stale_reader_never_abandons_the_attempt_that_followed(live):
     assert row(client)['recovery_state'] == 'running'
     assert protocol.settle('bad', token, first + 4000, failure=failure, started_at=first + 2000)
     assert row(client)['recovery_state'] == 'failed_held'
+
+
+def test_an_abandoned_attempt_is_named_so_the_next_one_survives(live, monkeypatch):
+    client, _, recovery, _ = live
+    protocol, settle = recovery.protocol, recovery.protocol.settle
+    protocol.prepare('bad', 'synthetic-owner', recovery.clock())
+    token, first = row(client)['recovery']['token'], recovery.clock()
+    assert protocol.start('bad', token, first, provider='modulate')
+    later = first + quarantine_recovery.MISSING_RESULT_DWELL_SECONDS + 1
+
+    def another_worker_first(*args, **kwargs):
+        refused = dispatch_hold.DispatchBlocked(dispatch_hold.DispatchRefusalReason.UNAVAILABLE)
+        protocol.refuse_send('bad', token, later, refused, started=True)
+        assert protocol.start('bad', token, later, provider='modulate')
+        return settle(*args, **kwargs)
+
+    monkeypatch.setattr(recovery, 'clock', lambda: later)
+    monkeypatch.setattr(protocol, 'settle', another_worker_first)
+    assert recover(recovery, 'sync') == 'held'
+    assert row(client)['recovery_state'] == 'running' and row(client)['recovery']['started_at'] == later
+
+
+def test_a_check_that_keeps_no_payment_reads_an_unbilled_answer_as_any_other():
+    with vendor_admission.attempt('synthetic', dispatch_check=lambda billable: None):
+        guard = vendor_admission.AudioDispatch()
+    transport = httpx.MockTransport(lambda request: httpx.Response(429))
+    with httpx.Client(transport=transport) as vendor:
+        assert vendor.post('https://synthetic.invalid', **guard.options()).status_code == 429
 
 
 def test_the_second_vendor_still_answers_for_a_wanted_unit(live):
