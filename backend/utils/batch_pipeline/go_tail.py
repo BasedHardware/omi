@@ -40,7 +40,7 @@ ATTEMPTS = Counter(
 )
 SECONDS = Counter(
     'omi_batch_record_go_tail_seconds_total',
-    'Tail seconds left to Go Batch, by what became of them; gap: between its pieces, held by nobody',
+    'Tail seconds left to Go Batch, by what became of them; gap: before or between its pieces, held by nobody',
     ['state'],
 )
 
@@ -179,8 +179,9 @@ class GoTail:
             raise
 
     def _beyond(self, pieces, units):
-        """Seconds of the tail by state, and the gaps passed over. Raises unless the pieces cover all of it and nothing Python holds.
+        """Seconds of the tail by state, with the gaps passed over.
 
+        Raises unless the pieces cover all of the tail and nothing that Python holds:
         Python would recognize and bill shared audio again, and its projection replaces Go's lines there.
         """
         pieces = sorted(pieces.values())

@@ -31,4 +31,5 @@ own units.
 retry, about 96 a day, and `handled` counts again if the admission fails later. The outcome is `handled`, or why the
 record waits: `recent` (two hours not over), `working`, `failed`, `unknown`, `speech_no_text`, `hole`, `overlap`,
 `too_many`, `gone`, `short`, `unavailable`. `omi_batch_record_go_tail_seconds_total{state}` counts the seconds left to
-Go. `silence` and `no_words` are audio that got no text, `gap` is time between Go's pieces that nobody holds.
+Go. `silence` and `no_words` are audio that got no text, `gap` is time before or between Go's
+pieces that nobody holds.

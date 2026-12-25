@@ -1,6 +1,7 @@
 """A record may leave its tail to Go Batch only when workerd accounts for all of it."""
 
 import copy
+from collections import Counter
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, Mock
 
@@ -207,10 +208,13 @@ async def test_no_answer_does_not_restart_the_two_hours(workerd):
         ([*TAIL, piece('c', START - 50, START + 20)], 'overlap'),
     ],
 )
-async def test_the_pieces_must_cover_the_tail_and_nothing_python_holds(workerd, outcomes, held, outcome):
+async def test_the_pieces_must_cover_the_tail_and_nothing_python_holds(monkeypatch, workerd, outcomes, held, outcome):
+    seconds = Mock()
+    monkeypatch.setattr(go_tail, 'SECONDS', seconds)
     workerd.held = held
     assert not await settled(workerd)
     assert outcomes == ['recent', outcome]
+    seconds.labels.assert_not_called()  # Only an admitted record counts.
 
 
 @pytest.mark.parametrize(
@@ -225,7 +229,7 @@ async def test_the_pieces_must_cover_the_tail_and_nothing_python_holds(workerd, 
     ],
 )
 async def test_whole_second_file_clocks_do_not_hold_the_record(monkeypatch, workerd, held, seconds, gaps):
-    counted = {}
+    counted = Counter()
     monkeypatch.setattr(
         go_tail, 'SECONDS', Mock(labels=lambda state: Mock(inc=lambda value: counted.update({state: value})))
     )
