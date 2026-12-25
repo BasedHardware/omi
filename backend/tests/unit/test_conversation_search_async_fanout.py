@@ -58,7 +58,8 @@ def test_typesense_and_transcript_branches_run_concurrently(monkeypatch):
     first_call = {'done': False}
 
     async def gated_run_blocking(_executor, fn, *args, **kwargs):
-        if not first_call['done']:
+        # The free-history date floor is read before the two branches start.
+        if fn.__name__ != 'floor_timestamp' and not first_call['done']:
             first_call['done'] = True
             entered['typesense'].set()
             await release.wait()

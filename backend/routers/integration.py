@@ -34,7 +34,7 @@ from utils.notification_dispatch import (
 )
 from utils.conversations.location import get_google_maps_location
 from utils.conversations.render import redact_conversation_for_integration
-from utils.conversations import transcribing_hold
+from utils.conversations import history_gate, transcribing_hold
 from utils.conversations.memories import process_external_integration_memory
 from utils.conversations.process_conversation import process_conversation
 from utils.conversations.search import search_conversations
@@ -365,9 +365,10 @@ def get_conversations_via_integration(
 
     # Convert database conversations
     conversation_items: List[integration_models.ConversationItem] = []
+    history = history_gate.HistoryGate(uid)
     for conv in conversations_data:
         try:
-            conv = transcribing_hold.project(conv)
+            conv = history.row(transcribing_hold.project(conv))
             redact_conversation_for_integration(conv)
             item = integration_models.ConversationItem.model_validate(conv)
 
@@ -469,6 +470,9 @@ def search_conversations_via_integration(
                 detail="Invalid end_date format. Use ISO format (YYYY-MM-DDTHH:MM:SS.sssZ) or YYYY-MM-DD",
             )
 
+    history = history_gate.HistoryGate(uid)
+    start_timestamp = history.floor_timestamp(start_timestamp)
+
     # Search conversations
     search_results = search_conversations(
         query=search_request.query,
@@ -497,6 +501,8 @@ def search_conversations_via_integration(
     # Convert database conversations to integration model
     conversation_items: List[integration_models.ConversationItem] = []
     for conv in full_conversations:
+        if history.hides(conv):
+            continue
         try:
             redact_conversation_for_integration(conv)
             item = integration_models.ConversationItem.model_validate(conv)

@@ -25,9 +25,12 @@ import (
 )
 
 // detail sends GET /v1/conversations/{id} with the query, as the owner.
-func (f listFixture) detail(id, query string) *httptest.ResponseRecorder {
+func (f listFixture) detail(id, query string, headers ...http.Header) *httptest.ResponseRecorder {
 	f.t.Helper()
 	req := httptest.NewRequestWithContext(f.t.Context(), http.MethodGet, "/v1/conversations/"+id+"?"+query, nil)
+	for _, h := range headers {
+		maps.Copy(req.Header, h)
+	}
 	req.Header.Set("Authorization", apitest.Bearer(ownerID))
 	res := httptest.NewRecorder()
 	f.kit.Handler().ServeHTTP(res, req)
