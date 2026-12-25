@@ -1762,22 +1762,23 @@ def run_ios(
     hold = promote.submission_hold("ios", candidate.version, str(candidate.build_number))
     if hold:
         return f"ios=hold ({hold})"
-    # The variable may still name a build that was cancelled or rejected. Only a person submits that one again.
+    # A cancelled build and a first submission that stopped halfway look the same here, so a person decides.
     version_id = ios_build_version_id(asc, candidate.build_id)
     if version_id and any(v.id == version_id for s in REFUSED_IOS_STATES for v in ios_versions_in_state(asc, s)):
-        return (
-            f"ios=hold ({candidate.version}/{candidate.build_number} was cancelled or rejected; "
-            "submit it again in App Store Connect)"
-        )
+        attached = f"{candidate.version}/{candidate.build_number} is attached to a cancelled or rejected version"
+        reason = os.environ.get("TRAIN_IOS_REPLACEMENT_REASON", "").strip()
+        if scoped_pin is None or not reason:
+            return f"ios=hold ({attached}; submit it in App Store Connect, or pin it with ios_replacement_reason)"
+        log(f"{attached}; submitting it for {reason!r}")
     release_path = ensure_release_notes(
         candidate.version, release_date, write=not dry_run, since=lambda: ios_live_notes_set_at(asc, live_id, state.live_version), store="ios",
         build=str(candidate.build_number)
     )
     notes = promote.require_notes(release_path, candidate.version, "ios") if release_path.is_file() else "<collected at run time>"
     locales = ios_live_locales(asc, live_id)
-    # The self-gated cycle can resume its editable draft. submit_ios_candidate
-    # checks the editable state before attaching a build. Pinned replacements
-    # still need the operator's reason.
+    # The self-gated cycle can resume its draft only from PREPARE_FOR_SUBMISSION.
+    # submit_ios_candidate checks the editable state before attaching a build.
+    # Pinned replacements still need the operator's reason.
     if scoped_pin is not None:
         check_ios_replacement(candidate)
     if dry_run:

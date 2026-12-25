@@ -602,22 +602,30 @@ class RunIOSTests(unittest.TestCase):
             train.run_ios(dry_run=False, release_date="2026-10-06", asc=self._pending_asc())
         release.assert_called_once_with("pend", "1.0.554")
 
-    def test_a_cancelled_or_rejected_build_is_not_submitted_again(self):
-        attached = {("GET", "/v1/builds/b1334/appStoreVersion"): {"id": "draft"}}
-        for state in train.EDITABLE_IOS_STATES:
-            for extra in (attached, {}):
-                asc = FakeASC(live_responses(states={state: [version("draft", "1.0.554", state)]}, extra=extra))
-                refused = bool(extra) and state != "PREPARE_FOR_SUBMISSION"
-                for scoped, immediate in ((True, "false"), (False, "true")):
-                    env = {"IOS_SUBMIT_DURING_PHASE": None, "IOS_SUBMIT_IMMEDIATELY": immediate}
-                    if not scoped:
-                        env |= {"TRAIN_PLATFORM": "", "TRAIN_PIN_IOS": "", "TRAIN_MODE": "ios-cycle"}
-                    with self.subTest(state=state, attached=bool(extra), scoped=scoped):
+    def test_a_build_on_a_cancelled_or_rejected_version_needs_a_pin_and_a_reason(self):
+        # Written out, so that a state dropped from the train's own list fails here.
+        refused_states = {
+            "PREPARE_FOR_SUBMISSION": False, "DEVELOPER_REJECTED": True, "REJECTED": True,
+            "METADATA_REJECTED": True, "INVALID_BINARY": True,
+        }
+        self.assertEqual(set(refused_states), set(train.EDITABLE_IOS_STATES))
+        cycle = {"TRAIN_PLATFORM": "", "TRAIN_PIN_IOS": "", "TRAIN_MODE": "ios-cycle", "IOS_SUBMIT_IMMEDIATELY": "true"}
+        for state, refused_state in refused_states.items():
+            # The candidate is on this version, on another one, or on none.
+            for attached in ({"id": "draft"}, {"id": "other"}, None):
+                for scoped, reason in ((True, None), (True, "  "), (True, "SCA-1: finish it"), (False, "SCA-1: finish it")):
+                    asc = FakeASC(live_responses(
+                        states={state: [version("draft", "1.0.554", state)]},
+                        extra={("GET", "/v1/builds/b1334/appStoreVersion"): attached},
+                    ))
+                    env = {"IOS_SUBMIT_DURING_PHASE": None, "TRAIN_IOS_REPLACEMENT_REASON": reason, **({} if scoped else cycle)}
+                    held = refused_state and attached == {"id": "draft"} and not (scoped and (reason or "").strip())
+                    with self.subTest(state=state, attached=attached, scoped=scoped, reason=reason):
                         summary, _, calls = self._during_phase(
                             asc=asc, state="COMPLETE", scoped=scoped, env=env, promote_ios_beta=lambda **_: "ios-beta=ok"
                         )
-                        self.assertEqual("ios=hold (1.0.554/1334 was cancelled or rejected" in summary, refused, summary)
-                        self.assertEqual(calls, [] if refused else ["submit"])
+                        self.assertEqual(calls, [] if held else ["submit"])
+                        self.assertEqual("1.0.554/1334 is attached to a cancelled or rejected version" in summary, held)
 
     @patch.object(promote, "submission_hold", _SUBMISSION_HOLD)
     def test_an_automatic_pause_needs_no_allowed_build(self):

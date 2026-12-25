@@ -75,8 +75,11 @@ gh variable delete IOS_SUBMIT_ALLOWED_BUILD --repo BasedHardware/omi
 
 Set it only on a written yes from Nik or the chief of staff that names the version and build.
 Delete it as soon as the build is `WAITING_FOR_REVIEW`, and always before you cancel a build.
-The train does not submit a build again that was cancelled or rejected, even if the variable
-still names it. Submit it again in App Store Connect.
+The train holds a build that is attached to a cancelled or rejected version, even if the variable
+names it: it was cancelled or rejected, or its first submission onto that version stopped halfway.
+Submit it in App Store Connect, or dispatch `train` with `platform=ios`, the exact `pin_ios` and
+`ios_replacement_reason`. That run writes all What's New texts again and submits. If the version is
+already `READY_FOR_REVIEW`, only App Store Connect can finish it.
 
 Unset or naming another build, the train submits nothing, ends green and reports
 `ios=hold (IOS_SUBMIT_ALLOWED_BUILD ...; nothing submitted)`. This covers scheduled, pinned,
