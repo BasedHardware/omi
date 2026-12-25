@@ -245,7 +245,6 @@ class _PrimaryLanguageWidgetState extends State<PrimaryLanguageWidget> {
                   child: Text(
                     code.split('-').first.toUpperCase(),
                     style: OmiFresh.label.copyWith(
-                      fontSize: 14,
                       letterSpacing: 0.8,
                       color: code == selectedLanguage ? OmiFresh.blue : OmiFresh.muted,
                     ),

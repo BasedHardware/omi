@@ -1,3 +1,5 @@
+// Connect-first onboarding: the order of its steps, where a relaunch resumes, and Back.
+// The switch is `onboarding_connect_first`; the pages themselves live beside each step.
 import 'dart:async';
 import 'dart:io';
 

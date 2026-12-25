@@ -133,7 +133,7 @@ class _SinglePressStepState extends State<SinglePressStep> with TickerProviderSt
             ],
             Text(
               _stripMarkdown(answer),
-              style: OmiFresh.rowTitle.copyWith(fontSize: 18, height: 1.45, fontWeight: FontWeight.w500),
+              style: OmiFresh.speech,
               maxLines: 10,
               overflow: TextOverflow.ellipsis,
             ),

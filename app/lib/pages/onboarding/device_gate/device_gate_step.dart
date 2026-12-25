@@ -1,3 +1,5 @@
+// The connect step of connect-first onboarding: turn on, pair, or wait for an Omi.
+// Nobody new leaves it without one, and nobody is stuck: Help stays on every screen.
 import 'dart:async';
 import 'dart:math';
 

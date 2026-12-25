@@ -68,7 +68,7 @@ class _DoublePressConfigStepState extends State<DoublePressConfigStep> {
               liveRegion: true,
               child: Text(
                 provider.showSingleTapHint ? l10n.deviceOnboardingSingleTapHint : l10n.deviceOnboardingTryDoubleTap,
-                style: OmiFresh.rowTitle.copyWith(fontSize: 15, color: OmiFresh.blue),
+                style: OmiFresh.rowTitle.copyWith(color: OmiFresh.blue),
                 textAlign: TextAlign.center,
               ),
             ),

@@ -503,7 +503,7 @@ class _LiveTranscript extends StatelessWidget {
               child: ValueListenableBuilder<String>(
                 valueListenable: text,
                 builder: (context, value, _) {
-                  final style = OmiFresh.rowTitle.copyWith(fontSize: 19, height: 1.47, fontWeight: FontWeight.w500);
+                  const style = OmiFresh.speech;
                   final empty = value.trim().isEmpty;
                   return Align(
                     alignment: empty ? AlignmentDirectional.topStart : AlignmentDirectional.bottomStart,

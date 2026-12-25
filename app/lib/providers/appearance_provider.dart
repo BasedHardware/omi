@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/retention_tuning.dart';
 
 Brightness resolveAppearanceBrightness(ThemeMode mode, Brightness systemBrightness) => switch (mode) {
       ThemeMode.light => Brightness.light,
@@ -15,6 +16,7 @@ class AppearanceProvider extends ChangeNotifier {
       : _read = read ?? (() => SharedPreferencesUtil().appearanceMode),
         _write = write ?? ((value) => SharedPreferencesUtil().setAppearanceMode(value)) {
     _mode = parse(_read());
+    RetentionTuning.changes.addListener(_onTuning);
   }
 
   final String Function() _read;
@@ -29,6 +31,24 @@ class AppearanceProvider extends ChangeNotifier {
   /// Connect-first onboarding is on screen: it is drawn light, in the omi.me look, and what it opens
   /// (sheets, the store, support) has to match.
   bool get firstRun => _firstRun;
+
+  /// The omi.me look in light mode: in connect-first onboarding, and in the whole app while the tuning
+  /// payload asks for it. The payload can switch it while the app is open.
+  bool get fresh => _firstRun || _tuned;
+  bool _tuned = RetentionKnob.freshLook.value == 1;
+
+  void _onTuning() {
+    final tuned = RetentionKnob.freshLook.value == 1;
+    if (_tuned == tuned) return;
+    _tuned = tuned;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    RetentionTuning.changes.removeListener(_onTuning);
+    super.dispose();
+  }
 
   ThemeMode get shown => _firstRun ? ThemeMode.light : _mode;
 

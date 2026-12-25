@@ -227,7 +227,7 @@ class _PermissionCard extends StatelessWidget {
               children: [
                 OmiFreshTile(icon: icon, selected: true),
                 const SizedBox(width: 14),
-                Expanded(child: Text(title, style: OmiFresh.rowTitle.copyWith(fontSize: 18))),
+                Expanded(child: Text(title, style: OmiFresh.rowTitle)),
                 const ExcludeSemantics(child: _On()),
               ],
             ),
@@ -275,7 +275,7 @@ class _Example extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(title, style: OmiFresh.label.copyWith(fontSize: 14)),
+                  Text(title, style: OmiFresh.label),
                   const SizedBox(height: 1),
                   Text(detail, style: OmiFresh.rowDetail),
                 ],
@@ -294,11 +294,11 @@ class _AppIcon extends StatelessWidget {
         width: 36,
         height: 36,
         alignment: Alignment.center,
-        decoration: BoxDecoration(color: OmiFresh.ink, borderRadius: BorderRadius.circular(10)),
+        decoration: const BoxDecoration(color: OmiFresh.ink, borderRadius: OmiRadius.mdAll),
         child: MediaQuery.withNoTextScaling(
           child: Text(
             _appName.toLowerCase(),
-            style: OmiFresh.label.copyWith(fontSize: 12, fontWeight: FontWeight.w700, color: Colors.white),
+            style: OmiFresh.label.copyWith(color: Colors.white),
           ),
         ),
       );

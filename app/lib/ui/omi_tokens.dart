@@ -312,6 +312,10 @@ abstract final class OmiFresh {
   static const TextStyle rowTitle = TextStyle(
       fontFamily: text, fontSize: 16.5, height: 1.33, letterSpacing: -0.15, fontWeight: FontWeight.w600, color: ink);
   static const TextStyle rowDetail = TextStyle(fontFamily: text, fontSize: 14, height: 1.36, color: muted);
+
+  /// Words heard or said, and what is typed into a field.
+  static const TextStyle speech = TextStyle(
+      fontFamily: text, fontSize: 18.5, height: 1.46, letterSpacing: -0.15, fontWeight: FontWeight.w500, color: ink);
   static const TextStyle small = TextStyle(fontFamily: text, fontSize: 13, height: 1.4, color: muted);
   static const TextStyle label =
       TextStyle(fontFamily: text, fontSize: 13, height: 1.2, fontWeight: FontWeight.w600, color: ink);

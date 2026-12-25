@@ -70,14 +70,14 @@ class _NameWidgetState extends State<NameWidget> {
             child: TextField(
               controller: nameController,
               focusNode: focusNode,
-              style: OmiFresh.rowTitle.copyWith(fontSize: 20, fontWeight: FontWeight.w500),
+              style: OmiFresh.speech,
               cursorColor: OmiFresh.blue,
               textCapitalization: TextCapitalization.words,
               textInputAction: TextInputAction.done,
               onSubmitted: (_) => _submit(),
               decoration: InputDecoration(
                 hintText: context.l10n.enterYourName,
-                hintStyle: OmiFresh.rowTitle.copyWith(fontSize: 20, fontWeight: FontWeight.w400, color: OmiFresh.faint),
+                hintStyle: OmiFresh.speech.copyWith(color: OmiFresh.faint),
                 filled: false,
                 border: InputBorder.none,
                 enabledBorder: InputBorder.none,

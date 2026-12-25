@@ -73,7 +73,7 @@ class DeviceGateMenu extends StatelessWidget {
           minimumSize: const Size(kOmiMinTapTarget, kOmiMinTapTarget),
           padding: const EdgeInsets.symmetric(horizontal: 10),
         ),
-        child: Text(context.l10n.help, style: OmiFresh.rowTitle.copyWith(fontSize: 16)),
+        child: Text(context.l10n.help, style: OmiFresh.rowTitle),
       );
 }
 
