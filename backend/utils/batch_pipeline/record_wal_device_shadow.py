@@ -13,6 +13,7 @@ import json
 import logging
 import threading
 import time
+from collections import Counter as Counts
 
 from prometheus_client import Counter
 
@@ -50,7 +51,10 @@ audio_seconds = Counter(
 details = Counter(
     'omi_record_wal_handoff_device_shadow_detail_total',
     'The same compared uploads. overlap: frame times overlap in the live packs (none, empty: at a packet without '
-    'audio, audio). For full only, order: the packets follow each other with nothing between (exact, broken), and '
+    'audio, audio). order: the packets follow each other in the live packets with nothing between them (exact), also '
+    'with a pause in the live times, which the comparison itself never matches (paused), the live capture has more '
+    'between them (broken, server_extra), the phone has packets the server could not decode (undecoded) or does not '
+    'hold (phone_extra), or no packet pins the file (-). '
     'playback: the recording lists every second of it and those pieces are stored now (listed), the list lacks some '
     '(missing), a listed piece is not stored (gone), the list has no spans (unknown), or the check failed (error)',
     ['result', 'overlap', 'order', 'playback'],
@@ -133,13 +137,62 @@ def _playback(uid, cid, files, windows, budget) -> str:
     return 'listed' if all(covered_window(pieces, start, end) for start, end in windows) else 'gone'
 
 
+def _sequence(evidence, budget):
+    """``(order, places)``: each file against the live packets by hash, order and count alone, whatever the live times.
+
+    The packet verdict expects sound without a break, so it never matches a file recorded across a pause. A packet
+    stored only once pins the file to its place. ``paused``: every packet is there, with nothing between them.
+    ``server_extra``: also every packet, but the live capture has more between them. ``undecoded``: the only packets
+    not there are ones the live server stored but could not decode. ``phone_extra``: the phone holds other packets.
+    """
+    places = [(run, position) for run, held in enumerate(evidence.runs) for position in range(len(held))]
+    live = [evidence.runs[run][position].identity for run, position in places]
+    counted = Counts(live)
+    only = {identity: at for at, identity in enumerate(live) if counted[identity] == 1}
+    found, claimed, orders = {}, set(), set()
+    for name, _, wal in evidence.files:
+        budget.timeout(2)
+        sent = [packet.identity for packet in wal]
+        pins = [(index, only[identity]) for index, identity in enumerate(sent) if identity in only]
+        if not pins or any(left[1] >= right[1] for left, right in zip(pins, pins[1:])):
+            return '-', None
+        (first, start), (last, end) = pins[0], pins[-1]
+        # Before the first pin and after the last, the live packets must reach as far as the file does.
+        spans = [(0, first, max(0, start - first), start), (last + 1, len(sent), end + 1, end + len(sent) - last)]
+        spans += [(a + 1, b, x + 1, y) for (a, x), (b, y) in zip(pins, pins[1:])]
+        where = dict(pins)
+        for a, b, x, y in spans:
+            if sent[a:b] == live[x:y]:
+                where.update(zip(range(a, b), range(x, y)))
+                continue
+            held = iter(live[x:y])
+            if all(identity in held for identity in sent[a:b]):
+                orders.add('server_extra')
+                continue
+            stored = Counts(live[x:y])
+            lacking = [identity for identity in sent[a:b] if not stored[identity]]
+            orders.add('undecoded' if lacking and all(i[0] in evidence.empty for i in lacking) else 'phone_extra')
+        if claimed.intersection(where.values()):
+            return '-', None
+        claimed.update(where.values())
+        found[name] = {index: places[at] for index, at in where.items()}
+    for order in ('phone_extra', 'undecoded', 'server_extra'):
+        if order in orders:
+            return order, None
+    admitted = all(evidence.admitted.issuperset(where.values()) for where in found.values())
+    return ('paused', found) if found and admitted else ('-', None)
+
+
 def _detail(uid, cid, result, evidence, budget) -> tuple[str, str, str]:
     """``(overlap, order, playback)`` for one compared upload. A full match alone is not yet safe to confirm."""
     overlap = 'none' if not evidence.overlaps else 'audio' if 'audio' in evidence.overlaps else 'empty'
+    order, files = 'exact', evidence.placed
     if result != 'full':
-        return overlap, '-', '-'
+        order, files = _sequence(evidence, budget)
+        if files is None:
+            return overlap, order, '-'
     runs, windows = evidence.runs, []
-    for placed in evidence.placed.values():
+    for placed in files.values():
         where = [placed[index] for index in sorted(placed)]
         for (run, position), after in zip(where, where[1:]):
             if after != ((run, position + 1) if position + 1 < len(runs[run]) else (run + 1, 0)):
@@ -154,10 +207,10 @@ def _detail(uid, cid, result, evidence, budget) -> tuple[str, str, str]:
         # Listed spans are rounded to the millisecond.
         windows += [(start / CLOCK_RATE + 0.002, end / CLOCK_RATE - 0.002) for start, end in spans]
     try:
-        return overlap, 'exact', _playback(uid, cid, evidence.row.get('audio_files'), windows, budget)
+        return overlap, order, _playback(uid, cid, evidence.row.get('audio_files'), windows, budget)
     except Exception as error:
         logger.info('event=record_wal_device_shadow outcome=playback_failed exception_type=%s', type(error).__name__)
-        return overlap, 'exact', 'error'
+        return overlap, order, 'error'
 
 
 def _compare(store, uid, cid, paths, source, device, session_id, artifacts, deadline):

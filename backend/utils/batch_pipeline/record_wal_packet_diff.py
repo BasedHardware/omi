@@ -158,8 +158,12 @@ class Evidence:
     packets still match only by hash, in order, and never across a break in the live times."""
 
     overlaps: list[str] = field(default_factory=list)
+    # Hashes of stored packets the live server could not decode. They are not in ``runs``.
+    empty: set[str] = field(default_factory=set)
     row: Mapping = field(default_factory=dict)
+    files: Sequence[tuple[str, int, Sequence[Packet]]] = ()
     runs: Sequence[Sequence[Packet]] = ()
+    admitted: set[tuple[int, int]] = field(default_factory=set)
     # File name -> uploaded packet index -> (run, packet) in ``runs``.
     placed: dict[str, dict[int, tuple[int, int]]] = field(default_factory=dict)
 
@@ -563,7 +567,7 @@ def verdict(
             max_listed=MAX_LISTED_OBJECTS,
             max_packs=MAX_PACKS,
             strict_s1=source_claims is not None or retained is not None,
-            overlaps=None if evidence is None else evidence.overlaps,
+            evidence=evidence,
         )
         # Owner, consent and privacy must not have moved while the manifests were read.
         authority_reads.authority(store, uid, cid, source, device, budget, reads, expected_generation=generation)
@@ -578,7 +582,7 @@ def verdict(
         elif source_claims is not None:
             qualify = rollover_qualifier(source_claims, runs, admitted, ordered, budget, proof=proof)
         if evidence is not None:
-            evidence.row, evidence.runs = row, runs
+            evidence.row, evidence.files, evidence.runs, evidence.admitted = row, files, runs, admitted
         result = diff(
             files,
             runs,

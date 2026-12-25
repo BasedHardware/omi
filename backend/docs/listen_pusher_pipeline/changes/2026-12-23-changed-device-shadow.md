@@ -25,10 +25,16 @@ id, so a shared platform cannot prove one phone. Nothing is archived, appended, 
 - `omi_record_wal_handoff_device_shadow_audio_seconds_total{outcome}`: `unmatched` is audio not proven to be
   on the server. It is an upper bound on missing audio.
 - `omi_record_wal_handoff_device_shadow_detail_total{result,overlap,order,playback}` describes the same compared
-  files. Only `full` with `order="exact"` and `playback="listed"` could ever be confirmed.
+  files. Only `order` `exact` or `paused` with `playback="listed"` could ever be confirmed.
   - `overlap`: frame times overlap in the live packs. `empty` is at a packet without audio, stamped on arrival
     before [2026-12-18](2026-12-18-empty-archive-frame-clock.md); `audio` is between two packets with audio.
   - `order`: `exact` means the packets follow each other in the live packs with nothing between them.
+    `paused` means the same for a file the comparison called `partial` or `none`: every packet is there exactly once, in
+    order, but the live times show a pause. The comparison expects sound without a break, so it never matches these.
+    `phone_extra`: the phone's file has packets the server lacks. This is the missing audio, and never held.
+    `undecoded`: the only such packets are ones the server stored but could not decode.
+    `server_extra`, or `broken` on a full match: every packet of the phone is there, but the server has more between
+    them. Nothing on the phone would be lost, but it isn't counted as held, since the two captures differ.
   - `playback`: `listed` means the recording's `chunk_spans` cover every second of the file and the pieces they name
     are stored now. `missing`: the list lacks some seconds. `gone`: a listed piece isn't stored, so it would play as
     silence. `unknown`: the list has no spans. `error`: the check failed.

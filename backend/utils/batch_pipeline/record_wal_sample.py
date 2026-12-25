@@ -203,7 +203,7 @@ def _is_sha256(value: object) -> bool:
 
 
 def _manifest(
-    bucket, uid, cid, media, listed, budget, *, positions=False, strict_s1=False, receipt=None, overlaps=None
+    bucket, uid, cid, media, listed, budget, *, positions=False, strict_s1=False, receipt=None, evidence=None
 ):
     before = listed.metadata or {}
     live = media.metadata or {}
@@ -276,7 +276,9 @@ def _manifest(
     ):
         raise ValueError('inconsistent S1 capture')
     # Never drop a diagnostic frame from the source uniqueness check.
-    total = validate_frames(frames, rate, allow_empty=not framed and not strict_s1, overlaps=overlaps)
+    total = validate_frames(
+        frames, rate, allow_empty=not framed and not strict_s1, overlaps=None if evidence is None else evidence.overlaps
+    )
     if receipt is not None and (
         (receipt['sample_rate'], receipt['samples']) != (rate, total)
         or (framed and capture.get('frame_schema') != FRAME_SCHEMA)
@@ -296,6 +298,8 @@ def _manifest(
         cursor += length
         samples = frame['samples']
         if not pcm and not framed and samples == 0:
+            if evidence is not None:
+                evidence.empty.add(digest)
             continue
         if not 0 < samples <= rate * 120 // 1000:
             raise ValueError('invalid frame duration')
@@ -504,7 +508,7 @@ def read_opus_manifest_inventory(
     max_packs=MAX_PACKS,
     max_workers=4,
     strict_s1=False,
-    overlaps=None,
+    evidence=None,
 ):
     """Read only canonical Opus packs and their manifests, skipping derived pcm16le/flac objects.
 
@@ -551,7 +555,7 @@ def read_opus_manifest_inventory(
     def read(item, manifest, receipt):
         source = _regional_bucket(item) or bucket
         return _manifest(
-            source, uid, cid, item, manifest, budget, strict_s1=strict_s1, receipt=receipt, overlaps=overlaps
+            source, uid, cid, item, manifest, budget, strict_s1=strict_s1, receipt=receipt, evidence=evidence
         )
 
     runs = []

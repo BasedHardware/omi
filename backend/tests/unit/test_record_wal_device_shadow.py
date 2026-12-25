@@ -355,6 +355,81 @@ def test_held_audio_the_person_cannot_play_is_counted_apart(phone, listed, spans
     assert detail == [('full', 'none', 'exact', playback)]
 
 
+def _paused(phone, listed, sent=slice(1, 11), extra=()):
+    """The live times show a three-second pause after packet 5. Returns the detail of one upload."""
+    start = start_of(phone)
+    entries = [(p, 320, start + i * 0.02 + (3 if i > 5 else 0)) for i, p in enumerate(phone.payloads)]
+    for index, payload in extra:
+        entries.insert(index, (payload, 320, start + 1))
+    store_live(phone, entries)
+    listed(0, 3.24)
+    (response, results, _), detail = described(
+        lambda: counted(lambda: phone.post(_make_opus_pack_bytes(phone.payloads[sent]), headers=NEW_ID))
+    )
+    assert response.status_code == 409 and ('full', 'rollover') not in results
+    return detail
+
+
+def test_a_file_recorded_across_a_pause_is_counted_apart(phone, listed):
+    assert [row[1:] for row in _paused(phone, listed)] == [('none', 'paused', 'listed')]
+
+
+def test_a_live_packet_inside_the_pause_that_the_phone_lacks_is_counted_apart(phone, listed):
+    detail = _paused(phone, listed, extra=[(6, b'\xf8\xfe')])
+    assert [row[2:] for row in detail] == [('server_extra', '-')]
+
+
+@pytest.mark.parametrize('stored_empty, order', [(False, 'phone_extra'), (True, 'undecoded')])
+def test_phone_packets_inside_the_stored_hole_are_never_held(phone, listed, stored_empty, order):
+    """The phone kept two packets from the pause. This is the audio only the phone may have."""
+    start, lost = start_of(phone), [b'\xf8\xe1', b'\xf8\xe2']
+    entries = [(p, 320, start + i * 0.02 + (3 if i > 5 else 0)) for i, p in enumerate(phone.payloads)]
+    if stored_empty:
+        entries[6:6] = [(payload, 0, start + 0.12) for payload in lost]
+    store_live(phone, entries)
+    listed(0, 3.24)
+    sent = phone.payloads[1:6] + lost + phone.payloads[6:11]
+    (response, results, _), detail = described(
+        lambda: counted(lambda: phone.post(_make_opus_pack_bytes(sent), headers=NEW_ID))
+    )
+    assert response.status_code == 409 and ('full', 'rollover') not in results
+    assert [row[2:] for row in detail] == [(order, '-')]
+
+
+def test_audio_the_record_did_not_admit_is_not_held_across_a_pause(phone, listed):
+    for sent in (slice(0, 10), slice(2, 12)):
+        phone.memo.clear()
+        assert [row[2:] for row in _paused(phone, listed, sent)] in ([('-', '-')], [])
+
+
+def test_packets_split_between_two_recordings_are_never_held(phone, listed):
+    """The first half is under this recording and the rest under its neighbour."""
+    start = start_of(phone)
+    entries = [(payload, 320, start + i * 0.02) for i, payload in enumerate(phone.payloads)]
+    store_live(phone, entries[:6])
+    _add_custom_opus_pack(phone.pack.bucket, UID, 'neighbour', 'pack', entries[6:])
+    listed(0, 0.24)
+    (response, results, _), detail = described(lambda: counted(lambda: phone.post(headers=NEW_ID)))
+    assert response.status_code == 409 and ('full', 'rollover') not in results
+    assert [row[2:] for row in detail] == [('phone_extra', '-')]
+
+
+@pytest.mark.parametrize(
+    'sent',
+    [lambda p: p[1:6] + [p[5]] + p[6:11], lambda p: p[1:6] + [b'\x00'] + p[6:11]],
+    ids=['repeated', 'unreadable'],
+)
+def test_a_repeated_or_unreadable_phone_packet_across_a_pause_is_never_held(phone, listed, sent):
+    start = start_of(phone)
+    store_live(phone, [(p, 320, start + i * 0.02 + (3 if i > 5 else 0)) for i, p in enumerate(phone.payloads)])
+    listed(0, 3.24)
+    (response, results, _), detail = described(
+        lambda: counted(lambda: phone.post(_make_opus_pack_bytes(sent(phone.payloads)), headers=NEW_ID))
+    )
+    assert response.status_code == 409 and ('full', 'rollover') not in results
+    assert not any(row[2] in ('exact', 'paused') for row in detail)
+
+
 def test_a_failed_playback_check_is_an_error_not_an_answer(phone, listed, monkeypatch):
     listed(0, 0.24)
     monkeypatch.setattr(shadow.storage, 'list_audio_chunks', lambda *_, **__: 1 / 0)
@@ -391,9 +466,12 @@ NEAR_MISSES = {
 @pytest.mark.parametrize('build', NEAR_MISSES.values(), ids=NEAR_MISSES)
 def test_a_near_miss_is_never_called_held(phone, build):
     before = deepcopy(phone.rows)
-    response, results, _ = counted(lambda: phone.post(_make_opus_pack_bytes(build(phone.payloads)), headers=NEW_ID))
+    (response, results, _), detail = described(
+        lambda: counted(lambda: phone.post(_make_opus_pack_bytes(build(phone.payloads)), headers=NEW_ID))
+    )
     refused_unchanged(phone, response, before)
     assert sum(results.values()) == 1 and ('full', 'rollover') not in results
+    assert not any(row[2] in ('exact', 'paused') for row in detail)
 
 
 def test_silence_and_repeats_in_the_live_audio_are_never_called_held(phone):
