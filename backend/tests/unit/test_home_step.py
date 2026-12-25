@@ -395,6 +395,24 @@ def test_recent_capture_end_wins_over_old_recording_start_and_creation():
     )
 
 
+@pytest.mark.parametrize('waited,expected', [(timedelta(minutes=5), 'transcribing'), (timedelta(hours=7), 'failed')])
+def test_an_old_recording_waits_from_its_upload_not_its_capture(waited, expected):
+    # Go Batch stores the row when a phone hands over audio it recorded offline days ago.
+    data = row(
+        status='processing',
+        structured={'title': '', 'title_provenance': 'server_minimum'},
+        created_at=NOW - timedelta(days=2),
+        finished_at=NOW - timedelta(days=2),
+        arrival_at=NOW - waited,
+    )
+    assert home_step.classify(data) == expected
+
+
+def test_an_early_arrival_never_shortens_the_wait():
+    data = row(status='processing', finished_at=NOW - timedelta(hours=1), arrival_at=NOW - timedelta(hours=9))
+    assert home_step.classify(data) == 'writing_notes'
+
+
 @pytest.mark.parametrize('title,expected', [('', 'transcribing'), ('Notes title', 'writing_notes')])
 def test_unknown_processing_age_is_unchanged_and_counted(title, expected):
     data = row(status='processing', structured={'title': title}, finished_at='bad', created_at=None)

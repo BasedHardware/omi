@@ -1772,6 +1772,186 @@
   },
   {
    "admission": null,
+   "case": "processing-old-capture-just-uploaded/show_held=false",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "arrival_at": {
+     "$dt": "2026-12-14T11:55:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-12T12:00:00+00:00"
+    },
+    "home_step": "transcribing",
+    "id": "c",
+    "status": "processing",
+    "structured": {}
+   },
+   "row": {
+    "arrival_at": {
+     "$dt": "2026-12-14T11:55:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-12T12:00:00+00:00"
+    },
+    "id": "c",
+    "status": "processing",
+    "structured": {}
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "processing-old-capture-just-uploaded/show_held=true",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "arrival_at": {
+     "$dt": "2026-12-14T11:55:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-12T12:00:00+00:00"
+    },
+    "home_step": "transcribing",
+    "id": "c",
+    "status": "processing",
+    "structured": {}
+   },
+   "row": {
+    "arrival_at": {
+     "$dt": "2026-12-14T11:55:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-12T12:00:00+00:00"
+    },
+    "id": "c",
+    "status": "processing",
+    "structured": {}
+   },
+   "show_held": true
+  },
+  {
+   "admission": null,
+   "case": "processing-old-capture-uploaded-long-ago/show_held=false",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "arrival_at": {
+     "$dt": "2026-12-14T05:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-12T12:00:00+00:00"
+    },
+    "home_step": "failed",
+    "id": "c",
+    "status": "processing",
+    "structured": {}
+   },
+   "row": {
+    "arrival_at": {
+     "$dt": "2026-12-14T05:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-12T12:00:00+00:00"
+    },
+    "id": "c",
+    "status": "processing",
+    "structured": {}
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "processing-old-capture-uploaded-long-ago/show_held=true",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "arrival_at": {
+     "$dt": "2026-12-14T05:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-12T12:00:00+00:00"
+    },
+    "home_step": "failed",
+    "id": "c",
+    "status": "processing",
+    "structured": {}
+   },
+   "row": {
+    "arrival_at": {
+     "$dt": "2026-12-14T05:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-12T12:00:00+00:00"
+    },
+    "id": "c",
+    "status": "processing",
+    "structured": {}
+   },
+   "show_held": true
+  },
+  {
+   "admission": null,
+   "case": "processing-arrival-before-capture-end/show_held=false",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "arrival_at": {
+     "$dt": "2026-12-14T03:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_step": "transcribing",
+    "id": "c",
+    "status": "processing",
+    "structured": {}
+   },
+   "row": {
+    "arrival_at": {
+     "$dt": "2026-12-14T03:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "c",
+    "status": "processing",
+    "structured": {}
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "processing-arrival-before-capture-end/show_held=true",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "arrival_at": {
+     "$dt": "2026-12-14T03:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_step": "transcribing",
+    "id": "c",
+    "status": "processing",
+    "structured": {}
+   },
+   "row": {
+    "arrival_at": {
+     "$dt": "2026-12-14T03:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "c",
+    "status": "processing",
+    "structured": {}
+   },
+   "show_held": true
+  },
+  {
+   "admission": null,
    "case": "processing-v3-live-preview/show_held=false",
    "env": {},
    "kind": "list",

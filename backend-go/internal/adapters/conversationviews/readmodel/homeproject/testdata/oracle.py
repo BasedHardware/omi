@@ -323,6 +323,30 @@ LIST_CASES = [
         {},
     ),
     (
+        'processing-old-capture-just-uploaded',
+        {
+            'id': 'c',
+            'status': 'processing',
+            'finished_at': ago(days=2),
+            'arrival_at': ago(minutes=5),
+            'structured': {},
+        },
+        None,
+        {},
+    ),
+    (
+        'processing-old-capture-uploaded-long-ago',
+        {'id': 'c', 'status': 'processing', 'finished_at': ago(days=2), 'arrival_at': ago(hours=7), 'structured': {}},
+        None,
+        {},
+    ),
+    (
+        'processing-arrival-before-capture-end',
+        {'id': 'c', 'status': 'processing', 'finished_at': ago(hours=1), 'arrival_at': ago(hours=9), 'structured': {}},
+        None,
+        {},
+    ),
+    (
         'processing-v3-live-preview',
         {
             'id': 'c',
