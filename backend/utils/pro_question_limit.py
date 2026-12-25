@@ -8,12 +8,12 @@ from datetime import datetime, timedelta, timezone
 import logging
 from typing import Any, Mapping
 
-from database import stripe_checkout
+from database import stripe_checkout, users as users_db
 from database.firestore_read_scope import request_read_budget
 from models.users import PlanType
-from utils.llm.output_language import language_preference
 from utils.observability.fallback import record_fallback
 from utils.storefront_copy import chat_at_cap
+from utils.user_language import normalize_user_language
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +53,14 @@ def tomorrow() -> int:
     return int((today + timedelta(days=1)).timestamp())
 
 
+def reader_language(uid: str) -> str | None:
+    """None, which reads as English, when it is unset or unreadable."""
+    try:
+        return normalize_user_language(users_db.get_user_language_preference(uid))
+    except Exception:
+        return None
+
+
 def apply(uid: str, usage: Mapping[str, Any], quota: dict[str, Any]) -> dict[str, Any]:
     """Pro's chat quota with the lifted limit in it and, once chat stops, the words for it."""
     # Below one day's stop there is nothing to lift, which spares almost every account the read.
@@ -67,6 +75,6 @@ def apply(uid: str, usage: Mapping[str, Any], quota: dict[str, Any]) -> dict[str
     if not quota['allowed']:
         # The top plan has nothing to upgrade to: say when chat is back instead.
         quota['chat_at_cap'] = chat_at_cap(
-            PlanType.unlimited_v2.value, quota['reset_at'], language_preference(uid), for_the_day=is_lifted
+            PlanType.unlimited_v2.value, quota['reset_at'], reader_language(uid), for_the_day=is_lifted
         )
     return quota

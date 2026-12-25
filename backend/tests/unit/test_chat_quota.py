@@ -465,12 +465,24 @@ def test_legacy_quota_wire_omits_ladder_state():
     assert ChatUsageQuota(**payload, uses_shared_budget=True).model_dump(mode='json')['uses_shared_budget'] is True
 
 
+@pytest.mark.parametrize(
+    'stored,read',
+    [('ru', 'ru'), ('pt-BR', 'pt-BR'), ('Japanese', 'ja'), ('multi', None), ('', None), (RuntimeError('down'), None)],
+)
+def test_the_pause_text_is_in_the_readers_language(monkeypatch, stored, read):
+    from utils.storefront_copy import copy_for
+
+    limit = _reload_subscription_module().pro_question_limit
+    monkeypatch.setattr(limit.users_db, 'get_user_language_preference', MagicMock(side_effect=[stored]), raising=False)
+    assert copy_for(limit.reader_language('u1')) == copy_for(read)
+
+
 def _asked(monkeypatch, plan, questions, *, today=0, language='en', setting='legacy'):
     """An account with this month's questions. ``setting`` is what the live document answers, or what it raises."""
     sub_mod = _reload_subscription_module()
     rollout = MagicMock(side_effect=setting) if isinstance(setting, list) else MagicMock(return_value=setting)
     monkeypatch.setattr(sub_mod.pro_question_limit.stripe_checkout, 'rollout', rollout)
-    monkeypatch.setattr(sub_mod.pro_question_limit, 'language_preference', lambda uid: language)
+    monkeypatch.setattr(sub_mod.pro_question_limit, 'reader_language', lambda uid: language)
     _db_users_mod.get_user_valid_subscription = MagicMock(return_value=_make_subscription(plan))
     _db_users_mod.is_byok_active = MagicMock(return_value=False)
     _db_user_usage_mod.get_monthly_chat_usage = MagicMock(
