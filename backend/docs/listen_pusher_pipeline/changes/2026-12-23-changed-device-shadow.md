@@ -60,7 +60,8 @@ Recordings held by Go never reach this path. `omi_record_wal_handoff_go_mismatch
 
 One comparison per process with its own slot, so it cannot make a real upload's packet proof busy. At most
 5 seconds, 48 MiB and 600 objects, plus about 25 Firestore reads and two per unit. It runs after
-the refusal is decided, on links to the staged files, so the phone never waits for it. A file whose packets all match adds one listing of the
+the refusal is decided, on links to the staged files, so the phone never waits for it. A comparison no worker starts
+within 5 seconds is dropped (`timed_out`), with its links. A file whose packets all match adds one listing of the
 recording's `chunks/` and `raw-live/` files. That listing reads one manifest at a time, stops at the same 5 seconds and
 4096 entries, and isn't charged to the 48 MiB and 600 objects.
 

@@ -1,5 +1,7 @@
 """SCA-9435: an upload refused only for its device id is compared read-only, through the upload route."""
 
+import asyncio
+from concurrent.futures import Future
 from copy import deepcopy
 import socket
 import threading
@@ -216,6 +218,66 @@ def test_a_broken_or_busy_comparison_never_changes_the_answer(phone, monkeypatch
     # The slot is free again, and the file is still counted once it can be compared.
     _, results, _ = counted(lambda: phone.post(headers=NEW_ID))
     assert results == {('full', 'rollover'): 1}
+
+
+@pytest.mark.parametrize('path', ['busy', 'link'])
+@pytest.mark.parametrize('broken', ['counter', 'logger'])
+def test_failed_reporting_cannot_change_the_answer(phone, monkeypatch, path, broken):
+    before = deepcopy(phone.rows)
+    monkeypatch.setattr(shadow, '_slot', threading.BoundedSemaphore(1))
+    if path == 'busy':
+        assert shadow._slot.acquire(blocking=False)
+    else:
+        monkeypatch.setattr(shadow, 'os', SimpleNamespace(getpid=shadow.os.getpid, link=lambda *_: 1 / 0))
+    target, name = (shadow.results, 'labels') if broken == 'counter' else (shadow.logger, 'info')
+
+    def fail(*_, **__):
+        raise OSError('reporting is down')
+
+    monkeypatch.setattr(target, name, fail)
+    refused_unchanged(phone, phone.reply(headers=NEW_ID), before)
+    # The slot still belongs to whoever held it, and no link is left.
+    assert shadow._slot.acquire(blocking=False) is (path == 'link')
+    assert not list(shadow.Path('syncing').glob('.device-shadow-*'))
+
+
+def test_a_comparison_no_worker_starts_in_time_is_dropped(phone, monkeypatch):
+    before, queued = deepcopy(phone.rows), []
+
+    def never_started(_, fn, *args):
+        queued.append(Future())
+        assert args[-1] <= time.monotonic() + 0.2 and all(shadow.Path(link).exists() for link in args[4])
+        return queued[0]
+
+    monkeypatch.setattr(shadow, 'submit_with_context', never_started)
+    monkeypatch.setattr(shadow, '_slot', threading.BoundedSemaphore(1))
+    monkeypatch.setattr(record_wal_packet_diff, 'DEADLINE_SECONDS', 0.2)
+
+    async def refused_then_idle():
+        paths = [str(staged)]
+        shadow.launch(
+            store=None,
+            uid=UID,
+            cid=CID,
+            content_id='c',
+            paths=paths,
+            source='omi',
+            device='d',
+            session_id='s',
+            artifacts=None,
+        )
+        assert not shadow._slot.acquire(blocking=False)
+        await asyncio.sleep(0.5)
+
+    staged = shadow.Path('syncing') / 'queued-upload.bin'
+    staged.parent.mkdir(exist_ok=True)
+    staged.write_bytes(b'x')
+    try:
+        _, results, _ = counted(lambda: asyncio.run(refused_then_idle()))
+    finally:
+        staged.unlink()
+    assert results == {('timed_out', '-'): 1} and queued[0].cancelled() and phone.rows == before
+    assert shadow._slot.acquire(blocking=False) and not list(shadow.Path('syncing').glob('.device-shadow-*'))
 
 
 def test_the_reply_never_waits_for_the_comparison(phone, monkeypatch):

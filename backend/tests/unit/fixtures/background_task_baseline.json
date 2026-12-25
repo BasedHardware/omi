@@ -16,7 +16,7 @@
     },
     {
       "path": "utils/batch_pipeline/record_wal_device_shadow.py",
-      "function": "launch",
+      "function": "_launch",
       "kind": "submit_with_context",
       "count": 1,
       "why": "SCA-9435 compares a decided 409 with stored audio for aggregate metrics only. SIGKILL loses at most one count per worker, the phone keeps its audio, and the next launch removes leftover links."

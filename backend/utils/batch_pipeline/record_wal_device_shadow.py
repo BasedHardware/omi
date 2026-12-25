@@ -8,6 +8,7 @@ keeps a retried file from being compared, and counted, again within the coverage
 whether a counted file was counted before. It runs after the refusal is decided, so the phone never waits for it.
 """
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -272,13 +273,12 @@ def _seen(uid, cid, content_id, result, detail) -> str:
 
 
 @no_provider_call
-def _run(store, uid, cid, content_id, paths, source, device, session_id, artifacts) -> None:
+def _run(store, uid, cid, content_id, paths, source, device, session_id, artifacts, deadline) -> None:
     """Compare and count one refused upload, after its answer."""
     scope = json.dumps([uid, cid, content_id, device, session_id])
     key = 'device_shadow_v1:' + hashlib.sha256(scope.encode()).hexdigest()
     if cached_coverage_wait(key):
         return
-    deadline = time.monotonic() + packets.DEADLINE_SECONDS
     result, session, verdict, detail = _compare(store, uid, cid, paths, source, device, session_id, artifacts, deadline)
     if result not in _RETRY:
         remember_coverage_wait(key)
@@ -303,35 +303,54 @@ def _run(store, uid, cid, content_id, paths, source, device, session_id, artifac
     )
 
 
-def launch(*, store, uid, cid, content_id, paths, source, device, session_id, artifacts) -> None:
-    """Count one refused upload after its answer. Never raises, and the phone never waits for it.
+def _count_unstarted(result) -> None:
+    results.labels(result, '-', '-').inc()
+
+
+def launch(**upload) -> None:
+    """Count one refused upload after its answer. Never raises: the refusal is already decided."""
+    try:
+        if device_shadow_enabled():
+            _launch(**upload)
+    except Exception as error:
+        try:
+            _count_unstarted('check_failed')
+            logger.info('event=record_wal_device_shadow outcome=not_run exception_type=%s', type(error).__name__)
+        except Exception:
+            pass
+
+
+def _launch(*, store, uid, cid, content_id, paths, source, device, session_id, artifacts) -> None:
+    """Link the staged files and compare them detached.
 
     Synchronous on purpose, as in ``refused_speech``: with no await, a cancelled request cannot stop between taking
-    the slot and handing the files over. The links keep the staged files until the future's callback removes them.
+    the slot and handing the files over. The future's callback owns cleanup. Time spent queued counts against the
+    limit: a comparison no worker has started by then is cancelled, which removes its links and frees the slot.
     """
-    if not device_shadow_enabled():
-        return
+    loop, seconds = asyncio.get_running_loop(), packets.DEADLINE_SECONDS
     if not _slot.acquire(blocking=False):
         # Nothing was read, and asking Redis here would hold the reply.
-        results.labels('skipped_busy', '-', '-').inc()
+        _count_unstarted('skipped_busy')
         return
     directory = Path('syncing') / f'.device-shadow-{os.getpid()}'
 
-    def finish(_=None):
+    def finish(done=None):
         shutil.rmtree(directory, ignore_errors=True)
         _slot.release()
+        if done is not None and done.cancelled():
+            _count_unstarted('timed_out')
 
     try:
         directory.mkdir(parents=True)
         links = [str(directory / Path(path).name) for path in paths]
         for path, link in zip(paths, links):
             os.link(path, link)
+        deadline = time.monotonic() + seconds
         future = submit_with_context(
-            sync_executor, _run, store, uid, cid, content_id, links, source, device, session_id, artifacts
+            sync_executor, _run, store, uid, cid, content_id, links, source, device, session_id, artifacts, deadline
         )
-    except Exception as error:
+    except Exception:
         finish()
-        results.labels('check_failed', '-', '-').inc()
-        logger.info('event=record_wal_device_shadow outcome=not_run exception_type=%s', type(error).__name__)
-        return
+        raise
     future.add_done_callback(finish)
+    loop.call_later(seconds, future.cancel)
