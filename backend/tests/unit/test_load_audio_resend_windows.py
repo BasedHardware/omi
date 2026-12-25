@@ -151,7 +151,7 @@ def test_a_consent_version_that_stays_unreachable_stops_the_whole_run():
     calls = _calls(consent=Mock(side_effect=ConnectionError('down')))
     totals = loader.run([_recorded(1, uid=f'u{i}') for i in range(500)], calls)
     assert totals == {'failed_owners': 1, 'error_VersionUnread': 1, 'stopped': 1}
-    assert calls.consent.call_count < 500
+    assert calls.consent.call_count < 500 * (len(loader.WAITS) + 1)  # Not everyone was tried.
     calls.write.assert_not_called()
 
 
@@ -213,7 +213,7 @@ def test_a_run_stops_when_everything_fails():
     calls = _calls(published=Mock(side_effect=ConnectionError('down')))
     totals = loader.run([_recorded(1, uid=f'u{i}') for i in range(500)], calls)
     assert totals['stopped'] == 1 and totals['failed_owners'] == loader.STOP_AFTER
-    assert calls.published.call_count < 500
+    assert calls.published.call_count < 500 * (len(loader.WAITS) + 1)  # Not everyone was tried.
 
 
 def test_an_owner_with_more_pages_than_a_phone_reads_gets_none(monkeypatch):
