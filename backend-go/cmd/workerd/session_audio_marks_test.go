@@ -339,7 +339,7 @@ func TestAMarkBringsNoAudioThatIsDueForErasure(t *testing.T) {
 		}
 		return uris
 	}
-	f.want("audio of a piece due for erasure", audio("owner", "bss_a"), "", "")
+	f.want("audio of a piece due for erasure", audio("owner", "bss_a"))
 	f.want("audio of another owner", audio("other", "bss_b"), "gs://bucket/bss_b1#7")
 	f.exec("UPDATE session_chunks SET staging_purge_at=NULL,object_uri=NULL,object_generation=NULL WHERE uid='owner'")
 	f.want("erasing once erased", f.marks("erasing", marks), "owner bss_a")

@@ -136,8 +136,7 @@ func (s *Store) OwedAudio(ctx context.Context) (n int64, oldestSeconds float64, 
 }
 
 // UnsavedAudio returns a page of one session's published pieces without saved
-// audio, in key order. A deleted, unpublished or record session is absent. A piece whose staged audio is due for
-// erasure comes without it, as if it were erased: the owner had storage off, and switching it on again takes nothing back.
+// audio, in key order. A deleted, unpublished or record session is absent.
 func (s *Store) UnsavedAudio(ctx context.Context, a queue.Admitting, id string, after session.IdempotencyKey, limit int) (session.Session, []session.Chunk, error) {
 	if err := a.Err(); err != nil {
 		return session.Session{}, nil, err
@@ -149,19 +148,14 @@ func (s *Store) UnsavedAudio(ctx context.Context, a queue.Admitting, id string, 
 	if !row.DeletedAt.IsZero() || row.ConversationID == "" || row.Flushed == 0 || row.Kind != session.ExternalUpload {
 		return row, nil, session.ErrAbsent
 	}
-	rows, err := s.pool.Query(ctx, "SELECT "+chunkColumns+`,c.staging_purge_at IS NOT NULL FROM sessions s JOIN session_chunks c ON `+unsavedAudio+`
+	rows, err := s.pool.Query(ctx, "SELECT "+chunkColumns+` FROM sessions s JOIN session_chunks c ON `+unsavedAudio+`
 		WHERE s.uid=$1 AND s.session_id=$2 AND c.chunk_key>$3 ORDER BY c.chunk_key LIMIT $4`, a.Tenant(), id, after, limit)
 	if err != nil {
 		return row, nil, err
 	}
 	chunks, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (session.Chunk, error) {
 		var c session.Chunk
-		var erasing bool
-		scanErr := r.Scan(append(chunkFields(&c), &erasing)...)
-		if erasing {
-			c.Object = session.ObjectRef{}
-		}
-		return c, scanErr
+		return c, r.Scan(chunkFields(&c)...)
 	})
 	return row, chunks, err
 }
