@@ -450,6 +450,26 @@ def delete_atom_keyword_doc(uid: str, memory_id: str, *, db_client: Any = None) 
         return False
 
 
+def user_has_indexed_memories(uid: str) -> bool:
+    """Whether the index still answers for this owner. Raises when it cannot be asked."""
+    if not typesense_configured():
+        raise RuntimeError("Typesense env is not configured; the memory index cannot be read")
+    result = _payload_or_empty(
+        _typesense_client()
+        .collections[memories_collection_name()]
+        .documents.search(
+            {
+                "q": "*",
+                "query_by": "userId",
+                "filter_by": f"userId:={_typesense_filter_literal(uid)}",
+                "include_fields": "id",
+                "per_page": 1,
+            }
+        )
+    )
+    return int(result["found"]) > 0
+
+
 def purge_user_atom_keyword_index(
     uid: str, *, db_client: Any = None, force: bool = False, raise_on_failure: bool = False
 ) -> int:

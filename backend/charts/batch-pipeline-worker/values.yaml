@@ -453,3 +453,14 @@ recordProjectionRebuild:
   imageDigest: ""
   # Turn on for one historical pass after the consumer is serving.
   sweepEnabled: false
+
+# References an existing dedicated KSA and key Secret. No credentials are provisioned here.
+# Set replicas here only: the pods split the daily limit by this number, so scaling the Deployment by hand breaks it.
+audioSaver:
+  enabled: false
+  replicas: 1
+  # Set for a trial: a Job with one pod instead of the Deployment. It ends once it has spent this much, or when its pod
+  # stops for any other reason, and nothing starts it again.
+  stopUsd: ""
+  serviceAccountName: go-playback-saver
+  keySecret: go-playback-saver

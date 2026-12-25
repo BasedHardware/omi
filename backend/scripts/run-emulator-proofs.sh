@@ -231,7 +231,9 @@ if [[ "$FIRESTORE_EMULATOR_HOST" == 127.0.0.1:* || "$FIRESTORE_EMULATOR_HOST" ==
     tests/integration/test_conversation_batch_purge_emulator.py \
     tests/integration/test_conversation_purge_coalescing_emulator.py \
     tests/integration/test_conversation_purge_mixed_version_emulator.py \
+    tests/integration/test_go_transcript_parts_app_delete_firestore.py \
     tests/integration/test_session_audio_purge_emulator.py \
+    tests/integration/test_transcript_parts_owner_edits_firestore.py \
     tests/unit/test_record_wal_handoff_emulator.py
 elif [[ "$phase" == run ]]; then
   echo "FAIL account and conversation erasure proofs: a loopback Firestore emulator is required" >&2
@@ -409,6 +411,9 @@ run_proof "merge head wait: gone-head skip and wait timer (real transactions, of
 # docstring lists what is real, scripted and scaled.
 run_proof "batch push wakes, whole chain (baseline, per-account rule, both rules; lost, duplicate and late hints)" \
   "$PYTHON" -m pytest -q -s -p no:cacheprovider tests/integration/test_batch_push_wakes_whole_chain_firestore.py
+
+run_proof "live-archive repair: write, settle, undo and purge (real commit hook)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_repair_live_archive_firestore.py
 
 run_proof "Firestore read budget: batch unit end-to-end (M3 scenario 1)" \
   "$PYTHON" -m pytest -q -s -p no:cacheprovider tests/integration/test_firestore_read_budget_batch_unit.py

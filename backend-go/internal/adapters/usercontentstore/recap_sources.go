@@ -69,15 +69,14 @@ func mergedInto(tx docstore.TenantReadTx, ids []string) (merged []string, gone b
 	if slices.ContainsFunc(markers, func(m docstore.Snapshot) bool { return m.Exists }) {
 		return nil, true, nil
 	}
-	rows, err := tx.ExistingFields("conversations", ids, "deleted", "sync_merged_into")
+	rows, err := tx.GetMasked("conversations", ids, []string{"deleted", "sync_merged_into"})
 	if err != nil {
 		return nil, false, err
 	}
-	for _, id := range ids {
-		row, stored := rows[id]
-		if into, ok := row["sync_merged_into"].(string); ok && into != "" {
+	for _, row := range rows {
+		if into, ok := row.Fields["sync_merged_into"].(string); ok && into != "" {
 			merged = append(merged, into)
-		} else if !stored || row["deleted"] == true {
+		} else if !row.Exists || row.Fields["deleted"] == true {
 			return nil, true, nil
 		}
 	}

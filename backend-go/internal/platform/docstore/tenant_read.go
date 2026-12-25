@@ -2,6 +2,8 @@ package docstore
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"strings"
 
 	"cloud.google.com/go/firestore"
@@ -192,30 +194,41 @@ func (t TenantReadTx) GetMany(collection string, ids []string) ([]Snapshot, erro
 	return decodeSnapshots(ordered, len(ids))
 }
 
-// ExistingFields reads the named fields of a direct subcollection's documents by ID, in the
-// snapshot that passed the fence. A missing document has no entry.
-func (t TenantReadTx) ExistingFields(collection string, ids []string, fields ...string) (map[string]map[string]any, error) {
-	parent, err := Doc("users", t.tx.owner)
-	if err != nil {
-		return nil, err
+// maxMasked is the largest set of ids Firestore takes in one "in" filter.
+const maxMasked = 30
+
+// GetMasked is GetMany with a field mask, for rows whose other fields are large. The
+// batch lookup takes no mask in a transaction, so each 30 distinct ids are one query.
+func (t TenantReadTx) GetMasked(collection string, ids, fields []string) ([]Snapshot, error) {
+	if !validSegment(collection) || len(fields) == 0 {
+		return nil, ErrPath
 	}
-	refs := make([]Ref, len(ids))
+	client := t.tx.store.client
+	var refs []*firestore.DocumentRef
+	positions := make(map[string][]int, len(ids))
 	for i, id := range ids {
-		if refs[i], err = Doc("users", t.tx.owner, collection, id); err != nil {
+		ref, err := Doc("users", t.tx.owner, collection, id)
+		if err != nil {
+			return nil, err
+		}
+		if positions[id] = append(positions[id], i); len(positions[id]) == 1 {
+			refs = append(refs, client.Doc(ref.path))
+		}
+	}
+	out := make([]Snapshot, len(ids))
+	for batch := range slices.Chunk(refs, maxMasked) {
+		query := batch[0].Parent.Select(fields...).Where(firestore.DocumentID, "in", batch)
+		err := t.tx.each(query, func(row ScanRow) (bool, error) {
+			for _, i := range positions[row.Path[strings.LastIndex(row.Path, "/")+1:]] {
+				out[i] = Snapshot{Exists: true, Fields: maps.Clone(row.Fields), UpdateTime: row.UpdateTime}
+			}
+			return false, nil
+		})
+		if err != nil {
 			return nil, err
 		}
 	}
-	found, err := t.tx.ExistingChildren(parent, collection, refs, fields...)
-	if err != nil {
-		return nil, err
-	}
-	rows := make(map[string]map[string]any, len(found))
-	for i, id := range ids {
-		if row, ok := found[refs[i]]; ok {
-			rows[id] = row
-		}
-	}
-	return rows, nil
+	return out, nil
 }
 
 // BatchAdmission is the projection used to distinguish a plan hold from active work.

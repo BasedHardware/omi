@@ -1392,6 +1392,11 @@ class CaptureController extends ChangeNotifier
 
   bool get isPendantBatchRecording => _capture.readModel.pendantBatchSession;
 
+  /// The wearer resumed the pendant themselves since the app started, so what it records now was
+  /// asked for, not just worn in the background.
+  bool get pendantResumedByHand => _pendantResumedByHand;
+  bool _pendantResumedByHand = false;
+
   static const _phoneRestorePendingKey = 'capturePhoneRestorePending';
   static const _phoneRestoreMutedKey = 'capturePhoneRestoreMuted';
 
@@ -3375,6 +3380,12 @@ class CaptureController extends ChangeNotifier
     final stopped = retiring == null || !(await retiring).failed;
     if (accountDeleted) await batch?.buffer.pending;
     return stopped;
+  }
+
+  /// Ends the fences [clearUserData] set for a deleted account the server says is active again.
+  void accountRestored(String uid) {
+    if (_deletingCaptureOwner == uid) _deletingCaptureOwner = null;
+    _mobileStandardBatch?.buffer.allowRestoredOwner(uid);
   }
 
   void _startMetricsTracking() {

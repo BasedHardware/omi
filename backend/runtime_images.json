@@ -825,6 +825,7 @@
         "backend/routers/listen/parity_pack_export.py",
         "backend/routers/listen/parity_telemetry.py",
         "backend/scripts/__init__.py",
+        "backend/scripts/go_session_audio_worker.py",
         "backend/scripts/record_projection_rebuild_job.py",
         "backend/scripts/record_seal_repair_job.py",
         "backend/scripts/record_seal_sweep.py",
@@ -1942,7 +1943,8 @@
         "diarizer.staging_privacy_probe",
         "scripts.record_seal_sweep",
         "scripts.record_seal_repair_job",
-        "scripts.record_seal_worker"
+        "scripts.record_seal_worker",
+        "scripts.go_session_audio_worker"
       ],
       "image_import_smoke": false,
       "smoke_entrypoints": [
@@ -1951,7 +1953,8 @@
         "diarizer.staging_privacy_probe",
         "scripts.record_seal_sweep",
         "scripts.record_seal_repair_job",
-        "scripts.record_seal_worker"
+        "scripts.record_seal_worker",
+        "scripts.go_session_audio_worker"
       ],
       "dependency_probe_smoke": true,
       "dependency_probe_exclusions": {
