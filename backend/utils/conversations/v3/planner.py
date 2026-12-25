@@ -858,6 +858,20 @@ def build(
                 spans = sorted({*spans, *_unowned_spans(left, right, [*others, *spans])})
         else:
             blocked_claims = [*occupied.get('claims', ()), *(allocated or {}).get(rid, ())]
+            # A continuation can carry words inside the original's audio. Retained windows lack
+            # _published, so respect the source claims both on the first write and on re-arm.
+            owner = window.get(HOME_OWNER_FIELD) or (existing or {}).get(HOME_OWNER_FIELD)
+            if owner:
+                protected = [
+                    (c['start'], c['end']) for c in recording.get('claims') or [] if c['conversation_id'] == owner
+                ]
+                # Do not claim the silence between two turns in separate protected spans either.
+                if protected and all(
+                    any(a <= line['start'] and line['end'] <= b for a, b in protected) for line in owned
+                ):
+                    claims[rid] = []
+                    continue
+                blocked_claims.extend(protected)
             spans = list(_unowned_spans(left, right, blocked_claims))
             if left == right and not any(a <= left < b for a, b in blocked_claims):
                 spans = [(left, right)]
@@ -1308,6 +1322,22 @@ class Ownership:
             by_row = self._claims.setdefault(rid, {})
             for claim in recording['claims']:
                 by_row.setdefault(claim['conversation_id'], []).append((claim['start'], claim['end']))
+        # A full card can own the audio while a continuation holds the words. Keep the
+        # same append dedupe for those words if a source reissues them with new ids.
+        self.playback_owners: dict[str, list] = {}
+        for row in self.rows:
+            owner = row.get(HOME_OWNER_FIELD)
+            if not owner:
+                continue
+            sources = {
+                rid
+                for rid in row.get('v3_recording_ids') or ()
+                if owner in self._claims.get(rid, {}) and row['id'] not in self._claims[rid]
+            }
+            if sources:
+                self.playback_owners.setdefault(owner, []).append(
+                    (sources, row, present_in(row.get('transcript_segments') or []))
+                )
         self._seen: dict[int, tuple[Any, Any]] = {}
         # Reliability experiment end_open_conversation: the End is the key. A locked row the person ended
         # carries the instant of that End (``CUT_FIELD``, written only with the experiment on) and is the one
@@ -1364,6 +1394,16 @@ class Ownership:
             (r for r in self.rows if _contains_line(r, line, None if claims is None else claims.get(r['id'], ()))),
             None,
         )
+        if owner is not None and not owner.get('deleted'):
+            for sources, follow, present in self.playback_owners.get(owner['id'], ()):
+                if rid in sources and present(
+                    {
+                        **line['segment'],
+                        'start': (line['start'] - follow['started_at']).total_seconds(),
+                        'end': (line['end'] - follow['started_at']).total_seconds(),
+                    }
+                ):
+                    return follow
         if owner is None and self._reach:
             # The stretch an End closed: before that End, from the row's floor. Unclaimed speech only: no
             # other conversation's stored claim of its recording overlaps the line. The row's own claim

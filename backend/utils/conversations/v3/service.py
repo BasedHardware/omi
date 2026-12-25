@@ -48,6 +48,7 @@ from config.conversations_v3 import (
     SPEECH_LANDED_FIELD,
     boundary_seconds,
     capture_continuity_enabled,
+    full_locked_continuations_enabled,
     head_set_aside_filters,
     live_title_enabled,
     max_window_seconds,
@@ -133,6 +134,7 @@ BLOCKED = frozenset(
         'recording_decode_unavailable',
         'account_deletion',
         'document_too_large',
+        'full_locked_held',
         'request_too_large',
         'backfill_partition_budget',
         'remove_not_backfilled',
@@ -154,8 +156,8 @@ BLOCKED = frozenset(
 
 
 # A blocked owner's earlier passes may have committed windows that still owe notes; draining them is
-# safe for every reason except a pending account deletion.
-NO_DRAIN = frozenset({'account_deletion'})
+# unsafe during account deletion or while a full card awaits restart approval.
+NO_DRAIN = frozenset({'account_deletion', 'full_locked_held'})
 
 
 owner_tag = metrics.owner_tag
@@ -513,7 +515,7 @@ async def _load_live_batch(
         remembered = await run_blocking(db_executor, store.clear_terminal_pending, uid, token)
     budget_reasons = {'v3_derived_budget', 'v3_source_closure_budget'}
     sizes = (32, 8, 1)
-    if parked == 'document_too_large' or remembered == 1:
+    if parked in ('document_too_large', 'full_locked_held') or remembered == 1:
         sizes = (1,)
     elif parked in budget_reasons or remembered == 8:
         sizes = (8, 1)
@@ -1271,6 +1273,8 @@ async def _plan_projection(
     # Locked rows whose evidence choice this attempt (``chose``) or an earlier one (``plain``) failed the hard limits:
     # their late turns outside the claims then go to visible continuations instead.
     chose, plain = set(), set()
+    # Only split when the actual final append failed too (compact inline can still rescue it).
+    full, split_full = set(), set()
 
     async def plan(budgets=None, cuts=None):
         proposed = planner.windows(
@@ -1403,10 +1407,20 @@ async def _plan_projection(
                 # play them; past full-evidence capacity the codec's compact timing keeps their placements). The
                 # rest goes to continuation rows (v3/locked_append), except, when only evidence overflows, speech
                 # Home would hide on its own: it stays on the visible row (each line with its own placement where that
-                # costs no other). If even that is
-                # past a hard limit the row grows as on main and the pass parks. Any row that stores intact appends
-                # as main.
+                # costs no other). If even the reduced row fails, give the final codec a chance before
+                # routing all new speech. The original keeps exclusive playback of its claimed intervals.
                 held, late = locked_append.split(window, prior)
+                # On re-arm the continuation owns its published lines. Leave the full playback
+                # owner untouched when it has no new speech to append.
+                if not late and prior['id'] in ownership.playback_owners and not (on_open or derive or multipart):
+                    continue
+                if late and prior['id'] in split_full:
+                    # One unclaimed source reduces the whole owner detail to text only
+                    # (media_disclosure.project_card). Keep playable speech on separate cards.
+                    inside, rest = locked_append.claimed(late, recordings, prior['id'])
+                    windows.extend(locked_append.continuations(window, inside, owner=prior))
+                    windows.extend(locked_append.continuations(window, rest, owner=prior))
+                    continue
                 excess = late and await run_blocking(db_executor, locked_append.overflows, uid, row, prior)
                 if excess:
                     inside, rest = locked_append.claimed(late, recordings, prior['id'])
@@ -1466,6 +1480,14 @@ async def _plan_projection(
                         window, row = kept, kept_row
                         if choosing:
                             chose.add(row['id'])  # unprobed: the commit's own check decides (size_check.check)
+                    elif (
+                        size_cap
+                        and not derive
+                        and excess == 'hard'
+                        and transcript_multipart.PRIOR_FIELD not in prior
+                        and not prior.get('transcript_parts_present')
+                    ):
+                        full.add(prior['id'])
             if owner_cuts and row.get('manual_end') and not row.get(planner.CUT_FIELD):
                 # Experiment end_open_conversation: remember the End that closed this conversation, so
                 # speech recorded before it that lands later still belongs here (planner.Ownership).
@@ -1766,11 +1788,25 @@ async def _plan_projection(
             continue
         effects = []
         chose.clear()
+        full.clear()
         rows = await build(windows, merge, reserved, effects)
         if not (derive or on_open) and v3_unopened_delay_enabled():
             await run_blocking(db_executor, unopened.mark, uid, rows, existing, now)
         check_rows = partial(size_check.check, multipart=True) if multipart else size_check.check
         over, hard = await run_blocking(db_executor, check_rows, uid, rows, existing)
+        if hard & full:
+            if not full_locked_continuations_enabled(uid):
+                raise Conflict('full_locked_held')
+            if not last:
+                split_full.update(hard & full)
+                record_fallback(
+                    component='conversations_v3',
+                    from_mode='locked_append',
+                    to_mode='continuation',
+                    reason='document_size_limit',
+                    outcome='degraded',
+                )
+                continue
         if hard & chose and not last:
             # A reduced locked row (with any chosen evidence) passed a hard limit: route its late turns to visible
             # continuations only if the reduced row, now probed, stores; else append as main, whose measured append
@@ -1955,6 +1991,9 @@ async def reconcile(
     unlocked_wake = None
     adopt_rounds = 0
     try:
+        if parked == 'full_locked_held' and not full_locked_continuations_enabled(uid):
+            # A scheduled retry or a fresh recording is not approval to process the backlog.
+            raise Conflict('full_locked_held')
         finish_landing.observe_builder_run(finish_landed_at)
         # The reliability experiments below are read on this event loop, which answers from what was last
         # learned for the account. Learn it on a worker thread first, so a pass never misses a switch.

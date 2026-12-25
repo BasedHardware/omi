@@ -3,9 +3,10 @@
 A locked row appends late speech as on main whenever the grown row stores intact (``size_check.prepare``). Past a
 hard limit, or losing a speaker placement to the storage's caps, the row keeps what it published plus every new turn
 inside its own claimed audio (only it can play them), as long as that is within the hard limits; the codec's compact
-timing fallback keeps placements past full-evidence capacity, as on main. Only the speech main's own append dedupe
-calls new and that lies outside the row's claims goes to continuations, cut by main's budget and the evidence budget,
-untitled, and shown on Home as their owner was; when only evidence overflows, a continuation Home would hide stays on
+timing fallback keeps placements past full-evidence capacity. If even that append cannot fit, an admitted live
+builder puts the new in-claim text on separate continuations from the new unclaimed speech. Only the original
+can play its claimed audio. Continuations use the transcript and evidence budgets and inherit the original's Home
+visibility. When only evidence overflows, a continuation Home would hide stays on
 the visible row instead, each line with its own placement where the storage's capacity rules say it costs none the
 row keeps (``choose``), checked once on the commit's own bytes (``size_check.check``). A probe whose codec keeps failing leaves main's normal path.
 """
