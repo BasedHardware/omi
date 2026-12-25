@@ -134,13 +134,28 @@ stops new delayed runs only. Runs that were already sent end, and the first pass
 **Brake.** No delayed run starts while the deletes people asked for are behind: a full page of 50 is due, or one was
 accepted more than 10 minutes ago and has never had a run. Both kinds of run use the same queue, worker threads and
 account gate, so a waiting delete is the first thing a user would notice. The rows are already read in the same pass.
-Deletes that ran and failed, or are under a hold, do not brake. The brake does not see a slow Firestore, or slow
-sync requests, as long as deletes still start in time.
+Deletes that ran and failed, or are under a hold, do not brake.
+
+It also brakes when answers are slow. Both signs are in the hands of the pass already:
+
+- **Its own reads.** The pass times its three reads of the purge queues. If the middle one takes 0.5 seconds or more,
+  no delayed run starts. The pass runs inside a server process, on the Firestore that also answers people. Reads made
+  for people are given up after 1.0 second (`ACTIVITY_READ_SECONDS` in `database/chat_context_reads.py`,
+  `SERVING_READ_TIMEOUT_SECONDS` in `database/rollout_cohorts.py`), so 0.5 is half of that. It comes from code, not
+  from a production measurement: compare it with `delayed_read_ms` in the first hour.
+- **The last step of each live delayed run.** A run renews its lease with every step, so `lease_until` minus the
+  length of the lease is the time of its last one. If that is 2 minutes ago or more, nobody else starts. A healthy gap
+  is under a minute. A worker that died brakes too, but only until its 5-minute lease ends.
+
+Runs that are already going are not stopped, and user deletes go as usual. Nothing is stored: every pass decides
+again, so the next normal one starts delayed runs. The brake sees slowness only once a minute, and it does not see
+slow requests that use neither Firestore nor this process.
 
 **What to watch.** `omi_batch_pipeline_privacy_post_window_overdue_seconds` is how far the oldest delayed job is past
 its plan. People under a legal hold are left out, because their jobs wait on purpose. The alert
 `omi-bpp-delayed-erasure-overdue` pages above 24 hours, and when nothing measured it for 24 hours. The reconciler log
-line carries `delayed_running`, `delayed_braked` and `delayed_dispatched`.
+line carries `delayed_running`, `delayed_braked`, `delayed_dispatched` and `delayed_read_ms`, the middle one of the
+three reads that the brake compares with 500.
 
 **Rollout.** Deploy with the defaults. Provision the alert once the backlog is below 24 hours, or expect it to fire
 until then. After an hour, compare first-pass delete age, erasure queue depth and Firestore reads with the hour

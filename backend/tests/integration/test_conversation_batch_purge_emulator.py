@@ -447,6 +447,7 @@ def _reconcile(monkeypatch):
     from utils.conversations import deletion_batch_purge
 
     sent = []
+    monkeypatch.setattr(deletion_batch_purge, '_clock', lambda: 0.0)  # A loaded test host is not a slow Firestore.
     monkeypatch.setattr(deletion_batch_purge, 'conversation_batch_purge_consumer_ready', lambda: True)
     monkeypatch.setattr(deletion_batch_purge, 'conversation_batch_purge_task_pending', lambda *a, **k: False)
     monkeypatch.setattr(

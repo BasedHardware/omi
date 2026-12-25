@@ -8,7 +8,8 @@ jobs were due, 33,058 of them more than a day late. Three faults kept the queue 
 - Every minute one more job of the same person began the same traversal from the start.
 
 Now a pass picks people, oldest delete first, with one traversal each. An unfinished one goes on from its cursor.
-At most 4 delayed runs go at once and 2 start per pass, and none starts while a user's own delete waits.
+At most 4 delayed runs go at once and 2 start per pass, and none starts while a user's own delete waits,
+while the pass's own reads take 0.5 seconds or more, or while a live run has saved no step for 2 minutes.
 Legal-hold, tombstone, generation and account-gate checks are unchanged.
 
 `CONVERSATION_DELAYED_ERASURE_MAX_RUNNING` and `CONVERSATION_DELAYED_ERASURE_STARTS_PER_PASS` set the pace; 0 stops

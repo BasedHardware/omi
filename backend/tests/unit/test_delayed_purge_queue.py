@@ -332,6 +332,52 @@ def test_an_accepted_delete_that_never_ran_brakes_as_well(world):
     assert world.counts['delayed_braked'] == 1
 
 
+def test_slow_reads_start_no_delayed_run_until_they_are_normal_again(world):
+    for n in range(3):
+        world.add(f'p{n}', 'c', days=20 - n)
+    asked = _first_pass(world, 'r', minutes_ago=1)
+    world.read_seconds = [0.6]
+    assert [job for job, _ in world.tick()] == [asked]
+    assert (world.counts['delayed_braked'], world.counts['delayed_read_ms']) == (1, 600)
+    assert _overdue_hours() > 24  # The age is still measured.
+    world.read_seconds = [0.02]
+    assert _owners(world.tick()) == ['p0', 'p1']
+    assert world.counts['delayed_braked'] == 0
+
+
+@pytest.mark.parametrize(
+    'seconds,braked',
+    [([0.49], 0), ([0.5], 1), ([9.0, 0.02, 0.02], 0), ([0.02, 0.7, 0.7], 1)],
+    ids=['just normal', 'at the limit', 'one cold connection', 'two of three'],
+)
+def test_the_middle_one_of_the_three_reads_decides(world, seconds, braked):
+    world.add('p', 'c', days=20)
+    world.read_seconds = seconds
+    world.tick()
+    assert world.counts['delayed_braked'] == braked
+
+
+def test_a_run_whose_steps_are_slow_lets_nobody_else_start(world):
+    slow = world.add('slow', 'c', days=20)
+    world.add('p', 'c', days=5)
+    jobs.begin_run(slow, jobs.claim_dispatch(slow)[0])
+    assert world.tick(minutes=2) == [] and world.counts['delayed_braked'] == 1
+    world.row(slow)['lease_until'] = world.now + timedelta(seconds=jobs.LEASE_SECONDS)  # It saved a step.
+    assert _owners(world.tick()) == ['p']
+
+
+def test_a_dead_run_holds_the_others_back_only_until_its_lease_ends(world):
+    dead = world.add('dead', 'c', days=20)
+    jobs.begin_run(dead, jobs.claim_dispatch(dead)[0])
+    braked = []
+    for _ in range(5):
+        world.tick()
+        braked.append(world.counts['delayed_braked'])
+    assert braked == [0, 1, 1, 1, 0]
+    world.add('p', 'c', days=5)
+    assert _owners(world.tick()) == ['p']
+
+
 def test_a_broken_delayed_queue_never_stops_a_users_delete(world, monkeypatch, caplog):
     def breaks(*args, **options):
         raise ConnectionError('synthetic')

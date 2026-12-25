@@ -17,7 +17,7 @@ owe for audio that lands late (``session_audio_purge_jobs``), from their own
 allowance and after the other kinds, so that they never take an owner's delete's place.
 
 The delayed second pass of a delete goes last: few at once, one per owner, oldest delete first, and none while
-a user's delete waits (``delayed_purges``).
+a user's delete waits or reads are slow (``delayed_purges``).
 
 All kinds run on the conversation-erasure queue, apart from account wipes. A
 generation whose task is still in a queue is left to run: redriving it would only
@@ -26,6 +26,8 @@ redrive delay and every waiting obligation was queued again).
 """
 
 import logging
+import statistics
+import time
 from contextlib import contextmanager
 from typing import Any, Iterator, TypedDict
 
@@ -45,6 +47,7 @@ from utils.cloud_tasks import (
 )
 
 logger = logging.getLogger(__name__)
+_clock = time.monotonic
 
 ENQUEUE_RETRY_SECONDS = 60
 # Dispatches without progress (checkpoint hand-offs reset the count) log an error;
@@ -99,12 +102,17 @@ def reconcile_conversation_batch_purges(limit: int = 50) -> dict[str, int]:
     """Dispatch due obligations: new deletes, lost tasks, exhausted retries, released holds."""
     if not is_conversation_batch_purge_dispatch_configured():
         return {}
+    marks = [_clock()]
     due = purge_jobs.due_jobs(limit=limit)
+    marks.append(_clock())
     erasures = purge_jobs.due_jobs(limit=limit * ERASURE_SCAN_FACTOR, collection=purge_jobs.ERASURE_COLLECTION)
+    marks.append(_clock())
     audio = purge_jobs.due_jobs(limit=MAX_SESSION_AUDIO_PER_PASS, collection=SESSION_AUDIO_COLLECTION)
-    delayed, delayed_counts = _choose_delayed(due, erasures, limit)
+    marks.append(_clock())
+    read_seconds = [end - start for start, end in zip(marks, marks[1:])]
+    delayed, delayed_counts = _choose_delayed(due, erasures, limit, read_seconds)
     if not due and not erasures and not audio and not delayed:
-        return delayed_counts if any(delayed_counts.values()) else {}
+        return delayed_counts if delayed_counts.get('delayed_running') or delayed_counts.get('delayed_braked') else {}
     ready = conversation_batch_purge_consumer_ready()
     if ready is False:
         # Rollout or rollback: the serving consumer lacks the route. Obligations wait.
@@ -154,11 +162,14 @@ def reconcile_conversation_batch_purges(limit: int = 50) -> dict[str, int]:
     return counts
 
 
-def _choose_delayed(due: list[Any], erasures: list[Any], limit: int) -> tuple[list[Any], dict[str, int]]:
+def _choose_delayed(
+    due: list[Any], erasures: list[Any], limit: int, read_seconds: list[float]
+) -> tuple[list[Any], dict[str, int]]:
     now = purge_jobs._now()
     try:
-        braked = delayed_purges.deletes_are_waiting(due, erasures, page=limit, now=now)
-        return delayed_purges.choose(now, braked=braked)
+        waiting = delayed_purges.deletes_are_waiting(due, erasures, page=limit, now=now)
+        chosen, counts = delayed_purges.choose(now, braked=waiting or delayed_purges.reads_are_slow(read_seconds))
+        return chosen, {**counts, 'delayed_read_ms': round(1000 * statistics.median(read_seconds))}
     except Exception as error:  # noqa: BLE001 - the delayed pass must never stop a user's delete
         # Nothing is lost: its jobs stay due, and the alert on their age also fires when it is not measured.
         logger.error('delayed erasure pass skipped error_type=%s', type(error).__name__)

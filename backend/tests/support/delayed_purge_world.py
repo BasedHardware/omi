@@ -6,6 +6,7 @@ Tasks (a list) and the traversal, which takes one page a run and records whom it
 
 from collections import Counter
 from datetime import datetime, timedelta, timezone
+from itertools import count
 from types import SimpleNamespace
 
 import pytest
@@ -95,6 +96,8 @@ class World:
         self.pages = {}  # Runs one traversal of this person takes; 1 unless named.
         self.on_page = lambda uid, page: None
         self.pending = set()  # Tasks still in the queue.
+        self.read_seconds = [0.0]  # How long the reads of a pass take, one after the other.
+        self.clock = 0.0
 
     def add(self, uid, cid, *, days, tombstone=True, **row):
         """A delete ``days`` ago whose first pass is done and whose delayed job is due."""
@@ -141,6 +144,13 @@ class World:
             'active': active,
         }
 
+    def timed(self, read, turn):
+        def timed_read(**options):
+            self.clock += self.read_seconds[next(turn) % len(self.read_seconds)]
+            return read(**options)
+
+        return timed_read
+
     def tick(self, minutes=1):
         """One reconciler pass; the tasks it sent."""
         self.now += timedelta(minutes=minutes)
@@ -176,6 +186,7 @@ def delayed_world(monkeypatch):
     monkeypatch.setattr(jobs, '_in_transaction', lambda _client, body: body(fake._Transaction(client)))
     monkeypatch.setattr(jobs, '_drop_segment_records', lambda _client, job: None)
     monkeypatch.setattr(jobs, '_now', lambda: world.now)
+    monkeypatch.setattr(jobs, 'due_jobs', world.timed(jobs.due_jobs, count()))
     monkeypatch.setattr(batch_pipeline_conversation_purge, 'purge_conversations', world.traverse)
     monkeypatch.setattr(batch_go_privacy, 'push_conversation_deletion', lambda uid, cid: True)
     queue = SimpleNamespace(
@@ -184,6 +195,7 @@ def delayed_world(monkeypatch):
         conversation_batch_purge_task_pending=lambda job, generation, **_: (job, generation) in world.pending,
         enqueue_conversation_batch_purge=lambda job, generation, **_: world.sent.append((job, generation)),
     )
+    monkeypatch.setattr(deletion_batch_purge, '_clock', lambda: world.clock, raising=False)
     for name, stand_in in vars(queue).items():
         monkeypatch.setattr(deletion_batch_purge, name, stand_in)
     return world

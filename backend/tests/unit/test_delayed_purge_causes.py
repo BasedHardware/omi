@@ -3,6 +3,8 @@
 These use only what existed before the fix, so each also runs, and fails, on the code that had the fault.
 """
 
+from datetime import timedelta
+
 from tests.support.delayed_purge_world import delayed_world  # noqa: F401 - fixture
 
 from database import conversation_batch_purge_jobs as jobs
@@ -59,5 +61,7 @@ def test_a_running_owner_gets_no_second_traversal_and_others_go_on(delayed_world
                 jobs.begin_run(job, generation)
             else:
                 assert world.run((job, generation)) == 'purged'
+        for job in filter(lambda job: job.startswith('heavy'), sent):  # It saves a step in every pass.
+            world.row(job)['lease_until'] = world.now + timedelta(seconds=jobs.LEASE_SECONDS)
     assert sum(job.startswith('heavy') for job in sent) == 1
     assert sorted(uid for uid, _ in world.erased) == [f'light-{n}' for n in range(4)]
