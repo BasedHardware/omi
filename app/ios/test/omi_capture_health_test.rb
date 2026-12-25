@@ -118,25 +118,100 @@ class OmiCaptureHealthTest < Minitest::Test
                 precondition(quiet.phase == .unverified && quiet.lastAudioAt == nil)
                 precondition(!quiet.subscriptionConfirmed)
 
-                // Firmware that pauses audio in silence: a quiet room after sound is no fault, however long.
-                let paused = OmiCaptureHealth { _ in true }
+                // Firmware that pauses audio in silence: two quiet hours cost one renewal, never the link, and
+                // read as quiet all along, also while the renewal itself switches notifications off and on.
+                var pausedRecord = OmiCaptureHealth.Record()
+                let paused = OmiCaptureHealth { pausedRecord = $0; return true }
                 paused.pausesAudioInSilence = true
                 paused.authorize(true, now: 0)
                 paused.ready(fresh: true, now: 0)
                 paused.subscribed(true, now: 1)
                 paused.audio(now: 5)
-                for t in stride(from: 10.0, through: 7200, by: 5) { precondition(paused.tick(now: t) == nil) }
-                precondition(paused.phase == .quiet && paused.reason == "audio_paused_in_silence")
-                precondition(paused.lastAudioAt == 5 && !paused.record.spent && paused.record.unverifiedSince == nil)
+                func readsQuiet() -> Bool {
+                    let shown = paused.snapshot(now: 40)
+                    return shown["phase"] as? String == "quiet" && shown["subscription_confirmed"] as? Bool == true
+                        && "\\(shown["last_audio_at_ms"]!) \\(shown["unverified_since_ms"]!)" == "5000 0"
+                }
+                var renewals = 0
+                for t in stride(from: 10.0, through: 7200, by: 5) {
+                    let action = paused.tick(now: t)
+                    precondition(action != .reconnect)
+                    if action == .repairSubscription {
+                        renewals += 1
+                        precondition(t == 35 && pausedRecord.spent && readsQuiet())
+                        paused.subscribed(false, now: t)
+                        precondition(readsQuiet())
+                        paused.subscribed(true, now: t + 1)
+                        paused.repairCompleted(success: true, now: t + 1)
+                    }
+                    precondition(t < 35 || readsQuiet())
+                }
+                precondition(renewals == 1 && paused.reason == "audio_paused_in_silence")
+                precondition(!pausedRecord.reconnectSpent)
                 paused.audio(now: 7201)
                 precondition(paused.phase == .flowing && paused.tick(now: 7231) == nil && paused.phase == .quiet)
-                // A subscription iOS reports lost is still repaired, and a failed repair still reconnects.
+                // A subscription iOS reports lost still costs the link once the renewal is spent.
                 paused.subscribed(false, now: 7240)
-                precondition(paused.tick(now: 7240) == .repairSubscription)
-                paused.repairCompleted(success: false, now: 7250)
-                precondition(paused.tick(now: 7250) == .reconnect)
+                precondition(paused.phase == .unverified && paused.tick(now: 7240) == .reconnect)
 
-                // A restored link that delivered nothing gets one subscription renewal, never a disconnect,
+                // One stream per way a renewal can end. `died` is up to the renewal's first radio effect.
+                func died() -> OmiCaptureHealth {
+                    let stream = OmiCaptureHealth { _ in true }
+                    stream.pausesAudioInSilence = true
+                    stream.authorize(true, now: 0)
+                    stream.ready(fresh: true, now: 0)
+                    stream.subscribed(true, now: 1)
+                    for t in 2...20 { stream.audio(now: Double(t)) }
+                    precondition(stream.tick(now: 50) == .repairSubscription)
+                    return stream
+                }
+                // The stream died in speech and the renewal brings it back.
+                let revived = died()
+                revived.subscribed(false, now: 50)
+                revived.subscribed(true, now: 51)
+                revived.repairCompleted(success: true, now: 51)
+                revived.audio(now: 52)
+                precondition(revived.phase == .flowing && revived.lastAudioAt == 52)
+                precondition(!revived.record.reconnectSpent)
+                // Speech starts just as the renewal begins: its own unsubscribe is not a lost subscription.
+                let speaking = died()
+                speaking.audio(now: 50)
+                speaking.subscribed(false, now: 50)
+                precondition(speaking.tick(now: 50) == nil && speaking.phase == .flowing)
+                speaking.subscribed(true, now: 51)
+                speaking.repairCompleted(success: true, now: 51)
+                speaking.audio(now: 52)
+                precondition(speaking.phase == .flowing && speaking.tick(now: 82) == nil && speaking.phase == .quiet)
+                // A renewal that fails, with or without speech, or never answers, still reconnects.
+                for heard in [false, true] {
+                    let failed = died()
+                    if heard { failed.audio(now: 50) }
+                    failed.subscribed(false, now: 65)
+                    failed.repairCompleted(success: false, now: 65)
+                    precondition(failed.phase == .repairing && !failed.subscriptionConfirmed)
+                    precondition(failed.tick(now: 65) == .reconnect)
+                }
+                precondition(died().tick(now: 90) == .reconnect)
+                // A replayed ready during the renewal does not turn it into a lost subscription either.
+                let replayed = died()
+                replayed.ready(fresh: false, now: 50)
+                replayed.subscribed(false, now: 50)
+                precondition(replayed.tick(now: 50) == nil)
+                replayed.subscribed(true, now: 51)
+                replayed.repairCompleted(success: true, now: 51)
+                precondition(replayed.tick(now: 90) == nil && replayed.phase == .quiet)
+                // A budget that cannot be written refuses the renewal; silence is still no fault.
+                var writable = true
+                let refused = OmiCaptureHealth { _ in writable }
+                refused.pausesAudioInSilence = true
+                refused.authorize(true, now: 0)
+                refused.ready(fresh: true, now: 0)
+                refused.subscribed(true, now: 1)
+                refused.audio(now: 5)
+                writable = false
+                precondition(refused.tick(now: 35) == nil && refused.phase == .quiet)
+
+                // A restored link that delivered nothing takes the same path,
                 // and the next relaunch in the same quiet room touches nothing.
                 var restoredRecord = OmiCaptureHealth.Record()
                 for (start, expected) in [(0.0, OmiCaptureHealth.Action.repairSubscription), (1000, nil)] {
@@ -148,7 +223,7 @@ class OmiCaptureHealthTest < Minitest::Test
                     precondition(restored.tick(now: start + 30) == expected)
                     if expected != nil {
                         restored.repairCompleted(success: true, now: start + 31)
-                        precondition(restored.tick(now: start + 41) == nil)
+                        precondition(restored.tick(now: start + 80) == nil)
                     }
                     precondition(restored.phase == .quiet && restored.lastAudioAt == nil)
                     precondition(!restoredRecord.reconnectSpent)
@@ -218,7 +293,7 @@ class OmiCaptureHealthTest < Minitest::Test
                     owner.subscribed(true)
                     owner.audio()
                     for _ in 1...24 { time += 5; owner.tick() }
-                    precondition(repairs == (pauses ? 0 : 1) && resets == (pauses ? 0 : 1))
+                    precondition(repairs == 1 && resets == (pauses ? 0 : 1))
                     precondition(!pauses || (owner.health.phase == .quiet && owner.health.lastAudioAt == 0))
                     owner.authorize(false)
                 }

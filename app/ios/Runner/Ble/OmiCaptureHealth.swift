@@ -39,6 +39,9 @@ final class OmiCaptureHealth {
     /// The pendant's firmware stops sending audio in a quiet room while the link stays up, so missing
     /// audio alone is no fault. Dart decides it (`DeviceUtils.pausesAudioInSilence`) with each authorization.
     var pausesAudioInSilence = false
+    /// The one renewal after silence is running. Its own unsubscribe is no lost subscription, and a quiet
+    /// room keeps reading as quiet meanwhile; only a renewal that fails is a fault.
+    private var renewing = false
     private var authorized = false
     private var connected = false
     private var fresh = false
@@ -55,6 +58,7 @@ final class OmiCaptureHealth {
     func authorize(_ value: Bool, now: TimeInterval) {
         guard authorized != value else { return }
         authorized = value
+        renewing = false
         lastAudioAt = nil
         stableSince = nil
         if value {
@@ -81,6 +85,7 @@ final class OmiCaptureHealth {
         lastAudioAt = nil
         stableSince = nil
         hadAudio = false
+        if fresh { renewing = false }
         if authorized {
             unverify(fresh ? "fresh_link" : "restored_or_replayed", now: now)
             deadline = fresh ? now + Policy.evidenceLifetime : previousDeadline ?? now + Policy.evidenceLifetime
@@ -91,6 +96,7 @@ final class OmiCaptureHealth {
     }
 
     func subscribed(_ confirmed: Bool, now: TimeInterval) {
+        if renewing && !confirmed { return }
         subscriptionConfirmed = confirmed
         guard phase != .actionRequired else { return }
         if confirmed && fresh && record.spent && phase != .repairing && phase != .reconnecting {
@@ -132,6 +138,7 @@ final class OmiCaptureHealth {
 
     func disconnected(recovering: Bool, now: TimeInterval) {
         connected = false
+        renewing = false
         subscriptionConfirmed = false
         lastAudioAt = nil
         stableSince = nil
@@ -148,13 +155,17 @@ final class OmiCaptureHealth {
         guard authorized, connected, let deadline, now >= deadline else { return nil }
         self.deadline = nil
         if phase == .reconnecting || phase == .actionRequired { return nil }
-        // Silence is expected once this link delivered audio, or once its subscription was renewed. A restored
-        // link that has delivered nothing still gets that one renewal, but a quiet room never costs the link.
-        if pausesAudioInSilence && subscriptionConfirmed && (hadAudio || record.spent) {
-            if !hadAudio { unverify("subscription_renewed_quiet", now: now) }
+        // Never answered: the renewal failed.
+        if renewing { repairCompleted(success: false, now: now); self.deadline = nil }
+        // Silence is expected on this firmware, but a dead stream looks the same: renew the subscription
+        // once within the budget and stay quiet. Silence alone never costs the link.
+        let silent = pausesAudioInSilence && subscriptionConfirmed && (hadAudio || !fresh)
+        if silent {
             phase = .quiet
-            reason = hadAudio ? "audio_paused_in_silence" : "subscription_renewed_quiet"
-            return nil
+            reason = "audio_paused_in_silence"
+            guard !record.spent, reserveRepair(now: now) else { return nil }
+            renewing = true
+            return .repairSubscription
         }
         if phase == .repairing {
             return reserveReconnect(now: now)
@@ -172,21 +183,26 @@ final class OmiCaptureHealth {
             reason = phase == .quiet ? "budget_spent_quiet" : "recovery_incomplete_budget_spent"
             return nil
         }
-        var next = record
-        next.spent = true
-        next.attemptedAt = now
-        next.outcome = "repair_subscription"
-        // Reserve durably BEFORE any radio effect. A failed write fails closed.
-        guard persist(next) else {
+        guard reserveRepair(now: now) else {
             phase = .actionRequired
             reason = "recovery_budget_write_failed"
             return nil
         }
-        record = next
         phase = .repairing
         reason = "repair_subscription"
-        self.deadline = now + 2 * Policy.operationTimeout + Policy.repairGrace
         return .repairSubscription
+    }
+
+    /// Reserve durably BEFORE any radio effect. A failed write fails closed.
+    private func reserveRepair(now: TimeInterval) -> Bool {
+        var next = record
+        next.spent = true
+        next.attemptedAt = now
+        next.outcome = "repair_subscription"
+        guard persist(next) else { return false }
+        record = next
+        deadline = now + 2 * Policy.operationTimeout + Policy.repairGrace
+        return true
     }
 
     private func reserveReconnect(now: TimeInterval) -> Action? {
@@ -214,6 +230,13 @@ final class OmiCaptureHealth {
     }
 
     func repairCompleted(success: Bool, now: TimeInterval) {
+        if renewing {
+            renewing = false
+            if success { return }
+            lastAudioAt = nil
+            unverify("repair_failed", now: now)
+            phase = .repairing
+        }
         guard authorized, phase == .repairing else { return }
         subscriptionConfirmed = success
         reason = success ? "repair_confirmed" : "repair_failed"
