@@ -343,6 +343,15 @@ async def fetch_bookmarks(token: str, x_user_id: str) -> List[Dict]:
 # ----------------------------------------------------------------------------
 
 
+# Bookmarks are other people's posts. Without this the extractor reads "I just sold my company"
+# in a bookmarked post as a fact about the user.
+_BOOKMARKS_NOTE = (
+    'The posts below were written by OTHER people. The user only saved them as bookmarks. Never record what an '
+    'author says about themselves (work, city, health, opinions, plans) as a fact about the user. About the user, '
+    'infer only which topics interest them.'
+)
+
+
 def _extract_and_index(
     uid: str,
     posts: List[Dict],
@@ -354,26 +363,31 @@ def _extract_and_index(
     vector-index the resulting memories. Returns memories created."""
     if not posts:
         return 0
-    chunks: List[Tuple[str, List[str]]] = []
-    buf: List[str] = []
-    buf_ids: List[str] = []
-    size = 0
-    for p in posts:
-        line = f"{p.get('text', '')} (Posted: {p.get('created_at', '')})"
-        if size + len(line) > MEMORY_BATCH_CHARS and buf:
-            chunks.append(('\n'.join(buf), buf_ids))
-            buf, buf_ids, size = [], [], 0
-        buf.append(line)
-        if p.get('id'):
-            buf_ids.append(str(p['id']))
-        size += len(line)
-    if buf:
-        chunks.append(('\n'.join(buf), buf_ids))
+    chunks: List[Tuple[str, str, List[str]]] = []
+    bookmarks = [p for p in posts if p.get('kind') == x_posts_db.KIND_BOOKMARK]
+    own_posts = [p for p in posts if p.get('kind') != x_posts_db.KIND_BOOKMARK]
+    for text_source, group in (('twitter_tweets', own_posts), ('twitter_bookmarks', bookmarks)):
+        buf: List[str] = []
+        buf_ids: List[str] = []
+        size = 0
+        for p in group:
+            line = f"{p.get('text', '')} (Posted: {p.get('created_at', '')})"
+            if size + len(line) > MEMORY_BATCH_CHARS and buf:
+                chunks.append((text_source, '\n'.join(buf), buf_ids))
+                buf, buf_ids, size = [], [], 0
+            buf.append(line)
+            if p.get('id'):
+                buf_ids.append(str(p['id']))
+            size += len(line)
+        if buf:
+            chunks.append((text_source, '\n'.join(buf), buf_ids))
 
     total = 0
-    for chunk, post_ids in chunks:
+    for text_source, chunk, post_ids in chunks:
+        if text_source == 'twitter_bookmarks':
+            chunk = f'{_BOOKMARKS_NOTE}\n\n{chunk}'
         try:
-            extracted = extract_memories_from_text(uid, chunk, 'twitter_tweets', strict=True, llm=llm)
+            extracted = extract_memories_from_text(uid, chunk, text_source, strict=True, llm=llm)
         except MemoryExtractionError as exc:
             # A provider 5xx on this chunk means the extractor never produced a
             # batch — not "this chunk has no memories". Do not acknowledge the
@@ -408,7 +422,7 @@ def _extract_and_index(
                     source_id=source_id,
                     source_type="integration:x",
                     source_signal="integration",
-                    artifact_ref={"kind": "integration_text", "text_source": "twitter_tweets", "post_ids": post_ids},
+                    artifact_ref={"kind": "integration_text", "text_source": text_source, "post_ids": post_ids},
                     extractor_id="extract_memories_from_text",
                 )
                 mdb.manually_added = False
