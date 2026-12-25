@@ -3,7 +3,9 @@ package main
 import (
 	"encoding/base64"
 	"encoding/json"
+	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -128,23 +130,49 @@ func writeIntoPythonParts(t *testing.T, enabled bool) {
 	}
 }
 
-// The switch is Python's multipart_transcript_write_enabled: on and a cohort, or nobody.
-func TestPartsSwitchNeedsSwitchAndCohort(t *testing.T) {
-	env := func(values map[string]string) lookupEnv {
-		return func(key string) (string, bool) { v, ok := values[key]; return v, ok }
-	}
-	if readParts(env(map[string]string{"CONVERSATIONS_V3_MULTIPART_WRITE_COHORT": "all"})) != nil {
-		t.Fatal("a cohort without the switch admitted owners")
-	}
-	on := readParts(env(map[string]string{"CONVERSATIONS_V3_MULTIPART_WRITES": "on"}))
-	if on == nil || on("owner") {
-		t.Fatal("the switch without a cohort admitted an owner")
-	}
-	named := readParts(env(map[string]string{"CONVERSATIONS_V3_MULTIPART_WRITES": "true", "CONVERSATIONS_V3_MULTIPART_WRITE_COHORT": "uid:owner"}))
-	if !named("owner") || named("other") {
-		t.Fatal("a named cohort admitted the wrong owners")
-	}
-	if bad := readParts(env(map[string]string{"CONVERSATIONS_V3_MULTIPART_WRITES": "on", "CONVERSATIONS_V3_MULTIPART_WRITE_COHORT": "uid:owner,junk"})); bad("owner") {
-		t.Fatal("a malformed cohort admitted an owner")
+// The switch is Python's multipart_transcript_write_enabled: on and a valid cohort, or nobody.
+// A cohort can hold user IDs, so the startup line gives only their number.
+func TestPartsSwitchAdmitsNobodyWithoutAValidCohort(t *testing.T) {
+	const missing = "\x00"
+	for name, c := range map[string]struct {
+		writes, cohort string
+		admitted       []string
+		logged         string
+	}{
+		"off":                     {"off", "all", nil, "on=false cohort_valid=false everyone=false percent=0 named_users=0"},
+		"switch missing":          {missing, "all", nil, "on=false cohort_valid=false everyone=false percent=0 named_users=0"},
+		"list missing":            {"on", missing, nil, "on=true cohort_valid=false everyone=false percent=0 named_users=0"},
+		"list empty":              {"on", "", nil, "on=true cohort_valid=false everyone=false percent=0 named_users=0"},
+		"list blank":              {"on", " \n", nil, "on=true cohort_valid=false everyone=false percent=0 named_users=0"},
+		"only a comma":            {"on", ",", nil, "on=true cohort_valid=false everyone=false percent=0 named_users=0"},
+		"empty user":              {"on", "uid:", nil, "on=true cohort_valid=false everyone=false percent=0 named_users=0"},
+		"trailing comma":          {"on", "uid:owner-a,", nil, "on=true cohort_valid=false everyone=false percent=0 named_users=0"},
+		"no prefix":               {"on", "owner-a,owner-b", nil, "on=true cohort_valid=false everyone=false percent=0 named_users=0"},
+		"one bad entry":           {"on", "uid:owner-a,junk", nil, "on=true cohort_valid=false everyone=false percent=0 named_users=0"},
+		"all with another entry":  {"on", "all,uid:owner-a", nil, "on=true cohort_valid=false everyone=false percent=0 named_users=0"},
+		"percent out of range":    {"on", "pct:101", nil, "on=true cohort_valid=false everyone=false percent=0 named_users=0"},
+		"JSON instead of a list":  {"on", `["owner-a"]`, nil, "on=true cohort_valid=false everyone=false percent=0 named_users=0"},
+		"two users, one repeated": {"on", "uid:owner-a,uid:owner-b,uid:owner-a", []string{"owner-a", "owner-b"}, "on=true cohort_valid=true everyone=false percent=0 named_users=2"},
+		"everyone":                {"on", "all", []string{"owner-a", "owner-b", "owner-c"}, "on=true cohort_valid=true everyone=true percent=0 named_users=0"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			parts := readParts(func(key string) (string, bool) {
+				v := map[string]string{"CONVERSATIONS_V3_MULTIPART_WRITES": c.writes, "CONVERSATIONS_V3_MULTIPART_WRITE_COHORT": c.cohort}[key]
+				if v == missing {
+					return "", false
+				}
+				return v, true
+			})
+			for _, uid := range []string{"owner-a", "owner-b", "owner-c", ""} {
+				if parts.admits(uid) != slices.Contains(c.admitted, uid) {
+					t.Errorf("admits(%q) = %t", uid, parts.admits(uid))
+				}
+			}
+			var out strings.Builder
+			parts.log(slog.New(slog.NewTextHandler(&out, nil)))
+			if !strings.HasSuffix(out.String(), "msg=go_batch_transcript_parts "+c.logged+"\n") || strings.Contains(out.String(), "owner") {
+				t.Errorf("logged %s", out.String())
+			}
+		})
 	}
 }

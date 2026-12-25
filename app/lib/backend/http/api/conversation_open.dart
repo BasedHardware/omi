@@ -27,6 +27,11 @@ final class ConversationOpenLocked extends ConversationOpen {
   const ConversationOpenLocked();
 }
 
+/// The server answered 402 because the note is older than the free plan shows. It still exists.
+final class ConversationOpenOlderThanPlan extends ConversationOpen {
+  const ConversationOpenOlderThanPlan();
+}
+
 /// No answer, or one that could not be read: offline, a timeout or a server error. Try Again helps.
 final class ConversationOpenUnreachable extends ConversationOpen {
   const ConversationOpenUnreachable();
@@ -42,6 +47,9 @@ Future<ConversationOpen> openConversationById(String conversationId) async {
 ConversationOpen conversationOpenFrom(ApiResult<ServerConversation> result) => switch (result) {
       ApiSuccess(:final data) => ConversationOpenFound(data),
       ApiFailure(:final problem) when problem.kind == ApiProblemKind.notFound => const ConversationOpenGone(),
+      ApiFailure(:final problem)
+          when problem.kind == ApiProblemKind.paymentRequired && problem.detail == lockedByHistoryDetail =>
+        const ConversationOpenOlderThanPlan(),
       ApiFailure(:final problem) when problem.kind == ApiProblemKind.paymentRequired => const ConversationOpenLocked(),
       ApiFailure() => const ConversationOpenUnreachable(),
     };

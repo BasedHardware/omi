@@ -130,6 +130,13 @@
   },
   {
    "python": {
+    "body": "{\"job_id\":\"bp_go_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"status\":\"processing\",\"total_files\":1,\"total_segments\":1,\"processed_segments\":0,\"successful_segments\":0,\"failed_segments\":0,\"lane\":\"fresh\",\"reason_code\":\"batch_unit_held\",\"poll_after_ms\":300000}",
+    "status": 200
+   },
+   "workerd": "{\"job_id\":\"bp_go_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"status\":\"processing\",\"total_files\":1,\"total_segments\":1,\"processed_segments\":0,\"successful_segments\":0,\"failed_segments\":0,\"lane\":\"fresh\",\"poll_after_ms\":300000,\"reason_code\":\"batch_unit_held\"}"
+  },
+  {
+   "python": {
     "body": "{\"job_id\":\"bp_go_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"status\":\"queued\",\"total_files\":1,\"total_segments\":1,\"processed_segments\":0,\"successful_segments\":0,\"failed_segments\":0,\"lane\":\"\",\"poll_after_ms\":3000}",
     "status": 200
    },
