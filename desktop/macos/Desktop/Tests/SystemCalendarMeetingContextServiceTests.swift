@@ -92,6 +92,26 @@ final class SystemCalendarMeetingContextServiceTests: XCTestCase {
     }
   }
 
+  @MainActor
+  func testEachAccountGetsItsOwnCopyOfAnEvent() async {
+    let owners = RuntimeOwnerAuthorityTestFixture()
+    let provider = SystemCalendarProviderStub(
+      state: .allowed,
+      snapshots: [
+        snapshot(id: "event", title: "Call", start: referenceDate, end: referenceDate.addingTimeInterval(600))
+      ])
+    let uploader = SystemCalendarUploaderStub()
+    let service = SystemCalendarMeetingContextService(provider: provider, uploader: uploader)
+    let recording = DateInterval(start: referenceDate, duration: 600)
+    for (owner, total) in [("alice", 1), ("alice", 1), ("bob", 2), ("alice", 2)] {
+      await owners.establish(authOwnerID: owner)
+      await service.syncAuthorizedEvents(overlapping: recording)
+      let uploads = await uploader.uploadedPayloads()
+      XCTAssertEqual(uploads.count, total, owner)
+    }
+    await owners.restore()
+  }
+
   func testPayloadSelectionIsBoundedDeduplicatedAndPrivacyScoped() throws {
     let interval = DateInterval(
       start: referenceDate.addingTimeInterval(-1_800),

@@ -110,9 +110,15 @@ final class FinalizationAccountChangeTests: XCTestCase {
         screenshotsEnabled: { false }, flushScreenActivity: { _ in }, adjudicate: { _, _ in .ready },
         sleep: { _ in await Task.yield() }))
     await setSummaryStep {}
+    // The retry timer works only for a signed-in user whose account may upload.
+    AuthState.shared.update(isSignedIn: true)
+    AccountCutoverControlManager.shared.resetForTesting()
+    AccountCutoverControlManager.shared.apply(.legacyDefault)
   }
 
   override func tearDown() async throws {
+    AuthState.shared.update(isSignedIn: false)
+    AccountCutoverControlManager.shared.resetForTesting()
     let service = ConversationFinalizationService.shared
     await service.setAPIClientForTesting(nil)
     await service.setNetworkReachabilityForTesting(nil)
@@ -192,7 +198,274 @@ final class FinalizationAccountChangeTests: XCTestCase {
     XCTAssertEqual(lost, 0, "of \(n)")
   }
 
+  // MARK: - Recordings an earlier run of the app left unfinished
+
+  func testAnUnfinishedRecordingIsQueuedWhenItsOwnerComesBackInTheSameLaunch() async throws {
+    let id = try await makeUnfinishedRecording(clientID: "alice-crashed")
+    await Self.signIn(nil)
+    await TranscriptionRetryService.shared.recoverPendingTranscriptions()
+    await TranscriptionRetryService.shared.processRetryQueue()
+    XCTAssertEqual(AccountChangeUploadStub.uploadedClientIDs, [])
+
+    await Self.signIn(alice)
+    await TranscriptionRetryService.shared.processRetryQueue()
+
+    XCTAssertEqual(AccountChangeUploadStub.uploadedClientIDs, ["alice-crashed"])
+    let done = try await session(id)
+    XCTAssertTrue(done.backendSynced)
+    XCTAssertEqual(done.finalizationReason, .crashRecovery)
+  }
+
+  func testTheTimerLeavesTheLiveRecordingAlone() async throws {
+    // A clock set back since launch makes the live row look like one from an earlier run.
+    let id = try await makeUnfinishedRecording(clientID: "alice-live")
+    let state = makeState()
+    state.currentSessionId = id
+    await TranscriptionRetryService.shared.processRetryQueue()
+    let live = try await session(id)
+    XCTAssertEqual(live.status, .recording)
+
+    state.currentSessionId = nil
+    await TranscriptionRetryService.shared.processRetryQueue()
+    let ended = try await session(id)
+    XCTAssertTrue(ended.backendSynced, "a pass that skipped a row runs again")
+  }
+
+  func testAnAccountLeavingIsNotCountedAsADatabaseFailure() async throws {
+    let service = TranscriptionRetryService.shared
+    let ended = try XCTUnwrap(OwnerBoundWork.accountToBind())
+    await Self.signIn(bob)
+    service.start()
+    defer { service.stop() }
+
+    for _ in 0..<3 {
+      await OwnerBoundWork.$account.withValue(ended) { await service.processRetryQueue() }
+    }
+
+    XCTAssertNotNil(service.retryTimer, "three sign-outs in a row must not stop the timer")
+  }
+
+  // MARK: - Screen text
+
+  func testScreenTextWorkForAnEndedSessionLeavesTheNextAccountsRowsAlone() async throws {
+    let ended = try XCTUnwrap(OwnerBoundWork.accountToBind())
+    await Self.signIn(bob)
+    let start = Date(timeIntervalSince1970: 1_700_000_100)
+    let meeting = DateInterval(start: start, duration: 200)
+    try await RewindDatabase.shared.initialize()
+    // One bucket and window: compaction marks the shorter row.
+    for (offset, text) in [(10.0, "short"), (20.0, "the longer row")] {
+      _ = try await RewindDatabase.shared.insertScreenshot(
+        Screenshot(
+          timestamp: start.addingTimeInterval(offset), appName: "App", windowTitle: "Window", ocrText: text,
+          isIndexed: true))
+    }
+    let deadline = Date().addingTimeInterval(5)
+
+    await OwnerBoundWork.$account.withValue(ended) {
+      await ScreenActivitySyncService.shared.flushMeetingWindow(
+        meeting, deadline: deadline, isEnabled: { true })
+    }
+    let afterEnded = try await pendingScreenRows()
+    XCTAssertEqual(afterEnded, 2, "Alice's meeting must not mark Bob's screen rows")
+
+    let current = try XCTUnwrap(OwnerBoundWork.accountToBind())
+    await OwnerBoundWork.$account.withValue(current) {
+      await ScreenActivitySyncService.shared.flushMeetingWindow(
+        meeting, deadline: deadline, isEnabled: { true })
+    }
+    let afterCurrent = try await pendingScreenRows()
+    XCTAssertEqual(afterCurrent, 1, "Bob's own recovery still does")
+  }
+
+  // MARK: - Meeting-ready wake
+
+  func testEachAccountIsWokenForItsOwnMeetingsOnly() async throws {
+    let service = ConversationFinalizationService.shared
+    let woken = WokenMeetings()
+    defer { woken.stop() }
+    let aliceSession = try XCTUnwrap(OwnerBoundWork.accountToBind())
+    await OwnerBoundWork.$account.withValue(aliceSession) {
+      await service.scheduleMeetingCompletionNotification(conversationID: "alice-waiting")
+    }
+    await owners?.establish(authOwnerID: bob)
+    let bobSession = try XCTUnwrap(OwnerBoundWork.accountToBind())
+    await OwnerBoundWork.$account.withValue(bobSession) {
+      await service.scheduleMeetingCompletionNotification(conversationID: "bob-meeting")
+    }
+    await OwnerBoundWork.$account.withValue(aliceSession) {
+      await service.scheduleMeetingCompletionNotification(conversationID: "alice-late")
+    }
+
+    await fulfillment(of: [woken.first], timeout: 5)
+    XCTAssertEqual(woken.conversationIDs, ["bob-meeting"])
+    XCTAssertEqual(woken.accounts, [bobSession])
+  }
+
+  func testAWakeIsCheckedAgainWhenItIsPosted() async throws {
+    let woken = WokenMeetings()
+    defer { woken.stop() }
+    let ended = try XCTUnwrap(OwnerBoundWork.accountToBind())
+    await owners?.establish(authOwnerID: bob)
+    ConversationFinalizationService.postMeetingCompletion(conversationIDs: ["alice-meeting"], for: ended)
+    XCTAssertEqual(woken.conversationIDs, [])
+  }
+
+  // MARK: - Stopping a recording
+
+  func testACloudStopThatWaitsForItsWordsLeavesTheNextAccountsRowAlone() async throws {
+    let (aliceRow, bobRow) = try await makeLiveRowsWithOneNumber(strategy: .cloudReconcile)
+    let state = makeState()
+    state.sttSession.activeMode = .cloud
+    state.isTranscribing = true
+    state.captureAccount = OwnerBoundWork.accountToBind()
+    state.currentSessionId = aliceRow
+    state.currentBackendConversationId = "alice-server-copy"
+    let (gate, release) = AsyncStream<Void>.makeStream()
+    state.transcriptPersistenceTail = Task { for await _ in gate {} }
+    state.handleBackendSegments([segment("alice's last words")])
+    let stopped = expectation(forNotification: .conversationsPageDidLoad, object: nil)
+
+    state.stopTranscription()
+    await Self.signIn(bob)
+    release.finish()
+    await fulfillment(of: [stopped], timeout: 30)
+
+    try await assertUntouched(bobRow)
+    await Self.signIn(alice)
+    let waiting = try await session(aliceRow)
+    XCTAssertEqual(waiting.status, .recording, "her row waits for the retry service")
+  }
+
+  func testStoppingAfterTheAccountLeftKeepsTheRecordingForItsOwner() async throws {
+    let (aliceRow, bobRow) = try await makeLiveRowsWithOneNumber(strategy: .localSegments)
+    let state = makeState()
+    state.sttSession.activeMode = .local
+    state.isTranscribing = true
+    state.captureAccount = OwnerBoundWork.accountToBind()
+    state.currentSessionId = aliceRow
+    state.handleBackendSegments([segment("alice's words")])
+    await state.flushTranscriptPersistence()
+
+    await Self.signIn(bob)
+    state.handleBackendSegments([segment("alice's last words")])
+    await state.stopTranscription()?.value
+
+    XCTAssertFalse(state.isTranscribing)
+    XCTAssertNil(state.currentSessionId)
+    try await assertUntouched(bobRow)
+
+    await Self.signIn(alice)
+    let account = try XCTUnwrap(OwnerBoundWork.accountToBind())
+    try await OwnerBoundWork.$account.withValue(account) {
+      try await TranscriptionRetryService.shared.recoverAbandonedRecordingSessions(
+        createdOnOrAfter: .distantPast, now: Date().addingTimeInterval(601))
+      await ConversationFinalizationService.shared.recoverPendingFinalizations()
+    }
+    XCTAssertEqual(AccountChangeUploadStub.uploadedClientIDs, ["alice-live"])
+  }
+
+  func testAFinishIsNotRetriedOnceItsAccountLeft() async throws {
+    var attempts = 0
+    let finished = await AppState.finishStoppedSession(
+      id: 1, reason: .userStop, finishedAt: nil,
+      finish: { _, _, _ in
+        attempts += 1
+        throw CancellationError()
+      }, pause: { _ in })
+    XCTAssertFalse(finished)
+    XCTAssertEqual(attempts, 1)
+  }
+
   // MARK: - Helpers
+
+  /// What the meeting-ready notification carried, and the account its observers ran for.
+  private final class WokenMeetings: @unchecked Sendable {
+    let first = XCTestExpectation(description: "a meeting wake")
+    private(set) var conversationIDs: [String] = []
+    private(set) var accounts: [RuntimeOwnerAuthorizationSnapshot?] = []
+    private var observer: NSObjectProtocol?
+
+    init() {
+      first.assertForOverFulfill = false
+      observer = NotificationCenter.default.addObserver(
+        forName: .desktopMeetingConversationDidComplete, object: nil, queue: .main
+      ) { [weak self] note in
+        guard let self, let completion = note.object as? MeetingCompletionNotification else { return }
+        self.conversationIDs += completion.conversationIDs
+        self.accounts.append(OwnerBoundWork.account)
+        self.first.fulfill()
+      }
+    }
+
+    func stop() {
+      if let observer { NotificationCenter.default.removeObserver(observer) }
+    }
+  }
+
+  private func makeState() -> AppState {
+    let state = AppState()
+    state.servicesCoordinator.removeLifecycleObservers()
+    state.notificationHealthTimer?.invalidate()
+    return state
+  }
+
+  private func segment(_ text: String) -> TranscriptionService.BackendSegment {
+    TranscriptionService.BackendSegment(
+      id: text, text: text, speaker: "SPEAKER_00", speaker_id: 0, is_user: true, person_id: nil, start: 0, end: 1,
+      translations: nil)
+  }
+
+  private func pendingScreenRows() async throws -> Int {
+    let pool = await RewindDatabase.shared.getDatabaseQueue()
+    return try await XCTUnwrap(pool).read { database in
+      try Int.fetchOne(database, sql: "SELECT COUNT(*) FROM screenshots WHERE screenActivitySyncState = 0") ?? -1
+    }
+  }
+
+  /// A row still in `recording`, dated before this process started.
+  private func makeUnfinishedRecording(clientID: String) async throws -> Int64 {
+    let storage = TranscriptionStorage.shared
+    let id = try await storage.startSession(
+      source: "desktop", clientConversationId: clientID, finalizationStrategy: .localSegments)
+    try await storage.appendSegment(sessionId: id, speaker: 0, text: "words", startTime: 0, endTime: 1)
+    let earlier = CaptureLaunchContext.launchedAt.addingTimeInterval(-60 * 60)
+    try await storage.ensureInitialized().write { database in
+      try database.execute(
+        sql: "UPDATE transcription_sessions SET startedAt = ?, createdAt = ?, updatedAt = ? WHERE id = ?",
+        arguments: [earlier, earlier, earlier, id])
+    }
+    return id
+  }
+
+  /// Bob and then Alice each have a live row with the same number. Ends signed in as Alice.
+  private func makeLiveRowsWithOneNumber(
+    strategy: TranscriptionFinalizationStrategy
+  ) async throws -> (alice: Int64, bob: Int64) {
+    await Self.signIn(bob)
+    let bobRow = try await TranscriptionStorage.shared.startSession(
+      source: "desktop", clientConversationId: "bob-live", finalizationStrategy: strategy)
+    await Self.signIn(alice)
+    let aliceRow = try await TranscriptionStorage.shared.startSession(
+      source: "desktop", clientConversationId: "alice-live", finalizationStrategy: strategy)
+    XCTAssertEqual(aliceRow, bobRow, "the case needs two rows with one number")
+    // Recovery rejects an end in the future, so the one-second segment needs an earlier start.
+    try await TranscriptionStorage.shared.ensureInitialized().write { database in
+      try database.execute(
+        sql: "UPDATE transcription_sessions SET startedAt = ? WHERE id = ?",
+        arguments: [Date().addingTimeInterval(-5), aliceRow])
+    }
+    return (aliceRow, bobRow)
+  }
+
+  private func assertUntouched(_ id: Int64) async throws {
+    let row = try await session(id)
+    XCTAssertEqual(row.clientConversationId, "bob-live")
+    XCTAssertEqual(row.status, .recording)
+    XCTAssertNil(row.backendId)
+    let words = try await TranscriptionStorage.shared.getSegmentCount(sessionId: id)
+    XCTAssertEqual(words, 0)
+  }
 
   private func assertAliceCanStillRecover(_ id: Int64, uploads: [String]) async throws {
     await setSummaryStep {}

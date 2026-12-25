@@ -363,10 +363,14 @@ extension AppState {
     sessionId: Int64
   ) {
     let previous = transcriptPersistenceTail
+    // A stop that adopts its row late is already bound; by then the live recording may be another's.
+    let account = OwnerBoundWork.account ?? captureAccount
     transcriptPersistenceTail = Task { @MainActor [weak self] in
       await previous?.value
       guard let self else { return }
-      await self.persistBackendSegmentsToStorage(segments, sessionId: sessionId)
+      await OwnerBoundWork.$account.withValue(account) {
+        await self.persistBackendSegmentsToStorage(segments, sessionId: sessionId)
+      }
     }
   }
 
@@ -395,6 +399,9 @@ extension AppState {
           translationsJson: segment.storedTranslations
         )
         await RewindDatabase.shared.reportQuerySuccess()
+      } catch is CancellationError {
+        log("Transcription: Segments not persisted, their account signed out")
+        return
       } catch {
         logError("Transcription: Failed to persist segment to DB", error: error)
         await RewindDatabase.shared.reportQueryError(error)
@@ -435,9 +442,12 @@ extension AppState {
     }
 
     pendingBackendConversationId = nil
+    let account = captureAccount
     Task {
       do {
-        try await TranscriptionStorage.shared.bindBackendConversation(id: sessionId, backendId: backendId)
+        try await OwnerBoundWork.$account.withValue(account) {
+          try await TranscriptionStorage.shared.bindBackendConversation(id: sessionId, backendId: backendId)
+        }
       } catch {
         logError(
           "Transcription: Failed to bind DB session \(sessionId) to backend conversation \(backendId)", error: error)
@@ -590,8 +600,10 @@ extension AppState {
       if let sessionId = target.sessionId {
         Task {
           do {
-            try await TranscriptionStorage.shared.markSessionCompleted(
-              id: sessionId, backendId: memoryId)
+            try await OwnerBoundWork.$account.withValue(target.account) {
+              _ = try await TranscriptionStorage.shared.markSessionCompleted(
+                id: sessionId, backendId: memoryId)
+            }
             log("Transcription: Marked DB session \(sessionId) completed (backend: \(memoryId))")
           } catch {
             logError(
@@ -638,10 +650,13 @@ extension AppState {
 
         // Also remove from DB
         if let sessionId = currentSessionId {
+          let account = captureAccount
           Task {
             do {
-              try await TranscriptionStorage.shared.deleteSegmentsByBackendIds(
-                sessionId: sessionId, segmentIds: segmentIds)
+              try await OwnerBoundWork.$account.withValue(account) {
+                try await TranscriptionStorage.shared.deleteSegmentsByBackendIds(
+                  sessionId: sessionId, segmentIds: segmentIds)
+              }
             } catch {
               logError("Transcription: Failed to delete segments from DB", error: error)
             }
@@ -706,19 +721,22 @@ extension AppState {
               let mapped = newTranslations.map { TranscriptTranslation(lang: $0.lang, text: $0.text) }
               let translationsJson = (try? JSONEncoder().encode(mapped))
                 .flatMap { String(data: $0, encoding: .utf8) }
+              let account = captureAccount
               Task {
-                try? await TranscriptionStorage.shared.upsertSegment(
-                  sessionId: sessionId,
-                  backendSegmentId: segId,
-                  speaker: translated.speaker_id ?? 0,
-                  text: translated.text,
-                  startTime: translated.start,
-                  endTime: translated.end,
-                  isUser: translated.is_user,
-                  personId: translated.person_id,
-                  speakerLabel: translated.speaker,
-                  translationsJson: translationsJson
-                )
+                try? await OwnerBoundWork.$account.withValue(account) {
+                  _ = try await TranscriptionStorage.shared.upsertSegment(
+                    sessionId: sessionId,
+                    backendSegmentId: segId,
+                    speaker: translated.speaker_id ?? 0,
+                    text: translated.text,
+                    startTime: translated.start,
+                    endTime: translated.end,
+                    isUser: translated.is_user,
+                    personId: translated.person_id,
+                    speakerLabel: translated.speaker,
+                    translationsJson: translationsJson
+                  )
+                }
               }
             }
           }

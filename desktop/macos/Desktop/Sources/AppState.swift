@@ -283,6 +283,7 @@ struct FinishedRecordingEnvelope: Equatable, Sendable {
   let clientConversationId: String?
   let startedAt: Date
   let source: ConversationSource
+  var account: RuntimeOwnerAuthorizationSnapshot? = nil
 }
 
 @MainActor
@@ -635,6 +636,9 @@ class AppState: ObservableObject {
   }
 
   var currentSessionId: Int64?
+  /// The account the current recording is made in. Its row number means nothing in another account's
+  /// database, so every write to the row runs as this one (`OwnerBoundWork`), whoever signs in later.
+  var captureAccount: RuntimeOwnerAuthorizationSnapshot?
   /// Privacy-bounded state of the armed ambient-capture attempt in flight
   /// (`CaptureAttemptOutcomeState`). Non-nil exactly between arming in
   /// `startTranscription` and terminalization in `clearTranscriptionState`.
@@ -920,7 +924,12 @@ class AppState: ObservableObject {
     reason: TranscriptionFinalizationReason, stoppedAt: Date,
     onCurrent: (@MainActor (Int64?) -> Void)? = nil
   ) -> Task<Void, Never> {
-    let owner = RewindDatabase.currentUserId
+    let account = captureAccount
+    let owner = account?.ownerID ?? RewindDatabase.currentUserId
+    // The stop can itself come from the sign-out, or wait on the decoders through one.
+    func ownerIsCurrent() -> Bool {
+      owner == RewindDatabase.currentUserId && account.map(RuntimeOwnerIdentity.isAuthorizationCurrent) ?? true
+    }
     let attempt = captureAttempt?.attemptId
     if let attempt { Self.pendingCaptureStops.insert(attempt) }
     let bound = currentSessionId
@@ -949,7 +958,7 @@ class AppState: ObservableObject {
       await previousWrites?.value
       let micSegments = await mic?.value ?? []
       let systemSegments = await system?.value ?? []
-      guard owner == RewindDatabase.currentUserId else {
+      guard ownerIsCurrent() else {
         if self.captureAttempt?.attemptId == attempt { onCurrent?(nil) }
         return
       }
@@ -962,7 +971,7 @@ class AppState: ObservableObject {
         await self.flushTranscriptPersistence()
         if self.captureAttempt?.attemptId == attempt {
           // Do not yield between the identity check and clearing the old UI.
-          onCurrent(owner == RewindDatabase.currentUserId ? session : nil)
+          onCurrent(ownerIsCurrent() ? session : nil)
           return
         }
         // The restart happened during persistence. Only the row transition remains.
@@ -976,14 +985,16 @@ class AppState: ObservableObject {
             incoming.sorted { $0.start < $1.start }, previous: previousSegments,
             assignments: assignments, playback: playback)
       }
-      guard let session, let attempt, owner == RewindDatabase.currentUserId else { return }
+      guard let session, let attempt, ownerIsCurrent() else { return }
       let tail = TranscriptionStorage.StopTail(owner: owner, attempt: attempt, segments: remaining, source: source)
-      _ = await Self.finishStoppedSession(
-        id: session, reason: reason, finishedAt: stoppedAt,
-        finish: { id, reason, end in
-          try await TranscriptionStorage.shared.finishSession(
-            id: id, reason: reason, finishedAt: end, stopTail: tail)
-        })
+      _ = await OwnerBoundWork.$account.withValue(account) {
+        await Self.finishStoppedSession(
+          id: session, reason: reason, finishedAt: stoppedAt,
+          finish: { id, reason, end in
+            try await TranscriptionStorage.shared.finishSession(
+              id: id, reason: reason, finishedAt: end, stopTail: tail)
+          })
+      }
     }
   }
 
@@ -1025,7 +1036,9 @@ class AppState: ObservableObject {
             log("Transcription: audio_unsent_on_terminal_stop bytes=\(unsent.count)")
           }
           if let sessionId {
-            try? await TranscriptionStorage.shared.finishSession(id: sessionId, reason: .appTerminated)
+            try? await OwnerBoundWork.$account.withValue(self.captureAccount) {
+              try await TranscriptionStorage.shared.finishSession(id: sessionId, reason: .appTerminated)
+            }
           }
           self.clearTranscriptionState(
             finalizationReason: .appTerminated,
