@@ -15,7 +15,6 @@ import {
   TASK_TABLES_SCHEMA,
   insertLocalActionItemOn,
   getLocalActionItemsOn,
-  getRecentActiveActionItemsOn,
   getFilteredActionItemsOn,
   updateCompletionStatusOn,
   updateActionItemFieldsOn,
@@ -29,24 +28,13 @@ import {
   getAllActionItemEmbeddingsOn,
   updateActionItemEmbeddingOn,
   getActionItemsMissingEmbeddingsOn,
-  insertActionItemWithScoreShiftOn,
-  applyActionItemRerankingOn,
-  getTopRelevanceActionItemsOn,
   searchActionItemsFTSOn,
   insertLocalStagedTaskOn,
-  insertStagedTaskWithScoreShiftOn,
   markSyncedStagedTaskOn,
-  deleteStagedTaskByIdOn,
-  deleteStagedTaskByBackendIdOn,
-  getUnsyncedStagedTasksOn,
-  getAllStagedTasksOn,
-  getAllScoredStagedTasksOn,
   getStagedTaskOn,
   getAllStagedTaskEmbeddingsOn,
   updateStagedTaskEmbeddingOn,
   getStagedTasksMissingEmbeddingsOn,
-  applyStagedTaskRerankingOn,
-  countActiveStagedTasksOn,
   searchStagedTasksFTSOn
 } from './taskStore'
 import type { ActionItemInput, StagedTaskInput, SyncActionItem } from '../../shared/types'
@@ -505,78 +493,6 @@ describe('hard deletes return deleted ids (FIX ii)', () => {
     expect(deleteActionItemByBackendIdOn(db, 'b1')).toEqual([]) // already gone
     expect(db.prepare('SELECT COUNT(*) AS n FROM action_items').get()).toEqual({ n: 0 })
   })
-
-  it('staged deleteById / deleteByBackendId return ids (FIX i + ii)', () => {
-    const a = insertLocalStagedTaskOn(db, st({ description: 'a' }))
-    expect(deleteStagedTaskByIdOn(db, a.id)).toEqual([a.id])
-    expect(deleteStagedTaskByIdOn(db, a.id)).toEqual([])
-
-    const b = insertLocalStagedTaskOn(db, st({ description: 'b', backendId: 'sbe' }))
-    expect(deleteStagedTaskByBackendIdOn(db, 'sbe')).toEqual([b.id])
-    expect(deleteStagedTaskByBackendIdOn(db, 'sbe')).toEqual([])
-  })
-})
-
-describe('score-shift dense ranking', () => {
-  it('action_items: inserting at a score shifts existing active tasks down by 1', () => {
-    insertLocalActionItemOn(db, ai({ description: 's1', relevanceScore: 1 }))
-    insertLocalActionItemOn(db, ai({ description: 's2', relevanceScore: 2 }))
-    insertActionItemWithScoreShiftOn(db, ai({ description: 'inserted', relevanceScore: 1 }))
-    const rows = db
-      .prepare(
-        'SELECT description, relevance_score AS s FROM action_items ORDER BY relevance_score ASC'
-      )
-      .all() as { description: string; s: number }[]
-    expect(rows).toEqual([
-      { description: 'inserted', s: 1 },
-      { description: 's1', s: 2 },
-      { description: 's2', s: 3 }
-    ])
-  })
-
-  it('staged_tasks: score shift keeps ranks dense', () => {
-    insertLocalStagedTaskOn(db, st({ description: 's1', relevanceScore: 1 }))
-    insertStagedTaskWithScoreShiftOn(db, st({ description: 'top', relevanceScore: 1 }))
-    const rows = db
-      .prepare(
-        'SELECT description, relevance_score AS s FROM staged_tasks ORDER BY relevance_score ASC'
-      )
-      .all() as { description: string; s: number }[]
-    expect(rows).toEqual([
-      { description: 'top', s: 1 },
-      { description: 's1', s: 2 }
-    ])
-  })
-
-  it('applyActionItemReranking moves a task to a new position and renumbers 1..N', () => {
-    for (let i = 1; i <= 3; i++) {
-      const r = insertLocalActionItemOn(
-        db,
-        ai({ description: `t${i}`, backendId: `b${i}`, relevanceScore: i })
-      )
-      markSyncedActionItemOn(db, r.id, `b${i}`, 1000)
-    }
-    // move b3 (currently score 3) to position 1
-    applyActionItemRerankingOn(db, [{ backendId: 'b3', newPosition: 1 }], 9000)
-    const rows = db
-      .prepare(
-        'SELECT backend_id AS b, relevance_score AS s FROM action_items ORDER BY relevance_score ASC'
-      )
-      .all() as { b: string; s: number }[]
-    expect(rows).toEqual([
-      { b: 'b3', s: 1 },
-      { b: 'b1', s: 2 },
-      { b: 'b2', s: 3 }
-    ])
-  })
-
-  it('getTopRelevanceActionItems returns active scored tasks lowest-first', () => {
-    insertLocalActionItemOn(db, ai({ description: 'low-pri', relevanceScore: 5 }))
-    insertLocalActionItemOn(db, ai({ description: 'top', relevanceScore: 1 }))
-    insertLocalActionItemOn(db, ai({ description: 'unscored' }))
-    const top = getTopRelevanceActionItemsOn(db, 10)
-    expect(top.map((r) => r.description)).toEqual(['top', 'low-pri'])
-  })
 })
 
 describe('FTS search', () => {
@@ -639,43 +555,7 @@ describe('FTS search', () => {
   })
 })
 
-describe('getRecentActiveActionItems (recency order, active-only)', () => {
-  it('orders by created_at DESC and excludes completed + deleted', () => {
-    insertLocalActionItemOn(db, ai({ description: 'oldest', createdAt: 1000, updatedAt: 1000 }))
-    insertLocalActionItemOn(db, ai({ description: 'newest', createdAt: 3000, updatedAt: 3000 }))
-    insertLocalActionItemOn(db, ai({ description: 'middle', createdAt: 2000, updatedAt: 2000 }))
-    insertLocalActionItemOn(
-      db,
-      ai({ description: 'done', completed: true, createdAt: 9000, updatedAt: 9000 })
-    )
-    insertLocalActionItemOn(
-      db,
-      ai({ description: 'gone', deleted: true, createdAt: 9500, updatedAt: 9500 })
-    )
-
-    // strict recency order (unlike getLocalActionItems' sortOrder→due→created list order)
-    expect(getRecentActiveActionItemsOn(db).map((r) => r.description)).toEqual([
-      'newest',
-      'middle',
-      'oldest'
-    ])
-    // completed + deleted are excluded even though they are the most recent rows
-    expect(getRecentActiveActionItemsOn(db, 30).some((r) => r.description === 'done')).toBe(false)
-    expect(getRecentActiveActionItemsOn(db, 30).some((r) => r.description === 'gone')).toBe(false)
-  })
-
-  it('honors the limit', () => {
-    for (let i = 0; i < 5; i++) {
-      insertLocalActionItemOn(
-        db,
-        ai({ description: `t${i}`, createdAt: 1000 + i, updatedAt: 1000 })
-      )
-    }
-    expect(getRecentActiveActionItemsOn(db, 2).map((r) => r.description)).toEqual(['t4', 't3'])
-  })
-})
-
-describe('embeddings + unsynced + counts', () => {
+describe('embeddings + unsynced', () => {
   it('getAllActionItemEmbeddings round-trips vectors; missing-embeddings backfill lists the rest', () => {
     const withVec = insertLocalActionItemOn(db, ai({ description: 'has vec' }))
     updateActionItemEmbeddingOn(db, withVec.id, new Float32Array([0.5, -0.25, 1.0]))
@@ -714,29 +594,10 @@ describe('embeddings + unsynced + counts', () => {
     expect(all.map((r) => r.description).sort()).toEqual(['fresh', 'old'])
   })
 
-  it('staged reads: getAllStagedTasks, getStagedTask null-if-inactive, counts, scored list', () => {
-    const a = insertLocalStagedTaskOn(
-      db,
-      st({ description: 'active', backendId: 'sa', relevanceScore: 2 })
-    )
-    markSyncedStagedTaskOn(db, a.id, 'sa', 1000)
+  it('getStagedTask returns an active row and null once completed', () => {
+    const a = insertLocalStagedTaskOn(db, st({ description: 'active' }))
     const done = insertLocalStagedTaskOn(db, st({ description: 'done', completed: true }))
-
-    expect(getAllStagedTasksOn(db).map((r) => r.description)).toEqual(['active'])
-    expect(countActiveStagedTasksOn(db)).toBe(1)
     expect(getStagedTaskOn(db, a.id)?.description).toBe('active')
-    expect(getStagedTaskOn(db, done.id)).toBeNull() // completed → null
-    expect(getAllScoredStagedTasksOn(db)).toEqual([{ backendId: 'sa', relevanceScore: 2 }])
-    // getUnsyncedStagedTasks filters only deleted=0 (not completed) — faithful to Mac:
-    // an unsynced completed task is still returned for a retry push.
-    expect(
-      getUnsyncedStagedTasksOn(db)
-        .map((r) => r.description)
-        .sort()
-    ).toEqual(['done'])
-    expect(
-      applyStagedTaskRerankingOn(db, [{ backendId: 'sa', newPosition: 1 }], 2000)
-    ).toBeUndefined()
-    expect(getAllScoredStagedTasksOn(db)).toEqual([{ backendId: 'sa', relevanceScore: 1 }])
+    expect(getStagedTaskOn(db, done.id)).toBeNull()
   })
 })

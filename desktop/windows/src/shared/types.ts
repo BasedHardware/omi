@@ -2523,9 +2523,6 @@ export type MarkSyncedResult = { merged: boolean; keptId: number }
 /** {localId, embedding} pair for loading an in-memory embedding index. */
 export type TaskEmbeddingRow = { id: number; embedding: Float32Array }
 
-/** One (backendId, newPosition) re-rank instruction from the scoring service. */
-export type TaskRerank = { backendId: string; newPosition: number }
-
 // --- Task SYNC ENGINE IPC contract (main ↔ renderer) ---
 // The main-process `taskSyncEngine` owns local SQLite + backend REST; the renderer
 // is thin (IPC only). These are the payload shapes for the `tasks:*` channels

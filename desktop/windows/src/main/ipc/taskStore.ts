@@ -34,8 +34,7 @@ import type {
   StagedTaskInput,
   StagedTaskRecord,
   SyncActionItem,
-  TaskEmbeddingRow,
-  TaskRerank
+  TaskEmbeddingRow
 } from '../../shared/types'
 import { bufferToVector, vectorToBuffer } from './taskEmbeddingVector'
 import { cachedStmt } from './stmtCache'
@@ -52,10 +51,6 @@ export interface TaskStoreDb {
     get: (...params: unknown[]) => unknown
   }
 }
-
-// Score sentinel used when ordering active tasks: unscored rows sort last. Mirrors
-// Mac's `COALESCE(relevanceScore, 999999)`.
-const UNSCORED_SORT = 999999
 
 // ---------------------------------------------------------------------------
 // Schema — both tables + their FTS5 external-content indexes + triggers.
@@ -390,38 +385,6 @@ function markSyncedOn(
   })
 }
 
-/** Selective re-rank: pull the re-ranked rows out of the current score order,
- *  reinsert them at their new 1-based positions, then renumber every active row
- *  1..N (relevance_score = position, scored_at = updated_at = now). */
-function applyRerankingOn(
-  d: TaskStoreDb,
-  table: TaskTable,
-  reranks: TaskRerank[],
-  now: number
-): void {
-  tx(d, () => {
-    const rows = d
-      .prepare(
-        `SELECT backend_id AS backendId FROM ${table}
-           WHERE completed = 0 AND deleted = 0
-           ORDER BY COALESCE(relevance_score, ${UNSCORED_SORT}) ASC`
-      )
-      .all() as { backendId: string | null }[]
-    let ordered = rows.map((r) => r.backendId).filter((b): b is string => b != null)
-    const rerankedSet = new Set(reranks.map((r) => r.backendId))
-    ordered = ordered.filter((b) => !rerankedSet.has(b))
-    const sorted = [...reranks].sort((a, b) => a.newPosition - b.newPosition)
-    for (const r of sorted) {
-      const idx = Math.max(0, Math.min(r.newPosition - 1, ordered.length))
-      ordered.splice(idx, 0, r.backendId)
-    }
-    const stmt = d.prepare(
-      `UPDATE ${table} SET relevance_score = ?, scored_at = ?, updated_at = ? WHERE backend_id = ?`
-    )
-    ordered.forEach((backendId, index) => stmt.run(index + 1, now, now, backendId))
-  })
-}
-
 // ===========================================================================
 // action_items
 // ===========================================================================
@@ -536,19 +499,6 @@ export function getLocalActionItemsOn(
       `SELECT ${ACTION_COLUMNS} FROM action_items ${where} ${ACTION_LIST_ORDER} LIMIT ? OFFSET ?`
     )
     .all(...params) as ActionItemRow[]
-  return rows.map(mapAction)
-}
-
-/** Recent ACTIVE action items ordered strictly by recency (created_at DESC).
- *  Unlike getLocalActionItems (sortOrder→due→created list order), this gives the
- *  task-extraction context "recent-N by recency" it wants (Mac's
- *  getRecentActiveTasks, TA:1409). Active = completed = 0 AND deleted = 0. */
-export function getRecentActiveActionItemsOn(d: TaskStoreDb, limit = 30): ActionItemRecord[] {
-  const rows = cachedStmt(
-    d,
-    `SELECT ${ACTION_COLUMNS} FROM action_items
-         WHERE deleted = 0 AND completed = 0 ORDER BY created_at DESC LIMIT ?`
-  ).all(limit) as ActionItemRow[]
   return rows.map(mapAction)
 }
 
@@ -1063,63 +1013,6 @@ export function getActionItemsMissingEmbeddingsOn(
   ).all(limit) as { id: number; description: string }[]
 }
 
-/** Insert an action item at a specific relevance_score, shifting existing active
- *  tasks at that score-or-lower down by 1 to keep scores dense + unique (score 1 =
- *  top). Forces backend_synced = 0. Returns the inserted record. */
-export function insertActionItemWithScoreShiftOn(
-  d: TaskStoreDb,
-  input: ActionItemInput
-): ActionItemRecord {
-  return tx(d, () => {
-    if (input.relevanceScore != null) {
-      cachedStmt(
-        d,
-        `UPDATE action_items SET relevance_score = relevance_score + 1
-           WHERE relevance_score IS NOT NULL AND relevance_score >= ?
-             AND completed = 0 AND deleted = 0`
-      ).run(input.relevanceScore)
-    }
-    const id = Number(
-      cachedStmt(
-        d,
-        `INSERT INTO action_items ${ACTION_INSERT_COLUMNS} VALUES ${ACTION_INSERT_PLACEHOLDERS}`
-      ).run(...actionInsertParams(input, false)).lastInsertRowid
-    )
-    const rec = getActionByIdOn(d, id)
-    if (!rec) throw new Error('insertActionItemWithScoreShift: row vanished after insert')
-    return rec
-  })
-}
-
-/** Selective re-rank: pull the re-ranked tasks out of the current score order,
- *  reinsert them at their new 1-based positions, then renumber every active task
- *  1..N (relevance_score = position, scored_at = updated_at = now). */
-export function applyActionItemRerankingOn(
-  d: TaskStoreDb,
-  reranks: TaskRerank[],
-  now: number
-): void {
-  applyRerankingOn(d, 'action_items', reranks, now)
-}
-
-/** Highest-relevance active tasks (lowest score = most important). */
-export function getTopRelevanceActionItemsOn(
-  d: TaskStoreDb,
-  limit = 30
-): { id: number; description: string; priority: string | null; relevanceScore: number | null }[] {
-  return cachedStmt(
-    d,
-    `SELECT id, description, priority, relevance_score AS relevanceScore FROM action_items
-         WHERE completed = 0 AND deleted = 0 AND relevance_score IS NOT NULL
-         ORDER BY relevance_score ASC LIMIT ?`
-  ).all(limit) as {
-    id: number
-    description: string
-    priority: string | null
-    relevanceScore: number | null
-  }[]
-}
-
 // FTS5 query sanitizer (Mac's): keep letters/digits of every alphabet/`*`/space,
 // collapse the rest to spaces, split on whitespace, rejoin single-spaced. Empty → no
 // query.
@@ -1240,33 +1133,6 @@ export function insertLocalStagedTaskOn(d: TaskStoreDb, input: StagedTaskInput):
   return mapStaged(row)
 }
 
-/** Insert a staged task at a specific relevance_score, shifting existing active
- *  staged tasks at that score-or-lower down by 1. Forces backend_synced = 0. */
-export function insertStagedTaskWithScoreShiftOn(
-  d: TaskStoreDb,
-  input: StagedTaskInput
-): StagedTaskRecord {
-  return tx(d, () => {
-    if (input.relevanceScore != null) {
-      cachedStmt(
-        d,
-        `UPDATE staged_tasks SET relevance_score = relevance_score + 1
-           WHERE relevance_score IS NOT NULL AND relevance_score >= ?
-             AND completed = 0 AND deleted = 0`
-      ).run(input.relevanceScore)
-    }
-    const id = Number(
-      cachedStmt(
-        d,
-        `INSERT INTO staged_tasks ${STAGED_INSERT_COLUMNS} VALUES ${STAGED_INSERT_PLACEHOLDERS}`
-      ).run(...stagedInsertParams(input, false)).lastInsertRowid
-    )
-    const row = getStagedByIdRow(d, id)
-    if (!row) throw new Error('insertStagedTaskWithScoreShift: row vanished after insert')
-    return mapStaged(row)
-  })
-}
-
 /** Mark a locally-inserted staged task synced (Mac's already-DEFENSIVE dedup-merge,
  *  ported verbatim): if another row already holds `backendId`, keep it and delete
  *  this duplicate; catch the UNIQUE-constraint race the same way. `source` is
@@ -1279,50 +1145,6 @@ export function markSyncedStagedTaskOn(
   _source?: string | null
 ): MarkSyncedResult {
   return markSyncedOn(d, 'staged_tasks', localId, backendId, now)
-}
-
-/** HARD-delete a staged task by local id. FIX (i): exposed + wired (Mac has it but
- *  never calls it). FIX (ii): returns the deleted ids for embedding-index eviction. */
-export function deleteStagedTaskByIdOn(d: TaskStoreDb, id: number): number[] {
-  const changes = Number(cachedStmt(d, 'DELETE FROM staged_tasks WHERE id = ?').run(id).changes)
-  return changes > 0 ? [id] : []
-}
-
-/** HARD-delete a staged task by backend_id. FIX (i) + FIX (ii) (see deleteStagedTaskById). */
-export function deleteStagedTaskByBackendIdOn(d: TaskStoreDb, backendId: string): number[] {
-  return deleteByBackendIdOn(d, 'staged_tasks', backendId)
-}
-
-/** Unsynced staged tasks for retry (backend_synced = 0, active), newest-first. */
-export function getUnsyncedStagedTasksOn(d: TaskStoreDb, limit = 50): StagedTaskRecord[] {
-  const rows = cachedStmt(
-    d,
-    `SELECT ${STAGED_COLUMNS} FROM staged_tasks
-         WHERE backend_synced = 0 AND deleted = 0 ORDER BY created_at DESC LIMIT ?`
-  ).all(limit) as StagedTaskRow[]
-  return rows.map(mapStaged)
-}
-
-/** Active staged tasks, newest-first. */
-export function getAllStagedTasksOn(d: TaskStoreDb, limit = 10000): StagedTaskRecord[] {
-  const rows = cachedStmt(
-    d,
-    `SELECT ${STAGED_COLUMNS} FROM staged_tasks
-         WHERE deleted = 0 AND completed = 0 ORDER BY created_at DESC LIMIT ?`
-  ).all(limit) as StagedTaskRow[]
-  return rows.map(mapStaged)
-}
-
-/** Scored active staged tasks with backend ids, for syncing scores to the backend. */
-export function getAllScoredStagedTasksOn(
-  d: TaskStoreDb
-): { backendId: string; relevanceScore: number }[] {
-  return cachedStmt(
-    d,
-    `SELECT backend_id AS backendId, relevance_score AS relevanceScore FROM staged_tasks
-         WHERE backend_id IS NOT NULL AND relevance_score IS NOT NULL
-           AND deleted = 0 AND completed = 0`
-  ).all() as { backendId: string; relevanceScore: number }[]
 }
 
 /** One staged task by local id, or null if it is completed/deleted (spec: active-only). */
@@ -1363,25 +1185,6 @@ export function getStagedTasksMissingEmbeddingsOn(
     `SELECT id, description FROM staged_tasks
          WHERE embedding IS NULL AND deleted = 0 ORDER BY created_at DESC LIMIT ?`
   ).all(limit) as { id: number; description: string }[]
-}
-
-/** Selective re-rank of staged tasks (same algorithm as applyActionItemReranking). */
-export function applyStagedTaskRerankingOn(
-  d: TaskStoreDb,
-  reranks: TaskRerank[],
-  now: number
-): void {
-  applyRerankingOn(d, 'staged_tasks', reranks, now)
-}
-
-/** Count active (non-completed, non-deleted) staged tasks. */
-export function countActiveStagedTasksOn(d: TaskStoreDb): number {
-  return (
-    cachedStmt(
-      d,
-      'SELECT COUNT(*) AS n FROM staged_tasks WHERE completed = 0 AND deleted = 0'
-    ).get() as { n: number }
-  ).n
 }
 
 /** Full-text search over active staged-task descriptions, BM25-ranked. */
