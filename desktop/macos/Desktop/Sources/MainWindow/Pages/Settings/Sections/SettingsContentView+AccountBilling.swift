@@ -616,7 +616,7 @@ extension SettingsContentView {
                 .scaledFont(size: OmiType.caption)
                 .foregroundColor(SettingsInk.notice)
             } else {
-              Text("You've reached this month's limit. Upgrade your plan or wait until the next reset.")
+              Text(Self.chatLimitText(quota))
                 .scaledFont(size: OmiType.caption)
                 .foregroundColor(SettingsInk.notice)
             }
@@ -647,6 +647,11 @@ extension SettingsContentView {
     let used = Int(q.used)
     let limit = q.limit.map { "\(Int($0))" } ?? "∞"
     return "\(used) / \(limit)"
+  }
+
+  static func chatLimitText(_ q: APIClient.ChatUsageQuota) -> String {
+    q.topPlanPause()?.message
+      ?? "You've reached this month's limit. Upgrade your plan or wait until the next reset."
   }
 
   func chatUsageQuotaDescription(_ q: APIClient.ChatUsageQuota) -> String {

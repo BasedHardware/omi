@@ -4255,7 +4255,7 @@ class ChatProvider: ObservableObject {
     }
     if turnUsesOmiAccount, usageLimiter.isLimitReached {
       log("ChatProvider: pinned Omi session blocked by free-tier monthly limit")
-      errorMessage = "You've reached \(usageLimiter.limitDescription). Upgrade to keep chatting."
+      errorMessage = usageLimiter.limitReachedMessage
       NotificationCenter.default.post(
         name: .showUsageLimitPopup,
         object: nil,

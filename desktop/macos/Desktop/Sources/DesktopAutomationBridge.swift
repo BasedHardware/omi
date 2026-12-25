@@ -922,7 +922,7 @@ final class DesktopAutomationActionRegistry {
       name: "apply_usage_quota",
       effects: [.localState],
       summary: "Seed the chat usage-quota snapshot (threshold-warning harness). Non-prod only.",
-      params: ["used", "limit", "plan", "unit", "is_overage_plan", "reset_at"]
+      params: ["used", "limit", "plan", "plan_type", "unit", "is_overage_plan", "reset_at"]
     ) { params in
       guard AppBuild.isNonProduction else {
         return ["error": "apply_usage_quota is disabled on production bundles"]
@@ -932,7 +932,7 @@ final class DesktopAutomationActionRegistry {
       }
       var json: [String: Any] = [
         "plan": params["plan"] ?? "Operator",
-        "plan_type": "operator",
+        "plan_type": params["plan_type"] ?? "operator",
         "unit": params["unit"] ?? "questions",
         "used": used,
         "percent": 0,

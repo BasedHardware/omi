@@ -1624,7 +1624,8 @@ actor AgentBridge {
           unit: cached.unit,
           used: cached.used,
           limit: cached.limit,
-          resetAtUnix: cached.resetAt
+          resetAtUnix: cached.resetAt,
+          pause: cached.topPlanPause()
         )
       }
       QueryTracerContext.current?.mark("quota_check", metadata: ["mode": "optimistic"])
@@ -2028,7 +2029,8 @@ enum BridgeError: LocalizedError {
   case requestAlreadyActive
   case agentError(String)
   case agentRuntimeFailure(AgentRuntimeFailure)
-  case quotaExceeded(plan: String, unit: String, used: Double, limit: Double?, resetAtUnix: Int?)
+  case quotaExceeded(
+    plan: String, unit: String, used: Double, limit: Double?, resetAtUnix: Int?, pause: ChatPause? = nil)
   case authMissing
 
   var isContextSnapshotProjectionMismatch: Bool {
@@ -2128,7 +2130,9 @@ enum BridgeError: LocalizedError {
       return failure.displayMessage
     case .agentError(let msg):
       return Self.userFacingAgentErrorMessage(msg)
-    case .quotaExceeded(let plan, let unit, let used, let limit, _):
+    case .quotaExceeded(_, _, _, _, _, let pause?):
+      return pause.message
+    case .quotaExceeded(let plan, let unit, let used, let limit, _, nil):
       let limitStr: String = {
         guard let limit = limit else { return "your monthly limit" }
         return unit == "cost_usd"

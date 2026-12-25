@@ -148,6 +148,16 @@ final class FloatingBarUsageLimiter: ObservableObject {
     return true
   }
 
+  /// Set only while chat is paused on a plan with nothing above it.
+  var topPlanPause: ChatPause? {
+    isLimitReached ? serverQuota?.topPlanPause() : nil
+  }
+
+  /// What a refused send says.
+  var limitReachedMessage: String {
+    topPlanPause?.message ?? "You've reached \(limitDescription). Upgrade to keep chatting."
+  }
+
   var remainingQueries: Int {
     guard let quota = serverQuota else { return .max }
     guard quota.unit == "questions", let limit = quota.limit else { return .max }

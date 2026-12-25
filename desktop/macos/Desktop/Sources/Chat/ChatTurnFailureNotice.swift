@@ -117,6 +117,9 @@ struct ChatTurnFailureNotice: Equatable, Sendable {
       return forFailure(errorDescription: error.localizedDescription, presentsUserError: true)
     }
     if case .stopped = bridgeError { return nil }
+    if case .quotaExceeded(_, _, _, _, _, let pause?) = bridgeError {
+      return stating(pause.message, retryable: false)
+    }
     if bridgeError.isSessionAuthenticationFailure {
       return ChatTurnFailureNotice(
         text: ChatErrorState.authRequired.userFacingSummary, retryable: false, failureCode: .authentication)

@@ -168,6 +168,9 @@ struct DesktopHomeView: View {
         if appState.showUsageLimitPopup {
           UsageLimitPopupView(
             reason: appState.usageLimitReason,
+            pause: UsageLimitPopupView.pause(
+              reason: appState.usageLimitReason,
+              topPlanPause: FloatingBarUsageLimiter.shared.topPlanPause),
             onUpgrade: {
               appState.showUsageLimitPopup = false
               selectedSettingsSection = .planUsage

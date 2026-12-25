@@ -44,13 +44,15 @@ struct ChatQuotaBanner: Equatable {
     guard !dismissed.contains(dismissalKey(threshold: threshold, cycleID: cycle)) else { return nil }
 
     let overage = threshold >= 100 && quota.isOveragePlan == true
+    let pause = threshold >= 100 && !overage ? quota.topPlanPause(now: now) : nil
     return ChatQuotaBanner(
       threshold: threshold,
-      title: title(threshold: threshold, isBillingOverage: overage),
-      message: message(
-        threshold: threshold, isBillingOverage: overage, quota: quota, used: used, limit: limit,
-        now: now),
-      summary: summary(quota: quota, used: used, limit: limit),
+      title: pause?.title ?? title(threshold: threshold, isBillingOverage: overage),
+      message: pause?.detail
+        ?? message(
+          threshold: threshold, isBillingOverage: overage, quota: quota, used: used, limit: limit,
+          now: now),
+      summary: pause?.resetLine ?? summary(quota: quota, used: used, limit: limit),
       // Floor, not round: the meter must never read full before the allowance
       // actually is (99.8% is not "at your limit").
       percent: min(100, Int(percent)),

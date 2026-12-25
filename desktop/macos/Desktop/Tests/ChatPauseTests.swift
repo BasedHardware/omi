@@ -1,0 +1,230 @@
+import AppKit
+import OmiTheme
+import SwiftUI
+import XCTest
+
+@testable import Omi_Computer
+
+@MainActor
+final class ChatPauseTests: XCTestCase {
+  private let now = Date(timeIntervalSince1970: 1_759_000_000)
+  private let serverMessage =
+    "Chat is paused. You've used this month's chat questions. Chat is back on January 1."
+  private let fallbackMessage =
+    "Chat is paused. You've used all the questions included in your plan this month. Resets next month."
+
+  private func quota(
+    planType: String = "unlimited_v2", plan: String = "Omi Pro", used: Double = 1000, limit: Double = 1000,
+    pause: Bool = true, upgradeLabel: String? = nil, resetAt: Int? = nil
+  ) throws -> APIClient.ChatUsageQuota {
+    var json: [String: Any] = [
+      "plan": plan, "plan_type": planType, "unit": "questions", "used": used, "limit": limit,
+      "percent": 100 * used / limit, "allowed": used < limit, "is_overage_plan": false,
+    ]
+    if let resetAt { json["reset_at"] = resetAt }
+    if pause {
+      var atCap: [String: Any] = [
+        "state": "paused", "title": "Chat is paused", "body": "You've used this month's chat questions.",
+        "reset_at": 4_102_444_800, "reset_line": "Chat is back on January 1.", "trigger": "usage_budget",
+      ]
+      if let upgradeLabel { atCap["upgrade_label"] = upgradeLabel }
+      json["chat_at_cap"] = atCap
+    }
+    return try JSONDecoder().decode(
+      APIClient.ChatUsageQuota.self, from: JSONSerialization.data(withJSONObject: json))
+  }
+
+  private func limiter(_ quota: APIClient.ChatUsageQuota) -> FloatingBarUsageLimiter {
+    let limiter = FloatingBarUsageLimiter()
+    limiter.applyQuota(quota)
+    return limiter
+  }
+
+  private func popup(reason: String, _ quota: APIClient.ChatUsageQuota) -> UsageLimitPopupView {
+    UsageLimitPopupView(
+      reason: reason,
+      pause: UsageLimitPopupView.pause(reason: reason, topPlanPause: limiter(quota).topPlanPause),
+      onUpgrade: {}, onDismiss: {}, onBringYourOwnKeys: {})
+  }
+
+  private func bridgeError(_ quota: APIClient.ChatUsageQuota) -> BridgeError {
+    .quotaExceeded(
+      plan: quota.plan, unit: quota.unit, used: quota.used, limit: quota.limit, resetAtUnix: quota.resetAt,
+      pause: quota.topPlanPause())
+  }
+
+  private func turnNotice(_ error: BridgeError) -> ChatTurnFailureNotice? {
+    ChatTurnFailureNotice.forTurn(
+      error: error, watchdogFired: false, toolStallAbortFired: false, timeoutMessage: nil,
+      providerAuthMessage: "")
+  }
+
+  // MARK: - When it applies
+
+  func testOnlyTheTopPlanHasNothingToUpgradeTo() throws {
+    for plan in ["basic", "plus", "operator", "architect", "unlimited"] {
+      XCTAssertNil(try quota(planType: plan).topPlanPause(), plan)
+    }
+    XCTAssertNil(try quota(upgradeLabel: "Upgrade to Something Bigger").topPlanPause())
+    XCTAssertNotNil(try quota().topPlanPause())
+  }
+
+  func testProBelowTheLimitIsNotPaused() throws {
+    XCTAssertNil(limiter(try quota(used: 999, pause: false)).topPlanPause)
+  }
+
+  func testFallbackNamesTheResetWhenTheServerSendsNoText() throws {
+    let pause = try XCTUnwrap(quota(pause: false, resetAt: 1_760_000_000).topPlanPause(now: now))
+    XCTAssertEqual(
+      pause.message,
+      "Chat is paused. You've used all the questions included in your plan this month. Resets in 11 days.")
+  }
+
+  // MARK: - Refused send
+
+  func testRefusedSendText() throws {
+    XCTAssertEqual(limiter(try quota()).limitReachedMessage, serverMessage)
+    XCTAssertEqual(limiter(try quota(pause: false)).limitReachedMessage, fallbackMessage)
+    XCTAssertFalse(fallbackMessage.lowercased().contains("upgrade"))
+    XCTAssertEqual(
+      limiter(try quota(planType: "basic", plan: "Free", used: 30, limit: 30, pause: false)).limitReachedMessage,
+      "You've reached 30 Free messages this month. Upgrade to keep chatting.")
+  }
+
+  func testRefusedSendNoticeKeepsPauseTextInAnyLanguageAndOffersNoRetry() {
+    // "quota" is a plain French word and also the classifier's provider-busy keyword.
+    let pause = ChatPause(
+      title: "Le chat est en pause", body: "Vous avez atteint votre quota mensuel.",
+      resetLine: "Le chat revient le 1 janvier.")
+    let shown = AgentErrorClassifier.classify(pause.message, pause: pause)
+    XCTAssertEqual(shown.userMessage, pause.message)
+    XCTAssertFalse(shown.retryable)
+    XCTAssertEqual(
+      AgentErrorClassifier.classify("Response stopped.", pause: pause),
+      AgentErrorClassifier.classify("Response stopped."))
+  }
+
+  // MARK: - Popup
+
+  func testPopupForProNamesThePauseAndTheReset() throws {
+    for reason in ["chat", "floating_bar", "ptt", "realtime"] {
+      let server = popup(reason: reason, try quota())
+      XCTAssertEqual(server.headline, "Chat is paused", reason)
+      XCTAssertEqual(
+        server.body_text, "You've used this month's chat questions. Chat is back on January 1.", reason)
+      let fallback = popup(reason: reason, try quota(pause: false))
+      XCTAssertEqual(fallback.headline, "Chat is paused", reason)
+      XCTAssertEqual(
+        fallback.body_text,
+        "You've used all the questions included in your plan this month. Resets next month.", reason)
+    }
+  }
+
+  func testPopupForOlderPlansAndNonChatReasonsIsUnchanged() throws {
+    let free = try quota(planType: "basic", plan: "Free", used: 30, limit: 30, pause: false)
+    let expected = [
+      "chat": "You've hit your monthly limit. Upgrade to keep chatting with Omi without restrictions.",
+      "ptt": "You've hit your monthly limit. Upgrade to keep using Omi without restrictions.",
+      "realtime": "You've hit your monthly limit. Upgrade to keep using Omi without restrictions.",
+      "transcription": "You've hit your monthly limit. Upgrade to make sure your new recordings aren't lost.",
+      "trial_expired": "You've hit your monthly limit. Upgrade to keep using Omi without restrictions.",
+    ]
+    for (reason, text) in expected {
+      let view = popup(reason: reason, free)
+      XCTAssertNil(view.pause, reason)
+      XCTAssertEqual(view.headline, "You've hit your monthly limit", reason)
+      XCTAssertEqual(view.body_text, text, reason)
+    }
+    for reason in ["transcription", "trial_expired", ""] {
+      XCTAssertNil(popup(reason: reason, try quota()).pause, reason)
+    }
+  }
+
+  // MARK: - Bridge error
+
+  func testBridgeErrorTextAndItsTranscriptRow() throws {
+    for (quota, text) in [(try quota(), serverMessage), (try quota(pause: false), fallbackMessage)] {
+      let error = bridgeError(quota)
+      XCTAssertEqual(error.errorDescription, text)
+      let notice = try XCTUnwrap(turnNotice(error))
+      XCTAssertEqual(notice.text, text)
+      XCTAssertFalse(notice.retryable)
+    }
+    let free = bridgeError(try quota(planType: "basic", plan: "Free", used: 30, limit: 30, pause: false))
+    XCTAssertEqual(
+      free.errorDescription,
+      "You've hit your Free plan limit (30 chat questions per month; 30 used). Upgrade in Settings → Plan and Usage, or wait until the next reset."
+    )
+    XCTAssertEqual(
+      turnNotice(free)?.text,
+      "You've reached your plan's chat limit. Upgrade in Settings → Plan and Usage, or wait until the next reset.")
+  }
+
+  // MARK: - Banner
+
+  func testBannerForPro() throws {
+    let server = try XCTUnwrap(
+      ChatQuotaBanner.current(quota: quota(), optimisticDelta: 0, dismissed: [], now: now))
+    XCTAssertEqual(server.title, "Chat is paused")
+    XCTAssertEqual(server.summary, "Chat is back on January 1.")
+    XCTAssertEqual(server.message, "You've used this month's chat questions. Chat is back on January 1.")
+
+    let fallback = try XCTUnwrap(
+      ChatQuotaBanner.current(
+        quota: quota(pause: false, resetAt: 1_760_000_000), optimisticDelta: 0, dismissed: [], now: now))
+    XCTAssertEqual(fallback.title, "Chat is paused")
+    XCTAssertEqual(fallback.summary, "Resets in 11 days.")
+    XCTAssertEqual(
+      fallback.message, "You've used all the questions included in your plan this month. Resets in 11 days.")
+
+    let nearing = try XCTUnwrap(
+      ChatQuotaBanner.current(
+        quota: quota(used: 950, pause: false, resetAt: 1_760_000_000), optimisticDelta: 0, dismissed: [], now: now))
+    XCTAssertEqual(nearing.title, "Almost at your monthly limit")
+    XCTAssertEqual(nearing.message, "950 of 1000 Omi Pro questions used. Resets in 11 days.")
+  }
+
+  func testBannerForAnOlderPlanIsUnchanged() throws {
+    let free = try XCTUnwrap(
+      ChatQuotaBanner.current(
+        quota: quota(planType: "basic", plan: "Free", used: 30, limit: 30, pause: false, resetAt: 1_760_000_000),
+        optimisticDelta: 0, dismissed: [], now: now))
+    XCTAssertEqual(free.title, "Monthly limit reached")
+    XCTAssertEqual(free.summary, "30 of 30 used")
+    XCTAssertEqual(free.message, "30 of 30 Free questions used. Upgrade to keep chatting. Resets in 11 days.")
+  }
+
+  // MARK: - Settings
+
+  func testSettingsUsageCardText() throws {
+    XCTAssertEqual(SettingsContentView.chatLimitText(try quota()), serverMessage)
+    XCTAssertEqual(SettingsContentView.chatLimitText(try quota(pause: false)), fallbackMessage)
+    XCTAssertEqual(
+      SettingsContentView.chatLimitText(try quota(planType: "operator", plan: "Operator")),
+      "You've reached this month's limit. Upgrade your plan or wait until the next reset.")
+  }
+
+  // MARK: - Rendered views
+
+  func testRendersPopupAndBannerForPro() throws {
+    let quota = try quota()
+    try render(popup(reason: "chat", quota), size: CGSize(width: 640, height: 460), name: "mac-popup-pro-at-limit")
+    let banner = try XCTUnwrap(
+      ChatQuotaBanner.current(quota: quota, optimisticDelta: 0, dismissed: [], now: now))
+    try render(
+      ChatQuotaBannerView(banner: banner, onViewPlan: {}, onDismiss: {}).padding(OmiSpacing.xl),
+      size: CGSize(width: 720, height: 90), name: "mac-banner-pro-at-limit")
+  }
+
+  private func render(_ view: some View, size: CGSize, name: String) throws {
+    let renderer = ImageRenderer(
+      content: view.frame(width: size.width, height: size.height)
+        .background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, .light))
+    renderer.scale = 2
+    let image = try XCTUnwrap(renderer.cgImage)
+    let png = try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+    if let dir = ProcessInfo.processInfo.environment["OMI_CHAT_PAUSE_RENDER_DIR"] {
+      try png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name).png"))
+    }
+  }
+}
