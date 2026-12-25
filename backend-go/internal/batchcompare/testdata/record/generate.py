@@ -136,6 +136,8 @@ def cases():
         run_case('record-manual-end', dict(record, recording=True, v3_manual_end_requested=True,
                                            v3_pending_since=None), words, turns),
         run_case('record-partial-preserve', partial, partial_words, partial_turns, partial=True),
+        # The same row let in by hand after a phone upload moved its end: a whole record that only fills empty time.
+        run_case('record-keeps-upload-words', dict(partial, record_keeps_upload_words=True), partial_words, partial_turns),
         run_case('record-held-sibling', two_units, words, turns, siblings=('record-held-sibling-2',)),
         run_case('record-restore-pending', discarded, words, turns,
                  obligations=({'registration_origin': 'restore'},)),

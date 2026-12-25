@@ -38,15 +38,20 @@ def precheck_fragment_tail(chunks, *finishes):
             validate_record_tail([(upper, 0, [])], finish)
 
 
+# On a recording an operator let in although a phone upload moved its end: the server's words only fill empty time.
+KEEPS_UPLOAD_WORDS = 'record_keeps_upload_words'
+
+
 def recorder_finish(row, finish):
     """The end a closed recording's own audio must reach.
 
     A phone upload can move ``finished_at`` past the last audio the server stored. The upload already brought the words
-    for that time, so the retained audio is asked only for the stored end.
+    for that time, so a marked recording is asked only for the stored end.
     """
     uploaded, stored = row.get('sync_recorded_end_at'), row.get('server_batch_audio_end')
     if (
-        row.get('record_audio_closed') is True
+        row.get(KEEPS_UPLOAD_WORDS) is True
+        and row.get('record_audio_closed') is True
         and isinstance(finish, datetime)
         and isinstance(uploaded, datetime)
         and type(stored) in (int, float)

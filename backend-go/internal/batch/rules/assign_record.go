@@ -21,6 +21,8 @@ func (s *assignSnapshot) planReplacement(t assignmentTarget) (AssignmentPlan, er
 		return AssignmentPlan{}, err
 	}
 	span := *s.Replacement
+	// live_projection.replace_record: an operator let this recording in, and the phone's words stay.
+	span.PreserveExisting = span.PreserveExisting || current["record_keeps_upload_words"] == true
 	old := assignList(current["transcript_segments"])
 	origin := assignmentTimestamp(assignTime(current, "started_at"))
 	retained, covered := assignCoveredRecord(old, span, origin)

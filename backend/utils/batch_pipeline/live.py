@@ -950,9 +950,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     finish_route = await run_blocking(
         db_executor, native_finish_route, uid, {**current, 'language': row.get('language')}
     )
-    finishes = [row.get('finished_at'), current.get('finished_at')]
-    if pending.get('record_uploaded_end_accepted') is True:
-        finishes = [recorder_finish(current, finish) for finish in finishes]
+    finishes = [recorder_finish(current, finish) for finish in (row.get('finished_at'), current.get('finished_at'))]
     tail_fingerprint = _tail_refusal_fingerprint(chunks, *finishes)
     if default_on('RECORD_READ_CUT_ENABLED'):
         _admission_stage.set('tail')
