@@ -172,7 +172,7 @@ void main() {
     await SharedPreferencesUtil().saveCustomSttConfig(_own);
     final own = await recording('own.bin', at: _now());
     await signOutAndIn('owner');
-    OwnProviderHold.approveRecorded();
+    OwnProviderHold.approve([own]);
     expect(OwnProviderHold.holds(own), isFalse);
     await automaticPass([own]);
     expect(uploads, ['own.bin']);
@@ -185,7 +185,7 @@ void main() {
     await SharedPreferencesUtil().saveCustomSttConfig(_own);
     final tapped = await recording('tapped.bin', at: _now());
     final other = await recording('other.bin', at: _now() + 60);
-    OwnProviderHold.approve(tapped);
+    OwnProviderHold.approve([tapped]);
     expect(OwnProviderHold.holds(tapped), isFalse);
     expect(OwnProviderHold.holds(other), isTrue);
   });
@@ -317,6 +317,7 @@ void main() {
     test('a confirmed Sync takes what was still on the pendant, not what it records later', () async {
       final prefs = SharedPreferencesUtil();
       await prefs.saveCustomSttConfig(_own);
+      OwnProviderHold.approve(const [], pendant: true);
       await prefs.saveInt('ownProviderSyncApprovedUntil:owner', _now() - 600);
       expect(OwnProviderHold.holds(await fromPendant(_now() - 3600)), isFalse);
       OwnProviderPeriods.pendantEmpty('pendant');
@@ -349,12 +350,12 @@ void main() {
     await SharedPreferencesUtil().saveCustomSttConfig(_own);
     final own = await recording('own.bin', at: _now());
     await SharedPreferencesUtil().saveCustomSttConfig(CustomSttConfig.defaultConfig);
-    OwnProviderHold.approveRecorded();
+    OwnProviderHold.approve([own]);
     await SharedPreferencesUtil.init();
     expect(OwnProviderHold.holds(own), isFalse);
     await signOutAndIn('owner');
     expect(OwnProviderHold.holds(own), isTrue);
-    OwnProviderHold.approveRecorded();
+    OwnProviderHold.approve([own]);
     await automaticPass([own]);
     expect(uploads, ['own.bin']);
   });
@@ -371,7 +372,7 @@ void main() {
     expect(of([omi, own], online: false).state, AudioPipelineState.waitingForInternet);
     final alone = [own];
     expect(of(alone).state, AudioPipelineState.autoUploadOff);
-    OwnProviderHold.approveRecorded();
+    OwnProviderHold.approve([own]);
     expect(of(alone).state, AudioPipelineState.uploading, reason: 'the same list, after the confirmation');
   });
 
@@ -438,8 +439,8 @@ void main() {
       await SharedPreferencesUtil().saveCustomSttConfig(_own);
       await SharedPreferencesUtil().saveCustomSttConfig(CustomSttConfig.defaultConfig);
     });
-    final other = row(at)..device = 'other';
-    final context = await pump(tester, [row(at), other]);
+    final first = row(at), other = row(at)..device = 'other';
+    final context = await pump(tester, [first, other]);
     Future<void> confirm(Future<bool> answer) async {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Sync').last);
@@ -447,8 +448,8 @@ void main() {
       expect(await answer, isTrue);
     }
 
-    await confirm(confirmSyncForCustomStt(context, only: [row(at)]));
-    expect(OwnProviderHold.holds(row(at)), isFalse);
+    await confirm(confirmSyncForCustomStt(context, only: [first]));
+    expect(OwnProviderHold.holds(first), isFalse);
     expect(OwnProviderHold.holds(other), isTrue);
     await confirm(confirmSyncForCustomStt(context));
     expect(OwnProviderHold.holds(other), isFalse);
@@ -494,6 +495,9 @@ class _Sync extends ChangeNotifier implements SyncProvider {
 
   @override
   final List<Wal> missingWals;
+
+  @override
+  Future<void> saveSyncApprovals() async {}
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

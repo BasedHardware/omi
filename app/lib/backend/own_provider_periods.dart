@@ -13,38 +13,67 @@ abstract final class OwnProviderPeriods {
 
   static bool get isEmpty => _periods.isEmpty;
 
-  static bool covers(int start, int seconds) =>
-      _periods.any((p) => start + (seconds > 0 ? seconds : 1) > p.$1 && start < (p.$2 ?? start + 1));
+  /// An own provider is the choice now.
+  static bool get isOpen => _periods.isNotEmpty && _periods.last.$2 == null;
 
-  /// The last Sync the user confirmed, which covers everything recorded until then. Erased with the
-  /// account's settings at sign-out, so what is left then waits again.
-  static int get approvedUntil => SharedPreferencesUtil().getInt(_approvedKey);
-  static String get _approvedKey => 'ownProviderSyncApprovedUntil:${SharedPreferencesUtil().uid}';
-  static void approveRecorded() => unawaited(SharedPreferencesUtil().saveInt(_approvedKey, _nowSeconds()));
+  /// While the last period is open its start says nothing: the phone clock can have been corrected.
+  static bool covers(int start, int seconds) =>
+      _periods.any((p) => p.$2 == null || start + (seconds > 0 ? seconds : 1) > p.$1 && start < p.$2!);
+
+  /// The end of the last period for sound saved now. An end in the future was written while the
+  /// phone clock ran ahead: the period is over since this app run noticed it, at the latest.
+  static int? get _end {
+    final end = _periods.last.$2;
+    return end == null || end <= _nowSeconds() + 1 ? end : _endNoticed ??= _nowSeconds();
+  }
+
+  static int? _endNoticed;
 
   /// The mark for a recording saved now: 0 when Omi transcribed, else when it was recorded. The
   /// phone dated it itself, unless it comes from the storage of [pendant]. That clock can be wrong:
   /// until the pendant was seen empty, only a date after the last period makes sound Omi's.
   static int stamp(int start, int seconds, {String? pendant}) {
     if (isEmpty) return 0;
-    if (pendant == null) return !covers(start, seconds) ? 0 : (start > 0 ? start : 1);
-    final now = _nowSeconds();
-    final emptied = SharedPreferencesUtil().getInt(_emptiedKey(pendant));
-    if (_periods.last.$2 case final end? when emptied >= end + _settle || start >= end && start <= now) return 0;
-    final approved = approvedUntil;
-    return start > 0 && start <= approved && emptied < approved + _settle ? approved : now;
+    final now = _nowSeconds(), end = _end;
+    final after = end != null && start >= end && start <= now;
+    if (pendant == null) return after || !covers(start, seconds) ? 0 : (start > 0 ? start : 1);
+    return after || end != null && _emptied(pendant) >= end + _settle ? 0 : now;
+  }
+
+  /// Names the confirmed Syncs of this account since its sign-in: a recording with this number in
+  /// `Wal.syncApproval` may go. Erased with the account's settings, so what is left then waits again.
+  static int get approval => SharedPreferencesUtil().getInt(_approvalKey);
+  static String get _approvalKey => 'ownProviderSyncApproval:${SharedPreferencesUtil().uid}';
+
+  /// The Sync that also named the sound still on the pendant took what was recorded until then.
+  static String get _pendantKey => 'ownProviderSyncApprovedUntil:${SharedPreferencesUtil().uid}';
+
+  static int approve({required bool pendant}) {
+    final prefs = SharedPreferencesUtil();
+    if (approval == 0) unawaited(prefs.saveInt(_approvalKey, DateTime.now().microsecondsSinceEpoch));
+    if (pendant) unawaited(prefs.saveInt(_pendantKey, _nowSeconds()));
+    return approval;
+  }
+
+  /// The approval for sound from the storage of [pendant], or null when no Sync named it.
+  static int? pendantApproval(int start, String pendant) {
+    final until = SharedPreferencesUtil().getInt(_pendantKey);
+    return start > 0 && start <= until && until <= _nowSeconds() && _emptied(pendant) < until + _settle
+        ? approval
+        : null;
   }
 
   /// [pendant] has nothing left on it, so all it sends later is recorded from now on, whatever its
   /// clock says. Saved once per period and once per confirmed Sync.
   static void pendantEmpty(String pendant) {
-    if (isEmpty) return;
-    final ended = _periods.last.$2 ?? 0, approved = approvedUntil;
-    final since = ended > approved ? ended : approved;
     final prefs = SharedPreferencesUtil();
-    if (since == 0 || _nowSeconds() < since + _settle || prefs.getInt(_emptiedKey(pendant)) >= since + _settle) return;
+    final ended = isEmpty ? 0 : _end ?? 0, approved = prefs.getInt(_pendantKey);
+    final since = ended > approved ? ended : approved;
+    if (since == 0 || _nowSeconds() < since + _settle || _emptied(pendant) >= since + _settle) return;
     unawaited(prefs.saveInt(_emptiedKey(pendant), _nowSeconds()));
   }
+
+  static int _emptied(String pendant) => SharedPreferencesUtil().getInt(_emptiedKey(pendant));
 
   static String _emptiedKey(String pendant) => 'ownProviderPendantEmptied:$pendant';
 
@@ -52,8 +81,6 @@ abstract final class OwnProviderPeriods {
   static const _settle = 60;
 
   static bool _isOwn(CustomSttConfig config) => config.isEnabled && config.provider != SttProvider.onDeviceWhisper;
-
-  static bool get _open => _periods.isNotEmpty && _periods.last.$2 == null;
 
   /// At launch. A choice made before periods existed has no known start, so it covers everything
   /// recorded so far; an unreadable value does too.
@@ -66,19 +93,23 @@ abstract final class OwnProviderPeriods {
     } catch (_) {
       _periods = const [(0, null)];
     }
-    if (!_open && _isOwn(prefs.customSttConfig)) await _begin(0);
+    _endNoticed = null;
+    if (!isEmpty) _end;
+    if (!isOpen && _isOwn(prefs.customSttConfig)) await _begin(0);
     await _endIfOmi(prefs);
   }
 
   static Future<void> _begin(int start) async {
-    if (_open) return;
+    if (isOpen) return;
     await _store([..._periods, (start, null)]);
   }
 
   /// Signed out, nobody has chosen Omi yet: the period runs until the next account signs in.
   static Future<void> _endIfOmi(SharedPreferencesUtil prefs) {
-    if (!_open || prefs.uid.isEmpty || _isOwn(prefs.customSttConfig)) return Future.value();
-    return _store([..._periods.take(_periods.length - 1), (_periods.last.$1, _nowSeconds() + 1)]);
+    if (!isOpen || prefs.uid.isEmpty || _isOwn(prefs.customSttConfig)) return Future.value();
+    final start = _periods.last.$1, end = _nowSeconds() + 1;
+    // A start after the end was written while the phone clock ran ahead: the real one is not known.
+    return _store([..._periods.take(_periods.length - 1), (start < end ? start : 0, end)]);
   }
 
   /// Takes effect at once. If the write is lost, the next launch derives the period again.

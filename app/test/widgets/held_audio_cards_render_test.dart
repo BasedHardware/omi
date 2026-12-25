@@ -58,6 +58,8 @@ class _FakeSync extends ChangeNotifier with WalDerivedSyncViews implements SyncP
   @override
   List<Wal> get displaySortedWals => [...wals]..sort((a, b) => b.timerStart.compareTo(a.timerStart));
   @override
+  Future<void> saveSyncApprovals() async {}
+  @override
   Future<int> uploadPhoneKeptAudio() async {
     uploads++;
     return 2;

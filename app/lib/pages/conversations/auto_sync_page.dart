@@ -299,7 +299,9 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         action = KeyedSubtree(
           key: const Key('offline_sync_card_retry_attention'),
           child: pill(l.retry, OmiColors.accent, () async {
-            if (await confirmSyncForCustomStt(context) && context.mounted) p.retryNeedsAttentionWals();
+            if (await confirmSyncForCustomStt(context, only: p.retryableAttentionWals) && context.mounted) {
+              p.retryNeedsAttentionWals();
+            }
           }),
         );
       }
@@ -479,7 +481,9 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
           const SizedBox(width: 8),
           GestureDetector(
             onTap: () async {
-              if (await confirmSyncForCustomStt(context)) await syncProvider.retrySync();
+              if (await confirmSyncForCustomStt(context, only: syncProvider.retryTargets)) {
+                await syncProvider.retrySync();
+              }
             },
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),

@@ -1511,7 +1511,7 @@ class RingStorageSyncImpl implements RingStorageSync {
                         : _custody
                             .sourceMarks(custodyDeviceId, epoch, indexedRing)
                             ?.recordingForDrain(chunkSeqs.first, counts, SharedPreferencesUtil().uid),
-                    phoneOnly: DrainedAudioCustody.phoneOnlyAtPersist(),
+                    phoneOnly: DrainedAudioCustody.phoneOnlyAtPersist(recordedAt: chunkTimerStart),
                     stampFileDigest: legacyRead != null,
                     nextCollisionSequence: () => _storageFileSeq++);
             if (ringDrainRecoveryEnabled && ringId != null) {

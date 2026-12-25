@@ -476,7 +476,7 @@ void main() {
     expect(syncs.syncWalCalls, 1, reason: 'Cancel approved nothing; the other recordings go');
     expect(OwnProviderHold.holds(wal), isTrue);
 
-    OwnProviderHold.approveRecorded(); // what the confirmation does
+    OwnProviderHold.approve([wal]); // what the confirmation does
     await provider.retrySync();
     expect(syncs.syncWalCalls, 2);
     expect(wal.status, WalStatus.uploaded);

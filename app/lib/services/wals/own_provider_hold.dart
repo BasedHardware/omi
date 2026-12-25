@@ -3,42 +3,42 @@
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/wals/wal.dart';
 
-/// Only a Sync the user confirms sends such a recording to Omi. Audio still on the pendant is not
-/// held: it moves to the phone and gets its mark there.
+/// Only a Sync the user confirms sends such a recording to Omi, and only the recordings that
+/// question was about ([approve]). While an own provider is selected this holds every recording.
+/// Audio still on the pendant is not held: it moves to the phone and gets its mark there.
 abstract final class OwnProviderHold {
-  static int? _session;
-  static final Set<String> _approvedIds = {};
-
   /// Changes with every approval, for callers that memoize an answer.
   static int revision = 0;
 
   static bool holds(Wal wal) {
-    if (wal.storage == WalStorage.sdcard || wal.storage == WalStorage.flashPage) return false;
+    if (onPendant(wal)) return false;
     final mark = wal.ownProviderAt;
-    final own = mark == null ? OwnProviderPeriods.covers(wal.timerStart, wal.seconds) : mark > 0;
-    return own && !_approved(wal, mark);
+    final own =
+        OwnProviderPeriods.isOpen || (mark == null ? OwnProviderPeriods.covers(wal.timerStart, wal.seconds) : mark > 0);
+    return own && !approved(wal);
   }
 
-  /// The user confirmed a Sync: it covers everything recorded so far, also on the pendant, and
-  /// goes on after a restart.
-  static void approveRecorded() {
+  /// The user confirmed sending [wal]. Saved with the recording, until the sign-out.
+  static bool approved(Wal wal) => wal.syncApproval != null && wal.syncApproval == OwnProviderPeriods.approval;
+
+  /// What a Sync has to ask about although Omi is selected. A Sync also takes pendant sound kept
+  /// for on-device transcription, and downloads what may still be on the pendant from the period.
+  static bool asksBeforeSync(Wal wal) {
+    if (onPendant(wal)) return OwnProviderPeriods.stamp(wal.timerStart, wal.seconds, pendant: wal.device) > 0;
+    if (wal.processing == WalProcessing.phoneDrain) return !approved(wal);
+    return !wal.onDeviceOnly && !wal.holdForUser && holds(wal);
+  }
+
+  /// Called with the answer to the question, for exactly the [rows] it named. [pendant]: it was
+  /// also about what is still on the pendant, up to now. One recording there cannot be named: its
+  /// own action only moves it to the phone, where the next question is about it.
+  static void approve(Iterable<Wal> rows, {bool pendant = false}) {
+    final approval = OwnProviderPeriods.approve(pendant: pendant);
     revision++;
-    OwnProviderPeriods.approveRecorded();
+    for (final wal in rows) {
+      if (!onPendant(wal)) wal.syncApproval = approval;
+    }
   }
 
-  /// The user confirmed this recording's own action. Kept until the app closes.
-  static void approve(Wal wal) {
-    final session = SharedPreferencesUtil().accountSession;
-    if (_session != session) _approvedIds.clear();
-    _session = session;
-    revision++;
-    _approvedIds.add(wal.id);
-  }
-
-  static bool _approved(Wal wal, int? mark) {
-    if (_approvedIds.contains(wal.id) && _session == SharedPreferencesUtil().accountSession) return true;
-    final until = OwnProviderPeriods.approvedUntil;
-    // A row without a mark is older than marks, so than any approval.
-    return until > 0 && (mark ?? 0) <= until;
-  }
+  static bool onPendant(Wal wal) => wal.storage == WalStorage.sdcard || wal.storage == WalStorage.flashPage;
 }
