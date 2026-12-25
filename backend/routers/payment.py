@@ -1782,7 +1782,9 @@ def trial_ending_reminder_preview(
             if not uses_management_price:
                 monthly = price_for_currency(monthly, currency, allow_options=True)
         except Exception as error:
-            raise HTTPException(status_code=503, detail='Monthly plan pricing is unavailable. Please try again.') from error
+            raise HTTPException(
+                status_code=503, detail='Monthly plan pricing is unavailable. Please try again.'
+            ) from error
         recurring = getattr(monthly, 'recurring', None)
         amount = getattr(monthly, 'unit_amount', None)
         monthly_currency = getattr(monthly, 'currency', None)
@@ -2146,9 +2148,7 @@ async def _schedule_trial_ending_notification(
     )
     if body is None:
         return
-    if not await run_blocking(
-        db_executor, claim_trial_ending_notification, uid, subscription_id, expected_trial_end
-    ):
+    if not await run_blocking(db_executor, claim_trial_ending_notification, uid, subscription_id, expected_trial_end):
         return
 
     intent = NotificationIntent(

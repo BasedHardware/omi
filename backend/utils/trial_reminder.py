@@ -130,7 +130,9 @@ def trial_ending_reminder_details(
     if not isinstance(quantity, int) or quantity <= 0:
         return None
     billed = _billed(price, subscription, retrieve_price)
-    amount, currency, money = billed if billed is not None else (None, subscription.get('currency') or price.get('currency'), None)
+    amount, currency, money = (
+        billed if billed is not None else (None, subscription.get('currency') or price.get('currency'), None)
+    )
     if not isinstance(currency, str):
         currency = None
     total = amount * quantity if isinstance(amount, int) and amount > 0 else None
@@ -142,11 +144,7 @@ def trial_ending_reminder_details(
             amount_off, coupon_currency = one_time
             if coupon_currency == currency.lower() and amount_off < total:
                 first_total = total - amount_off
-    first_charge = (
-        (money or format_money)(first_total, currency)
-        if first_total is not None and currency
-        else None
-    )
+    first_charge = (money or format_money)(first_total, currency) if first_total is not None and currency else None
     try:
         tz = ZoneInfo(timezone_name)
     except (ZoneInfoNotFoundError, TypeError):

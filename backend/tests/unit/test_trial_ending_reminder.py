@@ -61,8 +61,7 @@ def test_monthly_trial_gets_the_existing_reminder_with_monthly_terms():
     monthly = _trial()
     monthly['items']['data'][0]['price'].update({'unit_amount': 2999, 'recurring': {'interval': 'month'}})
     assert trial_reminder.trial_ending_reminder_body('user-trial', monthly, NOW) == (
-        'Your Omi Pro trial ends Nov 9, 2026 at 9:20 PM UTC. '
-        'You pay US$29.99 on Nov 9, 2026, then US$29.99 a month.'
+        'Your Omi Pro trial ends Nov 9, 2026 at 9:20 PM UTC. ' 'You pay US$29.99 on Nov 9, 2026, then US$29.99 a month.'
     )
 
 
@@ -112,8 +111,7 @@ def _discounted(coupon=ONCE_199, **changes):
 def test_one_time_fixed_coupon_names_the_discounted_first_charge_and_the_list_price_after():
     body = trial_reminder.trial_ending_reminder_body('user-trial', _discounted(), NOW)
     assert body == (
-        'Your Omi Pro trial ends Nov 9, 2026 at 9:20 PM UTC. '
-        'You pay US$199 on Nov 9, 2026, then US$269.91 a year.'
+        'Your Omi Pro trial ends Nov 9, 2026 at 9:20 PM UTC. ' 'You pay US$199 on Nov 9, 2026, then US$269.91 a year.'
     )
 
 
@@ -121,8 +119,7 @@ def test_one_time_fixed_coupon_on_a_monthly_price():
     sub = _discounted(coupon={**ONCE_199, 'amount_off': 1000})
     sub['items']['data'][0]['price'].update({'unit_amount': 2999, 'recurring': {'interval': 'month'}})
     assert trial_reminder.trial_ending_reminder_body('user-trial', sub, NOW) == (
-        'Your Omi Pro trial ends Nov 9, 2026 at 9:20 PM UTC. '
-        'You pay US$19.99 on Nov 9, 2026, then US$29.99 a month.'
+        'Your Omi Pro trial ends Nov 9, 2026 at 9:20 PM UTC. ' 'You pay US$19.99 on Nov 9, 2026, then US$29.99 a month.'
     )
 
 
