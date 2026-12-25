@@ -14,6 +14,11 @@ deleted conversation last:
   that removes the target of a merge that was rolled back. It writes the row a delete of the same conversation
   would. A cleanup that is tried again after that commit does not start the runs again.
 
+A listed source with neither a row nor a deletion mark is not on the row, because nothing shows what became of it and
+the delete keeps its files. In the same commit a delete adds its id to `unresolved_source_ids` on its own deletion mark
+and never clears it. A manual merge adds it to the same field of the merged conversation, in the commit that moves the
+words, and the delete of that conversation copies it to the mark. Only deletes and merges read the field.
+
 A card's row is never skipped. A manual merge can store audio under a v3 card, and a save can follow a redirect
 to one, so the delete cannot tell that its prefix is empty.
 

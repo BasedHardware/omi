@@ -9,6 +9,7 @@ from google.api_core.exceptions import AlreadyExists, ServiceUnavailable
 from google.cloud import firestore
 
 from database import _client, conversation_tombstones, go_conversation_purge, merged_sources
+from database import review_overlay_merge, session_audio_purge_jobs as later_erasures, transcript_pointer
 from database import conversations as conversations_db
 from services import conversation_frame_evidence
 from utils.conversations import merge_conversations as merge
@@ -49,10 +50,14 @@ class Ref:
         self.db.rows[self.path] = dict(row)
 
     def set(self, row, merge=False):
-        self.db.rows[self.path] = {**((self.db.rows.get(self.path) or {}) if merge else {}), **row}
+        if not merge:
+            self.db.rows[self.path] = {}
+        self._patch(self.db.rows.setdefault(self.path, {}), row)
 
     def update(self, patch):
-        row = self.db.rows[self.path]
+        self._patch(self.db.rows[self.path], patch)
+
+    def _patch(self, row, patch):
         for key, value in patch.items():
             union = isinstance(value, firestore.ArrayUnion)
             row[key] = list(dict.fromkeys([*(row.get(key) or []), *value.values])) if union else value
@@ -90,6 +95,8 @@ class World:
 
     def batch(self):
         return Writer()
+
+    transaction = batch
 
     def erase(self, uid, cid, **_):
         self.files = {name for name in self.files if name.split('/')[2] != cid}
@@ -159,6 +166,43 @@ def delete(cid):
     """What the app, the developer API and the erasure runner call once they marked the conversation and erased its
     own files."""
     conversation_frame_evidence.delete_conversation_and_frame_evidence('u', cid)
+
+
+def request_delete(db, cid):
+    """The owner's delete from its first commit on: the mark and what it owes, the conversation's files, then the rest."""
+    with conversation_tombstones.defer_batch_purges('u'):
+        conversation_tombstones.record_deletion('u', cid)
+        db.erase('u', cid)
+        delete(cid)
+
+
+def later_pass(db, age):
+    """Run every owed later erasure as if its delete were ``age`` old. It erases saved chunks only."""
+
+    def erase(uid, cids):
+        db.files -= {name for name in db.files for cid in cids if name.startswith(f'chunks/{uid}/{cid}/')}
+
+    for path in [path for path in db.rows if path[0] == later_erasures.SESSION_AUDIO_COLLECTION]:
+        db.rows[path]['armed_at'] = later_erasures._now() - age
+        later_erasures.run(path[1], 0, erase=erase, firestore_client=db)
+
+
+def later_list(db):
+    lists = [
+        row['conversation_ids'] for path, row in db.rows.items() if path[0] == later_erasures.SESSION_AUDIO_COLLECTION
+    ]
+    return lists[0] if lists else None
+
+
+def written_down(db, cid):
+    return db.rows[mark_of(cid)].get(later_erasures.UNRESOLVED_SOURCES)
+
+
+def three_kinds(world):
+    """``s`` lists a source of its own, one that moved to a living conversation, and one with no row or mark."""
+    db = world(s={'sync_merged_from': ['own', 'moved', 'lost']}, own=into('s'), moved=into('l'), lost={}, l={})
+    del db.rows[row_of('lost')]
+    return db
 
 
 def kept(reason):
@@ -283,3 +327,122 @@ def test_no_merge_moves_a_source_once_the_delete_has_claimed_it(world):
 def test_ids_that_cannot_name_a_source_are_ignored(world):
     world(s={}, d=into('s'))
     assert merged_sources.claim('u', 's', ['s', '', None, 3, 'a/b', 'd', 'd']) == ['d']
+
+
+def test_a_delete_and_its_later_erasures_take_only_its_own_source(world):
+    db = three_kinds(world)
+    before = db.state('moved')
+    request_delete(db, 's')
+    assert db.state('s') == db.state('own') == (None, True, 0)
+    assert later_list(db) == ['own', 'moved', 's'] and written_down(db, 's') == ['lost']
+    assert db.notices() == ['own']  # Go is told about no source that stays.
+    for age in later_erasures.PASSES:
+        db.files |= {'chunks/u/own/late', 'chunks/u/s/late'}
+        later_pass(db, age)
+        assert db.held('own') == db.held('s') == 0
+        assert db.state('moved') == before and db.held('lost') == db.held('l') == len(PLACES)
+    assert later_list(db) is None and written_down(db, 's') == ['lost']
+
+
+def test_a_repeated_delete_adds_to_what_it_wrote_down_and_never_clears_it(world):
+    db = three_kinds(world)
+    mark, clock = {'conversation_id': 's', 'deleted_at': 'before'}, None
+    db.rows[mark_of('s')] = dict(mark)
+    for listed in (['lost'], ['own', 'moved', 'other-lost'], ['own']):
+        db.rows[row_of('s')]['sync_merged_from'] = listed
+        with conversation_tombstones.defer_batch_purges('u'):
+            conversation_tombstones.record_deletion('u', 's')
+        (owed,) = [row for path, row in db.rows.items() if path[0] == later_erasures.SESSION_AUDIO_COLLECTION]
+        clock = clock or owed['due_at']
+        assert owed['due_at'] == clock
+    request_delete(db, 's')
+    request_delete(db, 's')  # The conversation and its list are gone.
+    assert db.rows[mark_of('s')] == {**mark, later_erasures.UNRESOLVED_SOURCES: ['lost', 'other-lost']}
+    assert later_list(db) == ['own', 'moved', 's'] and db.held('lost') == len(PLACES)
+
+
+def test_a_source_with_only_a_mark_stays_on_the_later_list(world):
+    db = three_kinds(world)
+    db.rows[mark_of('lost')] = {'conversation_id': 'lost'}
+    request_delete(db, 's')
+    db.files.add('chunks/u/lost/late')
+    later_pass(db, later_erasures.PASSES[0])
+    assert db.held('lost') == 0 and written_down(db, 's') is None
+
+
+@pytest.mark.parametrize('unreadable', [row_of('lost'), mark_of('lost')])
+def test_a_failed_read_of_a_source_fails_the_delete_before_it_writes(world, unreadable):
+    db = three_kinds(world)
+    db.unreadable.add(unreadable)
+    before = copy.deepcopy(db.rows), set(db.files)
+    with pytest.raises(ServiceUnavailable):
+        request_delete(db, 's')
+    assert (db.rows, db.files) == before
+    db.unreadable.clear()
+    request_delete(db, 's')
+    assert db.state('own') == (None, True, 0) and written_down(db, 's') == ['lost']
+
+
+@pytest.fixture
+def manual_merge(world, monkeypatch):
+    """``a`` lists a source with no row or mark. The two real steps of merging ``a`` and ``b`` into ``n``: the commit
+    that moves the words, and the clean-up of a source."""
+    monkeypatch.setattr(merge, 'is_conversation_batch_purge_dispatch_configured', lambda: True)
+    monkeypatch.setattr(transcript_pointer, 'run_preloaded_transactional', lambda client, body: body(Writer()))
+
+    def build(**a):
+        db = world(a={'sync_merged_from': ['lost'], **a}, b={}, n={}, m={}, lost={})
+        del db.rows[row_of('lost')]
+        return db
+
+    def move(db, sources, target):
+        return review_overlay_merge.transfer('u', sources, target, firestore_client=db)
+
+    def clean_up(cid, target):
+        merge.delete_conversation_with_sync_sources('u', cid, merged_into=target)
+
+    return SimpleNamespace(build=build, move=move, clean_up=clean_up)
+
+
+FIELD = later_erasures.UNRESOLVED_SOURCES
+
+
+@pytest.mark.parametrize('bound', [True, False])
+def test_a_source_a_manual_merge_cannot_place_ends_on_the_merged_conversations_deletion_mark(manual_merge, bound):
+    db = manual_merge.build(**({go_conversation_purge.GO_SESSION_BINDING: 'session'} if bound else {}))
+    manual_merge.move(db, ['a', 'b'], 'n')
+    # A worker that stops here has lost nothing: the id is on the conversation that has the words.
+    assert db.rows[row_of('n')][FIELD] == ['lost'] and row_of('a') in db.rows
+    for cid in ('a', 'b'):
+        manual_merge.clean_up(cid, 'n')
+    assert later_list(db) == ['a'] and 'lost' not in db.rows[row_of('n')].get('sync_merged_from', [])
+    later_pass(db, later_erasures.PASSES[1])
+    request_delete(db, 'n')
+    later_pass(db, later_erasures.PASSES[0])
+    later_pass(db, later_erasures.PASSES[1])
+    assert db.state('n') == (None, True, 0)
+    assert written_down(db, 'n') == ['lost'] and db.held('lost') == len(PLACES)
+
+
+def test_a_merge_that_fails_to_read_a_source_moves_nothing(manual_merge):
+    db = manual_merge.build()
+    db.unreadable.add(mark_of('lost'))
+    before = copy.deepcopy(db.rows)
+    with pytest.raises(ServiceUnavailable):
+        manual_merge.move(db, ['a', 'b'], 'n')
+    assert db.rows == before
+
+
+@pytest.mark.parametrize('second', ['manual', 'automatic'])
+def test_the_ids_follow_the_words_through_a_second_merge(manual_merge, second):
+    db = manual_merge.build()
+    manual_merge.move(db, ['a', 'b'], 'n')
+    manual_merge.clean_up('a', 'n')
+    if second == 'manual':
+        manual_merge.move(db, ['n'], 'm')
+        manual_merge.clean_up('n', 'm')
+    else:  # It keeps the whole row and lists it.
+        db.rows[row_of('n')].update(into('m', bound=False))
+        db.rows[row_of('m')]['sync_merged_from'] = ['n']
+    request_delete(db, 'm')
+    assert written_down(db, 'm') == ['lost'] and db.held('lost') == len(PLACES)

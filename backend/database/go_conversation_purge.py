@@ -118,7 +118,7 @@ def delete_document(
     that was rolled back. The same commit then owes the later erasures of its audio, once however often it repeats.
     """
     from database._client import run_transactional
-    from database.session_audio_purge_jobs import covered_by_delete, schedule
+    from database.session_audio_purge_jobs import covered_by_delete, schedule, split_sources
 
     fields = [GO_SESSION_BINDING]
     if merged_into is not None:
@@ -144,7 +144,9 @@ def delete_document(
         if erase_later and not repeated:
             # The same list as a delete of this row by its owner, which shares the obligation's id.
             covered = covered_by_delete(transaction, client, uid, conversation_id)
-            schedule(transaction, client, uid, row.get('sync_merged_from') or [], conversation_id, covered)
+            # ``review_overlay_merge.transfer`` wrote the others on the merged row when it moved the words.
+            sources, _ = split_sources(transaction, client, uid, row)
+            schedule(transaction, client, uid, sources, conversation_id, covered)
         if survivor is not None:
             # The shape of the redirects that automatic merges keep, so their readers follow it.
             redirect = {field: row[field] for field in REDIRECT_FIELDS if row.get(field) is not None}
