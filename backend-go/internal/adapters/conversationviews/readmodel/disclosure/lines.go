@@ -28,11 +28,11 @@ func seconds(from, to time.Time) float64 { return float64(to.Sub(from).Microseco
 
 // vouched is transcript_fits_card and _claimed: every line has a real place inside the card and
 // inside one owned window, allowing for float rounding of its offsets. STT can time a word at a
-// single instant inside the card, and a Finish with no speech has no lines at all.
+// single instant inside the card.
 func vouched(segments any, card window, owned []window) bool {
 	const rounding = 0.01
 	lines, ok := segments.([]any)
-	if !ok {
+	if !ok || len(lines) == 0 {
 		return false
 	}
 	length := seconds(card.start, card.end)
@@ -45,6 +45,23 @@ func vouched(segments any, card window, owned []window) bool {
 		if !slices.ContainsFunc(owned, func(w window) bool {
 			return seconds(card.start, w.start)-rounding <= at.start && at.end <= seconds(card.start, w.end)+rounding
 		}) {
+			return false
+		}
+	}
+	return true
+}
+
+// noSpeech is recorded_no_speech: the untouched row of a Finish without speech, with no lines, that
+// title and no other notes. Any other card with no lines has lost them, to a repeat of deleted speech
+// or to a transcript that could not be read, and its notes may still retell them.
+func noSpeech(row readmodel.Row) bool {
+	lines, ok := row["transcript_segments"].([]any)
+	notes := as[map[string]any](row["structured"])
+	if !ok || len(lines) > 0 || notes["title"] != "No speech detected" || truthy(row["apps_results"]) {
+		return false
+	}
+	for key, value := range notes {
+		if key != "title" && key != "emoji" && key != "category" && truthy(value) {
 			return false
 		}
 	}

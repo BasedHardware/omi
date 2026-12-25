@@ -126,8 +126,8 @@ def recording(rng, others):
 
 
 def lines(rng):
-    if rng.random() < 0.08:
-        return []  # a Finish with no speech
+    if rng.random() < 0.1:
+        return []  # a Finish with no speech, or a card that lost its lines
     out = []
     for n, start in enumerate([0, 10, 20, 30, 40, 50]):
         if rng.random() < 0.25:
@@ -196,6 +196,14 @@ def scenario(rng):
         'structured': {'title': 'Synthetic title', 'overview': 'Synthetic overview.'}, 'transcript_segments': lines(rng),
         'tile_state': rng.choice(['live', 'transcribing', 'writing', 'done']),
     }  # fmt: skip
+    if not card['transcript_segments']:
+        quiet = {'title': 'No speech detected'}
+        card['structured'] = rng.choice([
+            quiet, quiet, quiet, {**quiet, 'overview': '', 'emoji': 'x', 'sections': []}, card['structured'],
+            {**quiet, 'overview': 'Synthetic.'}, {**quiet, 'action_items': [{'description': 'Synthetic.'}]}, {}, None,
+        ])  # fmt: skip
+        if rng.random() < 0.1:
+            card['apps_results'] = rng.choice([[], [{'app_id': 'synthetic', 'content': 'Synthetic.'}]])
     if rng.random() < 0.06:
         card.update(rng.choice([
             {'started_at': None}, {'finished_at': at(0)}, {'v3_recording_ids': None}, {'v3_recording_ids': []},

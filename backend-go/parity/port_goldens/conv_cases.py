@@ -1270,6 +1270,7 @@ def disclosure_cases() -> list[dict]:
     add('live-late-claim', {'r': {'claims': [mine(0.5, 7)]}}, card={
         'status': 'in_progress', 'tile_state': 'live', 'structured': {'title': '', 'overview': ''}},
         note='still recording: the first claim starts after the card')  # fmt: skip
+    add('emptied', {'r': whole}, card={'transcript_segments': []}, note='notes without their lines: 404')
     add('silent-middle', {'r': {**whole, 'deleted_spans': [span(2.2, 4.8)]}}, card=silent, note='nothing left: 404')
     return out
 

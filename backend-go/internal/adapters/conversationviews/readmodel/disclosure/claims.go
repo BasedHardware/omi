@@ -220,7 +220,7 @@ func (c *claims) whole(row readmodel.Row, card window, owned []window) bool {
 	if len(owned) > 1 && slices.ContainsFunc(c.elsewhere, func(claim map[string]any) bool { return touches(claim, card) }) {
 		return false
 	}
-	return vouched(row["transcript_segments"], card, owned)
+	return noSpeech(row) || vouched(row["transcript_segments"], card, owned)
 }
 
 // pause is _is_pause: each recording claims from its first line to its last, so the silence
