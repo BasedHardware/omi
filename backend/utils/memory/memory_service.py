@@ -281,20 +281,6 @@ def _delete_historical_privacy_overrides(uid: str, memory_ids: List[str], *, db_
         client.document(f"{collections.memory_historical_overrides}/{memory_id}").delete()
 
 
-class DeviceScopeNotSupportedError(ValueError):
-    """device_scope filtering is only supported on the canonical memory backend."""
-
-
-@dataclass(frozen=True)
-class ExternalMemoryWriteContext:
-    """Released compatibility context for universal external memory mutations."""
-
-    memory_system: MemorySystem
-    legacy_write_allowed: bool = True
-    legacy_write_status_code: int = 200
-    legacy_write_detail: Any = None
-
-
 @dataclass(frozen=True)
 class UniversalMemoryListPage:
     """A mixed page; budget-truncated pages have no cursor because consumed
@@ -323,22 +309,6 @@ def _checkable_memory_prefix(page: List[MemoryDB], budget: Optional[ListReadBudg
     return page
 
 
-def resolve_external_memory_write_context(
-    uid: str,
-    *,
-    db_client: Any,
-    memory_system: MemorySystem,
-    consumer: str,
-    operation: str,
-) -> ExternalMemoryWriteContext:
-    del uid, db_client, memory_system, consumer, operation
-    return ExternalMemoryWriteContext(memory_system=MemorySystem.CANONICAL, legacy_write_allowed=False)
-
-
-def raise_if_legacy_write_blocked(context: ExternalMemoryWriteContext) -> None:
-    del context
-
-
 def _truncate_locked_preview_text(content: str) -> str:
     if len(content) > 70:
         return content[:70] + "..."
@@ -355,15 +325,6 @@ def truncate_locked_memory_preview(memory: MemoryDB) -> MemoryDB:
     return memory.model_copy(update={"content": truncated})
 
 
-def _legacy_memorydb(value: MemoryDB | Dict[str, Any]) -> MemoryDB:
-    """Normalize one legacy memory object so direct route serialization stays untiered."""
-    if isinstance(value, MemoryDB):
-        return value.model_copy(update={"memory_tier": None})
-    payload = memory_api_payload(value, MemoryApiExposure.LEGACY)
-    memory = MemoryDB.model_validate(payload)
-    return memory.model_copy(update={"memory_tier": None})
-
-
 def visibility_retry_http_exception(error: CanonicalVisibilityRetryError) -> HTTPException:
     return HTTPException(
         status_code=503 if isinstance(error, CanonicalVisibilityTimeout) else 409,
@@ -375,14 +336,6 @@ def visibility_retry_http_exception(error: CanonicalVisibilityRetryError) -> HTT
 def fetch_memory_dict(uid: str, memory_id: str, *, db_client: Any) -> MemoryPayload:
     """Fetch through the universal repository, retaining the released dict shape."""
     return MemoryService(db_client=db_client).fetch(uid, memory_id).model_dump(mode="python")
-
-
-def _reject_legacy_device_scope(
-    device_scope_request: Optional[DeviceScopeRequest],
-) -> None:
-    scope = device_scope_request.device_scope if device_scope_request else "all"
-    if scope and scope != "all":
-        raise DeviceScopeNotSupportedError("device_scope filtering is unavailable for this request")
 
 
 @dataclass(frozen=True)
@@ -426,33 +379,6 @@ class LedgerRevertIdentity:
     subject_entity_id: Optional[str]
 
 
-def _validate_memory_list(memories: List[MemoryPayload]) -> List[MemoryDB]:
-    valid_memories: List[MemoryDB] = []
-    for memory in memories:
-        memory = memory_api_payload(memory, MemoryApiExposure.LEGACY)
-        if memory.get("is_locked", False):
-            content = memory.get("content", "")
-            memory = dict(memory)
-            memory["content"] = _truncate_locked_preview_text(content)
-        try:
-            valid_memories.append(_legacy_memorydb(memory))
-        except ValidationError as exc:
-            missing_fields = [err["loc"][0] for err in exc.errors() if err.get("loc")]
-            logger.warning(
-                "Skipping invalid memory doc %s: missing/invalid fields %s",
-                memory.get("id", "unknown"),
-                missing_fields,
-            )
-    return valid_memories
-
-
-def _legacy_read_memories(uid: str, *, limit: int = 100, offset: int = 0) -> List[MemoryDB]:
-    # Bound list reads; do not expand first page to 5000 (prod GET 504s).
-    effective_limit = max(1, min(limit if limit else 100, 500))
-    memories = memories_db.get_memories(uid, effective_limit, offset)
-    return _validate_memory_list(memories)
-
-
 def _memory_ids_and_scores(
     matches: List[MemoryPayload],
 ) -> tuple[List[str], Dict[str, float]]:
@@ -465,110 +391,6 @@ def _memory_ids_and_scores(
         memory_ids.append(memory_id)
         scores_by_id[memory_id] = float(match.get("score") or 0)
     return memory_ids, scores_by_id
-
-
-def _legacy_search_memories(uid: str, query: str, *, limit: int = 5) -> List[MemorySearchMatch]:
-    capped_limit = max(1, min(limit, 20))
-    matches = vector_db.find_similar_memories(uid, query, threshold=0.0, limit=capped_limit)
-    if not matches:
-        return []
-
-    memory_ids, scores_by_id = _memory_ids_and_scores(matches)
-    if not memory_ids:
-        return []
-
-    memories_data = memory_store_read(memories_db.get_memories_by_ids, uid, memory_ids)
-    memories_data = [
-        memory_api_payload(memory, MemoryApiExposure.LEGACY)
-        for memory in memories_data
-        if not memory.get("is_locked", False)
-    ]
-
-    results: List[MemorySearchMatch] = []
-    for memory_data in memories_data:
-        memory_id = memory_data.get("id")
-        if not isinstance(memory_id, str):
-            continue
-        try:
-            memory_obj = _legacy_memorydb(memory_data)
-        except ValidationError:
-            continue
-        results.append(MemorySearchMatch(memory=memory_obj, score=scores_by_id.get(memory_id, 0.0)))
-    return results
-
-
-class LegacyMemoryBackend:
-    def read(
-        self,
-        uid: str,
-        *,
-        limit: int = 100,
-        offset: int = 0,
-        device_scope_request: Optional[DeviceScopeRequest] = None,
-        include_pending_processing: bool = False,
-        include_archive: bool = False,
-        now: Optional[datetime] = None,
-    ) -> List[MemoryDB]:
-        _reject_legacy_device_scope(device_scope_request)
-        del include_pending_processing, include_archive, now
-        return _legacy_read_memories(uid, limit=limit, offset=offset)
-
-    def search(
-        self,
-        uid: str,
-        query: str,
-        *,
-        limit: int = 5,
-        device_scope_request: Optional[DeviceScopeRequest] = None,
-    ) -> List[MemorySearchMatch]:
-        _reject_legacy_device_scope(device_scope_request)
-        return _legacy_search_memories(uid, query, limit=limit)
-
-    def write(self, uid: str, data: Dict[str, Any]) -> str:
-        del uid, data
-        raise RuntimeError("historical memory adapter is read-only; use canonical apply")
-
-    def review(self, uid: str, memory_id: str, value: bool) -> None:
-        del uid, memory_id, value
-        raise RuntimeError("historical memory adapter is read-only; use canonical apply")
-
-    def update_product_fields(
-        self,
-        uid: str,
-        memory_id: str,
-        *,
-        tags: Optional[List[str]] = None,
-        category: Optional[str] = None,
-        is_baseline: Optional[bool] = None,
-        is_read: Optional[bool] = None,
-        is_dismissed: Optional[bool] = None,
-    ) -> MemoryDB:
-        del uid, memory_id, tags, category, is_baseline, is_read, is_dismissed
-        raise RuntimeError("historical memory adapter is read-only; use canonical apply")
-
-    def write_batch(self, uid: str, items: List[Dict[str, Any]]) -> List[str]:
-        del uid, items
-        raise RuntimeError("historical memory adapter is read-only; use canonical apply")
-
-    def update_content(self, uid: str, memory_id: str, content: str) -> MemoryDB:
-        del uid, memory_id, content
-        raise RuntimeError("historical memory adapter is read-only; use canonical apply")
-
-    def update_visibility(self, uid: str, memory_id: str, visibility: str) -> None:
-        del uid, memory_id, visibility
-        raise RuntimeError("historical memory adapter is read-only; use canonical apply")
-
-    def delete(self, uid: str, memory_id: str) -> None:
-        del uid, memory_id
-        raise RuntimeError("historical memory adapter is read-only; use canonical apply")
-
-    def delete_all(self, uid: str) -> None:
-        del uid
-        raise RuntimeError("historical memory adapter is read-only; use canonical apply")
-
-    def delete_default(self, uid: str) -> None:
-        del uid
-        raise RuntimeError("historical memory adapter is read-only; use canonical apply")
 
 
 class CanonicalMemoryBackend:
@@ -3663,30 +3485,6 @@ class MemoryService:
             truncated = True
         page = visible_records(uid, prefix, client=self.db_client, budget=request_budget)
         return UniversalMemoryListPage(memories=page, next_cursor=next_cursor, truncated=truncated)
-
-    def read_pinned(
-        self,
-        uid: str,
-        memory_system: MemorySystem,
-        limit: int = 100,
-        offset: int = 0,
-        *,
-        device_scope_request: Optional[DeviceScopeRequest] = None,
-        include_pending_processing: bool = False,
-        include_archive: bool = False,
-        now: Optional[datetime] = None,
-    ) -> List[MemoryDB]:
-        # The pin is a released compatibility argument, never a product selector.
-        del memory_system
-        return self.read(
-            uid,
-            limit=limit,
-            offset=offset,
-            device_scope_request=device_scope_request,
-            include_pending_processing=include_pending_processing,
-            include_archive=include_archive,
-            now=now,
-        )
 
     def fetch(
         self,
