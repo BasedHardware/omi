@@ -1,4 +1,4 @@
-"""Subscriptions of an app that is rejected, deleted or unpublished end, and nobody is charged again silently."""
+"""Subscriptions end with an app that is taken away, and go on, billed once, when it is back in time."""
 
 import copy
 import os
@@ -23,6 +23,8 @@ from utils.other import endpoints as auth  # noqa: E402
 
 DAY = timedelta(days=1)
 UID = 'payer'
+STOPPED = {'cancel_at_period_end': True, 'metadata': {stops.STOP_MARK: '1'}}
+GOES_ON = {'cancel_at_period_end': False, 'metadata': {stops.STOP_MARK: ''}}
 
 
 class Snapshot:
@@ -108,6 +110,7 @@ class FakeStripe:
             'id': sub_id,
             'status': status,
             'created': int((created or datetime.now(timezone.utc)).timestamp()) - 5,
+            'customer': 'customer_' + sub_id,
             'metadata': {'app_id': app_id, 'uid': uid} if app_id else {},
             'cancel_at_period_end': False,
             'current_period_end': 1900000000,
@@ -145,8 +148,9 @@ class FakeStripe:
     def modify(self, sub_id, **params):
         if self.down or sub_id in self.refuse:
             raise stripe.APIConnectionError('down')
-        self.writes.append((sub_id, params))
-        self.subs[sub_id].update(params)
+        self.writes.append((sub_id, copy.deepcopy(params)))
+        metadata = {**self.subs[sub_id]['metadata'], **params.pop('metadata', {})}
+        self.subs[sub_id].update(params, metadata={k: v for k, v in metadata.items() if v})
         return copy.deepcopy(self.subs[sub_id])
 
     def cancel(self, sub_id, **params):
@@ -204,8 +208,8 @@ def test_a_rejected_app_stops_charging_at_the_paid_period(world):
     assert world.stripe.writes == []  # the reviewer never waits for Stripe
     assert stops.run_due(later()) == {'recheck': 1}
     assert world.stripe.writes == [
-        ('sub_1', {'cancel_at_period_end': True}),
-        ('sub_old_price', {'cancel_at_period_end': True}),
+        ('sub_1', STOPPED),
+        ('sub_old_price', STOPPED),
     ]
     world.stripe.add('sub_open_checkout')  # its first payment landed after the first pass
     assert stops.run_due(later(days=1)) == {'stopped': 1}
@@ -253,18 +257,101 @@ def test_an_app_rejected_before_this_existed_is_left_alone(world):
     assert world.store.order() is None and stops.run_due(later()) == {}
 
 
-def test_approval_afterwards_charges_nobody_again_and_spares_new_buyers(world):
-    world.stripe.add('sub_before')
+def test_an_app_back_before_the_period_ends_goes_on_without_a_second_bill(world):
+    world.stripe.add('sub_1')
+    world.stripe.add('sub_stranger', uid='other payer')
+    apps_db.change_app_approval_status('app', False)
+    stops.run_due(later())
+    stops.run_due(later(days=1))
+    assert 'next_try_at' not in world.store.order()  # the stop is long done when the app comes back
+    world.stripe.writes.clear()
+    apps_db.change_app_approval_status('app', True)
+    assert stops.run_due(later()) == {'recheck': 1}
+    # The only change is the end that is taken back: no new subscription, price, period or invoice.
+    assert world.stripe.writes == [('sub_1', GOES_ON), ('sub_stranger', GOES_ON)]
+    assert stops.run_due(later(days=1)) == {'offered_again': 1}
+    assert len(world.stripe.writes) == 2 and world.stripe.ending() == set()
+
+
+def test_an_app_back_before_the_first_pass_stops_nobody(world):
+    world.stripe.add('sub_1')
     apps_db.change_app_approval_status('app', False)
     world.stripe.down = True
     assert stops.run_due(later()) == {'failed': 1}
     apps_db.change_app_approval_status('app', True)
     world.stripe.down = False
-    world.stripe.add('sub_after', created=later(hours=1))
-    stops.run_due(later(hours=2))
-    stops.run_due(later(days=2))
-    assert world.stripe.ending() == {'sub_before'}
-    assert all(params.get('cancel_at_period_end') is True for _, params in world.stripe.writes)
+    stops.run_due(later())
+    stops.run_due(later(days=1))
+    assert world.stripe.writes == []
+
+
+def test_a_persons_own_cancellation_is_never_taken_back(world):
+    world.stripe.add('sub_own_cancel', cancel_at_period_end=True)
+    world.stripe.add('sub_later', uid='other payer')
+    apps_db.change_app_approval_status('app', False)
+    stops.run_due(later())
+    apps_db.change_app_approval_status('app', True)
+    stops.run_due(later())
+    assert world.stripe.ending() == {'sub_own_cancel'}
+    world.stripe.subs['sub_later']['cancel_at_period_end'] = True  # the person cancels once the app is back
+    stops.run_due(later(days=1))
+    assert world.stripe.ending() == {'sub_own_cancel', 'sub_later'}
+
+
+def test_nobody_runs_two_subscriptions_after_the_return(world):
+    world.stripe.add('sub_old')
+    world.stripe.add('sub_double_1', uid='double', current_period_end=1900000001)
+    world.stripe.add('sub_double_2', uid='double', current_period_end=1900000002)
+    apps_db.change_app_approval_status('app', False)
+    stops.run_due(later())
+    apps_db.change_app_approval_status('app', True)
+    world.stripe.add('sub_new')  # the same person bought again before the pass
+    stops.run_due(later())
+    assert world.stripe.ending() == {'sub_old', 'sub_double_1'}
+
+
+def test_what_has_ended_stays_ended(world):
+    world.stripe.add('sub_failed_payment', status='past_due')
+    world.stripe.add('sub_period_over', uid='other payer')
+    apps_db.change_app_approval_status('app', False)
+    stops.run_due(later())
+    world.stripe.subs['sub_period_over']['status'] = 'canceled'
+    world.stripe.writes.clear()
+    apps_db.change_app_approval_status('app', True)
+    assert stops.run_due(later()) == {'recheck': 1}
+    assert world.stripe.writes == []
+
+
+def test_a_refused_return_is_retried(world):
+    world.stripe.add('sub_1')
+    apps_db.change_app_approval_status('app', False)
+    stops.run_due(later())
+    apps_db.change_app_approval_status('app', True)
+    world.stripe.refuse = {'sub_1'}
+    assert stops.run_due(later()) == {'failed': 1}
+    world.stripe.refuse = set()
+    assert stops.run_due(later(minutes=6)) == {'recheck': 1}
+    assert world.stripe.ending() == set()
+
+
+def test_a_stop_pass_still_running_at_the_return_cannot_close_the_order(world):
+    world.stripe.add('sub_1')
+    apps_db.change_app_approval_status('app', False)
+    running = {**world.store.order(), 'app_id': 'app'}
+    apps_db.change_app_approval_status('app', True)
+    stops_db.finish(running, 'stopped', later())
+    assert world.store.order()['next_try_at']
+
+
+def test_an_edit_under_review_after_the_return_stops_nobody(world):
+    world.stripe.add('sub_1')
+    apps_db.change_app_approval_status('app', False)
+    stops.run_due(later())
+    apps_db.change_app_approval_status('app', True)
+    stops.run_due(later())
+    world.app().update(status='under-review', approved=False)
+    assert stops.run_due(later(days=1)) == {'not_offered': 1}
+    assert world.stripe.ending() == set()
 
 
 def test_a_second_rejection_after_an_approval_covers_the_new_buyers(world):
@@ -338,11 +425,34 @@ def test_a_hidden_app_stops_after_a_week_unless_it_is_back(world):
     world.app()['private'] = True
     assert stops.run_due(later(days=6)) == {}
     world.app()['private'] = False
-    assert stops.run_due(later(days=7)) == {'offered_again': 1}
+    assert stops.run_due(later(days=7)) == {'recheck': 1}
+    assert stops.run_due(later(days=8)) == {'offered_again': 1}
     assert world.stripe.writes == []
     stops_db.order_unpublished('app', world.app())
     world.app()['private'] = True
     assert stops.run_due(later(days=7)) == {'recheck': 1}
+    assert world.stripe.ending() == {'sub_1'}
+
+
+def test_an_owner_who_shows_the_app_again_gets_the_subscriptions_back(world):
+    world.stripe.add('sub_1')
+    stops_db.order_unpublished('app', world.app())
+    world.app()['private'] = True
+    stops.run_due(later(days=7))
+    stops_db.order_offered_again('app', world.app())  # still hidden: nothing is taken back
+    assert not world.store.order()['reoffered_at']
+    world.app()['private'] = False
+    stops_db.order_offered_again('app', world.app())
+    stops.run_due(later())
+    assert world.stripe.ending() == set()
+
+
+def test_approving_an_app_that_stays_hidden_takes_nothing_back(world):
+    world.stripe.add('sub_1')
+    apps_db.change_app_approval_status('app', False)
+    world.app()['private'] = True
+    apps_db.change_app_approval_status('app', True)
+    stops.run_due(later())
     assert world.stripe.ending() == {'sub_1'}
 
 
