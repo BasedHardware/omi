@@ -5,6 +5,7 @@ import { useSearchParams } from '@tschk/moonshine-next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
 import { CalendarDays, CheckSquare, Search as SearchIcon, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { reprocessChanges, tileChanges } from '@/lib/conversationChanges';
 import { conversationsForSurface, isFailedConversation } from '@/lib/conversationHome';
 import { useConversations } from '@/hooks/useConversations';
 import { useActivityFailures } from '@/hooks/useActivityFailures';
@@ -115,7 +116,7 @@ export function ConversationSplitView() {
     loadMore: loadMoreSearch,
     search: performSearch,
     clear: clearSearch,
-    replaceConversation: replaceSearchConversation,
+    updateConversation: updateSearchResult,
   } = useSearchConversations();
 
   // Date filter state
@@ -198,7 +199,7 @@ export function ConversationSplitView() {
     hasMore,
     loadMore,
     refresh,
-    replaceConversation,
+    updateConversation,
   } = useConversations(conversationFilterParams);
 
   const {
@@ -468,8 +469,9 @@ export function ConversationSplitView() {
   const handleRetryUpdate = useCallback(
     (updated: Conversation) => {
       if (!isFailedConversation(updated)) resolveRetry(updated.id);
-      replaceConversation(updated);
-      replaceSearchConversation(updated);
+      const changes = tileChanges(reprocessChanges(updated));
+      updateConversation(updated.id, changes);
+      updateSearchResult(updated.id, changes);
       const activeSelection = selectionRef.current;
       if (activeSelection?.kind === 'conversation' && activeSelection.id === updated.id) {
         updateSelectedConversation(updated);
@@ -481,8 +483,8 @@ export function ConversationSplitView() {
       updateSelectedConversation,
       refresh,
       performSearch,
-      replaceConversation,
-      replaceSearchConversation,
+      updateConversation,
+      updateSearchResult,
       resolveRetry,
     ],
   );

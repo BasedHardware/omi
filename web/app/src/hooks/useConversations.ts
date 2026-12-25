@@ -6,6 +6,12 @@ import type { Conversation, GroupedConversations } from '@/types/conversation';
 import { formatRelativeDate } from '@/lib/utils';
 import { isConversationProcessing } from '@/lib/conversationHome';
 import {
+  ConversationChangeLog,
+  mergeChanges,
+  type ConversationChanges,
+} from '@/lib/conversationChanges';
+import {
+  deleteCachePattern,
   getCache,
   setCache,
   onCacheInvalidation,
@@ -69,7 +75,7 @@ interface UseConversationsReturn {
   hasMore: boolean;
   loadMore: () => Promise<void>;
   refresh: () => Promise<void>;
-  replaceConversation: (conversation: Conversation) => void;
+  updateConversation: (id: string, changes: ConversationChanges) => void;
 }
 
 /**
@@ -106,9 +112,14 @@ export function useConversations(
 
   // Track if a fetch is in progress to prevent concurrent fetches
   const fetchingRef = useRef(false);
-  const replacementGeneration = useRef(0);
-  // Cache key of the filters the list belongs to. A fetch that returns after the
-  // filters changed was for another list, so its response is dropped.
+  // The only fetch that may still answer. Changing the filters raises the number, so an
+  // older fetch stays dropped even when the same filters are chosen again.
+  const requestId = useRef(0);
+  const runningRef = useRef<Promise<void>>(Promise.resolve());
+  // A reload was asked for while a fetch was in flight: read once more after it.
+  const reloadQueuedRef = useRef(false);
+  const changeLog = useRef(new ConversationChangeLog());
+  // Cache key of the filters the list belongs to.
   const activeKeyRef = useRef(cacheKey);
 
   // Group conversations by date - memoized for performance
@@ -127,7 +138,7 @@ export function useConversations(
   }, [conversations]);
 
   // Fetch conversations
-  const fetchConversations = useCallback(
+  const runFetch = useCallback(
     async (
       currentOffset: number,
       append: boolean = false,
@@ -153,7 +164,8 @@ export function useConversations(
         return;
       }
 
-      const generation = replacementGeneration.current;
+      const id = ++requestId.current;
+      const changesBefore = changeLog.current.size;
       try {
         // Only show loading spinner if not a background refresh and no cached data
         if (!backgroundRefresh) {
@@ -180,11 +192,9 @@ export function useConversations(
           });
 
           // The filters changed while this fetch was in flight
-          if (
-            key !== activeKeyRef.current ||
-            generation !== replacementGeneration.current
-          )
-            return;
+          if (id !== requestId.current) return;
+          // This answer may be older than what the reload is for. Keep what is shown.
+          if (reloadQueuedRef.current) return;
 
           // A page that moved past nothing cannot be continued, whatever it says.
           hasMoreData = serverPage
@@ -197,7 +207,8 @@ export function useConversations(
           throw new Error('Failed to load conversations');
 
         // Sort by date descending
-        const sorted = data.sort((a, b) => {
+        const current = data.map((row) => changeLog.current.apply(row, changesBefore));
+        const sorted = current.sort((a, b) => {
           const dateA = new Date(a.started_at || a.created_at);
           const dateB = new Date(b.started_at || b.created_at);
           return dateB.getTime() - dateA.getTime();
@@ -214,14 +225,19 @@ export function useConversations(
           return newConversations;
         });
       } catch (err) {
-        if (key !== activeKeyRef.current) return;
+        if (id !== requestId.current || reloadQueuedRef.current) return;
         setError(err instanceof Error ? err.message : 'Failed to load conversations');
         console.error('Failed to fetch conversations:', err);
       } finally {
         // Loading and the guard belong to the current filters, not to a dropped fetch
-        if (key === activeKeyRef.current) {
-          setLoading(false);
+        if (id === requestId.current) {
           fetchingRef.current = false;
+          if (reloadQueuedRef.current) {
+            reloadQueuedRef.current = false;
+            await runFetch(0);
+          } else {
+            setLoading(false);
+          }
         }
       }
     },
@@ -237,6 +253,24 @@ export function useConversations(
       params.starred,
     ],
   );
+
+  const fetchConversations = useCallback(
+    (...args: Parameters<typeof runFetch>) => {
+      if (fetchingRef.current) return Promise.resolve();
+      runningRef.current = runFetch(...args);
+      return runningRef.current;
+    },
+    [runFetch],
+  );
+
+  // Read the list from the top, because something changed it
+  const refresh = useCallback(async () => {
+    // A callback from before the filters changed has nothing to say about this list
+    if (cacheKey !== activeKeyRef.current) return;
+    if (!fetchingRef.current) return fetchConversations(0);
+    reloadQueuedRef.current = true;
+    await runningRef.current;
+  }, [cacheKey, fetchConversations]);
 
   // Initial fetch and refetch when filter params change
   useEffect(() => {
@@ -263,7 +297,9 @@ export function useConversations(
     // ones must not hold back theirs, and its response is dropped when it returns.
     if (key !== activeKeyRef.current) {
       activeKeyRef.current = key;
+      requestId.current += 1;
       fetchingRef.current = false;
+      reloadQueuedRef.current = false;
     }
 
     // If filter params changed, check cache for new filter
@@ -309,12 +345,11 @@ export function useConversations(
   useEffect(() => {
     const unsubscribe = onCacheInvalidation((pattern) => {
       if (pattern === invalidationPatterns.conversations) {
-        // Cache was invalidated, do a fresh fetch
-        fetchConversations(0, false, false);
+        void refresh();
       }
     });
     return unsubscribe;
-  }, [fetchConversations]);
+  }, [refresh]);
 
   // Track if any conversations are processing
   useEffect(() => {
@@ -351,42 +386,30 @@ export function useConversations(
     await fetchConversations(offset, true);
   }, [loading, hasMore, offset, fetchConversations]);
 
-  // Refresh conversations (reset and reload)
-  const refresh = useCallback(async () => {
-    setOffset(0);
-    setHasMore(true);
-    await fetchConversations(0, false);
-  }, [fetchConversations]);
-
-  // Retry's response is authoritative even if the subsequent refresh fails.
-  // Replace only known rows; a late result cannot insert into another folder.
-  const replaceConversation = useCallback(
-    (updated: Conversation) => {
-      if (activeKeyRef.current !== cacheKey) return;
-      replacementGeneration.current += 1;
-      setConversations((rows) =>
-        rows.map((row) => (row.id === updated.id ? updated : row)),
-      );
-      const cached = getFromCache(cacheKey);
-      if (cached)
-        setToCache(
-          cacheKey,
-          cached.conversations.map((row) => (row.id === updated.id ? updated : row)),
-          cached.offset,
-          cached.hasMore,
-        );
-    },
-    [cacheKey],
-  );
+  // A change that the server has recorded. Only known rows take it: a late one cannot
+  // insert a conversation into another folder.
+  const updateConversation = useCallback((id: string, changes: ConversationChanges) => {
+    changeLog.current.record(id, changes);
+    const update = (rows: Conversation[]) =>
+      rows.map((row) => (row.id === id ? mergeChanges(row, changes) : row));
+    setConversations(update);
+    // The kept lists of other filters may show it too. Read those again when opened.
+    const key = activeKeyRef.current;
+    const cached = getFromCache(key);
+    deleteCachePattern(invalidationPatterns.conversations);
+    if (cached)
+      setToCache(key, update(cached.conversations), cached.offset, cached.hasMore);
+  }, []);
 
   return {
     conversations,
     groupedConversations,
-    loading,
+    // Until the effect above has run, the rows still belong to the previous filters.
+    loading: loading || activeKeyRef.current !== cacheKey,
     error,
     hasMore,
     loadMore,
     refresh,
-    replaceConversation,
+    updateConversation,
   };
 }

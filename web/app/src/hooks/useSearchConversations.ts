@@ -2,6 +2,11 @@
 
 import { useState, useCallback, useRef } from 'react';
 import { searchConversations as searchConversationsApi } from '@/lib/api';
+import {
+  ConversationChangeLog,
+  mergeChanges,
+  type ConversationChanges,
+} from '@/lib/conversationChanges';
 import type { Conversation } from '@/types/conversation';
 
 interface UseSearchConversationsReturn {
@@ -13,7 +18,7 @@ interface UseSearchConversationsReturn {
   search: (query: string) => Promise<void>;
   loadMore: () => Promise<void>;
   clear: () => void;
-  replaceConversation: (conversation: Conversation) => void;
+  updateConversation: (id: string, changes: ConversationChanges) => void;
 }
 
 export function useSearchConversations(): UseSearchConversationsReturn {
@@ -24,9 +29,11 @@ export function useSearchConversations(): UseSearchConversationsReturn {
   const [totalPages, setTotalPages] = useState(0);
   const currentQueryRef = useRef<string>('');
   const requestId = useRef(0);
+  const changeLog = useRef(new ConversationChangeLog());
 
   const search = useCallback(async (query: string) => {
     const id = ++requestId.current;
+    const changesBefore = changeLog.current.size;
     setError(null);
     if (!query.trim()) {
       setResults([]);
@@ -48,7 +55,9 @@ export function useSearchConversations(): UseSearchConversationsReturn {
 
       if (id !== requestId.current) return;
       currentQueryRef.current = query;
-      setResults(response.items);
+      setResults(
+        response.items.map((row) => changeLog.current.apply(row, changesBefore)),
+      );
       setCurrentPage(response.current_page);
       setTotalPages(response.total_pages);
     } catch (err) {
@@ -69,6 +78,7 @@ export function useSearchConversations(): UseSearchConversationsReturn {
     setError(null);
 
     const id = ++requestId.current;
+    const changesBefore = changeLog.current.size;
     try {
       const response = await searchConversationsApi({
         query: currentQueryRef.current,
@@ -77,7 +87,10 @@ export function useSearchConversations(): UseSearchConversationsReturn {
       });
 
       if (id !== requestId.current) return;
-      setResults((prev) => [...prev, ...response.items]);
+      const more = response.items.map((row) =>
+        changeLog.current.apply(row, changesBefore),
+      );
+      setResults((prev) => [...prev, ...more]);
       setCurrentPage(response.current_page);
       setTotalPages(response.total_pages);
     } catch (err) {
@@ -99,10 +112,11 @@ export function useSearchConversations(): UseSearchConversationsReturn {
     currentQueryRef.current = '';
   }, []);
 
-  const replaceConversation = useCallback((updated: Conversation) => {
-    requestId.current += 1;
-    setLoading(false);
-    setResults((rows) => rows.map((row) => (row.id === updated.id ? updated : row)));
+  const updateConversation = useCallback((id: string, changes: ConversationChanges) => {
+    changeLog.current.record(id, changes);
+    setResults((rows) =>
+      rows.map((row) => (row.id === id ? mergeChanges(row, changes) : row)),
+    );
   }, []);
 
   return {
@@ -114,6 +128,6 @@ export function useSearchConversations(): UseSearchConversationsReturn {
     search,
     loadMore,
     clear,
-    replaceConversation,
+    updateConversation,
   };
 }

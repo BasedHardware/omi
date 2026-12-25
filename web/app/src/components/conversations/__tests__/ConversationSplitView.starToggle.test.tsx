@@ -11,8 +11,8 @@ const harness = vi.hoisted(() => ({
   recaps: [] as DailySummary[],
   searchResults: [] as Conversation[],
   refresh: vi.fn(),
-  replaceConversation: vi.fn(),
-  replaceSearchConversation: vi.fn(),
+  updateConversation: vi.fn(),
+  updateSearchResult: vi.fn(),
   toggleStarred: vi.fn(),
   reprocessConversation: vi.fn(),
   showToast: vi.fn(),
@@ -63,7 +63,7 @@ vi.mock('@/hooks/useConversations', () => ({
     error: null,
     hasMore: false,
     loadMore: vi.fn(),
-    replaceConversation: harness.replaceConversation,
+    updateConversation: harness.updateConversation,
     refresh: harness.refresh,
   }),
 }));
@@ -87,7 +87,7 @@ vi.mock('@/hooks/useSearchConversations', () => ({
     loading: false,
     search: vi.fn(),
     clear: vi.fn(),
-    replaceConversation: harness.replaceSearchConversation,
+    updateConversation: harness.updateSearchResult,
   }),
 }));
 vi.mock('@/components/layout/PageToolbar', () => ({
@@ -153,8 +153,8 @@ function deferred<T>() {
 beforeEach(() => {
   harness.searchResults = [];
   harness.recaps = [];
-  harness.replaceConversation.mockClear();
-  harness.replaceSearchConversation.mockClear();
+  harness.updateConversation.mockClear();
+  harness.updateSearchResult.mockClear();
   harness.conversations = [conversation('team-sync', '2026-08-11T12:00:00Z')];
   harness.refresh.mockReset().mockResolvedValue(undefined);
   harness.toggleStarred.mockReset();
@@ -275,8 +275,13 @@ describe('ConversationSplitView failed tile retry', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(harness.refresh).toHaveBeenCalledOnce());
     expect(harness.reprocessConversation).toHaveBeenCalledExactlyOnceWith('team-sync');
-    expect(harness.replaceConversation).toHaveBeenCalledExactlyOnceWith(updated);
-    expect(harness.replaceSearchConversation).toHaveBeenCalledExactlyOnceWith(updated);
+    // Only what a tile shows, and not the star: this answer may hold an old one.
+    const shown = [
+      'team-sync',
+      { status: 'completed', home_step: 'done', structured: updated.structured },
+    ];
+    expect(harness.updateConversation).toHaveBeenCalledExactlyOnceWith(...shown);
+    expect(harness.updateSearchResult).toHaveBeenCalledExactlyOnceWith(...shown);
   });
 });
 
@@ -427,7 +432,7 @@ describe('off-page remembered Activity retry', () => {
         expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument(),
       );
       expect(screen.getByText('No failed conversations')).toBeInTheDocument();
-      expect(harness.replaceConversation).toHaveBeenCalled();
+      expect(harness.updateConversation).toHaveBeenCalled();
     },
   );
 
@@ -440,7 +445,7 @@ describe('off-page remembered Activity retry', () => {
     await waitFor(() =>
       expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument(),
     );
-    expect(harness.replaceConversation).not.toHaveBeenCalled();
+    expect(harness.updateConversation).not.toHaveBeenCalled();
   });
 
   it.each(['transport', 'generic-conflict', 'failed-result'])(

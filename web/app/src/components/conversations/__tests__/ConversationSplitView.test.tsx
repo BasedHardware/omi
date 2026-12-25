@@ -64,7 +64,7 @@ vi.mock('@/hooks/useConversations', () => ({
       error: null,
       hasMore: false,
       loadMore: vi.fn(),
-      replaceConversation: vi.fn(),
+      updateConversation: vi.fn(),
       refresh: vi.fn(),
     };
   },
@@ -95,7 +95,7 @@ vi.mock('@/hooks/useSearchConversations', () => ({
     error: harness.searchError,
     search: harness.performSearch,
     clear: harness.clearSearch,
-    replaceConversation: vi.fn(),
+    updateConversation: vi.fn(),
   }),
 }));
 vi.mock('@/components/layout/PageToolbar', () => ({

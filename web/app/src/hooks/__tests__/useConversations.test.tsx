@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import {
   conversationsForSurface,
@@ -88,7 +89,7 @@ describe('useConversations', () => {
       ...page(0, 1)[0],
       status: 'processing',
     } as import('@/types/conversation').Conversation;
-    act(() => result.current.replaceConversation(processing));
+    act(() => result.current.updateConversation(processing.id, processing));
     expect(result.current.conversations[0].home_step).toBeUndefined();
     expect(isConversationProcessing(result.current.conversations[0])).toBe(true);
     expect(result.current.failures).toEqual([]);
@@ -125,7 +126,7 @@ describe('useConversations', () => {
       status: 'completed',
       home_step: 'done',
     } as import('@/types/conversation').Conversation;
-    act(() => result.current.replaceConversation(completed));
+    act(() => result.current.updateConversation(completed.id, completed));
     await act(async () => {
       finish([failed] as never);
       await pending;
@@ -145,7 +146,7 @@ describe('useConversations', () => {
       status: 'completed',
       home_step: 'done',
     } as import('@/types/conversation').Conversation;
-    act(() => result.current.replaceConversation(completed));
+    act(() => result.current.updateConversation(completed.id, completed));
     expect(result.current.conversations[0]).toEqual(completed);
     vi.mocked(getConversations).mockRejectedValueOnce(new Error('offline'));
     await act(async () => result.current.refresh());
@@ -488,5 +489,160 @@ describe('useConversations', () => {
 
     expect(result.current.error).toBe('Network error');
     expect(result.current.conversations).toEqual([]);
+  });
+
+  describe('while a list is loading', () => {
+    // Every request waits until the test answers it, in any order.
+    function holdRequests() {
+      const requests: {
+        params: Parameters<typeof getConversations>[0];
+        answer: (rows: unknown) => void;
+        fail: (error: Error) => void;
+      }[] = [];
+      vi.mocked(getConversations).mockImplementation(
+        (params) =>
+          new Promise((resolve, reject) => {
+            requests.push({ params, answer: resolve as never, fail: reject });
+          }) as never,
+      );
+      return requests;
+    }
+
+    it('drops the first request for a folder that was left and opened again', async () => {
+      const requests = holdRequests();
+      const { result, rerender } = renderConversations({ folderId: 'home' });
+      rerender({ folderId: 'work' });
+      rerender({ folderId: 'home' });
+      expect(requests.map(({ params }) => params?.folderId)).toEqual([
+        'home',
+        'work',
+        'home',
+      ]);
+
+      // Neither its answer nor its end belongs to the request that is still running.
+      await act(async () => requests[0].answer(page(0, 1)));
+      expect(result.current.conversations).toEqual([]);
+      expect(result.current.loading).toBe(true);
+      await act(async () => requests[2].answer(page(5, 2)));
+      expect(ids(result.current.conversations)).toEqual(['c5', 'c6']);
+      expect(result.current.loading).toBe(false);
+    });
+
+    it('drops the failure of a request for a folder that was left and opened again', async () => {
+      const requests = holdRequests();
+      const { result, rerender } = renderConversations({ folderId: 'home' });
+      rerender({ folderId: 'work' });
+      rerender({ folderId: 'home' });
+      await act(async () => requests[2].answer(page(5, 2)));
+      await act(async () => requests[0].fail(new Error('Network error')));
+      expect(result.current.error).toBeNull();
+      expect(ids(result.current.conversations)).toEqual(['c5', 'c6']);
+    });
+
+    it.each(['refresh', 'invalidate'] as const)(
+      'reads once more after %s, and never shows the older answer',
+      async (how) => {
+        const { result } = renderConversations({});
+        await waitFor(() => expect(result.current.conversations).toHaveLength(50));
+        const requests = holdRequests();
+        act(() => void result.current.refresh());
+
+        // c0 was deleted after that read began.
+        let done = false;
+        act(() => {
+          if (how === 'invalidate') invalidateCache(invalidationPatterns.conversations);
+          else void result.current.refresh().then(() => (done = true));
+        });
+        expect(requests).toHaveLength(1);
+        await act(async () => requests[0].answer(page(0, 50)));
+        expect(requests).toHaveLength(2);
+        expect(result.current.loading).toBe(true);
+        expect(done).toBe(false);
+
+        await act(async () => requests[1].answer(page(1, 49)));
+        expect(ids(result.current.conversations)).not.toContain('c0');
+        expect(result.current.loading).toBe(false);
+        expect(requests).toHaveLength(2);
+        if (how === 'refresh') expect(done).toBe(true);
+      },
+    );
+
+    it('still reads once more when the read in flight fails', async () => {
+      const requests = holdRequests();
+      const { result } = renderConversations({});
+      act(() => void result.current.refresh());
+      await act(async () => requests[0].fail(new Error('Network error')));
+      expect(result.current.error).toBeNull();
+      await act(async () => requests[1].answer(page(0, 2)));
+      expect(ids(result.current.conversations)).toEqual(['c0', 'c1']);
+    });
+
+    it('merges what changed meanwhile and takes the rest from the answer', async () => {
+      const titled = (title: string, status: string) => [
+        { ...page(0, 1)[0], status, structured: { title, emoji: '🎧' } },
+      ];
+      vi.mocked(getConversations).mockResolvedValueOnce(
+        titled('Untitled', 'processing') as never,
+      );
+      const { result } = renderConversations({});
+      await waitFor(() => expect(result.current.conversations).toHaveLength(1));
+      const requests = holdRequests();
+      act(() => void result.current.refresh());
+      act(() =>
+        result.current.updateConversation('c0', { structured: { title: 'Plan' } }),
+      );
+      act(() => result.current.updateConversation('c0', { starred: true }));
+      await act(async () => requests[0].answer(titled('Untitled', 'completed')));
+      expect(result.current.conversations).toEqual([
+        { ...titled('Plan', 'completed')[0], starred: true },
+      ]);
+      expect(requests).toHaveLength(1);
+    });
+  });
+
+  it('loads the next page, not the first one again, after a refresh failed', async () => {
+    const { result } = renderConversations({});
+    await waitFor(() => expect(result.current.conversations).toHaveLength(50));
+    vi.mocked(getConversations).mockRejectedValueOnce(new Error('offline'));
+    await act(() => result.current.refresh());
+    await act(() => result.current.loadMore());
+    expect(ids(result.current.conversations)).toEqual(ids(page(0, 100) as never));
+  });
+
+  it('does not show an old title in another list that was kept', async () => {
+    const titled = (title: string) => [{ ...WORK[0], structured: { title } }];
+    vi.mocked(getConversations).mockResolvedValue(titled('Untitled') as never);
+    const { result, rerender } = renderConversations({ folderId: 'work' });
+    await waitFor(() => expect(result.current.conversations).toHaveLength(1));
+    rerender({});
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    vi.mocked(getConversations).mockResolvedValue(titled('Plan') as never);
+    act(() => result.current.updateConversation('w1', { structured: { title: 'Plan' } }));
+    rerender({ folderId: 'work' });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.conversations[0].structured.title).toBe('Plan');
+  });
+
+  it('never reports the previous filter as loaded under the new one', async () => {
+    const seen: string[] = [];
+    vi.mocked(getConversations).mockImplementation(
+      async (params) => (params?.folderId === 'work' ? WORK : page(0, 50)) as never,
+    );
+    const { result, rerender } = renderHook(
+      ({ folderId }: Filters) => {
+        const list = useConversations({ limit: 50, folderId });
+        // What an effect of the page sees in this commit.
+        useEffect(() => {
+          if (folderId === 'work' && !list.loading) seen.push(list.conversations[0]?.id);
+        });
+        return list;
+      },
+      { initialProps: {} as Filters },
+    );
+    await waitFor(() => expect(result.current.conversations).toHaveLength(50));
+    rerender({ folderId: 'work' });
+    await waitFor(() => expect(ids(result.current.conversations)).toEqual(['w1']));
+    expect(new Set(seen)).toEqual(new Set(['w1']));
   });
 });
