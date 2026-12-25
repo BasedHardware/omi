@@ -33,13 +33,14 @@ BLOCKED_OWNERS = 20
 
 def deletes_are_waiting(first_pass: list[Any], erasures: list[Any], *, page: int, now: datetime) -> bool:
     """Whether the deletes people asked for are behind, from the rows this pass has already read."""
-    if len(first_pass) >= page:
-        return True  # More of them than one pass sends.
-    for snapshot in [*first_pass, *erasures]:
-        row = snapshot.to_dict() or {}
-        # One that ran and then failed, or is under a hold, says nothing about the queue.
+    rows = [snapshot.to_dict() or {} for snapshot in first_pass]
+    if len(rows) >= page and any(row.get('last_outcome') != 'held' for row in rows):
+        return True  # More of them than one pass sends. A page of people under a hold is no queue.
+    for row in [*rows, *(snapshot.to_dict() or {} for snapshot in erasures)]:
+        # One that ran and then failed, runs now, or is under a hold, says nothing about the queue.
         asked = row.get('accepted_at') or row.get('armed_at')
-        if not row.get('last_outcome') and isinstance(asked, datetime) and asked <= now - DELETE_WAIT_LIMIT:
+        begun = row.get('last_outcome') or jobs.lease_held(row, now=now)
+        if not begun and isinstance(asked, datetime) and asked <= now - DELETE_WAIT_LIMIT:
             return True
     return False
 
@@ -102,8 +103,10 @@ def choose(now: datetime, *, braked: bool) -> tuple[list[Any], dict[str, int]]:
     blocked = 0
     overdue: float | None = None
     permitted: dict[str, bool] = {}
+    unchecked = False
 
     def may_erase(uid: str) -> bool:
+        nonlocal unchecked
         if uid not in permitted:
             try:
                 assert_account_deletion_permitted(uid)
@@ -113,6 +116,7 @@ def choose(now: datetime, *, braked: bool) -> tuple[list[Any], dict[str, int]]:
             except LegalHoldAuthorityUnavailable as error:
                 logger.warning('delayed erasure waits for the hold check error_type=%s', type(error).__name__)
                 permitted[uid] = False
+                unchecked = True
         return permitted[uid]
 
     for row in sorted(begun.values(), key=jobs.delayed_order):
@@ -138,5 +142,6 @@ def choose(now: datetime, *, braked: bool) -> tuple[list[Any], dict[str, int]]:
                 chosen.append(job)
         if measured and (len(chosen) >= free or blocked >= BLOCKED_OWNERS):
             break
-    observe_post_window_overdue(overdue or 0.0)
+    if not unchecked:  # Otherwise the oldest may be one that nobody could check. The alert knows an age that got old.
+        observe_post_window_overdue(overdue or 0.0)
     return chosen, {'delayed_running': running, 'delayed_braked': int(braked)}

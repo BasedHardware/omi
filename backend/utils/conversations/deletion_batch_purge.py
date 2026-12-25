@@ -165,11 +165,16 @@ def reconcile_conversation_batch_purges(limit: int = 50) -> dict[str, int]:
 def _choose_delayed(
     due: list[Any], erasures: list[Any], limit: int, read_seconds: list[float]
 ) -> tuple[list[Any], dict[str, int]]:
-    now = purge_jobs._now()
+    now = purge_jobs._now()  # pyright: ignore[reportPrivateUsage]  # one clock with the jobs
     try:
         waiting = delayed_purges.deletes_are_waiting(due, erasures, page=limit, now=now)
-        chosen, counts = delayed_purges.choose(now, braked=waiting or delayed_purges.reads_are_slow(read_seconds))
-        return chosen, {**counts, 'delayed_read_ms': round(1000 * statistics.median(read_seconds))}
+        slow = delayed_purges.reads_are_slow(read_seconds)
+        chosen, counts = delayed_purges.choose(now, braked=waiting or slow)
+        read_ms = round(1000 * statistics.median(read_seconds))
+        if counts['delayed_braked']:
+            cause = 'deletes_waiting' if waiting else 'slow_reads' if slow else 'slow_step'
+            logger.info('delayed erasure braked cause=%s read_ms=%d', cause, read_ms)
+        return chosen, {**counts, 'delayed_read_ms': read_ms}
     except Exception as error:  # noqa: BLE001 - the delayed pass must never stop a user's delete
         # Nothing is lost: its jobs stay due, and the alert on their age also fires when it is not measured.
         logger.error('delayed erasure pass skipped error_type=%s', type(error).__name__)

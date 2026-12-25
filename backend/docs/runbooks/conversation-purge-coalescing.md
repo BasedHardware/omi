@@ -134,7 +134,8 @@ stops new delayed runs only. Runs that were already sent end, and the first pass
 **Brake.** No delayed run starts while the deletes people asked for are behind: a full page of 50 is due, or one was
 accepted more than 10 minutes ago and has never had a run. Both kinds of run use the same queue, worker threads and
 account gate, so a waiting delete is the first thing a user would notice. The rows are already read in the same pass.
-Deletes that ran and failed, or are under a hold, do not brake.
+Deletes that run now, ran and failed, or are under a hold, do not brake. A full page brakes unless all of it is under a
+hold.
 
 It also brakes when answers are slow. Both signs are in the hands of the pass already:
 
@@ -155,7 +156,10 @@ slow requests that use neither Firestore nor this process.
 its plan. People under a legal hold are left out, because their jobs wait on purpose. The alert
 `omi-bpp-delayed-erasure-overdue` pages above 24 hours, and when nothing measured it for 24 hours. The reconciler log
 line carries `delayed_running`, `delayed_braked`, `delayed_dispatched` and `delayed_read_ms`, the middle one of the
-three reads that the brake compares with 500.
+three reads that the brake compares with 500. It is written only when something was sent. Every braked pass writes its
+own line, `delayed erasure braked cause=... read_ms=...`, where the cause is `deletes_waiting`, `slow_reads` or
+`slow_step`. A pass that could not check a legal hold does not publish an age, so a longer outage shows as an age that
+nobody measured.
 
 **Rollout.** Deploy with the defaults. Provision the alert once the backlog is below 24 hours, or expect it to fire
 until then. After an hour, compare first-pass delete age, erasure queue depth and Firestore reads with the hour

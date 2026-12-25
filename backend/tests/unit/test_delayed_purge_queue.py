@@ -8,7 +8,7 @@ from prometheus_client import REGISTRY
 
 from config import conversation_purge_switches as limits
 from database import conversation_batch_purge_jobs as jobs
-from database import delayed_purge_queue
+from database import delayed_purge_queue, legal_holds
 from tests.support.delayed_purge_world import delayed_world  # noqa: F401 - fixture
 from utils.conversations import delayed_purges
 
@@ -308,9 +308,20 @@ def test_the_limits_default_to_the_slow_setting_and_stay_in_bounds(monkeypatch):
         ([{'minutes_ago': 11}], 1),
         ([{'minutes_ago': 900, 'last_outcome': 'failed'}], 0),
         ([{'minutes_ago': 900, 'last_outcome': 'held'}], 0),
+        ([{'minutes_ago': 900, 'last_outcome': 'held'}] * 50, 0),
         ([{'minutes_ago': 1}] * 50, 1),
+        ([{'minutes_ago': 900, 'last_outcome': 'held'}] * 49 + [{'minutes_ago': 1}], 1),
     ],
-    ids=['none', 'fresh', 'old and never run', 'ran and failed', 'held', 'more than a pass sends'],
+    ids=[
+        'none',
+        'fresh',
+        'old and never run',
+        'ran and failed',
+        'held',
+        'a page of held',
+        'a full page',
+        'held and one',
+    ],
 )
 def test_no_delayed_run_starts_while_a_users_delete_waits(world, waiting, braked):
     world.add('p', 'c', days=20)
@@ -324,12 +335,35 @@ def test_no_delayed_run_starts_while_a_users_delete_waits(world, waiting, braked
         assert _owners(world.tick()) == ['p']
 
 
+def test_a_users_delete_that_runs_now_does_not_wait(world):
+    world.add('p', 'c', days=20)
+    running = {'lease_until': world.now + timedelta(minutes=4)}
+    _first_pass(world, 'r', minutes_ago=30, **running)
+    assert 'p-c' in {job for job, _ in world.tick()}
+    assert world.counts['delayed_braked'] == 0
+
+
 def test_an_accepted_delete_that_never_ran_brakes_as_well(world):
     world.add('p', 'c', days=20)
     asked = world.now - timedelta(minutes=30)
     world.client.docs[f'{jobs.ERASURE_COLLECTION}/e'] = {'uid': 'r', 'accepted_at': asked, 'due_at': asked}
     assert 'p-c' not in {job for job, _ in world.tick()}
     assert world.counts['delayed_braked'] == 1
+
+
+def test_the_log_says_which_brake_it_was(world, caplog):
+    caplog.set_level('INFO')
+    asked = _first_pass(world, 'r', minutes_ago=30)
+    world.tick()
+    assert 'delayed erasure braked cause=deletes_waiting' in caplog.text
+    world.client.docs.pop(f'{jobs.COLLECTION}/{asked}')
+    world.read_seconds = [0.6]
+    world.tick()
+    assert 'delayed erasure braked cause=slow_reads read_ms=600' in caplog.text
+    caplog.clear()
+    world.read_seconds = [0.02]
+    world.tick()
+    assert 'braked' not in caplog.text
 
 
 def test_slow_reads_start_no_delayed_run_until_they_are_normal_again(world):
@@ -410,6 +444,21 @@ def test_people_under_a_hold_do_not_raise_the_age(world):
     free = world.add('p', 'c', days=4)
     world.tick()
     assert _overdue_hours() == pytest.approx((world.now - jobs.delayed_slot(world.row(free))).total_seconds() / 3600)
+
+
+def test_an_age_that_no_hold_check_confirmed_is_not_published(world, monkeypatch):
+    world.add('p', 'c', days=20)
+    world.tick()
+    known = _overdue_hours()
+    assert known > 24
+
+    def fails(uid):
+        raise legal_holds.LegalHoldAuthorityUnavailable('synthetic')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(delayed_purges, 'assert_account_deletion_permitted', fails)
+        assert world.tick() == []
+        assert _overdue_hours() == known  # Neither zero nor the age of somebody younger.
 
 
 def test_a_pass_reads_no_more_with_a_long_backlog(world, monkeypatch):
