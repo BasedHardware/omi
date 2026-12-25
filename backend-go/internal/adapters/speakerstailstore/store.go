@@ -213,25 +213,41 @@ func (s *Store) Matches(ctx context.Context, c apix.Call, id string) ([]api.Matc
 	return matches[:min(len(matches), 5)], err
 }
 
+// clipRow reads the row of an unlocked conversation that still exists for its owner.
+func clipRow(tx *docstore.Tx, uid, id string) (time.Time, row, error) {
+	marker, err := docstore.Doc("users", uid, "deleted_conversations", id)
+	if err != nil {
+		return time.Time{}, nil, err
+	}
+	gone, err := tx.Get(marker, &struct{}{})
+	if err != nil {
+		return time.Time{}, nil, err
+	}
+	ref, err := docstore.Doc("users", uid, "conversations", id)
+	if err != nil {
+		return time.Time{}, nil, err
+	}
+	var m row
+	version, err := tx.GetVersion(ref, &m)
+	switch {
+	case err != nil:
+		return time.Time{}, nil, err
+	case gone || version.IsZero() || m["deleted"] == true:
+		return time.Time{}, nil, api.ErrMissing
+	case m["is_locked"] == true:
+		return time.Time{}, nil, api.ErrLocked
+	}
+	return version, m, nil
+}
+
 // Clip checks owner access before fetching verified audio.
 func (s *Store) Clip(ctx context.Context, c apix.Call, w api.Window) ([]byte, error) {
 	uid := c.Tenant()
 	src := ClipSource{Window: w}
 	err := s.Docs.FencedRead(ctx, c, uid, func(tx *docstore.Tx) error {
-		ref, e := docstore.Doc("users", uid, "conversations", w.ConversationID)
+		version, m, e := clipRow(tx, uid, w.ConversationID)
 		if e != nil {
 			return e
-		}
-		var m row
-		version, e := tx.GetVersion(ref, &m)
-		if e != nil {
-			return e
-		}
-		if version.IsZero() || m["deleted"] == true {
-			return api.ErrMissing
-		}
-		if m["is_locked"] == true {
-			return api.ErrLocked
 		}
 		if (w.PromptID == nil) != (w.EvidenceID == nil) {
 			return api.ErrStale

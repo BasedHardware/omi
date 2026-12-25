@@ -8,6 +8,7 @@ import logging
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from fastapi.responses import Response
 
+from database.conversation_markers import ConversationMarkersUnavailable, deleted_ids
 from database import owner_confirmation as owner_confirmation_db
 from database import conversations as conversations_db
 from database import voice_profiles as voice_profiles_db
@@ -107,6 +108,11 @@ def get_speaker_tag_prompt_clip(
         raise HTTPException(status_code=404, detail='Conversation not found')
     if conversation.get('is_locked'):
         raise HTTPException(status_code=402, detail='A paid plan is required to access this conversation.')
+    try:
+        if deleted_ids(uid, [conversation_id]):
+            raise HTTPException(status_code=404, detail='Conversation not found')
+    except ConversationMarkersUnavailable as error:
+        raise HTTPException(status_code=503, detail='Conversation temporarily unavailable') from error
     binding = None
     if prompt_id is not None or evidence_id is not None:
         try:
