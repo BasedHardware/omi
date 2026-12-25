@@ -1,3 +1,4 @@
+import asyncio
 import requests
 import templates as templates
 from db import *
@@ -129,11 +130,12 @@ async def notion_crm(request: Request, conversation: Conversation, uid: str = ''
     The actual plugin that gets triggered when a conversation gets created, and adds the conversation to the Notion CRM.
     """
     account = await notion_crm_delivery_uid(request, uid)
-    notion_api_key = get_notion_crm_api_key(account)
+    notion_api_key = await asyncio.to_thread(get_notion_crm_api_key, account)
     if not notion_api_key:
         return {'message': 'Your Notion CRM plugin is not setup properly. Check your plugin settings.'}
 
-    create_notion_row(notion_api_key, get_notion_database_id(account), conversation)
+    database_id = await asyncio.to_thread(get_notion_database_id, account)
+    await asyncio.to_thread(create_notion_row, notion_api_key, database_id, conversation)
 
     return {}
 

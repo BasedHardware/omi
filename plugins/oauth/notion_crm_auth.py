@@ -30,7 +30,7 @@ def _transport():
     enforce = _enforce()
     app_id = os.getenv('OMI_NOTION_CRM_APP_ID', '').strip()
     raw_keys = os.getenv('OMI_PLUGIN_VERIFY_KEYS', '')
-    if not raw_keys and not enforce:
+    if not enforce and (not app_id or not raw_keys):
         return None
     try:
         if not app_id:

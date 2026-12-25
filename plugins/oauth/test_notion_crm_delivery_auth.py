@@ -187,6 +187,18 @@ class NotionCrmDeliveryAuthTests(unittest.TestCase):
                 self.assertEqual(self.post(uid=self.uid).status_code, 503)
         self.row_mock.assert_not_called()
 
+    def test_transition_keeps_legacy_unsigned_delivery_without_notion_app_id(self):
+        with patch.dict(os.environ, OMI_NOTION_CRM_APP_ID=''), self.assertLogs(
+            'oauth.notion_crm_auth', level='WARNING'
+        ) as logs:
+            response = self.post(uid=self.uid)
+        self.assertEqual(response.status_code, 200)
+        self.row_mock.assert_called_once()
+        self.assertEqual(
+            [record.getMessage() for record in logs.records],
+            ['notion_crm_unsigned_request_count=1'],
+        )
+
     def test_unsigned_request_without_account_is_rejected_in_transition(self):
         response = self.post(uid=False)
         self.assertEqual(response.status_code, 400)
