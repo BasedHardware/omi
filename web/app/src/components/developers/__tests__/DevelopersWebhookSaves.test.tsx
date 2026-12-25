@@ -7,7 +7,8 @@ const server = vi.hoisted(() => ({
   waiting: [] as { type: string; arrive: () => void; fail: () => void }[],
 }));
 
-vi.mock('@/components/ui/Toast', () => ({ useToast: () => ({ showToast: vi.fn() }) }));
+const showToast = vi.hoisted(() => vi.fn());
+vi.mock('@/components/ui/Toast', () => ({ useToast: () => ({ showToast }) }));
 vi.mock('@/components/developers/AgentConnectSection', () => ({
   AgentConnectSection: () => null,
 }));
@@ -38,6 +39,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
     // Saving an address turns the webhook on, as the server does
     setDeveloperWebhook: (type: string, url: string) =>
       send(type, { url, enabled: true }),
+    setDeveloperWebhookUrlOnly: (type: string, url: string) => send(type, { url }),
     enableDeveloperWebhook: (type: string) => send(type, { enabled: true }),
     disableDeveloperWebhook: (type: string) => send(type, { enabled: false }),
   };
@@ -63,6 +65,7 @@ const edit = (input: HTMLInputElement, value: string) =>
 describe('Developers > saving webhooks', () => {
   beforeEach(async () => {
     server.waiting = [];
+    showToast.mockClear();
     server.webhooks = {
       memory_created: { url: 'https://a.test/old', enabled: true },
       realtime_transcript: { url: 'https://b.test/old', enabled: true },
@@ -91,6 +94,91 @@ describe('Developers > saving webhooks', () => {
       'aria-pressed',
       'false',
     );
+  });
+
+  describe('when a field is left while Off is being saved', () => {
+    const cases = [
+      {
+        name: 'address',
+        type: 'memory_created',
+        off: /conversation events webhook/i,
+        from: 'https://a.test/old',
+        to: 'https://a.test/new',
+        saved: 'https://a.test/new',
+      },
+      {
+        name: 'delay',
+        type: 'audio_bytes',
+        off: /audio bytes webhook/i,
+        from: '30',
+        to: '45',
+        saved: 'https://c.test/old,45',
+      },
+    ];
+
+    async function offThenEdit({ off, from, to }: (typeof cases)[number]) {
+      await act(async () => {
+        fireEvent.click(toggle(off));
+      });
+      const input = field(from);
+      edit(input, to);
+      await act(async () => {
+        fireEvent.blur(input);
+      });
+    }
+
+    it.each(cases)('stays off after the $name was edited', async (field) => {
+      await offThenEdit(field);
+      while (server.waiting.length) {
+        await act(async () => server.waiting.shift()!.arrive());
+        // Not even for a moment
+        expect(server.webhooks[field.type].enabled).toBe(false);
+      }
+
+      expect(server.webhooks[field.type]).toEqual({ url: field.saved, enabled: false });
+      expect(toggle(field.off)).toHaveAttribute('aria-pressed', 'false');
+    });
+
+    it.each(cases)('shows it on, and says so, when Off fails ($name)', async (field) => {
+      await offThenEdit(field);
+      await act(async () => server.waiting.shift()!.fail());
+      await arriveAll();
+
+      expect(showToast).toHaveBeenCalledExactlyOnceWith(
+        'Failed to update webhook. Please try again.',
+        'error',
+      );
+      expect(toggle(field.off)).toHaveAttribute('aria-pressed', 'true');
+      expect(server.webhooks[field.type]).toEqual({ url: field.saved, enabled: true });
+    });
+
+    it('stays off when the first of two Offs fails', async () => {
+      const [address] = cases;
+      await act(async () => {
+        fireEvent.click(toggle(address.off));
+      });
+      await offThenEdit(address);
+      await act(async () => server.waiting.shift()!.fail());
+      await arriveAll();
+      expect(server.webhooks.memory_created.enabled).toBe(false);
+      expect(toggle(address.off)).toHaveAttribute('aria-pressed', 'false');
+    });
+
+    it('can be turned on again afterwards', async () => {
+      const [address] = cases;
+      await offThenEdit(address);
+      await arriveAll();
+      await act(async () => {
+        fireEvent.click(toggle(address.off));
+      });
+      await arriveAll();
+      const input = field(address.to);
+      await act(async () => {
+        fireEvent.blur(input);
+      });
+      await arriveAll();
+      expect(server.webhooks.memory_created).toEqual({ url: address.to, enabled: true });
+    });
   });
 
   it('turns a webhook off although its new address was refused', async () => {

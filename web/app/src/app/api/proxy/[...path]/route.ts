@@ -35,6 +35,10 @@ export async function POST(request: Request) {
   return handleRequest(request);
 }
 
+export async function PUT(request: Request) {
+  return handleRequest(request);
+}
+
 export async function PATCH(request: Request) {
   return handleRequest(request);
 }
@@ -98,9 +102,10 @@ async function handleRequest(request: Request) {
       headers,
     };
 
-    // Include body for POST/PATCH/DELETE requests
+    // Include body for POST/PUT/PATCH/DELETE requests
     if (
       request.method === 'POST' ||
+      request.method === 'PUT' ||
       request.method === 'PATCH' ||
       request.method === 'DELETE'
     ) {

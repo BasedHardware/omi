@@ -1944,11 +1944,24 @@ export async function getDeveloperWebhook(type: WebhookType): Promise<WebhookSet
 }
 
 /**
- * Set developer webhook URL
+ * Set developer webhook URL, which also turns the webhook on
  */
 export async function setDeveloperWebhook(type: WebhookType, url: string): Promise<void> {
   await fetchWithAuth(`/v1/users/developer/webhook/${type}`, {
     method: 'POST',
+    body: JSON.stringify({ url }),
+  });
+}
+
+/**
+ * Save a developer webhook URL without turning the webhook on
+ */
+export async function setDeveloperWebhookUrlOnly(
+  type: WebhookType,
+  url: string,
+): Promise<void> {
+  await fetchWithAuth(`/v1/users/developer/webhook/${type}`, {
+    method: 'PUT',
     body: JSON.stringify({ url }),
   });
 }

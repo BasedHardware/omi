@@ -6,6 +6,7 @@ import {
   getDeveloperWebhook,
   getDeveloperWebhooksStatus,
   setDeveloperWebhook,
+  setDeveloperWebhookUrlOnly,
   enableDeveloperWebhook,
   disableDeveloperWebhook,
   getDeveloperApiKeys,
@@ -36,6 +37,8 @@ export function useDeveloperSettings() {
   const [webhooks, setWebhooks] = useState<DeveloperWebhooks>({});
   // The last save of each webhook, which the next one waits for
   const webhookSaves = useRef<Record<string, Promise<void>>>({});
+  // The last "off" asked for each webhook, unless it failed or was turned on since
+  const offAsked = useRef<Record<string, symbol | undefined>>({});
 
   const loadApiKeys = async () => {
     try {
@@ -208,9 +211,13 @@ export function useDeveloperSettings() {
   const saveWebhook = async (
     type: string,
     enabled: boolean,
-    url?: string,
-    delay?: string,
+    url: string | undefined,
+    delay: string | undefined,
+    off: symbol | undefined,
   ) => {
+    // Only a save of the fields sends an address. Once "off" is asked for, before or
+    // during that save, it must not turn the webhook on again.
+    const keepOff = () => url !== undefined && !!(off ?? offAsked.current[type]);
     // Convert internal type names to API type names
     // UI uses 'transcript_received' but API expects 'realtime_transcript'
     const apiType = type === 'transcript_received' ? 'realtime_transcript' : type;
@@ -223,18 +230,24 @@ export function useDeveloperSettings() {
       // For audio_bytes, combine URL and delay if both are provided
       const webhookUrl = type === 'audio_bytes' && url && delay ? `${url},${delay}` : url;
       if (webhookUrl) {
-        await setDeveloperWebhook(webhookType, webhookUrl);
+        const saveUrl = keepOff() ? setDeveloperWebhookUrlOnly : setDeveloperWebhook;
+        await saveUrl(webhookType, webhookUrl);
       }
-      if (enabled) {
+      if (keepOff()) {
+        // The switch is left to "off"
+      } else if (enabled) {
         await enableDeveloperWebhook(webhookType);
       } else {
         await disableDeveloperWebhook(webhookType);
       }
       // From the latest state: another webhook may have changed during the awaits.
+      const leaveSwitch = keepOff();
       setWebhooks((current) => ({
         ...current,
         [type]: {
-          enabled,
+          enabled: leaveSwitch
+            ? current[type as keyof DeveloperWebhooks]?.enabled ?? false
+            : enabled,
           // Mirror what was sent: audio_bytes keeps its interval in the URL, and
           // storing the bare URL here made the interval field fall back to 5.
           url: webhookUrl || current[type as keyof DeveloperWebhooks]?.url || '',
@@ -242,15 +255,24 @@ export function useDeveloperSettings() {
       }));
     } catch (error) {
       console.error('Failed to update webhook:', error);
+      showToast('Failed to update webhook. Please try again.', 'error');
+      // It is still on, so its fields work as before
+      if (!enabled && offAsked.current[type] === off) offAsked.current[type] = undefined;
     }
   };
 
   // In the order they were made: saving an address also turns the webhook on, so
   // one that reached the server after "off" would undo it.
-  const handleWebhookChange = (...change: Parameters<typeof saveWebhook>) => {
-    const [type] = change;
+  const handleWebhookChange = (
+    type: string,
+    enabled: boolean,
+    url?: string,
+    delay?: string,
+  ) => {
+    if (url === undefined) offAsked.current[type] = enabled ? undefined : Symbol('off');
+    const off = offAsked.current[type];
     const save = (webhookSaves.current[type] ?? Promise.resolve()).then(() =>
-      saveWebhook(...change),
+      saveWebhook(type, enabled, url, delay, off),
     );
     webhookSaves.current[type] = save;
     return save;
