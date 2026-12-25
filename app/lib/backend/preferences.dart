@@ -2149,7 +2149,7 @@ class SharedPreferencesUtil {
       _pendantReconnectNudgeLastShownKey
     };
     for (final key in prefs.getKeys().difference(kept)) {
-      if (isRecordingWaitsKey(key)) continue;
+      if (isRecordingWaitsKey(key) || key == 'supportChatLogin') continue;
       if (key.startsWith('pendingMemories:') && key != _userScopedKey('pendingMemories', deletedUid ?? '')) continue;
       final removal = prefs.remove(key);
       _noteAccountBtDevice(key);

@@ -13,6 +13,7 @@ import 'package:omi/backend/http/api/support_chat.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/env/env.dart';
+import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/utils/analytics/intercom.dart';
@@ -115,6 +116,12 @@ class _Sdk {
   String jwt = '';
   bool online = true;
   bool setJwtFails = false;
+
+  /// An SDK call that fails, by name.
+  String? failing;
+
+  /// Anonymous chats the SDK was told to forget.
+  int lostChats = 0;
   Future<void> Function(String uid)? beforeLogin;
 
   /// What Intercom's servers answer to a request carrying this token.
@@ -135,6 +142,7 @@ class _Sdk {
   /// [asker] was signed in when the app made the call. One already made cannot be taken back.
   Future<Object?> _answer(MethodCall call, String asker) async {
     calls.add(call);
+    if (call.method == failing) throw PlatformException(code: 'failed');
     final args = call.arguments is Map ? call.arguments as Map : const {};
     switch (call.method) {
       case 'setUserJwt':
@@ -145,6 +153,7 @@ class _Sdk {
         jwt = next;
         if (live != null) live = (uid: live!.uid, jwt: next);
       case 'logout':
+        if (live?.uid == '') lostChats++;
         if (live != null) kept = (uid: live!.uid, jwt: jwt);
         live = null;
         jwt = '';
@@ -251,8 +260,9 @@ void main() {
     auth = AuthService.forTesting(tokenGateway: gateway);
     manager = newManager();
     await manager.initIntercom();
-    auth.handleAuthUserChanged(gateway.user?.uid);
     sdk.calls.clear();
+    await manager.finishSignOut();
+    auth.handleAuthUserChanged(gateway.user?.uid);
     fetched.clear();
   }
 
@@ -382,6 +392,95 @@ void main() {
     expect(sdk.calls, isEmpty);
     await manager.syncCurrentUser();
     expect(sdk.methods, containsAllInOrder(['loginIdentifiedUserWithUserId', 'sendTokenToIntercom']));
+  });
+
+  for (final (wipe, run) in [
+    ('Sign Out', clearPreferencesForSignOut),
+    ('Use a Different Account', () => SharedPreferencesUtil().clear()),
+  ]) {
+    /// Both flows wipe the preferences first and sign out after.
+    Future<void> signOut() async {
+      await run();
+      gateway.user = null;
+      auth.handleAuthUserChanged(null);
+      await pumpEventQueue();
+    }
+
+    test('$wipe clears the token along with the login', () async {
+      await manager.syncCurrentUser();
+      await signOut();
+      expect((sdk.live, sdk.kept, sdk.jwt), (null, null, ''));
+      expect(SharedPreferencesUtil().getString('supportChatLogin'), isEmpty);
+    });
+
+    for (final failing in ['logout', 'setUserJwt']) {
+      test('$wipe while $failing fails: the next start clears the login', () async {
+        await manager.syncCurrentUser();
+        sdk.failing = failing;
+        await signOut();
+        expect(SharedPreferencesUtil().getString('supportChatLogin'), isNotEmpty);
+        sdk.failing = null;
+        await relaunch();
+        await pumpEventQueue();
+        expect(sdk.methods, ['logout', 'setUserJwt', 'logout']);
+        expect((sdk.live, sdk.kept, sdk.jwt), (null, null, ''));
+        expect(SharedPreferencesUtil().getString('supportChatLogin'), isEmpty);
+      });
+    }
+
+    test('$wipe, the app closed before the SDK is told: the next start clears the login', () async {
+      await manager.syncCurrentUser();
+      await run();
+      gateway.user = null;
+      await relaunch();
+      await pumpEventQueue();
+      expect((sdk.live, sdk.kept, sdk.jwt), (null, null, ''));
+    });
+  }
+
+  test('an anonymous chat begun after a failed clear is kept at the next start', () async {
+    await manager.syncCurrentUser();
+    sdk.failing = 'setUserJwt';
+    switchTo('');
+    await pumpEventQueue();
+    await manager.displayMessenger();
+    sdk.failing = null;
+    await relaunch();
+    await manager.displayMessenger();
+    expect((sdk.live, sdk.lostChats), ((uid: '', jwt: ''), 0));
+  });
+
+  test('one failed identity lookup: the next sync of the session registers push, once', () async {
+    await manager.syncCurrentUser();
+    sdk.failing = 'fetchLoggedInUserAttributes';
+    await manager.sendTokenToIntercom('push');
+    expect(sdk.methods, isNot(contains('sendTokenToIntercom')));
+    sdk.failing = null;
+    await manager.syncCurrentUser();
+    await manager.syncCurrentUser();
+    expect(sdk.methods.where((m) => m == 'sendTokenToIntercom'), hasLength(1));
+    expect(sdk.wrongs, isEmpty);
+  });
+
+  test('a lookup that fails during login: push is registered at the next sync', () async {
+    final login = manager.syncCurrentUser();
+    final push = manager.sendTokenToIntercom('push');
+    sdk.beforeLogin = (_) async => sdk.failing = 'fetchLoggedInUserAttributes';
+    await Future.wait([login, push]);
+    expect(sdk.methods, isNot(contains('sendTokenToIntercom')));
+    sdk.failing = null;
+    await manager.syncCurrentUser();
+    expect(sdk.methods.where((m) => m == 'sendTokenToIntercom'), hasLength(1));
+  });
+
+  test('a pending push registration ends with its session', () async {
+    await manager.syncCurrentUser();
+    sdk.failing = 'isUserLoggedIn';
+    await manager.sendTokenToIntercom('push');
+    sdk.failing = null;
+    switchTo('uid-2');
+    await manager.syncCurrentUser();
+    expect(sdk.methods, isNot(contains('sendTokenToIntercom')));
   });
 
   test('push is registered only while the SDK reports the signed-in account', () async {
@@ -755,6 +854,7 @@ void main() {
           auth = AuthService.forTesting(tokenGateway: gateway);
           manager = newManager();
           await manager.initIntercom();
+          await manager.finishSignOut();
           auth.handleAuthUserChanged(next);
           answer = (_) async => _notAvailable;
           sdk.calls.clear();
@@ -770,6 +870,84 @@ void main() {
       });
     }
   }
+
+  for (final signed in [true, false]) {
+    for (final next in ['uid-1', '']) {
+      test(
+          'an anonymous person signing in ${signed ? 'with' : 'without'} a token, stopped at every step, '
+          'then ${next.isEmpty ? 'signed out' : 'signed in again'}: the chat is kept', () async {
+        var kept = 0;
+        for (var stop = 0;; stop++) {
+          await SharedPreferencesUtil().remove('supportChatLogin');
+          waits.arm();
+          sdk = _Sdk(waits, () => gateway.user?.uid ?? '')..live = (uid: '', jwt: '');
+          binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, sdk.handle);
+          gateway = _Gateway();
+          auth = AuthService.forTesting(tokenGateway: gateway)..handleAuthUserChanged('uid-1');
+          SharedPreferencesUtil().uid = 'uid-1';
+          answer = (uid) async => signed ? _token('jwt-$uid') : _notAvailable;
+          manager = newManager();
+          var reached = false;
+          waits.arm(stop, () {
+            reached = true;
+            return Completer<void>().future;
+          });
+          unawaited(manager.syncCurrentUser());
+          await pumpEventQueue(times: 90);
+          if (!reached) break;
+          final stillAnonymous = sdk.live?.uid == '';
+          final heldToken = sdk.jwt.isNotEmpty;
+          waits.arm();
+          gateway.user = null;
+          gateway = _Gateway()..user = next.isEmpty ? null : AuthUserSnapshot(uid: next);
+          SharedPreferences.resetStatic();
+          sdk.restart();
+          await SharedPreferencesUtil.init();
+          SharedPreferencesUtil().uid = next;
+          final marker = SharedPreferencesUtil().getString('supportChatLogin');
+          final tokenGiven = marker.isNotEmpty && !marker.contains('"expires_at":0');
+          auth = AuthService.forTesting(tokenGateway: gateway);
+          manager = newManager();
+          await manager.initIntercom();
+          await manager.finishSignOut();
+          auth.handleAuthUserChanged(gateway.user?.uid);
+          answer = (_) async => _notAvailable;
+          await manager.displayMessenger();
+          expect(sdk.live?.uid, next, reason: 'step $stop');
+          expect(sdk.wrongs, isEmpty, reason: 'step $stop');
+          if (stillAnonymous && (next.isNotEmpty || !tokenGiven)) {
+            kept++;
+            expect(sdk.lostChats, 0, reason: 'step $stop');
+          }
+          // Signed out, nobody chats with a token that was made for an account.
+          if (next.isEmpty && heldToken) expect(sdk.jwt, isEmpty, reason: 'step $stop');
+          await manager.disposeForTesting();
+        }
+        expect(kept, greaterThan(4));
+        await manager.disposeForTesting();
+      });
+    }
+  }
+
+  test('an anonymous person whose sign-in is undone before the login keeps the chat', () async {
+    answer = (_) async => _notAvailable;
+    for (var stop = 0;; stop++) {
+      await manager.disposeForTesting();
+      await SharedPreferencesUtil().remove('supportChatLogin');
+      switchTo('uid-1');
+      sdk
+        ..live = (uid: '', jwt: '')
+        ..kept = null
+        ..lostChats = 0
+        ..calls.clear();
+      manager = newManager();
+      waits.arm(stop, () async => switchTo(''));
+      await manager.syncCurrentUser();
+      await pumpEventQueue();
+      if (sdk.methods.contains('loginIdentifiedUserWithUserId')) break;
+      expect((sdk.live?.uid, sdk.lostChats), ('', 0), reason: 'wait $stop');
+    }
+  });
 
   test('a token route that never answers, and an account change meanwhile', () {
     inFakeTime((async) {

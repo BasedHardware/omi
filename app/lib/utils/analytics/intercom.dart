@@ -18,8 +18,9 @@ import 'package:omi/utils/platform/platform_service.dart';
 
 /// Whose login the messenger holds, stored because the SDK's copy outlives the process.
 /// [expiresAt] is when its token runs out, 0 for a login without one. A login is [settled] once
-/// every step of it is done.
-typedef _MessengerLogin = ({String uid, int expiresAt, bool settled});
+/// every step of it is done. [upgrade] marks an unfinished one that began from an anonymous person;
+/// its [expiresAt] is set once a token may have been handed over.
+typedef _MessengerLogin = ({String uid, int expiresAt, bool settled, bool upgrade});
 
 typedef SupportChatTokenFetch = Future<ApiResult<SupportChatToken>> Function(String uid, {bool Function()? canSend});
 
@@ -55,6 +56,7 @@ class IntercomManager {
     return connectivity.recheck().timeout(const Duration(seconds: 3), onTimeout: () => false);
   }
 
+  /// [SharedPreferencesUtil.clear] keeps it: the SDK's login outlives the wipe.
   static const _loginKey = 'supportChatLogin';
   static const _noKeyPause = Duration(hours: 1);
   static const _noAnswerPause = Duration(minutes: 5);
@@ -77,6 +79,7 @@ class IntercomManager {
   DateTime? _serverHasNoKeyUntil;
   DateTime? _askNotBefore;
   String? _pushToken;
+  bool _pushPending = false;
   AppLifecycleListener? _lifecycle;
   Timer? _renewal;
   DateTime? _renewAt;
@@ -107,9 +110,40 @@ class IntercomManager {
         final login = _login;
         // Launch reports the restored account as a change. Its login decides what to keep.
         if (!identified && login != null && login.settled && login.uid == _auth.cachedAccountSession?.ownerUid) return;
-        if (login != null || (await _nativeUser() ?? '').isNotEmpty) await _clear();
+        await _clearUnlessAnonymous();
       }).catchError((Object _) {}));
     });
+  }
+
+  /// Clears a login that an earlier sign-out left in the SDK. Runs at every start.
+  Future<void> finishSignOut() async {
+    if (!_isIntercomEnabled) return;
+    try {
+      await _serializeIdentity(() async {
+        final login = _login;
+        if (login != null && login.uid != _preferences.uid) await _clearUnlessAnonymous();
+      });
+    } catch (error) {
+      Logger.debug('Support chat sign-out not finished: ${error.runtimeType}');
+    }
+  }
+
+  /// Whether the SDK holds only an anonymous person, whose chat [uid] can go on using. An unfinished
+  /// upgrade counts, unless it may have handed over a token for another account.
+  bool _onlyAnonymous(_MessengerLogin? login, String? nativeUser, String uid) =>
+      nativeUser == '' && (login == null || login.upgrade && (login.expiresAt == 0 || login.uid == uid));
+
+  Future<void> _clearUnlessAnonymous() async {
+    final login = _login;
+    if (login == null || login.upgrade) {
+      final nativeUser = await _nativeUser();
+      if (_onlyAnonymous(login, nativeUser, _preferences.uid)) {
+        if (login != null && login.expiresAt == 0) await _preferences.remove(_loginKey);
+        return;
+      }
+      if (login == null && nativeUser == null) return;
+    }
+    await _clear();
   }
 
   _MessengerLogin? get _login {
@@ -118,16 +152,19 @@ class IntercomManager {
     try {
       if (jsonDecode(stored)
           case {'uid': final String uid, 'expires_at': final int at, 'settled': final bool settled}) {
-        return (uid: uid, expiresAt: at, settled: settled);
+        return (uid: uid, expiresAt: at, settled: settled, upgrade: !settled && stored.contains('"upgrade":true'));
       }
     } on FormatException {
       // Unreadable counts as unfinished, below.
     }
-    return (uid: '', expiresAt: 0, settled: false);
+    return (uid: '', expiresAt: 0, settled: false, upgrade: false);
   }
 
-  Future<void> _store(String uid, {int expiresAt = 0, required bool settled}) =>
-      _preferences.saveString(_loginKey, jsonEncode({'uid': uid, 'expires_at': expiresAt, 'settled': settled}));
+  Future<void> _store(String uid, {int expiresAt = 0, required bool settled, bool upgrade = false}) =>
+      _preferences.saveString(
+        _loginKey,
+        jsonEncode({'uid': uid, 'expires_at': expiresAt, 'settled': settled, 'upgrade': upgrade}),
+      );
 
   bool _expired(_MessengerLogin login) => _now().millisecondsSinceEpoch >= login.expiresAt;
 
@@ -141,8 +178,8 @@ class IntercomManager {
     return login != null && login.settled && login.uid == uid ? login : null;
   }
 
-  /// Logs the messenger out and makes it forget any token. The stored login goes last, so an
-  /// interrupted clear is done again before the next login.
+  /// Logs the messenger out and makes it forget any token. The stored login goes last, and stays
+  /// when a step fails, so an unfinished clear is done again at the next start or login.
   ///
   /// The SDK sends its token with every request and keeps the last identity, token included, for
   /// the same person's next login. It forgets both only when given a different, non-empty token.
@@ -151,17 +188,19 @@ class IntercomManager {
     _stopRenewal();
     final login = _login;
     final mayHoldToken = login != null && (login.expiresAt != 0 || !login.settled);
+    var cleared = true;
     await intercom.logout();
     if (mayHoldToken) {
       try {
         await intercom.setUserJwt('none');
       } catch (error) {
         // The account is logged out all the same, so chat can go on.
+        cleared = false;
         Logger.debug('Support chat token not cleared: ${error.runtimeType}');
       }
       await intercom.logout();
     }
-    if (login != null) await _preferences.remove(_loginKey);
+    if (login != null && cleared) await _preferences.remove(_loginKey);
   }
 
   /// Null when there is no token, whatever the reason: chat then works as it does without one.
@@ -341,7 +380,9 @@ class IntercomManager {
     await _serializeIdentity(() async {
       if (!current()) return;
       if (!await _identify(snapshot, uid, current)) return;
-      await _updateUser(email, name, uid);
+      await _registerPush(uid, current);
+      if (current() && _liveLogin(uid) == null) return;
+      if (current()) await _updateUser(email, name, uid);
       if (!current()) await _clear();
     });
   }
@@ -380,19 +421,20 @@ class IntercomManager {
     final nativeUser = await _nativeUser();
     if (!current()) return false;
     kept = kept && nativeUser == uid;
-    if (!kept && (stored != null || (nativeUser ?? '').isNotEmpty)) {
+    final upgrade = _onlyAnonymous(stored, nativeUser, uid);
+    if (!kept && !upgrade && (stored != null || (nativeUser ?? '').isNotEmpty)) {
       await _clear();
       if (!current()) return false;
     }
 
     Future<bool> stillCurrent() async {
       if (current()) return true;
-      await _clear();
+      await _clearUnlessAnonymous();
       return false;
     }
 
-    var expiresAt = kept ? stored!.expiresAt : 0;
-    await _store(uid, settled: false);
+    var expiresAt = kept || upgrade ? stored?.expiresAt ?? 0 : 0;
+    await _store(uid, expiresAt: upgrade ? expiresAt : 0, settled: false, upgrade: upgrade);
     if (!await stillCurrent()) return false;
     if (kept) {
       await intercom.logout();
@@ -401,6 +443,10 @@ class IntercomManager {
     var ready = true;
     if (token != null) {
       expiresAt = _expiryOf(token);
+      if (upgrade) {
+        await _store(uid, expiresAt: expiresAt, settled: false, upgrade: true);
+        if (!await stillCurrent()) return false;
+      }
       try {
         await intercom.setUserJwt(token.value);
       } catch (error) {
@@ -433,8 +479,8 @@ class IntercomManager {
     _anonymousRevision = null;
     if (expiresAt != 0) _scheduleRenewal(token == null ? const Duration(minutes: 1) : token.lifetime * 0.9);
     // Clearing the SDK also drops the phone's push registration.
-    await _registerPush(uid, current);
-    return _nativeSession != null && await stillCurrent();
+    _pushPending = true;
+    return true;
   }
 
   /// The SDK catches PlatformException: only its callback confirms native identity.
@@ -459,7 +505,9 @@ class IntercomManager {
       final nativeUser = await _nativeUser();
       if (!current()) return;
       // The SDK keeps an anonymous user across launches; reuse it rather than orphan it.
-      if (_login == null && nativeUser == '') {
+      if (_onlyAnonymous(_login, nativeUser, '')) {
+        if (_login != null) await _preferences.remove(_loginKey);
+        if (!current()) return;
         _anonymousRevision = revision;
         return;
       }
@@ -473,6 +521,8 @@ class IntercomManager {
         await intercom.logout();
         return;
       }
+      // The SDK now holds this anonymous person, not the account a failed clear left on record.
+      if (_login != null) await _preferences.remove(_loginKey);
       // A session change while logging in keeps this user: a following identified login merges it.
       if (!current()) return;
       _anonymousRevision = revision;
@@ -551,7 +601,7 @@ class IntercomManager {
   }
 
   /// Registers this phone for the messenger's notifications, for the signed-in account only.
-  /// Without a finished login the registration waits for the next one.
+  /// Until it succeeds it is tried again at every sync of the same session.
   Future<void> sendTokenToIntercom(String token) async {
     if (!_isIntercomEnabled) return;
     _observeSession();
@@ -559,6 +609,7 @@ class IntercomManager {
     final snapshot = _auth.captureSessionSnapshot(expectedUid: uid);
     if (snapshot == null) return;
     _pushToken = token;
+    _pushPending = true;
     bool current() => _auth.isSessionSnapshotCurrent(snapshot) && _preferences.uid == uid;
     await _serializeIdentity(() async {
       if (!current()) return;
@@ -569,12 +620,13 @@ class IntercomManager {
 
   Future<void> _registerPush(String uid, bool Function() current) async {
     final token = _pushToken;
-    if (token == null || _liveLogin(uid) == null) return;
+    if (token == null || !_pushPending || _liveLogin(uid) == null) return;
     try {
       final nativeUser = await _nativeUser();
       if (!current()) return;
       if (nativeUser == uid) {
         await intercom.sendTokenToIntercom(token);
+        if (token == _pushToken) _pushPending = false;
       } else if ((nativeUser ?? '').isNotEmpty) {
         await _clear();
       }
