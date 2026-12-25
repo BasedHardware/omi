@@ -126,6 +126,20 @@ final class ChatPauseTests: XCTestCase {
       AgentErrorClassifier.classify("Response stopped."))
   }
 
+  func testABlockedMicSaysChatIsPausedOnlyOnTheTopPlan() throws {
+    let pause = limiter(try quota()).topPlanPause
+    XCTAssertEqual(PushToTalkMicButton.blockedHelp(pause: pause), serverMessage)
+    XCTAssertEqual(
+      PushToTalkMicButton.blockedAccessibilityLabel(pause: pause), "Voice input unavailable. \(serverMessage)")
+    let free = limiter(try quota(planType: "basic", plan: "Free", used: 30, limit: 30, pause: false)).topPlanPause
+    XCTAssertEqual(
+      PushToTalkMicButton.blockedHelp(pause: free),
+      "Monthly free message limit reached — click to see your options")
+    XCTAssertEqual(
+      PushToTalkMicButton.blockedAccessibilityLabel(pause: free),
+      "Voice input unavailable, monthly message limit reached")
+  }
+
   // MARK: - Popup
 
   func testPopupForProNamesThePauseAndTheReset() throws {
@@ -213,6 +227,40 @@ final class ChatPauseTests: XCTestCase {
     }
   }
 
+  func testASendReadsTheQuotaAgainOnlyWhenTheSavedOneCannotDecide() throws {
+    let now = Int(Date().timeIntervalSince1970)
+    XCTAssertTrue(FloatingBarUsageLimiter().needsSyncBeforeSend)
+    XCTAssertFalse(limiter(try quota(used: 10, pause: false, resetAt: now + 60)).needsSyncBeforeSend)
+    XCTAssertTrue(limiter(try quota(used: 10, pause: false, resetAt: now - 60)).needsSyncBeforeSend)
+    XCTAssertTrue(limiter(try quota(pause: false, resetAt: now + 60)).needsSyncBeforeSend)
+  }
+
+  /// No one is signed in here, so the re-read keeps the snapshot that was applied.
+  func testOnlyAPlanLimitRefusalOnTheTopPlanIsExplainedAsAPause() async throws {
+    let refused = BridgeError.agentError("402 Payment Required")
+    let paused = await limiter(try quota()).pause(explaining: refused)
+    XCTAssertEqual(paused?.message, serverMessage)
+    let offline = await limiter(try quota())
+      .pause(explaining: BridgeError.agentError("The network connection was lost."))
+    XCTAssertNil(offline)
+    let withinLimit = await limiter(try quota(used: 10, pause: false)).pause(explaining: refused)
+    XCTAssertNil(withinLimit)
+    let free = await limiter(try quota(planType: "basic", plan: "Free", used: 30, limit: 30, pause: false))
+      .pause(explaining: refused)
+    XCTAssertNil(free)
+  }
+
+  func testTheVoiceProvidersOwnQuotaOpensNoPopupForPro() async throws {
+    let none = expectation(forNotification: .showUsageLimitPopup, object: nil)
+    none.isInverted = true
+    await limiter(try quota(used: 10, pause: false)).presentRealtimeLimit()
+    await fulfillment(of: [none], timeout: 0.1)
+
+    let shown = expectation(forNotification: .showUsageLimitPopup, object: nil)
+    await limiter(try quota()).presentRealtimeLimit()
+    await fulfillment(of: [shown], timeout: 1)
+  }
+
   func testAnUnreadQuotaFallsBackToTheCachedPlan() throws {
     let defaults = try makeIsolatedDefaults()
     defaults.set(omiProPlanId, forKey: .floatingBarCachedPlan)
@@ -244,6 +292,15 @@ final class ChatPauseTests: XCTestCase {
         quota: quota(used: 950, pause: false, resetAt: 1_760_000_000), optimisticDelta: 0, dismissed: [], now: now))
     XCTAssertEqual(nearing.title, "Almost at your monthly limit")
     XCTAssertEqual(nearing.message, "950 of 1000 Omi Pro questions used. Resets in 11 days.")
+  }
+
+  func testNoBannerFromBeforeTheReset() throws {
+    for plan in ["basic", "unlimited_v2"] {
+      XCTAssertNil(
+        ChatQuotaBanner.current(
+          quota: try quota(planType: plan, resetAt: Int(now.timeIntervalSince1970)), optimisticDelta: 0,
+          dismissed: [], now: now), plan)
+    }
   }
 
   func testBannerForAnOlderPlanIsUnchanged() throws {

@@ -4235,7 +4235,7 @@ class ChatProvider: ObservableObject {
     telemetryAttempt.bindSessionAdapter(pinnedSession.profile.adapterId)
     telemetryAttempt.bindBridgeModePreference(bridgeMode)
     let turnUsesOmiAccount = accountingPolicy.usesOmiAccountQuota
-    if turnUsesOmiAccount, usageLimiter.serverQuota == nil || usageLimiter.isLimitReached {
+    if turnUsesOmiAccount, usageLimiter.needsSyncBeforeSend {
       await usageLimiter.syncQuota(within: FloatingBarUsageLimiter.waitingSync)
     }
     guard

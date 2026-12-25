@@ -144,10 +144,7 @@ final class FloatingBarUsageLimiter: ObservableObject {
     if quota.isOveragePlan == true {
       return false
     }
-    // A snapshot from before the reset says nothing about the new month.
-    if let resetAt = quota.resetAt, Double(resetAt) <= Date().timeIntervalSince1970 {
-      return false
-    }
+    if isPastReset { return false }
     if quota.allowed {
       // Optimistic delta only applies to question-based quotas.
       // For cost_usd (Architect/Pro), we can't estimate cost per query
@@ -156,6 +153,16 @@ final class FloatingBarUsageLimiter: ObservableObject {
       return (quota.used + Double(optimisticDelta)) >= limit
     }
     return true
+  }
+
+  /// A snapshot from before the reset says nothing about the new month.
+  private var isPastReset: Bool {
+    serverQuota?.resetAt.map { Double($0) <= Date().timeIntervalSince1970 } ?? false
+  }
+
+  /// The snapshot cannot be trusted to let a question through or to refuse it.
+  var needsSyncBeforeSend: Bool {
+    serverQuota == nil || isLimitReached || isPastReset
   }
 
   /// Set only while chat is paused on a plan with nothing above it.
