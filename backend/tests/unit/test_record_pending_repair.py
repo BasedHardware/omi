@@ -60,6 +60,33 @@ def test_pending_seal_never_bypasses_full_tail_proof(source, proof, blocker, dur
         assert source[1].rows == before
 
 
+@pytest.mark.parametrize(
+    'job_fields,expected',
+    [
+        ({'record_tail_refusals': 3}, 'partial_finished'),
+        ({'record_tail_refusals': 3, 'go_native_record': {'lookup': True}}, 'partial_finished'),
+        ({}, 'proof_refused'),
+        ({'record_tail_refusals': 2}, 'proof_refused'),
+        ({'record_tail_refusals': 3, 'go_native_record': {'job_id': 'claimed'}}, 'proof_refused'),
+    ],
+)
+def test_sealed_recording_with_a_missing_tail_finishes_partial(source, proof, monkeypatch, job_fields, expected):
+    """Admission refuses a short tail forever, so the audio that was stored must not wait for it."""
+    monkeypatch.setattr(record_partial, 'WAIT_SECONDS', 60)
+    assert settle(source, proof) == 'sealed_registered'
+    rows = source[1].rows
+    rows[PATH]['finished_at'] = datetime.fromtimestamp(150, timezone.utc)
+    rows[JOB_PATH].update(job_fields)
+    before = deepcopy(rows)
+    assert settle(source, proof) == expected
+    if expected == 'proof_refused':
+        assert rows == before
+        return
+    assert rows[PATH]['record_audio_partial']['reason'] == 'tail_lagging'
+    assert not rows[PATH]['record_audio_closed']
+    assert rows[JOB_PATH]['state'] == 'record_pending' and rows[JOB_PATH]['partial_coordinator']
+
+
 @pytest.mark.parametrize('token', [True, {'pod': 'live', 'process_started_at': 100}])
 def test_aged_pending_tokens_do_not_expire(source, proof, token):
     assert settle(source, proof) == 'sealed_registered'

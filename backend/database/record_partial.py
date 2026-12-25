@@ -90,7 +90,7 @@ def finish_partial(store, path, *, reason, proof, now, register=None, preview=Fa
             return 'state_changed'
         if row.get('record_lane_owner') not in {'batch_live_v1', 'batch_sync_v1'}:
             return 'not_batch_owned'
-        if row.get('record_audio_closed') and not row.get('record_audio_partial'):
+        if row.get('record_audio_closed') and not row.get('record_audio_partial') and not config.sealed_short_tail(job):
             return 'already_closed'
         if row.get('status') != 'completed':
             return 'not_completed'

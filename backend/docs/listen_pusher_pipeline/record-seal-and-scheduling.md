@@ -51,6 +51,8 @@ pass starts, and the intake transactions and partial-generation CAS remain autho
 batch-owned recording partial after 1,800 seconds when complete proof refuses its tail or size budget. Fresh producer inventory is still
 required; a live or unidentified producer waits for its own drain or death proof, without an age expiry. The transaction rechecks the
 current row, pending job, deletion/tombstone/PCS and privacy generation. Custom-STT/BYOK rows remain excluded. No audio is deleted.
+A sealed recording qualifies too once admission has refused the same unchanged tail three times (`record_tail_refusals`) and Go holds no
+claim on it. Before that a sealed row keeps waiting for full admission.
 
 `record_audio_partial` carries a closed reason, upload revision, finish time, generation and applied generation. `record_audio_closed` stays
 false. The separate partial barrier must match the upload revision and have no pending producer tokens. A late producer's clean close cannot

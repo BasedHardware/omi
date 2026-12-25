@@ -2,6 +2,8 @@
 
 import os
 
+from config.record_drain import TAIL_REFUSAL_REUSE_MIN_REFUSALS
+
 WAIT_SECONDS = 1800
 MAX_SOURCES = 8192
 MAX_UNITS = 8192
@@ -26,6 +28,21 @@ def partial_barrier(row):
         and mark.get('reason') in REASONS
         and mark.get('upload_revision') == row.get('record_upload_revision')
         and mark.get('finished_at') == row.get('finished_at')
+    )
+
+
+def sealed_short_tail(job):
+    """A sealed recording that admission keeps refusing because its stored audio ends before the finish.
+
+    The count covers one unchanged listing, so no later audio or finish arrived. A Go claim owns the
+    recording's text and is never replaced here.
+    """
+    refusals = job.get('record_tail_refusals')
+    return (
+        job.get('state') == 'record_pending'
+        and type(refusals) is int
+        and refusals >= TAIL_REFUSAL_REUSE_MIN_REFUSALS
+        and not (job.get('go_native_record') or {}).keys() - {'lookup'}
     )
 
 

@@ -320,6 +320,20 @@ async def test_initial_partial_fills_only_empty_spans(source, audio, text):
     assert [s['id'] for s in added] == ['gap']
 
 
+async def test_a_sealed_recording_without_its_tail_still_reaches_the_worker(source, audio):
+    audio.add(100)
+    assert live.register_recording('synthetic', source[1].rows[ROW], store=source[0], now=NOW - 100, server_flags=FLAGS)
+    assert seal_record_audio('synthetic', 'record', firestore_client=source[1]) is None
+    assert finish(source) == 'already_closed'
+    job = {**pending(source), 'record_tail_refusals': 3}
+    source[0].run(lambda tx: tx.put('jobs', job['segment_id'], job))
+    assert finish(source) == 'partial_finished'
+    await audio.drain()
+    await audio.drain()
+    bindings = [row['projection_binding'] for row in source[1].rows.values() if row.get('projection_binding')]
+    assert len(bindings) == 1 and bindings[0]['partial_record'] is True
+
+
 @pytest.mark.parametrize(
     'ambiguous', [{'start': 0, 'end': 0}, {'audio_alignment': 'unplaced'}, {'audio_alignment': 'unknown'}]
 )
