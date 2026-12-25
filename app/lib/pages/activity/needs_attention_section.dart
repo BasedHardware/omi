@@ -420,7 +420,7 @@ class _FailedConversationRowState extends State<_FailedConversationRow> {
     final status = switch ((held, admitted, pending)) {
       (true, _, _) => l.heldAudioWaitingStatus,
       (_, true, _) => l.homeStepTranscribing,
-      (_, _, true) => l.summaryTranscriptionPendingTitle,
+      (_, _, true) => TranscriptionPendingConversations.title(l, c),
       _ when c.showsSummaryRetry => l.conversationSummaryFailed,
       _ => l.processingFailed,
     };

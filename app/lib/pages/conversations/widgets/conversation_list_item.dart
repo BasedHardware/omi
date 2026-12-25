@@ -66,7 +66,9 @@ String conversationRowTitle(BuildContext context, ServerConversation conversatio
     if (!TranscriptionPendingConversations.shows(conversation)) {
       return l10n.summaryTemplateFailedTitle(l10n.omiAppName);
     }
-    if (TranscriptionPendingConversations.replacesTitle(conversation)) return l10n.summaryTranscriptionPendingTitle;
+    if (TranscriptionPendingConversations.replacesTitle(conversation)) {
+      return TranscriptionPendingConversations.title(l10n, conversation);
+    }
   }
   // A noise clip revealed from Home's fold reads like any row, not as "Discarded".
   if (conversation.discarded && !conversation.isFoldedNoise) {
@@ -258,9 +260,9 @@ class _ConversationListItemState extends State<ConversationListItem> {
     super.dispose();
   }
 
-  /// A row the server said is still awaiting transcription gets a plain waiting status and no retry.
+  /// A row the server said is not transcribed gets its plain status and no retry.
   Widget _buildTranscriptionPending(BuildContext context) => Text(
-        context.l10n.summaryTranscriptionPendingTitle,
+        TranscriptionPendingConversations.title(context.l10n, widget.conversation),
         key: const Key('conversation_transcription_pending_indicator'),
         style: HomeRowShell.subtitleStyle,
         maxLines: 2,

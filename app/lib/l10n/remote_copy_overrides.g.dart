@@ -3944,6 +3944,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'summaryTemplate',
     'summaryTemplateFailedBody',
     'summaryTemplatesLoadFailed',
+    'summaryTranscriptionFailedTitle',
     'summaryTranscriptionPendingBody',
     'summaryTranscriptionPendingTitle',
     'summaryUseDifferentTemplate',
@@ -21701,6 +21702,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get summaryTemplatesLoadFailed =>
       RemoteCopy.active?.text('summaryTemplatesLoadFailed', localeName) ?? super.summaryTemplatesLoadFailed;
+
+  @override
+  String get summaryTranscriptionFailedTitle =>
+      RemoteCopy.active?.text('summaryTranscriptionFailedTitle', localeName) ?? super.summaryTranscriptionFailedTitle;
 
   @override
   String get summaryTranscriptionPendingBody =>

@@ -17957,4 +17957,7 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String get aiGenIconFailedSendAgain =>
       'Your app is ready, but its icon failed. Send your prompt again to retry only the icon.';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'Couldn\'t transcribe';
 }

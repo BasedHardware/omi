@@ -31904,6 +31904,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Your app is ready, but its icon failed. Send your prompt again to retry only the icon.'**
   String get aiGenIconFailedSendAgain;
+
+  /// Status in place of a title or summary when Omi gave up on turning a recording into text. There is no transcript or summary to wait for. Sibling of summaryTranscriptionPendingTitle, which is for a recording that is only late.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t transcribe'**
+  String get summaryTranscriptionFailedTitle;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

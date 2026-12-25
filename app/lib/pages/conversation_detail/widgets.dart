@@ -370,8 +370,8 @@ class SummaryRetryWidget extends StatelessWidget {
         if (TranscriptionPendingConversations.shows(provider.conversation)) {
           return _SummaryWaitingNotice(
             key: const Key('conversation_detail_transcription_pending'),
-            title: context.l10n.summaryTranscriptionPendingTitle,
-            body: context.l10n.summaryTranscriptionPendingBody,
+            title: TranscriptionPendingConversations.title(context.l10n, provider.conversation),
+            body: TranscriptionPendingConversations.body(context.l10n, provider.conversation),
           );
         }
         return _SummaryCallToAction(
@@ -385,13 +385,13 @@ class SummaryRetryWidget extends StatelessWidget {
   }
 }
 
-/// A centred status: the server is still transcribing, so there is nothing to retry. A recording
-/// held by the free allowance adds its one action (Upgrade).
+/// A centred status: the server is still transcribing or gave up, so there is nothing to retry. A
+/// recording held by the free allowance adds its one action (Upgrade).
 class _SummaryWaitingNotice extends StatelessWidget {
   const _SummaryWaitingNotice({
     super.key,
     required this.title,
-    required this.body,
+    this.body,
     this.actionLabel,
     this.onAction,
     this.secondaryLabel,
@@ -399,7 +399,7 @@ class _SummaryWaitingNotice extends StatelessWidget {
   });
 
   final String title;
-  final String body;
+  final String? body;
   final String? actionLabel;
   final Future<void> Function()? onAction;
   final String? secondaryLabel;
@@ -412,12 +412,14 @@ class _SummaryWaitingNotice extends StatelessWidget {
       child: Column(
         children: [
           Text(title, style: OmiType.title3, textAlign: TextAlign.center),
-          const SizedBox(height: OmiSpacing.xs),
-          Text(
-            body,
-            style: OmiType.subhead.copyWith(color: OmiColors.textTertiary),
-            textAlign: TextAlign.center,
-          ),
+          if (body != null) ...[
+            const SizedBox(height: OmiSpacing.xs),
+            Text(
+              body!,
+              style: OmiType.subhead.copyWith(color: OmiColors.textTertiary),
+              textAlign: TextAlign.center,
+            ),
+          ],
           if (actionLabel != null && onAction != null) ...[
             const SizedBox(height: OmiSpacing.xl),
             OmiButton.secondary(key: const Key('summary_waiting_action'), label: actionLabel!, onPressed: onAction),

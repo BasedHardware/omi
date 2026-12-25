@@ -22810,5 +22810,9 @@
     "aiGenIconFailedSendAgain": "Your app is ready, but its icon failed. Send your prompt again to retry only the icon.",
     "@aiGenIconFailedSendAgain": {
         "description": "Error on the AI app generator's prompt page when the app text was generated but its icon was not. Sending the unchanged prompt again retries only the icon."
+    },
+    "summaryTranscriptionFailedTitle": "Couldn't transcribe",
+    "@summaryTranscriptionFailedTitle": {
+        "description": "Status in place of a title or summary when Omi gave up on turning a recording into text. There is no transcript or summary to wait for. Sibling of summaryTranscriptionPendingTitle, which is for a recording that is only late."
     }
 }
