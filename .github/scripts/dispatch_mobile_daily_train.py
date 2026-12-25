@@ -178,6 +178,9 @@ def build_payload(
     hold = os.environ.get("IOS_PENDING_RELEASE_HOLD", "").strip()
     if hold and platform != "android":
         variables["IOS_PENDING_RELEASE_HOLD"] = hold
+    during_phase = os.environ.get("IOS_SUBMIT_DURING_PHASE", "").strip()
+    if during_phase and platform in ("ios", "both") and PIN_RE.fullmatch(pin_ios):
+        variables["IOS_SUBMIT_DURING_PHASE"] = during_phase
     if platform:
         if platform not in (*PLATFORMS, "both"):
             raise DispatchError("platform must be ios, android, both, or empty")
@@ -202,6 +205,10 @@ def build_payload(
     if capture_health_override.strip():
         # One-shot: lets this run's rollout hops past a health HOLD.
         variables["TRAIN_CAPTURE_HEALTH_OVERRIDE"] = capture_health_override.strip()
+    if mode == "train" and platform != "ios":
+        for key in ("ANDROID_WEEKLY_EXCEPTION", "ANDROID_RELEASE_STARTED"):
+            if os.environ.get(key, "").strip():
+                variables[key] = os.environ[key].strip()
     return {
         "appId": app_id,
         "workflowId": WORKFLOW_ID,

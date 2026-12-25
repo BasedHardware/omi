@@ -43,6 +43,10 @@ halted release's What's New and append `BRAKE_NOTES_LINE` (replacing the last li
 appending would pass Play's 500-character limit) to en-US and to every locale
 holding the identical English text; real translations stay unchanged. Completed releases
 stay untouched. Read status of the halted code first and of the new code afterwards.
+Stage also keeps the weekly limit of the daily train ("Daily store train" in
+`.github/agent-docs/mobile-release-process.md`). GitHub variables do not reach this
+workflow, so pass `ANDROID_WEEKLY_EXCEPTION` or `ANDROID_RELEASE_STARTED` in the dispatch
+when one is needed. Halt, resume and status never check the limit.
 The daily train has the narrower held-mode sibling of this operation (2026-10-29,
 `plan_held_supersede` in `mobile_daily_train.py`): while Play holds changes for review it
 replaces a train-written held (not halted) staged release with the gate-pinned newer
