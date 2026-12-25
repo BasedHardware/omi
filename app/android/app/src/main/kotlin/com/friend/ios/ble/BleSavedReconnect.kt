@@ -1,7 +1,12 @@
 package com.friend.ios.ble
 
+import android.app.ApplicationExitInfo
+import android.bluetooth.BluetoothManager
 import android.content.Context
+import android.os.Build
 import androidx.core.content.ContextCompat
+import org.json.JSONObject
+import kotlin.math.abs
 
 /** Scoped to explicitly saved pairings; scan results never authorize retries. */
 internal class BleSavedReconnect {
@@ -84,12 +89,30 @@ private fun savedDeviceToRestore(context: Context, persistentMode: Boolean): Pai
 
 /**
  * True when an app update killed a live link that [savedDeviceToRestore] will not bring back.
- * Every disconnect the app sees removes the session row, so a row left behind means the
- * process died while connected. No row is kept while device health recording is off.
+ * A disconnect removes the session row, but a crash or a reboot leaves it behind just like an
+ * update does. So the row must come from the process this update killed, which needs the
+ * exit Android recorded (API 30) and device health recording. Unproven means no notice.
  */
 internal fun updateCutLink(context: Context): Boolean {
     if (OmiBleForegroundService.isPersistentModeEnabled(context)) return false
+    // The app was opened before this broadcast arrived and reconnects by itself.
+    if (OmiBleManager.isAppForeground || OmiBleForegroundService.isActive()) return false
+    // Turning Bluetooth off closes the link but keeps the row.
+    if (context.getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled != true) return false
     val address = savedDeviceToRestore(context, persistentMode = true)?.first ?: return false
-    return context.getSharedPreferences("ble_diagnostics", Context.MODE_PRIVATE)
-        .contains("session_${address.uppercase()}")
+    val prefs = context.getSharedPreferences("ble_diagnostics", Context.MODE_PRIVATE)
+    fun json(key: String) = runCatching { JSONObject(prefs.getString(key, null) ?: "{}") }.getOrElse { JSONObject() }
+    val exit = json("previous_run_exit").optJSONObject("exit") ?: return false
+    val endedAt = exit.optLong("timestamp_ms")
+    val startedAt = prefs.getLong("previous_run_started_at_ms", 0)
+    if (startedAt <= 0 || json("session_${address.uppercase()}").optLong("started_at") !in startedAt..endedAt) return false
+    val updatedAt = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
+    return exitedForUpdate(Build.VERSION.SDK_INT, exit.optInt("reason"), endedAt, updatedAt)
 }
+
+/**
+ * Android names an update as the cause only from 14 on. Before that it kills the app and stamps
+ * the update in one step; later versions can compile the new code for minutes in between.
+ */
+internal fun exitedForUpdate(sdk: Int, reason: Int, endedAt: Long, updatedAt: Long): Boolean =
+    if (sdk >= 34) reason == ApplicationExitInfo.REASON_PACKAGE_UPDATED else abs(updatedAt - endedAt) <= 60_000L
