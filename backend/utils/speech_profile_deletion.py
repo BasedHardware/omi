@@ -36,16 +36,27 @@ def teaching_segment_ids_for_deleted_sample(person: Optional[dict], conversation
     return [str(segment_id) for segment_id in source.get('segment_ids') or [] if segment_id]
 
 
+def _keeps_its_own_row(client, uid: str, conversation_id: str) -> bool:
+    """Whether a merged conversation can still come back: its merge is running and has not taken it over."""
+    ref = client.collection('users').document(uid).collection('conversations').document(conversation_id)
+    row = ref.get(field_paths=['deleted', 'transcript_corrections_moved_to']).to_dict()
+    return row is not None and not row.get('deleted') and not row.get('transcript_corrections_moved_to')
+
+
 def delete_voice_samples_taught_from(uid: str, conversation_ids: Iterable[str]) -> None:
     """Forget every person's sample cut from these conversations: its audio, its words and its voiceprint.
 
-    A sample is the deleted speech itself, and the app plays it. Samples from other conversations stay.
+    The first id is the conversation being deleted, the others were merged into it. A sample is the deleted
+    speech itself, and the app plays it. Samples from other conversations stay.
     """
-    source_ids = list(dict.fromkeys(conversation_ids))
-    for person in list_people(get_firestore_client(), uid, include_dismissed=True):
-        for conversation_id in source_ids:
+    deleted_id, *merged_ids = dict.fromkeys(conversation_ids)
+    client = get_firestore_client()
+    for person in list_people(client, uid, include_dismissed=True):
+        for conversation_id in (deleted_id, *merged_ids):
             segment_ids = teaching_segment_ids_for_deleted_sample(person, conversation_id)
             if not segment_ids:
+                continue
+            if conversation_id != deleted_id and _keeps_its_own_row(client, uid, conversation_id):
                 continue
             paths = person.get('speech_samples') or []
             if person.get(POOL_KEY) is not None:

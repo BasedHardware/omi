@@ -167,6 +167,7 @@ def test_every_conversation_and_every_person_is_covered(taught, bucket):
     second = add_person(taught, 'person-2', ('donor', 'donor.wav'))
     kept = add_person(taught, 'person-3', ('unrelated', 'unrelated.wav'))
     bucket.files.update({'donor.wav', 'unrelated.wav'})
+    del taught.store.rows[taught.conversation_path]
     delete_voice_samples_taught_from(UID, ['merged', SOURCE, 'donor', SOURCE])
     assert_forgotten(taught, taught.person_path)
     assert_forgotten(taught, second)
@@ -230,6 +231,7 @@ def delete_row(monkeypatch):
 
 def test_a_failed_removal_keeps_the_row_and_the_retry_deletes_both(taught, bucket, delete_row):
     row = {'external_data': {'merge_metadata': {'source_conversation_ids': ['first', SOURCE]}}}
+    del taught.store.rows[taught.conversation_path]
     bucket.before_delete = outage
     with pytest.raises(RuntimeError, match='voice sample delete failed'):
         merge_conversations.delete_conversation_with_sync_sources(UID, 'merged', conversation_row=row)
@@ -249,6 +251,22 @@ def test_a_merge_keeps_the_voices(taught, bucket, delete_row):
     assert delete_row == [SOURCE]
 
 
+def test_deleting_an_unfinished_merge_keeps_the_voices_of_what_it_was_merging(taught, bucket, delete_row):
+    row = {'external_data': {'merge_metadata': {'source_conversation_ids': [SOURCE, 'b']}}}
+    before = deepcopy(taught.store.rows)
+    merge_conversations.delete_conversation_with_sync_sources(UID, 'merged', conversation_row=row)
+    assert taught.store.rows == before and bucket.gone == [], 'the failed merge gives this conversation back'
+
+
+@pytest.mark.parametrize('field', [{'deleted': True}, {'transcript_corrections_moved_to': 'merged'}])
+def test_a_source_the_merge_has_taken_over_loses_its_voices(taught, bucket, delete_row, field):
+    taught.store.rows[taught.conversation_path].update(field)
+    row = {'external_data': {'merge_metadata': {'source_conversation_ids': [SOURCE, 'b']}}}
+    merge_conversations.delete_conversation_with_sync_sources(UID, 'merged', conversation_row=row)
+    assert_forgotten(taught, taught.person_path)
+    assert not bucket.files
+
+
 def test_deleting_a_merge_of_a_merge_reaches_the_first_conversation(taught, bucket, monkeypatch, delete_row):
     first = _merged(monkeypatch, [_source(SOURCE, 4), _source('b', 3)])
     second = _merged(monkeypatch, [first, _source('c', 1, sync_merged_from=['donor'])])
@@ -256,6 +274,7 @@ def test_deleting_a_merge_of_a_merge_reaches_the_first_conversation(taught, buck
     assert metadata['source_conversation_ids'] == [first['id'], 'c'], 'released clients read this as before'
     assert metadata['ancestor_conversation_ids'] == [first['id'], SOURCE, 'b', 'c', 'donor']
 
+    del taught.store.rows[taught.conversation_path]
     merge_conversations.delete_conversation_with_sync_sources(UID, second['id'], conversation_row=second)
     assert_forgotten(taught, taught.person_path)
     assert not bucket.files
