@@ -733,8 +733,10 @@ actor ScreenActivitySyncService {
           Set(delivered.map(\.requestId)).count == delivered.count
         else {
           log("ScreenActivitySync: rejected malformed frame-request batch")
-          return false
+          return true
         }
+        // The rows landed whatever happens to the frames below. The server repeats its
+        // open frame requests on every sync, so a failed one is retried with the next rows.
         guard
           await claimFrameRequests(
             delivered,
@@ -743,16 +745,17 @@ actor ScreenActivitySyncService {
             headers: headers,
             baseURL: baseURL, authorizationSnapshot: authorizationSnapshot
           )
-        else { return false }
+        else { return true }
         // Claiming is the queue ownership fence. Only after the whole batch is
         // claimed do we read local pixels and upload/promote them.
-        return await uploadAndPromoteFrameRequests(
+        _ = await uploadAndPromoteFrameRequests(
           delivered,
           deviceID: deviceID,
           accountGeneration: accountGeneration,
           headers: headers,
           baseURL: baseURL, authorizationSnapshot: authorizationSnapshot
         )
+        return true
       } else {
         let body = String(data: data, encoding: .utf8) ?? ""
         if let reason = Self.terminalStopReason(statusCode: httpResponse.statusCode, responseBody: body) {
