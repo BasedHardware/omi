@@ -675,8 +675,9 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
         final showCompleted = provider.showCompletedView;
         final categorizedItems = _categorizeItems(provider.actionItems, showCompleted);
         final apiPhase = provider.apiViewState.phase;
-        // Successful empty results use the existing icon and conversation guidance.
-        final showTypedStatus = apiPhase == ApiViewPhase.error ||
+        // Successful empty results use the existing icon and conversation guidance. A refresh that
+        // failed keeps the tasks already loaded, as Home and Memories do.
+        final showTypedStatus = (apiPhase == ApiViewPhase.error && provider.actionItems.isEmpty) ||
             apiPhase == ApiViewPhase.locked ||
             apiPhase == ApiViewPhase.terminal ||
             apiPhase == ApiViewPhase.authenticationRequired;
@@ -692,7 +693,12 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
                   onRefresh: () async {
                     OmiHaptics.medium();
                     if (_groupByProject) provider.loadProjects();
-                    return provider.forceRefreshActionItems();
+                    await provider.forceRefreshActionItems();
+                    if (context.mounted &&
+                        provider.apiViewState.phase == ApiViewPhase.error &&
+                        provider.actionItems.isNotEmpty) {
+                      OmiFeedback.error(context, context.l10n.somethingWentWrong);
+                    }
                   },
                   // First load cross-fades the skeleton into the list in the same place (§10 Motion).
                   child: AnimatedSwitcher(
