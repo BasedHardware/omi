@@ -270,6 +270,38 @@ def test_whole_files_too_short_for_go_are_refused_unless_the_server_has_them(lat
     assert late.send(*files) == 'covered'
 
 
+@pytest.mark.parametrize('gap', [0, 10])
+@pytest.mark.parametrize('length, outcome', [(1.5, 'unit_holes'), (4, 'sent'), (9.5, 'sent')])
+def test_a_file_that_is_there_says_nothing_about_the_next_one(late, length, outcome, gap):
+    late.place(7200, unit=(-5.0, 30.0))
+    files = [(0, voice(30, seed=3)), (30 + gap, voice(length, seed=4))]
+    if outcome == 'sent':
+        assert late.send(*files) == 'sent'
+        assert late.seconds == {'covered': 30.0, 'sent': float(length)}
+        assert late.go.sent[0].chunks[0].at == late.start + 30 + gap
+    else:
+        refused(late, outcome, *files)
+
+
+@pytest.mark.parametrize('gap', [0, 10])
+def test_a_short_file_that_is_there_does_not_count_against_a_long_one(late, gap):
+    late.place(7200, unit=(-5.0, 100.0), ended=1)
+    late.sound[UNIT[1]] = [(late.start - 5, late.start + 20), (late.start + 23, late.start + 100)]
+    assert late.send((0, voice(30, seed=3)), (30 + gap, voice(1.5, seed=4))) == 'leftover'
+    assert late.seconds == {'covered': 28.5, 'leftover': 3.0}
+
+
+def test_speech_in_the_short_holes_of_one_file_is_not_outweighed_by_another(late):
+    late.place(7200, unit=(-5.0, 100.0), ended=1)
+    # Of the second file, 3 of its 4 seconds are missing in two short holes. The first one lacks a part to send.
+    spans = [(-5, 10), (15, 40), (41.5, 42), (43.5, 100)]
+    late.sound[UNIT[1]] = [(late.start + start, late.start + end) for start, end in spans]
+    refused(late, 'unit_holes', (0, voice(30, seed=3)), (40, voice(4, seed=4)))
+    late.claims.clear()
+    assert late.send((0, voice(30, seed=3)), (40, np.zeros(4 * RATE))) == 'sent'
+    assert late.seconds == {'covered': 26.0, 'sent': 5.0, 'leftover': 3.0}
+
+
 def test_less_there_than_missing_in_short_holes_is_refused(late):
     """A file of 10.6 s: five holes of 1.9 s, and 0.22 s of sound after each."""
     late.place(7200, unit=(-5.0, 100.0), ended=1)
@@ -909,6 +941,23 @@ def test_even_a_second_of_the_file_in_a_session_links_it(late, state):
     assert not late.originals()
 
 
+def test_a_file_in_a_row_of_pieces_is_linked_to_every_name_its_session_may_have(late):
+    late.place(7200, unit=(-1.0, 40.0))
+    names = []
+    # Only the second one touches the file, and the last one is a conversation that the person has deleted.
+    for letter, start, end in (('c', -160, -100), ('d', -60, 1.5), ('e', 100, 140), ('f', 200, 240)):
+        times = dict(start=late.start + start, end=late.start + end)
+        late.go.pieces.append(dict(times, key=letter * 64, state='text', device=PHONE, conversation=''))
+        names.append(f'bss_{letter * 64}')
+    deleted(late, names[-1], 200)
+    assert late.send() == 'covered'
+    (original,) = late.originals().values()
+    links = {CID, *names[:-1], *map(go_session.successor_id, names)}
+    assert set(json.loads(original['metadata']['conversation_ids'])) == links
+    erase(late, names[0])
+    assert not late.originals()
+
+
 def test_each_of_several_bundles_in_a_row_is_linked_to_the_session_it_joins(late):
     late.place(7200, unit=(-300.0, -290.0))
     names = []
@@ -1095,18 +1144,18 @@ def test_what_was_left_goes_even_among_too_many_deletions(late):
     assert not late.originals()
 
 
+def named_conversation_goes(case):
+    case.rows[TARGET]['deleted'] = True
+    deleted(case, CID, 200)  # it starts too long after the file to be found by its time
+
+
 @pytest.mark.parametrize('manifest', [False, True])
 @pytest.mark.parametrize('row_stays', [False, True])
 def test_what_was_left_of_the_named_conversation_itself_goes(late, manifest, row_stays):
     late.manifest = manifest
     late.place(7200, unit=(200.0, 240.0))
     audio = (0, np.zeros(30 * RATE))
-
-    def change():
-        late.rows[TARGET]['deleted'] = True
-        deleted(late, CID, 200)  # it starts too long after the file to be found by its time
-
-    assert left_behind(late, the_deletion_still_runs, change, audio) == 1
+    assert left_behind(late, the_deletion_still_runs, lambda: named_conversation_goes(late), audio) == 1
     if not row_stays:
         late.rows.pop(TARGET)
     late.switches.clear()
@@ -1114,6 +1163,12 @@ def test_what_was_left_of_the_named_conversation_itself_goes(late, manifest, row
     assert before.status_code == 409 and before.json()['code'].endswith('_privacy_blocked')
     stored(late)
     late.switches.add(SWITCH)
+    if row_stays:  # storage fails first, and the answer does not change
+        no_delete_succeeds(late, lambda: None)
+        after = late.post(audio)
+        assert (after.status_code, after.content) == (409, before.content)
+        stored(late)
+        late.bucket.on_delete = None
     after = late.post(audio)
     assert (after.status_code, after.content) == (409, before.content) and not late.outcome()
     assert not late.originals()
@@ -1235,6 +1290,90 @@ def test_a_repeat_after_the_deletion_of_a_linked_conversation_is_refused(late, o
         erase(late, neighbour)
     refused(late, 'deleted')
     assert not late.originals()
+
+
+def session_after_a_piece(case):
+    """A session of Go's that starts over 120 s after the file, in one row of pieces with it."""
+    for key, start, end in (('a' * 64, 100, 140), ('b' * 64, 200, 240)):
+        times = dict(start=case.start + start, end=case.start + end)
+        case.go.pieces.append(dict(times, key=key, state='text', device=PHONE, conversation=''))
+    return 'bss_' + 'b' * 64
+
+
+def session_goes(case, name):
+    """The person deletes it, and the clean-up of that deletion ends."""
+    deleted(case, name, 200)
+    erase(case, name)
+
+
+def goes_before_the_upload(case, name):
+    session_goes(case, name)
+
+
+def goes_before_the_files_are_stored(case, name):
+    """After the first comparison, so the file is linked to it, and the clean-up has not seen the file."""
+
+    def on_upload():
+        case.bucket.on_upload = None
+        session_goes(case, name)
+
+    case.bucket.on_upload = on_upload
+    refused(case, 'deleted')
+
+
+def goes_and_a_linked_copy_stays(case, name):
+    assert left_behind(case, no_delete_succeeds, lambda: deleted(case, name, 200)) == 1
+    refused(case, 'deleted')
+
+
+@pytest.mark.parametrize(
+    'goes', [goes_before_the_upload, goes_before_the_files_are_stored, goes_and_a_linked_copy_stays]
+)
+def test_a_repeat_keeps_the_original_after_a_session_was_deleted(late, goes):
+    session = session_after_a_piece(late)
+    goes(late, session)
+    assert not late.originals()
+    late.claims.clear()
+    lose_the_answer(late, lambda case: None)
+    for _ in range(3):
+        (original,) = stored(late).values()
+        links = json.loads(original['metadata']['conversation_ids'])
+        # Go may still put the speech into the session after the deleted one.
+        assert session not in links and go_session.successor_id(session) in links
+        assert late.send() == 'repeated' and late.response.status_code == 202
+    assert len(late.go.sent) == 1
+
+
+def test_speech_that_go_refuses_for_a_deleted_session_is_never_called_done(late):
+    session_goes(late, session_after_a_piece(late))
+
+    def admit(body, options):
+        raise go_session.AdmissionPrivacyBlocked('410 deleted')
+
+    late.go.admit = admit
+    refused(late, 'admission_refused')
+
+
+@pytest.mark.parametrize('original', ['erased', 'missed'])
+def test_an_original_from_before_the_deletion_of_a_session_goes_with_it(late, original):
+    session = session_after_a_piece(late)
+    lose_the_answer(late, lambda case: None)
+    (row,) = stored(late).values()
+    assert session in json.loads(row['metadata']['conversation_ids'])
+    if original == 'erased':
+        session_goes(late, session)
+    else:
+        deleted(late, session, 200)
+        refused(late, 'deleted')
+    assert not late.originals()
+
+
+@pytest.mark.parametrize('unit, change', [((0.0, 4.0), session_goes), ((-5.0, 40.0), lambda case, _: grow(case))])
+def test_an_original_that_goes_or_changes_before_the_answer_is_not_accepted(late, unit, change):
+    late.place(7200, unit=unit)
+    session = session_after_a_piece(late)
+    late.once_stored(lambda: change(late, session))
+    refused(late, 'not_stored')
 
 
 @pytest.mark.parametrize('damage', [lambda case: case.bucket.rows.clear(), lambda case: grow(case)])

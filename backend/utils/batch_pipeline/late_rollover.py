@@ -87,8 +87,8 @@ OWNER = 'batch_live_v1'
 Span = tuple[float, float]
 # File times are used as they are, so that a repeat compares the same times. A phone further off is refused.
 CLOCK_LIMIT_SECONDS = 1.0
-# No more than this, and no more than what is already there, is stored but not transcribed. Nor may speech in holes too
-# short to send add up to more.
+# No more than this in one upload, and in each file no more than what is there of it, is stored but not transcribed. Nor
+# may speech in holes too short to send add up to more.
 LEFTOVER_SECONDS = 10.0
 # Go joins sessions of one phone up to this far apart (session.CaptureGap), and stored ends may miss trailing audio.
 NEAR_SECONDS = 120.0
@@ -212,6 +212,7 @@ class Found:
     ordinary: tuple[Span, ...] = ()  # Go's conversations here that are not v3, so nothing keeps them quiet
     bound: bool = False  # a session that Go may put speech of this time into may belong to a live recording
     holding: tuple[str, ...] = field(default=(), compare=False)  # the neighbours that already hold audio of this time
+    dead: frozenset[str] = field(default=frozenset(), compare=False)  # the conversations deleted since the files' time
 
 
 def enabled(uid: str) -> bool:
@@ -359,11 +360,14 @@ def compare(upload: Upload, files: list[Span]) -> Found:
     if close:  # in a conversation of Go's at this time, in the next session after it, or in one without a row yet
         hidden = sessions if any(f'bss_{key}' in sessions for key in close) else set()
         holding |= {*hidden, *map(go_session.successor_id, {*hidden, *(holding & joined)})}
+    # Nothing can join a deleted conversation any more, and a file linked to one goes with the next clean-up.
+    dead = frozenset(marker['id'] for marker in markers)
     return replace(
         found,
         covered=(*sorted(covered), *sorted(here.values())),
-        neighbours=tuple(sorted(near)),
-        holding=tuple(sorted(holding)),
+        neighbours=tuple(sorted(near - dead)),
+        holding=tuple(sorted(holding - dead)),
+        dead=dead,
         bound=bound,
     )
 
@@ -424,8 +428,11 @@ def _unbroken(paths: list[str], lengths: dict[str, float]) -> list[list[str]]:
     return groups
 
 
-def _decode(paths: list[str]) -> list[tuple[float, bytes]]:
-    """The upload as the ordinary path decodes it, but cut at each hole. The files stay: the refusal may need them."""
+def _decode(paths: list[str]) -> tuple[list[tuple[float, bytes]], list[Span]]:
+    """The upload as the ordinary path decodes it, but cut at each hole, and the time of each file.
+
+    The files stay: the refusal may need them.
+    """
     with tempfile.TemporaryDirectory(dir=Path(paths[0]).parent) as directory:
         links = {str(Path(directory) / Path(path).name): staged_seconds(path) for path in paths}
         if sum(links.values()) > MAX_AUDIO_SECONDS:
@@ -439,7 +446,8 @@ def _decode(paths: list[str]) -> list[tuple[float, bytes]]:
         ]
     if not audio:
         raise Refused('audio')
-    return audio
+    starts = [(get_timestamp_from_path(link), length) for link, length in links.items()]
+    return audio, [(float(start), start + length) for start, length in starts]
 
 
 def _span(at: float, pcm: bytes) -> Span:
@@ -450,22 +458,36 @@ def _total(spans) -> float:
     return sum(end - start for start, end in spans)
 
 
-def _missing_speech(audio, found: Found) -> tuple[list[tuple[float, bytes]], dict[str, float], str]:
+def _cut(at: float, pcm: bytes, start: float, end: float) -> bytes:
+    first, last = (max(0, round((moment - at) * RATE)) * 2 for moment in (start, end))
+    return pcm[first:last]
+
+
+def _missing_speech(audio, files: list[Span], found: Found) -> tuple[list[tuple[float, bytes]], dict[str, float], str]:
     """The missing stretches with speech, cut at their own time, the seconds of each kind, and the outcome."""
     holes, short = [], []
     for at, pcm in audio:
         for start, end in uncovered(*_span(at, pcm), found.covered, minimum=0.0):
-            piece = pcm[round((start - at) * RATE) * 2 : round((end - at) * RATE) * 2]
-            (holes if end - start >= MIN_GAP_SECONDS else short).append((start, piece))
+            (holes if end - start >= MIN_GAP_SECONDS else short).append((start, _cut(at, pcm, start, end)))
     long, rest = (_total(_span(at, pcm) for at, pcm in pieces) for pieces in (holes, short))
     there = _total(_span(at, pcm) for at, pcm in audio) - long - rest
-    bound = min(LEFTOVER_SECONDS, there)
-    if long + rest <= bound:
+    # File by file, though several in a row make one stretch: a file that is there says nothing about the next one.
+    gone = [_total(uncovered(*file, found.covered, minimum=0.0)) for file in files]
+
+    def few(total: float, each: list[float]) -> bool:
+        stays = (_total([file]) - missing for file, missing in zip(files, gone))
+        return total <= LEFTOVER_SECONDS and all(lost <= kept for lost, kept in zip(each, stays))
+
+    if few(long + rest, gone):
         return [], dict(covered=there, leftover=long + rest), 'leftover' if holes else 'covered'
     # Speech in the short holes gets no words, whatever is sent, and after any of these answers the phone may delete it.
-    if rest > bound:
-        speech = offline_pcm_speech_segments(b''.join(pcm for _, pcm in short))
-        if _total((segment['start'], segment['end']) for segment in speech) > bound:
+    pieces = [b''.join(_cut(at, pcm, *file) for at, pcm in short) for file in files]
+    if not few(rest, [len(pcm) / 2 / RATE for pcm in pieces]):
+        speech = [
+            _total((part['start'], part['end']) for part in offline_pcm_speech_segments(pcm)) if pcm else 0.0
+            for pcm in pieces
+        ]
+        if not few(sum(speech), speech):
             raise Refused('unit_holes')
     cuts = [(at, pcm) for at, pcm in holes if offline_pcm_speech_segments(pcm)]
     if len(cuts) > MAX_CUTS:
@@ -529,6 +551,12 @@ def _compare_again(upload: Upload, files: list[Span], found: Found, created: lis
     before, after = (each.neighbours if wide else each.holding for each in (found, now))
     if not enabled(upload.uid) or now != found or not set(after) <= set(before):
         raise Refused('changed')
+    # A deletion that ended before the files were linked has missed them, and an earlier try may have linked them.
+    links = linked_conversations(upload.uid, list(upload.paths))
+    if links is None:
+        raise Refused('not_stored')
+    if links & now.dead:
+        raise Refused('deleted')
     # From here on a deletion finds the files by their links, and Go may take the speech though its answer is lost.
     created.clear()
     return now
@@ -648,7 +676,7 @@ async def _accept(upload: Upload, content_id: str, clock, paths, admit) -> tuple
     file_ids = (await run_blocking(sync_executor, compute_sync_content_ids, upload.uid, paths))[1]
     if not await run_blocking(db_executor, claim_late_rollover_files, file_ids):
         raise Refused('busy')
-    audio = await run_blocking(sync_executor, _decode, paths)
+    audio, times = await run_blocking(sync_executor, _decode, paths)
     files = [_span(at, pcm) for at, pcm in audio]
     total = _total(files)
     created: list[tuple[str, int]] = []
@@ -657,7 +685,7 @@ async def _accept(upload: Upload, content_id: str, clock, paths, admit) -> tuple
         found = await run_blocking(db_executor, compare, upload, files)
         cuts, kinds, outcome = [], {}, 'repeated'
         if not upload.taken:
-            cuts, kinds, outcome = await run_blocking(sync_executor, _missing_speech, audio, found)
+            cuts, kinds, outcome = await run_blocking(sync_executor, _missing_speech, audio, times, found)
         sent = [_span(at, pcm) for at, pcm in cuts]
         if cuts:
             await run_blocking(db_executor, _check_target, upload, sent, found, clock[1])

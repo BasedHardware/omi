@@ -12,8 +12,8 @@ With the switch `late_rollover_upload` on for an account in Go custody (`to_go` 
 2. The files' time is compared with the sound of every conversation that overlaps it and with what Go holds
    (`POST /internal/batch/session-pieces`). Another conversation counts only from the same iPhone.
 3. Every original file is stored under the conversation, read back, and compared by size and hash.
-4. If nothing is missing, only silence is, or at most 10 s are and no more than what is there, the answer is completed.
-   Nothing is transcribed.
+4. If nothing is missing, only silence is, or at most 10 s are and in each file no more than what is there of it, the
+   answer is completed. Nothing is transcribed.
 5. Otherwise only the missing speech goes through the ordinary Go admission, as a conversation of its own, under the
    usual allowance.
 
@@ -36,10 +36,12 @@ A piece that Go has heard can hide a hole of an ordinary upload in the same way,
 files.
 
 A hole under 2 s is too short to send. Those holes are added up, together with longer ones that are not sent: at most
-10 s of an accepted upload, and never more than what is there, have no words though they may be speech. If the speech in
-the short holes alone is more than that, the upload is refused (`unit_holes`), also when a longer hole could be sent. A
-file under 2 s of which the server has nothing is such a hole too. `covered` can therefore come with a few `leftover`
-seconds.
+10 s of an accepted upload, and in each file never more than what is there of it, have no words though they may be
+speech. If the speech in the short holes alone is more than that, the upload is refused (`unit_holes`), also when a
+longer hole could be sent. `covered` can therefore come with a few `leftover` seconds.
+
+Each file counts for itself, also when files follow each other without a hole: one that is there says nothing about the
+next. So a file of which the server has nothing is sent, or refused when it is under 2 s and has speech.
 
 `omi_record_wal_handoff_refused_speech*` uses the same comparison. Its "covered" hours drop from this change on, and
 recordings with old sources move to "unclear". Do not compare it with earlier days.
@@ -53,6 +55,12 @@ and the session after each of them. A session is named after its first piece, so
 is followed for two hours. If the row goes on beyond that, or a piece in it is unfinished at this time, the upload is
 refused (`go_unfinished`). Deleting any of these conversations erases the files. Deleting one that only stands near
 leaves them.
+
+A conversation that was deleted before is never linked: Go puts nothing into it any more (410), and the clean-up below
+would take the file. The one after it is linked. Right before accepting, the links of the stored files are read once
+more. If one leads to a deleted conversation (the deletion ended before the files were stored, or an earlier try left
+them), the answer is `deleted`, the copy is erased, and the next try stores it without that link. If a file is gone or
+is not what arrived, the answer is `not_stored`.
 
 If a deletion happens while the files are being stored, the copies this upload made are erased again. That can fail: the
 deletion still holds the account's write gate, storage does not answer, or the request ends. No later deletion looks for
@@ -93,7 +101,8 @@ slow clock and is refused (`clock`). The phone sends the file again the next day
 
 - **A left copy that stays.** The phone never sends the file again, or the copy was linked once more after it was
   stored: by another upload, by a second try with a new neighbour, or because the route had stored the file first
-  (`audio_omimobilebatch…`). It then goes with the next deletion of another linked conversation or of the account.
+  (`audio_omimobilebatch…`). It then goes with the next deletion of another linked conversation or of the account. If
+  the phone does send the file again, every try is refused (`deleted`), and the phone keeps it.
 - **A fast phone clock on an equally slow connection** passes the 1 s limit. The speech is then sent as much too late
   as the clock is ahead: a little at one end gets no words, a little at the other gets them twice.
 - **Too many links.** All files of one upload get the same links, and links are never taken back when a later try has
@@ -105,6 +114,12 @@ slow clock and is refused (`clock`). The phone sends the file again the next day
   (`go_unclear`) every time, and the phone keeps the file.
 - **Storing that takes longer than the claims last**, with a deletion at the same moment: a second request can be
   answered as completed while the first one erases the copy.
+
+- **A linked neighbour that the person deletes, or merges into another conversation, after the answer.** The ordinary
+  clean-up then erases the original, as it does for every upload.
+- **Markers without a clean-up.** Go's `WORKER_QUIET_RECOVERY_ENABLED` and `WORKER_MERGE_RETRACTION_ENABLED`, both off
+  by default, mark a conversation as deleted without erasing its audio. Before one of them is switched on, look at this
+  path: a repeat would be refused, and would erase the original of an accepted upload that is linked to it.
 
 ## Metrics and rollout
 
