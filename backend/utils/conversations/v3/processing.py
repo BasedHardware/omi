@@ -4,6 +4,8 @@ import logging
 from datetime import datetime, timedelta, timezone
 from time import monotonic
 
+from google.api_core.exceptions import NotFound
+
 from database import conversations_v3_fence as fence, conversations_v3_leases as leases
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from database import conversations_v3_processing as writers
@@ -50,7 +52,10 @@ def settle_deleted_text(uid, row, token):
     # Imported here: lifecycle also calls this package at intake.
     from utils.conversations import lifecycle
 
-    lifecycle.complete(uid, row['id'])
+    try:
+        lifecycle.complete(uid, row['id'])
+    except NotFound:
+        return  # The owner deleted the whole card meanwhile.
     content_hash = writers.processing_hash(row)
     writers.settle_processing(
         uid, row['id'], token, row.get('sync_content_revision'), None, skipped=True, content_hash=content_hash

@@ -2620,7 +2620,7 @@ async def summarise(uid, cid, lane=handoff.BACKGROUND):
             pass_budget.admit_expensive_work(models.SUMMARY_REQUEST_TIMEOUT_SECONDS)
             lane_args = {'lane': lane} if lane != handoff.BACKGROUND else {}
             result = await _process_leased(uid, current, token, **lane_args)
-            if result != NOT_BEGUN:
+            if result not in (NOT_BEGUN, DELETION_WAIT):
                 pass_budget.settled()
     except FinalizationOwnedElsewhere:
         return 'done'
@@ -2643,7 +2643,7 @@ async def summarise(uid, cid, lane=handoff.BACKGROUND):
         raise
     finally:
         await _release_reconcile_lease(uid, key, token, primary_failed=primary_failed)
-    return 'memory_owed' if result is True else 'deferred' if result == NOT_BEGUN else 'done'
+    return 'memory_owed' if result is True else 'deferred' if result in (NOT_BEGUN, DELETION_WAIT) else 'done'
 
 
 async def drain_processing(uid, lane=handoff.BACKGROUND):
@@ -2755,8 +2755,10 @@ def pending_processing(uid):
     return due
 
 
-# _process outcome: the pass could not begin now and the row still owes its summary.
+# _process outcomes: the pass could not begin now and the row still owes its summary. With DELETION_WAIT a delete is
+# still releasing its claims, or the deletion state could not be read.
 NOT_BEGUN = 'not_begun'
+DELETION_WAIT = 'deletion_wait'
 
 
 def _process(uid, row, token, lane=handoff.BACKGROUND):
@@ -2773,10 +2775,10 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
     try:
         card = media_disclosure.read_card(uid, row['id'], row, owner=True)
     except media_disclosure.CardUnreadable:
-        return NOT_BEGUN
+        return DELETION_WAIT
     if card.holds_deleted:
         if card.releasing:
-            return NOT_BEGUN
+            return DELETION_WAIT
         settle_deleted_text(uid, row, token)
         return
     if policy.transcription_failed(row):
@@ -3206,6 +3208,7 @@ async def drain_backfill(uid, *, deadline, after=None, keep_going=None, concurre
     Returns counts; ``remaining`` > 0 asks the caller for a continuation task. ``keep_going`` is
     checked before each chunk so an undo stops new notes work, and so is the account-deletion marker:
     once deletion starts no transcript goes to the notes model (``account_deletion`` is set).
+    A row that waits for a deletion stays owed, uses no attempt and counts as ``deletion_wait``.
     """
     counts: dict[str, Any] = {'processed': 0, 'failed': 0, 'retry': 0, 'busy': 0, 'remaining': 0, 'account_deletion': 0}
     pages_left = BACKFILL_SCAN_MAX_PAGES
@@ -3247,7 +3250,9 @@ async def drain_backfill(uid, *, deadline, after=None, keep_going=None, concurre
                 return
             failed = False
             try:
-                await _process_leased(uid, row, token)
+                if await _process_leased(uid, row, token) == DELETION_WAIT:
+                    counts[DELETION_WAIT] = counts.get(DELETION_WAIT, 0) + 1
+                    return
             except models.BackfillNotesDeletionBlocked:
                 counts['account_deletion'] = 1
                 return

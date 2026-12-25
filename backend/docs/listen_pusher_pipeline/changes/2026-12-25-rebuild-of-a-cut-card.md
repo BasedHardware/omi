@@ -18,7 +18,8 @@ summary builder now follow the same rule.
   then, the card is not marked failed.
 - The builder and the automatic retry leave the card due while the state cannot be read. They also wait while a delete
   is releasing its claims: for up to 10 minutes after the marker, a line that lies in two cards seems to be in the
-  deleted piece.
+  deleted piece. A backfilled card waits in the same way: it keeps its owed notes, uses no attempt, and its next step
+  comes 10 minutes later.
 - The app prompt test reads only the remaining lines.
 
 A deleted piece also counts when it overlaps a line that runs past the end of the card. Deletion data that was read but

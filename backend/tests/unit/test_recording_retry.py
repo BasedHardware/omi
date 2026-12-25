@@ -7,10 +7,11 @@ from datetime import timedelta
 from pathlib import Path
 from threading import Barrier
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from fastapi import BackgroundTasks
-from google.api_core.exceptions import ServiceUnavailable
+from google.api_core.exceptions import NotFound, ServiceUnavailable
 
 from config import listen_reconnect
 from database import (
@@ -406,7 +407,7 @@ def test_the_pass_makes_no_notes_of_a_card_with_no_line_left(client, builder, mo
 def test_the_pass_waits_while_the_deletion_state_is_unreadable(client, builder):
     retry()
     builder.unreadable = True
-    assert builder.run() == service.NOT_BEGUN
+    assert builder.run() == service.DELETION_WAIT
     assert builder.calls == [] and client.rows[CARD]['v3_process_pending']
 
 
@@ -418,7 +419,7 @@ def test_the_pass_waits_while_a_delete_releases_its_claims(client, builder, monk
     client.rows[ROW]['claims'].append({**own[0], 'conversation_id': 'next', 'end': end})
     marker = (*USER, 'deleted_conversations', 'next')
     client.rows[marker], builder.written[marker] = {}, NOW
-    assert builder.run() == service.NOT_BEGUN
+    assert builder.run() == service.DELETION_WAIT
     assert builder.calls == [] and client.rows[CARD]['v3_process_pending']
     released = deepcopy(client.rows)
     released[ROW]['claims'] = own
@@ -509,3 +510,17 @@ def test_changed_job_cannot_inherit_an_older_item(client):
     before = deepcopy(client.rows)
     assert retry().status_code == 409
     assert client.rows == before
+
+
+def test_a_card_erased_while_the_pass_runs_answers_as_a_deleted_piece_does(client, builder, monkeypatch):
+    retry()
+
+    def erase():
+        cut(client)
+        del client.rows[CARD]
+
+    builder.during = erase
+    monkeypatch.setattr(lifecycle, 'complete', Mock(side_effect=NotFound('synthetic')))
+    with pytest.raises(ProcessingPersistenceFenced):
+        builder.run()
+    assert builder.saved == [] and CARD not in client.rows
