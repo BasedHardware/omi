@@ -286,6 +286,23 @@ actor MemoryAssistantProductionDurability: MemoryAssistantDurabilityRunning {
     }
     return .synced
   }
+
+  /// Sends screen memories whose one create failed. The server derives a memory's id
+  /// from its content, so a create whose answer was lost is not stored twice.
+  /// Recent rows are skipped because their own create may still be running, and the
+  /// pass ends after a few failures so an outage does not cost a request per row.
+  func resendUnsent(_ records: [MemoryRecord], ownerID: String, now: Date = Date()) async {
+    var failures = 0
+    for record in records where record.tagsJson == nil && record.confidence != nil {
+      guard let id = record.id, now.timeIntervalSince(record.createdAt) > 600 else { continue }
+      if let receipt = await operations.createRemoteMemory(.init(unsent: record, ownerID: ownerID)) {
+        _ = await operations.markLocalMemorySynced(id: id, receipt: receipt, ownerID: ownerID)
+      } else {
+        failures += 1
+        if failures == 3 { return }
+      }
+    }
+  }
 }
 
 /// Live SQLite/API implementation. Owner checks stay adjacent to every product
@@ -363,30 +380,6 @@ actor MemoryAssistantLiveDurabilityOperations: MemoryAssistantDurabilityOperatin
     } catch {
       logError("Memory: Failed to update sync status", error: error)
       return false
-    }
-  }
-}
-
-extension MemoryAssistantDurability {
-  /// Sends screen memories whose one create failed. The server derives a memory's id
-  /// from its content, so a create whose answer was lost is not stored twice.
-  /// Recent rows are skipped because their own create may still be running, and the
-  /// pass ends after a few failures so an outage does not cost a request per row.
-  static func resendUnsent(
-    _ records: [MemoryRecord],
-    ownerID: String,
-    now: Date = Date(),
-    operations: any MemoryAssistantDurabilityOperating = MemoryAssistantLiveDurabilityOperations()
-  ) async {
-    var failures = 0
-    for record in records where record.tagsJson == nil && record.confidence != nil {
-      guard let id = record.id, now.timeIntervalSince(record.createdAt) > 600 else { continue }
-      if let receipt = await operations.createRemoteMemory(.init(unsent: record, ownerID: ownerID)) {
-        _ = await operations.markLocalMemorySynced(id: id, receipt: receipt, ownerID: ownerID)
-      } else {
-        failures += 1
-        if failures == 3 { return }
-      }
     }
   }
 }
