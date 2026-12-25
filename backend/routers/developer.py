@@ -36,7 +36,7 @@ import database.folders as folders_db
 import database.conversations as conversations_db
 from database.conversation_markers import ConversationMarkersUnavailable, deleted_ids
 import database.action_items as action_items_db
-from utils.action_item_visibility import visible_action_items
+from utils.action_item_visibility import MARKER_RESERVE_SECONDS, visible_action_items
 import database.goals as goals_db
 import database.users as users_db
 import database.daily_summaries as daily_summaries_db
@@ -928,20 +928,24 @@ def get_action_items(
             # Older cached projections without a source field require an origin read.
             if all(isinstance(row, dict) and 'conversation_id' in row for row in rows):
                 visible = visible_action_items(uid, rows, budget=budget)
-                if len(visible) == len(rows):
+                if not budget.truncated and len(visible) == len(rows):
                     return cached
+                finish_list_budget(response, budget)
                 return visible
-        action_items = action_items_db.get_action_items(
-            uid=uid,
-            conversation_id=conversation_id,
-            completed=completed,
-            start_date=start_date,
-            end_date=end_date,
-            limit=limit,
-            offset=offset,
-            budget=budget,
-            probe_filtered_legacy=external_lists.lever_enabled('OMI_DEV_ACTION_ITEMS_FILTERED_LEGACY_PROBE_ENABLED'),
-        )
+        with budget.reserve_time(MARKER_RESERVE_SECONDS):
+            action_items = action_items_db.get_action_items(
+                uid=uid,
+                conversation_id=conversation_id,
+                completed=completed,
+                start_date=start_date,
+                end_date=end_date,
+                limit=limit,
+                offset=offset,
+                budget=budget,
+                probe_filtered_legacy=external_lists.lever_enabled(
+                    'OMI_DEV_ACTION_ITEMS_FILTERED_LEGACY_PROBE_ENABLED'
+                ),
+            )
         action_items = visible_action_items(uid, action_items, budget=budget)
 
     valid_action_items = external_lists.validate_developer_action_items(action_items, ActionItemResponse, uid, logger)
