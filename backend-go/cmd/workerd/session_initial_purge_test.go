@@ -358,6 +358,42 @@ func TestExternalInitializePolicyRefusal(t *testing.T) {
 	}
 }
 
+// A phone deletes its file once its upload reads completed, so text that cloud sync off
+// erased before it reached a conversation must read failed.
+func TestUploadStatusAfterCloudSyncOff(t *testing.T) {
+	for name, want := range map[string]string{"published": "completed", "unpublished": "failed"} {
+		t.Run(name, func(t *testing.T) {
+			f, wire := closedUpload(t, true)
+			if code := f.post(f.uid, wire); code != http.StatusOK {
+				t.Fatalf("admit: %d", code)
+			}
+			f.settle()
+			if name == "published" {
+				for range 2 {
+					if err := f.publishExternal(f.runtime.writer); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			notice := sessionprivacy.Notice{UID: f.uid, Revision: time.Unix(1234, 0), Refused: true, PurgeStaging: true}
+			if err := f.privacy.Apply(t.Context(), notice); err != nil {
+				t.Fatal(err)
+			}
+			var handle string
+			if err := f.pool.QueryRow(t.Context(), "SELECT upload_ids[1] FROM session_chunks").Scan(&handle); err != nil {
+				t.Fatal(err)
+			}
+			f.scope(func(a queue.Admitting) error {
+				got, err := f.store.Status(t.Context(), a, handle)
+				if err != nil || got.Status != want {
+					t.Errorf("status = %+v, %v; want %s", got, err, want)
+				}
+				return nil
+			})
+		})
+	}
+}
+
 func TestNamedStandaloneReplayAfterLostReply(t *testing.T) {
 	f, first := closedUpload(t, true)
 	second := first

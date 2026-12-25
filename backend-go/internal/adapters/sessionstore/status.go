@@ -39,12 +39,16 @@ type UploadResult struct {
 // every chunk of the owner by uid. queue_tenants.uid has the database
 // collation while session_chunks.uid has "C": compare it with the parameter
 // so queue_tenants_pkey stays usable.
+//
+// Text withheld by a privacy refusal leaves its result revision behind, unlike silence.
+// Unless a flush had already published it, that chunk failed: the phone must keep its file.
 const statusSQL = `WITH c AS MATERIALIZED (SELECT uid,session_id,chunk_key,state,route,kind,result,metadata,result_revision,
 			upload_details,ready_at,allowance_deadline,settled_at,authorized_at,object_uri,
 			staging_purge_at,staging_purge_if_refused_at,speech_seconds FROM session_chunks WHERE upload_ids @> ARRAY[$2::text])
 		SELECT CASE WHEN c.state='complete' AND c.metadata ? 'phone_retry'
 		 AND (c.metadata ? 'phone_retry_blocked' OR c.result IS NULL OR COALESCE(c.result_revision,0)<=0 OR s.session_id IS NULL)
-		 THEN 'failed' ELSE c.state END,
+		 THEN 'failed'
+		WHEN c.state='complete' AND c.result IS NULL AND c.result_revision>s.flushed THEN 'failed' ELSE c.state END,
 		COALESCE(s.deleted_at IS NOT NULL,false),COALESCE(s.revision>s.flushed,false),
 		c.result IS NOT NULL,COALESCE(c.metadata->'speech_detected_no_text'='true'::jsonb,false),COALESCE(s.conversation_id,''),
 		COALESCE(NOT s.live AND s.session_id='bss_'||c.chunk_key,false),
