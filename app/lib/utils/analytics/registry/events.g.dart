@@ -4682,32 +4682,6 @@ final class AccountCheckErrorShown extends RegisteredEvent {
   Map<String, Object> get properties => {"reason": reason.wireName};
 }
 
-enum AppOpenedWithoutAccountAnswerAccountState {
-  answered("answered"),
-  missing("missing");
-  const AppOpenedWithoutAccountAnswerAccountState(this.wireName);
-  final String wireName;
-}
-
-enum AppOpenedWithoutAccountAnswerDeletion {
-  answered("answered"),
-  offline("offline"),
-  slow("slow"),
-  error("error");
-  const AppOpenedWithoutAccountAnswerDeletion(this.wireName);
-  final String wireName;
-}
-
-final class AppOpenedWithoutAccountAnswer extends RegisteredEvent {
-  const AppOpenedWithoutAccountAnswer({required this.accountState, required this.deletion});
-  final AppOpenedWithoutAccountAnswerAccountState accountState;
-  final AppOpenedWithoutAccountAnswerDeletion deletion;
-  @override
-  String get wireName => "App Opened Without Account Answer";
-  @override
-  Map<String, Object> get properties => {"account_state": accountState.wireName, "deletion": deletion.wireName};
-}
-
 enum BatteryReadingHiddenReason {
   chargingLow("charging_low"),
   firstPairing("first_pairing"),

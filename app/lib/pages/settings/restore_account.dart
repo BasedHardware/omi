@@ -167,7 +167,7 @@ class AccountDeletionGate extends StatefulWidget {
   final VoidCallback onRestored;
 
   /// Called when a check lets the account in without a restart ([onRestored] restarts on its own).
-  final void Function(AccountDeletionStatus)? onAdmitted;
+  final VoidCallback? onAdmitted;
 
   /// Called once per check whose failure was drawn as the error page.
   final void Function(ApiProblemKind)? onErrorShown;
@@ -201,7 +201,7 @@ class _AccountDeletionGateState extends State<AccountDeletionGate> {
       switch (result) {
         case ApiSuccess<AccountDeletionStatus>(:final data):
           _answered = true;
-          if (admits && !data.pendingDeletion) widget.onAdmitted?.call(data);
+          if (admits && !data.pendingDeletion) widget.onAdmitted?.call();
         case ApiFailure<AccountDeletionStatus>(:final problem):
           // Counted once drawn: a newer answer that is already here replaces it within the same frame.
           WidgetsBinding.instance.addPostFrameCallback((_) {

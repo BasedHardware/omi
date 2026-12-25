@@ -930,15 +930,6 @@
     "2uESmZwV"
    ]
   },
-  "App Opened Without Account Answer": {
-   "est_events_per_day": 100,
-   "identified": true,
-   "purpose": "product",
-   "reader": [
-    "contracts/analytics/consumers/app-opened-without-account-answer.sql"
-   ],
-   "note": "Mobile: the app opened for a known account before the server answered a question about it, by question and reason. Default 2% sample; readers weight by omi_sample_pct. Pre-launch upper estimate; replace with a 7-day count once a release carries it."
-  },
   "App Purchase Completed": {
    "est_events_per_day": 0,
    "identified": true,

@@ -7426,38 +7426,6 @@
       "correlation": null
     },
     {
-      "id": "appOpenedWithoutAccountAnswer",
-      "wire_name": "App Opened Without Account Answer",
-      "status": "active",
-      "replaced_by": null,
-      "phase": "point",
-      "intent": null,
-      "properties": {
-        "accountState": {
-          "type": "enum",
-          "wire_name": "account_state",
-          "values": [
-            "answered",
-            "missing"
-          ]
-        },
-        "deletion": {
-          "type": "enum",
-          "wire_name": "deletion",
-          "values": [
-            "answered",
-            "offline",
-            "slow",
-            "error"
-          ]
-        }
-      },
-      "consumers": [
-        "app-opened-without-account-answer"
-      ],
-      "correlation": null
-    },
-    {
       "id": "batteryReadingHidden",
       "wire_name": "Battery Reading Hidden",
       "status": "active",

@@ -5,8 +5,6 @@ import 'package:flutter/material.dart';
 
 import 'package:provider/provider.dart';
 
-import 'package:omi/backend/http/api/account_deletion.dart';
-import 'package:omi/backend/http/api_fallback.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/pages/home/page.dart';
@@ -39,7 +37,6 @@ class MobileApp extends StatefulWidget {
 
 class _MobileAppState extends State<MobileApp> {
   int _lastPresentedSessionExpiration = 0;
-  AccountDeletionStatus? _admitted;
 
   void _presentSessionExpiration(int generation, AuthSessionExpirationReason? reason) {
     if (generation <= _lastPresentedSessionExpiration) return;
@@ -57,26 +54,6 @@ class _MobileAppState extends State<MobileApp> {
     });
   }
 
-  /// Called when the app itself is built: reports, once per admission, which question about the account the
-  /// server has not answered yet.
-  void _reportMissingAnswers() {
-    final deletion = _admitted;
-    _admitted = null;
-    final stateMissing = AccountCutoverRuntime.instance.admittedWithoutAnswer;
-    if (deletion == null || (deletion.answered && !stateMissing)) return;
-    const TypedEvents().emit(AppOpenedWithoutAccountAnswer(
-      accountState: stateMissing
-          ? AppOpenedWithoutAccountAnswerAccountState.missing
-          : AppOpenedWithoutAccountAnswerAccountState.answered,
-      deletion: switch (deletion.unanswered) {
-        null => AppOpenedWithoutAccountAnswerDeletion.answered,
-        ApiFallbackReason.offline => AppOpenedWithoutAccountAnswerDeletion.offline,
-        ApiFallbackReason.timeout => AppOpenedWithoutAccountAnswerDeletion.slow,
-        _ => AppOpenedWithoutAccountAnswerDeletion.error,
-      },
-    ));
-  }
-
   @override
   Widget build(BuildContext context) {
     return Consumer<AuthenticationProvider>(
@@ -92,10 +69,7 @@ class _MobileAppState extends State<MobileApp> {
           return AccountDeletionGate(
             key: ValueKey(authProvider.user?.uid ?? SharedPreferencesUtil().uid),
             check: authProvider.checkAccountDeletion,
-            onAdmitted: (status) {
-              _admitted = status;
-              widget.onAdmitted?.call();
-            },
+            onAdmitted: widget.onAdmitted,
             onErrorShown: (kind) => const TypedEvents().emit(AccountCheckErrorShown(
               reason: switch (kind) {
                 ApiProblemKind.transport => AccountCheckErrorShownReason.network,
@@ -112,7 +86,6 @@ class _MobileAppState extends State<MobileApp> {
             },
             productBuilder: (context) => AccountCutoverBlockingGate(
               productBuilder: (context) {
-                _reportMissingAnswers();
                 // Returning users who haven't yet given consent under the new
                 // model must see the consent screen before any AI processing
                 // begins, even if the server says they completed onboarding

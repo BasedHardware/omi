@@ -45,11 +45,9 @@ import 'package:omi/services/capture/local_segment_store.dart';
 import 'package:omi/services/notifications.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/startup_auth.dart';
-import 'package:omi/utils/analytics/analytics_manager.dart';
 
 import '../../integration_test/journeys/support/hermetic_boot.dart';
 import '../helpers/known_account_auth.dart';
-import '../support/recording_analytics.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -84,19 +82,13 @@ void main() {
   final allows = AccountCutoverControlClient(
       fetch: () async => AccountCutoverFetchResult.success(AccountCutoverControl.legacyDefault()));
 
-  // The report names the questions that had no answer, and there is none when both had one.
-  for (final (name, answer, control, reported)
-      in <(String, Future<http.Response> Function(), AccountCutoverControlClient, Map<String, String>?)>[
-    ('says nothing', serverSaysNothing, silent, {'account_state': 'missing', 'deletion': 'slow'}),
-    ('is too busy', () async => http.Response('', 503), silent, {'account_state': 'missing', 'deletion': 'error'}),
-    ('answers', () async => http.Response('{"pending_deletion": false}', 200), allows, null),
+  for (final (name, answer, control) in <(String, Future<http.Response> Function(), AccountCutoverControlClient)>[
+    ('says nothing', serverSaysNothing, silent),
+    ('is too busy', () async => http.Response('', 503), silent),
+    ('answers', () async => http.Response('{"pending_deletion": false}', 200), allows),
   ]) {
     testWidgets('a start while the server $name opens Home: no setup, no sign-in, no paywall', (tester) async {
       await boot(tester);
-      final analytics = RecordingAnalytics();
-      AnalyticsManager.resetForTesting();
-      AnalyticsManager.configure(analytics.adapter);
-      addTearDown(AnalyticsManager.resetForTesting);
       final uid = SharedPreferencesUtil().uid;
       unawaited(
           AccountCutoverRuntime.instance.bindAuthenticatedOwner(uid, client: control, waitAtMost: startupAuthTimeout));
@@ -123,15 +115,6 @@ void main() {
       expect(SharedPreferencesUtil().onboardingCompleted, isTrue);
 
       await tester.pumpWidget(const SizedBox.shrink());
-      await tester.runAsync(() async {
-        await AnalyticsManager.init();
-        await AnalyticsManager.flushPending(force: true);
-      });
-      if (reported == null) {
-        expect(analytics.names, isNot(contains('App Opened Without Account Answer')));
-      } else {
-        analytics.expectSingle('App Opened Without Account Answer', reported);
-      }
       // Home keeps asking for a push token until the session ends.
       AuthService.installLocalHarnessTokenGateway(ScriptableGateway(user: null));
       await NotificationService.instance.register();
