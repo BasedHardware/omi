@@ -240,27 +240,4 @@ actor GoalStorage {
 
     log("GoalStorage: Soft deleted goal (backendId: \(backendId))")
   }
-
-  /// Mark a goal as completed by backendId
-  func markCompleted(backendId: String) async throws {
-    let db = try await ensureInitialized()
-
-    try await db.write { database in
-      guard
-        var record =
-          try GoalRecord
-          .filter(Column("backendId") == backendId)
-          .fetchOne(database)
-      else {
-        throw GoalStorageError.recordNotFound
-      }
-
-      record.isActive = false
-      record.completedAt = Date()
-      record.updatedAt = Date()
-      try record.update(database)
-    }
-
-    log("GoalStorage: Marked goal completed (backendId: \(backendId))")
-  }
 }

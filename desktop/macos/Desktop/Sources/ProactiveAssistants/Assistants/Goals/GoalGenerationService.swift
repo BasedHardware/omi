@@ -38,8 +38,9 @@ class GoalGenerationService {
 
   // MARK: - Stale Goal Removal
 
-  /// Complete (deactivate) AI-generated goals that haven't had any progress update in 3+ days.
-  /// User-created goals are never auto-removed.
+  /// Remove AI-generated goals nobody made progress on in 3+ days. An untouched goal was not
+  /// achieved, so it is removed rather than completed.
+  /// User-created goals and goals with progress are never auto-removed.
   private func removeStaleGoals(ownerID: String) async {
     guard RuntimeOwnerIdentity.currentOwnerId() == ownerID else { return }
     do {
@@ -47,22 +48,27 @@ class GoalGenerationService {
       guard RuntimeOwnerIdentity.currentOwnerId() == ownerID else { return }
       let now = Date()
 
-      for goal in goals where goal.isActive && Self.isAIGeneratedSource(goal.source) {
+      for goal in goals where Self.isUntouchedAIGoal(goal) {
         let daysSinceUpdate = now.timeIntervalSince(goal.updatedAt)
         if daysSinceUpdate >= staleGoalDays {
           log(
-            "GoalGenerationService: Completing stale AI goal '\(goal.title)' — no update for \(Int(daysSinceUpdate / 86400)) days"
+            "GoalGenerationService: Removing stale AI goal '\(goal.title)' — no update for \(Int(daysSinceUpdate / 86400)) days"
           )
-          _ = try await APIClient.shared.completeGoal(id: goal.id)
+          // The server keeps the goal and its links, marked as abandoned.
+          try await APIClient.shared.deleteGoal(id: goal.id)
           guard RuntimeOwnerIdentity.currentOwnerId() == ownerID else { return }
-          try? await GoalStorage.shared.markCompleted(backendId: goal.id)
+          try? await GoalStorage.shared.softDelete(backendId: goal.id)
           guard RuntimeOwnerIdentity.currentOwnerId() == ownerID else { return }
           NotificationCenter.default.post(name: .goalAutoCreated, object: nil)
         }
       }
     } catch {
-      log("GoalGenerationService: Failed to check/complete stale goals: \(error.localizedDescription)")
+      log("GoalGenerationService: Failed to check/remove stale goals: \(error.localizedDescription)")
     }
+  }
+
+  static func isUntouchedAIGoal(_ goal: Goal) -> Bool {
+    goal.isActive && isAIGeneratedSource(goal.source) && goal.currentValue <= goal.minValue
   }
 
   /// Match the canonical source while retaining compatibility with goals returned by older servers.
