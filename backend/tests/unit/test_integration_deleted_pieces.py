@@ -82,7 +82,6 @@ def _cut(store, cid='card', **fields):
 def app(store, monkeypatch):
     actions = [{'action': 'read_conversations'}]
     monkeypatch.setattr(integration.apps_utils, 'get_api_key_by_hash_db', lambda app_id, key: {'id': app_id})
-    monkeypatch.setattr(integration.apps_utils, 'get_app_cache_by_id', lambda app_id: None)
     for module in (integration.apps_db, integration.apps_utils):
         monkeypatch.setattr(
             module,
