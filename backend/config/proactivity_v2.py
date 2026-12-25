@@ -12,6 +12,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from config.plan_catalog_generated import PAID_PLAN_IDS, PROACTIVITY_V2_BUDGET, PlanType
+from config.subscription_promo import PROMO_FIELD, effective_promo_subscription_payload
 
 
 class ProactivityDenied(Exception):
@@ -88,6 +89,7 @@ def active_plan(user: dict[str, Any], now: datetime) -> str:
     subscription = user.get('subscription', {})
     if not isinstance(subscription, dict):
         raise ProactivityDenied('unknown_plan')
+    subscription = effective_promo_subscription_payload(subscription, user.get(PROMO_FIELD), now=now)
     raw_plan = subscription.get('plan', 'basic')
     plan = PlanType('basic' if raw_plan == 'free' else raw_plan).value
     if plan == 'basic':

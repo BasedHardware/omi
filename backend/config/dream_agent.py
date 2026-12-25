@@ -11,6 +11,7 @@ from config.rollout_cohorts import in_rollout_cohort, rollout_cohort_members, Ro
 from dataclasses import dataclass
 from datetime import timedelta
 from config.plan_catalog import PAID_PLAN_IDS
+from config.subscription_promo import PROMO_FIELD, effective_promo_subscription_payload
 
 from utils.agent_capabilities.registry import AUTO, KINDS
 
@@ -129,6 +130,12 @@ def may_be_eligible(uid):
     )
 
 
+def plan_in_effect(user):
+    """The stored plan, or a current prepaid grant when the stored plan gives no paid access."""
+    subscription = effective_promo_subscription_payload(user.get('subscription') or {}, user.get(PROMO_FIELD))
+    return subscription.get('plan', user.get('plan', ''))
+
+
 def eligible(uid, user):
     if not may_be_eligible(uid) or user.get('dream_canary') or user.get('deleted') or user.get('deletion_requested_at'):
         return False
@@ -138,13 +145,7 @@ def eligible(uid, user):
         or (policy == 'allowlist' and _allowlisted(uid))
         or (
             policy == 'paid'
-            and (
-                uid in allowlist_uids()
-                or (
-                    in_paid_ramp(uid)
-                    and (user.get('subscription') or {}).get('plan', user.get('plan', '')) in PAID_PLAN_IDS
-                )
-            )
+            and (uid in allowlist_uids() or (in_paid_ramp(uid) and plan_in_effect(user) in PAID_PLAN_IDS))
         )
     )
 
