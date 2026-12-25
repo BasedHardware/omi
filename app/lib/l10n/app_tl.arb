@@ -12094,6 +12094,7 @@
     "monthlyMoveTitle": "Nasa buwanang plan ka na ngayon",
     "monthlyMoveMessage": "Noong {date}, siningil ang {price} at nagre-renew ito buwan-buwan. Mag-cancel sa {settings}. Para sa refund, sumulat sa {email}.",
     "trialChargeDeclinedMessage": "Hindi nagsimula ang iyong Omi plan. I-update ang iyong card para i-on ito.",
+    "paymentDeclinedKeepPlanMessage": "I-update ang card para mapanatili ang {plan}",
     "paymentDeclinedMessage": "I-update ang card para maibalik ang {plan}",
     "hasLinkedTasksLabel": "May mga naka-link na gawain",
     "hasTasksFilter": "May mga gawain",

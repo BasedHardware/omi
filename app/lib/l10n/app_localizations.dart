@@ -26967,6 +26967,12 @@ abstract class AppLocalizations {
   /// **'Your Omi plan did not start. Update your card to turn it on.'**
   String get trialChargeDeclinedMessage;
 
+  /// Home row under 'Your card was declined' while the user still has access. It refers to the card. The plan is a product name such as Omi Pro.
+  ///
+  /// In en, this message translates to:
+  /// **'Update it to keep {plan}'**
+  String paymentDeclinedKeepPlanMessage(String plan);
+
   /// Home row line under 'Your card was declined'. it = the card; plan = a product name such as Omi Pro
   ///
   /// In en, this message translates to:

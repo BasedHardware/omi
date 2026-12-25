@@ -12094,6 +12094,7 @@
     "monthlyMoveTitle": "Цяпер у вас месячны тарыф",
     "monthlyMoveMessage": "{date} спісана {price}, падпіска працягваецца штомесяц. Скасаваць можна ў {settings}. Каб вярнуць грошы, напішыце на {email}.",
     "trialChargeDeclinedMessage": "Ваш план Omi не пачаўся. Абнавіце картку, каб уключыць яго.",
+    "paymentDeclinedKeepPlanMessage": "Абнавіце картку, каб захаваць {plan}",
     "paymentDeclinedMessage": "Абнавіце картку, каб вярнуць {plan}",
     "hasLinkedTasksLabel": "Ёсць звязаныя задачы",
     "hasTasksFilter": "З задачамі",

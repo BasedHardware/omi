@@ -4655,6 +4655,7 @@
     "monthlyMoveTitle": "Artık aylık plandasınız",
     "monthlyMoveMessage": "{date} tarihinde {price} tahsil edildi ve plan her ay yenilenir. {settings} bölümünden iptal edin. İade için {email} adresine yazın.",
     "trialChargeDeclinedMessage": "Omi planınız başlamadı. Açmak için kartınızı güncelleyin.",
+    "paymentDeclinedKeepPlanMessage": "{plan} planınızı korumak için kartınızı güncelleyin",
     "paymentDeclinedMessage": "{plan} planınızı geri almak için kartınızı güncelleyin",
     "hasLinkedTasksLabel": "Bağlı görevleri var",
     "hasTasksFilter": "Görev içerenler",

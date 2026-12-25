@@ -4655,6 +4655,7 @@
     "monthlyMoveTitle": "Agora você está no plano mensal",
     "monthlyMoveMessage": "Em {date}, {price} foram cobrados e o plano é renovado todo mês. Cancele em {settings}. Para pedir reembolso, escreva para {email}.",
     "trialChargeDeclinedMessage": "Seu plano Omi não começou. Atualize o cartão para ativá-lo.",
+    "paymentDeclinedKeepPlanMessage": "Atualize o cartão para manter {plan}",
     "paymentDeclinedMessage": "Atualize o cartão para recuperar {plan}",
     "hasLinkedTasksLabel": "Tem tarefas vinculadas",
     "hasTasksFilter": "Com tarefas",

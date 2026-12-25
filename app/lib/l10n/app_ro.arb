@@ -4620,6 +4620,7 @@
     "monthlyMoveTitle": "Acum ai planul lunar",
     "monthlyMoveMessage": "Pe {date} s-au debitat {price}, iar planul se reînnoiește lunar. Anulează din {settings}. Pentru o rambursare, scrie la {email}.",
     "trialChargeDeclinedMessage": "Planul dvs. Omi nu a început. Actualizați cardul pentru a-l activa.",
+    "paymentDeclinedKeepPlanMessage": "Actualizați cardul pentru a păstra {plan}",
     "paymentDeclinedMessage": "Actualizați cardul pentru a recupera {plan}",
     "hasLinkedTasksLabel": "Are sarcini asociate",
     "hasTasksFilter": "Cu sarcini",

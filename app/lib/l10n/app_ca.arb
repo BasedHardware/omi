@@ -4620,6 +4620,7 @@
     "monthlyMoveTitle": "Ara tens el pla mensual",
     "monthlyMoveMessage": "El {date} es van cobrar {price} i el pla es renova cada mes. Cancel·la a {settings}. Per demanar un reemborsament, escriu a {email}.",
     "trialChargeDeclinedMessage": "El teu pla d'Omi no ha començat. Actualitza la targeta per activar-lo.",
+    "paymentDeclinedKeepPlanMessage": "Actualitza-la per conservar {plan}",
     "paymentDeclinedMessage": "Actualitza-la per recuperar {plan}",
     "hasLinkedTasksLabel": "Té tasques vinculades",
     "hasTasksFilter": "Amb tasques",

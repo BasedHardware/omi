@@ -15282,6 +15282,11 @@ class AppLocalizationsEt extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'Sinu Omi pakett ei alanud. Uuenda oma kaarti, et see sisse lülitada.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'Uuenda kaarti, et säilitada $plan';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Uuenda kaarti, et $plan tagasi saada';
   }

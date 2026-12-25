@@ -15346,6 +15346,11 @@ class AppLocalizationsTe extends AppLocalizations {
       'మీ Omi ప్లాన్ ప్రారంభం కాలేదు. దాన్ని ఆన్ చేయడానికి మీ కార్డ్‌ను అప్‌డేట్ చేయండి.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return '$plan కొనసాగించడానికి కార్డును అప్‌డేట్ చేయండి';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return '$plan తిరిగి పొందడానికి కార్డును అప్‌డేట్ చేయండి';
   }

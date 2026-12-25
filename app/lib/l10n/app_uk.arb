@@ -4620,6 +4620,7 @@
     "monthlyMoveTitle": "Тепер у вас місячний тариф",
     "monthlyMoveMessage": "{date} списано {price}, підписка продовжується щомісяця. Скасувати можна в розділі {settings}. Щоб повернути гроші, напишіть на {email}.",
     "trialChargeDeclinedMessage": "Ваш план Omi не розпочався. Оновіть картку, щоб увімкнути його.",
+    "paymentDeclinedKeepPlanMessage": "Оновіть картку, щоб зберегти {plan}",
     "paymentDeclinedMessage": "Оновіть картку, щоб повернути {plan}",
     "hasLinkedTasksLabel": "Є пов’язані завдання",
     "hasTasksFilter": "Із завданнями",

@@ -4620,6 +4620,7 @@
     "monthlyMoveTitle": "月額プランに切り替わりました",
     "monthlyMoveMessage": "{date}に{price}を請求しました。毎月更新されます。キャンセルは{settings}から行えます。返金をご希望の場合は{email}までご連絡ください。",
     "trialChargeDeclinedMessage": "Omiのプランは開始されませんでした。カードを更新すると有効になります。",
+    "paymentDeclinedKeepPlanMessage": "{plan}を継続するにはカードを更新してください",
     "paymentDeclinedMessage": "{plan}を再開するにはカードを更新してください",
     "hasLinkedTasksLabel": "関連するタスクあり",
     "hasTasksFilter": "タスクあり",

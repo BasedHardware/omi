@@ -4655,6 +4655,7 @@
     "monthlyMoveTitle": "Теперь у вас месячный тариф",
     "monthlyMoveMessage": "{date} списано {price}, подписка продлевается ежемесячно. Отменить можно в разделе {settings}. Чтобы вернуть деньги, напишите на {email}.",
     "trialChargeDeclinedMessage": "Ваш план Omi не начался. Обновите карту, чтобы включить его.",
+    "paymentDeclinedKeepPlanMessage": "Обновите карту, чтобы сохранить {plan}",
     "paymentDeclinedMessage": "Обновите карту, чтобы вернуть {plan}",
     "hasLinkedTasksLabel": "Есть связанные задачи",
     "hasTasksFilter": "С задачами",

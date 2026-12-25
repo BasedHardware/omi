@@ -4620,6 +4620,7 @@
     "monthlyMoveTitle": "Вече сте на месечния план",
     "monthlyMoveMessage": "На {date} бяха таксувани {price} и планът се подновява всеки месец. Откажете от {settings}. За възстановяване на сумата пишете на {email}.",
     "trialChargeDeclinedMessage": "Вашият план Omi не стартира. Обновете картата си, за да го включите.",
+    "paymentDeclinedKeepPlanMessage": "Обновете картата, за да запазите {plan}",
     "paymentDeclinedMessage": "Обновете картата, за да възстановите {plan}",
     "hasLinkedTasksLabel": "Има свързани задачи",
     "hasTasksFilter": "Със задачи",

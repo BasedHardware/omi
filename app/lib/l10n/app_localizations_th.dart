@@ -15215,6 +15215,11 @@ class AppLocalizationsTh extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'แพ็กเกจ Omi ของคุณยังไม่เริ่ม อัปเดตบัตรเพื่อเปิดใช้งาน';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'อัปเดตบัตรเพื่อใช้ $plan ต่อไป';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'อัปเดตบัตรเพื่อกลับมาใช้ $plan';
   }

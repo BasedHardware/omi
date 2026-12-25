@@ -4620,6 +4620,7 @@
     "monthlyMoveTitle": "您现已转为月付套餐",
     "monthlyMoveMessage": "已于 {date} 扣款 {price}，套餐按月续订。可在 {settings} 中取消。如需退款，请发邮件至 {email}。",
     "trialChargeDeclinedMessage": "您的 Omi 方案未能开始。更新银行卡即可开启。",
+    "paymentDeclinedKeepPlanMessage": "更新银行卡以继续使用 {plan}",
     "paymentDeclinedMessage": "更新银行卡以恢复使用 {plan}",
     "hasLinkedTasksLabel": "包含关联任务",
     "hasTasksFilter": "有任务",

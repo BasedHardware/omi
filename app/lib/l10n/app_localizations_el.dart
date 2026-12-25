@@ -15387,6 +15387,11 @@ class AppLocalizationsEl extends AppLocalizations {
       'Το πρόγραμμα Omi δεν ξεκίνησε. Ενημερώστε την κάρτα σας για να το ενεργοποιήσετε.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'Ενημερώστε την κάρτα για να διατηρήσετε το $plan';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Ενημερώστε την κάρτα για να αποκτήσετε ξανά το $plan';
   }

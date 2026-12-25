@@ -12094,6 +12094,7 @@
     "monthlyMoveTitle": "עברת לתוכנית החודשית",
     "monthlyMoveMessage": "ב-{date} חויבו {price} והתוכנית מתחדשת מדי חודש. אפשר לבטל ב-{settings}. לקבלת החזר, כתוב אל {email}.",
     "trialChargeDeclinedMessage": "התוכנית שלך ב-Omi לא התחילה. עדכן את הכרטיס כדי להפעיל אותה.",
+    "paymentDeclinedKeepPlanMessage": "עדכנו את הכרטיס כדי להמשיך ליהנות מ־{plan}",
     "paymentDeclinedMessage": "עדכנו את הכרטיס כדי לקבל שוב את {plan}",
     "hasLinkedTasksLabel": "כולל משימות מקושרות",
     "hasTasksFilter": "עם משימות",

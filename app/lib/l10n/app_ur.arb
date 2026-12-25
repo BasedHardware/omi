@@ -12094,6 +12094,7 @@
     "monthlyMoveTitle": "اب آپ ماہانہ پلان پر ہیں",
     "monthlyMoveMessage": "{date} کو {price} چارج کیے گئے اور یہ ہر ماہ تجدید ہوتا ہے۔ {settings} میں منسوخ کریں۔ رقم کی واپسی کے لیے {email} پر لکھیں۔",
     "trialChargeDeclinedMessage": "آپ کا Omi پلان شروع نہیں ہوا۔ اسے آن کرنے کے لیے اپنا کارڈ اپ ڈیٹ کریں۔",
+    "paymentDeclinedKeepPlanMessage": "{plan} جاری رکھنے کے لیے کارڈ اپ ڈیٹ کریں",
     "paymentDeclinedMessage": "{plan} واپس حاصل کرنے کے لیے کارڈ اپ ڈیٹ کریں",
     "hasLinkedTasksLabel": "منسلک کام موجود ہیں",
     "hasTasksFilter": "کام والے",

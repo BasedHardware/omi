@@ -12094,6 +12094,7 @@
     "monthlyMoveTitle": "Сега сте на месечниот план",
     "monthlyMoveMessage": "На {date} беа наплатени {price} и планот се обновува месечно. Откажете во {settings}. За враќање на парите, пишете на {email}.",
     "trialChargeDeclinedMessage": "Вашиот Omi план не започна. Ажурирајте ја картичката за да го вклучите.",
+    "paymentDeclinedKeepPlanMessage": "Ажурирајте ја картичката за да го задржите {plan}",
     "paymentDeclinedMessage": "Ажурирајте ја картичката за да го вратите {plan}",
     "hasLinkedTasksLabel": "Има поврзани задачи",
     "hasTasksFilter": "Со задачи",
