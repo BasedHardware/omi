@@ -96,6 +96,17 @@ it('does not send a request started while signed out as the next account', async
   expect(sent).toEqual(['undefined'])
 })
 
+it('still says why when the refresh finds the session dead and signs it out', async () => {
+  statuses = [401]
+  h.refresh.mockImplementation(async () => {
+    h.auth.currentUser = null
+    return { status: 'dead' }
+  })
+  await expect(omiApi.get('/v3/memories')).rejects.toBeDefined()
+  expect(h.reauth).toHaveBeenCalledTimes(1)
+  expect(sent).toHaveLength(1)
+})
+
 it('waits for the saved session at launch', async () => {
   statuses = [200]
   h.auth.currentUser = null

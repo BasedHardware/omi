@@ -83,6 +83,7 @@ export function registerCodingAgentHandlers(): void {
   )
 
   ipcMain.handle('codingAgent:signOut', (): CodingAgentAuthStatus => {
+    authFlow?.cancel() // a sign-in left open in the browser must not finish later
     removeClaudeCredentials()
     return claudeAuthStatus()
   })
@@ -104,11 +105,13 @@ export function registerCodingAgentHandlers(): void {
 // browser tab or spinning up a second callback server — mirrors macOS's
 // idempotent startAuthFlow / one-launch latch.
 let activeAuth: Promise<CodingAgentStartAuthResult> | null = null
+let authFlow: ClaudeOAuthFlowHandle | null = null
 
 async function startClaudeAuth(): Promise<CodingAgentStartAuthResult> {
   if (activeAuth) return activeAuth
   activeAuth = runClaudeAuthOnce().finally(() => {
     activeAuth = null
+    authFlow = null
   })
   return activeAuth
 }
@@ -117,7 +120,7 @@ async function runClaudeAuthOnce(): Promise<CodingAgentStartAuthResult> {
   const log = (message: string): void => console.log(`[codingAgent] ${message}`)
   let flow: ClaudeOAuthFlowHandle | null = null
   try {
-    flow = await startClaudeOAuthFlow(log)
+    flow = authFlow = await startClaudeOAuthFlow(log)
     // Validate before opening: never hand the browser a URL that isn't the
     // exact claude.ai PKCE loopback authorize request we built.
     const validated = validateClaudeOAuthUrl(flow.authUrl)

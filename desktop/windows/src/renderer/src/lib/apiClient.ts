@@ -79,7 +79,9 @@ export async function responseErrorHandler(
     const preserving = config.__sessionPreserving === true
     if (!config.__reauthTried) {
       const outcome = await refreshIdToken()
-      if (!(await maySend(config))) return refuse()
+      // Firebase signs a dead session out itself. The person is still told why.
+      const ended = outcome.status === 'dead' && !auth.currentUser && !config.__canSend
+      if (!ended && !(await maySend(config))) return refuse()
       if (outcome.status === 'ok') {
         config.__reauthTried = true // consumed our one retry
         config.headers.Authorization = `Bearer ${outcome.token}`
