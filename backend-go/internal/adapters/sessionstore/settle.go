@@ -40,9 +40,9 @@ const replayReceiptSQL = `SELECT uid,chunk_key,reservation,result,speech_seconds
 // ReplayVendorReceipt settles one saved reply without another grant or upload.
 // An empty route limits the expiry sweep to abandoned reservations.
 func (s *Store) ReplayVendorReceipt(ctx context.Context, route session.Route) (bool, error) {
-	var changed, metered bool
+	var changed bool
 	var actual session.Route
-	var uid string
+	var uid, charged string
 	var key session.IdempotencyKey
 	var audio settledAudio
 	var result session.Result
@@ -57,7 +57,7 @@ func (s *Store) ReplayVendorReceipt(ctx context.Context, route session.Route) (b
 			return err
 		}
 		var handles []string
-		changed, err = settle(ctx, tx, uid, key, token, result, &handles, &actual, &metered, &audio)
+		changed, err = settle(ctx, tx, uid, key, token, result, &handles, &actual, &charged, &audio)
 		if err != nil || !changed || s.KeepStagedAudio {
 			return err
 		}
@@ -67,8 +67,8 @@ func (s *Store) ReplayVendorReceipt(ctx context.Context, route session.Route) (b
 			WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND object_uri IS NOT NULL`, uid, key, token)
 		return err
 	})
-	if changed && err == nil && metered {
-		s.releaseSettled(ctx, uid)
+	if changed && err == nil && charged != "" {
+		s.releaseReplayed(ctx, uid, charged)
 	}
 	if changed && err == nil && s.observeRoute != nil {
 		s.observeRoute(actual, "settled")
@@ -121,18 +121,19 @@ func (s *Store) Settle(ctx context.Context, a queue.Admitting, key session.Idemp
 		(result.SpeechSeconds > 0 && result.Payload == nil) || (result.Payload != nil && !json.Valid(result.Payload)) {
 		return false, session.ErrInvalid
 	}
-	var changed, metered bool
+	var changed bool
+	var charged string
 	var route session.Route
 	var audio settledAudio
 	uid := a.Tenant()
 	var handles []string
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		updated, err := settle(ctx, tx, uid, key, token, result, &handles, &route, &metered, &audio)
+		updated, err := settle(ctx, tx, uid, key, token, result, &handles, &route, &charged, &audio)
 		changed = updated
 		return err
 	})
-	if changed && err == nil && metered {
-		s.releaseSettled(ctx, uid)
+	if changed && err == nil && charged != "" {
+		s.releaseSettled(ctx, a, charged)
 	}
 	if changed && err == nil {
 		s.afterSettle(route, result, audio)
@@ -162,10 +163,11 @@ const settleSQL = `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds
 		RETURNING CASE WHEN COALESCE(c.metadata ? 'gpu_handover',false) THEN 'gpu' ELSE COALESCE(route,'') END,session_id,CASE WHEN c.kind='external_upload' THEN c.upload_ids END,` + byokChunk + `,
 		c.kind='external_upload' AND NOT (COALESCE(c.metadata ? 'journal_generation',false) OR COALESCE(c.metadata ? 'journal_content',false) OR COALESCE(c.metadata ? 'hold_content',false)),
 		COALESCE(c.metadata->'fresh'='true'::jsonb,false),
-		COALESCE(c.metadata->>'free_period',to_char(c.received_at AT TIME ZONE 'UTC','YYYY-MM')),COALESCE(c.metadata ? 'free_period',false),
+		COALESCE(c.metadata->>'free_period',to_char(c.received_at AT TIME ZONE 'UTC','YYYY-MM')),COALESCE(c.metadata->>'free_period',''),
 		COALESCE(c.route,''),c.capture_end_s-c.capture_start_s,COALESCE(c.metadata ? 'recovery_metered',false)`
 
-func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey, token string, result session.Result, handles *[]string, route *session.Route, metered *bool, audio *settledAudio) (bool, error) {
+// settle also returns the month whose claim reserved the chunk's seconds, empty when none did.
+func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey, token string, result session.Result, handles *[]string, route *session.Route, charged *string, audio *settledAudio) (bool, error) {
 	state := session.Complete
 	if result.Failed {
 		state = session.Failed
@@ -173,7 +175,7 @@ func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyK
 	var sid string
 	var byok, ordinary, fresh, counted bool
 	var period string
-	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText, result.FailureReason).Scan(route, &sid, handles, &byok, &ordinary, &fresh, &period, metered, &audio.route, &audio.seconds, &counted)
+	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText, result.FailureReason).Scan(route, &sid, handles, &byok, &ordinary, &fresh, &period, charged, &audio.route, &audio.seconds, &counted)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var same bool
 		readErr := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_chunks
@@ -198,7 +200,7 @@ func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyK
 			return false, writeErr
 		}
 		if ordinary && !result.Failed && result.SpeechSeconds > 0 {
-			if writeErr := recordSpeech(ctx, tx, uid, period, result.SpeechSeconds, fresh, *metered); writeErr != nil {
+			if writeErr := recordSpeech(ctx, tx, uid, period, result.SpeechSeconds, fresh, *charged != ""); writeErr != nil {
 				return false, writeErr
 			}
 		}
