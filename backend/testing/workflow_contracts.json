@@ -1320,6 +1320,21 @@
       ]
     },
     {
+      "id": "app_supplier_model_end_dates",
+      "risk": "high",
+      "sources": [
+        "desktop/macos/Desktop/Sources/**",
+        "desktop/windows/src/**"
+      ],
+      "tests": [
+        "tests/unit/test_app_supplier_model_end_dates.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "a desktop app edit is checked for a supplier model name that ends within 120 days; phone edits are checked by the full suite"
+      ]
+    },
+    {
       "id": "ci_checks_manifest_readers",
       "risk": "high",
       "sources": [

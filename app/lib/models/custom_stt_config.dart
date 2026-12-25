@@ -153,8 +153,8 @@ class CustomSttConfig {
   /// Names people may have saved or may still import that Google has switched off or is about to:
   /// aistudio.google.com/docs/deprecations. Read as the current default.
   static const _retiredGeminiLiveModels = {
-    'gemini-2.5-flash-native-audio-preview-12-2025', // retired-name
-    'gemini-2.5-flash', // retired-name; the request template used to fill this in
+    'gemini-2.5-flash-native-audio-preview-12-2025',
+    'gemini-2.5-flash', // the request template used to fill this in
   };
 
   factory CustomSttConfig.fromJson(Map<String, dynamic> json) {
