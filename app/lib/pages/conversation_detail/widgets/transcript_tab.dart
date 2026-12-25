@@ -391,7 +391,7 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
       onSave: (newText) {
         saved = true;
         PlatformManager.instance.analytics.editSegmentTextSaved();
-        provider.saveEditingSegmentText(segmentIndex, newText);
+        provider.saveEditingSegmentText(segment.id, newText);
       },
       onDismissed: () {
         if (!saved) PlatformManager.instance.analytics.editSegmentTextCancelled();
