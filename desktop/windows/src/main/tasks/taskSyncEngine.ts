@@ -277,7 +277,8 @@ async function apiFetch(
   method: string,
   path: string,
   body: unknown,
-  external?: AbortSignal
+  external?: AbortSignal,
+  extraHeaders?: Record<string, string>
 ): Promise<Response> {
   return fetchWithFreshToken(
     (session) =>
@@ -288,7 +289,8 @@ async function apiFetch(
             method,
             headers: {
               Authorization: `Bearer ${session.token}`,
-              'Content-Type': 'application/json'
+              'Content-Type': 'application/json',
+              ...extraHeaders
             },
             body: body !== undefined ? JSON.stringify(body) : undefined,
             signal
@@ -444,6 +446,12 @@ function createBody(fields: {
   }
   if (fields.dueAt != null) body.due_at = new Date(fields.dueAt).toISOString()
   return body
+}
+
+/** The same for every attempt to create one local task, so when only the reply to an
+ *  earlier attempt was lost the backend returns that task instead of a second one. */
+function createHeaders(rec: { id: number; createdAt: number }): Record<string, string> {
+  return { 'Idempotency-Key': `windows-task-${rec.createdAt}-${rec.id}` }
 }
 
 /** PATCH body for an update (backend `UpdateActionItemRequest`). Only the mappable
@@ -752,22 +760,32 @@ export function createTask(fields: TaskCreateFields): ActionItemRecord {
     createdAt: now,
     updatedAt: now
   })
-  void pushCreate(rec.id, fields, getSessionEpoch())
+  void pushCreate(rec, fields, getSessionEpoch())
   broadcastTasksChanged()
   return rec
 }
 
-async function pushCreate(localId: number, fields: TaskCreateFields, epoch: number): Promise<void> {
+async function pushCreate(
+  rec: ActionItemRecord,
+  fields: TaskCreateFields,
+  epoch: number
+): Promise<void> {
   const session = getBackendSession()
   if (!session) return // stays unsynced — retryUnsynced picks it up later
   const external = getAbortSignal()
   try {
-    const res = await apiFetch('POST', '/v1/action-items', createBody(fields), external)
+    const res = await apiFetch(
+      'POST',
+      '/v1/action-items',
+      createBody(fields),
+      external,
+      createHeaders(rec)
+    )
     if (!res.ok) throw new HttpError(res.status)
     const created = (await res.json()) as BackendActionItem
     if (getSessionEpoch() !== epoch) return
     if (created?.id) {
-      markSyncedActionItem(localId, created.id, Date.now())
+      markSyncedActionItem(rec.id, created.id, Date.now())
       broadcastTasksChanged()
     }
   } catch (e) {
@@ -956,7 +974,8 @@ export async function retryUnsynced(): Promise<void> {
             dueAt: row.dueAt,
             conversationId: row.conversationId
           }),
-          external
+          external,
+          createHeaders(row)
         )
         if (!res.ok) throw new HttpError(res.status)
         const created = (await res.json()) as BackendActionItem

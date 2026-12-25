@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "Adding a task on a bad connection no longer creates it twice."
+  ]
+}

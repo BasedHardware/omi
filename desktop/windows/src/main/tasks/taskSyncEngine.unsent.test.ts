@@ -57,6 +57,7 @@ const SESSION = { apiBase: 'https://api', desktopApiBase: 'https://desktop', tok
 let server: Map<string, ServerTask>
 let network: 'up' | 'down' | number
 let mutations: string[]
+let createdByKey: Map<string, string>
 
 function serve(url: string, init: Init = {}): unknown {
   const method = init.method ?? 'GET'
@@ -76,6 +77,17 @@ function serve(url: string, init: Init = {}): unknown {
     })
   }
   const id = path.pathname.match(/action-items\/(.+)$/)?.[1]
+  if (method === 'POST') {
+    // Like the backend: only a repeated Idempotency-Key is recognised as a repeat.
+    const key = init.headers?.['Idempotency-Key']
+    const id = (key && createdByKey.get(key)) || `new${server.size}`
+    if (key) createdByKey.set(key, id)
+    const now = new Date(Date.now()).toISOString()
+    const body = JSON.parse(init.body!) as Pick<ServerTask, 'description' | 'completed'>
+    if (!server.has(id))
+      server.set(id, { due_at: null, ...body, id, created_at: now, updated_at: now })
+    return reply({ ...server.get(id) })
+  }
   if (!id) {
     const completed = path.searchParams.get('completed') === 'true'
     return reply({
@@ -121,6 +133,7 @@ beforeEach(async () => {
   h.send.mockClear()
   network = 'up'
   mutations = []
+  createdByKey = new Map()
   const at = '2026-05-01T00:00:00Z'
   server = new Map(
     ['b1', 'b2'].map((id) => [
@@ -283,5 +296,25 @@ describe('a delete the backend did not get', () => {
       await engine.reconcile()
       expect((await local()).map((t) => t.description)).toEqual(['task b2'])
     }
+  })
+})
+
+describe('a create whose reply was lost', () => {
+  it('is not made twice, and two tasks with the same title stay two', async () => {
+    const { engine } = await start()
+    h.fetch.mockImplementationOnce(async (url: string, init?: Init) => {
+      serve(url, init) // saved…
+      throw new TypeError('net::ERR_CONNECTION_RESET') // …but the app never hears
+    })
+    engine.createTask({ description: 'buy milk' })
+    engine.createTask({ description: 'buy milk' })
+    await settle()
+    const next = await start()
+    await vi.advanceTimersByTimeAsync(FIVE_MIN)
+    await next.engine.reconcile()
+
+    const milk = (t: { description: string }): boolean => t.description === 'buy milk'
+    expect([...server.values()].filter(milk)).toHaveLength(2)
+    expect((await local()).filter(milk)).toHaveLength(2)
   })
 })
