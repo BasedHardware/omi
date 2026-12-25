@@ -239,7 +239,7 @@ env:
   - name: STT_CAP_DISPATCH_COHORT
     value: ""
   - name: CLOUD_ADMISSION_GATE_ENABLED
-    value: "false"
+    value: "true"  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
   - name: STT_CAP_DISPATCH_LANES
     value: "live"
   - name: BATCH_PIPELINE_READ_ONLY_METRICS_ENABLED

@@ -62,6 +62,7 @@ overlay:
       values_file: backend/charts/parakeet/prod_omi_parakeet_lid_values.yaml
     backend-listen:
       env:
+        CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
         LIVE_AUDIO_HOLD_ENABLED:
           config_map: {name: prod-omi-backend-config, key: LIVE_AUDIO_HOLD_ENABLED}
           category: ops_kill
@@ -372,6 +373,7 @@ overlay:
           category: rollout
     pusher:
       env:
+        CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
         # SCA-10135 stage 3 baseline. Release rolls C1 back to zero, keeping C2/C3.
         CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
         CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: "0", category: rollout}
@@ -624,6 +626,7 @@ overlay:
       name: prod-omi-backend-config
   desktop_backend:
     env:
+      CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
       # SCA-4247 2026-12-18: #29092 falsifier hit (desktop Flex 429 fallback 5-12% vs 5%). Kill switch off;
       # set 'on' to resume desktop extraction/maintenance on Flex.
       OMI_ASYNC_JOB_FLEX: {value: 'off', category: ops_kill}
@@ -766,6 +769,7 @@ overlay:
             secret: PLAY_ACCOUNT_ID_HMAC_KEY
             version: latest
         env:
+          CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
           # SCA-10957: lexical recall fan-out overloaded Typesense (MCP search errors 33.5%). Kill switch off
           # until a single-query fix passes prod-scale latency; then set 'true' (never delete: Cloud Run keeps omitted keys).
           OMI_LEXICAL_RECALL_ENABLED: {value: 'false', category: ops_kill}
@@ -1370,6 +1374,7 @@ overlay:
             secret: OMI_PLUGIN_TRANSPORT_JSON
             version: latest
         env:
+          CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
           # SCA-10957: lexical recall fan-out overloaded Typesense (MCP search errors 33.5%). Kill switch off
           # until a single-query fix passes prod-scale latency; then set 'true' (never delete: Cloud Run keeps omitted keys).
           OMI_LEXICAL_RECALL_ENABLED: {value: 'false', category: ops_kill}
@@ -1974,6 +1979,7 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
           # SCA-10135 stage 3 baseline. Release rolls C1 back to zero, keeping C2/C3.
           CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
           CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: "0", category: rollout}
@@ -2465,6 +2471,7 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
           # SCA-10957: lexical recall fan-out overloaded Typesense (MCP search errors 33.5%). Kill switch off
           # until a single-query fix passes prod-scale latency; then set 'true' (never delete: Cloud Run keeps omitted keys).
           OMI_LEXICAL_RECALL_ENABLED: {value: 'false', category: ops_kill}
