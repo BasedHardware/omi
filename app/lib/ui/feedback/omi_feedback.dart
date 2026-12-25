@@ -139,9 +139,22 @@ abstract final class OmiFeedback {
       icon: icon,
     );
     if (controller == null) return false;
+    final messenger = ScaffoldMessenger.of(context);
+    void commit() {
+      if (messenger.mounted) messenger.removeCurrentSnackBar();
+    }
+
+    _commitUndo = commit;
     final reason = await controller.closed;
+    if (_commitUndo == commit) _commitUndo = null;
     return reason == SnackBarClosedReason.action;
   }
+
+  static VoidCallback? _commitUndo;
+
+  /// Ends an [undo] offer at once as "not undone", so its caller commits. For the app leaving the
+  /// screen or the account signing out: the held delete lives in memory and would be lost.
+  static void commitUndo() => _commitUndo?.call();
 
   /// Hides whatever feedback is showing.
   static void hide(BuildContext context) => ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
