@@ -97,8 +97,9 @@ extension WalPhoneFirstCustody on LocalWalSyncImpl {
   Future<int> reclaimAllowanceHeldForOnDevice({int? generation}) async {
     final gen = generation ?? _sessionGeneration;
     if (!_isCurrent(gen)) return 0;
-    final owner = _currentWalOwnerUid();
-    if (owner == 'legacy') return 0; // nobody is signed in
+    // The remembered uid outlives its session. Until sign-in is settled the rows stay held for the next pass.
+    final owner = AuthService.instance.cachedAccountSession?.ownerUid;
+    if (owner == null) return 0;
     final eligible = <Wal>[];
     for (final wal in _wals) {
       if (wal.storage != WalStorage.disk) continue;

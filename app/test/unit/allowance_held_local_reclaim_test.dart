@@ -16,6 +16,8 @@ import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/models/stt_provider.dart';
+import 'package:omi/services/auth/auth_token_result.dart';
+import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/capture/phone_transcription_choice.dart';
 import 'package:omi/services/experiments/on_device_runner_gate.dart';
 import 'package:omi/services/experiments/phone_first_gate.dart';
@@ -41,6 +43,17 @@ class _Listener implements IWalSyncListener {
   void onWalSynced(Wal wal, {ServerConversation? conversation}) {}
 }
 
+class _Auth implements AuthTokenGateway {
+  @override
+  AuthUserSnapshot? currentUser = const AuthUserSnapshot(uid: 'owner-a');
+
+  @override
+  Future<RefreshedAuthToken?> forceRefresh() async => null;
+
+  @override
+  Future<void> signOut() async {}
+}
+
 class _MemoryCancelStore implements WalServerCancelStore {
   List<WalServerCancelTombstone> items = [];
 
@@ -57,6 +70,7 @@ class _MemoryCancelStore implements WalServerCancelStore {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late Directory dir;
+  late _Auth auth;
   final now = DateTime.utc(2026, 12, 13, 4);
   final nowSeconds = now.millisecondsSinceEpoch ~/ 1000;
 
@@ -65,6 +79,8 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
     SharedPreferencesUtil().uid = 'owner-a';
+    AuthService.installLocalHarnessTokenGateway(auth = _Auth());
+    AuthService.instance.markAuthenticatedUser('owner-a');
     OnDeviceRunnerGate.debugForce = true;
     PhoneFirstGate.debugForce = true;
     PhoneFirst.debugReset();
@@ -254,13 +270,33 @@ void main() {
     }
   });
 
-  test('takes nothing when nobody is signed in', () async {
-    SharedPreferencesUtil().uid = '';
-    final shared = heldUploadedWal('shared.bin', jobId: 'bp_shared', ownerUid: 'legacy');
-    final sync = LocalWalSyncImpl(_Listener(), persistWals: (_) async {})..testWals = [shared];
-    expect(await sync.reclaimAllowanceHeldForOnDevice(), 0);
-    expect((shared.status, shared.jobId), (WalStatus.uploaded, 'bp_shared'));
-  });
+  for (final (name, unsettle) in <(String, void Function())>[
+    ('nobody is signed in', () => SharedPreferencesUtil().uid = ''),
+    ('only the remembered account is left', () => AuthService.instance.handleAuthUserChanged(null)),
+    (
+      'another account signed in and is not remembered yet',
+      () {
+        auth.currentUser = const AuthUserSnapshot(uid: 'owner-b');
+        AuthService.instance.handleAuthUserChanged('owner-b');
+      }
+    ),
+  ]) {
+    test('leaves held audio for the next pass when $name', () async {
+      final mine = heldUploadedWal('mine.bin', jobId: 'bp_mine');
+      final shared = heldUploadedWal('shared.bin', jobId: 'bp_shared', ownerUid: 'legacy', start: nowSeconds - 1800);
+      final before = [mine.toJson(), shared.toJson()];
+      final sync = LocalWalSyncImpl(_Listener(), persistWals: (_) async {})..testWals = [mine, shared];
+      unsettle();
+      expect(await sync.reclaimAllowanceHeldForOnDevice(), 0);
+      expect([mine.toJson(), shared.toJson()], before);
+
+      SharedPreferencesUtil().uid = 'owner-a';
+      auth.currentUser = const AuthUserSnapshot(uid: 'owner-a');
+      AuthService.instance.handleAuthUserChanged('owner-a');
+      expect(await sync.reclaimAllowanceHeldForOnDevice(), 1);
+      expect((mine.status, shared.status), (WalStatus.miss, WalStatus.uploaded));
+    });
+  }
 
   test('server job is cancelled ONLY after ALL sibling WALs sharing that bp job commit confirmed transcripts',
       () async {
