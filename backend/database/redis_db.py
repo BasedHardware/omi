@@ -1167,9 +1167,9 @@ def consume_auth_code(auth_code: str) -> Optional[str]:
 # ******************************************************
 
 
-def set_credit_limit_notification_sent(uid: str, ttl: int = 60 * 60 * 24) -> None:
-    """Cache that credit limit notification was sent to user (24 hours TTL by default)"""
-    r.set(f'users:{uid}:credit_limit_notification_sent', '1', ex=ttl)
+def set_credit_limit_notification_sent(uid: str, ttl: int = 60 * 60 * 24) -> bool:
+    """Take the user's one credit limit notification per 24 hours (by default). True iff this caller may send it."""
+    return bool(r.set(f'users:{uid}:credit_limit_notification_sent', '1', ex=ttl, nx=True))
 
 
 def has_credit_limit_notification_been_sent(uid: str) -> bool:
@@ -1177,9 +1177,9 @@ def has_credit_limit_notification_been_sent(uid: str) -> bool:
     return r.exists(f'users:{uid}:credit_limit_notification_sent')
 
 
-def set_silent_user_notification_sent(uid: str, ttl: int = 60 * 60 * 24) -> None:
-    """Cache that silent user notification was sent to user (24 hours TTL by default)"""
-    r.set(f'users:{uid}:silent_notification_sent', '1', ex=ttl)
+def set_silent_user_notification_sent(uid: str, ttl: int = 60 * 60 * 24) -> bool:
+    """Take the user's one silent user notification per 24 hours (by default). True iff this caller may send it."""
+    return bool(r.set(f'users:{uid}:silent_notification_sent', '1', ex=ttl, nx=True))
 
 
 def has_silent_user_notification_been_sent(uid: str) -> bool:

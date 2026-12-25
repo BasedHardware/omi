@@ -541,12 +541,11 @@ async def send_credit_limit_notification(user_id: str) -> None:
     # Generate personalized credit limit message
     title, body = await generate_credit_limit_notification(user_id, name)
 
-    # Send notification
+    # Taken before the send: two sessions of one account can both get here past the check above.
+    # Offloaded: the Redis write is sync and blocks the event loop in this async path.
+    if not await run_blocking(db_executor, set_credit_limit_notification_sent, user_id):
+        return
     await send_notification_async(user_id, title, body)
-
-    # Cache that notification was sent (6 hours TTL). Offloaded: the Redis write is sync and blocks
-    # the event loop in this async path.
-    await run_blocking(db_executor, set_credit_limit_notification_sent, user_id)
     logger.info(f"Credit limit notification sent to user {user_id}")
 
 
@@ -573,12 +572,11 @@ async def send_silent_user_notification(user_id: str) -> None:
     # Generate personalized credit limit message
     title, body = generate_silent_user_notification(name)
 
-    # Send notification
+    # Taken before the send: two sessions of one account can both get here past the check above.
+    # Offloaded: the Redis write is sync and blocks the event loop in this async path.
+    if not await run_blocking(db_executor, set_silent_user_notification_sent, user_id):
+        return
     await send_notification_async(user_id, title, body)
-
-    # Cache that notification was sent (24 hours TTL). Offloaded: the Redis write is sync and blocks
-    # the event loop in this async path.
-    await run_blocking(db_executor, set_silent_user_notification_sent, user_id)
     logger.info(f"Silent user notification sent to user {user_id}")
 
 

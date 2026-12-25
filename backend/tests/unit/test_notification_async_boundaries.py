@@ -6,6 +6,8 @@ from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any, Iterator
 
+import pytest
+
 from testing.import_isolation import load_module_fresh, stub_modules
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -63,12 +65,20 @@ def _loaded_notifications() -> Iterator[tuple[ModuleType, ModuleType, ModuleType
         remove_bulk_tokens=lambda _tokens: None,
     )
     cache_writes: dict[str, list[str]] = {'credit': [], 'silent': []}
+
+    def take(kind: str, uid: str) -> bool:
+        """SET NX: only the first caller takes it."""
+        if uid in cache_writes[kind]:
+            return False
+        cache_writes[kind].append(uid)
+        return True
+
     redis_db = _module(
         'database.redis_db',
         has_credit_limit_notification_been_sent=lambda _uid: False,
-        set_credit_limit_notification_sent=lambda uid: cache_writes['credit'].append(uid),
+        set_credit_limit_notification_sent=lambda uid: take('credit', uid),
         has_silent_user_notification_been_sent=lambda _uid: False,
-        set_silent_user_notification_sent=lambda uid: cache_writes['silent'].append(uid),
+        set_silent_user_notification_sent=lambda uid: take('silent', uid),
     )
     database_auth = _module('database.auth', get_user_from_uid=lambda _uid: None)
     deletion_marker = _module('database.account_deletion_marker', account_deletion_blocks_user_work=lambda _uid: False)
@@ -206,6 +216,24 @@ def test_silent_notification_offloads_invalid_token_removal_and_preserves_fail_s
 
         asyncio.run(exercise())
         assert cache_writes['silent'] == ['user-3']
+
+
+@pytest.mark.parametrize('send', ['send_credit_limit_notification', 'send_silent_user_notification'])
+def test_two_sessions_of_one_account_send_one_push(send: str) -> None:
+    with _loaded_notifications() as (notifications, _notification_db, messaging, _cache_writes):
+        pushes: list[Any] = []
+
+        def send_each(messages: list[Any]) -> SimpleNamespace:
+            pushes.extend(messages)
+            return _success_response()
+
+        messaging.send_each = send_each
+
+        async def both() -> None:
+            await asyncio.gather(getattr(notifications, send)('user-6'), getattr(notifications, send)('user-6'))
+
+        asyncio.run(both())
+        assert len(pushes) == 1
 
 
 def test_credit_limit_notification_keeps_fcm_failure_fail_soft() -> None:
