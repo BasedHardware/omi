@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-notice.png",
+      "platform": "mobile-ios",
+      "description": "iPhone: Notice: export your notes",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-explanation.png",
+      "platform": "mobile-ios",
+      "description": "iPhone: What a tap on the older notes row shows",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-android-notice.png",
+      "platform": "mobile-android",
+      "description": "Android: Notice: export your notes",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-android-explanation.png",
+      "platform": "mobile-android",
+      "description": "Android: What a tap on the older notes row shows",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}
