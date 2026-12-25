@@ -292,6 +292,16 @@ def test_an_unreadable_marker_erases_nothing(taught, bucket, delete_row, monkeyp
     assert taught.store.rows == before and bucket.asked == [] and delete_row == []
 
 
+@pytest.mark.parametrize('pooled', [False, True])
+@pytest.mark.parametrize('dismissed', [False, True])
+def test_whether_a_sample_was_cut_from_a_conversation(world, pooled, dismissed):  # noqa: F811
+    path = add_person(world, 'second', ('source', 'a.wav'), pooled=pooled, **({'dismissed': True} if dismissed else {}))
+    assert speech_profile_deletion.has_voice_samples_taught_from(UID, 'source')
+    assert not speech_profile_deletion.has_voice_samples_taught_from(UID, 'other')
+    del world.store.rows[path]
+    assert not speech_profile_deletion.has_voice_samples_taught_from(UID, 'source')
+
+
 def test_a_merge_keeps_the_voices(taught, bucket, delete_row):
     before = deepcopy(taught.store.rows)
     merge_conversations.delete_conversation_with_sync_sources(

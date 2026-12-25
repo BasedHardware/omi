@@ -123,7 +123,7 @@ def accept_deletion(
     legal_hold_deferred: bool = False,
     arm_erasure: bool = True,
     expected_exists: bool = False,
-    voice_samples_too: bool = False,
+    voice_samples_too: Optional[bool] = False,
 ) -> None:
     """Accept a delete without the account gate: hide it now, owe its erasure durably.
 
@@ -142,7 +142,8 @@ def accept_deletion(
     armed, because the runner's erasure is a cascade the user did not ask for.
     ``expected_exists`` ties a prior route observation to this transaction, so
     a concurrent backfill undo cannot turn a stale delete into a successful no-op.
-    ``voice_samples_too``: a person started this delete (``ERASES_VOICE_SAMPLES``). A later delete can add it.
+    ``voice_samples_too``: a person started this delete (``ERASES_VOICE_SAMPLES``). A later delete can add it. None if
+    a merge removed the row, whose words and voices live on.
     """
     from database._client import get_firestore_client
     from database.conversation_batch_purge_jobs import accept_fields, erasure_job_ref
@@ -346,7 +347,7 @@ def record_deletion(
 ) -> None:
     """Write the marker, or keep the one that is there.
 
-    ``voice_samples_too`` as in ``accept_deletion``. None for a source of a merge, whose words and voices live on.
+    ``voice_samples_too`` as in ``accept_deletion``.
     """
     from database.go_conversation_purge import GO_SESSION_BINDING, arm
     from database.session_audio_purge_jobs import covered_by_delete, schedule

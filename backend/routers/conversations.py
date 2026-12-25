@@ -181,6 +181,7 @@ from utils.llm.gateway_error_contract import (
 from utils.speaker_assignment_teaching import commit_manual_assignment
 from utils.ignored_voice_markers import record_exclusion_markers, retire_exclusion_markers
 from utils.speaker_learning_jobs import schedule_reprocessed_learning
+from utils.speech_profile_deletion import has_voice_samples_taught_from
 from utils.other import endpoints as auth
 from utils.other.request_deadline import (
     REPROCESS_REQUEST_BUDGET_SECONDS,
@@ -2355,13 +2356,18 @@ def delete_conversation(
         observed_row = conversations_db.get_conversation_raw_snapshot(
             uid, conversation_id, field_paths=['id', 'sync_merged_into']
         )
+        voice_samples_too = cascade and delete_was_tapped(http_request)
+        if not deleted and observed_row is None and has_voice_samples_taught_from(uid, conversation_id):
+            # The row is gone and nobody deleted it: a merge took it over, and its voices live on.
+            voice_samples_too = None
     except Exception as error:
         raise HTTPException(status_code=503, detail='Conversation storage deletion is busy, please retry') from error
-    if deleted and observed_row is None:
-        # Except when an app removed it by itself and now a person asks: that delete left the voice samples.
-        tapped = cascade and delete_was_tapped(http_request)
-        if not (tapped and conversation_tombstones.left_voice_samples(uid, conversation_id)):
-            return Response(status_code=204, headers={'X-Omi-Delete-Outcome': 'already_deleted'})
+    # An app removed it by itself and left the voice samples. Now a person asks.
+    asked_again = deleted and observed_row is None and voice_samples_too
+    if asked_again:
+        asked_again = conversation_tombstones.left_voice_samples(uid, conversation_id)
+    if deleted and observed_row is None and not asked_again:
+        return Response(status_code=204, headers={'X-Omi-Delete-Outcome': 'already_deleted'})
     if observed_row is not None and observed_row.get('sync_merged_into'):
         # Retained sync-bridge redirect: original audio belongs to the live survivor
         # (erased via sync_merged_from when the survivor is deleted). Never erase a
@@ -2372,7 +2378,7 @@ def delete_conversation(
     if _legal_hold_defers_delete(uid):
         try:
             held_response = _accept_held_conversation_delete(
-                uid, conversation_id, cascade, http_request, expected_exists=expected_exists
+                uid, conversation_id, cascade, http_request, voice_samples_too, expected_exists=expected_exists
             )
         except conversation_tombstones.ConversationDeleteTargetChanged as error:
             raise HTTPException(
@@ -2403,16 +2409,21 @@ def delete_conversation(
         else nullcontext()
     )
     try:
-        if accepting and _same_account_delete_running(uid, db_client):
+        # Without a row a failed delete would look finished to a retry, so the runner owes that one.
+        if accepting and (asked_again or _same_account_delete_running(uid, db_client)):
             # Lock-free: no transaction on the gate the holder must release.
-            return _accept_conversation_delete(uid, conversation_id, http_request, expected_exists=expected_exists)
+            return _accept_conversation_delete(
+                uid, conversation_id, http_request, voice_samples_too, expected_exists=expected_exists
+            )
         with ExitStack() as held:
             try:
                 held.enter_context(gate)
             except Exception as error:
                 if not accepting or not _gate_busy_with_same_account_delete(error, uid, db_client):
                     raise
-                return _accept_conversation_delete(uid, conversation_id, http_request, expected_exists=expected_exists)
+                return _accept_conversation_delete(
+                    uid, conversation_id, http_request, voice_samples_too, expected_exists=expected_exists
+                )
             held.enter_context(deferred_batch_purges(uid))
             _delete_conversation_under_gate(
                 conversation_id,
@@ -2423,6 +2434,7 @@ def delete_conversation(
                 memory_service,
                 db_client,
                 expected_exists=expected_exists,
+                voice_samples_too=voice_samples_too,
             )
             if released_during_delete:
                 # Only now is it physically gone: until here the marker keeps it on release follow-up.
@@ -2501,7 +2513,13 @@ def _legal_hold_defers_delete(uid: str) -> bool:
 
 
 def _accept_held_conversation_delete(
-    uid: str, conversation_id: str, cascade: bool, http_request: Request, *, expected_exists: bool = False
+    uid: str,
+    conversation_id: str,
+    cascade: bool,
+    http_request: Request,
+    voice_samples_too: Optional[bool],
+    *,
+    expected_exists: bool = False,
 ) -> Response | None:
     """Hide and retain a held account's conversation and the voices taught from it; erasure waits for release.
 
@@ -2519,7 +2537,7 @@ def _accept_held_conversation_delete(
         legal_hold_deferred=True,
         arm_erasure=cascade,
         expected_exists=expected_exists,
-        voice_samples_too=cascade and delete_was_tapped(http_request),
+        voice_samples_too=voice_samples_too,
     )
     from utils.conversations.merge_conversations import hide_held_voice_samples
 
@@ -2537,11 +2555,16 @@ def _accept_held_conversation_delete(
 
 
 def _accept_conversation_delete(
-    uid: str, conversation_id: str, http_request: Request, *, expected_exists: bool = False
+    uid: str,
+    conversation_id: str,
+    http_request: Request,
+    voice_samples_too: Optional[bool],
+    *,
+    expected_exists: bool = False,
 ) -> Response:
     # Hide + tombstone + owe the cascade in one commit; the obligation runner erases it.
     conversation_tombstones.accept_deletion(
-        uid, conversation_id, expected_exists=expected_exists, voice_samples_too=delete_was_tapped(http_request)
+        uid, conversation_id, expected_exists=expected_exists, voice_samples_too=voice_samples_too
     )
     # Mode change, not a failure: the user's delete is done; derived-data erasure is deferred.
     record_fallback(
@@ -2651,13 +2674,14 @@ def _delete_conversation_under_gate(
     *,
     record_event=True,
     expected_exists=False,
+    voice_samples_too=False,
 ):
     logger.info('event=conversation_delete cascade=%s', cascade)
 
     if cascade:
         # Commit intent before retraction or cleanup; failures must never undo this guard.
         conversation_tombstones.record_deletion(
-            uid, conversation_id, expected_exists=expected_exists, voice_samples_too=delete_was_tapped(http_request)
+            uid, conversation_id, expected_exists=expected_exists, voice_samples_too=voice_samples_too
         )
         # Prompt vectors are derived evidence; purge immediately after intent.
         delete_owner_prompt_embedding_cache(uid, conversation_id)
@@ -2747,7 +2771,9 @@ def _delete_conversation_under_gate(
             wait_seconds=CONVERSATION_DELETE_GATE_WAIT_SECONDS,
             peer_kinds=frozenset({'explicit_memory_deletion'}),
         ):
-            conversation_tombstones.record_deletion(uid, conversation_id, expected_exists=expected_exists)
+            conversation_tombstones.record_deletion(
+                uid, conversation_id, expected_exists=expected_exists, voice_samples_too=voice_samples_too
+            )
             delete_owner_prompt_embedding_cache(uid, conversation_id)
             source_ids = []
             if os.getenv('BUCKET_CANONICAL_AUDIO'):

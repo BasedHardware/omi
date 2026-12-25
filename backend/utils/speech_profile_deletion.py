@@ -36,6 +36,11 @@ def teaching_segment_ids_for_deleted_sample(person: Optional[dict], conversation
     return [str(segment_id) for segment_id in source.get('segment_ids') or [] if segment_id]
 
 
+def has_voice_samples_taught_from(uid: str, conversation_id: str) -> bool:
+    people = list_people(get_firestore_client(), uid, include_dismissed=True)
+    return any(teaching_segment_ids_for_deleted_sample(person, conversation_id) for person in people)
+
+
 def _keeps_its_own_row(client, uid: str, conversation_id: str) -> bool:
     """Whether a merged conversation can still come back: its merge is running and has not taken it over."""
     ref = client.collection('users').document(uid).collection('conversations').document(conversation_id)

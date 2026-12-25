@@ -332,9 +332,14 @@ def test_a_tap_takes_the_voice_samples_of_a_conversation_that_an_app_had_removed
         _delete_from(cascade, platform, asked)
     assert cascade.erased == erased and _tombstone(plane, 'c1') == first
     _delete_from(cascade, 'ios')
-    _delete_from(cascade, 'ios')
-    assert cascade.erased == [*erased, 'c1'], 'the second tap has nothing left to do'
+    # The row is gone, so a failed attempt would look finished to the next tap. The runner owes it instead.
+    assert cascade.erased == erased and _erasure(plane, 'c1')
     assert _tombstone(plane, 'c1') == {**first, 'erases_voice_samples': True}
+    _delete_from(cascade, 'ios')
+    _drain_erasures(plane, cascade)
+    assert cascade.erased == [*erased, 'c1'] and not _erasure(plane, 'c1')
+    _delete_from(cascade, 'ios')
+    assert not _erasure(plane, 'c1'), 'the next tap has nothing left to do'
 
 
 @pytest.mark.usefixtures('stored_rows')
@@ -344,6 +349,31 @@ def test_a_tap_on_a_conversation_that_a_merge_removed_changes_nothing(plane, cas
     plane.docs[f'users/{UID}/deleted_conversations/c1'] = dict(marker)
     _delete_from(cascade, 'ios')
     assert cascade.erased == [] and _tombstone(plane, 'c1') == marker and 'erases_voice_samples' not in marker
+
+
+@pytest.mark.parametrize('road', ['at_once', 'accepted', 'held'])
+@pytest.mark.parametrize('taught', [True, False])
+@pytest.mark.usefixtures('stored_rows')
+def test_a_row_that_a_merge_took_over_keeps_its_voices(plane, cascade, monkeypatch, road, taught):
+    """A merge by hand removes its sources and leaves no marker. An old list on a phone still shows them."""
+    plane.docs.pop(_conversation_path('c1'))
+    monkeypatch.setattr(conversations, 'has_voice_samples_taught_from', lambda uid, cid: taught and cid == 'c1')
+    if road == 'accepted':
+        plane.docs[GATE_PATH] = _gate_doc()
+    if road == 'held':
+        _hold(plane)
+    for platform in ('windows', 'ios'):
+        _delete_from(cascade, platform)
+    marker = _tombstone(plane, 'c1')
+    assert 'erases_voice_samples' not in marker if taught else marker['erases_voice_samples'] is True
+
+
+@pytest.mark.usefixtures('stored_rows')
+def test_a_delete_waits_if_it_cannot_tell_whether_a_merge_took_the_row_over(plane, cascade, monkeypatch):
+    plane.docs.pop(_conversation_path('c1'))
+    monkeypatch.setattr(conversations, 'has_voice_samples_taught_from', MagicMock(side_effect=ConnectionError))
+    assert _accept_behind_peer(cascade).status_code == 503
+    assert _tombstone(plane, 'c1') is None and cascade.erased == []
 
 
 def test_busy_peer_gate_accepts_without_waiting_and_erases_nothing(plane, cascade):

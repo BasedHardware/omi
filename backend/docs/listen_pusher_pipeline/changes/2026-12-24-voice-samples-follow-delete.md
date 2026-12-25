@@ -12,17 +12,24 @@ The deletion marker must say it, in `erases_voice_samples`:
 | Value | Written by | Voice samples |
 | --- | --- | --- |
 | `True` | A cascade delete that a person started | Go with the conversation |
-| `False` | Any other delete, also from the developer API | Stay, until a person's delete of the same conversation |
-| absent | A merge, or a marker from before this change | Stay |
+| `False` | Any other delete that runs in Python, such as the developer API | Stay, until a person's delete of the same conversation |
+| absent | A merge, Go, or a marker from before this change | Stay |
 
 A person started it if the app is one in which only a tap deletes a conversation (iOS, Android, macOS, web), or if the
 request says so with `X-Delete-Intent: person` (`delete_was_tapped` in `utils/client_device.py`). An app that also
-deletes by itself, such as Windows, sends this header only for a tap. Later steps only read the field: the runner adds
-nothing, a retry never turns `True` back, and an unreadable marker stops the delete before any sample is touched.
+deletes by itself, such as Windows, must send this header, and only for a tap. Later steps only read the field: the
+runner adds nothing, a retry never turns `True` back, and an unreadable marker stops the delete before any sample is
+touched.
 
-A person's delete of a conversation whose row is already gone runs again if the marker says `False`. In every other
-case it answers `already_deleted`, as before. An upload that arrives for a conversation that a person had deleted loses
-its samples too, before its row goes.
+If the row is already gone, the marker decides:
+
+- It says `False`: a person's delete is accepted again and the erasure runner does it. The conversations that had been
+  joined to this one are no longer known then, so only the samples cut from this one go.
+- It says anything else: the answer is `already_deleted`, as before.
+- There is none: a merge by hand removes its sources without a marker. If a sample still names the conversation, the new
+  marker leaves the field out, because the words and the voices live on in the merged conversation.
+
+An upload that arrives for a conversation that a person had deleted loses its samples too, before its row goes.
 
 Under a legal hold the samples leave the person's visible fields when the delete is accepted, so nothing shows, plays or
 matches them, and the account export leaves them out. The person's row keeps them whole in `held_voice_samples` and no
