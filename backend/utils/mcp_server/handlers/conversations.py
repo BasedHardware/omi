@@ -1,5 +1,6 @@
 """Conversation tool handlers for the hosted MCP server."""
 
+import json
 import logging
 import time
 from dataclasses import dataclass
@@ -67,6 +68,7 @@ from utils.other.list_budget import (
 from utils.retrieval.lexical_recall import conversation_missing_words, spoken_phrase
 
 logger = logging.getLogger(__name__)
+_MCP_KEYWORD_BUDGET_SECONDS = 5.0
 
 
 def _utc_search_window(start_dt: Any, end_dt: Any) -> tuple:
@@ -1086,6 +1088,7 @@ def search_conversations_core(
         end_dt=end_dt,
         extra_field_paths=extra_field_paths,
         include_transcript=include_transcript,
+        mcp_search=True,
     ).conversations
 
 
@@ -1120,11 +1123,14 @@ def search_conversation_hits(
     end_dt: Optional[Any],
     extra_field_paths: Optional[List[str]] = None,
     include_transcript: bool = True,
+    mcp_search: bool = False,
 ) -> ConversationSearchHits:
     """Ask summary vectors and the keyword index, merge, and hydrate once.
 
     Keyword hits are no longer only a zero-result fallback: one semantic hit
     used to hide every exact title or overview match.
+    MCP REST and tool searches opt into one five-second keyword attempt
+    and MCP-specific 503 logging. Developer API searches retain SDK retries.
     """
     start_dt, end_dt = _utc_search_window(start_dt, end_dt)
     history_cutoff = history_gate.HistoryGate(uid).cutoff()
@@ -1133,6 +1139,7 @@ def search_conversation_hits(
     starts_at = int(start_dt.timestamp()) if start_dt is not None else None
     ends_at = int(end_dt.timestamp()) if end_dt is not None else None
 
+    started = time.monotonic()
     vectors_ok = keyword_ok = True
     index_error: Optional[FailedPrecondition] = None
     semantic_on = pinecone_enabled()
@@ -1157,6 +1164,7 @@ def search_conversation_hits(
         except Exception:
             logger.warning("MCP summary vector search unavailable")
             vector_ids, vectors_ok = [], False
+    keyword_error_type = None
     try:
         keyword_ids = keyword_search_conversation_ids(
             uid,
@@ -1165,9 +1173,17 @@ def search_conversation_hits(
             start_date=starts_at,
             end_date=ends_at,
             raise_on_error=True,
+            read_budget=(
+                ListReadBudget(deadline_monotonic=time.monotonic() + _MCP_KEYWORD_BUDGET_SECONDS)
+                if mcp_search
+                else None
+            ),
         )
-    except Exception:
-        logger.warning("MCP keyword conversation search unavailable")
+    except Exception as exc:
+        cause: BaseException = exc
+        while cause.__cause__ is not None:
+            cause = cause.__cause__
+        keyword_error_type = type(cause).__name__
         keyword_ids, keyword_ok = [], False
     vector_ids = [str(cid) for cid in vector_ids or []]
     keyword_ids = [str(cid) for cid in keyword_ids or []]
@@ -1204,6 +1220,14 @@ def search_conversation_hits(
     if not conversations and not keyword_ok and index_error is not None:
         raise_conversation_index_error(index_error)
     if not conversations and not keyword_ok:
+        if mcp_search:
+            fields = {
+                'event': 'mcp_conversation_search_503',
+                'raise_site': 'search_conversation_hits.keyword_unavailable',
+                'error_type': keyword_error_type,
+                'elapsed_ms': round((time.monotonic() - started) * 1000, 2),
+            }
+            logger.warning('%s %s', fields['event'], json.dumps(fields, sort_keys=True), extra=fields)
         raise ToolExecutionError(
             "No hydrated semantic matches and keyword search is unavailable. "
             "Use get_conversations with a date window; this does not establish that the topic is absent.",
@@ -1235,7 +1259,7 @@ def search_conversations(
         uid, start_date, end_date, arguments.get('timezone'), allow_datetime=True
     )
 
-    hits = search_conversation_hits(uid, query, limit=limit, start_dt=start_dt, end_dt=end_dt)
+    hits = search_conversation_hits(uid, query, limit=limit, start_dt=start_dt, end_dt=end_dt, mcp_search=True)
     coverage, unavailable = search_views.search_coverage(vectors_ok=hits.vectors_ok, keyword_ok=hits.keyword_ok)
     envelope: Dict[str, Any] = {"search_coverage": coverage, "unavailable_indexes": unavailable}
     history_note = history_gate.search_note(hits.history_cutoff)

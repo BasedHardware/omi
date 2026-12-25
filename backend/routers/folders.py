@@ -8,6 +8,7 @@ from typing import List, Optional
 from pydantic import ValidationError
 
 import database.folders as folders_db
+from database.conversation_markers import ConversationMarkersUnavailable
 from database.ports.folders import FolderUpdate
 import database.conversations as conversations_db
 from models.folder import (
@@ -154,9 +155,12 @@ def get_folder_conversations(
     if not folder:
         raise HTTPException(status_code=404, detail="Folder not found")
 
-    conversations = folders_db.get_conversations_in_folder(
-        uid, folder_id, limit=limit, offset=offset, include_discarded=include_discarded
-    )
+    try:
+        conversations = folders_db.get_conversations_in_folder(
+            uid, folder_id, limit=limit, offset=offset, include_discarded=include_discarded
+        )
+    except ConversationMarkersUnavailable as error:
+        raise HTTPException(status_code=503, detail='Conversation list temporarily unavailable') from error
     # Validate each record individually so one malformed/legacy conversation doesn't fail the whole list
     # with a 500.
     valid_conversations: List[Conversation] = []
