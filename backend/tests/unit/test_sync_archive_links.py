@@ -1,3 +1,4 @@
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -5,9 +6,9 @@ import pytest
 from google.api_core.exceptions import NotFound, PreconditionFailed
 from google.cloud import firestore
 
-from database import archive_links as links, owner_data_registry
+from database import archive_links as links, audio_purge, owner_data_registry
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreSnapshot
-from utils.batch_pipeline import archive_followup as follow
+from utils.batch_pipeline import archive_followup as follow, serving
 
 USER = ('users', 'owner')
 SOURCE = (*USER, 'conversations', 'source')
@@ -120,8 +121,7 @@ def test_delivery_interleavings(store, monkeypatch, when, event):
     assert blob.metadata['conversation_id'] == 'hint'
     assert blob.patch.call_args.kwargs['if_generation_match'] == 4
     assert blob.patch.call_args.kwargs['if_metageneration_match'] == 7
-    missed = [r for r in store.rows.values() if r.get('state') == 'missed']
-    assert len(missed) == int(event.endswith('delete'))
+    assert not any(r.get('state') == 'missed' for r in store.rows.values())
     blob.delete.assert_not_called()
 
 
@@ -232,3 +232,66 @@ def test_suppressed_without_ids_still_records_generation(store):
     blob.delete.assert_not_called()
     debt = next(row for row in store.rows.values() if row.get('state') == 'missed')
     assert debt['path'] == PATH and debt['generation'] == 4 and debt['uncertain']
+
+
+@pytest.mark.asyncio
+async def test_switch_pauses_all_writers_and_resumes_queue(store, monkeypatch):
+    ref = waiting(store, state='ready', ids=['source'])
+    monkeypatch.setenv('SYNC_ARCHIVE_FOLLOWUP_ENABLED', 'false')
+    monkeypatch.setattr(links, 'db', None)
+    links.register('owner', 'bundle', PATH, 'hint')
+    assert links.prepare(None, None, None, None) == []
+    assert not await follow.sweep()
+    assert ref.path in store.rows
+    monkeypatch.setenv('SYNC_ARCHIVE_FOLLOWUP_ENABLED', 'true')
+    monkeypatch.setattr(follow, 'db', store)
+    monkeypatch.setattr(follow, '_next_counts', float('inf'))
+    monkeypatch.setattr(follow, 'due', lambda *_: [snapshot(ref)])
+    b, blob = bucket()
+    monkeypatch.setattr(follow, 'reconcile', lambda snap: follow.deliver(store, b, snap))
+    assert await follow.sweep()
+    assert ref.path not in store.rows
+    assert links.final_ids(blob.metadata) == {'source'}
+
+
+def test_ordinary_delete_ignores_new_field_even_if_unreadable(monkeypatch):
+
+    b, blob = bucket()
+    blob.metadata = {links.FINAL: 'invalid'}
+    b.list_blobs.side_effect = [[blob], []]
+    monkeypatch.setattr(links, 'db', None)
+    audio_purge.delete_linked_originals(b, 'owner', 'source', real_gcs=True)
+    blob.delete.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_residual_lease_sweeps_when_serving_off(monkeypatch):
+
+    monkeypatch.setenv('BATCH_PIPELINE_SERVING_ENABLED', 'false')
+    monkeypatch.setenv('BATCH_PIPELINE_RESIDUAL_LOOPS_WHEN_SERVING_OFF', 'true')
+    monkeypatch.setenv('SYNC_ARCHIVE_FOLLOWUP_ENABLED', 'true')
+    monkeypatch.setattr(serving, 'serving_for_stage', lambda _: SimpleNamespace(store=Mock()))
+    monkeypatch.setattr(
+        serving, 'LeaderLease', lambda *a, **kw: SimpleNamespace(seconds_left=lambda: 0, acquire=lambda: True)
+    )
+    stop = asyncio.Event()
+
+    async def tick():
+        stop.set()
+        return True
+
+    monkeypatch.setattr(follow, 'sweep', tick)
+    monkeypatch.setattr(serving, 'current_stage', lambda: 'prod')
+    await asyncio.wait_for(serving._supervise_archive_followup(stop), timeout=3)
+    assert stop.is_set()
+
+
+def test_registration_reuses_content_without_replacing_result(monkeypatch):
+    ref = Mock()
+    ref.create.side_effect = links.AlreadyExists('exists')
+    monkeypatch.setattr(links, 'pending', lambda *_: ref)
+    monkeypatch.setenv('SYNC_ARCHIVE_FOLLOWUP_ENABLED', 'true')
+    links.register('owner', 'bundle', PATH, 'hint')
+    patch = ref.update.call_args.args[0]
+    assert 'state' not in patch and 'ids' not in patch and 'since' not in patch
+    assert list(patch['paths'].values) == [PATH]

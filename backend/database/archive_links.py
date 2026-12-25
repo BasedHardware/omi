@@ -5,14 +5,19 @@ import json
 import time
 
 from google.cloud import firestore
-from google.api_core.exceptions import AlreadyExists
+from google.api_core.exceptions import AlreadyExists, NotFound
 
+from config.policy import kill_switch
 from database._client import db
 from database.sync_content_documents import LEDGER_RETENTION_DAYS
 from utils.sync.stage import collection_name
 
 FINAL = 'final_conversation_ids'
 UNCERTAIN = 'final_conversation_ids_uncertain'
+
+
+def enabled():
+    return kill_switch('SYNC_ARCHIVE_FOLLOWUP_ENABLED', log=False)
 
 
 def collection(client):
@@ -28,6 +33,8 @@ def pending(client, uid, content):
 
 
 def register(uid, content, path, hint):
+    if not enabled():
+        return
     # Before create-only GCS upload, inside its owner fence. Even an interrupted
     # admission or an already completed content-cache hit now has a waiter.
     fields = {
@@ -44,15 +51,12 @@ def register(uid, content, path, hint):
         ref.create({**fields, 'since': time.time(), 'waiting_since': time.time()})
     except AlreadyExists:
         # Replays cannot discard a terminal result or reset the oldest age.
-        @firestore.transactional
-        def append(tx):
-            prior = ref.get(transaction=tx).to_dict()
-            if not prior:
-                tx.create(ref, {**fields, 'since': time.time(), 'waiting_since': time.time()})
-            else:
-                tx.update(ref, {k: v for k, v in fields.items() if k != 'state'})
-
-        append(db.transaction())
+        try:
+            ref.update({k: v for k, v in fields.items() if k != 'state'})
+        except NotFound:
+            # Delivery retired it between create and update. A concurrent
+            # re-creation can safely make this upload retry before GCS.
+            ref.create({**fields, 'since': time.time(), 'waiting_since': time.time()})
 
 
 def destinations(result):
@@ -66,6 +70,8 @@ def suppressed(result):
 
 
 def prepare(client, transaction, binding, ledger):
+    if not enabled():
+        return []
     members = (ledger.get('coalescing') or {}).get('members') or []
     contents = {binding.content_id, *(member['content_id'] for member in members)}
     rows = []
@@ -156,53 +162,3 @@ def resolve(client, uid, cid, tx=None, edges=None):
             edges[cid] = target
         cid = target
     raise ValueError('unresolved archive redirect')
-
-
-def missed(client, uid, blob, ids, *, uncertain=False):
-    # One row per physical generation, even across several deletes/retries.
-    ref = collection(client).document(key('missed', uid, blob.name, str(blob.generation)))
-    fields = {
-        'owner': uid,
-        'path': blob.name,
-        'generation': int(blob.generation),
-        'state': 'missed',
-    }
-    if ids:
-        fields['deleted'] = firestore.ArrayUnion(sorted(ids))
-    if uncertain:
-        fields['uncertain'] = True
-    now = time.time()
-    try:
-        ref.create({**fields, 'since': now, 'missed_since': now, 'due': now + 86400})
-    except AlreadyExists:
-        ref.update(fields)
-
-
-def observe_delete(uid, blob, cid, cache, merged_into):
-    ids = final_ids(blob.metadata or {})
-    for item in ids - cache.keys():
-        cache[item] = resolve(db, uid, item)[0]
-    if cid in ids or any(cache[item] == cid for item in ids):
-        if not merged_into:
-            missed(db, uid, blob, [cid], uncertain=(blob.metadata or {}).get(UNCERTAIN) == 'true')
-            return
-        # Audio cleanup precedes the source document removal. Do not interpret
-        # it as a user deletion. Re-read the committed job after removal.
-        ref = collection(db).document(key('merge', uid, blob.name, str(blob.generation), cid))
-        now = time.time()
-        try:
-            ref.create(
-                {
-                    'state': 'ready',
-                    'since': now,
-                    'ready_since': now,
-                    'due': now + 60,
-                    'owner': uid,
-                    'paths': [blob.name],
-                    'generation': int(blob.generation),
-                    'ids': sorted(ids | {cid}),
-                    'merge_source': cid,
-                }
-            )
-        except AlreadyExists:
-            pass

@@ -8,13 +8,13 @@ import time
 from google.api_core.exceptions import NotFound
 from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
-from prometheus_client import Gauge
+from prometheus_client import Counter, Gauge
 
 from config.record_audio import record_identity
 from database import archive_links as links
 from database._client import db
 from database.sync_content_documents import sync_content_document
-from utils.executors import run_blocking, sync_executor
+from utils.executors import run_blocking, storage_executor
 from utils.other import storage
 from utils.other.private_sync_get_metrics import Reader, object_get_reader
 
@@ -62,7 +62,7 @@ def settle(client, snapshot, blob, applied, edges, suppressed, uncertain, partia
         states = [links.resolve(client, uid, cid, tx, resolved) for cid in applied]
         deleted = {cid for cid, state in states if state == 'deleted'}
         now = time.time()
-        if deleted or suppressed:
+        if suppressed and not deleted:
             debt = links.collection(client).document(links.key('missed', uid, blob.name, str(blob.generation)))
             previous = debt.get(transaction=tx).to_dict() or {}
             since = previous.get('since', now)
@@ -84,9 +84,6 @@ def settle(client, snapshot, blob, applied, edges, suppressed, uncertain, partia
             )
         changed = set(resolved.values()) - applied
         unknown = any(state == 'unknown' for _, state in states)
-        source = row.get('merge_source')
-        if source and source in applied and source not in resolved and source not in deleted:
-            unknown = True
         if unknown and not changed and row.get('offset', 0) + 1 < len(row['paths']):
             # One missing destination must not strand unrelated siblings.
             child = links.collection(client).document(links.key('retry', ref.id, blob.name, str(blob.generation)))
@@ -115,8 +112,10 @@ def settle(client, snapshot, blob, applied, edges, suppressed, uncertain, partia
             tx.update(ref, {**links.transition(row, 'waiting'), 'offset': 0, 'edges': resolved, 'due': now + 300})
         else:
             tx.delete(ref)
+        return bool(deleted)
 
-    commit(client.transaction())
+    if commit(client.transaction()):
+        DELETED.inc()
 
 
 def deliver(client, bucket, snapshot):
@@ -206,6 +205,7 @@ def reconcile(snapshot):
         raise
 
 
+DELETED = Counter('omi_sync_archive_deleted_total', 'Link deliveries finding a deletion mark')
 WAITING = Gauge('omi_sync_archive_waiting_rows', 'Outstanding archive work', ['cause'])
 OLDEST = Gauge('omi_sync_archive_oldest_seconds', 'Age of oldest outstanding archive work', ['cause'])
 OVERDUE = Gauge('omi_sync_archive_overdue_rows', 'Archive work over 30 days beyond original expiry', ['cause'])
@@ -224,18 +224,21 @@ def report(work, now):
         logger.info('event=archive_followup cause=%s rows=%d oldest_seconds=%d overdue=%d', state, count, age, overdue)
 
 
-def due(work):
-    return list(work.where(filter=FieldFilter('due', '<=', time.time())).order_by('due').limit(64).stream(timeout=5))
+def due(work, now):
+    return list(work.where(filter=FieldFilter('due', '<=', now)).order_by('due').limit(64).stream(timeout=5))
 
 
 async def sweep():
     global _next_counts
+    if not links.enabled():
+        return False
     work = links.collection(db)
     deadline = time.monotonic() + 4
-    page = await run_blocking(sync_executor, due, work)
-    for index in range(0, len(page), 4):
+    page = await run_blocking(storage_executor, due, work, time.time())
+    for index in range(0, len(page), 12):
         results = await asyncio.gather(
-            *(run_blocking(sync_executor, reconcile, row) for row in page[index : index + 4]), return_exceptions=True
+            *(run_blocking(storage_executor, reconcile, row) for row in page[index : index + 12]),
+            return_exceptions=True,
         )
         for error in results:
             if isinstance(error, Exception):
@@ -244,4 +247,5 @@ async def sweep():
             break
     if time.monotonic() >= _next_counts:
         _next_counts = time.monotonic() + 600
-        await run_blocking(sync_executor, report, work, time.time())
+        await run_blocking(storage_executor, report, work, time.time())
+    return bool(page)

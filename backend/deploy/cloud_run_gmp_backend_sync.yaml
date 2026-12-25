@@ -128,7 +128,7 @@ spec:
         # Diagnostic distributions and ignored deaths remain on local Prometheus.
         - action: drop
           sourceLabels: [__name__]
-          regex: 'omi_sync_archive_(waiting_rows|oldest_seconds|overdue_rows)|privacy_session_cycle_operations(_(bucket|sum|count|created))?|omi_stt_cost_routing_ignored_deaths_(total|created)|omi_batch_pipeline_inter_upload_gap_seconds(_(bucket|sum|count|created))?'
+          regex: 'omi_sync_archive_(waiting_rows|oldest_seconds|overdue_rows|deleted_total)|privacy_session_cycle_operations(_(bucket|sum|count|created))?|omi_stt_cost_routing_ignored_deaths_(total|created)|omi_batch_pipeline_inter_upload_gap_seconds(_(bucket|sum|count|created))?'
         # These eagerly initialized live-STT combinations dominate empty series
         # on sync workers. Keep fallbacks from sync/summary/storage components.
         - action: drop

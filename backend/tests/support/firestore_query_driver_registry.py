@@ -5615,21 +5615,11 @@ for _entry in (
     ),
     DriverEntry(
         'utils.batch_pipeline.archive_followup.due',
-        base={'work': ref_collection('sync_archive_links')},
+        base={'work': ref_collection('sync_archive_links'), 'now': T0.timestamp()},
     ),
     DriverEntry(
         'utils.batch_pipeline.archive_followup.report',
         base={'work': ref_collection('sync_archive_links'), 'now': T0.timestamp()},
-    ),
-    DriverEntry(
-        'database.archive_links.observe_delete',
-        base={
-            'uid': UID,
-            'cid': 'other',
-            'cache': {},
-            'merged_into': None,
-            'blob': SimpleNamespace(metadata={'final_conversation_ids': '["conv-1"]'}),
-        },
     ),
     DriverEntry(
         'database.archive_links.resolve',

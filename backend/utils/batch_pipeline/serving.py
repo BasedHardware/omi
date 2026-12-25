@@ -49,6 +49,7 @@ from utils.executors import db_executor, run_blocking, start_background_task, sy
 from utils.batch_pipeline.contracts import PoolCapacity, WorkResult
 from config.batch_pipeline_leader import UPLOAD_COALESCING_SCAN, UPLOAD_COALESCING_SCAN_TTL
 from utils.batch_pipeline.leader import (
+    ARCHIVE_FOLLOWUP,
     ARTIFACT_CLEANUP,
     QUEUE_METRICS,
     SERVING_LEGACY_METRICS,
@@ -958,6 +959,30 @@ async def _supervise_held_dead_letters(stop):
             pass
 
 
+async def _supervise_archive_followup(stop):
+    leader = None
+    while not stop.is_set():
+        delay = 2
+        try:
+            if archive_followup.links.enabled():
+                if leader is None:
+                    service = await run_blocking(sync_executor, serving_for_stage, current_stage())
+                    leader = LeaderLease(service.store, ARCHIVE_FOLLOWUP, ttl_seconds=30)
+                if leader.seconds_left() > 10 or await run_blocking(sync_executor, leader.acquire):
+                    if await archive_followup.sweep():
+                        delay = 0.1
+                else:
+                    delay = 10
+        except Exception as error:
+            logging.getLogger(__name__).warning(
+                'event=archive_followup outcome=sweep_failed exception_type=%s', type(error).__name__
+            )
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=delay)
+        except asyncio.TimeoutError:
+            pass
+
+
 def start_serving_from_env():
     """Start projection consumers on the processes that own projection policy."""
     serving_enabled = os.getenv('BATCH_PIPELINE_SERVING_ENABLED', 'false').strip().lower() == 'true'
@@ -980,8 +1005,6 @@ def start_serving_from_env():
                 await observe_stock_pass(
                     service.reconcile_async(recover_quarantine=recover_inline, periodic=True, run_held_expiry=False)
                 )
-                if service.recent_lead.current() is True:
-                    await archive_followup.sweep()
             except Exception as error:
                 logging.getLogger(__name__).error(
                     'event=batch_serving outcome=retry exception_type=%s', type(error).__name__
@@ -1113,6 +1136,7 @@ def start_serving_from_env():
                 dispatch_fresh_recovery(),
                 _supervise_held_dead_letters(stop),
                 _supervise_artifact_cleanup(stop),
+                _supervise_archive_followup(stop),
                 drain_upload_holds(),
                 _supervise_fresh_guard(stop),
                 _supervise_followup_recent(stop),
@@ -1125,7 +1149,7 @@ def start_serving_from_env():
             set_recurring_sweep(None)
 
     async def serving_off_loops():
-        await asyncio.gather(drain(), _supervise_artifact_cleanup(stop))
+        await asyncio.gather(drain(), _supervise_artifact_cleanup(stop), _supervise_archive_followup(stop))
 
     main = run() if serving_enabled else serving_off_loops()
     return stop, start_background_task(main, name='batch_pipeline_serving')
