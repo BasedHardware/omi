@@ -190,6 +190,7 @@ def test_only_a_deletion_tombstones_a_go_bound_donor(monkeypatch, merged_into, b
     from utils.conversations import merge_conversations as merge
 
     monkeypatch.setattr(merge, '_purge_rederive_priors', MagicMock())
+    monkeypatch.setattr(merge.merged_sources, 'claim', lambda uid, cid, listed, **_: list(listed))
     monkeypatch.setattr(merge, 'record_survivor_deleted', MagicMock())
     cleanup, record, delete_row = MagicMock(), MagicMock(), MagicMock()
     monkeypatch.setattr(merge, '_delete_conversation_and_related_data', cleanup)

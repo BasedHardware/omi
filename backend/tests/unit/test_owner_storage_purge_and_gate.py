@@ -588,6 +588,7 @@ def test_privacy_erases_snapshotted_bridge_donors_only_at_explicit_boundary(monk
     monkeypatch.setattr(storage_mod, 'get_canonical_audio_bucket', lambda: private)
     erased = MagicMock()
     monkeypatch.setattr(storage_mod.audio_packs, 'delete_conversation', erased)
+    monkeypatch.setattr('database.merged_sources.claim', lambda uid, cid, listed, **_: list(dict.fromkeys(listed)))
 
     @contextmanager
     def gate(*args, **kwargs):
