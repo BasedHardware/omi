@@ -6,10 +6,10 @@ import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/models/stt_result.dart';
+import 'package:omi/services/custom_stt_log_service.dart';
 import 'package:omi/services/sockets/composite_transcription_socket.dart';
 import 'package:omi/services/sockets/pure_polling.dart';
 import 'package:omi/services/sockets/pure_socket.dart';
-import 'package:omi/services/sockets/unsent_transcripts.dart';
 import 'package:omi/utils/audio/audio_transcoder.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -19,6 +19,7 @@ void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
+    CustomSttLogService.instance.clear();
   });
 
   test('a request already out when Stop is tapped still delivers its words, then the rest', () {
@@ -135,11 +136,11 @@ void main() {
         run.omi.echo();
         async.flushMicrotasks();
         expect(run.stopped, isTrue);
-        expect(run.unsent, isEmpty);
+        expect(_lostCounts(), isEmpty);
       });
     });
 
-    test('with no way back, everything unsent is kept once Stop is done, and no audio is sent', () {
+    test('with no way back, the unsent words are lost and counted once, and no audio is sent', () {
       fakeAsync((async) {
         final run = dropped(async);
         run.stop();
@@ -147,12 +148,12 @@ void main() {
         async.flushMicrotasks();
         async.elapse(const Duration(seconds: 10));
         expect(run.stopped, isTrue);
-        expect(_words(run.unsent), ['said while', 'Omi was away']);
+        expect(_lostCounts(), [2]);
         expect(run.omi.audio, 0);
       });
     });
 
-    test('a connection lost during the wait keeps the last answer', () {
+    test('a connection lost during the wait counts the last answer as lost', () {
       fakeAsync((async) {
         final run = _Session(async);
         run.speak(seconds: 2);
@@ -161,11 +162,11 @@ void main() {
         run.provider.requests.single.answer('last words');
         async.elapse(const Duration(seconds: 10));
         expect(run.stopped, isTrue);
-        expect(_words(run.unsent), ['last words']);
+        expect(_lostCounts(), [1]);
       });
     });
 
-    test('a connection that is made and lost again before Omi answers keeps the words', () {
+    test('a connection that is made and lost again before Omi answers does not count as delivered', () {
       fakeAsync((async) {
         final run = dropped(async);
         run.omi.reachable = true;
@@ -177,105 +178,19 @@ void main() {
           ..drop();
         run.provider.requests[1].answer('Omi was away');
         async.elapse(const Duration(seconds: 10));
-        expect(_words(run.unsent), ['said while', 'Omi was away']);
-      });
-    });
-  });
-
-  group('kept words', () {
-    const url = 'wss://api.omi.me/v4/listen?client_conversation_id=recording-1';
-    late List<_OmiSocket> opened;
-    late bool reachable, mayUpload, recording;
-    late UnsentTranscripts kept;
-
-    setUp(() {
-      opened = [];
-      reachable = mayUpload = true;
-      recording = false;
-      SharedPreferencesUtil().uid = 'a';
-      kept = UnsentTranscripts(
-        open: (asked, owner) {
-          expect((asked, owner), (url, 'a'));
-          opened.add(_OmiSocket()..reachable = reachable);
-          return opened.last;
-        },
-        mayUpload: () => mayUpload,
-      )..recording = () => recording;
-    });
-
-    String message(String text) => jsonEncode({
-          'type': 'suggested_transcript',
-          'segments': [
-            {'text': text}
-          ]
-        });
-    List<String> waiting() => SharedPreferencesUtil().unsentTranscripts('a');
-
-    test('go back to their own recording when Omi is back, once', () {
-      fakeAsync((async) {
-        reachable = false;
-        kept.keep('a', url, [message('one'), message('two')]);
-        async.elapse(const Duration(seconds: 60));
-        expect(opened, hasLength(1));
-        expect(waiting(), hasLength(1));
-
-        reachable = true;
-        kept.send();
-        async.elapse(const Duration(seconds: 10));
-        expect(opened.last.words, ['one', 'two']);
-        expect(opened.last.audio, 0);
-        expect(waiting(), isEmpty);
-        async.elapse(const Duration(minutes: 5));
-        expect(opened, hasLength(2));
-      });
-    });
-
-    test('stay when the connection drops before Omi can have taken them', () {
-      fakeAsync((async) {
-        kept.keep('a', url, [message('one')]);
-        kept.send();
-        async.elapse(const Duration(seconds: 3));
-        opened.single.drop();
-        async.elapse(const Duration(seconds: 7));
-        expect(waiting(), hasLength(1));
-      });
-    });
-
-    test('wait for the account check, a live recording and the choice to keep everything here', () {
-      fakeAsync((async) {
-        kept.keep('a', url, [message('one')]);
-        mayUpload = false;
-        kept.send();
-        async.flushMicrotasks();
-        mayUpload = true;
-        recording = true;
-        kept.send();
-        async.flushMicrotasks();
-        recording = false;
-        SharedPreferencesUtil().saveBool('onDeviceTranscription.keepEverythingOnDevice', true);
-        kept.send();
-        async.flushMicrotasks();
-        expect(opened, isEmpty);
-        expect(waiting(), hasLength(1));
-      });
-    });
-
-    test('of one account are not sent for the next one', () {
-      fakeAsync((async) {
-        kept.keep('a', url, [message('one')]);
-        SharedPreferencesUtil().uid = 'b';
-        kept.send();
-        async.elapse(const Duration(minutes: 2));
-        expect(opened, isEmpty);
-        expect(waiting(), hasLength(1));
+        expect(_lostCounts(), [2]);
       });
     });
   });
 }
 
-List<String> _words(List<String> messages) => [
-      for (final message in messages)
-        for (final segment in jsonDecode(message)['segments'] as List) segment['text'] as String,
+/// The number in each line that says how many messages were lost. The whole line is matched, so it
+/// cannot carry any of the words.
+List<int> _lostCounts() => [
+      for (final entry in CustomSttLogService.instance.logs)
+        if (RegExp(r'^Session ended with (\d+) transcript message\(s\) Omi did not take$').firstMatch(entry.message)
+            case final match?)
+          int.parse(match[1]!),
     ];
 
 const _rate = 16000;
@@ -302,9 +217,7 @@ class _Session {
     secondarySocket: omi,
     forwardRawAudioToSecondary: false,
     keepPrimaryWhenSecondaryFails: true,
-    onUnsentTranscripts: unsent.addAll,
   );
-  final unsent = <String>[];
   bool stopped = false;
 
   void speak({required double seconds}) => socket.send(Uint8List((_rate * 2 * seconds).round()));

@@ -66,10 +66,8 @@ class CompositeTranscriptionSocket implements IPureSocket {
   final Duration stopDrainLimit;
   bool _drainingPrimary = false;
 
-  /// Gets the transcript messages Omi did not take, in order, when the session ends with some left.
-  final void Function(List<String> messages)? onUnsentTranscripts;
-
-  /// Text is all Omi gets, so words it did not take are kept: the audio may not be sent instead.
+  /// Text is all Omi gets, so Stop reconnects for the words it did not take: the audio may not be
+  /// sent instead. What is left when Stop ends is lost.
   bool get _keepsUnsentText => keepPrimaryWhenSecondaryFails && !forwardRawAudioToSecondary;
 
   /// Waiting text that was sent over a connection only just made. Omi reads nothing before its own
@@ -90,7 +88,6 @@ class CompositeTranscriptionSocket implements IPureSocket {
     this.secondaryRetryInitialDelay = const Duration(seconds: 5),
     this.secondaryRetryMaxDelay = const Duration(seconds: 60),
     this.stopDrainLimit = const Duration(seconds: 10),
-    this.onUnsentTranscripts,
   }) {
     _nextSecondaryRetryDelay = secondaryRetryInitialDelay;
     _primaryListener = _PrimarySocketListener(this);
@@ -116,7 +113,7 @@ class CompositeTranscriptionSocket implements IPureSocket {
 
     CustomSttLogService.instance.info('Composite', 'Connecting both sockets...');
     _status = PureSocketStatus.connecting;
-    _handOverUnsentTranscripts();
+    _dropUnsentTranscripts();
     // A reused composite must not carry degraded state (or a stale retry
     // timer) from a previous session.
     _clearDegraded();
@@ -188,16 +185,19 @@ class CompositeTranscriptionSocket implements IPureSocket {
 
   /// Disconnect both sockets without triggering composite callbacks
   Future<void> _disconnectBothQuietly() async {
-    _handOverUnsentTranscripts();
+    _dropUnsentTranscripts();
     await Future.wait([primarySocket.disconnect(), secondarySocket.disconnect()]);
   }
 
-  void _handOverUnsentTranscripts() {
-    final unsent = [..._unconfirmed, ..._pendingSuggestedTranscripts];
+  void _dropUnsentTranscripts() {
+    final lost = _unconfirmed.length + _pendingSuggestedTranscripts.length;
     _confirm();
     _pendingSuggestedTranscripts.clear();
     _pendingSuggestedTranscriptCharacters = 0;
-    if (unsent.isNotEmpty) onUnsentTranscripts?.call(unsent);
+    if (lost > 0) {
+      CustomSttLogService.instance
+          .warning('Composite', 'Session ended with $lost transcript message(s) Omi did not take');
+    }
   }
 
   void _continueWithPrimary(String reason) {
@@ -256,7 +256,7 @@ class CompositeTranscriptionSocket implements IPureSocket {
     limit.cancel();
     _drainingPrimary = false;
     _clearDegraded();
-    _handOverUnsentTranscripts();
+    _dropUnsentTranscripts();
     await secondarySocket.stop();
   }
 

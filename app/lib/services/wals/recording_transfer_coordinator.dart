@@ -4,7 +4,6 @@ import 'package:flutter/foundation.dart';
 
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/reliability_experiments.dart';
-import 'package:omi/services/sockets/unsent_transcripts.dart';
 import 'package:omi/services/experiments/locked_park_v2.dart';
 import 'package:omi/services/wals/sync_wake_scope.dart';
 import 'package:omi/services/wals/sync_job_poller.dart';
@@ -537,7 +536,6 @@ class RecordingTransferCoordinator {
   /// during one pass therefore run at most two passes and never parallel drains,
   /// including while backgrounded.
   Future<void> wake(WakeTrigger trigger) {
-    unawaited(UnsentTranscripts.instance.send());
     switch (trigger) {
       case WakeTrigger.deviceConnected:
       case WakeTrigger.foregrounded:

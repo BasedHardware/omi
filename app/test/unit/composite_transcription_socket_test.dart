@@ -559,14 +559,12 @@ void main() {
     test('raw-audio opt-out does not replay buffered transcripts into a later session', () async {
       final primary = _ScriptedSocket();
       final secondary = _ScriptedSocket(connectResults: [false, false, false, true]);
-      final unsent = <String>[];
       final composite = CompositeTranscriptionSocket(
         primarySocket: primary,
         secondarySocket: secondary,
         forwardRawAudioToSecondary: false,
         keepPrimaryWhenSecondaryFails: true,
         secondaryRetryInitialDelay: const Duration(seconds: 5),
-        onUnsentTranscripts: unsent.addAll,
       );
 
       expect(await composite.connect(), isTrue);
@@ -577,7 +575,6 @@ void main() {
       expect(secondary.sent, isEmpty);
 
       await composite.stop();
-      expect(unsent.single, contains('belongs only to the first session'));
       expect(await composite.connect(), isTrue);
       expect(composite.secondaryDegraded, isFalse);
       expect(secondary.sent, isEmpty);

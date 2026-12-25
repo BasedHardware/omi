@@ -49,19 +49,14 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setStringList('pendingMemories:user-123', ['{"id":"draft"}']);
     await prefs.setStringList('pendingMemories:another-user', ['{"id":"other"}']);
-    await prefs.setStringList('unsentTranscripts:user-123', ['mine']);
-    await prefs.setStringList('unsentTranscripts:another-user', ['theirs']);
     await prefs.setStringList(SharedPreferencesUtil.walServerCancelTombstonesKey, ['{"job_id":"job-1"}']);
 
     await clearPreferencesForSignOut();
     expect(prefs.getStringList('pendingMemories:user-123'), ['{"id":"draft"}']);
-    expect(prefs.getStringList('unsentTranscripts:user-123'), ['mine']);
     expect(prefs.getStringList(SharedPreferencesUtil.walServerCancelTombstonesKey), ['{"job_id":"job-1"}']);
 
     await SharedPreferencesUtil().clear(deletedUid: 'user-123');
     expect(prefs.getStringList('pendingMemories:user-123'), isNull);
-    expect(prefs.getStringList('unsentTranscripts:user-123'), isNull);
-    expect(prefs.getStringList('unsentTranscripts:another-user'), ['theirs']);
     expect(prefs.getStringList('pendingMemories:another-user'), ['{"id":"other"}']);
   });
 
