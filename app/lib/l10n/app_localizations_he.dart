@@ -13185,7 +13185,7 @@ class AppLocalizationsHe extends AppLocalizations {
   String get paywallTrialHeadline => 'כך עובד הניסיון החינמי שלך.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'סיכומים ללא הגבלה, נשמרים לנצח';
+  String get paywallTrialSlideSummariesTitle => 'סיכומים ללא הגבלה, תמיד פתוחים ב-Pro';
 
   @override
   String get paywallTrialSlideSummariesBody => 'כל שיחה הופכת לסיכום ברור עם צעדים הבאים, כך ששום דבר לא יתפספס.';

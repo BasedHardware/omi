@@ -169,6 +169,13 @@ gauges. Leave optional maintenance and serving settings unset. Python owns ordin
   with `DATABASE_URL`, and `prod-omi-workerd-runtime` with the runtime role's `DATABASE_URL` and
   `ENCRYPTION_SECRET`. The production overlay selects the prod registry and
   `FIRESTORE_PROJECT=based-hardware`.
+- To store oversized transcripts in parts (SCA-10726), set `intake.multipartWrites: "on"` with either
+  `multipartWriteCohort` or `multipartWriteCohortSecret: true`. The second reads
+  `CONVERSATIONS_V3_MULTIPART_WRITE_COHORT` from `prod-omi-workerd-runtime`; use it for a list of
+  users (`uid:a,uid:b`), because user IDs must not enter Git or the release values. Add that one key
+  and leave the others untouched. A missing, empty or malformed value admits nobody. Restart the pods
+  one at a time after changing the key; `go_batch_transcript_parts` in the log then gives the number of
+  users, never their IDs.
 
 ### Release identity and carry-forward
 
