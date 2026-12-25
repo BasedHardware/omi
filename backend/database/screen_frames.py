@@ -170,9 +170,9 @@ def move_conversation_screen_frames(
             tombstone = user_ref.collection('deleted_conversations').document(conversation_id)
             if tombstone.get(transaction=transaction).exists:
                 return False
-        update = {'has_content': True, **_state_payload(bucket, 'revision', firestore.Increment(1))}
-        if not get_conversation_screenshot_sharing_enabled(donor) or (_is_private(donor) and not _is_private(survivor)):
-            update['screenshot_sharing_enabled'] = False
+        stays_private = not get_conversation_screenshot_sharing_enabled(donor) or (
+            _is_private(donor) and not _is_private(survivor)
+        )
         # An update fails the commit when the owner deleted that frame meanwhile, so none comes back.
         for frame in frames:
             frame_ref = survivor_ref.collection(screen_frames_subcollection).document(frame['id'])
@@ -184,7 +184,15 @@ def move_conversation_screen_frames(
             transaction.update(
                 donor_ref.collection(screen_frames_subcollection).document(frame_id), {'moved_to': survivor_id}
             )
-        transaction.set(survivor_ref, update, merge=True)
+        transaction.set(
+            survivor_ref,
+            {
+                'has_content': True,
+                **_state_payload(bucket, 'revision', firestore.Increment(1)),
+                **({'screenshot_sharing_enabled': False} if stays_private else {}),
+            },
+            merge=True,
+        )
         return True
 
     return _move(client.transaction())
