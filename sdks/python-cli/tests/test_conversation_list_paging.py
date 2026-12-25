@@ -1,8 +1,6 @@
-"""Tests for conversation list pagination (issue #13950).
+"""Tests for conversation list requests (issue #13950).
 
-Server cap is now 200 (unified, matches CLI --limit max). Pagination activates
-when --limit would exceed the server cap, which keeps the loop live for
-future CLI limit increases or programmatic use.
+The server cap is 200 and matches the CLI --limit max, so every list is one request.
 """
 
 from __future__ import annotations
@@ -42,7 +40,7 @@ def test_conversation_list_limit_200_fits_in_one_request(authed_profile, respx_m
     assert result.exit_code == 0
     payload = json.loads(result.stdout)
     assert len(payload) == 200
-    # Single request: 200 <= server_page_size (200)
+    # Single request: 200 is the server cap
     assert calls == [(200, 0)]
 
 
