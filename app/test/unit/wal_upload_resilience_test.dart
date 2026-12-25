@@ -932,8 +932,23 @@ void main() {
       expect(oldestInBatch.status, WalStatus.outsideRecoveryWindow);
       expect(outsideBatch.status, WalStatus.outsideRecoveryWindow, reason: 'older than a proven-rejected capture');
       expect(newest.status, WalStatus.miss, reason: 'newer than the proven bound — still the server\'s call');
-      expect(uploadAttempts.expand((files) => files), isNot(contains('tail_8000.bin')));
-      expect(fleetCounts(), {'too_old': 2}, reason: 'the fleet report also counts the file that was never sent');
+    });
+
+    test('the fleet report counts an older file retired without being sent', () async {
+      for (final t in [8000, 8100]) {
+        await writeAudio('counted_$t.bin');
+      }
+      // Out of automatic tries, so this pass never offers it.
+      final older = _makeWal(timerStart: old + 8000, filePath: 'counted_8000.bin')..retryCount = walMaxAutoRetries;
+      sync.testWals = [older, _makeWal(timerStart: old + 8100, filePath: 'counted_8100.bin')];
+      expect(fleetCounts(), {'retries_used_up': 1});
+
+      await sync.syncAll();
+
+      expect(uploadAttempts, [
+        ['counted_8100.bin']
+      ]);
+      expect(fleetCounts(), {'too_old': 2, 'refused_422': 1});
     });
 
     test('a generic upload failure stays retryable', () async {

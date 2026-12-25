@@ -281,7 +281,7 @@ void main() {
       expect(await take([]), isEmpty);
     });
 
-    test('an accepted report that could not be stored is reported once more after a restart', () async {
+    test('an accepted report that could not be stored is not sent again while the app runs', () async {
       await upload(['a'], _http(500));
       final store = SharedPreferencesStorePlatform.instance;
       SharedPreferencesStorePlatform.instance = _FullStorage();
