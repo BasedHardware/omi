@@ -53,6 +53,7 @@ class ReasonFamily(StrEnum):
     RECORD_PARTIAL_RERUN = 'record_partial_rerun'
     VENDOR_ROUTE = 'vendor_route'
     DELIVERY = 'delivery'
+    TASK_APP_FAILURE = 'task_app_failure'
     BATCH_FINAL_PASS = 'batch_final_pass'
     RECURRING_VOICE = 'recurring_voice'
     RECORD_GAP_FILL = 'record_gap_fill'

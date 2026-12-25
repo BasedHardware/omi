@@ -16,7 +16,8 @@ Sync callback holds, absent/redirected targets, open live targets and fences are
 deferred; settled holds and discarded output are no-ops. A persisted visible
 result with visible summary is delivered; a kept minimum without confirmed summary
 remains deferred. Export counters count one result per item, including
-no-integration/already-exported no-ops and device enqueue/lease deferrals.
+no-app-chosen/already-exported no-ops and device enqueue/lease deferrals. A chosen
+app whose link is gone or disconnected is failed: the person expects the task there.
 Device enqueue is not proof of device delivery. Failed attempts can be retried,
 so these are attempt counters, not unique deliveries or a billing ledger.
 
@@ -24,6 +25,10 @@ Both GMP profiles keep this family, the People reuse family, billed reads by
 caller/origin and the Firestore leader-lease family. The production inventory
 was refreshed using `ro-prod` aggregate metric names only; declared metrics
 remain distinct from names actually observed. No production account data read.
+
+`omi_task_app_failures_total{app,reason}` says why a task did not reach the
+person's to-do app. Each count also writes `event=task_app_failure app= reason=`.
+Neither carries an id or text. Reasons are `TaskAppFailureReason`.
 
 ## Alarm admission
 

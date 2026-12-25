@@ -1,14 +1,18 @@
 """A failed cloud export must not discard other items' attempts or outcomes."""
 
 import asyncio
+import functools
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+from prometheus_client import REGISTRY
 
 from utils import task_integrations_ops, task_sync
+
+CLIENT = httpx.AsyncClient
 
 
 @pytest.fixture
@@ -148,3 +152,62 @@ async def test_shared_configuration_failure_prevents_all_exports(cloud_batch, mo
 def test_provider_http_status_classifies_retry_safety(status_code, outcome):
     result = {"success": False, "error_code": "api_error", "status_code": status_code}
     assert task_sync._provider_attempt_outcome(result) == outcome
+
+
+def _failures(app, reason):
+    return REGISTRY.get_sample_value('omi_task_app_failures_total', {'app': app, 'reason': reason}) or 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'answer,reason',
+    [
+        (httpx.Response(401), 'sign_in_expired'),
+        (httpx.Response(404), 'not_found'),
+        (httpx.Response(429), 'rate_limited'),
+        (httpx.Response(400), 'rejected'),
+        (httpx.Response(503), 'provider_error'),
+        (httpx.ReadTimeout('private provider text'), 'no_answer'),
+    ],
+)
+async def test_each_refused_export_is_counted_and_logged(cloud_batch, monkeypatch, caplog, answer, reason):
+    def provider(_request):
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    transport = httpx.MockTransport(provider)
+    monkeypatch.setattr(task_sync.httpx, 'AsyncClient', functools.partial(CLIENT, transport=transport))
+    monkeypatch.setattr(task_integrations_ops.users_db, 'set_task_integration', lambda *_args: None)
+    before = _failures('todoist', reason)
+
+    result = await task_sync.auto_sync_action_item('test-user', cloud_batch.items[0])
+
+    assert result['synced'] is False
+    assert _failures('todoist', reason) == before + 1
+    assert f'event=task_app_failure app=todoist reason={reason}' in caplog.text
+    assert 'Task 0' not in caplog.text and 'private provider text' not in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('integration', [None, {'connected': False}])
+async def test_a_broken_link_is_counted_once_per_task(cloud_batch, monkeypatch, integration):
+    monkeypatch.setattr(task_sync.users_db, 'get_task_integration', lambda *_args: integration)
+    monkeypatch.setattr(task_sync.users_db, 'get_default_task_integration', lambda _uid: 'an app the client made up')
+    before = _failures('other', 'not_connected')
+
+    await task_sync.auto_sync_action_item('test-user', cloud_batch.items[0])
+    await task_sync.auto_sync_action_items_batch('test-user', cloud_batch.items)
+
+    assert _failures('other', 'not_connected') == before + 4
+
+
+@pytest.mark.asyncio
+async def test_an_export_that_raises_is_counted(cloud_batch):
+    cloud_batch.fault = ('read', 'task-0')
+    before = _failures('todoist', 'internal')
+
+    await task_sync.auto_sync_action_item('test-user', cloud_batch.items[0])
+    await task_sync.auto_sync_action_items_batch('test-user', cloud_batch.items)
+
+    assert _failures('todoist', 'internal') == before + 2

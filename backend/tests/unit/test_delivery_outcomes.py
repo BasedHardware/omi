@@ -74,12 +74,12 @@ def test_summary_counter_is_independent_of_first_summary_protocol_gate(monkeypat
     'reason,expected',
     [
         ('no_default_integration', 'no_op'),
-        ('integration_not_found', 'no_op'),
-        ('integration_not_connected', 'no_op'),
+        ('integration_not_found', 'failed'),
+        ('integration_not_connected', 'failed'),
         ('client_handles_sync', 'deferred'),
     ],
 )
-async def test_actual_action_export_noop_and_device_deferral(observed, monkeypatch, reason, expected):
+async def test_actual_action_export_noop_broken_link_and_device_deferral(observed, monkeypatch, reason, expected):
     from utils import task_sync
 
     async def run(executor, function, *args):
@@ -196,6 +196,7 @@ def test_both_gmp_keep_lists_retain_delivery_and_cost_grade_metrics():
     root = Path(__file__).resolve().parents[2]
     required = (
         'omi_delivery_outcome_total',
+        'omi_task_app_failures_total',
         'omi_people_scan_dedupe_total',
         'omi_firestore_billed_reads_by_caller_total',
         'omi_firestore_billed_reads_by_origin_total',

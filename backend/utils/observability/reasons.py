@@ -278,6 +278,22 @@ class DeliveryOutcome(StrEnum):
     FAILED = 'failed'
 
 
+class TaskAppFailureReason(StrEnum):
+    """``omi_task_app_failures_total{app,reason}``: why a task did not reach the person's to-do app."""
+
+    UNKNOWN = 'unknown'
+    NOT_CONNECTED = 'not_connected'
+    SIGN_IN_EXPIRED = 'sign_in_expired'
+    NO_LIST = 'no_list'
+    NOT_FOUND = 'not_found'
+    RATE_LIMITED = 'rate_limited'
+    REJECTED = 'rejected'
+    PROVIDER_ERROR = 'provider_error'
+    NO_ANSWER = 'no_answer'
+    NOT_DELIVERED = 'not_delivered'
+    INTERNAL = 'internal'
+
+
 class CaptureEndOutcome(StrEnum):
     UNKNOWN = 'unknown'
     STORED = 'stored'

@@ -10,7 +10,8 @@ from utils.notifications import send_apple_reminders_sync_push_async
 from utils.observability.fallback import record_fallback
 from utils.task_integrations_ops import create_task_internal
 import logging
-from utils.observability.delivery import observe_action_export
+from utils.observability.delivery import observe_action_export, record_task_app_failure, task_app_status_reason
+from utils.observability.reasons import TaskAppFailureReason
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +30,23 @@ _PROVIDER_NOT_SENT = frozenset(
         "not_sent",
     }
 )
+
+
+_FAILURE_REASONS = {
+    'no_access_token': TaskAppFailureReason.SIGN_IN_EXPIRED,
+    'token_refresh_failed': TaskAppFailureReason.SIGN_IN_EXPIRED,
+    'no_workspace': TaskAppFailureReason.NO_LIST,
+    'no_list': TaskAppFailureReason.NO_LIST,
+    'unsupported': TaskAppFailureReason.REJECTED,
+    'in_doubt': TaskAppFailureReason.NO_ANSWER,
+}
+
+
+def _create_failure_reason(result: Dict[str, Any]) -> TaskAppFailureReason:
+    code = result.get('error_code')
+    if code == 'api_error':
+        return task_app_status_reason(result.get('status_code'))
+    return _FAILURE_REASONS.get(str(code), TaskAppFailureReason.INTERNAL)
 
 
 def _provider_attempt_outcome(result: Dict[str, Any]) -> str:
@@ -113,6 +131,7 @@ async def auto_sync_action_item_with_outcome(
     ``export_platform``.
     """
     attempt = _CloudAttempt(on_provider_attempt)
+    default_app = None
     try:
         default_app = await run_blocking(db_executor, users_db.get_default_task_integration, uid)
         if not default_app:
@@ -120,9 +139,11 @@ async def auto_sync_action_item_with_outcome(
 
         integration = await run_blocking(db_executor, users_db.get_task_integration, uid, default_app)
         if not integration:
+            record_task_app_failure(default_app, TaskAppFailureReason.NOT_CONNECTED)
             return {"synced": False, "reason": "integration_not_found"}, "not_sent", None
 
         if not integration.get("connected"):
+            record_task_app_failure(default_app, TaskAppFailureReason.NOT_CONNECTED)
             return {"synced": False, "reason": "integration_not_connected"}, "not_sent", None
 
         # Route to appropriate handler
@@ -136,7 +157,8 @@ async def auto_sync_action_item_with_outcome(
             return result, attempt.outcome, attempt.external_task_id
 
     except Exception as e:
-        logger.error(f"Auto-sync failed for user {uid}: {e}")
+        logger.error('Auto-sync failed for user %s error_type=%s', uid, type(e).__name__)
+        record_task_app_failure(default_app, TaskAppFailureReason.INTERNAL)
         return {"synced": False, "error": _AUTO_SYNC_ERROR}, attempt.outcome, attempt.external_task_id
 
 
@@ -207,6 +229,7 @@ async def _sync_to_cloud_service(
             attempt.note("accepted", external_id)
         return {"synced": True, "platform": app_key, "external_task_id": result.get("external_task_id")}
 
+    record_task_app_failure(app_key, _create_failure_reason(result))
     if attempt is not None:
         attempt.note(_provider_attempt_outcome(result))
     return {"synced": False, "platform": app_key, "error": result.get("error")}
@@ -217,6 +240,9 @@ async def _sync_to_apple_reminders(uid: str, action_items: List[Dict[str, Any]])
     item_ids: List[Any] = [item['id'] for item in action_items]
     await run_blocking(db_executor, action_items_db.batch_set_sync_requested, uid, item_ids)
     success = await send_apple_reminders_sync_push_async(user_id=uid, action_items=action_items)
+    if not success:
+        for _ in action_items:
+            record_task_app_failure("apple_reminders", TaskAppFailureReason.NOT_DELIVERED)
     return {"synced": success, "platform": "apple_reminders", "pending_device": True}
 
 
@@ -236,12 +262,17 @@ async def auto_sync_action_items_batch(uid: str, action_items: List[Dict[str, An
     if not action_items:
         return []
 
+    default_app = None
     try:
         default_app = await run_blocking(db_executor, users_db.get_default_task_integration, uid)
         if not default_app:
             return [{"synced": False, "reason": "no_default_integration"}] * len(action_items)
 
         integration = await run_blocking(db_executor, users_db.get_task_integration, uid, default_app)
+        if not integration or not integration.get("connected"):
+            for _ in action_items:
+                record_task_app_failure(default_app, TaskAppFailureReason.NOT_CONNECTED)
+
         if not integration:
             return [{"synced": False, "reason": "integration_not_found"}] * len(action_items)
 
@@ -264,6 +295,7 @@ async def auto_sync_action_items_batch(uid: str, action_items: List[Dict[str, An
                 logger.error(
                     'Auto-sync item %s failed for user %s (%s): %s', item.get('id'), uid, default_app, type(e).__name__
                 )
+                record_task_app_failure(default_app, TaskAppFailureReason.INTERNAL)
                 record_fallback(
                     component='other',
                     from_mode='task_sync_batch',
@@ -276,5 +308,7 @@ async def auto_sync_action_items_batch(uid: str, action_items: List[Dict[str, An
         return results
 
     except Exception as e:
-        logger.error(f"Auto-sync batch failed for user {uid}: {e}")
+        logger.error('Auto-sync batch failed for user %s error_type=%s', uid, type(e).__name__)
+        for _ in action_items:
+            record_task_app_failure(default_app, TaskAppFailureReason.INTERNAL)
         return [{"synced": False, "error": _AUTO_SYNC_ERROR}] * len(action_items)

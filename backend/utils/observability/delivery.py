@@ -1,18 +1,33 @@
 """Content-free delivery terminal counters. No alarm is armed by this module."""
 
 from functools import wraps
+import logging
 from typing import Any, Awaitable, Callable, TypeVar, cast, overload
 
 from prometheus_client import Counter
 from database.firestore_workload import firestore_workload
 from utils.conversations.v3 import Conflict as V3Conflict
-from utils.observability.reasons import DeliveryOutcome, ReasonFamily, reason_label, reason_values
+from utils.observability.reasons import (
+    DeliveryOutcome,
+    ReasonFamily,
+    TaskAppFailureReason,
+    reason_label,
+    reason_values,
+)
+
+logger = logging.getLogger(__name__)
 
 DELIVERY_OUTCOME = Counter(
     'omi_delivery_outcome_total',
     'Durable summary, sync processing and action export terminal attempts',
     ['kind', 'outcome'],
 )
+TASK_APP_FAILURES = Counter(
+    'omi_task_app_failures_total',
+    'Tasks that did not reach the to-do app the person chose, by app and closed reason',
+    ['app', 'reason'],
+)
+TASK_APPS = frozenset({'apple_reminders', 'asana', 'clickup', 'google_tasks', 'todoist'})
 KINDS = frozenset({'summary', 'sync', 'action_item_export'})
 OUTCOMES = reason_values(DeliveryOutcome)
 AsyncFunction = TypeVar('AsyncFunction', bound=Callable[..., Awaitable[Any]])
@@ -27,6 +42,28 @@ def record_delivery(kind: str, outcome: str, count: int = 1) -> None:
         DELIVERY_OUTCOME.labels(kind=kind, outcome=reason_label(ReasonFamily.DELIVERY, outcome, DeliveryOutcome)).inc(
             count
         )
+
+
+def record_task_app_failure(app_key: object, reason: TaskAppFailureReason) -> None:
+    """``app_key`` is client-written text, so an unknown one is counted as ``other``."""
+    app = app_key if isinstance(app_key, str) and app_key in TASK_APPS else 'other'
+    TASK_APP_FAILURES.labels(
+        app=app, reason=reason_label(ReasonFamily.TASK_APP_FAILURE, reason, TaskAppFailureReason)
+    ).inc()
+    logger.warning('event=task_app_failure app=%s reason=%s', app, reason.value)
+
+
+def task_app_status_reason(status_code: object) -> TaskAppFailureReason:
+    """The reason behind an HTTP answer other than success."""
+    if status_code == 401:
+        return TaskAppFailureReason.SIGN_IN_EXPIRED
+    if status_code in (404, 410):
+        return TaskAppFailureReason.NOT_FOUND
+    if status_code == 429:
+        return TaskAppFailureReason.RATE_LIMITED
+    if isinstance(status_code, int) and 400 <= status_code < 500:
+        return TaskAppFailureReason.REJECTED
+    return TaskAppFailureReason.PROVIDER_ERROR
 
 
 def observe_action_export(function: AsyncFunction) -> AsyncFunction:
@@ -46,12 +83,7 @@ def observe_action_export(function: AsyncFunction) -> AsyncFunction:
             reason = reason if isinstance(reason, str) else None
             if not isinstance(row, dict):
                 outcome = 'failed'  # Observation must not turn an opaque result into a new exception.
-            elif reason in {
-                'already_exported',
-                'no_default_integration',
-                'integration_not_found',
-                'integration_not_connected',
-            }:
+            elif reason in {'already_exported', 'no_default_integration'}:
                 outcome = 'no_op'
             elif reason in {'lease_lost', 'client_handles_sync'} or (row.get('synced') and row.get('pending_device')):
                 outcome = 'deferred'
