@@ -78,7 +78,7 @@ class OmiBackgroundAudioStreamerTest {
 
     @Test fun `unchanged frames reuse parsed config and socket`() {
         val h = Harness()
-        val reader = NativeBleStreamSettingsReader(h.prefs)
+        val reader = NativeBleStreamSettingsReader(h.prefs) { h.foreground }
         assertSame(reader.config(), reader.config())
         h.frame()
         h.sockets.single().open()
