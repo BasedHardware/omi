@@ -1,4 +1,10 @@
-"""Independent, observational Opus comparison for SCA-9435."""
+"""Independent, observational Opus comparison for SCA-9435.
+
+The Dec 25 implementation brief requires this module to ship separately,
+unwired and off. Only the first comparison's author adds the call after
+independent review. Release owns second_audio_comparison_control/state.
+Missing or invalid control means off. This module cannot confirm an upload.
+"""
 
 import atexit
 import hashlib
@@ -420,11 +426,14 @@ if redis.call('SISMEMBER', KEYS[1], ARGV[1]) == 1 then return 0 end
 if tonumber(redis.call('GET', KEYS[2]) or 0) >= tonumber(ARGV[2]) then return -1 end
 redis.call('INCR', KEYS[2])
 redis.call('EXPIRE', KEYS[2], 172800)
+redis.call('HINCRBY', KEYS[3], 'started', 1)
+for i=1,#KEYS do if i ~= 2 then redis.call('EXPIRE', KEYS[i], ARGV[3]) end end
 return 1
 """
 _COUNT = """
 if redis.call('GET', KEYS[1]) ~= ARGV[1] then return -1 end
-if redis.call('SADD', KEYS[2], ARGV[2]) == 0 then return 0 end
+redis.call('HINCRBY', KEYS[3], 'finished', 1)
+if ARGV[2] == '' or redis.call('SADD', KEYS[2], ARGV[2]) == 0 then return 0 end
 for i=4,#ARGV do redis.call('HINCRBY', KEYS[3], ARGV[i], 1) end
 for i=1,#KEYS do redis.call('EXPIRE', KEYS[i], ARGV[3]) end
 return 1
@@ -445,7 +454,18 @@ def _reserve(job, redis, cap):
     digest = hmac.new(secret, _identity(job), 'sha256')
     digest.update(job.upload)
     token = digest.hexdigest()
-    status = redis.eval(_RESERVE, 2, _KEY + 'answered', _KEY + time.strftime('%Y%m%d', time.gmtime()), token, cap)
+    status = redis.eval(
+        _RESERVE,
+        5,
+        _KEY + 'answered',
+        _KEY + time.strftime('%Y%m%d', time.gmtime()),
+        _KEY + 'counts',
+        key,
+        _KEY + 'unanswered',
+        token,
+        cap,
+        _TTL,
+    )
     return status, secret, token
 
 
@@ -563,8 +583,9 @@ def _run(job, cap):
             # result must always trip the latch independently of Redis.
             if disagreement:
                 _stop(db)
-            if completed and secret:
-                _count(redis, job, secret, token, answer, reason)
+            if secret:
+                # A watchdog/shutdown drop already reported its own outcome.
+                _count(redis, job, secret, token if completed else '', answer, reason)
         except Exception:
             _COUNT_FAILED.inc()
         finally:

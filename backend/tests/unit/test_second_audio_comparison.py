@@ -310,7 +310,9 @@ def test_distinct_and_global_cap():
         client = clients[i % 2]
         status, secret, token = check._reserve(j, client, 2)
         assert status == (1 if i == 0 else 0)
-        check._count(client, j, secret, token, 'same', 'equal')
+        if status == 1:
+            check._count(client, j, secret, token, 'same', 'equal')
+    assert client.hmget(check._KEY + 'counts', 'started', 'finished') == [b'1', b'1']
     assert client.hget(check._KEY + 'counts', 'same/same') == b'1'
     assert 0 < client.ttl(check._KEY + 'answered') <= 90 * 86400
     assert check._reserve(job(P[::-1]), clients[1], 2)[0] == 1
@@ -558,3 +560,28 @@ def test_disagreement_at_deadline_always_stops(monkeypatch, watchdog_won):
     check._run(j, 400)
     stop.assert_called_once_with(db)
     assert not j.upload
+
+
+@pytest.mark.parametrize('fail_start', [False, True])
+def test_missing_start_skips_and_finish_follows_stop(monkeypatch, source, fail_start):
+    bucket, client, db = source
+    db.document.return_value.get.return_value.to_dict.return_value = dict(mode='on')
+    redis = fakeredis.FakeRedis(decode_responses=True)
+    key = check._KEY + 'counts'
+    if fail_start:
+        redis.set(key, 'unavailable')
+    monkeypatch.setattr(check, 'get_firestore_client', lambda: db)
+    monkeypatch.setattr(check.storage, 'Client', lambda: client)
+    monkeypatch.setattr(check, 'request_deadline_redis_client', lambda: redis)
+    monkeypatch.setattr(check, '_slot', threading.Lock())
+    check._slot.acquire()
+    j = job(P)
+    monkeypatch.setattr(check, '_active', j)
+    during = []
+    monkeypatch.setattr(check, '_stop', lambda db: during.append(redis.hgetall(key)))
+    check._run(j, 400)
+    if fail_start:
+        assert not bucket.listings and not during
+    else:
+        assert during == [{'started': '1'}]
+        assert redis.hget(key, 'finished') == '1'
