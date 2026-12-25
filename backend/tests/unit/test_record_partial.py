@@ -1221,6 +1221,21 @@ async def test_audio_sent_twice_does_not_move_when_the_repair_ended(source, audi
     assert mark['applied_at'] == ended['applied_at']
 
 
+@pytest.mark.parametrize('landed, ends', [(0.5, 0.5), (-3600, 0)])
+async def test_a_repair_ends_no_earlier_than_its_words_landed(source, audio, landed, ends):
+    """The drain takes its clock first. The last words of the repair can be stored before it writes the end."""
+    audio.add(100)
+    assert finish(source) == 'partial_finished'
+    await audio.drain()
+    await audio.drain()
+    content = record_partial.page_content(pending(source)['partial_run'])
+    source[0].run(lambda tx: tx.put('content', 'synthetic/' + content, {'status': 'completed'}))
+    source[1].rows[ROW]['v3_speech_landed_at'] = datetime.fromtimestamp(NOW + landed, timezone.utc)
+    await audio.drain()
+    mark = source[1].rows[ROW]['record_audio_partial']
+    assert mark['applied_at'] == datetime.fromtimestamp(NOW + ends, timezone.utc)
+
+
 def test_audio_added_after_a_repair_keeps_when_that_repair_ended(source):
     assert finish(source) == 'partial_finished'
     ended = {'generation': 2, 'applied_generation': 2, 'applied_at': datetime.fromtimestamp(NOW, timezone.utc)}

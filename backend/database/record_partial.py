@@ -6,6 +6,7 @@ from google.cloud import firestore
 from prometheus_client import Counter
 
 from config.capture_retention import RETAINED_AT
+from config.conversations_v3 import SPEECH_LANDED_FIELD
 from config import record_partial as config
 from config import record_seal_repair as repair_config
 from config.record_audio import record_identity, require_record_audio_barrier
@@ -225,7 +226,9 @@ def update_run(store, pending, barrier, expected_run, run, *, now, applied=False
             if held:
                 # The repair that held the card ends here: the text is whole (utils/conversations/v3/quiet_late.py).
                 # One that starts and ends with this write, for audio sent twice, never held it.
-                mark['applied_at'] = datetime.fromtimestamp(now, timezone.utc)
+                # ``now`` is when the drain began. Words of this repair may have landed since: it ends no earlier.
+                ended, landed = datetime.fromtimestamp(now, timezone.utc), row.get(SPEECH_LANDED_FIELD)
+                mark['applied_at'] = max(ended, landed) if isinstance(landed, datetime) else ended
         job.update(partial_run=run, available_at=run['next_inventory_at'] if run.get('complete') else now + 60)
         if run.get('retired_at'):
             job['state'] = 'partial_retired'
