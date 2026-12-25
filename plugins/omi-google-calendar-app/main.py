@@ -242,12 +242,18 @@ def parse_datetime(dt_str: str) -> tuple[datetime, bool]:
     elif dt_str == "next week":
         return today + timedelta(weeks=1), True
 
-    # Handle time-only strings (assume today)
+    # Handle time-only strings (assume today), also after "today" or "tomorrow"
+    day, time_str = today, dt_str
+    relative = re.fullmatch(r"(today|tomorrow)(?:\s+at)?\s+(.+)", dt_str)
+    if relative:
+        time_str = relative.group(2)
+        if relative.group(1) == "tomorrow":
+            day = today + timedelta(days=1)
     time_formats = ["%H:%M", "%I:%M %p", "%I:%M%p", "%I %p", "%I%p"]
     for fmt in time_formats:
         try:
-            time_part = datetime.strptime(dt_str, fmt)
-            return now.replace(hour=time_part.hour, minute=time_part.minute, second=0, microsecond=0), False
+            time_part = datetime.strptime(time_str, fmt)
+            return day.replace(hour=time_part.hour, minute=time_part.minute), False
         except ValueError:
             continue
 
@@ -275,6 +281,9 @@ def parse_datetime(dt_str: str) -> tuple[datetime, bool]:
             else:
                 # Validate yearless dates against the current year, including leap days.
                 parsed = datetime.strptime(f"{today.year} {dt_str}", f"%Y {fmt}")
+                # "Jan 15" said in December means the coming one.
+                if parsed < today:
+                    parsed = datetime.strptime(f"{today.year + 1} {dt_str}", f"%Y {fmt}")
             # Normalize any explicit offset to UTC wall time before callers
             # attach timeZone: UTC.
             if parsed.tzinfo is not None:
