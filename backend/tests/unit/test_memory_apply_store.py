@@ -99,7 +99,6 @@ def store():
 
     firestore_v1_stub = ModuleType("google.cloud.firestore_v1")
     firestore_v1_stub.transactional = _fake_transactional()
-    firestore_v1_stub.DELETE_FIELD = object()
     google_pkg = ModuleType("google")
     google_pkg.__path__ = []  # type: ignore[attr-defined]
     google_cloud_pkg = ModuleType("google.cloud")

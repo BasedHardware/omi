@@ -9,7 +9,6 @@ from typing import Any, Iterator, List, Optional, Tuple
 from uuid import uuid4
 
 from google.api_core.exceptions import InvalidArgument, NotFound
-from google.cloud.firestore_v1 import DELETE_FIELD
 
 from config.parked_conversations import parked_terminal_status_enabled
 from database._client import db
@@ -106,9 +105,11 @@ def hide_row(transaction: Any, conversation_ref: Any, row: dict, *, drop_content
     if row.get('status') == 'processing' and parked_terminal_status_enabled():
         updates['status'] = 'completed'
     if drop_content:
-        updates['structured'] = DELETE_FIELD
+        from google.cloud import firestore
+
+        updates['structured'] = firestore.DELETE_FIELD
         if not isinstance(row.get('transcript_segments'), dict):  # a dict lists the parts still to be erased
-            updates['transcript_segments'] = DELETE_FIELD
+            updates['transcript_segments'] = firestore.DELETE_FIELD
     if updates:
         transaction.update(conversation_ref, updates)
 
