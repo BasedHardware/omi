@@ -53,6 +53,21 @@ func TestASettlementDoesNotChargeHeldAudioThatAConversationHas(t *testing.T) {
 	}
 }
 
+// A hold that ran out waits only for a worker to close it. It is not released, and is not in the way of the next.
+func TestAnExpiredHoldDoesNotKeepOtherHeldAudioWaiting(t *testing.T) {
+	f := newCoverFixture(t)
+	f.Plans.Clock = clock.System{}
+	for start, seconds := range map[float64]float64{1000: 40, 2000: 30} {
+		admitWithMetadata(t, f.Store, "owner", start, seconds, iPhoneClip, &session.AllowanceClaim{Period: thisMonth()})
+	}
+	f.exec(`UPDATE session_chunks SET allowance_deadline=statement_timestamp()-interval '1 minute' WHERE capture_start_s=1000`)
+	admitWithMetadata(t, f.Store, "owner", 9000, 10, iPhoneClip, &session.AllowanceClaim{Seconds: 40, Period: thisMonth()})
+	const closing = `SELECT count(*) FROM session_chunks WHERE capture_start_s=1000 AND state='pending' AND allowance_deadline<=statement_timestamp()`
+	if left, freed, reserved := f.one(closing), f.one(othersFreed), f.one(monthlyReserved); left != 1 || freed != 1 || reserved != 40 {
+		t.Fatalf("%v expired left alone, %v others released, %v reserved; want 1, 1 and 40", left, freed, reserved)
+	}
+}
+
 // An upload signed just before midnight at the end of a month is charged to that month, and so is what it releases.
 func TestHeldAudioIsReleasedInTheMonthOfTheDecision(t *testing.T) {
 	const december = `SELECT COALESCE(sum(seconds),0) FROM session_audio_reservations WHERE request_key='monthly:2026-12'`

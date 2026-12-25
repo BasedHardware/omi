@@ -39,8 +39,9 @@ func (s *Store) releaseReplayed(ctx context.Context, uid, period string) {
 	}
 }
 
-// oldestHeldSQL is the length of the audio a release would start with.
-const oldestHeldSQL = `SELECT c.capture_end_s-c.capture_start_s` + ownerCoverable + ` AND c.state='pending'` + oldestFirst + ` LIMIT 1`
+// oldestHeldSQL is the length of the audio a release would start with. heldChunk is releaseHeldSQL's own condition,
+// so a hold that ran out and waits for a worker to close it is in neither.
+const oldestHeldSQL = `SELECT c.capture_end_s-c.capture_start_s` + ownerCoverable + ` AND ` + heldChunk + oldestFirst + ` LIMIT 1`
 
 // setAsideHeldSQL leaves alone what another release took up since it was compared.
 const setAsideHeldSQL = setAsideSQL + ` AND c.state='pending' AND ` + parkedChunk
