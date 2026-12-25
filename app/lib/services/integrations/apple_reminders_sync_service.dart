@@ -182,6 +182,7 @@ class AppleRemindersSyncService {
             item.appleReminderId!,
             title: needsTitleUpdate ? item.description : null,
             dueDate: needsDueUpdate ? item.dueAt : null,
+            clearDueDate: needsDueUpdate && item.dueAt == null,
           );
           stats['titleDuePushed'] = stats['titleDuePushed']! + 1;
         }

@@ -69,6 +69,20 @@ struct AppleRemindersDueAlarmTest {
         apply(moved, reminder)
         precondition(reminder.startDateComponents == start)
 
+        // The person's own start date and relative alert survive a cleared due date.
+        AppleRemindersService.clearDueDate(of: reminder)
+        apply(nil, reminder)
+        precondition(reminder.dueDateComponents == nil && reminder.startDateComponents == start)
+        precondition(!reminder.hasAlarms)
+
+        let dated = EKReminder(eventStore: store)
+        apply(due, dated)
+        dated.addAlarm(EKAlarm(relativeOffset: -600))
+        AppleRemindersService.clearDueDate(of: dated)
+        apply(nil, dated)
+        precondition(dated.dueDateComponents == nil && dated.startDateComponents == nil)
+        precondition(dated.alarms?.map(\.relativeOffset) == [-600] && dated.alarms?.first?.absoluteDate == nil)
+
         let marker = AppleRemindersService.taskMarker(owner: "alice", taskID: "task")
         precondition(marker == AppleRemindersService.taskMarker(owner: "alice", taskID: "task"))
         precondition(marker != AppleRemindersService.taskMarker(owner: "bob", taskID: "task"))

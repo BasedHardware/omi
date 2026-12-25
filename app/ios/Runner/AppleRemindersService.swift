@@ -76,6 +76,16 @@ class AppleRemindersService {
         }
     }
 
+    /// The task has no date any more: drop the reminder's date and the alert at it. Relative and
+    /// location alerts, and a start date the person set, stay.
+    static func clearDueDate(of reminder: EKReminder) {
+        if reminder.startDateComponents?.date == reminder.dueDateComponents?.date {
+            reminder.startDateComponents = nil
+        }
+        reminder.dueDateComponents = nil
+        reminder.alarms = (reminder.alarms ?? []).filter { $0.absoluteDate == nil }
+    }
+
     /// Saved with the reminder: one task of one account has one reminder, whichever path made it.
     static func taskMarker(owner: String, taskID: String) -> URL? {
         let identity = Data("\(owner.utf8.count):\(owner)\(taskID)".utf8)
@@ -254,6 +264,7 @@ class AppleRemindersService {
         }
 
         let dueDate = (args["dueDate"] as? Int64).map { Date(timeIntervalSince1970: TimeInterval($0) / 1000.0) }
+        if args["clearDueDate"] as? Bool == true { Self.clearDueDate(of: reminder) }
         Self.applyDueDate(dueDate, to: reminder)
 
         do {
