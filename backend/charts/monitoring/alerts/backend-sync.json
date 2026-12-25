@@ -2130,12 +2130,12 @@
     "for": "30m",
     "keep_firing_for": "0s",
     "annotations": {
-      "summary": "An owner deleted a conversation at least 48 hours ago and its recording could still not be finished, so its sound is still stored",
-      "threshold": "sum(increase(omi_conversations_v3_owner_deletions_total{age=overdue}[6h])) > 0, for 30m. Each recording that waits is counted once an hour",
+      "summary": "An owner deleted a conversation at least 48 hours ago and the step that erases its sound keeps failing, so the sound is still stored",
+      "threshold": "sum(increase(omi_conversations_v3_owner_deletions_total{age=overdue}[6h])) > 0, for 30m. A waiting recording is counted when its turn comes: every sweep up to 100 waits, about every 50 minutes at 1,000",
       "user_impact": "Sound of a conversation the owner deleted is still stored. The conversation itself is gone from the app.",
       "scope": "gmp-cloud-run omi_conversations_v3_owner_deletions_total from the v3 sweep on backend-sync (utils/conversations/v3/deletion_finish.py). Reads recording_deletion_waits.",
-      "verification": "Group by reason. unheard: sound that was never transcribed. unreadable: the words, a time or the hold record could not be read. waiting: the audio purge is armed and keeps failing, or something still writes to the recording. Held people, words outside the delete and another card on the recording are never overdue. Series absent until this change is serving; provision after backend-sync has rolled",
-      "safe_next_action": "Find why that step fails: omi_conversations_v3_audio_purges_total for waiting, the batch projection for unheard. Every sweep retries by itself. Never delete a wait or a recording by hand. CONVERSATIONS_V3_FINISH_OWNER_DELETIONS=off stops the step.",
+      "verification": "Group by reason. unreadable: the words, a time or the hold record could not be read. waiting: the audio purge is armed and keeps failing, or something still writes to the recording. All other reasons keep the recording on purpose and are never overdue. Series absent until this change is serving; provision after backend-sync has rolled",
+      "safe_next_action": "Find why that step fails: omi_conversations_v3_audio_purges_total for waiting, the sweep log for unreadable. The sweep retries by itself. Never delete a wait or a recording by hand. CONVERSATIONS_V3_FINISH_OWNER_DELETIONS=off stops the step.",
       "dashboard_url": "https://monitor.omi.me/d/omi-core-features"
     },
     "labels": {

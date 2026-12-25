@@ -3166,6 +3166,7 @@ def release_claims(uid, row, *, firestore_client=None):
         return
     client = firestore_client or get_firestore_client()
     coll = user_conversations(client, uid)
+    shown = functools.cache(lambda: recording_deletions.shown(uid, row))
 
     @firestore.transactional
     def remove(tx):
@@ -3237,7 +3238,7 @@ def release_claims(uid, row, *, firestore_client=None):
             )
             if by_owner:
                 # A recording that is not finished yet erases nothing now; this note lets the sweep finish it.
-                recording_deletions.note(tx, client, uid, rid, recording, row['id'], spans, noted[rid])
+                recording_deletions.note(tx, client, uid, rid, recording, row, shown(), noted[rid])
 
     remove(client.transaction())
 
@@ -3743,7 +3744,9 @@ def go_purge_sources(uid, rid, *, firestore_client=None):
     return frozenset(_go_sources(rid, row, read)[0]) if _audio_purge_due(row) else frozenset()
 
 
-def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset(), firestore_client=None):
+def claim_audio_purge(
+    uid, rid, *, defer_intake_purge=False, go_closed=frozenset(), recheck=None, firestore_client=None
+):
     """Close the owner before prefix deletion so late sync cannot reuse it.
 
     A user deletion outranks record-WAL duplicate custody: the same commit that
@@ -3760,7 +3763,9 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
     the rest before this returns. Where purges are dispatched
     (``defer_intake_purge``), the last commit also owes the later erasures of
     everything the caller is about to erase, in one row that also takes over
-    those of the recording's deleted cards. Returns False when the row is not
+    those of the recording's deleted cards. A row the owner-deletion sweep armed
+    (``recording_deletions.RECHECK_FIELD``) closes only if ``recheck(tx, client, row)``
+    still agrees; if not, the purge is disarmed. Returns False when the row is not
     purgeable, else an ``AudioPurgeClaim``.
     """
     client = firestore_client or get_firestore_client()
@@ -3775,6 +3780,10 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
         intent = tombstones.document(rid).get(transaction=tx)
         if not _audio_purge_due(row):
             return False, []
+        if row.get(recording_deletions.RECHECK_FIELD) and not row.get('v3_audio_erased'):
+            if recheck is None or not recheck(tx, client, row):
+                tx.update(ref, {'v3_audio_purge_pending': False, recording_deletions.RECHECK_FIELD: False})
+                return False, []
 
         @functools.cache
         def read(cid):

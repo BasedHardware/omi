@@ -5123,7 +5123,7 @@ KNOWN_TERMINAL_WRITERS = {
         (
             'database/recording_deletions.py',
             'settle.settle_recording_deletion',
-        ): 'known_extra_writer: owner deletion on a recording unwritten for 24 h; only deleted words, no claim',
+        ): 'known_extra_writer: owner deletion on a capture its phone reported closed; only deleted words, no claim',
         (
             'utils/conversations/v3/service.py',
             'recording_short_path.guarded',

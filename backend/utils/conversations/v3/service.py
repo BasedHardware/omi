@@ -3323,6 +3323,7 @@ def purge_audio(uid, rid):
         rid,
         defer_intake_purge=cloud_tasks.is_conversation_batch_purge_dispatch_configured(),
         go_closed=go_sources,
+        recheck=partial(deletion_finish.still_deleted, uid, rid),
     )
     if not claim:
         return

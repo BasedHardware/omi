@@ -860,17 +860,31 @@ the recording before physical deletion; failed erases remain owed.
 
 An owner's delete can meet a recording that is not finished: still open, `v3_pending`, or failed. The claim
 release then arms nothing. In the same commit it leaves a wait (`users/{uid}/recording_deletion_waits/{recording}`)
-and notes when the deleted card had words (`recording_deletions/{recording}`), and the sweep looks at every wait
-before the purge phase (`utils/conversations/v3/deletion_finish.py`): each sweep for an hour, then hourly. It
-arms the purge when the recording is completed and quiet for 15 minutes, or in any other state quiet for 24 hours,
-and has no claim, no sound still to be transcribed and no stored word that the deleted cards did not show. A word
-within 15 s of one they showed is the same speech transcribed again; any other later word, also inside the deleted
-interval, keeps the recording. A held owner's recording is not read. Only deletes the owner asked for count
-(`deleted_by_owner` on the tombstone): recordings left behind by older deletes, merges and backfills have no wait.
-`omi_conversations_v3_owner_deletions_total{reason,age}` counts each look; `overdue` is owed work older than 48
-hours and alerts (`omi-v3-owner-deletion-overdue`). A wait whose recording is kept by outside words or another card
-ends after 30 days. `CONVERSATIONS_V3_FINISH_OWNER_DELETIONS=off` stops the step; waits are still written, so
-turning it on again catches up.
+and notes what the deleted card itself showed of the recording: when, and how much text, never the words
+(`recording_deletions/{recording}`). Before the purge phase each sweep looks at the next 100 waits by name, for at
+most 60 seconds, and keeps its place in Redis (`conversations_v3:owner_deletions:after`)
+(`utils/conversations/v3/deletion_finish.py`). It arms the purge only if all of this is proven; otherwise the
+recording stays:
+
+- no other card uses the recording, no legal hold exists, and nothing wrote to it for 15 minutes;
+- the phone reported that the owner pressed stop and that it has no file of this recording left (`capture_end` on
+  `recording_sessions`: `user_initiated`, `pending_wals` 0, and the content reaches the last speech). Silence and
+  the server's own seal prove nothing about files on a phone. A recording without a phone session, a Go session, or
+  one that absorbed other recordings can never have this proof and stays;
+- no piece is held, waiting or untranscribed: on the recording, in the owner's batch jobs, unplaced results,
+  allowance holds or legacy sync jobs;
+- every stored word lies in a line a deleted card showed (1 second of play at its ends, gaps are not bridged), and
+  there is no more text than the card showed. A locked, empty or unreadable card showed nothing we know of.
+
+`claim_audio_purge` asks the same again in the transaction that closes the recording, and disarms the purge when
+the answer changed. Only deletes the owner asked for count (`deleted_by_owner` on the tombstone): recordings left
+behind by older deletes, merges and backfills have no wait.
+`omi_conversations_v3_owner_deletions_total{reason,age}` counts each look. `overdue` means that something fails
+(`waiting`, `unreadable`) more than 48 hours after the delete, and alerts (`omi-v3-owner-deletion-overdue`); every
+other reason keeps the recording on purpose. After 30 days a wait is counted once more and removed; the noted
+deletion stays, so a later delete on the recording can still finish it.
+`CONVERSATIONS_V3_FINISH_OWNER_DELETIONS=off` stops the step; waits are still written, so turning it on again
+catches up. A recording it already armed is still erased by the purge.
 
 Metrics: episode calls by route template, X-App-Build bucket (pre_v3/v3_capable/unknown), app channel and
 v3; episode compose attempts by v3; daily active pendant owners with latest

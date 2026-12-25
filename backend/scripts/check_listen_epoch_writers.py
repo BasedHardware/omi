@@ -446,7 +446,7 @@ INVENTORY: dict[str, Writer] = {
     ),
     'backend/database/recording_deletions.py::settle': _writer(
         NOT_LIVE,
-        "Sets status=completed only on a row nobody has written for 24 h: deletion_finish.judge checks the row's update_time (UNFINISHED_QUIET), read in the same transaction",
+        "Sets status=completed only on a capture its phone reported stopped with no file left and nobody has written for 15 min: deletion_finish.judge checks the session's capture_end and the row's update_time, read in the same transaction",
     ),
     'backend/database/recording_sessions.py::tombstone_and_delete_empty_conversation': _writer(
         BUMP,

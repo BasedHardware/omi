@@ -401,9 +401,12 @@ def entries():
         ),
         DriverEntry('database.conversations_v3_backfill_runs.pending_starts', base={'limit': 20}),
         DriverEntry(
-            'database.recording_deletions.waits_page',
+            'database.recording_deletions.next_waits',
             base={'limit': 20, 'firestore_client': CLIENT},
-            neutrals={'after': (None, 'cursor on the document name; it adds no filter and no order')},
+        ),
+        DriverEntry(
+            'database.recording_deletions.owes_transcription',
+            base={'uid': SHAPE_UID, 'namespace': 'batch_pipeline_prod'},
         ),
         DriverEntry('database.conversations_v3_processing.pending_created', base={'uid': SHAPE_UID}),
         DriverEntry(

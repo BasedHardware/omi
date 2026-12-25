@@ -161,7 +161,7 @@
   },
   "backend/database/recording_deletions.py:collection": {
     "policy": "storage",
-    "reason": "An owner's delete that waits for its recording: reads one recording by id, in the transaction that decides whether its sound may be erased. Uses when its words were spoken, never what they say; returns no content."
+    "reason": "An owner's delete that waits for its recording: reads one recording by id, in the transaction that decides whether its sound may be erased. Uses when its words were spoken and how much text they are, never what they say; returns no content."
   },
   "backend/database/daily_summaries.py:collection": {
     "policy": "storage",

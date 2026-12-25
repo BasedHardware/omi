@@ -119,6 +119,14 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'Replace with a stamped per-owner held-since clock',
         '043ff3fe40e942f2a1fe2846deeba9dc790ebf61f659bd5660c06296e2b43ba6',
     ),
+    'database.recording_deletions.owes_transcription': _legacy(
+        'Existence check for one owner: any open unit, unplaced result or hold keeps a deleted recording',
+        1,
+        'at most 100 owners per five-minute v3 sweep, only after every other check of the delete passed',
+        'Replace with an owner row that says whether anything is still open',
+        '7a0b0623cd7f8da8e27b0fbef6e00bef7bc5671db9190d7d6e489e4981faa242',
+        owner='lane/conversations-v3',
+    ),
     'database.stuck_people.oldest_owner_job': _legacy(
         'One clock row for one owner of a small stock without a capture time',
         1,
