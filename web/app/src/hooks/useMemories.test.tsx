@@ -101,6 +101,18 @@ describe('useMemories standard list and cache scope', () => {
     vi.mocked(deleteMemory).mockReset();
   });
 
+  it('shows the cached list when the page is opened again', async () => {
+    mocks.getMemoriesPage.mockResolvedValue(page());
+    const first = renderHook(() => useMemories({ limit: 25 }));
+    await waitFor(() => expect(first.result.current.memories).toHaveLength(1));
+    first.unmount();
+
+    const second = renderHook(() => useMemories({ limit: 25 }));
+    await waitFor(() => expect(second.result.current.loading).toBe(false));
+    expect(second.result.current.memories).toEqual(page().memories);
+    expect(mocks.getMemoriesPage).toHaveBeenCalledTimes(1);
+  });
+
   it('fetches the standard memory list without a belief view', async () => {
     mocks.getMemoriesPage.mockResolvedValueOnce(page());
     const { result } = renderHook(() => useMemories({ limit: 25 }));
