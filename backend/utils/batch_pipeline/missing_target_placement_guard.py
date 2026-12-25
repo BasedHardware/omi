@@ -100,14 +100,14 @@ def _value(value):
 def user_edited(row: dict, uid: str | None = None) -> bool:
     return bool(
         any(row.get(field) for field in USER_EDIT_FIELDS if field != CORRECTIONS)
-        or _corrections_edited(row, uid)
+        or corrections_edited(row, uid)
         or _value(row.get('visibility')) not in (None, 'private')
         or (row.get('smart_merge') or {}).get('role')
         or (row.get('external_data') or {}).get('merge_metadata')
     )
 
 
-def _corrections_edited(row: dict, uid: str | None) -> bool:
+def corrections_edited(row: dict, uid: str | None) -> bool:
     """Whether stored ``user_corrections`` hold any correction. Every write stores even ``[]`` through the protected
     JSON codec (``conversations._protect_json_value``), so only a value that reads back empty is no edit."""
     raw = row.get(CORRECTIONS)

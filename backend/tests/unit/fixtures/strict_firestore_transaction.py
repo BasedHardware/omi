@@ -39,6 +39,8 @@ from typing import Any
 from google.cloud.firestore_v1.transforms import SERVER_TIMESTAMP, Increment
 from google.cloud.firestore_v1.field_path import FieldPath
 
+from database.missing_target_placement_reads import ROW_FIELDS as _PLACEMENT_ROW_FIELDS
+
 
 class ReadAfterWriteError(RuntimeError):
     """Raised when a transaction performs a read after staging a write."""
@@ -231,6 +233,7 @@ class StrictFirestoreDocument:
                 ['created_at', 'summary_blocked_reason'],
                 ['uid', 'recording_session_id', 'live_continuation'],
                 _MOBILE_LATE_FIELDS,
+                _PLACEMENT_ROW_FIELDS,
                 _STT_DISPATCH_FIELDS,
                 ["is_locked"],
                 ['v3_memory_pending'],

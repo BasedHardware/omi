@@ -379,3 +379,32 @@ go_batch_intake.py --state paused --actor <actor> --reason "<ticket> <why>" [--a
 An operator handback (`go_handback_start.py`, `go_handback_continue.py`) works at any
 percent and ramp revision: the signed request names the revision, which must equal
 the live one, and the lock is the authority.
+
+## Late recordings on Python (`late_rollover_python`)
+
+`BATCH_PIPELINE_PYTHON_INTAKE_REFUSE=true` closes Python intake so that it reaches zero before Python batch processing
+is turned off. `late_rollover_python` is the one exception, for the accounts its rule names. An upload that is left
+behind never completes: its speech gets no words, and the phone keeps waiting with its copy.
+
+**Before `BATCH_PIPELINE_SERVING_ENABLED=false`, the rule must be off and its queue empty.** The same goes for rolling
+`backend-integration` or `backend-sync` back to a version without this change.
+
+1. Turn the rule off. Rules are cached: wait until this stays at 0 for 15 minutes.
+   `sum(increase(omi_batch_rollout_intake_total{engine="python",reason="late_rollover"}[15m]))`
+2. That shows only that no new one comes in. For the queue itself run, from `backend/` with read access to production:
+
+   ```bash
+   python -m scripts.late_rollover_python_queue --project based-hardware
+   ```
+
+   `late_rollover_python waiting=0 taken=12` and exit status 0: all 12 uploads have reached a conversation, or the
+   person has deleted the recording since. The queue is empty.
+3. `waiting` above 0: keep serving on and look again later. An upload whose text is held back also counts, and stays
+   until that is resolved. So does one whose units are `allowance_held` in `batch_pipeline_prod_jobs`: the person's
+   minutes ran out before the GPU got to them, and while Python intake is closed nothing releases them
+   (`serving.tick_allowance_holds`). The phone still has these files, since their job never completes. The original files
+   are stored either way (`raw-sync/`, `raw-mobile-batch/`).
+
+To turn the rule on, both services must run this version first, `backend-integration` before `backend-sync`: a projector
+that does not know the mark on these uploads stops at the first one, and that person's later recordings wait behind it.
+Nothing is lost or joined, and it goes on once a projector that knows the mark runs.

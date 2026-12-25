@@ -993,6 +993,32 @@
       "reviewed": "2026-12-14"
     },
     {
+      "site": "backend/database/late_rollover_reads.py",
+      "expression": "f'{namespace}_intakes'",
+      "collection_pattern": "batch_pipeline_*_intakes",
+      "owner": "Mobile",
+      "unit": "one run of scripts/late_rollover_python_queue.py by an operator",
+      "basis": "planning-bound",
+      "reviewed": "2026-12-25",
+      "reads_per_unit_budget": 2000,
+      "reads_per_day_budget": 100000,
+      "source": "python_uploads: one page of at most UPLOAD_PAGE=2000 upload rows marked late_rollover, a single-field equality. A full page raises. Only the operator command reaches it, planned for at most 50 runs a day x 2,000 = 100,000/day. No service calls it.",
+      "retention": "Read-only here: no document is added. Upload rows keep the expiry they already have."
+    },
+    {
+      "site": "backend/database/late_rollover_reads.py",
+      "expression": "f'{namespace}_jobs'",
+      "collection_pattern": "batch_pipeline_*_jobs",
+      "owner": "Mobile",
+      "unit": "one late upload that late_rollover_old_files or late_rollover_python decides by words",
+      "basis": "planning-bound",
+      "reviewed": "2026-12-25",
+      "reads_per_unit_budget": 512,
+      "reads_per_day_budget": 2560000,
+      "source": "units_between: one indexed page of at most UNIT_PAGE=256 of the owner's units around the files, read once to decide and once more right before an accepting answer. Finished units older than 45 days have expired, so most pages are empty. Planned for at most 5,000 such uploads a day x 512 = 2,560,000/day. Off, or for any other upload, nothing is read.",
+      "retention": "Read-only here: no document is added. Finished units expire 45 days after they finish (RECEIPT_RETENTION), and the account and conversation purge paths remove the rest."
+    },
+    {
       "site": "backend/database/missing_target_placement_reads.py",
       "expression": "f'{namespace}_jobs'",
       "collection_pattern": "batch_pipeline_*_jobs",

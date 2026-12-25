@@ -524,6 +524,9 @@ class ProjectionBinding:
     record_origin: bool = False
     native_record: bool = False
     partial_record: bool = False
+    # Keeps this upload's speech out of every other conversation (utils/sync/clock_run.py OWN_RUN_PREFIX). It is
+    # stored only when set. A worker that does not know it fails to read the binding instead of joining a row.
+    own_run: str | None = None
 
     def __post_init__(self):
         # Firestore caps transaction writes at 500; completion reads all siblings.
@@ -538,6 +541,12 @@ class ProjectionBinding:
             raise ValueError('unsupported projection protection level')
         if (self.run_token is None) != (self.run_epoch is None):
             raise ValueError('projection run token and epoch must be paired')
+        if self.own_run is not None and (
+            self.target_conversation_id is not None
+            or self.record_origin
+            or not re.fullmatch('own-[0-9a-f]{64}', self.own_run)
+        ):
+            raise ValueError('own run requires an untargeted capture and a bounded digest')
         if self.privacy_generation < 0:
             raise ValueError('invalid privacy generation')
 

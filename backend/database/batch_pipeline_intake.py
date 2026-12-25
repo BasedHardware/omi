@@ -140,6 +140,8 @@ def admit(
     # throughout the roll. Only partial work requires the new field/readers.
     if not binding.partial_record:
         serialized_binding.pop('partial_record')
+    if binding.own_run is None:
+        serialized_binding.pop('own_run')
     result_retirement = bool(source_aliases) and result_attach_retirement_enabled()
 
     def commit(tx) -> dict[str, Any]:

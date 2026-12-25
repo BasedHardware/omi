@@ -932,6 +932,7 @@ async def accept_upload(
     _coalescing_group: dict | None = None,
     admission_store: FirestoreStore | None = None,
     backfill: go_backfill.Backfill | None = None,
+    own_run: str | None = None,
 ) -> JSONResponse | None:
     """None preserves a prior legacy receipt; batch outcomes never fall through.
 
@@ -939,6 +940,8 @@ async def accept_upload(
     (the cap-hold adapter); it must yield the same ``AudioUnit`` shape. ``evidence``
     records this request's language-exclusion declines for the caller's intake
     outcome counter; declines that follow a prior owner carry no fresh decision.
+    ``own_run`` keeps the speech in a conversation of its own (``ProjectionBinding.own_run``). Only
+    ``late_rollover_python`` sets it: the one kind of held audio that closed Python intake still takes.
     """
     policy = policy or resolve_batch_policy(uid)
     public_job_id = JOB_PREFIX + job_id
@@ -1203,6 +1206,7 @@ async def accept_upload(
             pin,
             mode,
             batch_enabled,
+            late_rollover=own_run is not None,
             journal=admission_store is not None,
             byok=byok_enabled,
             repair=repair_job_id is not None,
@@ -1212,7 +1216,7 @@ async def accept_upload(
             record_target=bool(target.get('record_lane_owner')),
             prior_content=bool(previous),
         )
-        if _refuses_python_intake(previous, decode, admission_store):
+        if _refuses_python_intake(previous, decode, admission_store, own_run):
             return _python_intake_refusal()
         route_inputs = _upload_route_inputs(store, user, target, mode, seed, evidence)
         if route_inputs is None:
@@ -1411,7 +1415,7 @@ async def accept_upload(
                 unit_kind='conversation' if conversation_id else 'capture_span',
                 conversation_id=conversation_id
                 or getattr(unit, 'recovery_id', None)
-                or chunk_identity(uid, source, client_device_id, should_lock, unit.capture_at),
+                or chunk_identity(uid, source, client_device_id, should_lock, unit.capture_at, clock_run=own_run),
                 privacy_generation=context.generation,
                 # Only built-in WAL decoding proves sync timing.
                 timing_store='sync' if decode is None else None,
@@ -1601,6 +1605,7 @@ async def accept_upload(
             privacy_generation=context.generation,
             language=inherited or target.get('language'),
             record_origin=record_origin,
+            own_run=own_run,
         )
         wakes: dict[str, str] = {}
         phase = 'admit'
@@ -1680,6 +1685,8 @@ async def accept_upload(
                     # An automatic release (trial or conversion) is backfill the owner did not tap for;
                     # its rows carry the source so hard-3 and the 2h alarm can count it apart.
                     **({'release': release} if release else {}),
+                    # Its own mark, so that one query finds what is left of them (late_rollover_reads.python_uploads).
+                    **_own_run_mark(own_run),
                     # Experiment batch_frame_outcomes: that mapping otherwise exists only inside the
                     # encrypted staged audio, which the status route cannot read. Off, nothing is added.
                     **frame_outcomes.intake_fields(uid, frame_runs),
@@ -1718,7 +1725,7 @@ async def accept_upload(
             )
 
         outcome = await admit_prepared()
-        if isinstance(outcome, EnginePin) and outcome.admits_go:
+        if _stays_on_phone(outcome, own_run):
             # Go custody is not Python's to move: no percent change, pause or retry parks this owner.
             # The phone keeps its audio and retries; routing sends it to Go once intake is open.
             batch_rollout.python_intake('error', python_reason).inc()
@@ -2210,11 +2217,21 @@ def _expired_go_receipt(previous, repair_job_id) -> bool:
     return repair_job_id is None and previous.get('engine') == 'go' and previous.get('status') == 'go_session_receipt'
 
 
-def _refuses_python_intake(previous, decode, admission_store) -> bool:
+def _refuses_python_intake(previous, decode, admission_store, own_run) -> bool:
     # Go never adopts content a prior owner holds; held and journal audio stays server-side
     # (cap hold defers, journal stays claimed) and the client keeps its audio and retries.
     # A helper keeps accept_upload under Pyright's code-flow complexity limit.
-    return bool(previous or decode is not None or admission_store is not None) and python_intake_refused()
+    held = decode is not None and own_run is None
+    return bool(previous or held or admission_store is not None) and python_intake_refused()
+
+
+def _own_run_mark(own_run) -> dict:
+    return {'late_rollover': True} if own_run is not None else {}
+
+
+def _stays_on_phone(outcome, own_run) -> bool:
+    # A late recording was compared for the engine it was sent to, so it is never handed to the other one.
+    return isinstance(outcome, EnginePin) and (outcome.admits_go or own_run is not None)
 
 
 def _python_intake_refusal() -> JSONResponse:

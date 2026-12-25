@@ -1,5 +1,6 @@
 """Which time of an upload the finished units of a recording already hold. Compares times, never audio or words."""
 
+from datetime import datetime
 from functools import partial
 from itertools import chain
 import math
@@ -18,6 +19,7 @@ from utils.batch_pipeline.artifacts import InvalidRetainedManifest
 from utils.batch_pipeline.audio import RATE
 from utils.batch_pipeline.contracts import WorkItem
 from utils.batch_pipeline.record_wal_sample import staged_provenance
+from utils.conversations.v3.word_floor import text_word_count
 from utils.other.audio_opus import opus_packet_samples
 from utils.other.raw_audio import wal_packets
 from utils.other.raw_live_source import regional_objects
@@ -27,6 +29,12 @@ MAX_AUDIO_SECONDS = 1200  # decoded audio held in memory
 # A shorter hole is a unit boundary, not evidence of missing audio.
 MIN_GAP_SECONDS = 2.0
 MAX_LIVE_PIECES = 4096
+# Up to this long, the time between two lines of one conversation is a pause or speech nobody could make out, and is
+# never sent as missing. No more than the seconds late_rollover.py stores without transcribing them.
+MAX_PAUSE_SECONDS = 10.0
+# Lines are joined over pauses of any length (TranscriptSegment.combine_segments), so a line may hide a hole: the time
+# its words do not fill even in fast speech.
+FAST_WORDS_PER_SECOND = 3.0
 MAX_UNITS = 64
 MAX_MANIFEST_BYTES = 32 * 1024 * 1024
 
@@ -138,6 +146,43 @@ def word_spans(uid, row) -> list[tuple[float, float]]:
         raise Unclear('has_words')
     origin = row['started_at'].timestamp()
     return [(origin + word['start'], origin + word['end']) for word in words]
+
+
+def said_lines(uid, row) -> list[tuple[float, float, float]]:
+    """The lines of one conversation as ``(start, end, seconds its words cannot fill)``.
+
+    The only evidence left once its units have expired, so any text without a usable time leaves everything open.
+    """
+    segments = row.get('transcript_segments')
+    if not segments:
+        return []
+    lines = []
+    for line in decode_transcript_segments_verified(uid, segments, bool(row.get('transcript_segments_compressed'))):
+        words = text_word_count(line.get('text') or '')
+        if not words:
+            continue
+        times = line.get('start'), line.get('end')
+        if line.get('audio_alignment') == 'unplaced' or not all(
+            isinstance(value, (int, float)) and math.isfinite(value) for value in times
+        ):
+            raise Unclear('unplaced')
+        if times[1] < times[0] or not isinstance(row.get('started_at'), datetime):
+            raise Unclear('unplaced')
+        origin = row['started_at'].timestamp()
+        unsaid = max(0.0, times[1] - times[0] - words / FAST_WORDS_PER_SECOND)
+        lines.append((origin + times[0], origin + times[1], unsaid))
+    return lines
+
+
+def said_spans(lines) -> list[tuple[float, float]]:
+    """Lines with the pauses between them, and the second or two that a line may start late or end early."""
+    joined = []
+    for start, end, _ in sorted(lines):
+        if joined and start - joined[-1][1] <= MAX_PAUSE_SECONDS:
+            joined[-1][1] = max(joined[-1][1], end)
+        else:
+            joined.append([start, end])
+    return [(start - MIN_GAP_SECONDS, end + MIN_GAP_SECONDS) for start, end in joined]
 
 
 def live_sound_spans(uid, cid) -> list[tuple[float, float]]:
