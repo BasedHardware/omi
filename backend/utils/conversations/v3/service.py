@@ -883,11 +883,6 @@ async def _outlines_by_lines(
                 consumed_previews.add(matched_key)
         asked = group['outline_ready'] or on_open
         preview_fields = {}
-        if pre_pairing_quarantine.group_quarantined(group, recordings, quarantine_anchor):
-            entries = [dict(PLACEHOLDER_OUTLINE)]
-            outlines.append(entries)
-            evidence.visited(False)
-            continue
         if reuse and not hit and preview is None and asked:
             hit = outline_reuse.reuse(group, ownership, paid_rows.get(group['key']), prompt_key, lines_key, report)
         if hit:
