@@ -133,7 +133,7 @@ Firestore counts exclude the shell's fence and marker reads (1 marker read per `
 
 | # | Firestore reads | Firestore writes | Redis | Provider calls | Notes |
 | --- | --- | --- | --- | --- | --- |
-| 1 | All integration docs, including disconnected ones, + 1 root | 0 | 0 | 0 | The query masks every provider document to `connected`. The root read supplies the default. |
+| 1 | All integration docs, including disconnected ones, + 1 root | 0 | 0 | 0 | The query masks every provider document to `connected` and the destination ids. The root read supplies the default. |
 | 2 | 1 | 0 | 0 | 0 | |
 | 3 | 2 control reads + 1 decision document | 0 | 0 | 0 | |
 | 4 | 2 (control, doc) | 0–1 | 0 | 0 | |
