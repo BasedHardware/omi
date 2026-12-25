@@ -400,15 +400,17 @@ neither words nor audio. An erased owner answers `{"version":1,"gone":true}`. A 
 chunks, audio of other devices included, or more than 32 sessions answers `{"version":1,"too_many":true}`: ask
 for a shorter one. There are no pages, because a chunk admitted between two pages could be missed.
 
-`text`: the words are written to the conversation. `silence`: admitted without speech, never recognized.
-`no_words`: recognized, nothing said. `working`: waits for recognition, allowance or writing. `failed`: ended
+`text`: the words are in the conversation. `silence`: admitted without speech, never recognized. `no_words`: came
+back without words and with less than two seconds of measured speech, or its recognition failed for good with less
+than one second of it. `speech_no_text`: came back without words although at least two seconds of speech were
+measured; the phone keeps such audio. `working`: waits for recognition, allowance or writing. `failed`: ended
 without a result. `unknown`: the chunk may hold this recording's audio, but its time is a guess, it belongs to
 another conversation of the same device, it was aimed here and written to another conversation, it does not say
-which device made it, its session was deleted, lost its live recording or has 256 chunks and still no
-conversation, its words were withheld or cannot be read, a phone retry of it came back empty, or it is a native
-recording, which keeps a corrected or translated line instead of the recognized words. A caller must neither
-skip nor resend audio on `unknown`. A chunk of another device is not listed unless something named or aimed it at
-this conversation.
+which device made it, its session was deleted, lost its live recording or has more than 256 chunks and still no
+conversation, its words were withheld or cannot be read, a phone retry of it came back empty, its session was
+closed with an old result that does not say whether it was written, or it is a native recording, which keeps a
+corrected or translated line instead of the recognized words. A caller must neither skip nor resend audio on
+`unknown`. A chunk of another device is not listed unless something named or aimed it at this conversation.
 
 A hole in the list proves nothing, and the caller waits on it as on `unknown`. Audio whose capture time is a
 guess is listed only where the guess falls, and rows that a privacy purge removed are not listed. The caller
@@ -421,7 +423,7 @@ checks deletions itself.
 | Only the asking owner and only the stretch | `TestSessionPiecesReadOnlyTheWindowOfTheAskingOwner` |
 | An answer is whole or refused, and fits the 64 KiB Python reads | `TestSessionPiecesAnswerWholeOrNotAtAll` |
 | A long session without a conversation is `unknown`, and a crowd of sessions is refused | `TestSessionPiecesStopAtTooMuchToRead` |
-| An owner with 50,000 chunks costs a bounded read, for each of the owner's recordings | `TestPiecesReadABoundedPartOfALargeOwner` in sessionstore |
+| An owner with 50,000 chunks costs a bounded read of chunks, for each of the owner's recordings; the owner's older sessions are walked in the index, as admission does | `TestPiecesReadABoundedPartOfALargeOwner` in sessionstore |
 
 ## Session cleanup and publication failures
 

@@ -111,7 +111,10 @@ func TestSessionPiecesNameWhatHappenedToEachPiece(t *testing.T) {
 		"working pending":      {state: "pending"},
 		"working reserved":     {state: "reserved"},
 		"no_words":             {state: "complete"},
-		"failed":               {state: "failed"},
+		"speech_no_text":       {state: "complete", metadata: `{"source":"omi","client_device_id":"phone","speech_detected_no_text":true}`},
+		"unknown heard retry": {state: "complete",
+			metadata: `{"source":"omi","client_device_id":"phone","phone_retry":true,"speech_detected_no_text":true}`},
+		"failed": {state: "failed"},
 		"unknown refused": {state: "complete", words: true, revision: 2,
 			metadata: `{"source":"omi","client_device_id":"phone","phone_retry":true,"phone_retry_blocked":true}`},
 	} {
@@ -134,6 +137,12 @@ func TestSessionPiecesNameWhatHappenedToEachPiece(t *testing.T) {
 	if got := f.states(f.pieces("owner"), names...); got["working unwritten"] != "text" || got["working old row"] != "text" {
 		t.Fatalf("all is written, but the states are %v", got)
 	}
+	// Closing sets flushed even when a result was skipped, and an old one does not say which it was.
+	f.exec("UPDATE sessions SET closed_at=now()")
+	if got := f.states(f.pieces("owner"), names...); got["working old row"] != "unknown" || got["text"] != "text" || got["no_words"] != "no_words" {
+		t.Fatalf("a closed session = %v", got)
+	}
+	f.exec("UPDATE sessions SET closed_at=NULL")
 	// A corrected native recording keeps its own line, and nothing here says so.
 	f.exec("UPDATE sessions SET kind='native_record'")
 	if got := f.states(f.pieces("owner"), names...); got["text"] != "unknown" || got["no_words"] != "no_words" || got["working pending"] != "working" {

@@ -15,8 +15,11 @@ const (
 	PieceText PieceState = "text"
 	// PieceSilence was admitted without speech and never recognized.
 	PieceSilence PieceState = "silence"
-	// PieceNoWords was recognized and has no words.
+	// PieceNoWords came back without words and with less than two seconds of measured speech. That includes a
+	// chunk whose recognition failed for good with less than a second of it (HandoverGPU).
 	PieceNoWords PieceState = "no_words"
+	// PieceSpeechNoText came back without words although two seconds of speech or more were measured.
+	PieceSpeechNoText PieceState = "speech_no_text"
 	// PieceWorking waits for recognition, for allowance or for its words to be written.
 	PieceWorking PieceState = "working"
 	// PieceFailed ended without a result.
@@ -58,7 +61,8 @@ type Piece struct {
 // conversation had one and lost it. Audio of another device has an empty state: it cannot be this recording,
 // unless something named or aimed it here. A phone retry that came back empty does not prove silence. A
 // native recording keeps a corrected or translated line instead of the recognized words (ReplaceRecord), and
-// its session does not say so.
+// its session does not say so. A session that was closed with a result older than result_revision does not say
+// whether that result was written.
 const piecesSQL = `WITH near AS MATERIALIZED (
 	SELECT session_id FROM sessions WHERE uid=$1 AND capture_start_s<$6 AND capture_end_s>$5 LIMIT $8::int+1
 ), found AS MATERIALIZED (
@@ -78,7 +82,8 @@ const piecesSQL = `WITH near AS MATERIALIZED (
 	GROUP BY s.session_id
 ), piece AS (
 	SELECT c.chunk_key,c.capture_start_s,c.capture_end_s,c.state,c.result,c.result_revision,c.metadata,c.speech_seconds,
-		s.deleted_at,s.live,s.kind,s.revision,s.flushed,s.conversation_id AS bound,COALESCE(n.unread,false) AS unread,
+		s.deleted_at,s.live,s.kind,s.revision,s.flushed,s.conversation_id AS bound,s.closed_at IS NOT NULL AS closed,
+		COALESCE(n.unread,false) AS unread,
 		COALESCE(NULLIF(s.conversation_id,''),NULLIF(s.target_conversation_id,''),n.first,
 			LEAST(NULLIF(c.metadata->>'conversation_id',''),NULLIF(c.metadata->>'device_target',''))) AS first,
 		COALESCE(NULLIF(s.conversation_id,''),NULLIF(s.target_conversation_id,''),n.last,
@@ -86,6 +91,7 @@ const piecesSQL = `WITH near AS MATERIALIZED (
 		$2 IN (COALESCE(s.conversation_id,''),COALESCE(s.target_conversation_id,''),
 			COALESCE(c.metadata->>'conversation_id',''),COALESCE(c.metadata->>'device_target','')) OR COALESCE(n.ours,false) AS ours,
 		COALESCE(c.metadata ? 'phone_retry',false) AS retried,
+		COALESCE(c.metadata ? 'speech_detected_no_text',false) AS heard,
 		COALESCE(c.metadata->>'source','') AS source,
 		COALESCE(c.metadata->>'client_device_id','') AS device,
 		COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false) AS guessed,
@@ -102,9 +108,10 @@ const piecesSQL = `WITH near AS MATERIALIZED (
 		WHEN state='silent' THEN 'silence'
 		WHEN state='failed' THEN 'failed'
 		WHEN state<>'complete' THEN 'working'
-		WHEN result IS NULL THEN CASE WHEN result_revision IS NULL AND NOT retried THEN 'no_words' ELSE 'unknown' END
+		WHEN result IS NULL THEN CASE WHEN result_revision IS NOT NULL OR retried THEN 'unknown'
+			WHEN heard THEN 'speech_no_text' ELSE 'no_words' END
 		WHEN bound=$2 AND flushed>0 AND COALESCE(result_revision<=flushed,revision=flushed)
-			THEN CASE WHEN kind='native_record' THEN 'unknown' ELSE 'text' END
+			THEN CASE WHEN kind='native_record' OR closed AND result_revision IS NULL THEN 'unknown' ELSE 'text' END
 		ELSE 'working' END AS answer
 	FROM piece
 )
