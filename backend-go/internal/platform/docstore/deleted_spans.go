@@ -67,7 +67,8 @@ func ownedIntervals(values []*pb.Value) ([]ownedInterval, error) {
 			fields := row.GetMapValue().GetFields()
 			start, e1 := spanTime(fields["start"])
 			end, e2 := spanTime(fields["end"])
-			known := e1 == nil && e2 == nil && end.After(start)
+			// A line can start and end at one instant. That says nothing about audio elsewhere.
+			known := e1 == nil && e2 == nil && !end.Before(start)
 			rows = append(rows, ownedInterval{deletedInterval{start, end}, fields["conversation_id"].GetStringValue(), known})
 		}
 	}

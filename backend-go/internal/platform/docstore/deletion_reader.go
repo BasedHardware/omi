@@ -90,7 +90,7 @@ func (r *DeletionReader) settle(ctx context.Context, uid string, b *DeletionBind
 // sendBlocked finds speech of a deleted card that is not cut from its recording yet.
 // The recording's block shows it. A recording at its size limit has no room for a
 // block and older deletes wrote none, so a mark on the claiming card counts too.
-// The erasure or a merge settles this soon, so the chunk waits and is never closed.
+// The erasure or a merge settles this soon, so this check only ever makes the chunk wait.
 func (r *DeletionReader) sendBlocked(ctx context.Context, uid string, b *DeletionBinding, docs map[string]*pb.Document) error {
 	deleted, err := b.near(b.blocks)
 	claims, e := b.near(b.claims)

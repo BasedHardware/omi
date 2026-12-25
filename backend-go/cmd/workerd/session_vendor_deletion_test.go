@@ -57,7 +57,7 @@ func (v *deletingVendor) SendReserved(ctx context.Context, live queue.Admitting,
 }
 
 func TestVendorDeletion(t *testing.T) {
-	cases := []string{"before", "during", "during_overlap", "merged", "card", "sql", "missing", "timeout", "reply_timeout", "post_timeout", "live", "chain", "chain_deleted", "span_inside", "span_chain", "span_touch", "span_overlap", "span_unknown", "span_untrusted", "bad_type", "chain_missing", "chain_cycle", "chain_A", "chain_B"}
+	cases := []string{"before", "during", "during_overlap", "during_block", "merged", "card", "sql", "missing", "timeout", "reply_timeout", "post_timeout", "live", "chain", "chain_deleted", "span_inside", "span_chain", "span_touch", "span_overlap", "span_unknown", "span_untrusted", "bad_type", "chain_missing", "chain_cycle", "chain_A", "chain_B"}
 	blocks := map[string]bool{ // Whether the chunk must wait.
 		"block_whole": true, "block_part": true, "block_touch": false, "block_untrusted": true, "block_unknown": true,
 		"block_kept_by_neighbor": false, "block_half_kept": true, "block_neighbor_deleted": true,
@@ -221,6 +221,10 @@ func TestVendorDeletion(t *testing.T) {
 				case "during_overlap":
 					put("conversations/bound", map[string]any{"deleted": false, "deleted_spans": []any{
 						map[string]any{"start": time.Unix(104, 0), "end": time.Unix(106, 0)}}})
+				case "during_block":
+					own := []any{map[string]any{"conversation_id": "gone", "start": time.Unix(90, 0), "end": time.Unix(120, 0)}}
+					put("deleted_conversations/gone", map[string]any{"deleted": true})
+					put("conversations/bound", map[string]any{"deleted": false, "send_blocked_spans": own, "claims": own})
 				}
 			}}
 			if route == session.Soniox {
@@ -239,12 +243,12 @@ func TestVendorDeletion(t *testing.T) {
 			}
 			began := time.Now()
 			run()
-			if when == "during_overlap" {
+			if strings.HasPrefix(when, "during_") {
 				if time.Since(began) > 2*time.Second || sends != 1 {
-					t.Fatalf("a cut during the call held the slot for %v", time.Since(began))
+					t.Fatalf("a cut or a block during the call held the slot for %v", time.Since(began))
 				}
 				f.exec("UPDATE session_chunks SET ready_at=now()")
-				run() // The next pass reads the cut before the grant.
+				run() // The next pass reads it before the grant.
 				f.want(session.Pending, route)
 			}
 			spanWait := when == "span_overlap" || when == "span_unknown" || when == "span_untrusted"
@@ -332,7 +336,7 @@ func TestVendorDeletion(t *testing.T) {
 				want, external = 1, 1
 			case "block_touch", "block_kept_by_neighbor", "claim_live", "claim_deleted_elsewhere":
 				want, external = 1, 1
-			case "during", "during_overlap":
+			case "during", "during_overlap", "during_block":
 				external = 1
 			}
 			billed := audioMeter(t, reg, "omi_batch_pipeline_vendor_attempt_audio_seconds_total")
@@ -385,7 +389,7 @@ func TestVendorDeletion(t *testing.T) {
 					t.Fatal("a lifted block still held the chunk")
 				}
 			}
-			if want == 0 && !pending && when != "during_overlap" {
+			if want == 0 && !pending && !strings.HasPrefix(when, "during_") {
 				f.tenant(func(a queue.Admitting) error {
 					if err := f.gpu.store.CheckVendorDeletion(t.Context(), a, handoverKey(), ""); !errors.Is(err, session.ErrDeleted) {
 						t.Fatalf("fence %v", err)
