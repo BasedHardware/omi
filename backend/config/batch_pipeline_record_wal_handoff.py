@@ -35,6 +35,16 @@ def device_shadow_enabled() -> bool:
     return os.getenv('RECORD_WAL_DEVICE_SHADOW_ENABLED', 'true').strip().lower() not in _OFF
 
 
+def pending_limits():
+    """Zero closes admission; malformed limits fail closed before any object write."""
+    return {
+        'owner_bytes': max(0, int(os.getenv('RECORD_WAL_PENDING_OWNER_BYTES', '268435456'))),
+        'owner_files': max(0, int(os.getenv('RECORD_WAL_PENDING_OWNER_FILES', '200'))),
+        'global_bytes': max(0, int(os.getenv('RECORD_WAL_PENDING_GLOBAL_BYTES', '4294967296'))),
+        'global_files': max(0, int(os.getenv('RECORD_WAL_PENDING_GLOBAL_FILES', '10000'))),
+    }
+
+
 def late_session_may_act(uid: str) -> bool:
     """Whether the full upload route may do more than refuse this account's late ``session_mismatch`` uploads.
 
@@ -45,13 +55,3 @@ def late_session_may_act(uid: str) -> bool:
     Nothing on this path acts today.
     """
     return False
-
-
-def pending_limits():
-    """Zero closes admission; malformed limits fail closed before any object write."""
-    return {
-        'owner_bytes': max(0, int(os.getenv('RECORD_WAL_PENDING_OWNER_BYTES', '268435456'))),
-        'owner_files': max(0, int(os.getenv('RECORD_WAL_PENDING_OWNER_FILES', '200'))),
-        'global_bytes': max(0, int(os.getenv('RECORD_WAL_PENDING_GLOBAL_BYTES', '4294967296'))),
-        'global_files': max(0, int(os.getenv('RECORD_WAL_PENDING_GLOBAL_FILES', '10000'))),
-    }
