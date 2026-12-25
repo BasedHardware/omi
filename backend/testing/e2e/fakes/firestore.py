@@ -83,6 +83,17 @@ def _patch_document_id_query_ordering():
     # fake-firestore applies stable sorts in declaration order, making the LAST
     # field primary. Firestore's first order_by is primary. #20629's explicit
     # created_at/document-id cursor reproduced the reversal in the HTTP journey.
+    # A cursor may name the document by reference, as the SDK takes it; snapshots answer __name__ with the ID. Unmatched,
+    # the fake starts over, and a list longer than one page repeats its first page.
+    original_cursor = FakeQuery._apply_cursor
+
+    def _apply_cursor(self, fields, *args, **kwargs):
+        if isinstance(fields, dict) and hasattr(fields.get('__name__'), 'id'):
+            fields = {**fields, '__name__': fields['__name__'].id}
+        return original_cursor(self, fields, *args, **kwargs)
+
+    FakeQuery._apply_cursor = _apply_cursor
+
     original_query_stream = FakeQuery.stream
     original_get_all = MockFirestore.get_all
 
