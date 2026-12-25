@@ -150,6 +150,21 @@ void main() {
     });
   }
 
+  test('a first page cut after a run of hidden rows is still a page', () async {
+    final api = ConversationApi(
+        baseUrl: 'http://127.0.0.1:1/',
+        send: (request) async => http.Response('[]', 200, headers: {
+              'x-omi-conversation-page-size': '300',
+              'x-omi-has-more': 'true',
+              'x-omi-list-truncated': 'true',
+            }));
+    final provider = ConversationProvider(conversationApi: api, isSignedIn: () => true);
+    addTearDown(provider.dispose);
+    expect(await provider.fetchConversations(), isTrue);
+    expect(provider.conversationServerOffset, 300);
+    expect(provider.hasMoreConversations, isTrue);
+  });
+
   test('a cut newest page keeps the loaded rows and the position of a reader further down', () async {
     final requests = <Uri>[];
     var cut = false;

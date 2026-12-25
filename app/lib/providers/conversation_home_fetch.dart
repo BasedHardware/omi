@@ -105,9 +105,19 @@ extension _ConversationHomeFetch on ConversationProvider {
     };
   }
 
-  /// The newest page, or a failed read when the server's time ran out before its first row. Such an
-  /// answer says nothing about the list. Taken as a page, it shows an empty Home and ends paging.
-  /// As a 503 it keeps the rows on screen and is read again.
+  void _forgetServerPosition() {
+    _conversationServerOffset = 0;
+    _conversationServerHasMore = false;
+    _conversationServerCursor = null;
+    _conversationServerMode = null;
+    _conversationServerLoadedIds.clear();
+    _conversationPagingKey = null;
+    _conversationPagedDeeper = false;
+  }
+
+  /// The newest page, or a failed read when the server's time ran out before it got past any row.
+  /// Such an answer says nothing about the list, so it is handled as a 503: the rows on screen and
+  /// the paging position stay.
   _HomePage _newestPage(_HomePage page) => page.truncated && page.storageCount == 0 && page.items.isEmpty
       ? _packTypedConversationList(const ApiFailure(ApiProblem(ApiProblemKind.server)))
       : page;

@@ -438,13 +438,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     _cancelProcessingPlaceholderTimers();
     _syncProcessingReconcileTimer();
     _processingStateRevisionById.clear();
-    _conversationServerOffset = 0;
-    _conversationServerHasMore = false;
-    _conversationServerCursor = null;
-    _conversationServerMode = null;
-    _conversationServerLoadedIds.clear();
-    _conversationPagingKey = null;
-    _conversationPagedDeeper = false;
+    _forgetServerPosition();
     mergingConversationIds = {};
     selectedConversationIds = {};
     isSelectionModeActive = false;
@@ -1125,6 +1119,8 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
         // "No conversations yet" state: keep the cache (if any) and auto-retry
         // so the list self-heals without the user having to pull-to-refresh.
         conversationsLoadFailed = true;
+        // A position read under other filters would skip the first rows of these.
+        if (_conversationPagingKey != pagingKey) _forgetServerPosition();
         if (conversations.isEmpty && selectedFolderId == null) {
           if (!await _restoreCacheForFetch(generation, fetchRevision)) {
             if (_conversationLoadingRevision == fetchRevision) setLoadingConversations(false);

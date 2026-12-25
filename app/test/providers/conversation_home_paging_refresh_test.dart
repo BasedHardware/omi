@@ -128,6 +128,37 @@ void main() {
     expect(requests.last.queryParameters['cursor'], 'k1');
   });
 
+  for (final failed in {
+    'a page cut before its first row': http.Response('[]', 200, headers: {
+      'x-omi-conversation-page-size': '0',
+      'x-omi-has-more': 'true',
+      'x-omi-list-truncated': 'true',
+    }),
+    'a 503': http.Response('{}', 503),
+  }.entries) {
+    test('a filter change that ends in ${failed.key} does not page from the old position', () async {
+      final requests = <Uri>[];
+      var fail = false;
+      final provider = providerFor((uri) async => fail ? failed.value : await threePages(uri), requests);
+      await provider.fetchConversations();
+      await provider.getMoreConversationsFromServer();
+
+      fail = true;
+      provider.showStarredOnly = true;
+      expect(await provider.fetchConversations(), isFalse);
+      fail = false;
+      expect(await provider.getMoreConversationsFromServer(), isFalse);
+      expect(requests, hasLength(3), reason: 'nothing is asked at row 100 of the unfiltered list');
+
+      // A refresh can answer before the retry; paging then goes on from the first page of the filter.
+      await provider.forceRefreshConversations();
+      expect(provider.hasMoreConversations, isTrue);
+      await provider.getMoreConversationsFromServer();
+      expect(requests.last.queryParameters['starred'], 'true');
+      expect(requests.last.queryParameters['cursor'], 'k1');
+    });
+  }
+
   test('a refresh waits for an older page in flight instead of throwing it away', () async {
     final requests = <Uri>[];
     final second = Completer<http.Response>();
