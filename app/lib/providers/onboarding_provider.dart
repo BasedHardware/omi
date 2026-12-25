@@ -128,6 +128,10 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
     notifyListeners();
   }
 
+  /// The Watch is being connected, so an Omi waits. An Omi's own connect, also one from a page that was left, does not
+  /// hold the other rows.
+  bool get isConnectingWatch => connectingToDeviceId == 'apple-watch';
+
   int _scanEpoch = 0;
   bool _reportNativeScanBlocks = false;
   final OnboardingPermissionDecisionLog _permissionDecisions = OnboardingPermissionDecisionLog();

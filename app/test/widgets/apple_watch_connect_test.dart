@@ -857,6 +857,15 @@ void main() {
       expect(find.descendant(of: row, matching: find.byType(OmiSpinner)), findsNothing);
     });
 
+    watchTest('an Omi still connecting from a page that was left keeps the list live', (tester) async {
+      onboarding.holdPairing(_omi);
+      await pumpConnectPage(tester, listed: true);
+      await settleRenderFrames(tester, frames: 10);
+      expect(tester.widget<OmiSettingsRow>(find.byKey(const Key('accessory_device_$_omiId'))).onTap, isNotNull);
+      expect(tester.widget<OmiButton>(find.byKey(_add)).onPressed, isNotNull);
+      onboarding.holdPairing(null);
+    });
+
     watchTest('a Watch that cannot be reached any more says so', (tester) async {
       final connected = await pumpConnectPage(tester);
       phone.latency = const Duration(milliseconds: 100);
