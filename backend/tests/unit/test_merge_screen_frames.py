@@ -827,8 +827,13 @@ def test_pictures_follow_a_conversation_that_is_itself_merged_away_during_the_co
     assert world.get('donor') is None and world.files_of('donor') == [] and world.files_of('merged') == []
 
 
-def test_a_source_stays_when_nothing_says_where_its_words_went(world):
+@pytest.mark.parametrize('undone_merge', [False, True])
+def test_a_source_stays_when_nothing_says_where_its_words_went(world, undone_merge):
     world.frame('donor', 'a')
+    if undone_merge:
+        world.row('target')
+        world.merged_by_hand('merged', 'target')
+        world.store.rows['conversation_finalization_jobs', 'merge-merged']['phase'] = 'rolled_back'
     world.meanwhile = lambda: world.drop('merged')
     with pytest.raises(RuntimeError, match='no living conversation'):
         _merge()
