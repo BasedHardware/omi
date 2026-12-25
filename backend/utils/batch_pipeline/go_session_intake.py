@@ -596,6 +596,8 @@ async def admit_session_upload(
             decoder=upload_decoder(uid, device, intake_context),
         )
     maximum = min(provider_config().max_unit_seconds, go_session.MAX_ADMISSION_UNIT_SECONDS)
+    # Go gives audio outside the recording it names a conversation of its own, and none once that one was deleted.
+    named = seed.conversation_id or (intake_context or {}).get('missing_audio_source') or ''
     upload = await run_blocking(sync_executor, go_session.Upload, uid)
     try:
         iterator = decoder(maximum)
@@ -634,7 +636,7 @@ async def admit_session_upload(
                         'language': language or 'multi',
                         'source': source,
                         'client_device_id': device or '',
-                        'conversation_id': seed.conversation_id or '',
+                        'conversation_id': named,
                         'is_locked': locked,
                         'fresh': seed.priority == Priority.FRESH,
                         'untrusted_capture': bool(recovery_id),

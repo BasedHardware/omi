@@ -45,6 +45,7 @@ from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreStore
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadDeadline, status_read_scope
 from utils.sync.resume_policy import ResumeCheck, may_resume
+from utils.sync import missing_audio
 from utils.sync.recovery_source import recovery_source_conversation
 from utils.sync.deleted_conversation import deleted_conversation_result, is_conversation_deleted
 from utils.sync import designed_refusal
@@ -1712,6 +1713,37 @@ async def sync_local_files_v2(
                     )
                 if routing_pin.engine != 'python' and not isinstance(record_response, JSONResponse):
                     return go_session_intake.record_refusal(owner, 'go_record_snapshot')
+
+        async def missing_audio_source(refused):
+            """The refused recording and an ordinary pin, when its files may enter as audio of their own (SCA-9435)."""
+            original = getattr(refused, 'changed_phone_id', None)
+            if original is None or repair_identity is not None or byok_enabled or checkpoint_id:
+                return None
+            try:
+                pin = await go_session_intake.admission_pin(uid, record_owner=None)
+            except go_session_intake.GoAdmissionUnavailable:
+                return None
+            if await run_blocking(
+                db_executor,
+                missing_audio.accept,
+                uid,
+                original,
+                source.value,
+                client_device_context.client_device_id,
+                paths,
+                content_id=content_id,
+                go_epoch=pin.epoch if pin.admits_go else None,
+            ):
+                return original, pin
+            return None
+
+        missing_source_id = None
+        if missing := await missing_audio_source(record_response):
+            missing_source_id, routing_pin = missing
+            session_pin = routing_pin if routing_pin.admits_go else None
+            recovery_source_id = missing_source_id
+            conversation_id = recording_session_id = None
+            record_response = RecordUploadRoute.BATCH
         if isinstance(record_response, JSONResponse):
             await annotate_coverage_wait(record_response)
             # Only this branch has both checked the signed manifest against
@@ -1779,7 +1811,58 @@ async def sync_local_files_v2(
                 arrived_at=upload_arrived_at,
                 fresh_lane=lane_decision.lane is SyncLane.FRESH and not (upload_recovered or repair_identity),
             )
-            batch_response = await accept_batch_upload(
+            intake_context = {
+                **({'sync_record_snapshot': True} if wal_route and owner == 'batch_sync_v1' else {}),
+                **({'end_id': checkpoint_id} if checkpoint_id else {}),
+                **context_fields(
+                    {
+                        'upload_arrived_at': upload_arrived_at,
+                        'upload_entitlement': await run_blocking(db_executor, upload_entitlement.classify, uid),
+                        **silence_fields(upload_filenames, x_omi_batch_silence_arm),
+                        'upload_app_platform': x_app_platform,
+                        'upload_wal_seal_age_ms': seal_age,
+                        'upload_fresh_journal_seal_age_ms': (
+                            measurement_seal_age
+                            if admission_measurement and admission_measurement[:2] == ('batch_journal', 'fresh')
+                            else None
+                        ),
+                        **({'upload_hold_state': x_omi_upload_hold} if isinstance(x_omi_upload_hold, str) else {}),
+                        'upload_recovered': upload_recovered,
+                    }
+                ),
+                **({'capture_source_conversation_id': recovery_source_id} if recovery_source_id else {}),
+                **({'missing_audio_source': missing_source_id} if missing_source_id else {}),
+                **({'capture_clock_policy': capture_clock_policy} if capture_clock_policy is not None else {}),
+                **(
+                    {
+                        'retained_capture_offsets_by_name': {
+                            os.path.basename(path): offset for path, offset in retained_capture_offsets.items()
+                        }
+                    }
+                    if capture_clock_policy is not None
+                    else {}
+                ),
+                **(
+                    {
+                        'capture_received_at': (
+                            capture_received_at
+                            if future_capture or estimated_capture or retained_capture
+                            else early_capture_received_at
+                        )
+                    }
+                    if early_capture_received_at is not None or future_capture or estimated_capture or retained_capture
+                    else {}
+                ),
+                'recording_session_id': recording_session_id,
+                'audio_start_seconds': (audio_start_seconds if isinstance(audio_start_seconds, (int, float)) else None),
+                'audio_end_seconds': audio_end_seconds if isinstance(audio_end_seconds, (int, float)) else None,
+                'geolocation': geolocation.model_dump(mode='json') if geolocation else None,
+                'filenames': filenames,
+                'capture_evidence_claims': capture_claims,
+                'raw_capture_paths': archive_paths,
+            }
+            admit = partial(
+                accept_batch_upload,
                 uid=uid,
                 job_id=job_id,
                 content_id=content_id,
@@ -1802,66 +1885,27 @@ async def sync_local_files_v2(
                 client_platform=client_device_context.platform,
                 byok_enabled=byok_enabled,
                 allowance_claim=partial(go_session_intake.allowance_claim, claim_allowance, claim_period),
-                intake_context={
-                    **({'sync_record_snapshot': True} if wal_route and owner == 'batch_sync_v1' else {}),
-                    **({'end_id': checkpoint_id} if checkpoint_id else {}),
-                    **context_fields(
-                        {
-                            'upload_arrived_at': upload_arrived_at,
-                            'upload_entitlement': await run_blocking(db_executor, upload_entitlement.classify, uid),
-                            **silence_fields(upload_filenames, x_omi_batch_silence_arm),
-                            'upload_app_platform': x_app_platform,
-                            'upload_wal_seal_age_ms': seal_age,
-                            'upload_fresh_journal_seal_age_ms': (
-                                measurement_seal_age
-                                if admission_measurement and admission_measurement[:2] == ('batch_journal', 'fresh')
-                                else None
-                            ),
-                            **({'upload_hold_state': x_omi_upload_hold} if isinstance(x_omi_upload_hold, str) else {}),
-                            'upload_recovered': upload_recovered,
-                        }
-                    ),
-                    **({'capture_source_conversation_id': recovery_source_id} if recovery_source_id else {}),
-                    **({'capture_clock_policy': capture_clock_policy} if capture_clock_policy is not None else {}),
-                    **(
-                        {
-                            'retained_capture_offsets_by_name': {
-                                os.path.basename(path): offset for path, offset in retained_capture_offsets.items()
-                            }
-                        }
-                        if capture_clock_policy is not None
-                        else {}
-                    ),
-                    **(
-                        {
-                            'capture_received_at': (
-                                capture_received_at
-                                if future_capture or estimated_capture or retained_capture
-                                else early_capture_received_at
-                            )
-                        }
-                        if early_capture_received_at is not None
-                        or future_capture
-                        or estimated_capture
-                        or retained_capture
-                        else {}
-                    ),
-                    'recording_session_id': recording_session_id,
-                    'audio_start_seconds': (
-                        audio_start_seconds if isinstance(audio_start_seconds, (int, float)) else None
-                    ),
-                    'audio_end_seconds': audio_end_seconds if isinstance(audio_end_seconds, (int, float)) else None,
-                    'geolocation': geolocation.model_dump(mode='json') if geolocation else None,
-                    'filenames': filenames,
-                    'capture_evidence_claims': capture_claims,
-                    'raw_capture_paths': archive_paths,
-                },
+                intake_context=intake_context,
                 routing_pin=routing_pin,
                 record_router=route_record,
                 policy=batch_policy,
                 evidence=intake_evidence,
                 sync_predecessor=os.getenv('K_SERVICE') == 'backend-sync',
             )
+            batch_response = await admit()
+            if missing := await missing_audio_source(batch_response):
+                source_id, pin = missing
+                batch_response = await admit(
+                    conversation_id=None,
+                    record_router=None,
+                    routing_pin=pin,
+                    intake_context={
+                        **intake_context,
+                        'recording_session_id': None,
+                        'capture_source_conversation_id': source_id,
+                        'missing_audio_source': source_id,
+                    },
+                )
             if batch_response is not None:
                 if repair_identity is None and isinstance(batch_response, JSONResponse):
                     await annotate_coverage_wait(batch_response)

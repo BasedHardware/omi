@@ -5617,6 +5617,14 @@ for _entry in (
         base={'uid': UID, 'conversation_id': 'conv-1'},  # No source row: only then does it query the jobs.
     ),
     DriverEntry(
+        'database.missing_audio.overlapping_recordings',
+        base={'transaction': ref_transaction(), 'user_ref': ref_document(f'users/{UID}'), 'start': T0, 'end': T1},
+    ),
+    DriverEntry(
+        'database.missing_audio.deletions_since',
+        base={'transaction': ref_transaction(), 'user_ref': ref_document(f'users/{UID}'), 'since': T0},
+    ),
+    DriverEntry(
         'database.raw_live_route_writes.delete_conversation_routes',
         base={'uid': UID, 'cid': 'conv-1'},
     ),
