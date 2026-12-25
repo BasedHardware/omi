@@ -41,7 +41,8 @@ class NotionSecuritySanitizationTests(unittest.TestCase):
     def test_setup_returns_false_for_malformed_uid(self):
         import asyncio
 
-        res = asyncio.run(main.check_setup(uid='"><script>alert(1)</script>'))
+        with patch.object(main, "require_status", return_value=None):
+            res = asyncio.run(main.check_setup(None, uid='"><script>alert(1)</script>'))
         self.assertEqual(res, {"is_setup_completed": False})
 
     def test_disconnect_handles_malformed_uid_gracefully(self):
