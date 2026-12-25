@@ -165,7 +165,6 @@ describe('appSettings', () => {
       betaUpdatesEnabled: false,
       focusEnabled: true,
       focusNotificationsEnabled: true,
-      focusCooldownMinutes: 10,
       focusExcludedApps: [],
       glowOverlayEnabled: false,
       screenAnalysisEnabled: true,
@@ -173,11 +172,8 @@ describe('appSettings', () => {
       notificationFrequency: 0,
       memoryEnabled: false,
       memoryExtractionIntervalMin: 30,
-      memoryMinConfidence: 0.7,
       memoryExcludedApps: [],
       taskEnabled: true,
-      taskFallbackIntervalMin: 10,
-      taskMinConfidence: 0.75,
       taskExcludedApps: [],
       chatEngine: 'pi_mono',
       chatScreenshotSharingEnabled: true,
@@ -231,16 +227,11 @@ describe('appSettings', () => {
     expect(sanitizeAppSettings({ glowOverlayEnabled: 'yes' } as never).glowOverlayEnabled).toBe(
       false
     )
-    // Focus master flags are opt-OUT; cooldown and excluded-apps sanitize.
+    // Focus master flags are opt-OUT; excluded-apps sanitize.
     expect(sanitizeAppSettings({ focusEnabled: false }).focusEnabled).toBe(false)
     expect(
       sanitizeAppSettings({ focusNotificationsEnabled: false }).focusNotificationsEnabled
     ).toBe(false)
-    expect(sanitizeAppSettings({ focusCooldownMinutes: 5 }).focusCooldownMinutes).toBe(5)
-    // Zero/negative/junk cooldown falls back to 10 (never disables the cooldown).
-    expect(sanitizeAppSettings({ focusCooldownMinutes: 0 }).focusCooldownMinutes).toBe(10)
-    expect(sanitizeAppSettings({ focusCooldownMinutes: -3 }).focusCooldownMinutes).toBe(10)
-    expect(sanitizeAppSettings({ focusCooldownMinutes: 2.5 }).focusCooldownMinutes).toBe(10)
     // Excluded apps: only non-empty strings survive.
     expect(
       sanitizeAppSettings({ focusExcludedApps: ['Slack', '', '  Discord  ', 5] as never })
@@ -249,8 +240,8 @@ describe('appSettings', () => {
     expect(sanitizeAppSettings({ focusExcludedApps: 'nope' as never }).focusExcludedApps).toEqual(
       []
     )
-    // Memory: master flag opt-OUT; interval reuses the cooldown sanitizer (positive
-    // integer minutes, junk/absent → 30); min-confidence clamps to [0,1] (junk → 0.7).
+    // Memory: master flag opt-IN; interval is positive integer minutes
+    // (junk/absent → 30).
     // External source for the 30-min default: 2026-08-17 workload value ranking
     // (PostHog 30d) — worst CTR of any proactive lane; Mac already shipped 1800s.
     expect(sanitizeAppSettings({ memoryEnabled: false }).memoryEnabled).toBe(false)
@@ -268,31 +259,15 @@ describe('appSettings', () => {
     expect(
       sanitizeAppSettings({ memoryExtractionIntervalMin: 0 }).memoryExtractionIntervalMin
     ).toBe(30)
-    expect(sanitizeAppSettings({ memoryMinConfidence: 0.85 }).memoryMinConfidence).toBe(0.85)
-    expect(sanitizeAppSettings({ memoryMinConfidence: 2 }).memoryMinConfidence).toBe(1)
-    expect(sanitizeAppSettings({ memoryMinConfidence: -1 }).memoryMinConfidence).toBe(0)
-    expect(sanitizeAppSettings({ memoryMinConfidence: 'high' } as never).memoryMinConfidence).toBe(
-      0.7
-    )
     expect(
       sanitizeAppSettings({ memoryExcludedApps: ['Zoom', '', '  Music  '] as never })
         .memoryExcludedApps
     ).toEqual(['Zoom', 'Music'])
     // Task: master flag is default-ON (only an explicit false disables it, same
-    // idiom as screenAnalysisEnabled); interval reuses the cooldown sanitizer
-    // (junk → 10); min-confidence clamps to [0,1] with a 0.75 floor (vs Memory's
-    // 0.7); excluded-apps sanitize.
+    // idiom as screenAnalysisEnabled); excluded-apps sanitize.
     expect(sanitizeAppSettings(null).taskEnabled).toBe(true)
     expect(sanitizeAppSettings({ taskEnabled: false }).taskEnabled).toBe(false)
     expect(sanitizeAppSettings({ taskEnabled: true }).taskEnabled).toBe(true)
-    expect(sanitizeAppSettings(null).taskFallbackIntervalMin).toBe(10)
-    expect(sanitizeAppSettings({ taskFallbackIntervalMin: 15 }).taskFallbackIntervalMin).toBe(15)
-    expect(sanitizeAppSettings({ taskFallbackIntervalMin: 0 }).taskFallbackIntervalMin).toBe(10)
-    expect(sanitizeAppSettings(null).taskMinConfidence).toBe(0.75)
-    expect(sanitizeAppSettings({ taskMinConfidence: 0.9 }).taskMinConfidence).toBe(0.9)
-    expect(sanitizeAppSettings({ taskMinConfidence: 2 }).taskMinConfidence).toBe(1)
-    expect(sanitizeAppSettings({ taskMinConfidence: -1 }).taskMinConfidence).toBe(0)
-    expect(sanitizeAppSettings({ taskMinConfidence: 'high' } as never).taskMinConfidence).toBe(0.75)
     expect(sanitizeAppSettings(null).taskExcludedApps).toEqual([])
     expect(
       sanitizeAppSettings({ taskExcludedApps: ['Slack', '', '  Notion  '] as never })

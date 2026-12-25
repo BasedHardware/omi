@@ -10,7 +10,6 @@ const h = vi.hoisted(() => ({
   settings: {
     memoryEnabled: true,
     memoryExtractionIntervalMin: 30,
-    memoryMinConfidence: 0.7,
     memoryExcludedApps: [] as string[]
   },
   notificationsActive: vi.fn(() => true),
@@ -72,7 +71,6 @@ function result(over: Partial<MemoryExtractionResult> = {}): MemoryExtractionRes
 beforeEach(() => {
   h.settings.memoryEnabled = true
   h.settings.memoryExtractionIntervalMin = 30
-  h.settings.memoryMinConfidence = 0.7
   h.settings.memoryExcludedApps = []
   vi.clearAllMocks()
   h.notificationsActive.mockReturnValue(true)
@@ -164,7 +162,6 @@ describe('analyze — extraction pipeline', () => {
   })
 
   it('drops a memory below the confidence gate (no persist)', async () => {
-    h.settings.memoryMinConfidence = 0.7
     h.extractMemory.mockResolvedValue(
       result({
         memories: [{ content: 'weak', category: 'system', sourceApp: 'X', confidence: 0.6 }]
