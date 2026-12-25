@@ -3,8 +3,8 @@
 
 A delete commits both together, so the script brings every row to that state. It erases nothing and never
 prints an ID. In the same commit it puts ``erase_owed: true`` on the tombstone, which
-``complete_half_deleted_conversations.py`` counts as ``conversation_erase_owed``. A row created after its
-tombstone holds a recording that the delete did not cover: it is hidden, counted ``hidden_newer`` and never
+``complete_half_deleted_conversations.py`` counts as ``conversation_erase_owed``. A recording that
+started after its tombstone is not what the delete covered: its row is hidden, counted ``hidden_newer`` and never
 marked for erasure.
 
 Run it once every service that deletes conversations commits both together. Then repeat the dry run:

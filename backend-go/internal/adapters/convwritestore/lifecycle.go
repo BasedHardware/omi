@@ -2,6 +2,7 @@ package convwritestore
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -35,9 +36,16 @@ func (s Store) remove(ctx context.Context, c apix.Call, r request) (apix.Output,
 	}); err != nil {
 		return apix.Output{}, err
 	}
-	err = s.DB.Fenced(ctx, c, uid, func(tx *docstore.Tx) error {
-		return s.arm(tx, uid, r, path, marker, observed, now, &outcome)
-	})
+	commit := func(drop bool) error {
+		return s.DB.Fenced(ctx, c, uid, func(tx *docstore.Tx) error {
+			return s.arm(tx, uid, r, path, marker, observed, drop, now, &outcome)
+		})
+	}
+	err = commit(false)
+	if _, full := errors.AsType[*docstore.DocumentSizeError](err); full && outcome == "tombstoned" {
+		// A row at the size limit has no room for the flag. The purge erases its content next anyway.
+		err = commit(true)
+	}
 	if err != nil {
 		return apix.Output{}, err
 	}
@@ -178,7 +186,7 @@ func normalize(ids []string) []string {
 	return out
 }
 
-func (s Store) arm(tx *docstore.Tx, uid string, r request, path, marker docstore.Ref, observed bool, now time.Time, result *string) error {
+func (s Store) arm(tx *docstore.Tx, uid string, r request, path, marker docstore.Ref, observed, drop bool, now time.Time, result *string) error {
 	var m, tomb row
 	exists, getErr := tx.Get(path, &m)
 	if getErr != nil {
@@ -234,9 +242,20 @@ func (s Store) arm(tx *docstore.Tx, uid string, r request, path, marker docstore
 	}
 	if exists {
 		// Every outcome hides the row with its marker, so a purge that stops leaves it hidden.
-		return tx.Update(path, row{"deleted": true})
+		return tx.Update(path, hidden(m, drop && outcome == "tombstoned"))
 	}
 	return nil
+}
+
+func hidden(m row, drop bool) row {
+	patch := row{"deleted": true}
+	if drop {
+		patch["structured"] = docstore.DeleteField
+		if _, manifest := m["transcript_segments"].(map[string]any); !manifest {
+			patch["transcript_segments"] = docstore.DeleteField
+		}
+	}
+	return patch
 }
 
 func (s Store) calendar(ctx context.Context, c apix.Call, r request, m row) (apix.Output, error) {

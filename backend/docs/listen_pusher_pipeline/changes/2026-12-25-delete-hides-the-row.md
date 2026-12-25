@@ -7,7 +7,8 @@ Developer API too. The claim that erases a closed recording hides each retained 
 tombstone. A delete outside `defer_batch_purges` reads two documents in its transaction, the row and the tombstone.
 
 A row at Firestore's size ceiling has no room for the flag. Its delete drops `structured` and an inline transcript in
-the same commit; the delete erases both next anyway.
+the same commit; the delete erases both next anyway. The Go delete does this too, except when a hold or a deferred
+erasure keeps the content.
 
 The smart merge (`database/smart_merge.py`) reads the tombstones of both rows inside its write transaction and keeps
 the rows separate when either exists, as the Go merge does. That is two document reads per merge attempt.
@@ -16,7 +17,7 @@ the rows separate when either exists, as the Go merge does. That is two document
 
 `scripts/hide_deleted_conversations.py` sets the flag on rows that have a tombstone and no flag. It counts only by
 default, hides with `--apply`, resumes from `--checkpoint`, prints no IDs and erases nothing. It also sets
-`erase_owed: true` on the tombstone in the same commit. A row created after its tombstone is hidden and counted
+`erase_owed: true` on the tombstone in the same commit. A recording that started after its tombstone is hidden and counted
 `hidden_newer`, without `erase_owed`. `scripts/complete_half_deleted_conversations.py` only counts, and reports the
 marked rows as `conversation_erase_owed`.
 
