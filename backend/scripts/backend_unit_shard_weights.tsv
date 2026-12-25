@@ -1072,7 +1072,6 @@ tests/unit/test_batch_provider_failover.py	2.5
 tests/unit/test_urlmap_route_rules_planners.py	2.5
 tests/unit/test_messaging_launch_hardening.py	2.5
 tests/unit/test_batch_pipeline_cohort_config.py	2.5
-tests/unit/test_edge_storm_preparation.py	2.5
 tests/unit/test_summary_auto_retry.py	2.5
 tests/unit/test_first_week_summary.py	2.5
 tests/unit/test_x_connector_hardening.py	2.5
