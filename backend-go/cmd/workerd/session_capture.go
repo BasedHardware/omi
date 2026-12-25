@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"math"
 	"net/http"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -15,6 +16,7 @@ type captureFacts struct {
 	ClientPlatform string               `json:"client_platform"`
 	Geolocation    *session.Geolocation `json:"geolocation"`
 	V3             bool                 `json:"v3"`
+	HoldAcceptedAt *time.Time           `json:"hold_accepted_at"`
 }
 
 // captureHeader reads facts that a worker built before them ignores. The strict
@@ -39,10 +41,13 @@ func stampCapture(r *http.Request, chunks []sessionAudioWire) error {
 	facts, err := captureHeader(r)
 	for i := range chunks {
 		m := &chunks[i].Meta
-		if m.ClientPlatform != "" || m.Geolocation != nil || m.V3 {
+		if m.ClientPlatform != "" || m.Geolocation != nil || m.V3 || m.HoldAcceptedAt != nil {
 			return session.ErrInvalid
 		}
 		m.ClientPlatform, m.Geolocation, m.V3 = facts.ClientPlatform, facts.Geolocation, facts.V3
+		if m.HoldContent != "" { // Only held audio was accepted before this request.
+			m.HoldAcceptedAt = facts.HoldAcceptedAt
+		}
 	}
 	return err
 }

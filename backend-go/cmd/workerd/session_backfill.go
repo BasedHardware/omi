@@ -60,7 +60,7 @@ func (s sessionHTTP) validJournal(w sessionAdmissionWire, m session.Metadata) bo
 
 func validHold(w sessionAdmissionWire, m session.Metadata) bool {
 	if m.HoldContent == "" {
-		return m.HoldRelease == "" && m.HoldPeriod == "" && m.HoldAcceptedAt == nil
+		return m.HoldRelease == "" && m.HoldPeriod == ""
 	}
 	_, err := time.Parse("2006-01", m.HoldPeriod)
 	return err == nil && m.HoldContent == w.ContentID && (m.HoldRelease == "" || m.HoldRelease == "trial" || m.HoldRelease == "conversion")

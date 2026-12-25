@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -15,7 +16,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
-// Released audio may say when the server first accepted it; other audio may not.
+// The request header says when the server first accepted held audio. The body may not, and other audio has no such time.
 func TestHeldAudioAdmissionKeepsWhenItWasAccepted(t *testing.T) {
 	store, privacy, pool, q := openSessionHTTPTestStores(t)
 	now := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
@@ -30,23 +31,26 @@ func TestHeldAudioAdmissionKeepsWhenItWasAccepted(t *testing.T) {
 	key := session.Key(uid, capture, sha256.Sum256(audio))
 	content := string(session.Key(uid, capture, sha256.Sum256([]byte("raw"))))
 	accepted := time.Date(2026, 12, 1, 9, 30, 0, 0, time.UTC)
+	held := session.Metadata{EngineEpoch: 1, HoldContent: content, HoldPeriod: "2026-12", HoldRelease: "conversion"}
 	post := func(meta session.Metadata) int {
 		t.Helper()
-		meta.EngineEpoch, meta.HoldAcceptedAt = 1, &accepted
 		body, err := json.Marshal(sessionAdmissionWire{Version: 1, Files: 1, Lane: "backfill", Keys: []session.IdempotencyKey{key},
 			ContentID: content, Chunks: []sessionAudioWire{{Bytes: audio, Capture: capture, Route: session.GPU, Meta: meta}}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		resp := httptest.NewRecorder()
-		edge.admit(resp, httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionAdmissionPath, bytes.NewReader(body)),
-			sessionOwnerProof{uid: uid, allowance: &session.AllowanceClaim{Funded: true, Period: now.Format("2006-01")}})
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionAdmissionPath, bytes.NewReader(body))
+		request.Header.Set(sessionCaptureHeader, base64.RawURLEncoding.EncodeToString([]byte(`{"hold_accepted_at":"2026-12-01T09:30:00+00:00"}`)))
+		edge.admit(resp, request, sessionOwnerProof{uid: uid, allowance: &session.AllowanceClaim{Funded: true, Period: now.Format("2006-01")}})
 		return resp.Code
 	}
-	if code := post(session.Metadata{}); code != http.StatusUnprocessableEntity {
-		t.Fatalf("audio that was never held: %d", code)
+	inBody := held
+	inBody.HoldAcceptedAt = &accepted
+	if code := post(inBody); code != http.StatusUnprocessableEntity {
+		t.Fatalf("the body set the time: %d", code)
 	}
-	if code := post(session.Metadata{HoldContent: content, HoldPeriod: "2026-12", HoldRelease: "conversion"}); code != http.StatusOK {
+	if code := post(held); code != http.StatusOK {
 		t.Fatalf("held audio: %d", code)
 	}
 	var stored time.Time

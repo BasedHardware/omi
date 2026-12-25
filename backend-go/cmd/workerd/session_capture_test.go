@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 func TestCaptureHeaderIsOptionalAndBounded(t *testing.T) {
@@ -41,5 +43,14 @@ func TestOnlyTheHeaderCarriesTheV3Verdict(t *testing.T) {
 	}
 	if err := stampCapture(r, chunks); err == nil {
 		t.Fatal("accepted a verdict from the body")
+	}
+}
+
+func TestCaptureHeaderDatesOnlyHeldAudio(t *testing.T) {
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionAdmissionPath, nil)
+	r.Header.Set(sessionCaptureHeader, base64.RawURLEncoding.EncodeToString([]byte(`{"hold_accepted_at":"2026-12-01T09:30:00+00:00"}`)))
+	chunks := []sessionAudioWire{{Meta: session.Metadata{HoldContent: "held"}}, {}}
+	if err := stampCapture(r, chunks); err != nil || chunks[0].Meta.HoldAcceptedAt == nil || chunks[1].Meta.HoldAcceptedAt != nil {
+		t.Fatalf("chunks: %+v %v", chunks, err)
 	}
 }
