@@ -19,7 +19,7 @@ class DeviceWaitingRoom extends StatelessWidget {
     required this.onTrackOrder,
     required this.onHaveOmi,
     this.menu,
-    this.exit,
+    this.onSkip,
   });
 
   /// The reader ordered an Omi: the screen shows it on its way instead of the offer.
@@ -35,7 +35,7 @@ class DeviceWaitingRoom extends StatelessWidget {
   final Widget? menu;
 
   /// "Not Now", only for a reader who may go on without an Omi.
-  final PairingExit? exit;
+  final VoidCallback? onSkip;
 
   @override
   Widget build(BuildContext context) {
@@ -109,13 +109,13 @@ class DeviceWaitingRoom extends StatelessWidget {
             onPressed: onHaveOmi,
           ),
         ],
-        if (exit case final exit?)
+        if (onSkip != null)
           OmiButton.tertiary(
-            key: const Key('waiting_room_exit'),
-            label: exit.label,
+            key: const Key('waiting_room_not_now'),
+            label: l10n.notNow,
             expand: true,
             maxLines: null,
-            onPressed: exit.onPressed,
+            onPressed: onSkip,
           ),
       ],
     );

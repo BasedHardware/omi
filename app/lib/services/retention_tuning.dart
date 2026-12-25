@@ -46,7 +46,11 @@ enum RetentionKnob {
   syncStallAlertCooldownHours('sync_stall_alert_cooldown_hours', 24, min: 6, max: 168),
 
   /// Days behind the store version before the update toast replaces the quiet marker.
-  updateToastAfterDays('update_toast_after_days', 2, min: 1, max: 30);
+  updateToastAfterDays('update_toast_after_days', 2, min: 1, max: 30),
+
+  /// 1: onboarding starts with connecting an Omi, and nobody new goes past that step without one
+  /// (DeviceGateFlow). 0: today's order, with "Not Now" on Connect. A run ends in the order it began in.
+  onboardingConnectFirst('onboarding_connect_first', 0, min: 0, max: 1);
 
   const RetentionKnob(this.wireName, this.fallback, {required this.min, required this.max});
 
@@ -71,12 +75,8 @@ enum RetentionList {
   ),
 
   /// Onboarding steps that are not shown. Sign-in, the data notice, the name, every permission,
-  /// the language and pairing cannot be listed. [RetentionTuning.deviceGate] leaves pairing in place
-  /// and lets the reader pass it without an Omi ("Not Now" instead of the waiting room).
-  onboardingSkip(
-    'onboarding_skip',
-    [RetentionTuning.deviceGate, 'first_memory', 'device_tutorial', 'found_omi', 'ai_tools'],
-  );
+  /// the language and pairing cannot be listed.
+  onboardingSkip('onboarding_skip', ['first_memory', 'device_tutorial', 'found_omi', 'ai_tools']);
 
   const RetentionList(this.wireName, this.allowed);
 
@@ -125,9 +125,6 @@ typedef RetentionTuningParse = ({
 
 abstract final class RetentionTuning {
   static const flag = 'mobile-retention-tuning';
-
-  /// The `onboarding_skip` id that opens onboarding's hard connect step.
-  static const deviceGate = 'device_gate';
 
   /// The last payload the store answered for one account, kept so a cold start applies it before
   /// the first flag read lands. Holds a one-way account digest and the payload only.
@@ -276,10 +273,11 @@ abstract final class RetentionTuning {
   }
 
   static void _onIdentity() {
-    if (AnalyticsManager.settledIdentity.value == null) return;
-    // A successful reload notifies featureFlagRefreshes, which reads the payload.
-    unawaited(AnalyticsManager().reloadFeatureFlags().catchError((Object _) => false));
+    if (AnalyticsManager.settledIdentity.value != null) unawaited(refresh());
   }
+
+  /// Asks the store again. A successful reload notifies featureFlagRefreshes, which reads the payload.
+  static Future<void> refresh() => AnalyticsManager().reloadFeatureFlags().catchError((Object _) => false);
 
   // The key is spelled out, not read from [flag], so the flag registry check finds this read.
   static Future<Object?> _storePayload() => AnalyticsManager().getFeatureFlagPayload('mobile-retention-tuning');

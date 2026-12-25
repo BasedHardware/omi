@@ -34,16 +34,17 @@ Future<void> openOmiStoreFor(BuildContext context) =>
     omiShopRestrictedToHardware(context) ? openOmiShop(context, source: 'omi_connect_device') : openOmiStore();
 
 class ConnectDevicePage extends StatefulWidget {
-  const ConnectDevicePage({super.key, this.onConnected, this.exit, this.menu});
+  const ConnectDevicePage({super.key, this.onConnected, this.onSkip, this.gate});
 
   /// Onboarding returns to its completion owner before Home can be entered.
   final VoidCallback? onConnected;
 
-  /// Onboarding's way off this page without an Omi, in place of the store link. Home passes nothing.
-  final PairingExit? exit;
+  /// Onboarding's "Not now". Home passes nothing, so Home shows no skip.
+  final VoidCallback? onSkip;
 
-  /// Onboarding's account menu, in place of Device Settings, which needs a device.
-  final Widget? menu;
+  /// Connect-first onboarding: its account menu in place of Device Settings, which needs a device, and
+  /// its way off in place of the store link.
+  final DeviceGate? gate;
 
   @override
   State<ConnectDevicePage> createState() => _ConnectDevicePageState();
@@ -82,7 +83,7 @@ class _ConnectDevicePageState extends State<ConnectDevicePage> {
         leading: const OmiBackButton(),
         title: Text(context.l10n.connect),
         actions: [
-          widget.menu ??
+          widget.gate?.menu ??
               OmiIconButton.filled(
                 icon: const FaIcon(FontAwesomeIcons.gear, size: 16),
                 label: context.l10n.deviceSettings,
@@ -112,10 +113,10 @@ class _ConnectDevicePageState extends State<ConnectDevicePage> {
                   variant: OmiButtonVariant.tertiary,
                   labelStyle: OmiType.callout.copyWith(
                       fontWeight: FontWeight.w600, fontFamily: Theme.of(context).textTheme.labelLarge?.fontFamily),
-                  key: Key(widget.exit == null ? 'get_omi_device_button' : 'connect_exit'),
-                  label: widget.exit?.label ?? context.l10n.getOmiDevice,
+                  key: Key(widget.gate == null ? 'get_omi_device_button' : 'connect_exit'),
+                  label: widget.gate?.exitLabel ?? context.l10n.getOmiDevice,
                   maxLines: null,
-                  onPressed: widget.exit?.onPressed ?? () => openOmiStoreFor(context),
+                  onPressed: widget.gate?.onExit ?? () => openOmiStoreFor(context),
                 ),
                 OmiButton(
                   variant: OmiButtonVariant.tertiary,
@@ -163,6 +164,8 @@ class _ConnectDevicePageState extends State<ConnectDevicePage> {
             FindDevicesPage(
               isFromOnboarding: widget.onConnected != null,
               goNext: _onConnected,
+              includeSkip: widget.onSkip != null,
+              onSkip: widget.onSkip,
             ),
           ],
         );
@@ -179,6 +182,7 @@ class _ConnectDevicePageState extends State<ConnectDevicePage> {
             const SizedBox(height: 16),
             AccessoryConnectPanel(
               onConnected: _onConnected,
+              onSkip: widget.onSkip,
               // Small while "Your devices" shows: it keeps the page's look (as the Bluetooth scan page
               // had) without pushing the list and Pair a New Device out of view.
               header: (compact) => DeviceAnimationWidget(

@@ -114,8 +114,10 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
   /// goNext. [isConnected] stays true afterwards, so it cannot tell a settling attempt apart.
   bool get isSettlingConnection => _connectSettleTimer != null;
 
-  /// [device] is the one in its settle: connected, and [handleTap] saves it next.
-  bool isSettling(BtDevice device) => _settlingDeviceId == device.id.toUpperCase();
+  /// Devices (upper-case id) whose tap-to-connect has its link and is being saved: they stay connected
+  /// when the reader leaves the screen.
+  final Set<String> _saving = {};
+  bool isSaving(BtDevice device) => _saving.contains(device.id.toUpperCase());
   int _scanEpoch = 0;
   bool _reportNativeScanBlocks = false;
   final OnboardingPermissionDecisionLog _permissionDecisions = OnboardingPermissionDecisionLog();
@@ -241,7 +243,8 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
         await _ensureOsFacts();
         if (_searchNeedsLocation) updateLocationPermission(await _askForSearchLocation());
       }
-      if (hasBluetoothPermission) {
+      // Without location the pairing card says what is missing; the Bluetooth prompt would cover it.
+      if (hasBluetoothPermission && (!_searchNeedsLocation || hasLocationPermission)) {
         await BluetoothReadiness.instance.ensureReady(BluetoothUse.discovery);
       }
       attempt.complete(
@@ -460,6 +463,7 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
       }
       Logger.debug('Connected to device: ${device.name}');
       _logConnectStep(device.id, 'link_ready');
+      _saving.add(cancelKey);
       deviceId = device.id;
       SharedPreferencesUtil().recordPendantLink(device);
       await SharedPreferencesUtil().btDeviceSet(device);
@@ -526,6 +530,7 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
       notifyError('DEVICE_CONNECT_FAILED');
       notifyListeners();
     } finally {
+      if (epoch != null) _saving.remove(cancelKey);
       finishFirstChargePreparation?.call();
     }
 

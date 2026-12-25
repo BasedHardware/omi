@@ -45,6 +45,7 @@ class AccessoryConnectPanel extends StatefulWidget {
   const AccessoryConnectPanel({
     super.key,
     required this.onConnected,
+    this.onSkip,
     this.pick,
     this.connect,
     this.devices,
@@ -57,6 +58,9 @@ class AccessoryConnectPanel extends StatefulWidget {
   final Widget Function(bool compact)? header;
 
   final VoidCallback onConnected;
+
+  /// Onboarding's "Not now"; Home passes nothing.
+  final VoidCallback? onSkip;
 
   /// Tests replace Apple's picker, the connect, and the set-up device list.
   final Future<AccessoryPick> Function(List<String> skipKnown)? pick;
@@ -322,6 +326,19 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
                       expand: true,
                       maxLines: null,
                       onPressed: () => OmiPairingHelpSheet.show(context),
+                    ),
+                  ],
+                  if (widget.onSkip != null) ...[
+                    const SizedBox(height: OmiSpacing.xxs),
+                    OmiButton.tertiary(
+                      key: const Key('connect_accessory_not_now'),
+                      label: l10n.notNow,
+                      expand: true,
+                      onPressed: () {
+                        if (_left) return;
+                        _left = true;
+                        widget.onSkip!();
+                      },
                     ),
                   ],
                 ],

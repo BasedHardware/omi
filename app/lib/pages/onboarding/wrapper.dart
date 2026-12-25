@@ -17,6 +17,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/pages/home/page.dart';
 import 'package:omi/pages/onboarding/ai_consent_widget.dart';
 import 'package:omi/pages/onboarding/auth.dart';
+import 'package:omi/pages/onboarding/device_gate/device_gate_flow.dart';
 import 'package:omi/pages/onboarding/device_gate/device_gate_state.dart';
 import 'package:omi/pages/onboarding/signup_offers.dart';
 import 'package:omi/pages/onboarding/variants/pocket/pocket_onboarding_flow.dart';
@@ -27,6 +28,7 @@ import 'package:omi/services/experiments/onboarding_paywall_hard_position.dart';
 import 'package:omi/services/experiments/onboarding_trial_paywall_placement.dart';
 import 'package:omi/services/experiments/paywall_decline_experiment.dart';
 import 'package:omi/services/experiments/paywall_experiment.dart';
+import 'package:omi/services/retention_tuning.dart';
 import 'package:omi/pages/onboarding/widgets/onboarding_step_layout.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
@@ -473,7 +475,7 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
       final placement = plan == null ? _placement() : null;
       final afterConnect = placement == SignupOffers.afterConnect;
       final both = placement == SignupOffers.both;
-      final resumesPastConnect = PocketOnboardingFlow.resumesPastPairing(uid);
+      final resumesPastConnect = DeviceGateFlow.savedStep(uid) != null || PocketOnboardingFlow.resumesPastPairing(uid);
       if (plan != null) {
         if (!plan.atEnd) {
           await _showPlannedPaywall(plan);
@@ -495,25 +497,36 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
         await (afterConnect ? _showOffersAfterConnect() : _showSecondPaywall());
         if (!mounted) return;
       }
+      Future<bool> onComplete({required bool paywallShown}) =>
+          _finishOnboarding(paywallShown: paywallShown || _signupPaywallShown, plan: plan);
+      final afterPairing = afterConnect
+          ? _showOffersAfterConnect
+          : both
+              ? _showSecondPaywall
+              : null;
       await routeToPage(
         context,
-        PocketOnboardingFlow(
-          onComplete: ({required bool paywallShown}) =>
-              _finishOnboarding(paywallShown: paywallShown || _signupPaywallShown, plan: plan),
-          onUseDifferentAccount: _useDifferentAccount,
-          onAlreadyFinished: () => unawaited(_routeHome(context)),
-          readStanding: _rerunForTesting ? () async => DeviceGateStanding.newcomer : readDeviceGateStanding,
-          afterPairing: afterConnect
-              ? _showOffersAfterConnect
-              : both
-                  ? _showSecondPaywall
-                  : null,
-        ),
+        _connectFirst(uid)
+            ? DeviceGateFlow(
+                onComplete: onComplete,
+                onUseDifferentAccount: _useDifferentAccount,
+                onAlreadyFinished: () => unawaited(_routeHome(context)),
+                readStanding: _rerunForTesting ? () async => DeviceGateStanding.newcomer : readDeviceGateStanding,
+                afterPairing: afterPairing,
+              )
+            : PocketOnboardingFlow(onComplete: onComplete, afterPairing: afterPairing),
       );
     } finally {
       if (mounted) setState(() => _enteringSteps = false);
     }
   }
+
+  /// Whether this run starts with an Omi ([DeviceGateFlow]). One that is under way ends in the order it
+  /// began in; a new one, or one still held at Connect, follows the tuning payload as it is here, after
+  /// the paywall.
+  bool _connectFirst(String uid) =>
+      DeviceGateFlow.savedStep(uid) != null ||
+      !PocketOnboardingFlow.resumes(uid) && RetentionKnob.onboardingConnectFirst.value == 1;
 
   /// "Use a Different Account" on the consent and connect steps: sign out and start again from the
   /// beginning.

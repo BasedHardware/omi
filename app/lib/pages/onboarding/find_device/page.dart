@@ -20,8 +20,16 @@ import 'found_devices.dart';
 class FindDevicesPage extends StatefulWidget {
   final bool isFromOnboarding;
   final VoidCallback goNext;
+  final VoidCallback? onSkip;
+  final bool includeSkip;
 
-  const FindDevicesPage({super.key, required this.goNext, this.isFromOnboarding = false});
+  const FindDevicesPage({
+    super.key,
+    required this.goNext,
+    this.includeSkip = true,
+    this.isFromOnboarding = false,
+    this.onSkip,
+  });
 
   @override
   State<FindDevicesPage> createState() => _FindDevicesPageState();
@@ -84,6 +92,20 @@ class _FindDevicesPageState extends State<FindDevicesPage> {
       builder: (context, provider, child) {
         final cantFind =
             provider.deviceList.isEmpty && provider.enableInstructions && provider.pairingFailureReason == null;
+        final notNow = widget.includeSkip
+            ? OmiButton.tertiary(
+                key: const Key('find_devices_not_now'),
+                label: context.l10n.notNow,
+                onPressed: () {
+                  if (widget.isFromOnboarding) {
+                    widget.onSkip!();
+                  } else {
+                    widget.goNext();
+                  }
+                  PlatformManager.instance.analytics.useWithoutDeviceOnboardingFindDevices();
+                },
+              )
+            : null;
         return Column(
           mainAxisAlignment: MainAxisAlignment.center,
           crossAxisAlignment: CrossAxisAlignment.center,
@@ -124,6 +146,7 @@ class _FindDevicesPageState extends State<FindDevicesPage> {
                       label: context.l10n.howToPair,
                       onPressed: _showConnectionGuide,
                     ),
+                    if (notNow != null) notNow,
                     Center(
                       child: TextButton(
                         key: const Key('find_devices_contact_support'),
@@ -139,7 +162,9 @@ class _FindDevicesPageState extends State<FindDevicesPage> {
                     ),
                   ],
                 ),
-              ),
+              )
+            else if (notNow != null)
+              notNow,
           ],
         );
       },

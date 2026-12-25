@@ -14,7 +14,7 @@ enum DeviceWait {
   /// They ordered one and wait for the parcel.
   ordered;
 
-  static String _key(String uid) => 'onboarding/pocket/v4/deviceWait/$uid';
+  static String _key(String uid) => 'onboarding/device_gate/wait/$uid';
 
   static DeviceWait of(String uid) {
     final saved = SharedPreferencesUtil().getString(_key(uid));

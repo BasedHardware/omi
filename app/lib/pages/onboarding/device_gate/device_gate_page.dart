@@ -2,19 +2,24 @@ import 'package:flutter/material.dart';
 
 import 'package:omi/ui/ui.dart';
 
-/// The way off a connect screen without an Omi: "Don't have your Omi yet?", which opens the waiting
-/// room, or "Not Now" for a reader who may go on without one.
+/// What connect-first onboarding ([DeviceGateFlow]) puts on a connect screen it shares with today's
+/// onboarding or with Home.
 @immutable
-class PairingExit {
-  const PairingExit({required this.label, required this.onPressed});
+class DeviceGate {
+  const DeviceGate({required this.exitLabel, required this.onExit, required this.menu});
 
-  final String label;
-  final VoidCallback onPressed;
+  /// The way off the screen without an Omi: "Don't have your Omi yet?", which opens the waiting room,
+  /// or "Not Now" for a reader who may go on without one.
+  final String exitLabel;
+  final VoidCallback onExit;
+
+  /// The account menu ([DeviceGateMenu]).
+  final Widget menu;
 }
 
-/// The page every onboarding connect screen sits on (turn on Omi, Apple's picker, the waiting room):
-/// back and the account menu in one row at the top, the picture, the words, and the buttons pinned at
-/// the bottom.
+/// The page connect-first onboarding shows its connect screens on (turn on Omi, Apple's picker, the
+/// waiting room): back and the account menu in one row at the top, the picture, the words, and the
+/// buttons pinned at the bottom.
 ///
 /// The picture is centred in the free space. With [header] it follows those words instead: Apple's
 /// window covers the lower half of the screen, so what to do stays readable above it. With
