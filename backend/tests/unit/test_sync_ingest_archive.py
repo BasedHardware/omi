@@ -693,6 +693,9 @@ def test_conversation_purge_covers_raw_links_and_regional_objects(monkeypatch, b
         keep.data = b'keep'
         keep.metadata = {'conversation_ids': '["other"]'}
     storage.delete_conversation_audio_files('owner', 'conversation')
+    originals = [blob for path, blob in buckets['canonical'].blobs.items() if path.endswith('/original')]
+    assert [blob.metadata['conversation_id'] for blob in originals] == ['shared', 'shared']
+    storage.delete_conversation_audio_files('owner', 'shared')
     for bucket in buckets.values():
         assert all('/conversation/' not in path and not path.endswith('/original') for path in bucket.blobs)
     assert len(buckets['canonical'].blobs) == 7

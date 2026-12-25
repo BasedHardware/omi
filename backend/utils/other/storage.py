@@ -1361,10 +1361,12 @@ def delete_conversation_audio_files(uid: str, conversation_id: str, *, merged_in
                 real_gcs=uses_real_gcs_bucket(bucket),
                 tolerate_object_races=False,
             )
-        if bucket_name == private_cloud_sync_bucket:
-            audio_purge.delete_linked_originals(bucket, uid, conversation_id, real_gcs=uses_real_gcs_bucket(bucket))
+        if bucket_name == private_cloud_sync_bucket and not merged_into:
+            unverified += audio_purge.delete_linked_originals(
+                bucket, uid, conversation_id, real_gcs=uses_real_gcs_bucket(bucket)
+            )
         invalidate_pack_index(bucket, uid, conversation_id)
-    if blocked:
+    if blocked or unverified:
         raise StoragePrefixPurgeBlocked(blocked, unverified=unverified)
     regional = canonical_regional_bucket()
     if regional and regional not in bucket_names:
@@ -1380,6 +1382,19 @@ def delete_conversation_audio_files(uid: str, conversation_id: str, *, merged_in
 
         delete_conversation_routes(uid, conversation_id)
         invalidate_pack_index(get_private_cloud_sync_bucket(), uid, conversation_id)
+    if merged_into:
+        # Last, so a merge that stops above leaves the source its originals.
+        bucket = get_private_cloud_sync_bucket()
+        try:
+            audio_purge.move_linked_originals(
+                bucket, uid, conversation_id, merged_into, write_gate=lambda: owner_storage_write_gate(uid, bucket)
+            )
+        finally:
+            # A purge of the merged conversation may have listed an original just before it moved there.
+            if conversation_tombstones.is_deleted(uid, merged_into):
+                conversation_tombstones.owe_audio_purge(
+                    uid, merged_into, source_ids=[conversation_id], due_in_seconds=0
+                )
 
 
 def delete_conversation_chunks(uid: str, conversation_id: str) -> None:

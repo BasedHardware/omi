@@ -128,8 +128,10 @@ same 7-day baseline. These counters are operation evidence, not billing dollars.
 5. Measure bytes/worn-hour and committed raw coverage; hold the ramp if committed coverage, provenance, playback or deletion fails. Read replication/Class A deltas from the closed billing day, not counters alone.
 6. For the archive phases above: David → at most 5% → wait at least 12h with gates green → all. Roll back its enable to false (retain READ for raw-only history), retain bucket URLs, and verify fresh sessions again. No rollout or deployment was executed by this PR.
 
-Conversation deletion also purges linked originals (including a shared multi-conversation upload),
-raw-live packs, chunks, merged and playback objects in both buckets and all generations.
+Conversation deletion also purges raw-live packs, chunks, merged and playback objects in both buckets
+and all generations, and the originals linked only to that conversation. An original shared with other
+conversations loses this link and is erased with the last of them; if its links cannot be read it is
+kept and the purge fails, to be repeated. A manual merge moves the link to the merged conversation.
 Missing regional destinations log and retain the existing bucket/handler.
 Consent-off mobile uploads are accepted without cloud archival.
 

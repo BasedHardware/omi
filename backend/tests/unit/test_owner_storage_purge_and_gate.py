@@ -515,6 +515,7 @@ def test_merge_cleanup_preserves_canonical_and_explicit_privacy_calls_erase(monk
         yield
 
     monkeypatch.setattr(storage_mod, 'destructive_operation_gate', gate)
+    monkeypatch.setattr(storage_mod.conversation_tombstones, 'is_deleted', lambda *_a: False)
     storage_mod.delete_conversation_audio_files('u', 'c')
     erased.assert_not_called()
     storage_mod.delete_conversation_audio_files('u', 'c', merged_into='merged')

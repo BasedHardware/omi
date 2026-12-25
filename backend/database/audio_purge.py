@@ -36,22 +36,61 @@ def recoverable() -> bool:
     return not (os.getenv('BUCKET_CANONICAL_AUDIO') or os.getenv('OMI_LOCAL_STORAGE_ROOT'))
 
 
-def delete_linked_originals(bucket, uid, conversation_id, *, real_gcs):
-    # Original sync files may span conversations; deleting a linked
-    # conversation removes the shared original too, so its audio cannot
-    # remain in another conversation's canonical object.
+def _originals(bucket, uid, conversation_id):
+    """Each stored original of a conversation, with its other conversations or None if its links cannot be read."""
     for prefix in ('raw-sync', 'raw-mobile-batch'):
         for blob in list(bucket.list_blobs(prefix=f'{prefix}/{uid}/', versions=True)):
             metadata = blob.metadata or {}
+            label = metadata.get('conversation_id')
             try:
                 links = json.loads(metadata.get('conversation_ids', '[]'))
             except (TypeError, ValueError):
-                links = []
-            if metadata.get('conversation_id') == conversation_id or conversation_id in links:
-                if real_gcs and holds.audio_purge_authority() is not None:
-                    delete_generation(blob)
-                else:
-                    blob.delete()
+                links = None
+            if not isinstance(links, list):
+                if label in (conversation_id, 'multiple'):
+                    yield blob, None
+            elif conversation_id in (label, *links):
+                yield blob, {label, *links} - {conversation_id, None, '', 'unknown', 'multiple'}
+
+
+def _relink(blob, conversation_ids):
+    # One conditional write, so an original is never without a conversation.
+    links = sorted(conversation_ids)
+    blob.metadata = {
+        **(blob.metadata or {}),
+        'conversation_ids': json.dumps(links),
+        'conversation_id': links[0] if len(links) == 1 else 'multiple',
+    }
+    retry = DEFAULT_RETRY.with_timeout(_RETRY_SECONDS)
+    blob.patch(if_metageneration_match=blob.metageneration, timeout=_DELETE_TIMEOUT, retry=retry)
+
+
+def delete_linked_originals(bucket, uid, conversation_id, *, real_gcs) -> int:
+    """Erase the originals only this conversation uses and unlink it from the others.
+
+    Returns how many were kept because their links cannot be read. The purge must run again for those.
+    """
+    unreadable = 0
+    for blob, others in _originals(bucket, uid, conversation_id):
+        if others is None:
+            unreadable += 1
+        elif others:
+            holds.assert_destructive_gate_still_ours(uid, holds.AUDIO_GATE_KIND)
+            _relink(blob, others)
+        elif real_gcs and holds.audio_purge_authority() is not None:
+            delete_generation(blob)
+        else:
+            blob.delete()
+    return unreadable
+
+
+def move_linked_originals(bucket, uid, conversation_id, target, *, write_gate):
+    """Give a merged source's originals to the conversation that now holds its speech. Safe to repeat."""
+    for blob, others in _originals(bucket, uid, conversation_id):
+        if others is None:
+            raise RuntimeError('original links cannot be read')
+        with write_gate():
+            _relink(blob, others | {target})
 
 
 def _check_target(uid, path, generation, metageneration):
