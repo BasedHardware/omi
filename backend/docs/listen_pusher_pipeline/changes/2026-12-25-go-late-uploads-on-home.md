@@ -16,4 +16,5 @@ languages only the four-second floor applies.
 
 `scripts/repair_go_late_uploads.py` gives stored rows the same mark. It is a dry run by default and
 prints counts. It first prints the reads it expects to make, never passes `--max-reads`, and checks
-each row again in the transaction that marks it. Run it after the Go change is deployed, or new rows keep arriving unmarked.
+each row again in the transaction that marks it. Run it after the Go change is deployed, or new
+rows keep arriving unmarked.
