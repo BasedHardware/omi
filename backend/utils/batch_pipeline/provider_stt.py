@@ -22,7 +22,8 @@ exhaustion instead enters the bounded quarantine recovery while enabled.
 
 from utils.observability.stt_cap_dispatch import DispatchPath, DispatchReason, record_decision
 
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
+from functools import partial
 import asyncio
 import io
 import logging
@@ -33,6 +34,8 @@ import time
 from typing import Any, Awaitable, Callable, ClassVar, Literal
 from uuid import uuid4
 import wave
+
+from google.api_core.exceptions import NotFound
 
 from utils.batch_pipeline import vendor_admission as admission
 from config.batch_conversation_speakers import vendor_turns_enabled
@@ -52,8 +55,9 @@ from database.batch_pipeline_staging import (
     retire_attached_result,
     run_result_attach,
 )
-from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason
+from database.batch_pipeline_privacy import STRUCTURAL_REASONS, BatchPrivacyBlocked, BatchPrivacyReason
 from database.batch_pipeline_projection_protocol import ProjectionBlocked
+from database.batch_pipeline_recovery import deleted_head_update
 from database.batch_pipeline_recovery_fence import RetainedCapture, check_record_retention
 from database.firestore_transaction_retry import is_transaction_retry_failure
 from database.outbox import Claim, OutboxKind, Outcome
@@ -68,6 +72,7 @@ from utils.batch_pipeline.contracts import (
     validate_measured_vad,
 )
 from utils.batch_pipeline.recovery_disposition import (
+    AUDIO_DURATION_TOLERANCE_SECONDS,
     REASONS,
     STAGES,
     RecoveryFailure,
@@ -81,7 +86,7 @@ from utils.batch_pipeline.scheduler import owner_key
 from database.batch_pipeline_legacy_period import FIELD as LEGACY_PERIOD_FIELD, legacy_period, stamped_period
 from utils.batch_pipeline.input_retention import TERMINAL_SECONDS, age_deleted, staged_enqueue
 from config import batch_pipeline_ambient as ambient
-from utils.batch_pipeline import slot_precheck
+from utils.batch_pipeline import dispatch_hold, slot_precheck
 from utils.batch_pipeline.provider_stt_admission import (
     ELIGIBILITY_SOURCE_FIELD,
     ELIGIBILITY_SOURCE_OBSERVED,
@@ -93,6 +98,7 @@ from utils.batch_pipeline.provider_stt_admission import (
 )
 from utils.batch_pipeline.vendor_route_contracts import (
     ATTEMPTS_FIELD,
+    CUT_FIELD,
     HOLD_FIELD,
     VENDOR_HELD,
     AttemptRefused,
@@ -103,6 +109,7 @@ from utils.batch_pipeline.vendor_route_contracts import (
 )
 from utils.observability.reasons import (
     ConsumerReason,
+    DispatchRefusalReason,
     RetryReason,
     VendorAttemptOutcome,
     VendorHealthReason,
@@ -122,14 +129,7 @@ STAGE_STATES = frozenset({PENDING, RUNNING, VENDOR_HELD})
 # lost result-write race is not privacy: keep the unit and its wake. Every other fence releases the unit
 # terminally through the store's fence-bypass revoke (quarantine_fenced), because no purge is guaranteed to
 # follow (a deleted merge survivor tombstones only the survivor, never the donor this job may name).
-_TRANSIENT_FENCES = frozenset(
-    {
-        BatchPrivacyReason.CONVERSATION_REDIRECT_CYCLE,
-        BatchPrivacyReason.CONVERSATION_REDIRECT_MISSING,
-        BatchPrivacyReason.CONVERSATION_FENCE_BUDGET,
-        BatchPrivacyReason.RESULT_LEASE_LOST,
-    }
-)
+_TRANSIENT_FENCES = STRUCTURAL_REASONS | {BatchPrivacyReason.RESULT_LEASE_LOST}
 # A running intent older than this without a persisted result is settled as
 # failed (abandoned), never re-dispatched under the same token (same bound as
 # quarantine recovery). Longer than any one vendor call (Velma 300s, Soniox 120s).
@@ -361,6 +361,7 @@ class ProviderSttStore:
                 if value is not None
             ]
             job['state'] = RUNNING
+            job.pop(CUT_FIELD, None)
             job[ATTEMPTS_FIELD] = [entry.to_dict() for entry in attempts] + [attempt.to_dict()]
             # Mirror the current attempt; pre-D workers ignore the additive VAD evidence.
             job['provider_intent'] = {
@@ -368,6 +369,7 @@ class ProviderSttStore:
                 'service': service,
                 'privacy_generation': binding.privacy_generation,
                 'started_at': now,
+                'sent_at': None,
             }
             if eligible_at is not None:
                 job['provider_intent']['eligible_at'] = eligible_at
@@ -410,6 +412,7 @@ class ProviderSttStore:
         audio_seconds: float = 0.0,
         failover_to: tuple[str, ...] = (),
         admission_refused: bool = False,
+        unsent_only: bool = False,
         measured_held_vad_speech_seconds: float | None = None,
     ) -> Literal['settled', 'failover', False]:
         """Settle the running attempt ``token``: a result, a failover back to pending, or terminal.
@@ -445,6 +448,8 @@ class ProviderSttStore:
             ):
                 return False
             if admission_refused:
+                if unsent_only and job['provider_intent'].get('sent_at') is not None:
+                    return False  # Its own worker sent it after the caller's read.
                 # No paid POST. Remove only this mint so it neither spends a vendor nor
                 # steers redelivery away from it. Keep prior charges and intent VAD evidence.
                 records = job[ATTEMPTS_FIELD]
@@ -592,6 +597,56 @@ class ProviderSttStore:
             owner['revision'] = owner.get('revision', 0) + 1
             tx.put('owners', key, owner)
             tx.put('jobs', segment_id, job)
+            return True
+
+        return self.store.run(commit)
+
+    def retire_deleted(self, segment_id: str, now: float) -> bool:
+        """Terminal release of a pending unit whose audio the owner deleted, before any byte of it was sent.
+
+        Raises BatchPrivacyBlocked when the conversation fence already refuses the write; the caller's
+        quarantine then releases the unit.
+        """
+
+        def commit(tx):
+            job, _ = self.fence.checked(tx, segment_id)
+            if job.get('state') != PENDING or job.get('result') or tx.get('results', segment_id):
+                return False
+            key = owner_key(job['owner_id'])
+            owner = tx.get('owners', key)
+            job.update(deleted_head_update(now))
+            owner['revision'] = owner.get('revision', 0) + 1
+            tx.put('owners', key, owner)
+            tx.put('jobs', segment_id, job)
+            return True
+
+        return self.store.run(commit)
+
+    def mark_cut(self, segment_id: str, waiting: bool) -> None:
+        """Tell the ordered merge whether this pending unit waits on deleted time, so later audio passes it."""
+
+        def commit(tx):
+            job, _ = self.fence.checked(tx, segment_id)
+            if job.get('state') == PENDING and bool(job.get(CUT_FIELD)) != waiting:
+                job[CUT_FIELD] = waiting
+                tx.put('jobs', segment_id, job)
+
+        self.store.run(commit)
+
+    def mark_sent(self, segment_id: str, token: str, now: float) -> bool:
+        """Record that the billable request of attempt ``token`` leaves now. False: the attempt is not current.
+
+        An intent that never got here sent nothing, whatever ended it, so it is given back and never billed.
+        """
+
+        def commit(tx):
+            job, _ = self.fence.checked(tx, segment_id)
+            intent = job.get('provider_intent') or {}
+            if job.get('state') != RUNNING or intent.get('token') != token:
+                return False
+            if intent.get('sent_at') is None:
+                intent['sent_at'] = now
+                tx.put('jobs', segment_id, job)
             return True
 
         return self.store.run(commit)
@@ -858,6 +913,10 @@ class _Call:
     allowance_period: str | None = None
     # Decided once in ``_prepare`` and recorded on the intent as ``vendor_skipped``.
     skip_vendor: bool = False
+    dispatch_job: dict | None = None
+    # The dispatch checks that refused a request of this call; the last one decides.
+    dispatch_refusals: list[dispatch_hold.DispatchBlocked] = field(default_factory=list)
+    billable_requests: list[str] = field(default_factory=list)  # the attempt's token, once per one that left
 
 
 async def _drain_slot_task(task: asyncio.Future) -> Any:
@@ -978,6 +1037,7 @@ class ProviderSttStage:
         self.failover_routes = failover_routes
         self.armed = armed
         self.slot_streak: int | None = None  # the consumer sets it: slot_precheck.unfenced_streak of the claim
+        self.dispatch_streak = 0  # the consumer sets it: dispatch_hold.previous of the claim
 
     # -- drivers ----------------------------------------------------------------------------------
 
@@ -1033,12 +1093,17 @@ class ProviderSttStage:
         try:
             return fn(*args)
         except BatchPrivacyBlocked as error:
+            if error.reason in STRUCTURAL_REASONS:
+                vendor_metrics.dispatch_blocked(DispatchRefusalReason.UNAVAILABLE)
+                return self._dispatch_wait(DispatchRefusalReason.UNAVAILABLE)
             if error.reason in _TRANSIENT_FENCES:
                 # Keep the row: the GPU ring likewise re-checks a blocked head on every pull.
                 return UnitOutcome('deferred', 'not_due', self.clock() + FUNDING_RETRY_SECONDS)
             # Ack the row only once the job no longer holds the owner's merge (the revoke rechecks the fence).
             try:
-                self.protocol.store.quarantine_fenced(segment_id, self.clock())
+                revoked = self.protocol.store.quarantine_fenced(segment_id, self.clock())
+                if not revoked and self.protocol.peek(segment_id).get('state') in STAGE_STATES:
+                    return UnitOutcome('retry', 'dependency_warming')
             except Exception:
                 return UnitOutcome('retry', 'dependency_warming')
             return UnitOutcome('discarded', 'privacy_blocked')
@@ -1061,6 +1126,68 @@ class ProviderSttStage:
             # the outbox lease so redelivery can resume the same provider attempt.
             return UnitOutcome('retry', 'dependency_warming')
 
+    def _check_dispatch(self, plan: _Call, billable: bool) -> None:
+        """Runs inside each audio-bearing vendor request, after every wait and before its first byte."""
+        measured = plan.inspected[1] if plan.inspected else 0.0
+        refusal = dispatch_hold.refusal(self.protocol.store, plan.item, plan.dispatch_job or {}, seconds=measured)
+        if refusal is None and billable:
+            try:
+                sent = self.protocol.mark_sent(plan.segment_id, plan.token, self.clock())
+            except Exception:
+                sent = False
+            refusal = None if sent else dispatch_hold.DispatchBlocked(DispatchRefusalReason.UNAVAILABLE)
+        if refusal is not None:
+            plan.dispatch_refusals.append(refusal)
+            raise refusal
+        if billable:
+            plan.billable_requests.append(plan.token)
+
+    def _refused_dispatch(self, segment_id: str, refusal: DispatchRefusalReason, job: dict) -> UnitOutcome:
+        """Settle a pending unit's refused send: deleted audio leaves the queue, anything undecided waits."""
+        if refusal == DispatchRefusalReason.DELETED:
+            if not self.protocol.retire_deleted(segment_id, self.clock()):
+                return UnitOutcome('done', 'superseded')
+            self._log('discarded', 'audio_deleted')
+            return UnitOutcome('discarded', 'privacy_blocked')
+        if refusal != DispatchRefusalReason.UNAVAILABLE and not job.get(CUT_FIELD):
+            self.protocol.mark_cut(segment_id, True)
+        return self._dispatch_wait(refusal)
+
+    def _dispatch_wait(self, refusal: DispatchRefusalReason) -> UnitOutcome:
+        """Wait longer after each refusal in a row."""
+        return UnitOutcome(
+            'deferred',
+            'not_due',
+            self.clock() + dispatch_hold.wait_seconds(self.dispatch_streak),
+            defer_cause=dispatch_hold.cause(refusal, self.dispatch_streak),
+        )
+
+    def _give_back(
+        self, segment_id: str, token: str, refusal: DispatchRefusalReason, *, unsent_only: bool = False
+    ) -> UnitOutcome | None:
+        """Remove an attempt whose request never left, so the unit is pending and unbilled. None when done.
+
+        When the write fails the intent stays unsent, so a later delivery tries again (``_reconcile``).
+        ``unsent_only``: the caller is not the attempt's own worker, which may still send it.
+        """
+        try:
+            settled = self.protocol.settle(
+                segment_id,
+                token,
+                self.clock(),
+                failure={'stage': 'provider', 'reason': 'operation_failed'},
+                admission_refused=True,
+                unsent_only=unsent_only,
+            )
+        except ProjectionBlocked:
+            raise
+        except Exception as error:
+            if isinstance(error, BatchPrivacyBlocked) and error.reason not in _TRANSIENT_FENCES:
+                raise
+            logger.warning('event=batch_provider_give_back outcome=retry exception_type=%s', type(error).__name__)
+            return self._dispatch_wait(refusal)
+        return None if settled else UnitOutcome('done', 'superseded')
+
     def _call_sync(self, plan: _Call) -> dict | RecoveryFailure:
         if plan.failure is not None or plan.inspected is None:
             failure = plan.failure or {'stage': 'provider', 'reason': 'operation_failed'}
@@ -1069,7 +1196,10 @@ class ProviderSttStage:
             return silence_payload(plan.inspected[1])
         # SCA-3508 (c'): privacy check before the vendor call; a refusal raises BatchPrivacyBlocked. Inside the
         # scope each vendor request rechecks once the permit is 5 s old; the drain count holds until it ends.
-        permit = batch_privacy_cert.precall_for_item(self.protocol.store, plan.item)
+        try:
+            permit = batch_privacy_cert.precall_for_item(self.protocol.store, plan.item)
+        except Exception:
+            return _AdmissionRefused('provider', 'operation_failed')
         from utils.stt.allowance_session import Operation, current
 
         scope = Operation(
@@ -1081,7 +1211,7 @@ class ProviderSttStage:
         )
         scope_token = current.set(scope)
         try:
-            with permit, admission.attempt(plan.token):
+            with permit, admission.attempt(plan.token, dispatch_check=partial(self._check_dispatch, plan)):
                 return self.stt(plan.item, plan.route.language, plan.inspected, service=plan.service)
         except BatchPrivacyBlocked:
             raise
@@ -1109,7 +1239,12 @@ class ProviderSttStage:
         from utils.executors import db_executor, run_blocking
 
         # Off the event loop; each vendor request rechecks once the permit is 5 s old.
-        permit = await run_blocking(db_executor, batch_privacy_cert.precall_for_item, self.protocol.store, plan.item)
+        try:
+            permit = await run_blocking(
+                db_executor, batch_privacy_cert.precall_for_item, self.protocol.store, plan.item
+            )
+        except Exception:
+            return _AdmissionRefused('provider', 'operation_failed')
         from utils.stt.allowance_session import Operation, current
 
         scope = Operation(
@@ -1123,7 +1258,7 @@ class ProviderSttStage:
         try:
             # The vendor call runs on this event loop (no executor thread), so the
             # permit's drain count ends only when the call itself has ended.
-            with permit, admission.attempt(plan.token):
+            with permit, admission.attempt(plan.token, dispatch_check=partial(self._check_dispatch, plan)):
                 return await self.stt_async(plan.item, plan.route.language, vendor_input, service=plan.service)
         except BatchPrivacyBlocked:
             raise
@@ -1206,12 +1341,41 @@ class ProviderSttStage:
             # Every vendor this unit may use is full: wait for a slot before reading its audio, so
             # a slot wait costs no download, decode or inspection.
             return self._slot_wait(open_services[0])
-        audio = self.artifacts.fetch_audio(item)
+        # Before the download, the inspection and any fleet reservation: a blocked unit costs none of them.
+        refusal = dispatch_hold.refusal(self.protocol.store, item, job)
+        if refusal is not None:
+            vendor_metrics.dispatch_blocked(refusal.outcome)
+            if not refusal.inside_live:
+                return self._refused_dispatch(segment_id, refusal.outcome, job)
+        elif job.get(CUT_FIELD):
+            # It may answer again, so the owner's later audio stops passing it before the download.
+            self.protocol.mark_cut(segment_id, False)
+        edge = refusal
+        if refusal is not None:
+            # Still deleted at the longest length the decoder accepts? If not, live audio may follow the cut.
+            longest = item.duration_seconds + AUDIO_DURATION_TOLERANCE_SECONDS
+            edge = dispatch_hold.refusal(self.protocol.store, item, job, seconds=longest)
+            if edge is not None and not edge.inside_live and edge.outcome != DispatchRefusalReason.SPAN_OVERLAP:
+                return self._refused_dispatch(segment_id, edge.outcome, job)
         inspected, failure = None, None
-        try:
-            inspected = self.inspect(item, audio)
-        except RecoveryFailure as error:
-            failure = {'stage': error.stage, 'reason': error.reason}
+        if edge is None or not edge.inside_live:
+            try:
+                inspected = self.inspect(item, self.artifacts.fetch_audio(item))
+            except RecoveryFailure as error:
+                failure = {'stage': error.stage, 'reason': error.reason}
+            except NotFound:
+                if refusal is None:
+                    raise
+                # Erased with the deletion: no live audio is left to wait for.
+            if refusal is not None and inspected is not None:
+                # Its declared time is deleted. The decoded length says whether live audio follows the cut.
+                refusal = dispatch_hold.refusal(self.protocol.store, item, job, seconds=inspected[1])
+                if refusal is not None and not refusal.inside_live:
+                    return self._refused_dispatch(segment_id, refusal.outcome, job)
+        if refusal is not None and failure is None:
+            # The recording lives on without this piece, so its upload must still complete:
+            # answer it with no words and no vendor call, as silence is.
+            inspected = (b'', item.duration_seconds, [])
         # Download/inspection can queue behind other work. Recheck before the
         # one durable provider intent; denial must leave it unspent.
         if route.provider_reason != 'byok' and legacy is None:
@@ -1258,7 +1422,7 @@ class ProviderSttStage:
                 token,
                 self.clock(),
                 service,
-                measured_vad_speech_seconds=_speech_seconds(inspected) if failure is None else None,
+                measured_vad_speech_seconds=_speech_seconds(inspected) if failure is None and refusal is None else None,
                 # Same condition _call_sync uses to answer silence without a vendor call.
                 attempt_vad=measurement,
                 vendor_skipped=skip_vendor,
@@ -1296,11 +1460,21 @@ class ProviderSttStage:
             slots.get(service),
             allowance_period=legacy or stamped_period(started) or intake.get('usage_period'),
             skip_vendor=skip_vendor,
+            dispatch_job=started,
         )
 
     def _finish(self, plan: _Call, response: dict | RecoveryFailure, latency: float | None = None) -> UnitOutcome:
         segment_id, item, route, token = plan.segment_id, plan.item, plan.route, plan.token
         duration = item.duration_seconds
+        refusal = plan.dispatch_refusals[-1] if plan.dispatch_refusals else None
+        refused = isinstance(response, _AdmissionRefused)
+        if refused and refusal is not None:
+            waiting = self._give_back(segment_id, token, refusal.outcome)
+            if refusal.inside_live and waiting is None:
+                # The next delivery answers it without words before any vendor step.
+                return UnitOutcome('deferred', 'not_due', self.clock())
+            vendor_metrics.dispatch_blocked(refusal.outcome)
+            return waiting or self._refused_dispatch(segment_id, refusal.outcome, {})
         if isinstance(response, dict):
             try:
                 result_outcome(response)
@@ -1310,14 +1484,14 @@ class ProviderSttStage:
             failure = {'stage': response.stage, 'reason': response.reason}
             # A failed inspection never reached a vendor: ours, terminal, unbilled audio.
             outcome = attempt_outcome_for(response) if plan.failure is None else VendorAttemptOutcome.LOCAL_FAILURE
-            audio = 0.0 if plan.failure is not None else duration
+            audio = duration if plan.billable_requests else 0.0
             failover_to = plan.failover_to if failover_enabled() and self._armed() else ()
             settled = self.protocol.settle(
                 segment_id,
                 token,
                 self.clock(),
                 failure=failure,
-                admission_refused=isinstance(response, _AdmissionRefused),
+                admission_refused=refused,
                 attempt_outcome=outcome,
                 audio_seconds=audio,
                 failover_to=failover_to,
@@ -1326,7 +1500,7 @@ class ProviderSttStage:
             if not settled:
                 vendor_metrics.late_result(plan.service, 'ignored')
                 return UnitOutcome('done', 'superseded')
-            if isinstance(response, _AdmissionRefused):
+            if refused:
                 return UnitOutcome('deferred', 'not_due', self.clock() + FUNDING_RETRY_SECONDS)
             billed = 0.0 if outcome in contracts.UNBILLED_OUTCOMES else audio
             vendor_metrics.attempt(plan.service, outcome, billed, route=route)
@@ -1595,9 +1769,17 @@ class ProviderSttStage:
                         # count the unbilled audio once, as the direct and abandoned-intent paths do.
                         vendor_metrics.short_speech_skip(intent['service'], item.duration_seconds)
                 return UnitOutcome('done', 'processed' if settled else 'superseded')
-        age = self.clock() - intent['started_at']
+        owned_since = intent.get('sent_at') or intent['started_at']
+        age = self.clock() - owned_since
         if age > ABANDON_SECONDS and _vendor_skipped(intent):
             return self._settle_skipped_silence(segment_id, intent, item, route)
+        if age > ABANDON_SECONDS and 'sent_at' in intent and intent['sent_at'] is None:
+            # Refused, failed or lost before its billable request. An older intent has no such mark.
+            unavailable = DispatchRefusalReason.UNAVAILABLE
+            waiting = self._give_back(segment_id, intent['token'], unavailable, unsent_only=True)
+            if waiting is not None and waiting.reason == 'superseded':
+                return self._dispatch_wait(unavailable)  # Read it again: it may have been sent just now.
+            return waiting or UnitOutcome('deferred', 'not_due', self.clock())
         if age > ABANDON_SECONDS:
             failure = {'stage': 'provider', 'reason': 'abandoned_running'}
             # No strict-VAD speech means _call_sync answered silence locally: no vendor call, so
@@ -1629,7 +1811,7 @@ class ProviderSttStage:
                 return UnitOutcome('deferred', 'not_due', self.clock())
             self._log('failed_held', 'abandoned_running')
             return UnitOutcome('done', 'processed', provider_reason='provider_failed')
-        return UnitOutcome('deferred', 'lease_held', intent['started_at'] + ABANDON_SECONDS)
+        return UnitOutcome('deferred', 'lease_held', owned_since + ABANDON_SECONDS)
 
     def _settle_skipped_silence(self, segment_id: str, intent: dict, item: WorkItem, route: SttRoute) -> UnitOutcome:
         """An abandoned intent whose strict VAD found no speech never reached the vendor.
@@ -1719,7 +1901,9 @@ class ProviderSttConsumer:
         self.pump = pump
 
     def _wake_merge(self, owner_id: str, unit: UnitOutcome) -> None:
-        if self.settled is None or (unit.outcome, unit.reason) != ('done', 'processed'):
+        # A unit that settled, was deleted or waits on deleted time no longer holds the owner's later audio.
+        passed = unit.outcome == 'discarded' or (unit.defer_cause or '').startswith('dispatch_span_')
+        if self.settled is None or not (passed or (unit.outcome, unit.reason) == ('done', 'processed')):
             return
         try:
             self.settled(owner_id)
@@ -1747,6 +1931,7 @@ class ProviderSttConsumer:
             return Result(Outcome.DISCARDED, ConsumerReason.UNKNOWN)
         stage = self.stage_factory()
         stage.slot_streak = slot_precheck.unfenced_streak(claim)
+        stage.dispatch_streak = dispatch_hold.previous(claim)
         return self._result(stage.run(segment_id))
 
     async def process_async(
@@ -1757,6 +1942,7 @@ class ProviderSttConsumer:
             return Result(Outcome.DISCARDED, ConsumerReason.UNKNOWN)
         stage = await run_sync(self.stage_factory)
         stage.slot_streak = slot_precheck.unfenced_streak(claim)
+        stage.dispatch_streak = dispatch_hold.previous(claim)
         unit = await stage.run_async(segment_id, run_sync)
         self._wake_merge(claim.owner_id, unit)
         if self.pump is not None:
