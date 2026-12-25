@@ -1425,6 +1425,11 @@ class CaptureController extends ChangeNotifier
 
   bool get isPendantBatchRecording => _capture.readModel.pendantBatchSession;
 
+  /// The wearer resumed the pendant themselves since the app started, so what it records now was
+  /// asked for, not just worn in the background.
+  bool get pendantResumedByHand => _pendantResumedByHand;
+  bool _pendantResumedByHand = false;
+
   static const _phoneRestorePendingKey = 'capturePhoneRestorePending';
   static const _phoneRestoreMutedKey = 'capturePhoneRestoreMuted';
 

@@ -22,6 +22,7 @@ from typing import Any, Callable, Optional
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 from database._client import get_firestore_client
+from database.flag_experiments import AUDIENCE_FIELDS
 from models.pre_pairing_quarantine import utc_datetime
 from utils import flag_experiments, omi_flags
 from utils.other import first_week_silence_push as first_week
@@ -31,7 +32,7 @@ WINDOW_DAYS = 7
 MIN_PER_DAY = 150
 DEFAULT_SAMPLE = 1500
 _WORKERS = 48
-_FIELDS = ['last_active_at_mobile', 'last_active_os', 'subscription', 'first_device_paired_at', 'paired_pendants']
+_FIELDS = ['last_active_at_mobile', 'last_active_os', *AUDIENCE_FIELDS]
 
 
 def _first_pendant_end(uid: str) -> Optional[datetime]:
@@ -90,8 +91,8 @@ def estimate(
             share = rule.rollout_percentage / 100
             if share <= 0 or (share < 1 and omi_flags.rollout_hash(rule.key, uid) >= share):
                 continue
-            # The plan is on the document; the pendant conditions are read below.
-            if audience.plans and flag_experiments.Facts(uid, user, now).plan not in audience.plans:
+            # The pendant conditions are read below.
+            if not flag_experiments.admits_account(audience, flag_experiments.Facts(uid, user, now), now):
                 continue
         admitted.append((uid, user, today))
     result: dict[str, Any] = {

@@ -374,6 +374,7 @@ extension _CaptureLiveRecovery on CaptureController {
     // Only a person's mute: system policy writes (suspension, disconnect) leave the start step alone.
     _noteStartStep(isPaused ? RecordingStartStep.captureMuted : RecordingStartStep.awaitingAudio, activeRecordingId);
     final phone = source != CaptureMuteSource.pendantState && _capture.stagedReadModel.liveOwnerName == 'phone';
+    if (!isPaused && !phone && source != CaptureMuteSource.pendantState) _pendantResumedByHand = true;
     PlatformManager.instance.analytics.recordingMuteToggled(
       muted: isPaused,
       recordingType: phone ? 'phone' : 'device',

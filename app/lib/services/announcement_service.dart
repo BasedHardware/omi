@@ -9,6 +9,7 @@ import 'package:omi/models/announcement.dart';
 import 'package:omi/pages/announcements/announcement_dialog.dart';
 import 'package:omi/pages/announcements/changelog_sheet.dart';
 import 'package:omi/pages/announcements/feature_screen.dart';
+import 'package:omi/pages/announcements/free_history_notice.dart';
 import 'package:omi/providers/announcement_provider.dart';
 import 'package:omi/ui/prompts/prompt_queue.dart';
 
@@ -142,6 +143,8 @@ class AnnouncementService {
     final Future<AnnouncementOutcome> presented = switch (announcement.type) {
       AnnouncementType.changelog => Future.value(AnnouncementOutcome.none),
       AnnouncementType.feature => FeatureScreen.show(context, announcement),
+      AnnouncementType.announcement when announcement.id == freeHistoryNoticeId =>
+        showFreeHistoryNotice(context, announcement),
       AnnouncementType.announcement => AnnouncementDialog.show(context, announcement),
     };
     final outcome = await presented;
