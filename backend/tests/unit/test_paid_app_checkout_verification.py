@@ -163,6 +163,7 @@ def test_mismatched_or_unpaid_live_session_is_refused_with_zero_writes(monkeypat
     assert result == {'status': 'success', 'message': 'Checkout session ignored.'}
     assert state['deletion_checks'] == []
     assert state['receipts'] == []
+    assert state['modified'] == []
     assert state['customers'] == []
     assert state['granted'] == []
     assert _refusal_count(expected_reason) == before + 1
@@ -182,17 +183,47 @@ def test_missing_session_id_is_refused_without_calling_stripe(monkeypatch):
     assert _refusal_count('missing_session_id') == before + 1
 
 
-def test_empty_uid_after_prefix_is_refused(monkeypatch):
+@pytest.mark.parametrize('bad_ref', ['uid_', 'UID_user-1', 'raw_user-1'])
+def test_invalid_uid_prefix_or_empty_uid_is_refused(monkeypatch, bad_ref):
     before = _refusal_count('client_mismatch')
-    incoming = _session(client_reference_id='uid_')
-    live = _session(client_reference_id='uid_')
+    incoming = _session(client_reference_id=bad_ref)
+    live = _session(client_reference_id=bad_ref)
     state = _install_webhook_harness(monkeypatch, incoming, lambda sid: live)
 
     result = asyncio.run(payment.stripe_webhook(_Request(), 'sig'))
 
     assert result == {'status': 'success', 'message': 'Checkout session ignored.'}
+    assert state['modified'] == []
     assert state['granted'] == []
     assert _refusal_count('client_mismatch') == before + 1
+
+
+def test_delayed_payment_unpaid_then_async_payment_succeeded_grants_once_settled(monkeypatch):
+    before_unpaid = _refusal_count('unpaid')
+    live_state = {'payment_status': 'unpaid'}
+    event_holder = {'type': 'checkout.session.completed', 'session': _session(payment_status='unpaid')}
+    state = _install_webhook_harness(
+        monkeypatch,
+        event_holder['session'],
+        lambda sid: _session(payment_status=live_state['payment_status']),
+    )
+    monkeypatch.setattr(
+        payment.stripe_utils,
+        'parse_event',
+        lambda payload, sig: {'type': event_holder['type'], 'data': {'object': event_holder['session']}},
+    )
+
+    first = asyncio.run(payment.stripe_webhook(_Request(), 'sig'))
+    assert first == {'status': 'success', 'message': 'Checkout session ignored.'}
+    assert state['granted'] == []
+    assert _refusal_count('unpaid') == before_unpaid + 1
+
+    live_state['payment_status'] = 'paid'
+    event_holder['type'] = 'checkout.session.async_payment_succeeded'
+    event_holder['session'] = _session(payment_status='paid')
+    second = asyncio.run(payment.stripe_webhook(_Request(), 'sig'))
+    assert second == {'status': 'success'}
+    assert state['granted'] == [('app-1', 'user-1', 1900000000)]
 
 
 @pytest.mark.parametrize(
@@ -201,6 +232,8 @@ def test_empty_uid_after_prefix_is_refused(monkeypatch):
         stripe.APIConnectionError('connection reset'),
         stripe.RateLimitError('rate limited', http_status=429),
         stripe.APIError('stripe 500', http_status=500),
+        stripe.AuthenticationError('bad api key', http_status=401),
+        stripe.PermissionError('missing scope', http_status=403),
         stripe.InvalidRequestError('bad request', param='id', code='invalid_request', http_status=400),
         TimeoutError('socket timeout'),
     ],
@@ -230,12 +263,9 @@ def test_malformed_stripe_response_returns_503_for_retry(monkeypatch):
     assert state['granted'] == []
 
 
-def test_stripe_object_with_to_dict_is_supported(monkeypatch):
-    class _StripeObj:
-        def to_dict(self):
-            return _session()
-
-    state = _install_webhook_harness(monkeypatch, _session(), lambda sid: _StripeObj())
+def test_real_stripe_object_is_supported(monkeypatch):
+    live_obj = stripe.StripeObject.construct_from(_session(), key='sk_test_fixture')
+    state = _install_webhook_harness(monkeypatch, _session(), lambda sid: live_obj)
 
     result = asyncio.run(payment.stripe_webhook(_Request(), 'sig'))
 

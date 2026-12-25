@@ -2290,7 +2290,7 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
         await _schedule_trial_ending_notification(background_tasks, event['data']['object'])
         return {"status": "success", "message": "Trial ending reminder handled."}
 
-    if event['type'] == 'checkout.session.completed':
+    if event['type'] in ('checkout.session.completed', 'checkout.session.async_payment_succeeded'):
         session = event['data']['object']
         client_reference_id = session.get('client_reference_id')
 
@@ -2310,6 +2310,8 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
             )
             if early_response is not None:
                 return early_response
+        elif event['type'] == 'checkout.session.async_payment_succeeded':
+            return {"status": "success"}
 
         # Regular user subscription - check for sub_type metadata or client_reference_id
         elif client_reference_id or session_metadata.get('sub_type'):

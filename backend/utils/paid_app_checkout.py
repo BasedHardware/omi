@@ -44,7 +44,7 @@ class PaidAppCheckoutUnavailable(Exception):
 
 
 def _safe_id(value: object) -> str:
-    return ''.join(ch for ch in str(value) if ch >= ' ' and ch != '\x7f')[:128]
+    return ''.join(ch for ch in str(value) if ch >= ' ' and ch not in ('\x7f', '\x85', '\u2028', '\u2029'))[:128]
 
 
 def _refuse(reason: str, session_id: object) -> None:
@@ -113,6 +113,7 @@ def verify_paid_app_checkout_session(session: Mapping[str, Any]) -> dict[str, An
     live_client_ref = live_obj.get('client_reference_id')
     if (
         not isinstance(expected_client_ref, str)
+        or not expected_client_ref.startswith('uid_')
         or len(expected_client_ref) <= 4
         or live_client_ref != expected_client_ref
     ):
