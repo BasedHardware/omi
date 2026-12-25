@@ -90,8 +90,8 @@ class _Progress:
             raise processing_hold.ProcessingDeferred('paid_call_unanswered', stored['retry_at'])
         calls = tried.get(source, 0)
         if calls >= len(RETRY_WAITS) or sum(tried.values()) >= MAX_CALLS_EVER:
-            limit = {'to_mode': 'given_up', 'reason': 'provider_5xx', 'outcome': 'exhausted'}
-            record_fallback(component='other', from_mode=field, **limit)
+            why = 'provider_5xx'
+            record_fallback(component='other', from_mode=field, to_mode='given_up', reason=why, outcome='exhausted')
             raise _CallLimit
         record = {'source': source, 'tried': {**tried, source: calls + 1}, 'retry_at': time.time() + RETRY_WAITS[calls]}
         if same and 'finished' in stored:
@@ -144,9 +144,9 @@ class _Progress:
         if self.owes_memories and record['retry_at'] > time.time():
             self.owed_until = record['retry_at']
             return
+        claim = partial(self._claim, MEMORIES, self.words)
         try:
             try:
-                claim = partial(self._claim, MEMORIES, self.words)
                 run(raise_when_extractor_unavailable=True, before_model_call=claim)
             except MemoryExtractionError:
                 if self._record(MEMORIES) == record:
