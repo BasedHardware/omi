@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[3]
 BACKEND = ROOT / 'backend'
 NAMESPACE = 'batch_pipeline_prod'
 ORIGIN = 'https://bench.local'
-WORKER = 'worker@bench.local'
+WORKER = 'worker@demo-bench.iam.gserviceaccount.com'  # the recovery loops check the form of this and of the place
 SECRET = 'recording-bench-synthetic-secret-32-bytes'  # pragma: allowlist secret
 EDGE_KEY = 'recording-bench-synthetic-edge-key-0123456789'  # pragma: allowlist secret
 ADMIN_KEY = 'recording-bench-admin:'
@@ -110,7 +110,7 @@ def role_settings(role: str) -> dict[str, str]:
         'BATCH_PIPELINE_API_URL': ORIGIN,
         'BATCH_PIPELINE_RECOVERY_TASK_AUDIENCE': ORIGIN,
         'SYNC_TASKS_PROJECT': 'demo-bench',
-        'SYNC_TASKS_LOCATION': 'local',
+        'SYNC_TASKS_LOCATION': 'us-central1',
         'SYNC_TASKS_INVOKER_SA': WORKER,
         'SYNC_TASKS_HANDLER_URL': ORIGIN + '/v2/sync-jobs/run',
         'SYNC_TASKS_OIDC_AUDIENCE': ORIGIN,
@@ -144,7 +144,7 @@ def go_settings() -> dict[str, str]:
         # The bench has no paid vendor queue: a chunk the GPU cannot do stays with the GPU.
         'GO_BATCH_GPU_SECOND_TRANSCRIBER': 'off',
         **_invented_keys(re.findall(r'"(\w+)"', chart.split('range $key := list', 1)[1].split('}}', 1)[0])),
-        'GO_BATCH_SESSION_SUMMARY_QUEUE': 'projects/demo-bench/locations/local/queues/enrichment',
+        'GO_BATCH_SESSION_SUMMARY_QUEUE': 'projects/demo-bench/locations/us-central1/queues/enrichment',
         'GO_BATCH_SESSION_SUMMARY_HANDLER': ORIGIN + '/v2/enrichment/run',
         'GO_BATCH_SESSION_SUMMARY_INVOKER': WORKER,
     }
