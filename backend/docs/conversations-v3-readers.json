@@ -1179,10 +1179,6 @@
     "policy": "both",
     "reason": "Owner-scoped held replay checks the stored deletion flag before creating a standalone conversation and verifies saved unit IDs before settling a rejoin. Both hidden recordings and completed conversations require these custody checks."
   },
-  "backend/utils/enrichment/held_backlog.py:collection": {
-    "policy": "both",
-    "reason": "The pilot checks its own conversation by exact ID. It excludes v3 recordings, deleted, locked, redirected or non-Python rows and checks for an existing summary before reserving a lease. No transcript is read."
-  },
   "backend/utils/batch_pipeline/missing_target_placement.py:collection": {
     "policy": "storage",
     "reason": "Operator release precheck: reads the owner-scoped named live target and its deletion tombstone by id, only to confirm both are absent before a held unit is reset for recorded-time placement; never returns conversation content."

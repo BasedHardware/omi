@@ -353,8 +353,9 @@ def test_ownership_park_releases_only_after_python_decision(state, sweep_query, 
     checkpoint = Mock()
     if effects_only:
         worlds['c'].update(finalization_engine='go', finalization_owner_epoch=1)
-        monkeypatch.setattr(conversations, 'get_conversation', lambda uid, cid: worlds[cid])
-        monkeypatch.setattr(conversations, 'record_demand_enrichment_checkpoint', checkpoint)
+        # Another file in this process may have replaced database.conversations after lazy_enrichment bound it.
+        monkeypatch.setattr(lazy_enrichment.conversations_db, 'get_conversation', lambda uid, cid: worlds[cid])
+        monkeypatch.setattr(lazy_enrichment.conversations_db, 'record_demand_enrichment_checkpoint', checkpoint)
         monkeypatch.setattr(lazy_enrichment, 'deserialize_conversation', lambda row: SimpleNamespace(id='c'))
         monkeypatch.setattr(lazy_enrichment, 'fingerprint', lambda _: 'effects-input')
         monkeypatch.setattr(process_conversation, 'apply_settled_enrichment', apply_effects)

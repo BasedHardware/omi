@@ -24,7 +24,6 @@ from config.refactor_modes import default_on
 from config.summary_guarantee import deadline_seconds, first_week_open
 from config.policy import FirstSummaryPolicy
 from utils.conversations.minimum_derived import intentional_short_clip_minimum, waive_short_clip_summary_debt
-from utils.conversations.processing_trigger import held_summary_active
 from utils.summary_quality import valid_title
 from utils.observability import ambient as ambient_metrics, batch_rollout
 
@@ -563,11 +562,8 @@ def _retire_title_marker(existing: Row, write: Row) -> None:
         write['structured']['title_provenance'] = DELETE_FIELD
 
 
-def _merge_historical(existing: Row, write: Row, current: float, *, owes_open: bool = True) -> None:
-    """A historical row owes no automatic summary; its open-time summary is a delivered one.
-
-    A charged held-backlog summary settles the same way on any legacy row: delivered, with no derived effects.
-    """
+def _merge_historical(existing: Row, write: Row, current: float) -> None:
+    """A historical row owes no automatic summary; its open-time summary is a delivered one."""
     write['summary_due_at'] = None
     if write.get('summary_output_present'):
         _retire_title_marker(existing, write)
@@ -575,7 +571,7 @@ def _merge_historical(existing: Row, write: Row, current: float, *, owes_open: b
         write['summary_title_provenance'] = 'generated'
         write['summary_blocked_reason'] = None
         write['summary_processing_lease_until'] = 0
-    elif owes_open and not existing.get('summary_output_present'):
+    elif not existing.get('summary_output_present'):
         write['summary_blocked_reason'] = 'historical_on_open'
     return None
 
@@ -604,8 +600,8 @@ def merge_result(existing: Row, write: Row, uid: str, *, now: float | None = Non
         waive_short_clip_summary_debt(write, PROCESS_CONTEXT.get())
         return None
     historical = 'historical' in (write.get('processing_tier'), existing.get('processing_tier'))
-    if write.get('terminal_no_derived_effects') and (historical or held_summary_active()):
-        return _merge_historical(existing, write, current, owes_open=historical)
+    if write.get('terminal_no_derived_effects') and historical:
+        return _merge_historical(existing, write, current)
     if (
         write.get('terminal_no_derived_effects')
         or write.get('deferred')

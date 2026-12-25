@@ -133,7 +133,6 @@ def _record_loops(monkeypatch, serving):
         '_supervise_held_dead_letters',
         '_supervise_artifact_cleanup',
         '_supervise_fresh_guard',
-        '_supervise_followup_recent',
         '_supervise_backlog_heartbeat',
     ):
         monkeypatch.setattr(serving, name, loop(name))
@@ -206,7 +205,6 @@ async def test_serving_on_starts_every_loop_regardless_of_residual_switch(monkey
             '_supervise_held_dead_letters',
             '_supervise_artifact_cleanup',
             '_supervise_fresh_guard',
-            '_supervise_followup_recent',
             '_supervise_backlog_heartbeat',
         ]
     )

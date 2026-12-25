@@ -124,7 +124,9 @@ PINNED: dict[str, dict[str, str]] = {
         # raises TimeoutError. Prompt inputs and output are unchanged, so notes-18 checkpoints stay reusable.
         # SCA-5350 re-pins notes-18 in place: deleting the unserved notes-packet-v2 arm edits these files
         # without changing what any account sends, so notes-18 checkpoints stay reusable.
-        'notes-18': '2e671cc19fee39676b3a71f1f34ebe40cfd211a7527f38d2559550bce64c613e',
+        # SCA-3682 re-pins notes-18 in place: deleting the killed held-summary mode (K-066, bounded output and no
+        # agent) leaves ordinary notes prompt inputs and output unchanged, so notes-18 checkpoints stay reusable.
+        'notes-18': '43aa34daf377404877c627a0ac67124661ba1d37d65438d8b39eaf2fc3c63d88',
     },
     # SCA-6066 changes model dispatch authorization. Admitted calls use the
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.

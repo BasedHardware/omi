@@ -23,7 +23,6 @@ from config.batch_pipeline import projection_followup_page_enabled, projection_s
 from config.firestore_read_levers import lever_enabled
 from config.record_latency import recent_native_record_notes, record_notes_eager_enabled
 from config.reliability_experiments import enabled as experiment
-from config import held_backlog
 from utils.enrichment import outbox as reprocess
 from database.outbox_firestore import FirestoreEnrichmentOutbox
 from config.sync_reprocess import settle_seconds
@@ -556,7 +555,7 @@ class ProjectionStore:
             result = outbox.enqueue(
                 reprocess.key(binding.owner_id, output_id),
                 binding.owner_id,
-                held_backlog.mark(payload, receipt, session, binding),
+                payload,
                 now + (10 if receipt.get('end_tail') else settle_seconds()),
                 processing_hold_deadline=bool(receipt.get('end_tail')),
                 tx=_ClientTransaction(self.client, transaction),

@@ -30,7 +30,7 @@ DECISION_TRIGGERS = TERMINAL_PATHS | frozenset(
         'server_recovery',
         'silent_backfill',
         'historical_open',
-        'held_backlog_summary',
+        'held_backlog_summary',  # stored by the retired held-backlog pilot (K-066); old decisions stay valid
         'backfill',
         'screen_evidence',
     }

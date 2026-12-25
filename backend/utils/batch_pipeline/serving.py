@@ -40,7 +40,7 @@ from database.batch_custody_lane import observe_stock_pass
 from database.batch_pipeline_scan_parking import count as count_parking, unpark
 from database.batch_pipeline_shadow_hook import shadow_from_env
 from utils.batch_pipeline.record_wal_cleanup import reap
-from utils.batch_pipeline import commit_wake, followup_push, projection_followup_recent
+from utils.batch_pipeline import commit_wake, followup_push
 from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.live import drain_recordings
 from utils.batch_pipeline.projection import HELD_PARTIAL_PAGE, Projector, Walk, error_type
@@ -130,11 +130,6 @@ class Serving:
         self.cleanup_leader = cleanup_leader
         # Advisory lease for the periodic sweep and follow-up discovery (BATCH_PIPELINE_SWEEP_LEADER_ONLY).
         self.sweep_leader = sweep_leader
-        # Rule batch_followup_recent_read: the follow-up scheduler's read of recent commits runs only
-        # where the last periodic pass held the maintenance lease (see ``reconcile``).
-        self.recent_lead = projection_followup_recent.RecentLead()
-        if projector is not None:
-            projector.followup_recent_lead = self.recent_lead
         self.held_dead_letter = HeldDeadLetter(store, metrics=metrics)
         self.projection_held_dead_letter = ProjectionHeldDeadLetter(store, metrics=metrics)
         self.merge = OrderedMerge(store, metrics=metrics)
@@ -261,17 +256,13 @@ class Serving:
         # Walk-owed follow-ups keep the drain scheduled until they are queued.
         owes = getattr(self.projector, 'owes_followups', False) is True
         if self.projector:
-            # The recent-commits read needs the scheduler's pass even when the sweep saw no async row.
-            # Only a periodic pass makes it: a request (POST /reconcile) never starts the read.
-            recent = periodic and not owner_only and self.recent_lead.current() and projection_followup_recent.rule_on()
             if owner_only:
                 if priority:
                     await self.projector.start_followups(priority, discover=False)
-            elif priority or self.projector.has_async_followups or owes or recent or not self._sweep_lead_held():
+            elif priority or self.projector.has_async_followups or owes or not self._sweep_lead_held():
                 # Follow-up discovery stays on every instance: its cursor and slots are the fleet's capacity for
                 # rows no wake or walk names. A pass that did not sweep cannot tell whether async rows wait.
-                # The keyword is passed only when set, so a pass with the rule off calls as before.
-                await self.projector.start_followups(priority or (), **({'recent': True} if recent else {}))
+                await self.projector.start_followups(priority or ())
             await followup_push.flush(self.projector)
         # A recovery wake may leave a durable owner continuation, but it must
         # not consume the process-wide queue of owners discovered by a sweep.
@@ -315,11 +306,6 @@ class Serving:
             return self.legacy_metrics_leader
         return self.leader
 
-    def _note_recent_lead(self, leads: bool, lease) -> bool:
-        elected_now = bool(leads) and projection_followup_recent.elected(lease)
-        self.recent_lead.note(elected_now, lease)
-        return elected_now
-
     @with_batch_privacy_attempt
     def tick_allowance_holds(self) -> int:
         """Check one bounded due-owner batch on the shared maintenance lease."""
@@ -328,7 +314,6 @@ class Serving:
             return 0
         maintenance_leader = self._maintenance_leader(run_held_expiry=False)
         leads = self._leads(True, leader=maintenance_leader)
-        self._note_recent_lead(leads, maintenance_leader)
         if not leads:
             return 0
         with self.allowance_hold_lock:
@@ -375,35 +360,7 @@ class Serving:
         if not self.metrics:
             return False
         leader = self._maintenance_leader(run_held_expiry=False)
-        leads = self.refresh_fresh_guard(leader=leader)
-        self._note_recent_lead(leads, leader)
-        return leads
-
-    @with_batch_privacy_attempt
-    async def tick_followup_recent(self) -> None:
-        """Advance the leader's recent-commits follow-up read on its own lightweight cadence.
-
-        General maintenance (``reconcile``) can occupy ``sync_executor`` for minutes, which both
-        outlives ``LEAD_FRESH_SECONDS`` and slows the 15-minute recent-commits lap below its
-        target cadence. This tick runs on the event loop, borrows only ``db_executor`` for page
-        reads, and does nothing while ``batch_followup_recent_read`` is off.
-        """
-        if self.projector is None:
-            return
-        if not projection_followup_recent.rule_on():
-            followups = getattr(self.projector, 'followups', None)
-            if followups is not None and followups.recent.led:
-                followups.recent.reset()
-            return
-        if not self.recent_lead.current():
-            leader = self._maintenance_leader(run_held_expiry=False)
-            if projection_followup_recent.elected(leader):
-                self._note_recent_lead(True, leader)
-        from utils.batch_pipeline.projection_followup import ProjectionFollowups
-
-        if self.projector.followups is None:
-            self.projector.followups = ProjectionFollowups(self.projector)
-        await self.projector.followups.offer_recent(True)
+        return self.refresh_fresh_guard(leader=leader)
 
     def _walk_settled(self, owner_id: str, origin: str, started, claim_first: bool = False) -> Walk:
         """``_reconcile_owner`` without a recovered unit, keeping the walk's stop reason.
@@ -488,8 +445,6 @@ class Serving:
         # supervisor's expiry lease while omitting its tick.
         maintenance_leader = self._maintenance_leader(run_held_expiry=run_held_expiry)
         leads = self._leads(periodic, leader=maintenance_leader)
-        if periodic:
-            self._note_recent_lead(leads, maintenance_leader)
         if leads:
             maintenance_options = {}
             if maintenance_leader is not self.leader:
@@ -535,8 +490,6 @@ class Serving:
                 )
         if self.metrics:
             self.metrics.refresh(self.store, time.time())
-        if periodic:
-            self._note_recent_lead(projection_followup_recent.elected(maintenance_leader), maintenance_leader)
         return priority
 
     def dispatch_recovery(self):
@@ -875,26 +828,6 @@ async def _supervise_fresh_guard(stop):
             pass
 
 
-async def _supervise_followup_recent(stop):
-    # General maintenance (and its sync executor) may be occupied for minutes,
-    # starving both LEAD_FRESH_SECONDS (60 s) and the 15-minute recent-commits lap.
-    # Drive the bounded recent-commits read on its own cadence via db_executor.
-    while not stop.is_set():
-        try:
-            service = await run_blocking(db_executor, serving_for_stage, current_stage())
-            tick = getattr(service, 'tick_followup_recent', None)
-            if tick is not None:
-                await tick()
-        except Exception as error:
-            logging.getLogger(__name__).error(
-                'event=batch_followup_recent outcome=retry exception_type=%s', type(error).__name__
-            )
-        try:
-            await asyncio.wait_for(stop.wait(), timeout=serving_tick_seconds())
-        except asyncio.TimeoutError:
-            pass
-
-
 async def _supervise_allowance_holds(stop):
     # Keep allowance discovery independent of the broader reconciliation
     # pass. Its bounded batches need a fixed cadence even when maintenance
@@ -1112,7 +1045,6 @@ def start_serving_from_env():
                 _supervise_artifact_cleanup(stop),
                 drain_upload_holds(),
                 _supervise_fresh_guard(stop),
-                _supervise_followup_recent(stop),
                 _supervise_backlog_heartbeat(stop),
             )
             if outbox_enabled:

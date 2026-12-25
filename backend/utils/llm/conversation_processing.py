@@ -82,9 +82,6 @@ from utils.other.request_deadline import (
 from utils.llm.notes_identity import notes_identity, screen_speaker_bindings
 from utils.llm.notes_observability import current_run, mark_notes_stage, notes_observation, observe_notes_output
 from utils.conversations.processing_steps import AsyncStep, Steps, run_inline
-from utils.conversations.processing_trigger import held_summary_active
-from config.held_backlog import MAX_DISCARD_OUTPUT_TOKENS as HELD_SUMMARY_MAX_DISCARD_OUTPUT_TOKENS
-from config.held_backlog import MAX_OUTPUT_TOKENS as HELD_SUMMARY_MAX_OUTPUT_TOKENS
 from utils.llm.notes_effort import bind_notes_effort
 
 try:
@@ -286,11 +283,7 @@ Content:
     }
 
     prompt = cast(Any, ChatPromptTemplate).from_messages([prompt_template])
-    if held_summary_active():
-        # A charged held-backlog attempt: one dispatch with a hard output cap, priced in config/held_backlog.py.
-        model = get_llm('conv_discard', max_retries=0).bind(max_tokens=HELD_SUMMARY_MAX_DISCARD_OUTPUT_TOKENS)
-    else:
-        model = get_llm('conv_discard')
+    model = get_llm('conv_discard')
     chain = prompt | model | custom_parser
     try:
         response: DiscardConversation = chain.invoke(prompt_values)
@@ -643,9 +636,7 @@ def _shaped_conversation_notes_steps(
     # Approved-frame volume, not attached images: reads can fail or hit the budget
     # cap, and the escalation gate must still see the screen-heavy meeting.
     screen_count = max(kwargs.get('screen_frame_count') or 0, len(frames))
-    # A charged held-backlog attempt buys one bounded one-shot call: no agent, escalation, reroute or SDK retry.
-    held_summary = held_summary_active()
-    escalated, escalation_reason = (False, 'held_summary') if held_summary else _shaped_notes_tier(words, screen_count)
+    escalated, escalation_reason = _shaped_notes_tier(words, screen_count)
     _record_shaped_notes_tier(escalated, escalation_reason, words, screen_count)
     if not prefix.has_usable_content and not frames:
         return Structured()
@@ -674,7 +665,7 @@ def _shaped_conversation_notes_steps(
     agent_payload = None
     managed_one_shot = notes_operation_active() and not v3_models.active()
     # A pinned job keeps its one-shot lane even if the agent is re-enabled.
-    if not v3_models.active() and not managed_one_shot and not held_summary:
+    if not v3_models.active() and not managed_one_shot:
         agent_inputs = dict(
             uid=uid, prefix=prefix, model=model, capture_evidence=context, words=words, frames=frames, kwargs=kwargs
         )
@@ -709,8 +700,6 @@ def _shaped_conversation_notes_steps(
     async def invoke():
         if managed_one_shot:
             manager = isolated_notes_model(model, finalization_notes=True)
-        elif held_summary:
-            manager = isolated_notes_model(model, max_output_tokens=HELD_SUMMARY_MAX_OUTPUT_TOKENS)
         else:
             manager = isolated_notes_model(model)
         async with manager as isolated_model:
@@ -727,10 +716,7 @@ def _shaped_conversation_notes_steps(
                     # A provider that excludes every endpoint of this route by
                     # account data policy reroutes once instead of failing the
                     # notes step (SCA-5512); every other failure is unchanged.
-                    if held_summary:
-                        response = await call_model.ainvoke(messages)
-                    else:
-                        response = await invoke_notes_model_with_route_fallback(call_model, messages)
+                    response = await invoke_notes_model_with_route_fallback(call_model, messages)
                 content = getattr(response, 'content', response)
                 if isinstance(content, list):
                     content = ''.join(part.get('text', '') if isinstance(part, dict) else str(part) for part in content)
