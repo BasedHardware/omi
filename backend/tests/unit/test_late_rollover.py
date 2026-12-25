@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock, MagicMock
 import wave
 
 import numpy as np
-from google.api_core.exceptions import NotFound
+from google.api_core.exceptions import NotFound, ServiceUnavailable
 import pytest
 import yaml
 
@@ -212,7 +212,8 @@ def late(rollover, client, world, monkeypatch, tmp_path):  # noqa: F811
 
     def loud(pcm):
         samples = np.frombuffer(pcm, dtype='<i2')
-        return [{'start': 0.0, 'end': 1.0}] if len(samples) and np.abs(samples.astype(int)).max() > 500 else []
+        found = len(samples) and np.abs(samples.astype(int)).max() > 500
+        return [{'start': 0.0, 'end': len(samples) / RATE}] if found else []
 
     def claim_account(uid):
         return None if uid in case.accounts else case.accounts.setdefault(uid, 'token')
@@ -306,7 +307,8 @@ def late(rollover, client, world, monkeypatch, tmp_path):  # noqa: F811
     def send(*audio, **kwargs):
         before = kinds()
         case.response = post(*audio, **kwargs)
-        case.seconds = {k: round(v - before[k], 2) for k, v in kinds().items() if v != before[k]}
+        added = {kind: round(value - before[kind], 2) for kind, value in kinds().items()}
+        case.seconds = {kind: value for kind, value in added.items() if value}
         found = outcome()
         assert len(found) == 1, found
         # Whatever the answer is, nothing blocks the next upload.
@@ -363,9 +365,10 @@ def test_only_the_missing_part_is_sent_at_its_own_time(late, manifest):
     assert upload.grant[0] == 'funded' and upload.capture['v3'] is True
     assert late.seconds == {'covered': 4.0, 'sent': 26.0}
     assert late.rows[TARGET] == target and late.rows[UNIT] == unit
-    # Deleting either conversation must erase the file.
+    # Deleting either conversation must erase the file, or the one that follows if the new one closes in between.
     (original,) = stored(late).values()
-    assert json.loads(original['metadata']['conversation_ids']) == sorted([CID, 'bss_' + chunk.key])
+    own = 'bss_' + chunk.key
+    assert json.loads(original['metadata']['conversation_ids']) == sorted([CID, own, go_session.successor_id(own)])
 
 
 @pytest.mark.parametrize('manifest', [False, True])
@@ -378,7 +381,7 @@ def test_a_switched_off_account_gets_the_same_answer_with_no_added_read(late, mo
         'claim_late_rollover_files',
         'archive_upload_originals',
         '_decode',
-        'phone_clock_offset',
+        'phone_clock_ahead',
     ):
         monkeypatch.setattr(late_rollover, name, unwanted)
     late.on = False
@@ -584,6 +587,7 @@ def test_an_unreachable_go_service_keeps_the_refusal(late):
         (lambda case: case.rows[OWNER].update(batch_engine_epoch=4), 'changed'),
         (lambda case: setattr(case, 'on', False), 'changed'),
         (lambda case: another(case), 'changed'),
+        (lambda case: another_unit(case, 4, 26), 'changed'),  # it has the speech by now
         (lambda case: heard_live(case, (10, 12)), 'has_words'),
         (lambda case: made_by_go(case, 31, 60), 'changed'),  # the files are not linked to this one
     ],
@@ -607,7 +611,7 @@ def test_everything_is_checked_again_right_before_sending(late, monkeypatch, cha
         (lambda case: case.rows[('users', UID)].update(private_cloud_sync_enabled=False), 'deleted'),
         (lambda case: case.rows[UNIT].update(recovery_state='held'), 'unfinished'),
         (lambda case: setattr(case, 'on', False), 'changed'),
-        (lambda case: made_by_go(case, 31, 60), 'changed'),
+        (lambda case: made_by_go(case, 29, 60), 'changed'),
     ],
 )
 @pytest.mark.parametrize(
@@ -625,6 +629,25 @@ def test_everything_is_checked_again_before_the_phone_may_delete(late, monkeypat
 
     monkeypatch.setattr(late_rollover, 'archive_upload_originals', race)
     refused(late, outcome, (0, samples))
+
+
+def another_unit(case, start, length):
+    """One more finished unit of the later conversation."""
+    case.rows[INTAKE]['segment_ids'] = [*case.rows[INTAKE]['segment_ids'], 'another-unit']
+    case.rows[(UNIT[0], 'another-unit')] = dict(
+        case.rows[UNIT],
+        segment_id='another-unit',
+        audio_uri='gs://another-unit',
+        capture_at=float(case.start + start),
+        duration_seconds=float(length),
+    )
+
+
+def test_overlapping_units_have_no_hole_between_them(late):
+    late.place(7200, unit=(-5.0, 40.0))
+    another_unit(late, 5, 10)  # inside the first one
+    assert late.send() == 'covered'
+    assert late.seconds == {'covered': 30.0}
 
 
 def test_a_recording_that_go_holds_proves_nothing(late):
@@ -668,9 +691,15 @@ def test_nothing_is_accepted_unless_every_original_was_read_back(late, monkeypat
     refused(late, outcome)
 
 
-@pytest.mark.parametrize('skew', [None, 6.0, -6.0])
+@pytest.mark.parametrize('skew', [None, 1.4, -1.4, 6.0, 900.0])
 def test_a_wrong_or_unknown_phone_clock_keeps_the_refusal(late, skew):
     refused(late, 'clock', skew=skew)
+
+
+@pytest.mark.parametrize('skew', [0.9, -0.9])
+def test_a_phone_less_than_a_second_off_is_accepted(late, skew):
+    assert late.send(skew=skew) == 'sent'
+    assert late.go.sent[0].chunks[0].at == late.start + 4
 
 
 def test_the_ordinary_retry_succeeds_once_the_file_is_an_hour_old(late, monkeypatch, capsys):
@@ -804,6 +833,44 @@ def test_speech_in_a_hole_of_a_finished_unit_is_not_called_there(late, ended, ou
     assert late.manifests.count(UNIT[1]) == 1  # read once for both comparisons
 
 
+def holes(case, number, length=1.9, *, sound=1.0, extra=()):
+    """The unit has ``number`` holes in the file, with sound between them."""
+    case.place(7200, unit=(-5.0, 100.0), ended=1)
+    step, begin = length + sound, case.start
+    spans = [(begin - 5, begin), *((begin + step * n - sound, begin + step * n) for n in range(1, number + 1))]
+    case.sound[UNIT[1]] = [*spans, (begin + step * number, begin + 100)]
+    for start, end in extra:
+        case.sound[UNIT[1]] = [
+            part
+            for left, right in case.sound[UNIT[1]]
+            for part in ((left, min(right, begin + start)), (max(left, begin + end), right))
+            if part[0] < part[1]
+        ]
+
+
+def test_speech_in_many_short_holes_is_not_called_there(late):
+    speech = voice(60, seed=3)
+    holes(late, 20)  # 38 seconds in all, each hole too short to send
+    refused(late, 'unit_holes', (0, speech))
+    late.claims.clear()
+    assert late.send((0, np.zeros(60 * RATE))) == 'leftover'
+    assert late.seconds == {'covered': 22.0, 'leftover': 38.0}
+
+
+def test_short_holes_and_a_long_one_add_up(late):
+    speech = voice(60, seed=3)
+    holes(late, 5)
+    assert late.send((0, speech)) == 'covered'
+    assert late.seconds == {'covered': 50.5, 'leftover': 9.5}
+    late.claims.clear()
+    holes(late, 5, extra=[(40, 44)])  # neither is more than ten seconds, but both are
+    assert late.send((0, speech)) == 'sent'
+    assert late.seconds == {'covered': 46.5, 'leftover': 9.5, 'sent': 4.0}
+    late.go.receipts.clear(), late.go.pieces.clear(), late.claims.clear()
+    holes(late, 10, extra=[(40, 44)])
+    refused(late, 'unit_holes', (0, speech))  # sending the long one leaves 19 seconds without words
+
+
 @pytest.mark.parametrize(
     'answer',
     [
@@ -896,9 +963,29 @@ def first_part_holds_it(case):
     return ORIGIN
 
 
+def unit_longer_than_its_recording(case):
+    first_part_holds_it(case)
+    case.rows[FIRST]['finished_at'] = at(case.start - 10)
+    return ORIGIN
+
+
+def recorded_then(case):
+    """A recording of the same phone at this time, which has a unit, but none for this time."""
+    another(case)
+    case.rows[(NS + '_jobs', late_rollover.record_identity(UID, 'other')[1])]['capture_at'] -= 3000
+    return 'other'
+
+
 @pytest.mark.parametrize('before', [False, True])
 @pytest.mark.parametrize(
-    'holder', [first_part_holds_it, lambda case: another(case) or 'other', lambda case: made_by_go(case, 31, 60)]
+    'holder',
+    [
+        first_part_holds_it,
+        unit_longer_than_its_recording,
+        lambda case: another(case) or 'other',
+        recorded_then,
+        lambda case: made_by_go(case, 29, 60),
+    ],
 )
 def test_deleting_a_conversation_with_this_sound_erases_the_original(late, holder, before):
     late.place(7200, unit=(100.0, 130.0), ended=-300)
@@ -912,6 +999,41 @@ def test_deleting_a_conversation_with_this_sound_erases_the_original(late, holde
     assert not late.originals()
 
 
+def test_deleting_a_conversation_the_speech_may_join_erases_the_original(late):
+    neighbour = made_by_go(late, 60, 90)
+    assert late.send() == 'sent'
+    (original,) = late.originals().values()
+    assert go_session.successor_id(neighbour) in json.loads(original['metadata']['conversation_ids'])
+    erase(late, neighbour)
+    assert not late.originals()
+
+
+def test_deleting_a_conversation_that_only_stands_near_leaves_the_original(late):
+    late.place(7200, unit=(-5.0, 40.0))
+    neighbour = made_by_go(late, 140, 200)  # speech sent to Go could join it, but none is
+    assert late.send() == 'covered'
+    erase(late, neighbour)
+    stored(late)
+
+
+def test_audio_that_only_go_has_is_linked_to_the_session_it_is_in(late):
+    late.place(7200, unit=(-300.0, -290.0))
+    assert late.send() == 'sent'
+    (piece,) = late.go.pieces
+    piece.update(state='text', conversation='')  # heard, but its conversation is not written yet
+    late.claims.clear()
+    late.bucket.rows.clear()
+    names = {f"bss_{piece['key']}", go_session.successor_id(f"bss_{piece['key']}")}
+    pieces = late_rollover.late_pieces
+    late_rollover.late_pieces = lambda uid, paths: {piece['key']}
+    try:
+        assert late.send((0, voice(20, seed=3))) == 'covered'
+    finally:
+        late_rollover.late_pieces = pieces
+    (original,) = late.originals().values()
+    assert set(json.loads(original['metadata']['conversation_ids'])) == {CID, *names}
+
+
 def test_each_of_several_bundles_in_a_row_is_linked_to_the_session_it_joins(late):
     late.place(7200, unit=(-300.0, -290.0))
     names = []
@@ -922,7 +1044,7 @@ def test_each_of_several_bundles_in_a_row_is_linked_to_the_session_it_joins(late
         names.append('bss_' + late.go.sent[-1].chunks[0].key)
         links = json.loads(original['metadata']['conversation_ids'])
         assert set(links) >= set(names)
-        assert set(links) >= {go_session.successor_id(name) for name in names[:-1]}
+        assert set(links) >= {go_session.successor_id(name) for name in names}
     erase(late, names[0])
     assert not late.originals()
 
@@ -959,6 +1081,12 @@ def test_speech_never_joins_a_session_that_belongs_to_a_live_recording(late):
     assert late.send((0, np.zeros(30 * RATE))) == 'silent'
 
 
+def deleted(case, name, start):
+    """The person deletes a conversation that began ``start`` seconds after the file."""
+    times = {'deleted_at': at(case.start + 7000), 'started_at': at(case.start + start)}
+    case.rows[(*ROWS[:2], 'deleted_conversations', name)] = times
+
+
 @pytest.mark.parametrize(
     'unit, samples', [((-5.0, 40.0), None), ((0.0, 24.0), None), ((0.0, 4.0), np.zeros(30 * RATE)), ((0.0, 4.0), None)]
 )
@@ -968,10 +1096,9 @@ def test_a_deletion_while_the_files_are_stored_leaves_no_new_copy(late, monkeypa
     audio = (0, voice(30, seed=3) if samples is None else samples)
     archive = late_rollover.archive_upload_originals
 
-    def race(uid, cid, content_id, paths, links, pieces, created):
-        done = archive(uid, cid, content_id, paths, links, pieces, None if before else created)
-        times = {'deleted_at': at(late.start + 7000), 'started_at': at(late.start - 9)}
-        late.rows[(*ROWS[:2], 'deleted_conversations', 'gone')] = times
+    def race(uid, cid, content_id, paths, links, pieces, created, check):
+        done = archive(uid, cid, content_id, paths, links, pieces, None if before else created, check)
+        deleted(late, 'gone', -9)
         return done
 
     monkeypatch.setattr(late_rollover, 'archive_upload_originals', race)
@@ -991,6 +1118,121 @@ def test_too_many_new_deletions_to_tell_leave_no_new_copy(late, monkeypatch):
     monkeypatch.setattr(late_rollover, 'archive_upload_originals', race)
     refused(late, 'many_conversations')
     assert not late.originals()
+
+
+@pytest.mark.parametrize('failures, outcome', [(1, 'deleted'), (3, 'failed')])
+def test_one_failed_delete_leaves_no_other_copy(late, monkeypatch, failures, outcome):
+    late.place(7200, unit=(-5.0, 90.0))
+    archive, delete, tried = late_rollover.archive_upload_originals, storage_fake.Blob.delete, []
+
+    def race(*args):
+        done = archive(*args)
+        deleted(late, 'gone', -9)
+        return done
+
+    def failing(blob, **kwargs):
+        tried.append(blob.name)
+        if blob.name == tried[0] and tried.count(blob.name) <= failures:
+            raise ServiceUnavailable('storage')
+        delete(blob, **kwargs)
+
+    monkeypatch.setattr(late_rollover, 'archive_upload_originals', race)
+    monkeypatch.setattr(storage_fake.Blob, 'delete', failing)
+    refused(late, outcome, (0, voice(30, seed=3)), (30, voice(30, seed=4)))
+    assert [name for name in late.originals()] == (tried[:1] if outcome == 'failed' else [])
+
+
+def test_a_copy_whose_check_fails_after_the_write_is_erased(late, monkeypatch):
+    late.place(7200, unit=(-5.0, 40.0))
+    asked = []
+
+    def is_deleted(uid, cid):
+        asked.append(cid)
+        if len(asked) > 1:
+            deleted(late, 'gone', -9)
+            raise ServiceUnavailable('database')
+        return False
+
+    monkeypatch.setattr(storage.conversation_tombstones, 'is_deleted', is_deleted)
+    refused(late, 'failed')
+    assert len(asked) == 2 and not late.originals()
+
+
+@pytest.mark.parametrize('ordinary', [False, True])
+def test_a_deletion_during_the_write_leaves_an_older_original(late, monkeypatch, ordinary):
+    late.place(7200, unit=(-5.0, 40.0))
+    assert late.send() == 'covered'
+    ((path, row),) = late.originals().items()
+    row['metadata'].update(conversation_id='kept', conversation_ids='["kept"]')
+    late.claims.clear()
+    asked = []
+    monkeypatch.setattr(storage.conversation_tombstones, 'is_deleted', lambda *a: asked.append(a) or len(asked) > 1)
+    if ordinary:  # as before this change
+        details = {'conversation_id': CID, 'custody_schema': 'audio_custody_v1'}
+        monkeypatch.setattr(storage, 'invalidate_pack_index', lambda *a: None)
+        with pytest.raises(storage.audio_packs.CaptureDeleted):
+            storage.archive_capture_bytes(UID, late.files[0][1], 'raw-sync', late.files[0][0], details)
+        assert not late.originals()
+    else:
+        refused(late, 'failed')
+        assert late.originals() == {path: row} and row['metadata']['conversation_ids'] == '["kept"]'
+    assert len(asked) == 2
+
+
+def lose_the_answer(case, how):
+    """Go takes the speech, but the request ends in a refusal."""
+    admit = case.go.admit
+
+    def lost(body, options):
+        admit(body, options)
+        how(case)
+        case.go.admit = admit
+        raise go_session.GoAdmissionUnavailable('timeout')
+
+    case.go.admit = lost
+    assert case.send() == 'admission_refused' and case.response.status_code == 409
+    case.claims.clear()
+
+
+def test_a_deletion_after_go_took_the_speech_leaves_the_original(late):
+    lose_the_answer(late, lambda case: deleted(case, 'elsewhere', -5 * 3600))
+    stored(late)
+    assert late.send() == 'repeated' and late.response.status_code == 202
+    assert len(late.go.sent) == 1
+    stored(late)
+
+
+@pytest.mark.parametrize('original', ['erased', 'being erased'])
+def test_a_repeat_after_the_deletion_of_a_linked_conversation_is_refused(late, original):
+    neighbour = made_by_go(late, 140, 200)
+    lose_the_answer(late, lambda case: None)
+    late.rows.pop((*ROWS, neighbour))
+    deleted(late, neighbour, 140)
+    if original == 'erased':
+        erase(late, neighbour)
+    before = late.originals()
+    refused(late, 'deleted')
+    assert late.originals() == before and bool(before) == (original != 'erased')
+
+
+@pytest.mark.parametrize('damage', [lambda case: case.bucket.rows.clear(), lambda case: grow(case)])
+def test_a_repeat_is_accepted_only_with_every_original_stored(late, damage):
+    made_by_go(late, 60, 90)
+    lose_the_answer(late, lambda case: None)
+    (first,) = [json.loads(row['metadata']['conversation_ids']) for row in late.originals().values()]
+    damage(late)
+    if late.originals():
+        refused(late, 'not_stored')
+        return
+    assert late.send() == 'repeated' and late.response.status_code == 202
+    assert len(late.go.sent) == 1 and not late.seconds
+    (original,) = stored(late).values()
+    assert json.loads(original['metadata']['conversation_ids']) == first
+
+
+def grow(case):
+    for row in case.originals().values():
+        row['raw'] += b'0'
 
 
 def test_a_copy_of_another_upload_is_never_erased(late):
@@ -1050,6 +1292,16 @@ def test_too_slow_an_upload_is_refused_before_anything_is_sent(late, monkeypatch
 
     monkeypatch.setattr(late_rollover, step, slow)
     refused(late, 'slow')
+
+
+def test_the_time_is_checked_before_each_file_is_stored(late, monkeypatch):
+    late.place(7200, unit=(-5.0, 90.0))
+    now = SimpleNamespace(value=0.0)
+    monkeypatch.setattr(late_rollover, 'time', SimpleNamespace(monotonic=lambda: now.value))
+    monkeypatch.setattr(late_rollover, 'sound_spans', lambda *args: [(late.start - 5, late.start + 90)])
+    late.bucket.after_upload = lambda: setattr(now, 'value', now.value + late_rollover.WORK_SECONDS)
+    refused(late, 'slow', (0, voice(30, seed=3)), (30, voice(30, seed=4)))
+    assert len(late.originals()) == 1
 
 
 def test_a_manifest_that_takes_too_long_is_slow_and_not_too_large(late, monkeypatch):

@@ -16,6 +16,10 @@ With the switch `late_rollover_upload` on for an account in Go custody (`to_go` 
 5. Otherwise only the missing speech goes through the ordinary Go admission, as a conversation of its own, under the
    usual allowance.
 
+An upload that Go took before gets the status of its first receipt (`repeated`), but only after every original was read
+back. If one is missing, the files are stored again, unless a conversation that held them was deleted. Then the answer
+is the 409, and the sound does not come back.
+
 After storing, and before any accepting answer, everything is compared again: ownership, deletion, privacy, the switch
 and what is there.
 
@@ -28,19 +32,28 @@ upload (`unit_holes`). So does a unit whose words are held back (`recovery_state
 
 A piece that Go has heard can hide a hole of an ordinary upload in the same way, so it refuses the upload
 (`go_unclear`), unless the stored original says that this path sent the piece. This path cuts at every hole between
-files. A hole under 2 s still counts as there: file names have whole seconds.
+files.
+
+A hole under 2 s is too short to send. Those holes are added up, together with longer ones that are not sent: at most
+10 s of an accepted file have no words though they may be speech. If the speech in the short holes alone is more than
+that, the upload is refused (`unit_holes`), also when a longer hole could be sent. `covered` can therefore come with a
+few `leftover` seconds.
 
 `omi_record_wal_handoff_refused_speech*` uses the same comparison. Its "covered" hours drop from this change on, and
 recordings with old sources move to "unclear". Do not compare it with earlier days.
 
 ## Deletion
 
-The stored files are linked to every conversation that has, or may be given, sound of this time: the recordings and
-Go conversations that touch it, and the sessions Go may join the speech to, which have no conversation yet. A session
-is named after its first piece, so the row of pieces up to 120 s apart is followed for two hours. If the row goes on
-beyond that, or a piece in it is unfinished at this time, the upload is refused (`go_unfinished`). Deleting any of
-these conversations erases the files. If a deletion happens while the files are being stored, the copies this upload
-made are erased again.
+The stored files are linked to every conversation that has sound of this time: the recordings and Go conversations that
+touch it. If speech goes to Go, they are also linked to every conversation that may be given it: those within 120 s, the
+sessions Go may join it to, which have no conversation yet, its own new session, and the session after each of them. A
+session is named after its first piece, so the row of pieces up to 120 s apart is followed for two hours. If the row
+goes on beyond that, or a piece in it is unfinished at this time, the upload is refused (`go_unfinished`). Deleting any
+of these conversations erases the files. Deleting one that only stands near leaves them.
+
+If a deletion happens while the files are being stored, the copies this upload made are erased again. After the last
+check nothing is erased here: from then on a deletion finds the files by their links, and Go may have the speech even if
+its answer is lost. An older copy is never erased here.
 
 ## Where speech is not sent
 
@@ -55,14 +68,17 @@ New conversations are quiet by age. Under a day they are ordinary. Over three da
 120 s of a Go conversation that is not v3, the 409 stays (`wait_for_quiet`, `not_v3`). For audio over a day old,
 admission itself refuses when its own v3 check says no.
 
-Anything else keeps the 409 too: units that have expired (45 days), a phone clock more than 5 s off, another
+Anything else keeps the 409 too: units that have expired (45 days), a phone clock more than 1 s off, another
 conversation that cannot be compared, or an earlier upload that Go gave up on (`go_failed`).
 
 ## Limits
 
 One late upload at a time for each account (`account_busy`), two for each process (`process_busy`), and 60 s from the
-start to the last check (`slow`). Over a limit the answer is the 409. The claim on the account ends with the request,
-or by itself after 120 s; the claim on the files after 180 s.
+start to the last check (`slow`), which is also made before each file is stored. Over a limit the answer is the 409.
+The claim on the account ends with the request, or by itself after 120 s; the claim on the files after 180 s.
+
+The phone's clock is its send time against the arrival, so a connection that takes over a second to open looks like a
+slow clock and is refused (`clock`). The phone sends the file again the next day.
 
 ## Metrics and rollout
 

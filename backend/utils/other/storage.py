@@ -55,7 +55,7 @@ from utils.other.raw_audio_read import (
 )
 from utils.other.raw_audio import provenance, filename_provenance, packet_provenance
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 from concurrent.futures import as_completed, wait, FIRST_COMPLETED
 
 from utils.executors import postprocess_executor, storage_executor
@@ -2745,11 +2745,12 @@ def archive_capture_bytes(
     data_protection_level: Optional[str] = None,
     manifest_identity: Optional[str] = None,
     bucket: Any = None,
-    created_objects: Optional[List[Tuple[str, int]]] = None,
+    created_objects: Any = None,
 ) -> str:
     """Shared canonical writer: plaintext identity, owner fencing, unchanged payload.
 
-    ``created_objects`` receives the path and generation if this call created the object.
+    ``created_objects`` is a list that receives the path and generation if this call created the object. With it, a
+    deletion during the write leaves an object that existed before: that one may belong to a conversation that stays.
     """
     if bucket is None:
         bucket = get_private_cloud_sync_bucket()
@@ -2777,6 +2778,8 @@ def archive_capture_bytes(
             blob.upload_from_string(
                 payload, content_type='application/octet-stream', if_generation_match=0, timeout=10, retry=None
             )
+            if created_objects is not None:
+                created_objects.append((path, int(blob.generation)))
         except PreconditionFailed:
             # A successful earlier upload is immutable. Do not rotate encrypted
             # ciphertext or add a billable generation on an acceptance retry.
@@ -2788,6 +2791,8 @@ def archive_capture_bytes(
         # Recheck authoritative intent after commit and erase only this exact
         # generation; never issue custody for data deleted during the write.
         if custody_conversation and conversation_tombstones.is_deleted(uid, str(custody_conversation)):
+            if created_objects is not None and not created:
+                raise audio_packs.CaptureDeleted('audio custody deleted during archive upload')
             if not blob.generation:
                 blob.reload(timeout=10, retry=None)
             if not blob.generation:
@@ -2800,8 +2805,6 @@ def archive_capture_bytes(
             raise audio_packs.CaptureDeleted('audio custody deleted during archive upload')
     if not created:
         return path
-    if created_objects is not None:
-        created_objects.append((path, int(blob.generation)))
     if prefix == 'raw-live' and metadata.get('conversation_id'):
         invalidate_pack_index(bucket, uid, str(metadata['conversation_id']))
     source = {'raw-live': 'live', 'raw-sync': 'sync', 'raw-mobile-batch': 'mobile'}.get(prefix, 'other')
@@ -2911,26 +2914,64 @@ def _original_prefix(name: str) -> str:
     return 'raw-mobile-batch' if name.startswith('audio_omimobilebatch') else 'raw-sync'
 
 
+def _stored_originals(uid: str, paths: List[str]) -> Iterator[Tuple[bytes, bool, Any]]:
+    """The bytes of each file, whether it is stored encrypted, and its stored object, or None if there is none."""
+    bucket, encrypted = get_private_cloud_sync_bucket(), users_db.get_data_protection_level(uid) == 'enhanced'
+    for path in paths:
+        raw, name = Path(path).read_bytes(), Path(path).name
+        digest, suffix = hashlib.sha256(raw).hexdigest(), '.enc' if encrypted else ''
+        blob = bucket.blob(f'{_original_prefix(name)}/{uid}/{name}/{digest}.bin{suffix}')
+        try:
+            blob.reload(timeout=10, retry=None)
+        except NotFound:
+            blob = None
+        yield raw, encrypted, blob
+
+
+def _is_original(blob: Any, uid: str, raw: bytes, encrypted: bool) -> bool:
+    """Whether a stored object, just read back, is exactly what arrived."""
+    size = len(encryption.encrypt_audio_chunk(raw, uid)) if encrypted else len(raw)
+    checksum = base64.b64encode(google_crc32c.value(raw).to_bytes(4, 'big')).decode()
+    return (
+        blob.size == size
+        and (blob.metadata or {}).get('sha256') == hashlib.sha256(raw).hexdigest()
+        and (encrypted or blob.crc32c in (None, checksum))
+    )
+
+
 def late_pieces(uid: str, paths: List[str]) -> set[str]:
     """The pieces that earlier late uploads with any of these exact files sent to Go."""
-    bucket, found = get_private_cloud_sync_bucket(), set()
-    suffix = '.enc' if users_db.get_data_protection_level(uid) == 'enhanced' else ''
-    for path in paths:
-        name, digest = Path(path).name, hashlib.sha256(Path(path).read_bytes()).hexdigest()
-        blob = bucket.blob(f'{_original_prefix(name)}/{uid}/{name}/{digest}.bin{suffix}')
-        with suppress(NotFound):
-            blob.reload(timeout=10, retry=None)
-            found.update(json.loads((blob.metadata or {}).get(LATE_PIECES, '[]')))
-    return found
+    found = [blob for _, _, blob in _stored_originals(uid, paths) if blob]
+    return {piece for blob in found for piece in json.loads((blob.metadata or {}).get(LATE_PIECES, '[]'))}
+
+
+def linked_conversations(uid: str, paths: List[str]) -> set[str] | None:
+    """The conversations whose deletion erases these files. None unless every file is stored exactly as it arrived."""
+    links = set()
+    for raw, encrypted, blob in _stored_originals(uid, paths):
+        if not blob or not _is_original(blob, uid, raw, encrypted):
+            return None
+        links.update(json.loads(blob.metadata.get('conversation_ids', '[]')))
+    return links
 
 
 def erase_created_originals(uid: str, created: List[Tuple[str, int]]) -> None:
-    """Erase the exact objects that one refused upload created. The phone still has its files."""
-    bucket = get_private_cloud_sync_bucket()
+    """Erase the exact objects that one refused upload created. The phone still has its files.
+
+    Nothing else would erase them, so one failure stops neither the other files nor two more tries.
+    """
+    bucket, left, failure = get_private_cloud_sync_bucket(), list(created), None
     with owner_storage_write_gate(uid, bucket):
-        for path, generation in created:
-            with suppress(NotFound):
-                bucket.blob(path).delete(if_generation_match=generation, timeout=10, retry=None)
+        for _ in range(3):
+            for path, generation in tuple(left):
+                try:
+                    with suppress(NotFound):
+                        bucket.blob(path).delete(if_generation_match=generation, timeout=10, retry=None)
+                    left.remove((path, generation))
+                except Exception as error:
+                    failure = error
+    if left and failure:
+        raise failure
 
 
 def archive_upload_originals(
@@ -2941,20 +2982,24 @@ def archive_upload_originals(
     conversation_ids: Sequence[str] = (),
     pieces: Sequence[str] = (),
     created: Optional[List[Tuple[str, int]]] = None,
+    before_each: Callable[[], None] = lambda: None,
 ) -> bool:
     """Store every file of one upload exactly as it arrived. True only once each one was read back and matches.
 
     The phone may delete its copy on that answer, so a file of any name counts and none is skipped. False when cloud
     sync is off or a stored object is not what arrived; other failures raise. Deleting ``conversation_id`` or one of
     ``conversation_ids`` erases the files too (database/audio_purge.py). ``pieces`` are what goes to Go from these
-    files (``late_pieces``), and ``created`` receives each object that did not exist before.
+    files (``late_pieces``), and ``created`` receives each object that did not exist before. ``before_each`` may raise
+    to stop before the next file.
     """
     if not paths or not users_db.get_user_private_cloud_sync_enabled(uid):
         return False
     protection = users_db.get_data_protection_level(uid)
     bucket = get_private_cloud_sync_bucket()
     links = sorted({conversation_id, *conversation_ids})
+    created = [] if created is None else created
     for path in paths:
+        before_each()
         raw = Path(path).read_bytes()
         name = Path(path).name
         details = {
@@ -2981,15 +3026,7 @@ def archive_upload_originals(
         link_archive_captures(uid, [stored], links, pieces)
         blob = bucket.blob(stored)
         blob.reload(timeout=10, retry=None)
-        encrypted = protection == 'enhanced'
-        size = len(encryption.encrypt_audio_chunk(raw, uid)) if encrypted else len(raw)
-        checksum = base64.b64encode(google_crc32c.value(raw).to_bytes(4, 'big')).decode()
-        if (
-            blob.size != size
-            or (blob.metadata or {}).get('sha256') != hashlib.sha256(raw).hexdigest()
-            or not encrypted
-            and blob.crc32c not in (None, checksum)
-        ):
+        if not _is_original(blob, uid, raw, protection == 'enhanced'):
             return False
     return True
 

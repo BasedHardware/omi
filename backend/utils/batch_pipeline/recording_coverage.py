@@ -35,17 +35,23 @@ class Unclear(Exception):
     """The record cannot say which time is covered, or its owner removed or restricted it. ``args`` may say which."""
 
 
-def phone_clock_offset(clock) -> int | None:
+def phone_clock_ahead(clock) -> float | None:
     """Seconds the phone's clock is ahead: its own send time against the arrival. None when that proves nothing.
 
-    Late file ends predate receipt even on fast phones, so never compare with worker time. WAL names have
-    whole-second precision.
+    Late file ends predate receipt even on fast phones, so never compare with worker time. A slow connection makes the
+    phone look behind.
     """
     try:
-        offset = float(clock[0]) - clock[1] if clock else None
+        ahead = float(clock[0]) - clock[1] if clock else None
     except (ValueError, TypeError):
         return None
-    return round(offset) if offset is not None and abs(offset) <= CLOCK_SKEW_SECONDS else None
+    return ahead if ahead is not None and abs(ahead) <= CLOCK_SKEW_SECONDS else None
+
+
+def phone_clock_offset(clock) -> int | None:
+    """``phone_clock_ahead`` in whole seconds, the precision of WAL names."""
+    ahead = phone_clock_ahead(clock)
+    return None if ahead is None else round(ahead)
 
 
 def staged_seconds(path) -> float:
@@ -103,7 +109,8 @@ def sound_spans(store, units, deadline: float, known: dict) -> list[tuple[float,
             continue
         if artifacts is None:
             artifacts = artifacts_for(store)
-            artifacts.authorize_read = partial(artifacts.authorize_read, allow_token_mint=False)
+            if artifacts.authorize_read:
+                artifacts.authorize_read = partial(artifacts.authorize_read, allow_token_mint=False)
         try:
             start, references = artifacts.load_record_source_table(WorkItem.from_dict(unit), read_budget=budget)
         except (InvalidRetainedManifest, NotFound):

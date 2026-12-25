@@ -22,5 +22,5 @@ def deletions_since(client: Any, uid: str, since: datetime) -> list[dict] | None
         .select(['created_at', 'started_at', 'has_merged_sources'])
         .limit(DELETION_PAGE)
     )
-    rows = [doc.to_dict() or {} for doc in query.stream()]
+    rows = [{**(doc.to_dict() or {}), 'id': doc.id} for doc in query.stream()]
     return None if len(rows) >= DELETION_PAGE else rows
