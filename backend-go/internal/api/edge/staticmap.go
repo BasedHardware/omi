@@ -92,6 +92,8 @@ func (h handlers) staticMap(ctx context.Context, call apix.Call, req mapRequest)
 			return mapImage{png: png, reason: ReasonMapCacheHit}, nil
 		}
 		return mapImage{}, unavailable(ReasonMapLockTimeout)
+	case LockUnavailable:
+		fallthrough
 	default:
 		return mapImage{}, unavailable(ReasonMapLockUnavailable)
 	}
