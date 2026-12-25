@@ -394,6 +394,7 @@
       "reads_per_day_budget": 750000,
       "basis": "planning-bound",
       "source": "Plan for 250000 receipt attempts per day. One pending lookup per member, plus a settlement reread and optional prior receipt. Due pages are counted separately.",
+      "retention": "Settled work is removed. Unresolved and outstanding receipts stay until resolved or erased with the owner.",
       "reviewed": "2026-12-25"
     },
     {
@@ -406,6 +407,7 @@
       "reads_per_day_budget": 250000,
       "basis": "planning-bound",
       "source": "Allow one intake point read per cached result missing an explicit cut marker, with 250000 attempts per day including retries.",
+      "retention": "Read-only lookup of an existing intake. Its expiry is unchanged.",
       "reviewed": "2026-12-25"
     },
     {
@@ -418,6 +420,7 @@
       "reads_per_day_budget": 860000,
       "basis": "planning-bound",
       "source": "Plan for 12500 full pages of 64 rows per day plus 60000 reads for idle polls and reports. One leader polls every two seconds when idle and reports every ten minutes. Count rereads and retained receipts within the page budget.",
+      "retention": "Due work and counts use the same owner-scoped receipts. Delivery retires completed work and account removal clears outstanding receipts.",
       "reviewed": "2026-12-25"
     },
     {
