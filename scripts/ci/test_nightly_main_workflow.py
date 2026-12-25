@@ -203,6 +203,11 @@ INTENTIONAL_BUDGET_CHANGES = {
     # admit both plus the existing image builds.
     ("role_images.yml", "roles", "timeout-minutes"): "80",
     ("role_images.yml", "edge", "timeout-minutes"): "65",
+    # SCA-10974 (FC-shallow-checkout-fetch-outage-terminal): Runtime Image
+    # Contracts' shallow checkout now carries a 10-minute ceiling and a
+    # 10-minute fetch recovery under the same wall-clock retry window, so the
+    # job ceiling must admit both plus the closure check.
+    ("runtime_image_contracts.yml", "source-closure", "timeout-minutes"): "30",
     ("mobile-app-checks.yml", "mobile-release-eligibility", "runs-on"): "ubuntu-latest",
     # #26303 adds the advisory Pipeline Lab Scenarios job to the hermetic workflow: the committed lab
     # scenarios twice each on a local emulator and a Redis service. Budgeted in ci-budget.yaml (p50 7).
@@ -608,6 +613,46 @@ class WorkflowTests(unittest.TestCase):
 
     def test_adversarial_role_images_checkout_recovery_removal_detected(self):
         text = (WORKFLOWS / "role_images.yml").read_text()
+        self.assertEqual(shallow_checkout_recovery_gaps(text), [])
+        for tamper, replacement in (
+            ("continue-on-error: true", "continue-on-error: false"),
+            ("if: steps.checkout.outcome == 'failure'", "if: success()"),
+            ("TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}", "TARGET_SHA: ${{ github.ref }}"),
+            ("git diff --quiet HEAD --", "true"),
+            ("git checkout --progress --force", "git checkout"),
+            ("--depth=1", "--depth=2"),
+            ("retry_deadline=$(( SECONDS + 480 ))", "retry_deadline=$(( SECONDS + 90 ))"),
+            ("remaining=$(( retry_deadline - SECONDS ))", "remaining=0"),
+            ("exit 1", "exit 0"),
+        ):
+            self.assertIn(tamper, text)
+            mutated = text.replace(tamper, replacement)
+            self.assertTrue(shallow_checkout_recovery_gaps(mutated), tamper)
+
+    def test_runtime_image_contracts_shallow_checkout_retries_through_a_github_outage(self):
+        """SCA-10974: a brief github.com outage must not red Runtime Image Contracts.
+
+        Runtime Image Contracts run 50377892328 attempt 1 (source-closure job
+        155421833126, PR 29140, commit 1e44b9068c95) died inside its shallow
+        fetch-depth: 1 checkout with `fatal: unable to access
+        'https://github.com/BasedHardware/omi/': The requested URL returned
+        error: 503` across all three built-in retries; attempt 2 of the same
+        commit passed. The checkout had no recovery step, and
+        actions/checkout's own retries span only about 40 s.
+        """
+        text = (WORKFLOWS / "runtime_image_contracts.yml").read_text()
+        self.assertEqual(shallow_checkout_recovery_gaps(text), [])
+        shallow_jobs = [
+            name for name, job_text in jobs(text).items()
+            if any(
+                "uses: actions/checkout@" in step and "filter: blob:none" not in step
+                for step in steps(job_text)
+            )
+        ]
+        self.assertEqual(shallow_jobs, ["source-closure"])
+
+    def test_adversarial_runtime_image_contracts_checkout_recovery_removal_detected(self):
+        text = (WORKFLOWS / "runtime_image_contracts.yml").read_text()
         self.assertEqual(shallow_checkout_recovery_gaps(text), [])
         for tamper, replacement in (
             ("continue-on-error: true", "continue-on-error: false"),
