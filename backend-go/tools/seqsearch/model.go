@@ -21,7 +21,8 @@ type piece struct {
 	accepted           bool
 	sends, vendorSends int
 	excuses            int  // answers that allow one more send
-	heard              bool // words reached the service
+	told               bool // a transcriber said the words
+	heard              bool // and the service confirmed that it has them
 	empty, failed      bool
 }
 
@@ -64,12 +65,14 @@ func (m *Model) Sent(rec, n int, vendor bool) {
 	}
 }
 
-// Answered records what the transcriber did with a piece it took.
-func (m *Model) Answered(rec, n int, how string) {
+// Answered records what the transcriber did with a piece it took. Confirmed means that the
+// service acknowledged the answer, so no later accident excuses losing it.
+func (m *Model) Answered(rec, n int, how string, confirmed bool) {
 	p := m.at(rec, n)
 	switch how {
 	case HearWords, HearTwice, HearLate:
-		p.heard = true
+		p.told = true
+		p.heard = p.heard || confirmed
 	case HearEmpty:
 		p.empty = true
 		p.excuses++ // a second transcriber may be asked about speech without words
@@ -82,7 +85,7 @@ func (m *Model) Answered(rec, n int, how string) {
 // Late records an answer that the service refused because it came too late.
 func (m *Model) Late(rec, n int) {
 	p := m.at(rec, n)
-	p.heard, p.failed = false, true
+	p.failed = true
 	p.excuses++
 }
 
@@ -105,6 +108,7 @@ type Card struct {
 	Text      string              // every line, lower case
 	People    map[string]string   // token -> person
 	Noted     map[string]struct{} // tokens the last notes were made from; nil if none were
+	NoteRuns  int                 // how often notes were made
 }
 
 // Has counts a token in the card's text.
@@ -119,6 +123,8 @@ type UploadState struct {
 type View struct {
 	Cards   []Card
 	Uploads map[[2]int]UploadState
+	// Again is the view after every piece that did not fail was sent once more.
+	Again *View
 }
 
 // Broken is one promise that does not hold.
@@ -141,6 +147,7 @@ var promises = []promise{
 	{"notes-cover-words", notesCoverWords},
 	{"recordings-apart", recordingsApart},
 	{"live-words-kept", liveWordsKept},
+	{"repeat-changes-nothing", repeatChangesNothing},
 }
 
 // Check returns every broken promise in a stable order.
@@ -179,7 +186,7 @@ func wordsOnce(m *Model, v View) (out []string) {
 		switch {
 		case count > 1:
 			out = append(out, fmt.Sprintf("%s is shown %d times", Token(rec, n), count))
-		case count == 0 && p.accepted && p.heard && !p.failed && !m.disturbed:
+		case count == 0 && p.accepted && (p.heard || p.told && !m.disturbed):
 			out = append(out, fmt.Sprintf("%s was heard and is on no card", Token(rec, n)))
 		}
 	})
@@ -292,6 +299,25 @@ func liveWordsKept(m *Model, v View) (out []string) {
 			if count, _ := seen(v, LiveToken(rec, n)); m.live[rec] && !m.IsAccepted(rec, n) && m.at(rec, n).sends == 0 && count != 1 {
 				out = append(out, fmt.Sprintf("%s is shown %d times", LiveToken(rec, n), count))
 			}
+		}
+	}
+	return out
+}
+
+func repeatChangesNothing(_ *Model, v View) (out []string) {
+	if v.Again == nil {
+		return nil
+	}
+	if a, b := len(v.Cards), len(v.Again.Cards); a != b {
+		return []string{fmt.Sprintf("sending again turned %d cards into %d", a, b)}
+	}
+	for i, c := range v.Cards {
+		after := v.Again.Cards[i]
+		switch {
+		case c.Text != after.Text || c.Title != after.Title || c.Busy != after.Busy:
+			out = append(out, "sending again changed a card with "+describe(c))
+		case c.NoteRuns != after.NoteRuns:
+			out = append(out, "sending again remade the notes of a card with "+describe(c))
 		}
 	}
 	return out
