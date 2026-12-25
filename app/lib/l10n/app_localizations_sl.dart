@@ -13300,6 +13300,9 @@ class AppLocalizationsSl extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Snemajte svoje telefonske klice z Omi';
+
+  @override
   String get paywallTrialHeadline => 'Tako deluje vaša brezplačna preizkusna doba.';
 
   @override
@@ -16126,6 +16129,39 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get homeLockedSubtitleNoPlans => 'Varno shranjeno · obdelava prekinjena';
+
+  @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Starejši zapiski: $count',
+      one: '1 starejši zapisek',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Starejše od 30 dni · ni izbrisano';
+
+  @override
+  String get olderNotesTitle => 'Starejše od 30 dni';
+
+  @override
+  String get olderNotesPlan => 'Brezplačni paket prikazuje zapiske zadnjih 30 dni. Pro znova prikaže starejše.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Za starejše zapiske bo potreben Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'Začetek: $date. Od takrat brezplačni paket prikazuje zapiske zadnjih $days dni. Starejši zapiski so skriti, ne izbrisani. Pro znova prikaže vse. Vse lahko kadar koli izvozite v nastavitvah, v razdelku »$page«.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Nič ni izbrisano. Vse lahko izvozite v nastavitvah, v razdelku »$page«.';
+  }
 
   @override
   String get homeTakingLonger => 'Traja dlje kot običajno';

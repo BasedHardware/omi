@@ -1577,6 +1577,7 @@ class ConversationDetailProvider extends ChangeNotifier
         status: _cachedConversation!.status,
         homeStep: _cachedConversation!.homeStep,
         isLocked: _cachedConversation!.isLocked,
+        lockReason: _cachedConversation!.lockReason,
         starred: _cachedConversation!.starred,
         folderId: _cachedConversation!.folderId,
         visibility: _cachedConversation!.visibility,
