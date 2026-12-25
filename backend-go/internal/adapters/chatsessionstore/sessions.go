@@ -7,6 +7,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/chatsessions"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
@@ -26,6 +27,9 @@ func (s *Store) sessionPreview(owner string, fields map[string]any) *string {
 	plain, sealed := optionalText(fields["preview"]), textOr(fields[protectedPreview], "")
 	if sealed == "" || (plain != nil && *plain != "") {
 		return plain
+	}
+	if !crypt.IsEnvelope(sealed) {
+		return nil
 	}
 	text, err := s.messageText(owner, sealed, "enhanced")
 	if err != nil {
@@ -54,8 +58,13 @@ func (s *Store) projectSession(owner, id string, fields map[string]any, now time
 	}
 	app := aliases(fields)
 	starred := fields["starred"] == true
+	line := s.sessionPreview(owner, fields)
+	// A sealed line is written with a message, so one in an empty chat outlived a clear by an earlier version.
+	if stored, ok := fields["message_count"].(int64); ok && stored == 0 {
+		line = optionalText(fields["preview"])
+	}
 	return chatsessions.Session{
-		ID: id, Title: title, Preview: s.sessionPreview(owner, fields), CreatedAt: chatsessions.Timestamp{Time: created},
+		ID: id, Title: title, Preview: line, CreatedAt: chatsessions.Timestamp{Time: created},
 		UpdatedAt: chatsessions.Timestamp{Time: updated}, MessageCount: count, Starred: starred, AppID: app, PluginID: app,
 		Channel: optionalText(fields["channel"]), ChannelLink: optionalText(fields["channel_link_id"]),
 		Surface: optionalText(fields["surface"]),

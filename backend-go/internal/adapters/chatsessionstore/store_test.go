@@ -288,6 +288,12 @@ func TestProtectedPreviewIsReadAndCleared(t *testing.T) {
 	if two, err := store.Get(t.Context(), call, "s2"); err != nil || two.Preview == nil || *two.Preview != "newer" {
 		t.Fatalf("plain line next to a sealed one = %+v, %v", two, err)
 	}
+	put(t, b, owner, "/chat_sessions/s3", map[string]any{
+		"title": "title", "preview": nil, "preview_encrypted": envelope, "updated_at": now, "plugin_id": nil, "message_count": 0,
+	})
+	if three, err := store.Get(t.Context(), call, "s3"); err != nil || three.Preview != nil {
+		t.Fatalf("sealed line of an empty chat = %+v, %v", three, err)
+	}
 	if _, err := store.Clear(t.Context(), call, chatsessions.MessageScope{SessionID: "s1"}); err != nil {
 		t.Fatal(err)
 	}

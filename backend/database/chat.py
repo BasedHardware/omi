@@ -1153,6 +1153,9 @@ def _normalize_chat_session(data: Optional[dict], uid: str) -> Optional[dict]:
     if data is None:
         return None
     data.setdefault('title', 'New Chat')
+    # A protected line is written with a message, so one in an empty chat outlived a clear by an earlier version.
+    if data.get('message_count') == 0:
+        data.pop(PROTECTED_PREVIEW_FIELD, None)
     data['preview'] = _session_preview(data, uid)
     data.pop(PROTECTED_PREVIEW_FIELD, None)
     data.setdefault('message_count', 0)

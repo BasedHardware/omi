@@ -182,3 +182,10 @@ def test_a_row_edited_by_a_server_that_stores_it_plain_stays_readable_and_export
 def test_a_plain_list_line_is_newer_than_the_protected_one_next_to_it():
     session = {'preview': 'newer', 'preview_encrypted': encryption.encrypt('older', 'synthetic-uid')}
     assert chat._normalize_chat_session(session, 'synthetic-uid')['preview'] == 'newer'
+
+
+@pytest.mark.parametrize(('count', 'line'), [(0, None), (1, 'a line')])
+def test_an_empty_chat_shows_no_protected_list_line(count, line):
+    session = {'message_count': count, 'preview': None}
+    session['preview_encrypted'] = encryption.encrypt('a line', 'synthetic-uid')
+    assert chat._normalize_chat_session(session, 'synthetic-uid')['preview'] == line
