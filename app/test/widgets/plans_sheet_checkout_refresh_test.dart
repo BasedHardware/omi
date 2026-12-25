@@ -557,6 +557,39 @@ void main() {
     });
   }
 
+  testWidgets('a coded Google Play 409 shows the server message and is never a plan recheck', (tester) async {
+    const playMessage = 'Subscribe through Google Play in the latest version of Omi.';
+    final messages = <String>[];
+    var reads = 0;
+    final usage = _Usage(subscriptionRequest: () async {
+      reads++;
+      expect(messages, [playMessage], reason: 'the reader is told before the plan is read again');
+      return _subscription(PlanType.unlimitedV2, _paidAllowance);
+    })
+      ..debugSetSubscription(_subscription(PlanType.basic, _freeAllowance).withTrialEligible(true))
+      ..checkoutAnswer = {'error': true, 'status_code': 409, 'code': 'use_google_play', 'detail': playMessage};
+    addTearDown(usage.dispose);
+    await tester.pumpWidget(ChangeNotifierProvider<UsageProvider>.value(
+      value: usage,
+      child: const MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        home: Scaffold(body: Text('offer')),
+      ),
+    ));
+    final outcome = await PaywallCheckout.start(
+      tester.element(find.text('offer')),
+      priceId: 'y',
+      plan: 'unlimited_v2',
+      interval: 'year',
+      source: 'onboarding',
+      trialDays: 7,
+      surface: messages.add,
+    );
+    expect(outcome, PaywallCheckoutOutcome.failed);
+    expect(messages, [playMessage]);
+    expect(reads, 1);
+  });
+
   for (final reason in ['Basic', 'failed read', 'timeout', 'account changed']) {
     testWidgets('trial refusal never grants access on $reason', (tester) async {
       final read = Completer<UserSubscriptionResponse?>();
