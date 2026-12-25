@@ -213,8 +213,6 @@ def admit_with_gaps(store, pending, barrier, *, now):
             or tx.get('content', f"{uid}/{job.get('record_content_id')}")
             or tx.get('intakes', f"bp_{job.get('record_content_id')}")
             or any(row.get(key) for key in GONE)
-            or row.get('uses_custom_stt')
-            or not row.get('private_cloud_sync_enabled')
             or row.get('data_protection_level') not in {None, 'standard', 'enhanced'}
         ):
             return False
