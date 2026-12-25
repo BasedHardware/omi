@@ -1,0 +1,3 @@
+{
+  "change": "Fixed lines that could not be matched to a voice being labeled Speaker 1; they now read Speaker and are not counted as a person"
+}
