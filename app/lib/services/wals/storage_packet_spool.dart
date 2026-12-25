@@ -1,9 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:path_provider/path_provider.dart';
 
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/wals/storage_download_checkpoint.dart';
 import 'package:omi/services/wals/wal.dart';
 
@@ -30,18 +33,22 @@ class StorageSpoolFile {
   /// Writes the record first: packets without it could not be saved later.
   static Future<StorageSpoolFile> create(Wal wal,
       {required String owner, required StorageDownloadPosition? resume, required int nowSeconds}) async {
-    final directory = await StorageDownloadCheckpoint.directory();
-    final file = File('${directory.path}/${StorageDownloadCheckpoint.keyFor(owner, wal)}$_suffix');
-    final start = resume ?? (offset: 0, skipFrames: 0, frames: 0, packetDigest: '');
-    final spool = StorageSpoolFile._(file, wal, owner, start, nowSeconds);
-    await StorageDownloadCheckpoint.replaceFile(spool._record, {
-      'owner': owner,
-      'wal': wal.toJson(),
-      'start': [start.offset, start.skipFrames, start.frames],
-      'now': nowSeconds,
-    });
+    final spool = StorageSpoolFile._(await _fileFor(owner, wal), wal, owner, resume ?? _fromStart, nowSeconds);
+    await spool._writeRecord();
     return spool;
   }
+
+  static const _fromStart = (offset: 0, skipFrames: 0, frames: 0, packetDigest: '');
+
+  static Future<File> _fileFor(String owner, Wal wal) async => File(
+      '${(await StorageDownloadCheckpoint.directory()).path}/${StorageDownloadCheckpoint.keyFor(owner, wal)}$_suffix');
+
+  Future<void> _writeRecord() => StorageDownloadCheckpoint.replaceFile(_record, {
+        'owner': owner,
+        'wal': wal.toJson(),
+        'start': [start.offset, start.skipFrames, start.frames],
+        'now': nowSeconds,
+      });
 
   static Future<StorageSpoolFile?> _read(File record) async {
     try {
@@ -78,9 +85,84 @@ class StorageSpoolFile {
           if (spool.owner == owner) spool
       ];
 
-  /// Received audio belongs to the account, so it goes when the account does.
+  /// The app before this one kept its only spool here, without owner or date.
+  static const _earlierSuffix = '.earlier';
+
+  /// Moves that spool out of the temporary folder, which the system empties. It can
+  /// be the only copy of a recording: the pendant deletes a file it has sent.
+  static Future<void> keepEarlier() async {
+    final file = File('${(await getTemporaryDirectory()).path}/littlefs_download.spool');
+    if (!await file.exists()) return;
+    if (await file.length() == 0) {
+      await file.delete();
+      return;
+    }
+    final directory = await StorageDownloadCheckpoint.directory();
+    await directory.create(recursive: true);
+    final modified = await file.lastModified();
+    final kept = File('${directory.path}/${modified.millisecondsSinceEpoch}$_earlierSuffix');
+    await file.copy('${kept.path}.tmp');
+    await File('${kept.path}.tmp').setLastModified(modified);
+    await File('${kept.path}.tmp').rename(kept.path);
+    await file.delete();
+  }
+
+  static Future<List<File>> _earlier() async {
+    final directory = await StorageDownloadCheckpoint.directory();
+    if (!await directory.exists()) return [];
+    return [
+      await for (final entry in directory.list(followLinks: false))
+        if (entry is File && entry.path.endsWith(_earlierSuffix)) entry,
+    ];
+  }
+
+  /// Makes a kept spool a recording of [owner] once the pendant has no file it could
+  /// be a part of ([largestFile] bytes at most). Otherwise the pendant sends that file
+  /// again, and the kept part would become a second, wrongly dated recording.
+  static Future<void> adoptEarlier(
+      {required String owner, required String device, required BleAudioCodec codec, required int largestFile}) async {
+    for (final file in await _earlier()) {
+      final packets = <Uint8List>[];
+      final bytes = await file.readAsBytes();
+      for (var at = 0; at + 2 < bytes.length;) {
+        final end = at + 2 + (bytes[at] << 8 | bytes[at + 1]);
+        if (end == at + 2 || end > bytes.length) break;
+        packets.add(Uint8List.sublistView(bytes, at + 2, end));
+        at = end;
+      }
+      final size = packets.fold(0, (total, packet) => total + packet.length);
+      if (largestFile >= size) continue;
+      final now = (await file.lastModified()).millisecondsSinceEpoch ~/ 1000;
+      final wal = Wal(
+          timerStart: 0,
+          codec: codec,
+          seconds: 0,
+          status: WalStatus.miss,
+          storage: WalStorage.sdcard,
+          storageTotalBytes: size,
+          device: device);
+      final adopted = StorageSpoolFile._(await _fileFor(owner, wal), wal, owner, _fromStart, now);
+      final spool = await StoragePacketSpool.open(adopted.file, bytes: size);
+      try {
+        for (final packet in packets) {
+          spool.addPacket([0, 0, 0, 0, ...packet]);
+        }
+        spool.finish();
+      } finally {
+        await spool.close();
+      }
+      await adopted._writeRecord();
+      await file.delete();
+    }
+  }
+
+  /// Received audio belongs to the account, so it goes when the account does. A spool
+  /// without an owner may be theirs and goes too.
   static Future<void> purge(Set<String> owners) async {
     if (owners.isEmpty) return;
+    for (final file in await _earlier()) {
+      await file.delete();
+    }
     for (final spool in await _all()) {
       if (owners.contains(spool.owner)) await spool.delete();
     }
@@ -93,18 +175,46 @@ class StorageSpoolFile {
   }
 }
 
+/// The first block of a continued read is not the one the last read stopped in.
+class StorageResumeMismatch implements Exception {}
+
 /// Disk-backed FIFO for a BLE producer that cannot be paused. A paused
 /// broadcast subscription would queue notifications in Dart while the WAL
 /// writer waits for disk admission or an index commit.
+///
+/// The pendant stores audio in blocks of [blockBytes] (MAX_WRITE_SIZE in its
+/// transport.c): whole frames, then the length byte of the frame that did not fit
+/// and padding. It sends a file as a stream of bytes cut at the packet size of the
+/// link, so on a link with small packets a frame can span two of them. Blocks are
+/// put together again before anything is read from them.
 class StoragePacketSpool {
-  StoragePacketSpool._(this._writer, this._reader, this._cursor, this._capacity);
+  StoragePacketSpool._(this._writer, this._reader, this._cursor, this._capacity, this._resume);
 
-  static Future<StoragePacketSpool> open(File file,
-      {required int offset, required int skipFrames, required int capacity}) async {
+  static const blockBytes = 440;
+
+  /// The file the pendant records to can have grown since it was listed.
+  static const _growth = 64 * 1024;
+
+  /// Disk space one read of [bytes] needs.
+  static int spaceFor(int bytes) => bytes + _growth + 2 * ((bytes + _growth) ~/ blockBytes + 2);
+
+  /// Takes the space on disk before the read starts, because the pendant deletes the
+  /// file however much of it could be kept here. Throws when there is not enough.
+  static Future<StoragePacketSpool> open(File file, {required int bytes, StorageDownloadPosition? resume}) async {
+    final capacity = spaceFor(bytes);
+    await file.parent.create(recursive: true);
     final writer = await file.open(mode: FileMode.write);
     try {
+      // Zeros end the records, so what was never written reads as nothing.
+      final zeros = Uint8List(64 * 1024);
+      for (var left = capacity; left > 0; left -= zeros.length) {
+        await writer.writeFrom(zeros, 0, left < zeros.length ? left : zeros.length);
+      }
+      await writer.flush();
+      await writer.setPosition(0);
       final reader = await file.open();
-      return StoragePacketSpool._(writer, reader, (readPosition: 0, offset: offset, skipFrames: skipFrames), capacity);
+      final cursor = (readPosition: 0, offset: resume?.offset ?? 0, skipFrames: resume?.skipFrames ?? 0);
+      return StoragePacketSpool._(writer, reader, cursor, capacity, resume);
     } catch (_) {
       await writer.close();
       rethrow;
@@ -136,7 +246,7 @@ class StoragePacketSpool {
         offset += length;
         readPosition += 2 + length;
       }
-      return (spool: StoragePacketSpool._(null, reader, cursor, 0), savedFrames: savedFrames, frames: frames);
+      return (spool: StoragePacketSpool._(null, reader, cursor, 0, null), savedFrames: savedFrames, frames: frames);
     } catch (_) {
       await reader.close();
       rethrow;
@@ -154,6 +264,9 @@ class StoragePacketSpool {
   int get offset => _cursor.offset;
   int get skipFrames => _cursor.skipFrames;
   final int _capacity;
+  StorageDownloadPosition? _resume;
+  final _block = Uint8List(blockBytes);
+  int _blockFill = 0;
   int _stagedBytes = 0;
   int _chunkBytes = 0;
 
@@ -173,18 +286,38 @@ class StoragePacketSpool {
     }
   }
 
+  /// Stages the payload of one packet and returns the frames it completed.
   int addPacket(List<int> packet) {
     _observePacket(packet.length);
-    final length = packet.length - 4;
-    final recordBytes = 2 + length;
+    var frames = 0;
+    for (var at = 4; at < packet.length;) {
+      final count = math.min(blockBytes - _blockFill, packet.length - at);
+      _block.setRange(_blockFill, _blockFill + count, packet, at);
+      at += count;
+      _blockFill += count;
+      if (_blockFill == blockBytes) frames += _stageBlock();
+    }
+    return frames;
+  }
+
+  /// The file ended: stages a last block that is not full.
+  int finish() => _blockFill == 0 ? 0 : _stageBlock();
+
+  int _stageBlock() {
+    final block = Uint8List.sublistView(_block, 0, _blockFill);
+    var frames = _frames(block, 0).length;
+    if (_resume case final resume?) {
+      if (digestPacket(block) != resume.packetDigest) throw StorageResumeMismatch();
+      frames -= resume.skipFrames;
+      _resume = null;
+    }
+    final recordBytes = 2 + _blockFill;
     if (_stagedBytes + recordBytes > _capacity) throw StateError('Storage spool capacity exhausted');
     _stagedBytes += recordBytes;
-    final writer = _writer!
-      ..writeByteSync(length >> 8)
-      ..writeByteSync(length & 0xff);
-    // omi-perf-allow: sync-file-io -- One BLE packet per write. Async writes would queue packets in memory.
-    writer.writeFromSync(packet, 4);
-    return _frames(packet, 4).length;
+    // omi-perf-allow: sync-file-io -- One block per write. Async writes would queue packets in memory.
+    _writer!.writeFromSync([_blockFill >> 8, _blockFill & 0xff, ...block]);
+    _blockFill = 0;
+    return frames;
   }
 
   void _observePacket(int length) {

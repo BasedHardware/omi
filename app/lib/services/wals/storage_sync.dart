@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
-import 'package:path_provider/path_provider.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/utils/debug_log_manager.dart';
@@ -201,11 +201,34 @@ class StorageSyncImpl implements StorageSync {
 
   /// Discover files on device via BLE. Must be called BEFORE syncAll() to populate _wals.
   /// Sends STOP command and subscribes to data characteristic — never call during an active sync.
-  Future<void> refreshWalsFromDevice() async {
+  Future<void> refreshWalsFromDevice() => _inTurn(_refreshWalsFromDevice);
+
+  /// Lists and deletes of this pendant run one after the other. Each uses file numbers
+  /// that the one before may have changed.
+  Future<T> _inTurn<T>(Future<T> Function() operation) {
+    final turn = _lastTurn.then((_) => operation());
+    _lastTurn = turn.then((_) {}, onError: (Object _) {});
+    return turn;
+  }
+
+  Future<void> _lastTurn = Future.value();
+
+  /// A transfer has the device to itself: it starts after every list and delete asked
+  /// for before it, and none starts until it is over.
+  bool _transferring = false;
+
+  Future<void> _takeDevice() async {
+    for (Future<void>? turn; !identical(turn, _lastTurn);) {
+      await (turn = _lastTurn);
+    }
+    _transferring = true;
+  }
+
+  Future<void> _refreshWalsFromDevice() async {
     final device = _device;
     if (device == null) return;
     final attachment = _attachmentGeneration;
-    if (_isSyncing) {
+    if (_transferring) {
       Logger.debug('StorageSync.refreshWalsFromDevice: skipping — sync in progress');
       return;
     }
@@ -219,6 +242,7 @@ class StorageSyncImpl implements StorageSync {
       Logger.debug('StorageSync.refreshWalsFromDevice: status=$status');
       if (status == null || status.fileCount == 0) {
         _wals = [];
+        if (status != null) await _recoverEarlierSpool(connection, largestFile: 0);
         return;
       }
 
@@ -283,7 +307,10 @@ class StorageSyncImpl implements StorageSync {
       wals.sort((a, b) => a.timerStart.compareTo(b.timerStart));
 
       _wals = wals;
-      _listed = (connection: connection, epoch: epoch, files: files);
+      _listed = (connection: connection, epoch: epoch, files: files, complete: files.length == status.fileCount);
+      if (_listed!.complete) {
+        await _recoverEarlierSpool(connection, largestFile: files.map((file) => file.sizeBytes).reduce(math.max));
+      }
       Logger.debug('StorageSync.refreshWalsFromDevice: Found ${wals.length} files to sync');
     } catch (e) {
       Logger.debug('StorageSync: Error refreshing wals from device: $e');
@@ -291,7 +318,9 @@ class StorageSyncImpl implements StorageSync {
   }
 
   @override
-  Future deleteWal(Wal wal) async {
+  Future deleteWal(Wal wal) => _inTurn(() => _deleteWal(wal));
+
+  Future<void> _deleteWal(Wal wal) async {
     if (wal.storage != WalStorage.sdcard || !_wals.any((w) => w.id == wal.id)) return;
     if (_device != null && wal.device != _device!.id) {
       // Not this device's recording (e.g. left by a device this phone no
@@ -330,7 +359,9 @@ class StorageSyncImpl implements StorageSync {
   }
 
   @override
-  Future<void> deleteAllSyncedWals() async {
+  Future<void> deleteAllSyncedWals() => _inTurn(_deleteAllSyncedWals);
+
+  Future<void> _deleteAllSyncedWals() async {
     // Stale previous-device rows get the same drop-only handling as the
     // single-row path: sending their fileNums would delete the current
     // pendant's files at those indexes (#14688). Only the status this clear
@@ -350,7 +381,9 @@ class StorageSyncImpl implements StorageSync {
   }
 
   @override
-  Future<void> deleteAllPendingWals() async {
+  Future<void> deleteAllPendingWals() => _inTurn(_deleteAllPendingWals);
+
+  Future<void> _deleteAllPendingWals() async {
     // Stale previous-device rows never reach the device delete (see
     // deleteAllSyncedWals); they drop locally like the single-row path.
     final stale = _previousDeviceWalIds(WalStatus.miss);
@@ -390,8 +423,9 @@ class StorageSyncImpl implements StorageSync {
   }
 
   /// The pendant's files as it last listed them, and the link it did so on. A
-  /// file number means nothing once a file is deleted or the pendant restarts.
-  ({DeviceConnection connection, int? epoch, List<StorageFileInfo> files})? _listed;
+  /// file number means nothing once a file is deleted or the pendant restarts. One
+  /// answer holds about 50 files; the list is complete if there are no more.
+  ({DeviceConnection connection, int? epoch, List<StorageFileInfo> files, bool complete})? _listed;
 
   static int? _epochOf(DeviceConnection connection) {
     try {
@@ -411,9 +445,10 @@ class StorageSyncImpl implements StorageSync {
     try {
       final files = await connection.listStorageFiles();
       // A LIST without an answer also comes back empty.
-      if (files.isEmpty && (await connection.getStorageFileStats())?.fileCount != 0) return false;
+      final count = (await connection.getStorageFileStats())?.fileCount;
+      if (files.isEmpty && count != 0) return false;
       if (epoch != _epochOf(connection)) return false;
-      _listed = (connection: connection, epoch: epoch, files: files);
+      _listed = (connection: connection, epoch: epoch, files: files, complete: files.length == count);
       for (final wal in _wals) {
         final numbers = _numbersOf(wal);
         if (numbers.length == 1) wal.fileNum = numbers.single;
@@ -444,7 +479,7 @@ class StorageSyncImpl implements StorageSync {
   Future<({Set<String> attempted, Set<String> confirmed})> _deleteWalsOnDevice(List<Wal> wals) async {
     final attempted = <String>{}, confirmed = <String>{};
     final outcome = (attempted: attempted, confirmed: confirmed);
-    if (wals.isEmpty || _device == null || _isSyncing) return outcome;
+    if (wals.isEmpty || _device == null || _transferring) return outcome;
     final connection = _testConnection ?? await ServiceManager.instance().device.ensureConnection(_device!.id);
     if (connection == null) {
       Logger.debug('StorageSync._deleteWalsOnDevice: no connection, skipping firmware delete');
@@ -490,12 +525,30 @@ class StorageSyncImpl implements StorageSync {
 
   Future<void> _finishEarlierSpools() async {
     try {
-      // Earlier versions kept one spool here, without a record of what it held.
-      final file = File('${(await getTemporaryDirectory()).path}/littlefs_download.spool');
-      if (await file.exists()) await file.delete();
+      await StorageSpoolFile.keepEarlier();
       final localSync = _localSync;
       if (localSync == null) return;
       if (localSync is LocalWalSyncImpl) await localSync.walReady;
+      await _saveLeftSpools(localSync, localSync.sessionGeneration);
+    } catch (e) {
+      Logger.debug('StorageSync: could not save an earlier transfer yet: $e');
+    }
+  }
+
+  /// The pendant is here and listed: saves what waits on this phone without it, and
+  /// a spool of the app version before if the pendant no longer has that recording.
+  /// A phone that has room again saves here even when the pendant has nothing to send.
+  Future<void> _recoverEarlierSpool(DeviceConnection connection, {required int largestFile}) async {
+    final localSync = _localSync, device = _device;
+    if (localSync == null || device == null) return;
+    try {
+      if (localSync is LocalWalSyncImpl) await localSync.walReady;
+      await start();
+      final prefs = SharedPreferencesUtil();
+      if (prefs.isOnlyOwnerHere(device.id)) {
+        await StorageSpoolFile.adoptEarlier(
+            owner: prefs.uid, device: device.id, codec: await connection.getAudioCodec(), largestFile: largestFile);
+      }
       await _saveLeftSpools(localSync, localSync.sessionGeneration);
     } catch (e) {
       Logger.debug('StorageSync: could not save an earlier transfer yet: $e');
@@ -569,23 +622,17 @@ class StorageSyncImpl implements StorageSync {
     // Use already-populated _wals from getMissingWals() called earlier by WalSyncs.
     // Do NOT call getMissingWals() here — it creates a BLE subscription on the same
     // characteristic used for data transfer, causing subscription conflicts.
-    var wals = _wals.where((w) => w.status == WalStatus.miss && w.storage == WalStorage.sdcard).toList();
-    wals.sort((a, b) => a.timerStart.compareTo(b.timerStart));
-
-    Logger.debug('StorageSync.syncAll: ${wals.length} files to sync');
-
-    if (wals.isEmpty) {
-      return null;
-    }
-
     _resetSyncState();
     _isSyncing = true;
-
-    DebugLogManager.logInfo('StorageSync: Starting sync of ${wals.length} files');
 
     var resp = SyncLocalFilesResponse(newConversationIds: [], updatedConversationIds: []);
 
     try {
+      await _takeDevice();
+      final wals = _wals.where((w) => w.status == WalStatus.miss && w.storage == WalStorage.sdcard).toList();
+      wals.sort((a, b) => a.timerStart.compareTo(b.timerStart));
+      if (wals.isEmpty) return null;
+      DebugLogManager.logInfo('StorageSync: Starting sync of ${wals.length} files');
       for (int i = 0; i < wals.length; i++) {
         if (_isCancelled) break;
 
@@ -605,7 +652,7 @@ class StorageSyncImpl implements StorageSync {
           Logger.debug('StorageSync: File ${wal.fileNum} incomplete, stopping download phase');
           listener.onWalUpdated();
           if (_isCancelled) break;
-          throw Exception('Device transfer incomplete; recording kept on device');
+          throw Exception('Device transfer incomplete');
         }
 
         wal.status = WalStatus.synced;
@@ -619,7 +666,7 @@ class StorageSyncImpl implements StorageSync {
       DebugLogManager.logError(e, null, 'StorageSync failed', {'device': _device?.id});
       if (!_isCancelled) rethrow;
     } finally {
-      _isSyncing = false;
+      _isSyncing = _transferring = false;
     }
 
     if (!_isCancelled) progress?.onWalSyncedProgress(1.0, speedKBps: _currentSpeedKBps);
@@ -644,8 +691,10 @@ class StorageSyncImpl implements StorageSync {
       if (before == null || !sameSource() || !await _listFiles(connection!)) return;
       final numbers = _numbersOf(wal);
       if (numbers.isNotEmpty) {
-        // Undated files can look alike. Never guess which one was read.
-        if (before.files.where((file) => _isFileOf(wal, file)).length > 1 || !sameSource()) return;
+        // A date names one file. Files without one all read as 0: never guess which one
+        // was read, nor delete while a list could hide another.
+        final named = wal.timerStart > 0 || (before.complete && _listed!.complete);
+        if (!named || before.files.where((file) => _isFileOf(wal, file)).length > 1 || !sameSource()) return;
         final deleted = await connection.deleteStorageFile(numbers.single);
         Logger.debug('StorageSync: Delete file ${numbers.single} result: $deleted');
         _listed = null;
@@ -680,11 +729,12 @@ class StorageSyncImpl implements StorageSync {
 
     try {
       progress?.onWalSyncedProgress(0.0);
+      await _takeDevice();
       final complete = await _syncSingleFile(wal, progress: progress);
       if (complete != true) {
         // Same as an interrupted syncAll: keep the file on the device and the
         // recording pending, but tell the caller nothing was transferred.
-        throw Exception('Device transfer incomplete; recording kept on device');
+        throw Exception('Device transfer incomplete');
       }
       wal.status = WalStatus.synced;
       await _clearTransferredFile(wal);
@@ -696,7 +746,7 @@ class StorageSyncImpl implements StorageSync {
       wal.isSyncing = false;
       wal.syncStartedAt = null;
       wal.deviceDownloadFraction = null;
-      _isSyncing = false;
+      _isSyncing = _transferring = false;
       listener.onWalUpdated();
     }
 
@@ -757,7 +807,9 @@ class StorageSyncImpl implements StorageSync {
     final owner = SharedPreferencesUtil().uid;
     final checkpoint = useDeviceTime ? await StorageDownloadCheckpoint.forWal(wal) : null;
     if (checkpoint != null) await _recoverCursor(checkpoint, localSync, admittedGeneration);
-    final resume = await StorageDownloadCheckpoint.read(checkpoint, wal.storageTotalBytes);
+    var resume = await StorageDownloadCheckpoint.read(checkpoint, wal.storageTotalBytes);
+    // An earlier app version could stop inside a block, where frames cannot be told apart.
+    if (resume != null && resume.offset % StoragePacketSpool.blockBytes != 0) resume = null;
     wal.storageOffset = resume?.offset ?? 0;
     if (!await _listFiles(connection)) throw Exception('Device file list unavailable; recording kept on device');
     if (_isCancelled || attachment != _attachmentGeneration) return false;
@@ -765,18 +817,19 @@ class StorageSyncImpl implements StorageSync {
     if (numbers.isEmpty) return null;
     wal.fileNum = numbers.first;
 
-    // In the worst case a packet carries one payload byte and needs two spool
-    // header bytes. The cap is enforced before any part of a packet is written.
-    final capacity = 3 * (wal.storageTotalBytes - wal.storageOffset);
-    final release = await localSync.reserveStorageSpool(capacity, admittedGeneration: admittedGeneration);
+    final bytes = wal.storageTotalBytes - wal.storageOffset;
+    var release =
+        await localSync.reserveStorageSpool(StoragePacketSpool.spaceFor(bytes), admittedGeneration: admittedGeneration);
     if (release == null) throw StateError('Storage admission refused for LittleFS packet spool');
 
     StorageSpoolFile? spoolFile;
     StoragePacketSpool? spool;
     try {
       spoolFile = await StorageSpoolFile.create(wal, owner: owner, resume: resume, nowSeconds: nowSeconds);
-      spool = await StoragePacketSpool.open(spoolFile.file,
-          offset: wal.storageOffset, skipFrames: resume?.skipFrames ?? 0, capacity: capacity);
+      spool = await StoragePacketSpool.open(spoolFile.file, bytes: bytes, resume: resume);
+      // The space is taken on the disk itself now.
+      release();
+      release = null;
       if (_isCancelled || attachment != _attachmentGeneration || localSync.sessionGeneration != admittedGeneration) {
         return false;
       }
@@ -812,7 +865,7 @@ class StorageSyncImpl implements StorageSync {
         } on FileSystemException catch (e) {
           Logger.debug('StorageSync: could not delete packet spool: $e');
         } finally {
-          release();
+          release?.call();
         }
       }
     }
@@ -908,7 +961,10 @@ class StorageSyncImpl implements StorageSync {
 
         // Single byte = status/end signal (matching existing sdcard_wal_sync pattern)
         if (value.length == 1) {
-          if (value[0] == 100 && !end.isCompleted) end.complete();
+          if (value[0] == 100 && !end.isCompleted) {
+            if (staging) receivedFrames += spool.finish();
+            end.complete();
+          }
           if (completer.isCompleted) return;
           Logger.debug(
             'StorageSync: Status byte: ${value[0]} for file ${wal.fileNum} offset=$offset frames=$receivedFrames',
@@ -953,19 +1009,16 @@ class StorageSyncImpl implements StorageSync {
           hasError = true;
         } else {
           try {
-            final atResumeBoundary = resume != null && offset == resume.offset;
-            if (atResumeBoundary && StoragePacketSpool.digestPacket(value.sublist(4)) != resume.packetDigest) {
-              // The identity or BLE packetization changed. Retry from zero.
-              resumeMismatch = true;
-              hasError = true;
-              staging = false;
-            } else {
-              parsedFrames = spool.addPacket(value);
-              if (atResumeBoundary) parsedFrames -= resume.skipFrames;
-              packetAudioBytes = value.length - 4;
-              offset += packetAudioBytes;
-              receivedFrames += parsedFrames;
-            }
+            parsedFrames = spool.addPacket(value);
+            packetAudioBytes = value.length - 4;
+            offset += packetAudioBytes;
+            if (offset >= wal.storageTotalBytes) parsedFrames += spool.finish();
+            receivedFrames += parsedFrames;
+          } on StorageResumeMismatch {
+            // Not the file the checkpoint is from. Retry from zero.
+            resumeMismatch = true;
+            hasError = true;
+            staging = false;
           } catch (e) {
             Logger.debug('StorageSync: could not stage storage packet: $e');
             hasError = true;

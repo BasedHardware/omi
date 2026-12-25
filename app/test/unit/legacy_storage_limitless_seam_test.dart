@@ -741,12 +741,13 @@ void main() {
     expect(actual.takeBytes(), encodeWalFrames(referenceFrames));
   }
 
-  test('StorageSync startup removes stale spool audio before any BLE read', () async {
+  test('StorageSync startup keeps the spool an earlier app version left behind', () async {
     final stale = File('${tempDir.path}/littlefs_download.spool');
     await stale.writeAsBytes([1, 2, 3], flush: true);
-    final sync = StorageSyncImpl(_Listener());
-    await sync.start();
-    expect(await stale.exists(), isFalse);
+    await StorageSyncImpl(_Listener()).start();
+    expect(await stale.exists(), isFalse, reason: 'the system empties this folder');
+    final kept = await tempDir.list(recursive: true).where((entry) => entry.path.endsWith('.earlier')).single as File;
+    expect(await kept.readAsBytes(), [1, 2, 3]);
   });
 
   test('StorageSync refuses the read when temporary disk admission is denied', () async {
@@ -763,12 +764,16 @@ void main() {
 
   test('StorageSync spool refuses an excess packet before writing any of its bytes', () async {
     final file = File('${tempDir.path}/spool');
-    const capacity = 440 + 2;
-    final spool = await StoragePacketSpool.open(file, offset: 0, skipFrames: 0, capacity: capacity);
+    final space = StoragePacketSpool.spaceFor(440);
+    final spool = await StoragePacketSpool.open(file, bytes: 440);
     addTearDown(spool.close);
-    spool.addPacket(packetAt(0));
-    expect(() => spool.addPacket(packetAt(1)), throwsStateError);
-    expect(await file.length(), capacity);
+    expect(await file.length(), space, reason: 'the space is taken before the pendant is asked for a byte');
+    expect(() {
+      for (var i = 0;; i++) {
+        spool.addPacket(packetAt(i & 0xff));
+      }
+    }, throwsStateError);
+    expect(await file.length(), space);
   });
 
   for (final minutes in [2, 5]) {
@@ -791,11 +796,9 @@ void main() {
       }
       expect(card.deletes, isEmpty, reason: 'the entire backlog arrived while registration was stalled');
       final spool = (await spools()).singleWhere((entry) => entry.path.endsWith('.spool')) as File;
-      expect(
-        await spool.length(),
-        inInclusiveRange(packetCount * 442, local.spoolReservation),
-        reason: 'the disk reservation covers the entire backlog while registration is stalled',
-      );
+      expect(await spool.length(), StoragePacketSpool.spaceFor(packetCount * 440),
+          reason: 'the space on disk covers the entire backlog while registration is stalled');
+      expect(local.spoolReservation, 0, reason: 'space already taken is not counted twice');
       gate.complete();
       await transfer;
 

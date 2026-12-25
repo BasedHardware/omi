@@ -16,6 +16,32 @@ class Recording {
   final int start;
   final int packets, sample;
   int get size => packets * 440;
+
+  /// The file as `write_to_storage` in transport.c packs it: 440-byte blocks of whole
+  /// frames, each after its length. The length of the frame that did not fit follows
+  /// the last one, and what the buffer held before stays behind it.
+  late final Uint8List bytes = () {
+    const maxWriteSize = 440;
+    final file = BytesBuilder(), block = Uint8List(maxWriteSize);
+    final frame = [0xb8, ...List.filled(38, sample)];
+    final packetSize = frame.length + 1;
+    var offset = 0;
+    while (file.length < size) {
+      block[offset] = frame.length;
+      if (offset + packetSize > maxWriteSize - 1) {
+        file.add([...block]);
+        block[0] = frame.length;
+        offset = 0;
+      }
+      block.setAll(offset + 1, frame);
+      offset += packetSize;
+      if (offset == maxWriteSize - 1) {
+        file.add([...block]);
+        offset = 0;
+      }
+    }
+    return file.takeBytes();
+  }();
 }
 
 /// The storage thread of firmware 3.0.17-3.0.19 (lib/core/storage.c at those
@@ -26,12 +52,19 @@ class Recording {
 /// that leaves the list alone and is followed by the end byte 100. Deleting a
 /// file that is already gone works.
 class MultiFilePendant {
-  MultiFilePendant(this.files, {this.recording});
+  MultiFilePendant(this.files, {this.recording, this.chunk = 440});
+
+  /// Audio bytes in one packet: `get_ble_chunk_size` in storage.c takes the smaller of
+  /// 440 and what the link carries (MTU - 7), so 440 needs an MTU of 447.
+  int chunk;
 
   List<Recording> files;
 
   /// The file it records to while no phone is connected.
   final Recording? recording;
+
+  /// Files one LIST answer holds: 50, or fewer on a link with small packets.
+  int listLimit = 50;
 
   Duration ownDeleteTime = Duration.zero;
   Duration deleteTime = Duration.zero;
@@ -73,7 +106,7 @@ class MultiFilePendant {
         if (data[1] >= _list.length) return _notify([5]);
         _reading = _list[data[1]];
         _readBy = link;
-        _next = ByteData.sublistView(Uint8List.fromList(data), 2).getUint32(0) ~/ 440;
+        _next = ByteData.sublistView(Uint8List.fromList(data), 2).getUint32(0);
         _notify([0]);
       case 0x12:
         if (_list.isNotEmpty && data[1] >= _list.length) return _notify([5]);
@@ -97,8 +130,9 @@ class MultiFilePendant {
         lists++;
         _list = [...files];
         at?.call('list');
-        final reply = ByteData(1 + 8 * _list.length)..setUint8(0, _list.length);
-        for (final (i, file) in _list.indexed) {
+        final shown = _list.take(listLimit).toList();
+        final reply = ByteData(1 + 8 * shown.length)..setUint8(0, shown.length);
+        for (final (i, file) in shown.indexed) {
           reply
             ..setUint32(1 + 8 * i, file.start)
             ..setUint32(5 + 8 * i, file.size);
@@ -136,14 +170,9 @@ class MultiFilePendant {
 
   Future<void> _send(Recording file) async {
     final start = ByteData(4)..setUint32(0, file.start);
-    // Ten 39-byte frames; the pendant never uses the last byte of a packet.
-    final packet = [
-      ...start.buffer.asUint8List(),
-      for (var frame = 0; frame < 10; frame++) ...[39, 0xb8, ...List.filled(38, file.sample)],
-      ...List.filled(40, 0),
-    ];
-    while (_next < file.packets) {
-      if (_next % 50 == 0 || _next == file.packets - 1) {
+    while (_next < file.size) {
+      final last = file.size - _next <= chunk;
+      if (_next ~/ 440 % 50 == 0 && _next % 440 < chunk || last) {
         at?.call('packet');
         await Future<void>.delayed(Duration.zero);
       }
@@ -153,8 +182,9 @@ class MultiFilePendant {
         _reading = null;
         return;
       }
-      _notify(packet);
-      _next++;
+      final end = math.min(_next + chunk, file.size);
+      _notify([...start.buffer.asUint8List(), ...file.bytes.sublist(_next, end)]);
+      _next = end;
     }
     // The last packet arrives. An app that dies before that loses it, whatever it does.
     await Future<void>.delayed(Duration.zero);

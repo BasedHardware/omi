@@ -31,13 +31,17 @@ after `ensureStorageAdmission`. None of them uploads, polls or deletes on its ow
 | Native recordings (`native_recording_intake.dart`) | `audio_omibatch*` files written by iOS/Android native code | see below | see below |
 
 LittleFS multi-file sync uses a temporary packet spool while its durable WAL writer runs. It
-reserves the maximum remaining spool bytes through the same disk-admission gate before requesting
-BLE data, enforces that limit per packet, and releases the reservation after cleanup. This firmware
+reserves the maximum remaining spool bytes through the same disk-admission gate, and writes the spool at
+full size before requesting BLE data, so a full disk cannot interrupt a read. A link with a small MTU
+cuts the pendant's 440-byte blocks into several packets; the spool puts them back together. This firmware
 deletes a file by itself once it has sent all of it, so the spool can be the only copy: one left by a
 killed app or a full disk stays, named for its account, and is saved before the next read. Account
 deletion removes it. Spool bytes confer no custody or permission to delete the pendant copy.
-File numbers shift after every delete, so a DELETE follows a fresh LIST and names a saved file by its
-start and size; a file that is missing or not unique there is left alone. An owner-scoped pending cursor records the expected chunk
+A spool from an app version that kept it in the temporary folder is moved, and published only when one
+account used the pendant here and the pendant lists no file that large.
+Lists, reads and deletes take turns. File numbers shift after every delete, so a DELETE follows a fresh
+LIST and names a saved file by its start and size; a file that is missing there, not unique, or undated in
+a list that did not show every file, is left alone. An owner-scoped pending cursor records the expected chunk
 before index registration. After a restart, the cursor can advance only when the durable index
 and the matching file digest prove the chunk was registered.
 

@@ -742,6 +742,15 @@ class SharedPreferencesUtil {
     return _pairedHistoryUids.any((other) => _pairedHistory(other).contains(key)) ? false : null;
   }
 
+  /// Whether the account signed in now is the only one that ever connected [id] on this phone.
+  bool isOnlyOwnerHere(String id) {
+    final key = id.toUpperCase();
+    final mine = _pairedReceipt(id, uid);
+    return _pairedHistory(uid).contains(key) &&
+        _storedStrings(pairedDeviceReceiptsKey).every((r) => r == mine || !r.startsWith(_digest(key))) &&
+        _pairedHistoryUids.every((other) => other == uid || !_pairedHistory(other).contains(key));
+  }
+
   Iterable<String> get _pairedHistoryUids => (_preferences?.getKeys() ?? const <String>{})
       .where((key) => key.startsWith(_pairedHistoryPrefix))
       .map((key) => key.substring(_pairedHistoryPrefix.length));
