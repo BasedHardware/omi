@@ -1926,6 +1926,9 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
+  /// A deleted conversation can still be restored, or its delete is on its way to the server.
+  bool get hasPendingDeletes => _pendingDeletes.isNotEmpty || _serverDeleteTail != null;
+
   /// Whether [conversationId] was deleted in the UI and can still be restored.
   bool isDeletePending(String conversationId) => _pendingDeletes.containsKey(conversationId);
 

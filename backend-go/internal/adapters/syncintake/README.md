@@ -151,6 +151,11 @@ the second transcriber on every worker and apid. The independent document
 `rollout_cohorts/phone-upload-retry` defaults closed. Require schema_version
 1, environment prod, open true, percent 0 for QA, qa_owner_sha256 set to one
 QA UID digest and chunks_per_minute between 1 and 128 per apid process.
+Before open is set to true, the database login of apid needs UPDATE on
+these `session_chunks` columns: `route`, `object_uri`, `object_generation`,
+`attempts`, `authorized_at`, `staging_purge_at` and
+`staging_purge_if_refused_at`. `deploy/apid/sql/apid-upload-grants.sql` does
+not grant them. Without them the database refuses every repair.
 Account for all replicas before increasing the stable owner percentage.
 Set open false to stop repairs. Keep readers upgraded while accepted work
 drains. Leave the global ramp and intake control unchanged.

@@ -151,6 +151,8 @@ worker:
   projectionOutbox: null
   packingSampleRate: null
   capDispatchCohort: null
+  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
+  cloudAdmissionGateEnabled: true
   # The depth-only roll preserves each GPU Deployment's existing bindings,
   # including keys absent from its pod template.
   preserveLiveEnv:
