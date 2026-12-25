@@ -17935,7 +17935,7 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String leadAgentNeedsSetup(String name) {
-    return '$name hasn\'t set up voice yet. Copy this prompt and paste it to $name so it can answer your pendant button.';
+    return '$name ఇంకా వాయిస్ సెటప్ చేసుకోలేదు. ఈ ప్రాంప్ట్‌ను కాపీ చేసి $nameకి పేస్ట్ చేయండి, తద్వారా అది మీ పెండెంట్ బటన్‌కు స్పందించగలదు.';
   }
 
   @override
@@ -17969,127 +17969,128 @@ class AppLocalizationsTe extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+  String get personaSourcesTitle => 'మీ పర్సోనా ప్రైవేట్ డేటాను వాడనివ్వాలా?';
 
   @override
-  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+  String get personaSourcesPublishTitle => 'మీ పర్సోనాను పబ్లిక్ చేయాలా?';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '“$name” is public. People who chat with it can learn from anything it uses.';
+    return '“$name” పబ్లిక్‌గా ఉంది. దీనితో చాట్ చేసేవారు, ఇది ఉపయోగించే దాని నుంచి తెలుసుకోవచ్చు.';
   }
 
   @override
-  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+  String get personaSourcesNow => 'ప్రస్తుతానికి దానిలో మీ ప్రైవేట్ జ్ఞాపకాలు మరియు ఇటీవలి సంభాషణలు ఉండవచ్చు.';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+    return '“$name” పబ్లిక్ అయ్యాక, దీనితో చాట్ చేసేవారు ఇది ఉపయోగించే దాని నుంచి తెలుసుకోవచ్చు. అది ఏమి ఉండాలో ఎంచుకోండి.';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'Use Public Data Only';
+  String get personaSourcesPublicOnly => 'పబ్లిక్ డేటా మాత్రమే వాడు';
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+      'పబ్లిక్‌గా సెట్ చేసిన జ్ఞాపకాలు మరియు మీ కనెక్ట్ చేసిన X పోస్ట్‌లు మాత్రమే. దానికి తగ్గట్టు Omi మీ పర్సోనా మరియు దాని వివరణను తిరిగి రాస్తుంది.';
 
   @override
-  String get personaSourcesAllow => 'Allow Private Data';
+  String get personaSourcesAllow => 'ప్రైవేట్ డేటాను అనుమతించు';
 
   @override
   String get personaSourcesAllowDetail =>
-      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+      'మీ ప్రైవేట్ జ్ఞాపకాలు మరియు ఇటీవలి సంభాషణలు కూడా. వాటిలో ఏముందో ఇతరులు తెలుసుకోవచ్చు.';
 
   @override
   String get personaSourcesLater =>
-      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+      'మీరు ఎంచుకునే వరకు ఏమీ మారదు. సెట్టింగ్‌ల్లో, డేటా మరియు గోప్యత కింద మీరు దీనికి సమాధానం ఇవ్వవచ్చు లేదా మార్చవచ్చు.';
 
   @override
-  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+  String get personaSourcesChangeLater => 'తర్వాత మీరు సెట్టింగ్‌ల్లో, డేటా మరియు గోప్యత కింద దీన్ని మార్చుకోవచ్చు.';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+  String get personaSourcesSavedPublicOnly => 'సేవ్ అయింది. Omi మీ పర్సోనాను తిరిగి రాస్తోంది.';
 
   @override
-  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+  String get personaSourcesSavedAllowed => 'సేవ్ అయింది. మీ పర్సోనా ప్రైవేట్ డేటాను వాడగలదు.';
 
   @override
-  String get personaSourcesSetting => 'Public Persona';
+  String get personaSourcesSetting => 'పబ్లిక్ పర్సోనా';
 
   @override
-  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+  String get personaSourcesSettingDetail => 'మీ పర్సోనా నుంచి ప్రజలు ఏం తెలుసుకోగలరు';
 
   @override
-  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+  String get personaSourcesStatePublicOnly => 'పబ్లిక్ జ్ఞాపకాలు మరియు X పోస్ట్‌లను మాత్రమే వాడుతుంది';
 
   @override
-  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+  String get personaSourcesStateAllowed => 'ప్రైవేట్ జ్ఞాపకాలు మరియు సంభాషణలను వాడగలదు';
 
   @override
-  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+  String get personaSourcesStateUnanswered => 'ఇంకా ఎంచుకోలేదు. ఇటీవలి సంభాషణలను వాడగలదు';
 
   @override
-  String get pendantButtonTitle => 'Pendant Button';
+  String get pendantButtonTitle => 'పెండెంట్ బటన్';
 
   @override
-  String get pendantButtonOmi => 'Omi (Default)';
+  String get pendantButtonOmi => 'Omi (డిఫాల్ట్)';
 
   @override
-  String get pendantButtonOmiDetail => 'Answers your pendant button';
+  String get pendantButtonOmiDetail => 'మీ పెండెంట్ బటన్‌కు స్పందిస్తుంది';
 
   @override
-  String get pendantButtonLiveWebhook => 'Live · Webhook';
+  String get pendantButtonLiveWebhook => 'లైవ్ · Webhook';
 
   @override
-  String get pendantButtonLiveListening => 'Live · Listening';
+  String get pendantButtonLiveListening => 'లైవ్ · వింటోంది';
 
   @override
-  String get pendantButtonQueuing => 'Ready · Queuing offline';
+  String get pendantButtonQueuing => 'సిద్ధం · ఆఫ్‌లైన్‌లో క్యూ అవుతోంది';
 
   @override
-  String get pendantButtonNeedsSetup => 'Needs voice setup';
+  String get pendantButtonNeedsSetup => 'వాయిస్ సెటప్ అవసరం';
 
   @override
-  String get pendantButtonSetUpAgent => 'Set up an agent for voice…';
+  String get pendantButtonSetUpAgent => 'వాయిస్ కోసం ఒక ఏజెంట్‌ను సెటప్ చేయండి…';
 
   @override
-  String get pendantButtonSetUpHint => 'Tap an agent in this list to connect it or copy its voice setup prompt.';
+  String get pendantButtonSetUpHint =>
+      'కనెక్ట్ చేయడానికి లేదా దాని వాయిస్ సెటప్ ప్రాంప్ట్‌ను కాపీ చేయడానికి, ఈ జాబితాలోని ఒక ఏజెంట్‌ను నొక్కండి.';
 
   @override
-  String get pendantButtonSendTest => 'Send Test';
+  String get pendantButtonSendTest => 'పరీక్ష పంపండి';
 
   @override
-  String get pendantButtonTestDelivered => 'Delivered';
+  String get pendantButtonTestDelivered => 'డెలివర్ అయింది';
 
   @override
   String pendantButtonTestDeliveredIn(int latencyMs) {
-    return 'Delivered in $latencyMs ms';
+    return '$latencyMs మి.సె.లో డెలివర్ అయింది';
   }
 
   @override
-  String get pendantButtonTestNotConfigured => 'Voice inbox not configured yet';
+  String get pendantButtonTestNotConfigured => 'వాయిస్ ఇన్‌బాక్స్ ఇంకా కాన్ఫిగర్ చేయబడలేదు';
 
   @override
-  String get pendantButtonTestNotListening => 'Agent not listening right now';
+  String get pendantButtonTestNotListening => 'ఏజెంట్ ప్రస్తుతం వినడం లేదు';
 
   @override
-  String get pendantButtonTestWakeUnavailable => 'Wake service unavailable — try again';
+  String get pendantButtonTestWakeUnavailable => 'వేక్ సర్వీస్ అందుబాటులో లేదు — మళ్లీ ప్రయత్నించండి';
 
   @override
-  String get pendantButtonTestTimeout => 'Timed out waiting for webhook';
+  String get pendantButtonTestTimeout => 'Webhook కోసం వేచి ఉండగా గడువు ముగిసింది';
 
   @override
-  String get pendantButtonTestUrlRejected => 'Webhook URL rejected';
+  String get pendantButtonTestUrlRejected => 'Webhook URL తిరస్కరించబడింది';
 
   @override
   String pendantButtonTestStatus(String code) {
-    return 'Webhook returned $code';
+    return 'Webhook $code అని తిరిగి ఇచ్చింది';
   }
 
   @override
-  String get pendantButtonTestRateLimited => 'Too many tests. Wait a minute and try again.';
+  String get pendantButtonTestRateLimited => 'పరీక్షలు చాలా ఎక్కువ అయ్యాయి. ఒక నిమిషం ఆగి మళ్లీ ప్రయత్నించండి.';
 
   @override
-  String get pendantButtonTestFailed => 'Couldn\'t send the test. Try again.';
+  String get pendantButtonTestFailed => 'పరీక్షను పంపడం సాధ్యం కాలేదు. మళ్లీ ప్రయత్నించండి.';
 }

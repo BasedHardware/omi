@@ -17903,7 +17903,7 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String leadAgentNeedsSetup(String name) {
-    return '$name hasn\'t set up voice yet. Copy this prompt and paste it to $name so it can answer your pendant button.';
+    return '$name ще не налаштував голос. Скопіюйте цей промпт і вставте його в чат із $name, щоб він міг відповідати на кнопку вашого кулона.';
   }
 
   @override
@@ -17937,127 +17937,129 @@ class AppLocalizationsUk extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+  String get personaSourcesTitle => 'Дозволити вашій персоні використовувати приватні дані?';
 
   @override
-  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+  String get personaSourcesPublishTitle => 'Зробити вашу персону загальнодоступною?';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '“$name” is public. People who chat with it can learn from anything it uses.';
+    return '«$name» — загальнодоступна. Ті, хто спілкується з нею, можуть дізнатися з усього, що вона використовує.';
   }
 
   @override
-  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+  String get personaSourcesNow => 'Зараз це може включати ваші приватні спогади та нещодавні розмови.';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+    return 'Щойно «$name» стане загальнодоступною, ті, хто спілкується з нею, зможуть дізнатися з усього, що вона використовує. Виберіть, що саме це буде.';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'Use Public Data Only';
+  String get personaSourcesPublicOnly => 'Використовувати лише загальнодоступні дані';
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+      'Лише спогади, позначені як загальнодоступні, та ваші підключені публікації в X. Omi перепише вашу персону та її опис відповідно до цього.';
 
   @override
-  String get personaSourcesAllow => 'Allow Private Data';
+  String get personaSourcesAllow => 'Дозволити приватні дані';
 
   @override
   String get personaSourcesAllowDetail =>
-      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+      'Також ваші приватні спогади та нещодавні розмови. Інші люди можуть дізнатися, що в них міститься.';
 
   @override
   String get personaSourcesLater =>
-      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+      'Поки ви не зробите вибір, нічого не зміниться. Ви можете відповісти або змінити це в Налаштуваннях, у розділі «Дані та приватність».';
 
   @override
-  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+  String get personaSourcesChangeLater =>
+      'Ви можете змінити це пізніше в Налаштуваннях, у розділі «Дані та приватність».';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+  String get personaSourcesSavedPublicOnly => 'Збережено. Omi переписує вашу персону.';
 
   @override
-  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+  String get personaSourcesSavedAllowed => 'Збережено. Ваша персона може використовувати приватні дані.';
 
   @override
-  String get personaSourcesSetting => 'Public Persona';
+  String get personaSourcesSetting => 'Загальнодоступна персона';
 
   @override
-  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+  String get personaSourcesSettingDetail => 'Що люди можуть дізнатися з вашої персони';
 
   @override
-  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+  String get personaSourcesStatePublicOnly => 'Використовує лише загальнодоступні спогади та публікації в X';
 
   @override
-  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+  String get personaSourcesStateAllowed => 'Може використовувати приватні спогади та розмови';
 
   @override
-  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+  String get personaSourcesStateUnanswered => 'Ще не вибрано. Може використовувати нещодавні розмови';
 
   @override
-  String get pendantButtonTitle => 'Pendant Button';
+  String get pendantButtonTitle => 'Кнопка на кулоні';
 
   @override
-  String get pendantButtonOmi => 'Omi (Default)';
+  String get pendantButtonOmi => 'Omi (за замовчуванням)';
 
   @override
-  String get pendantButtonOmiDetail => 'Answers your pendant button';
+  String get pendantButtonOmiDetail => 'Відповідає на кнопку вашого кулона';
 
   @override
-  String get pendantButtonLiveWebhook => 'Live · Webhook';
+  String get pendantButtonLiveWebhook => 'Активний · Webhook';
 
   @override
-  String get pendantButtonLiveListening => 'Live · Listening';
+  String get pendantButtonLiveListening => 'Активний · слухає';
 
   @override
-  String get pendantButtonQueuing => 'Ready · Queuing offline';
+  String get pendantButtonQueuing => 'Готовий · офлайн-черга';
 
   @override
-  String get pendantButtonNeedsSetup => 'Needs voice setup';
+  String get pendantButtonNeedsSetup => 'Потрібне налаштування голосу';
 
   @override
-  String get pendantButtonSetUpAgent => 'Set up an agent for voice…';
+  String get pendantButtonSetUpAgent => 'Налаштуйте агента для голосу…';
 
   @override
-  String get pendantButtonSetUpHint => 'Tap an agent in this list to connect it or copy its voice setup prompt.';
+  String get pendantButtonSetUpHint =>
+      'Торкніться агента в цьому списку, щоб підключити його або скопіювати його промпт налаштування голосу.';
 
   @override
-  String get pendantButtonSendTest => 'Send Test';
+  String get pendantButtonSendTest => 'Надіслати тест';
 
   @override
-  String get pendantButtonTestDelivered => 'Delivered';
+  String get pendantButtonTestDelivered => 'Доставлено';
 
   @override
   String pendantButtonTestDeliveredIn(int latencyMs) {
-    return 'Delivered in $latencyMs ms';
+    return 'Доставлено за $latencyMs мс';
   }
 
   @override
-  String get pendantButtonTestNotConfigured => 'Voice inbox not configured yet';
+  String get pendantButtonTestNotConfigured => 'Голосову скриньку ще не налаштовано';
 
   @override
-  String get pendantButtonTestNotListening => 'Agent not listening right now';
+  String get pendantButtonTestNotListening => 'Агент зараз не слухає';
 
   @override
-  String get pendantButtonTestWakeUnavailable => 'Wake service unavailable — try again';
+  String get pendantButtonTestWakeUnavailable => 'Служба пробудження недоступна — спробуйте ще раз';
 
   @override
-  String get pendantButtonTestTimeout => 'Timed out waiting for webhook';
+  String get pendantButtonTestTimeout => 'Час очікування Webhook вичерпано';
 
   @override
-  String get pendantButtonTestUrlRejected => 'Webhook URL rejected';
+  String get pendantButtonTestUrlRejected => 'Webhook URL відхилено';
 
   @override
   String pendantButtonTestStatus(String code) {
-    return 'Webhook returned $code';
+    return 'Webhook повернув $code';
   }
 
   @override
-  String get pendantButtonTestRateLimited => 'Too many tests. Wait a minute and try again.';
+  String get pendantButtonTestRateLimited => 'Занадто багато тестів. Зачекайте хвилину та спробуйте ще раз.';
 
   @override
-  String get pendantButtonTestFailed => 'Couldn\'t send the test. Try again.';
+  String get pendantButtonTestFailed => 'Не вдалося надіслати тест. Спробуйте ще раз.';
 }

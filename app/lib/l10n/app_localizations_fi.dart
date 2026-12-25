@@ -17879,7 +17879,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String leadAgentNeedsSetup(String name) {
-    return '$name hasn\'t set up voice yet. Copy this prompt and paste it to $name so it can answer your pendant button.';
+    return '$name ei ole vielä määrittänyt ääntä. Kopioi tämä kehote ja liitä se agentille $name, jotta se voi vastata riipuksen painallukseen.';
   }
 
   @override
@@ -17913,127 +17913,129 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+  String get personaSourcesTitle => 'Anna personasi käyttää yksityisiä tietoja?';
 
   @override
-  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+  String get personaSourcesPublishTitle => 'Muuta personasi julkiseksi?';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '“$name” is public. People who chat with it can learn from anything it uses.';
+    return '”$name” on julkinen. Sen kanssa keskustelevat voivat oppia kaikesta, mitä se käyttää.';
   }
 
   @override
-  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+  String get personaSourcesNow =>
+      'Tällä hetkellä siihen voi kuulua yksityisiä muistojasi ja viimeaikaisia keskustelujasi.';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+    return 'Kun ”$name” on julkinen, sen kanssa keskustelevat voivat oppia kaikesta, mitä se käyttää. Valitse, mitä siihen kuuluu.';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'Use Public Data Only';
+  String get personaSourcesPublicOnly => 'Käytä vain julkisia tietoja';
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+      'Vain julkisiksi merkityt muistot ja yhdistetyt X-julkaisusi. Omi kirjoittaa personasi ja sen kuvauksen sen mukaisesti uudelleen.';
 
   @override
-  String get personaSourcesAllow => 'Allow Private Data';
+  String get personaSourcesAllow => 'Salli yksityiset tiedot';
 
   @override
   String get personaSourcesAllowDetail =>
-      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+      'Myös yksityiset muistosi ja viimeaikaiset keskustelusi. Muut voivat saada tietää, mitä ne sisältävät.';
 
   @override
   String get personaSourcesLater =>
-      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+      'Mikään ei muutu, ennen kuin valitset. Voit vastata tai muuttaa tätä asetuksissa kohdassa Tiedot ja yksityisyys.';
 
   @override
-  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+  String get personaSourcesChangeLater => 'Voit muuttaa tätä myöhemmin asetuksissa kohdassa Tiedot ja yksityisyys.';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+  String get personaSourcesSavedPublicOnly => 'Tallennettu. Omi kirjoittaa personasi uudelleen.';
 
   @override
-  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+  String get personaSourcesSavedAllowed => 'Tallennettu. Personasi voi käyttää yksityisiä tietoja.';
 
   @override
-  String get personaSourcesSetting => 'Public Persona';
+  String get personaSourcesSetting => 'Julkinen persona';
 
   @override
-  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+  String get personaSourcesSettingDetail => 'Mitä ihmiset voivat oppia personastasi';
 
   @override
-  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+  String get personaSourcesStatePublicOnly => 'Käyttää vain julkisia muistoja ja X-julkaisuja';
 
   @override
-  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+  String get personaSourcesStateAllowed => 'Voi käyttää yksityisiä muistoja ja keskusteluja';
 
   @override
-  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+  String get personaSourcesStateUnanswered => 'Ei vielä valittu. Voi käyttää viimeaikaisia keskusteluja';
 
   @override
-  String get pendantButtonTitle => 'Pendant Button';
+  String get pendantButtonTitle => 'Riipuksen painike';
 
   @override
-  String get pendantButtonOmi => 'Omi (Default)';
+  String get pendantButtonOmi => 'Omi (oletus)';
 
   @override
-  String get pendantButtonOmiDetail => 'Answers your pendant button';
+  String get pendantButtonOmiDetail => 'Vastaa riipuksen painallukseen';
 
   @override
   String get pendantButtonLiveWebhook => 'Live · Webhook';
 
   @override
-  String get pendantButtonLiveListening => 'Live · Listening';
+  String get pendantButtonLiveListening => 'Live · Kuuntelee';
 
   @override
-  String get pendantButtonQueuing => 'Ready · Queuing offline';
+  String get pendantButtonQueuing => 'Valmis · Jonossa ilman yhteyttä';
 
   @override
-  String get pendantButtonNeedsSetup => 'Needs voice setup';
+  String get pendantButtonNeedsSetup => 'Ääniasetus puuttuu';
 
   @override
-  String get pendantButtonSetUpAgent => 'Set up an agent for voice…';
+  String get pendantButtonSetUpAgent => 'Määritä agentti ääntä varten…';
 
   @override
-  String get pendantButtonSetUpHint => 'Tap an agent in this list to connect it or copy its voice setup prompt.';
+  String get pendantButtonSetUpHint =>
+      'Napauta agenttia tässä luettelossa yhdistääksesi sen tai kopioidaksesi sen ääniasetuksen kehotteen.';
 
   @override
-  String get pendantButtonSendTest => 'Send Test';
+  String get pendantButtonSendTest => 'Lähetä testi';
 
   @override
-  String get pendantButtonTestDelivered => 'Delivered';
+  String get pendantButtonTestDelivered => 'Toimitettu';
 
   @override
   String pendantButtonTestDeliveredIn(int latencyMs) {
-    return 'Delivered in $latencyMs ms';
+    return 'Toimitettu $latencyMs ms aikana';
   }
 
   @override
-  String get pendantButtonTestNotConfigured => 'Voice inbox not configured yet';
+  String get pendantButtonTestNotConfigured => 'Äänipostilaatikkoa ei ole vielä määritetty';
 
   @override
-  String get pendantButtonTestNotListening => 'Agent not listening right now';
+  String get pendantButtonTestNotListening => 'Agentti ei kuuntele juuri nyt';
 
   @override
-  String get pendantButtonTestWakeUnavailable => 'Wake service unavailable — try again';
+  String get pendantButtonTestWakeUnavailable => 'Herätyspalvelu ei ole käytettävissä — yritä uudelleen';
 
   @override
-  String get pendantButtonTestTimeout => 'Timed out waiting for webhook';
+  String get pendantButtonTestTimeout => 'Aikakatkaisu webhookia odotettaessa';
 
   @override
-  String get pendantButtonTestUrlRejected => 'Webhook URL rejected';
+  String get pendantButtonTestUrlRejected => 'Webhook-URL hylättiin';
 
   @override
   String pendantButtonTestStatus(String code) {
-    return 'Webhook returned $code';
+    return 'Webhook palautti $code';
   }
 
   @override
-  String get pendantButtonTestRateLimited => 'Too many tests. Wait a minute and try again.';
+  String get pendantButtonTestRateLimited => 'Liian monta testausta. Odota minuutti ja yritä uudelleen.';
 
   @override
-  String get pendantButtonTestFailed => 'Couldn\'t send the test. Try again.';
+  String get pendantButtonTestFailed => 'Testin lähettäminen epäonnistui. Yritä uudelleen.';
 }
