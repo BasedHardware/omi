@@ -17,7 +17,7 @@ RETIRED = {"chat", "recaps", "my-apps", "persona"}
 SOURCE_SUFFIXES = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"}
 SKIP = {"node_modules", ".next", ".git", "dist", ".moonshine"}
 # Approved shrinking debt: only raw headers, never getIdToken/Firestore.
-HEADER_BASELINE = {"web/admin/app/(protected)/dashboard/chat-lab/page.tsx": 4}
+HEADER_BASELINE = {}
 # Server-to-server credentials, inspected on origin/main. No directory-wide lib exemption.
 SERVER_HEADERS = {
     "lib/grafana-embed.ts",

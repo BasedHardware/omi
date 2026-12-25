@@ -6,8 +6,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from check_web_contracts import HEADER_BASELINE, ROOT, check_source, scan
+
+# The real baseline is empty now; these fixtures bring their own entry.
+BASELINE_PATH = "web/admin/app/(protected)/dashboard/example/page.tsx"
+with_baseline = patch.dict(HEADER_BASELINE, {BASELINE_PATH: 4})
 
 # Verbatim excerpts. Verification is explicit so shallow CI needs no network/history fetch.
 HISTORICAL = [
@@ -111,8 +116,9 @@ class WebContractsTests(unittest.TestCase):
             "C", self.rules("web/admin/lib/new-helper.ts", "{Authorization: key}")
         )
 
+    @with_baseline
     def test_header_baseline_must_match_and_shrink(self):
-        path = next(iter(HEADER_BASELINE))
+        path = BASELINE_PATH
         for count in (0, 3, 4, 5):
             self.assertEqual(
                 count != 4, "C" in self.rules(path, "{Authorization: token};" * count)
@@ -190,6 +196,7 @@ class WebContractsTests(unittest.TestCase):
                     self.rules(path, snippet),
                 )
 
+    @with_baseline
     def test_scan_empty_retired_directory_and_missing_baseline(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
