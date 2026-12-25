@@ -9,6 +9,7 @@ from typing import Any
 import database.conversations as conversations_db
 import database.redis_db as redis_db
 from database import conversation_tombstones
+from utils.conversations import history_gate
 from utils.speakers.display import DisplayParticipants, display_participants
 
 _TRANSCRIPT_TRUNCATION_MARKER = '[... transcript truncated at segment boundaries ...]'

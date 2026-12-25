@@ -1615,9 +1615,11 @@ def get_conversations(
             raise HTTPException(status_code=400, detail="Invalid category. Please provide a valid category.")
 
         budget = external_lists.developer_conversation_offset_budget(request, response, offset, auth)
+        history = history_gate.HistoryGate(uid)
         cached = (
             external_lists.cached_external_list(request, response, auth, locals())
-            if not home_transcription_presentation_gate_enabled()
+            # A page with hidden notes is never stored, so upgrading shows them on the next request.
+            if not home_transcription_presentation_gate_enabled() and history.cutoff() is None
             else None
         )
         if cached is not None:
@@ -1685,7 +1687,7 @@ def get_conversations(
             storage_rows = page.get('storage_rows')
             if isinstance(storage_rows, int) and not isinstance(storage_rows, bool):
                 offset_advance = storage_rows - (1 if over else 0)
-            conversations = history_gate.apply(uid, conversations[:limit])
+            conversations = history.rows(conversations[:limit])
         if budget is not None:
             finish_list_budget(response, budget)
             has_more = has_more or budget.truncated

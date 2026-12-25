@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional
 
 import database.conversations as conversations_db
 from database.firestore_read_metrics import FirestoreReadSite
+from utils.conversations import history_gate
 from utils.model_text import DisplayClock, format_instant, format_span
 from utils.speakers.display import display_participants
 

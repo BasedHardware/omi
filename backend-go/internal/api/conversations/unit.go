@@ -16,6 +16,9 @@ var (
 	ErrMissing = errors.New("conversation not found")
 	// ErrLocked reports a row behind the stored entitlement.
 	ErrLocked = errors.New("conversation locked")
+	// ErrHistory reports a row a free account can no longer open because of its age. Clients
+	// read it as ErrLocked; the header says which of the two it is.
+	ErrHistory = errors.New("conversation outside the free history")
 	// ErrUnsupported reports a projection unavailable in the draft.
 	ErrUnsupported = errors.New("conversation projection unavailable")
 	// ErrPendingAudio marks a failed lookup of the synthetic processing row.
@@ -222,6 +225,11 @@ func responseError(err error) error {
 		return &apix.Error{Status: 404, Reason: missing, Detail: "Conversation not found"}
 	case errors.Is(err, ErrLocked):
 		return &apix.Error{Status: 402, Reason: locked, Detail: "A paid plan is required to access this conversation."}
+	case errors.Is(err, ErrHistory):
+		return &apix.Error{
+			Status: 402, Reason: locked, Detail: "A paid plan is required to access this conversation.",
+			Header: map[string]string{"X-Omi-Lock-Reason": "history"},
+		}
 	case errors.Is(err, ErrScanBudget):
 		return &apix.Error{Status: 503, Reason: scanBudget, Detail: "Filtered conversation count exceeds scan budget"}
 	case errors.Is(err, ErrPendingAudio):

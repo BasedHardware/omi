@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional
 
 import database.conversations as conversations_db
 from database.transcript_search import InvalidTranscriptCursor, read_transcript_search_page
-from utils.conversations import transcribing_hold
+from utils.conversations import history_gate, transcribing_hold
 from utils.conversations.mcp_transcript_search import build_transcript_match_snippets
 from utils.conversations.search import conversation_matches_date_range
 from utils.mcp_dates import local_date_window, localize_timestamps

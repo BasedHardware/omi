@@ -101,6 +101,15 @@ def test_continuation_keeps_exact_subsecond_date_bounds(data):
     assert '48 dollars' in second and not second.startswith('Error:')
 
 
+def test_a_moving_read_floor_limits_the_page_without_breaking_its_cursor(data):
+    page = store.read_transcript_search_page('u1', 'invoice', not_before=NOW - timedelta(days=1), budget=budget())
+    assert [entry.conversation['id'] for entry in page.rows] == ['c000', 'c001']
+    later = store.read_transcript_search_page(
+        'u1', 'invoice', cursor=page.rows[0].cursor, not_before=NOW - timedelta(days=2), budget=budget()
+    )
+    assert [entry.conversation['id'] for entry in later.rows] == ['c001', 'c002']
+
+
 @pytest.mark.parametrize('change', ['owner', 'query', 'dates', 'signature'])
 def test_cursor_rejects_scope_changes_before_reading(data, change):
     _, query = data

@@ -108,6 +108,7 @@ _stubs = [
     'firebase_admin.auth',
     'google.cloud.firestore',
     'google.cloud.firestore_v1',
+    'google.cloud.firestore_v1.base_query',
     'google.cloud.firestore_v1.FieldFilter',
     'google',
     'google.cloud',

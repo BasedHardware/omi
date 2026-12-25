@@ -18,6 +18,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/convstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/convwire"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/detailread"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/historygate"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/homeproject"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/rowfacts"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/rowprep"
@@ -76,10 +77,11 @@ func (s *Store) detailBody(ctx context.Context, call apix.Call, q conversations.
 		}
 	}
 	query := readmodel.DetailQuery{ID: q.ID, Source: q.Source, IncludeDiscarded: q.IncludeDiscarded, StatusPoll: q.StatusPoll}
+	history := s.freeHistory(ctx, call)
 	var row readmodel.Row
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		var err error
-		row, err = s.detailRow(ctx, tx, owner, query)
+		row, err = s.detailRow(ctx, tx, owner, query, history)
 		return err
 	})
 	if err != nil {
@@ -88,9 +90,25 @@ func (s *Store) detailBody(ctx context.Context, call apix.Call, q conversations.
 	return convwire.Encode(readmodel.Served(row))
 }
 
+// freeHistory is the free-history rule for this owner, or nil when it hides nothing.
+func (s *Store) freeHistory(ctx context.Context, call apix.Call) *historygate.Settings {
+	if s.list.cfg.FreeHistory == nil {
+		return nil
+	}
+	payload, on := s.list.cfg.FreeHistory(ctx, call)
+	if !on {
+		return nil
+	}
+	settings, ok := historygate.ParseSettings(payload)
+	if !ok {
+		return nil
+	}
+	return &settings
+}
+
 // detailRow is the read and projection inside one snapshot. Python's detail path has no read
 // budget, so its budget cannot run out and rowfacts and voicefacts get none.
-func (s *Store) detailRow(ctx context.Context, tx docstore.TenantReadTx, owner string, q readmodel.DetailQuery) (readmodel.Row, error) {
+func (s *Store) detailRow(ctx context.Context, tx docstore.TenantReadTx, owner string, q readmodel.DetailQuery, history *historygate.Settings) (readmodel.Row, error) {
 	l := s.list
 	now := l.clk.Now()
 	b := &readmodel.Budget{MaxDocuments: math.MaxInt}
@@ -106,6 +124,13 @@ func (s *Store) detailRow(ctx context.Context, tx docstore.TenantReadTx, owner s
 	stored, err := detailread.Resolve(sub, owner, q, now, blobAbsent)
 	if err != nil {
 		return nil, sub.lockAnswer(err)
+	}
+	if history != nil && historygate.Old(*history, stored.Fields, now) {
+		var user map[string]any
+		// A failed read of the account shows the conversation, as Python does.
+		if _, err := tx.Get(nil, &user); err == nil && historygate.Applies(*history, user, now) {
+			return nil, conversations.ErrHistory
+		}
 	}
 	t := storedcodec.Transcript(s.codec, owner, stored.Fields, s.parts(ctx, tx, stored.ID, b, new(error)))
 	if t.Outcome == "unavailable" {
