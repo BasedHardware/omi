@@ -2882,7 +2882,8 @@ actor RewindDatabase {
 
     return try dbQueue.read { db in
       try Screenshot
-        .filter(Column("skippedForBattery") == true)
+        // A literal, so SQLite can match the partial index idx_screenshots_battery_skipped.
+        .filter(sql: "skippedForBattery = 1")
         .order(Column("timestamp").asc)
         .limit(limit)
         .fetchAll(db)

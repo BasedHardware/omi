@@ -14,6 +14,9 @@ enum RewindHotPathSchema {
       try scopeScreenshotFTSUpdateTrigger(db)
       try RewindFTSDefinition.actionItems.installUpdateTrigger(in: db)
     }
+    migrator.registerMigration("indexHistoryReads") { db in
+      try installHistoryReadIndexes(db)
+    }
   }
 
   /// The delivery sweep runs once a minute. Two of every three frames never get OCR and so stay
@@ -46,6 +49,18 @@ enum RewindHotPathSchema {
             INSERT INTO screenshots_fts(rowid, ocrText, windowTitle, appName)
             VALUES (new.id, new.ocrText, new.windowTitle, new.appName);
         END;
+        """)
+  }
+
+  /// Battery catch-up looks for a handful of flagged frames, and the flag is stored after each
+  /// row's OCR layout and vector. The conversation list reads the newest page of a table whose rows
+  /// carry the full summary; `discarded` lets the list's count stay inside the index.
+  static func installHistoryReadIndexes(_ db: Database) throws {
+    try db.execute(
+      sql: """
+        CREATE INDEX idx_screenshots_battery_skipped ON screenshots(timestamp)
+        WHERE skippedForBattery = 1;
+        CREATE INDEX idx_sessions_newest ON transcription_sessions(backendSynced, deleted, startedAt, discarded);
         """)
   }
 }
