@@ -5102,6 +5102,7 @@ _add(
 
 
 _add(DriverEntry('database.v3_home_stalls.blocked_builders'))
+_add(DriverEntry('database.v3_home_stalls.set_aside_builders'))
 _add(DriverEntry('database.v3_home_stalls.pending_edge', base={'uid': UID}, domains={'newest': [False, True]}))
 _add(DriverEntry('database.v3_home_stalls.recent_cards', base={'uid': UID, 'cutoff': FROZEN_NOW}))
 

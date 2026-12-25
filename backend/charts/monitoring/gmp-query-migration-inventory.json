@@ -3284,7 +3284,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "(sum((last_over_time(omi_v3_home_stalled_people{state=\"new\"}[4h]) and ignoring(state,reason,scope) (last_over_time(omi_v3_home_stalls_observed_at_seconds{scope=\"all\"}[4h]) == scalar(max(last_over_time(omi_v3_home_stalls_observed_at_seconds{scope=\"all\"}[4h])) > time() - 14400)))) and (count((last_over_time(omi_v3_home_stalled_people{state=\"new\"}[4h]) and ignoring(state,reason,scope) (last_over_time(omi_v3_home_stalls_observed_at_seconds{scope=\"all\"}[4h]) == scalar(max(last_over_time(omi_v3_home_stalls_observed_at_seconds{scope=\"all\"}[4h])) > time() - 14400)))) == 4)) or vector(1)",
+      "expression": "(sum((last_over_time(omi_v3_home_stalled_people{state=\"new\"}[4h]) and (max_over_time(timestamp(omi_v3_home_stalled_people{state=\"new\"})[4h:1m]) >= ignoring(state,reason,scope) group_left() (last_over_time(omi_v3_home_stalls_observed_at_seconds{scope=\"all\"}[4h]) == scalar(max(last_over_time(omi_v3_home_stalls_observed_at_seconds{scope=\"all\"}[4h])) > time() - 14400))))) and (count((last_over_time(omi_v3_home_stalled_people{state=\"new\"}[4h]) and (max_over_time(timestamp(omi_v3_home_stalled_people{state=\"new\"})[4h:1m]) >= ignoring(state,reason,scope) group_left() (last_over_time(omi_v3_home_stalls_observed_at_seconds{scope=\"all\"}[4h]) == scalar(max(last_over_time(omi_v3_home_stalls_observed_at_seconds{scope=\"all\"}[4h])) > time() - 14400))))) == 4)) or vector(1)",
       "file": "alerts/v3-home-stalls.json",
       "issues": [],
       "metrics": [

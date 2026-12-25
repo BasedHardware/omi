@@ -2212,6 +2212,7 @@ FIELD_INDEX_REQUIREMENTS: tuple[FieldIndexRequirement, ...] = MESSAGING_FIELD_RE
         'record_pushd_tokens_held',
         ('ASCENDING',),
     ),
+    FieldIndexRequirement('v3_home_set_aside', 'conversation_v3_leases', 'v3_size_quarantine', ('ASCENDING',)),
     FieldIndexRequirement('v3_home_stall_builders', 'conversation_v3_leases', 'v3_blocked_reason', ('ASCENDING',)),
     FieldIndexRequirement('conversations_v3_pending_sweep', 'conversations', 'v3_pending', ('ASCENDING',)),
     FieldIndexRequirement('conversations_v3_processing_sweep', 'conversations', 'v3_process_pending', ('ASCENDING',)),

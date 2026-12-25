@@ -30,11 +30,13 @@ def evidence(monkeypatch):
     census.PEOPLE.clear()
     census.OBSERVED.clear()
     rows = SimpleNamespace(
+        aside=[],
         builders=[lease('first', 'document_too_large')],
         oldest=CUTOFF,
         latest=NOW - timedelta(minutes=1),
         cards=[],
     )
+    monkeypatch.setattr(census.store, 'set_aside_builders', lambda client: rows.aside)
     monkeypatch.setattr(census.store, 'blocked_builders', lambda client: rows.builders)
     monkeypatch.setattr(
         census.store,
@@ -148,3 +150,113 @@ def test_alert_fires_clears_and_detects_blindness(tmp_path):
     path = tmp_path / 'home.yml'
     path.write_text(json.dumps({'tests': [{'interval': '1m', 'input_series': inputs, 'promql_expr_test': checks}]}))
     subprocess.run([promtool, 'test', 'rules', str(path)], check=True, timeout=10)
+
+
+async def test_rule_hidden_card_cannot_clear_a_full_locked_stall(evidence):
+    evidence.builders = [lease('first', 'full_locked_held'), lease('first', 'target_deleted')]
+    card = {
+        'status': 'completed',
+        'discarded': False,
+        'relevance_decision': {'verdict': 'discard', 'decided_by': 'rule', 'reason': 'filler_only'},
+    }
+    evidence.cards = [SimpleNamespace(to_dict=lambda: card)]
+    assert await sample() == {'held': 0, 'new': 1}
+    assert census.PEOPLE.labels('new', 'document_too_large')._value.get() == 1
+    evidence.oldest = census.INCIDENT - census.WINDOW
+    assert await sample() == {'held': 1, 'new': 0}
+    assert census.PEOPLE.labels('held', 'document_too_large')._value.get() == 1
+    card['sync_relevance_user_kept'] = True
+    assert await sample() == {'held': 0, 'new': 0}
+
+
+def test_missing_bucket_on_same_replica_cannot_reuse_previous_zero(tmp_path):
+    promtool = shutil.which('promtool')
+    if not promtool:
+        pytest.skip('promtool required')
+    rule = json.loads((Path(__file__).parents[2] / 'charts/monitoring/alerts/v3-home-stalls.json').read_text())[0]
+    inputs = [{'series': 'omi_v3_home_stalls_observed_at_seconds{scope="all",instance="a"}', 'values': '0 3600 7200'}]
+    for reason in census.REASONS:
+        inputs.append(
+            {
+                'series': f'omi_v3_home_stalled_people{{state="new",reason="{reason}",instance="a"}}',
+                'values': '0 _ 0' if reason == 'document_too_large' else '0 0 0',
+            }
+        )
+    checks = [
+        {'expr': rule['data'][0]['model']['expr'], 'eval_time': at, 'exp_samples': [{'labels': '{}', 'value': value}]}
+        for at, value in [('0h', 0), ('1h', 1), ('2h', 0)]
+    ]
+    path = tmp_path / 'missing.yml'
+    path.write_text(json.dumps({'tests': [{'interval': '1h', 'input_series': inputs, 'promql_expr_test': checks}]}))
+    subprocess.run([promtool, 'test', 'rules', str(path)], check=True, timeout=10)
+
+
+def aside(uid, ids, *, expired=(), pulled=()):
+    stamps = {rid: NOW - timedelta(hours=24 if rid in expired else 1) for rid in ids}
+    return SimpleNamespace(
+        reference=lease(uid, None).reference,
+        read_time=NOW,
+        to_dict=lambda: {
+            'v3_size_quarantine': ids,
+            'v3_size_quarantine_at': stamps,
+            'v3_set_aside_reason': {rid: 'pulled_back' for rid in pulled},
+        },
+    )
+
+
+def recording(rid, days, pending=True):
+    return SimpleNamespace(
+        id=rid,
+        exists=True,
+        read_time=NOW,
+        to_dict=lambda: {
+            'source': 'omi',
+            'recording': True,
+            'v3_pending': pending,
+            'v3_pending_since': NOW - timedelta(days=days),
+        },
+    )
+
+
+def moving_sample():
+    return tuple(metric.labels('all')._value.get() for metric in (census.MOVING, census.RECORDINGS, census.AGE))
+
+
+async def test_moving_home_counts_people_recordings_and_median_pending_age(evidence, monkeypatch):
+    # The second lease's block reason was cleared by a successful commit.
+    first = aside('first', ['a', 'a', 'b', 'c', 'old', 'released'], expired=['old'], pulled=['released'])
+    evidence.aside = [first, first, aside('second', ['d'])]
+    evidence.cards = [SimpleNamespace(to_dict=lambda: {'status': 'completed'})]
+    rows = {
+        'first': [recording('a', 30), recording('b', 20), recording('c', 40, False)],
+        'second': [recording('d', 10)],
+    }
+
+    def read(client, uid, ids):
+        assert set(ids) == {doc.id for doc in rows[uid]}
+        return rows[uid]
+
+    monkeypatch.setattr(census.store, 'held_recordings', read)
+    assert await sample() == {'held': 0, 'new': 0}
+    assert moving_sample() == (2, 3, 20 * 86400)
+    evidence.cards.clear()
+    assert await sample() == {'held': 0, 'new': 1}
+    assert moving_sample() == (0, 0, 0)
+
+
+async def test_set_aside_recovery_and_partial_batch(evidence, monkeypatch):
+    evidence.aside = [aside('first', ['a', 'b'])]
+    evidence.cards = [SimpleNamespace(to_dict=lambda: {'status': 'completed'})]
+    rows = [recording('a', 3), recording('b', 0)]  # b became pending again after this hold
+    monkeypatch.setattr(census.store, 'held_recordings', lambda *args: rows)
+    assert await sample() == {'held': 0, 'new': 0}
+    assert moving_sample() == (1, 1, 3 * 86400)
+    rows.pop()
+    assert await sample(NOW + timedelta(minutes=1)) == {}
+    assert moving_sample() == (1, 1, 3 * 86400)
+    assert census.OBSERVED.labels('all')._value.get() == NOW.timestamp()
+    rows[:] = [recording('a', 3, False), recording('b', 0)]
+    assert await sample() == {'held': 0, 'new': 0}
+    assert moving_sample() == (0, 0, 0)
+    monkeypatch.setattr(census.store, 'MAX_SET_ASIDE_RECORDINGS', 1)
+    assert await sample() == {}

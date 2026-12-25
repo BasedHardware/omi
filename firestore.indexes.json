@@ -6870,6 +6870,29 @@
     },
     {
       "collectionGroup": "conversation_v3_leases",
+      "fieldPath": "v3_size_quarantine",
+      "ttl": false,
+      "indexes": [
+        {
+          "queryScope": "COLLECTION",
+          "order": "ASCENDING"
+        },
+        {
+          "queryScope": "COLLECTION",
+          "order": "DESCENDING"
+        },
+        {
+          "queryScope": "COLLECTION",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "queryScope": "COLLECTION_GROUP",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "conversation_v3_leases",
       "fieldPath": "v3_blocked_reason",
       "ttl": false,
       "indexes": [
