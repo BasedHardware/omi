@@ -22,6 +22,7 @@ class ServiceManager {
   late ISocketService _socket;
   late IWalService _wal;
   static ServiceManager? _instance;
+  static StreamSubscription<void>? _networkChanges;
 
   static ServiceManager _create() {
     ServiceManager sm = ServiceManager();
@@ -61,9 +62,7 @@ class ServiceManager {
 
   IWalService get wal => _wal;
 
-  static StreamSubscription<void>? _networkChanges;
-
-  /// Creates the one manager. Called again after it failed or got stuck, it finishes that same one.
+  /// Safe to call again: after an attempt that failed or got stuck it finishes the same instance.
   static Future<void> init() async {
     _instance ??= ServiceManager._create();
     await ConnectivityService().init(awaitProbe: false);
