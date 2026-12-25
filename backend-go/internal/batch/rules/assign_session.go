@@ -14,6 +14,9 @@ type SessionSpan struct {
 	Start, End float64
 	Scope      string
 	Incoming   AssignmentRow
+	// Rescued words had one more vendor send long after the recording. They may only join a
+	// card the owner already sees.
+	Rescued bool
 }
 
 // sessionSeam absorbs clock rounding where two chunks touch. It only joins

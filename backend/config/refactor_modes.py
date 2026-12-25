@@ -209,6 +209,16 @@ def partial_playback_conflict_skip_enabled() -> bool:
     return default_on('PARTIAL_PLAYBACK_CONFLICT_SKIP_ENABLED')
 
 
+def go_late_notes_rebuild_enabled() -> bool:
+    """Off settles Go's request for new notes after late words without a model call."""
+    return default_on('GO_LATE_NOTES_REBUILD_ENABLED')
+
+
+# Rebuilds of notes that were already finished once, for the whole fleet per UTC day. 0 stops them all.
+# First-time notes neither wait for it nor use it up (utils/enrichment/late_words.py).
+GO_LATE_NOTES_DAILY_LIMIT = 2200
+
+
 def live_audio_hold_enabled() -> bool:
     """Keep live audio in memory and retry while a deletion gate refuses storage.
 

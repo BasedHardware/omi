@@ -114,6 +114,10 @@ func validateManifestFences(ctx context.Context, tx pgx.Tx, uid string, all []se
 		}
 		spans = append(spans, span)
 	}
+	return refuseBlocked(ctx, tx, uid, spans)
+}
+
+func refuseBlocked(ctx context.Context, tx pgx.Tx, uid string, spans []pg.SessionCapture) error {
 	blocked, err := pg.SessionCaptureBlocked(ctx, tx, uid, spans, session.CaptureGap.Seconds())
 	if err != nil || !blocked {
 		return err
