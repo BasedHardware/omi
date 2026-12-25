@@ -48,11 +48,14 @@ func (s *Store) Replaced(ctx context.Context, a queue.Admitting, key session.Ide
 // reopenExpiredSQL starts an expired chunk again as its new upload describes it:
 // that upload's audio, route and metadata, and no trace of the earlier hold.
 // received_at stays, because deletions are compared with when the audio first came.
+// An upload replaces a copy older than a day (replaceCopySQL). One that is still there
+// after two is under a hold, so the new attempt gets its full time.
 const reopenExpiredSQL = `WITH reopened AS (
 	UPDATE session_chunks c SET state='pending',route=$3,object_uri=$4,object_generation=$5,attempts=0,
 		settled_at=NULL,allowance_deadline=NULL,ready_at=statement_timestamp(),
 		metadata=(COALESCE($6::jsonb,'{}'::jsonb)-` + bindingKeys + `)||COALESCE((SELECT jsonb_object_agg(key,value)
 			FROM jsonb_each(c.metadata) WHERE key=ANY(` + bindingKeys + `)),'{}'::jsonb)
+			||CASE WHEN c.object_generation=$5 AND to_timestamp($5::bigint/1000000.0)<statement_timestamp()-interval '2 days' THEN '{"held_copy":true}'::jsonb ELSE '{}'::jsonb END
 	FROM sessions s WHERE c.uid=$1 AND c.chunk_key=$2 AND ` + expiredHold + ` AND ` + reopenScope + `
 		AND NOT COALESCE($6::jsonb ?| ` + serverHeldKeys + `,false)
 	RETURNING c.uid,c.session_id

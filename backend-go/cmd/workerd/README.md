@@ -376,13 +376,15 @@ not prove a transcript reached a conversation.
 proof. Python calls it for an owner whose transcription is covered and signs the allowance decision in
 `X-Omi-Allowance`. With it, `sessionstore.ReleasePaid` releases held and expired chunks up to that
 allowance; without it, workerd reads the plan and releases nothing for an unpaid owner.
-An expired chunk is reopened only while the bucket still has the exact copy its row names. A missing
-copy stays failed, uncharged and counted as `gone` in the log; any other storage error is a 503.
-A copy the bucket's age rule is about to delete counts only under a temporary hold, which that rule skips.
+An expired chunk is reopened only while the bucket still has the exact copy its row names. A copy past the bucket's
+age rule counts only under a temporary hold, which that rule skips. A chunk without such a copy stays failed, uncharged
+and counted as `gone` in the log; any other storage error is a 503.
 Chunks of a sealed epoch come back while Go owns them: one is still unsettled, or Go took every epoch since.
 An expired chunk stays closed when a deleted recording's time meets it, or when the owner's other audio from the same
-source covers more than a tenth of it: it was cut differently and sent again, counted as `sent_again` in the log.
-The look-ups run before the release takes a lock, 512 a call, and `over_limit` counts the chunks left for the next one.
+source covers more than a tenth of it or more than two seconds: it was cut differently and sent again, counted as
+`sent_again` in the log.
+The look-ups run before the release takes a lock, 512 a call, recent copies first. Of the old copies a call considers
+the latest 1,024. `over_limit` counts the chunks left for the next call.
 `POST /internal/batch/session-cover-due` lists the owners to check, under the backend's identity. No index covers
 failed chunks, so a call looks at the next `limit` owners (at most 200) after `after` and answers where to go on in `next`.
 The release answers `{"version":1,"state","chunks","seconds","reopened","over_limit"}`, 410 for an erased owner
