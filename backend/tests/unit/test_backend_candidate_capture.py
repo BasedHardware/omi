@@ -732,10 +732,12 @@ def test_non_desktop_reprocess_replaces_the_conversations_previous_tasks(monkeyp
     )
     monkeypatch.setattr(
         process_conversation.action_items_db,
-        'delete_action_items_for_conversation',
-        lambda uid, conversation_id: deleted.append(conversation_id),
+        'delete_action_items_batch',
+        lambda uid, ids: deleted.append(('rows', ids)),
     )
-    monkeypatch.setattr(process_conversation, 'delete_action_item_vectors_batch', lambda uid, ids: deleted.extend(ids))
+    monkeypatch.setattr(
+        process_conversation, 'delete_action_item_vectors_batch', lambda uid, ids: deleted.append(('vectors', ids))
+    )
     monkeypatch.setattr(process_conversation, 'upsert_action_item_vectors_batch', lambda *a: None)
     monkeypatch.setattr(process_conversation, 'submit_with_context', lambda *a, **kw: None)
     monkeypatch.setattr(process_conversation, 'emit_product_event', lambda **event: None)
@@ -746,7 +748,7 @@ def test_non_desktop_reprocess_replaces_the_conversations_previous_tasks(monkeyp
         _conversation(_action('Send the budget'), source=ConversationSource.phone),
     )
 
-    assert deleted == ['stale-1', 'conversation-1']
+    assert deleted == [('vectors', ['stale-1']), ('rows', ['stale-1'])]
 
 
 def test_off_mode_still_only_proposes_and_never_reaches_a_writer(monkeypatch):
