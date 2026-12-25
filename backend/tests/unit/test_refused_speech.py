@@ -5,6 +5,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 import hashlib
 import inspect
+import json
 import os
 from pathlib import Path
 import struct
@@ -15,14 +16,19 @@ import numpy as np
 import pytest
 
 from config import batch_pipeline_refused_speech as config
+from database.batch_engine_pin import EnginePin
 from database import sync_record_wait_cache
+from database.sync_content_documents import sync_content_document
 from routers import sync as router
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_record_wal_handoff import ROW_PATH, UID, world  # noqa: F401
 from tests.unit.test_record_wal_rollover import (
     CID,
     INTAKE,
     LATEST,
     ORIGIN,
+    OWNER,
+    RECORD,
     UNIT,
     client,  # noqa: F401
     rollover,  # noqa: F401
@@ -41,7 +47,7 @@ def packed(samples):
 def totals():
     return {
         tuple(sample.labels.values()): sample.value
-        for metric in (measure.seconds, measure.files)
+        for metric in (measure.seconds, measure.files, measure.go_seconds, measure.go_files, measure.go_refusals)
         for sample in next(iter(metric.collect())).samples
         if sample.name.endswith('_total') and sample.value
     }
@@ -90,7 +96,7 @@ def refused(rollover, client, monkeypatch):  # noqa: F811
     monkeypatch.setattr(measure, 'offline_pcm_speech_segments', detector)
     monkeypatch.setattr(measure, 'submit_with_context', inline)
 
-    def post(seconds=30.0, sid=ORIGIN, skew=0):
+    def post(seconds=30.0, sid=ORIGIN, skew=0, device='12345678'):
         name, body = f'audio_omi_pcm16_16000_1_fs160_{rollover.start}.bin', packed(voice(seconds, seed=3))
         claims = [dict(name=name, sha256=hashlib.sha256(body).hexdigest())]
         before = deepcopy(rollover.rows)
@@ -103,8 +109,8 @@ def refused(rollover, client, monkeypatch):  # noqa: F811
             headers={
                 **stamp,
                 'X-App-Platform': 'android',
-                'X-Device-Id-Hash': '12345678',
-                'X-Omi-Sync-Capture-Manifest': issue_capture_manifest(UID, 'android_12345678', CID, claims),
+                'X-Device-Id-Hash': device,
+                'X-Omi-Sync-Capture-Manifest': issue_capture_manifest(UID, f'android_{device}', CID, claims),
             },
             files=[('files', (name, body, 'application/octet-stream'))],
         )
@@ -192,7 +198,8 @@ def test_redis_limits_distinct_samples_per_day(monkeypatch):
     pipe.incr.return_value.expire.return_value.execute.side_effect = [(3000, True), (3001, True)]
     assert sync_record_wait_cache.claim_refused_speech_marker('last')
     assert not sync_record_wait_cache.claim_refused_speech_marker('last')
-    assert not sync_record_wait_cache.claim_refused_speech_marker('over')
+    assert sync_record_wait_cache.claim_refused_speech_marker('over') is None
+    client.delete.assert_called_once()  # tomorrow's retry may still be measured
     assert pipe.incr.call_count == 2
     assert config.MAX_DAILY_SAMPLES * config.MAX_DOCUMENT_READS == 60_000
 
@@ -250,6 +257,233 @@ def test_off_busy_or_failing_never_changes_the_answer(refused, monkeypatch, case
     assert not refused.seen
     outcome = {'busy': ('busy',), 'switch': None, 'sample': None}.get(case, ('failed',))
     assert added(before) == ({outcome: 1.0} if outcome else {})
+
+
+@pytest.fixture
+def pinned(refused, monkeypatch, capsys):
+    """The account is pinned to Go, its recording is still Python's, and the account is in the sample."""
+
+    async def pin(*args, **kwargs):
+        return EnginePin('go', 3)
+
+    monkeypatch.setattr(router, 'session_log_configured', lambda: True)
+    monkeypatch.setattr(router.go_session_intake, 'admission_pin', pin)
+    monkeypatch.setattr(router.go_session_intake, 'record_upload_pin', pin)
+    monkeypatch.setattr(router.go_session_intake, 'external_record_enabled', lambda *a, **kw: True)
+    monkeypatch.setattr(router.go_session_intake, 'record_wal_enabled', lambda *a, **kw: False)
+    monkeypatch.setattr(config, 'SAMPLE_PERCENT', 0)
+    monkeypatch.setattr(config, 'GO_ACCOUNT_PERCENT', 100)
+    monkeypatch.setattr(config, 'GO_SAMPLE_PERCENT', 100)
+    monkeypatch.setattr(config, 'GO_ENDS_AT', time() + 86400)
+    monkeypatch.setenv('RECORD_WAL_DEVICE_SHADOW_ENABLED', 'false')
+    refused.accounts = {}
+    monkeypatch.setattr(measure, 'refused_speech_accounts', lambda *found: refused.accounts)
+
+    def lines():
+        found = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith('{')]
+        return [event for event in found if event.get('event', '').startswith('refused_speech')]
+
+    refused.lines = lines
+    return refused
+
+
+def test_a_go_account_is_counted_apart_and_no_file_is_logged(pinned):
+    before = totals()
+    pinned.send()
+    assert pinned.seen == [26.0]
+    assert added(before) == {
+        ('same', 'paid', 'new', 'covered'): 4.0,
+        ('same', 'paid', 'new', 'edge_speech'): 1.5,
+        ('same', 'paid', 'new', 'edge_non_speech'): 8.5,
+        ('same', 'paid', 'new', 'non_speech'): 16.0,
+        ('same', 'measured'): 1.0,
+        ('session_mismatch', 'python'): 1.0,
+    }
+    before = totals()
+    pinned.send()
+    assert added(before) == {('same', 'repeat'): 1.0, ('session_mismatch', 'python'): 1.0}
+    assert not pinned.lines()
+
+
+def test_the_only_log_line_is_totals_over_the_group(pinned):
+    pinned.accounts = dict(accounts=12, audio_seconds=3600.0, largest_share=0.2, speech_share=0.013579, error=0.004)
+    pinned.send()
+    assert pinned.lines() == [
+        dict(
+            event='refused_speech_go_totals',
+            severity='INFO',
+            phone_id='same',
+            accounts=12,
+            audio_seconds=3600.0,
+            largest_share=0.2,
+            speech_share=0.01358,
+            error=0.004,
+        )
+    ]
+
+
+def test_a_go_account_with_a_changed_phone_id_is_measured_against_its_own_recording(pinned):
+    before = totals()
+    pinned.send(device='87654321')
+    counted = added(before)
+    assert counted['changed', 'measured'] == 1.0 and counted['changed', 'paid', 'new', 'covered'] == 4.0
+    assert counted['owner_context_mismatch', 'python'] == 1.0
+
+
+@pytest.mark.parametrize(
+    'path, change, outcome',
+    [
+        (UNIT, dict(state='queued'), 'unclear_unfinished'),
+        (INTAKE, dict(segment_ids=[]), 'unclear_no_units'),
+        (ROW_PATH, dict(external_data=dict(recording_origin_id='other')), 'unclear_restricted'),
+    ],
+)
+def test_a_go_account_counts_why_a_file_was_skipped(pinned, path, change, outcome):
+    pinned.rows[path].update(change)
+    before = totals()
+    pinned.send()
+    assert added(before) == {('same', outcome): 1.0, ('session_mismatch', 'python'): 1.0}
+    assert not pinned.seen and not pinned.lines()
+
+
+@pytest.mark.parametrize('device', ['12345678', '87654321'])
+@pytest.mark.parametrize('go', [None, 'pinned'])
+@pytest.mark.parametrize(
+    'broken',
+    [
+        'go_refused_speech_selected',
+        'refused_speech_selected',
+        'go_account_selected',
+        'refused_speech_dir',
+        'claim_refused_speech_marker',
+        'refused_speech_accounts',
+        'submit_with_context',
+        'counters',
+        'stdout',
+        'logger',
+    ],
+)
+def test_a_failing_count_or_log_line_never_changes_the_answer(refused, request, monkeypatch, broken, go, device):
+    monkeypatch.setenv('RECORD_WAL_DEVICE_SHADOW_ENABLED', 'false')
+    if go:
+        request.getfixturevalue('pinned').accounts = dict(accounts=12)
+    monkeypatch.setenv('RECORD_REFUSED_SPEECH_MEASURE_ENABLED', 'false')
+    answer = refused.send(device=device)
+    monkeypatch.setenv('RECORD_REFUSED_SPEECH_MEASURE_ENABLED', 'true')
+
+    def fail(*args, **kwargs):
+        raise RuntimeError('unavailable')
+
+    broke = MagicMock()
+    broke.labels.side_effect = broke.info.side_effect = broke.stdout.write.side_effect = fail
+    if broken == 'counters':
+        for name in ('files', 'seconds', 'go_files', 'go_seconds', 'go_refusals'):
+            monkeypatch.setattr(measure, name, broke)
+    elif broken in ('stdout', 'logger'):
+        monkeypatch.setattr(measure, 'sys' if broken == 'stdout' else 'logger', broke)
+    else:
+        monkeypatch.setattr(measure, broken, fail)
+    if broken == 'logger':  # both the work and the line that would report its failure
+        monkeypatch.setattr(measure, 'offline_pcm_speech_segments', fail)
+        monkeypatch.setattr(measure, 'refused_speech_accounts', fail)
+    found = refused.send(device=device)
+    assert (found.status_code, found.content) == (answer.status_code, answer.content)
+    same = lambda response: {k: v for k, v in response.headers.items() if k not in ('date', 'x-request-id')}
+    assert same(found) == same(answer)
+
+
+def ledger_path(record):
+    return sync_content_document(StrictFirestore({}), UID, record).path
+
+
+def test_a_neighbor_held_by_go_is_skipped_and_said_so(pinned):
+    neighbor = 'neighbor'
+    record, _ = measure.record_identity(UID, neighbor)
+    pinned.rows[(*ROW_PATH[:-1], neighbor)] = dict(pinned.rows[ROW_PATH], id=neighbor)
+    pinned.rows[ledger_path(record)] = dict(engine='go', kind='native_record')
+    pinned.generation_ids.append(neighbor)
+    before = totals()
+    pinned.send()
+    assert added(before) == {('same', 'unclear_go_held'): 1.0, ('session_mismatch', 'python'): 1.0} and not pinned.seen
+
+
+def test_a_recording_held_by_go_is_counted_but_not_measured(pinned, monkeypatch):
+    pinned.rows[OWNER] = dict(batch_engine='go', batch_engine_epoch=3, go_batch_external=True)
+    pinned.rows[ledger_path(RECORD)] = dict(engine='go', kind='native_record')
+    launch, before = MagicMock(), totals()
+    monkeypatch.setattr(measure, 'launch', launch)
+    response = pinned.send(device='87654321')
+    assert response.json() == dict(code='record_capture_conflict', detail='Retain local audio', retryable=False)
+    launch.assert_not_called()
+    assert added(before) == {('owner_context_mismatch', 'go'): 1.0}
+
+
+@pytest.mark.parametrize('case', ['switch', 'account', 'ended'])
+def test_a_go_account_outside_the_sample_costs_nothing(pinned, monkeypatch, case):
+    if case == 'switch':
+        monkeypatch.setenv('RECORD_REFUSED_SPEECH_MEASURE_ENABLED', 'false')
+    else:
+        monkeypatch.setattr(config, 'GO_ACCOUNT_PERCENT' if case == 'account' else 'GO_ENDS_AT', 0)
+    before = totals()
+    pinned.send()
+    assert not pinned.markers and not pinned.dirs and not pinned.lines() and not added(before)
+
+
+class Redis:
+    """The few commands the account sums use, with real expiry times."""
+
+    def __init__(self):
+        self.rows, self.ends, self.due, self.out = {}, {}, True, []
+
+    def pipeline(self):
+        self.out = []
+        return self
+
+    __enter__ = lambda self: self
+    __exit__ = lambda self, *error: None
+
+    def _add(self, value):
+        self.out.append(value)
+        return self
+
+    def hincrbyfloat(self, key, field, value):
+        row = self.rows.setdefault(key, {})
+        row[field.encode()] = str(float(row.get(field.encode(), 0)) + value).encode()
+        return self._add(None)
+
+    def expireat(self, key, when):
+        self.ends.setdefault(key, set()).add(when)
+        return self._add(True)
+
+    def set(self, key, value, ex, nx):
+        return self._add(True if self.due else None)
+
+    def hgetall(self, key):
+        return self._add(self.rows.get(key, {}))
+
+    def execute(self):
+        return self.out
+
+
+def test_only_group_totals_leave_redis_and_their_end_never_moves(monkeypatch):
+    redis = Redis()
+    monkeypatch.setattr(sync_record_wait_cache, '_marker_client', lambda: redis)
+    monkeypatch.setattr(sync_record_wait_cache, 'GO_MIN_ACCOUNTS', 2)
+    add = sync_record_wait_cache.refused_speech_accounts
+    assert add('one', 'same', 60, 0) == {}  # one account is not a group
+    redis.due = False
+    assert add('one', 'same', 30, 0) == {}  # reported within the last ten minutes
+    redis.due = True
+    found = add('two', 'same', 10, 5)
+    assert (found['accounts'], found['audio_seconds']) == (2, 100)
+    assert (found['largest_share'], found['speech_share']) == (0.9, 0.05)
+    # Residuals are -4.5 and 4.5 seconds: sqrt(2 * 40.5) / 100.
+    assert found['error'] == pytest.approx(0.09)
+    assert not any(b'one' in account or b'two' in account for row in redis.rows.values() for account in row)
+    assert len(redis.ends) == 2 and all(ends == {config.GO_ENDS_AT} for ends in redis.ends.values())
+    assert datetime.fromtimestamp(config.GO_ENDS_AT, timezone.utc) == datetime(2027, 1, 9, tzinfo=timezone.utc)
+    redis.execute = MagicMock(side_effect=ConnectionError)
+    assert add('one', 'same', 1, 0) == {}
 
 
 def test_speech_beyond_the_clock_edge_is_certain(refused):

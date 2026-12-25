@@ -1,5 +1,7 @@
 # Wear reactivation sequence (`wear-reactivation-v1`)
 
+**Closed 2026-12-25 by Nik: unsuccessful, rule off.** Numbers are in the [ended tests](README.md#ended-tests); the text below is the plan as registered.
+
 Nik asked for this on 2026-12-17: everyone who stops wearing the pendant gets a separate sequence
 of pushes and emails about what is new, Omi for Mac and integrations, always on, until most of
 them wear it again. This file covers the push half. Omi Support owns the emails and uses the same
