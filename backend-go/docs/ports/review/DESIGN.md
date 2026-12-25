@@ -10,7 +10,7 @@ does not register routes in apid.
 | --- | --- | --- |
 | Unit, read-only | /v1/entities?type=project | Scan the first 500 owner workstreams by document ID, then filter by workflow generation and exclude deleted or cancelled projects. |
 | Unit, read-only | /v1/review/open-loops | Resolve request zone, profile zone, then UTC. Use the producer's recap day. Fall back one day only for a missing document. Filter empty text after taking three pending cards. |
-| ChangesUnit, staging only | /v1/review/changes | Read 31 journal records within 30 days in descending creation and ID order. Project applied, eligible changes from the first 30. Hide a change that names a deleted conversation. Cursor follows physical row 30 even if hidden. |
+| ChangesUnit, staging only | /v1/review/changes | Read 31 journal records within 30 days in descending creation and ID order. Project applied, eligible changes from the first 30. Hide a change whose source conversation is deleted. Cursor follows physical row 30 even if hidden. Read up to ten such pages while every row is hidden. |
 | ChangesUnit, staging only | /v1/spaces/{sid}/changes | Check personal space and active owner in the directory. Read the cell floor, head, epoch, feed and current rows in a read-only repeatable-read transaction. |
 
 ## Writes
@@ -42,4 +42,16 @@ recap cohort, Dream eligibility and database connections.
 
 ## Read-only admission and cost
 
-The journal reads the profile only when an applied Dream or agent entry in the first 30 rows needs an audience decision. A change that would be shown costs one more read per distinct conversation it names in `change.refs`, `edits` or `transcript_overlay`: its marker in `deleted_conversations`, read in the same snapshot. A marker left by a merge hides the change too. If a marker cannot be read the page fails. Python never had this check on the journal. The physical boundary and lookahead remain independent of eligibility and of deleted conversations. Rate counters belong to the shared admission policy.
+The journal reads the profile only when an applied Dream or agent entry in the first 30 rows needs an audience decision. The profile is read at most once per request. The physical boundary and lookahead remain independent of eligibility and of deleted conversations. Rate counters belong to the shared admission policy.
+
+The released app offers no next page below an empty one. When every row of a page is hidden and more rows follow, the same request reads the next page, up to ten pages (310 journal reads), and then returns the empty page with its cursor.
+
+## Deleted conversations
+
+Go reads `deleted_conversations` in the snapshot that reads the journal: one read per distinct conversation per page, only for rows that would be shown. A failed marker read fails the request.
+
+- One deleted conversation hides a change that names it in `change.refs`, `edits`, `transcript_overlay` or `memory_hygiene.edit.evidence`, because the row can quote any of them.
+- A rewritten or merged memory (`before`) names the conversations the memory came from. Only losing all of them hides the change.
+- Undo goes with the row. After a hidden `merge_conversations` the hidden duplicate stays hidden, and after a hidden `vocabulary` change the term stays active.
+- The Go merge leaves a marker on each conversation it merges away, which counts as deleted. A Python merge marks only recordings the source had itself absorbed earlier.
+- Python never had this check on the journal, and its review queue (`backend/utils/review.py`, `_task_item` and `_sources`) still lists task suggestions without one.

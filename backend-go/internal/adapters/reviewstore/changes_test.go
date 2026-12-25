@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -212,6 +213,7 @@ func TestJournalHidesChangesFromDeletedConversations(t *testing.T) {
 	b := openJournal(t)
 	b.seed(t, "users/"+journalOwner+"/deleted_conversations/deleted", map[string]any{"deleted_at": b.now})
 	b.seed(t, "users/"+journalOwner+"/deleted_conversations/merged", map[string]any{"sync_merged_into": "live"})
+	b.seed(t, "users/"+journalOwner+"/deleted_conversations/only-memory", map[string]any{"deleted_at": b.now})
 	b.seed(t, "users/uid-test-foreign/deleted_conversations/live", map[string]any{"deleted_at": b.now})
 	refs := func(kind string, ids ...string) map[string]any {
 		var out []any
@@ -223,7 +225,32 @@ func TestJournalHidesChangesFromDeletedConversations(t *testing.T) {
 	edit := func(collection, id string) map[string]any {
 		return map[string]any{"edits": []any{map[string]any{"collection": collection, "document_id": id}}}
 	}
-	for i, row := range []struct {
+	cleanup := func(evidence ...any) map[string]any {
+		return map[string]any{"memory_hygiene": map[string]any{"edit": map[string]any{"evidence": evidence}}}
+	}
+	memory := func(conversations ...any) map[string]any {
+		var evidence []any
+		for _, id := range conversations {
+			evidence = append(evidence, map[string]any{"source_type": "conversation", "conversation_id": id})
+		}
+		return map[string]any{"content": "Fixture", "evidence": evidence}
+	}
+	codec := crypt.New(journalTestSecret())
+	seal := func(fields map[string]any) map[string]any {
+		for name, value := range fields {
+			plain, err := json.Marshal(value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sealed, err := codec.Seal(journalOwner, plain)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fields[name] = map[string]any{"review_encrypted_v1": sealed}
+		}
+		return fields
+	}
+	rows := []struct {
 		id     string
 		fields map[string]any
 	}{
@@ -237,38 +264,95 @@ func TestJournalHidesChangesFromDeletedConversations(t *testing.T) {
 		{"edit-task", edit("action_items", "deleted")},
 		{"transcript-deleted", map[string]any{"transcript_overlay": map[string]any{"conversation_id": "deleted"}}},
 		{"transcript-live", map[string]any{"transcript_overlay": map[string]any{"conversation_id": "live"}}},
+		{"cleanup-deleted", cleanup("memories/one", "conversations/live#s1", "conversations/deleted#s2")},
+		{"cleanup-sealed-deleted", seal(cleanup("conversations/deleted"))},
+		{"cleanup-live", cleanup("conversations/live#s1", "memories/deleted")},
+		{"rewrite-deleted", map[string]any{"before": memory("only-memory")}},
+		{"rewrite-mixed", map[string]any{"before": memory("deleted", "live")}},
+		{"rewrite-no-source", map[string]any{"before": memory(nil)}},
+		{"merge-deleted", map[string]any{"before": []any{memory("deleted"), memory("merged")}}},
+		{"merge-sealed-deleted", seal(map[string]any{"before": []any{memory("deleted"), memory("merged")}})},
+		{"merge-mixed", map[string]any{"before": []any{memory("deleted"), memory("live")}}},
 		{"no-source", nil},
 		// Not shown for another reason, so its marker is not read.
 		{"undone", map[string]any{"phase": "undo", "transcript_overlay": map[string]any{"conversation_id": "only-undone"}}},
-	} {
+	}
+	for i, row := range rows {
 		if change, ok := row.fields["change"].(map[string]any); ok {
 			change["change_id"] = row.id
 		}
 		b.row(t, journalOwner, row.id, b.now.Add(-time.Duration(i)*time.Minute), row.fields)
 	}
-	// Twelve journal rows, the account marker, and one marker per distinct conversation.
-	page, err := b.page(t, "", 12+1+3)
-	assertJournalPage(t, page, err, []string{"ref-live", "ref-task", "edit-live", "edit-task", "transcript-live", "no-source"}, "")
+	// The journal rows, the account marker, and one marker per distinct conversation.
+	page, err := b.page(t, "", int64(len(rows)+1+4))
+	assertJournalPage(t, page, err, []string{
+		"ref-live", "ref-task", "edit-live", "edit-task", "transcript-live", "cleanup-live",
+		"rewrite-mixed", "rewrite-no-source", "merge-mixed", "no-source",
+	}, "")
 }
+
+// journal stores count changes, newest first; hidden says which ones the owner must not see.
+func (b journalBench) journal(t *testing.T, count int, hidden func(int) map[string]any) (ids []string) {
+	t.Helper()
+	b.seed(t, "users/"+journalOwner+"/deleted_conversations/deleted", map[string]any{"deleted_at": b.now})
+	for i := range count {
+		ids = append(ids, fmt.Sprintf("change-%03d", i))
+		b.row(t, journalOwner, ids[i], b.now.Add(-time.Duration(i)*time.Minute), hidden(i))
+	}
+	return ids
+}
+
+var deletedSource = map[string]any{"transcript_overlay": map[string]any{"conversation_id": "deleted"}}
 
 func TestJournalPagesAcrossDeletedConversations(t *testing.T) {
 	b := openJournal(t)
-	b.seed(t, "users/"+journalOwner+"/deleted_conversations/deleted", map[string]any{"deleted_at": b.now})
-	ids := make([]string, 65)
-	for i := range ids {
-		ids[i] = fmt.Sprintf("change-%02d", i)
-		fields := map[string]any{}
+	ids := b.journal(t, 65, func(i int) map[string]any {
 		if i >= 25 && i < 60 { // The end of page one and all of page two.
-			fields["transcript_overlay"] = map[string]any{"conversation_id": "deleted"}
+			return deletedSource
 		}
-		b.row(t, journalOwner, ids[i], b.now.Add(-time.Duration(i)*time.Minute), fields)
-	}
+		return nil
+	})
 	first, err := b.page(t, "", 31+1+1)
 	assertJournalPage(t, first, err, ids[:25], ids[29])
-	second, err := b.page(t, ids[29], 31+2+1)
-	assertJournalPage(t, second, err, nil, ids[59])
-	third, err := b.page(t, ids[59], 5+2)
-	assertJournalPage(t, third, err, ids[60:], "")
+	// Page two has nothing to show, so the same request goes on to page three.
+	second, err := b.page(t, ids[29], (31+2+1)+5)
+	assertJournalPage(t, second, err, ids[60:], "")
+}
+
+func TestJournalReadsPastHiddenPages(t *testing.T) {
+	b := openJournal(t)
+	ids := b.journal(t, 100, func(i int) map[string]any {
+		if i < 35 {
+			return deletedSource
+		}
+		return nil
+	})
+	first, err := b.page(t, "", (31+1+1)+(31+1))
+	assertJournalPage(t, first, err, ids[35:60], ids[59])
+	second, err := b.page(t, ids[59], 31+2)
+	assertJournalPage(t, second, err, ids[60:90], ids[89])
+	third, err := b.page(t, ids[89], 10+2)
+	assertJournalPage(t, third, err, ids[90:], "")
+}
+
+func TestJournalStopsAfterTenHiddenPages(t *testing.T) {
+	b := openJournal(t)
+	ids := b.journal(t, 302, func(i int) map[string]any {
+		switch {
+		case i >= 300:
+			return nil
+		case i%2 == 0:
+			return map[string]any{"edit_key": "dream:change"}
+		default:
+			return deletedSource
+		}
+	})
+	b.seed(t, "users/"+journalOwner, map[string]any{"dream_canary": true}) // Hides Dream rows.
+	// Ten pages with one marker each, the account marker, and the profile once.
+	first, err := b.page(t, "", 10*(31+1)+1+1)
+	assertJournalPage(t, first, err, nil, ids[299])
+	second, err := b.page(t, ids[299], 2+2)
+	assertJournalPage(t, second, err, ids[300:], "")
 }
 
 func TestJournalFailsWhenAMarkerCannotBeRead(t *testing.T) {
