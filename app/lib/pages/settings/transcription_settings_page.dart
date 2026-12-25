@@ -554,8 +554,9 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
   bool get _isPaidPlan => context.read<UsageProvider>().subscription?.subscription.plan.isPaid ?? false;
 
   /// Persists an on-device config with raw audio kept on the phone. A free plan's phone choice is
-  /// pinned ([PhoneTranscriptionChoice]) so a later paid plan returns capture to Omi on its own; a
-  /// paid reader's choice, and an on-device config set up before this flow, are theirs to keep.
+  /// pinned ([PhoneTranscriptionChoice]); a later paid plan returns capture to Omi on its own only
+  /// when the app made that choice at the cap. One made here, a paid reader's, and an on-device
+  /// config set up before this flow are theirs to keep.
   Future<void> _persistOnDevice(CustomSttConfig config) async {
     final prefs = SharedPreferencesUtil();
     final onPhone = config.copyWith(sendRawAudioToOmi: false);
@@ -563,7 +564,8 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
       await prefs.saveCustomSttConfig(onPhone);
       prefs.paywallOnDeviceSttConfigId = '';
     } else if (_phoneChosenHere || PhoneTranscriptionChoice.isPinned(prefs)) {
-      await PhoneTranscriptionChoice.adopt(onPhone, prefs);
+      await PhoneTranscriptionChoice.adopt(onPhone, prefs,
+          byHand: _phoneChosenHere || PhoneTranscriptionChoice.isChosenByHand(prefs));
     } else {
       await prefs.saveCustomSttConfig(onPhone);
     }

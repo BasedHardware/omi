@@ -91,6 +91,7 @@ void main() {
     expect(active.sendRawAudioToOmi, isFalse);
     expect(PhoneTranscriptionChoice.isPinned(SharedPreferencesUtil()), isTrue,
         reason: 'a free plan picking This phone is the permanent phone choice');
+    expect(PhoneTranscriptionChoice.isChosenByHand(SharedPreferencesUtil()), isTrue);
     debugDefaultTargetPlatformOverride = null;
   });
 

@@ -73,7 +73,7 @@ class FreemiumTranscriptionService extends ChangeNotifier {
     final config = preferences.customSttConfig;
     final selected = language ??
         (config.isEnabled && config.provider == SttProvider.onDeviceWhisper
-            ? (config.language ?? 'en')
+            ? (config.language ?? liveOnDeviceLanguage())
             : preferences.userPrimaryLanguage);
     return selected.isEmpty ? 'multi' : selected;
   }

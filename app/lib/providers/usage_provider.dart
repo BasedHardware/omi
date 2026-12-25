@@ -552,7 +552,8 @@ class UsageProvider with ChangeNotifier {
     final allowance = _subscription?.transcriptionAllowance;
     final paidManaged = _isPaidPlan && (allowance == null || allowance.isManaged);
     if (pending == 'pin' && !paidManaged) {
-      await PhoneTranscriptionChoice.adopt(onPhone, prefs);
+      // Only the transcription settings offer "On Wi-Fi later".
+      await PhoneTranscriptionChoice.adopt(onPhone, prefs, byHand: true);
     } else {
       await prefs.saveCustomSttConfig(onPhone);
     }
@@ -885,7 +886,8 @@ class UsageProvider with ChangeNotifier {
   /// The free plan's phone choice ([PhoneTranscriptionChoice]: the cap switch, the at-cap sheet,
   /// Settings, or the paywall's "switch to free") is permanent: the monthly reset keeps it, and the
   /// reader switches back in Settings. Only a paid plan releases it, so capture returns to Omi (and
-  /// audio reaches Omi again, e.g. for audio-bytes webhooks) without the reader asking.
+  /// audio reaches Omi again, e.g. for audio-bytes webhooks) without the reader asking; one the
+  /// reader picked in Settings stays.
   Future<void> _releasePaywallOnDevicePin() async {
     final prefs = SharedPreferencesUtil();
     // A paid plan that is itself out of cloud minutes (a finite plan at its cap) stays on the phone.

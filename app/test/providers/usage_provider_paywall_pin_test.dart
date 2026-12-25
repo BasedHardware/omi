@@ -244,10 +244,10 @@ void main() {
       await SharedPreferencesUtil.init();
       SharedPreferencesUtil().uid = uid;
 
-      expect(SharedPreferencesUtil().customSttConfig.sttConfigId, pinned.sttConfigId);
+      if (uid == 'owner') expect(SharedPreferencesUtil().customSttConfig.sttConfigId, pinned.sttConfigId);
       expect(PhoneTranscriptionChoice.isPinned(SharedPreferencesUtil()), isTrue);
       expect(SharedPreferencesUtil().phoneModelOnWifiPending, isEmpty);
-      expect((await _fetch(PlanType.basic)).sttConfigId, pinned.sttConfigId);
+      expect((await _fetch(PlanType.basic)).provider, SttProvider.onDeviceWhisper);
       expect((await _fetch(PlanType.unlimited)).isEnabled, isFalse);
     });
   }

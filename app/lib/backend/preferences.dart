@@ -605,6 +605,7 @@ class SharedPreferencesUtil {
 
   set uid(String value) {
     saveString('uid', value);
+    PhoneSttChoice._return(this, value);
     unawaited(OwnProviderPeriods._endIfOmi(this));
   }
 
@@ -929,6 +930,12 @@ class SharedPreferencesUtil {
   String get paywallOnDeviceSttConfigId => getString('paywallOnDeviceSttConfigId');
 
   set paywallOnDeviceSttConfigId(String value) => saveString('paywallOnDeviceSttConfigId', value);
+
+  /// sttConfigId of the on-device config a free plan picked in Settings, or ''. A paid plan then
+  /// ends the pin above but not the choice.
+  String get phoneSttChosenByHand => getString(PhoneSttChoice._byHandKey);
+
+  set phoneSttChosenByHand(String value) => saveString(PhoneSttChoice._byHandKey, value);
 
   /// Android "On Wi-Fi later" for the phone's Whisper model: '' none, 'pin' a free plan's phone
   /// choice to persist pinned once the model lands, 'plain' a paid reader's own choice.
@@ -2127,6 +2134,7 @@ class SharedPreferencesUtil {
     final prefs = _preferences;
     if (prefs == null) return false;
     await _keepRawAudioChoice();
+    final phoneStt = await PhoneSttChoice._leave(this);
     // "Use a Different Account" resets even device settings. The pending owner belongs to the
     // recording index and must survive until its stamp commits. The upload identity is the phone's,
     // not the account's: recordings still waiting here are refused under any other.
@@ -2139,7 +2147,7 @@ class SharedPreferencesUtil {
       deviceIdHashPinnedKey,
       OwnProviderPeriods.key,
       RawAudioChoice.offUidsKey,
-      if (onDeviceSttSelected) ...PhoneSttChoice.keys,
+      ...phoneStt,
       _pendantReconnectNudgeLastShownKey
     };
     for (final key in prefs.getKeys().difference(kept)) {

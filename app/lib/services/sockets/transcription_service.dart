@@ -14,6 +14,7 @@ import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/models/stt_provider.dart';
+import 'package:omi/services/freemium_transcription_service.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/experiments/wal_source_positions.dart';
@@ -787,7 +788,8 @@ class TranscriptSocketServiceFactory {
             serviceId: config.provider.name,
             transcoder: transcoder,
           ),
-          sttProvider: OnDeviceAppleProvider(language: config.language ?? 'en'),
+          sttProvider:
+              OnDeviceAppleProvider(language: config.language ?? FreemiumTranscriptionService.liveOnDeviceLanguage()),
           onDeviceUsage: usage,
         );
       }
@@ -802,7 +804,9 @@ class TranscriptSocketServiceFactory {
           serviceId: config.provider.name,
           transcoder: transcoder,
         ),
-        sttProvider: OnDeviceWhisperProvider(modelPath: config.url ?? '', language: config.language ?? 'en'),
+        sttProvider: OnDeviceWhisperProvider(
+            modelPath: config.url ?? '',
+            language: config.language ?? FreemiumTranscriptionService.liveOnDeviceLanguage()),
         onDeviceUsage: usage,
       );
     }
