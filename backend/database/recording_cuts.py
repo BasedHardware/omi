@@ -3,6 +3,8 @@
 The planners only read. A delete commits their writes together with the card's tombstone.
 """
 
+from typing import Any
+
 from google.cloud import firestore
 
 # A deleted interval whose cut still waits for the erasure. Only the vendor send check reads it.
@@ -60,7 +62,7 @@ def _cut_patch(recording, conversation_id, row):
     spans = list(recording.get('deleted_spans') or [])
     if not any(s.get('conversation_id') == conversation_id for s in spans):
         spans.extend(_own_intervals(recording, conversation_id, row))
-    patch = {'claims': claims, 'deleted_spans': spans, **lift_blocks(recording, {conversation_id})}
+    patch: dict[str, Any] = {'claims': claims, 'deleted_spans': spans, **lift_blocks(recording, {conversation_id})}
     deleted_copies = list(recording.get('v3_backfill_deleted_copies') or [])
     if recording.get('v3_backfill_run') and conversation_id not in deleted_copies:
         # Undo must see this deletion even when surviving claims cover the interval (no span).

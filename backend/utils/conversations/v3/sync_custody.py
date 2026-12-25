@@ -2,7 +2,7 @@
 
 from datetime import datetime, timedelta
 
-from database.recording_cuts import SEND_BLOCKED, shows_deletion
+from database.recording_cuts import SEND_BLOCKED
 from utils.conversations.v3.policy import builder_eligible
 
 MAX_DONORS = 8
