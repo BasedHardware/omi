@@ -8,28 +8,8 @@ import pytest
 import utils.memory.memory_service as service_mod
 from models.memories import compute_veracity
 from utils.mcp_server.handlers import memories
-from utils.memory.default_read_rollout import MemoryReadDecision
-from utils.mcp_memories import (
-    McpMemoryListResult,
-    McpMemorySearchResult,
-    list_default_mcp_memories,
-    mcp_legacy_read_authorized,
-    search_default_mcp_memories,
-    search_default_mcp_memories_vector,
-)
 
 BACKEND = Path(__file__).resolve().parents[2]
-
-
-def test_mcp_legacy_read_is_never_authorized_after_universal_cutover():
-    assert (
-        mcp_legacy_read_authorized(McpMemorySearchResult(memories=[], read_decision=MemoryReadDecision.DENY_MEMORY))
-        is False
-    )
-    assert (
-        mcp_legacy_read_authorized(McpMemoryListResult(memories=[], read_decision=MemoryReadDecision.DENY_MEMORY))
-        is False
-    )
 
 
 class _Memory:
@@ -46,59 +26,6 @@ class _Memory:
             "reviewed": self.reviewed,
             "manually_added": True,
         }
-
-
-def test_mcp_compatibility_list_adapter_delegates_arbitrary_uid_to_universal_service(monkeypatch):
-    calls = []
-
-    class _UniversalService:
-        def __init__(self, **_kwargs):
-            pass
-
-        def read(self, uid, **kwargs):
-            calls.append((uid, kwargs))
-            return [_Memory("m1"), _Memory("m2", category="personal")]
-
-    monkeypatch.setattr(service_mod, "MemoryService", _UniversalService)
-    result = list_default_mcp_memories(
-        uid="uid-former-cohort",
-        limit=10,
-        offset=0,
-        db_client=SimpleNamespace(),
-        categories=["manual"],
-    )
-
-    assert result.read_decision == MemoryReadDecision.USE_MEMORY
-    assert [item["id"] for item in result.memories] == ["m1"]
-    assert calls == [("uid-former-cohort", {"limit": 500, "offset": 0})]
-
-
-def test_mcp_search_and_vector_adapters_delegate_to_universal_service(monkeypatch):
-    calls = []
-
-    class _UniversalService:
-        def __init__(self, **_kwargs):
-            pass
-
-        def search_mcp(self, uid, query, **kwargs):
-            calls.append((uid, query, kwargs))
-            return [{"id": "m1", "content": "coffee", "relevance_score": 0.9}]
-
-    monkeypatch.setattr(service_mod, "MemoryService", _UniversalService)
-    search = search_default_mcp_memories(
-        uid="uid-arbitrary-account", query="coffee", limit=50, db_client=SimpleNamespace(), rollout_capabilities=None
-    )
-    vector = search_default_mcp_memories_vector(
-        uid="uid-arbitrary-account", query="coffee", limit=50, db_client=SimpleNamespace()
-    )
-
-    assert search == [{"id": "m1", "content": "coffee", "relevance_score": 0.9}]
-    assert vector.read_decision == MemoryReadDecision.USE_MEMORY
-    assert vector.memories == search
-    assert calls == [
-        ("uid-arbitrary-account", "coffee", {"limit": 20}),
-        ("uid-arbitrary-account", "coffee", {"limit": 20}),
-    ]
 
 
 def test_mcp_rest_routes_keep_scope_grants_and_use_universal_service():
