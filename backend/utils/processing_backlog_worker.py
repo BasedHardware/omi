@@ -30,8 +30,8 @@ from utils.observability.reasons import BacklogChoiceOutcome, HeldRecoverySkipOu
 
 logger = logging.getLogger(__name__)
 PAGE = 10
-# Every held file is refused the same way while intake is closed to the owner, so one file asks again
-# after 10 minutes, doubling to 6 hours. A retry is the only thing a waiting release spends.
+# Every held file is refused the same way while intake is closed to the owner, so the release asks again
+# after 10 minutes, doubling to 6 hours.
 INTAKE_WAIT_SECONDS = 600
 INTAKE_WAIT_MAX_SECONDS = 6 * 3600
 
@@ -70,16 +70,28 @@ def _skip_refund_updates(job: dict[str, Any], item: dict[str, Any], *, now: floa
     return updates
 
 
-def _intake_wait_updates(job: dict[str, Any], item: dict[str, Any]) -> dict[str, Any]:
-    """Put a refused hold back as the release's next one and pause before asking intake again."""
+def _intake_wait(job: dict[str, Any]) -> dict[str, Any]:
     count = int((job.get('intake_wait') or {}).get('count') or 0) + 1
     pause = min(INTAKE_WAIT_MAX_SECONDS, INTAKE_WAIT_SECONDS * 2 ** min(count - 1, 10))
-    return {
-        **_skip_refund_updates(job, item),
+    return {'count': count, 'until': time.time() + pause}
+
+
+def _intake_wait_updates(job: dict[str, Any], item: dict[str, Any]) -> dict[str, Any]:
+    """Put a refused hold back as the release's next one and pause before asking intake again."""
+    updates = {**_skip_refund_updates(job, item), 'intake_wait': _intake_wait(job)}
+    if job.get('cursor_audio'):
         # Pages run newest first, then by descending name: this name sorts just before the hold's own.
-        'cursor_audio': {'at': item['at'], 'id': item['id'] + '0'},
-        'intake_wait': {'count': count, 'until': time.time() + pause},
-    }
+        # No cursor means the month rolled: the next page starts from the newest hold, this one included.
+        updates['cursor_audio'] = {'at': item['at'], 'id': item['id'] + '0'}
+    return updates
+
+
+async def _intake_closed(uid: str, item: dict[str, Any]) -> bool:
+    if item['kind'] != 'audio' or item.get('legacy_started'):
+        return False
+    from utils.batch_pipeline import cap_hold_admission
+
+    return await cap_hold_admission.intake_closed(uid)
 
 
 def _cursor_problem(cursor) -> str | None:
@@ -291,9 +303,9 @@ async def run(
 ) -> bool | None:
     """True permits another round; false/None parks a blocked or inactive owner.
 
-    ``observe`` receives the oldest held-audio ``listed_at`` this call examined,
-    once per turn, so the scheduler can publish a paid-only age without a second
-    query. It is never called for text candidates or an empty page.
+    ``observe`` receives the oldest held-audio ``listed_at`` this call examined and
+    whether the release waits for intake, once per turn, so the scheduler can publish
+    paid-only ages without a second query. It is never called for text candidates or an empty page.
     """
     if not recovery_cohort_admits(uid) or not funded_processing.enabled(uid):
         return
@@ -337,6 +349,13 @@ async def run(
         # A failed visit must not end a release that is still waiting for intake.
         return False if job.get('intake_wait') else await finish()
 
+    async def wait_for_intake(updates) -> bool:
+        record_release('intake_waiting')
+        # The write can commit and lose its reply; the release must not end then.
+        job['intake_wait'] = updates['intake_wait']
+        await save(updates)
+        return False
+
     async def attempt(item):
         if await run_blocking(db_executor, account_deletion_blocks_user_work, uid):
             return False
@@ -355,9 +374,7 @@ async def run(
             backlog_release.source.reset(token_source)
             backlog_release.normal_priority.reset(token_priority)
         if outcome is AttemptOutcome.WAITING:
-            record_release('intake_waiting')
-            await save(_intake_wait_updates(job, item))
-            return False
+            return await wait_for_intake(_intake_wait_updates(job, item))
         if outcome is AttemptOutcome.SKIPPED:
             # Never admitted (privacy fence or unsupported Go missing target): keep the hold intact,
             # clear the reservation, and refund the units reserved for it in one fenced checkpoint.
@@ -445,7 +462,7 @@ async def run(
             held = [at for at in held if at > 0]
             if held:
                 try:
-                    observe(min(held))
+                    observe(min(held), bool(job.get('intake_wait')))
                 except Exception as exc:
                     logger.warning(
                         'event=processing_backlog outcome=paid_age_observe_failed exception_type=%s',
@@ -517,6 +534,8 @@ async def run(
                 if not await save(updates):
                     return False
                 continue
+            if await _intake_closed(uid, item):
+                return await wait_for_intake({'intake_wait': _intake_wait(job)})
             if job.get('automatic'):
                 release = await run_blocking(
                     db_executor, partial(backlog_release.decide, uid, job, item['units'], kind=item['kind'])
