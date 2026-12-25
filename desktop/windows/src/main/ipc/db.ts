@@ -40,7 +40,6 @@ import {
   TASK_TABLES_SCHEMA,
   insertLocalActionItemOn,
   getLocalActionItemsOn,
-  getRecentActiveActionItemsOn,
   getFilteredActionItemsOn,
   updateCompletionStatusOn,
   updateActionItemFieldsOn,
@@ -54,24 +53,13 @@ import {
   getAllActionItemEmbeddingsOn,
   updateActionItemEmbeddingOn,
   getActionItemsMissingEmbeddingsOn,
-  insertActionItemWithScoreShiftOn,
-  applyActionItemRerankingOn,
-  getTopRelevanceActionItemsOn,
   searchActionItemsFTSOn,
   insertLocalStagedTaskOn,
-  insertStagedTaskWithScoreShiftOn,
   markSyncedStagedTaskOn,
-  deleteStagedTaskByIdOn,
-  deleteStagedTaskByBackendIdOn,
-  getUnsyncedStagedTasksOn,
-  getAllStagedTasksOn,
-  getAllScoredStagedTasksOn,
   getStagedTaskOn,
   getAllStagedTaskEmbeddingsOn,
   updateStagedTaskEmbeddingOn,
   getStagedTasksMissingEmbeddingsOn,
-  applyStagedTaskRerankingOn,
-  countActiveStagedTasksOn,
   searchStagedTasksFTSOn,
   type TaskStoreDb
 } from './taskStore'
@@ -129,7 +117,6 @@ import type {
   StagedTaskRecord,
   SyncActionItem,
   MarkSyncedResult,
-  TaskRerank,
   AppUsageRecord,
   ChatMessage,
   ConversationFolder,
@@ -2076,10 +2063,6 @@ export function getLocalActionItems(opts?: {
   return getLocalActionItemsOn(taskStoreDb(), opts)
 }
 
-export function getRecentActiveActionItems(limit?: number): ActionItemRecord[] {
-  return getRecentActiveActionItemsOn(taskStoreDb(), limit)
-}
-
 export function getFilteredActionItems(opts?: {
   dueAfter?: number | null
   dueBefore?: number | null
@@ -2184,20 +2167,6 @@ export function getActionItemsMissingEmbeddings(
   return getActionItemsMissingEmbeddingsOn(taskStoreDb(), limit)
 }
 
-export function insertActionItemWithScoreShift(input: ActionItemInput): ActionItemRecord {
-  return insertActionItemWithScoreShiftOn(taskStoreDb(), input)
-}
-
-export function applyActionItemReranking(reranks: TaskRerank[], now: number = Date.now()): void {
-  applyActionItemRerankingOn(taskStoreDb(), reranks, now)
-}
-
-export function getTopRelevanceActionItems(
-  limit?: number
-): { id: number; description: string; priority: string | null; relevanceScore: number | null }[] {
-  return getTopRelevanceActionItemsOn(taskStoreDb(), limit)
-}
-
 export function searchActionItemsFTS(
   query: string,
   limit?: number,
@@ -2218,10 +2187,6 @@ export function insertLocalStagedTask(input: StagedTaskInput): StagedTaskRecord 
   return insertLocalStagedTaskOn(taskStoreDb(), input)
 }
 
-export function insertStagedTaskWithScoreShift(input: StagedTaskInput): StagedTaskRecord {
-  return insertStagedTaskWithScoreShiftOn(taskStoreDb(), input)
-}
-
 export function markSyncedStagedTask(
   localId: number,
   backendId: string,
@@ -2229,26 +2194,6 @@ export function markSyncedStagedTask(
   source?: string | null
 ): MarkSyncedResult {
   return markSyncedStagedTaskOn(taskStoreDb(), localId, backendId, now, source)
-}
-
-export function deleteStagedTaskById(id: number): number[] {
-  return deleteStagedTaskByIdOn(taskStoreDb(), id)
-}
-
-export function deleteStagedTaskByBackendId(backendId: string): number[] {
-  return deleteStagedTaskByBackendIdOn(taskStoreDb(), backendId)
-}
-
-export function getUnsyncedStagedTasks(limit?: number): StagedTaskRecord[] {
-  return getUnsyncedStagedTasksOn(taskStoreDb(), limit)
-}
-
-export function getAllStagedTasks(limit?: number): StagedTaskRecord[] {
-  return getAllStagedTasksOn(taskStoreDb(), limit)
-}
-
-export function getAllScoredStagedTasks(): { backendId: string; relevanceScore: number }[] {
-  return getAllScoredStagedTasksOn(taskStoreDb())
 }
 
 export function getStagedTask(id: number): StagedTaskRecord | null {
@@ -2267,14 +2212,6 @@ export function getStagedTasksMissingEmbeddings(
   limit?: number
 ): { id: number; description: string }[] {
   return getStagedTasksMissingEmbeddingsOn(taskStoreDb(), limit)
-}
-
-export function applyStagedTaskReranking(reranks: TaskRerank[], now: number = Date.now()): void {
-  applyStagedTaskRerankingOn(taskStoreDb(), reranks, now)
-}
-
-export function countActiveStagedTasks(): number {
-  return countActiveStagedTasksOn(taskStoreDb())
 }
 
 export function searchStagedTasksFTS(
