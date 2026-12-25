@@ -39,7 +39,7 @@ VARIABLES
   to,       \* where a moved row points
   donor,    \* the automatic merge of A into B: "no", "owed", "copied"
   job,      \* the manual merge: "none", "copy", "made", "sealed", "back", "done"
-  todo,     \* folders the manual merge still has to copy or remove
+  rest,     \* folders the manual merge still has to copy or remove
   del,      \* the owner's delete: [pc, ids, left]
   tomb,     \* conversations with a deletion mark
   pass,     \* folders that are owed a later erasure
@@ -47,7 +47,7 @@ VARIABLES
   deaths
 
 vars == <<phone, proof, route, card, sync, up, sent, staged, chunk, flushed,
-          owed, audio, saver, late, fold, orig, conv, to, donor, job, todo,
+          owed, audio, saver, late, fold, orig, conv, to, donor, job, rest,
           del, tomb, pass, acct, deaths>>
 
 (* Groups that most actions leave alone. *)
@@ -55,7 +55,7 @@ phoneV  == <<phone, proof, route, card>>
 intakeV == <<up, sent, staged, chunk, flushed>>
 saveV   == <<owed, audio, saver>>
 rowV    == <<conv, to, donor>>
-jobV    == <<job, todo>>
+jobV    == <<job, rest>>
 delV    == <<del, tomb, pass, acct>>
 
 Idle == [pc |-> "idle", to |-> NONE]
@@ -67,7 +67,7 @@ Init ==
   /\ saver = [w \in Workers |-> Idle] /\ late = {}
   /\ fold = [f \in Folders |-> IF f = "B" THEN {"b"} ELSE {}] /\ orig = FALSE
   /\ conv = [f \in Folders |-> IF f = "B" THEN "live" ELSE "none"]
-  /\ to = [f \in Folders |-> NONE] /\ donor = "no" /\ job = "none" /\ todo = {}
+  /\ to = [f \in Folders |-> NONE] /\ donor = "no" /\ job = "none" /\ rest = {}
   /\ del = [pc |-> "none", ids |-> {}, left |-> {}] /\ tomb = {} /\ pass = {}
   /\ acct = "open" /\ deaths = 0
 
@@ -247,42 +247,42 @@ MergeAdmit ==
   /\ job = "none" /\ Open /\ Quiet /\ ~orig /\ conv["B"] = "live" /\ conv["A"] \in {"live", "moved"}
   /\ LET s == {"B"} \cup (IF conv["A"] = "live" THEN {"A"} ELSE {}) IN
      /\ conv' = [f \in Folders |-> IF f \in s THEN "merging" ELSE conv[f]]
-     /\ todo' = s \cup (IF CopyDonors /\ "A" \notin s /\ donor # "copied" THEN {"A"} ELSE {})
+     /\ rest' = s \cup (IF CopyDonors /\ "A" \notin s /\ donor # "copied" THEN {"A"} ELSE {})
   /\ job' = "copy"
   /\ UNCHANGED <<phoneV, sync, intakeV, saveV, late, fold, orig, to, donor, delV, deaths>>
 
 (* backend/utils/conversations/merge_conversations.py:327 *)
 MergeCopy(f) ==
-  /\ job = "copy" /\ f \in todo /\ Open
-  /\ fold' = [fold EXCEPT !["M"] = @ \cup fold[f]] /\ todo' = todo \ {f}
+  /\ job = "copy" /\ f \in rest /\ Open
+  /\ fold' = [fold EXCEPT !["M"] = @ \cup fold[f]] /\ rest' = rest \ {f}
   /\ UNCHANGED <<phoneV, sync, intakeV, saveV, late, orig, rowV, job, delV, deaths>>
 
 (* merge_conversations.py:453 *)
 MergeCreate ==
-  /\ job = "copy" /\ todo = {} /\ job' = "made" /\ conv' = [conv EXCEPT !["M"] = "live"]
-  /\ UNCHANGED <<phoneV, sync, intakeV, saveV, late, fold, orig, to, donor, todo, delV, deaths>>
+  /\ job = "copy" /\ rest = {} /\ job' = "made" /\ conv' = [conv EXCEPT !["M"] = "live"]
+  /\ UNCHANGED <<phoneV, sync, intakeV, saveV, late, fold, orig, to, donor, rest, delV, deaths>>
 
 (* From this commit on a dead merge is resumed and not rolled back:
    backend/database/review_overlay_merge.py:58 *)
 MergeSeal ==
-  /\ job = "made" /\ Open /\ job' = "sealed" /\ todo' = Sources \cup Donors("B")
+  /\ job = "made" /\ Open /\ job' = "sealed" /\ rest' = Sources \cup Donors("B")
   /\ UNCHANGED <<phoneV, sync, intakeV, saveV, late, fold, orig, rowV, delV, deaths>>
 
 (* The source's folder goes first, then its row: merge_conversations.py:1288,
    1311. A row Go published stays as a redirect, any other is removed:
    backend/database/go_conversation_purge.py:153,157. The row's commit owes
    the later erasures: backend/database/session_audio_purge_jobs.py:82 *)
-Row == [A |-> "row A", B |-> "row B", M |-> "row M"]   \* in todo once the folder is erased
+Row == [A |-> "row A", B |-> "row B", M |-> "row M"]   \* in rest once the folder is erased
 MergeErase(f) ==
-  /\ job = "sealed" /\ f \in todo /\ todo' = (todo \ {f}) \cup {Row[f]}
+  /\ job = "sealed" /\ f \in rest /\ rest' = (rest \ {f}) \cup {Row[f]}
   /\ fold' = [fold EXCEPT ![f] = {}]
   /\ UNCHANGED <<phoneV, sync, intakeV, saveV, late, orig, rowV, job, delV, deaths>>
 MergeDrop(f) ==
-  /\ job = "sealed" /\ Row[f] \in todo /\ Open
+  /\ job = "sealed" /\ Row[f] \in rest /\ Open
   /\ conv' = [conv EXCEPT ![f] = IF f = "A" THEN "moved" ELSE "gone"]
   /\ to' = [to EXCEPT ![f] = IF f = "A" THEN "M" ELSE NONE]
-  /\ pass' = pass \cup {f} /\ todo' = todo \ {Row[f]}
-  /\ job' = IF todo = {Row[f]} THEN "done" ELSE job
+  /\ pass' = pass \cup {f} /\ rest' = rest \ {Row[f]}
+  /\ job' = IF rest = {Row[f]} THEN "done" ELSE job
   /\ UNCHANGED <<phoneV, sync, intakeV, saveV, late, fold, orig, donor, del, tomb, acct, deaths>>
 
 (* A worker dies before the seal, possibly with a copy still on its way. The
@@ -290,13 +290,13 @@ MergeDrop(f) ==
    conversation_merge_jobs.py:252,317 and merge_conversations.py:1318 *)
 MergeDies ==
   /\ job \in {"copy", "made"} /\ deaths < MaxDeaths /\ deaths' = deaths + 1 /\ job' = "back"
-  /\ late' = late \cup {<<"M", i>> : i \in UNION {fold[f] : f \in todo}} /\ todo' = {}
+  /\ late' = late \cup {<<"M", i>> : i \in UNION {fold[f] : f \in rest}} /\ rest' = {}
   /\ UNCHANGED <<phoneV, sync, intakeV, saveV, fold, orig, rowV, delV>>
 MergeBack ==
   /\ job = "back" /\ Open /\ job' = "done" /\ pass' = pass \cup {"M"}
   /\ fold' = [fold EXCEPT !["M"] = {}]
   /\ conv' = [f \in Folders |-> IF f = "M" THEN "gone" ELSE IF conv[f] = "merging" THEN "live" ELSE conv[f]]
-  /\ UNCHANGED <<phoneV, sync, intakeV, saveV, late, orig, to, donor, todo, del, tomb, acct, deaths>>
+  /\ UNCHANGED <<phoneV, sync, intakeV, saveV, late, orig, to, donor, rest, del, tomb, acct, deaths>>
 
 -----------------------------------------------------------------------------
 (* DELETING *)
@@ -358,7 +358,7 @@ CloseAccount ==
 Wipe ==
   /\ acct = "closed" /\ up = "idle" /\ acct' = "wiped"
   /\ fold' = [f \in Folders |-> {}] /\ orig' = FALSE /\ staged' = FALSE /\ chunk' = "purged" /\ owed' = FALSE
-  /\ conv' = [f \in Folders |-> "gone"] /\ tomb' = {} /\ job' = "done" /\ todo' = {}
+  /\ conv' = [f \in Folders |-> "gone"] /\ tomb' = {} /\ job' = "done" /\ rest' = {}
   /\ del' = [del EXCEPT !.pc = "done"]
   /\ pass' = pass \cup {l[1] : l \in late}     \* or the check a week later: account_deletion_recheck.py
   /\ UNCHANGED <<phoneV, sync, up, sent, flushed, audio, saver, late, to, donor, deaths>>
