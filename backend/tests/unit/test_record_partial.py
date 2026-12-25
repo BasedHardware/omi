@@ -507,7 +507,9 @@ async def test_continuation_intake_rechecks_after_staging_race(source, audio, mo
         return uri
 
     monkeypatch.setattr(audio.artifacts, 'stage_audio', racing)
-    with pytest.raises((ValueError, AdmissionDisabled), match='partial BYOK excluded|target unavailable|continuation held'):
+    with pytest.raises(
+        (ValueError, AdmissionDisabled), match='partial BYOK excluded|target unavailable|continuation held'
+    ):
         await audio.drain()
     assert not any(row.get('projection_binding') for row in source[1].rows.values())
 

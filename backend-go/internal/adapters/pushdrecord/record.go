@@ -229,9 +229,7 @@ func (s Store) Begin(ctx context.Context, uid, cid, token string) (registered, l
 		late = observed
 		revision := nextRevision(fields)
 		patch := row{revisionField: revision}
-		if !s.Config.Held.contains(uid, cid) {
-			patch[closedField] = false
-		}
+		s.Config.Held.reopenUnlessHeld(uid, cid, patch)
 		if lease.Serving {
 			recovered, recoveryErr := s.prepareRecovery(tx, uid, cid, fields, patch, revision, now)
 			if recoveryErr != nil {
@@ -336,9 +334,7 @@ func (s Store) renewToken(tx *docstore.Tx, ref docstore.Ref, uid, cid, token str
 			if _, err := s.prepareRecovery(tx, uid, cid, fields, patch, revision, now); err != nil {
 				return false, err
 			}
-			if !s.Config.Held.contains(uid, cid) {
-				patch[closedField] = false
-			}
+			s.Config.Held.reopenUnlessHeld(uid, cid, patch)
 		}
 	}
 	updateSessions(fields, patch, sessions)
@@ -406,9 +402,7 @@ func (s Store) MarkFailed(ctx context.Context, uid, cid string) error {
 			return ErrRecord
 		}
 		patch := row{"record_upload_failed": true, "record_upload_failed_at": epoch(s.Clock.Now()), revisionField: nextRevision(fields)}
-		if !s.Config.Held.contains(uid, cid) {
-			patch[closedField] = false
-		}
+		s.Config.Held.reopenUnlessHeld(uid, cid, patch)
 		return tx.Update(ref, patch)
 	})
 }

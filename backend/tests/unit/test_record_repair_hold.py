@@ -6,7 +6,6 @@ import pytest
 
 from database import record_repair_hold as hold
 
-
 PATH = 'users/synthetic/conversations/record'
 
 
