@@ -567,6 +567,12 @@ def test_an_account_the_rule_does_not_enroll_is_left_alone(world: World):
     assert push.arm(TEST_UID) is None
 
 
+def test_a_closed_tests_winner_goes_to_every_enrolled_account(monkeypatch):
+    for variant, wanted in ((push.TEST, push.TEST), (None, push.CONTROL), ('typo', push.CONTROL)):
+        monkeypatch.setattr(push.omi_flags, 'resolve', lambda key, uid, v=variant: Resolved(True, variant=v))
+        assert push.arm(CONTROL_UID) == wanted
+
+
 def test_test_arm_gets_the_first_week_push_word_for_word(world: World, caplog):
     with caplog.at_level(logging.INFO):
         outcomes = world.run()
