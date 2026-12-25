@@ -59,6 +59,7 @@ from pydantic import BaseModel
 import database.chat as chat_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
 import database.notifications as notification_db
+from utils.chat_screen_text import drop_screen_text
 from utils.chat_session_target import resolve_chat_target
 import database.llm_usage as llm_usage_db
 from database.apps import record_app_usage
@@ -255,6 +256,7 @@ def send_message(
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "chat:send_message")),
     x_app_platform: Optional[str] = Header(None, alias='X-App-Platform'),
 ):
+    data.text = drop_screen_text(data.text)
     return run_chat_turn(
         uid,
         'app',
