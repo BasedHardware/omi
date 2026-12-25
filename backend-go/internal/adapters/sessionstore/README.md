@@ -39,7 +39,12 @@ that never answers is asked for again after 15 minutes. Which pieces a save gets
 included. NULL is a piece no save has settled. A conflict is not retried on a timer: comparing the same two pieces
 again gives the same answer.
 
+A save gets no staged audio of a piece that is due for erasure (`staging_purge_at`), as if it were erased already.
+Switching storage off sets that, and switching it on again does not take it back.
+
 A recording published before saves existed owes nothing until something sets `audio_retry_at`; that is all it needs.
+`audio_mark_at` is the place an operator gave it. Claims go by it, a claim that comes to nothing keeps it, and a finished
+save or a newer publication empties it.
 `audio_marks.sql` holds the operator statements that do so, for `backend/scripts/mark_go_session_audio.py`. Tests:
 `session_audio_marks_test.go` in workerd.
 

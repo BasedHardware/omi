@@ -270,11 +270,12 @@ Then, each step only if the one before is clean:
    that was delivered twice could also make an older `workerd` erase a file, so this alone does not prove what the
    owner wanted. `names_unmatched` are names in `--leave-out` that fit nobody with a recording: a few may be right,
    all of them means a wrong file.
-2. `mark --apply --limit 10`, then `check`. `--limit` takes the top of the list, so give `--input` a file with ten
-   lines of the list that you chose and `{"recordings": 10}` as its last line. Compare count, size, checksum and length of the stored files with the ledger.
+2. `mark --apply --limit 10`, then `check`. `--apply` needs `--limit`, and the dry run counts with the same one. It takes
+   the top of the list, so give `--input` a file with ten lines of the list that you chose and `{"recordings": 10}` as its
+   last line. Compare count, size, checksum and length of the stored files with the ledger.
    Play only a recording of our own test account. Repeat `check` 24 hours later: `files_after_delete` must be 0.
-3. `--limit 100`, then `--limit 1000`, then no limit. `--limit` counts the recordings of one run, so the next run goes
-   on with the rest of the list.
+3. `--limit 100`, then `--limit 1000`, then the number that the dry run without a limit prints as `to_mark`. `--limit`
+   counts the recordings of one run, so the next run goes on with the rest of the list.
 
 **Nothing beside `mark --apply`.** The ledger answers one question of this script at a time. `list`, `check` or a second
 `mark` would take turns with the run, and it ends as `blind` after 10 minutes without an answer. Create the stop file
@@ -307,23 +308,36 @@ a restart with the same journal. `workerd` goes on asking for it. More than 500 
 
 **Before the saver starts (`mark --first`).** With `intake.saveSessionAudio` on `off` or `pull` the older recordings can
 be put in the queue ahead of time and before everything else that waits. It needs the approval of the queue's owner: it
-is their queue and their daily budget.
+is their queue and their daily budget. `workerd` must already run a version with migration `024_audio_mark.sql`.
 
 1. Make the list and the `--leave-out` file as above. That file has to name everybody who may not be kept.
-2. `mark --first` without `--apply` only counts. `hours_at_least` is the time for marking, not for saving.
-3. `mark --first --apply --limit 10`, then `check`: `waiting` is 10. Then without a limit. A recording that has no
-   published text yet is not listed; publishing it makes it owe its save by itself. One whose newest part is not
-   published yet is saved up to there, and publishing the rest owes the next save.
+2. `mark --first --saver-starts TIME` without `--apply` only counts. TIME is when saving is expected to begin, with its
+   zone (`2026-12-30T06:00Z`). `expiring` recordings have a file that staging deletes before two hours after that; they
+   are not marked. Once the saver runs, make another list: it has them with the files they still have.
+   `hours_at_least` is the time for marking, not for saving.
+3. The same with `--apply --limit 10`, then `check`: `waiting` is 10. Then with the dry run's `to_mark` as the limit. A
+   recording that has no published text yet is not listed; publishing it makes it owe its save by itself. One whose
+   newest part is not published yet is saved up to there, and publishing the rest owes the next save.
 4. Right before `pull`, and after every change of the `--leave-out` file: `undo --leave-out FILE
-   --leave-out-sha256 SHA256`, first without `--apply`. Its `names` must not be fewer than the last time. It takes back the marks of those who must be left out by now. The save itself refuses deleted
-   conversations and accounts, storage that is off and files due for erasure, but knows no legal hold and no such file.
-5. To take everything back: `undo --apply`. Marks of `--first` are the only ones in January 2026.
+   --leave-out-sha256 SHA256`, first without `--apply`. Its `names` must not be fewer than the last time. It takes back
+   the marks of those who must be left out by now, and of recordings with a file that is due for erasure or erased since
+   (`erasing`): switching storage on again does not bring those back. The save itself refuses deleted conversations and
+   accounts and storage that is off, and gets no audio of a file that is due for erasure. It knows no legal hold and no
+   such file.
+5. If the start moves to a later time, take everything back and mark again with the new time.
+6. To take everything back: `undo --apply`, and again until `undone` and `taken` are 0. `taken` are marks whose save may
+   be running. A save that does not finish gives its mark back after 15 minutes, close to its old place: every try costs
+   it under three hours of erase time. `renewed` in `check` are recordings that were published again after their mark.
+   They owe that save like any new one, and `undo` leaves them.
 
 How fast it goes is the saver's budget. Files saved an hour:
 `sum(increase(omi_go_session_audio_chunks_total{outcome="stored"}[1h]))`. Files a dollar, which the trial already shows:
 `sum(increase(omi_go_session_audio_chunks_total{outcome="stored"}[1d])) / sum(increase(omi_go_audio_saver_spent_usd_total[1d]))`.
-Three of four places of a claim go to the last day, so the older ones get at least a quarter. `copyKept` in `cover.go`
-does not limit this: it only decides whether a piece that expired without text may be opened again.
+Three of four places of a claim go to the last day, so the older ones get at least a quarter. They need at most
+`4 * files / files saved an hour` hours at that share, and must be done two hours before staging deletes the last of
+them. Work this out with the measured speed before marking, for each day of the list and the days before it. What
+waited by itself comes after them and needs its own look. `copyKept` in `cover.go` does not limit this: it only decides
+whether a piece that expired without text may be opened again.
 
 **Leaving out more people.** Replace the `--leave-out` file in one move. The next step reads it. A recording that is
 already open is still saved, so stop and `undo` first if that matters. `mark` compares the file with
@@ -340,7 +354,7 @@ recordings in the file:
 - `recordings_left_out_too_late`: in the journal, so an earlier run marked them. Stop, `undo --apply` and look at them
   before you go on. What `workerd` has already taken is saved. The count is of journal lines and stays the same after
   the `undo`, so look at the recordings themselves: copy their lines from the journal into a new file and run
-  `check --journal` with it. `unmarked` are taken back, `waiting` and `taken` are not, `settled` are saved.
+  `check --journal` with it. `unmarked` are taken back, `settled` are saved, and any other still owes its save.
 - `recordings_left_out_unknown`: neither. `list` left them out, they have nothing to save, or the names are wrong. All
   of them means a wrong file.
 
@@ -351,9 +365,9 @@ mark, because the connection was lost before the ledger wrote it, or somebody ra
 try them again. When it has ended, make another list and run it with the same journal.
 
 **Stopping.** Create the stop file: within a minute nothing more is marked, and up to 299 open recordings finish. `undo
---apply` takes back those `workerd` has not asked for yet. During a run, or right after one was killed, it can miss the
+--apply` takes back those whose save is not running. During a run, or right after one was killed, it can miss the
 step that is just being marked. So wait for the line with `ended`, run `undo --apply`, and repeat it until it says
-`"undone": 0`. If that is not enough, turn saving off as below; that also
+`"undone": 0, "taken": 0`. If that is not enough, turn saving off as below; that also
 stops new recordings. Stopping halfway loses nothing by itself: a saved recording is complete, one in progress stays
 owed, and the rest is unchanged, but keeps its erase date. To go on, run `check`, rebuild the list and run `mark` again
 with the same journal.

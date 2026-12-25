@@ -65,10 +65,20 @@ func (s *Store) oweAudio(ctx context.Context, tx pgx.Tx, row session.Session, no
 	if offer {
 		next = now.Add(AudioRetry)
 	}
-	tag, err := tx.Exec(ctx, `UPDATE sessions s SET audio_retry_at=$3 WHERE s.uid=$1 AND s.session_id=$2
-		AND (s.audio_retry_at IS NULL OR s.audio_retry_at<=$4) AND EXISTS (SELECT FROM session_chunks c WHERE `+unsavedAudio+`)`,
-		row.UID, row.ID, next, now)
-	return offer && tag.RowsAffected() == 1, err
+	// A marked session owes this save by itself from now on, so taking the mark back must not drop it.
+	var asked bool
+	err := tx.QueryRow(ctx, `WITH owed AS (
+			SELECT s.uid,s.session_id,s.audio_retry_at IS NULL OR s.audio_retry_at<=$4 AS free FROM sessions s
+			WHERE s.uid=$1 AND s.session_id=$2 AND EXISTS (SELECT FROM session_chunks c WHERE `+unsavedAudio+`)
+		)
+		UPDATE sessions s SET audio_mark_at=NULL,audio_retry_at=CASE WHEN owed.free THEN $3 ELSE s.audio_retry_at END
+		FROM owed WHERE s.uid=owed.uid AND s.session_id=owed.session_id AND (owed.free OR s.audio_mark_at IS NOT NULL)
+		RETURNING owed.free`,
+		row.UID, row.ID, next, now).Scan(&asked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return offer && asked, err
 }
 
 // offersAudio reports whether to ask Python for a save as soon as it is owed.
@@ -94,13 +104,15 @@ func (s *Store) ClaimAudio(ctx context.Context, now time.Time, limit int) ([]Aud
 	return append(recent, oldest...), err
 }
 
-// claimAudio leases owed sessions published since then, in retry order.
+// claimAudio leases owed sessions published since then, in retry order. A marked one keeps its place through the lease,
+// so a save that was not done comes back to it. Each claim costs it 10 seconds, which is under three hours of erase
+// time in the scale of "mark --first": saves that never finish move back instead of filling every claim.
 func (s *Store) claimAudio(ctx context.Context, now, since time.Time, limit int) ([]AudioTarget, error) {
 	rows, err := s.pool.Query(ctx, `WITH due AS (
 			SELECT uid,session_id FROM sessions WHERE audio_retry_at<=$1 AND COALESCE(last_result_at,last_chunk_at)>=$4 AND deleted_at IS NULL
-			ORDER BY audio_retry_at LIMIT $2 FOR NO KEY UPDATE SKIP LOCKED
+			ORDER BY COALESCE(audio_mark_at,audio_retry_at) LIMIT $2 FOR NO KEY UPDATE SKIP LOCKED
 		), claimed AS (
-			UPDATE sessions s SET audio_retry_at=$1::timestamptz+$3::interval
+			UPDATE sessions s SET audio_retry_at=$1::timestamptz+$3::interval,audio_mark_at=s.audio_mark_at+interval '10 seconds'
 			FROM due WHERE s.uid=due.uid AND s.session_id=due.session_id
 			RETURNING s.uid,s.session_id,s.flushed,COALESCE(s.last_result_at,s.last_chunk_at) AS published
 		)
@@ -124,7 +136,8 @@ func (s *Store) OwedAudio(ctx context.Context) (n int64, oldestSeconds float64, 
 }
 
 // UnsavedAudio returns a page of one session's published pieces without saved
-// audio, in key order. A deleted, unpublished or record session is absent.
+// audio, in key order. A deleted, unpublished or record session is absent. A piece whose staged audio is due for
+// erasure comes without it, as if it were erased: the owner had storage off, and switching it on again takes nothing back.
 func (s *Store) UnsavedAudio(ctx context.Context, a queue.Admitting, id string, after session.IdempotencyKey, limit int) (session.Session, []session.Chunk, error) {
 	if err := a.Err(); err != nil {
 		return session.Session{}, nil, err
@@ -136,14 +149,19 @@ func (s *Store) UnsavedAudio(ctx context.Context, a queue.Admitting, id string, 
 	if !row.DeletedAt.IsZero() || row.ConversationID == "" || row.Flushed == 0 || row.Kind != session.ExternalUpload {
 		return row, nil, session.ErrAbsent
 	}
-	rows, err := s.pool.Query(ctx, "SELECT "+chunkColumns+` FROM sessions s JOIN session_chunks c ON `+unsavedAudio+`
+	rows, err := s.pool.Query(ctx, "SELECT "+chunkColumns+`,c.staging_purge_at IS NOT NULL FROM sessions s JOIN session_chunks c ON `+unsavedAudio+`
 		WHERE s.uid=$1 AND s.session_id=$2 AND c.chunk_key>$3 ORDER BY c.chunk_key LIMIT $4`, a.Tenant(), id, after, limit)
 	if err != nil {
 		return row, nil, err
 	}
 	chunks, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (session.Chunk, error) {
 		var c session.Chunk
-		return c, r.Scan(chunkFields(&c)...)
+		var erasing bool
+		scanErr := r.Scan(append(chunkFields(&c), &erasing)...)
+		if erasing {
+			c.Object = session.ObjectRef{}
+		}
+		return c, scanErr
 	})
 	return row, chunks, err
 }
@@ -244,6 +262,6 @@ func (s *Store) freeAudio(ctx context.Context, tx pgx.Tx, target AudioTarget, no
 			next = nonzero(now.Add(AudioRetry))
 		}
 	}
-	_, err = tx.Exec(ctx, "UPDATE sessions SET audio_retry_at=$3 WHERE uid=$1 AND session_id=$2", target.UID, target.ID, next)
+	_, err = tx.Exec(ctx, "UPDATE sessions SET audio_retry_at=$3,audio_mark_at=NULL WHERE uid=$1 AND session_id=$2", target.UID, target.ID, next)
 	return offer, err
 }

@@ -68,8 +68,8 @@ class Ledger:
                 raise marker.Unreadable('answer lost')
             return [[uid, session] for uid, session, _ in free]
         if name == 'undo':
-            mine = [(uid, session) for uid, session, at in rows if self.marks.get((uid, session)) == [at, 'waiting']]
-            return [[*key] for key in mine if self.marks.pop(key)]
+            mine = [(row[:2], self.marks[row[:2]][1]) for row in rows if row[:2] in self.marks]
+            return [[*key, state != 'taken' and bool(self.marks.pop(key))] for key, state in mine]
         return [[uid, session, *self._state((uid, session))] for uid, session, _ in rows]
 
     def _state(self, key):
@@ -219,6 +219,16 @@ def test_marking_the_older_ones_first_ends_and_counts_like_the_other_way(start, 
     assert len(start.ledger.marks) == start.run.totals['marked'] == marked
 
 
+def test_what_staging_deletes_before_the_saver_starts_is_not_marked(start):
+    ahead = rows(4, start.clock)
+    for days, row in enumerate(ahead, 1):  # Until staging deletes its first file.
+        row['staged_at'] += days * 86400 - start.keeps
+    starts = start.clock.now + 3 * 86400 - marker.ERASE_MARGIN
+    assert start.begin(ahead, run=marker.First, starts=starts) == 'done'
+    assert start.ledger.order == [('owner', 's00002'), ('owner', 's00003')]
+    assert start.run.totals['left_out_expiring'] == 2
+
+
 def test_nothing_is_marked_while_new_recordings_wait(start):
     start.ledger.others = marker.OTHERS + 1
     start.at = (200, lambda: setattr(start.ledger, 'others', 0))  # No other wait may last so long.
@@ -354,10 +364,17 @@ def test_a_day_old_list_ends_the_run(start):
     assert 5 < start.minutes < 15  # At the first step after its age.
 
 
-def test_a_check_that_fails_loses_no_recording(start):
+@pytest.mark.parametrize('run', [marker.Run, marker.First])
+def test_a_check_that_fails_marks_nothing_and_loses_no_recording(start, run):
     start.out = 'unreadable'
-    start.at = (2, lambda: setattr(start, 'out', {}))
-    assert start.begin(rows(30, start.clock)) == 'done'
+
+    def answers():
+        assert not start.ledger.order and not marker.journaled(start.path)  # Nothing is marked meanwhile.
+        assert [line['state'] for line in start.said] == ['unreadable_Unreadable'] * 2
+        start.out = {}
+
+    start.at = (2, answers)
+    assert start.begin(_oldest_first(30, start.clock), run=run) == 'done'
     assert start.ledger.order == [('owner', f's{i:05d}') for i in range(30)]
 
 
@@ -492,8 +509,10 @@ def test_the_ledger_is_read_only_unless_it_marks_and_errors_name_nobody(monkeypa
 
     with pytest.raises(marker.Unreadable, match='^kubectl timed out$'):
         marker.Ledger(slow).run('others')
+    ledger.run('erasing', [])
     ledger.run('undo', [], write=True)
-    assert sent[-1] == (b'ZHNu', 'off', False)  # The way back never waits for another command.
+    # The way back never waits for another command.
+    assert sent[-2:] == [(b'ZHNu', 'on', False), (b'ZHNu', 'off', False)]
 
 
 class Firestore:
@@ -939,12 +958,14 @@ def test_check_and_the_start_of_mark_ask_nothing_of_a_busy_ledger(tmp_path, comm
     ledger = SimpleNamespace(saving_on=None, run=lambda name, *_args, **_options: asked.append(name) or [])
     journal, listed = tmp_path / 'journal', tmp_path / 'listed'
     row = {'uid': 'u', 'session': 's', 'at': DAY.isoformat(), 'listed_at': time.time(), 'files': 1, 'missing': 0}
+    row['staged_at'] = None
     journal.write_text(json.dumps(row) + '\n')
     marker.write_list(listed, [row])
     arguments = ['check', '--journal', journal]
     if what != 'check':
         arguments = ['mark', *_people(tmp_path), '--no-recordings-left-out', '--input', listed, '--journal', journal]
-        arguments += ['--stop-file', tmp_path / 'STOP', *(['--apply'] if what in ('mark --apply', 'restart') else [])]
+        arguments += ['--stop-file', tmp_path / 'STOP']
+        arguments += ['--limit', 9, '--apply'] if what in ('mark --apply', 'restart') else []
     # Busy only once the list is polled and the owners are read: the journal's marks or the others come next.
     if what in ('restart', 'dry run'):
         cpu = 0.5, 0.5, *cpu
@@ -979,7 +1000,7 @@ def leaving_out(tmp_path, command):
         nonlocal started
         started = before_marking
         arguments = ['mark', *(people or _people(tmp_path)), '--input', listed, '--journal', journal]
-        arguments += ['--stop-file', tmp_path / 'STOP', *(['--apply'] if apply else []), *choice]
+        arguments += ['--stop-file', tmp_path / 'STOP', *(['--limit', 9, '--apply'] if apply else []), *choice]
         return command((), ledger, *arguments, run=Run)
 
     def recordings(*pairs):
@@ -1020,23 +1041,40 @@ def test_the_older_ones_first_is_a_choice_of_mark(tmp_path, command):
     arguments = ['mark', '--first', *_people(tmp_path), '--no-recordings-left-out', '--input', listed]
     arguments += ['--journal', journal, '--stop-file', tmp_path / 'STOP']
     own = {'trouble': None, 'delete_after': lambda _bucket: 14 * 86400}
+    for wrong in ([], ['--saver-starts', '2026-12-30T06:00']):  # Whose six o'clock?
+        with pytest.raises(SystemExit):
+            command((), ledger, *arguments, *wrong, **own)
+    arguments += ['--saver-starts', datetime.fromtimestamp(now + 86400, timezone.utc).isoformat()]
+    with pytest.raises(SystemExit):
+        command((), ledger, *(argument for argument in arguments if argument != '--first'), **own)
     code, said = command((), ledger, *arguments, **own)
     assert (code, said['mode'], said['to_mark'], said['files'], said['expiring']) == (0, 'dry_run', 2, 1800, 0)
+    said = command((), ledger, *arguments, '--limit', 1, **own)[1]
+    assert (said['to_mark'], said['files'], said['expiring']) == (1, 900, 0)
+    keeps_a_day = {**own, 'delete_after': lambda _bucket: 86400}  # Not gone yet, but gone when saving starts.
+    said = command((), ledger, *arguments, **keeps_a_day)[1]
+    assert (said['to_mark'], said['expiring'], said['files_expiring']) == (0, 2, 1800)
+    for wrong in ([], ['--limit', 0]):
+        with pytest.raises(SystemExit):
+            command((), ledger, *arguments, *wrong, '--apply', **own)
     assert not sent and not journal.exists()
 
     class First(marker.First):
         def go(self, ahead):
             return super().go(ahead, lambda _seconds: None)
 
-    assert command((), ledger, *arguments, '--apply', first=First, **own) == (0, {'mode': 'apply', 'ended': 'done'})
+    arguments += ['--limit', 2, '--apply']
+    assert command((), ledger, *arguments, first=First, **keeps_a_day) == (0, {'mode': 'apply', 'ended': 'done'})
+    assert not sent
+    assert command((), ledger, *arguments, first=First, **own) == (0, {'mode': 'apply', 'ended': 'limit'})
     assert [mark['at'] for mark in sent] == [marker.place(row).isoformat()] * 2
 
 
 def test_undo_can_take_back_only_what_must_be_left_out_by_now(tmp_path, command):
-    marks = [{'uid': uid, 'session': f's-{uid}', 'conversation': 'c', 'at': DAY.isoformat()} for uid in ('a', 'b')]
+    marks = [{'uid': uid, 'session': f's-{uid}', 'conversation': 'c', 'at': DAY.isoformat()} for uid in 'abc']
     (tmp_path / 'journal').write_text(''.join(json.dumps(mark) + '\n' for mark in marks))
-    sent = []
-    ledger = SimpleNamespace(run=lambda name, rows, **_options: sent.append((name, rows)) or [['b', 's-b']])
+    sent, answers = [], {'undo': [['b', 's-b', True], ['c', 's-c', False]], 'erasing': [['c', 's-c']]}
+    ledger = SimpleNamespace(run=lambda name, rows, **_options: sent.append((name, rows)) or answers[name])
     records = SimpleNamespace(left_out=lambda found: ['named' if row['uid'] == 'b' else None for row in found])
     arguments = 'undo', '--journal', tmp_path / 'journal', '--apply', '--leave-out', tmp_path / 'names'
     checksum = hashlib.sha256((tmp_path / 'names').read_bytes()).hexdigest()
@@ -1045,8 +1083,10 @@ def test_undo_can_take_back_only_what_must_be_left_out_by_now(tmp_path, command)
             command((), ledger, *arguments, *wrong, records=lambda _names: records)
     assert not sent
     code, said = command((), ledger, *arguments, '--leave-out-sha256', checksum, records=lambda _names: records)
-    assert (code, said) == (0, {'mode': 'undo', 'undone': 1, 'names': 1})
-    assert [(name, [row['uid'] for row in rows]) for name, rows in sent] == [('undo', ['b'])]
+    # Only the ledger knows that the files of c are due for erasure: storage was off and is on again.
+    assert (code, said) == (0, {'mode': 'undo', 'undone': 1, 'taken': 1, 'names': 1, 'erasing': 1})
+    asked = [(name, [row['uid'] for row in rows]) for name, rows in sent]
+    assert asked == [('erasing', ['a', 'b', 'c']), ('undo', ['c', 'b'])]
 
 
 def _left_out(said):
@@ -1145,7 +1185,7 @@ def test_undo_takes_back_only_marks_that_wait(start, capsys):
     world = SimpleNamespace(ledger=lambda: start.ledger)
     for more, want in (
         ([], {'mode': 'dry_run', 'taken': 1, 'waiting': 2}),
-        (['--apply'], {'mode': 'undo', 'undone': 2}),
+        (['--apply'], {'mode': 'undo', 'undone': 2, 'taken': 1}),
     ):
         assert marker.main(['undo', '--journal', str(start.path), *more], world) == 0
         assert json.loads(capsys.readouterr().out) == want
@@ -1153,7 +1193,7 @@ def test_undo_takes_back_only_marks_that_wait(start, capsys):
 
     # The newest marks are the ones still open. What was undone is said also when the next question fails.
     start.path.write_text(''.join(json.dumps(row) + '\n' for row in rows(1200, start.clock)))
-    answers = [lambda marks: [[row['uid'], row['session']] for row in marks]]
+    answers = [lambda marks: [[row['uid'], row['session'], True] for row in marks]]
     start.ledger.run = lambda _name, marks, write: answers.pop()(marks) if answers else asked_again(marks)
 
     def asked_again(marks):
@@ -1162,7 +1202,7 @@ def test_undo_takes_back_only_marks_that_wait(start, capsys):
 
     with pytest.raises(marker.Unreadable):
         marker.main(['undo', '--journal', str(start.path), '--apply'], world)
-    assert json.loads(capsys.readouterr().out) == {'mode': 'undo', 'undone': 1000}
+    assert json.loads(capsys.readouterr().out) == {'mode': 'undo', 'undone': 1000, 'taken': 0}
 
 
 def test_errors_show_no_text_that_could_name_a_person():

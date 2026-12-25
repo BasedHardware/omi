@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
@@ -154,8 +155,9 @@ func TestMarksKeepTheOrderOfTheListAndUndoTakesBackOnlyUntakenOnes(t *testing.T)
 	slices.Sort(ids)
 	f.want("taken", ids, "bss_a", "bss_c", "bss_new")
 	undo := append(slices.Clone(marks), audioMark{"owner", "bss_new", f.now})
-	f.want("undo", f.marks("undo", undo), "owner bss_b", "owner bss_d")
-	f.want("undo", f.marks("undo", undo))
+	held := []string{"owner bss_a false", "owner bss_c false"} // Their saves may be running.
+	f.want("undo", f.marks("undo", undo), held[0], "owner bss_b true", held[1], "owner bss_d true")
+	f.want("undo", f.marks("undo", undo), held...)
 	f.want("others", f.owing(), "3")
 	f.want("poll", f.marks("poll", marks), "owner bss_a taken map[unsettled:1]", "owner bss_b unmarked map[unsettled:1]",
 		"owner bss_c taken map[unsettled:1]", "owner bss_d unmarked map[unsettled:1]")
@@ -204,7 +206,72 @@ func TestTheSaverTakesMarksOfOlderRecordingsBeforeWhatWaits(t *testing.T) {
 	}
 	f.want("poll", f.marks("poll", marks[1:2]), "owner bss_growing settled map[saved:1]")
 	f.publish("bss_growing", 9)
-	f.want("poll", f.marks("poll", marks[1:2]), "owner bss_growing taken map[saved:1 unsettled:1]")
+	f.want("poll", f.marks("poll", marks[1:2]), "owner bss_growing renewed map[saved:1 unsettled:1]")
+}
+
+// The saver may end after 10 minutes with claims it has not looked at, or die. Those marks come back to their place.
+func TestAMarkThatWasTakenAndNotSavedKeepsItsPlaceAndCanBeUndone(t *testing.T) {
+	f := newSessionAudioFixture(t)
+	front := time.Date(2026, 1, 21, 0, 0, 0, 0, time.UTC)
+	marks := make([]audioMark, 12)
+	for i := range marks {
+		id := fmt.Sprintf("bss_%02d", i)
+		f.seed("owner", id, "conv-"+id, 1)
+		marks[i] = audioMark{"owner", id, front.Add(time.Duration(i) * time.Hour)}
+	}
+	f.seed("owner", "bss_waits", "conv-waits", 1)
+	f.exec("UPDATE sessions SET last_result_at=now()-interval '9 days'")
+	f.exec("UPDATE sessions SET audio_retry_at=now()-interval '4 days' WHERE session_id='bss_waits'")
+	if got := f.marks("mark", marks); len(got) != len(marks) {
+		t.Fatalf("marked %v", got)
+	}
+	claim := func(now time.Time, limit int) (ids []string) {
+		targets, err := f.s.ClaimAudio(t.Context(), now, limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, target := range targets {
+			ids = append(ids, target.ID)
+		}
+		slices.Sort(ids)
+		return ids
+	}
+	long := f.now.Add(-time.Hour) // This claim's lease has ended.
+	f.want("first claim", claim(long, 4), "bss_00", "bss_01", "bss_02", "bss_03")
+	f.want("poll", f.marks("poll", marks[3:5]), "owner bss_03 returned map[unsettled:1]", "owner bss_04 waiting map[unsettled:1]")
+	f.want("claim after the lease", claim(f.now, 2), "bss_00", "bss_01")
+	f.want("poll", f.marks("poll", marks[:1]), "owner bss_00 taken map[unsettled:1]")
+
+	// Published again: the new piece owes a save by itself, which undo must not drop.
+	f.exec("UPDATE session_chunks SET result_revision=9 WHERE session_id='bss_02'")
+	f.publish("bss_02", 9)
+	got := f.marks("undo", marks)
+	if len(got) != 11 || got[0] != "owner bss_00 false" || got[1] != "owner bss_01 false" || got[2] != "owner bss_03 true" {
+		t.Fatalf("undo = %q", got)
+	}
+	f.want("others", f.owing(), "4")
+	f.exec("UPDATE sessions SET audio_retry_at=now()-interval '1 minute' WHERE audio_mark_at IS NOT NULL")
+	f.want("undo after the lease", f.marks("undo", marks), "owner bss_00 true", "owner bss_01 true")
+	f.want("what is owed without the marks", claim(f.now, 9), "bss_02", "bss_waits")
+}
+
+// A save that never finishes must not fill every claim.
+func TestAMarkMovesBackWithEveryClaim(t *testing.T) {
+	f := newSessionAudioFixture(t)
+	front := time.Date(2026, 1, 21, 0, 0, 0, 0, time.UTC)
+	f.seed("owner", "bss_fails", "conv-fails", 1)
+	f.seed("owner", "bss_next", "conv-next", 1)
+	f.exec("UPDATE sessions SET last_result_at=now()-interval '9 days'")
+	f.marks("mark", []audioMark{{"owner", "bss_fails", front}, {"owner", "bss_next", front.Add(15 * time.Second)}})
+	var got []string
+	for i := range 4 {
+		targets, err := f.s.ClaimAudio(t.Context(), f.now.Add(time.Duration(i)*time.Hour), 1)
+		if err != nil || len(targets) != 1 {
+			t.Fatal(targets, err)
+		}
+		got = append(got, targets[0].ID)
+	}
+	f.want("claims", got, "bss_fails", "bss_fails", "bss_next", "bss_fails")
 }
 
 func TestOnlyAPublishedRecordingThatOwesNothingIsMarked(t *testing.T) {
@@ -248,6 +315,34 @@ func TestARecordingWithAPieceDueForErasureOrErasedIsNotMarked(t *testing.T) {
 		}
 		f.want("mark", f.marks("mark", mark))
 	}
+}
+
+// The mark waits for days. Meanwhile the owner switches storage off and on again, before staging is cleaned up.
+func TestAMarkBringsNoAudioThatIsDueForErasure(t *testing.T) {
+	f := newSessionAudioFixture(t)
+	f.seed("owner", "bss_a", "conv-a", 2)
+	f.seed("other", "bss_b", "conv-b", 1)
+	marks := []audioMark{{"owner", "bss_a", f.now}, {"other", "bss_b", f.now}}
+	f.want("mark", f.marks("mark", marks), "other bss_b", "owner bss_a")
+	f.want("erasing", f.marks("erasing", marks))
+	for i, refused := range []bool{true, false} {
+		notice := sessionprivacy.Notice{UID: "owner", Revision: f.now.Add(time.Duration(i) * time.Minute), Refused: refused, PurgeStaging: refused}
+		if err := sessionprivacy.New(f.pool).Apply(t.Context(), notice); err != nil {
+			t.Fatal(err)
+		}
+		f.want("erasing", f.marks("erasing", marks), "owner bss_a")
+	}
+	audio := func(uid, id string) (uris []string) {
+		_, reply := f.call(uid, sessionAudioPath, `{"session":"`+id+`"}`)
+		for _, chunk := range reply.Chunks {
+			uris = append(uris, chunk.Audio)
+		}
+		return uris
+	}
+	f.want("audio of a piece due for erasure", audio("owner", "bss_a"), "", "")
+	f.want("audio of another owner", audio("other", "bss_b"), "gs://bucket/bss_b1#7")
+	f.exec("UPDATE session_chunks SET staging_purge_at=NULL,object_uri=NULL,object_generation=NULL WHERE uid='owner'")
+	f.want("erasing once erased", f.marks("erasing", marks), "owner bss_a")
 }
 
 func TestARecordingDeletedAfterItsMarkIsNotSaved(t *testing.T) {

@@ -39,20 +39,41 @@ WITH due AS (
 			AND (e.staging_purge_at IS NOT NULL OR e.state='complete' AND e.object_uri IS NULL))
 	ORDER BY s.uid,s.session_id FOR NO KEY UPDATE OF s SKIP LOCKED
 )
-UPDATE sessions s SET audio_retry_at=due.at FROM due WHERE s.uid=due.uid AND s.session_id=due.session_id
+UPDATE sessions s SET audio_retry_at=due.at,audio_mark_at=due.at FROM due WHERE s.uid=due.uid AND s.session_id=due.session_id
 RETURNING s.uid,s.session_id
 
 -- name: undo
--- $1 is [{uid,session,at}]. Empties the marks workerd has not taken: taking one moves its time.
-UPDATE sessions s SET audio_retry_at=NULL FROM jsonb_to_recordset($1::jsonb) AS r(uid text,session text,at timestamptz)
-WHERE s.uid=r.uid AND s.session_id=r.session AND s.audio_retry_at=r.at
-RETURNING s.uid,s.session_id
+-- $1 is [{uid,session,at}]. Empties the marks that nobody holds, also those that were taken and came back, and returns
+-- them with true. With false: marks that are taken now, so their save may be running. What a recording owes by itself,
+-- because it was published after its mark, is in neither.
+WITH marked AS (
+	SELECT s.uid,s.session_id,s.audio_retry_at=r.at OR s.audio_retry_at<=statement_timestamp() AS free
+	FROM jsonb_to_recordset($1::jsonb) AS r(uid text,session text,at timestamptz)
+	JOIN sessions s ON s.uid=r.uid AND s.session_id=r.session
+	WHERE s.audio_mark_at IS NOT NULL AND s.audio_retry_at IS NOT NULL AND s.deleted_at IS NULL FOR NO KEY UPDATE OF s
+), undone AS (
+	UPDATE sessions s SET audio_retry_at=NULL,audio_mark_at=NULL FROM marked m
+	WHERE s.uid=m.uid AND s.session_id=m.session_id AND m.free
+)
+SELECT uid,session_id,free FROM marked
+
+-- name: erasing
+-- $1 is [{uid,session,at}]. Those the save must not get any more: storage is off, or it was, so a piece is due for
+-- erasure or erased. "list" and "mark" have the same conditions.
+SELECT s.uid,s.session_id FROM jsonb_to_recordset($1::jsonb) AS r(uid text,session text,at timestamptz)
+JOIN sessions s ON s.uid=r.uid AND s.session_id=r.session
+WHERE EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=s.uid AND (p.refused OR p.deleting))
+	OR EXISTS (SELECT FROM session_chunks e WHERE e.uid=s.uid AND e.session_id=s.session_id
+		AND (e.staging_purge_at IS NOT NULL OR e.state='complete' AND e.object_uri IS NULL))
 
 -- name: poll
--- $1 is [{uid,session,at}]. Where each recording stands, and its pieces with text by state.
+-- $1 is [{uid,session,at}]. Where each recording stands, and its pieces with text by state. "returned" was taken and not
+-- saved, and waits again. "renewed" was published after its mark, so it owes the save by itself.
 SELECT r.uid,r.session,CASE
 	WHEN s.uid IS NULL OR s.deleted_at IS NOT NULL THEN 'gone'
 	WHEN s.audio_retry_at=r.at THEN 'waiting'
+	WHEN s.audio_retry_at IS NOT NULL AND s.audio_mark_at IS NULL THEN 'renewed'
+	WHEN s.audio_retry_at<=statement_timestamp() THEN 'returned'
 	WHEN s.audio_retry_at IS NOT NULL THEN 'taken'
 	WHEN p.pieces ? 'unsettled' THEN 'unmarked'
 	ELSE 'settled' END,COALESCE(p.pieces,'{}')
