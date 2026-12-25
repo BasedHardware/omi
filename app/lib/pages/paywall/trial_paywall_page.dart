@@ -658,6 +658,8 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
       if (canRedeemCode)
         PrepaidCodeEntry(
           center: true,
+          // Stripe Checkout takes a discount code; Google Play cannot.
+          prepaidOnly: playBilled,
           style: _Paper.label(size: 13, color: _Paper.textSecondary),
           // Redeemed: the reader is Pro now, so close the paywall the way a restored purchase does.
           onRedeemed: () {
