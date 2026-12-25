@@ -52,6 +52,11 @@ const (
 	newSeconds = 10.0
 )
 
+// dated is a chunk whose capture time can show a repeat: a phone upload whose time is no
+// guess, whose device ID names one phone and that no operator cleared.
+const dated = `(c.kind='external_upload' AND ` + oneIPhone + ` AND NOT COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false)
+ AND NOT COALESCE(c.metadata ?| ARRAY['already_recorded','journal_generation','journal_content','hold_content'],false))`
+
 type span struct{ start, end float64 }
 
 // capture is what recorded the audio. Two phones of one account can record the same minutes in
@@ -65,9 +70,7 @@ type coveredChunk struct {
 	generation int64
 	at         span
 	by         capture
-	// dated is false for a chunk whose capture time is a guess or whose device ID does not name one
-	// phone, which cannot show a repeat, for one that is no phone upload and for one an operator cleared.
-	dated bool
+	dated      bool
 }
 
 func (c coveredChunk) seconds() float64 { return c.at.end - c.at.start }
@@ -78,8 +81,9 @@ func scanCovered(row pgx.CollectableRow) (c coveredChunk, err error) {
 
 // recordedSeconds looks up how many seconds of each chunk a release may return are
 // already in the owner's conversations: zero when too few to matter, absent when not
-// looked up. It runs before the release takes a lock.
-func (s *Store) recordedSeconds(ctx context.Context, a queue.Admitting, copies map[stagedCopy]bool) (map[session.IdempotencyKey]float64, error) {
+// looked up. It runs before the release takes a lock. The chunks released first are looked
+// up first: the oldest, or the newest. With an error it still has what was read before it.
+func (s *Store) recordedSeconds(ctx context.Context, a queue.Admitting, copies map[stagedCopy]bool, newest bool) (map[session.IdempotencyKey]float64, error) {
 	rows, err := s.pool.Query(ctx, coveredSQL, a.Tenant())
 	if err != nil {
 		return nil, err
@@ -88,17 +92,17 @@ func (s *Store) recordedSeconds(ctx context.Context, a queue.Admitting, copies m
 	if err != nil {
 		return nil, err
 	}
-	// Recordings can be months apart, so read only around the chunks, oldest first.
+	if newest {
+		slices.Reverse(chunks)
+	}
+	// Recordings can be months apart, so read only around the chunks.
 	var around []span
 	for _, c := range chunks {
 		if c.dated && (!c.expired || copies[stagedCopy{c.key, c.generation}]) {
 			around = append(around, span{c.at.start - longestRecording, c.at.end})
 		}
 	}
-	audio, through, err := s.Plans.recordedAudio(ctx, a, disjoint(around))
-	if err != nil {
-		return nil, err
-	}
+	audio, read, err := s.Plans.recordedAudio(ctx, a, disjoint(around), newest)
 	out := make(map[session.IdempotencyKey]float64, len(chunks))
 	compared := false
 	for _, c := range chunks {
@@ -106,27 +110,38 @@ func (s *Store) recordedSeconds(ctx context.Context, a queue.Admitting, copies m
 		case c.expired && !copies[stagedCopy{c.key, c.generation}]:
 		case !c.dated:
 			out[c.key] = 0
-		// The oldest goes by what was read, or one crowded half day would block the rest.
-		case c.at.end <= through || !compared:
+		// The first goes by what was read, or one crowded half day would block the rest.
+		case read.start <= c.at.start-longestRecording && c.at.end <= read.end || !compared && err == nil:
 			out[c.key], compared = repeated(c.at, audio[c.by]), true
 		}
 	}
-	return out, nil
+	return out, err
 }
 
 // recordedAudio reads the audio in the owner's conversations over the windows, by
-// what recorded it. It is complete up to through; what is later waits for the next call.
-func (p *PlanReader) recordedAudio(ctx context.Context, a queue.Admitting, windows []span) (map[capture][]span, float64, error) {
+// what recorded it. It has every conversation that started inside read, also after an error;
+// what is outside waits for the next call.
+func (p *PlanReader) recordedAudio(ctx context.Context, a queue.Admitting, windows []span, newest bool) (map[capture][]span, span, error) {
+	if len(windows) == 0 {
+		return nil, span{}, nil
+	}
 	var audio map[capture][]span
-	var through float64
-	err := p.Docs.ReadTenant(ctx, a, func(tx docstore.TenantReadTx) error {
-		audio, through = map[capture][]span{}, math.Inf(1)
-		if len(windows) > recordedWindows {
-			through = windows[recordedWindows].start
-			windows = windows[:recordedWindows]
+	read := span{math.Inf(1), math.Inf(-1)}
+	if newest {
+		slices.Reverse(windows)
+	}
+	reached := func(oldest, latest float64) {
+		if read = (span{math.Inf(-1), oldest}); newest {
+			read = span{latest, math.Inf(1)}
 		}
+	}
+	err := p.Docs.ReadTenant(ctx, a, func(tx docstore.TenantReadTx) error {
+		audio = map[capture][]span{}
 		reads := 0
-		for _, w := range windows {
+		for i, w := range windows {
+			if reached(w.start, w.end); i == recordedWindows {
+				return nil
+			}
 			if err := tx.StreamChildren(docstore.Stream{
 				Collection: "conversations",
 				Fields: []string{"started_at", "source", "client_device_id", "has_content", "record_sealed_at", "record_units_landed_seal_at",
@@ -134,25 +149,27 @@ func (p *PlanReader) recordedAudio(ctx context.Context, a queue.Admitting, windo
 					"record_upload_sessions", "record_upload_failed", "record_audio_partial", "record_transcription_empty",
 					"retained_without_transcription_at"},
 				Filters: []docstore.Filter{{Field: "started_at", Operator: ">=", Value: moment(w.start)}, {Field: "started_at", Operator: "<=", Value: moment(w.end)}},
-				Orders:  []docstore.ScanOrder{{Field: "started_at"}},
+				Orders:  []docstore.ScanOrder{{Field: "started_at", Descending: newest}},
 			}, func(row docstore.ScanRow) (bool, error) {
+				started, _ := epoch(row.Fields["started_at"])
+				reached(started, started)
 				if reads++; reads > recordedReads {
-					through = as[time.Time](row.Fields["started_at"]).Sub(time.Unix(0, 0)).Seconds()
 					return true, nil
 				}
 				by, spans := conversationAudio(row)
 				audio[by] = append(audio[by], spans...)
-				return false, nil
+				return false, ctx.Err() // rows already received still arrive after the deadline
 			}); err != nil || reads > recordedReads {
 				return err
 			}
 		}
+		read = span{math.Inf(-1), math.Inf(1)}
 		return nil
 	})
 	for by, spans := range audio {
 		audio[by] = disjoint(spans)
 	}
-	return audio, through, err
+	return audio, read, err
 }
 
 // conversationAudio is the exact audio whose words a live recording has, also once it is

@@ -59,8 +59,10 @@ type Store struct {
 	// observeAudioEvent counts audio seconds per committed transition (RegisterAudioEvents).
 	observeAudioEvent func(AudioEvent)
 	custody           custodyBounds
-	// observeReleaseFailed counts a releaseSettled transaction that failed.
+	// observeReleaseFailed counts a release of held audio that failed or could not compare it.
 	observeReleaseFailed func()
+	// compareLimit replaces uploadRead and releaseRead in tests, where a busy machine must not decide.
+	compareLimit time.Duration
 	// ReceiptCandidates runs after commit. A chunk can belong to several uploads,
 	// each of which may still have outstanding work in other sessions.
 	ReceiptCandidates func(context.Context, string, []string)

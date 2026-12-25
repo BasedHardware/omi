@@ -393,7 +393,11 @@ different rooms. An Android ID is a hash of the firmware label and phones of one
 compared, nor is a chunk whose capture time is a guess or whose phone is unknown. One call makes 40 queries and reads 800 conversations, and always settles the oldest chunk; later ones are `over_limit`. The
 log has the count, the repeated seconds and `left_seconds`, the audio in those chunks that no recording has. To give
 one back on request, set its `already_recorded` to `0`: the next release takes it without comparing.
-The owner's own Process button and a free month's minutes (`releaseHeldSQL`) do not compare.
+The Process button and the owner's own monthly minutes (`releaseHeldSQL`) compare the same way, for audio still held only. An upload
+or a settlement does it after its commit, in at most 1 s and 2 s, and reads no recording unless held audio could use the
+seconds left. A repeat uses none of them. A chunk not compared in time stays held for the next call; a miss is counted in
+`omi_go_batch_release_settled_failures_total`. The button compares newest first, as it releases. It answers `none` when
+everything was set aside, and `waiting_choice`, with no receipt for its key, when nothing was released and some was not compared.
 `POST /internal/batch/session-cover-due` lists the owners to check, under the backend's identity. No index covers
 failed chunks, so a call looks at the next `limit` owners (at most 200) after `after` and answers where to go on in `next`.
 The release answers `{"version":1,"state","chunks","seconds","reopened","over_limit","already_recorded"}`, 410 for an erased owner
@@ -407,6 +411,7 @@ or one being deleted (final: Python stops retrying) and 503 for a store or stora
 | Expired audio needs its exact stored copy, read again under the lock; a storage error commits nothing and the same key succeeds later | `TestPaidReleaseReopensOnlyAudioTheBucketStillHas`; `TestExpiredAudioWithoutItsCopyStaysClosed`, `TestStorageFailureLeavesTheReleaseToRetry`, `TestExpiredAudioIsCheckedAgainUnderTheLock` and `TestExpiredCopyLookupsAreBoundedPerCall` in sessionstore |
 | Audio whose words a live recording already has is set aside, not released or charged; a gap, more than 10 s of new audio, more new than repeated audio, another phone or source, an Android or unknown phone, a recording whose words are not all proven and a guessed time are not repeats | `TestReleaseSetsAsideOnlyAudioAConversationHolds`, `TestAudioOfAnUnknownTimeOrPhoneIsNotCompared`, `TestAFileWithMoreNewThanRepeatedAudioIsReleased` in sessionstore |
 | The comparison is bounded per call and never blocks the owner's later audio | `TestRecordedLookupIsBoundedPerCall`, `TestRecordedQueriesAreBoundedPerCall`, `TestACrowdedHalfDayDoesNotBlockTheRelease` in sessionstore |
+| The button, a free month's seconds and settled seconds skip repeats, give the seconds to the next chunk, and leave audio they could not compare held | `TestAFreeMonthSkipsRepeatsAndSpendsTheSecondsOnTheNextFile`, `TestSettlingSkipsRepeats`, `TestTheButtonSkipsRepeatsAndSpendsTheSecondsOnTheNextFile`, `TestAudioThatCouldNotBeComparedStaysHeld`, `TestHeldAudioIsComparedInTheOrderOfTheRelease`, `TestAnUploadReadsRecordingsOnlyForHeldAudioThatFits` in sessionstore; `TestAFreeOwnersPhoneKeepsAudioThatWasAlreadyRecorded` |
 | Set-aside audio stays closed and held on the phone until an operator clears it, and does not keep the phone from resending a failed neighbour | `TestAudioSetAsideStaysClosedUntilAnOperatorClearsIt` in sessionstore, `TestAPhoneKeepsAudioThatWasAlreadyRecorded`, `TestARepeatedClipDoesNotKeepAPhoneFromResendingItsNeighbour` |
 
 ## What happened to a recording's audio

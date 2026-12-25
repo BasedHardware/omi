@@ -67,7 +67,7 @@ type resendFixture struct {
 func newResendFixture(t *testing.T) *resendFixture {
 	t.Helper()
 	f := &resendFixture{handoverFixture: newHandoverFixture(t), objects: &agedObjects{staged: map[session.IdempotencyKey]int64{}}}
-	f.gpu.store.Plans = &sessionstore.PlanReader{Clock: clock.System{}}
+	f.gpu.store.Plans = &sessionstore.PlanReader{Docs: f.db.Store, Clock: clock.System{}}
 	return f
 }
 

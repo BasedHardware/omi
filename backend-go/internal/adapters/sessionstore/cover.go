@@ -43,7 +43,9 @@ const expiredFence = `(c.kind='external_upload' AND CASE WHEN c.object_generatio
 // coverable is a held or expired chunk a covered owner may have transcribed. A
 // deleted, refused or retained recording is never one.
 const coverable = `NOT ` + byokChunk + ` AND ((c.state='pending' AND ` + parkedChunk + `) OR (` + expiredHold + ` AND ` + expiredFence + `))
- AND ` + visibleSession + ` AND NOT EXISTS (SELECT FROM session_record_retention r WHERE r.uid=c.uid AND r.blocked
+ AND ` + visibleSession + ` AND NOT ` + retained
+
+const retained = `EXISTS (SELECT FROM session_record_retention r WHERE r.uid=c.uid AND r.blocked
   AND r.conversation_id IN (s.session_id,s.conversation_id,NULLIF(s.target_conversation_id,'')))`
 
 const ownerCoverable = ` FROM session_chunks c JOIN sessions s USING(uid,session_id) JOIN queue_tenants t ON t.uid=$1
@@ -55,9 +57,7 @@ const oldestFirst = ` ORDER BY c.capture_start_s,c.chunk_key`
 const expiredSQL = `SELECT c.chunk_key,c.object_uri,c.object_generation` + ownerCoverable + ` AND c.state='failed'` + oldestFirst
 
 const coveredSQL = `SELECT c.chunk_key,c.state='failed',c.capture_start_s,c.capture_end_s,COALESCE(c.object_generation,0),
- COALESCE(NULLIF(c.metadata->>'source',''),'omi'),COALESCE(c.metadata->>'client_device_id',''),
- c.kind='external_upload' AND ` + oneIPhone + ` AND NOT COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false)
- AND NOT COALESCE(c.metadata ?| ARRAY['already_recorded','journal_generation','journal_content','hold_content'],false)` +
+ COALESCE(NULLIF(c.metadata->>'source',''),'omi'),COALESCE(c.metadata->>'client_device_id',''),` + dated +
 	ownerCoverable + oldestFirst
 
 // releaseCoveredSQL returns the picked chunks to work at their paced start. A
@@ -179,7 +179,7 @@ func (s *Store) releaseCovered(ctx context.Context, a queue.Admitting, key strin
 	if err != nil {
 		return out, err
 	}
-	recorded, err := s.recordedSeconds(ctx, a, copies)
+	recorded, err := s.recordedSeconds(ctx, a, copies, false)
 	if err != nil {
 		return out, err
 	}

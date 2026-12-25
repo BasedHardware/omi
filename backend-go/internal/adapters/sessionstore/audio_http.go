@@ -167,9 +167,14 @@ func (s *Store) ReleasePaid(ctx context.Context, uid, key string, claim *session
 		if !plan.paid() {
 			return nil
 		}
-		backlog, done, err := s.processHeld(ctx, a, key, plan, releaseMode{Rate: PaidReleaseRate, DryRun: dryRun})
-		out = PaidRelease{State: backlog.State, Chunks: done.Chunks, Seconds: done.Seconds}
-		return err
+		if _, out, err = s.processHeld(ctx, a, key, plan, releaseMode{Rate: PaidReleaseRate, DryRun: dryRun}); err != nil || out.State != "waiting_choice" {
+			return err
+		}
+		if out.Recorded == 0 {
+			return errNotCompared // the caller asks again with the same key
+		}
+		out.State = "capped"
+		return nil
 	})
 	return out, err
 }

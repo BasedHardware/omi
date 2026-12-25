@@ -96,6 +96,23 @@ func TestAPhoneKeepsAudioThatWasAlreadyRecorded(t *testing.T) {
 	}
 }
 
+// A free owner's new month pays for the clip nobody has, and not for the one transcribed live.
+func TestAFreeOwnersPhoneKeepsAudioThatWasAlreadyRecorded(t *testing.T) {
+	f := newRecordedFixture(t)
+	repeat := f.mustSend(0, clipAt(handoverKeyStart)).Handle
+	other := f.mustSend(0, clipAt(handoverKeyStart+7200)).Handle
+	f.mustSend(20, clipAt(handoverKeyStart+14400))
+	if n := f.transcribe(); n != 2 {
+		t.Fatalf("transcribed %d clips, want the upload and the new clip", n)
+	}
+	if status, withheld := f.status(repeat); status.Status != "queued" || status.Reason != "allowance_held" || status.Failed != 0 || withheld {
+		t.Fatalf("the phone would drop or resend its copy: %+v withheld %t", status, withheld)
+	}
+	if status, _ := f.status(other); status.Reason == "allowance_held" || status.Failed != 0 {
+		t.Fatalf("the other clip = %+v", status)
+	}
+}
+
 // copiesFrom is a bucket that kept only the copies written from a time on.
 type copiesFrom int64
 

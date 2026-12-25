@@ -160,6 +160,9 @@ func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle strin
 		s.ObserveCompleted("silent", out.silent)
 	}
 	s.observeAdmissions(out, err)
+	if err == nil && out.unread > 0 {
+		s.releaseCompared(ctx, a, uploadRead)
+	}
 	return out.chunks, out.inserted && err == nil, err
 }
 
@@ -220,6 +223,7 @@ type admittedUpload struct {
 	inserted bool
 	silent   int
 	routes   []session.Route
+	unread   int64 // stampAdmission's
 	audioSeconds
 }
 
@@ -277,7 +281,8 @@ func (s *Store) insertUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 			return out, err
 		}
 	}
-	if err := stampAdmission(ctx, tx, uid, pending, plan); err != nil {
+	var err error
+	if out.unread, err = stampAdmission(ctx, tx, uid, pending, plan); err != nil {
 		return out, err
 	}
 	if details.Kind == session.ExternalUpload {
