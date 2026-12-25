@@ -29,6 +29,9 @@ class _Pendant extends DeviceTransport {
 
   /// The link breaks right after the pendant took a write, before it can be read back.
   bool breaksAfterWrite = false;
+
+  /// The pendant takes a write, but the phone never hears so.
+  bool losesAnswers = false;
   Completer<void>? holdFeatures;
   final writes = <bool>[];
 
@@ -71,6 +74,7 @@ class _Pendant extends DeviceTransport {
     muted = data.single == 1;
     writes.add(muted);
     if (breaksAfterWrite) answersReads = false;
+    if (losesAnswers) throw StateError('no answer');
   }
 }
 
@@ -454,13 +458,11 @@ void main() {
 
     test('a pause this phone sent and heard no answer to is its own, not another phone\'s', () async {
       await boot();
-      pendant.breaksAfterWrite = true;
+      pendant.losesAnswers = true;
       await expectLater(world.controller.pauseCapture(), throwsStateError);
       expect(pendant.muted, isTrue);
       await drop();
-      pendant
-        ..breaksAfterWrite = false
-        ..answersReads = true;
+      pendant.losesAnswers = false;
       await world.controller.pauseDeviceRecording();
       expect(world.controller.isPaused, isTrue);
       await world.controller.resumeCapture();
@@ -560,6 +562,33 @@ void main() {
         expect(saysPaused(), isTrue);
         expect(told, 1);
       });
+    });
+
+    test('is not sent over a pause the other account asked for while the pendant was away', () async {
+      await boot();
+      await resumeAway();
+      pendant.writes.clear();
+      SharedPreferencesUtil().uid = 'someone-else';
+      await world.controller.pauseDeviceRecording();
+      SharedPreferencesUtil().uid = 'owner';
+      await connect();
+      expect(pendant.writes, isEmpty);
+      expect(saysPaused(), isTrue);
+      expect(told, 1);
+    });
+
+    test('is not made fresh again by the tap of another account', () async {
+      await boot();
+      await resumeAway();
+      pendant.writes.clear();
+      await world.elapse(const Duration(minutes: 11));
+      SharedPreferencesUtil().uid = 'someone-else';
+      await world.controller.resumeCapture();
+      SharedPreferencesUtil().uid = 'owner';
+      await connect();
+      expect(pendant.writes, isEmpty);
+      expect(saysPaused(), isTrue);
+      expect(told, 1);
     });
 
     test('is not sent to another pendant', () async {
