@@ -574,6 +574,22 @@ describe('FTS search', () => {
     expect(searchActionItemsFTSOn(db, '   ')).toEqual([]) // sanitized to empty → no query
   })
 
+  it.each([
+    ['Купить молоко', 'Купить* OR молоко*'],
+    ['Send budget to Zoë', 'Zoë*'],
+    ['牛乳を買う', '牛乳*']
+  ])('finds a task written in any alphabet: %s', (description, query) => {
+    insertLocalActionItemOn(db, ai({ description }))
+    insertLocalStagedTaskOn(db, st({ description }))
+    expect(searchActionItemsFTSOn(db, query).map((h) => h.description)).toEqual([description])
+    expect(searchStagedTasksFTSOn(db, query).map((h) => h.description)).toEqual([description])
+  })
+
+  it('still drops FTS5 operators from the query', () => {
+    insertLocalActionItemOn(db, ai({ description: 'review the budget' }))
+    expect(searchActionItemsFTSOn(db, '"budget" - : (')).toHaveLength(1)
+  })
+
   it('action_items: includeCompleted surfaces completed rows for the dedup tool (default hides them)', () => {
     insertLocalActionItemOn(db, ai({ description: 'ship the budget deck' }))
     insertLocalActionItemOn(db, ai({ description: 'budget review call', completed: true }))
