@@ -1,6 +1,7 @@
 """Executable invariants. Setup failures are never accepted as known leaks."""
 
 import asyncio
+from datetime import timedelta
 from pathlib import Path
 import os
 import time
@@ -440,7 +441,7 @@ async def test_projection_close_debt_survives_socket_and_respects_privacy(lifecy
 
             monkeypatch.setattr(consumer, 'rebuild', race)
         report = repair_playback(sim, monkeypatch)
-        if ending in {'exhaustion', 'eviction', 'marker_race'}:
+        if ending != 'missing':
             # Existing live producer fences prevent retirement of debt published
             # while a retained worker can still upload. This is a synthetic
             # fixture transition, never a consumer token/seal mutation.
@@ -556,13 +557,14 @@ def test_empty_projection_retirement_rechecks_producer_fence(lifecycle_sim, monk
             blob.metadata = span_blob_metadata({'start': start, 'samples': 16000, 'sample_rate': 16000})
             blob.upload_from_string(b'\x01\x00' * 16000, if_generation_match=0)
             retained = (blob.generation, blob.metadata, blob.download_as_bytes())
-            report = repair_playback(sim, monkeypatch)
-            assert ref.get().to_dict()['audio_files'], report
-            assert marker.get().exists  # The publishing producer still owns its token.
+            repair_playback(sim, monkeypatch)
+            # The publishing producer still owns its token, so the pass leaves both the row and the marker alone.
+            assert marker.get().exists and not ref.get().to_dict()['audio_files']
             assert record_audio.set_record_upload_pending(
                 sim.uid, cid, 'live', False, firestore_client=sim.stack.firestore
             )
-            repair_playback(sim, monkeypatch)
+            report = repair_playback(sim, monkeypatch)
+            assert ref.get().to_dict()['audio_files'], report
             assert not marker.get().exists
             assert (blob.generation, blob.metadata, blob.download_as_bytes()) == retained
     finally:
