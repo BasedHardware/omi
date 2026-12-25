@@ -10,7 +10,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -38,7 +37,6 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/convwritestore"
-	"github.com/BasedHardware/omi/backend-go/internal/api/convwrite"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
@@ -52,9 +50,8 @@ import (
 )
 
 const (
-	uid     = "local-dev-user" // the only owner that the Python lab accepts
-	secret  = "0123456789abcdef0123456789abcdef"
-	project = "demo-lab-seqsearch"
+	uid    = "local-dev-user" // the only owner that the Python lab accepts
+	secret = "0123456789abcdef0123456789abcdef"
 	// captureBase is when the first recording starts; a sequence begins nine hours later.
 	captureBase = 1_800_000_000
 )
@@ -66,8 +63,6 @@ const base = `ENCRYPTION_SECRET=` + secret + `
 	GO_BATCH_SESSION_NATIVE_RECORD=on GO_BATCH_SAVE_SESSION_AUDIO=off GO_BATCH_SESSION_SUMMARY_QUEUE=projects/p/locations/l/queues/q
 	GO_BATCH_SESSION_SUMMARY_HANDLER=https://example.com/v2/enrichment/run
 	GO_BATCH_SESSION_SUMMARY_INVOKER=tasks@example.iam.gserviceaccount.com `
-
-var begin = time.Unix(captureBase, 0).Add(9 * time.Hour)
 
 type world struct {
 	t         *testing.T
@@ -146,7 +141,7 @@ func sealOff(t *testing.T) {
 func openWorld(t *testing.T) *world {
 	sealOff(t)
 	ctx := context.Background()
-	w := &world{t: t, base: ctx, project: fmt.Sprintf("%s-%d", project, os.Getpid()), codec: crypt.New(secret),
+	w := &world{t: t, base: ctx, project: fmt.Sprintf("demo-lab-seqsearch-%d", os.Getpid()), codec: crypt.New(secret),
 		host: os.Getenv(docstoretest.HostEnv), env: map[string]string{}, server: must(url.Parse(pgtest.New(t)))}
 	w.net = &fakeNet{dead: func() bool { return w.faults.isDead() }, hear: func(piece seqsearch.Piece) string {
 		w.m.Of(piece).Sends++
@@ -188,9 +183,7 @@ func openWorld(t *testing.T) *world {
 	w.env["GO_BATCH_SESSION_EDGE_KEY"] = string(grantSecret)
 	w.env["FIRESTORE_PROJECT"] = w.project
 	w.openQueue(nil)
-	if err := errors.Join(w.q.Migrate(w.ctx), migrateSession(w.ctx, server.String())); err != nil {
-		t.Fatal(err)
-	}
+	must(0, errors.Join(w.q.Migrate(w.ctx), migrateSession(w.ctx, server.String())))
 	w.q.Close()
 	w.unplug()
 	w.wipe = w.wiper()
@@ -293,7 +286,7 @@ func (w *world) reset() {
 	r := must(http.NewRequest(http.MethodDelete, "http://"+w.host+"/emulator/v1/projects/"+w.project+"/databases/(default)/documents", nil))
 	response := must((&http.Client{Transport: &http.Transport{DisableKeepAlives: true}}).Do(r))
 	response.Body.Close()
-	w.clock(begin)
+	w.clock(time.Unix(captureBase, 0).Add(9 * time.Hour))
 	w.soFar = nothingYet()
 	w.serial.Store(0)
 	w.build("reset")
@@ -463,114 +456,6 @@ func (w *world) pass(name string) {
 func (w *world) note(what string, err error) {
 	if err != nil && w.trace {
 		w.t.Logf("    %s: %v", what, err)
-	}
-}
-
-// notes is the notes model with its queue: it answers wakes, and when sweep is set also the
-// requests whose wake was lost, as the consumer's own sweep does.
-func (w *world) notes(sweep bool) {
-	w.net.mu.Lock()
-	woken := w.net.woken
-	w.net.woken = map[string]bool{}
-	w.net.mu.Unlock()
-	for _, request := range must(w.raw.Collection("sync_reprocess_outbox").Documents(w.base).GetAll()) {
-		row := request.Data()
-		id, _ := row["conversation_id"].(string)
-		if row["dormant"] == true || id == "" || !sweep && !woken[request.Ref.ID] {
-			continue
-		}
-		snap, err := w.doc(id).Get(w.base)
-		if err != nil || snap.Data()["deleted"] == true {
-			continue
-		}
-		w.noted[id] = w.card(snap).Tokens
-		w.runs[id]++
-		patch := map[string]any{"summary_output_present": true, "structured": map[string]any{"overview": "Synthetic notes."}}
-		if user, _ := snap.Data()["user_title"].(string); user == "" {
-			patch["structured"].(map[string]any)["title"] = "Synthetic title"
-		}
-		must(snap.Ref.Set(w.base, patch, firestore.MergeAll))
-		must(request.Ref.Set(w.base, map[string]any{"dormant": true, "summary_seen": true, "due_at": nil, "dispatch": nil}, firestore.MergeAll))
-	}
-}
-
-// card reads a conversation as an app would show it.
-func (w *world) card(snap *firestore.DocumentSnapshot) seqsearch.Card {
-	doc := snap.Data()
-	c := seqsearch.Card{ID: snap.Ref.ID, People: map[string]string{}, Lines: map[string]string{}, Noted: w.noted[snap.Ref.ID], NoteRuns: w.runs[snap.Ref.ID]}
-	notes, _ := doc["structured"].(map[string]any)
-	c.Title, _ = notes["title"].(string)
-	c.Busy = doc["status"] == "processing" || doc["status"] == "in_progress"
-	stored := doc["transcript_segments"]
-	if raw, ok := stored.([]byte); ok {
-		stored = map[string]any{"base64": base64.StdEncoding.EncodeToString(raw)}
-	}
-	transcript := crypt.Transcript{Segments: must(json.Marshal(stored)), Compressed: doc["transcript_segments_compressed"] == true}
-	for _, raw := range must(w.codec.Decode(uid, transcript)) {
-		var line struct {
-			ID, Text string
-			Person   string `json:"person_id"`
-		}
-		json.Unmarshal(raw, &line)
-		for _, token := range seqsearch.Tokens(line.Text) {
-			c.Tokens = append(c.Tokens, token)
-			c.People[token], c.Lines[token] = line.Person, line.ID
-		}
-	}
-	if doc["v3_derived"] == true {
-		c.Noted, c.Finished = c.Tokens, true // its builder writes the notes, which this tool does not read
-	}
-	return c
-}
-
-func (w *world) cards() (out []seqsearch.Card) {
-	for _, snap := range must(w.doc("x").Parent.Documents(w.base).GetAll()) {
-		if snap.Data()["deleted"] != true && (w.builder == nil || snap.Data()["recording"] != true) {
-			out = append(out, w.card(snap))
-		}
-	}
-	return out
-}
-
-func (w *world) view() seqsearch.View {
-	v := seqsearch.View{Cards: w.cards(), Uploads: map[seqsearch.Piece]seqsearch.UploadState{}}
-	for p, handle := range w.handles {
-		code, out := w.edge(http.MethodGet, sessionStatusPath+handle, "", nil)
-		failed, _ := out["failed_segments"].(float64)
-		total, _ := out["total_segments"].(float64)
-		state, _ := out["status"].(string)
-		v.Uploads[p] = seqsearch.UploadState{Missing: code == http.StatusNotFound, Failed: failed > 0, Shared: total > 1,
-			Busy: code == http.StatusOK && !slices.Contains([]string{"completed", "failed", "partial_failure"}, state)}
-	}
-	return v
-}
-
-func (w *world) edit(e seqsearch.Event) {
-	p := seqsearch.Piece{Rec: e.Rec, N: e.Piece}
-	card, token := seqsearch.Card{}, ""
-	for _, c := range w.cards() { // the one that shows the piece's words
-		for _, t := range c.Tokens {
-			if t == p.Token() || t == p.LiveToken() {
-				card, token = c, t
-			}
-		}
-	}
-	if token == "" {
-		return
-	}
-	w.edits++
-	request := convwrite.Request{Action: "title", ID: card.ID, Text: fmt.Sprintf("My title %d", w.edits)}
-	if e.Op == seqsearch.Speaker {
-		request = convwrite.Request{Action: "speaker", ID: card.ID, IDs: []string{card.Lines[token]}, Kind: "person_id", Value: fmt.Sprintf("person-%d", w.edits)}
-	}
-	_, err := w.people.Execute(w.base, w.caller, request)
-	w.note("edit", err)
-	switch {
-	case err != nil: // the person was told that it did not work
-	case e.Op == seqsearch.Title:
-		w.m.Titles[card.ID] = request.Text
-	default:
-		w.m.People[token] = request.Value
 	}
 }
 

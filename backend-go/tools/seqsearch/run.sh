@@ -28,8 +28,8 @@ if ! grep -q '^func realNow' "$work/time.go" || [[ $(grep -c '^	if false {' "$wo
     exit 2
 fi
 {
-    printf '{"Replace":{"%s":"%s","%s":"%s"' "$std/time.go" "$work/time.go" "$std/seqsearch.go" "$here/driver/clock/clock.go"
-    for file in "$here"/driver/*.go; do
+    printf '{"Replace":{"%s":"%s","%s":"%s"' "$std/time.go" "$work/time.go" "$std/seqsearch.go" "$here/testdata/driver/clock/clock.go"
+    for file in "$here"/testdata/driver/*.go; do
         name=$(basename "$file" .go)
         printf ',"%s/cmd/workerd/zz_seqsearch_%s_test.go":"%s"' "$root" "${name%_test}" "$file"
     done

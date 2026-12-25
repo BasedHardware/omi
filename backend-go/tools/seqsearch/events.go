@@ -1,6 +1,6 @@
 // Package seqsearch generates orders of ordinary recording events, checks plain promises
 // about what a person can see afterwards, and shrinks a failing order to its shortest replay.
-// It holds data and pure functions only. driver/ applies the events to the real worker.
+// It holds data and pure functions only. testdata/driver applies the events to the real worker.
 package seqsearch
 
 import (

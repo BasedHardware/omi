@@ -52,10 +52,8 @@ def main() -> None:
     upstream = FakeUpstream().start()
     config = replace(LabStackConfig.from_env(), llm_proxy_url=upstream.url, lab_root=out / 'lab')
     clock = LabClock(datetime.now(timezone.utc), tick=False)
-    overlay = lab_overlay(Overlay.from_mapping(payload))
-    with lab_environment(
-        config, overlay, run_dir=out, preimport=PRODUCT_MODULES + V3_MODULES
-    ) as env, ExitStack() as stack:
+    overlay, modules = lab_overlay(Overlay.from_mapping(payload)), PRODUCT_MODULES + V3_MODULES
+    with lab_environment(config, overlay, run_dir=out, preimport=modules) as env, ExitStack() as stack:
         CaptureSinks(
             run_dir=out, clock=clock.now, allowed_ports=config.loopback_ports(), proxy_url=config.llm_proxy_url
         ).install(stack)
