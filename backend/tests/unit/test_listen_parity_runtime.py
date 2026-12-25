@@ -256,11 +256,7 @@ async def test_listen_runtime_persists_and_exports_capture_exactly_once_after_cl
     _install_runtime_fakes(monkeypatch, runtime, stt_sockets, blocking_calls)
     caplog.set_level(logging.INFO)
 
-    if fail_usage:
-        with pytest.raises(RuntimeError, match='synthetic teardown persistence failure'):
-            await runtime.run()
-    else:
-        await runtime.run()
+    await runtime.run()  # a failed usage write does not escape: the rest of the teardown finalizes the recording
 
     assert runtime.parity_capture.enabled is True
     assert len(stt_sockets) == 1

@@ -1688,3 +1688,38 @@ async def test_durable_finalization_also_notifies_capture_close_without_pusher_f
     assert fallback.call_count == int(notify_failure)
     if notify_failure:
         assert fallback.call_args.kwargs['reason'] == 'unavailable'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('broken', ['_flush_usage', '_refresh_credits'])
+async def test_a_failed_usage_write_does_not_end_the_recording(monkeypatch, broken):
+    import routers.listen.runtime as runtime_module
+
+    monkeypatch.setattr(runtime_module, 'FAIR_USE_ENABLED', False)
+    runtime = _runtime_for_periodic_usage(tracking=False, exhausted=False)
+    setattr(runtime, broken, AsyncMock(side_effect=TimeoutError('firestore did not answer')))
+
+    await runtime._record_usage_periodically()
+
+    getattr(runtime, broken).assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_failed_last_usage_write_still_finalizes_the_recording():
+    async def call(fn, *_args, **_kwargs):
+        return False
+
+    request = SimpleNamespace(
+        uid='user-1',
+        owner_persistence_blocked=asyncio.Event(),
+        websocket=SimpleNamespace(client_state=None, close=AsyncMock()),
+    )
+    runtime = _deletion_teardown_runtime(request, call)
+    runtime.is_multi_channel = True
+    runtime._record_session_transcript_outcome = MagicMock()
+    runtime._observe_pending_client_close = AsyncMock()
+    runtime._flush_usage = AsyncMock(side_effect=TimeoutError('firestore did not answer'))
+
+    await runtime._teardown_components()
+
+    runtime.conversations.process_conversation.assert_awaited_once_with('conversation-1')
