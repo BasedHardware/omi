@@ -20,6 +20,9 @@ enum RewindHotPathSchema {
     migrator.registerMigration("indexMissingWinnerVectors") { db in
       try installMissingVectorIndex(db)
     }
+    migrator.registerMigration("indexFrameReferences") { db in
+      try installFrameReferenceIndexes(db)
+    }
   }
 
   /// The delivery sweep runs once a minute. Two of every three frames never get OCR and so stay
@@ -74,6 +77,16 @@ enum RewindHotPathSchema {
       sql: """
         CREATE INDEX idx_screenshots_missing_winner_vector ON screenshots(id)
         WHERE embedding IS NULL AND ocrText IS NOT NULL AND screenActivitySyncState <> 3;
+        """)
+  }
+
+  /// Deleting a frame clears `screenshotId` on the tasks that cite it. Without an index SQLite
+  /// scanned every task once per deleted frame, holding the writer for the whole retention cleanup.
+  static func installFrameReferenceIndexes(_ db: Database) throws {
+    try db.execute(
+      sql: """
+        CREATE INDEX idx_action_items_screenshot ON action_items(screenshotId) WHERE screenshotId IS NOT NULL;
+        CREATE INDEX idx_staged_tasks_screenshot ON staged_tasks(screenshotId) WHERE screenshotId IS NOT NULL;
         """)
   }
 }

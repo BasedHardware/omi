@@ -158,6 +158,29 @@ final class RewindHotPathSchemaTests: XCTestCase {
     }
   }
 
+  func testEveryTableThatReferencesAFrameHasAnIndexForItsDeletion() throws {
+    try makeMigratedQueue().write { db in
+      let unindexed = try String.fetchAll(
+        db,
+        sql: """
+          SELECT child.name || '.' || reference."from"
+          FROM sqlite_master child, pragma_foreign_key_list(child.name) reference
+          WHERE child.type = 'table' AND reference."table" = 'screenshots'
+            AND NOT EXISTS (
+              SELECT 1 FROM pragma_index_list(child.name) candidate
+              WHERE (SELECT name FROM pragma_index_info(candidate.name) WHERE seqno = 0) = reference."from")
+          """)
+      XCTAssertEqual(unindexed, [], "each deleted frame would scan these tables")
+
+      let frame = try insertFrame(db, secondsAgo: 60, ocr: "text")
+      try db.execute(
+        sql: "INSERT INTO action_items (description, screenshotId, createdAt, updatedAt) VALUES ('task', ?, ?, ?)",
+        arguments: [frame, Self.now, Self.now])
+      try db.execute(sql: "DELETE FROM screenshots WHERE id = ?", arguments: [frame])
+      XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM action_items WHERE screenshotId IS NULL"), 1)
+    }
+  }
+
   // MARK: - Vector gaps
 
   /// The gap query looks only at rows the sweep kept, so it must agree with ranking every row.
