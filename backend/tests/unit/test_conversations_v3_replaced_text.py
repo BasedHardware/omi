@@ -1,0 +1,502 @@
+"""A finished card shows each word once when the server's own transcript replaces the phone's words.
+
+On 2026-12-25 a probe of the real builder showed every word of such a card twice: the replacement has new line ids
+and other line breaks, and a finished card never loses a stored line. Most tests here run the real loader, planner,
+commit and lease on synthetic rows; only the clock, the model, notes and the task queue are replaced.
+"""
+
+from copy import deepcopy
+from datetime import datetime, timedelta, timezone
+import json
+import random
+
+import pytest
+
+from config import rollout_cohorts
+from database import conversations_v3 as store
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreCollection
+from tests.unit.test_conversations_v3_claim_growth import UID, owners_import, path, strict  # noqa: F401
+from tests.unit.test_conversations_v3_live_passes import T0, decoded, production_loader, put_source, timing
+from tests.unit.test_conversations_v3_review import MemoryQuery
+from utils.agent_capabilities.transcripts import apply_entries
+from utils.conversations.final_pass_split import split_segment_id
+from utils.conversations.v3 import locked_append, replaced_text, service, size_check, sync_repeats
+from utils.firestore_document_size import estimate_firestore_document_bytes
+
+LETTERS = 'bcdfghjklmnpqrstvwz'
+HOUR = timedelta(hours=1)
+
+
+def speech(count, seed=1):
+    """``count`` different made-up words."""
+    chance = random.Random(seed)
+    found = {}
+    while len(found) < count:
+        found[''.join(chance.choice(LETTERS) + chance.choice('aeiou') for _ in range(3))] = None
+    return list(found)
+
+
+def phone(*texts, step=10.0, at=0.0, rate=0.4, name='phone'):
+    """Lines as a phone sends them: one every ``step`` seconds, ``rate`` seconds a word."""
+    return [
+        segment(f'{name}{i}', at + step * i, at + step * i + rate * len(text.split()), text)
+        for i, text in enumerate(texts)
+    ]
+
+
+def segment(sid, start, end, text, scope='live:socket-1'):
+    return {
+        'id': sid,
+        'text': text,
+        'speaker': 'SPEAKER_00',
+        'speaker_id': 0,
+        'speaker_id_scope': scope,
+        'is_user': True,
+        'start': start,
+        'end': end,
+    }
+
+
+def server(lines, size=None, shift=0.0, name='srv'):
+    """The server's text of the same audio: new ids and lines of ``size`` words (default: the phone's own lines)."""
+    words = []
+    for line in lines:
+        tokens = line['text'].split()
+        length = (line['end'] - line['start']) / len(tokens)
+        words += [(t, line['start'] + shift + i * length, length, line['id']) for i, t in enumerate(tokens)]
+    groups = {}
+    for i, word in enumerate(words):
+        groups.setdefault(word[3] if size is None else i // size, []).append(word)
+    return [
+        segment(f'{name}{i}', g[0][1], g[-1][1] + g[-1][2], ' '.join(w[0] for w in g), scope='final:batch:unit-1')
+        for i, g in enumerate(groups.values())
+    ]
+
+
+class World:
+    """One owner whose recordings are published by real passes of the builder."""
+
+    def __init__(self, strict, monkeypatch):
+        self.strict, self.monkeypatch = strict, monkeypatch
+        self.now = T0 + HOUR
+        patch = monkeypatch.setattr
+        load = production_loader(strict, monkeypatch)
+        backing, strict_where = strict.rows.rows, StrictFirestoreCollection.where
+
+        def where(coll, *args, filter=None):
+            if coll.id == 'conversations':
+                return MemoryQuery(backing, path='/' + '/'.join(coll._path)).where(filter=filter)
+            return strict_where(coll, *args, filter=filter)
+
+        async def blocking(pool, fn, *args, **kwargs):
+            return load(*args, **kwargs) if fn is store.load else fn(*args, **kwargs)
+
+        async def nothing(*args, **kwargs):
+            return None
+
+        async def utc_zone(uid):
+            return timezone.utc
+
+        outlined = json.dumps(
+            {'conversations': [{'first_line': 1, 'kind': 'conversation', 'title': 'Talk', 'line': ''}]}
+        )
+        patch(StrictFirestoreCollection, 'where', where)
+        patch(rollout_cohorts, '_membership_resolver', lambda uid, name, **kw: False)
+        patch(service, 'run_blocking', blocking)
+        patch(service, 'drain_processing', nothing)
+        patch(service, 'enqueue', lambda uid, **kwargs: None)
+        patch(service.models, 'outline', lambda uid, messages: outlined)
+        patch(service.capture_timezone, 'outline_timezone', utc_zone)
+        patch(service.visibility, 'hydrate_recognition', lambda uid, recordings, windows: None)
+        patch(service.context, 'outline_sources', lambda *args: ({}, [], []))
+
+    def record(self, lines, rid='a', at=T0, status='completed', **fields):
+        """New text of a recording, owed to the builder."""
+        put_source(self.strict, rid, at, deepcopy(lines), status=status, landed=self.now, level='standard')
+        self.strict.rows[path(rid)].update(v3_pending_since=self.now, **fields)
+
+    async def go(self, after=HOUR):
+        self.now += after
+        now = self.now
+
+        class AnyDatetime(type):
+            def __instancecheck__(cls, value):
+                return isinstance(value, datetime)
+
+        clock = AnyDatetime('Clock', (datetime,), {'now': classmethod(lambda cls, tz=None: now)})
+        for module in (service, store, store.leases):
+            self.monkeypatch.setattr(module, 'datetime', clock)
+        return await service.reconcile(UID)
+
+    async def publish(self, lines, **kwargs):
+        self.record(lines, **kwargs)
+        assert await self.go() == 'committed'
+        return self.card()
+
+    def cards(self):
+        return [
+            row
+            for p, row in self.strict.rows.items()
+            if len(p) == 4 and p[2] == 'conversations' and row.get('v3_derived') and not row.get('deleted')
+        ]
+
+    def card(self):
+        (row,) = self.cards()
+        return row['id']
+
+    def fill(self, cid, room):
+        """Settle the card and pad it until ``room`` bytes are left in its document."""
+        row = self.strict.rows[path(cid)]
+        row.update(status='completed', tile_state='done', v3_process_pending=False, v3_created_pending=False, pad='')
+        size = estimate_firestore_document_bytes(row, '/'.join(path(cid)))
+        row['pad'] = 'p' * (size_check.HARD_DOCUMENT_LIMIT - size - room)
+
+    def lines(self, cid):
+        return decoded(self.strict.rows[path(cid)])
+
+    def words(self):
+        """Every word the owner sees, over all cards."""
+        return [w for row in self.cards() for s in decoded(row) for w in s['text'].replace('…', ' ').split()]
+
+
+@pytest.fixture
+def world(strict, monkeypatch):
+    timing(monkeypatch, 300, 300)
+    monkeypatch.delenv(replaced_text.REPLACED_TEXT_ONCE_ENV, raising=False)
+    return World(strict, monkeypatch)
+
+
+def texts(count=6, size=12, seed=1):
+    said = speech(count * size, seed)
+    return [' '.join(said[i : i + size]) for i in range(0, len(said), size)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('landing', ['after the card', 'before the card'])
+@pytest.mark.parametrize('size', [None, 7, 24], ids=['same-lines', 'shorter-lines', 'longer-lines'])
+async def test_a_card_shows_every_word_once_when_the_text_is_replaced(world, size, landing):
+    """Whatever the line breaks, and once more on the next passes. The stored lines stay as they are."""
+    said = phone(*texts())
+    if landing == 'after the card':
+        cid = await world.publish(said)
+        before = deepcopy(world.lines(cid))
+        world.record(server(said, size))
+        assert await world.go() == 'committed'
+        assert world.lines(cid) == before
+    else:
+        cid = await world.publish(server(said, size))
+    expected = [w for line in said for w in line['text'].split()]
+    assert (world.card(), world.words()) == (cid, expected)
+    world.record(server(said, size))
+    await world.go()
+    assert (world.card(), world.words()) == (cid, expected)
+
+
+@pytest.mark.asyncio
+async def test_the_kill_switch_restores_the_old_behaviour(world, monkeypatch):
+    said = phone(*texts())
+    await world.publish(said)
+    monkeypatch.setenv(replaced_text.REPLACED_TEXT_ONCE_ENV, 'off')
+    world.record(server(said, 7))
+    assert await world.go() == 'committed'
+    assert len(world.words()) == 2 * 72
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('size', [None, 7])
+async def test_new_speech_in_the_replaced_text_is_added(world, size):
+    """The phone missed a whole stretch in the middle; the card gains exactly those words, in place."""
+    heard = texts(8)
+    said = phone(*heard)
+    cid = await world.publish([*said[:3], *said[4:]])
+    world.record(server(said, size))
+    assert await world.go() == 'committed'
+    assert (world.card(), world.words()) == (cid, ' '.join(heard).split())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('heard', ['both', 'one'])
+async def test_a_sentence_said_twice_stays_twice(world, heard):
+    """A person really says the same sentence twice, ten seconds apart. Each stored sentence answers for one new
+    one: both stay, also when the phone heard only one of them."""
+    first, second, last = texts(3)
+    said = phone(first, second, second, last)
+    await world.publish(said if heard == 'both' else [*said[:2], said[3]])
+    world.record(server(said, 7))
+    assert await world.go() == 'committed'
+    assert sorted(world.words()) == sorted(' '.join([first, second, second, last]).split())
+
+
+@pytest.mark.asyncio
+async def test_short_answers_said_again_and_again_all_stay(world):
+    first, last = texts(2)
+    said = phone(first, 'yes', 'yes', 'no', 'yes', last, step=4.0, rate=0.25)
+    await world.publish([*said[:2], *said[3:]])
+    world.record(server(said))
+    assert await world.go() == 'committed'
+    assert world.words() == [w for line in said for w in line['text'].split()]
+
+
+def corrected(world, cid, sid, text):
+    """What the edit endpoint keeps for a line its owner corrects: the stored words never change."""
+    index, line = next((i, s) for i, s in enumerate(world.lines(cid)) if s['id'] == sid)
+    return {
+        'segment_id': sid,
+        'segment_index': index,
+        'start': line['start'],
+        'before': line['text'],
+        'after': text,
+        'kind': 'transcript',
+        'undone': False,
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('missed', [None, 3], ids=['nothing', 'line-after'])
+async def test_a_line_corrected_by_hand_keeps_its_correction(world, missed):
+    """The owner corrects a line of the card; then the server's text replaces the recording's. The line is not
+    repeated in its old wording, and the correction still finds it."""
+    heard = texts(5)
+    said = phone(*heard)
+    cid = await world.publish([line for i, line in enumerate(said) if i != missed])
+    entry = corrected(world, cid, 'phone2', 'My own words')
+    world.record(server(said, 7))
+    assert await world.go() == 'committed'
+    shown = [s['text'] for s in apply_entries(world.lines(cid), [entry])]
+    assert ' '.join(shown).split() == ' '.join([*heard[:2], 'My own words', *heard[3:]]).split()
+
+
+@pytest.mark.asyncio
+async def test_speech_of_another_device_is_not_this_rules_to_hide(world):
+    """Two devices heard the same talk, and only one of them got the server's text. The other one's lines stay on the
+    card and answer for nothing: their own recording still holds them."""
+    first, second = texts(2), texts(2, seed=2)
+    a, b = phone(*first), phone(*second, name='watch', at=4.8)
+    world.record(a)
+    world.record(b, rid='b')
+    cid = await world.publish(a)
+    before = deepcopy(world.lines(cid))
+    assert {s['id'] for s in before} == {'phone0', 'phone1', 'watch0', 'watch1'}
+    world.record(server(a, 7))
+    assert await world.go() == 'committed'
+    assert world.lines(cid) == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('shift', [0.0, 1.2, 4.0])
+async def test_a_card_its_owner_deleted_does_not_come_back(world, shift):
+    """Nor do its last words, when the server times them after the card's end."""
+    said = phone(*texts())
+    cid = await world.publish(said)
+    world.strict.rows[path(cid)].update(deleted=True, deleted_at=world.now)
+    world.record(server(said, 7, shift=shift))
+    await world.go()
+    assert world.cards() == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('edge', ['wider', 'later', 'a day late'])
+async def test_a_line_across_the_edge_of_the_card_makes_no_second_card(world, edge):
+    """The server times the last words after the card's end. They are on the card, so they stay with it."""
+    said = phone(*texts())
+    cid = await world.publish(said)
+    before = deepcopy(world.lines(cid))
+    new = server(said, 7, shift=0.0 if edge == 'wider' else 1.2)
+    if edge == 'wider':
+        new[-1]['end'] += 1.5
+    if edge == 'a day late':
+        world.now += timedelta(days=1)
+    world.record(new)
+    assert await world.go() == 'committed'
+    assert world.card() == cid and world.lines(cid) == before
+
+
+@pytest.mark.asyncio
+async def test_new_words_a_full_card_cannot_take_go_to_the_next_one(world):
+    """The card has no room left. A server line that starts inside it and goes on after its end brings ten new words:
+    they get a card of their own, and nothing is lost or shown twice."""
+    said = speech(60)
+    cid = await world.publish(phone(*(' '.join(said[i : i + 12]) for i in range(0, 48, 12)), step=5.0))
+    world.fill(cid, room=200)
+    before = deepcopy(world.lines(cid))
+    whole = phone(*(' '.join(said[i : i + 12]) for i in range(0, 48, 12)), ' '.join(said[48:]), step=5.0)
+    world.record(server(whole, 20))
+    assert await world.go() == 'committed'
+    assert world.lines(cid) == before
+    assert len(world.cards()) == 2 and sorted(world.words()) == sorted(said)
+
+
+@pytest.mark.asyncio
+async def test_a_card_with_little_room_keeps_the_new_words_inside_it(world):
+    """The owner ended the conversation 280 s after its last word, so later speech belongs to it too, but that no
+    longer fits. The words the phone missed inside the card stay on it; only the later speech moves on."""
+    heard = texts(4)
+    missed, later = speech(6, seed=2), texts(8, 24, seed=3)
+    said = phone(*heard)
+    cid = await world.publish(said)
+    row = world.strict.rows[path(cid)]
+    row.update({service.planner.CUT_FIELD: row['finished_at'] + timedelta(seconds=280), 'manual_end': True})
+    world.fill(cid, room=1200)
+    said[1] = segment('phone1', 10, 17.2, ' '.join([heard[1], *missed]))
+    world.record(server([*said, *phone(*later, at=60.0, name='later')]))
+    assert await world.go() == 'committed'
+    shown = [w for s in world.lines(cid) for w in s['text'].replace('…', ' ').split()]
+    assert shown == ' '.join([*heard[:2], *missed, *heard[2:]]).split()
+    assert sorted(world.words()) == sorted(' '.join([*heard, *missed, *later]).split())
+
+
+# The comparison itself, on one card and its recordings.
+
+
+def card_of(lines):
+    return {'id': 'card', 'started_at': T0, 'transcript_segments': lines}
+
+
+def recording_of(rid, lines):
+    claims = [{'conversation_id': 'card', 'start': T0, 'end': T0 + timedelta(seconds=max(s['end'] for s in lines))}]
+    return {'id': rid, 'started_at': T0, 'transcript_segments': lines, 'claims': claims}
+
+
+def lines_of(rid, segments):
+    return [
+        {
+            'conversation_id': rid,
+            'segment': s,
+            'text': s['text'],
+            'start': T0 + timedelta(seconds=s['start']),
+            'end': T0 + timedelta(seconds=s['end']),
+        }
+        for s in segments
+    ]
+
+
+def told(card_lines, *recordings):
+    """Per recording line: the text that is added to the card, or None."""
+    rows = {f'r{i}': recording_of(f'r{i}', lines) for i, lines in enumerate(recordings)}
+    words = replaced_text.repeats([card_of(card_lines)], rows).get('card', {})
+    lines = [line for rid, row in rows.items() for line in lines_of(rid, row['transcript_segments'])]
+    return {
+        line['segment']['id']: None if line.get(sync_repeats.HIDDEN) else line['text']
+        for line in replaced_text.trim(lines, words)
+    }
+
+
+def test_only_the_new_words_of_a_line_are_added():
+    said = speech(20)
+    card = [segment('old', 0, 5.6, ' '.join(said[:14]))]
+    (added,) = told(card, [segment('new', 0, 8, ' '.join(said))]).values()
+    assert added.replace('…', '').split() == said[14:]
+
+
+def test_two_recognisers_that_disagree_on_a_word_show_the_stored_one():
+    said = speech(14)
+    other = [*said[:6], 'whatever', *said[7:]]
+    assert told([segment('old', 0, 5.6, ' '.join(said))], [segment('new', 0, 5.6, ' '.join(other))]) == {'new': None}
+
+
+def test_one_or_two_words_left_of_a_repeated_line_are_not_added():
+    said = speech(12)
+    card = [segment('old', 0, 4.8, ' '.join(said))]
+    assert told(card, [segment('new', 0, 5.6, ' '.join([*said, 'you', 'know']))]) == {'new': None}
+
+
+def test_a_short_line_between_two_repeated_ones_is_kept():
+    """Nothing on the card stands for the answer the phone missed, however short it is."""
+    said = speech(12)
+    before, after = ' '.join(said[:6]), ' '.join(said[6:])
+    card = [segment('old0', 0, 2.4, before), segment('old1', 5, 7.4, after)]
+    new = [segment('new0', 0, 2.4, before), segment('yes', 3, 3.3, 'yes'), segment('new1', 5, 7.4, after)]
+    assert told(card, new) == {'new0': None, 'yes': 'yes', 'new1': None}
+    card.insert(1, segment('old2', 3, 3.3, 'yep'))  # the phone heard the answer, as another word
+    assert told(card, new) == {'new0': None, 'yes': None, 'new1': None}
+
+
+def test_the_same_sentence_later_is_new_speech():
+    """The words are the same, but the card has them once and more than ten seconds earlier."""
+    sentence = ' '.join(speech(8))
+    card = [segment('old', 0, 3.2, sentence)]
+    new = [segment('new0', 0, 3.2, sentence), segment('new1', 14, 17.2, sentence)]
+    assert told(card, new) == {'new0': None, 'new1': sentence}
+    assert told(card, new[1:]) == {'new1': sentence}
+
+
+def test_text_without_spaces_is_compared_too():
+    said = '\u4eca\u65e5\u306f\u3068\u3066\u3082\u3044\u3044\u5929\u6c17\u3067\u3059\u306d\u6563\u6b69\u306b\u884c\u304d\u307e\u3057\u3087\u3046'
+    half = len(said) // 2
+    new = [segment('new0', 0, 2, said[:half]), segment('new1', 2, 4, said[half:])]
+    assert told([segment('old', 0, 4, said)], new) == {'new0': None, 'new1': None}
+
+
+def test_a_line_the_recording_still_holds_is_no_replaced_text():
+    """Without replaced text on the card nothing is compared: the usual checks decide, as before."""
+    said = ' '.join(speech(12))
+    line = segment('same', 0, 4.8, said)
+    assert told([line], [line, segment('again', 6, 10.8, said)]) == {'same': said, 'again': said}
+
+
+def test_the_pieces_of_a_split_line_are_not_replaced_text():
+    """The final pass can split a stored line; its later pieces have ids of their own, but their line is still in the
+    recording."""
+    words = speech(12)
+    line = segment('one', 0, 4.8, ' '.join(words))
+    pieces = [
+        segment('one', 0, 2.4, ' '.join(words[:6])),
+        segment(split_segment_id('one', 1), 2.4, 4.8, ' '.join(words[6:])),
+    ]
+    again = segment('two', 6, 10.8, ' '.join(words))
+    assert told(pieces, [line, again]) == {'one': line['text'], 'two': again['text']}
+
+
+def test_a_corrected_line_is_compared_by_the_words_it_was_heard_with():
+    said = ' '.join(speech(12))
+    line = {**segment('old', 0, 4.8, 'My own words'), 'original_text': said}
+    assert told([line], [segment('new', 0, 4.8, said)]) == {'new': None}
+
+
+def test_another_recording_answers_for_its_own_words():
+    """Each stored word answers once per recording: two devices with the server's text of one talk both repeat it."""
+    said = ' '.join(speech(12))
+    card = [segment('old', 0, 4.8, said)]
+    assert told(card, [segment('a', 0, 4.8, said)], [segment('b', 0.4, 5.2, said)]) == {'a': None, 'b': None}
+
+
+def test_a_recording_of_another_card_is_not_compared():
+    said = ' '.join(speech(12))
+    recording = recording_of('r', [segment('new', 0, 4.8, said)])
+    recording['claims'][0]['conversation_id'] = 'another'
+    assert replaced_text.repeats([card_of([segment('old', 0, 4.8, said)])], {'r': recording}) == {}
+
+
+def test_a_line_the_card_holds_takes_no_stored_words():
+    """A sentence said twice: one line is unchanged, the other was replaced and is timed later. The replaced one
+    answers for the new line, not for the unchanged one beside it."""
+    sentence = ' '.join(speech(8))
+    same = segment('same', 0, 3.2, sentence)
+    new = segment('new', 9, 12.2, sentence)
+    assert told([same, segment('old', 4, 7.2, sentence)], [same, new]) == {'same': sentence, 'new': None}
+
+
+def test_sentences_with_some_words_in_common_are_different_speech():
+    said, other = speech(14), speech(14, seed=2)
+    mixed = [word if i % 2 else other[i] for i, word in enumerate(said)]
+    assert told([segment('old', 0, 5.6, ' '.join(said))], [segment('new', 0, 5.6, ' '.join(mixed))]) == {
+        'new': ' '.join(mixed)
+    }
+
+
+def test_a_two_word_line_is_a_repeat_only_where_it_was_said():
+    card = [segment('old', 10, 10.8, 'yes okay')]
+    assert told(card, [segment('new', 11.2, 12, 'yes okay')]) == {'new': None}
+    assert told(card, [segment('new', 15, 15.8, 'yes okay')]) == {'new': 'yes okay'}
+
+
+def test_a_full_card_gives_away_only_the_new_words():
+    """Past the size limits new speech goes to a card of its own (``locked_append``): never words this card shows."""
+    said = speech(26)
+    card = [segment('old', 0, 8, ' '.join(said[:20]))]
+    new = [segment('new0', 0, 5.6, ' '.join(said[:14])), segment('new1', 5.6, 10.4, ' '.join(said[14:]))]
+    window = {'lines': lines_of('r', new)}
+    lines, held, late = locked_append.split(window, card_of(card), {'r': recording_of('r', new)})
+    assert [line['segment']['id'] for line in held] == ['new0']
+    assert [line['text'].replace('…', '').split() for line in late] == [said[20:]]
+    assert [id(line) for line in lines] == [id(line) for line in held + late]  # the pass finds its lines by identity

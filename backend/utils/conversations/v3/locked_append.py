@@ -17,7 +17,7 @@ from copy import deepcopy
 
 from models.transcript_segment import GROUPING_INTERNAL_FIELDS, strip_grouping_internal_fields
 from utils.conversations import speaker_grouping_storage as storage
-from utils.conversations.v3 import planner, size_check
+from utils.conversations.v3 import planner, replaced_text, size_check, sync_repeats
 
 logger = logging.getLogger(__name__)
 
@@ -28,20 +28,27 @@ OWNER_FIELD = planner.HOME_OWNER_FIELD
 HOME_FIELDS = ('home_hidden', 'home_hidden_reason')
 
 
-def split(window, prior):
-    """(lines ``prior`` already holds, genuinely new lines) by the row's own append dedupe (``planner.present_in``:
-    ids, revised ids and overlapping equivalent text)."""
+def split(window, prior, recordings):
+    """(the window's lines, those ``prior`` already holds, genuinely new ones) by the row's own append dedupe
+    (``planner.present_in``: ids, revised ids and overlapping equivalent text). A line ``prior`` shows in part under
+    other line breaks (``replaced_text``) is only its new words, the same object in both lists."""
+    repeated = replaced_text.repeats([prior], recordings).get(prior['id'], {})
     present = planner.present_in(prior.get('transcript_segments') or [])
     origin = prior['started_at']
-    held, late = [], []
+    lines, held, late = [], [], []
     for line in window['lines']:
+        (new,) = replaced_text.trim([line], repeated)
+        shown = new is not line and new.get(sync_repeats.HIDDEN)
+        if not shown:
+            line = new
         segment = {
             **line['segment'],
             'start': (line['start'] - origin).total_seconds(),
             'end': (line['end'] - origin).total_seconds(),
         }
-        (held if present(segment) else late).append(line)
-    return held, late
+        lines.append(line)
+        (held if shown or present(segment) else late).append(line)
+    return lines, held, late
 
 
 def claimed(late, recordings, row_id):

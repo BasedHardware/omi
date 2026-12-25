@@ -19,6 +19,7 @@ from utils.conversations.v3 import (
     metrics,
     policy,
     receipt_copy,
+    replaced_text,
     sync_repeats,
     visibility,
 )
@@ -835,6 +836,10 @@ def build(
     shown = [line for line in receipt_copy.shown(lines, recordings) if not line.get(sync_repeats.HIDDEN)]
     if not shown and not retained:
         shown = lines
+    if existing is not None and retained:
+        # The server's text replaced words this card already shows: only its new words are added.
+        repeated = replaced_text.repeats([existing], recordings).get(cid, {})
+        shown = [line for line in replaced_text.trim(shown, repeated) if not line.get(sync_repeats.HIDDEN)]
     segments = []
     for line in shown:
         segment = deepcopy(line['segment'])
@@ -1485,6 +1490,8 @@ def preserve_finished_windows(
             files = published.setdefault(p['recording_id'], {}).setdefault('files', {})
             files.setdefault(p['audio_file_id'], []).append((p['start'], p['end']))
     ownership = ownership if ownership is not None else Ownership(existing, recordings)
+    # An open row is rebuilt from the new lines. A deleted card's words stay with it, or they would come back.
+    repeated = replaced_text.repeats([row for row in finished if row['id'] not in provisional], recordings or {})
     retained, fresh = {}, []
     published_partitions = set()
     fresh_metadata = {'_published': published, '_published_ids': published_ids}
@@ -1518,6 +1525,15 @@ def preserve_finished_windows(
             # line; one an open row owns stays in the planned window that row continues.
             owner = ownership.owner_of(line)
             owners.append(owner if owner is not None and owner['id'] in protected else None)
+        for card_id, words in repeated.items():
+            # Replaced text can cross the edge of the finished card that shows its words: a line shown there in full
+            # stays with that card, and the rest of another starts or joins the next one.
+            for i, line in enumerate(replaced_text.trim(window['lines'], words)):
+                if owners[i] is None and line is not window['lines'][i]:
+                    if line.get(sync_repeats.HIDDEN):
+                        owners[i] = existing[card_id]
+                    else:
+                        window = {**window, 'lines': [*window['lines'][:i], line, *window['lines'][i + 1 :]]}
         absorbed = set()
         if absorb and any(owners):
             filled = _absorb_unowned(owners, now, window['lines'], recordings)
