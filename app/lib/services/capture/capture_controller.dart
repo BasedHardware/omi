@@ -29,6 +29,7 @@ import 'package:omi/services/audio_sources/microphone_access.dart';
 import 'dart:io';
 
 import 'package:omi/utils/analytics/analytics_manager.dart' show AnalyticsManager;
+import 'package:omi/utils/boot_clock.dart';
 import 'package:omi/utils/hot_path.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
@@ -207,6 +208,7 @@ class CaptureController extends ChangeNotifier
   bool _sessionGeolocationPublishedToWal = false;
   final RecordingLifecycleTelemetry _recordingTelemetry;
   final Future<bool?> Function(String deviceId)? _deviceMuteReader;
+  final Duration? Function() _sinceBoot;
   final Future<void> Function(String deviceId, bool muted)? _deviceMuteWriter;
   int _captureExplanationGeneration = 0;
   int? _deliveredExplanationGeneration;
@@ -391,7 +393,10 @@ class CaptureController extends ChangeNotifier
   TranscriptSegmentSocketService? _socket;
   int _socketEventGeneration = 0;
   static const _silencePausedKey = 'uplinkSilencePaused';
-  late final _pendantMuteRequests = _PendantMuteRequests(_preferences);
+  late final _pendantMuteRequests = _PendantMuteRequests(_preferences, _sinceBoot);
+
+  /// The pendant came back paused and stays so, although this person had asked to resume.
+  void Function()? onResumeStayedPaused;
   _PendantMuteEvidence? _pendantMuteEvidence;
   Timer? _pendantMuteRetry;
   int _pendantMuteAttempts = 0;
@@ -650,6 +655,7 @@ class CaptureController extends ChangeNotifier
     CaptureConnectivityBoundary? connectivity,
     CaptureAuthBoundary? authBoundary,
     DateTime Function()? now,
+    Duration? Function()? bootClock,
     CaptureScheduling? scheduling,
     SharedPreferencesUtil? preferences,
     CaptureBleListeners? bleListeners,
@@ -685,6 +691,7 @@ class CaptureController extends ChangeNotifier
         _connectivity = connectivity ?? CaptureConnectivityBoundary.production(),
         _authOverride = authBoundary,
         _nowOverride = now,
+        _sinceBoot = bootClock ?? sinceBoot,
         _schedulingOverride = scheduling,
         _bleListeners = bleListeners,
         _openSocketOverride = openSocket,

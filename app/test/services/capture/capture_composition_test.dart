@@ -1,13 +1,16 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:omi/app_globals.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
+import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/services/capture/capture_composition.dart';
 import 'package:omi/services/capture/capture_seams.dart';
@@ -15,6 +18,7 @@ import 'package:omi/services/capture/capture_session_owner.dart';
 import 'package:omi/services/capture/conversation_location_capture.dart';
 import 'package:omi/services/capture/local_segment_store.dart';
 import 'package:omi/services/capture/recording_lifecycle_telemetry.dart';
+import 'package:omi/services/notifications/notification_interface.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 
@@ -40,6 +44,23 @@ class _BatchPrefs extends _MutePrefs {
 class _InertWal implements IWalService {
   @override
   dynamic noSuchMethod(Invocation i) => throw StateError('Construction must not start WAL: ${i.memberName}');
+}
+
+class _Notifications implements NotificationInterface {
+  final shown = <(String, String)>[];
+  @override
+  Future<bool> createNotification({
+    String title = '',
+    String body = '',
+    int notificationId = 1,
+    Map<String, String?>? payload,
+  }) async {
+    shown.add((title, body));
+    return true;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation i) => throw StateError('Unexpected notification call: ${i.memberName}');
 }
 
 CaptureDependencies _deps({
@@ -219,6 +240,28 @@ void main() {
     expect(after, contains('ForegroundUtil.startMicrophoneTask'));
     expect(after, contains('ForegroundUtil.stopForegroundTask'));
     expect(after, contains('Platform.isAndroid'));
+  });
+
+  testWidgets('a pendant that stayed paused is told by notification, only with the app in the background',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      navigatorKey: globalNavigatorKey,
+      locale: const Locale('de'),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: const SizedBox(),
+    ));
+    final notifications = _Notifications();
+    void move(List<AppLifecycleState> states) => states.forEach(tester.binding.handleAppLifecycleStateChanged);
+    move([AppLifecycleState.resumed]);
+    tellPendantStillPaused(notifications);
+    expect(notifications.shown, isEmpty);
+    move([AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused]);
+    tellPendantStillPaused(notifications);
+    move([AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]);
+    expect(notifications.shown, [('Anhänger', 'Pausiert – Audio wird nicht aufgenommen')]);
+    final source = File('lib/services/capture/capture_composition.dart').readAsStringSync();
+    expect(source, contains('provider.onResumeStayedPaused = tellPendantStillPaused;'));
   });
 
   test('main.dart default capture construction is composeProductionCaptureProvider', () {

@@ -70,9 +70,16 @@ sources into one transcription socket.
 - A Resume the pendant has not answered leaves the phone paused and waiting
   (`resumePending`), so nothing looks like recording over a muted pendant. It ends with
   the pendant's answer or with proof on this link that the firmware has no mute.
-- A Pause the pendant could not hear is sent when it can. A Resume is sent only on a link
-  where the pendant was seen muted before it: found muted on a new link, or after a lost
-  answer, another phone may have paused it since, so it stays paused until the next tap.
+- A Pause the pendant could not hear is sent when it can. A Resume is sent to a pendant
+  found muted for 10 minutes after the tap, and on a link where it was seen muted before
+  the tap. Otherwise another phone may have paused it since: it stays paused until the next
+  tap, and with the app in the background a notification says so.
+- A Resume stops counting at once when this phone knows that the mute is not the one it was
+  meant for: the pendant was last seen recording, had already taken a Resume, never took this
+  phone's Pause, or somebody paused it on this phone since. Its age comes from the time since
+  the phone started (`sinceBoot`), not from the date, and is not saved: after an app restart
+  the tap is old. A second phone that resumes and pauses unseen in those minutes leaves no
+  trace, so this phone's Resume wins there.
 - Requests are saved per account and pendant (as a digest), through restarts and sign-out.
   One is cleared only by the pendant's answer to that account.
 - A request is tied to the account, pendant, link and request through the write. It is

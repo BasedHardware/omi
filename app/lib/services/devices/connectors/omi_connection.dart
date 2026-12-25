@@ -1476,7 +1476,9 @@ class OmiDeviceConnection extends DeviceConnection {
   /// reported. Old firmware without the characteristic / feature bit is a no-op
   /// (caller keeps the local pref). [stillWanted] is asked right before the
   /// write: finding the connection and its features can outlive the request.
-  Future<CaptureMuteReading> setCaptureMuted(bool muted, {bool Function()? stillWanted}) async {
+  /// [onTaken] is called once the pendant took the write, whatever happens to the read after it.
+  Future<CaptureMuteReading> setCaptureMuted(bool muted,
+      {bool Function()? stillWanted, void Function()? onTaken}) async {
     final token = _custodyToken;
     _requireMuteConnection(token);
     Future<CaptureMuteReading> phoneOnly() async {
@@ -1513,6 +1515,7 @@ class OmiDeviceConnection extends DeviceConnection {
         isLegacy: false));
     if (stillWanted?.call() == false) throw StateError('Capture mute request superseded');
     await transport.writeCharacteristic(settingsServiceUuid, settingsMuteCharacteristicUuid, [muted ? 1 : 0]);
+    onTaken?.call();
     _requireMuteConnection(token);
     final confirmed = await transport.readCharacteristic(settingsServiceUuid, settingsMuteCharacteristicUuid);
     _requireMuteConnection(token);
