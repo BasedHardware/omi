@@ -287,7 +287,14 @@ def _readers(typesense_client: Any) -> Iterator[Dict[str, Callable[[Case], Outco
 
 
 def run_cases(typesense_client: Any, *, improved: bool, cases: Sequence[Case] = CASES) -> List[Outcome]:
-    with patch.dict(os.environ, {FLAG: 'true' if improved else 'false', 'OMI_PINECONE_ENABLED': 'false'}):
+    environment = {
+        FLAG: 'true' if improved else 'false',
+        'OMI_PINECONE_ENABLED': 'false',
+        # The simulated index stands in for a configured one; without these, memory search has no index.
+        'TYPESENSE_HOST': 'offline.invalid',
+        'TYPESENSE_API_KEY': 'offline',
+    }
+    with patch.dict(os.environ, environment):
         with _readers(typesense_client) as readers:
             return [readers[case.surface](case) for case in cases]
 

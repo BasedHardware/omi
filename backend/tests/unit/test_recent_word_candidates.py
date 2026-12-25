@@ -161,15 +161,12 @@ def test_a_deployment_without_an_index_can_still_report_absence(monkeypatch):
     assert memory_text.search_memories_text(UID, 'locker code').startswith("Couldn't look at everything")
 
 
-def test_the_assistant_tool_says_when_the_rows_it_returns_are_not_the_whole_search(monkeypatch):
+@pytest.mark.parametrize('stored, whole_search', [([], True), (_filler(1500), False)])
+def test_the_assistant_tool_says_when_the_rows_it_returns_are_not_the_whole_search(monkeypatch, stored, whole_search):
     from utils.mcp_server.handlers import memories as handler
 
-    monkeypatch.setattr(handler, 'db', _Store(['The locker is blue', *_filler(1500), 'The locker code is 4471']))
+    monkeypatch.setattr(handler, 'db', _Store([*stored, 'The locker is blue']))
+    result = handler.search_memories_core(UID, 'locker code', limit=5)
 
-    cut_short = handler.search_memories_core(UID, 'locker code', limit=5)
-    monkeypatch.setattr(handler, 'db', _Store(['The locker code is 4471']))
-    complete = handler.search_memories_core(UID, 'locker code', limit=5)
-
-    assert len(cut_short['memories']) == len(complete['memories']) == 1
-    assert "Couldn't look at everything" in cut_short['message']
-    assert 'message' not in complete
+    assert [row['content'] for row in result['memories']] == ['The locker is blue']
+    assert ("Couldn't look at everything" in result.get('message', '')) is not whole_search
