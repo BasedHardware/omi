@@ -1,6 +1,8 @@
 """How long opening a new connection to a speech vendor takes and how it fails. Numbers only.
 
-httpx reports the steps of a new connection through its ``trace`` extension; a reused connection reports none.
+httpx reports the steps of a new connection through its ``trace`` extension; a reused connection reports none. The
+TCP step covers every address of the vendor's name: httpx tries them in turn, and the synchronous client gives each
+its own full limit. So an ``ok`` longer than the limit means an address was dead, not that the limit is too tight.
 """
 
 import time
@@ -10,10 +12,10 @@ from prometheus_client import Histogram
 
 CONNECT_SECONDS = Histogram(
     'omi_batch_pipeline_vendor_connect_seconds',
-    'Seconds to open one new connection (name lookup, TCP and TLS) to a speech vendor. How it ended: ok, or the '
-    'step that failed and whether it ran out of time',
+    'Seconds to open one new connection (name lookup, TCP to each address in turn, TLS) to a speech vendor. How it '
+    'ended: ok, or the step that failed and whether it ran out of time; a failed name lookup is a tcp_error',
     ['vendor', 'outcome'],
-    buckets=(0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 30),
+    buckets=(0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 30, 60, 120),
 )
 _STEPS = {'connection.connect_tcp': 'tcp', 'connection.start_tls': 'tls'}
 

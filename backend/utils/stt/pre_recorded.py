@@ -722,7 +722,8 @@ def modulate_prerecorded_from_bytes(
             before_post('modulate', burn_seconds)
             posted = True
             record_vendor_payload('modulate', 'stt', len(audio_bytes))
-            trace = {'trace': ConnectTimer('modulate').sync}
+            # A caller's deadline sets a shorter limit of its own: not comparable, so not timed.
+            trace = {} if _verification_deadline.get() is not None else {'trace': ConnectTimer('modulate').sync}
             response = client.post(url, headers=headers, files=files, data=data, extensions=trace)
         try:
             response.raise_for_status()
