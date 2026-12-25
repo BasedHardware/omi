@@ -20,6 +20,7 @@ from evals.notes_quality import answers, dataset, gateway, judge, run
 from evals.notes_quality.runtime import Saved, SavedMemory, SavedTask
 from evals.notes_quality.score import Score, score
 from testing.pipeline_lab.quality_eval import memory_gauge_receipt
+from utils.conversations.owner_attribution import normalized_evidence_quote
 
 BACKEND = Path(__file__).resolve().parents[2]
 
@@ -55,6 +56,16 @@ def test_the_set_covers_every_language_and_shape(data):
     assert {c.heard for c in data.all} == set(dataset.HEARD)
     assert max(c.lines[-1].end for c in data.all) > 2.5 * 3600
     assert all(any(belief.old for belief in p.beliefs) for p in data.people)
+
+
+def test_the_product_finds_every_quote_of_a_fact_in_the_transcript(data):
+    lost = []
+    for c in data.all:
+        spoken = [f' {normalized_evidence_quote(line.text)} ' for line in c.lines]
+        for fact in c.facts:
+            quotes = [f' {normalized_evidence_quote(quote)} ' for quote in fact.quote]
+            lost += [(c.id, quote) for quote in quotes if not any(quote in line for line in spoken)]
+    assert lost == []
 
 
 def test_a_mistake_costs_the_same_in_every_language_before_and_after_saving():

@@ -32,10 +32,7 @@ ENV = {
     'ENCRYPTION_SECRET': 'notes-quality-invented-data-only-32chars',
     'FIREBASE_PROJECT_ID': 'notes-quality',
     'GOOGLE_CLOUD_PROJECT': 'notes-quality',
-    'OPENAI_API_KEY': 'unused',
-    'ANTHROPIC_API_KEY': 'unused',
     'OPENROUTER_API_KEY': 'unused',
-    'GOOGLE_API_KEY': 'unused',
     'MEMORY_ENABLED': 'on',
     'OMI_SHAPED_AGENT_MODE': 'on',
     'CONVERSATION_NOTES_SCALED_DETAIL_ENABLED': 'true',
@@ -172,7 +169,8 @@ def boot() -> SimpleNamespace:
         if function is pc._save_action_items:
             function(*args, **kwargs)
 
-    notes.get_llm = memory.get_llm = get_llm
+    for module in (notes, memory):
+        setattr(module, 'get_llm', get_llm)
     notes.isolated_notes_model = isolated
     auth_db.auth = SimpleNamespace(get_user=account)
     pc.get_available_apps = lambda _uid: []
