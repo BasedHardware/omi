@@ -34,7 +34,8 @@ import {
   ThumbsDown,
 } from "lucide-react";
 import useSWR, { mutate as globalMutate } from "swr";
-import { useAuthToken, authenticatedFetcher } from "@/hooks/useAuthToken";
+import { toast } from "sonner";
+import { useAuthFetch, authenticatedFetcher } from "@/hooks/useAuthToken";
 import { PeriodChangeIndicator } from "@/components/dashboard/period-change-indicator";
 import { latestPeriodChange } from "@/lib/period-change";
 import {
@@ -94,6 +95,8 @@ interface EvaluationResult {
   comment: string;
 }
 
+const UNSAVED_VERSION = { id: "", name: "Unsaved edits" };
+
 // --- Helpers ---
 
 const CONTEXT_COLORS: Record<string, string> = {
@@ -106,6 +109,10 @@ const CONTEXT_COLORS: Record<string, string> = {
 
 function contextBadgeClass(type: string): string {
   return CONTEXT_COLORS[type] || "bg-gray-500/20 text-gray-400";
+}
+
+function errorMessage(error: unknown, fallback: string): string {
+  return error instanceof Error && error.message ? error.message : fallback;
 }
 
 // --- Star Rating Component ---
@@ -174,7 +181,17 @@ function TruncatableText({ text }: { text: string }) {
 // --- Main Page ---
 
 export default function ChatLabPage() {
-  const { token } = useAuthToken();
+  const { token, fetchWithAuth } = useAuthFetch();
+
+  const postChatLab = async (action: string, body: unknown) => {
+    const res = await fetchWithAuth(`/api/omi/chat-lab/${action}`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    return data;
+  };
 
   // --- Ratings ---
   const { data: ratingsData, isLoading: ratingsLoading } = useSWR<RatingsData>(
@@ -249,18 +266,12 @@ export default function ChatLabPage() {
     if (!token || !newVersionName.trim()) return;
     setSaving(true);
     try {
-      await fetch("/api/omi/chat-lab/prompts", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          name: newVersionName.trim(),
-          floating_prefix: editFloatingPrefix,
-          prompt_text: editPromptText,
-        }),
+      const { id } = await postChatLab("prompts", {
+        name: newVersionName.trim(),
+        floating_prefix: editFloatingPrefix,
+        prompt_text: editPromptText,
       });
+      setSelectedVersionId(id);
       setSaveDialogOpen(false);
       setNewVersionName("");
       globalMutate(
@@ -269,6 +280,7 @@ export default function ChatLabPage() {
       );
     } catch (e) {
       console.error("Failed to save version:", e);
+      toast.error(errorMessage(e, "Failed to save version"));
     } finally {
       setSaving(false);
     }
@@ -278,23 +290,30 @@ export default function ChatLabPage() {
     if (!token) return;
     setGenerating(true);
     try {
-      const res = await fetch("/api/omi/chat-lab/generate", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          floating_prefix: editFloatingPrefix,
-          prompt_text: editPromptText,
-          evaluations,
-        }),
+      const data = await postChatLab("generate", {
+        current_prompt: editFloatingPrefix
+          ? `${editFloatingPrefix}\n\n${editPromptText}`
+          : editPromptText,
+        // A score of 0 means the run failed or was not graded.
+        evaluations: Object.values(evaluations)
+          .filter((ev) => ev.ai_score > 0 || ev.human_score > 0)
+          .map((ev) => ({
+            question: questionsData?.questions.find(
+              (q) => q.id === ev.question_id
+            )?.text,
+            response: ev.response,
+            ai_score: ev.ai_score,
+            human_score: ev.human_score || undefined,
+            human_comment: ev.comment || undefined,
+          })),
       });
-      const data = await res.json();
-      if (data.floating_prefix) setEditFloatingPrefix(data.floating_prefix);
-      if (data.prompt_text) setEditPromptText(data.prompt_text);
+      if (data.prompt_text) {
+        setEditFloatingPrefix(data.floating_prefix);
+        setEditPromptText(data.prompt_text);
+      }
     } catch (e) {
       console.error("Failed to generate:", e);
+      toast.error(errorMessage(e, "Failed to generate"));
     } finally {
       setGenerating(false);
     }
@@ -316,17 +335,13 @@ export default function ChatLabPage() {
     if (!token) return;
     setRefreshingQuestions(true);
     try {
-      await fetch("/api/omi/chat-lab/questions", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ action: "refresh" }),
-      });
-      mutateQuestions();
+      await mutateQuestions(
+        authenticatedFetcher(["/api/omi/chat-lab/questions", token]),
+        { revalidate: false }
+      );
     } catch (e) {
       console.error("Failed to refresh questions:", e);
+      toast.error("Failed to refresh questions");
     } finally {
       setRefreshingQuestions(false);
     }
@@ -368,26 +383,14 @@ export default function ChatLabPage() {
 
   const runEvaluation = async (question: Question, versionId: string) => {
     if (!token) return;
-    const key = evalKey(question.id, versionId);
     setRunningQuestions((prev) => new Set(prev).add(question.id));
     try {
-      const res = await fetch("/api/omi/chat-lab/evaluate", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          question_id: question.id,
-          question_text: question.text,
-          context_type: question.context_type,
-          context_data: question.context_data,
-          version_id: versionId,
-          floating_prefix: editFloatingPrefix,
-          prompt_text: editPromptText,
-        }),
+      const data = await postChatLab("evaluate", {
+        question: question.text,
+        version_id: versionId || undefined,
+        floating_prefix: editFloatingPrefix,
+        prompt_text: editPromptText,
       });
-      const data = await res.json();
       updateEvaluation(question.id, versionId, {
         response: data.response || "",
         ai_score: data.ai_score || 0,
@@ -395,7 +398,7 @@ export default function ChatLabPage() {
     } catch (e) {
       console.error("Evaluation failed:", e);
       updateEvaluation(question.id, versionId, {
-        response: "[Error running evaluation]",
+        response: `[Error running evaluation] ${errorMessage(e, "")}`.trim(),
         ai_score: 0,
       });
     } finally {
@@ -408,8 +411,7 @@ export default function ChatLabPage() {
   };
 
   const handleRunAll = async () => {
-    if (!token || !questionsData?.questions?.length || !currentVersionId)
-      return;
+    if (!token || !questionsData?.questions?.length) return;
     setRunningAll(true);
     const questions = questionsData.questions;
     for (const q of questions) {
@@ -418,16 +420,23 @@ export default function ChatLabPage() {
     setRunningAll(false);
   };
 
-  const currentVersionId = selectedVersion?.id || "";
+  // Edited text is not the saved version, so its results get their own column.
+  const currentVersionId =
+    selectedVersion &&
+    selectedVersion.floating_prefix === editFloatingPrefix &&
+    selectedVersion.prompt_text === editPromptText
+      ? selectedVersion.id
+      : UNSAVED_VERSION.id;
 
   // --- Version columns for evaluation table ---
   const versionColumns = useMemo(() => {
-    if (!promptsData?.versions?.length) return [];
     // Show all versions that have evaluations, plus the current one
     const versionIds = new Set<string>();
-    if (currentVersionId) versionIds.add(currentVersionId);
+    versionIds.add(currentVersionId);
     Object.values(evaluations).forEach((ev) => versionIds.add(ev.version_id));
-    return promptsData.versions.filter((v) => versionIds.has(v.id));
+    return [UNSAVED_VERSION, ...(promptsData?.versions ?? [])].filter((v) =>
+      versionIds.has(v.id)
+    );
   }, [promptsData, currentVersionId, evaluations]);
 
   // --- Version Comparison ---
