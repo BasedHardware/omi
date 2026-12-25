@@ -14,7 +14,7 @@ from database import users as users_db
 from models.users import Subscription
 from routers import announcements as announcements_router
 from scripts import record_free_history_notice as script
-from utils import free_history_notice, maintenance_notice, omi_flags
+from utils import maintenance_notice, omi_flags
 from utils.conversations import history_gate
 from utils.other import endpoints as auth_endpoints
 

@@ -35,7 +35,6 @@ from routers import (
     episodes,
     folders,
     integration,
-    mcp,
     mcp_sse,
     screen_frames,
     sync,
@@ -45,7 +44,7 @@ from utils import developer_item_reads, omi_flags
 from utils.conversations import history_gate, media_disclosure, paid_lock_recovery, shared_chat, transcript_chunks
 from utils.mcp_server.errors import ToolExecutionError
 from utils.mcp_server.handlers import conversations as mcp_handlers, transcripts as mcp_transcripts
-from utils.retrieval.tool_services import conversations as chat_services, transcript_search
+from utils.retrieval.tool_services import transcript_search
 from utils.retrieval.tools import conversation_tools
 
 UID = 'owner-1'

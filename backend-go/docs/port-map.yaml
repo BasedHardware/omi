@@ -2,10 +2,12 @@
 # See backend-go/docs/port-map-scope.md for the boundary of each family.
 finalization:
   - backend/config/account_cutover.py
+  - backend/config/audio_outbox.py
   - backend/config/batch_pipeline.py
   - backend/config/conversation_processing_retry.py
   - backend/config/home_processing.py
   - backend/config/listen_finalization.py
+  - backend/config/listen_merge_drain.py
   - backend/config/listen_quiet_finalization.py
   - backend/config/merge_before_processing.py
   - backend/config/occasion_conversations.py
@@ -30,10 +32,12 @@ finalization:
   - backend/database/firestore_index_registry.py
   - backend/database/folders.py
   - backend/database/goals.py
+  - backend/database/listen_audio_writers.py
   - backend/database/no_speech_terminal.py
   - backend/database/oversized_conversation_terminal.py
   - backend/database/processing_attention.py
   - backend/database/quiet_check_retirement.py
+  - backend/database/raw_live_routes.py
   - backend/database/recording_sessions.py
   - backend/database/redis_db.py
   - backend/database/review_overlay_merge.py
@@ -430,6 +434,7 @@ listen-edge:
   - backend/config/summary_guarantee.py
   - backend/database/conversation_epoch.py
   - backend/database/conversation_quiet_checks.py
+  - backend/database/listen_audio_writers.py
   - backend/database/listen_batch_reconnect.py
   - backend/database/listen_continuations.py
   - backend/database/raw_live_route_writes.py
