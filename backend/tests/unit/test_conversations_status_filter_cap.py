@@ -492,7 +492,7 @@ def test_windows_cleanup_cannot_receive_cloud_delete_candidates(client, db, vers
         (_WIN_SWEEP, _WIN_UA.replace("1.0.0 ", "1.0.35custom "), "windows"),
         (_WIN_SWEEP, _WIN_UA.replace("1.0.0 ", "1.0.35_custom "), "windows"),
         (_WIN_SWEEP, _WIN_UA.replace("1.0.0 ", "1.1.35-custom.1 "), "windows"),
-        ("limit=50&offset=0", _WIN_UA.replace("1.0.0 ", "1.0.35-custom.1 "), "windows"),
+        ("limit=100&offset=0", _WIN_UA.replace("1.0.0 ", "1.0.35-custom.1 "), "windows"),
         (_WIN_SWEEP + "&statuses=completed", _WIN_UA.replace("1.0.0 ", "1.0.35-custom.1 "), "windows"),
         (_WIN_SWEEP, _WIN_UA.replace("omi-windows", "other-omi-windows"), "windows"),
         (_WIN_SWEEP, _WIN_UA.split(" Electron")[0], "windows"),
