@@ -183,9 +183,14 @@ func TestMetadata(t *testing.T) {
 		t.Fatal("app summary")
 	}
 	f.metadata(t, request{ID: "id", Action: "summary", Text: "updated"}, 200)
-	s := obj(f.read(t, "id")["structured"])
-	if s["overview"] != "updated" || s["sections"] != nil || s["title"] != "new title" {
-		t.Fatal(s)
+	m = f.read(t, "id")
+	s := obj(m["structured"])
+	if s["overview"] != "updated" || s["sections"] != nil || s["title"] != "new title" || m["user_overview"] != "updated" {
+		t.Fatal(m)
+	}
+	f.metadata(t, request{ID: "id", Action: "summary", Text: " "}, 200)
+	if m = f.read(t, "id"); m["user_overview"] != nil {
+		t.Fatal("clearing the text must hand the overview back", m)
 	}
 	f.metadata(t, request{ID: "id", Action: "summary", AppID: new("absent"), Text: "x"}, 404)
 	f.seed(t, "id", row{"apps_results": []any{row{"app_id": "app"}, row{"app_id": "app"}}})
