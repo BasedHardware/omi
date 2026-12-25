@@ -504,7 +504,7 @@ def admit(
             if custody.OUTCOME not in pending and (custody.exposed(pending) or custody.exposed(row)):
                 paused_parent = partial_parent
         cut = cut_fields(intake or {})
-        if any(item.live_receipt_overlap_samples for item in items):
+        if any(getattr(item, 'live_receipt_overlap_samples', ()) for item in items):
             cut['archive_cut'] = True
         if intake is not None:
             tx.put('intakes', binding.job_id, {**intake, **(cut if cut['archive_cut'] else {}), 'accepted_at': now})
