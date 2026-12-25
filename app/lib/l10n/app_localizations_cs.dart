@@ -1671,6 +1671,9 @@ class AppLocalizationsCs extends AppLocalizations {
   String get onlyYouCanUse => 'Pouze vy můžete používat tuto aplikaci';
 
   @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
   String get paidApp => 'Placená aplikace';
 
   @override

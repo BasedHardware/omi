@@ -1588,6 +1588,11 @@
     "makePublic": "Make Public",
     "anyoneCanDiscover": "Anyone can discover your app",
     "onlyYouCanUse": "Only you can use this app",
+    "memoryOnlyYouCanSee": "Only you can see this",
+    "@memoryOnlyYouCanSee": {
+        "description": "Shown with a small lock under a memory that is returned to its owner and to nobody else.",
+        "allowEnglishFallback": true
+    },
     "paidApp": "Paid app",
     "usersPayToUse": "Users pay to use your app",
     "freeForEveryone": "Free for everyone",

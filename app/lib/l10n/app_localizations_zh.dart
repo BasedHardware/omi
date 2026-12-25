@@ -1649,6 +1649,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get onlyYouCanUse => '只有您可以使用此应用';
 
   @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
   String get paidApp => '付费应用';
 
   @override

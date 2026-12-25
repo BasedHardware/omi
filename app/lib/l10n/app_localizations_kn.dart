@@ -1673,6 +1673,9 @@ class AppLocalizationsKn extends AppLocalizations {
   String get onlyYouCanUse => 'ಕೇವಲ ನೀವೇ ಈ ಅ್ಯಪ್ ಬಳಸಬಹುದು';
 
   @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
   String get paidApp => 'ಪಾವತಿಸಿದ ಅ್ಯಪ್';
 
   @override

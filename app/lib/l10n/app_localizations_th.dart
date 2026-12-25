@@ -1663,6 +1663,9 @@ class AppLocalizationsTh extends AppLocalizations {
   String get onlyYouCanUse => 'เฉพาะคุณเท่านั้นที่สามารถใช้แอปนี้ได้';
 
   @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
   String get paidApp => 'แอปแบบชำระเงิน';
 
   @override

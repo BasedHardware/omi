@@ -1673,6 +1673,9 @@ class AppLocalizationsUk extends AppLocalizations {
   String get onlyYouCanUse => 'Лише ви можете використовувати цей додаток';
 
   @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
   String get paidApp => 'Платний додаток';
 
   @override

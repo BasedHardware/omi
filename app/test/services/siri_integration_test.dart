@@ -1045,6 +1045,7 @@ void main() {
       ('deleted', memory(deleted: true), false),
       ('dismissed', memory(dismissed: true), false),
       ('locked', memory(locked: true), false),
+      ('only for its owner', memory()..ownerOnly = true, false),
       ('rejected', memory(userReview: false), false),
       ('archive', memory(layer: MemoryLayer.archive), false),
       ('expired', memory(invalidAt: date), false),

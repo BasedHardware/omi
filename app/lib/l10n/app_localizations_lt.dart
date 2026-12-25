@@ -1668,6 +1668,9 @@ class AppLocalizationsLt extends AppLocalizations {
   String get onlyYouCanUse => 'Tik jūs galite naudoti šią programėlę';
 
   @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
   String get paidApp => 'Mokama programėlė';
 
   @override

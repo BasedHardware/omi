@@ -1676,6 +1676,9 @@ class AppLocalizationsTe extends AppLocalizations {
   String get onlyYouCanUse => 'మీరు మాత్రమే ఈ అనువర్తనాన్ని ఉపయోగించవచ్చు';
 
   @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
   String get paidApp => 'చెల్లింపు అనువర్తనం';
 
   @override

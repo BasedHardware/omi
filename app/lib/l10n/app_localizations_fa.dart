@@ -1669,6 +1669,9 @@ class AppLocalizationsFa extends AppLocalizations {
   String get onlyYouCanUse => 'فقط شما می‌توانید از این برنامه استفاده کنید';
 
   @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
   String get paidApp => 'برنامه پولی';
 
   @override

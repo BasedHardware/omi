@@ -119,6 +119,22 @@ class MemoryItem extends StatelessWidget {
                     style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
                   ),
                 ),
+              if (memory.ownerOnly)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Row(
+                    children: [
+                      Icon(Icons.lock_outline, size: 12, color: OmiColors.textTertiary),
+                      const SizedBox(width: OmiSpacing.xxs),
+                      Flexible(
+                        child: Text(
+                          context.l10n.memoryOnlyYouCanSee,
+                          style: OmiType.caption.copyWith(color: OmiColors.textTertiary),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               if (provenanceLabel != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 4),

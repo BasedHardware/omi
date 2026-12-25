@@ -12,6 +12,7 @@ extension _MemoriesProviderLoading on MemoriesProvider {
         offset: offset,
         thisDeviceOnly: thisDeviceOnly,
         cursor: cursor,
+        includeOwnSensitive: true,
         retry: _memoriesReadRetry,
       );
 

@@ -1679,6 +1679,9 @@ class AppLocalizationsRo extends AppLocalizations {
   String get onlyYouCanUse => 'Doar tu poți folosi această aplicație';
 
   @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
   String get paidApp => 'Aplicație plătită';
 
   @override
