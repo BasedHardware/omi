@@ -116,7 +116,12 @@ mixin OmiPaneRoute<T> on PageRoute<T> {
       secondaryAnimation,
       _PageColumn(route: this, child: child),
     );
-    if (still && !_exitsInPlace) body = FadeTransition(opacity: animation, child: body);
+    if (still && !_exitsInPlace) {
+      body = FadeTransition(opacity: animation, child: body);
+    } else {
+      // Isolate the route's transition repaints without adding an opacity layer.
+      body = RepaintBoundary(child: body);
+    }
     return _PaneFrame(panes: _panes, route: this, child: body);
   }
 }
