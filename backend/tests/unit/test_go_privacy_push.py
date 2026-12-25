@@ -51,30 +51,54 @@ def test_push_enabled_by_default_and_kill_switch_skips_io(destination, monkeypat
 
 OFF = {'private_cloud_sync_enabled': False}
 E2EE = {'data_protection_level': 'e2ee'}
+MIGRATING = {'migration_status': {'status': 'running'}}
+GRACE = {'wipe_status': 'pending_deletion'}
+OLDER_SERVER = 'users, written by a server without go_sync_off'
 
 
 @pytest.mark.parametrize(
     ('patches', 'state', 'purge_staging'),
     [
         # Cloud sync off alone lets workerd finish what it accepted and keep no audio of it.
-        ([('users', {}, OFF)], 'allowed', True),
-        ([('users', {}, OFF), ('users', OFF, {'private_cloud_sync_enabled': True})], 'allowed', False),
-        ([('users', {}, E2EE)], 'refused', True),
-        ([('users', E2EE, OFF)], 'refused', True),
-        ([('users', OFF, {'migration_status': {'status': 'running'}})], 'refused', True),
-        ([('users', OFF, None)], 'refused', True),
-        ([('account_deletions', {}, {'wipe_status': 'pending_deletion'})], 'refused', False),
+        ([('users', OFF)], 'allowed', True),
+        ([('users', OFF), ('users', {'private_cloud_sync_enabled': True})], 'allowed', False),
+        ([('users', E2EE)], 'refused', True),
+        ([('users', E2EE), ('users', OFF)], 'refused', True),
+        ([('users', OFF), ('users', MIGRATING)], 'refused', True),
+        ([('users', OFF), ('users', None)], 'refused', True),
+        ([('account_deletions', GRACE)], 'refused', False),
         # A deletion that can still be cancelled must not end the work a restore resumes.
-        ([('users', {}, OFF), ('account_deletions', {}, {'wipe_status': 'pending_deletion'})], 'refused', False),
+        ([('users', OFF), ('account_deletions', GRACE)], 'refused', False),
+        # Two versions of this server run side by side during a deploy. The older one leaves the reason behind.
+        ([('users', OFF), (OLDER_SERVER, E2EE)], 'refused', True),
+        ([('users', OFF), (OLDER_SERVER, MIGRATING)], 'refused', True),
+        ([('users', OFF), (OLDER_SERVER, None)], 'refused', True),
+        ([('users', OFF), (OLDER_SERVER, E2EE), ('account_deletions', GRACE)], 'refused', True),
+        ([(OLDER_SERVER, OFF)], 'refused', True),
     ],
 )
 def test_notice_tells_cloud_sync_off_from_a_refusal(destination, monkeypatch, patches, state, purge_staging):
-    client = MagicMock()
-    projection = {}
-    for family, previous, patch in patches:
-        projection.update(batch_go_privacy.authority_fields(family, previous, patch, True))
+    projection, account = {}, {}
+    for writer, patch in patches:
+        family = 'users' if writer == OLDER_SERVER else writer
+        fields = batch_go_privacy.authority_fields(family, account if family == 'users' else {}, patch, True)
+        if writer == OLDER_SERVER:
+            del fields['go_sync_off']
+        projection.update(fields)
+        if family == 'users':
+            account = None if patch is None else {**(account or {}), **patch}
     projection['go_revision'] = DatetimeWithNanoseconds.from_rfc3339('2026-12-05T02:00:00Z')
-    client.collection.return_value.document.return_value.get.return_value.to_dict.return_value = projection
+    client = MagicMock()
+    rows = {'batch_pipeline_privacy': projection, 'users': account}
+
+    def read(name):
+        reference = MagicMock()
+        reference.document.return_value.get.return_value = SimpleNamespace(
+            exists=rows[name] is not None, to_dict=lambda: rows[name]
+        )
+        return reference
+
+    client.collection.side_effect = read
     send = MagicMock()
     monkeypatch.setattr(batch_go_privacy, '_send', send)
 

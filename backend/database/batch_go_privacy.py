@@ -163,6 +163,19 @@ def fence_record_retention(uid: str, conversation_id: str, operation_at: str, ve
     )
 
 
+def _sync_off_only(client, uid: str) -> bool:
+    """Whether the account itself still allows Go, whatever reason the projection holds.
+
+    A server without ``go_sync_off`` moves an account to E2EE and leaves the old reason behind.
+    """
+    user = (
+        client.collection('users')
+        .document(uid)
+        .get(field_paths=['data_protection_level', 'migration_status'], timeout=2, retry=None)
+    )
+    return user.exists and not data_protection_denies(user.to_dict() or {})
+
+
 def push_owner_privacy(client, uid: str) -> None:
     """Use the current committed revision, even when a later writer won the race."""
     try:
@@ -180,7 +193,7 @@ def push_owner_privacy(client, uid: str) -> None:
         policy = row.get('go_user_refused') is True
         # Cloud sync off alone: workerd takes no new audio, finishes what it accepted and keeps none
         # of it (allowed + purge_staging). A deletion grace period must not end work a restore resumes.
-        sync_off = policy and row.get('go_sync_off') is True
+        sync_off = policy and not deleting and row.get('go_sync_off') is True and _sync_off_only(client, uid)
         refused = deleting or restorable or (policy and not sync_off)
         staging = {'purge_staging': True} if policy and not deleting and not (sync_off and restorable) else {}
         _send(

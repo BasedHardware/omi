@@ -202,8 +202,10 @@ func TestDeletionAfterCloudSyncOffErasesEverything(t *testing.T) {
 
 // The refresh reads the same authority as the push and must reach the same decision.
 func TestRefreshTellsCloudSyncOffFromOtherRefusals(t *testing.T) {
+	encrypted := map[string]any{"data_protection_level": "e2ee", "private_cloud_sync_enabled": false}
 	for name, tc := range map[string]struct {
 		flags          map[string]any
+		account        map[string]any // Only cloud sync is off when it is nil.
 		refused, purge bool
 		invalid        bool
 	}{
@@ -216,6 +218,12 @@ func TestRefreshTellsCloudSyncOffFromOtherRefusals(t *testing.T) {
 		"off, then deleted":             {flags: map[string]any{"go_user_refused": true, "go_sync_off": true, "go_deleting": true}, refused: true},
 		"a reason without a refusal":    {flags: map[string]any{"go_user_refused": false, "go_sync_off": true}},
 		"malformed reason":              {flags: map[string]any{"go_user_refused": true, "go_sync_off": "true"}, invalid: true},
+		// A Python server without go_sync_off changed the account and left the old reason behind.
+		"stale reason, encryption":            {flags: map[string]any{"go_user_refused": true, "go_sync_off": true}, account: encrypted, refused: true, purge: true},
+		"stale reason, encryption in a grace": {flags: map[string]any{"go_user_refused": true, "go_sync_off": true, "go_deletion_refused": true}, account: encrypted, refused: true, purge: true},
+		"stale reason, moving to encryption": {flags: map[string]any{"go_user_refused": true, "go_sync_off": true},
+			account: map[string]any{"data_protection_level": "enhanced", "migration_status": map[string]any{"status": "running"}}, refused: true, purge: true},
+		"stale reason, no account": {flags: map[string]any{"go_user_refused": true, "go_sync_off": true}, account: map[string]any{}, refused: true, purge: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := openAcceptedAudio(t)
@@ -224,6 +232,14 @@ func TestRefreshTellsCloudSyncOffFromOtherRefusals(t *testing.T) {
 			tc.flags["go_owner_key"], tc.flags["go_revision"] = key, syncOffAt
 			if _, err := docs.Raw.Collection(privacyCollection).Doc(key).Set(t.Context(), tc.flags); err != nil {
 				t.Fatal(err)
+			}
+			if tc.account == nil {
+				tc.account = map[string]any{"private_cloud_sync_enabled": false}
+			}
+			if len(tc.account) > 0 {
+				if _, err := docs.Raw.Collection("users").Doc("owner").Set(t.Context(), tc.account); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if err := s.refreshOwner(t.Context(), docs.Store, "owner"); (err != nil) != tc.invalid {
 				t.Fatal(err)

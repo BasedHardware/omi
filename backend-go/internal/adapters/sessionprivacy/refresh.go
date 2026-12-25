@@ -126,6 +126,25 @@ func OwnerPending(ctx context.Context, docs *docstore.Store, uid string) (bool, 
 		fields["go_user_refused"] != true && fields["go_deletion_refused"] != true, nil
 }
 
+// owner names the account of one unfenced settings read. The caller's context bounds it.
+type owner string
+
+func (owner) Err() error       { return nil }
+func (o owner) Tenant() string { return string(o) }
+
+// protectionAllows reports whether the account itself still allows Go, whatever reason the
+// projection holds. A Python server without go_sync_off moves an account to E2EE and leaves the
+// old reason behind.
+func protectionAllows(ctx context.Context, docs *docstore.Store, uid string) (bool, error) {
+	var user map[string]any
+	found, err := docs.ReadTenantRoot(ctx, owner(uid), []string{"data_protection_level", "migration_status"}, &user)
+	if err != nil || !found {
+		return false, err
+	}
+	level, set := user["data_protection_level"]
+	return user["migration_status"] == nil && (!set || level == "standard" || level == "enhanced"), nil
+}
+
 func (s Store) refreshOwner(ctx context.Context, docs *docstore.Store, uid string) error {
 	fields, err := readProjection(ctx, docs, uid)
 	if err != nil || fields == nil {
@@ -140,7 +159,12 @@ func (s Store) refreshOwner(ctx context.Context, docs *docstore.Store, uid strin
 	policy := fields["go_user_refused"] == true
 	// Cloud sync off alone refuses only new uploads. During a deletion grace period it must not
 	// end work that a restore would resume.
-	syncOff := policy && fields["go_sync_off"] == true
+	syncOff := policy && !deleting && fields["go_sync_off"] == true
+	if syncOff {
+		if syncOff, err = protectionAllows(ctx, docs, uid); err != nil {
+			return err
+		}
+	}
 	var generation int64
 	if stored, ok := fields["generation"].(int64); ok {
 		generation = stored
