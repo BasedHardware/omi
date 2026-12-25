@@ -1501,6 +1501,7 @@ async def test_custom_stt_flush_meters_speech_in_isolated_lane(monkeypatch):
     def _record_usage(uid, **kwargs):
         if kwargs.get('transcription_seconds', 0):
             raise AssertionError('billed custom STT')
+        assert kwargs.pop('idempotency_key') and kwargs.pop('recorded_at')
         usage_calls.append((uid, kwargs))
 
     monkeypatch.setattr(runtime_module, 'record_usage', _record_usage)

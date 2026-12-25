@@ -444,6 +444,7 @@ def _update_hourly_usage_once_transaction(
     update_doc: Dict[str, Any],
     *,
     firestore_client: Any,
+    marker_expires_at: datetime | None = None,
 ) -> bool:
     user_ref = usage_ref.parent.parent
     with monthly_usage_totals.publication_fence(user_ref, transaction, firestore_client=firestore_client):
@@ -451,7 +452,10 @@ def _update_hourly_usage_once_transaction(
         marker_data = marker_snapshot.to_dict() or {} if marker_snapshot.exists else {}
         if marker_data.get('usage_committed_at') is not None:
             return False
-        transaction.set(marker_ref, {'usage_committed_at': datetime.now(timezone.utc)}, merge=True)
+        marker: Dict[str, Any] = {'usage_committed_at': datetime.now(timezone.utc)}
+        if marker_expires_at is not None:
+            marker['expires_at'] = marker_expires_at
+        transaction.set(marker_ref, marker, merge=True)
         transaction.set(usage_ref, update_doc, merge=True)
         monthly_usage_totals.queue_increment(
             transaction, user_ref, datetime.strptime(update_doc['id'], '%Y-%m-%d-%H'), update_doc
@@ -470,9 +474,13 @@ def update_hourly_usage_once(
     cost_status: str = 'missing',
     cost_exclusion: str | None = None,
     usage_metadata: Mapping[str, Any] | None = None,
+    marker_expires_at: datetime | None = None,
     firestore_client: Any | None = None,
 ) -> bool:
-    """Atomically increment hourly usage once for a stable sync content key."""
+    """Atomically increment hourly usage once for a stable key.
+
+    ``marker_expires_at`` is for a key that owns its marker; a sync content key shares a ledger row with its own expiry.
+    """
     client = firestore_client or db
     user_ref = client.collection('users').document(uid)
     doc_id = f'{date.year}-{date.month:02d}-{date.day:02d}-{date.hour:02d}'
@@ -496,7 +504,12 @@ def update_hourly_usage_once(
         usage_metadata=usage_metadata,
     )
     return _update_hourly_usage_once_transaction(
-        client.transaction(), marker_ref, usage_ref, update_doc, firestore_client=client
+        client.transaction(),
+        marker_ref,
+        usage_ref,
+        update_doc,
+        firestore_client=client,
+        **({'marker_expires_at': marker_expires_at} if marker_expires_at is not None else {}),
     )
 
 

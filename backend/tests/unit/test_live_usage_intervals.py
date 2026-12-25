@@ -1,0 +1,217 @@
+"""Every live minute is counted once, and a balance that cannot be refreshed still runs down.
+
+A usage write whose reply was lost used to be counted again by the closing flush, a failed closing write was lost and
+cut the teardown short, and a failed balance read ended the recording.
+"""
+
+import asyncio
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+
+from models.users import PlanType
+from routers.listen import runtime as listen_runtime
+from routers.listen.contracts import ListenLimits, ListenSessionState
+from utils import analytics
+from utils.stt.streaming import STTService
+
+
+@pytest.fixture
+def anyio_backend():
+    return 'asyncio'
+
+
+@pytest.fixture
+def session(monkeypatch):
+    """A recording that has run since t=1000, over a store that counts each key once."""
+    world = SimpleNamespace(now=1000.0, faults=[], counted={}, unkeyed=[], writes=[])
+
+    def record_usage(uid, **usage):
+        fault = world.faults.pop(0) if world.faults else None
+        world.writes.append(usage)
+        if fault == 'refused':
+            raise ConnectionError('synthetic')
+        key = usage.get('idempotency_key')
+        if key is None:
+            world.unkeyed.append(usage)
+        else:
+            world.counted.setdefault(key, usage)
+        if fault == 'reply lost':
+            raise TimeoutError('synthetic')
+
+    class Persistence:
+        async def call(self, function, *args, **kwargs):
+            await asyncio.sleep(0)
+            return function(*args, **kwargs)
+
+    monkeypatch.setattr(listen_runtime, 'record_usage', record_usage)
+    monkeypatch.setattr(listen_runtime, 'FAIR_USE_ENABLED', False)
+    monkeypatch.setattr(listen_runtime, 'managed_chain_enabled', lambda _runtime: False)
+    monkeypatch.setattr(listen_runtime, 'live_usage_metadata', lambda _runtime: {'source': 'listen'})
+    monkeypatch.setattr(listen_runtime, 'send_silent_user_notification', AsyncMock())
+    monkeypatch.setattr(listen_runtime.time, 'time', lambda: world.now)
+    runtime = object.__new__(listen_runtime.ListenSessionRuntime)
+    runtime.request = SimpleNamespace(uid='synthetic', source='omi')
+    runtime.use_custom_stt = False
+    runtime.stt_service = STTService.parakeet
+    runtime.persistence = Persistence()
+    runtime.limits = ListenLimits(credits_refresh_seconds=900)
+    runtime.receiver = SimpleNamespace(vad_gate=None, cap_admission=None)
+    runtime.user_has_credits = True
+    runtime.state = ListenSessionState(last_usage_record_timestamp=1000.0, last_audio_received_time=1000.0)
+    world.runtime = runtime
+
+    async def flush(*, final=False, words=0):
+        world.now += 60
+        runtime.state.last_audio_received_time = world.now
+        runtime.state.words_transcribed_since_last_record += words
+        return await runtime._flush_usage(final=final)
+
+    world.flush = flush
+    world.total = lambda field: sum(row.get(field, 0) for row in [*world.counted.values(), *world.unkeyed])
+    return world
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('fault', ['reply lost', 'refused'])
+async def test_a_minute_whose_write_failed_is_counted_once(session, fault):
+    session.faults = [fault]
+    try:
+        assert await session.flush(words=100) == 60
+    except (TimeoutError, ConnectionError):
+        pass  # the old flush raised; the recording ended and its closing flush counted the window again
+    await session.flush(words=50)
+    await session.flush(final=True, words=7)
+    assert session.total('transcription_seconds') == 180
+    assert session.total('words_transcribed') == 157
+
+
+@pytest.mark.anyio
+async def test_a_late_write_keeps_its_own_hour_and_numbers(session):
+    session.faults = ['refused', 'refused']
+    await session.flush(words=3)
+    await session.flush(words=4)
+    await session.flush(words=5)
+    first = [usage for usage in session.writes if usage['idempotency_key'].endswith('-1')]
+    assert len(first) == 3 and first[0] == first[1] == first[2]
+    assert [usage['words_transcribed'] for usage in session.counted.values()] == [3, 4, 5]
+
+
+@pytest.mark.anyio
+async def test_the_last_minute_is_still_written_after_the_session_closed(session, monkeypatch):
+    from routers.listen import usage_intervals
+
+    monkeypatch.setattr(usage_intervals, 'AFTER_CLOSE_RETRY_SECONDS', (0, 0, 0))
+    tasks = []
+    monkeypatch.setattr(
+        listen_runtime, 'start_background_task', lambda coro, *, name: tasks.append(asyncio.ensure_future(coro))
+    )
+    session.faults = ['refused', 'reply lost']
+    assert await session.flush(final=True, words=9) == 60  # teardown goes on
+    assert session.counted == {} and len(tasks) == 1
+    await tasks[0]
+    assert session.total('transcription_seconds') == 60 and session.total('words_transcribed') == 9
+    assert session.runtime.live_usage.owed_seconds == 0
+
+
+@pytest.mark.anyio
+async def test_minutes_that_are_given_up_are_reported(session, monkeypatch):
+    from routers.listen import usage_intervals
+
+    reported = Mock()
+    monkeypatch.setattr(usage_intervals, 'AFTER_CLOSE_RETRY_SECONDS', (0, 60))
+    monkeypatch.setattr(usage_intervals, 'record_fallback', reported)
+    session.faults = ['refused'] * 9
+    await session.flush()
+    retry = asyncio.ensure_future(session.runtime.live_usage.settle_after_close(session.runtime._write_usage))
+    await asyncio.sleep(0.05)
+    retry.cancel()  # the server stops before the store is back
+    await asyncio.gather(retry, return_exceptions=True)
+    assert reported.call_args.kwargs['outcome'] == 'exhausted'
+
+
+@pytest.mark.anyio
+async def test_words_that_arrive_during_the_write_belong_to_the_next_interval(session):
+    flush = asyncio.ensure_future(session.flush(words=3))
+    await asyncio.sleep(0)
+    session.runtime.state.words_transcribed_since_last_record += 4
+    await flush
+    await session.flush()
+    assert [usage['words_transcribed'] for usage in session.counted.values()] == [3, 4]
+
+
+def _balance(session, monkeypatch, *, cached, read):
+    state = session.runtime.state
+    state.remaining_seconds_cache, state.remaining_seconds_cache_initialized = cached, True
+    state.remaining_seconds_cache_ts = session.now
+    monkeypatch.setattr(listen_runtime.user_db, 'get_user_valid_subscription', read)
+    monkeypatch.setattr(listen_runtime, 'check_credits_invalidation', lambda _uid: False)
+
+
+@pytest.mark.anyio
+async def test_a_known_balance_runs_out_even_when_the_plan_cannot_be_read(session, monkeypatch):
+    _balance(session, monkeypatch, cached=100, read=Mock(side_effect=ConnectionError('synthetic')))
+    seen = []
+    for _ in range(3):
+        await session.runtime._refresh_credits(transcription_seconds=60)
+        seen.append((session.runtime.state.remaining_seconds_cache, session.runtime.user_has_credits))
+    assert seen == [(40, True), (0, False), (0, False)]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('had_credits', [True, False])
+async def test_an_unknown_balance_is_not_used_up(session, monkeypatch, had_credits):
+    _balance(session, monkeypatch, cached=None, read=Mock(side_effect=ConnectionError('synthetic')))
+    session.runtime.user_has_credits = had_credits
+    await session.runtime._refresh_credits(transcription_seconds=60)
+    assert session.runtime.user_has_credits is had_credits
+
+
+@pytest.mark.anyio
+async def test_the_balance_is_read_again_as_soon_as_the_store_answers(session, monkeypatch):
+    plan = SimpleNamespace(plan=PlanType.unlimited)
+    _balance(session, monkeypatch, cached=30, read=Mock(side_effect=[ConnectionError('synthetic'), plan]))
+    monkeypatch.setattr(listen_runtime, 'get_remaining_transcription_seconds', lambda _uid, source: 5000)
+    await session.runtime._refresh_credits(transcription_seconds=60)
+    assert session.runtime.user_has_credits is False
+    await session.runtime._refresh_credits(transcription_seconds=60)
+    assert session.runtime.user_has_credits is True
+    assert session.runtime.state.remaining_seconds_cache == 5000
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    'remaining,reason,expected',
+    [(0, 'plan_allowance_exhausted', False), (0, 'allowance_unavailable', True), (None, 'available', True)],
+)
+async def test_the_capped_path_keeps_its_own_count(session, monkeypatch, remaining, reason, expected):
+    _balance(session, monkeypatch, cached=None, read=Mock(side_effect=ConnectionError('synthetic')))
+    session.runtime.receiver.cap_admission = SimpleNamespace(
+        remaining=remaining, reason=reason, managed=True, omi_selected=True, held_seconds_between=None
+    )
+    await session.runtime._refresh_credits(transcription_seconds=60)
+    assert session.runtime.user_has_credits is expected
+
+
+@pytest.mark.anyio
+async def test_a_refreshed_balance_leaves_out_minutes_the_store_does_not_have_yet(session, monkeypatch):
+    _balance(session, monkeypatch, cached=30, read=lambda _uid: SimpleNamespace(plan=PlanType.unlimited))
+    session.runtime.state.remaining_seconds_cache_ts = 0.0
+    monkeypatch.setattr(listen_runtime, 'get_remaining_transcription_seconds', lambda _uid, source: 90)
+    session.faults = ['refused']
+    await session.runtime._refresh_credits(transcription_seconds=await session.flush())
+    assert session.runtime.state.remaining_seconds_cache == 30
+
+
+def test_a_late_interval_uses_the_write_once_path_in_its_own_hour(monkeypatch):
+    once = Mock()
+    monkeypatch.setattr(analytics.user_usage_db, 'update_hourly_usage_once', once)
+    spoken = datetime(2026, 1, 31, 23, 59, tzinfo=timezone.utc)
+    analytics.record_usage('synthetic', transcription_seconds=60, idempotency_key='live-1', recorded_at=spoken)
+    uid, hour, updates, key = once.call_args.args
+    assert (uid, hour, updates['transcription_seconds'], key) == ('synthetic', spoken, 60, 'live-1')
+    assert once.call_args.kwargs['marker_expires_at'] == spoken + timedelta(days=2)
+    analytics.record_usage('synthetic', transcription_seconds=60, idempotency_key='content')
+    assert 'marker_expires_at' not in once.call_args.kwargs

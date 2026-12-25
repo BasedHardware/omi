@@ -594,6 +594,9 @@ read or its row is missing. It classifies each Firestore write failure (`is_perm
 - `firestore_size_limit` in `database/_client.py` owns every Firestore size wording (document, property, entity, request). Add new ones there.
 - The segment buffer holds 1000 lines. When it fills while a batch is unsaved, the batch stays whole and the buffer gives up its oldest
   line. Lines given up, or still unsaved when the session ends, are logged with a count.
+- **Usage** is owed in fixed intervals (`usage_intervals.py`): numbers, hour and key are set before the first write, so a repeated write
+  counts once. A failed one is tried again on the next flush, and for about a minute after close. When the balance cannot be read, a known one
+  is counted down locally; an unknown one is not used up.
 - In pusher, when the account-deletion write fence (`DestructiveOperationInProgress`) refuses a private-cloud batch upload, the session
   latches on the first refusal: the backlog and later chunks drop, one
   `Private cloud sync stopped: account writes are fenced by a destructive operation` warning is logged,

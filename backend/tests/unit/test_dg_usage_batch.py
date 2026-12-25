@@ -77,7 +77,7 @@ class TestDgUsageBatchingStructure:
     def test_no_per_chunk_redis_calls(self):
         """record_dg_usage_ms should only be called at flush points, not per chunk."""
         source = _read_listen_source('runtime')
-        calls = re.findall(r'record_dg_usage_ms, self\.request\.uid, self\.state\.dg_usage_ms_pending', source)
+        calls = re.findall(r'record_dg_usage_ms, self\.request\.uid, pending_ms', source)
         # Periodic and final flushes use one shared persistence boundary.
         assert len(calls) == 1, f'Expected one shared record_dg_usage_ms flush, found {len(calls)}'
 
@@ -100,8 +100,7 @@ class TestDgUsageBatchingStructure:
         lines = source.split('\n')
         resets = []
         for i, line in enumerate(lines, 1):
-            stripped = line.strip()
-            if stripped == 'self.state.dg_usage_ms_pending = 0':
+            if line.split('#')[0].strip() == 'self.state.dg_usage_ms_pending = 0':
                 resets.append(i)
         assert len(resets) == 1, f'Expected one shared reset point, found {len(resets)}'
 
@@ -111,7 +110,7 @@ class TestDgUsageBatchingStructure:
         flush_start = source.find('async def _flush_usage(')
         flush_end = source.find('    async def _start_pusher', flush_start)
         flush_body = source[flush_start:flush_end]
-        flush_pos = flush_body.find('record_dg_usage_ms, self.request.uid, self.state.dg_usage_ms_pending')
+        flush_pos = flush_body.find('record_dg_usage_ms, self.request.uid, pending_ms')
         # PR #7690 split the compound guard into a standalone custom-STT
         # early-return (with its own isolated fair-use lane) followed by the
         # last_usage_record_timestamp check.  The invariant is unchanged: the
