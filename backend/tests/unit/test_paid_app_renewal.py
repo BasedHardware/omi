@@ -24,6 +24,8 @@ import asyncio
 import time
 
 import pytest
+import redis
+from fastapi import HTTPException
 
 import routers.payment as payment
 from utils import apps as apps_utils
@@ -248,3 +250,48 @@ def test_a_buyer_with_no_cached_customer_is_found_by_search(monkeypatch, status_
     assert subscription is not None and subscription['id'] == 'sub_new'
     assert queries == ["metadata['uid']:'user\\'1' AND metadata['app_id']:'app-1'" + status_query]
     assert cached == [('app-1', "user'1", 'cus_2')]
+
+
+def test_a_renewal_redis_could_not_store_is_sent_again_by_stripe(webhook, monkeypatch):
+    webhook(_invoice_event('invoice.paid', 'sub_1'), {'uid': 'user-1', 'app_id': 'app-1'})
+
+    def _down(*args):
+        raise redis.exceptions.ConnectionError('redis unavailable')
+
+    monkeypatch.setattr(payment, 'paid_app', apps_utils.paid_app)
+    monkeypatch.setattr(apps_utils, 'set_user_paid_app', _down)
+    with pytest.raises(HTTPException) as error:
+        _run_webhook()
+    assert error.value.status_code == 503
+
+    ttls = _record_entitlement_ttls(monkeypatch)
+    assert _run_webhook() == {"status": "success"}
+    assert [(app_id, uid) for app_id, uid, _ in ttls] == [('app-1', 'user-1')]
+
+
+def test_the_same_renewal_delivered_twice_does_not_extend_the_entitlement(monkeypatch):
+    period_end = int(time.time()) + 31 * _DAY
+    monkeypatch.setattr(
+        payment.stripe_utils, 'parse_event', lambda payload, sig: _invoice_event('invoice.paid', 'sub_1')
+    )
+    subscription = {
+        'id': 'sub_1',
+        'metadata': {'uid': 'user-1', 'app_id': 'app-1'},
+        'current_period_end': period_end,
+    }
+    monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', staticmethod(lambda sub_id: subscription))
+    ttls = _record_entitlement_ttls(monkeypatch)
+
+    assert [_run_webhook(), _run_webhook()] == [{"status": "success"}] * 2
+    assert len(ttls) == 2
+    assert all(ttl <= 32 * _DAY for _, _, ttl in ttls)
+
+
+def test_a_permanent_renewal_error_is_not_retried_for_days(webhook, monkeypatch):
+    webhook(_invoice_event('invoice.paid', 'sub_1'), {'uid': 'user-1', 'app_id': 'app-1'})
+
+    def _broken(*args):
+        raise ValueError('bad period')
+
+    monkeypatch.setattr(payment, 'paid_app', _broken)
+    assert _run_webhook() == {"status": "success"}
