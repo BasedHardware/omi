@@ -1,4 +1,4 @@
-"""Transcript ids in stored notes never reach the people a conversation is shared with."""
+"""Transcript ids in the text of a stored note are not shown to the people it is shared with."""
 
 import json
 from datetime import datetime, timezone
@@ -60,6 +60,23 @@ def test_shared_read_drops_transcript_ids_from_the_overview_and_every_section(cl
     assert structured['sections'][0]['body_markdown'] == '- Order seeds\n- Water beds (weekly)'
     assert KNOWN not in structured['overview'] and UNKNOWN not in structured['overview']
     assert UNKNOWN not in json.dumps(response.json())
+
+
+def test_shared_read_drops_only_proven_citations_from_an_edited_overview(client, monkeypatch):
+    stored = _stored()
+    stored['structured']['overview'] = f'My own words ({KNOWN}). Ticket ({UNKNOWN}), both ({KNOWN}, {UNKNOWN}).'
+    stored['structured']['sections'] = [{**SECTIONS[0], 'source_segment_ids': [KNOWN]}]
+    monkeypatch.setattr(routes, '_get_valid_conversation_by_id', lambda uid, cid, **kw: stored)
+    monkeypatch.setattr(routes.redis_db, 'get_conversation_uid', lambda cid: 'owner')
+    monkeypatch.setattr(routes, 'account_deletion_blocks_user_work', lambda uid: False)
+    monkeypatch.setattr(routes.conversation_tombstones, 'is_deleted', lambda uid, cid: False)
+
+    structured = client.get('/v1/conversations/garden/shared').json()['structured']
+
+    assert structured['overview'] == f'My own words. Ticket ({UNKNOWN}), both ({KNOWN}, {UNKNOWN}).'
+    # The note's references are kept on purpose. Only its text is cleaned.
+    assert structured['sections'][0]['source_segment_ids'] == [KNOWN]
+    assert KNOWN in stored['structured']['overview']
 
 
 def test_summary_email_drops_transcript_ids(client, monkeypatch):

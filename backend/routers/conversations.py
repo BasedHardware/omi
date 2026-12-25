@@ -109,6 +109,7 @@ from utils.conversations.reprocess_contract import DERIVED_EFFECTS_TRANSCRIPT_FI
 from utils.conversations.analytics import build_conversation_analytics
 from utils.conversations.render import (
     present_generated_note_sections,
+    present_shared_note,
     redact_conversations_for_list,
     redact_legacy_live_recap_sections,
 )
@@ -3164,10 +3165,10 @@ class SendShareEmailResponse(BaseModel):
 def _get_conversation_to_share(uid: str, conversation_id: str) -> dict:
     """The conversation as other people may read it: every share path loads it here.
 
-    Stored notes can still hold transcript ids in parentheses. The owner's detail read removes
-    them, so a shared page, its Markdown and JSON copies and the summary email must too.
+    Stored note text can still hold transcript ids in parentheses. They are taken out for a shared
+    page, its Markdown and JSON copies and the summary email.
     """
-    return present_generated_note_sections(_get_valid_conversation_by_id(uid, conversation_id))
+    return present_shared_note(_get_valid_conversation_by_id(uid, conversation_id))
 
 
 def _require_shareable_conversation(uid: str, conversation_id: str) -> None:
