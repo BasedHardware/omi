@@ -11,11 +11,20 @@ PAGE_UNITS = 128
 INVENTORY_POLL_SECONDS = 3600
 INVENTORY_IDLE_SECONDS = 24 * 3600
 RECEIPT_RENEW_SECONDS = 14 * 24 * 3600
+DEFAULT_NEXT_PAGE_DAILY_UNITS = 20 * PAGE_UNITS
 REASONS = frozenset({'tail_lagging', 'budget_limit', 'tail_lost_or_unproven'})
 
 
 def enabled():
     return os.getenv('RECORD_AUDIO_PARTIAL_ENABLED', 'true').strip().lower() != 'false'
+
+
+def next_page_daily_units():
+    """Units per UTC day, for everyone together, admitted behind a page with open units. 0 keeps pages strictly serial."""
+    try:
+        return max(0, int(os.getenv('RECORD_PARTIAL_NEXT_PAGE_DAILY_UNITS', '') or DEFAULT_NEXT_PAGE_DAILY_UNITS))
+    except ValueError:
+        return DEFAULT_NEXT_PAGE_DAILY_UNITS
 
 
 def partial_barrier(row):

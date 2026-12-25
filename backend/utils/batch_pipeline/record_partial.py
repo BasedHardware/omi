@@ -11,7 +11,7 @@ from config.record_audio import require_record_audio_barrier
 from utils.batch_pipeline import live_receipt_overlap
 from utils.batch_pipeline.record_provider import admit_record_units
 from database.batch_pipeline_policy import load_job_policy
-from database.record_partial import continuation_refusal, renew_page_receipt, update_run
+from database.record_partial import continuation_refusal, next_page_allowance, renew_page_receipt, update_run
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
 from utils.batch_pipeline.record_partial_audio import digest, inventory_digest, missing_units, union
 from utils.batch_pipeline.scheduler import owner_key
@@ -35,6 +35,8 @@ class PartialRerunOutcome(StrEnum):
     NO_NEW_AUDIO = 'no_new_audio'
     WAITING = 'waiting'
     RECEIPT_EXPIRED = 'receipt_expired'
+    NEXT_PAGE = 'next_page'
+    DAILY_LIMIT = 'daily_limit'
     STATE_CHANGED = 'state_changed'
     BOUNDED = 'bounded'
     RETRY = 'retry'
@@ -89,8 +91,27 @@ def seed_for(pending):
     )
 
 
-def page_content(run):
-    return digest([run['fingerprint'], run['generation'], run['page'], run['plan_digest']])
+def page_content(run, page=None):
+    return digest([run['fingerprint'], run['generation'], run['page'] if page is None else page, run['plan_digest']])
+
+
+def page_ledger(store, uid, content):
+    return store.run(lambda tx: tx.get('content', f'{uid}/{content}'))
+
+
+def next_page_allowed(store, units, now):
+    return store.run(lambda tx: next_page_allowance(tx, units, now)) is not None
+
+
+async def wait_for_pages(store, pending, run, ledgers, now, outcome):
+    """Nothing to do for now. The open units of these pages still need their receipts, so keep those."""
+    for page, ledger in ledgers.items():
+        if ledger and config.receipt_expiring(ledger, now):
+            content = page_content(run, page)
+            await run_blocking(db_executor, renew_page_receipt, store, pending['owner_id'], content, now)
+    event(outcome, late=run['generation'] > 1)
+    # Without any receipt left nothing here changes by itself.
+    return {'outcome': 'partial'} if any(ledgers.values()) else {'outcome': 'partial', 'page_receipt_expired': True}
 
 
 def page_admitted(store, content, count):
@@ -227,14 +248,26 @@ async def drain_partial(store, pending, current, client, artifacts, units_reader
         await prepare_run(store, pending, current, barrier, client, artifacts, units_reader, now)
         return {'outcome': 'partial'}
     content = page_content(run)
-    ledger = await run_blocking(
-        db_executor, store.run, lambda tx: tx.get('content', f"{pending['owner_id']}/{content}")
-    )
-    if ledger and ledger.get('status') != 'completed':
-        if config.receipt_expiring(ledger, now):
-            await run_blocking(db_executor, renew_page_receipt, store, pending['owner_id'], content, now)
-        event('waiting', late=run['generation'] > 1)
-        return {'outcome': 'partial'}
+    uid, page = pending['owner_id'], run['page']
+    ledger = await run_blocking(db_executor, page_ledger, store, uid, content)
+    units_behind = run['units'] - (page + 1) * config.PAGE_UNITS
+    next_units = min(config.PAGE_UNITS, units_behind)
+    # Pages this run went past while some of their units had no result yet. They end the run together with its last page.
+    open_pages = run.get('open_pages', [])
+    unsettled = {}
+    if ledger:
+        for n in open_pages:
+            earlier = await run_blocking(db_executor, page_ledger, store, uid, page_content(run, n))
+            if earlier.get('status') != 'completed':
+                unsettled[n] = earlier
+        if ledger.get('status') != 'completed':
+            unsettled[page] = ledger
+        if unsettled:
+            # A page that settled as partial waits for a few of its units. The audio behind it need not.
+            if units_behind <= 0 or ledger.get('status') not in {'completed', 'partial'}:
+                return await wait_for_pages(store, pending, run, unsettled, now, 'waiting')
+            if not await run_blocking(db_executor, next_page_allowed, store, next_units, now):
+                return await wait_for_pages(store, pending, run, unsettled, now, 'daily_limit')
     refusal = await run_blocking(db_executor, continuation_refusal, store, pending)
     if refusal:
         event(refusal, late=run['generation'] > 1)
@@ -254,14 +287,20 @@ async def drain_partial(store, pending, current, client, artifacts, units_reader
     units = plan['units'][offset : offset + config.PAGE_UNITS]
     if not units:
         raise ValueError('partial page unavailable')
-    if ledger.get('status') == 'completed':
+    if ledger:
+        # An open page is not covered: a later inventory plans its audio again, as it does for the page of a waiting run.
+        settled = [n for n in (*open_pages, page) if n not in unsettled]
+        covered = [unit for n in settled for unit in plan['units'][n * config.PAGE_UNITS : (n + 1) * config.PAGE_UNITS]]
         updated = {
             **run,
-            'page': run['page'] + 1,
-            'coverage': union([*run['coverage'], *unit_coverage(units)]),
-            'complete': offset + len(units) == len(plan['units']),
+            'page': page + 1,
+            'coverage': union([*run['coverage'], *unit_coverage(covered)]),
+            'complete': units_behind <= 0,
             'next_inventory_at': now + config.INVENTORY_POLL_SECONDS,
         }
+        updated.pop('open_pages', None)
+        if unsettled:
+            updated['open_pages'] = sorted(unsettled)
         changed = await run_blocking(
             db_executor,
             update_run,
@@ -272,9 +311,11 @@ async def drain_partial(store, pending, current, client, artifacts, units_reader
             updated,
             now=now,
             applied=bool(updated['complete']),
-            completed_page=(ledger, content),
+            completed_page=(ledger, content) if page not in unsettled else None,
+            next_page_units=next_units if unsettled else 0,
         )
-        event('completed' if changed else 'state_changed', late=run['generation'] > 1)
+        outcome = 'state_changed' if not changed else 'next_page' if page in unsettled else 'completed'
+        event(outcome, late=run['generation'] > 1)
         return {'outcome': 'partial'}
     await admit_page(
         store,

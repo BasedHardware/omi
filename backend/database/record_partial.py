@@ -22,6 +22,8 @@ from utils.batch_pipeline.input_retention import sync_input_age_deleted
 
 PAYER_REFUSALS = Counter('omi_record_audio_partial_byok_refusals_total', 'Partial finishes refused for BYOK')
 
+NEXT_PAGE_ALLOWANCE = 'record_partial_next_page'
+
 
 def continuation_refusal(store, pending):
     """Fresh row/payer read immediately before continuation storage IO."""
@@ -203,8 +205,24 @@ def finish_partial(store, path, *, reason, proof, now, register=None, preview=Fa
         return 'privacy_refused'
 
 
-def update_run(store, pending, barrier, expected_run, run, *, now, applied=False, completed_page=None):
-    """CAS the coordinator and marker in one transaction; never overwrite text."""
+def next_page_allowance(tx, units, now):
+    """Today's shared allowance after one more page, or None. The first page of a day always fits."""
+    day = datetime.fromtimestamp(now, timezone.utc).strftime('%Y-%m-%d')
+    spent = tx.get('control', NEXT_PAGE_ALLOWANCE)
+    used = spent.get('units', 0) if spent.get('day') == day else 0
+    limit = config.next_page_daily_units()
+    if not limit or (used and used + units > limit):
+        return None
+    return {'day': day, 'units': used + units}
+
+
+def update_run(
+    store, pending, barrier, expected_run, run, *, now, applied=False, completed_page=None, next_page_units=0
+):
+    """CAS the coordinator and marker in one transaction; never overwrite text.
+
+    ``next_page_units`` is set when the run continues behind an open page; without allowance nothing is written.
+    """
     uid, cid, segment = pending['owner_id'], pending['conversation_id'], pending['segment_id']
     row_ref = store.client.collection('users').document(uid).collection('conversations').document(cid)
 
@@ -229,6 +247,11 @@ def update_run(store, pending, barrier, expected_run, run, *, now, applied=False
             return False
         require_record_audio_barrier(row, expected=barrier)
         tx.check_privacy(uid, (cid,), expected_generation=pending['privacy_generation'])
+        if next_page_units:
+            allowance = next_page_allowance(tx, next_page_units, now)
+            if allowance is None:
+                return False
+            tx.put('control', NEXT_PAGE_ALLOWANCE, allowance)
         mark = dict(row['record_audio_partial'])
         mark['generation'] = run['generation']
         if applied:
