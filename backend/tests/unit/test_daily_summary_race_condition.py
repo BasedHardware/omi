@@ -164,6 +164,7 @@ def notification_harness() -> Iterator[SimpleNamespace]:
     send_notification = MagicMock()
     notifications = _module(
         'utils.notifications',
+        send_bulk_notification=MagicMock(),
         send_notification=send_notification,
         send_notification_result=send_notification,
     )

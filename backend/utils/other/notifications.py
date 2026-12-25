@@ -32,7 +32,7 @@ from utils.conversations.relevance_content import exclude_from_derived
 from utils.llm.external_integrations import generate_comprehensive_daily_summary
 from utils.llm.background_flex import daily_recap_flex
 from utils.memory.learned_today import memories_learned_payload, memory_review_card_block
-from utils.notifications import send_notification_result
+from utils.notifications import send_bulk_notification, send_notification_result
 from utils.other import daily_summary_metrics
 from utils.other import daily_summary_budget as summary_budget
 from utils.other import daily_summary_paged
@@ -440,6 +440,14 @@ class DailySummaryDeliveryError(RuntimeError):
 _RUN_LOCK_RETRY_DELAY_SECONDS = 45
 
 
+def should_run_job() -> bool:
+    """
+    Check if the notification cron job should run.
+    Always returns True since we now handle all hours dynamically.
+    """
+    return True
+
+
 async def start_cron_job() -> None:
     """
     Main cron job entry point. Runs every 15 minutes for local-hour delivery.
@@ -467,6 +475,10 @@ async def start_cron_job() -> None:
                 )
                 return
 
+        # Wear FCM has no per-send idempotency on the bulk path. Never ride
+        # job-lock fail-open (Redis maxmemory). Summaries still fail-open.
+        if acquired:
+            await send_daily_notification()
         # Beside the recap, never ahead of it: the recap starts on time whatever the pass does.
         silent_pass = asyncio.ensure_future(_run_push_passes(acquired))
         try:
@@ -1293,3 +1305,74 @@ async def _send_bulk_summary_notification(
             return False
 
     return True
+
+
+def should_send_wear_device_reminder() -> bool:
+    """Daily "wear your Omi" blast.
+
+    Issue #3328: current devices record onboard when BLE drops, so a morning
+    wear/disconnect nag does not recover lost audio and causes notification
+    fatigue. Keep the helper so the cron can be re-enabled without hunting
+    copy. Wear FCM is skipped unless the job run lock was acquired, and
+    capped at one send per uid per UTC day even if this flag is re-enabled.
+    """
+    return False
+
+
+async def send_daily_notification() -> None:
+    try:
+        if not should_send_wear_device_reminder():
+            logger.info('Skipping daily wear reminder (#3328)')
+            return None
+
+        morning_alert_title = "omi says"
+        morning_alert_body = "Wear your omi and capture your conversations today."
+        morning_target_time = "08:00"
+        date_str = datetime.now(pytz.utc).strftime('%Y-%m-%d')
+
+        recipients = await _get_wear_recipients(morning_target_time)
+        send_tokens: List[str] = []
+        locked_users = 0
+        for uid, tokens, _tz in recipients:
+            if not tokens:
+                continue
+            got = await run_blocking(db_executor, redis_db.try_acquire_daily_wear_lock, uid, date_str)
+            if not got:
+                continue
+            locked_users += 1
+            send_tokens.extend(tokens)
+
+        logger.info('notification_blast kind=wear users=%s tokens=%s', locked_users, len(send_tokens))
+        if send_tokens:
+            await send_bulk_notification(send_tokens, morning_alert_title, morning_alert_body)
+
+    except Exception as e:
+        logger.error(e)
+        logger.error(f"Error sending message: {e}")
+        return None
+
+
+async def _get_wear_recipients(target_time: str) -> List[Any]:
+    timezones_in_time = _get_timezones_at_time(target_time)
+    timezone_chunks = [timezones_in_time[i : i + 30] for i in range(0, len(timezones_in_time), 30)]
+    chunk_results = await asyncio.gather(
+        *[run_blocking(db_executor, notification_db.get_users_id_in_timezones, chunk) for chunk in timezone_chunks]
+    )
+    users: List[Any] = []
+    for chunk in chunk_results:
+        users.extend(chunk)
+    return users
+
+
+def _get_timezones_at_time(target_time: str) -> List[str]:
+    # Match on the local hour, not an exact "HH:MM" string. The cron runs at the top of
+    # each UTC hour, so an exact-string match against "08:00" silently excludes every
+    # sub-hour-offset timezone (e.g. India +5:30, Nepal +5:45, Iran +3:30), which read
+    # "08:30"/"08:45". This mirrors _get_timezones_grouped_by_hour, which buckets by hour.
+    target_hour = int(target_time.split(":")[0])
+    target_timezones: List[str] = []
+    for tz_name in pytz.all_timezones:
+        tz = pytz.timezone(tz_name)
+        if datetime.now(tz).hour == target_hour:
+            target_timezones.append(tz_name)
+    return target_timezones

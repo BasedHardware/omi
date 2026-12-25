@@ -48,6 +48,7 @@ test_batch_replay_result_transactions.py
 test_batch_retry_age_alerts.py
 test_batch_stage_env_ratchet.py
 test_batch_vendor_outage_drills_redelivery.py
+test_bulk_notification_async.py
 test_byok_fingerprint_pepper_migration.py
 test_calendar_link_async.py
 test_calendar_linking_helpers_async.py

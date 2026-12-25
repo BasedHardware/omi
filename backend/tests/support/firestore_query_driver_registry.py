@@ -3165,6 +3165,17 @@ _add(
     )
 )
 
+_add(
+    CoveredByEntry(
+        'database.notifications._get_users_in_timezones',
+        covered_by=(
+            'database.notifications.get_users_id_in_timezones',
+            'database.notifications.get_users_token_in_timezones',
+        ),
+        reason='timezone query helper observed inside both listed consumers',
+    )
+)
+
 
 def _seed_daily_summary_recipient(client, combo, trial):
     """Queue a due owner; tokens are now resolved after generation guards."""
@@ -3255,6 +3266,20 @@ _add(
         base={'timezones': ['UTC'], 'target_local_hour': 7, 'start_uid': None, 'limit': 200},
         domains={'start_uid': [None, UID]},
         setup=_seed_daily_summary_recipient,
+    )
+)
+_add(
+    DriverEntry(
+        'database.notifications.get_users_id_in_timezones',
+        base={'timezones': ['UTC']},
+        setup=_seed_notification_recipient_with_tokens,
+    )
+)
+_add(
+    DriverEntry(
+        'database.notifications.get_users_token_in_timezones',
+        base={'timezones': ['UTC']},
+        setup=_seed_notification_recipient_with_tokens,
     )
 )
 _add(DriverEntry('database.notifications.remove_bulk_tokens', base={'tokens': ['token-1', 'token-2']}))
