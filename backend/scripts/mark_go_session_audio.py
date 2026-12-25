@@ -810,7 +810,26 @@ def named_recordings(path: str, checksum: str) -> set[tuple[str, str]]:
     return named
 
 
-def main() -> int:
+def open_buckets():
+    from google.cloud import storage
+
+    return storage.Client()
+
+
+def open_records(names: set[str]) -> Records:
+    from database._client import get_firestore_client
+
+    return Records(get_firestore_client(), names)
+
+
+class World:
+    """What the commands use outside their own files. Tests bring their own."""
+
+    ledger, gently, run, buckets, records = Ledger, Gently, Run, open_buckets, open_records
+    trouble, delete_after = trouble, delete_after
+
+
+def main(arguments: list[str] | None = None, world=World) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest='command', required=True)
     listing, marking, undoing, checking = (commands.add_parser(name) for name in ('list', 'mark', 'undo', 'check'))
@@ -831,8 +850,8 @@ def main() -> int:
         command.add_argument('--journal', type=Path, required=True)
     for command in (marking, undoing):
         command.add_argument('--apply', action='store_true')
-    args = parser.parse_args()
-    ledger = Ledger()
+    args = parser.parse_args(arguments)
+    ledger = world.ledger()
 
     if args.command == 'undo':
         marks = journaled(args.journal)
@@ -846,14 +865,10 @@ def main() -> int:
     if unset := [name for name in ENVIRONMENT if not os.environ.get(name)]:
         parser.error('not set: ' + ', '.join(unset))
 
-    from google.cloud import storage
-
-    from database._client import get_firestore_client
-
-    buckets, gently = storage.Client(), Gently(ledger)
+    buckets, gently = world.buckets(), world.gently(ledger)
     bucket = buckets.bucket(os.environ['BUCKET_PRIVATE_CLOUD_SYNC'])
     if args.command == 'check':
-        records, marks = Records(get_firestore_client(), set()), journaled(args.journal)
+        records, marks = world.records(set()), journaled(args.journal)
         counts: Counter = Counter()
         for state, pieces in poll(gently, marks).values():
             counts[state] += 1
@@ -863,7 +878,7 @@ def main() -> int:
         return int(late > 0)
 
     named = named_people(args.leave_out, args.leave_out_sha256 if args.command == 'mark' else None)
-    records = Records(get_firestore_client(), named)
+    records = world.records(named)
     if args.command == 'list':
         staging, copies = buckets.bucket(os.environ['BUCKET_BATCH_PIPELINE']), buckets.bucket(args.copies_bucket)
         now, partial = time.time(), args.output.with_name(args.output.name + '.part')
@@ -922,7 +937,7 @@ def main() -> int:
     owners = [uid for uid, in gently.run('owners')]
 
     def checks():
-        return trouble(ledger.saving_on, prometheus)
+        return world.trouble(ledger.saving_on, prometheus)
 
     if not args.apply:
         end, pause = checks()
@@ -930,7 +945,7 @@ def main() -> int:
         plan = {'to_mark': len(ahead), 'files': files, 'hours_at_least': round(files / args.files_per_minute / 60, 1)}
         plan.update({'others_open': gently.run('others')[0][0], 'would_end': end, 'would_pause': pause})
         plan.update({'names': len(records.named), 'names_unmatched': unmatched(records.named, owners)})
-        soon = time.time() + ERASE_MARGIN - delete_after(staging)
+        soon = time.time() + ERASE_MARGIN - world.delete_after(staging)
         expiring = sum(bool(row['staged_at']) and row['staged_at'] < soon for row in ahead)
         print(json.dumps({'mode': 'dry_run', 'listed': len(listed), **plan, **left_out, 'expiring': expiring}))
         return 0
@@ -940,7 +955,7 @@ def main() -> int:
             fcntl.flock(journal, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             raise SystemExit('another run uses this journal') from None
-        run = Run(
+        run = world.run(
             ledger,
             records,
             journal,
@@ -948,7 +963,7 @@ def main() -> int:
             trouble=checks,
             late=lambda closed: records.after_delete(closed, bucket),
             names=lambda: named_people(args.leave_out),
-            delete_after=lambda: delete_after(staging),
+            delete_after=lambda: world.delete_after(staging),
             owners=owners,
             limit=args.limit,
             others=args.others,

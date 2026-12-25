@@ -773,20 +773,21 @@ def command(tmp_path, monkeypatch, capsys):
     (tmp_path / 'names').write_text('a\n')
     for name in marker.ENVIRONMENT:
         monkeypatch.setenv(name, name)
-    gently = marker.Gently
 
-    def run(cpu, ledger, *arguments):
-        monkeypatch.setattr(marker, 'Gently', gently)
-        world, values = _asks(), _asks(cpu)[0].value
-        buckets = {'BUCKET_BATCH_PIPELINE': world[2], 'copies': world[3], 'BUCKET_PRIVATE_CLOUD_SYNC': None}
-        world[2].name, world[3].name = 'staging', 'copies'
-        monkeypatch.setattr(storage, 'Client', lambda: SimpleNamespace(bucket=buckets.get))
-        monkeypatch.setattr('database._client.get_firestore_client', lambda: None)
-        monkeypatch.setattr(marker, 'Records', lambda _client, _named: world[1])
-        monkeypatch.setattr(marker, 'Ledger', lambda: ledger or world[0].ledger)
-        monkeypatch.setattr(marker, 'Gently', lambda asked: gently(asked, values, lambda _seconds: None))
-        monkeypatch.setattr('sys.argv', ['x', *map(str, arguments)])
-        code = marker.quietly(marker.main)
+    def run(cpu, ledger, *arguments, **own):
+        asks, values = _asks(), _asks(cpu)[0].value
+        buckets = {'BUCKET_BATCH_PIPELINE': asks[2], 'copies': asks[3], 'BUCKET_PRIVATE_CLOUD_SYNC': None}
+        asks[2].name, asks[3].name = 'staging', 'copies'
+        outside = {
+            'ledger': lambda: ledger or asks[0].ledger,
+            'gently': lambda asked: marker.Gently(asked, values, lambda _seconds: None),
+            'buckets': lambda: SimpleNamespace(bucket=buckets.get),
+            'records': lambda _names: asks[1],
+            'trouble': lambda *_views: (None, None),
+            'delete_after': lambda _bucket: 0,
+            'run': marker.Run,
+        }
+        code = marker.quietly(lambda: marker.main([*map(str, arguments)], SimpleNamespace(**{**outside, **own})))
         out = capsys.readouterr().out.splitlines()
         return code, json.loads(out[-1]) if out else None
 
@@ -824,9 +825,8 @@ def test_the_list_command_keeps_its_parts_until_the_list_is_written(tmp_path, co
 
 @pytest.mark.parametrize('cpu, end', [((0.75,), 'ledger_cpu'), ((NO_ANSWER,) * 10, 'blind')])
 @pytest.mark.parametrize('what', ['check', 'mark', 'mark --apply', 'restart', 'dry run'])
-def test_check_and_the_start_of_mark_ask_nothing_of_a_busy_ledger(tmp_path, command, monkeypatch, cpu, end, what):
+def test_check_and_the_start_of_mark_ask_nothing_of_a_busy_ledger(tmp_path, command, cpu, end, what):
     asked = []
-    monkeypatch.setattr(marker, 'trouble', lambda *_views: (None, None))
     ledger = SimpleNamespace(saving_on=None, run=lambda name, *_args, **_options: asked.append(name) or [])
     journal, listed = tmp_path / 'journal', tmp_path / 'listed'
     row = {'uid': 'u', 'session': 's', 'at': DAY.isoformat(), 'listed_at': time.time(), 'files': 1, 'missing': 0}
@@ -846,7 +846,7 @@ def test_check_and_the_start_of_mark_ask_nothing_of_a_busy_ledger(tmp_path, comm
 
 
 @pytest.fixture
-def leaving_out(tmp_path, command, monkeypatch):
+def leaving_out(tmp_path, command):
     """Runs ``mark`` on recordings a, b and c. ``asked`` is what the ledger was asked, ``ahead`` what may be marked."""
     now, asked, ahead = time.time(), [], []
     listed, theirs, journal = (tmp_path / name for name in ('listed', 'theirs', 'journal'))
@@ -858,15 +858,20 @@ def leaving_out(tmp_path, command, monkeypatch):
         states = [['u', row['session'], 'unmarked', {}] for row in arguments]
         return {'poll': states, 'others': [[0, '']]}.get(name, [['u']])
 
-    monkeypatch.setattr(marker, 'trouble', lambda *_: (None, None))
-    monkeypatch.setattr(marker, 'delete_after', lambda _bucket: 0)
-    monkeypatch.setattr(marker.Run, 'go', lambda _run, rows: ahead.extend(row['session'] for row in rows) or 'done')
+    class Run(marker.Run):
+        def go(self, ahead_now):
+            started()
+            return ahead.extend(row['session'] for row in ahead_now) or 'done'
+
+    started = lambda: None
     ledger = SimpleNamespace(run=answer, saving_on=lambda: True)
 
-    def mark(*choice, people=None, apply=False):
+    def mark(*choice, people=None, apply=False, before_marking=lambda: None):
+        nonlocal started
+        started = before_marking
         arguments = ['mark', *(people or _people(tmp_path)), '--input', listed, '--journal', journal]
         arguments += ['--stop-file', tmp_path / 'STOP', *(['--apply'] if apply else []), *choice]
-        return command((), ledger, *arguments)
+        return command((), ledger, *arguments, run=Run)
 
     def recordings(*pairs):
         theirs.write_text(''.join(json.dumps({'uid': uid, 'session': session}) + '\n' for uid, session in pairs))
@@ -908,15 +913,14 @@ def test_mark_says_whether_recordings_are_left_out(leaving_out, apply):
     assert leaving_out.asked[0] == ('poll', ['a', 'b', 'c'])
 
 
-def test_a_recording_that_was_marked_before_it_was_left_out_is_counted_apart(leaving_out, capsys, monkeypatch):
+def test_a_recording_that_was_marked_before_it_was_left_out_is_counted_apart(leaving_out, capsys):
     marks = [{'uid': 'u', 'session': session, 'at': DAY.isoformat()} for session in 'bz']
     leaving_out.journal.write_text(''.join(json.dumps(mark) + '\n' for mark in marks))
     choice = leaving_out.recordings(('u', 'a'), ('u', 'b'), ('u', 'z'), ('u', 'y'))
     assert _left_out(leaving_out.mark(*choice)[1]) == (1, 2, 1)
 
     said = []  # A real run says it before its first mark.
-    monkeypatch.setattr(marker.Run, 'go', lambda *_: said.append(json.loads(capsys.readouterr().out)) or 'done')
-    leaving_out.mark(*choice, apply=True)
+    leaving_out.mark(*choice, apply=True, before_marking=lambda: said.append(json.loads(capsys.readouterr().out)))
     assert _left_out(said[0]) == (1, 2, 1) and said[0]['to_mark'] == 1
 
 
@@ -950,19 +954,17 @@ def test_private_files_are_new_and_the_named_people_recent(tmp_path, monkeypatch
         marker.named_people(names)
 
 
-def test_undo_takes_back_only_marks_that_wait(start, monkeypatch, capsys):
+def test_undo_takes_back_only_marks_that_wait(start, capsys):
     start.at = (1, start.stop_file.touch)
     start.ledger.takes = False
     assert start.begin(rows(3, start.clock)) == 'stop_file'
     start.ledger.marks[('owner', 's00000')][1] = 'taken'
-    monkeypatch.setattr(marker, 'Ledger', lambda: start.ledger)
-    argv = ['mark', 'undo', '--journal', str(start.path)]
+    world = SimpleNamespace(ledger=lambda: start.ledger)
     for more, want in (
         ([], {'mode': 'dry_run', 'taken': 1, 'waiting': 2}),
         (['--apply'], {'mode': 'undo', 'undone': 2}),
     ):
-        monkeypatch.setattr(marker.sys, 'argv', argv + more)
-        assert marker.main() == 0
+        assert marker.main(['undo', '--journal', str(start.path), *more], world) == 0
         assert json.loads(capsys.readouterr().out) == want
     assert list(start.ledger.marks) == [('owner', 's00000')]
 
