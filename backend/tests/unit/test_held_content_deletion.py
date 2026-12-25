@@ -273,6 +273,7 @@ def test_account_wipe_enumerates_custody_and_choice_subcollections_even_without_
     monkeypatch.setattr(user_data_deletion, 'read_preserved_plugin_app_ids', lambda *_a, **_kw: frozenset())
     monkeypatch.setattr(user_data_deletion, 'purge_plugin_user_state', lambda *_a: None)
     monkeypatch.setattr(user_data_deletion, '_creator_owned_apps', lambda _uid, _client: [])
+    monkeypatch.setattr(user_data_deletion, '_creator_drafts', lambda _uid, _client: [])
     monkeypatch.setattr(user_data_deletion, 'reviewed_app_ids_by_uid', lambda _uid, _client: [])
     monkeypatch.setattr(user_data_deletion, 'delete_generic_cache', lambda _key: None)
     recursive = Mock()
