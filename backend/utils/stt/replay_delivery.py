@@ -16,6 +16,7 @@ from config.live_stt_replay import (
     live_tail_catchup_rate,
     replay_prefix_margin_seconds,
 )
+from utils.peer_socket import close_within
 from utils.stt.live_metrics import REPLAY_SKIPPED, TAIL_CATCHUP
 from utils.stt.live_reason import (
     LOCAL_DELIVERY_EXPIRED,
@@ -430,26 +431,7 @@ async def _abort_replay_socket(socket: Any, timeout: float) -> None:
             task.cancel()
     transport = getattr(raw, '_ws', None)
     if transport is not None:
-        remaining = deadline - clock()
-        closed = remaining > 0
-        if closed:
-            try:
-                async with asyncio.timeout(remaining):
-                    await transport.close()
-            except Exception as error:
-                logger.warning('replay abort transport close failed: %s', type(error).__name__)
-                closed = False
-            else:
-                closed = getattr(transport, 'closed', True) is not False
-        if not closed:
-            abort = getattr(transport, 'abort', None)
-            if not callable(abort):
-                abort = getattr(getattr(transport, 'transport', None), 'abort', None)
-            if callable(abort):
-                try:
-                    abort()
-                except Exception as error:
-                    logger.warning('replay abort transport abort failed: %s', type(error).__name__)
+        await close_within(transport, deadline - clock())
     queued = getattr(raw, '_send_queue', None)
     if queued is not None:
         try:

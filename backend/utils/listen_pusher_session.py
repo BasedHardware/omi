@@ -26,6 +26,7 @@ from utils.metrics import (
 )
 from utils.other.storage import reconcile_audio_chunk_prefix
 from utils.observability.fallback import record_fallback
+from utils.peer_socket import close_within, send_within
 from utils.pusher import PusherCircuitBreakerOpen, connect_to_trigger_pusher
 from utils.pusher_protocol import (
     AudioBackpressure,
@@ -122,6 +123,11 @@ FINALIZATION_STALE_GENERATION_ERROR = 'job_stale_generation'
 AUDIO_TIMELINE_ACK_TIMEOUT_SECONDS = 4.0
 RECORD_CLOSE_DEADLINE_SECONDS = 30.0
 RECORD_CLOSE_ATTEMPT_SECONDS = 5.0
+# A send only waits once the kernel and socket buffers are full, which is already more than a minute of
+# unread audio. After this the socket is dropped; unsent audio and words stay queued for the next one.
+PUSHER_SEND_SECONDS = 10.0
+# A drop discards what the pusher has not read yet, so a slow one gets time to read the final flush.
+PUSHER_CLOSE_SECONDS = 10.0
 
 
 @dataclass
@@ -314,7 +320,9 @@ class ListenPusherSession:
                 await self._audio_bytes_flush(lock_held=True)
                 if socket is not self.pusher_ws or not self.pusher_connected or self.audio_total_size:
                     return False  # Let the existing rollover/socket-end path close the retained tail.
-                await socket.send(struct.pack('<I', 104) + json.dumps(payload).encode('utf-8'))
+                await send_within(
+                    socket, struct.pack('<I', 104) + json.dumps(payload).encode('utf-8'), PUSHER_SEND_SECONDS
+                )
         except (TimeoutError, ConnectionClosed):
             return False
         return True
@@ -367,7 +375,7 @@ class ListenPusherSession:
                 if background_rollover and not payload['byok_keys']:
                     payload['background_rollover'] = True
             data.extend(bytes(json.dumps(payload), "utf-8"))
-            await self.pusher_ws.send(cast(bytes, data))
+            await send_within(self.pusher_ws, cast(bytes, data), PUSHER_SEND_SECONDS)
             logger.info(f"Sent process_conversation request to pusher: {conversation_id} {self.uid} {self.session_id}")
             return True
         except Exception as e:
@@ -404,7 +412,7 @@ class ListenPusherSession:
                             "utf-8",
                         )
                     )
-                    await pusher_ws.send(cast(bytes, data))
+                    await send_within(pusher_ws, cast(bytes, data), PUSHER_SEND_SECONDS)
                 except (asyncio.CancelledError, Exception) as e:
                     self.segment_buffers = deque(
                         (*pending_segments, *self.segment_buffers), maxlen=self.config.max_segment_buffer_size
@@ -638,7 +646,8 @@ class ListenPusherSession:
             ):
                 return False  # Failed/withheld audio keeps its producer fence.
             try:
-                await socket.send(
+                await send_within(
+                    socket,
                     struct.pack('<I', 104)
                     + json.dumps(
                         {
@@ -649,7 +658,8 @@ class ListenPusherSession:
                             'watermark': close.base + close.sent,
                             **({'source_tail_durable': True} if phase == 'abort' else {}),
                         }
-                    ).encode()
+                    ).encode(),
+                    PUSHER_SEND_SECONDS,
                 )
             except Exception:
                 logger.warning('event=record_close_notify outcome=send_failed')
@@ -813,14 +823,14 @@ class ListenPusherSession:
                         # Empty 103 restores pusher's existing unlinked custody
                         # route instead of attributing new input to a closed id.
                         header.extend(bytes(conversation or '', "utf-8"))
-                        await pusher_ws.send(cast(bytes, header))
+                        await send_within(pusher_ws, cast(bytes, header), PUSHER_SEND_SECONDS)
                         self.last_synced_conversation_id = conversation
                     data = bytearray()
                     data.extend(struct.pack("I", 101))
                     data.extend(struct.pack("d", cast(float, envelope.header_timestamp)))
                     data.extend(envelope.data)
                     try:
-                        await pusher_ws.send(cast(bytes, data))
+                        await send_within(pusher_ws, cast(bytes, data), PUSHER_SEND_SECONDS)
                     except (asyncio.CancelledError, Exception):
                         if timeline_active:
                             envelope.uncertain = True
@@ -855,7 +865,7 @@ class ListenPusherSession:
                     data = bytearray()
                     data.extend(struct.pack("I", 103))
                     data.extend(bytes(current_conversation_id, "utf-8"))
-                    await pusher_ws.send(cast(bytes, data))
+                    await send_within(pusher_ws, cast(bytes, data), PUSHER_SEND_SECONDS)
                     self.last_synced_conversation_id = current_conversation_id
             except (asyncio.CancelledError, Exception) as e:
                 unsent: List[AudioRun] = []
@@ -1251,11 +1261,10 @@ class ListenPusherSession:
             if self.pusher_connected:
                 return
             if self.pusher_ws:
-                try:
-                    await self.pusher_ws.close()
+                if await close_within(self.pusher_ws, PUSHER_CLOSE_SECONDS):
                     self.pusher_ws = None
-                except Exception as e:
-                    logger.error(f"Pusher draining failed: {e} {self.uid} {self.session_id}")
+                else:
+                    logger.error(f"Pusher draining failed {self.uid} {self.session_id}")
             await self._connect()
 
     def _audio_timeline_ack_check(self, message: Any) -> Optional[bool]:
@@ -1386,12 +1395,9 @@ class ListenPusherSession:
                         f"audio withheld as coverage gap {self.uid} {self.session_id}"
                     )
                 else:
-                    uncertain = self.pusher_ws
-                    try:
-                        await uncertain.close()
-                    except Exception as e:
+                    if not await close_within(self.pusher_ws, PUSHER_CLOSE_SECONDS):
                         logger.error(
-                            f"Uncertain pusher socket close failed; staying disconnected {e} {self.uid} {self.session_id}"
+                            f"Uncertain pusher socket close failed; staying disconnected {self.uid} {self.session_id}"
                         )
                         return
                     self.pusher_ws = None
@@ -1453,8 +1459,13 @@ class ListenPusherSession:
                 pass
             self.reconnect_task = None
         await self._flush()
+        if self.audio_total_size or self.segment_buffers:
+            logger.warning(
+                f"Pusher unreachable at close: audio_bytes={self.audio_total_size} "
+                f"segments={len(self.segment_buffers)} not relayed {self.uid} {self.session_id}"
+            )
         if self.pusher_ws:
-            await self.pusher_ws.close(code)
+            await close_within(self.pusher_ws, PUSHER_CLOSE_SECONDS, code)
 
     def is_degraded(self):
         return self.reconnect_state in (PusherReconnectState.DEGRADED, PusherReconnectState.HALF_OPEN_PROBE)
@@ -1489,7 +1500,7 @@ class ListenPusherSession:
                     "utf-8",
                 )
             )
-            await self.pusher_ws.send(cast(bytes, data))
+            await send_within(self.pusher_ws, cast(bytes, data), PUSHER_SEND_SECONDS)
             logger.info(
                 f"Sent speaker sample request to pusher: person={person_id}, {len(segment_ids)} segments {self.uid} {self.session_id}"
             )
@@ -1511,7 +1522,7 @@ class ListenPusherSession:
                 break
             if self.pusher_connected and self.pusher_ws:
                 try:
-                    await self.pusher_ws.send(struct.pack("I", 100))
+                    await send_within(self.pusher_ws, struct.pack("I", 100), PUSHER_SEND_SECONDS)
                 except ConnectionClosed:
                     self._mark_disconnected()
                 except Exception as e:

@@ -533,6 +533,9 @@ class _FakeUpstream:
     async def send(self, message: str | bytes) -> None:
         self.sent.append(message)
 
+    async def close(self) -> None:
+        return None
+
     def __aiter__(self):
         return self._replay()
 
@@ -612,11 +615,12 @@ async def _run_relay(
     byok: bool = False,
     byok_enrolled: bool | None = None,
     fail_downstream_send: bool = False,
+    upstream: Any = None,
 ) -> tuple[Any, _FakeUpstream]:
     from models.users import PlanType
 
     drained = asyncio.Event()
-    upstream = _FakeUpstream(upstream_frames, drained)
+    upstream = upstream or _FakeUpstream(upstream_frames, drained)
     validated = {provider: 'sk-user'} if byok else {}
     monkeypatch.setattr(omni_relay, 'raise_if_gateway_feature_mode_blocks_direct_model_surface', lambda _surface: None)
     monkeypatch.setattr(omni_relay, 'run_blocking', _passthrough)

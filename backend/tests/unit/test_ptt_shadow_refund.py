@@ -5,6 +5,8 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from utils.stt.live_reason import LOCAL_DELIVERY_REPLAY_SEND_STALLED
+
 
 @pytest.fixture
 def ptt_modules():
@@ -18,7 +20,7 @@ def ptt_modules():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('reserved_ms', [0, 30_000])
-@pytest.mark.parametrize('failure', ['connect', 'drain'])
+@pytest.mark.parametrize('failure', ['connect', 'drain', 'undelivered_tail'])
 async def test_failed_ptt_settles_shadow_zero_after_daily_refund(monkeypatch, ptt_modules, reserved_ms, failure):
     chat, Operation, STTService, live_failure = ptt_modules
 
@@ -27,10 +29,12 @@ async def test_failed_ptt_settles_shadow_zero_after_daily_refund(monkeypatch, pt
     monkeypatch.setattr(chat, 'try_reserve_session_budget', lambda *a: (True, reserved_ms, 0, 0))
     refund = Mock()
     monkeypatch.setattr(chat, 'settle_reserved_duration', refund)
+    provider = Mock(typed_death_reason=LOCAL_DELIVERY_REPLAY_SEND_STALLED)
     monkeypatch.setattr(
-        chat, 'process_audio_modulate', AsyncMock(return_value=None if failure == 'connect' else Mock())
+        chat, 'process_audio_modulate', AsyncMock(return_value=None if failure == 'connect' else provider)
     )
-    monkeypatch.setattr(chat, 'drain_stt_socket', AsyncMock(side_effect=RuntimeError('synthetic drain failure')))
+    drain_error = RuntimeError('synthetic drain failure') if failure == 'drain' else None
+    monkeypatch.setattr(chat, 'drain_stt_socket', AsyncMock(side_effect=drain_error))
     monkeypatch.setattr(live_failure, 'terminate_live_stt_session', AsyncMock())
     billed = Mock()
     monkeypatch.setattr(Operation, 'billed', billed)

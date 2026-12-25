@@ -59,6 +59,7 @@ from utils.http_client import get_stt_client, get_stt_semaphore
 from utils.log_sanitizer import sanitize_provider_error
 from utils.stt.committed_words import remember_provider_word
 from utils.stt.failure_diagnostics import connection_loss_cause
+from utils.peer_socket import PROVIDER_CLOSE_SECONDS, PROVIDER_SEND_DRAIN_SECONDS, close_within
 from utils.stt.provider_stream_end import (
     US_TIMEOUT,
     VENDOR,
@@ -1876,7 +1877,7 @@ class SafeModulateSocket(STTSocket):
                 self._mark_dead('send queue full while draining', typed_reason=LOCAL_DELIVERY_SEND_QUEUE_FULL)
                 self._send_task.cancel()
             try:
-                await asyncio.wait_for(self._send_task, timeout=10)
+                await asyncio.wait_for(self._send_task, timeout=PROVIDER_SEND_DRAIN_SECONDS)
             except asyncio.TimeoutError:  # wait_for cancelled the send loop with audio unsent.
                 self._mark_dead('send queue drain timed out', typed_reason=LOCAL_DELIVERY_REPLAY_SEND_STALLED)
             except asyncio.CancelledError:
@@ -1892,9 +1893,7 @@ class SafeModulateSocket(STTSocket):
         finally:
             self._recv_task.cancel()
             try:
-                await self._ws.close()
-            except Exception:
-                pass
+                await close_within(self._ws, PROVIDER_CLOSE_SECONDS)
             finally:
                 self._record_spend_close()
 

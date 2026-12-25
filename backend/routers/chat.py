@@ -96,6 +96,7 @@ from utils.sync.files import retrieve_file_paths, decode_files_to_wav
 from routers import chat_video
 from utils.stt.streaming import STTService, connect_stt_socket_with_fallback, drain_stt_socket
 from utils.stt.streaming import get_stt_service_for_language, process_audio_modulate, process_audio_parakeet
+from utils.stt.live_reason import LOCAL_DELIVERY_DEATH_REASONS
 from utils.stt.provider_resilience import close_rejected_socket, fallback_socket_is_serving
 from utils.stt.pre_recorded import get_prerecorded_service
 from config.prerecorded_stt import TranscriptionOutcome
@@ -1331,6 +1332,11 @@ async def transcribe_voice_message_stream(
                 raise RuntimeError('missing STT socket')
             dg_socket.finalize()
             await drain_stt_socket(dg_socket)
+            undelivered = getattr(dg_socket, 'typed_death_reason', None)
+            if isinstance(undelivered, str) and undelivered in LOCAL_DELIVERY_DEATH_REASONS:
+                # The provider stopped taking audio, so its text misses the end. Fail; never bill or call it done.
+                await close_stt_failure(undelivered)
+                return False
         except Exception:
             await close_stt_failure()
             return False
