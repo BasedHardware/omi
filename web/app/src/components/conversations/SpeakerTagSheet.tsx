@@ -15,6 +15,8 @@ interface SpeakerTagSheetProps {
   onClose: () => void;
   conversationId: string;
   segment: TranscriptSegment;
+  /** Every segment of the clicked block; the block shows one name, so they are tagged together. */
+  blockSegmentIds: string[];
   allSegments: TranscriptSegment[];
   onAssignComplete?: (
     segmentIds: string[],
@@ -47,6 +49,7 @@ export function SpeakerTagSheet({
   onClose,
   conversationId,
   segment,
+  blockSegmentIds,
   allSegments,
   onAssignComplete,
   onManagePeople,
@@ -69,12 +72,12 @@ export function SpeakerTagSheet({
     if (!segment.id) return [];
     return allSegments.filter(
       (s) =>
-        s.id !== segment.id &&
+        !blockSegmentIds.includes(s.id!) &&
         s.speaker_id === segment.speaker_id &&
         !s.is_user &&
         !s.person_id,
     );
-  }, [segment, allSegments]);
+  }, [segment, blockSegmentIds, allSegments]);
 
   // Sort people by relevance (frequency in transcript, then alphabetically)
   const sortedPeople = useMemo(() => {
@@ -194,7 +197,7 @@ export function SpeakerTagSheet({
 
     try {
       // Collect all segment IDs to update
-      const segmentIds = [segment.id];
+      const segmentIds = [...blockSegmentIds];
       if (tagOtherSegments) {
         segmentIds.push(...Array.from(selectedSegmentIds));
       }
@@ -470,7 +473,7 @@ export function SpeakerTagSheet({
                   <span>
                     Save
                     {tagOtherSegments && selectedCount > 0
-                      ? ` (${selectedCount + 1} segments)`
+                      ? ` (${selectedCount + blockSegmentIds.length} segments)`
                       : ''}
                   </span>
                 )}

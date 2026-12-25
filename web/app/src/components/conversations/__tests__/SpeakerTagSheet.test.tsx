@@ -1,0 +1,45 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, expect, it, vi } from 'vitest';
+import type { TranscriptSegment } from '@/types/conversation';
+import { SpeakerTagSheet } from '../SpeakerTagSheet';
+
+const assign = vi.hoisted(() => vi.fn(async () => undefined));
+const people = vi.hoisted(() => [
+  { id: 'person-1', name: 'Ada', created_at: '', updated_at: '' },
+]);
+vi.mock('@/lib/api', () => ({
+  assignBulkTranscriptSegments: assign,
+  getPeople: async () => [...people],
+}));
+
+const segments: TranscriptSegment[] = ['one', 'two', 'later', 'latest'].map(
+  (id, start) => ({ id, text: id, start, end: start + 1, is_user: false, speaker_id: 0 }),
+);
+
+beforeEach(() => vi.clearAllMocks());
+
+function open() {
+  render(
+    <SpeakerTagSheet
+      isOpen
+      onClose={vi.fn()}
+      conversationId="conversation-1"
+      segment={segments[0]}
+      blockSegmentIds={['one', 'two']}
+      allSegments={segments}
+    />,
+  );
+}
+
+it('tags the whole clicked block', async () => {
+  open();
+  fireEvent.click(await screen.findByText('Ada'));
+  expect(screen.getByText('2 untagged segments')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() =>
+    expect(assign).toHaveBeenCalledWith('conversation-1', ['one', 'two'], {
+      isUser: false,
+      personId: 'person-1',
+    }),
+  );
+});
