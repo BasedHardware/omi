@@ -1172,10 +1172,12 @@ def search_canonical_memories(
     budget: Optional[ListReadBudget] = None,
     owner_summary: bool = False,
     similarity_ranked: bool = False,
+    any_word: bool = False,
 ) -> List[Dict[str, Any]]:
     """Hybrid search over default-visible Short-term and Long-term memories.
 
     ``similarity_ranked`` orders hits by query cosine, returned as ``vector_score`` (0.0 if keyword-only).
+    ``any_word`` also returns facts holding only some of the words, for callers that rank them.
     """
     assessment_now = datetime.now(timezone.utc)
     temporal_clock = as_of or assessment_now
@@ -1223,7 +1225,9 @@ def search_canonical_memories(
     if vector_only and pinecone_enabled():
         keyword_ids = []
     elif ledger_kinds is None:
-        keyword_ids = keyword_search_memory_ids(uid, normalized_query, limit=fetch_limit, db_client=client)
+        keyword_ids = keyword_search_memory_ids(
+            uid, normalized_query, limit=fetch_limit, db_client=client, **({'any_word': True} if any_word else {})
+        )
     else:
         require_typesense_projection_ready(uid)
         keyword_ids = keyword_search_ledger_memory_ids(

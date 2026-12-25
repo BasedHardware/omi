@@ -28,7 +28,7 @@ func TestMCPPostRouting(t *testing.T) {
 			}
 			reason := "read"
 			switch tool.Name {
-			case "create_memory", "create_memories", "delete_memory", "edit_memory", "create_action_item", "complete_action_item", "update_action_item", "delete_action_item", "rename_person", "dismiss_person", "process_recent_conversations":
+			case "search_omi", "create_memory", "create_memories", "delete_memory", "edit_memory", "create_action_item", "complete_action_item", "update_action_item", "delete_action_item", "rename_person", "dismiss_person", "process_recent_conversations":
 				reason = "python_tool"
 			case "search_conversations", "search_memories", "search_action_items", "search_x_posts":
 				ranked := tool.Name == "search_conversations" || tool.Name == "search_memories"
@@ -45,7 +45,7 @@ func TestMCPPostRouting(t *testing.T) {
 				native++
 			}
 		}
-		if len(reg.Tools) != 29 || native != mode.native {
+		if len(reg.Tools) != 30 || native != mode.native {
 			t.Fatal(len(reg.Tools), native)
 		}
 		for _, method := range []string{"initialize", "ping", "notifications/initialized", "server/discover", "tools/list"} {

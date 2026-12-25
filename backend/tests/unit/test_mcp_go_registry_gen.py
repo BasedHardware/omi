@@ -35,12 +35,21 @@ def test_generated_go_files_match_python_sources(monkeypatch, generator):
 def test_gated_tools_are_the_ones_transport_hides_by_default(generator):
     every_scope = list(mcp_scopes.MCP_SUPPORTED_SCOPES)
     with patch.object(demand_processing, "tool_enabled", return_value=False):
-        hidden = {spec.name for spec in registry.TOOL_SPECS} - {
+        hidden = {spec.name for spec in registry.TOOL_SPECS if not spec.retired} - {
             tool["name"] for tool in transport._tools_for_scopes(every_scope)
         }
     with patch.object(demand_processing, "tool_enabled", return_value=True):
-        assert len(transport._tools_for_scopes(every_scope)) == len(registry.TOOL_SPECS)
+        listed = [tool["name"] for tool in transport._tools_for_scopes(every_scope)]
+        assert listed == [spec.name for spec in registry.TOOL_SPECS if not spec.retired]
     assert hidden == set(generator.GATED)
+
+
+def test_retired_tools_name_a_listed_replacement(generator):
+    document = generator.registry_document(registry.TOOL_SPECS, "instructions", registry.RETIRED_TOOL_SUNSET)
+    rows = {row["name"]: row for row in document["tools"]}
+    retired = {name: row["replacement"] for name, row in rows.items() if row["lifecycle"] == "retired"}
+    assert retired == {spec.name: spec.replacement for spec in registry.TOOL_SPECS if spec.retired}
+    assert all(rows[name]["lifecycle"] == "active" for name in retired.values())
 
 
 def test_guidance_patch_refuses_unexpected_output_schema(generator):

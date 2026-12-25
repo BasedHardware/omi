@@ -58,6 +58,7 @@ def build_mcp_default_memory_read_context(auth: McpVerifiedAuth) -> ProductAutho
         app_id=auth.app_id,
         key_id=auth.key_id,
         scopes=tuple(scope for scope in auth.scopes if scope in {'memories.read', 'memories.write'}),
+        connection_scopes=tuple(auth.scopes),
     )
 
 

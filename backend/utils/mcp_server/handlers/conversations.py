@@ -1085,6 +1085,7 @@ def search_conversation_hits(
     end_dt: Optional[Any],
     extra_field_paths: Optional[List[str]] = None,
     include_transcript: bool = True,
+    any_word: bool = False,
 ) -> ConversationSearchHits:
     """Ask summary vectors and the keyword index, merge, and hydrate once.
 
@@ -1127,6 +1128,7 @@ def search_conversation_hits(
             start_date=starts_at,
             end_date=ends_at,
             raise_on_error=True,
+            **({'any_word': True} if any_word else {}),
         )
     except Exception:
         logger.warning("MCP keyword conversation search unavailable")

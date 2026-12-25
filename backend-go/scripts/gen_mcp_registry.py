@@ -120,7 +120,7 @@ def scope_table(mcp_scopes: Any, tool_scopes: List[str]) -> Dict[str, Any]:
     }
 
 
-def registry_document(specs: Any, instructions: str) -> Dict[str, Any]:
+def registry_document(specs: Any, instructions: str, sunset_date: str) -> Dict[str, Any]:
     tools = []
     with _released_defaults():
         for spec in specs:
@@ -129,6 +129,8 @@ def registry_document(specs: Any, instructions: str) -> Dict[str, Any]:
             row: Dict[str, Any] = {"name": spec.name, "scope": spec.scope, "lifecycle": "active"}
             if spec.name in GATED:
                 row["gate"] = GATED[spec.name]
+            if spec.retired:
+                row |= {"lifecycle": "retired", "replacement": spec.replacement, "sunset_date": sunset_date}
             row["entry"] = entry
             tools.append(row)
     missing = sorted(set(GATED) - {tool["name"] for tool in tools})
@@ -202,9 +204,9 @@ def render() -> Dict[pathlib.Path, str]:
         sys.path.insert(0, str(BACKEND))
     from config import mcp_scopes
     from utils.mcp_context import MCP_SERVER_INSTRUCTIONS
-    from utils.mcp_server.registry import TOOL_SPECS
+    from utils.mcp_server.registry import RETIRED_TOOL_SUNSET, TOOL_SPECS
 
-    document = registry_document(TOOL_SPECS, MCP_SERVER_INSTRUCTIONS)
+    document = registry_document(TOOL_SPECS, MCP_SERVER_INSTRUCTIONS, RETIRED_TOOL_SUNSET)
     table = scope_table(mcp_scopes, [tool["scope"] for tool in document["tools"]])
     return {
         REGISTRY_JSON: json.dumps(document, indent=1, ensure_ascii=False) + "\n",

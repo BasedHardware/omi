@@ -14,7 +14,14 @@ from database.conversation_scan import SPEAKER_BROWSE_BATCH, SPEAKER_BROWSE_SCAN
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.observability.fallback import record_fallback
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
-from utils.retrieval.lexical_recall import Document, QueryPlan, plan_query, rank_documents, recall_documents
+from utils.retrieval.lexical_recall import (
+    ANY_WORD_SEARCH,
+    Document,
+    QueryPlan,
+    plan_query,
+    rank_documents,
+    recall_documents,
+)
 from utils.share_links import accepted_share_hosts, share_base_url
 
 logger = logging.getLogger(__name__)
@@ -361,6 +368,7 @@ def search_conversations(
     *,
     include_locked: bool = False,
     read_budget: Optional[ListReadBudget] = None,
+    any_word: bool = False,
 ) -> Dict[str, Any]:
     # page/per_page arrive from SearchRequest where both are Optional and unbounded, so None, 0,
     # negative, or a huge value would otherwise TypeError here (len(...) >= per_page / page + 1) or trip
@@ -404,6 +412,7 @@ def search_conversations(
             'sort_by': 'created_at:desc',
             'per_page': per_page,
             'page': page,
+            **(ANY_WORD_SEARCH if any_word else {}),
         }
 
         search_client = _get_typesense_search_client(read_budget) if read_budget is not None else client
@@ -514,12 +523,14 @@ def keyword_search_conversation_ids(
     *,
     page: int = 1,
     raise_on_error: bool = False,
+    any_word: bool = False,
 ) -> List[str]:
     """Typesense keyword search returning only conversation ids, for hybrid (keyword + vector) retrieval.
 
     Ranked by relevance; an empty list means no title or overview covers enough of the query.
     OMI_LEXICAL_RECALL_ENABLED=false restores one newest-first search.
     Fail-open by default; raise_on_error lets chat disclose keyword degradation.
+    any_word lets that one search also return partial matches, best first, for callers that rank.
     """
     if not query.strip():
         return []
@@ -548,6 +559,7 @@ def keyword_search_conversation_ids(
             include_discarded=False,
             start_date=start_date,
             end_date=end_date,
+            any_word=any_word,
         )
         items: List[Dict[str, Any]] = results.get('items', [])
         return [str(item['id']) for item in items if item.get('id')]

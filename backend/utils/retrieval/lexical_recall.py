@@ -39,6 +39,9 @@ _NAME_WEIGHT, _ACTION_WEIGHT = 2.0, 0.5
 MAX_BROAD = 4
 _TITLE_BONUS = 0.15
 RARITY_BACKGROUND = 100
+# One keyword search that may also return records holding only some of the words, best match first.
+# For callers that rank what comes back; it costs one request, like the search it replaces.
+ANY_WORD_SEARCH: Dict[str, Any] = {'sort_by': '_text_match:desc,created_at:desc', 'drop_tokens_threshold': 10}
 # A document must cover this share of the question, weighted by how rare each word is.
 MIN_COVERAGE = 0.4
 # And come this close to the best document.

@@ -38,6 +38,10 @@ func (r *routes) hostedRPC(product HostedProduct, issuer string, fallback bool) 
 	// the incumbent executes those calls, with its own admission and grants.
 	if !fallback {
 		reg.Tools = slices.DeleteFunc(reg.Tools, func(t ToolSpec) bool { return !nativeRead(t.Name) })
+		// search_omi runs on Python only, so here the tools it replaces stay listed.
+		for i := range reg.Tools {
+			reg.Tools[i].Lifecycle = LifecycleActive
+		}
 		reg.Instructions = "Use only the read tools listed for this credential. Follow next_cursor with the same filters. Search results describe their coverage. A partial scan does not establish absence."
 	}
 	p := Ports{Issuer: issuer, registry: reg, Product: product, hosted: product}

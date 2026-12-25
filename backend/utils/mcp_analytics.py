@@ -115,6 +115,7 @@ _TOOL_OPERATIONS = {spec.name: spec.operation for spec in TOOL_SPECS}
 _KNOWN_TOOLS = frozenset(spec.name for spec in TOOL_SPECS)
 _WRITE_OPERATIONS = frozenset({spec.write_operation for spec in TOOL_SPECS} | {"other"})
 _RESULT_LIST_KEY_BY_TOOL = {
+    "search_omi": "conversations",
     "get_memories": "memories",
     "search_memories": "memories",
     "create_memories": "results",

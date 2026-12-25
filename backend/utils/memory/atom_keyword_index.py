@@ -39,6 +39,7 @@ from utils.memory.memory_system import (
 )
 from utils.observability.fallback import record_fallback
 from utils.retrieval.lexical_recall import (
+    ANY_WORD_SEARCH,
     Document,
     is_typesense_transient_error,
     plan_query,
@@ -529,6 +530,7 @@ def keyword_search_memory_ids(
     start_date: Optional[int] = None,
     end_date: Optional[int] = None,
     db_client: Any = None,
+    any_word: bool = False,
 ) -> List[str]:
     """Typesense keyword search returning memory ids for hybrid retrieval.
 
@@ -569,6 +571,7 @@ def keyword_search_memory_ids(
             "sort_by": "created_at:desc",
             "per_page": max(1, min(limit, 60)),
             "page": 1,
+            **(ANY_WORD_SEARCH if any_word else {}),
         }
         results = _payload_or_empty(
             _typesense_client().collections[memories_collection_name()].documents.search(search_parameters)

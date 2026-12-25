@@ -17,7 +17,7 @@ var registryGen []byte
 // Lifecycle is a tool's place in its deprecation path.
 type Lifecycle string
 
-// Lifecycles. Every generated tool is LifecycleActive until the lifecycle table lands.
+// Lifecycles.
 const (
 	LifecycleActive     Lifecycle = "active"
 	LifecycleDeprecated Lifecycle = "deprecated"

@@ -116,7 +116,7 @@ func TestWire(t *testing.T) {
 	const list = `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
 	contains(t, f.request(t, "POST", path, "limited", list, 400, "Mcp-Protocol-Version", "unsupported"), "-32022")
 	contains(t, f.request(t, "POST", path, "limited", list, 400, "Mcp-Protocol-Version", version), "-32602")
-	if reg, err := loadRegistry(registryGen); err != nil || len(reg.list(supported())) != 28 {
+	if reg, err := loadRegistry(registryGen); err != nil || len(reg.list(supported())) != 23 {
 		t.Fatal("tool registry", err)
 	}
 }

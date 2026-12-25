@@ -15,7 +15,7 @@ func TestRegistry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(reg.Tools) != 29 || reg.Instructions == "" {
+	if len(reg.Tools) != 30 || reg.Instructions == "" {
 		t.Fatalf("%d tools", len(reg.Tools))
 	}
 	for _, tool := range reg.Tools {

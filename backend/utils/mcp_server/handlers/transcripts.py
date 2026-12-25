@@ -132,7 +132,7 @@ def search_transcripts(
             stopped_early = True
             _record_partial('capacity_full')
             break
-        if not _searchable(row, start_ts, end_ts, scoped=bool(conversation_id)):
+        if not searchable(row, start_ts, end_ts, scoped=bool(conversation_id)):
             scanned_through = _older(scanned_through, row)
             examined += 1
             next_cursor = row_cursor or next_cursor
@@ -203,7 +203,7 @@ def _serialized_chars(matches: List[Dict[str, Any]]) -> int:
     return tool_response_serialized_chars({'matches': matches})
 
 
-def _searchable(row: Optional[Dict[str, Any]], start_ts: Optional[float], end_ts: Optional[float], *, scoped: bool):
+def searchable(row: Optional[Dict[str, Any]], start_ts: Optional[float], end_ts: Optional[float], *, scoped: bool):
     if not row or row.get('is_locked') or row.get('processing_deferred') or row.get('discarded'):
         return False
     if not scoped and not conversations_db.is_visible_conversation(row):

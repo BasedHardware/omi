@@ -154,7 +154,7 @@ def invented_person(*, lexical_recall: bool = False) -> Iterator[None]:
     """The hosted tools over the corpus. Search is keyword-only, as with ``OMI_PINECONE_ENABLED`` off."""
     from database.transcript_search import TranscriptScanPage, TranscriptScanRow
     from utils.conversations import search as conversation_search
-    from utils.mcp_server.handlers import action_items, conversations, memories, other, profile, transcripts
+    from utils.mcp_server.handlers import action_items, conversations, memories, other, profile, search_omi, transcripts
     from utils.memory import atom_keyword_index, canonical_memory_adapter, read_resilience, recent_word_candidates
     from utils.memory.memory_service import MemoryService
     from utils import mcp_dates, mcp_memories
@@ -223,6 +223,7 @@ def invented_person(*, lexical_recall: bool = False) -> Iterator[None]:
         due_start_date: Any = None,
         due_end_date: Any = None,
         start_date: Any = None,
+        end_date: Any = None,
         limit: int = 100,
         offset: int = 0,
         **_kw: Any,
@@ -236,7 +237,7 @@ def invented_person(*, lexical_recall: bool = False) -> Iterator[None]:
                 and (due_start_date is None or t['due_at'] >= due_start_date)
                 and (due_end_date is None or t['due_at'] <= due_end_date)
             ]
-        found = [t for t in found if start_date is None or t['created_at'] >= start_date]
+        found = [t for t in found if inside(t, start_date, end_date)]
         found.sort(key=lambda t: t['created_at'], reverse=True)
         return [dict(t) for t in found[offset : offset + limit]]
 
@@ -309,6 +310,13 @@ def invented_person(*, lexical_recall: bool = False) -> Iterator[None]:
         ),
         patch.object(action_items, 'visible_action_items', lambda _u, found, **k: found),
         patch.object(other.users_db, 'get_people', lambda _u: _people()),
+        patch.object(
+            other.users_db, 'get_people_by_ids', lambda _u, ids, **k: [p for p in _people() if p['id'] in ids]
+        ),
+        patch.object(search_omi, 'db', object()),
+        patch.object(search_omi, 'authorize_memory_external_default_memory_read', allowed),
+        patch.object(search_omi, 'read_transcript_search_page', scan),
+        patch.object(search_omi, 'visible_action_items', lambda _u, found, **k: found),
         patch.object(
             profile.users_db, 'get_ai_user_profile', lambda _u: {'profile_text': corpus.PROFILE, 'generated_at': _at(2)}
         ),

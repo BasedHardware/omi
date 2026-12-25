@@ -30,7 +30,16 @@ from utils.mcp_server.card_schema import (
     LIST_CARD_FIELDS,
 )
 from utils.mcp_server import detail_views, search_views
-from utils.mcp_server.handlers import action_items, conversations, memories, other, profile, sync, transcripts
+from utils.mcp_server.handlers import (
+    action_items,
+    conversations,
+    memories,
+    other,
+    profile,
+    sync,
+    transcripts,
+)
+from utils.mcp_server.handlers.search_omi import QUERY_MAX_CHARS, search_omi
 
 ToolHandler = Callable[[str, Dict[str, Any], Optional[ProductAuthorizationContext]], Dict[str, Any]]
 
@@ -185,6 +194,13 @@ class ToolSpec:
     write_operation: str
     rate_bucket: Optional[str]
     handler: ToolHandler
+    # A retired tool leaves tools/list but still answers: AI apps keep a tool list they fetched earlier.
+    # ``replacement`` names the tool to use instead; the handler can go after RETIRED_TOOL_SUNSET.
+    replacement: Optional[str] = None
+
+    @property
+    def retired(self) -> bool:
+        return self.replacement is not None
 
     def list_entry(self) -> Dict[str, Any]:
         input_schema = self.input_schema
@@ -202,6 +218,9 @@ class ToolSpec:
             "outputSchema": self.output_schema,
         }
 
+
+# Calls to retired tools are counted per tool (MCP tool metrics): delete a handler once they stop.
+RETIRED_TOOL_SUNSET = "2027-03-31"
 
 _MEMORY_CATEGORY_ENUM = [c.value for c in MemoryCategory]
 _CONVERSATION_CATEGORY_ENUM = [c.value for c in CategoryEnum]
@@ -235,6 +254,84 @@ _PEOPLE_RENAME = "people_rename"
 _PEOPLE_DISMISS = "people_dismiss"
 
 TOOL_SPECS: Tuple[ToolSpec, ...] = (
+    ToolSpec(
+        name="search_omi",
+        title="Search Omi",
+        description=(
+            "Start here for any question about the user's own life or work. One call searches saved facts, "
+            "conversations (with who said what) and tasks, and is usually enough to answer. "
+            "query: the names and key words, not a sentence, e.g. 'Marcus order' or 'pricing decision'. "
+            "Dates without query: what happened then ('yesterday', 'last week'). "
+            "Nothing: who the user is, open tasks and goals."
+        ),
+        annotations=_read_annotations("Search Omi"),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "maxLength": QUERY_MAX_CHARS,
+                    "description": "Names and key words",
+                },
+                "start_date": {"type": "string", "description": "First day, YYYY-MM-DD, in the user's timezone"},
+                "end_date": {"type": "string", "description": "Last day, YYYY-MM-DD, inclusive"},
+                "cursor": {"type": "string", "description": "next_cursor, to read more of the same dates"},
+            },
+        },
+        output_schema=_output_schema(
+            {
+                "type": "object",
+                "properties": {
+                    "facts": _object_array_with(
+                        id={"type": "string"}, text={"type": "string"}, date={"type": ["string", "null"]}
+                    ),
+                    "conversations": _object_array_with(
+                        id={"type": "string"},
+                        title={"type": ["string", "null"]},
+                        when={"type": ["string", "null"]},
+                        summary={"type": "string", "description": "Written by Omi, not a quote"},
+                        said={
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Transcript lines: [segment index] speaker: words",
+                        },
+                        **{"with": {"type": "array", "items": {"type": "string"}}},
+                    ),
+                    "tasks": _object_array_with(
+                        id={"type": "string"},
+                        text={"type": "string"},
+                        done={"type": "boolean"},
+                        due={"type": ["string", "null"]},
+                    ),
+                    "goals": _ARRAY_OF_OBJECTS,
+                    "about": {"type": ["string", "null"]},
+                    "words_not_found": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Query words nothing in this result holds",
+                    },
+                    "coverage": {
+                        "type": "string",
+                        "description": "What was and was not covered, when words are missing",
+                    },
+                    "not_searched": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Kinds this connection may not read, or that were unavailable",
+                    },
+                    "next_cursor": _NEXT_CURSOR_OUTPUT,
+                    "timezone": {"type": "string"},
+                    "note": {"type": "string"},
+                },
+                "required": ["timezone", "note"],
+            }
+        ),
+        scope="conversations.read",
+        operation="omi_search",
+        write_operation=_READ,
+        rate_bucket=None,
+        handler=search_omi,
+    ),
     ToolSpec(
         name="get_user_profile",
         title="Get user profile",
@@ -278,6 +375,7 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         write_operation=_READ,
         rate_bucket=None,
         handler=profile.get_user_profile,
+        replacement="search_omi",
     ),
     ToolSpec(
         name="get_memories",
@@ -534,11 +632,9 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         name="get_conversations",
         title="Get conversations",
         description=(
-            "First choice for recency questions such as today, yesterday, or last week: pass start_date and "
-            "end_date. Returns conversation cards, newest first, as Home shows them: cards Home hides (junk, "
+            "List conversations. To answer a question, use search_omi instead. Returns conversation cards, newest first, as Home shows them: cards Home hides (junk, "
             "fragments, media, background) need include_hidden=true or kind. A card's title and overview are summaries Omi "
-            "wrote, not what was said. To answer a question, deep-read a few relevant ids with "
-            "get_conversations_by_ids. To copy or sync the user's conversations verbatim (into notes, a repo, "
+            "wrote, not what was said. To copy or sync the user's conversations verbatim (into notes, a repo, "
             "another system), pass include_transcript=true (format=lines by default; segments is 3x larger): each "
             "card then carries its transcript; page with next_cursor until has_more is false, continue a card whose "
             "transcript_truncated is true with get_conversation_by_id(cursor=transcript_next_cursor), and remove "
@@ -641,7 +737,7 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         title="Get conversation by ID",
         description=(
             "Deep-read one conversation card and a bounded transcript. Use only for a few ids selected from "
-            "get_conversations or search_conversations. If truncated=true, call again with next_cursor as cursor "
+            "search_omi or get_conversations. If truncated=true, call again with next_cursor as cursor "
             "and the same conversation_id and options until next_cursor is null. Each page respects max_chars "
             "(text, plus original_text in format=segments); total_segments counts readable segments. An oversized "
             "segment is continued with segment_index, text_offset and original_text_offset for exact reassembly. "
@@ -702,7 +798,7 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         title="Get conversations by IDs",
         description=(
             "Deep-read up to 20 conversations in one call — the preferred follow-up after "
-            "get_conversations or search_conversations returns several relevant ids. Each item returns the "
+            "search_omi or get_conversations returns several relevant ids. Each item returns the "
             "same bounded card and transcript as get_conversation_by_id with its own truncated flag and "
             "conversation.transcript_truncated; ids "
             "that resolve to nothing are listed in not_found. When the response budget is hit, later items "
@@ -818,6 +914,7 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         write_operation=_READ,
         rate_bucket=None,
         handler=memories.search_memories,
+        replacement="search_omi",
     ),
     ToolSpec(
         name="search_conversations",
@@ -887,6 +984,7 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         write_operation=_READ,
         rate_bucket=None,
         handler=conversations.search_conversations,
+        replacement="search_omi",
     ),
     ToolSpec(
         name="search_transcripts",
@@ -894,7 +992,7 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         description=(
             "Find literal words or a short phrase in saved transcripts, including details that conversation summaries "
             "leave out. Matching is literal (the phrase, or all of its words in one segment), not semantic: use "
-            "search_conversations for topics. Pass conversation_id to find where something was said in one long "
+            "search_omi for topics. Pass conversation_id to find where something was said in one long "
             "conversation. Each hit has segment_index; read around it with get_conversation_by_id offset. "
             "One call examines up to 50 conversations, newest first; if next_cursor is present, call again with it and "
             "the same query and dates to continue; scanned_through says how far back an incomplete call reached. A miss "
@@ -944,6 +1042,7 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         write_operation=_READ,
         rate_bucket=None,
         handler=other.search_x_posts,
+        replacement="get_x_posts",
     ),
     ToolSpec(
         name="get_x_posts",
@@ -1071,6 +1170,7 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         write_operation=_READ,
         rate_bucket=None,
         handler=action_items.search_action_items,
+        replacement="search_omi",
     ),
     ToolSpec(
         name="create_action_item",
@@ -1215,6 +1315,7 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         write_operation=_READ,
         rate_bucket=None,
         handler=other.get_goals,
+        replacement="search_omi",
     ),
     ToolSpec(
         name="get_chat_messages",
@@ -1510,7 +1611,7 @@ TOOL_REQUIRED_SCOPE: Dict[str, str] = {spec.name: spec.scope for spec in TOOL_SP
 
 # ``tools/list`` payload in stable registry order (deterministic for prompt
 # caching across requests).
-MCP_TOOLS: List[Dict[str, Any]] = [spec.list_entry() for spec in TOOL_SPECS]
+MCP_TOOLS: List[Dict[str, Any]] = [spec.list_entry() for spec in TOOL_SPECS if not spec.retired]
 
 WRITE_OPERATION_NONE = _READ
 

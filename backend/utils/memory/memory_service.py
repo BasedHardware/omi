@@ -739,6 +739,7 @@ class CanonicalMemoryBackend:
         budget: Optional[ListReadBudget] = None,
         owner_summary: bool = False,
         similarity_ranked: bool = False,
+        any_word: bool = False,
     ) -> List[MemorySearchMatch]:
         search_kwargs: Dict[str, Any] = {
             "limit": limit,
@@ -750,6 +751,8 @@ class CanonicalMemoryBackend:
             search_kwargs["owner_summary"] = True
         if similarity_ranked:
             search_kwargs["similarity_ranked"] = True
+        if any_word:
+            search_kwargs["any_word"] = True
         if vector_only:
             search_kwargs.update(vector_only=True, budget=budget)
         if ledger_kinds is not None:
@@ -3727,6 +3730,7 @@ class MemoryService:
         single_attempt: bool = False,
         owner_summary: bool = False,
         similarity_ranked: bool = False,
+        any_word: bool = False,
     ) -> List[MemorySearchMatch]:
         capped = max(1, min(int(limit or 5), 20))
         # Default 3× oversample so dedup/canonical suppression still yields `limit` hits.
@@ -3747,6 +3751,8 @@ class MemoryService:
                 canonical_kwargs["owner_summary"] = True
             if similarity_ranked:
                 canonical_kwargs["similarity_ranked"] = True
+            if any_word:
+                canonical_kwargs["any_word"] = True
             if vector_only:
                 canonical_kwargs.update(vector_only=True, budget=budget)
             if ledger_kinds is not None:

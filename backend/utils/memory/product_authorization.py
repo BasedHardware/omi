@@ -43,6 +43,9 @@ class ProductAuthorizationContext:
     scopes: tuple[str, ...] = ()
     explicit_archive_request: bool = False
     requires_archive_capability: bool = False
+    # Every scope the credential holds, for one tool that reads several kinds of records.
+    # ``scopes`` stays limited to the memory scopes the grant checks understand.
+    connection_scopes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

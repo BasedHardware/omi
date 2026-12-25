@@ -57,7 +57,8 @@ def parse_specs() -> list[dict[str, str]]:
                 value = const_str(kw.value)
                 if value is not None and kw.arg in ("name", "title", "description", "scope"):
                     entry[kw.arg] = " ".join(value.split())
-            if entry.get("name"):
+            retired = any(kw.arg == "replacement" for kw in element.keywords)
+            if entry.get("name") and not retired:
                 specs.append(entry)
     if not specs:
         raise SystemExit(f"no TOOL_SPECS entries found in {REGISTRY}")
