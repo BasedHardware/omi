@@ -150,6 +150,13 @@ def late(rollover, client, world, monkeypatch):  # noqa: F811
     monkeypatch.setattr(go_session_intake, 'record_wal_enabled', lambda *a, **kw: False)
     monkeypatch.setattr(triggers, 'admits_new', lambda *a, **kw: case.v3)
     monkeypatch.setattr(refused_speech, 'launch', lambda **kw: None)
+    case.branches, conflict = [], live_upload._custody_conflict
+
+    def refuse(branch):
+        case.branches.append(branch)
+        return conflict(branch)
+
+    monkeypatch.setattr(live_upload, '_custody_conflict', refuse)
     monkeypatch.setenv('RECORD_WAL_DEVICE_SHADOW_ENABLED', 'false')
     monkeypatch.setenv('SYNC_BACKFILL_MAX_AGE_SECONDS', str(60 * DAY))  # as in deploy/runtime_env/prod.overlay.yaml
     case.rows[OWNER] = dict(batch_engine='to_go', batch_engine_epoch=3)
@@ -297,7 +304,9 @@ def late(rollover, client, world, monkeypatch):  # noqa: F811
 def refused(case, outcome, *audio, **kwargs):
     """Today's answer, byte for byte, with nothing sent to Go."""
     sent = len(case.go.sent)
+    case.branches.clear()
     assert case.send(*audio, **kwargs) == outcome
+    assert case.branches == [live_upload._ConflictBranch.SESSION_MISMATCH]
     assert case.response.status_code == 409
     assert case.response.json() == {
         'code': 'record_capture_conflict',
