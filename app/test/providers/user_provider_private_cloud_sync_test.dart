@@ -307,16 +307,18 @@ void main() {
         await provider.loadPrivateCloudSyncStatus();
       });
 
-      test('an older answer does not replace what a later page load shows', () async {
-        final change = provider.setPrivateCloudSync(false);
-        await pumpEventQueue();
-        final page = provider.loadPrivateCloudSyncStatus();
-        reads[2].complete(false);
-        await page;
-        reads[1].complete(true);
-        expect(await change, isTrue);
-        expect(provider.privateCloudSyncEnabled, isFalse);
-      });
+      for (final answer in [true, null]) {
+        test('${answer == null ? 'no' : 'an older'} answer does not replace what a later page load shows', () async {
+          final change = provider.setPrivateCloudSync(false);
+          await pumpEventQueue();
+          final page = provider.loadPrivateCloudSyncStatus();
+          reads[2].complete(false);
+          await page;
+          reads[1].complete(answer);
+          expect(await change, isTrue);
+          expect(provider.privateCloudSyncEnabled, isFalse);
+        });
+      }
 
       test('a later page load still replaces the answer when it ends last', () async {
         final change = expectLater(provider.setPrivateCloudSync(false), throwsException);

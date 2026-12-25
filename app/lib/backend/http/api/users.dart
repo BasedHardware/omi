@@ -389,7 +389,7 @@ Future<bool> setPrivateCloudSyncEnabled(
       headers: {},
       method: 'POST',
       body: '',
-      // The server ends this request after 20 seconds.
+      // The server normally ends this request after 20 seconds.
       timeout: const Duration(seconds: 30),
       execution: execution,
       canSend: current,

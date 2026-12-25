@@ -111,7 +111,7 @@ class UserProvider with ChangeNotifier {
   bool _isUpdatingVocabulary = false;
   int _sessionGeneration = 0;
 
-  /// Numbers each read and write of the setting in the order it started.
+  /// Numbers each read of the setting when it starts and each write when it ends.
   int _privateCloudSyncRevision = 0;
 
   /// The one whose answer is shown. An older answer never replaces it.
@@ -543,12 +543,13 @@ class UserProvider with ChangeNotifier {
         // The server can save the change and still fail to answer. Show what it has now.
         final saved = await _privateCloudSyncFetcher().timeout(const Duration(seconds: 10)).catchError((_) => null);
         if (!current()) return false;
-        if (saved == null) throw failure;
-        enabled = saved;
         if (_privateCloudSyncApplied > revision) {
           // The page was opened during this read and asked later.
           revision = _privateCloudSyncApplied;
           enabled = _privateCloudSyncEnabled;
+        } else {
+          if (saved == null) throw failure;
+          enabled = saved;
         }
       }
       _privateCloudSyncApplied = revision;
