@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/pages/apps/add_app.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/pages/paywall/value_moment_paywall.dart';
 import 'package:omi/services/integrations/connection_wait.dart';
 import 'package:omi/pages/apps/add_mcp_server_page.dart';
 import 'package:omi/pages/apps/explore_install_page.dart';
@@ -238,6 +239,10 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
     if (_startingAuth) return;
     _startingAuth = true;
     try {
+      if (app == IntegrationApp.googleCalendar || app == IntegrationApp.deviceCalendar) {
+        await ValueMomentPaywall.proMoment(context, ProMoment.calendar);
+        if (!mounted) return;
+      }
       final attempt = ProductTelemetry.instance.start(
         ProductJourney.integrationConnect,
         surface: ProductSurface.integration,

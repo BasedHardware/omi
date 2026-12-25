@@ -1,0 +1,265 @@
+"""Write oracle.json: Python's own project_card and pairing_allows answers over synthetic cards.
+
+Run from backend/ (every value is invented; the secret is synthetic):
+
+    ENCRYPTION_SECRET=omi-synthetic-test-secret-0123456789abcdef \
+        PYTHONPATH=. .venv/bin/python \
+        ../backend-go/internal/adapters/conversationviews/readmodel/disclosure/testdata/oracle.py [COUNT] [SEED] [OUT]
+
+Each case is one card over random recordings: claims, deleted intervals, merges, markers, locks,
+purges, untrusted clocks and broken fields, from a seeded generator. The store is in memory and
+applies the field mask. `then` is null where Python answers 404, {"whole": true} where it returns
+the stored card itself, else the reduced card. Datetimes are {"$t": RFC 3339}.
+"""
+
+import copy
+import json
+import os
+import random
+import sys
+from datetime import datetime, timedelta, timezone
+
+from utils.conversations import media_disclosure
+
+UID = 'synthetic-uid-1'
+T0 = datetime(2026, 12, 1, 10, 0, 0, 250000, tzinfo=timezone.utc)
+LENGTH = 60
+
+
+class Snap:
+    def __init__(self, ref, data):
+        self.reference, self.exists, self._data = ref, data is not None, data
+
+    def to_dict(self):
+        return copy.deepcopy(self._data)
+
+
+class Ref:
+    def __init__(self, store, path):
+        self.store, self._path = store, path
+
+    def collection(self, name):
+        return Ref(self.store, self._path + (name,))
+
+    document = collection
+
+    @property
+    def id(self):
+        return self._path[-1]
+
+    @property
+    def path(self):
+        return '/'.join(self._path)
+
+    def get(self, **_):
+        return Snap(self, self.store.get(self._path))
+
+
+class Client(Ref):
+    def __init__(self, store):
+        super().__init__(store, ())
+
+    def get_all(self, refs, field_paths=None, **_):
+        for ref in refs:
+            data = self.store.get(ref._path)
+            yield Snap(ref, None if data is None else {k: v for k, v in data.items() if k in field_paths})
+
+
+def at(seconds):
+    return T0 + timedelta(seconds=seconds)
+
+
+def stamp(rng, seconds):
+    """A stored time in the forms writers used, now and then one that cannot be read."""
+    kind = rng.random()
+    if kind < 0.96:
+        return at(seconds)
+    if kind < 0.99:
+        return at(seconds).isoformat()
+    return rng.choice([None, '', 'soon', at(seconds).isoformat().replace('+00:00', 'Z'), at(seconds).timestamp(), True])
+
+
+def edges(rng, inside=True):
+    """Two moments on a coarse grid, so windows often touch, coincide and leave gaps."""
+    grid = [0, 0, 10, 20, 20.5, 30, 40, 50, LENGTH, LENGTH] if inside else [-20, -5, 0, 10, 20, 30, 45, LENGTH, 70, 90]
+    a, b = rng.choice(grid), rng.choice(grid)
+    return (a, b) if a <= b or rng.random() < 0.02 else (b, a)
+
+
+def claim(rng, cid, window):
+    out = {'conversation_id': cid, 'start': stamp(rng, window[0]), 'end': stamp(rng, window[1])}
+    if rng.random() < 0.02:
+        out.pop(rng.choice(sorted(out)))
+    return out
+
+
+def recording(rng, others):
+    row = {'recording': True, 'started_at': at(0), 'finished_at': at(LENGTH)}
+    shape = rng.random()
+    if shape < 0.35:
+        row['claims'] = [claim(rng, 'c', (0, LENGTH))]
+    elif shape < 0.93:
+        row['claims'] = [claim(rng, 'c', edges(rng)) for _ in range(rng.choice([0, 1, 2, 2, 3]))]
+    elif shape < 0.96:
+        row['claims'] = rng.choice([None, 'x', ['x'], [{'conversation_id': 'a/b'}]])
+    for _ in range(rng.choice([0, 0, 0, 1, 2])):
+        if isinstance(row.get('claims'), list):
+            row['claims'].append(claim(rng, rng.choice(others), edges(rng, inside=False)))
+    if rng.random() < 0.3:
+        row['deleted_spans'] = [
+            {'start': stamp(rng, a), 'end': stamp(rng, b)}
+            for a, b in (edges(rng, inside=False) for _ in range(rng.choice([0, 1, 1, 2])))
+        ]
+    if rng.random() < 0.12:
+        a, b = edges(rng, inside=False)
+        row.update(started_at=stamp(rng, a), finished_at=stamp(rng, b))
+        row[rng.choice(['v3_audio_erased', 'v3_audio_purge_pending', 'is_locked', 'deleted'])] = True
+    if rng.random() < 0.06:
+        row['capture_time_trust'] = 'untrusted'
+        row['client_device_id'] = rng.choice(['Device-A', ' device-b ', '', None])
+    if rng.random() < 0.05:
+        row.update(rng.choice([
+            {'recording': False}, {'recording': 1}, {'id': 'other'}, {'owner_uid': 'other'}, {'owner_uid': UID},
+            {'v3_claims_transferred_to': 'z'}, {'pre_pairing_quarantined': True}, {'deleted_spans': None}, {'manual_end': True},
+        ]))  # fmt: skip
+    return row
+
+
+def lines(rng):
+    if rng.random() < 0.1:
+        return []  # a Finish with no speech, or a card that lost its lines
+    out = []
+    for n, start in enumerate([0, 10, 20, 30, 40, 50]):
+        if rng.random() < 0.25:
+            continue
+        a, b = start + rng.choice([0, 0, 0.5]), start + rng.choice([5, 9.5, 10, 10, 10.005])
+        if rng.random() < 0.05:
+            b = a
+        line = {'id': f's{n}', 'start': float(a), 'end': float(b), 'text': f'Synthetic line {n}.', 'speaker': 'SPEAKER_00',
+                'is_user': n % 2 == 0, 'person_id': None, 'stt_provider': 'synthetic'}  # fmt: skip
+        if rng.random() < 0.02:
+            line['end'] = rng.choice([None, 'x', True, 70, -1, start])
+        out.append(line)
+    return out
+
+
+def user(rng):
+    kind = rng.random()
+    early, late = at(-3600), at(3600)
+    if kind < 0.6:
+        return {'created_at': early}
+    hashed = media_disclosure.pairing.hash_device_key('Device-A')
+    return rng.choice([
+        {'created_at': late},
+        {'created_at': at(14 * 60)},
+        {'created_at': late, 'first_pairing_seen_at': early},
+        {'created_at': early, 'first_device_paired_at': late},
+        {'created_at': late, 'paired_pendants': {hashed: {'first_paired_at': early}}},
+        {'created_at': early, 'paired_pendants': {'device-b': {'first_paired_at': late}, 'x': {'first_paired_at': early}}},
+        {'created_at': early.isoformat(), 'paired_pendants': {'x': {'first_paired_at': 'soon'}, 'y': None}},
+    ])  # fmt: skip
+
+
+def scenario(rng):
+    store, marked = {('users', UID): user(rng)}, set()
+    others, ids = ['n1', 'n2', 'n3'], []
+    for n in range(rng.choice([1, 1, 1, 2, 2, 3])):
+        rid = f'r{n}'
+        ids.append(rid)
+        if rng.random() < 0.04:
+            if rng.random() < 0.4:
+                marked.add(rid)
+            continue
+        row = recording(rng, others)
+        if rng.random() < 0.15:
+            # A merge: the absorbed row names a survivor, whose lineage usually names it back.
+            target = f'm{n}'
+            absorbed = {'recording': True, 'deleted': True, 'sync_merged_into': target}
+            if rng.random() < 0.15:
+                absorbed.update(rng.choice([
+                    {'deleted': False}, {'deleted_spans': [{'start': at(0), 'end': at(1)}]},
+                    {'v3_claims_transferred_to': target}, {'v3_claims_transferred_to': 'z'}, {'sync_merged_into': rid},
+                    {'sync_merged_into': 'missing'}, {'sync_merged_into': 'a/b'}, {'is_locked': True},
+                ]))  # fmt: skip
+            row.setdefault('sync_merged_from', rng.choice([[rid], [rid], [rid], [rid, 'q'], [], ['a/b', rid], None]))
+            row['id'] = target
+            store[('users', UID, 'conversations', target)], row = row, absorbed
+        store[('users', UID, 'conversations', rid)] = {'id': rid, **row}
+        if rng.random() < 0.03:
+            marked.add(rid)
+    marked.update(cid for cid in others if rng.random() < 0.25)
+    for cid in marked:
+        store[('users', UID, 'deleted_conversations', cid)] = {'deleted_at': T0}
+    card = {
+        'id': 'c', 'created_at': at(1), 'started_at': at(0), 'finished_at': at(LENGTH), 'status': 'completed',
+        'source': 'omi', 'discarded': False, 'v3_derived': True, 'language': 'en', 'v3_recording_ids': ids,
+        'structured': {'title': 'Synthetic title', 'overview': 'Synthetic overview.'}, 'transcript_segments': lines(rng),
+        'tile_state': rng.choice(['live', 'transcribing', 'writing', 'done']),
+    }  # fmt: skip
+    if not card['transcript_segments']:
+        quiet = {'title': 'No speech detected'}
+        card['structured'] = rng.choice([
+            quiet, quiet, quiet, {**quiet, 'overview': '', 'emoji': 'x', 'sections': []}, card['structured'],
+            {**quiet, 'overview': 'Synthetic.'}, {**quiet, 'action_items': [{'description': 'Synthetic.'}]}, {}, None,
+        ])  # fmt: skip
+        if rng.random() < 0.1:
+            card['apps_results'] = rng.choice([[], [{'app_id': 'synthetic', 'content': 'Synthetic.'}]])
+    if rng.random() < 0.06:
+        card.update(rng.choice([
+            {'started_at': None}, {'finished_at': at(0)}, {'v3_recording_ids': None}, {'v3_recording_ids': []},
+            {'v3_recording_ids': 'r0'}, {'v3_recording_ids': ['c']}, {'v3_recording_ids': [1]}, {'transcript_segments': None},
+            {'capture_time_trust': 'untrusted'}, {'v3_audio_erased': True}, {'v3_audio_purge_pending': True},
+            {'capture_time_trust': 'untrusted', 'started_at': None, 'finished_at': None},
+            {'visibility': 'public', 'recording': False},
+        ]))  # fmt: skip
+    return store, card
+
+
+def encode(value):
+    if isinstance(value, datetime):
+        return {'$t': value.isoformat()}
+    if isinstance(value, dict):
+        return {k: encode(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [encode(v) for v in value]
+    return value
+
+
+def answer(store, card):
+    client = Client(store)
+    shown = not (card.get('v3_audio_erased') or card.get('v3_audio_purge_pending')) and media_disclosure.pairing_allows(
+        UID, card, firestore_client=client
+    )
+    view = media_disclosure.project_card(UID, 'c', card, firestore_client=client, owner=True)
+    if view is None:
+        then = None
+    elif view is card:
+        then = {'whole': True}
+    else:
+        then = {'card': encode(dict(view))}
+    return {'allowed': shown, 'then': then}
+
+
+def main(count=200, seed=9191, out=None):
+    rng = random.Random(int(seed))
+    cases = []
+    for _ in range(int(count)):
+        store, card = scenario(rng)
+        given = {'/'.join(path[2:]): encode(doc) for path, doc in store.items()}
+        cases.append({'store': given, 'card': encode(card), **answer(store, card)})
+    path = out or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'oracle.json')
+    with open(path, 'w', encoding='utf-8') as handle:
+        handle.write(
+            '[\n' + ',\n'.join(json.dumps(case, sort_keys=True, separators=(',', ':')) for case in cases) + '\n]\n'
+        )
+    kinds = {}
+    for case in cases:
+        kind = 'hidden' if case['then'] is None else next(iter(case['then']))
+        if kind == 'card':
+            kind = 'cut' if case['then']['card']['structured'] == {'title': '', 'overview': ''} else 'text only'
+        kinds[kind] = kinds.get(kind, 0) + 1
+    print(kinds, 'not allowed', sum(not case['allowed'] for case in cases))
+
+
+if __name__ == '__main__':
+    main(*sys.argv[1:])
