@@ -231,28 +231,6 @@ sys.modules['firebase_admin.auth'].CertificateFetchError = type('CertificateFetc
 sys.modules['firebase_admin.auth'].UserNotFoundError = type('UserNotFoundError', (Exception,), {})
 
 
-class TestLightweightStubHelpers:
-    """Keep lightweight dependency stubs aligned with the real interfaces tests rely on."""
-
-    def test_tool_wrapper_invoke_accepts_string_input(self):
-        def echo(value):
-            return value
-
-        wrapped = _tool(echo)
-
-        assert wrapped.invoke('hello') == 'hello'
-
-    def test_pytz_stub_supports_localize_and_datetime_now(self):
-        import pytz
-
-        user_tz = pytz.timezone('UTC')
-        localized = user_tz.localize(datetime(2026, 6, 10, 12, 0, 0))
-
-        assert localized.tzinfo is user_tz
-        assert localized.astimezone(pytz.utc).hour == 12
-        assert datetime.now(user_tz).tzinfo is user_tz
-
-
 def _make_conversation(locked=False, conversation_id='conv-1'):
     """Create a minimal conversation dict for DB-layer return values."""
     return {

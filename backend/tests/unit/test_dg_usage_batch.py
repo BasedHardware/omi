@@ -172,28 +172,3 @@ class TestDgUsageBatchingBehavior:
             fair_use.record_dg_usage_ms('user1', 0)
 
         fair_use.redis_client.pipeline.assert_not_called()
-
-
-class TestRedisOpsReduction:
-    """Verify the ops/sec reduction math."""
-
-    def test_reduction_factor(self):
-        """Batching should produce ~3000x reduction."""
-        chunks_per_sec = 50
-        redis_ops_per_call = 2  # INCRBY + EXPIRE
-        flush_interval = 60
-
-        before = chunks_per_sec * redis_ops_per_call  # 100 ops/sec/session
-        after = redis_ops_per_call / flush_interval  # 0.033 ops/sec/session
-
-        reduction = before / after
-        assert reduction == pytest.approx(3000, rel=0.01)
-
-    def test_100_sessions_ops(self):
-        """100 concurrent sessions: before ~10k, after ~3.3 ops/sec."""
-        sessions = 100
-        before = sessions * 50 * 2  # 10,000
-        after = sessions * 2 / 60  # 3.33
-
-        assert before == 10000
-        assert after == pytest.approx(3.33, abs=0.01)

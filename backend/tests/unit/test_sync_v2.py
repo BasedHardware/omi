@@ -2077,27 +2077,6 @@ class TestBulkheadExecutors:
         assert 'def submit_with_context(' in source
         assert 'contextvars.copy_context()' in source
 
-    def test_submit_with_context_propagates_contextvars(self):
-        """submit_with_context must propagate ContextVar values to the submitted thread."""
-        import contextvars
-        from concurrent.futures import ThreadPoolExecutor
-
-        test_var = contextvars.ContextVar('test_key', default=None)
-        executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='test_ctx')
-
-        try:
-            test_var.set('hello')
-            ctx = contextvars.copy_context()
-            future = executor.submit(ctx.run, test_var.get)
-            assert future.result(timeout=5) == 'hello'
-
-            test_var.set('different')
-            ctx2 = contextvars.copy_context()
-            future2 = executor.submit(ctx2.run, test_var.get)
-            assert future2.result(timeout=5) == 'different'
-        finally:
-            executor.shutdown(wait=False)
-
     def test_executor_isolation_different_pools(self):
         """sync_executor and postprocess_executor must be distinct objects."""
         source = self._read_executors_source()

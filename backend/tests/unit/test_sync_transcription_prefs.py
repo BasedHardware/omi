@@ -298,12 +298,6 @@ def sync_module():
 # ---------------------------------------------------------------------------
 
 
-def test_compare_embeddings_accepts_1d_vectors():
-    """Speaker embedding stub should match production's 1D vector tolerance."""
-    assert _compare_embeddings(np.array([1.0, 0.0]), np.array([1.0, 0.0])) == pytest.approx(0.0)
-    assert _compare_embeddings(np.array([1.0, 0.0]), np.array([1.0])) == 2.0
-
-
 class TestProcessSegmentPreferences:
     """Verify process_segment applies user transcription preferences."""
 

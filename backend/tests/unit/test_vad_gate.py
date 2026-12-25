@@ -1792,26 +1792,6 @@ class TestGateCreationIntegration:
             )
             assert vad_gate.mode == 'active'
 
-    def test_gate_init_failure_results_in_none(self):
-        """Mirror transcribe.py:752 — if VADStreamingGate() raises, vad_gate stays None."""
-        with patch('utils.stt.vad_gate.VAD_GATE_MODE', 'active'):
-            # Simulate construction failure (e.g. model load error)
-            vad_gate = None
-            try:
-                with patch.object(VADStreamingGate, '__init__', side_effect=RuntimeError('model load failed')):
-                    vad_gate = VADStreamingGate(
-                        sample_rate=16000,
-                        channels=1,
-                        mode='active',
-                        uid='test',
-                        session_id='sess',
-                    )
-            except Exception:
-                vad_gate = None
-
-            # Transcription should continue without gate
-            assert vad_gate is None
-
     def test_gated_socket_wraps_main_not_profile(self):
         """GatedDeepgramSocket wraps main DG socket; profile socket has no gate."""
         main_conn = MagicMock()
@@ -2173,19 +2153,6 @@ class TestProcessAudioDgRemapWiring:
         assert abs(received_segments[0]['start'] - 16.0) < 0.01
         assert abs(received_segments[0]['end'] - 17.0) < 0.01
         assert received_segments[0]['text'] == 'hello'
-
-    def test_no_remap_when_gate_is_none(self):
-        """Without vad_gate, stream_transcript should receive unmodified segments."""
-        received_segments = []
-        original_transcript = lambda segs: received_segments.extend(segs)
-
-        # No gate — call directly (no wrapping)
-        segments = [{'start': 6.0, 'end': 7.0, 'text': 'hello', 'speaker': 'SPEAKER_0'}]
-        original_transcript(segments)
-
-        assert len(received_segments) == 1
-        assert received_segments[0]['start'] == 6.0
-        assert received_segments[0]['end'] == 7.0
 
 
 @pytest.mark.slow

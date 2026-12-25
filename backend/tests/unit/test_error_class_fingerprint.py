@@ -1,6 +1,5 @@
 """Error-class fingerprint normalizer contracts."""
 
-import json
 import re
 
 from utils.error_class_fingerprint import (
@@ -12,15 +11,6 @@ from utils.error_class_fingerprint import (
     normalize,
     stitch_tracebacks,
 )
-
-
-def cr_entry(text, service='backend-sync', pod=None):
-    labels = {'service_name': service}
-    return {
-        'textPayload': text,
-        'resource': {'type': 'cloud_run_revision', 'labels': labels},
-        'logName': 'projects/based-hardware/logs/run.googleapis.com%2Fstdout',
-    }
 
 
 def k8s_entry(text, pod='prod-batch-pipeline-worker-abc'):
@@ -186,14 +176,6 @@ def test_fingerprint_payload_never_carries_raw_ids():
     assert SYN_UUID[:8] not in fp.fingerprint
     assert SYN_UUID[:8] not in fp.label
     assert '<uid>' in fp.fingerprint
-
-
-def test_entry_source_key_groups_by_resource_labels_only():
-    a = cr_entry('x')
-    b = cr_entry('y')
-    c = k8s_entry('z')
-    assert a and b and c
-    assert json.loads(json.dumps({'service_name': 'backend-sync'})) == {'service_name': 'backend-sync'}
 
 
 # --- Privacy: no identifier-shaped token survives (lead rule 2026-10-29) -----

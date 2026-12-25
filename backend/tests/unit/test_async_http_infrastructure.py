@@ -400,21 +400,6 @@ class TestShutdownLifecycle:
 
         assert callable(shutdown_executors)
 
-    def test_shutdown_executors_registered_with_atexit(self):
-        """shutdown_executors must be registered via atexit."""
-        import atexit
-
-        from utils.executors import shutdown_executors
-
-        # atexit._run_exitfuncs stores registered callables; check it's registered
-        # We verify by checking the function exists and is registered
-        # (atexit internals are implementation-dependent, so we just verify callability
-        #  and that calling it on a fresh executor doesn't raise)
-        from concurrent.futures import ThreadPoolExecutor
-
-        test_exec = ThreadPoolExecutor(max_workers=1, thread_name_prefix="test-shutdown")
-        test_exec.shutdown(wait=False, cancel_futures=True)  # Should not raise
-
     def test_close_all_clients_resets_semaphores(self):
         """close_all_clients must clear the semaphore cache."""
         # Populate semaphore cache
@@ -731,20 +716,6 @@ class TestPrivateCloudQueueCap:
             '    append_bounded(private_cloud_queue, chunk)\n'
         )
         assert unguarded_private_cloud_enqueues(sneaky) == ['helper:3']
-
-    def test_deque_maxlen_drops_oldest(self):
-        """Verify deque(maxlen=N) drops oldest item when full."""
-        from collections import deque
-
-        q = deque(maxlen=3)
-        q.append({'id': 1})
-        q.append({'id': 2})
-        q.append({'id': 3})
-        assert len(q) == 3
-        q.append({'id': 4})  # oldest (id=1) should be dropped
-        assert len(q) == 3
-        assert q[0]['id'] == 2
-        assert q[-1]['id'] == 4
 
 
 class TestCircuitBreakerAccessTracking:
