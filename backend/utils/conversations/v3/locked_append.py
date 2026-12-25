@@ -16,6 +16,7 @@ import logging
 import time
 from copy import deepcopy
 
+from config.rollout_cohorts import in_rollout_cohort
 from models.transcript_segment import GROUPING_INTERNAL_FIELDS, strip_grouping_internal_fields
 from utils.conversations import speaker_grouping_storage as storage
 from utils.conversations.v3 import planner, size_check
@@ -27,6 +28,11 @@ CONTINUATION_FIELD = '_v3_late_continuation'
 # Persisted on a continuation the hard limits required: its owner, whose effective Home visibility it shows.
 OWNER_FIELD = planner.HOME_OWNER_FIELD
 HOME_FIELDS = ('home_hidden', 'home_hidden_reason')
+
+
+def restart_approved(uid: str) -> bool:
+    """Only explicitly admitted owners may publish pending history and trigger notes."""
+    return in_rollout_cohort(uid, 'v3-full-locked-continuations')
 
 
 def split(window, prior):

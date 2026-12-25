@@ -48,7 +48,6 @@ from config.conversations_v3 import (
     SPEECH_LANDED_FIELD,
     boundary_seconds,
     capture_continuity_enabled,
-    full_locked_continuations_enabled,
     head_set_aside_filters,
     live_title_enabled,
     max_window_seconds,
@@ -1795,7 +1794,7 @@ async def _plan_projection(
         check_rows = partial(size_check.check, multipart=True) if multipart else size_check.check
         over, hard = await run_blocking(db_executor, check_rows, uid, rows, existing)
         if hard & full:
-            if not full_locked_continuations_enabled(uid):
+            if not await run_blocking(db_executor, locked_append.restart_approved, uid):
                 raise Conflict('full_locked_held')
             if not last:
                 split_full.update(hard & full)
@@ -1991,7 +1990,7 @@ async def reconcile(
     unlocked_wake = None
     adopt_rounds = 0
     try:
-        if parked == 'full_locked_held' and not full_locked_continuations_enabled(uid):
+        if parked == 'full_locked_held' and not await run_blocking(db_executor, locked_append.restart_approved, uid):
             # A scheduled retry or a fresh recording is not approval to process the backlog.
             raise Conflict('full_locked_held')
         finish_landing.observe_builder_run(finish_landed_at)

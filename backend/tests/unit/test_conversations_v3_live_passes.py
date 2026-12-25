@@ -18,10 +18,12 @@ from types import SimpleNamespace
 from google.api_core.exceptions import InvalidArgument
 import pytest
 
+from config import rollout_cohorts as cohort_policy
 from database import conversations_v3 as store
 from database.conversations_v3_row_codec import HARD_DOCUMENT_LIMIT, staged_sizes
 from database.conversations import _prepare_conversation_for_write as REAL_PREPARE  # before any fixture stubs it
 from database.account_deletion_marker import ACCOUNT_DELETION_COLLECTION
+from utils import rollout_cohorts as cohorts
 from utils.conversations import media_disclosure
 from utils.conversations.v3 import audio, metrics, policy, service
 from utils.home_feed.projection import reveal_display
@@ -2302,7 +2304,13 @@ def test_first_speech_clock_waits_for_visible_projection(monkeypatch):
     assert observations == [180]
 
 
-FULL_LOCKED = 'CONVERSATIONS_V3_FULL_LOCKED_CONTINUATIONS'
+FULL_LOCKED = 'v3-full-locked-continuations'
+
+
+def restart_membership(monkeypatch, grant):
+    # Exercise the real resolver with only its per-account cache replaced.
+    monkeypatch.setattr(cohort_policy, '_membership_resolver', cohorts._in_rollout_cohort)
+    monkeypatch.setattr(cohorts, '_cache', SimpleNamespace(get=lambda uid: grant if uid == UID else {}))
 
 
 async def full_locked_card(strict, monkeypatch):
@@ -2347,7 +2355,7 @@ async def full_locked_card(strict, monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize('case', ['mixed', 'inside_only', 'split', 'revised'])
 async def test_full_locked_card_late_words_and_waiting_neighbour(strict, monkeypatch, case):
-    monkeypatch.setenv(FULL_LOCKED, f'uid:{UID}')
+    restart_membership(monkeypatch, {cohorts.rollout_environment(): {FULL_LOCKED: True}})
     last, card, claims, inside, outside, neighbour, written = await full_locked_card(strict, monkeypatch)
     late = strict.rows[path('late')]
     if case == 'inside_only':
@@ -2363,7 +2371,7 @@ async def test_full_locked_card_late_words_and_waiting_neighbour(strict, monkeyp
     monkeypatch.setattr(store.conversations, 'get_conversation', lambda uid, cid: strict.rows[path(cid)])
     for attempt in range(2):
         if attempt:
-            monkeypatch.delenv(FULL_LOCKED)
+            restart_membership(monkeypatch, {})
             if case == 'revised':
                 inside[0]['id'] = 'reissued'
         written.clear()
@@ -2409,7 +2417,7 @@ async def test_full_locked_card_late_words_and_waiting_neighbour(strict, monkeyp
 @pytest.mark.asyncio
 @pytest.mark.parametrize('lean', [False, True])
 async def test_full_locked_card_hold_survives_retry_fresh_wake_and_rollout(strict, monkeypatch, lean):
-    monkeypatch.delenv(FULL_LOCKED, raising=False)
+    restart_membership(monkeypatch, {})
     last, card, claims, _, _, _, written = await full_locked_card(strict, monkeypatch)
     now = last + timedelta(hours=3)
     lease = store.leases.lease_ref(strict, UID, 'builder').path
@@ -2437,18 +2445,27 @@ async def test_full_locked_card_hold_survives_retry_fresh_wake_and_rollout(stric
     )
     _, strict.rows[path('fresh')] = late_recording('fresh', now, 10, 20, seed=4)
     await check(now + timedelta(minutes=1), 'backoff')
-    for hour, config in enumerate(('on', 'all', 'pct:100', 'uid:other', f'uid:{UID},*'), 1):
-        monkeypatch.setenv(FULL_LOCKED, config)
+    env = cohorts.rollout_environment()
+    monkeypatch.setattr(cohort_policy, '_percent_resolver', lambda *args: 100)
+    grants = (
+        None,
+        {'other': {FULL_LOCKED: True}},
+        {env: {'*': True}},
+        {env: {FULL_LOCKED: 'on'}},
+        {env: {FULL_LOCKED: False}},
+    )
+    for hour, grant in enumerate(grants, 1):
+        restart_membership(monkeypatch, grant)
         await check(now + timedelta(hours=hour), 'blocked')
     monkeypatch.setattr(service.reliability_experiments, 'enabled', original)
-    monkeypatch.setenv(FULL_LOCKED, f'uid:{UID}')
+    restart_membership(monkeypatch, {cohorts.rollout_environment(): {FULL_LOCKED: True}})
     assert await run(strict, monkeypatch, now + timedelta(hours=6)) == 'committed'
     assert not any(r.get('v3_pending') for r in strict.rows.values() if r.get('recording'))
 
 
 @pytest.mark.asyncio
 async def test_full_locked_card_deleted_continuation_never_reappears(strict, monkeypatch):
-    monkeypatch.setenv(FULL_LOCKED, f'uid:{UID}')
+    restart_membership(monkeypatch, {cohorts.rollout_environment(): {FULL_LOCKED: True}})
     last, card, claims, *_ = await full_locked_card(strict, monkeypatch)
     assert await run(strict, monkeypatch, last + timedelta(hours=3)) == 'committed'
     (follow,) = [r for r in derived(strict) if r.get(service.planner.HOME_OWNER_FIELD) and not r['recording_pieces']]

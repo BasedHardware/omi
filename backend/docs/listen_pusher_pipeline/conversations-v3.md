@@ -25,8 +25,9 @@ The per-account `end_lock_priority` rule defaults off and applies to manual End 
 
 ## Full finished cards
 
-`CONVERSATIONS_V3_FULL_LOCKED_CONTINUATIONS` defaults to empty. Only a comma-separated list of explicit
-`uid:<approved-owner>` entries admits a live builder. Wildcards, percentages and invalid lists admit nobody.
+The `v3-full-locked-continuations` runtime cohort defaults to empty. Only explicit membership in the
+current environment admits a live builder. No percentage or environment fallback applies. An unavailable
+membership read holds the account. Allow for the membership cache on revocation (60 seconds).
 For an admitted account, the builder leaves the full card and its claims intact. Late words within those claims
 appear on owner-only text cards. Play that audio from the original. Other late speech gets separate bounded
 cards with its own available playback. [Change note](changes/2026-12-25-v3-full-locked-card.md).

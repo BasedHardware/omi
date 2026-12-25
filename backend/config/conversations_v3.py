@@ -164,22 +164,9 @@ def finish_newer_capture_enabled() -> bool:
     return os.getenv('CONVERSATIONS_V3_FINISH_NEWER_CAPTURE', 'on').strip().lower() not in {'off', 'false', '0', 'no'}
 
 
-FULL_LOCKED_CONTINUATIONS_ENV = 'CONVERSATIONS_V3_FULL_LOCKED_CONTINUATIONS'
-
-
-def full_locked_continuations_enabled(uid: str) -> bool:
-    """Restart requires explicit owner approval. No percentage or catch-all rollout."""
-    admitted = _explicit_member(uid, os.getenv(FULL_LOCKED_CONTINUATIONS_ENV, ''))
-    record_evaluation(FULL_LOCKED_CONTINUATIONS_ENV, admitted)
-    return admitted
-
-
 def live_recap_enabled(uid: str) -> bool:
     """Only explicit authenticated testers. Empty or invalid config closes the whole cohort."""
-    return _explicit_member(uid, os.getenv('CONVERSATIONS_V3_LIVE_RECAP_COHORT', ''))
-
-
-def _explicit_member(uid: str, raw: str) -> bool:
+    raw = os.getenv('CONVERSATIONS_V3_LIVE_RECAP_COHORT', '')
     if not valid_uid(uid) or not all(token.strip().lower().startswith('uid:') for token in raw.split(',')):
         return False
     parsed = parse_cohort(raw)
