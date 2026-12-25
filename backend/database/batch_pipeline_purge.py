@@ -81,6 +81,8 @@ INTAKE_SEGMENT_MAPS = (
 )
 INTAKE_SEGMENT_JSON_MAP = 'frame_outcome_runs_v1'  # JSON {segment_id: runs} (frame_outcomes.RUNS_FIELD)
 INTAKE_SEGMENT_ALIGNED = 'record_ranges'  # [{start, end}] in segment_ids order (record/live intakes)
+# The conversations that an upload's purged units went to and that still need its files (utils.batch_pipeline.upload_originals).
+INTAKE_ORIGINALS_USED_BY = 'originals_also_used_by'
 INTAKE_RECORD_WAL_KINDS = frozenset({'record_wal_file', 'record_wal_reservation'})
 
 
@@ -149,6 +151,7 @@ def erase_intake_segments(
     reference: Any,
     segments: AbstractSet[str],
     *,
+    also_used_by: AbstractSet[str] = frozenset(),
     fence: Callable[[Any], None] | None = None,
     in_transaction: Callable[[Callable[[Any], Any]], Any] | None = None,
 ) -> str | None:
@@ -157,7 +160,8 @@ def erase_intake_segments(
     Deletes the row when no unit survives, otherwise rewrites it with
     ``trimmed_intake``. ``fence`` re-proves the caller's deletion authority
     inside the same transaction; ``in_transaction`` is the caller's transaction
-    runner (default: a new Firestore transaction on ``client``). The row and the
+    runner (default: a new Firestore transaction on ``client``). ``also_used_by``
+    are the conversations for ``INTAKE_ORIGINALS_USED_BY``. The row and the
     surviving jobs are read before the one write. Returns ``'deleted'``,
     ``'trimmed'`` or None when the row is gone or holds none of ``segments``
     (an idempotent replay).
@@ -178,7 +182,10 @@ def erase_intake_segments(
         for segment in keep:
             job = client.collection(f'{namespace}_jobs').document(segment).get(transaction=transaction)
             durations[segment] = _positive_seconds((job.to_dict() or {}).get('duration_seconds'))
-        transaction.set(reference, trimmed_intake(intake, segments, durations))
+        trimmed = trimmed_intake(intake, segments, durations)
+        if also_used_by:
+            trimmed[INTAKE_ORIGINALS_USED_BY] = sorted({*(intake.get(INTAKE_ORIGINALS_USED_BY) or ()), *also_used_by})
+        transaction.set(reference, trimmed)
         return 'trimmed'
 
     if in_transaction is None:
@@ -392,8 +399,11 @@ def purge_batch_owner(
     if default_storage_cleanup:
         purge_record_wal_owner(uid, conversation_id)
     deleted = 0
+    from utils.batch_pipeline import upload_originals
+
     for namespace in namespaces:
         segments = set()
+        units: dict[str, tuple[dict, dict]] = {}
         for table in (
             'jobs',
             'results',
@@ -431,11 +441,21 @@ def purge_batch_owner(
                         # A conversation purge reached a shared intake through some of its units:
                         # erase those units from it; the other conversations' units keep it.
                         # (An owner purge matches every row, so it never takes this branch.)
-                        erase_intake_segments(client, namespace, snapshot.reference, segments)
+                        used = upload_originals.still_needed_by(
+                            client, namespace, uid, data, segments, [conversation_id], units=units
+                        )
+                        erase_intake_segments(client, namespace, snapshot.reference, segments, also_used_by=used)
                         deleted += 1
                         continue
                     if table in {'jobs', 'results'}:
                         segments.add(snapshot.id)
+                    if conversation_id is not None and table == 'jobs':
+                        units[snapshot.id] = (data, result)
+                    elif conversation_id is not None and table == 'results' and snapshot.id not in units:
+                        # An attempt that stopped has erased the rest of this unit.
+                        units[snapshot.id] = ({'conversation_id': conversation_id}, data)
+                    if conversation_id is not None and table == 'intakes':
+                        upload_originals.link_before_purge(client, namespace, uid, data, [conversation_id], units=units)
                     if table == 'artifacts':
                         _erase_artifact(uid, namespace, snapshot, data, delete_uri)
                         deleted += 1

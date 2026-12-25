@@ -61,6 +61,7 @@ from utils.other.storage import (
     delete_conversation_audio_files,
     enqueue_conversation_artifact_build,
     list_audio_chunks,
+    move_conversation_originals,
     _get_storage_client,
     private_cloud_sync_bucket,
 )
@@ -1160,7 +1161,7 @@ def delete_conversation_with_sync_sources(
             # prefix is removed. Leave the cascade retryable on write failure.
             # A merge keeps a Go-bound donor's words, and a tombstone would purge them.
             if not (merged_into and _go_bound(uid, source_id)):
-                conversation_tombstones.record_deletion(uid, source_id)
+                conversation_tombstones.record_deletion(uid, source_id, merged_into=merged_into)
             _delete_conversation_and_related_data(
                 uid,
                 source_id,
@@ -1296,7 +1297,8 @@ def _delete_conversation_and_related_data(
     except Exception as e:
         if merged_into:
             raise
-        logger.error(f"Error deleting audio files for {conversation_id}: {e}")
+        # The delete that owns this conversation erases its originals under its own gate, and owes it later erasures.
+        logger.error('event=conversation_audio_purge outcome=source_failed exception_type=%s', type(e).__name__)
 
     try:
         # Delete vector embedding
@@ -1345,11 +1347,24 @@ def cleanup_failed_merge_target(uid: str, merged_conversation_id: str) -> bool:
         return False
 
     try:
+        # An upload can have finished into the merged conversation. Its sources stay, so its file does too.
+        row = conversations_db.get_conversation_raw_snapshot(
+            uid, merged_conversation_id, field_paths=['external_data.merge_metadata.source_conversation_ids']
+        )
+        details = ((row or {}).get('external_data') or {}).get('merge_metadata') or {}
+        if sources := details.get('source_conversation_ids'):
+            move_conversation_originals(uid, merged_conversation_id, sources)
+    except Exception as e:
+        # The caller repeats the rollback. Without its row nobody could tell any more where the file belongs.
+        logger.error('event=merge_rollback outcome=originals_not_moved exception_type=%s', type(e).__name__)
+        return False
+
+    try:
         conversations_db.delete_conversation_photos(uid, merged_conversation_id)
     except Exception as e:
         logger.error(f"Error deleting merged conversation photos for {merged_conversation_id}: {e}")
     try:
-        delete_conversation_audio_files(uid, merged_conversation_id)
+        delete_conversation_audio_files(uid, merged_conversation_id, keep_originals=True)
     except Exception as e:
         logger.error(f"Error deleting merged conversation audio for {merged_conversation_id}: {e}")
     try:

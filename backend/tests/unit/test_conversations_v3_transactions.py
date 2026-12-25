@@ -488,7 +488,7 @@ def purge_world(strict, monkeypatch):
         _assert_audio_gate_held(uid)
         calls.append(('erase', cid, kw))
 
-    def prefixes(uid, cid):
+    def prefixes(uid, cid, *, source_ids=None):
         _assert_audio_gate_held(uid)
         calls.append(('prefixes', cid))
 
@@ -539,7 +539,7 @@ def test_purge_invalidates_custody_and_erases_intakes_before_audio(strict, purge
         assert purge_world == [('intakes', 'r'), ('erase', 'r', {})]
     assert _purge_count('custody_invalidated') == before + 1
     # The intake purge reads the tombstone the claim wrote with the custody clear.
-    assert ('users', 'synthetic', 'deleted_conversations', 'r') in strict.rows
+    assert 'client_session_id' in strict.rows['users', 'synthetic', 'deleted_conversations', 'r']
 
 
 def test_purge_without_custody_is_unchanged(strict, purge_world):

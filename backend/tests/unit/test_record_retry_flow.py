@@ -48,10 +48,10 @@ async def test_phone_retry_to_one_coordinator(mode, store, bucket, tmp_path, mon
     content = compute_sync_content_id(UID, paths)
     raw = Path(paths[0]).read_bytes()
 
-    async def archive():
+    async def archive(*, verified_cid):
         if mode in ('malformed', 'no_archive'):
             return
-        storage.archive_mobile_batch_raw_files(UID, paths)
+        storage.archive_mobile_batch_raw_files(UID, paths, {'conversation_id': verified_cid})
         if mode == 'changed_original':
             name = next(iter(bucket.objects))
             first, *rest = bucket.objects[name]
@@ -83,6 +83,9 @@ async def test_phone_retry_to_one_coordinator(mode, store, bucket, tmp_path, mon
     reply = await post()
     assert reply.status_code == 503 and reply.headers['X-Omi-Record-Retry'] == 'missing-jobs-v1'
     assert Path(paths[0]).read_bytes() == raw
+    # The phone sent only its session. Its original names the conversation that the server found for it.
+    originals = [row[1]['conversation_id'] for name, row in bucket.objects.items() if name.startswith('raw-mobile')]
+    assert originals == ([] if mode in ('malformed', 'no_archive') else [CID])
     if mode == 'outside_window':
         assert rows[ROW]['listen_batch_producer']['token'] == 'old'
     if mode != 'healthy':

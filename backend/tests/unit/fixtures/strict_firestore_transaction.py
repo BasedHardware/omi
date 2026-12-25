@@ -383,6 +383,7 @@ class StrictFirestoreDocument:
                     'manual_speaker_assignments',
                     'manual_speaker_assignments_compressed',
                 ],
+                ['v3_audio_erased'],  # conversation_tombstones.deleted_by_owner
                 # conversation_idle_policy: the idle and operator title claims.
                 [
                     'idle_backlog',

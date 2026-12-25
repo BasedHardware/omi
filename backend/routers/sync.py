@@ -32,7 +32,7 @@ from typing import Any, Dict, List, Optional
 
 from utils.sync.detached_tasks import consume_detached_outcome as _consume_detached_outcome
 from config.request_clock import context_fields, parse_upload_age_ms, silence_fields, started_at
-from utils.batch_pipeline import upload_entitlement
+from utils.batch_pipeline import upload_entitlement, upload_originals
 from fastapi import APIRouter, UploadFile, File, Depends, HTTPException, Query, Request, Response, Header
 from fastapi.responses import JSONResponse, StreamingResponse
 from google.api_core.exceptions import DeadlineExceeded
@@ -122,7 +122,6 @@ from utils.account_cutover.access import should_skip_background_account_mutation
 from utils.other.storage import (
     delete_rejected_upload_archives,
     archive_mobile_batch_raw_files,
-    link_archive_captures,
     get_playback_artifact_signed_url,
     upload_playback_artifact,
     mark_playback_unavailable,
@@ -1463,7 +1462,11 @@ async def sync_local_files_v2(
         async def archive_originals(*, verified_cid: str | None = None):
             nonlocal archive_paths
             if archive_paths is not None:
+                if archive_paths and verified_cid:
+                    # Batch intake can find the recording after the file was stored without it.
+                    await run_blocking(db_executor, upload_originals.link, uid, archive_paths, {verified_cid})
                 return
+            named = verified_cid or (conversation_id if isinstance(conversation_id, str) else None)
             # Keep original bytes before any 202, content-cache hit, decode or VAD.
             # An archive failure leaves the client responsible for retrying its WAL.
             archive_paths = await custody_lease.archive(
@@ -1474,12 +1477,17 @@ async def sync_local_files_v2(
                     'app_version': client_device_context.app_version,
                     'firmware': x_omi_firmware_version if isinstance(x_omi_firmware_version, str) else None,
                     'device_model': x_omi_device_model if isinstance(x_omi_device_model, str) else None,
-                    'conversation_id': verified_cid or (conversation_id if isinstance(conversation_id, str) else None),
+                    'conversation_id': named,
                     'sync_job_id': job_id,
                 },
             )
 
             custody_lease.stored(paths, archive_paths)
+            if archive_paths and verified_cid:
+                # An earlier attempt can have stored the file without it, and a stored file is not written again.
+                await run_blocking(db_executor, upload_originals.link, uid, archive_paths, {verified_cid})
+            elif archive_paths and named:
+                await run_blocking(db_executor, upload_originals.follow, uid, archive_paths, [named])
             if archive_paths and recording_session_id and not (future_capture or estimated_capture or retained_capture):
 
                 await run_blocking(

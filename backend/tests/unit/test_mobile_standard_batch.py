@@ -125,6 +125,90 @@ async def test_upload_acceptance_requires_archive_before_receipt_or_dispatch(mob
         assert response.status_code == 409
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize('named, stored', [('conversation', True), ('conversation', False), (None, True)])
+async def test_an_original_stored_for_a_named_conversation_checks_whether_it_is_gone(
+    mobile_sync_router, monkeypatch, named, stored
+):
+    module, _, bytes_io = mobile_sync_router
+    events = []
+
+    def archive(uid, paths, metadata):
+        events.append(('archive', metadata['conversation_id']))
+        return ['raw-mobile-batch/test-uid/file/sha.bin'] if stored else []
+
+    module.archive_mobile_batch_raw_files = archive
+    monkeypatch.setattr(module.upload_originals, 'follow', lambda *args: events.append(args))
+    uploads = [UploadFile(filename='audio_omimobilebatch001_opus_16000_1_fs160_1000.bin', file=bytes_io(b'original'))]
+    await module.sync_local_files_v2(files=uploads, uid='test-uid', conversation_id=named)
+    followed = [('test-uid', ['raw-mobile-batch/test-uid/file/sha.bin'], [named])] if named and stored else []
+    assert events == [('archive', named), *followed]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('fails', [False, True])
+async def test_an_original_of_a_known_recording_is_stored_with_the_conversation_found_for_it(
+    mobile_sync_router, monkeypatch, fails
+):
+    module, _, bytes_io = mobile_sync_router
+    events = []
+
+    async def answer(*, conversation_id, recording_session_id, before_coverage, **_kwargs):
+        assert (conversation_id, recording_session_id) == (None, 'session')
+        await before_coverage(verified_cid='conversation')
+        events.append('answered')
+        return module.JSONResponse(status_code=503, content={'code': 'record_capture_pending'})
+
+    def link(*args):
+        events.append(args)
+        if fails:
+            raise ConnectionError('database unavailable')
+
+    module.registered_record_response = answer
+    module.archive_mobile_batch_raw_files = lambda uid, paths, metadata: (
+        events.append(('archive', metadata['conversation_id'])) or ['raw-mobile-batch/test-uid/file/sha.bin']
+    )
+    monkeypatch.setattr(module.upload_originals, 'link', link)
+    uploads = [UploadFile(filename='audio_omimobilebatch001_opus_16000_1_fs160_1000.bin', file=bytes_io(b'original'))]
+    request = module.sync_local_files_v2(files=uploads, uid='test-uid', recording_session_id='session')
+    stored = [('archive', 'conversation'), ('test-uid', ['raw-mobile-batch/test-uid/file/sha.bin'], {'conversation'})]
+    if fails:
+        with pytest.raises(module.HTTPException) as refused:
+            await request
+        # No receipt, so the phone keeps its copy and sends it again.
+        assert refused.value.status_code == 500 and events == stored
+    else:
+        assert (await request).status_code == 503 and events == [*stored, 'answered']
+
+
+@pytest.mark.asyncio
+async def test_a_recording_found_after_its_file_was_stored_gives_the_file_its_label(mobile_sync_router, monkeypatch):
+    module, _, bytes_io = mobile_sync_router
+    events, path = [], 'raw-mobile-batch/test-uid/file/sha.bin'
+
+    async def answer(*, before_coverage, **_kwargs):
+        if not events:
+            events.append('not found yet')
+            return module.RecordUploadRoute.BATCH
+        await before_coverage(verified_cid='conversation')
+        events.append('joined')
+        return module.JSONResponse(status_code=503, content={'code': 'record_capture_pending'})
+
+    async def accept(*, record_router, **_kwargs):
+        return await record_router(conversation_id=None)
+
+    module.registered_record_response = answer
+    module.accept_batch_upload = accept
+    module.archive_mobile_batch_raw_files = lambda uid, paths, metadata: (
+        events.append(('archive', metadata['conversation_id'])) or [path]
+    )
+    monkeypatch.setattr(module.upload_originals, 'link', lambda *args: events.append(args))
+    uploads = [UploadFile(filename='audio_omimobilebatch001_opus_16000_1_fs160_1000.bin', file=bytes_io(b'original'))]
+    response = await module.sync_local_files_v2(files=uploads, uid='test-uid', recording_session_id='session')
+    assert response.status_code == 503
+    assert events == ['not found yet', ('archive', None), ('test-uid', [path], {'conversation'}), 'joined']
+
+
 def test_visibility_resume_keeps_the_existing_live_capture_wall_clock_gap():
     timeline = CaptureTimeline(sample_rate=16000)
     first, _, _ = timeline.accept(bytes(320), arrival_wall=1000.01, arrival_monotonic=1.01)

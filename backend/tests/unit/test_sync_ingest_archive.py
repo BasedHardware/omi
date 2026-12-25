@@ -17,6 +17,7 @@ from google.api_core.exceptions import PreconditionFailed
 from google.cloud.exceptions import NotFound
 
 from config import audio_archive, rollout_cohorts
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.other import storage
 from utils.other.audio_singleflight import coalesce_rebuild
 from utils.other.live_audio_archive import LiveAudioArchive
@@ -286,24 +287,6 @@ def test_mobile_filename_cannot_claim_storage_consent(monkeypatch, buckets, tmp_
     path = tmp_path / 'audio_omimobilebatch001_opus_16000_1_fs160_1000.bin'
     assert storage.archive_mobile_batch_raw_files('owner', [str(path)]) == []
     assert not buckets['canonical'].blobs
-
-
-def test_completed_job_links_archived_original_without_rewrite(monkeypatch, buckets, tmp_path):
-    audio = tmp_path / 'audio_omimobilebatch001_opus_16000_1_fs160_1000.bin'
-    audio.write_bytes(b'original')
-    paths = storage.archive_mobile_batch_raw_files('owner', [str(audio)])
-    blob = buckets['canonical'].blob(paths[0])
-    original = blob.data
-    storage.link_archive_captures('owner', paths, ['conversation-one'])
-    storage.link_archive_captures('owner', paths, ['conversation-two'])
-    assert blob.metadata['conversation_id'] == 'multiple'
-    assert blob.data == original
-    assert blob.metadata['sha256'] == hashlib.sha256(original).hexdigest()
-    # A byte-identical archive retry never erases completed linkage.
-    storage.archive_mobile_batch_raw_files('owner', [str(audio)])
-    assert 'conversation-two' in blob.metadata['conversation_ids']
-    with pytest.raises(ValueError, match='owner'):
-        storage.link_archive_captures('other', paths, ['conversation-one'])
 
 
 @pytest.mark.parametrize('raw', [b'\x01', struct.pack('<I', 0), struct.pack('<I', 9) + b'x'])
@@ -692,7 +675,12 @@ def test_conversation_purge_covers_raw_links_and_regional_objects(monkeypatch, b
         keep = buckets['canonical'].blob(f'{prefix}/owner/keep')
         keep.data = b'keep'
         keep.metadata = {'conversation_ids': '["other"]'}
+    rows = StrictFirestore({('users', 'owner', 'conversations', 'shared'): {}})
+    monkeypatch.setattr(storage, 'get_firestore_client', lambda: rows)
     storage.delete_conversation_audio_files('owner', 'conversation')
+    originals = [blob for path, blob in buckets['canonical'].blobs.items() if path.endswith('/original')]
+    assert [blob.metadata['conversation_id'] for blob in originals] == ['shared', 'shared']
+    storage.delete_conversation_audio_files('owner', 'shared')
     for bucket in buckets.values():
         assert all('/conversation/' not in path and not path.endswith('/original') for path in bucket.blobs)
     assert len(buckets['canonical'].blobs) == 7

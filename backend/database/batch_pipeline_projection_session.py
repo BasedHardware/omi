@@ -185,6 +185,7 @@ class ProjectionSession:
         self.hold_conflict_subtype: str | None = None
         self._source_deletion_transaction = None
         self._source_deleted = False
+        self._deleted_conversation_id: str | None = None
         self._privacy_refusal_transaction = None
         self._privacy_replay_transaction = None
         self._privacy_fence_ids: set[str] | None = None
@@ -375,6 +376,7 @@ class ProjectionSession:
 
         def source_deletion_proven(error):
             if source_tombstoned(error):
+                self._deleted_conversation_id = error.conversation_id
                 return True
             # Only an original input may use this disposition. A deleted
             # survivor reached through a redirect retains the old refusal.
@@ -459,6 +461,7 @@ class ProjectionSession:
         self._privacy_replay_transaction = None
         self._source_deletion_transaction = None
         self._source_deleted = False
+        self._deleted_conversation_id = None
         self._privacy_fence_ids = set()
         self.followup_privacy_proof = None
         self._followup_privacy_failed = False
@@ -687,6 +690,8 @@ class ProjectionSession:
             receipt.update(disposition='superseded', superseded_speech_seconds=self.speech_seconds)
         if privacy_deleted:
             receipt['privacy_reason'] = 'conversation_deleted'
+            if self._deleted_conversation_id:
+                receipt['deleted_conversation_id'] = self._deleted_conversation_id
             if self._source_deleted:
                 receipt['disposition'] = 'source_deleted'
         if quarantined and batch_held_dead_letter_enabled():

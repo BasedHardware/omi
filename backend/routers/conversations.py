@@ -2693,15 +2693,11 @@ def _delete_conversation_under_gate(
                 )
         # Snapshot retained bridge donors before shared metadata cleanup removes them.
         # A previous lake-purge attempt may already have removed the transcript blob.
-        source_ids = []
-        if os.getenv('BUCKET_CANONICAL_AUDIO'):
-            try:
-                raw = conversations_db.get_conversation_raw_snapshot(
-                    uid, conversation_id, field_paths=['sync_merged_from']
-                )
-            except Exception as error:
-                raise HTTPException(503, 'Conversation storage deletion is busy, please retry') from error
-            source_ids = list((raw or {}).get('sync_merged_from') or [])
+        try:
+            raw = conversations_db.get_conversation_raw_snapshot(uid, conversation_id, field_paths=['sync_merged_from'])
+        except Exception as error:
+            raise HTTPException(503, 'Conversation storage deletion is busy, please retry') from error
+        source_ids = list((raw or {}).get('sync_merged_from') or [])
         purge_kwargs: dict = {'source_ids': source_ids}
         if record_event and accepts_conversation_deletes():
             # Owe the purge before the 204, so a lost worker or a failed purge still leaves the runner a job.
@@ -2734,15 +2730,13 @@ def _delete_conversation_under_gate(
         ):
             conversation_tombstones.record_deletion(uid, conversation_id, expected_exists=expected_exists)
             delete_owner_prompt_embedding_cache(uid, conversation_id)
-            source_ids = []
-            if os.getenv('BUCKET_CANONICAL_AUDIO'):
-                try:
-                    raw = conversations_db.get_conversation_raw_snapshot(
-                        uid, conversation_id, field_paths=['sync_merged_from']
-                    )
-                except Exception as error:
-                    raise HTTPException(503, 'Conversation storage deletion is busy, please retry') from error
-                source_ids = list((raw or {}).get('sync_merged_from') or [])
+            try:
+                raw = conversations_db.get_conversation_raw_snapshot(
+                    uid, conversation_id, field_paths=['sync_merged_from']
+                )
+            except Exception as error:
+                raise HTTPException(503, 'Conversation storage deletion is busy, please retry') from error
+            source_ids = list((raw or {}).get('sync_merged_from') or [])
             from database.account_deletion_operational_holds import (
                 StoragePrefixPurgeBlocked,
                 StoragePrefixPurgeError,

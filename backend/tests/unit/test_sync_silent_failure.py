@@ -647,7 +647,6 @@ class TestMergeSurvivorAudio:
         mock_storage = ModuleType('utils.other.storage')
         mock_storage.upload_audio_chunk = mock_upload
         mock_storage.StoredChunkConflict = type('StoredChunkConflict', (RuntimeError,), {})
-        mock_storage.link_archive_captures = MagicMock()
 
         with (
             patch.object(merge_audio, '_wav_bytes_to_pcm16_16k', return_value=pcm),
@@ -785,7 +784,6 @@ class TestProcessSegmentReal:
         fakes['utils.other.storage'].mark_playback_unavailable = MagicMock()
         fakes['utils.other.storage'].is_playback_unavailable = MagicMock(return_value=False)
         fakes['utils.other.storage'].enqueue_conversation_audio_merge = MagicMock()
-        fakes['utils.other.storage'].link_archive_captures = MagicMock()
         fakes['utils.other.storage'].delete_syncing_temporal_file = MagicMock()
         fakes['utils.other.storage'].download_audio_chunks_and_merge = MagicMock()
         fakes['utils.other.storage'].get_or_create_merged_audio = MagicMock()
@@ -1542,7 +1540,6 @@ class TestVoiceMessageRuntimeErrorHandling:
         fakes['utils.other.storage'].mark_playback_unavailable = MagicMock()
         fakes['utils.other.storage'].is_playback_unavailable = MagicMock(return_value=False)
         fakes['utils.other.storage'].enqueue_conversation_audio_merge = MagicMock()
-        fakes['utils.other.storage'].link_archive_captures = MagicMock()
         fakes['utils.other.storage'].delete_syncing_temporal_file = MagicMock()
         fakes['utils.other.storage'].upload_audio_chunk = MagicMock()
         fakes['utils.other.storage'].precache_conversation_audio = MagicMock()

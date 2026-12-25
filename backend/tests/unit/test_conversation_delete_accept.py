@@ -760,7 +760,7 @@ def test_hold_between_request_and_response_audio_gates_leaves_release_follow_up(
         ('canonical', UID, 'c1'),
         ('canonical', UID, 'donor-a'),
     }
-    delete_prefixes.assert_called_once_with(UID, 'c1')
+    delete_prefixes.assert_called_once_with(UID, 'c1', source_ids=['donor-a'])
 
 
 def test_eraser_owes_merge_donor_audio_recorded_at_acceptance(plane, cascade):

@@ -22,6 +22,11 @@ GCS_DELETES = Counter(
     'Exact-generation GCS delete attempts under a recoverable audio gate, including retries.',
     ['reason', 'outcome'],
 )
+ORIGINALS = Counter(
+    'omi_audio_purge_originals_total',
+    'Stored versions of original uploads met by a purge, a merge or their finished upload, by what became of them.',
+    ['outcome'],
+)
 _DELETE_TIMEOUT = 10
 # Shared by every delete under one token. Each mark renews the 90-second recovery
 # time, so one delete's retries always end before recovery may claim it.
@@ -29,6 +34,8 @@ _RETRY_SECONDS = 30
 _PREFIXES = frozenset(
     ('chunks', 'audio', 'merged', 'playback', 'raw-live', 'audio-outbox', 'record-wal', 'raw-sync', 'raw-mobile-batch')
 )
+# Labels that name no conversation.
+_UNNAMED = {None, '', 'unknown', 'multiple'}
 
 
 def recoverable() -> bool:
@@ -36,22 +43,105 @@ def recoverable() -> bool:
     return not (os.getenv('BUCKET_CANONICAL_AUDIO') or os.getenv('OMI_LOCAL_STORAGE_ROOT'))
 
 
-def delete_linked_originals(bucket, uid, conversation_id, *, real_gcs):
-    # Original sync files may span conversations; deleting a linked
-    # conversation removes the shared original too, so its audio cannot
-    # remain in another conversation's canonical object.
+def _links(blob):
+    """The conversations this original names, and whether that is all of them."""
+    metadata = blob.metadata or {}
+    try:
+        links = json.loads(metadata.get('conversation_ids', '[]'))
+    except (TypeError, ValueError):
+        links = None
+    readable = isinstance(links, list)
+    return {metadata.get('conversation_id'), *(links if readable else ())} - _UNNAMED, readable
+
+
+def _originals(bucket, uid, conversation_ids):
+    """Each stored original of these conversations, with its other ones or None if its links cannot be read."""
     for prefix in ('raw-sync', 'raw-mobile-batch'):
         for blob in list(bucket.list_blobs(prefix=f'{prefix}/{uid}/', versions=True)):
-            metadata = blob.metadata or {}
-            try:
-                links = json.loads(metadata.get('conversation_ids', '[]'))
-            except (TypeError, ValueError):
-                links = []
-            if metadata.get('conversation_id') == conversation_id or conversation_id in links:
-                if real_gcs and holds.audio_purge_authority() is not None:
-                    delete_generation(blob)
-                else:
-                    blob.delete()
+            linked, readable = _links(blob)
+            if linked & conversation_ids or (
+                not readable and (blob.metadata or {}).get('conversation_id') == 'multiple'
+            ):
+                yield blob, linked - conversation_ids if readable else None
+            elif not linked:
+                ORIGINALS.labels('unnamed').inc()
+
+
+def _relink(blob, conversation_ids):
+    # One conditional write, so an original is never without a conversation.
+    links = sorted(conversation_ids)
+    blob.metadata = {
+        **(blob.metadata or {}),
+        'conversation_ids': json.dumps(links),
+        'conversation_id': links[0] if len(links) == 1 else 'multiple',
+    }
+    retry = DEFAULT_RETRY.with_timeout(_RETRY_SECONDS)
+    blob.patch(if_metageneration_match=blob.metageneration, timeout=_DELETE_TIMEOUT, retry=retry)
+
+
+def delete_linked_originals(bucket, uid, conversation_ids, *, holder, real_gcs) -> int:
+    """Erase the originals no other conversation uses and unlink these conversations from the rest.
+
+    ``holder`` tells which conversation now holds what another linked one recorded, or None if that is deleted too.
+    Returns how many originals were left as they are because that or their links cannot be read. The purge must run
+    again for those.
+    """
+    unreadable = 0
+    for blob, others in _originals(bucket, uid, set(conversation_ids)):
+        try:
+            others = others and {holder(cid) for cid in others} - {None, *conversation_ids}
+        except Exception as error:
+            logger.warning('event=audio_purge_original outcome=unreadable exception_type=%s', type(error).__name__)
+            others = None
+        if others is None:
+            unreadable += 1
+        elif others:
+            holds.assert_destructive_gate_still_ours(uid, holds.AUDIO_GATE_KIND)
+            _relink(blob, others)
+        elif real_gcs:
+            delete_generation(blob)
+        else:
+            blob.delete()
+        ORIGINALS.labels('unreadable' if others is None else 'still_used' if others else 'erased').inc()
+    return unreadable
+
+
+def move_linked_originals(bucket, uid, conversation_id, targets, *, write_gate):
+    """Give one conversation's originals to those that hold its speech from now on. Safe to repeat."""
+
+    def busy(error):
+        return isinstance(error, holds.DestructiveOperationInProgress)
+
+    @DEFAULT_RETRY.with_predicate(busy).with_timeout(_RETRY_SECONDS)
+    def move(blob, links):
+        with write_gate():
+            _relink(blob, links)
+
+    for blob, others in _originals(bucket, uid, {conversation_id}):
+        if others is None:
+            raise RuntimeError('original links cannot be read')
+        move(blob, others | set(targets))
+        ORIGINALS.labels('moved').inc()
+
+
+def link_originals(bucket, uid, paths, conversation_ids, *, holder, write_gate):
+    """Add conversations to the links of one upload's stored originals. Safe to repeat.
+
+    ``holder`` tells which conversation now holds what a linked one recorded. Its label takes that one's place.
+    """
+    for path in paths:
+        if not path.startswith((f'raw-sync/{uid}/', f'raw-mobile-batch/{uid}/')):
+            raise ValueError('original link crosses owner boundary')
+        blob = bucket.get_blob(path, timeout=_DELETE_TIMEOUT)
+        if blob is None:
+            continue
+        linked, readable = _links(blob)
+        if not readable or not (linked or conversation_ids):
+            ORIGINALS.labels('unnamed' if readable else 'unreadable').inc()
+        elif (links := {holder(cid) for cid in linked | conversation_ids}) != linked:
+            with write_gate():
+                _relink(blob, links)
+            ORIGINALS.labels('linked').inc()
 
 
 def _check_target(uid, path, generation, metageneration):

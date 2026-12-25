@@ -107,6 +107,7 @@ def test_default_on_terminal_receipt_completion_and_replay_never_publish_deleted
     receipt = f.store.ref('results', 'head').get().to_dict()['projection']
     assert receipt['state'] == 'ready' and receipt['disposition'] == 'source_deleted'
     assert receipt['conversation_id'] is None and receipt['speech_seconds'] == 0
+    assert 'deleted_conversation_id' not in receipt  # Its row is still there, so no owner's deletion is proven.
     assert not receipt['audio_required'] and not receipt['enrichment_required']
     assert SOURCE_DELETED_JOBS._value.get() == counter + 1
     assert f.store.projection_watermark(owner_key(binding.owner_id)) == 'head'
@@ -167,6 +168,7 @@ def test_other_privacy_cases_unchanged(lane, case):
     if case == 'tombstone':
         receipt = settle(f)
         assert receipt['disposition'] == 'superseded' and receipt['privacy_reason'] == 'conversation_deleted'
+        assert receipt['deleted_conversation_id'] == f.cid
     elif case == 'redirect_missing':
         with pytest.raises(BatchPrivacyBlocked, match='conversation_redirect_missing'):
             settle(f)

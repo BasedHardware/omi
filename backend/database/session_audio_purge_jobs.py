@@ -9,9 +9,10 @@ owes the same for each source it removes, and for its target when it is rolled b
 A Go playable-audio save owes the same for its target before its first upload, and retires it once the target
 is still live after its last one. That covers an account wipe, where the target goes without a delete of its own.
 
-A run erases stored audio chunks and nothing else: it is not a delete, and the owner may have kept the
-conversation's memories and tasks. That is why it is not a flag on ``conversation_erasure_jobs``, whose
-older runners would ignore the flag and cascade. Outcomes per target and mixed-version behaviour:
+A run erases stored audio chunks, and the original uploads that only deleted conversations use, because a merge
+that is still running can move an original to the conversation after the first erasure. It is not a delete, and the
+owner may have kept the conversation's memories and tasks. That is why it is not a flag on
+``conversation_erasure_jobs``, whose older runners would ignore the flag and cascade. Outcomes per target and mixed-version behaviour:
 docs/listen_pusher_pipeline/changes/2026-12-23-go-session-audio-purge.md.
 """
 
@@ -120,7 +121,7 @@ def retire(job: str) -> None:
     run_transactional(client, firestore.transactional(lambda transaction: transaction.delete(ref)), transient=True)
 
 
-def _erasable(client: Any, uid: str, conversation_id: str, deleted_id: str) -> bool:
+def erasable(client: Any, uid: str, conversation_id: str, deleted_id: str) -> bool:
     """Whether nobody can own audio stored under this conversation any more. ``deleted_id``: what the row is for.
 
     A merge can remove a row without a tombstone, so an absent row counts. One with a card, a backfill, speech
@@ -181,10 +182,10 @@ def run(job: str, generation: int, *, erase: Callable[[str, list[str]], None], f
 
         return run_transactional(client, commit, transient=True)
 
-    erasable = [cid for cid in conversation_ids if _erasable(client, uid, cid, conversation_ids[-1])]
+    unowned = [cid for cid in conversation_ids if erasable(client, uid, cid, conversation_ids[-1])]
     try:
-        if erasable:
-            erase(uid, erasable)
+        if unowned:
+            erase(uid, unowned)
     except LegalHoldActive:
         return finish('held', _due(_now() + timedelta(seconds=HOLD_RECHECK_SECONDS)))
     except Exception as error:
@@ -192,4 +193,4 @@ def run(job: str, generation: int, *, erase: Callable[[str, list[str]], None], f
             raise
         return finish('busy', {'due_at': _now() + timedelta(seconds=BUSY_RETRY_SECONDS)})
     later = [armed_at + after for after in PASSES if armed_at + after > started]
-    return finish('erased' if erasable else 'kept', _due(later[0]) if later else None)
+    return finish('erased' if unowned else 'kept', _due(later[0]) if later else None)

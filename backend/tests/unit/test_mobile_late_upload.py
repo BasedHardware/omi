@@ -224,9 +224,9 @@ async def test_late_upload_pipeline(closed, bucket, tmp_path, monkeypatch, mode,
                 yield blob
 
     monkeypatch.setattr(bucket, 'list_blobs', versions, raising=False)
-    delete_linked_originals(bucket, UID, 'different', real_gcs=False)
+    delete_linked_originals(bucket, UID, ['different'], holder=lambda cid: cid, real_gcs=False)
     assert any(name.startswith('raw-mobile-batch/') for name in bucket.objects)
-    delete_linked_originals(bucket, UID, CID, real_gcs=False)
+    delete_linked_originals(bucket, UID, [CID], holder=lambda cid: cid, real_gcs=False)
     assert not any(name.startswith('raw-mobile-batch/') for name in bucket.objects)
 
 

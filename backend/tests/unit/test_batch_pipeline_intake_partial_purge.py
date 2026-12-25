@@ -21,7 +21,7 @@ import pytest
 from database import batch_pipeline_purge as purge
 from database.batch_pipeline_privacy import privacy_owner_key
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreDocument
-from utils.batch_pipeline import frame_outcomes
+from utils.batch_pipeline import frame_outcomes, upload_originals
 
 BACKEND = Path(__file__).resolve().parents[2]
 NS = 'batch_pipeline_prod'
@@ -265,7 +265,8 @@ def _owner_plane(monkeypatch, jobs: dict[str, dict], intake: dict) -> StrictFire
     rows = {(f'{NS}_intakes', 'bp_shared'): intake}
     for segment, job in jobs.items():
         rows[(f'{NS}_jobs', segment)] = {'owner_key': KEY, 'owner_id': UID, **job}
-    rows[('users', UID, 'deleted_conversations', 'c1')] = {'conversation_id': 'c1'}
+    for cid in ('c1', 'c2', 'c3'):
+        rows[('users', UID, 'deleted_conversations', cid)] = {'conversation_id': cid}
     client = StrictFirestore(rows)
     deleted_jobs = []
 
@@ -286,13 +287,25 @@ def _owner_plane(monkeypatch, jobs: dict[str, dict], intake: dict) -> StrictFire
     monkeypatch.setattr(purge.queries, 'owner_documents', owner_documents)
     monkeypatch.setattr(purge.queries, 'artifacts_by_owner_id', lambda *a, **k: [])
     monkeypatch.setattr(purge, '_delete_job', delete_job)
+    monkeypatch.setattr(purge, '_erase_result', lambda _client, _namespace, row: client.rows.pop(row.reference.path))
     monkeypatch.setattr(purge, 'begin_privacy_purge', lambda *a, **k: (1, datetime(2026, 1, 1, tzinfo=timezone.utc)))
     monkeypatch.setattr(purge, 'finish_privacy_purge', lambda *a, **k: None)
     monkeypatch.setattr(purge, '_purge_owner_fairness', lambda *a, **k: None)
     monkeypatch.setattr(purge, 'purge_jobstore_owner', lambda *a, **k: 0)
     monkeypatch.setattr(purge, 'mirror_refresh', lambda *a, **k: None)
     client.deleted_jobs = deleted_jobs  # type: ignore[attr-defined]
+    client.linked = []  # type: ignore[attr-defined]
+
+    def link(_uid, paths, conversation_ids):
+        assert (f'{NS}_intakes', 'bp_shared') in client.rows, 'the only list of these files is gone already'
+        client.linked.append((paths, conversation_ids))
+
+    monkeypatch.setattr(upload_originals, 'link', link)
     return client
+
+
+def result_of(segment: str) -> dict:
+    return {'owner_key': KEY, 'owner_id': UID, 'segment_id': segment}
 
 
 def _purge(client, conversation_id):
@@ -320,6 +333,29 @@ def test_conversation_purge_keeps_a_shared_intake_for_the_other_conversations_un
     for trace in (PURGED, PURGED_URI, 'root-purged', 'purged-receipt'):
         assert trace not in json.dumps(row, default=str)
     assert (f'{NS}_jobs', SURVIVOR) in client.rows and (f'{NS}_jobs', OTHER) in client.rows
+    # The finish of the other units links the files. It also erases them if only the deleted one had speech in them.
+    assert client.linked == [] and row[purge.INTAKE_ORIGINALS_USED_BY] == ['c1']
+
+
+def test_a_trimmed_intake_names_who_else_needs_its_files(monkeypatch):
+    """A merge purges its source's units too, and one unit's speech can have gone on in a second conversation."""
+    client = _owner_plane(
+        monkeypatch,
+        {PURGED: {'conversation_id': 'c1'}, SURVIVOR: {'conversation_id': 'c2'}, OTHER: {'conversation_id': 'c3'}},
+        shared_intake(),
+    )
+    used = lambda: client.rows[(f'{NS}_intakes', 'bp_shared')][purge.INTAKE_ORIGINALS_USED_BY]
+    receipts = [{'conversation_id': cid} for cid in ('c2', 'next')]
+    placed = {'projection_state': 'ready', 'projection': {**receipts[0], 'size_rollover_outputs': receipts}}
+    client.rows[(f'{NS}_results', SURVIVOR)] = {**result_of(SURVIVOR), **placed}
+    _purge(client, 'c1')
+    assert used() == ['c1']
+    _purge(client, 'c2')
+    assert used() == ['c1', 'c2', 'next'] and client.linked == []
+
+    _purge(client, 'c3')
+    assert (f'{NS}_intakes', 'bp_shared') not in client.rows
+    assert client.linked == [(['raw/one', 'raw/two'], {'c1', 'c2', 'next', 'c3'})]
 
 
 def test_conversation_purge_still_deletes_an_intake_whose_units_are_all_purged(monkeypatch):
@@ -333,6 +369,16 @@ def test_conversation_purge_still_deletes_an_intake_whose_units_are_all_purged(m
     _purge(client, 'c1')
     assert (f'{NS}_intakes', 'bp_shared') not in client.rows
     assert sorted(segment for segment, _ in client.deleted_jobs) == sorted([PURGED, SURVIVOR, OTHER])
+    assert client.linked == [(['raw/one', 'raw/two'], {'c1'})]
+
+
+def test_a_purge_that_is_repeated_after_the_jobs_went_still_names_the_conversation(monkeypatch):
+    client = _owner_plane(monkeypatch, {}, {**shared_intake(), 'segment_ids': [PURGED]})
+    placed = {'projection_state': 'ready', 'projection': {'conversation_id': 'c1'}}
+    client.rows[(f'{NS}_results', PURGED)] = {**result_of(PURGED), **placed}
+    _purge(client, 'c1')
+    assert (f'{NS}_intakes', 'bp_shared') not in client.rows
+    assert client.linked == [(['raw/one', 'raw/two'], {'c1'})]
 
 
 def test_conversation_intake_matched_directly_is_deleted_whole(monkeypatch):
@@ -362,7 +408,7 @@ def test_full_owner_purge_is_unchanged(monkeypatch):
     deleted = _purge(client, None)
     assert (f'{NS}_intakes', 'bp_shared') not in client.rows
     assert sorted(client.deleted_jobs) == sorted((segment, False) for segment in (PURGED, SURVIVOR, OTHER))
-    assert deleted == 4
+    assert deleted == 4 and client.linked == []
 
 
 def _never(*args, **kwargs):

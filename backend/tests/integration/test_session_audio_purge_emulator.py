@@ -392,6 +392,30 @@ def _owed_rows(plane):
     return [row.to_dict() for row in rows]
 
 
+@pytest.mark.parametrize('cascade', ['true', 'false'])
+def test_an_original_moved_to_a_conversation_that_is_already_deleted_goes_with_the_first_later_pass(
+    plane, route, bucket, sent, merge, monkeypatch, cascade
+):
+    monkeypatch.setattr(
+        route.routes, 'delete_conversation_and_frame_evidence', lambda _uid, cid: _row(plane, cid).delete()
+    )
+    _merging(plane, bucket)
+    original = bucket.blob(f'raw-sync/{plane.uid}/original.bin')
+    original.metadata = {'conversation_id': CID}
+    original.upload_from_string(b'original')
+    with TestClient(route.app) as client:
+        assert client.delete(f'/v1/conversations/merged?cascade={cascade}').status_code == 204
+    merge.delete_merged_source(plane.uid, CID, 'merged')
+    original.reload()
+    assert original.metadata['conversation_id'] == 'merged'
+    # Nothing owes the cascade again: the owner may have kept the memories and tasks.
+    assert not list(plane.client.collection('conversation_erasure_jobs').stream())
+    owed = plane.client.collection(conversation_batch_purge_jobs.SESSION_AUDIO_COLLECTION).stream()
+    for job in [row.id for row in owed]:
+        _due(plane, job, age=jobs.PASSES[0])
+    assert {status for status, _body in _pass(sent)} == {200} and not original.exists()
+
+
 def test_a_copy_into_a_merged_source_goes_with_the_first_later_pass(plane, bucket, sent, merge):
     first, merged = _merging(plane, bucket)
     merge.delete_merged_source(plane.uid, CID, 'merged')

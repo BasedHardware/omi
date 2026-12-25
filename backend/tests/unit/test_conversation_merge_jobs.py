@@ -60,6 +60,25 @@ def test_account_or_conversation_deletion_fences_admission(store, account):
     assert row(store, 'a')['status'] == 'completed'
 
 
+@pytest.mark.parametrize(
+    'left, admitted',
+    [
+        ({}, True),
+        ({'x': {'status': 'merging', 'merge_job_id': 'earlier'}}, False),
+        ({'x': {'status': 'merging', 'merge_job_id': 'earlier', 'deleted': True, 'sync_merged_into': 'a'}}, True),
+        ({'x': {'deleted': True, 'merge_job_id': 'earlier', 'sync_merged_into': 'a'}}, True),
+    ],
+)
+def test_a_merged_conversation_waits_until_its_own_merge_has_removed_every_source(store, left, admitted):
+    client, owner = store
+    row(store, 'a')['external_data'] = {'merge_metadata': {'source_conversation_ids': ['x', 'y']}}
+    client.rows.update({('users', owner, 'conversations', cid): source for cid, source in left.items()})
+    before = {path: dict(source) for path, source in client.rows.items()}
+    assert (admit(store) is not None) == admitted
+    if not admitted:
+        assert client.rows == before
+
+
 def test_restored_account_can_admit_and_claim_conversation_merge(store):
     client, owner = store
     client.rows[('account_deletions', owner)] = {'wipe_status': 'cancelled'}
@@ -254,6 +273,48 @@ def test_rollback_stamps_the_settle_time_only_when_missing(store, monkeypatch, s
     assert 'terminal_family' not in row(store, 'a')
 
 
+def _merged(monkeypatch, source, job):
+    """The row of source ``a``, if any, and the merge job that names it, if any."""
+    stream = _CollectionRef.stream
+    monkeypatch.setattr(_CollectionRef, 'stream', lambda self, timeout=None: stream(self))
+    docs = {'users/owner/conversations/a': source} if source else {}
+    if job is not None:
+        docs[f'{jobs.COLLECTION}/merge-1'] = {
+            'kind': jobs.KIND,
+            'uid': 'owner',
+            'conversation_ids': ['a', 'b'],
+            'status': 'completed',
+            'merge_target_id': 'merged',
+            **job,
+        }
+    return docs
+
+
+@pytest.mark.parametrize(
+    'source, job, target',
+    [
+        ({'status': 'completed'}, {}, None),  # Not a source any more, or never one.
+        ({'status': 'merging', 'merge_job_id': 'merge-1'}, {'status': 'leased', 'phase': 'source_retraction'}, None),
+        ({'status': 'merging', 'merge_job_id': 'merge-1'}, {'status': 'leased', 'phase': 'source_cleanup'}, 'merged'),
+        ({'deleted': True, 'sync_merged_into': 'c'}, {}, None),
+        (None, {}, 'merged'),
+        (None, {'status': 'dead_letter', 'phase': 'recovering'}, None),
+        (None, {'uid': 'other'}, None),
+        (None, None, None),
+    ],
+)
+def test_a_source_leads_to_its_merged_conversation_once_the_merge_is_final(monkeypatch, source, job, target):
+    client = _FakeDb(_merged(monkeypatch, source, job))
+    assert jobs.merge_target('owner', 'a', firestore_client=client) == target
+
+
+@pytest.mark.parametrize('row', [None, {'deleted': True, 'sync_merged_into': 'a-survivor'}], ids=['no row', 'row'])
+@pytest.mark.parametrize('marked, target', [({'sync_merged_into': 'merged'}, 'merged'), ({}, None)])
+def test_a_conversation_joined_to_a_source_leads_to_the_merged_conversation(monkeypatch, row, marked, target):
+    client = _FakeDb({'users/owner/deleted_conversations/a': marked, **_merged(monkeypatch, row, None)})
+    assert jobs.merge_target('owner', 'a', firestore_client=client) == target
+
+
 @pytest.mark.parametrize(
     'source, job, gone',
     [
@@ -272,17 +333,7 @@ def test_rollback_stamps_the_settle_time_only_when_missing(store, monkeypatch, s
     ],
 )
 def test_only_a_merge_that_deleted_the_source_counts_as_merged_away(monkeypatch, source, job, gone):
-    stream = _CollectionRef.stream
-    monkeypatch.setattr(_CollectionRef, 'stream', lambda self, timeout=None: stream(self))
-    docs = {'users/owner/conversations/a': source} if source else {}
-    if job is not None:
-        docs[f'{jobs.COLLECTION}/merge-1'] = {
-            'kind': jobs.KIND,
-            'uid': 'owner',
-            'conversation_ids': ['a', 'b'],
-            'status': 'completed',
-            **job,
-        }
+    docs = _merged(monkeypatch, source, job)
     assert jobs.merged_away('owner', 'a', firestore_client=_FakeDb(docs)) is gone
     docs['users/owner/deleted_conversations/a'] = {'conversation_id': 'a'}  # The owner's deletion explains it.
     assert jobs.merged_away('owner', 'a', firestore_client=_FakeDb(docs)) is False

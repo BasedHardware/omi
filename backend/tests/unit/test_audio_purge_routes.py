@@ -7,6 +7,7 @@ from unittest.mock import Mock
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from google.api_core.exceptions import Forbidden
 
 from database import legal_holds as holds
 from routers import conversations, developer
@@ -123,6 +124,21 @@ def test_route_hands_back_to_frame_owner_only_after_live_sweep(endpoint, db, mon
     assert not pending and len(tokens) == 1 and tokens.isdisjoint(outer)
     assert len(outer) == 4 and len(set(outer)) == 1  # prompt, both canonical packs and frames
     assert db.rows[GATE]['state'] == 'completed' and write(db) == 'admitted'
+
+
+def test_the_originals_of_a_joined_conversation_go_in_the_same_request_or_fail_it(endpoint, db, caplog):
+    delete, bucket, frames, _ = endpoint
+    original = blob('raw-sync/owner/upload')
+    original.metadata = {'conversation_ids': '["donor"]'}
+    stored = [original]
+    bucket.list_blobs.side_effect = lambda prefix, **kw: [b for b in stored if b.name.startswith(prefix)]
+    original.delete.side_effect = Forbidden(f'https://storage.googleapis.com/b/{original.name}', response=Mock())
+    assert delete().status_code == 503
+    frames.assert_not_called()
+    assert 'original uploads: Forbidden' in caplog.text and 'raw-sync' not in caplog.text
+
+    original.delete.side_effect = lambda **kw: stored.remove(original)
+    assert delete().status_code in (200, 204) and stored == []
 
 
 def test_route_cannot_resume_frames_after_recovery_during_empty_listing(endpoint, db):

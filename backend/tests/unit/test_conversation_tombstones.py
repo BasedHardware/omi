@@ -194,6 +194,7 @@ def test_tombstone_contains_only_identity_and_point_lookup_is_owner_scoped(store
     assert row['client_session_id'] == 'session'
     assert tombstones.is_deleted('u', 'c')
     assert not tombstones.is_deleted('other-user', 'c')
+    assert tombstones.deleted_by_owner('u', 'c') and not tombstones.deleted_by_owner('other-user', 'c')
 
 
 def test_non_cascade_delete_purges_prompt_evidence_and_primary_audio_after_intent(store):
@@ -643,6 +644,14 @@ def test_developer_delete_commits_tombstone_before_cleanup_failure(store, monkey
         with pytest.raises(RuntimeError, match='cleanup failed'):
             delete('c', False, 'u')
     assert tombstones.is_deleted('u', 'c')
+
+
+def test_a_merge_leaves_a_marker_that_is_not_a_persons_delete(store):
+    tombstones.record_deletion('u', 'c', merged_into='merged')
+    row = store.rows['users/u/deleted_conversations/c']
+    assert set(row) == {'conversation_id', 'deleted_at', 'sync_merged_into', 'created_at', 'started_at'}
+    assert row['sync_merged_into'] == 'merged' and tombstones.is_deleted('u', 'c')
+    assert not tombstones.deleted_by_owner('u', 'c')
 
 
 def test_repeated_delete_after_hard_cleanup_preserves_original_metadata(store):

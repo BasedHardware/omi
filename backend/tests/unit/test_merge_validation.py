@@ -74,6 +74,7 @@ def merge():
         "delete_conversation_audio_files",
         "enqueue_conversation_artifact_build",
         "list_audio_chunks",
+        "move_conversation_originals",
         "_get_storage_client",
         "private_cloud_sync_bucket",
         "_get_extension_for_path",

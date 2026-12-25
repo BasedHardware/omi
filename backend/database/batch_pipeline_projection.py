@@ -335,12 +335,14 @@ class ProjectionStore:
                     .exists
                 ):
                     raise
+                deleted = error.conversation_id  # The output, or the survivor it was joined to.
             else:
                 return current, False
             settled = {
                 **current,
                 'state': 'ready',
                 'conversation_id': None,
+                'deleted_conversation_id': deleted,
                 'audio_required': False,
                 'enrichment_required': False,
                 'disposition': 'output_deleted',

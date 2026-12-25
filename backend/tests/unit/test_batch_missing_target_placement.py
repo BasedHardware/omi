@@ -754,7 +754,7 @@ def test_placement_counter_survives_every_cloud_run_scrape_filter(service):
 
 
 def tombstone(lane, conversation_id, created_at, deleted_at):
-    """The shape conversation_tombstones._tombstone_payload writes: id, deletion time and created_at only."""
+    """The shape conversation_tombstones.owner_deletion writes: id, deletion time and created_at only."""
     lane.client.rows[('users', OWNER, 'deleted_conversations', conversation_id)] = {
         'conversation_id': conversation_id,
         'deleted_at': None if deleted_at is None else moment(deleted_at),

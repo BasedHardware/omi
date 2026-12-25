@@ -1,0 +1,317 @@
+"""An upload's original follows its speech into conversations that appear later, on the Firestore emulator.
+
+The archive writer, the projector, the conversation purge, the links and the later passes are the real code. The
+bucket is local storage. Run as ``test_batch_pipeline_projection_firestore.py`` says.
+"""
+
+from datetime import datetime, timezone
+import functools
+import json
+from types import SimpleNamespace
+
+from google.api_core.exceptions import ServiceUnavailable
+import pytest
+
+from database import _client, batch_pipeline_conversation_purge as conversation_purge, batch_pipeline_purge
+from database import conversation_merge_jobs, raw_live_route_writes, session_audio_purge_jobs as later
+from database.batch_pipeline_privacy import privacy_owner_key
+from database.batch_pipeline_projection_protocol import ProjectionBlocked
+from tests.integration.test_batch_pipeline_projection_firestore import active_rows, lane, multipart  # noqa: F401
+from tests.integration.test_session_audio_purge_emulator import bucket, merge  # noqa: F401  (pytest fixtures)
+from tests.unit.test_conversation_purge_artifact_union import _Progress
+from tests.unit.test_upload_originals import met  # noqa: F401  (pytest fixture)
+from utils.batch_pipeline import go_session_audio
+from utils.other import storage
+from utils.other.local_storage import LocalBlob
+
+pytestmark = pytest.mark.integration
+NONE = ('unknown', None)
+
+
+@pytest.fixture
+def phone(lane, bucket, monkeypatch, tmp_path):  # noqa: F811
+    lane.user.set({'data_protection_level': 'standard', 'private_cloud_sync_enabled': True})
+    monkeypatch.setattr(conversation_purge, 'NAMESPACES', (lane.store.namespace,))
+    audio = tmp_path / 'audio_omimobilebatch001_opus_16000_1_fs160_1000.bin'
+    audio.write_bytes(b'recording')
+
+    def upload(batch):
+        """What the upload route stored for this upload: the file, and the row that lists it."""
+        [path] = storage.archive_mobile_batch_raw_files(lane.uid, [str(audio)], {'sync_job_id': batch.binding.job_id})
+        lane.projector.store.ref('intakes', batch.binding.job_id).set(
+            {
+                'owner_id': lane.uid,
+                'owner_key': privacy_owner_key(lane.uid),
+                'content_id': batch.binding.content_id,
+                'conversation_id': None,
+                'segment_ids': list(batch.ids),
+                'raw_capture_paths': [path],
+            }
+        )
+        return path
+
+    def label(path):
+        blob = bucket.get_blob(path)
+        assert blob is None or blob.metadata['sync_job_id'].startswith('job-')
+        return blob and (blob.metadata.get('conversation_id'), blob.metadata.get('conversation_ids'))
+
+    def tombstone(cid):
+        lane.user.collection('deleted_conversations').document(cid).set({'client_session_id': None})
+
+    def delete(cid):
+        tombstone(cid)
+        conversation_purge.purge_conversation(
+            lane.uid, cid, _Progress(), firestore_client=lane.client, delete_uri=lambda *_: None
+        )
+        storage.delete_conversation_audio_files(lane.uid, cid)
+        lane.user.collection('conversations').document(cid).delete()
+
+    def run_later():
+        owed = [row.id for row in lane.client.collection(later.SESSION_AUDIO_COLLECTION).stream()]
+        erase = go_session_audio.erase_saved_audio
+        return {later.run(job, 0, erase=erase, firestore_client=lane.client) for job in owed}
+
+    return SimpleNamespace(upload=upload, label=label, tombstone=tombstone, delete=delete, run_later=run_later)
+
+
+def test_the_conversation_appears_after_the_upload_and_takes_its_file_when_deleted(lane, phone):  # noqa: F811
+    batch = lane.seed(('a', 'b'))
+    path = phone.upload(batch)
+    lane.finish(batch, 0)
+    assert lane.projector.project(batch.ids[0]) is None
+    [row] = active_rows(lane)
+    assert phone.label(path) == NONE  # The rest of the upload may still go somewhere else.
+    lane.finish(batch, 1)
+    assert lane.projector.project(batch.ids[1])['new_memories'] == [row['id']]
+    assert phone.label(path) == (row['id'], f'["{row["id"]}"]')
+    assert phone.run_later() == set()
+    phone.delete(row['id'])
+    assert phone.label(path) is None
+
+
+def test_a_file_that_fed_two_conversations_goes_with_the_last_of_them(lane, phone):  # noqa: F811
+    batch = multipart(lane, 2)
+    path = phone.upload(batch)
+    lane.projector.project(batch.ids[0])
+    first, last = sorted(row['id'] for row in active_rows(lane))
+    assert phone.label(path) == ('multiple', f'["{first}", "{last}"]')
+    phone.delete(first)
+    assert phone.label(path) == (last, f'["{last}"]')
+    phone.delete(last)
+    assert phone.label(path) is None
+
+
+def test_a_conversation_deleted_before_it_appears_takes_the_file_in_a_later_pass(lane, phone):  # noqa: F811
+    batch = lane.seed()
+    path = phone.upload(batch)
+    lane.finish(batch)
+    phone.tombstone(batch.items[0].conversation_id)
+    assert lane.projector.project(batch.ids[0])['reason_code'] == 'conversation_deleted'
+    assert not active_rows(lane)
+    assert phone.label(path) == (batch.items[0].conversation_id, f'["{batch.items[0].conversation_id}"]')
+    assert phone.run_later() == {'erased'} and phone.label(path) is None
+
+
+@pytest.mark.parametrize('placed', [True, False])
+def test_a_purge_of_an_unfinished_upload_takes_its_file_in_a_later_pass(lane, phone, placed):  # noqa: F811
+    batch = lane.seed(('a', 'b'))
+    path = phone.upload(batch)
+    if placed:
+        lane.finish(batch, 0)
+        assert lane.projector.project(batch.ids[0]) is None
+    # Both parts were recorded within one conversation, and the purge takes the whole upload.
+    phone.tombstone(batch.items[1].conversation_id)
+    phone.delete(batch.items[0].conversation_id)
+    phone.delete(batch.items[1].conversation_id)
+    assert not lane.projector.store.ref('intakes', batch.binding.job_id).get().exists
+    assert phone.run_later() == {'erased'} and phone.label(path) is None
+
+
+def test_a_purge_of_one_part_leaves_the_file_to_the_finish_of_the_rest(lane, phone, met):  # noqa: F811
+    batch = lane.seed(('a', 'b'), capture_at=1180.0)  # Each part belongs to its own conversation.
+    path = phone.upload(batch)
+    lane.finish(batch, 0)
+    assert lane.projector.project(batch.ids[0]) is None
+    [first] = active_rows(lane)
+    phone.delete(first['id'])
+    intake = lane.projector.store.ref('intakes', batch.binding.job_id).get().to_dict()
+    assert intake['segment_ids'] == [batch.ids[1]] and intake['originals_also_used_by'] == [first['id']]
+    assert phone.label(path) == NONE
+    assert met() == {'unnamed': 1}  # Met by the erasure of the stored audio. The upload has not given it up.
+    lane.finish(batch, 1)
+    lane.projector.project(batch.ids[1])
+    [rest] = active_rows(lane)
+    assert phone.label(path) == ('multiple', json.dumps(sorted([first['id'], rest['id']])))
+    phone.run_later()  # The deleted one is found on the label, and only it is taken off.
+    assert phone.label(path) == (rest['id'], f'["{rest["id"]}"]')
+    phone.delete(rest['id'])
+    assert phone.label(path) is None
+
+
+def test_a_merge_while_a_part_still_waits_moves_the_file_although_the_finish_refuses(lane, phone, met):  # noqa: F811
+    batch = lane.seed(('a', 'b'), capture_at=1180.0)  # Each part belongs to its own conversation.
+    path = phone.upload(batch)
+    lane.finish(batch, 0)
+    assert lane.projector.project(batch.ids[0]) is None
+    [first] = active_rows(lane)
+    # What a finished merge leaves: its own job, no source row and no tombstone.
+    source, merged = lane.user.collection('conversations').document(first['id']), f'{first["id"]}-merged'
+    lane.client.collection(conversation_merge_jobs.COLLECTION).add(
+        {
+            'kind': conversation_merge_jobs.KIND,
+            'uid': lane.uid,
+            'conversation_ids': [first['id'], 'another-source'],
+            'merge_target_id': merged,
+            'status': 'completed',
+        }
+    )
+    lane.user.collection('conversations').document(merged).set({**source.get().to_dict(), 'id': merged})
+    source.delete()
+    lane.finish(batch, 1)
+    for _ in range(2):  # The refusal repeats, the label is written once.
+        with pytest.raises(ProjectionBlocked, match='projected conversation deleted'):
+            lane.projector.project(batch.ids[1])
+    assert [row['id'] for row in active_rows(lane)] == [merged]  # The second part went there itself.
+    assert phone.label(path) == (merged, json.dumps([merged])) and met() == {'linked': 1}
+    phone.delete(merged)
+    assert phone.label(path) is None
+
+
+@pytest.fixture
+def join_then_merge(lane, merge, monkeypatch):  # noqa: F811
+    """The sync route joins a conversation into another one, and its owner merges that one by hand."""
+    purge = functools.partial(
+        batch_pipeline_purge.purge_batch_owner, namespaces=(lane.store.namespace,), delete_uri=lambda *_: None
+    )
+    monkeypatch.setattr(batch_pipeline_purge, 'purge_batch_owner', purge)
+    monkeypatch.setattr(_client, '_data_plane_firestore_client', lane.client)
+    monkeypatch.setattr(raw_live_route_writes, 'delete_conversation_routes', lambda *_: None)
+    conversations = lane.user.collection('conversations')
+
+    def run(donor):
+        row, past = conversations.document(donor).get().to_dict(), datetime(1965, 1, 1, tzinfo=timezone.utc)
+        joined = {'sync_merged_from': [donor], 'status': 'merging', 'merge_job_id': 'job'}
+        conversations.document('survivor').set({**row, 'id': 'survivor', **joined})
+        conversations.document(donor).update({'deleted': True, 'discarded': True, 'sync_merged_into': 'survivor'})
+        # Long ago, so that no waiting part of the upload goes there.
+        times = dict.fromkeys(('started_at', 'finished_at', 'created_at'), past)
+        conversations.document('merged').set({**row, 'id': 'merged', **times})
+        lane.client.collection(conversation_merge_jobs.COLLECTION).document('job').set(
+            {
+                'kind': conversation_merge_jobs.KIND,
+                'uid': lane.uid,
+                'conversation_ids': ['survivor', 'another-source'],
+                'merge_target_id': 'merged',
+                'status': 'completed',
+            }
+        )
+        merge.delete_merged_source(lane.uid, 'survivor', 'merged')
+
+    return run
+
+
+@pytest.mark.parametrize('waiting_part_too', [True, False])
+def test_a_merge_that_removes_an_uploads_rows_leaves_its_file_to_the_merged_conversation(
+    lane, phone, join_then_merge, waiting_part_too  # noqa: F811
+):
+    batch = lane.seed(('a', 'b'), capture_at=1180.0)  # Each part belongs to its own conversation.
+    path = phone.upload(batch)
+    lane.finish(batch, 0)
+    assert lane.projector.project(batch.ids[0]) is None
+    [donor] = active_rows(lane)
+    if waiting_part_too:
+        lane.projector.store.ref('jobs', batch.ids[1]).update({'conversation_id': donor['id']})
+    join_then_merge(donor['id'])
+    left = lane.projector.store.ref('intakes', batch.binding.job_id).get()
+    if waiting_part_too:
+        assert not left.exists  # Nothing else lists the file any more.
+    else:
+        assert left.to_dict()['segment_ids'] == [batch.ids[1]] and phone.label(path) == NONE
+        lane.finish(batch, 1)
+        lane.projector.project(batch.ids[1])
+        [rest] = [row['id'] for row in active_rows(lane) if row['id'] != 'merged']
+        phone.delete(rest)
+    phone.run_later()
+    assert 'merged' in json.loads(phone.label(path)[1])
+    phone.delete('merged')
+    phone.run_later()
+    assert phone.label(path) is None
+
+
+def test_a_purge_of_the_conversation_the_phone_named_links_where_the_speech_went(lane, phone, met):  # noqa: F811
+    batch = lane.seed(('a', 'b'))
+    path = phone.upload(batch)
+    lane.projector.store.ref('intakes', batch.binding.job_id).update({'conversation_id': 'named'})
+    lane.finish(batch, 0)
+    assert lane.projector.project(batch.ids[0]) is None
+    [row] = active_rows(lane)
+    lane.projector.store.ref('results', batch.ids[1]).set({'projection_state': 'ready', 'projection': {}})
+    phone.delete('named')
+    assert not lane.projector.store.ref('intakes', batch.binding.job_id).get().exists
+    assert phone.label(path) == (row['id'], f'["{row["id"]}"]') and met()['linked'] == 1
+
+
+@pytest.mark.parametrize('marked', [True, False])
+def test_a_shared_file_stays_with_the_conversation_its_other_one_was_merged_into(lane, phone, marked):  # noqa: F811
+    batch = multipart(lane, 2)
+    path = phone.upload(batch)
+    lane.projector.project(batch.ids[0])
+    first, last = sorted(row['id'] for row in active_rows(lane))
+    conversations = lane.user.collection('conversations')
+    conversations.document('merged').set({**conversations.document(first).get().to_dict(), 'id': 'merged'})
+    if marked:
+        lane.user.collection('deleted_conversations').document(first).set({'sync_merged_into': 'merged'})
+    else:
+        lane.client.collection(conversation_merge_jobs.COLLECTION).add(
+            {
+                'kind': conversation_merge_jobs.KIND,
+                'uid': lane.uid,
+                'conversation_ids': [first, 'another-source'],
+                'merge_target_id': 'merged',
+                'status': 'completed',
+            }
+        )
+    conversations.document(first).delete()
+    phone.delete(last)
+    assert phone.label(path) == ('merged', '["merged"]')
+    phone.delete('merged')
+    assert phone.label(path) is None
+
+
+def test_a_rolled_back_merge_returns_the_file_of_an_upload_that_finished_into_it(lane, phone, merge):  # noqa: F811
+    batch = lane.seed()
+    path = phone.upload(batch)
+    lane.finish(batch)
+    lane.projector.project(batch.ids[0])
+    [target] = active_rows(lane)
+    lane.user.collection('conversations').document(target['id']).update(
+        {'external_data': {'merge_metadata': {'source_conversation_ids': ['one', 'two']}}}
+    )
+    assert merge.cleanup_failed_merge_target(lane.uid, target['id'])
+    assert not active_rows(lane) and phone.label(path) == ('multiple', '["one", "two"]')
+
+
+@pytest.mark.parametrize('answer', ['refused', 'lost'])
+def test_a_link_that_fails_is_repeated_and_the_upload_finishes_once(lane, phone, monkeypatch, answer):  # noqa: F811
+    batch = lane.seed()
+    path = phone.upload(batch)
+    lane.finish(batch)
+    real = LocalBlob.patch
+
+    def patch(blob, **kwargs):
+        if answer == 'lost':
+            real(blob, **kwargs)
+        raise ServiceUnavailable('storage unavailable')
+
+    monkeypatch.setattr(LocalBlob, 'patch', patch)
+    with pytest.raises(ProjectionBlocked, match='not linked yet'):
+        lane.projector.project(batch.ids[0])
+    unit = lane.projector.store.ref('results', batch.ids[0]).get().to_dict()
+    assert unit['projection_state'] == 'ready' and 'result' in unit  # Nothing was retired.
+    monkeypatch.setattr(LocalBlob, 'patch', real)
+    lane.projector.project(batch.ids[0])
+    [row] = active_rows(lane)
+    assert phone.label(path) == (row['id'], f'["{row["id"]}"]')
+    assert row['sync_content_revision'] == 1 and len(lane.tasks) == 1
+    unit = lane.projector.store.ref('results', batch.ids[0]).get().to_dict()
+    assert unit['projection_state'] == 'completed'

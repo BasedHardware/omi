@@ -66,7 +66,8 @@ class Bucket:
 
     def list_blobs(self, prefix, **_options):
         drop = lambda name: lambda **_kwargs: self.names.discard(name)
-        return [SimpleNamespace(name=n, delete=drop(n)) for n in sorted(self.names) if n.startswith(prefix)]
+        found = [n for n in sorted(self.names) if n.startswith(prefix)]
+        return [SimpleNamespace(name=n, metadata=self.metadata.get(n), delete=drop(n)) for n in found]
 
     def purge(self, uid, cid, **_options):
         self.names = {n for n in self.names if not n.startswith(f'chunks/{uid}/{cid}/')}

@@ -5581,6 +5581,15 @@ for _entry in (
         base={'uid': UID, 'conversation_id': 'conv-1'},  # No source row: only then does it query the jobs.
     ),
     DriverEntry(
+        'database.conversation_merge_jobs.merge_target',
+        base={'uid': UID, 'conversation_id': 'conv-1'},
+    ),
+    CoveredByEntry(
+        'database.conversation_merge_jobs._merges',
+        ('database.conversation_merge_jobs.merged_away', 'database.conversation_merge_jobs.merge_target'),
+        'The one query of the merge jobs that name a source; both callers read it only for a merged or missing source.',
+    ),
+    DriverEntry(
         'database.raw_live_route_writes.delete_conversation_routes',
         base={'uid': UID, 'cid': 'conv-1'},
     ),

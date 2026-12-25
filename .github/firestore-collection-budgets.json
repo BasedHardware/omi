@@ -676,6 +676,19 @@
       "reviewed": "2026-12-01"
     },
     {
+      "site": "backend/utils/batch_pipeline/upload_originals.py",
+      "expression": "f'{namespace}_{table}'",
+      "collection_pattern": "batch_pipeline_*_*",
+      "owner": "Conversation deletion",
+      "unit": "one upload whose intake row a conversation purge removes",
+      "reads_per_unit_budget": 256,
+      "reads_per_day_budget": 500000,
+      "basis": "planning-bound",
+      "source": "link_before_purge reads the job and the result of each part before the purge removes the row that lists the upload's files. It runs only for a row that lists files, and it stops at the first finished part, so a finished upload costs 2 reads. An unfinished one costs 2 for each part, at most 128 parts. The day assumes 250,000 purged uploads at 2 reads, well above the deletes planned for session_audio_purge_jobs. No recurring scan. Re-measure once it serves.",
+      "retention": "Read-only: it writes and deletes no job or result row.",
+      "reviewed": "2026-12-25"
+    },
+    {
       "site": "backend/database/batch_pipeline_detach.py",
       "expression": "f'{namespace}_{ALLOWANCE_OWNERS}'",
       "collection_pattern": "batch_pipeline_*_allowance_holds",

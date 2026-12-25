@@ -89,13 +89,30 @@ def deletion_metadata(conversation_id: str, row: dict, now: datetime) -> dict:
     return marker
 
 
-def _tombstone_payload(conversation_id: str, row: dict) -> dict:
+def owner_deletion(conversation_id: str, row: dict, now: datetime) -> dict:
+    """The marker of a person's delete. Only such a marker has ``client_session_id``, even when it is None."""
     # Store identity only, never transcript, structured data, or calendar identity.
     external = row.get('external_data') or {}
     return {
-        **deletion_metadata(conversation_id, row, datetime.now(timezone.utc)),
+        **deletion_metadata(conversation_id, row, now),
         'client_session_id': external.get('from_segments_client_session_id'),
     }
+
+
+def deleted_by_owner(uid: str, conversation_id: str) -> bool:
+    """Whether a person deleted this conversation, so its audio must go too, even audio that arrives later.
+
+    Automatic removals leave a marker as well: that of a live session without sound, whose sound the phone may still
+    hold, and that of a conversation merged into another. Their audio stays.
+    """
+    if not is_deleted(uid, conversation_id):
+        return False
+    user = db.collection('users').document(uid)
+    if 'client_session_id' in (user.collection(COLLECTION).document(conversation_id).get().to_dict() or {}):
+        return True
+    # A recording whose last conversation was deleted has an older marker without it. Its row says that audio is owed.
+    row = user.collection('conversations').document(conversation_id).get(field_paths=['v3_audio_erased'])
+    return (row.to_dict() or {}).get('v3_audio_erased') is True
 
 
 @cache_writer('tombstone_negative_cache')
@@ -172,7 +189,7 @@ def accept_deletion(
             if source and source != conversation_id and str(source) not in sources:
                 sources.append(str(source))
         if not tombstone_exists:
-            payload = _tombstone_payload(conversation_id, row)
+            payload = owner_deletion(conversation_id, row, datetime.now(timezone.utc))
             if legal_hold_deferred:
                 payload['legal_hold_deferred'] = True
                 payload['erasure_armed'] = arm_erasure or prior_owed
@@ -320,7 +337,10 @@ def _in_transaction(client: Any, body: Any) -> Any:
 
 
 @cache_writer('tombstone_negative_cache')
-def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = False) -> None:
+def record_deletion(
+    uid: str, conversation_id: str, *, expected_exists: bool = False, merged_into: str | None = None
+) -> None:
+    """``merged_into``: not a person's delete. A merge removes this conversation, and its audio goes there."""
     from database.go_conversation_purge import GO_SESSION_BINDING, arm
     from database.session_audio_purge_jobs import covered_by_delete, schedule
 
@@ -330,6 +350,13 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
     deferred = _DEFERRED_BATCH_PURGES.get()
     deferred = deferred if deferred is not None and deferred[0] == uid else None
     obligations = ()
+
+    def marker(row):
+        now = datetime.now(timezone.utc)
+        if merged_into:
+            return {**deletion_metadata(conversation_id, row, now), 'sync_merged_into': merged_into}
+        return owner_deletion(conversation_id, row, now)
+
     if deferred is not None:
         from database.conversation_batch_purge_jobs import arm_fields, job_ref, post_window_job
 
@@ -356,7 +383,7 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
                 if not snapshot.exists and not fields.get('post_window'):
                     stage_queue_rows(transaction, 'conversation_batch_purge', 'in')
             if not tombstone.exists:
-                transaction.create(tombstone_ref, _tombstone_payload(conversation_id, row))
+                transaction.create(tombstone_ref, marker(row))
             # A retried delete preserves the original tombstone and re-arms both passes.
             arm(transaction, db, uid, conversation_id, row)
             for reference, fields in obligations:
@@ -368,7 +395,7 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
         row = _in_transaction(db, body)
     else:
         row = conversation_ref.get().to_dict() or {}
-        tombstone_payload = _tombstone_payload(conversation_id, row)
+        tombstone_payload = marker(row)
         if row.get(GO_SESSION_BINDING):
             try:
                 batch = db.batch()
