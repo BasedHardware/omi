@@ -797,6 +797,23 @@ case(
 )
 case('rowprep-corrections-anchor-changed', base_row(**CORRECTED), overlay=[fix(0, 'Omi', 'OMI', segment_id='seg-9')])
 case('rowprep-corrections-start-changed', base_row(**CORRECTED), overlay=[fix(0, 'Omi', 'OMI', start=99.0)])
+MOVED = [segment(9, 'Said before.')] + [dict(line, start=line['start'] + 7.0, end=line['end'] + 7.0) for line in SPOKEN]
+case(
+    'rowprep-corrections-line-moved',
+    base_row(has_transcript_corrections=True, transcript_segments=MOVED),
+    overlay=[fix(0, 'Omi', 'OMI'), fix(1, 'Talk to omi later.', 'Talk to Omi later.', kind='transcript')],
+)
+TWINS = [segment(0, 'Omi one.'), segment(1, 'Omi two.', id='seg-0')]
+case(
+    'rowprep-corrections-two-lines-one-id',
+    base_row(has_transcript_corrections=True, transcript_segments=TWINS),
+    overlay=[fix(1, 'Omi', 'OMI', segment_id='seg-0')],
+)
+case(
+    'rowprep-corrections-two-lines-one-id-start-changed',
+    base_row(has_transcript_corrections=True, transcript_segments=TWINS),
+    overlay=[fix(1, 'Omi', 'OMI', segment_id='seg-0', start=99.0)],
+)
 case('rowprep-corrections-index-beyond', base_row(**CORRECTED), overlay=[fix(7, 'Omi', 'OMI')])
 case(
     'rowprep-corrections-input-changed',

@@ -69,8 +69,8 @@ def setup(store, monkeypatch):
                 'id': 'segment-one',
                 'text': 'Qorby plans an invented workshop. Qorbi is the spelling.',
                 'is_user': True,
-                'start': 0,
-                'end': 5,
+                'start': 0.0,
+                'end': 5.0,
             }
         ],
         structured={'title': 'Qorby workshop', 'overview': 'Qorby plans an invented workshop.'},
@@ -323,3 +323,106 @@ def test_manual_edit_keeps_capture_and_restores_projection_invalidations(store, 
     assert seen()['transcript_segments'][0]['text'].startswith('Qorby')
     review_changes.set_undone(UID, change_id, False)
     assert seen()['transcript_segments'][0]['text'] == 'Owner corrected synthetic workshop text.'
+
+
+def entries(store):
+    return review_store.decode_doc(UID, store.rows[('users', UID, 'transcript_corrections', 'one')])['source']
+
+
+def gain_earlier_speech(store, *, seconds=7.3):
+    """What the card builder writes when a finished conversation gains words from before its first line."""
+    row = store.rows[('users', UID, 'conversations', 'one')]
+    kept = conversations.decode_transcript_segments_verified(UID, row['transcript_segments'], True)
+    lines = [{'id': f'earlier-{seconds}', 'start': 0.0, 'end': 2.0, 'text': 'Qorby is here first.'}]
+    lines += [{**line, 'start': line['start'] + seconds, 'end': line['end'] + seconds} for line in kept]
+    row.update(conversations.encode_conversation_for_write(UID, {'transcript_segments': lines}, 'enhanced'))
+
+
+def manual(store, text, line='segment-one'):
+    return conversations.update_conversation_segment_text(UID, 'one', line, text, firestore_client=store)
+
+
+@pytest.mark.parametrize('authority', ['person', 'dream'])
+def test_a_correction_stays_on_its_line_when_the_conversation_gains_earlier_speech(store, monkeypatch, authority):
+    seen, raw = setup(store, monkeypatch)
+    if authority == 'person':
+        assert manual(store, 'Qorbi plans, corrected by hand.') == 'ok'
+    else:
+        tools.apply_edit(UID, correction(), {'conversations/one': seen()}, authority='dream')
+    corrected = seen()['transcript_segments'][0]['text']
+    gain_earlier_speech(store)
+
+    assert [line['text'] for line in seen()['transcript_segments']] == ['Qorby is here first.', corrected]
+
+    review_changes.set_undone(UID, entries(store)[0]['change_id'], True)
+    assert seen()['transcript_segments'][1]['text'].startswith('Qorby plans')
+    review_changes.set_undone(UID, entries(store)[0]['change_id'], False)
+    assert seen()['transcript_segments'][1]['text'] == corrected
+
+
+def test_a_moved_line_can_be_corrected_again_and_undone_in_order(store, monkeypatch):
+    seen, _ = setup(store, monkeypatch)
+    assert manual(store, 'First correction.') == 'ok'
+    gain_earlier_speech(store)
+    assert manual(store, 'Second correction.') == 'ok'
+    assert manual(store, 'The new line, corrected.', line='earlier-7.3') == 'ok'
+    gain_earlier_speech(store, seconds=0.1)
+    texts = [line['text'] for line in seen()['transcript_segments']]
+    assert texts == ['Qorby is here first.', 'The new line, corrected.', 'Second correction.']
+
+    first, second, other = entries(store)
+    assert second['depends_on'] == [first['change_id']] and other['depends_on'] == []
+    for change in (other, second, first):
+        review_changes.set_undone(UID, change['change_id'], True)
+    texts = [line['text'] for line in seen()['transcript_segments']]
+    assert texts[1] == 'Qorby is here first.' and texts[2].startswith('Qorby plans')
+
+
+def test_a_newer_correction_of_a_moved_line_stops_the_undo_of_the_first(store, monkeypatch):
+    seen, _ = setup(store, monkeypatch)
+    tools.apply_edit(UID, correction(), {'conversations/one': seen()}, authority='dream')
+    gain_earlier_speech(store)
+    corrected = seen()
+    tools.apply_edit(
+        UID, correction(before='Qorbi', after='Qorbix'), {'conversations/one': corrected}, authority='dream'
+    )
+    first, second = entries(store)
+    assert (first['segment_index'], second['segment_index']) == (0, 1)
+    with pytest.raises(review_store.ReviewConflict, match='newer'):
+        review_changes.set_undone(UID, first['change_id'], True)
+
+
+def test_undo_of_a_moved_line_still_refuses_other_speech(store, monkeypatch):
+    setup(store, monkeypatch)
+    assert manual(store, 'Corrected by hand.') == 'ok'
+    gain_earlier_speech(store)
+    row = store.rows[('users', UID, 'conversations', 'one')]
+    lines = conversations.decode_transcript_segments_verified(UID, row['transcript_segments'], True)
+    lines[1]['text'] = 'Other speech'
+    row.update(conversations.encode_conversation_for_write(UID, {'transcript_segments': lines}, 'enhanced'))
+    with pytest.raises(review_store.ReviewConflict, match='Original speech changed'):
+        review_changes.set_undone(UID, entries(store)[0]['change_id'], True)
+
+
+@pytest.mark.parametrize('ids', [('twin', 'twin'), (None, None)], ids=['two-lines-one-id', 'lines-without-ids'])
+def test_a_line_its_id_cannot_name_is_found_by_place_and_start(ids):
+    lines = [{'id': sid, 'start': at, 'end': at + 5, 'text': 'Same words'} for sid, at in zip(ids, (0, 5))]
+    entry = {
+        'undone': False,
+        'segment_index': 1,
+        'segment_id': ids[1],
+        'start': 5,
+        'before': 'Same words',
+        'after': 'Corrected',
+        'kind': 'transcript',
+    }
+    assert [line['text'] for line in transcripts.apply_entries(lines, [entry])] == ['Same words', 'Corrected']
+    with pytest.raises(review_store.ReviewConflict, match='anchor changed'):
+        transcripts.apply_entries([{**line, 'start': line['start'] + 1} for line in lines], [entry])
+
+
+def test_the_reprocess_guard_follows_a_moved_line():
+    moved = [{'id': sid, 'start': at, 'end': at + 1, 'text': sid} for at, sid in enumerate(('earlier', 'one', 'two'))]
+    entry = {'segment_index': 0, 'segment_id': 'one', 'undone': False}
+    assert transcripts.preserves_correction_anchors(moved, [{**moved[0], 'text': 'x'}, *moved[1:]], [entry])
+    assert not transcripts.preserves_correction_anchors(moved, [moved[0], {**moved[1], 'text': 'x'}], [entry])

@@ -16,12 +16,44 @@ from models.transcript_segment import legacy_conversation_segment_id
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted, budgeted_document_get
 
 
-def original_fingerprint(uid, raw, indices=None):
+def line_places(segments):
+    """Line id -> index, for ids that only one line has."""
+    places = {}
+    for index, segment in enumerate(segments):
+        for sid in {segment.get('id'), segment.get('segment_id')} - {None, ''}:
+            places[sid] = None if sid in places else index
+    return {sid: index for sid, index in places.items() if index is not None}
+
+
+def line_index(places, correction):
+    """Where the corrected line is now. A finished conversation can gain speech from before that line, and then starts
+    earlier or shows more lines above it. So the line is found by its id; the stored index serves lines without one."""
+    return places.get(correction.get('segment_id'), correction['segment_index'])
+
+
+def same_line(left, right):
+    """Whether two corrections change one line. Their indices differ when the line moved between them."""
+    ids = left.get('segment_id'), right.get('segment_id')
+    return ids[0] == ids[1] if all(ids) else left['segment_index'] == right['segment_index']
+
+
+def original_fingerprint(uid, raw, indices=None, *, corrections=()):
+    """Of the lines at ``indices``, or of the lines of ``corrections`` as they were then, or of the whole transcript."""
     from database.conversations import decode_transcript_segments_verified
 
     segments = decode_transcript_segments_verified(
         uid, raw.get('transcript_segments') or [], bool(raw.get('transcript_segments_compressed'))
     )
+    if corrections:
+        places = line_places(segments)
+        indices = sorted({line_index(places, correction) for correction in corrections})
+        for correction in corrections:
+            index = places.get(correction['segment_id'])
+            if index is not None and segments[index].get('start') != correction['start']:
+                # The conversation starts earlier now, which moved both times of the line by the same amount.
+                moved = segments[index]['start'] - correction['start']
+                end = round(segments[index]['end'] - moved, 6)
+                segments[index] = {**segments[index], 'start': correction['start'], 'end': end}
     if indices is not None:
         if any(index < 0 or index >= len(segments) for index in indices):
             raise review_store.ReviewConflict('Transcript correction anchor unavailable')
@@ -34,8 +66,9 @@ def original_fingerprint(uid, raw, indices=None):
 
 
 def preserves_correction_anchors(original_segments, incoming_segments, corrections):
+    places = line_places(original_segments)
     for correction in corrections:
-        index = correction['segment_index']
+        index = line_index(places, correction)
         if index < 0 or index >= min(len(original_segments), len(incoming_segments)):
             return False
         if any(
@@ -162,10 +195,11 @@ def apply_entries(original_segments, corrections):
     segments = deepcopy(original_segments)
     for segment in segments:
         segment.setdefault('original_text', segment.get('text', ''))
+    places = line_places(segments)
     for correction in corrections:
         if correction['undone']:
             continue
-        index = correction['segment_index']
+        index = line_index(places, correction)
         if index >= len(segments):
             raise review_store.ReviewConflict('Transcript correction anchor unavailable')
         segment = segments[index]
@@ -174,7 +208,7 @@ def apply_entries(original_segments, corrections):
             anchors.add(legacy_conversation_segment_id(correction['conversation_id'], index))
         if correction['segment_id'] and correction['segment_id'] not in anchors:
             raise review_store.ReviewConflict('Transcript correction anchor changed')
-        if segment.get('start') != correction['start']:
+        if correction['segment_id'] not in places and segment.get('start') != correction['start']:
             raise review_store.ReviewConflict('Transcript correction anchor changed')
         if correction['kind'] == 'transcript':
             if segment.get('text', '') != correction['before']:

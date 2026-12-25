@@ -68,7 +68,7 @@ func (s Store) correct(tx *docstore.Tx, e *edit, m row) error {
 func (e *edit) change(i int, v row, entries []row) row {
 	deps := []string{}
 	for _, entry := range entries {
-		if entry["undone"] != true && int(number(entry["segment_index"])) == i {
+		if entry["undone"] != true && entry["segment_id"] == e.SegmentID {
 			deps = append(deps, str(entry["change_id"]))
 		}
 	}

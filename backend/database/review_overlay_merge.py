@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from google.cloud import firestore
 from database.account_deletion_policy import account_deletion_marker_blocks_access
 from database import review_store as store
-from utils.agent_capabilities.transcripts import original_fingerprint, apply_entries
+from utils.agent_capabilities.transcripts import apply_entries, line_index, line_places, original_fingerprint
 
 
 def transfer(
@@ -96,9 +96,10 @@ def transfer(
             if source.get('has_transcript_corrections'):
                 overlay = owner.collection('transcript_corrections').document(source_id).get(transaction=tx).to_dict()
                 rows = store.require_doc(uid, overlay)['source']
+                places = line_places(captured)
                 for row in rows:
                     moved = deepcopy(row)
-                    moved['segment_index'] = positions[moved['segment_index']]
+                    moved['segment_index'] = positions[line_index(places, moved)]
                     anchor = segments[moved['segment_index']]
                     moved.update(
                         segment_id=anchor.get('id'),

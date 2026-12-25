@@ -86,12 +86,13 @@ func applyEntries(stored any, entries []any) (any, error) {
 			segment["original_text"] = textOr(segment)
 		}
 	}
+	places := linePlaces(segments)
 	for _, item := range entries {
 		correction, ok := item.(map[string]any)
 		if !ok {
 			return nil, fmt.Errorf("rowprep: a %T correction: %w", item, errPython)
 		}
-		if err := applyEntry(segments, correction); err != nil {
+		if err := applyEntry(segments, places, correction); err != nil {
 			return nil, err
 		}
 	}
@@ -115,7 +116,7 @@ func required(correction map[string]any, key string) (any, error) {
 	return v, nil
 }
 
-func applyEntry(segments []map[string]any, correction map[string]any) error {
+func applyEntry(segments []map[string]any, places map[string]int, correction map[string]any) error {
 	undone, err := required(correction, "undone")
 	if err != nil || truthy(undone) {
 		return err
@@ -124,7 +125,12 @@ func applyEntry(segments []map[string]any, correction map[string]any) error {
 	if err != nil {
 		return err
 	}
-	segment, err := anchoredSegment(segments, correction, index)
+	sid, _ := correction["segment_id"].(string)
+	place, found := places[sid]
+	if found {
+		index = int64(place)
+	}
+	segment, err := anchoredSegment(segments, correction, index, found)
 	if err != nil {
 		return err
 	}
@@ -161,9 +167,32 @@ func applyEntry(segments []map[string]any, correction map[string]any) error {
 	return nil
 }
 
+// linePlaces is line_places: line id to index, for ids that only one line has.
+func linePlaces(segments []map[string]any) map[string]int {
+	places := map[string]int{}
+	shared := map[string]bool{}
+	for i, segment := range segments {
+		for _, key := range []string{"id", "segment_id"} {
+			id, isText := segment[key].(string)
+			if !isText || id == "" || (key == "segment_id" && segment["id"] == id) {
+				continue
+			}
+			if _, taken := places[id]; taken {
+				shared[id] = true
+			}
+			places[id] = i
+		}
+	}
+	for id := range shared {
+		delete(places, id)
+	}
+	return places
+}
+
 // anchoredSegment finds the segment a correction names and checks its anchors: the index (a
-// negative one counts from the end, as Python's does), the segment id and the start.
-func anchoredSegment(segments []map[string]any, correction map[string]any, index any) (map[string]any, error) {
+// negative one counts from the end, as Python's does), the segment id and, unless that id
+// alone names the line, the start.
+func anchoredSegment(segments []map[string]any, correction map[string]any, index any, byID bool) (map[string]any, error) {
 	beyond, err := compare(index, int64(len(segments)))
 	if err != nil || beyond.ge() {
 		return nil, fmt.Errorf("rowprep: transcript correction anchor unavailable: %w", errPython)
@@ -201,7 +230,7 @@ func anchoredSegment(segments []map[string]any, correction map[string]any, index
 	if err != nil {
 		return nil, err
 	}
-	if !equal(segment["start"], start) {
+	if !byID && !equal(segment["start"], start) {
 		return nil, fmt.Errorf("rowprep: transcript correction anchor changed: %w", errPython)
 	}
 	return segment, nil

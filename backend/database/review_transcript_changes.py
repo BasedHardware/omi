@@ -26,7 +26,7 @@ from utils.review_projection import (
     sync_conversations,
     sync_transcript_chunks,
 )
-from utils.agent_capabilities.transcripts import original_fingerprint, apply_entries
+from utils.agent_capabilities.transcripts import apply_entries, original_fingerprint, same_line
 
 logger = logging.getLogger(__name__)
 
@@ -97,7 +97,7 @@ def record_change(
                     row['change_id']
                     for row in data['source']
                     if not row['undone']
-                    and row['segment_index'] == index
+                    and same_line(row, correction)
                     and (
                         correction['kind'] == 'transcript'
                         or row['kind'] == 'transcript'
@@ -184,7 +184,9 @@ def set_undone(uid, change_id, undone):
         if not current or current.get('deleted') or current.get('is_locked'):
             raise store.ReviewConflict('Transcript no longer available')
         if (
-            original_fingerprint(uid, current, receipt.get('original_anchor_indices'))
+            original_fingerprint(
+                uid, current, corrections=receipt['corrections'] if 'original_anchor_indices' in receipt else ()
+            )
             != receipt['original_fingerprint']
         ):
             raise store.ReviewConflict('Original speech changed after this correction')
@@ -207,7 +209,7 @@ def set_undone(uid, change_id, undone):
                 if (
                     not later['undone']
                     and later['change_id'] != change_id
-                    and later['segment_index'] == row['segment_index']
+                    and same_line(later, row)
                     and (
                         row['kind'] == 'transcript'
                         or change_id in later.get('depends_on', [])

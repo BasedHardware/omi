@@ -14,7 +14,7 @@ from database.legal_holds import DestructiveOperationInProgress
 from models.agent_tools import VerificationBatch
 from models.review import AgentProposalItem
 from tests.unit.test_dream_cleanup_edits import store, records, edit, UID
-from tests.unit.test_agent_transcript_overlay import setup, correction
+from tests.unit.test_agent_transcript_overlay import setup, correction, gain_earlier_speech
 from tests.unit.test_dream_session import session, call, turn
 from utils.agent_capabilities import transcripts, tools
 from utils.agent_capabilities.cleanup_edits import validate_cleanup, require_duplicate_capture
@@ -214,6 +214,24 @@ def test_merge_moves_anchors_and_undo_receipt_to_the_new_capture(store, monkeypa
     review_changes.set_undone(UID, journal['change_id'], True)
     projected = conversations.prepare_conversation_for_read(store.rows[('users', UID, 'conversations', 'merged')], UID)
     assert projected['transcript_segments'][0]['text'].startswith('Qorby')
+
+
+def test_merge_finds_a_corrected_line_that_moved_before_the_merge(store, monkeypatch):
+    from database.review_overlay_merge import transfer
+    from google.cloud import firestore
+
+    seen, _ = setup(store, monkeypatch)
+    tools.apply_edit(UID, correction(), {'conversations/one': seen()}, authority='dream')
+    gain_earlier_speech(store)
+    merged = deepcopy(store.rows[('users', UID, 'conversations', 'one')])
+    merged.update(id='merged', has_transcript_corrections=False)
+    merged.pop('transcript_correction_overlay', None)
+    store.rows[('users', UID, 'conversations', 'merged')] = merged
+    monkeypatch.setattr(firestore, 'transactional', lambda fn: fn)
+    transfer(UID, ['one'], 'merged', firestore_client=store)
+    projected = conversations.prepare_conversation_for_read(store.rows[('users', UID, 'conversations', 'merged')], UID)
+    first, second = (line['text'] for line in projected['transcript_segments'])
+    assert first == 'Qorby is here first.' and second.startswith('Qorbi plans')
 
 
 def test_dynamic_kill_short_cache_and_outage_preserve_an_observed_stop(monkeypatch):

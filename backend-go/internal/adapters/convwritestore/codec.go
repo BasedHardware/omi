@@ -147,11 +147,19 @@ func applyEntries(segments, entries []row) error {
 		segments[i] = maps.Clone(v)
 		segments[i]["original_text"] = v["text"]
 	}
+	places := map[string][]int{}
+	for i, v := range segments {
+		places[str(v["id"])] = append(places[str(v["id"])], i)
+	}
 	for _, entry := range entries {
 		if entry["undone"] == true {
 			continue
 		}
-		i := int(number(entry["segment_index"]))
+		// A finished conversation can gain speech from before the corrected line: find the line by its id.
+		i, byID := int(number(entry["segment_index"])), false
+		if at := places[str(entry["segment_id"])]; str(entry["segment_id"]) != "" && len(at) == 1 {
+			i, byID = at[0], true
+		}
 		if i < 0 || i >= len(segments) {
 			return conflict()
 		}
@@ -160,7 +168,7 @@ func applyEntries(segments, entries []row) error {
 		if id == "" && entry["legacy_anchor"] == true {
 			id = legacy(str(entry["conversation_id"]), i)
 		}
-		if id != entry["segment_id"] || number(v["start"]) != number(entry["start"]) {
+		if id != entry["segment_id"] || (!byID && number(v["start"]) != number(entry["start"])) {
 			return conflict()
 		}
 		if entry["kind"] != "transcript" || entry["before"] != v["text"] {
