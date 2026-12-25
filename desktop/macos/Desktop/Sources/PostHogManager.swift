@@ -78,18 +78,6 @@ class PostHogManager {
 
   // MARK: - User Identification
 
-  /// The SDK ignores `identify` while another person is identified. A session that ends without an
-  /// explicit sign-out leaves that person in place, so the next account's events would keep going to
-  /// them. `reset` also drops the super-properties, which are registered again here.
-  static func identify(_ uid: String, properties: [String: Any], sdk: PostHogSDK) {
-    let current = sdk.getDistinctId()
-    if current != uid, current != sdk.getAnonymousId() {
-      sdk.reset()
-      sdk.register(releaseIdentity)
-    }
-    sdk.identify(uid, userProperties: properties)
-  }
-
   /// Identify the current user after sign-in
   func identify() {
     guard isInitialized else { return }
@@ -133,7 +121,7 @@ class PostHogManager {
       OmiFlagStore.shared.reset()
       flagOwnerID = uid
     }
-    Self.identify(uid, properties: properties, sdk: PostHogSDK.shared)
+    PostHogSDK.shared.identify(uid, userProperties: properties)
     log("PostHog: Identified user \(uid)")
     OmiFlagStore.shared.refresh()
   }
@@ -244,7 +232,7 @@ class PostHogManager {
   func reset() {
     guard isInitialized else { return }
     PostHogSDK.shared.reset()
-    PostHogSDK.shared.register(Self.releaseIdentity)
+    registerReleaseIdentity()
     OmiFlagStore.shared.reset()
     flagOwnerID = nil
     log("PostHog: Reset user")
