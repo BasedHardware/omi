@@ -56,6 +56,37 @@ def test_different_first_name_is_dropped_even_when_surname_matches(name):
     assert clearly_other_owner(name, 'Dana Lee')
 
 
+@pytest.mark.parametrize(
+    'name, profile',
+    [
+        ('Анна', 'Anna Petrova'),
+        ('Anna', 'Анна Петрова'),
+        ('敏', 'Min Guo'),
+        ('हरीश', 'Harish Rao'),
+        ('سمر', 'Samar'),
+        ('敏', '郭敏'),
+        ('湊', '佐藤 湊'),
+        ('佐藤', '佐藤湊'),
+        ('ミナト', '佐藤湊'),
+        ('하람', '김하람'),
+    ],
+)
+def test_owners_task_is_kept_when_their_name_is_written_another_way(monkeypatch, name, profile):
+    monkeypatch.setattr(extraction, 'get_user_full_name', lambda uid: profile)
+    own = {'description': 'Send the contract', 'owner_name': name, 'capture_owner': 'user'}
+    assert extraction.filter_extracted_items(UID, [own]) == [own]
+
+
+@pytest.mark.parametrize(
+    'name, profile',
+    [('Борис', 'Anna Petrova'), ('Борис', 'Анна Петрова'), ('王伟', '郭敏'), ('佐藤健', '佐藤湊'), ('민준', '김하람')],
+)
+def test_somebody_elses_task_is_dropped_in_every_script(monkeypatch, name, profile):
+    monkeypatch.setattr(extraction, 'get_user_full_name', lambda uid: profile)
+    other = {'description': 'Send the contract', 'owner_name': name, 'capture_owner': 'other'}
+    assert extraction.filter_extracted_items(UID, [other]) == []
+
+
 def test_drop_metrics_and_logs_separate_reasons_without_content(monkeypatch, caplog):
     metric = Counter(
         'synthetic_action_item_drop_total', 'Synthetic extraction drops', ['reason'], registry=CollectorRegistry()
