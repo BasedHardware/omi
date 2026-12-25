@@ -295,7 +295,7 @@ def test_an_unreadable_marker_erases_nothing(taught, bucket, delete_row, monkeyp
 @pytest.mark.parametrize('pooled', [False, True])
 @pytest.mark.parametrize('dismissed', [False, True])
 def test_whether_a_sample_was_cut_from_a_conversation(world, pooled, dismissed):  # noqa: F811
-    path = add_person(world, 'second', ('source', 'a.wav'), pooled=pooled, **({'dismissed': True} if dismissed else {}))
+    path = add_person(world, 'second', ('source', 'a.wav'), pooled=pooled, is_dismissed=dismissed)
     assert speech_profile_deletion.has_voice_samples_taught_from(UID, 'source')
     assert not speech_profile_deletion.has_voice_samples_taught_from(UID, 'other')
     del world.store.rows[path]

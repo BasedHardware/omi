@@ -293,6 +293,14 @@ def test_an_app_that_also_deletes_by_itself_says_when_a_person_tapped(plane, cas
     assert _tombstone(plane, 'c1')['erases_voice_samples'] is voices_too
 
 
+@pytest.mark.parametrize('platform, voices_too', [('ios', True), ('windows', False)])
+def test_a_delete_that_meets_a_peer_only_at_the_gate_says_it_too(plane, cascade, monkeypatch, platform, voices_too):
+    monkeypatch.setattr(conversations, '_same_account_delete_running', lambda uid, db_client: False)
+    plane.docs[GATE_PATH] = _gate_doc()
+    _delete_from(cascade, platform)
+    assert cascade.erased == [] and _tombstone(plane, 'c1')['erases_voice_samples'] is voices_too
+
+
 def test_a_later_tap_adds_the_voice_samples_and_nothing_takes_them_back(plane, cascade):
     plane.docs[GATE_PATH] = _gate_doc()
     _delete_from(cascade, 'windows')
