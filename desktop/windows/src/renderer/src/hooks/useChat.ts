@@ -1232,9 +1232,14 @@ export function useChat(): UseChat {
       // this app_id — the persona mechanism). Query param, exactly like Mac threads
       // app_id; omitted when no app is selected so the URL is byte-identical to today.
       const sendAppId = selectedAppIdRef.current
-      const messagesUrl = sendAppId
-        ? `${OMI_BASE}/v2/messages?app_id=${encodeURIComponent(sendAppId)}`
-        : `${OMI_BASE}/v2/messages`
+      // A chosen chat is named too; without it the server files the message under the
+      // default chat. sessionIdRef is null there, so that URL does not change.
+      const sendSessionId = sessionIdRef.current
+      const query = [
+        sendAppId ? `app_id=${encodeURIComponent(sendAppId)}` : '',
+        sendSessionId ? `chat_session_id=${encodeURIComponent(sendSessionId)}` : ''
+      ].filter(Boolean)
+      const messagesUrl = `${OMI_BASE}/v2/messages${query.length ? `?${query.join('&')}` : ''}`
       const doFetch = (): Promise<Response> => {
         const request = fetch(messagesUrl, {
           method: 'POST',

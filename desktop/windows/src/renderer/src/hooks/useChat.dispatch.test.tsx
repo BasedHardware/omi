@@ -175,8 +175,7 @@ describe('useChat — send() dispatch order (pi_mono default)', () => {
     })
   })
 
-  it('an attachment message skips the pi_mono kernel and uses legacy /v2/messages', async () => {
-    planMocks.looksLikeAction.mockReturnValue(false)
+  const attachFile = async (): Promise<void> => {
     const pick: PickedChatFile = {
       name: 'a.txt',
       mimeType: 'text/plain',
@@ -192,6 +191,11 @@ describe('useChat — send() dispatch order (pi_mono default)', () => {
     }
     addAttachments([pick], { upload: async () => uploaded })
     await awaitUploadsSettled()
+  }
+
+  it('an attachment message skips the pi_mono kernel and uses legacy /v2/messages', async () => {
+    planMocks.looksLikeAction.mockReturnValue(false)
+    await attachFile()
 
     const { result } = renderHook(() => useChat())
     await act(async () => {
@@ -211,5 +215,22 @@ describe('useChat — send() dispatch order (pi_mono default)', () => {
     expect(mainChatRecordTurn).toHaveBeenCalledWith(
       expect.objectContaining({ userText: 'describe this', assistantText: 'ok' })
     )
+    // The default chat has no session id to send.
+    expect(fetchUrls[0]).not.toContain('chat_session_id')
+  })
+
+  it('an attachment message sent in a chosen chat names that chat', async () => {
+    await attachFile()
+    const { result } = renderHook(() => useChat())
+    await act(async () => {
+      await flush()
+      result.current.switchThread('chat 1')
+      await flush()
+    })
+    await act(async () => {
+      await result.current.send('describe this')
+      for (let k = 0; k < 20 && fetchUrls.length === 0; k++) await flush()
+    })
+    expect(fetchUrls[0]).toContain('/v2/messages?chat_session_id=chat%201')
   })
 })
