@@ -22,6 +22,13 @@ UID = "uid-memory-graph-read"
 NOW = datetime(2026, 7, 27, 12, 0, tzinfo=timezone.utc)
 
 
+def _active_assertions(uid: str, *, db_client: Any):
+    assertions, _ = kg_db._load_active_memory_graph_assertions(
+        uid, db_client=db_client, scan_limit=kg_db.MAX_KNOWLEDGE_GRAPH_ASSERTIONS
+    )
+    return assertions
+
+
 class _Snapshot:
     def __init__(self, db: "_FakeDb", path: str, *, exists: bool):
         self._db = db
@@ -313,14 +320,14 @@ def test_v2_assertion_remains_readable_when_item_retains_legacy_arguments():
     )
     db = _FakeDb(_docs_for(assertion, _active_item(assertion, arguments={"location": "Seattle"})))
 
-    assert kg_db.get_active_memory_graph_assertions(UID, db_client=db) == [assertion]
+    assert _active_assertions(UID, db_client=db) == [assertion]
 
 
 def test_v1_assertion_still_requires_matching_item_arguments():
     assertion = _assertion()
     db = _FakeDb(_docs_for(assertion, _active_item(assertion, arguments={"location": "Portland"})))
 
-    assert kg_db.get_active_memory_graph_assertions(UID, db_client=db) == []
+    assert _active_assertions(UID, db_client=db) == []
 
 
 @pytest.mark.parametrize(
@@ -338,7 +345,7 @@ def test_loader_excludes_assertions_not_fenced_to_an_active_current_item(item_ov
     assertion = _assertion()
     db = _FakeDb(_docs_for(assertion, _active_item(assertion, **item_override)))
 
-    assert kg_db.get_active_memory_graph_assertions(UID, db_client=db) == []
+    assert _active_assertions(UID, db_client=db) == []
     assert kg_db.get_knowledge_graph(UID, db_client=db) == {
         "nodes": [],
         "edges": [],
@@ -354,7 +361,7 @@ def test_loader_keeps_active_item_when_original_source_is_missing_but_evidence_w
     assertion = _assertion()
     db = _FakeDb(_docs_for(assertion, _active_item(assertion, source_state="missing")))
 
-    assert kg_db.get_active_memory_graph_assertions(UID, db_client=db) == [assertion]
+    assert _active_assertions(UID, db_client=db) == [assertion]
 
 
 def test_tombstoned_canonical_item_fences_legacy_graph_before_projection_prune():
@@ -422,7 +429,7 @@ def test_loader_ignores_malformed_assertion_without_exposing_partial_graph(monke
         }
     )
 
-    assert kg_db.get_active_memory_graph_assertions(UID, db_client=db) == []
+    assert _active_assertions(UID, db_client=db) == []
     expected_fallback = {
         "component": "firestore_read",
         "from_mode": "firestore_document",

@@ -532,20 +532,6 @@ def _load_active_memory_graph_assertions(
     )
 
 
-def get_active_memory_graph_assertions(
-    uid: str,
-    *,
-    db_client: Any = None,
-) -> List[MemoryGraphAssertion]:
-    """Load only assertions fenced to their current active Long-term memory item."""
-    assertions, _ = _load_active_memory_graph_assertions(
-        uid,
-        db_client=db_client,
-        scan_limit=MAX_KNOWLEDGE_GRAPH_ASSERTIONS,
-    )
-    return assertions
-
-
 def _authoritative_legacy_citation_ids(
     uid: str,
     *,

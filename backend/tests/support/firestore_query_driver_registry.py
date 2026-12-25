@@ -2581,16 +2581,12 @@ _add(DriverEntry('database.import_jobs.list_active_import_jobs', neutrals={'limi
 _add(
     CoveredByEntry(
         'database.knowledge_graph._load_active_memory_graph_assertions',
-        covered_by=(
-            'database.knowledge_graph.get_active_memory_graph_assertions',
-            'database.knowledge_graph.get_knowledge_graph',
-        ),
-        reason='assertion loader observed inside both listed consumers',
+        covered_by=('database.knowledge_graph.get_knowledge_graph',),
+        reason='assertion loader observed inside the listed consumer',
     )
 )
 for _fn in (
     'delete_knowledge_graph',
-    'get_active_memory_graph_assertions',
     'get_knowledge_edges',
     'get_knowledge_graph',
     'get_knowledge_nodes',
@@ -2977,11 +2973,6 @@ _add(
         'database.memories.get_non_filtered_memories', base={'uid': UID}, neutrals={'limit': _LIMIT, 'offset': _OFFSET}
     )
 )
-_add(
-    DriverEntry(
-        'database.memories.get_user_public_memories', base={'uid': UID}, neutrals={'limit': _LIMIT, 'offset': _OFFSET}
-    )
-)
 
 
 def _queue_hidden_memory_index_page(client, combo, trial):
@@ -3120,13 +3111,6 @@ _add(
             'revalidate_gate': (False, 'authority check only; no query shape change'),
             'gate_kind': ('explicit_memory_deletion', 'authority identity; no query filter'),
         },
-    )
-)
-_add(
-    DriverEntry(
-        'database.memory_ledger.replay_to',
-        base={'uid': UID},
-        domains={'commit_time': [None, T0], 'valid_time': [None, T0]},
     )
 )
 

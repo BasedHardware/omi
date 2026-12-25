@@ -74,11 +74,6 @@ def embed_query_once(text: str, *, deadline_monotonic: float) -> List[float]:
 R = TypeVar("R")
 
 
-def vector_index_available() -> bool:
-    """True only when an index is configured and the Pinecone Exit switch is on."""
-    return index is not None and pinecone_enabled()
-
-
 def _off_when_pinecone_disabled(
     result: Callable[[], Any], *, account_purge: bool = False
 ) -> Callable[[Callable[..., R]], Callable[..., R]]:
