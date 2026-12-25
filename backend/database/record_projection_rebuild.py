@@ -200,7 +200,8 @@ def apply_projection(
     uid, cid, payload, *, expected_audio_files, firestore_client=None, skip_unchanged=False, cards=False
 ):
     """Deletion intent and projection CAS share the commit. ``too_large`` wrote nothing: the row keeps the list it
-    has, and pieces past it stay stored but unlisted. ``cards`` updates the finished cards in the same commit."""
+    has, and pieces past it stay stored but unlisted. ``cards`` updates the finished cards in the same commit.
+    Without a ``payload`` the saved list stays and only the cards follow it."""
     from database.conversations import AudioFilesChanged, audio_files_revision, retain_aliases
 
     client = firestore_client if firestore_client is not None else get_firestore_client()
@@ -224,13 +225,17 @@ def apply_projection(
             }:
                 return False
             return None  # Migration, generation holds and unknown refusals retain debt without a write.
-        if audio_files_revision(row.get('audio_files') or []) != audio_files_revision(expected_audio_files):
-            raise AudioFilesChanged('audio projection changed')
         current = row.get('audio_files') or []
-        projected = retain_aliases(payload['audio_files'], current)
+        if payload is not None and audio_files_revision(current) != audio_files_revision(expected_audio_files):
+            raise AudioFilesChanged('audio projection changed')
+        projected = current if payload is None else retain_aliases(payload['audio_files'], current)
         if skip_unchanged and projected == current:
             if row.get('record_upload_sessions'):
                 return None
+            if cards and (updates := _card_updates(client, tx, uid, cid, row, current)):
+                for card, patch in updates:
+                    tx.update(card, patch)
+                return True
             # An existing recording marker may owe a wake after a previous
             # write committed and the worker stopped before marking v3 pending.
             return 'wake_pending' if row.get('recording') and not cards else 'unchanged'
@@ -249,3 +254,10 @@ def apply_projection(
         return None if row.get('record_upload_sessions') else True
 
     return run_transactional(client, commit, transient=True)
+
+
+def sync_cards(uid, cid, *, firestore_client=None):
+    """Bring the finished cards up to a list that is already complete. The same fences as a repaired list."""
+    return apply_projection(
+        uid, cid, None, expected_audio_files=None, firestore_client=firestore_client, skip_unchanged=True, cards=True
+    )

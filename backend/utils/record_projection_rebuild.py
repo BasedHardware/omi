@@ -26,7 +26,7 @@ OLD_SHARE = 250  # At least this many of a pass go to markers older than the rec
 CHUNK = 100
 WORKERS = 32
 # One pass may not spend more than this. It is charged before the pass starts, so a killed pod cannot hide spending.
-PASS_READS = 6000
+PASS_READS = 12000
 PASS_LISTINGS = 4000
 LISTINGS_PER_CHECK = 3  # Encoded chunks, raw packs, regional raw packs.
 SETTLE = timedelta(minutes=15)  # Pusher's own retries finish first.
@@ -42,6 +42,7 @@ ROW_FIELDS = [
     'private_cloud_sync_enabled',
     'record_lane_owner',
     'record_upload_sessions',
+    'recording',
     'status',
 ]
 MAINTENANCE_COLLECTION = 'record_projection_maintenance'
@@ -165,9 +166,17 @@ class _Pass:
             return 'marked_off'  # The account has storage on, but this row's own mark refuses a list or playback.
         if row.get('status') == 'in_progress' or row.get('record_upload_sessions'):
             return 'recording'
+        if not jobs.preflight_projection(uid, cid, firestore_client=self.client):
+            return 'held'  # A deletion or a privacy hold forbids even listing. The marker stays for a later pass.
         state = classify(uid, cid)
         self._listed(LISTINGS_PER_CHECK)
         if state == 'complete':
+            if self.apply and row.get('recording'):
+                # An earlier repair may have written the list and stopped before the finished cards got it.
+                synced = jobs.sync_cards(uid, cid, firestore_client=self.client)
+                if synced not in SETTLED:
+                    return synced or 'deferred'
+                state = 'cards_updated' if synced is True else state
             return self._settle(doc, state)
         if state not in ('empty', 'incomplete') or not self.apply:
             return state

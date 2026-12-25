@@ -56,6 +56,20 @@ def stored(monkeypatch):
     return audio
 
 
+@pytest.fixture(autouse=True)
+def held(monkeypatch):
+    """Recordings that the account setting, a deletion or a privacy hold keeps from being listed."""
+    cids = set()
+    monkeypatch.setattr(playback_check.jobs, 'preflight_projection', lambda uid, cid, **_: cid not in cids)
+    return cids
+
+
+def test_a_held_recording_is_not_listed(monkeypatch, held):
+    held.add('c')
+    monkeypatch.setattr(playback_check, 'discover', MagicMock(side_effect=AssertionError('must not list')))
+    assert check([snapshot('c')]) == {}
+
+
 def check(rows, cards=None):
     report = {}
     playback_check.run(client=Client(rows, cards), budget=SweepBudget(60), report=report, now=NOW, seed=1)

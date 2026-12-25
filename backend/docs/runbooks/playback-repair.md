@@ -13,7 +13,7 @@ One transaction writes `audio_files` on the recording, and `recording_pieces` an
 conversations that recording feeds. It writes no other field. It starts no conversation builder pass, so it sends no
 notification, calls no model, and leaves notes, titles, tasks, transcripts and the order of Home as they are.
 
-It never lists audio while cloud audio is off for the account or the recording. It skips deleted and still-open
+Neither job lists audio while cloud audio is off for the account or the recording, or under a privacy hold. The repair skips deleted and still-open
 conversations, and refuses a list that would lose audio the saved one has (`would_shorten`).
 
 ## Order and limits
@@ -44,9 +44,11 @@ The job logs one line per run: `event=record_projection_rebuild` with `mode`, `o
 | --- | --- | --- |
 | `rebuilt` | deleted | The list missed audio and now has it |
 | `complete`, `unchanged` | deleted | Nothing was missing |
+| `cards_updated` | deleted | The list was whole, and a finished conversation now has its audio |
 | `retired_no_objects` | deleted | Finished, with no stored audio |
 | `owner_gone` | deleted | The conversation has been gone for over a day |
 | `recording`, `gone_recently`, `sync_off` | kept | Not listed; looked at again tomorrow |
+| `held` | kept | A deletion under way or a privacy hold forbids listing |
 | `marked_off` | kept | Cloud audio is on for the account but off on this row. The job never changes that mark |
 | `would_shorten`, `deferred`, `raw_invalid`, `error` | kept | Not proven safe to repair |
 

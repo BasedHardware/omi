@@ -9,6 +9,7 @@ import random
 from google.cloud.firestore_v1.base_query import FieldFilter
 from prometheus_client import Gauge
 
+from database import record_projection_rebuild as jobs
 from utils.batch_pipeline.record_projection_rebuild import discover, missing_seconds
 
 logger = logging.getLogger(__name__)
@@ -84,6 +85,8 @@ def _check(client, snapshot, budget):
     uid, cid = snapshot.reference.parent.parent.id, snapshot.id
     try:
         budget.check()
+        if not jobs.preflight_projection(uid, cid, firestore_client=client):
+            return None  # Storage is off for the account, or a deletion or a privacy hold forbids listing.
         discovery = discover(uid, cid)
         if discovery is None or not discovery[3]:
             return None

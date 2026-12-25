@@ -136,7 +136,8 @@ class Store:
 @pytest.fixture
 def store(monkeypatch):
     client = Store()
-    client.states, client.repaired, client.retired = {}, [], []
+    client.states, client.repaired, client.retired, client.held = {}, [], [], set()
+    monkeypatch.setattr(jobs, 'preflight_projection', lambda uid, cid, **_: cid not in client.held)
     monkeypatch.setattr(consumer, 'classify', lambda uid, cid: client.states.get(cid, 'complete'))
     monkeypatch.setattr(consumer, 'rebuild', lambda uid, cid, repair: client.repaired.append(cid) or True)
     monkeypatch.setattr(jobs, 'retire_stale', lambda uid, cid, **_: client.retired.append(cid) or 'retired_no_objects')
@@ -174,6 +175,34 @@ def test_marker_stays_and_audio_is_not_listed(store, monkeypatch, row, dispositi
     monkeypatch.setattr(consumer, 'classify', MagicMock(side_effect=AssertionError('must not list')))
     assert run(store)['dispositions'] == {disposition: 1}
     assert store.deleted == []
+
+
+@pytest.mark.parametrize('mode', ['apply', 'count'])
+def test_a_privacy_hold_or_a_deletion_under_way_is_never_listed(store, monkeypatch, mode):
+    store.add('c')
+    store.held.add('c')
+    monkeypatch.setattr(consumer, 'classify', MagicMock(side_effect=AssertionError('must not list')))
+    assert run(store, mode=mode)['dispositions'] == {'held': 1}
+    assert store.deleted == []
+
+
+@pytest.mark.parametrize(
+    'synced,disposition,deleted',
+    [
+        (True, 'cards_updated', ['c']),
+        ('unchanged', 'complete', ['c']),
+        (False, 'complete', ['c']),
+        (None, 'deferred', []),
+    ],
+)
+def test_a_complete_list_still_reaches_its_finished_cards(store, monkeypatch, synced, disposition, deleted):
+    store.add('c', row={'recording': True})
+    sync = MagicMock(return_value=synced)
+    monkeypatch.setattr(jobs, 'sync_cards', sync)
+    assert run(store, mode='count')['dispositions'] == {'complete': 1}
+    sync.assert_not_called()
+    assert run(store)['dispositions'] == {disposition: 1}
+    assert store.deleted == deleted and store.repaired == []
 
 
 def test_account_with_sync_off_is_never_listed(store, monkeypatch):
@@ -479,6 +508,16 @@ def test_repair_writes_the_list_and_the_two_audio_fields_of_its_cards_only(recor
         assert {k: v for k, v in now.items() if k not in ('recording_pieces', 'audio_files')} == {
             k: v for k, v in old.items() if k not in ('recording_pieces', 'audio_files')
         }
+
+
+def test_a_card_that_missed_an_earlier_repair_gets_its_audio_without_a_new_list(recordings):
+    listed = [audio('one', 0, 100), audio('two', 110, 100)]
+    recordings.rows[RECORDING]['audio_files'] = listed
+    assert jobs.sync_cards('u', 'rec', firestore_client=recordings) is True
+    assert [path for path, _ in recordings.transactions[-1].updates] == [card_path('b')]
+    assert recordings.rows[card_path('b')]['recording_pieces'][0]['audio_file_id'] == 'two'
+    assert jobs.sync_cards('u', 'rec', firestore_client=recordings) == 'unchanged'
+    assert recordings.rows[RECORDING]['audio_files'] == listed
 
 
 def test_a_regrouped_file_moves_the_card_to_its_new_id(recordings):
