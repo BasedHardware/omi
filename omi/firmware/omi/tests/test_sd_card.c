@@ -908,6 +908,79 @@ static void test_ring_full_overwrite(void)
     printf("ring_full ok\n");
 }
 
+/* Three batches with the middle one unreadable on the card. */
+static void ring_with_bad_batch(void)
+{
+    disk_reset();
+    ram_reset();
+    bad_batch_base = UINT64_MAX;
+    CHECK(sd_mount() == 0);
+    for (uint8_t batch = 1; batch <= 3; batch++) {
+        push_records(RAW_PACKETS_PER_BATCH, batch, 0, 0);
+        CHECK(flush_current_batch(false) == 0);
+    }
+    cached_read_batch_valid = false;
+    fake_disk[batch_sector_of(RAW_PACKETS_PER_BATCH)][0] ^= 0xFF;
+}
+
+static void test_bad_batch_does_not_hold_later_audio(void)
+{
+    static uint8_t buf[2 * RAW_PACKETS_PER_BATCH * RAW_AUDIO_PACKET_BYTES];
+    uint32_t bytes = 0, packets = 0;
+    ring_with_bad_batch();
+
+    /* A read that runs into the bad batch still delivers what lies before it. */
+    CHECK(read_packets_internal(1, buf, sizeof(buf), &bytes, &packets) == 0);
+    CHECK(packets == RAW_PACKETS_PER_BATCH - 1 && buf[4] == 1);
+
+    /* Records before it are not confirmed yet, so nothing is given up. */
+    for (int i = 0; i < 20; i++) {
+        CHECK(read_packets_internal(RAW_PACKETS_PER_BATCH, buf, sizeof(buf), &bytes, &packets) == -EBADMSG);
+    }
+    CHECK(ring_state.read_seq == 0 && ring_state.dropped_packets == 0);
+
+    CHECK(advance_read_seq_internal(RAW_PACKETS_PER_BATCH, 0, false) == 0);
+    for (uint32_t i = 1; i < RAW_BAD_BATCH_READS; i++) {
+        CHECK(read_packets_internal(ring_state.read_seq, buf, sizeof(buf), &bytes, &packets) == -EBADMSG);
+        CHECK(ring_state.read_seq == RAW_PACKETS_PER_BATCH);
+    }
+    CHECK(read_packets_internal(ring_state.read_seq, buf, sizeof(buf), &bytes, &packets) == -ERANGE);
+    CHECK(ring_state.read_seq == 2 * RAW_PACKETS_PER_BATCH);
+    CHECK(ring_state.dropped_packets == RAW_PACKETS_PER_BATCH);
+    CHECK(read_packets_internal(ring_state.read_seq, buf, sizeof(buf), &bytes, &packets) == 0);
+    CHECK(packets == RAW_PACKETS_PER_BATCH && buf[4] == 3);
+    printf("bad_batch ok\n");
+}
+
+static void test_transient_read_errors_drop_nothing(void)
+{
+    static uint8_t buf[RAW_AUDIO_PACKET_BYTES];
+    uint32_t bytes = 0, packets = 0;
+    ring_with_bad_batch();
+    CHECK(advance_read_seq_internal(RAW_PACKETS_PER_BATCH, 0, false) == 0);
+
+    /* A good read in between starts the count again. */
+    for (int round = 0; round < 3; round++) {
+        fake_disk[batch_sector_of(RAW_PACKETS_PER_BATCH)][0] ^= 0xFF;
+        cached_read_batch_valid = false;
+        CHECK(read_packets_internal(RAW_PACKETS_PER_BATCH, buf, sizeof(buf), &bytes, &packets) == 0 && buf[4] == 2);
+        cached_read_batch_valid = false;
+        fake_disk[batch_sector_of(RAW_PACKETS_PER_BATCH)][0] ^= 0xFF;
+        for (uint32_t i = 1; i < RAW_BAD_BATCH_READS; i++) {
+            CHECK(read_packets_internal(RAW_PACKETS_PER_BATCH, buf, sizeof(buf), &bytes, &packets) == -EBADMSG);
+        }
+    }
+
+    /* The card is down: reads and writes both fail. */
+    z_read_fail_batch_calls = 100;
+    z_meta_write_fail_remaining = 100;
+    for (int i = 0; i < 20; i++) {
+        CHECK(read_packets_internal(RAW_PACKETS_PER_BATCH, buf, sizeof(buf), &bytes, &packets) == -EIO);
+    }
+    CHECK(ring_state.read_seq == RAW_PACKETS_PER_BATCH && ring_state.dropped_packets == 0);
+    printf("transient_read ok\n");
+}
+
 static uint32_t read_timestamp(uint64_t seq)
 {
     uint8_t buf[RAW_AUDIO_PACKET_BYTES];
@@ -1428,6 +1501,8 @@ int main(void)
     test_full_dirty_batch_retained();
     test_poweroff_drain_retention();
     test_ring_full_overwrite();
+    test_bad_batch_does_not_hold_later_audio();
+    test_transient_read_errors_drop_nothing();
     test_restored_clock_is_not_recorded_as_time();
     test_two_reboots_before_first_connection();
     test_mixed_factory_unconfirmed_and_confirmed();

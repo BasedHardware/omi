@@ -1152,6 +1152,40 @@ static void date_records_for_read(uint8_t *records, uint64_t seq, uint32_t count
     }
 }
 
+/* Failed reads in a row of the batch that holds read_seq before it is given up. */
+#define RAW_BAD_BATCH_READS 5U
+static uint64_t bad_batch_base = UINT64_MAX;
+static uint32_t bad_batch_reads;
+
+/* The phone reads in order, so a batch that never reads back would hold every
+ * later recording on the card. Drop it like an overwritten one. If the card
+ * itself is down the commit fails and nothing is dropped. */
+static int give_up_bad_batch(uint64_t batch_base, int err)
+{
+    const uint64_t batch_end = MIN(batch_base + RAW_PACKETS_PER_BATCH, ring_state.write_seq);
+
+    if (ring_state.read_seq < batch_base || ring_state.read_seq >= batch_end) {
+        return err;
+    }
+    if (bad_batch_base != batch_base) {
+        bad_batch_base = batch_base;
+        bad_batch_reads = 0U;
+    }
+    if (++bad_batch_reads < RAW_BAD_BATCH_READS) {
+        return err;
+    }
+
+    sd_ring_info_t next = ring_state;
+    next.dropped_packets += batch_end - ring_state.read_seq;
+    next.read_seq = batch_end;
+    if (commit_ring_state(&next, ring_data_id, false) < 0) {
+        return err;
+    }
+    LOG_ERR("gave up unreadable batch %llu: %d", (unsigned long long) batch_base, err);
+    bad_batch_base = UINT64_MAX;
+    return -ERANGE;
+}
+
 static int read_packets_internal_guarded(uint64_t start_seq,
                                          uint8_t *out_buf,
                                          uint32_t max_bytes,
@@ -1209,16 +1243,22 @@ static int read_packets_internal_guarded(uint64_t start_seq,
         uint64_t batch_base = (seq / RAW_PACKETS_PER_BATCH) * RAW_PACKETS_PER_BATCH;
         if (batch_base != loaded_batch_base) {
             int ret = load_batch_for_seq(seq, batch_read_buffer, &loaded_header);
+            if (ret == 0 && seq - loaded_header.start_seq >= loaded_header.packet_count) {
+                ret = -EIO;
+            }
             if (ret < 0) {
-                return ret;
+                if (copied_packets > 0U) {
+                    break; /* Deliver what was read; the next read meets the bad batch first. */
+                }
+                return ret == -EIO || ret == -EBADMSG ? give_up_bad_batch(batch_base, ret) : ret;
+            }
+            if (batch_base == bad_batch_base) {
+                bad_batch_base = UINT64_MAX;
             }
             loaded_batch_base = batch_base;
         }
 
         uint32_t packet_offset = (uint32_t) (seq - loaded_header.start_seq);
-        if (packet_offset >= loaded_header.packet_count) {
-            return -EIO;
-        }
 
         uint32_t remaining_in_batch = loaded_header.packet_count - packet_offset;
         uint32_t copy_packets = MIN(max_packets - copied_packets, remaining_in_batch);
