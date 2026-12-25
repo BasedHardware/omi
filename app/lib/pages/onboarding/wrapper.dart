@@ -504,9 +504,16 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
           : both
               ? _showSecondPaywall
               : null;
+      final connectFirst = _connectFirst(uid);
+      // Who was shown which order, while both are given out; a relaunch in the middle is not a new run.
+      if (!resumesPastConnect && !PocketOnboardingFlow.resumes(uid) && RetentionKnob.onboardingConnectFirst.value > 0) {
+        const TypedEvents().emit(OnboardingOrderShown(
+          order: connectFirst ? OnboardingOrderShownOrder.connectFirst : OnboardingOrderShownOrder.previous,
+        ));
+      }
       await routeToPage(
         context,
-        _connectFirst(uid)
+        connectFirst
             ? DeviceGateFlow(
                 onComplete: onComplete,
                 onUseDifferentAccount: _useDifferentAccount,
@@ -526,7 +533,7 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
   /// the paywall.
   bool _connectFirst(String uid) =>
       DeviceGateFlow.resumesPastConnect(uid) ||
-      !PocketOnboardingFlow.resumes(uid) && RetentionKnob.onboardingConnectFirst.value == 1;
+      !PocketOnboardingFlow.resumes(uid) && RetentionTuning.picks(RetentionKnob.onboardingConnectFirst);
 
   /// "Use a Different Account" on the consent and connect steps: sign out and start again from the
   /// beginning.

@@ -21,6 +21,7 @@ WHERE app_namespace = :app_namespace AND build_number = :build_number
     'Device Connect Failure Shown',
     'Device Pairing Settings Opened',
     'Onboarding Waiting Room',
-    'Onboarding About You Answered'
+    'Onboarding About You Answered',
+    'Onboarding Order Shown'
   )
 GROUP BY event ORDER BY event;

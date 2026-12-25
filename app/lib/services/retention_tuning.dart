@@ -48,9 +48,12 @@ enum RetentionKnob {
   /// Days behind the store version before the update toast replaces the quiet marker.
   updateToastAfterDays('update_toast_after_days', 2, min: 1, max: 30),
 
-  /// 1: onboarding starts with connecting an Omi, and nobody new goes past that step without one
-  /// (DeviceGateFlow). 0: today's order, with "Not Now" on Connect. A run ends in the order it began in.
-  onboardingConnectFirst('onboarding_connect_first', 0, min: 0, max: 1),
+  /// Percent of accounts whose onboarding starts with connecting an Omi, and where nobody new goes past
+  /// that step without one (DeviceGateFlow). The rest get today's order, with "Not Now" on Connect. Ask
+  /// [RetentionTuning.picks]: the same accounts stay in as the number grows. A share here, not the rule's
+  /// rollout, because the rule also carries values meant for everyone. 0 switches it off; a run past
+  /// Connect ends in the order it began in.
+  onboardingConnectFirst('onboarding_connect_first', 0, min: 0, max: 100),
 
   /// 1: the omi.me look outside onboarding, in light mode: its page colour, raised pill buttons and the
   /// colour wash behind Home. 0: today's look. Followed while the app runs, like the appearance setting.
@@ -80,7 +83,7 @@ enum RetentionList {
 
   /// Onboarding steps that are not shown. Sign-in, the data notice, the name, every permission,
   /// the language and pairing cannot be listed.
-  onboardingSkip('onboarding_skip', ['first_memory', 'device_tutorial', 'found_omi', 'ai_tools']);
+  onboardingSkip('onboarding_skip', ['first_memory', 'device_tutorial', 'about', 'found_omi', 'ai_tools']);
 
   const RetentionList(this.wireName, this.allowed);
 
@@ -134,6 +137,17 @@ abstract final class RetentionTuning {
   /// the first flag read lands. Holds a one-way account digest and the payload only.
   static const cacheKey = 'retention_tuning_payload';
   static const maxPayloadChars = 2048;
+
+  /// Whether the signed-in account is in the share that a percent [knob] names. A permanent place per
+  /// account and knob, so raising the number only adds accounts.
+  static bool picks(RetentionKnob knob) {
+    final share = knob.value;
+    if (share <= 0) return false;
+    final uid = SharedPreferencesUtil().uid;
+    if (uid.isEmpty) return false;
+    final digest = sha256.convert(utf8.encode('${knob.wireName}:$uid')).bytes;
+    return ((digest[0] << 16) + (digest[1] << 8) + digest[2]) % 100 < share;
+  }
 
   /// The accepted values in [payload]; knobs it leaves out, or sets wrongly, are absent.
   /// No payload at all is the normal case and is not a fault. Unknown keys are ignored: a newer

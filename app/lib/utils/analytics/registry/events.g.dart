@@ -5115,6 +5115,22 @@ final class OnboardingAboutYouAnswered extends RegisteredEvent {
   Map<String, Object> get properties => {"work": work.wireName, "meetings": meetings, "memory": memory, "tasks": tasks, "studying": studying};
 }
 
+enum OnboardingOrderShownOrder {
+  connectFirst("connect_first"),
+  previous("previous");
+  const OnboardingOrderShownOrder(this.wireName);
+  final String wireName;
+}
+
+final class OnboardingOrderShown extends RegisteredEvent {
+  const OnboardingOrderShown({required this.order});
+  final OnboardingOrderShownOrder order;
+  @override
+  String get wireName => "Onboarding Order Shown";
+  @override
+  Map<String, Object> get properties => {"order": order.wireName};
+}
+
 final class HomeAgentCardShown extends RegisteredEvent {
   const HomeAgentCardShown();
   @override

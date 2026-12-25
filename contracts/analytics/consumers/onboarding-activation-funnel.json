@@ -19,7 +19,8 @@
     "deviceConnectFailureShown",
     "devicePairingSettingsOpened",
     "onboardingWaitingRoom",
-    "onboardingAboutYouAnswered"
+    "onboardingAboutYouAnswered",
+    "onboardingOrderShown"
   ],
   "namespace_property": "$app_namespace",
   "dimensions": [

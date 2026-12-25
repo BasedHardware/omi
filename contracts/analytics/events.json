@@ -8018,6 +8018,28 @@
       "correlation": null
     },
     {
+      "id": "onboardingOrderShown",
+      "wire_name": "Onboarding Order Shown",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "order": {
+          "type": "enum",
+          "wire_name": "order",
+          "values": [
+            "connect_first",
+            "previous"
+          ]
+        }
+      },
+      "consumers": [
+        "onboarding-activation-funnel"
+      ],
+      "correlation": null
+    },
+    {
       "id": "homeAgentCardShown",
       "wire_name": "Home Agent Card Shown",
       "status": "active",

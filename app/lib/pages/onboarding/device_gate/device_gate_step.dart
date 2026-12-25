@@ -151,7 +151,9 @@ class _DeviceGateStepState extends State<DeviceGateStep> with WidgetsBindingObse
   }
 
   bool get _mayLeave =>
-      widget.mayLeave || _standing == DeviceGateStanding.customer || RetentionKnob.onboardingConnectFirst.value == 0;
+      widget.mayLeave ||
+      _standing == DeviceGateStanding.customer ||
+      !RetentionTuning.picks(RetentionKnob.onboardingConnectFirst);
 
   /// The pendant already connected, or a saved one reconnecting on its own while the step is open,
   /// completes pairing once; under a page opened from the step, when the reader is back. A
