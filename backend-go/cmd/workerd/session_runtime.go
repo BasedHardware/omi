@@ -116,7 +116,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	writer := batchconv.SessionWriter{Docs: docs, CheckJournal: sessionstore.CheckJournal, Codec: codec, Clock: clock.System{},
 		ObserveAmbientText: ambientText.Observe,
 		Count:              func(path, op string, n int) { ops.WithLabelValues(path, op).Add(float64(n)) },
-		PartsEnabled:       s.parts,
+		PartsEnabled:       s.parts.admits,
 	}
 	privacy.DiscardProvisional = writer.ProvisionalCleanup(q)
 	vendors := sessionVendors(s, registry, &gpu, sampler, logger, store)
@@ -253,6 +253,7 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 	store.DisableAmbientIdleOnly = cfg.session.disableAmbientIdleOnly
 	store.SecondTranscriber = cfg.session.secondTranscriber
 	store.KeepStagedAudio = cfg.session.keepStagedAudio
+	cfg.session.parts.log(logger)
 	if stall := cfg.postFenceStall; stall > 0 {
 		store.AfterFence = func(ctx context.Context, handle string) {
 			slog.Warn("go_batch_fault_post_fence_stall", "handle", handle, "stall", stall)

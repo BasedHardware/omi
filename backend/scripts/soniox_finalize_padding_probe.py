@@ -18,7 +18,7 @@ Usage, with a NON-customer Soniox key in SONIOX_API_KEY (never print it) and
 a mono s16le 16 kHz WAV of speech, for example made with macOS `say`:
 
     say -o clip.wav --data-format=LEI16@16000 "The quick brown fox jumps over the lazy dog."
-    uv run --with websockets python3 scripts/soniox_finalize_padding_probe.py \\
+    PYTHONPATH=. .venv/bin/python scripts/soniox_finalize_padding_probe.py \\
         --clip clip.wav --model stt-rt-v5 --model stt-rt-v6 --out result.json
 
 It prints one summary line per model. The exit status is 0 when every
@@ -36,6 +36,8 @@ import time
 import wave
 
 import websockets
+
+from utils.stt.soniox import connect_soniox
 
 URL = 'wss://stt-rt.soniox.com/transcribe-websocket'
 RATE = 16000
@@ -143,11 +145,10 @@ class Session:
 
 
 async def open_session(model: str, key: str) -> tuple[Session, asyncio.Task]:
-    ws = await websockets.connect(URL, max_size=None)
+    ws = await connect_soniox(URL, key, max_size=None)
     await ws.send(
         json.dumps(
             {
-                'api_key': key,
                 'model': model,
                 'audio_format': 'pcm_s16le',
                 'sample_rate': RATE,

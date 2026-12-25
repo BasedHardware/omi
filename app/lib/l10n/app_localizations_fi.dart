@@ -13277,10 +13277,13 @@ class AppLocalizationsFi extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Tallenna puhelusi Omilla';
+
+  @override
   String get paywallTrialHeadline => 'Näin ilmainen kokeilujaksosi toimii.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Rajoittamattomat yhteenvedot, tallessa ikuisesti';
+  String get paywallTrialSlideSummariesTitle => 'Rajoittamattomat yhteenvedot, aina avoinna Prossa';
 
   @override
   String get paywallTrialSlideSummariesBody =>

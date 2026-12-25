@@ -13342,10 +13342,13 @@ class AppLocalizationsIt extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Registra le tue telefonate con Omi';
+
+  @override
   String get paywallTrialHeadline => 'Ecco come funziona la tua prova gratuita.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Riepiloghi Unlimited, conservati per sempre';
+  String get paywallTrialSlideSummariesTitle => 'Riepiloghi Unlimited, sempre aperti con Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>

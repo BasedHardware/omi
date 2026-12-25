@@ -13300,10 +13300,13 @@ class AppLocalizationsSl extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Snemajte svoje telefonske klice z Omi';
+
+  @override
   String get paywallTrialHeadline => 'Tako deluje vaša brezplačna preizkusna doba.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Neomejeni povzetki, shranjeni za vedno';
+  String get paywallTrialSlideSummariesTitle => 'Neomejeni povzetki, vedno odprti s Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>

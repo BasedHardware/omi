@@ -13324,10 +13324,13 @@ class AppLocalizationsHu extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Rögzítse telefonhívásait az Omival';
+
+  @override
   String get paywallTrialHeadline => 'Így működik az ingyenes próbaidőszakod.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Unlimited összefoglalók, örökre megőrizve';
+  String get paywallTrialSlideSummariesTitle => 'Unlimited összefoglalók, Pro-val mindig elérhetők';
 
   @override
   String get paywallTrialSlideSummariesBody =>

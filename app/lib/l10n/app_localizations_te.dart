@@ -13325,10 +13325,13 @@ class AppLocalizationsTe extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Omi తో మీ ఫోన్ కాల్‌లను రికార్డ్ చేయండి';
+
+  @override
   String get paywallTrialHeadline => 'మీ ఉచిత ట్రయల్ ఎలా పనిచేస్తుందో ఇక్కడ ఉంది.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Unlimited సారాంశాలు, శాశ్వతంగా భద్రపరచబడతాయి';
+  String get paywallTrialSlideSummariesTitle => 'Unlimited సారాంశాలు, Pro లో ఎల్లప్పుడూ తెరిచి ఉంటాయి';
 
   @override
   String get paywallTrialSlideSummariesBody =>

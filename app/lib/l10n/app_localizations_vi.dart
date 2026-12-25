@@ -13270,10 +13270,13 @@ class AppLocalizationsVi extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Ghi âm cuộc gọi điện thoại của bạn với Omi';
+
+  @override
   String get paywallTrialHeadline => 'Đây là cách dùng thử miễn phí của bạn hoạt động.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Tóm tắt Unlimited, lưu trữ vĩnh viễn';
+  String get paywallTrialSlideSummariesTitle => 'Tóm tắt Unlimited, luôn mở với Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>

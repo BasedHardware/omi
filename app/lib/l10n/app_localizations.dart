@@ -23727,6 +23727,12 @@ abstract class AppLocalizations {
   /// **'Omi Pro'**
   String get paywallTrialBrand;
 
+  /// Headline of the trial paywall opened from the phone-call screens. Free accounts have no calls, so it never says 'keep recording'.
+  ///
+  /// In en, this message translates to:
+  /// **'Record your phone calls with Omi'**
+  String get paywallPhoneCallsHeadline;
+
   /// Paywall headline
   ///
   /// In en, this message translates to:
@@ -23736,7 +23742,7 @@ abstract class AppLocalizations {
   /// Paywall carousel caption
   ///
   /// In en, this message translates to:
-  /// **'Unlimited summaries, kept forever'**
+  /// **'Unlimited summaries, always open on Pro'**
   String get paywallTrialSlideSummariesTitle;
 
   /// Paywall carousel card body
