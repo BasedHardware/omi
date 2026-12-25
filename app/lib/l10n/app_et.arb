@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "Mida soovid meeles pidada?",
     "category": "Kategooria",
     "public": "Avalik",
+    "transcriptEditLimitReached": "Selle transkriptsiooni muudatuste piirarv on täis. Sinu muudatust ei salvestatud.",
     "failedToSaveCheckConnection": "Salvestamine ebaõnnestus. Kontrolli ühendust.",
     "createMemory": "Loo mälestus",
     "deleteMemoryConfirmation": "Kas kustutada see mälestus? Seda ei saa tagasi võtta.",
