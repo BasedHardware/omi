@@ -55,7 +55,7 @@ still leave `gp-27` Slice 3 needing the pepper and the writer fence (§5).
 | 2 | deletion gate (`:361`) | `gate` (`admit.go:79-95`) |
 | 3 | G1 cutover (`:362`) | not reached: with the switch on, `apid` does not start (§3) |
 | 4 | G2 plane (`:363`) | not reached: with the switch on, `apid` does not start (§3) |
-| 5 | registration writes (`:374-397`) | not a fence: `pilot` unit (`docs/ports/pilot/DESIGN.md:21`) |
+| 5 | registration writes (`:374-397`) | not a fence: `telemetrystore.ClientActivity` |
 | 6 | G3 in the dependency (`:401`) | **`authfences.BYOK` Admit** (new step: fences, in `Config.Fences` order) |
 | 7 | locked-content recovery, cohorts (`:404-407`) | not a fence |
 | 8 | rate limit (`with_rate_limit` wraps the uid dependency, `:838-847`) | `limit` (`admit.go:97-126`) |

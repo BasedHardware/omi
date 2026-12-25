@@ -155,8 +155,6 @@
 {"method": "POST", "path": "/v1/phone/numbers/verify/check", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v1/phone/token", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v1/phone/twiml", "python": "served", "records": null}
-{"method": "GET", "path": "/v3/memories", "python": "served", "records": "get_current_user_uid"}
-{"method": "POST", "path": "/v3/memories", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/entities", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/review/changes", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/review/open-loops", "python": "served", "records": "get_current_user_uid"}

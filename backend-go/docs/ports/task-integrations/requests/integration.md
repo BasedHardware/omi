@@ -12,6 +12,6 @@ To: `gp-00-captain`. From: `gp-38-tasks-ecosystem`. Status: open.
    - Route 11 drops the dead default re-read.
    - Legacy `str(dict)` OAuth state is no longer parsed.
    - An `app_key` containing `/`, or equal to `.` or `..`, returns 400 from `docstore.Doc`; Python fails with a 500.
-6. **Device binding.** Routes 3, 7 and 8 need `resolve_client_device_from_request` (`backend/routers/task_recommendations.py:104-124`). `internal/api/pilot/device.go` and `internal/api/usernotifications` each parse the headers. Name one shared resolver this unit may take through `cmd` wiring.
+6. **Device binding.** Routes 3, 7 and 8 need `resolve_client_device_from_request` (`backend/routers/task_recommendations.py:104-124`). `internal/adapters/telemetrystore/device.go` and `internal/api/usernotifications` each parse the headers. Name one shared resolver this unit may take through `cmd` wiring.
 7. **Parity corpus.** Slice 2 cases need a provider fake (Todoist, Asana, Google Tasks, ClickUp, and the token endpoints) in the harness. The recorder must redact `access_token`, `refresh_token`, `code`, `client_secret` and `state` from requests and responses.
 8. **Python-owner question.** In `backend/templates/oauth_callback.html:74`, `redirect_url` is HTML-escaped inside a JS string, so the deep link the script navigates to for asana and clickup contains `&amp;requires_setup=true`. Go reproduces Python's bytes. Should Python change, and with it the Go contract?
