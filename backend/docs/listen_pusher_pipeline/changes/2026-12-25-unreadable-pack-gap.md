@@ -41,10 +41,12 @@ transaction refused (`recording_gone`, `privacy_refused`, `byok_refused`, `alrea
 themselves. They are returned in bounded batches, by a list, through the private `POST /v2/batch-pipeline/requeue-record`.
 Nothing of them was ever admitted, so nothing is billed twice. A returned recording waits its two hours like any other.
 
-Switches: `RECORD_AUDIO_PARTIAL_ENABLED=false` brings the whole refusal back. There is no new switch. Off, a recording
-that already continues as a partial one waits, and one older than a day goes to `dead`. Switching on again does not
-bring it back. The same happens after a rollback to the code before this change. Its audio stays, and it can be
-returned like any other dead recording.
+Switches: `RECORD_AUDIO_PARTIAL_ENABLED=false` brings the whole refusal back. There is no new switch. Off, partial
+recordings whose 14-day limit (`record_dead_letter_deadline_at`) has passed, which is most of them, are refused at the
+next pass. The limit is set while a recording still waits to become partial, and becoming partial does not clear it.
+The others wait until their limit. A recording that still waits its two hours is refused once it is over a day old.
+Switching on again does not bring refused ones back; `requeue-record` by a list saved before does. The same happens
+after a rollback to the code before this change. Their audio stays.
 
 `omi_batch_record_raw_gap_attempts_total{outcome}` counts attempts: `refused`, `waiting`, `admitted`.
 `omi_batch_record_raw_gap_seconds_total{code}` counts the seconds left out of admitted recordings.
