@@ -38,15 +38,13 @@ func (s *Store) Status(ctx context.Context, call apix.Call) (taskintegrations.St
 	return taskintegrations.Status{Connections: connections, Default: selected}, err
 }
 
-// connectionFields is the whole projection, so no provider token reaches the process.
-var connectionFields = []string{
-	"connected", "workspace_gid", "project_gid", "team_id", "space_id", "list_id", "default_list_id",
-}
-
 type pager func(context.Context, docstore.Live, docstore.GroupScan) ([]docstore.ScanRow, error)
 
 func scanConnections(ctx context.Context, call apix.Call, scan pager) (map[taskintegrations.AppKey]taskintegrations.Connection, error) {
-	page := docstore.GroupScan{Collection: integrations, Fields: connectionFields, Limit: 100}
+	// The whole projection, so no provider token reaches the process.
+	page := docstore.GroupScan{Collection: integrations, Limit: 100, Fields: []string{
+		"connected", "workspace_gid", "project_gid", "team_id", "space_id", "list_id", "default_list_id",
+	}}
 	result := make(map[taskintegrations.AppKey]taskintegrations.Connection)
 	for {
 		rows, err := scan(ctx, call, page)

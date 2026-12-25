@@ -36,7 +36,7 @@ type Onboarding struct {
 // Signing in again can leave the old reauth flag behind, so a held token wins.
 func CalendarOnboarding(connected, skipped, reauth, hasToken bool, reason *string) Onboarding {
 	result := Onboarding{Connected: connected, Completed: connected || skipped,
-		NeedsReconnect: (reauth || connected) && !(connected && hasToken), State: "not_started"}
+		NeedsReconnect: (reauth || connected) && (!connected || !hasToken), State: "not_started"}
 	if reauth && result.NeedsReconnect {
 		result.ReauthReason = reason
 	}
