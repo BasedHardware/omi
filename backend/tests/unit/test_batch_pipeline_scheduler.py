@@ -132,6 +132,14 @@ class MemoryStore:
             key for (table, key), v in self.rows.items() if table == 'jobs' and v['state'] == state and v[field] <= now
         ][:limit]
 
+    def due_records(self, now, limit=100, *, above=None):
+        rows = sorted(
+            (v.get('available_at', 0), key)
+            for (table, key), v in self.rows.items()
+            if table == 'jobs' and v['state'] == 'record_pending'
+        )
+        return [(key, at) for at, key in rows if at <= now and (above is None or at > above)][:limit]
+
     def protected_retries(self, now, limit, *, after=None):
         return protected_page(self.rows, 'retry', now, min(100, limit), after=after)
 
