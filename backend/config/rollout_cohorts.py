@@ -25,6 +25,8 @@ COHORT_ENVS = {
     'v3-recording-rotation': lambda: '',
     # Extended groups on a V3 closure budget overflow. Runtime membership only.
     'v3-budget-groups': lambda: '',
+    # Explicit backlog restart approval only. No percentage or environment fallback.
+    'v3-full-locked-continuations': lambda: '',
     # Manual-finish first transcript (SCA-3024): runtime membership only, no env fallback.
     'v3-fast-finish': lambda: '',
     'batch-pipeline-shadow': lambda: '',

@@ -409,8 +409,22 @@ as their owner is, whatever their classification (`v3_home_owner`); when only ev
 hide as its own row stays on the visible row, each turn with its own placement where the storage's capacity rules
 keep it at no cost to the row's (one real-codec check of the committed bytes; bytes past a hard limit send those
 turns to visible continuations instead, never a park). A continuation never takes its owner's End; its owner is read
-by id on narrow loads, and the link clears once the owner is deleted. If even that
-passes a hard limit the row grows as on main and the commit parks.
+by id on narrow loads, and the link clears once the owner is deleted.
+
+If the reduced inline card still exceeds a hard limit and the final append cannot fit even with
+compact encoding, the live builder holds the account as `full_locked_held` before committing.
+A held retry skips planning and notes. Opening an unrelated card leaves the hold and its backoff
+intact, including when the open encounters a conflict. The
+[full-card continuation switch](../listen_pusher_pipeline/conversations-v3.md#full-finished-cards)
+admits only explicit owners. Restart can publish old cards and generate notes. Obtain David's
+approval for the backlog before adding anyone. Removing membership stops new splits and keeps
+existing cards readable. It cannot undo already committed cards or notes.
+
+Track the daily increase in `omi_conversations_v3_blocked_total` separately for
+`reason="document_too_large"` (target near zero from about 1,141/day) and `reason="full_locked_held"`.
+These are attempts. Count distinct held owners separately using the builder lease reason.
+After an approved restart, verify a new Home card within two hours and check for new size or deletion blocks.
+
 Count `event=v3_transcript_size_cap_split` log lines to see splits. A commit Firestore still
 rejects for size (whole document or one property) parks the owner as `document_too_large`
 instead of retrying. To roll back, set `CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP=off` on builder

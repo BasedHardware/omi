@@ -18,10 +18,14 @@ from types import SimpleNamespace
 from google.api_core.exceptions import InvalidArgument
 import pytest
 
+from config import rollout_cohorts as cohort_policy
 from database import conversations_v3 as store
+from database.conversations_v3_row_codec import HARD_DOCUMENT_LIMIT, staged_sizes
 from database.conversations import _prepare_conversation_for_write as REAL_PREPARE  # before any fixture stubs it
 from database.account_deletion_marker import ACCOUNT_DELETION_COLLECTION
-from utils.conversations.v3 import metrics, policy, service
+from utils import rollout_cohorts as cohorts
+from utils.conversations import media_disclosure
+from utils.conversations.v3 import audio, metrics, policy, service
 from utils.home_feed.projection import reveal_display
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreTransaction
 from tests.unit.test_conversations_v3_claim_growth import strict, owners_import, path, UID  # noqa: F401
@@ -63,7 +67,9 @@ def put_recording(strict, segments, *, status, landed):
     }
 
 
-async def reconcile_at(strict, monkeypatch, now, outline_entries=None, derive_run=None, loader=None, **kwargs):
+async def reconcile_at(
+    strict, monkeypatch, now, outline_entries=None, derive_run=None, loader=None, drain=None, enqueue=None, **kwargs
+):
     """``loader`` replaces the default full read of the fixture (the stub for ``store.load``); ``kwargs`` go to
     ``reconcile`` (``on_open``, ``conversation_id``)."""
     for row in strict.rows.values():
@@ -119,9 +125,9 @@ async def reconcile_at(strict, monkeypatch, now, outline_entries=None, derive_ru
     monkeypatch.setattr(service, 'datetime', Clock)
     monkeypatch.setattr(store, 'datetime', Clock)
     monkeypatch.setattr(service, 'run_blocking', blocking)
-    monkeypatch.setattr(service, 'drain_processing', nothing)
+    monkeypatch.setattr(service, 'drain_processing', drain or nothing)
     monkeypatch.setattr(service, 'has_pending', lambda *args, **kwargs: False)
-    monkeypatch.setattr(service, 'enqueue', lambda *args, **kwargs: None)
+    monkeypatch.setattr(service, 'enqueue', enqueue or (lambda *args, **kwargs: None))
     monkeypatch.setattr(service.models, 'outline', outline)
     monkeypatch.setattr(service.visibility, 'hydrate_recognition', lambda uid, recordings, windows: None)
     monkeypatch.setattr(service.context, 'outline_sources', lambda *args: ({}, [], []))
@@ -2296,3 +2302,273 @@ def test_first_speech_clock_waits_for_visible_projection(monkeypatch):
     metrics.observe_projection_rows([visible], {'a': hidden}, T0 + timedelta(seconds=180))
     metrics.observe_projection_rows([visible], {'a': visible}, T0 + timedelta(seconds=240))
     assert observations == [180]
+
+
+FULL_LOCKED = 'v3-full-locked-continuations'
+
+
+def restart_membership(monkeypatch, grant):
+    # Exercise the real resolver with only its per-account cache replaced.
+    monkeypatch.setattr(cohort_policy, '_membership_resolver', cohorts._in_rollout_cohort)
+    monkeypatch.setattr(cohorts, '_cache', SimpleNamespace(get=lambda uid: grant if uid == UID else {}))
+
+
+async def full_locked_card(strict, monkeypatch, *, same_start=False):
+    # Leave 1 KiB free on a real encoded card. Even the in-claim turn alone cannot fit.
+    scaled_budgets(monkeypatch, factor=1)
+    written = size_guard(monkeypatch)
+    first = speech(20)
+    last = T0 + timedelta(seconds=first[-1]['end'])
+    put_recording(strict, first, status='completed', landed=last)
+    strict.rows[path('r')]['audio_files'] = [
+        {'id': 'fr', 'started_at': T0, 'duration': 600, 'chunk_timestamps': [T0.timestamp()]}
+    ]
+    assert await run(strict, monkeypatch, last + timedelta(minutes=10)) == 'committed'
+    (card,) = derived(strict)
+    card.update(
+        status='completed', tile_state='done', v3_process_pending=False, manual_end=True, metadata='', _test_revision=1
+    )
+    card[service.planner.CUT_FIELD] = last + timedelta(seconds=280)
+    card['metadata'] = 'm' * (HARD_DOCUMENT_LIMIT - staged_sizes(card, '/'.join(path(card['id'])))[1] - 1024)
+    assert staged_sizes(card, '/'.join(path(card['id'])))[1] == HARD_DOCUMENT_LIMIT - 1024
+    original = deepcopy(card)
+    claims = deepcopy(strict.rows[path('r')]['claims'])
+    inside, _ = late_recording('inside', T0, 1, 200, seed=1)
+    start = 0 if same_start else 298.5
+    inside[0].update(start=start, end=start + 1)
+    put_recording(strict, sorted(first + inside, key=lambda s: s['start']), status='completed', landed=last)
+    at = T0 - timedelta(seconds=2) if same_start else last + timedelta(seconds=1)
+    outside, late = late_recording('late', at, 10, 20, seed=2)
+    late['audio_files'] = [
+        {
+            'id': 'fl',
+            'started_at': late['started_at'],
+            'duration': 60,
+            'chunk_timestamps': [late['started_at'].timestamp()],
+        }
+    ]
+    strict.rows[path('late')] = late
+    neighbour, waiting = late_recording('waiting', last + timedelta(hours=2), 20, 20, seed=3)
+    strict.rows[path('waiting')] = waiting
+    written.clear()
+    return last, original, claims, inside, outside, neighbour, written
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('case', ['mixed', 'inside_only', 'split', 'revised', 'same_start'])
+async def test_full_locked_card_late_words_and_waiting_neighbour(strict, monkeypatch, case):
+    restart_membership(monkeypatch, {cohorts.rollout_environment(): {FULL_LOCKED: True}})
+    last, card, claims, inside, outside, neighbour, written = await full_locked_card(
+        strict, monkeypatch, same_start=case == 'same_start'
+    )
+    late = strict.rows[path('late')]
+    if case == 'same_start':
+        # Check the planner before the service can rename colliding rows in traversal order.
+        planned_ids = set()
+        build = service.planner.build
+
+        def observe(uid, window, *args, **kwargs):
+            row = build(uid, window, *args, **kwargs)
+            if window.get(service.planner.HOME_OWNER_FIELD) == card['id']:
+                planned_ids.add(row['id'])
+            return row
+
+        monkeypatch.setattr(service.planner, 'build', observe)
+    if case == 'inside_only':
+        del strict.rows[path('late')]
+        outside = []
+    if case == 'split':
+        monkeypatch.setattr(service.planner, 'MAIN_TRANSCRIPT_BUDGET', 10_000)
+    expected = sorted((s['id'], s['text']) for s in decoded(card) + inside + outside + neighbour)
+    # The strict transaction fixture only accepts a few field masks. Read full synthetic
+    # snapshots for the detail reader's two non-transactional lookups.
+    reader = SimpleNamespace(collection=strict.collection, get_all=lambda refs, **_: strict.get_all(refs))
+    monkeypatch.setattr(media_disclosure.conversation_tombstones, 'is_deleted', lambda uid, cid: False)
+    monkeypatch.setattr(store.conversations, 'get_conversation', lambda uid, cid: strict.rows[path(cid)])
+    for attempt in range(2):
+        if attempt:
+            restart_membership(monkeypatch, {})
+            if case == 'revised':
+                inside[0]['id'] = 'reissued'
+        written.clear()
+        for source in strict.rows.values():
+            if source.get('recording'):
+                source['v3_pending'] = True
+        report = {}
+        outcome = await run(strict, monkeypatch, last + timedelta(hours=3 + attempt), report=report)
+        assert outcome == 'committed', report.get('blocked_reason')
+        rows = derived(strict)
+        assert strict.rows[path(card['id'])] == card
+        assert strict.rows[path('r')]['claims'] == claims
+        assert not any(r.get('v3_pending') for r in strict.rows.values() if r.get('recording'))
+        assert all(store.conversations.is_visible_conversation(r, presentation=True, hide_home=True) for r in rows)
+        _, stored, _ = decoding_loader(strict)(UID)
+        views = [
+            media_disclosure.project_card(UID, cid, r, firestore_client=reader, owner=True) for cid, r in stored.items()
+        ]
+        assert all(views)
+        assert sorted((s['id'], s['text']) for r in views for s in r['transcript_segments']) == expected
+        assert all(d <= HARD_DOCUMENT_LIMIT for _, d in written)
+        follow = [r for r in rows if r.get(service.planner.HOME_OWNER_FIELD) == card['id']]
+        if case == 'same_start':
+            assert len(follow) == 2
+            assert all(r['started_at'] == card['started_at'] for r in follow)
+            ids = {r['id'] for r in follow}
+            assert len(ids) == 2 and card['id'] not in ids
+            assert card['id'] not in planned_ids
+            assert ids == planned_ids
+        assert len(follow) >= (3 if case == 'split' else 2 if outside else 1)
+        assert sorted(s['text'] for r in follow for s in decoded(r)) == sorted(s['text'] for s in inside + outside)
+        assert all(p['recording_id'] == 'late' for r in follow for p in r['recording_pieces'])
+        (original_audio,) = audio.playback_snapshot(UID, card)['_v3_playback_parts']
+        assert any(a <= inside[0]['start'] and inside[0]['end'] <= b for a, b in original_audio['intervals'])
+        for view in views:
+            if any(s['text'] == inside[0]['text'] for s in view['transcript_segments']):
+                assert not view.get('audio_files')
+                assert (
+                    media_disclosure.project_card(UID, view['id'], stored[view['id']], firestore_client=reader) is None
+                )
+            if any(s['id'].startswith('late-') for s in view['transcript_segments']):
+                assert view.get('audio_files')
+                (piece,) = audio.playback_snapshot(UID, view)['_v3_playback_parts']
+                assert piece['recording_id'] == 'late' and piece['intervals']
+        for row in follow:
+            turns = [s for s in decoded(row) if s['text'] != inside[0]['text']]
+            assert_playable([{**row, 'transcript_segments': turns}], {'late': late['started_at']})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('lean', [False, True])
+async def test_full_locked_card_hold_survives_retry_fresh_wake_and_rollout(strict, monkeypatch, lean):
+    restart_membership(monkeypatch, {})
+    last, card, claims, _, _, _, written = await full_locked_card(strict, monkeypatch)
+    now = last + timedelta(hours=3)
+    lease = store.leases.lease_ref(strict, UID, 'builder').path
+    strict.rows[lease].update(v3_blocked_reason='document_too_large', v3_blocked_count=10, v3_backoff_until=now)
+
+    async def no_notes(*args, **kwargs):
+        pytest.fail('held owner reached notes drain')
+
+    async def check(at, expected):
+        report = {}
+        assert await run(strict, monkeypatch, at, report=report, drain=no_notes) == expected
+        assert strict.rows[lease]['v3_blocked_reason'] == 'full_locked_held'
+        assert not written and derived(strict) == [card]
+        assert strict.rows[path('r')]['claims'] == claims
+        assert all(r.get('v3_pending') for r in strict.rows.values() if r.get('recording'))
+
+    await check(now, 'blocked')
+    original = service.reliability_experiments.enabled
+    monkeypatch.setattr(
+        service.reliability_experiments,
+        'enabled',
+        lambda key, uid: (
+            lean if key == service.reliability_experiments.LEAN_BUILDER_PASS_FLAG_KEY else original(key, uid)
+        ),
+    )
+    _, strict.rows[path('fresh')] = late_recording('fresh', now, 10, 20, seed=4)
+    await check(now + timedelta(minutes=1), 'backoff')
+    env = cohorts.rollout_environment()
+    monkeypatch.setattr(cohort_policy, '_percent_resolver', lambda *args: 100)
+    grants = (
+        None,
+        {'other': {FULL_LOCKED: True}},
+        {env: {'*': True}},
+        {env: {FULL_LOCKED: 'on'}},
+        {env: {FULL_LOCKED: False}},
+    )
+    for hour, grant in enumerate(grants, 1):
+        restart_membership(monkeypatch, grant)
+        await check(now + timedelta(hours=hour), 'blocked')
+    monkeypatch.setattr(service.reliability_experiments, 'enabled', original)
+    restart_membership(monkeypatch, {cohorts.rollout_environment(): {FULL_LOCKED: True}})
+    assert await run(strict, monkeypatch, now + timedelta(hours=6)) == 'committed'
+    assert not any(r.get('v3_pending') for r in strict.rows.values() if r.get('recording'))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('same_start', [False, True], ids=['later', 'same_start'])
+async def test_full_locked_card_deleted_continuation_never_reappears(strict, monkeypatch, same_start):
+    restart_membership(monkeypatch, {cohorts.rollout_environment(): {FULL_LOCKED: True}})
+    last, card, claims, inside, *_ = await full_locked_card(strict, monkeypatch, same_start=same_start)
+    assert await run(strict, monkeypatch, last + timedelta(hours=3)) == 'committed'
+    (follow,) = [r for r in derived(strict) if r.get(service.planner.HOME_OWNER_FIELD) and not r['recording_pieces']]
+    strict.rows[('users', UID, 'deleted_conversations', follow['id'])] = {'deleted': True}
+    store.release_claims(UID, follow, firestore_client=strict)
+    del strict.rows[path(follow['id'])]
+    if same_start:
+        inside[0]['id'] = 'reissued'  # The tombstone must still fence this turn.
+    strict.rows[path('r')]['v3_pending'] = True
+    report = {}
+    outcome = await run(strict, monkeypatch, last + timedelta(hours=4), report=report)
+    assert outcome == 'blocked' and report['blocked_reason'] == 'target_deleted'
+    assert strict.rows[path('r')]['claims'] == claims
+    assert strict.rows[path(card['id'])] == card
+    assert path(follow['id']) not in strict.rows
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('lean', [False, True])
+@pytest.mark.parametrize('conflict', [False, True])
+async def test_full_locked_card_unrelated_open_preserves_hold(strict, monkeypatch, lean, conflict):
+    restart_membership(monkeypatch, {})
+    loader = production_loader(strict, monkeypatch)
+    put_recording(strict, speech(20), status='completed', landed=T0)
+    now = T0 + timedelta(hours=1)
+    broken = [{'first_line': 999, 'kind': 'conversation', 'title': '', 'line': '', 'people': [], 'sections': []}]
+    assert await reconcile_at(strict, monkeypatch, now, loader=loader, outline_entries=broken) == 'committed'
+    (target,) = derived(strict)
+    assert policy.needs_open_reconcile(target, promote_llm=True)
+    lease = store.leases.lease_ref(strict, UID, 'builder').path
+    hold = dict(v3_blocked_reason='full_locked_held', v3_blocked_count=10, v3_backoff_until=now + timedelta(hours=1))
+    strict.rows[lease].update(hold)
+    _, waiting = late_recording('waiting', T0 - timedelta(hours=2), 20, 20, seed=4)
+    strict.rows[path('waiting')] = deepcopy(waiting)
+    wakes = []
+
+    def enqueue(uid, *, source, at):
+        if source == 'on_open':
+            wakes.append(at)
+
+    async def no_notes(*args, **kwargs):
+        pytest.fail('held account reached notes drain')
+
+    def fail_commit(*args, **kwargs):
+        raise service.Conflict('target_deleted')
+
+    with monkeypatch.context() as opening:
+        if conflict:
+            opening.setattr(store, 'commit_projection', fail_commit)
+        result = await reconcile_at(
+            strict,
+            opening,
+            now + timedelta(minutes=1),
+            loader=loader,
+            drain=no_notes,
+            enqueue=enqueue,
+            on_open=True,
+            promote_llm=True,
+            conversation_id=target['id'],
+        )
+        assert result == ('blocked' if conflict else 'committed')
+        if not conflict:
+            assert not strict.rows[path(target['id'])].get('v3_process_failed')
+            assert wakes == [now + timedelta(minutes=2)]
+    assert {k: strict.rows[lease].get(k) for k in hold} == hold
+    original = service.reliability_experiments.enabled
+    monkeypatch.setattr(
+        service.reliability_experiments,
+        'enabled',
+        lambda key, uid: (
+            lean if key == service.reliability_experiments.LEAN_BUILDER_PASS_FLAG_KEY else original(key, uid)
+        ),
+    )
+    for minutes, expected in [(2, 'backoff'), (61, 'blocked')]:
+        result = await reconcile_at(
+            strict, monkeypatch, now + timedelta(minutes=minutes), loader=loader, drain=no_notes
+        )
+        assert result == expected
+        assert strict.rows[lease]['v3_blocked_reason'] == 'full_locked_held'
+        assert strict.rows[path('waiting')]['v3_pending']
+        assert not strict.rows[path('waiting')].get('claims')
+        assert len(derived(strict)) == 1

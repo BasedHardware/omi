@@ -3,9 +3,10 @@
 A locked row appends late speech as on main whenever the grown row stores intact (``size_check.prepare``). Past a
 hard limit, or losing a speaker placement to the storage's caps, the row keeps what it published plus every new turn
 inside its own claimed audio (only it can play them), as long as that is within the hard limits; the codec's compact
-timing fallback keeps placements past full-evidence capacity, as on main. Only the speech main's own append dedupe
-calls new and that lies outside the row's claims goes to continuations, cut by main's budget and the evidence budget,
-untitled, and shown on Home as their owner was; when only evidence overflows, a continuation Home would hide stays on
+timing fallback keeps placements past full-evidence capacity. If even that append cannot fit, an admitted live
+builder puts the new in-claim text on separate continuations from the new unclaimed speech. Only the original
+can play its claimed audio. Continuations use the transcript and evidence budgets and inherit the original's Home
+visibility. When only evidence overflows, a continuation Home would hide stays on
 the visible row instead, each line with its own placement where the storage's capacity rules say it costs none the
 row keeps (``choose``), checked once on the commit's own bytes (``size_check.check``). A probe whose codec keeps failing leaves main's normal path.
 """
@@ -15,6 +16,7 @@ import logging
 import time
 from copy import deepcopy
 
+from config.rollout_cohorts import in_rollout_cohort
 from models.transcript_segment import GROUPING_INTERNAL_FIELDS, strip_grouping_internal_fields
 from utils.conversations import speaker_grouping_storage as storage
 from utils.conversations.v3 import planner, size_check
@@ -26,6 +28,11 @@ CONTINUATION_FIELD = '_v3_late_continuation'
 # Persisted on a continuation the hard limits required: its owner, whose effective Home visibility it shows.
 OWNER_FIELD = planner.HOME_OWNER_FIELD
 HOME_FIELDS = ('home_hidden', 'home_hidden_reason')
+
+
+def restart_approved(uid: str) -> bool:
+    """Only explicitly admitted owners may publish pending history and trigger notes."""
+    return in_rollout_cohort(uid, 'v3-full-locked-continuations')
 
 
 def split(window, prior):
@@ -192,7 +199,7 @@ def storable(uid, row, prior):
     return encoded is None or failed or size_check.storable(field, document)
 
 
-def continuations(window, late, owner=None):
+def continuations(window, late, owner=None, *, full_kind=None):
     """Finished windows of only the new lines, cut by main's estimate and the evidence budget, untitled. ``owner``:
     the locked row the hard limits split them from; they show its effective Home visibility from their first write
     (``OWNER_FIELD``, ``shown_as_owner``), whatever their own classification, as main's append to it would."""
@@ -219,6 +226,8 @@ def continuations(window, late, owner=None):
         }
         if owner is not None:
             continuation[OWNER_FIELD] = owner['id']
+        if full_kind:
+            continuation['_v3_full_continuation'] = full_kind
         continuation.pop('existing_id', None)
         result.append(continuation)
     return result

@@ -23,6 +23,15 @@ Exports omit deleted spans, require claims for pending sources and set `export_c
 
 The per-account `end_lock_priority` rule defaults off and applies to manual End deliveries on the `stage_queues` user lane. On its first pass, an admitted delivery that finds the builder lease held may make 8 more claim attempts at one-second intervals over an eight-second retry budget. An already-started Firestore claim can finish later. A two-second Redis marker identifies the waiting End. Before an outline model call, a background pass may yield the lease and schedule a next-minute wake. It retains previously completed outlines. The first yield opens a 60-second window per account. Up to four passes can yield in that window, and later yields do not extend it. Once capped, the next background pass ignores the marker for the rest of its run. A Redis fault leaves the ordinary builder lease authoritative. The task retry response remains the existing route contract.
 
+## Full finished cards
+
+The `v3-full-locked-continuations` runtime cohort defaults to empty. Only explicit membership in the
+current environment admits a live builder. No percentage or environment fallback applies. An unavailable
+membership read holds the account. Allow for the membership cache on revocation (60 seconds).
+For an admitted account, the builder leaves the full card and its claims intact. Late words within those claims
+appear on owner-only text cards. Play that audio from the original. Other late speech gets separate bounded
+cards with its own available playback. [Change note](changes/2026-12-25-v3-full-locked-card.md).
+
 ## Recording-derived conversations v3
 
 `CONVERSATIONS_V3_STAGE` defaults to `beta` (`cohort`, `beta`, `all`);
