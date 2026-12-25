@@ -1,0 +1,3 @@
+{
+  "change": "Failed recording uploads keep retrying after a database hiccup instead of waiting for a restart"
+}
