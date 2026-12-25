@@ -405,7 +405,7 @@ export class HubController {
         provider: activeProvider,
         token,
         instructions,
-        events: this.sessionEvents(),
+        events: this.sessionEvents(gen),
         tools
       })
       this.session = session
@@ -732,10 +732,14 @@ export class HubController {
 
   // MARK: Session event wiring (pass-through + connect/error enrichment)
 
-  private sessionEvents(): HubSessionEvents {
+  private sessionEvents(gen: number): HubSessionEvents {
     return {
       onConnected: (sessionID) => this.handleConnected(sessionID),
-      onError: (message, retryable, closeCode) => this.handleError(message, retryable, closeCode),
+      onError: (message, retryable, closeCode) => {
+        // The late close event of a session dropped by teardownSession() (which only ever
+        // runs without a live turn) must neither reconnect nor touch its replacement.
+        if (this.warmGeneration === gen) this.handleError(message, retryable, closeCode)
+      },
       onInputTranscript: (text, isFinal, identity) =>
         this.events.onInputTranscript?.(text, isFinal, identity),
       onAssistantText: (text, isFinal, identity) =>

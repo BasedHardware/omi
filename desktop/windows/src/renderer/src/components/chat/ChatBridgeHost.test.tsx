@@ -21,8 +21,9 @@ let chat = {
 vi.mock('../../state/appState', () => ({ useAppState: () => ({ chat }) }))
 
 const speakSpy = vi.fn((_text: string) => Promise.resolve())
+const interruptSpy = vi.fn()
 vi.mock('../../lib/voice/voiceController', () => ({
-  interruptCurrentResponse: vi.fn(),
+  interruptCurrentResponse: () => interruptSpy(),
   speakText: (text: string) => speakSpy(text)
 }))
 
@@ -71,6 +72,13 @@ afterEach(() => cleanup())
 const settle = (): Promise<void> => act(async () => await new Promise((r) => setTimeout(r, 70)))
 
 describe('ChatBridgeHost', () => {
+  it('stops a spoken reply when the app shell goes away', () => {
+    const { unmount } = render(<ChatBridgeHost />)
+    expect(interruptSpy).not.toHaveBeenCalled()
+    unmount()
+    expect(interruptSpy).toHaveBeenCalledTimes(1)
+  })
+
   it('drives the ONE chat.send() when the bar sends — threading fromVoice', async () => {
     render(<ChatBridgeHost />)
     barSendCb?.({ text: 'what is next', fromVoice: true })

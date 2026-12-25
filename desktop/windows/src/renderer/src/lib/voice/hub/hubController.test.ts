@@ -849,6 +849,32 @@ describe('HubController — circuit recovery (cooldown re-warm)', () => {
     expect(h.mintToken).toHaveBeenCalledTimes(mintsAtTrip + 2)
   })
 
+  it('the late close event of a dropped session does not reconnect', async () => {
+    const h = harness()
+    await warmed(h)
+    const dropped = h.getSession()
+
+    h.controller.teardownSession()
+    dropped.fail('websocket closed (1006)', true, 1006)
+
+    expect(h.pendingReconnect()).toBe(false)
+    expect(h.events.onError).not.toHaveBeenCalled()
+  })
+
+  it('the late close event of a dropped session leaves its replacement alone', async () => {
+    const h = harness()
+    await warmed(h)
+    const dropped = h.getSession()
+
+    h.controller.teardownSession()
+    await warmed(h)
+    h.controller.beginTurn(t1)
+    dropped.fail('websocket closed (1006)', true, 1006)
+
+    expect(h.controller.isWarm()).toBe(true)
+    expect(h.events.onError).not.toHaveBeenCalled()
+  })
+
   it('an explicit teardownSession clears the open circuit so a later warm is unblocked', async () => {
     const h = harness()
     await tripCircuit(h)

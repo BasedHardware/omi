@@ -208,7 +208,7 @@ export function useChat(): UseChat {
   // its own). Only for voice-originated turns; falls back to the system voice
   // internally if backend TTS is unavailable.
   const maybeSpeak = (text: string, fromVoice: boolean): void => {
-    if (!fromVoice || !text.trim()) return
+    if (!fromVoice || !text.trim() || !sameOwner()) return
     // If a realtime lane already owns the speaker (audibleOutputArbiter), speakText
     // will DROP this reply — so don't flash the speaking glow for audio that never
     // plays. Mirrors speakText's own deny-gate; the reply text is still rendered.

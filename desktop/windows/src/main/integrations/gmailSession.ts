@@ -92,6 +92,9 @@ function httpGet(url: string): Promise<GmailHttpResponse> {
   })
 }
 
+/** The open sign-in window, if any. */
+let loginWindow: BrowserWindow | null = null
+
 const readerDeps: GmailReaderDeps = { httpGet, getAuthCookieNames }
 
 /**
@@ -124,6 +127,7 @@ export function gmailSessionConnect(email?: string): Promise<GmailSessionStatus>
         sandbox: true
       }
     })
+    loginWindow = win
     win.webContents.setUserAgent(CHROME_UA)
     // Right-click → Paste, so the user can paste their email/password into Google's
     // form. Chromium-role menu only; exposes nothing of the app to the remote page.
@@ -159,7 +163,10 @@ export function gmailSessionConnect(email?: string): Promise<GmailSessionStatus>
     win.webContents.on('did-navigate', () => void check())
     win.webContents.on('did-navigate-in-page', () => void check())
     win.webContents.on('did-frame-navigate', () => void check())
-    win.on('closed', () => settle({ connected: false, message: 'Sign-in window was closed.' }))
+    win.on('closed', () => {
+      if (loginWindow === win) loginWindow = null
+      settle({ connected: false, message: 'Sign-in window was closed.' })
+    })
 
     const poll = setInterval(() => void check(), 1500)
     cleanups.push(() => clearInterval(poll))
@@ -200,6 +207,7 @@ export async function gmailSessionVerify(): Promise<GmailSessionStatus> {
 /** Disconnect: clear the partition (cookies + cached data), signing the session out. */
 export async function gmailSessionDisconnect(): Promise<GmailSessionStatus> {
   try {
+    if (loginWindow && !loginWindow.isDestroyed()) loginWindow.destroy()
     const ses = getGmailSession()
     await ses.clearStorageData({
       storages: ['cookies', 'localstorage', 'indexdb', 'serviceworkers']

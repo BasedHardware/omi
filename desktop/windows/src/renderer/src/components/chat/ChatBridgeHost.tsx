@@ -108,6 +108,8 @@ export function ChatBridgeHost(): null {
   useEffect(() => {
     return window.omi?.onBarChatInterrupt?.(() => interruptCurrentResponse())
   }, [])
+  // A reply is not read on once its account has left: the shell unmounts then.
+  useEffect(() => () => interruptCurrentResponse(), [])
 
   // A bar send was refused by the chat usage limit. Both surfaces the user sees
   // live here, not in the bar's own renderer: the shared UsageLimitPopup (Mac
