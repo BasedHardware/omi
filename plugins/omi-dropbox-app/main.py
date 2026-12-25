@@ -12,7 +12,7 @@ import struct
 import wave
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Optional
 from datetime import datetime, timedelta
 from typing import Dict, Optional
 import html
@@ -25,7 +25,7 @@ import requests
 from dotenv import load_dotenv
 import asyncio
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 
 from db import (
@@ -86,14 +86,6 @@ audio_buffers: Dict[str, bytes] = defaultdict(bytes)
 audio_sample_rates: Dict[str, int] = {}
 audio_buffer_created: Dict[str, datetime] = {}
 
-# The audio each conversation took out of the live buffer, kept until Dropbox has it, for at most
-# AUDIO_BUFFER_TTL_SECONDS. The entry then stays a day without audio, so that another delivery of
-# the conversation never takes the recording that is running by then: None when there is no audio
-# left to save, b"" when it was lost.
-MAX_HELD_AUDIO_BYTES = 100 * 1024 * 1024  # for all users together; beyond it audio gets one attempt
-HELD_AUDIO_MARK_SECONDS = 24 * 3600
-held_audio: Dict[Tuple[str, str], Tuple[datetime, Optional[bytes]]] = {}
-
 
 def create_wav_file(audio_bytes: bytes, sample_rate: int = 16000) -> bytes:
     """Convert raw PCM16 audio to WAV format."""
@@ -120,35 +112,9 @@ def get_and_clear_audio(uid: str) -> Optional[bytes]:
     return None
 
 
-def take_audio(uid: str, conversation_id: str) -> Optional[bytes]:
-    """The conversation's own audio. Only its first delivery takes it from the live buffer."""
-    _evict_stale_audio_buffers()
-    key = (uid, conversation_id)
-    if key not in held_audio:
-        audio = get_and_clear_audio(uid)
-        held_audio[key] = (datetime.now(timezone.utc), audio)
-        if audio and sum(len(held or b"") for _, held in held_audio.values()) > MAX_HELD_AUDIO_BYTES:
-            release_audio(uid, conversation_id)
-        return audio
-    return held_audio[key][1]
-
-
-def release_audio(uid: str, conversation_id: str, saved: bool = False) -> None:
-    """Stop holding the audio, because Dropbox has it or because it is given up."""
-    taken, audio = held_audio.get((uid, conversation_id), (None, None))
-    if audio is not None:
-        held_audio[uid, conversation_id] = (taken, None if saved else b"")
-
-
 def _evict_stale_audio_buffers() -> None:
     """Remove audio buffers that have exceeded TTL."""
     now = datetime.now(timezone.utc)
-    for key, (taken, _audio) in list(held_audio.items()):
-        age = (now - taken).total_seconds()
-        if age > HELD_AUDIO_MARK_SECONDS:
-            del held_audio[key]
-        elif age > AUDIO_BUFFER_TTL_SECONDS:
-            release_audio(*key)
     stale_uids = [
         uid for uid, created in audio_buffer_created.items()
         if (now - created).total_seconds() > AUDIO_BUFFER_TTL_SECONDS
@@ -631,14 +597,6 @@ async def update_settings(request: Request, uid: str = Query(...)):
 # ============== Webhook Endpoint ==============
 
 
-def unsaved(client: DropboxClient, uid: str, conversation_id: str) -> EndpointResponse:
-    """Have Omi deliver the conversation again when Dropbox may take it then. Files are overwritten, not doubled."""
-    if client.unavailable:
-        raise HTTPException(status_code=503, detail="Dropbox is unavailable")
-    release_audio(uid, conversation_id)
-    return EndpointResponse(message="")
-
-
 @app.post("/conversation", response_model=EndpointResponse, dependencies=[Depends(require_query_delivery)])
 async def on_conversation_created(
     conversation: Conversation,
@@ -686,10 +644,6 @@ async def on_conversation_created(
         print(f"[WEBHOOK] Nothing to save (all disabled)")
         return EndpointResponse(message="")
 
-    # Before the first call to Dropbox: what arrives from now on belongs to the next conversation.
-    conversation_id = conversation.id or str(conversation.created_at)
-    audio_wav = take_audio(uid, conversation_id) if save_audio else None
-
     # Create Dropbox client
     client = DropboxClient(access_token)
 
@@ -704,14 +658,14 @@ async def on_conversation_created(
     success, error = client.ensure_folder_exists(root_path)
     if not success:
         print(f"[WEBHOOK] ERROR: Failed to create root folder: {error}")
-        return unsaved(client, uid, conversation_id)
+        return EndpointResponse(message="")
     print(f"[WEBHOOK] Root folder OK")
 
     # Create conversation folder
     result, error = client.create_folder(conv_path)
     if error and "already_exists" not in str(result):
         print(f"[WEBHOOK] ERROR: Failed to create conversation folder: {error}")
-        return unsaved(client, uid, conversation_id)
+        return EndpointResponse(message="")
     print(f"[WEBHOOK] Conversation folder created")
 
     files_saved = []
@@ -746,6 +700,9 @@ async def on_conversation_created(
 
     # Save audio if available
     if save_audio:
+        # Evict stale buffers before reading
+        _evict_stale_audio_buffers()
+        audio_wav = get_and_clear_audio(uid)
         if audio_wav:
             print(f"[WEBHOOK] Uploading audio.wav ({len(audio_wav)} bytes)")
             result, error = client.upload_file(
@@ -755,23 +712,15 @@ async def on_conversation_created(
             if error:
                 print(f"[WEBHOOK] ERROR uploading audio: {error}")
             else:
-                release_audio(uid, conversation_id, saved=True)
                 print(f"[WEBHOOK] Audio uploaded successfully")
                 files_saved.append("audio")
         else:
             print(f"[WEBHOOK] No audio available for this conversation")
 
-    if client.unavailable:
-        return unsaved(client, uid, conversation_id)
-    release_audio(uid, conversation_id)
-
     # Return notification message
     if files_saved:
         print(f"[WEBHOOK] SUCCESS: Saved {files_saved}")
-        message = f"Saved to Dropbox: {', '.join(files_saved)}"
-        if audio_wav is not None and "audio" not in files_saved:
-            message += ". The audio could not be saved."
-        return EndpointResponse(message=message)
+        return EndpointResponse(message=f"Saved to Dropbox: {', '.join(files_saved)}")
 
     print(f"[WEBHOOK] No files saved")
     return EndpointResponse(message="")

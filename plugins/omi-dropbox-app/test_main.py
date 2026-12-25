@@ -9,17 +9,15 @@ Covers:
 5. Timezone-aware datetime (no deprecated utcnow)
 6. JSON payload type guards present on /tools/* endpoints
 """
-import asyncio
 import importlib.util
 import io
-import json
 import sys
 import types
 import unittest
 import wave
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -40,10 +38,9 @@ class DummyResponse:
 
 
 class EndpointResponseStub:
-    def __init__(self, result=None, error=None, message=None, **kwargs):
+    def __init__(self, result=None, error=None, **kwargs):
         self.result = result
         self.error = error
-        self.message = message
 
 
 class ResponseStandIn:
@@ -137,168 +134,6 @@ try:
 except Exception:
     # Fallback: exec directly
     spec.loader.exec_module(dropbox_main)
-
-
-class Refused(Exception):
-    def __init__(self, status_code, detail=None):
-        super().__init__(detail)
-        self.status_code = status_code
-
-
-class SavedConversationTests(unittest.TestCase):
-    """A conversation Dropbox could not take is delivered again; anything else is not."""
-
-    FOLDER = "Sample (2030-01-02 00-00)"
-    BUSY, FULL, EXISTS = (
-        (409, json.dumps({"error": {".tag": "path", "path": {".tag": reason}}}))
-        for reason in ("too_many_write_operations", "insufficient_space", "conflict")
-    )
-
-    def setUp(self):
-        self.uploads = []
-        self.failing = {}
-        for name in ("audio_buffers", "audio_sample_rates", "audio_buffer_created", "held_audio"):
-            store = getattr(dropbox_main, name, {})
-            store.clear()
-            self.addCleanup(store.clear)
-        segment = types.SimpleNamespace(text="hello", speaker="A", start=0, end=1)
-        self.conversation = types.SimpleNamespace(
-            id="c1",
-            structured=types.SimpleNamespace(title="Sample", overview="Words", action_items=[]),
-            discarded=False,
-            transcript_segments=[segment],
-            plugins_results=[],
-            created_at=datetime(2030, 1, 2, tzinfo=timezone.utc),
-            finished_at=None,
-        )
-
-    def post(self, url, headers=None, **kwargs):
-        body = kwargs.get("json") or json.loads(headers["Dropbox-API-Arg"])
-        name = body["path"].rsplit("/", 1)[-1]
-        answer = self.failing.get(name, 200)
-        if isinstance(answer, Exception):
-            raise answer
-        response = ResponseStandIn()
-        response.status_code, response.text = answer if isinstance(answer, tuple) else (answer, "{}")
-        response.json = lambda: json.loads(response.text)
-        if name == "audio.wav" and answer == 200:
-            self.uploads.append(kwargs["data"])
-        return response
-
-    def deliver(self):
-        requests_in_client = dropbox_main.DropboxClient.upload_file.__globals__["requests"]
-        with patch.object(requests_in_client, "post", self.post), patch.object(
-            dropbox_main, "get_valid_access_token", return_value="sample"
-        ), patch.object(dropbox_main, "get_user_settings", return_value={}), patch.object(
-            dropbox_main, "HTTPException", Refused, create=True
-        ), patch.object(
-            dropbox_main, "generate_summary_markdown", return_value="summary"
-        ), patch.object(
-            dropbox_main, "generate_transcript_markdown", return_value="transcript"
-        ), patch.object(
-            dropbox_main.DropboxClient, "folder_exists", return_value=False
-        ):
-            return asyncio.run(dropbox_main.on_conversation_created(self.conversation, uid="u1"))
-
-    def test_an_outage_asks_for_another_delivery(self):
-        cases = [("transcript.md", answer) for answer in (429, 503, OSError("sample"), self.BUSY)]
-        for name, answer in cases + [(self.FOLDER, self.BUSY), ("Omi Conversations", self.BUSY)]:
-            with self.subTest(name=name, answer=answer):
-                self.failing = {name: answer}
-                with self.assertRaises(Refused) as refused:
-                    self.deliver()
-                self.assertEqual(refused.exception.status_code, 503)
-        self.failing = {}
-        self.deliver()
-
-    def test_a_lasting_refusal_is_not_repeated(self):
-        for answer in (400, 401, self.FULL):
-            with self.subTest(answer=answer):
-                self.failing = {"summary.md": answer, "transcript.md": answer}
-                self.deliver()
-
-    def test_a_folder_that_exists_is_no_failure(self):
-        self.failing = {self.FOLDER: self.EXISTS, "Omi Conversations": self.EXISTS}
-        self.assertEqual(self.deliver().message, "Saved to Dropbox: summary, transcript")
-
-    def test_the_message_says_when_the_audio_was_not_saved(self):
-        lost = "Saved to Dropbox: summary, transcript. The audio could not be saved."
-        self.record(b"first ")
-        self.failing = {"audio.wav": self.FULL}
-        self.assertEqual(self.deliver().message, lost)
-        self.assertEqual(self.deliver().message, lost)  # its first answer never arrived
-
-        self.record(b"second")
-        self.conversation.id = "c2"
-        with patch.object(dropbox_main, "MAX_HELD_AUDIO_BYTES", 10):
-            self.failing = {"audio.wav": 503}
-            with self.assertRaises(Refused):
-                self.deliver()
-            self.failing = {}
-            self.assertEqual(self.deliver().message, lost)
-
-            self.record(b"third ")
-            self.conversation.id = "c3"
-            self.assertEqual(self.deliver().message, "Saved to Dropbox: summary, transcript, audio")
-
-    def record(self, audio):
-        dropbox_main.audio_buffers["u1"] += audio
-        dropbox_main.audio_sample_rates["u1"] = 8000
-        dropbox_main.audio_buffer_created["u1"] = datetime.now(timezone.utc)
-
-    def fail_then_record_and_retry(self, failing):
-        """Dropbox fails, the next recording begins, and then the first conversation is delivered again."""
-        self.record(b"first ")
-        self.failing = {name: 503 for name in failing}
-        with self.assertRaises(Refused):
-            self.deliver()
-        self.record(b"second")
-        self.failing = {}
-        self.deliver()
-
-    def test_a_retry_uploads_only_its_own_audio(self):
-        for failing in (["audio.wav"], ["summary.md", "audio.wav"], [self.FOLDER], ["Omi Conversations"]):
-            with self.subTest(failing=failing):
-                self.setUp()
-                self.fail_then_record_and_retry(failing)
-                self.assertEqual(self.uploads[-1], dropbox_main.create_wav_file(b"first ", 8000))
-                self.assertEqual(dropbox_main.audio_buffers["u1"], b"second")
-
-    def test_a_repeat_after_the_audio_was_saved_leaves_the_next_recording_alone(self):
-        self.fail_then_record_and_retry(["transcript.md"])
-        self.deliver()
-        self.assertEqual(self.uploads, [dropbox_main.create_wav_file(b"first ", 8000)])
-        self.assertEqual(dropbox_main.audio_buffers["u1"], b"second")
-
-    def test_audio_that_dropbox_will_never_take_does_not_reach_the_next_conversation(self):
-        self.record(b"first ")
-        self.failing = {self.FOLDER: 400}
-        self.deliver()
-        self.record(b"second")
-        self.failing = {}
-        self.conversation.id = "c2"
-        self.deliver()
-        self.assertEqual(self.uploads, [dropbox_main.create_wav_file(b"second", 8000)])
-
-    def test_kept_audio_is_limited_in_time_and_size(self):
-        with patch.object(dropbox_main, "MAX_HELD_AUDIO_BYTES", 100):
-            for name in ("a", "b", "c"):
-                self.record(b"12")  # 46 bytes as a WAV file
-                self.assertEqual(len(dropbox_main.take_audio("u1", name)), 46)
-        sizes = {key[1]: len(audio or b"") for key, (_, audio) in dropbox_main.held_audio.items()}
-        self.assertEqual(sizes, {"a": 46, "b": 46, "c": 0})
-
-        def age(seconds):
-            for key, (taken, audio) in list(dropbox_main.held_audio.items()):
-                dropbox_main.held_audio[key] = (taken - timedelta(seconds=seconds), audio)
-            dropbox_main._evict_stale_audio_buffers()
-
-        self.record(b"live")
-        age(dropbox_main.AUDIO_BUFFER_TTL_SECONDS + 1)
-        self.assertEqual(dropbox_main.take_audio("u1", "a"), b"")
-        self.assertEqual(dropbox_main.audio_buffers["u1"], b"live")
-        age(dropbox_main.HELD_AUDIO_MARK_SECONDS)
-        self.assertEqual(dropbox_main.held_audio, {})
 
 
 class TestAudioBufferBounding(unittest.TestCase):
