@@ -36,6 +36,13 @@ rollout watch can run directly on GitHub Actions or dispatch to Codemagic.
    with the usual source pin and `OMI_ANDROID_BUILD_ONLY=true`. It retains
    the AAB without uploading or issuing a distribution receipt. Verify its
    public certificate fingerprint before restoring the previous variable state.
+   For the key stored in GitHub, set `ANDROID_INTERNAL_BUILD_DIRECT_GHA=true` and
+   dispatch `android_internal_build.yml` with `build_only=true`. It keeps no AAB,
+   the fingerprint is in the run summary. While paused it refuses any other run.
+   Every run stops before Play unless the AAB carries the certificate in
+   `PLAY_UPLOAD_CERT_SHA1`; update that value with the upload key. This route
+   makes no Shorebird release, so do not ship its builds to production while
+   `OMI_SHOREBIRD_ANDROID=true`.
 2. **iOS review and release** (`mobile_daily_train.yml`, mode `ios-cycle`).
    At :17 and :47 UTC the train checks for the newest processed build and
    submits it for `MANUAL` release on the first eligible run. It promotes the
@@ -64,6 +71,29 @@ in the train summary once admission passes. Only a matching approved build
 stops before phase attachment and release. Android, TestFlight, App Review
 and active rollouts keep their usual checks. Delete the variable to restore
 normal admission on the next run. It is unset by default.
+
+To submit one iOS version while the previous one is still in its phased rollout,
+set `IOS_SUBMIT_DURING_PHASE` to the live version, its build and the candidate
+version, for example `1.0.621/1926>1.0.622`. Then dispatch `train` with
+`platform=ios` and `pin_ios=X.Y.Z/build` of the candidate, first with
+`dry_run=true`. The value lifts only the age hold (`IOS_PHASED_JUMP_HOURS`), only for that
+pair and only in a run with that pin, so scheduled runs never use it. It needs
+`IOS_SUBMIT_IMMEDIATELY=false`, which keeps the 20 hours in TestFlight. With any other
+value, or none, it is ignored and the summary says so. A paused or
+unreadable rollout, unreadable or bad live health, a hidden paywall, unverified sampling
+and the beta soak still stop the run. The live rollout is left alone and the new
+version is submitted for `MANUAL` release. A malformed value is logged and ignored.
+Delete it once the candidate is `WAITING_FOR_REVIEW`:
+
+```bash
+gh variable delete IOS_SUBMIT_DURING_PHASE --repo BasedHardware/omi
+```
+
+An approved candidate waits while the live rollout is younger than
+`IOS_PHASED_JUMP_HOURS`. When the rollout completes, at that age or by hand, the next
+train releases the candidate. To keep that decision with the operator, set
+`IOS_PENDING_RELEASE_HOLD` to the candidate's `X.Y.Z/build` before it is approved.
+The hold takes one build, so first make sure that it no longer protects another one.
 
 ### Urgent iOS fix and optional must-have notice
 
@@ -342,6 +372,21 @@ newest distributed build is `held`, the dispatcher prints the reminder below.
 A normal-mode build reaches internal testers at once. A held one is committed
 but not installable until Send for review is pressed.
 
+When Codemagic signs with a key that Play does not accept, dispatch
+`android_resign_upload.yml` from `main` with the Codemagic build id and the
+sha256 of its AAB. It replaces only the signature with the upload key from the
+`release` environment, compares every other file, and stops unless the
+certificate equals `PLAY_UPLOAD_CERT_SHA1`. The fingerprint is in the run
+summary and the AAB is not kept. The bundle stays the same Shorebird release.
+By default nothing is uploaded. `upload=true` publishes to the internal track
+only and is refused while `ANDROID_INTERNAL_BUILD_PAUSED=true`. The Codemagic
+build must be `finished`, so start it with `OMI_ANDROID_BUILD_ONLY=true`.
+Update `PLAY_UPLOAD_CERT_SHA1` together with the upload key.
+An upload here leaves no distribution receipt, so the dispatcher still sees the
+source as unbuilt: while Codemagic holds the old key, set the pause again right
+after the upload. The daily train can promote the uploaded build like any other
+internal build.
+
 Manual promotion retains the held setting introduced on 2026-11-21. The brake always
 commits immediately and fails without committing when Play requires manual review.
 The daily train uses the guarded automatic path described below. Its only
@@ -489,6 +534,48 @@ at the existing fraction with `ERROR_IF_IN_REVIEW`. A known pending review
 stays parked. If Play rejects the halt, check the exact release in Play
 Console under Production → Releases → Manage release → Halt rollout.
 
+The train starts a new Google Play production version only seven days after the last
+release that reached more than 5% of people, because an update closes the running
+app. The seven days count from the first step that took that release past a 5% share.
+Raising the share of the version already rolling out, halts, internal uploads and
+Shorebird patches are not limited. What counts as reaching more than 5%:
+
+- A share of exactly 5% or less does not count.
+- A release halted at 10% counts only if more than 5% of phones ran it (Firebase
+  sessions of the last 28 days). The same goes for one that a later release replaced.
+- A release put to 100% by hand counts.
+- A held release that never went live still counts, because Play does not say that it never did.
+- A release started by hand blocks normal versions until its start is recorded.
+
+1877 passed 5% on 2026-12-20 20:35Z (Play log) and 1927 was halted before that, so
+1.0.622 may start from 2026-12-27 20:35Z.
+
+Play returns no dates. The train writes the time into the release name when it sees
+the release live above 5%. The commit time alone never counts as the start. Rounding
+and the time until the train looks make the limit end later, not earlier. If the start
+is unknown, or Firebase or Play cannot be read, the train holds and says why:
+`android=hold (<version> (<build>): weekly limit: ...)`. To record an unknown start, take
+the time from Play Console when the release was live above 5%, not when Send was pressed.
+Round it up to the next minute. The train refuses a time in the future or before the commit:
+
+```bash
+gh variable set ANDROID_RELEASE_STARTED --repo BasedHardware/omi --body '1.0.622/1950@2026-12-28T10:00Z'
+```
+
+Crashes, lost recordings, and sign-in or payment problems can go out earlier with the
+release owner's yes. Set `ANDROID_WEEKLY_EXCEPTION` to that exact version and build, one of
+the reasons `crash`, `lost-recordings`, `sign-in` or `payment`, and a short text:
+
+```bash
+gh variable set ANDROID_WEEKLY_EXCEPTION --repo BasedHardware/omi --body '1.0.630/2010>payment: checkout fails for everyone'
+```
+
+Any other value is reported and the train holds. The value lifts only this limit, not
+the health gate, and does nothing for another build. Delete it after the release with
+`gh variable delete ANDROID_WEEKLY_EXCEPTION --repo BasedHardware/omi`.
+`BRAKE_ACTION=stage` ([replacing a halted release](../../app/scripts/mobile_rollout_brake.md))
+keeps the same limit. Play Console does not, so check the date before starting a version there.
+
 Apple's native phased release runs from 1% on day 1 to 100% on day 7.
 The Android ladder takes about eight hours from first observed publication
 when Play publishes promptly, with one step per advancing run. The train advances the already-released
@@ -510,7 +597,8 @@ existing releases:
   Firebase installs of that build in 24h with zero fatal crashes or ANRs.
   Both Firebase feeds and the latest non-test session must be at most 2h old.
   Play reads must succeed with no issues or nonzero rates, and capture must
-  pass. Recheck all evidence at every step after its own observation window.
+  pass. After 1927, crashes, ANRs and Play issues that a person has decided do
+  not block this step. Recheck all evidence at every step after its own observation window.
   Crash or ANR breaches and Play Vitals read errors do not expire. A `halted` rollout always waits for a human.
 - Publication observations stamp the time into the Play release name
   (`1.0.554 (gate 2026-10-17-130710) (daily rollout)`).
@@ -540,21 +628,85 @@ observation stamps a second-precision receipt into the Play release name so a
 retry inside an observation window cannot hop twice. The legacy Android path
 continues to use minute-precision receipts.
 
-### Android native crashes
+### Android crashes and ANRs
+
+Builds after 1927 follow one rule for every fatal crash (Java, Flutter or
+native) and every ANR, in Play and in Firebase, at every stage and share:
+
+| Evidence | Result |
+|---|---|
+| One issue on one phone | Pause: the rollout share does not grow |
+| A new issue on two or more phones | Halt, even after a decision |
+| An old issue (below) on two or more phones | Pause on `<id>-repeated` |
+| Two or more phones with different issues, share clearly above the earlier version's | Halt |
+| The same without a clear difference | Pause |
+| Play rates show more phones than the listed issues | Pause on `play-unlisted-<crash or anr>-<phones>` |
+| Missing or failed data, stale Firebase data | Pause, unless the issues already read show a halt |
+
+A share breach needs two affected phones: in one Play row, or in Firebase with fresh
+sessions. On a hop, Play also needs 20 users in one day or hour.
+
+An issue is old when one of the last two released versions had it, and its share of
+phones has not grown since the newest of them. The share is phones per phone-day of use
+in Firebase and per phone-hour in Play, over 28 days. A version counts as released when
+it had at least a tenth of the use of the most used earlier version and is not in
+`HALTED_BUILDS` in `mobile_release_health.py`: add a build there when you halt it for a
+crash. An issue without an id is always new. Crashlytics can give one symptom several ids,
+so a new id can still be an old problem: the stack tells.
+
+"Grown" and "clearly above" leave room for small numbers: chance alone must give such a
+difference less than 1% of the time. The share of different issues must also pass the
+limits: 2.5% for crashes and 1.5% for ANRs, or twice the share of the most used earlier
+version when that is more. With no earlier version to compare with, the limits alone
+decide. A comparison sees 28 days back, so an accepted old issue can halt a build after
+the earlier version's event has left that window.
+
+If Play cannot be read for the earlier versions, the build pauses and the summary names
+the issues that are on several phones. The rollout alarm reports that at once. Read their
+stacks and halt by hand when one of them is new.
+
+A pause has no timer, and new installs do not end it. Issues are read for 28 days, so
+halt a build before it has been paused that long. A `play-unlisted` phone is the
+exception: it is only a count, and Play rates cover 24 hours by hour and seven days by
+day.
+
+The health summary names the open issues and ends with
+`paused until a person sets ANDROID_HOLD_DECISION to <build>:<ids>`. The mobile release owner reads the stack of every listed issue, then either
+halts the build or accepts the issues with that exact value:
+
+```bash
+gh variable set ANDROID_HOLD_DECISION --repo BasedHardware/omi --body '<build>:<id>,<id>'
+```
+
+The value counts only for that build and those issue ids. A new issue pauses the
+build again, and so does the second phone with an old issue: the decision about one phone
+does not cover it. GitHub's audit log records who set the value and when. Play and Firebase
+give the same crash different ids, so compare their stacks: one phone in each
+source can be two phones with one cause, which is a halt. A reinstalled app
+counts as another phone.
+
+Firebase shares are judged over the last 24 hours and over the build's whole life
+(at most 28 days, with the previous version cut to the same period).
+
+**One confirmed person cannot sign in, pay or record:** halt at once, without
+waiting for telemetry or a second report. The release owner uses
+[Halt rollout](../../app/scripts/mobile_rollout_brake.md#one-person-cannot-sign-in-pay-or-record).
 
 On admission, replacement and each staged hop, query Play Developer Reporting
-`errorIssues:search` for the exact version code over seven UTC dates through today.
-This runs even when the hourly rate series is empty. A native signal, Sherpa
-decode crash, or issue `94919e2bb34fa4c41345e3a2f0120cd3` halts the build.
+`errorIssues:search` for the exact version code over the last 28 days (seven for
+1927 and older). This runs even when the hourly rate series is empty. In 1927 and
+older, a native signal, Sherpa decode crash, or issue
+`94919e2bb34fa4c41345e3a2f0120cd3` halts the build at once.
 For HTTP 502, 503 or 504 without Retry-After, the Play reporting client retries the failed read once after two seconds.
 A failed or incomplete issue search holds it. Build 1771 remains blocked.
 
 Android also reads the last 24 hours of the `com_friend_ios_ANDROID_REALTIME`
 tables in `firebase_sessions` and `firebase_crashlytics` (project
-`CRASHLYTICS_BQ_PROJECT`, default `based-hardware`). A native fatal halts even
-before a session arrives. Compare distinct affected installs against the higher
-of twice baseline and 1.5% for ANRs or 2.5% for fatal crashes. Use 1727 as
-the reference for 1776 and 1783. Below 20 installs a rate breach holds.
+`CRASHLYTICS_BQ_PROJECT`, default `based-hardware`). Compare distinct
+affected installs against the higher of twice baseline and 1.5% for ANRs or
+2.5% for fatal crashes. Use 1727 as the reference for 1776 and 1783. In 1927
+and older, a native fatal halts even before a session arrives, and a rate breach
+below 20 installs holds.
 Initial admission may have zero non-test sessions. A hop requires non-test
 sessions. Both tables must have a Firebase receipt (`received_timestamp`)
 within 120 minutes. A delayed report counts for feed freshness. Its original

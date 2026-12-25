@@ -161,7 +161,7 @@ async def modulate_batch_async(
             **guard.options(),
         )
     except Exception as error:
-        if guard.refused():
+        if guard.refused(error):
             raise ModulateBatchError('admission_refused') from None
         record_vendor_burn(ENDPOINT_STT, 'error', burn_seconds)
         if fail_fast:

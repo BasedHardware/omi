@@ -19,8 +19,8 @@ recordings saved on this phone, held audio and pending deletes. The page turns e
 One prompt sits above the list at most: payment, then recordings at risk on this phone, then voice profile,
 then free minutes running out, then Review (`HomePromptSlot`). When none of those applies,
 the slot may hold the quiet-payer row ("No recordings in 5 days", `QuietPayerRow`), which
-decides for itself. Behind `mobile-home-quiet-owner-row-v2` the same row also shows to half of the other
-owners in the same situation ([test](../../product/experiments/home-quiet-owner-row.md)).
+decides for itself. While `mobile-home-quiet-owner-row-v2` is on, the same row also shows to every other
+owner in the same situation ([closed test](../../product/experiments/home-quiet-owner-row.md)).
 
 The free-minutes row (`FreeMinutesRow`, "150 of 300 free minutes used") shows to a free Omi
 owner at 50% and again at 70% of the month's cloud minutes. It is a plain row on the page, not a
