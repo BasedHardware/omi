@@ -23,7 +23,7 @@ except ImportError:  # pragma: no cover - local unit tests mock Firestore.
     _firestore_transactional = None
 
 from database._client import data_plane_db as db
-from database.firestore_transaction_retry import transaction_with_safe_rollback
+from database.firestore_transaction_retry import run_with_transaction_contention_retry, transaction_with_safe_rollback
 from database.dream_effect_fence import assert_active as assert_dream_effect_active
 from database.required_intake_fence import assert_current as assert_required_intake_sources_current
 from database.conversation_effect_fence import ConversationEffectSource, require_active_account
@@ -497,25 +497,31 @@ def apply_long_term_patch_firestore(
     snapshots for control state, operation state, or evidence/source state.
     """
     require_canonical_intake_enabled()
-    transaction = (
-        transaction_with_safe_rollback(db_client.transaction(max_attempts=1))
-        if single_transaction_attempt
-        else db_client.transaction()
-    )
-    return _apply_long_term_patch_firestore_transaction(
-        transaction,
-        db_client,
-        uid,
-        operation_id,
-        patch_payload,
-        proposed_operation,
-        proposed_evidence,
-        review_resolution,
-        required_source_item,
-        ledger_reopen_receipt,
-        allow_ledger_migration,
-        _direct_user_authority is _DIRECT_USER_WRITE_AUTHORITY,
-        effect_source,
+
+    def apply(transaction: Any) -> ApplyResult:
+        return _apply_long_term_patch_firestore_transaction(
+            transaction,
+            db_client,
+            uid,
+            operation_id,
+            patch_payload,
+            proposed_operation,
+            proposed_evidence,
+            review_resolution,
+            required_source_item,
+            ledger_reopen_receipt,
+            allow_ledger_migration,
+            _direct_user_authority is _DIRECT_USER_WRITE_AUTHORITY,
+            effect_source,
+        )
+
+    if single_transaction_attempt:
+        return apply(transaction_with_safe_rollback(db_client.transaction(max_attempts=1)))
+    # The SDK retries Aborted only from commit. Two applies for one account can
+    # also lose the lock wait on a read inside the body, which needs a fresh
+    # transaction; the operation journal keeps the replay idempotent.
+    return run_with_transaction_contention_retry(
+        db_client.transaction, apply, operation_name="memory_apply_long_term_patch"
     )
 
 
