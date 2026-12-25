@@ -1,3 +1,5 @@
+import re
+
 import requests
 import templates as templates
 from db import *
@@ -7,9 +9,9 @@ from fastapi.templating import Jinja2Templates
 from models import Conversation, EndpointResponse
 
 try:
-    from .client import get_notion, DEFAULT_TIMEOUT
+    from .client import get_notion, DEFAULT_TIMEOUT, _safe_json
 except (ImportError, ValueError):
-    from oauth.client import get_notion, DEFAULT_TIMEOUT
+    from oauth.client import get_notion, DEFAULT_TIMEOUT, _safe_json
 
 router = APIRouter()
 # noinspection PyRedeclaration
@@ -18,6 +20,8 @@ templates = Jinja2Templates(directory="templates")
 # https://developers.notion.com/reference/request-limits
 TEXT_OBJECT_LIMIT = 2000
 TEXT_OBJECTS_PER_PROPERTY = 100
+
+DATABASE_FIELDS = ("Title", "Speakers", "Category", "Duration (seconds)", "Overview")
 
 
 @router.get('/setup-notion-crm', response_class=HTMLResponse, tags=['notion'])
@@ -158,7 +162,7 @@ def validate_database(database_id: str, notion_api_key: str):
 
     # Collect all miss fields
     missing_fields = []
-    for field in ["Title", "Speakers", "Category", "Duration (seconds)", "Overview"]:
+    for field in DATABASE_FIELDS:
         if field not in property_set:
             missing_fields.append(field)
 
@@ -233,7 +237,9 @@ def _build_notion_conversation_properties(conversation: Conversation) -> tuple[d
     # Safe category
     category_name = "Other"
     if structured and getattr(structured, "category", None):
-        category_name = str(structured.category)
+        category = structured.category
+        # str() of the enum is "CategoryEnum.work". Notion refuses a comma in an option name.
+        category_name = str(getattr(category, "value", category)).replace(",", " ").strip() or "Other"
 
     # Safe duration
     duration_seconds = 0
@@ -291,19 +297,38 @@ def create_notion_row(
     if children:
         data["children"] = children
     try:
-        resp = requests.post(
-            'https://api.notion.com/v1/pages',
-            json=data,
-            headers={
-                'Authorization': f'Bearer {notion_api_key}',
-                'Content-Type': 'application/json',
-                'Accept': 'application/json',
-                'Notion-Version': '2022-06-28',
-            },
-            timeout=timeout,
-        )
-        print('create_notion_row:', resp.status_code)
+        resp = _post_page(data, notion_api_key, timeout)
+        if resp.status_code == 400 and re.search("icon|emoji", _refusal(resp)[2]):
+            # The icon is decoration: Notion accepts only some emoji, so save without it.
+            del data["icon"]
+            resp = _post_page(data, notion_api_key, timeout)
         # TODO: after, write inside the page the transcript and everything else.
         return 200 <= resp.status_code < 300
     except requests.RequestException:
         return False
+
+
+def _refusal(resp: requests.Response) -> tuple[str, str, str]:
+    """Notion's error code, the field it names, and its message. Only the first two may be logged."""
+    body = _safe_json(resp)
+    message = str(body.get("message") or "")
+    path = re.search(r"body\.(?:properties|icon|parent|children)[\w.\[\]]*", message)
+    named = next((name for name in DATABASE_FIELDS if name in message), "")
+    return str(body.get("code") or ""), path.group(0) if path else named, message
+
+
+def _post_page(data: dict, notion_api_key: str, timeout: float) -> requests.Response:
+    resp = requests.post(
+        'https://api.notion.com/v1/pages',
+        json=data,
+        headers={
+            'Authorization': f'Bearer {notion_api_key}',
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+            'Notion-Version': '2022-06-28',
+        },
+        timeout=timeout,
+    )
+    code, field = ("", "") if 200 <= resp.status_code < 300 else _refusal(resp)[:2]
+    print('create_notion_row:', resp.status_code, code, field)
+    return resp

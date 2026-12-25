@@ -15,7 +15,10 @@ Verifies:
 Executes under pure standard library Python (python3 -S) with zero external dependencies.
 """
 
+import contextlib
 from datetime import datetime, timedelta
+import enum
+import io
 import os
 import sys
 import types
@@ -556,6 +559,47 @@ class LongTextTests(unittest.TestCase):
     def test_a_long_title(self):
         title = "t" * 2001
         self.assertEqual(contents(saved_page("x", title)["properties"]["Title"]["title"]), ["t" * 2000, "t"])
+
+
+class RefusedFieldTests(unittest.TestCase):
+    def save(self, *answers, **structured):
+        out = io.StringIO()
+        with patch("requests.get", return_value=FakeResponse(200, DATABASE)), patch(
+            "requests.post", side_effect=answers
+        ) as post, contextlib.redirect_stdout(out):
+            saved = create_notion_row("key", "db_1", Conversation(structured=Structured(**structured)))
+        return saved, [call.kwargs["json"] for call in post.call_args_list], out.getvalue()
+
+    def test_a_refused_icon_is_left_out(self):
+        refusal = {
+            "code": "validation_error",
+            "message": "body failed validation: body.icon.emoji should be a valid emoji, instead was `brain`.",
+        }
+        saved, pages, log = self.save(FakeResponse(400, refusal), FakeResponse(200, {}), emoji="brain")
+        self.assertTrue(saved)
+        self.assertEqual(len(pages), 2)
+        self.assertNotIn("icon", pages[1])
+        self.assertIn("validation_error body.icon.emoji", log)
+
+    def test_another_refusal_is_not_sent_again_and_its_content_is_not_logged(self):
+        refusal = {
+            "code": "validation_error",
+            "message": "body failed validation: body.properties.Overview.rich_text[0].text.content.length "
+            "should be shorter, instead was `private words`.",
+        }
+        saved, pages, log = self.save(FakeResponse(400, refusal))
+        self.assertFalse(saved)
+        self.assertEqual(len(pages), 1)
+        self.assertIn("400 validation_error body.properties.Overview.rich_text[0].text.content.length", log)
+        self.assertNotIn("private words", log)
+
+    def test_category_name(self):
+        class Category(str, enum.Enum):
+            work = "work"
+
+        for category, name in ((Category.work, "work"), ("food, drink", "food  drink"), (" ", "Other"), ("", "Other")):
+            _, pages, _ = self.save(FakeResponse(200, {}), category=category)
+            self.assertEqual(pages[0]["properties"]["Category"]["select"]["name"], name)
 
 
 if __name__ == "__main__":
