@@ -821,7 +821,7 @@ def _check_play_phones(
         limit = max(((getattr(base, f"{name}_rate") or 0) if base else 0) * multiple, floor)
         breaches += [
             f"{name} {100 * getattr(w, f'{name}_rate'):.1f}% of {w.distinct_users} users ({w.granularity})" for w in windows
-            if max(proven, known) >= 2 and (getattr(w, f"{name}_rate") or 0) > limit
+            if proven >= 2 and (getattr(w, f"{name}_rate") or 0) > limit
             and (stage == "admit" or w.distinct_users >= VITALS_MIN_USERS)
         ]
     verdict = judge_incidents("play_vitals", build, phones, env)
@@ -1029,8 +1029,10 @@ def _judge_android_phones(
             GROUP BY GROUPING SETS ((build, kind), (build, kind, issue))
         """)
         totals = {(str(r["build"]), str(r["kind"])): int(r["phones"]) for r in rows if r["one_issue"] is None}
-        issues = {str(r["one_issue"]): int(r["phones"]) for r in rows
-                  if str(r["build"]) == build and r["kind"] != "session" and r["one_issue"] is not None}
+        issues: dict[str, int] = {}
+        for row in rows:
+            if str(row["build"]) == build and row["kind"] != "session" and row["one_issue"] is not None:
+                issues[str(row["one_issue"])] = max(issues.get(str(row["one_issue"]), 0), int(row["phones"]))
     except Exception as exc:
         return CheckResult("crashlytics_bq", "hold", f"Android {build} issue history unreadable ({type(exc).__name__})"), breaches
     return judge_incidents("crashlytics_bq", build, issues, env), breaches or over_limit(totals)

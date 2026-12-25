@@ -662,6 +662,11 @@ class AndroidOnePhoneTests(unittest.TestCase):
                     self.assertTrue(verdict.should_halt)
                     self.assertNotIn("ANDROID_HOLD_DECISION", verdict.summary)
 
+    def test_crashes_without_an_issue_id_halt_in_any_row_order(self):
+        rows = [self.seen("unknown", "anr", 2), self.seen("unknown", "fatal", 1)]
+        for life in (rows, rows[::-1]):
+            self.assertTrue(self.evaluate(life=life, installs=5000).should_halt)
+
     def test_different_causes_halt_only_above_the_previous_share(self):
         life = [self.seen("aaa"), self.seen("bbb")]
         self.assert_paused(self.evaluate(life=life, installs=400), "aaa", "bbb")
@@ -688,8 +693,12 @@ class AndroidOnePhoneTests(unittest.TestCase):
         two = FakePlayVitalsClient(daily_crash_rows=[_vitals_row("1950", "userPerceivedCrashRate", .1, 20)],
                                    issues=[self.play("p1"), self.play("p2")])
         self.assertTrue(self.evaluate(client=two).should_halt)
-        two.daily_crash_rows = [_vitals_row("1950", "userPerceivedCrashRate", .06, 20)]
-        self.assertTrue(self.evaluate(client=two).should_halt)
+        # One phone can have two issues.
+        both = FakePlayVitalsClient(daily_crash_rows=[_vitals_row("1950", "userPerceivedCrashRate", .0357, 30)],
+                                    issues=[self.play("p1"), self.play("p2")])
+        for stage in ("admit", "hop"):
+            self.assert_paused(self.evaluate(client=both, stage=stage), "p1", "p2")
+            self.assertEqual(self.evaluate(client=both, stage=stage, decision="1950:p1,p2").action, "proceed")
         spread = FakePlayVitalsClient(daily_crash_rows=[_vitals_row("1950", "userPerceivedCrashRate", .1, 200)],
                                       issues=[self.play()])
         self.assertTrue(self.evaluate(client=spread).should_halt)

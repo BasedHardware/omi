@@ -553,15 +553,18 @@ native) and every ANR, in Play and in Firebase, at every stage and share:
 | Two or more phones with different issues, share above the limits below | Halt |
 | The same with the share inside the limits | Pause |
 | Play rates show more phones than the listed issues | Pause on `play-unlisted-<crash or anr>-<phones>` |
-| Missing, stale or failed data | Pause, unless the issues already read show a halt |
+| Missing or failed data, stale Firebase data | Pause, unless the issues already read show a halt |
 
-A share breach needs two affected phones. On a hop, Play also needs 20 users in one day
-or hour. Firebase needs fresh sessions.
+A share breach needs two affected phones: in one Play row, or in Firebase with fresh
+sessions. On a hop, Play also needs 20 users in one day or hour.
 
 A pause has no timer, and new installs do not end it. Issues are read for 28 days, so
-halt a build before it has been paused that long. The health summary names the
-open issues and ends with `paused until a person sets ANDROID_HOLD_DECISION to <build>:<ids>`.
-The mobile release owner reads the stack of every listed issue, then either
+halt a build before it has been paused that long. A `play-unlisted` phone is the
+exception: it is only a count, and Play rates cover 24 hours by hour and seven days by
+day.
+
+The health summary names the open issues and ends with
+`paused until a person sets ANDROID_HOLD_DECISION to <build>:<ids>`. The mobile release owner reads the stack of every listed issue, then either
 halts the build or accepts the issues with that exact value:
 
 ```bash
