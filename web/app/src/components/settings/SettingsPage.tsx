@@ -249,6 +249,7 @@ function ConfirmDialog({
   onCancel,
   isDestructive = false,
   isLoading = false,
+  confirmDisabled = false,
 }: {
   isOpen: boolean;
   title: string;
@@ -258,6 +259,7 @@ function ConfirmDialog({
   onCancel: () => void;
   isDestructive?: boolean;
   isLoading?: boolean;
+  confirmDisabled?: boolean;
 }) {
   if (!isOpen) return null;
 
@@ -299,7 +301,7 @@ function ConfirmDialog({
           </button>
           <button
             onClick={onConfirm}
-            disabled={isLoading}
+            disabled={isLoading || confirmDisabled}
             className={cn(
               'flex items-center gap-2 rounded-xl px-4 py-2 font-medium',
               isDestructive
@@ -927,7 +929,7 @@ export function UsageSectionContent({
       year: 'numeric',
     });
   };
-  const cancelNoticeText = useCancelNotice(
+  const cancelNotice = useCancelNotice(
     showCancelConfirm,
     subscription?.current_period_end
       ? formatDate(subscription.current_period_end)
@@ -1598,12 +1600,13 @@ export function UsageSectionContent({
       <ConfirmDialog
         isOpen={showCancelConfirm}
         title="Cancel Subscription?"
-        message={cancelNoticeText}
+        message={cancelNotice.text}
         confirmLabel="Cancel Subscription"
         onConfirm={handleCancelSubscription}
         onCancel={() => setShowCancelConfirm(false)}
         isDestructive={true}
         isLoading={isCanceling}
+        confirmDisabled={cancelNotice.isChecking}
       />
     </div>
   );

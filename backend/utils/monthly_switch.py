@@ -402,11 +402,12 @@ def _restore_collection(
     paused: the automatic move keeps its attempt open and tries again; a reader can still pay with Update.
     """
     try:
-        if resume is not None:
-            resume()
-        else:
-            _set_collection(invoice_id, paused=False)
-        unpaid_cancellation.after_resumed_collection(uid, subscription_id)
+        if not unpaid_cancellation.kept_stopped(uid, subscription_id, invoice_id):
+            if resume is not None:
+                resume()
+            else:
+                _set_collection(invoice_id, paused=False)
+            unpaid_cancellation.kept_stopped(uid, subscription_id, invoice_id)  # cancelled in this moment
         return True
     except Exception as error:  # noqa: BLE001 - reported; the reader can still pay it with Update
         logger.error('monthly switch could not resume collection of %s error_type=%s', invoice_id, type(error).__name__)

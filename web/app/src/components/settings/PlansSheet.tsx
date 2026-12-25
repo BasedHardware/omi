@@ -165,7 +165,7 @@ export function PlansSheet({
       year: 'numeric',
     });
   };
-  const cancelNoticeText = useCancelNotice(
+  const cancelNotice = useCancelNotice(
     showCancelConfirm,
     subscription?.current_period_end
       ? formatDate(subscription.current_period_end)
@@ -581,12 +581,13 @@ export function PlansSheet({
         open={showCancelConfirm}
         onOpenChange={setShowCancelConfirm}
         title="Cancel Subscription?"
-        description={cancelNoticeText}
+        description={cancelNotice.text}
         confirmLabel="Cancel Subscription"
         cancelLabel="Keep Subscription"
         variant="danger"
         onConfirm={handleCancelSubscription}
         isLoading={isCanceling}
+        confirmDisabled={cancelNotice.isChecking}
       />
     </>
   );

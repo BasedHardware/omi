@@ -7,32 +7,37 @@ charge, was still charged for a period they had refused.
 ``settle`` first switches off Stripe's own collection of every unpaid invoice, drafts included. Then, if nothing has
 paid for the running period, it ends the plan now. A trial, a $0 code, a prepaid shop term and a paid period with an
 older unpaid extra all stay usable to their end. So does a period whose charge wins the race or is already under way:
-Stripe cannot take back a payment in ``processing`` (26 hours for an Indian card). If that payment fails, Stripe's
-next update of the plan ends it. Nothing is voided: an owner can still pay an open invoice from its Stripe link,
-which gives them the period. A marketplace app is only no longer charged: every released app promises its access
-until the end of the period.
+Stripe cannot take back a payment in ``processing`` (26 hours for an Indian card). If that payment fails, the plan ends
+then. Nothing is voided: an owner can still pay an open invoice from its Stripe link, which gives them the period. An
+owner who resumes the plan is charged as before: ``collect_again`` switches on what a cancel switched off, and nothing
+else. A marketplace app is only no longer charged: every released app promises its access until the end of the period.
 
 The cancel screens show ``notice`` word for word. Released apps that do not know it show the plan's stored end, so
 ``shown_period_end`` gives them today for a period a cancel would end today.
 
-It runs after a cancel in the app or on the web, and on every ``customer.subscription.updated`` of a cancelled plan,
-which covers Stripe's portal, Support and the Dashboard. A failure there answers 503, so Stripe delivers it again.
+It runs after a cancel in the app or on the web, and on every ``customer.subscription.updated`` and
+``invoice.payment_failed`` of a cancelled plan, which covers Stripe's portal, Support and the Dashboard. A failure
+there answers 503, so Stripe delivers it again.
 
 Switch: ``ops_kill_switches/unpaid_cancellation`` (``stripe_checkout.rollout``: QA accounts, 10%, 100%). Off without it.
+Switching it off stops both directions: an invoice still marked ``stopped_by_cancel`` is then switched on by hand.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from typing import Any, Mapping, Optional
 
 import stripe
+from google.api_core.exceptions import GoogleAPIError
 
 from config import prepaid_code_redeem
 from database import stripe_checkout, users as users_db
 from utils import cancel_grace_reads
 from utils import stripe as stripe_utils
+from utils.billing_reads import read_billing_stripe, stripe_read
 from utils.executors import db_executor, run_blocking, stripe_executor
 from utils.observability.fallback import record_fallback
 from utils.storefront_copy import copy_for, format_long_date
@@ -43,11 +48,22 @@ SWITCH = 'unpaid_cancellation'
 _BILLED = ('active', 'past_due', 'unpaid')
 # Stripe charges a new period about an hour after it starts. Later, an unpaid plan is no longer `active`.
 _DRAFT_SECONDS = 3 * 3600
+# On an invoice whose collection a cancel switched off, so that keeping the plan switches exactly that one on again.
+_STOPPED = 'stopped_by_cancel'
+_CANCEL_FIELDS = ('cancel_at_period_end', 'cancel_at')
+# The plan read waits this long for the shown end date. The cancel paths wait longer for the switch.
+_SHOWN_SECONDS = 2.0
+_SWITCH_SECONDS = 2.0
 
 
-def enabled(uid: Optional[str]) -> bool:
-    """One Firestore read. Raises when it cannot be read."""
-    return stripe_checkout.rollout(uid or '', SWITCH) != 'legacy'
+def enabled(uid: Optional[str], *, quick: bool = False) -> bool:
+    """Raises when the switch cannot be read. A cancel waits and asks twice; ``quick`` is for wording only."""
+    if quick:
+        return stripe_checkout.rollout(uid or '', SWITCH) != 'legacy'
+    try:
+        return stripe_checkout.rollout(uid or '', SWITCH, timeout=_SWITCH_SECONDS) != 'legacy'
+    except GoogleAPIError:
+        return stripe_checkout.rollout(uid or '', SWITCH, timeout=_SWITCH_SECONDS) != 'legacy'
 
 
 def ended(sub: Mapping[str, Any]) -> bool:
@@ -55,11 +71,18 @@ def ended(sub: Mapping[str, Any]) -> bool:
 
 
 def requested(sub: Mapping[str, Any]) -> bool:
-    """The plan is set to stop when the running period ends. A later ``cancel_at`` is a fixed term, still owed."""
+    """The owner stopped the plan in the running period, for its end.
+
+    An end date set earlier, or with the plan itself, is a fixed term: its last period is still owed."""
     if sub.get('cancel_at_period_end') is True:
         return True
-    cancel_at, period_end = sub.get('cancel_at'), sub.get('current_period_end')
-    return isinstance(cancel_at, int) and isinstance(period_end, int) and cancel_at <= period_end
+    ends, asked = sub.get('cancel_at') or 0, sub.get('canceled_at') or 0
+    return 0 < ends <= (sub.get('current_period_end') or 0) and asked > (sub.get('current_period_start') or 0)
+
+
+def _renews(sub: Mapping[str, Any]) -> bool:
+    """Nothing ends this plan: its owner resumed it, or never stopped it."""
+    return not ended(sub) and sub.get('cancel_at_period_end') is not True and not sub.get('cancel_at')
 
 
 def _emailed(sub: Mapping[str, Any]) -> bool:
@@ -68,7 +91,16 @@ def _emailed(sub: Mapping[str, Any]) -> bool:
 
 
 def _invoices(subscription_id: str) -> list[Mapping[str, Any]]:
-    return stripe.Invoice.list(subscription=subscription_id, limit=100, expand=['data.payment_intent'])['data']
+    listed = stripe_read(
+        stripe.Invoice.list,
+        'invoices',
+        'list',
+        max_timeout=_SHOWN_SECONDS,
+        subscription=subscription_id,
+        limit=100,
+        expand=['data.payment_intent'],
+    )
+    return listed['data']
 
 
 def _unpaid(invoice: Mapping[str, Any]) -> bool:
@@ -117,15 +149,24 @@ def _owed(sub: Mapping[str, Any], invoices: list[Mapping[str, Any]]) -> Optional
     return None if owed is None or _paid_elsewhere(sub, int(time.time())) else owed
 
 
-def _stop_collection(invoice_id: str) -> None:
+def _set_collection(invoice_id: str, on: bool) -> None:
     try:
-        stripe.Invoice.modify(invoice_id, auto_advance=False)
+        stripe.Invoice.modify(invoice_id, auto_advance=on, metadata={_STOPPED: '' if on else 'true'})
     except stripe.InvalidRequestError:
-        # Stripe refuses it for an invoice paid or closed a moment ago, which leaves nothing to stop. A started charge
-        # cannot be stopped either; if it fails, the plan's next update comes back here.
+        # Stripe refuses it for an invoice paid or closed a moment ago, which leaves nothing to collect. A started
+        # charge cannot be stopped either; if it fails, Stripe's next event of the plan comes back here.
         invoice = stripe.Invoice.retrieve(invoice_id, expand=['payment_intent'])
-        if _unpaid(invoice) and not _charge_started(invoice):
+        if _unpaid(invoice) and (on or not _charge_started(invoice)):
             raise
+
+
+def collect_again(subscription_id: str) -> None:
+    """The owner keeps the plan: Stripe collects what a cancel had stopped. Safe to repeat. Stripe errors propagate."""
+    stopped = [i for i in _invoices(subscription_id) if _unpaid(i) and (i.get('metadata') or {}).get(_STOPPED)]
+    for invoice in stopped:
+        _set_collection(invoice['id'], on=True)
+    if stopped:
+        logger.info('unpaid_cancellation subscription=%s collected_again=%d', subscription_id, len(stopped))
 
 
 def _end_now(subscription_id: str) -> Mapping[str, Any]:
@@ -150,11 +191,13 @@ def settle(sub: Mapping[str, Any]) -> Mapping[str, Any]:
         return sub
     for invoice in unpaid:
         if invoice.get('auto_advance') is not False:
-            _stop_collection(invoice['id'])
+            _set_collection(invoice['id'], on=False)
     # Read again: a charge already under way can land while collection is being switched off.
     sub = stripe.Subscription.retrieve(subscription_id)
     invoices = _invoices(subscription_id)
-    if requested(sub) and _owed(sub, invoices) == 'unpaid':
+    if _renews(sub):
+        collect_again(subscription_id)  # resumed meanwhile
+    elif requested(sub) and _owed(sub, invoices) == 'unpaid':
         sub = _end_now(subscription_id)
     still_unpaid = {i['id'] for i in invoices if _unpaid(i)}
     logger.info(
@@ -204,14 +247,20 @@ def ended_notice(locale: Optional[str]) -> str:
     return _words('unpaid', None, locale)
 
 
-def shown_period_end(uid: str, sub: Mapping[str, Any], stored_end: Optional[int]) -> Optional[int]:
-    """The end date a phone shows for its plan: today while a cancel would end it today. Never raises."""
+async def shown_period_end(uid: str, sub: Mapping[str, Any], stored_end: Optional[int]) -> Optional[int]:
+    """The end date a phone shows for its plan: today while a cancel would end it today. The stored date when that
+    cannot be read within ``_SHOWN_SECONDS``."""
     now = int(time.time())
     just_renewed = now - (sub.get('current_period_start') or 0) < _DRAFT_SECONDS
     if sub.get('status') not in _BILLED or (sub.get('status') == 'active' and not just_renewed) or requested(sub):
         return stored_end
+
+    def ends_today() -> bool:
+        return enabled(uid, quick=True) and _owed(sub, _invoices(sub['id'])) == 'unpaid'
+
     try:
-        return now if enabled(uid) and _owed(sub, _invoices(sub['id'])) == 'unpaid' else stored_end
+        async with asyncio.timeout(_SHOWN_SECONDS):
+            return now if await read_billing_stripe(ends_today) else stored_end
     except Exception as error:  # noqa: BLE001 - only wording
         _report('renewal_date_shown', 'degraded', error)
         return stored_end
@@ -226,47 +275,74 @@ def _enabled_or_reported(uid: str) -> bool:
         return False
 
 
-def after_cancel(uid: str, sub: Mapping[str, Any]) -> Mapping[str, Any]:
-    """The app's and the web's cancel, once Stripe confirmed it. Raises CancellationUnconfirmed so the owner retries."""
+def _ended_unpaid(sub: Mapping[str, Any]) -> bool:
+    """An earlier cancel ended this plan in an unpaid period, but its answer never reached the owner."""
+    if (sub.get('current_period_end') or 0) <= time.time():
+        return False
+    return _owed({**sub, 'status': 'past_due'}, _invoices(sub['id'])) == 'unpaid'
+
+
+def after_cancel(uid: str, sub: Mapping[str, Any]) -> tuple[Mapping[str, Any], bool]:
+    """The app's and the web's cancel, once Stripe confirmed it: the plan, and whether it ended in an unpaid period.
+
+    Raises CancellationUnconfirmed so the owner retries."""
     if not _enabled_or_reported(uid):
-        return sub
+        return sub, False
     try:
-        return settle(sub)
+        if ended(sub):
+            return sub, _ended_unpaid(sub)
+        sub = settle(sub)
+        return sub, ended(sub)
     except (stripe.StripeError, stripe_utils.CancellationUnconfirmed) as error:
         _report('webhook_retry', 'degraded', error)
         raise stripe_utils.CancellationUnconfirmed from error
 
 
-def after_resumed_collection(uid: str, subscription_id: str) -> None:
-    """A declined monthly switch just put collection back on: undo that if the plan was cancelled meanwhile."""
+def kept_stopped(uid: str, subscription_id: str, invoice_id: str) -> bool:
+    """Whether the plan was cancelled during a monthly switch that did not happen: its invoice stays uncollected."""
     if not _enabled_or_reported(uid):
-        return
+        return False
     sub = stripe.Subscription.retrieve(subscription_id)
-    if ended(sub) or requested(sub):
-        settle(sub)
-
-
-async def after_event(event: Mapping[str, Any]) -> bool:
-    """A Stripe event of a cancelled plan. True when the plan has ended, so the event's own state is out of date.
-
-    Raises on any failure; the caller answers 503 and Stripe delivers the event again."""
-    if event['type'] != 'customer.subscription.updated':
+    if not ended(sub) and not requested(sub):
         return False
-    sub = event['data']['object']
-    if ended(sub) or not requested(sub):
+    _set_collection(invoice_id, on=False)
+    settle(sub)
+    return True
+
+
+def _owner(details: Mapping[str, Any], customer: Any) -> Optional[str]:
+    if details.get('uid') or details.get('app_id') or not customer:
+        return details.get('uid')
+    return (users_db.get_user_by_stripe_customer_id(customer) or {}).get('uid')
+
+
+async def after_event(event: Mapping[str, Any], billed_plan: Optional[str] = None) -> bool:
+    """A Stripe event of a cancelled or resumed plan. ``billed_plan`` is the plan of an invoice event.
+
+    True when the plan has ended, so the event's own state is out of date. Raises on any failure; the caller answers
+    503 and Stripe delivers the event again."""
+    found, details, resumed = event['data']['object'], {}, False
+    if event['type'] == 'customer.subscription.updated':
+        billed_plan, details = found['id'], found.get('metadata') or {}
+        changed = event['data'].get('previous_attributes') or {}
+        resumed = _renews(found) and any(field in changed for field in _CANCEL_FIELDS)
+        if ended(found) or not (requested(found) or resumed):
+            return False
+    elif event['type'] == 'invoice.payment_failed' and billed_plan:
+        # After a second failure the plan stays `past_due`, so Stripe sends no update of the plan itself.
+        details = (found.get('subscription_details') or {}).get('metadata') or {}
+    else:
         return False
-    metadata = sub.get('metadata') or {}
-    uid = metadata.get('uid')
-    if not uid and not metadata.get('app_id') and sub.get('customer'):
-        owner = await run_blocking(db_executor, users_db.get_user_by_stripe_customer_id, sub['customer'])
-        uid = (owner or {}).get('uid')
     try:
+        uid = await run_blocking(db_executor, _owner, details, found.get('customer'))
         if not await run_blocking(db_executor, enabled, uid):
             return False
         # The event can be late: act only on what Stripe holds now.
-        live = await run_blocking(stripe_executor, stripe.Subscription.retrieve, sub['id'])
-        if not ended(live) and requested(live):
+        live = await run_blocking(stripe_executor, stripe.Subscription.retrieve, billed_plan)
+        if requested(live) and not ended(live):
             live = await run_blocking(stripe_executor, settle, live)
+        elif _renews(live) and (resumed or requested(found)):
+            await run_blocking(stripe_executor, collect_again, billed_plan)
         return ended(live)
     except Exception as error:
         _report('stripe_redelivery', 'degraded', error)

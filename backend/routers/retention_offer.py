@@ -4,7 +4,7 @@ import logging
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, model_serializer
 
 import database.users as users_db
 from utils import cancel_flow_offer, omi_flags, retention_offer, unpaid_cancellation
@@ -25,6 +25,13 @@ class RetentionOfferResponse(BaseModel):
     currency: Optional[str] = None
     # Shown word for word instead of "active until <renewal date>" while the running period is unpaid.
     cancel_notice: Optional[str] = None
+
+    @model_serializer(mode='wrap')
+    def omit_missing_notice(self, handler):
+        data = handler(self)
+        if data.get('cancel_notice') is None:
+            data.pop('cancel_notice', None)
+        return data
 
 
 def _response(offer: retention_offer.RetentionOffer) -> RetentionOfferResponse:

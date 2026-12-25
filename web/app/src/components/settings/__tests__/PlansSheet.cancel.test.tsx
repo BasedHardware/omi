@@ -62,8 +62,18 @@ function renderSheet() {
 
 async function confirmCancel() {
   fireEvent.click(await screen.findByRole('button', { name: 'Cancel Subscription' }));
-  const dialog = await screen.findByRole('dialog', { name: 'Cancel Subscription?' });
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel Subscription' }));
+  await waitFor(() => expect(confirmButton().disabled).toBe(false));
+  fireEvent.click(confirmButton());
+}
+
+function cancelDialog() {
+  return within(screen.getByRole('dialog', { name: 'Cancel Subscription?' }));
+}
+
+function confirmButton() {
+  return cancelDialog().getByRole<HTMLButtonElement>('button', {
+    name: 'Cancel Subscription',
+  });
 }
 
 describe('PlansSheet cancel', () => {
@@ -101,6 +111,39 @@ describe('PlansSheet cancel', () => {
     expect(await within(dialog).findByText(text)).toBeTruthy();
     expect(within(dialog).queryAllByText(/remain active/)).toHaveLength(notice ? 0 : 1);
   });
+
+  it('promises no end date and waits until the server has answered', async () => {
+    let answer: (notice: string | null) => void = () => {};
+    getCancelNotice.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    renderSheet();
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel Subscription' }));
+
+    expect(cancelDialog().getByText(/^Checking when/)).toBeTruthy();
+    expect(cancelDialog().queryByText(/remain active/)).toBeNull();
+    expect(confirmButton().disabled).toBe(true);
+
+    answer(null);
+    expect(await cancelDialog().findByText(/remain active/)).toBeTruthy();
+    expect(confirmButton().disabled).toBe(false);
+  });
+
+  it.each(['fails', 'never answers'])(
+    'still lets the owner cancel when the check %s',
+    async (how) => {
+      if (how === 'fails') getCancelNotice.mockRejectedValue(new Error('down'));
+      else getCancelNotice.mockReturnValue(new Promise(() => {}));
+      renderSheet();
+      fireEvent.click(await screen.findByRole('button', { name: 'Cancel Subscription' }));
+
+      const text = /couldn't check when your plan would end/;
+      expect(
+        await cancelDialog().findByText(text, undefined, { timeout: 7000 }),
+      ).toBeTruthy();
+      expect(cancelDialog().queryByText(/remain active/)).toBeNull();
+      expect(confirmButton().disabled).toBe(false);
+    },
+    10000,
+  );
 
   it("shows the server's refusal and keeps the plan", async () => {
     cancelSubscription.mockResolvedValue({

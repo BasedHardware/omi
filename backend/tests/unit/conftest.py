@@ -428,7 +428,7 @@ def unpaid_cancellation_switched_off(monkeypatch):
     """No unit test reads the live switch. ``test_unpaid_cancellation`` puts the real read back."""
     module = sys.modules.get('utils.unpaid_cancellation')
     if module is not None:
-        monkeypatch.setattr(module, 'enabled', lambda _uid: False)
+        monkeypatch.setattr(module, 'enabled', lambda _uid, **_: False)
 
 
 @pytest.fixture

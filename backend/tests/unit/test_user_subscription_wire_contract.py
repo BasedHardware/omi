@@ -247,7 +247,7 @@ def test_a_released_phone_app_reads_the_day_a_cancel_would_end_the_plan(
             stripe_snapshot.update(id='sub_1', status='active')
         return subscription
 
-    def shown_period_end(uid, sub, stored_end):
+    async def shown_period_end(uid, sub, stored_end):
         assert (uid, sub['id'], stored_end) == ('synthetic', 'sub_1', 222)
         return 111
 

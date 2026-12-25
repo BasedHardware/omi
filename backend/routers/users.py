@@ -1794,9 +1794,7 @@ async def _user_subscription_response(
     desktop_grandfather_until = neo_grandfather_until(subscription)
     subscription = with_served_cancel_flag(subscription)
     if billed_snapshot and subscription.plan != PlanType.basic:
-        shown_end = await read_billing_stripe(
-            unpaid_cancellation.shown_period_end, uid, billed_snapshot, subscription.current_period_end
-        )
+        shown_end = await unpaid_cancellation.shown_period_end(uid, billed_snapshot, subscription.current_period_end)
         subscription = subscription.model_copy(update={'current_period_end': shown_end})
     subscription.plan = wire_plan_for_client(subscription.plan, x_app_platform, x_app_version, plan_identity_version)
 

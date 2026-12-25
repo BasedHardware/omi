@@ -1739,9 +1739,8 @@ def cancel_subscription_endpoint(
                 continue
             stripe_status = live.get('status') or 'unknown'
             scheduled, forfeited, prepaid_end = _stop_plan_renewal(target, live)
-            updated = unpaid_cancellation.after_cancel(uid, scheduled)
+            updated, ended_now = unpaid_cancellation.after_cancel(uid, scheduled)
             stripe_status = updated.get('status') or 'unknown'
-            ended_now = unpaid_cancellation.ended(updated) and not unpaid_cancellation.ended(scheduled)
             forfeited_discount_schedule = forfeited or forfeited_discount_schedule
             kept_prepaid = kept_prepaid or prepaid_end is not None
             confirmed = True
@@ -2304,13 +2303,15 @@ async def _write_cancel_grace_end(
 async def _handle_after_cancel(event: dict, background_tasks: BackgroundTasks | None = None):
     """Stop a cancelled plan's unpaid invoices first. A failure still projects the event, then asks for it again."""
     unfinished = None
+    billed_plan = _invoice_subscription_id(event['data']['object']) if event['type'].startswith('invoice.') else None
     try:
-        if await unpaid_cancellation.after_event(event):
-            record_subscription_event(
-                stripe_event_type=event['type'],
-                subscription_obj=event['data']['object'],
-                previous_attributes=event['data'].get('previous_attributes'),
-            )
+        if await unpaid_cancellation.after_event(event, billed_plan):
+            if not billed_plan:
+                record_subscription_event(
+                    stripe_event_type=event['type'],
+                    subscription_obj=event['data']['object'],
+                    previous_attributes=event['data'].get('previous_attributes'),
+                )
             # This snapshot still says active. The plan's own deleted event stores how it ended.
             return {"status": "success", "message": "Cancelled plan has ended."}
     except Exception as error:
@@ -3536,7 +3537,7 @@ def cancel_app_subscription(app_id: str, uid: str = Depends(auth.get_current_use
                     if status not in stripe_utils.CANCELABLE_SUBSCRIPTION_STATUSES:
                         raise stripe_utils.CancellationUnconfirmed
                     current = stripe_utils.cancel_subscription(sub_id)
-                current = unpaid_cancellation.after_cancel(uid, current)
+                current, _ = unpaid_cancellation.after_cancel(uid, current)
                 confirmed = True
                 if current.get('status') not in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES:
                     scheduled = True
