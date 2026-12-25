@@ -105,8 +105,8 @@ Finished(f) == chunk[f].state \in {"complete", "aside"} \/ job[f] = "done"
 
 (* A file that is in a finished conversation is answered from the ledger. Otherwise it stays with the engine that
    took it first. Python compares a file with live audio at intake, also one it will hold (live_receipt_overlap.py).
-   Go compares held files when it releases them, so what is left is the file that arrives while minutes are left:
-   README.md, "Not closed here". *)
+   Go compares only the files it held, when it releases them. The model leaves out a repeat that Go gets while minutes
+   are left, because Go charges it again: Fault "go_repeat_not_held", and README.md, "Not closed here". *)
 MaySend(f, e) ==
   /\ sends[f] < MaxSends /\ request[f] = No /\ (~Finished(f) \/ Is("no_ledger"))
   /\ engine[f] \in {"none", e} \/ Is("two_engines")

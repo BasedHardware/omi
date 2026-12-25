@@ -47,8 +47,9 @@ Both take seconds and find no error. Set `Fault` in the configuration to one of 
   limit at the same moment are all finished. Shortest order: Go admits x, Python starts y, both finish.
 - `first_contact` is how `go_usage.py` works on purpose: past use is never charged when publishing starts, so an
   owner's first Go file is taken off in Go and never shown in the app.
-- `go_repeat_not_held` is how Go's admission works: it compares only audio it held. The edge answers a file whose
-  audio a recording already has before that, when it can prove it (`database/record_wal_handoff.py`).
+- `go_repeat_not_held` is how Go's admission works: it compares only audio it held. A file that arrives while minutes
+  are left, with audio a live recording already has, is transcribed and charged again. The edge leaves out frames that
+  the phone's own frame numbers prove were captured (`utils/capture/batch_coverage.py`), when it has those numbers.
 
 Not modelled: unlimited owners, support credit, prepaid codes, buying and refunds, own provider keys, account erasure,
 two phones, more than two files.
