@@ -1253,7 +1253,7 @@ class StoreNotesSinceLiveTests(unittest.TestCase):
             "internal": {"track": "internal", "releases": [{"name": "1.0.554 (1340)", "versionCodes": ["1340"], "status": "completed"}]},
             "alpha": {"track": "alpha", "releases": []},
             "production": {"track": "production", "releases": [
-                {"name": train._staged_name_with_receipt("1.0.552", notes_source=datetime(2026, 12, 10, 13, 30, tzinfo=timezone.utc)), "versionCodes": ["1246"], "status": "completed"}]},
+                {"name": f"1.0.552 (g:6ad00000,n:{int(datetime(2026, 12, 10, 13, 30, tzinfo=timezone.utc).timestamp()):08x})", "versionCodes": ["1246"], "status": "completed"}]},
         }
         with tempfile.TemporaryDirectory() as tmp:
             release = Path(tmp) / "1.0.554.json"
@@ -1286,7 +1286,7 @@ class AndroidTests(unittest.TestCase):
         self.addCleanup(held_off.stop)
         self.production = {
             "track": "production",
-            "releases": [{"name": "1.0.552 (1246)", "versionCodes": ["1246"], "status": "completed"}],
+            "releases": [{"name": "1.0.552 (gate 2026-09-01)", "versionCodes": ["1246"], "status": "completed"}],
         }
         self.internal = {
             "track": "internal",
@@ -1457,7 +1457,7 @@ class AndroidTests(unittest.TestCase):
         base_name = train._staged_name_with_receipt("1.0.577", notes_source=base_source)
         held_source = datetime(2026, 10, 27, 9, tzinfo=timezone.utc)
         staged = {
-            "name": train._staged_name_with_receipt("1.0.578", notes_source=held_source),
+            "name": f"1.0.578 (g:{int(held_source.timestamp()):08x},n:{int(held_source.timestamp()):08x})",
             "versionCodes": ["1522"],
             "status": "inProgress",
             "userFraction": 0.01,
@@ -1522,6 +1522,22 @@ class AndroidTests(unittest.TestCase):
         client.edits().commit.assert_called_once_with(
             packageName="com.friend.ios", editId="edit", changesNotSentForReview=True
         )
+
+    def test_held_mode_supersede_waits_for_the_weekly_limit(self):
+        client = Mock()
+        self.production["releases"].append({
+            "name": train._staged_name_with_receipt("1.0.553"), "versionCodes": ["1300"],
+            "status": "inProgress", "userFraction": 0.10,
+        })
+        tracks = {"internal": self.internal, "alpha": self.alpha, "production": self.production}
+        with patch.object(promote, "CHANGES_NOT_SENT_FOR_REVIEW", True), patch.object(
+            promote, "play_edit", return_value=(client, "edit")
+        ), patch.object(promote, "play_track", side_effect=lambda c, e, name: tracks[name]), patch.dict(
+            train.os.environ, {"TRAIN_PIN_ANDROID": "1.0.554/1340"}
+        ):
+            summary = train.run_android(dry_run=False, release_date="2026-12-25")
+        self.assertIn("android=hold (1.0.554 (1340): weekly limit: production release 1300 began", summary)
+        client.edits().tracks().update.assert_not_called()
 
     def test_held_mode_supersede_retains_a_multi_code_completed_base(self):
         # A multi-APK base release keeps every version code through the
@@ -1993,7 +2009,7 @@ class AndroidTests(unittest.TestCase):
             summary = train.run_android(dry_run=False, release_date="2026-10-07")
         self.assertEqual(summary, "android=staged 1.0.554 1340 @10%")
         body = client.edits().tracks().update.call_args.kwargs["body"]
-        self.assertRegex(body["releases"][0]["name"], r"^1\.0\.554 \(g:[0-9a-f]{8},n:-\)$")
+        self.assertRegex(body["releases"][0]["name"], r"^1\.0\.554 \(g:[0-9a-f]{8},n:-,ff\)$")
         self.assertEqual(body["releases"][0]["userFraction"], 0.10)
         client.edits().commit.assert_called_once()
 
@@ -3125,7 +3141,7 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
         self.client = Mock()
         self.production = {
             "track": "production",
-            "releases": [{"name": "1.0.552", "versionCodes": ["1246"], "status": "completed"}],
+            "releases": [{"name": "1.0.552 (gate 2026-09-01)", "versionCodes": ["1246"], "status": "completed"}],
         }
         self.tracks = {
             "production": self.production,
@@ -3266,6 +3282,93 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
             self.assertIn("IN_REVIEW", self.run_train())
         self.client.edits().tracks().update.assert_not_called()
         self.client.edits().commit.assert_not_called()
+
+    def test_a_second_production_release_waits_seven_days_from_the_first_step(self):
+        began = datetime(2026, 12, 23, 20, 41, tzinfo=timezone.utc)
+        name = f"1.0.552 (g:{int(began.timestamp()):08x},n:-)" + train.ANDROID_AUTO_ROLLOUT
+        self.production["releases"][0]["name"] = name
+        with patch.object(train, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = began + timedelta(days=7, seconds=-1)
+            held = self.run_train()
+            self.client.edits().tracks().update.assert_not_called()
+            self.client.edits().delete.assert_called_once_with(packageName=promote.PACKAGE_NAME, editId="edit")
+            clock.now.return_value = began + timedelta(days=7)
+            self.assertIn("automatic review commit accepted", self.run_train())
+        self.assertEqual(
+            held,
+            "android=hold (1.0.554 (1340): weekly limit: production release 1246 began 2026-12-23 20:41Z; "
+            "the next may start 2026-12-30 20:41Z)",
+        )
+
+    def test_weekly_limit_holds_when_the_previous_start_is_unreadable(self):
+        base = self.production["releases"][0]
+        for bad in (
+            {"name": "1.0.552"}, {"name": "1246 (1.0.552)"}, {"name": None}, {"name": "1.0.552 (gate 2026-13-40)"},
+            {"versionCodes": ["x"]},
+        ):
+            with self.subTest(bad=bad):
+                production = {"track": "production", "releases": [{**base, **bad}]}
+                hold = train.android_weekly_hold(production, train.PlayCandidate("internal", "1.0.554", "1340"))
+                self.assertIn("weekly limit: ", hold)
+        base["name"] = "1.0.552"
+        self.assertIn("cannot read when production release 1246 ('1.0.552') began", self.run_train())
+        self.client.edits().tracks().update.assert_not_called()
+
+    def test_weekly_exception_needs_a_reason_and_the_exact_build(self):
+        self.production["releases"][0]["name"] = train._staged_name_with_receipt("1.0.552")
+        for value in (
+            "1.0.554/1340", "1.0.554/1340>crash", "1.0.554/1340>crash: ", "1.0.554/1340>new design: nicer",
+            "1.0.554/1341>crash: ANR on start", "1.0.555/1340>crash: ANR on start", "true",
+        ):
+            with self.subTest(value=value), patch.dict(train.os.environ, {"ANDROID_WEEKLY_EXCEPTION": value}):
+                self.assertIn("does not match 1.0.554/1340>reason: text", self.run_train())
+        self.client.edits().tracks().update.assert_not_called()
+        candidate = train.PlayCandidate("internal", "1.0.554", "1340")
+        for reason in ("crash", "lost-recordings", "sign-in", "payment"):
+            with patch.dict(train.os.environ, {"ANDROID_WEEKLY_EXCEPTION": f"1.0.554/1340>{reason}: why"}):
+                self.assertIsNone(train.android_weekly_hold(self.production, candidate))
+        with patch.dict(train.os.environ, {"ANDROID_WEEKLY_EXCEPTION": "1.0.554/1340>crash: ANR on start"}):
+            self.assertIn("automatic review commit accepted", self.run_train())
+
+    def test_halted_release_counts_from_its_first_step_and_drafts_do_not(self):
+        """1.0.621 (1927) reached 10% on 2026-12-23 and was halted on 2026-12-24."""
+        began = datetime(2026, 12, 23, 20, 41, tzinfo=timezone.utc)
+        name = f"1.0.621 (g:{int(began.timestamp()):08x},n:-)" + train.ANDROID_AUTO_ROLLOUT
+        production = {"track": "production", "releases": [
+            self.production["releases"][0],
+            {"name": name, "versionCodes": ["1927"], "status": "halted", "userFraction": 0.10},
+            {"name": "1.0.622", "versionCodes": ["1950"], "status": "draft"},
+        ]}
+        candidate = train.PlayCandidate("internal", "1.0.622", "1950")
+        with patch.object(train, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = datetime(2026, 12, 29, tzinfo=timezone.utc)
+            self.assertIn("1927 began 2026-12-23 20:41Z", train.android_weekly_hold(production, candidate))
+            with patch.dict(train.os.environ, {"ANDROID_WEEKLY_EXCEPTION": "1.0.622/1950>crash: 1927 froze"}):
+                self.assertIsNone(train.android_weekly_hold(production, candidate))
+            clock.now.return_value = began + timedelta(days=7)
+            self.assertIsNone(train.android_weekly_hold(production, candidate))
+        self.assertIsNone(train.android_weekly_hold({"track": "production", "releases": []}, candidate))
+
+    def test_first_step_survives_every_later_step_of_a_slow_rollout(self):
+        began = datetime(2026, 12, 1, 10, tzinfo=timezone.utc)
+        stamp = f"{int(began.timestamp()):08x}"
+        release = {"name": f"1.0.554 (g:{stamp},n:{stamp})" + train.ANDROID_AUTO_ROLLOUT,
+                   "versionCodes": ["1340"], "status": "inProgress", "userFraction": 0.10}
+        # 50% three days later, seen live 20 hours after that, completed on day six.
+        for age, status, fraction in ((72.5, "inProgress", 0.50), (92.7, "inProgress", 0.50), (144.2, "completed", None)):
+            self.production["releases"] = [release]
+            self.lifecycle(release["name"], train.PLAY_PUBLISHED)
+            with patch.object(train, "datetime", wraps=datetime) as clock, patch.object(
+                train, "_observe_android_publication"
+            ):
+                clock.now.return_value = began + timedelta(hours=age)
+                train.run_android(dry_run=False, release_date="2026-12-07", advance_only=True)
+            release = self.client.edits().tracks().update.call_args.kwargs["body"]["releases"][0]
+            self.assertEqual((release["status"], release.get("userFraction")), (status, fraction))
+            self.assertLessEqual(len(release["name"]), 50)
+            late = train._rollout_start_dt(release["name"]) - began
+            self.assertTrue(timedelta(0) <= late < timedelta(hours=3), late)
+        self.assertEqual(train._notes_receipt_dt(release["name"]), began)
 
     def test_lifecycle_failure_after_commit_warns_without_repeating_submission(self):
         self.client.applications().tracks().releases().list().execute.side_effect = RuntimeError("403")
@@ -3514,6 +3617,7 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
                     self.assertTrue(release["name"].endswith(train.ANDROID_AUTO_ROLLOUT))
                 else:
                     self.assertEqual(release["status"], "completed")
+            self.assertLess(train._rollout_start_dt(release["name"]) - first_tick, timedelta(hours=1))
 
     def test_prompt_observation_discards_edit_when_an_operator_changes_the_fraction(self):
         name = STALE_RECEIPT_NAME + train.ANDROID_AUTO_REVIEW

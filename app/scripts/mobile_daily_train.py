@@ -116,7 +116,9 @@ ROLLOUT_HOP_MIN_HOURS = 4.0
 # PRODUCTION_NAME_VERSION_RE already tolerates the "(...)" suffix on names.
 # Compact paired receipts keep automatic release names short. The gate changes
 # at each exposure step; the notes source stays fixed for the entire rollout.
-PAIRED_RECEIPT_RE = re.compile(r"\(g:([0-9a-f]{8}),n:([0-9a-f]{8}|-)\)")
+# From the second step on, a third field holds the hours (hex, at most ff) between
+# the first step and the gate, so the weekly limit can still read the start.
+PAIRED_RECEIPT_RE = re.compile(r"\(g:([0-9a-f]{8}),n:([0-9a-f]{8}|-)(?:,([0-9a-f]{2}))?\)")
 GATE_RECEIPT_RE = re.compile(r"\(gate (\d{4}-\d{2}-\d{2})-(\d{4})(\d{2})?\)")
 ANDROID_AUTO_REVIEW = " (daily review)"
 ANDROID_AUTO_ROLLOUT = " (daily rollout)"
@@ -125,6 +127,9 @@ PLAY_PUBLISH_ATTEMPTS = 3
 PLAY_PUBLISH_POLL_SECONDS = 5
 PLAY_WINDOW_WAIT_SECONDS = 30
 GATE_RECEIPT_LEGACY_RE = re.compile(r"\(gate (\d{4}-\d{2}-\d{2})\)")
+ANDROID_RELEASE_INTERVAL = timedelta(days=7)
+ANDROID_WEEKLY_EXCEPTION_ENV = "ANDROID_WEEKLY_EXCEPTION"
+ANDROID_WEEKLY_EXCEPTION_RE = re.compile(r"([0-9.]+)/([0-9]+)>(?:crash|lost-recordings|sign-in|payment): *\S.*")
 
 
 def _gate_receipt_dt(name: str) -> datetime | None:
@@ -1926,6 +1931,59 @@ def plan_held_supersede(
     )
 
 
+def _carried_start_dt(name: str) -> datetime | None:
+    """First-step time kept through later steps (None while the first step is running)."""
+    match = PAIRED_RECEIPT_RE.search(name)
+    if match is None or match.group(3) is None:
+        return None
+    return _gate_receipt_dt(name) - timedelta(hours=int(match.group(3), 16))
+
+
+def _rollout_start_dt(name: str) -> datetime | None:
+    # Without the carried field the gate is the latest known step, which can only hold longer.
+    return _carried_start_dt(name) or _gate_receipt_dt(name)
+
+
+def android_weekly_hold(production: object, candidate: PlayCandidate) -> str | None:
+    """Why a new production version must wait: one Google Play release per seven days.
+
+    The Play API returns no dates, so the start comes from the receipt this train
+    writes into the release name. Halted releases count; drafts reached nobody.
+    An unreadable start holds. The exception names one exact candidate and a reason.
+    """
+    try:
+        released = [
+            (max(int(code) for code in promote.release_codes(release)), release)
+            for release in _releases(production, "production")
+            if release.get("status") != "draft"
+        ]
+    except promote.PromotionError as exc:
+        return f"weekly limit: {exc}"
+    if not released:
+        return None
+    code, previous = max(released, key=lambda item: item[0])
+    name = previous.get("name")
+    try:
+        start = _rollout_start_dt(name) if isinstance(name, str) else None
+    except ValueError:
+        start = None
+    if start is None:
+        why = f"cannot read when production release {code} ({name!r}) began"
+    else:
+        opens = start + ANDROID_RELEASE_INTERVAL
+        if datetime.now(timezone.utc) >= opens:
+            return None
+        why = f"production release {code} began {start:%Y-%m-%d %H:%MZ}; the next may start {opens:%Y-%m-%d %H:%MZ}"
+    raw = os.environ.get(ANDROID_WEEKLY_EXCEPTION_ENV, "").strip()
+    exception = ANDROID_WEEKLY_EXCEPTION_RE.fullmatch(raw)
+    if exception and exception.groups() == (candidate.version, candidate.version_code):
+        log(f"Android weekly limit lifted by {ANDROID_WEEKLY_EXCEPTION_ENV} {raw!r}; {why}")
+        return None
+    if raw:
+        why += f"; {ANDROID_WEEKLY_EXCEPTION_ENV} {raw!r} does not match {candidate.version}/{candidate.version_code}>reason: text"
+    return f"weekly limit: {why}"
+
+
 def _staged_release_notes(staged: dict[str, object]) -> str | None:
     """The exact en-US What's-New text Play already holds for this rollout.
 
@@ -1946,9 +2004,9 @@ def _staged_release_notes(staged: dict[str, object]) -> str | None:
 
 
 def _staged_name_with_receipt(
-    version: str, *, observed: bool = False, notes_source: datetime | None = None
+    version: str, *, observed: bool = False, notes_source: datetime | None = None, started: datetime | None = None
 ) -> str:
-    """Refresh the gate while preserving the supplied immutable notes origin.
+    """Refresh the gate while preserving the supplied immutable notes origin and rollout start.
 
     Hex UTC epoch seconds keep both receipts plus the automatic lifecycle marker
     within the existing short release-name envelope. Legacy gate-only names
@@ -1964,6 +2022,9 @@ def _staged_name_with_receipt(
         seconds = int(notes_source.timestamp())
         if 0 <= seconds <= 0xffffffff:
             origin = f"{seconds:08x}"
+    if started is not None:
+        # Whole hours round the start up, and ff (10.6 days) is already past the weekly limit.
+        origin += f",{min(max(int((now - started) / timedelta(hours=1)), 0), 0xff):02x}"
     return f"{version} (g:{int(now.timestamp()):08x},n:{origin})" + (ANDROID_AUTO_ROLLOUT if observed else "")
 
 
@@ -2011,7 +2072,8 @@ def _observe_android_publication(
             extra_codes=codes[1:],
             base_release=staged,
             release_name=_staged_name_with_receipt(
-                version, observed=True, notes_source=_notes_receipt_dt(release_name)
+                version, observed=True, notes_source=_notes_receipt_dt(release_name),
+                started=_carried_start_dt(release_name),
             ),
             retained_releases=retained,
             automatic_review=True,
@@ -2217,6 +2279,10 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
             if plan.action == "refuse":
                 raise TrainError(plan.reason)
             if plan.action == "supersede":
+                weekly_hold = android_weekly_hold(production, candidate)
+                if weekly_hold:
+                    promote.discard_play_edit(client, edit_id)
+                    return f"android=hold ({candidate.version} ({candidate.version_code}): {weekly_hold})"
                 if not _sampling_ready(candidate.version_code, platform="android", dry_run=dry_run):
                     promote.discard_play_edit(client, edit_id)
                     return f"android=hold (unverified PostHog sampling for {candidate.version_code})"
@@ -2330,6 +2396,7 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
                     release_name=_staged_name_with_receipt(
                         staged_version, observed=automatic_review,
                         notes_source=_notes_receipt_dt(str(staged.get("name", ""))),
+                        started=_carried_start_dt(str(staged.get("name", ""))),
                     ),
                     automatic_review=automatic_review,
                     retained_releases=retained_base,
@@ -2412,13 +2479,19 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
                     status="completed",
                     extra_codes=codes[1:],
                     base_release=staged,
-                    release_name=_staged_name_with_receipt(staged_version, notes_source=_notes_receipt_dt(str(staged.get("name", ""))))
+                    release_name=_staged_name_with_receipt(
+                        staged_version,
+                        notes_source=_notes_receipt_dt(staged_name),
+                        started=_rollout_start_dt(staged_name),
+                    )
                     + (ANDROID_AUTO_ROLLOUT if automatic_review else ""),
                     automatic_review=automatic_review,
                 )
             else:
                 next_name = _staged_name_with_receipt(
-                    staged_version, notes_source=_notes_receipt_dt(str(staged.get("name", "")))
+                    staged_version,
+                    notes_source=_notes_receipt_dt(staged_name),
+                    started=_rollout_start_dt(staged_name),
                 ) + (ANDROID_AUTO_REVIEW if automatic_review else "")
                 promote.submit_android(
                     client,
@@ -2475,6 +2548,10 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
             f"TRAIN_PIN_ANDROID {'none' if pin.is_none else f'{pin.version}/{pin.build}'} does not match the selected "
             f"candidate {candidate.version}/{candidate.version_code}; refusing to release an unaudited build"
         )
+    weekly_hold = android_weekly_hold(production, candidate)
+    if weekly_hold:
+        promote.discard_play_edit(client, edit_id)
+        return f"android=hold ({candidate.version} ({candidate.version_code}): {weekly_hold})"
     if not _sampling_ready(candidate.version_code, platform="android", dry_run=dry_run):
         promote.discard_play_edit(client, edit_id)
         return f"android=hold (unverified PostHog sampling for {candidate.version_code})"

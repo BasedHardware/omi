@@ -204,6 +204,20 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(sent["TRAIN_CAPTURE_HEALTH_OVERRIDE"], "why")
         self.assertEqual(sent["TRAIN_PIN_IOS"], "1.0.566/1417")
 
+    def test_android_weekly_exception_only_reaches_android_release_runs(self):
+        value = "1.0.622/1950>crash: 1927 froze on start"
+        with patch.dict(os.environ, {"ANDROID_WEEKLY_EXCEPTION": value}):
+            for options, expected in (
+                ({}, value), ({"platform": "android", "pin_android": "1.0.622/1950"}, value),
+                ({"platform": "ios", "pin_ios": "1.0.622/1951"}, None),
+                ({"mode": "ios-cycle"}, None), ({"mode": "promote-beta"}, None),
+            ):
+                with self.subTest(options=options):
+                    variables = dispatcher.build_payload("app", dry_run=False, **options)["environment"]["variables"]
+                    self.assertEqual(variables.get("ANDROID_WEEKLY_EXCEPTION"), expected)
+        with patch.dict(os.environ, {"ANDROID_WEEKLY_EXCEPTION": ""}):
+            self.assertNotIn("", dispatcher.build_payload("app", dry_run=False)["environment"]["variables"].values())
+
     def test_main_fails_without_a_token_and_before_any_request(self):
         with patch.dict(os.environ, {"CODEMAGIC_API_TOKEN": ""}), patch.object(dispatcher, "_api_post") as post:
             self.assertEqual(dispatcher.main(["--app-id", "app-1"]), 1)

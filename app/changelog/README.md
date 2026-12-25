@@ -97,6 +97,9 @@ candidate binary's source commit time. Publication observation and all
 rollout hops preserve `n` and the exact notes, while refreshing `g`. Legacy
 `(gate …)` names still control rollout waiting, but cannot prove a notes
 boundary: they use generic notes until a new train release records one.
+From the second rollout step on, a third field `,<hh>` holds the hours in hex
+between the first step and `g` (`ff` means 255 or more), so the weekly release
+limit can read when the rollout began.
 The receipts precede the existing automatic-review/rollout suffixes.
 
 The direct GitHub Actions writer checks out full history and tags. The Codemagic

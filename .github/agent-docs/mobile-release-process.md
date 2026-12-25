@@ -489,6 +489,32 @@ at the existing fraction with `ERROR_IF_IN_REVIEW`. A known pending review
 stays parked. If Play rejects the halt, check the exact release in Play
 Console under Production → Releases → Manage release → Halt rollout.
 
+The train starts at most one new Google Play production version every seven days,
+because an update closes the running app. The seven days count from the
+first production step of the newest release on the production track, also when that
+release was halted. Raising the share of the version already rolling out, halts,
+internal uploads and Shorebird patches are not limited. The Play API returns no
+dates, so the train reads the start from the receipt it writes into the release
+name. Each step rounds to whole hours, so the limit can end a few hours late but
+never early. A release without a readable receipt holds the train; a release that was
+started by hand in Play Console has none. The hold is in the summary:
+`android=hold (<version> (<build>): weekly limit: ...)`.
+
+A crash, lost recordings, sign-in or payment problem can go out earlier. Set
+`ANDROID_WEEKLY_EXCEPTION` to that exact version and build, one of the reasons
+`crash`, `lost-recordings`, `sign-in` or `payment`, and a short text:
+
+```bash
+gh variable set ANDROID_WEEKLY_EXCEPTION --repo BasedHardware/omi --body '1.0.622/1950>crash: 1927 froze on start'
+```
+
+Any other value is reported and the train holds. The value lifts only this limit, not
+the health gate, and does nothing for another build. Delete it after the release:
+`gh variable delete ANDROID_WEEKLY_EXCEPTION --repo BasedHardware/omi`.
+The limit does not cover Play Console or the manual brake
+([replacing a halted release](../../app/scripts/mobile_rollout_brake.md)), so check the
+date before using them.
+
 Apple's native phased release runs from 1% on day 1 to 100% on day 7.
 The Android ladder takes about eight hours from first observed publication
 when Play publishes promptly, with one step per advancing run. The train advances the already-released
