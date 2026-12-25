@@ -26,7 +26,9 @@ rebuild both and run again with the same journal.
 ``mark`` needs ``--leave-out-recordings FILE SHA256`` or ``--no-recordings-left-out``. The file names single recordings,
 one {"uid", "session"} a line, and is read once, at the start. ``recordings_left_out`` were taken off the list,
 ``recordings_left_out_too_late`` are in the journal already, so an earlier run marked them, and
-``recordings_left_out_unknown`` are in neither. ``mark`` also needs the checksum that --leave-out has at the start. A
+``recordings_left_out_unknown`` are in neither. The journal keeps every mark ever written, also those that were undone,
+so ``too_late`` never goes back to 0. ``in_journal`` counts its recordings: 0 after the first run means that the name of
+the file is wrong, and a run would start an empty one. ``mark`` also needs the checksum that --leave-out has at the start. A
 file with another checksum is refused before the ledger is asked anything.
 
 ``list`` reads every piece in the ledger. So it, ``check`` and the start of ``mark`` ask one question at a time, rest as
@@ -78,8 +80,12 @@ how many ``names`` the file has. Compare that with the last time.
     leave_out         the --leave-out file is empty, older than a day or shorter than the last time it was read
     blind             a check could not be read 10 times in a row. Nothing is marked meanwhile
 
+``unmarked`` above 0 are recordings of this run that have no mark although it was sent: the connection was lost before
+the ledger wrote it, or somebody ran ``undo``. The run does not try them again. Make another list and run it with the same journal.
+
 Every end leaves the open marks as they are: workerd finishes them. ``undo`` takes back those it has not taken, the
-newest first, and says how many also when it is cut short. Repeating it is safe.
+newest first, and says how many also when it is cut short. It does not see a step that is still being marked. So wait
+for the ``ended`` line first and repeat ``undo --apply`` until it says ``"undone": 0``.
 
 Run it on the operator's machine, from backend/. It needs gcloud and kubectl access to production, application default
 credentials that read Firestore and the buckets, and this environment:
@@ -898,8 +904,9 @@ def read_list(path: Path) -> list[dict]:
         rows, last = [], None
     if last != {'recordings': len(rows)}:
         raise SystemExit('the list does not end with the number of its recordings: it is cut or from an older script')
-    if not rows or min(row['listed_at'] for row in rows) < time.time() - MAX_AGE:
-        raise SystemExit('the list is empty or older than a day: rebuild it')
+    listed = [row['listed_at'] for row in rows]
+    if not rows or min(listed) < time.time() - MAX_AGE or max(listed) > time.time():
+        raise SystemExit('the list is empty, older than a day or from the future: rebuild it')
     return rows
 
 
@@ -1057,12 +1064,16 @@ def main(arguments: list[str] | None = None, world=World) -> int:
     rows = read_list(args.input)
     single = named_recordings(*args.leave_out_recordings) if args.leave_out_recordings else set()
     listed = set(map(identity, rows))
-    marked = set(map(identity, journaled(args.journal))) if args.journal.exists() else set()
-    left_out = {
-        'recordings_left_out': len(single & listed - marked),
-        'recordings_left_out_too_late': len(single & marked),
-        'recordings_left_out_unknown': len(single - listed - marked),
-    }
+
+    def from_journal():
+        marked = set(map(identity, journaled(args.journal))) if args.journal.exists() else set()
+        return {
+            'in_journal': len(marked),
+            'recordings_left_out': len(single & listed - marked),
+            'recordings_left_out_too_late': len(single & marked),
+            'recordings_left_out_unknown': len(single - listed - marked),
+        }
+
     rows = [row for row in rows if identity(row) not in single]
     states = poll(gently, rows)
     # Files that an earlier save already found missing are expected too.
@@ -1089,14 +1100,15 @@ def main(arguments: list[str] | None = None, world=World) -> int:
         plan.update({'names': len(records.named), 'names_unmatched': unmatched(records.named, owners)})
         soon = time.time() + ERASE_MARGIN - world.delete_after(staging)
         expiring = sum(bool(row['staged_at']) and row['staged_at'] < soon for row in ahead)
-        print(json.dumps({'mode': 'dry_run', 'listed': len(listed), **plan, **left_out, 'expiring': expiring}))
+        print(json.dumps({'mode': 'dry_run', 'listed': len(listed), **plan, **from_journal(), 'expiring': expiring}))
         return 0
-    print(json.dumps({'mode': 'start', 'listed': len(listed), 'to_mark': len(ahead), **left_out}), flush=True)
     with private(args.journal, 'a') as journal:
         try:
             fcntl.flock(journal, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             raise SystemExit('another run uses this journal') from None
+        start = {'mode': 'start', 'listed': len(listed), 'to_mark': len(ahead), **from_journal()}
+        print(json.dumps(start), flush=True)
         run = (world.first if args.first else world.run)(
             ledger,
             records,

@@ -241,6 +241,18 @@ Before it:
   day ago, and silence that one alert for the run.
 - Nobody runs `backfill_go_session_audio.py` meanwhile.
 
+What you need, in a folder that only you can read:
+
+- **The `--leave-out` file**: one account id, or its SHA-256, a line, for everybody whose audio may not be kept. It is
+  the union of three sources: the list of deletion requests that whoever answers privacy requests keeps, the accounts
+  that were erased, and the active `legal_holds` in Firestore. The operator builds it anew before every list. Ask how
+  many requests could not be matched to an account: no file can leave those people out.
+- **Its checksum**: `shasum -a 256 FILE` prints it. A rebuilt file has a new one: use that in the next `mark` and
+  `undo`. `--leave-out-recordings` works the same way.
+- **The copies bucket**: `based-hardware-go-staging-audio-hold`.
+- **One journal** for all runs. `in_journal` in the dry run and in the first line of `--apply` is the number of
+  recordings in it. After the first run 0 means that its name is mistyped.
+
 Then, each step only if the one before is clean:
 
 1. `list`, then `mark` without `--apply`. `list` asks the ledger one question at a time, waits while its CPU is at
@@ -322,14 +334,22 @@ recordings in the file:
 
 - `recordings_left_out`: on the list, not marked. With an `--input` of hand-picked lines 0 can be right.
 - `recordings_left_out_too_late`: in the journal, so an earlier run marked them. Stop, `undo --apply` and look at them
-  with `check` before you go on. What `workerd` has already taken is saved.
+  before you go on. What `workerd` has already taken is saved. The count is of journal lines and stays the same after
+  the `undo`, so look at the recordings themselves: copy their lines from the journal into a new file and run
+  `check --journal` with it. `unmarked` are taken back, `waiting` and `taken` are not, `settled` are saved.
 - `recordings_left_out_unknown`: neither. `list` left them out, they have nothing to save, or the names are wrong. All
   of them means a wrong file.
 
 The file is read once, at the start. If it changes, create the stop file and start `mark` again with the new checksum.
 
+**Lost connection.** `unmarked` above 0 in the lines of a run: these recordings were sent to be marked but have no
+mark, because the connection was lost before the ledger wrote it, or somebody ran `undo` meanwhile. The run does not
+try them again. When it has ended, make another list and run it with the same journal.
+
 **Stopping.** Create the stop file: within a minute nothing more is marked, and up to 299 open recordings finish. `undo
---apply` takes back those `workerd` has not asked for yet. If that is not enough, turn saving off as below; that also
+--apply` takes back those `workerd` has not asked for yet. During a run, or right after one was killed, it can miss the
+step that is just being marked. So wait for the line with `ended`, run `undo --apply`, and repeat it until it says
+`"undone": 0`. If that is not enough, turn saving off as below; that also
 stops new recordings. Stopping halfway loses nothing by itself: a saved recording is complete, one in progress stays
 owed, and the rest is unchanged, but keeps its erase date. To go on, run `check`, rebuild the list and run `mark` again
 with the same journal.

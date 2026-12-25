@@ -1070,11 +1070,23 @@ def test_a_recording_that_was_marked_before_it_was_left_out_is_counted_apart(lea
     marks = [{'uid': 'u', 'session': session, 'at': DAY.isoformat()} for session in 'bz']
     leaving_out.journal.write_text(''.join(json.dumps(mark) + '\n' for mark in marks))
     choice = leaving_out.recordings(('u', 'a'), ('u', 'b'), ('u', 'z'), ('u', 'y'))
-    assert _left_out(leaving_out.mark(*choice)[1]) == (1, 2, 1)
+    planned = leaving_out.mark(*choice)[1]
+    assert _left_out(planned) == (1, 2, 1) and planned['in_journal'] == 2  # Undone or not, on the list or not.
 
     said = []  # A real run says it before its first mark.
     leaving_out.mark(*choice, apply=True, before_marking=lambda: said.append(json.loads(capsys.readouterr().out)))
-    assert _left_out(said[0]) == (1, 2, 1) and said[0]['to_mark'] == 1
+    assert _left_out(said[0]) == (1, 2, 1) and (said[0]['to_mark'], said[0]['in_journal']) == (1, 2)
+
+
+def test_the_journal_is_read_only_once_no_other_run_can_write_it(leaving_out, monkeypatch):
+    def locked(_file, _how):
+        leaving_out.journal.write_text(json.dumps({'uid': 'u', 'session': 'b', 'at': DAY.isoformat()}))
+
+    said = []
+    monkeypatch.setattr(marker.fcntl, 'flock', locked)
+    monkeypatch.setattr(marker, 'print', lambda line, **_options: said.append(json.loads(line)), raising=False)
+    leaving_out.mark(*leaving_out.recordings(('u', 'b')), apply=True)
+    assert (said[0]['mode'], said[0]['in_journal'], _left_out(said[0])) == ('start', 1, (0, 1, 0))
 
 
 @pytest.mark.parametrize('apply', [False, True])
@@ -1097,6 +1109,9 @@ def test_a_list_is_whole_or_not_there(tmp_path):
     assert marker.read_list(path) == [row, row] and [*tmp_path.iterdir()] == [path]
     assert path.stat().st_mode & 0o777 == 0o600
     whole = path.read_text()
+    marker.write_list(path, [row, {**row, 'listed_at': time.time() + 60}])
+    with pytest.raises(SystemExit, match='future'):
+        marker.read_list(path)
     for cut in ('', whole[:-3], ''.join(whole.splitlines(True)[:2]), ''.join(whole.splitlines(True)[1:])):
         path.write_text(cut)
         with pytest.raises(SystemExit, match='does not end with'):
