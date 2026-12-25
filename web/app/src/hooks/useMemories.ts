@@ -166,9 +166,7 @@ export function useMemories(options: UseMemoriesOptions = {}): UseMemoriesReturn
   const initializedRef = useRef(false);
   const scopeKeyRef = useRef<string | null>(null);
   const scopeGenerationRef = useRef(0);
-  // State, not a ref: when the cached list equals the initial state, nothing else
-  // changes, and React would leave the page on its first, empty loading render.
-  const [activeStateScope, setActiveStateScope] = useState<string | null>(null);
+  const activeStateScopeRef = useRef<string | null>(null);
   const previousScopeRef = useRef<MemoryCacheScope | null>(null);
   const currentScopeRef = useRef<MemoryCacheScope | null>(null);
   currentScopeRef.current = memoryCacheScope;
@@ -195,7 +193,7 @@ export function useMemories(options: UseMemoriesOptions = {}): UseMemoriesReturn
     scopeKeyRef.current = scopeKey;
     previousScopeRef.current = memoryCacheScope;
     scopeGenerationRef.current += 1;
-    setActiveStateScope(scopeKey);
+    activeStateScopeRef.current = scopeKey;
     // A new session abandons any in-flight canonical refresh from the old one.
     fetchingRef.current = false;
     refreshInFlightRef.current = null;
@@ -837,7 +835,7 @@ export function useMemories(options: UseMemoriesOptions = {}): UseMemoriesReturn
   }, []);
 
   const scopeIsActive =
-    Boolean(scopeKey) && !authLoading && activeStateScope === scopeKey;
+    Boolean(scopeKey) && !authLoading && activeStateScopeRef.current === scopeKey;
 
   return {
     memories: scopeIsActive ? memories : [],
