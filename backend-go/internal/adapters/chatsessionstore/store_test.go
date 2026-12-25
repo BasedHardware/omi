@@ -250,6 +250,38 @@ func TestClearAdjustsContextAndIsRepeatable(t *testing.T) {
 	}
 }
 
+func TestProtectedPreviewIsReadAndCleared(t *testing.T) {
+	t.Parallel()
+	codec := crypt.New(strings.Repeat("test", 8))
+	b, store, call, now := fixture(t, &codec)
+	// The known answer above: Python's helper, a synthetic key and nonce.
+	const envelope = "AAECAwQFBgcICQoLdvLONqbLqW0XMjcx+7EP3Qb84WP/KbIMR1RyTLtkhpkPwOea"
+	put(t, b, owner, "", map[string]any{"chat_context_generation": 1})
+	put(t, b, owner, "/chat_sessions/s1", map[string]any{
+		"title": "title", "preview": nil, "preview_encrypted": envelope, "updated_at": now, "plugin_id": nil,
+	})
+	put(t, b, owner, "/chat_sessions/s2", map[string]any{
+		"title": "title", "preview": nil, "preview_encrypted": "unreadable", "updated_at": now.Add(-time.Hour), "plugin_id": nil,
+	})
+	put(t, b, owner, "/messages/row", message("row", now, map[string]any{
+		"text": envelope, "data_protection_level": "enhanced", "chat_session_id": "s1",
+	}))
+	one, err := store.Get(t.Context(), call, "s1")
+	if err != nil || one.Preview == nil || *one.Preview != "synthetic plain text" {
+		t.Fatalf("session = %+v, %v", one, err)
+	}
+	list, err := store.List(t.Context(), call, chatsessions.SessionList{Limit: 10})
+	if err != nil || len(list) != 2 || list[0].Preview == nil || *list[0].Preview != "synthetic plain text" || list[1].Preview != nil {
+		t.Fatalf("list = %+v, %v", list, err)
+	}
+	if _, err := store.Clear(t.Context(), call, chatsessions.MessageScope{SessionID: "s1"}); err != nil {
+		t.Fatal(err)
+	}
+	if fields := get(t, b, "/chat_sessions/s1"); fields["preview"] != nil || fields["preview_encrypted"] != nil {
+		t.Fatalf("cleared session = %v", fields)
+	}
+}
+
 func TestCascadeAcrossTransactionBoundaryAndFence(t *testing.T) {
 	t.Parallel()
 	b, store, call, now := fixture(t, nil)

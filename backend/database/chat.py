@@ -102,6 +102,9 @@ def typed_message_document(doc: Any) -> Dict[str, Any]:
 # *********************************
 
 
+PROTECTED_PREVIEW_FIELD = 'preview_encrypted'
+
+
 def _encrypt_chat_data(chat_data: Dict[str, Any], uid: str) -> Dict[str, Any]:
     data = copy.deepcopy(chat_data)
 
@@ -128,6 +131,29 @@ def _prepare_data_for_write(data: Dict[str, Any], uid: str, level: str) -> Dict[
     if level == 'enhanced':
         return _encrypt_chat_data(data, uid)
     return data
+
+
+@set_data_protection_level(data_arg_name='fields')
+@prepare_for_write(data_arg_name='fields', prepare_func=_prepare_data_for_write, preserve_result=True)
+def _protected_text_fields(uid: str, fields: Dict[str, Any], *, firestore_client: Any = None) -> Dict[str, Any]:
+    """``fields`` as this account stores message text, with the level it was stored at."""
+    return fields
+
+
+def _protected_preview(uid: str, text: str, level: str) -> Dict[str, Any]:
+    """Session list line. A protected one has its own field, so ``preview`` never holds an opaque value."""
+    preview = text[:100] if text else None
+    if preview is None or level != 'enhanced':
+        return {'preview': preview, PROTECTED_PREVIEW_FIELD: firestore.DELETE_FIELD}
+    return {'preview': None, PROTECTED_PREVIEW_FIELD: encryption.encrypt(preview, uid)}
+
+
+def _session_preview(session: Dict[str, Any], uid: str) -> Optional[str]:
+    protected = session.get(PROTECTED_PREVIEW_FIELD)
+    if not isinstance(protected, str) or not protected:
+        return session.get('preview')
+    plain = encryption.decrypt(protected, uid)
+    return plain if plain != protected else None  # decrypt answers its input when it cannot read it
 
 
 def _prepare_message_for_read(message_data: Dict[str, Any], uid: str) -> Dict[str, Any]:
@@ -968,7 +994,7 @@ def get_chat_session_by_id(uid: str, chat_session_id: str) -> Optional[Dict[str,
     if session_doc.exists:
         data = session_doc.to_dict()
         data['id'] = chat_session_id
-        return _normalize_chat_session(data)
+        return _normalize_chat_session(data, uid)
 
     return None
 
@@ -1111,7 +1137,7 @@ def migrate_chats_level_batch(uid: str, message_doc_ids: List[str], target_level
 # ============================================================================
 
 
-def _normalize_chat_session(data: Optional[dict]) -> Optional[dict]:
+def _normalize_chat_session(data: Optional[dict], uid: str) -> Optional[dict]:
     """Guarantee a v2 chat-session dict satisfies ``ChatSessionResponse``.
 
     Firestore holds sessions written by several code paths (Python v2, the Rust
@@ -1123,7 +1149,8 @@ def _normalize_chat_session(data: Optional[dict]) -> Optional[dict]:
     if data is None:
         return None
     data.setdefault('title', 'New Chat')
-    data.setdefault('preview', None)
+    data['preview'] = _session_preview(data, uid)
+    data.pop(PROTECTED_PREVIEW_FIELD, None)
     data.setdefault('message_count', 0)
     data.setdefault('starred', False)
     # created_at/updated_at are required datetimes; fall back to each other when
@@ -1190,11 +1217,14 @@ def get_chat_sessions(
     for doc in query.stream():
         data: Dict[str, Any] = typed_message_document(doc)
         data['id'] = doc.id
-        normalized = _normalize_chat_session(data)
+        normalized = _normalize_chat_session(data, uid)
         if normalized is not None:
             items.append(normalized)
     if extra:
-        items.extend(row for row in extra if starred is None or row.get('starred', False) == starred)
+        for row in extra:
+            normalized = _normalize_chat_session(row, uid)
+            if normalized is not None and (starred is None or normalized['starred'] == starred):
+                items.append(normalized)
         items.sort(key=lambda row: row['updated_at'], reverse=True)
         return items[offset : offset + limit]
     return items
@@ -1217,7 +1247,7 @@ def update_chat_session(
     ref.update(updates)
     result: Dict[str, Any] = typed_message_document(ref.get())
     result['id'] = session_id
-    return _normalize_chat_session(result)
+    return _normalize_chat_session(result, uid)
 
 
 # ============================================================================
@@ -1306,6 +1336,9 @@ def save_message(
         doc['client_message_payload_hash'] = idempotency_payload_hash
         if journal_revision is not None:
             doc['journal_revision'] = journal_revision
+    # The payload hash above is of the caller's text; only the stored copy is protected.
+    doc.update(_protected_text_fields(uid, {'text': text}, firestore_client=firestore_client))
+    preview_fields = _protected_preview(uid, text, doc.get('data_protection_level', 'standard'))
     session_ref = user_ref.collection('chat_sessions').document(session_id)
 
     @firestore_v1.transactional
@@ -1323,7 +1356,7 @@ def save_message(
                 {
                     'updated_at': now,
                     'message_count': firestore.Increment(1),
-                    'preview': text[:100] if text else None,
+                    **preview_fields,
                 },
             )
 
@@ -1362,6 +1395,8 @@ def _apply_existing_message_revision(
     firestore_client: Any = None,
 ) -> Optional[Dict[str, Any]]:
     """Atomically arbitrate an idempotent retry or monotonic journal enrichment."""
+    uid = message_ref.parent.parent.id
+    protected_text = _protected_text_fields(uid, {'text': text}, firestore_client=firestore_client)
     client = firestore_client if firestore_client is not None else get_firestore_client()
     transaction = client.transaction()
 
@@ -1370,7 +1405,7 @@ def _apply_existing_message_revision(
         snapshot = message_ref.get(transaction=write_transaction)
         if not snapshot.exists:
             return None
-        existing = typed_message_document(snapshot)
+        existing = _prepare_message_for_read(typed_message_document(snapshot), uid)
         _assert_message_identity(
             existing,
             sender=sender,
@@ -1412,7 +1447,7 @@ def _apply_existing_message_revision(
             existing['_revision_updated'] = False
             return existing
         patch: Dict[str, Any] = {
-            'text': text,
+            **protected_text,
             'metadata': metadata,
             'client_message_payload_hash': payload_hash,
             'journal_revision': journal_revision,
@@ -1427,7 +1462,7 @@ def _apply_existing_message_revision(
         )
         write_transaction.update(message_ref, patch)
         write_transaction.update(message_ref.parent.parent, {'chat_context_generation': firestore.Increment(1)})
-        existing.update(patch)
+        existing.update({**patch, 'text': text})
         existing['_revision_updated'] = True
         return existing
 
@@ -1558,7 +1593,7 @@ def delete_messages(uid: str, app_id: Optional[str] = None, session_id: Optional
         deleted_message_ids_by_session: Dict[str, List[str]] = {}
         deleted_previews_by_session: Dict[str, set[str]] = {}
         for doc in docs:
-            data = typed_message_document(doc)
+            data = _prepare_message_for_read(typed_message_document(doc), uid)
             message_session_id = data.get('chat_session_id') or data.get('session_id')
             if isinstance(message_session_id, str) and message_session_id:
                 deleted_by_session[message_session_id] = deleted_by_session.get(message_session_id, 0) + 1
@@ -1594,11 +1629,13 @@ def delete_messages(uid: str, app_id: Optional[str] = None, session_id: Optional
             if isinstance(stored_count, int) and stored_count > 0:
                 decrement = min(stored_count, deleted_from_session)
                 updates['message_count'] = firestore.Increment(-decrement)
-            current_preview = session_data.get('preview')
+            current_preview = _session_preview(session_data, uid)
             if isinstance(current_preview, str) and current_preview in deleted_previews_by_session.get(
                 message_session_id, set()
             ):
                 updates['preview'] = None
+                if PROTECTED_PREVIEW_FIELD in session_data:
+                    updates[PROTECTED_PREVIEW_FIELD] = firestore.DELETE_FIELD
             if not updates:
                 continue
             session_ref = user_ref.collection('chat_sessions').document(message_session_id)

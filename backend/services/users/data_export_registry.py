@@ -290,7 +290,8 @@ USER_COLLECTIONS: dict[str, Export | str] = {
     **dict.fromkeys(WITHHELD, _UNSOURCED),
     'short_term': _DERIVED,  # retired shadow of memory_items
     'files': Export(decode=_chat_file),
-    'chat_sessions': Export(drop=('shaped_context',)),  # a model-context cache
+    # A model-context cache, and the first words of a message that is exported itself.
+    'chat_sessions': Export(drop=('shaped_context', 'preview_encrypted')),
     'x_posts': _OTHER,
     'open_loop_cards': _DERIVED,
     'open_loop_claims': _LEASE,
