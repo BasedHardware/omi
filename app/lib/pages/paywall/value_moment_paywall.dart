@@ -24,6 +24,7 @@ import 'package:omi/services/experiments/server_experiments.dart';
 import 'package:omi/ui/prompts/prompt_queue.dart';
 import 'package:omi/utils/enums.dart';
 import 'package:omi/utils/logger.dart';
+import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/widgets/freemium_switch_dialog.dart';
 
 /// A moment a free Omi owner has just felt what the paid plan keeps.
@@ -93,7 +94,7 @@ abstract final class ValueMomentPaywall {
     Future<void> Function(BuildContext context, String source)? open,
     bool Function()? reviewRequested,
   }) {
-    if (_spent(moment) || PaywallPacing.shownRecently() || !ownsOmi(conversation)) return false;
+    if (_spent(moment) || _paced(moment) || !ownsOmi(conversation)) return false;
     if (_yieldsToHomeOffer(moment)) return false;
     if (moment == PaywallMoment.ahaFirstSummary && !_summarized(conversation)) return false;
     if (usage != null && !mayOffer(usage, moment)) return false;
@@ -134,6 +135,14 @@ abstract final class ValueMomentPaywall {
   /// offer at the cap is not held back.
   static bool _yieldsToHomeOffer(PaywallMoment moment) =>
       moment != PaywallMoment.freeCap && PaywallPacing.homeOfferSeen;
+
+  /// Another paywall was too recent for [moment]. In the experiment the onboarding paywall alone does
+  /// not end the first-summary offer here, so both arms reach the point where it would open.
+  static bool _paced(PaywallMoment moment) =>
+      PaywallPacing.shownRecently() &&
+      !(moment == PaywallMoment.ahaFirstSummary &&
+          PaywallPacing.onlyOnboardingShownRecently() &&
+          FirstSummaryTest._arm != null);
 
   static bool _summarized(ServerConversation conversation) =>
       conversation.status == ConversationStatus.completed &&
@@ -308,20 +317,22 @@ abstract final class ValueMomentPaywall {
     if (!context.mounted) return;
     // Another paywall may have opened while this one waited in the queue. A store-review sheet
     // asked for this session (it fires while a summary is read) is never stacked with a paywall.
-    if (_spent(moment) || PaywallPacing.shownRecently() || reviewRequested()) return;
+    if (_spent(moment) || _paced(moment) || reviewRequested()) return;
     if (_yieldsToHomeOffer(moment)) return;
     final usage = context.read<UsageProvider>();
     if (usage.subscription == null) {
       await usage.fetchSubscription().timeout(const Duration(seconds: 6), onTimeout: () {});
       // A tapped Upgrade (e.g. "Processing paused") may have opened the plans sheet meanwhile.
-      if (!context.mounted || PaywallPacing.shownRecently()) return;
+      if (!context.mounted || _paced(moment)) return;
     }
     if (!eligible(usage, moment)) return;
     // Decided and opened in one step. Everything above may have waited (the beat, the plan read)
     // while Home showed its own offer or another paywall opened, so the checks run again here and
     // nothing is awaited between them and the paywall, which holds the screen from this line until
     // it appears. The moment is spent when it appears, not before.
-    if (_spent(moment) || PaywallPacing.shownRecently() || reviewRequested() || _yieldsToHomeOffer(moment)) return;
+    if (_spent(moment) || _paced(moment) || reviewRequested() || _yieldsToHomeOffer(moment)) return;
+    // Only the onboarding paywall is recent: both arms are counted here, and control still waits.
+    if (PaywallPacing.shownRecently() && !FirstSummaryTest._opensNow()) return;
     await PaywallPacing.present(
       () => open(context, moment.source),
       onShown: () => unawaited(SharedPreferencesUtil().saveBool(_spentKey(moment), true)),
@@ -348,6 +359,34 @@ abstract final class ValueMomentPaywall {
     if (!usage.showSubscriptionUI || subscription == null) return false;
     if (subscription.subscription.plan != PlanType.basic) return false;
     return moment == PaywallMoment.freeCap || subscription.trialEligible;
+  }
+}
+
+/// The server-assigned experiment that lets the first-summary offer open although the onboarding
+/// paywall was recent (`product/experiments/aha-after-onboarding.md`).
+abstract final class FirstSummaryTest {
+  static const enabledFlag = 'aha-after-onboarding';
+
+  /// The account's arm, null outside the experiment.
+  static String? get _arm {
+    final arm = ServerExperiments.instance.arm(enabledFlag, fallback: '', known: const {'control', 'test'});
+    return arm.isEmpty ? null : arm;
+  }
+
+  /// Records the account's arm the first time the offer would have opened. True when it opens.
+  static bool _opensNow() {
+    final arm = _arm;
+    if (arm == null) return false;
+    final key = 'firstSummaryArmCounted:${SharedPreferencesUtil().uid}';
+    if (!SharedPreferencesUtil().getBool(key) &&
+        PlatformManager.instance.analytics.experimentReached(
+          enabledFlag,
+          arm,
+          source: PaywallMoment.ahaFirstSummary.source,
+        )) {
+      unawaited(SharedPreferencesUtil().saveBool(key, true));
+    }
+    return arm == 'test';
   }
 }
 
