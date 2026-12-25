@@ -355,6 +355,12 @@ def test_a_skipped_check_does_not_mark_the_file(phone, monkeypatch):
     assert seen(lambda: phone.post(headers=NEW_ID)) == {('full', 'first'): 1}
 
 
+def test_an_upload_with_several_files_is_counted_apart_and_marks_no_file(phone):
+    marked = lambda: [key for key in phone.memo if 'device_shadow_file' in key]
+    assert shadow._seen('bundle-id', ['a', 'b'], 'full', None) == 'bundle' and not marked()
+    assert [shadow._seen('file-id', ['a'], 'full', None) for _ in range(2)] == ['first', 'repeat'] and marked()
+
+
 def test_an_upload_with_too_many_files_is_not_linked(phone, monkeypatch):
     before = deepcopy(phone.rows)
     monkeypatch.setattr(shadow, 'MAX_FILES', 0)

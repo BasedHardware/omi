@@ -45,7 +45,8 @@ id, so a shared platform cannot prove one phone. Nothing is archived, appended, 
 - **For rates by distinct file, use only `seen="first"`** and leave out `playback="error"`. Phones offer the same file
   for weeks. `first` is a file's first answer in 35 days, whatever id or conversation session the phone sends.
   `repeat` is every later one. Only `full`, `partial` and `none` mark a file as answered: errors, every `skip_*`
-  and `playback="error"` have their own `first` and `repeat`. `-` means the check never started (`skipped_busy`) or
+  and `playback="error"` have their own `first` and `repeat`. An upload
+  with several files has one answer for all of them, so it counts as `bundle` and marks no file. `-` means the check never started (`skipped_busy`) or
   Redis could not say.
 
 ## Overlapping frame times

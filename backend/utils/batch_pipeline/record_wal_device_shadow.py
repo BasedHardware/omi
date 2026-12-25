@@ -51,7 +51,7 @@ results = Counter(
     'omi_record_wal_handoff_device_shadow_total',
     'Expired uploads refused only for their device id: exact packets the record already holds (full, partial, none), '
     'or why that is unknown. session: the recording id names this conversation (bound) or an earlier one (rollover). '
-    'seen: the first such count of this file in 35 days, a repeat, or not known (-)',
+    'seen: the first such count of this file in 35 days, a repeat, several files in one upload (bundle), or not known (-)',
     ['result', 'session', 'seen'],
 )
 audio_seconds = Counter(
@@ -264,15 +264,18 @@ def _compare(store, uid, cid, paths, source, device, session_id, artifacts, dead
         return 'check_failed', session, None, None
 
 
-def _seen(uid, cid, content_id, result, detail) -> str:
+def _seen(content_id, paths, result, detail) -> str:
     """``first`` or ``repeat`` for this file, so rates can count each file once however often a phone offers it.
 
     Only a finished comparison marks the file as answered. A skipped or failed check has its own marker, so the file
-    still counts later.
+    still counts later. An upload with several files has one answer for all of them, so it is counted apart and marks none.
     """
+    if len(paths) != 1:
+        return 'bundle'
     answered = result in _ANSWERS.values() and not (detail and detail[-1] == 'error')
-    # ``content_id`` is keyed with a server secret, so the marker cannot be traced to an account or a file.
-    file = hashlib.sha256(json.dumps([uid, cid, content_id]).encode()).hexdigest()
+    # One file's ``content_id`` covers its account, name and bytes, keyed with a server secret: the marker cannot be
+    # traced to any of them.
+    file = hashlib.sha256(content_id.encode()).hexdigest()
     return claim_device_shadow_file('answered' if answered else 'failed', file)
 
 
@@ -286,7 +289,7 @@ def _run(store, uid, cid, content_id, paths, source, device, session_id, artifac
     result, session, verdict, detail = _compare(store, uid, cid, paths, source, device, session_id, artifacts, deadline)
     if result not in _RETRY:
         remember_coverage_wait(key)
-    seen = _seen(uid, cid, content_id, result, detail)
+    seen = _seen(content_id, paths, result, detail)
     results.labels(result, session, seen).inc()
     if detail is not None:
         details.labels(result, *detail, seen).inc()
