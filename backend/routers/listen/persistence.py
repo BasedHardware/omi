@@ -36,8 +36,8 @@ class _ClosingStep:
 
     def run(self, function: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         with self._lock:
-            if self._refused or rpc_deadline.now() >= self.deadline:
-                raise rpc_deadline.RpcDeadlineExceeded('closing storage step not started: limit passed')
+            if self._refused or time.monotonic() >= self.deadline:
+                raise TimeoutError('closing storage step not started: limit passed')
             self._started = True
         firestore_clients.bind_built_clients()
         with rpc_deadline.rpc_deadline(self.deadline, retry=True):
@@ -54,14 +54,14 @@ class _ClosingBudget:
 
     async def call(self, executor: ThreadPoolExecutor, function: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         if not self._steps:
-            self._since = rpc_deadline.now()
+            self._since = time.monotonic()
         self._steps += 1
         step = _ClosingStep(self._since + self.left)
         task = asyncio.ensure_future(run_blocking(executor, step.run, function, *args, **kwargs))
         try:
-            await asyncio.wait({task}, timeout=max(0.0, step.deadline - rpc_deadline.now()))
+            await asyncio.wait({task}, timeout=max(0.0, step.deadline - time.monotonic()))
             if not task.done() and step.refuse():
-                raise rpc_deadline.RpcDeadlineExceeded('closing storage step not started: workers busy')
+                raise TimeoutError('closing storage step not started: workers busy')
             return await task  # A write under way is followed to its end; its Firestore calls stop at the deadline.
         finally:
             if not task.done():
@@ -69,7 +69,7 @@ class _ClosingBudget:
                 task.cancel()  # Leaves the queue. A worker that already runs the step finishes it.
             self._steps -= 1
             if not self._steps:
-                self.left = max(0.0, self.left - (rpc_deadline.now() - self._since))
+                self.left = max(0.0, self.left - (time.monotonic() - self._since))
 
 
 _CLOSING: ContextVar[Optional[_ClosingBudget]] = ContextVar('listen_closing_budget', default=None)

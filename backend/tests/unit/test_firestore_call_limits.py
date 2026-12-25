@@ -265,9 +265,9 @@ async def test_a_step_waiting_for_a_worker_never_runs_after_its_limit(busy_worke
     persistence.limit_closing_storage()
     store = persistence.ListenPersistence()
     started = time.monotonic()
-    with pytest.raises(rpc_deadline.RpcDeadlineExceeded):
+    with pytest.raises(TimeoutError):
         await store.call(ran)
-    with pytest.raises(rpc_deadline.RpcDeadlineExceeded):
+    with pytest.raises(TimeoutError):
         await store.call(ran)  # The first wait spent the shared limit.
     assert time.monotonic() - started < 1
     busy_workers.release.set()
@@ -327,7 +327,7 @@ async def test_closing_steps_share_one_limit_and_leave_the_transcript_loop_alone
     await store.call(time.sleep, 0.2)
     assert 0.2 < first <= 0.3 and await store.call(rpc_deadline.remaining) <= 0.1
     await store.call(time.sleep, 0.15)
-    with pytest.raises(rpc_deadline.RpcDeadlineExceeded):
+    with pytest.raises(TimeoutError):
         await store.call(rpc_deadline.remaining)
 
 
