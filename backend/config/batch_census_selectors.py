@@ -491,7 +491,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         500,
         'provider wake backstop tick',
         'Select only actionable due provider wakes',
-        '123871599de1f3f74d96fe990212b67add7d80a4e5a1e97336aa10f0f1444c3a',
+        '7bc253d5609868fb50e7048532fcbb07f33f8187ca27205c07abfe4d0e73eb64',
     ),
     'database.outbox_provider_stt.FirestoreProviderSttOutbox.sweep_running': _legacy(
         'Old running jobs may lack an actionable deadline; paginate by their indexed enqueue age',
