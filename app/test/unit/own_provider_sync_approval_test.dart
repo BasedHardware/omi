@@ -356,6 +356,7 @@ void main() {
     final at = _now();
     await SharedPreferencesUtil().saveCustomSttConfig(CustomSttConfig.defaultConfig);
     expect(OwnProviderPeriods.stamp(at, 60), greaterThan(0));
-    expect(OwnProviderPeriods.stamp(at + 2, 60), 0);
+    await Future<void>.delayed(const Duration(seconds: 2));
+    expect(OwnProviderPeriods.stamp(_now(), 60), 0);
   });
 }

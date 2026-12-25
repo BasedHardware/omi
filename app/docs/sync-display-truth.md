@@ -93,7 +93,7 @@ period is. A period that began before marks existed covers all rows without one.
 question names recordings, and a yes approves exactly those (`Wal.syncApproval`), also
 after a restart, until sign-out; no other action approves anything. A Sync also asks
 about pendant sound kept for on-device transcription, with neutral words. A yes takes
-what is on the pendant for two hours. Cancel keeps back only these recordings while Omi
+what is on the pendant for two hours, until the app restarts. Cancel keeps back only these recordings while Omi
 is selected. They read
 "Automatic upload off" in the status only when nothing else is pending. The server
 takes recordings for 60 days; after that they stay on the phone. A new phone or a

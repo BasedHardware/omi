@@ -68,23 +68,27 @@ abstract final class OwnProviderPeriods {
   static int get approval => SharedPreferencesUtil().getInt(_approvalKey);
   static String get _approvalKey => 'ownProviderSyncApproval:${SharedPreferencesUtil().uid}';
 
-  /// The Sync that also named the sound still on the pendant took what was recorded until then.
-  static String get _pendantKey => 'ownProviderSyncApprovedUntil:${SharedPreferencesUtil().uid}';
+  /// The last Sync that also named the sound still on the pendant: its approval, the time, and what has
+  /// passed since whatever the phone clock says. Not saved: after a restart the rest asks again.
+  static (int, int, Stopwatch)? _pendantYes;
 
   static int approve({required bool pendant}) {
     final prefs = SharedPreferencesUtil();
     if (approval == 0) unawaited(prefs.saveInt(_approvalKey, DateTime.now().microsecondsSinceEpoch));
-    if (pendant) unawaited(prefs.saveInt(_pendantKey, _nowSeconds()));
+    if (pendant) _pendantYes = (approval, _nowSeconds(), clock.stopwatch()..start());
     return approval;
   }
 
   /// The approval for sound from the storage of [pendant], or null when no Sync named it. It lasts
-  /// for that download only, and ends when its date shows that the phone clock ran ahead.
+  /// for that download only, and ends when the phone clock was set back: its date is wrong then.
   static int? pendantApproval(int start, String pendant) {
-    final until = SharedPreferencesUtil().getInt(_pendantKey), now = _nowSeconds();
-    if (until > now) unawaited(SharedPreferencesUtil().remove(_pendantKey));
-    final downloading = now >= until && now < until + _downloadWindow;
-    return start > 0 && start <= until && downloading && _emptied(pendant) < until + _settle ? approval : null;
+    if (_pendantYes case (final given, final until, final since)) {
+      final passed = _nowSeconds() - until;
+      if (passed < since.elapsed.inSeconds - _settle || passed >= _downloadWindow) _pendantYes = null;
+      final named = start > 0 && start <= until && _emptied(pendant) < until + _settle;
+      return _pendantYes != null && named && given == approval ? given : null;
+    }
+    return null;
   }
 
   static const _downloadWindow = 2 * 3600;
@@ -93,7 +97,7 @@ abstract final class OwnProviderPeriods {
   /// clock says. Saved once per period and once per confirmed Sync.
   static void pendantEmpty(String pendant) {
     final prefs = SharedPreferencesUtil();
-    final since = [if (!isEmpty) _end ?? 0, _past(_phoneEnded ?? 0), prefs.getInt(_pendantKey)].reduce(max);
+    final since = [if (!isEmpty) _end ?? 0, _past(_phoneEnded ?? 0), _pendantYes?.$2 ?? 0].reduce(max);
     if (since == 0 || _nowSeconds() < since + _settle || _emptied(pendant) >= since + _settle) return;
     unawaited(prefs.saveInt(_emptiedKey(pendant), _nowSeconds()));
   }
@@ -120,6 +124,7 @@ abstract final class OwnProviderPeriods {
     }
     _phoneEnded = SharedPreferencesUtil._preferences?.get(phoneKey) as int?;
     _endNoticed = null;
+    _pendantYes = null;
     if (!isEmpty) _end;
     _past(_phoneEnded ?? 0);
     await _follow(prefs, start: 0);
@@ -182,5 +187,5 @@ abstract final class OwnProviderPeriods {
     }
   }
 
-  static int _nowSeconds() => DateTime.now().millisecondsSinceEpoch ~/ 1000;
+  static int _nowSeconds() => clock.now().millisecondsSinceEpoch ~/ 1000;
 }

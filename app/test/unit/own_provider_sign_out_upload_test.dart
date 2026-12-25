@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -218,6 +219,7 @@ void main() {
     await SharedPreferencesUtil.init();
     expect(OwnProviderPeriods.covers(_now() - 86400, 60), isTrue);
     expect(OwnProviderPeriods.covers(_now() + 86400, 60), isTrue);
+    await Future<void>.delayed(const Duration(seconds: 2));
     expect(OwnProviderPeriods.stamp(_now(), 60), 0, reason: 'recorded now, with Omi');
   });
 
@@ -331,8 +333,7 @@ void main() {
     test('a confirmed Sync takes what was still on the pendant, not what it records later', () async {
       final prefs = SharedPreferencesUtil();
       await prefs.saveCustomSttConfig(_own);
-      OwnProviderHold.approve(const [], pendant: true);
-      await prefs.saveInt('ownProviderSyncApprovedUntil:owner', _now() - 600);
+      withClock(_Phone(ahead: -600), () => OwnProviderHold.approve(const [], pendant: true));
       expect(OwnProviderHold.holds(await fromPendant(_now() - 3600)), isFalse);
       OwnProviderPeriods.pendantEmpty('pendant');
       final later = await fromPendant(_now() - 3 * day);
@@ -429,18 +430,33 @@ void main() {
       expect(uploads, [omi.filePath]);
     });
 
-    test('the phone clock was ahead at a confirmed Sync, then corrected', () async {
-      final prefs = SharedPreferencesUtil();
-      await prefs.saveCustomSttConfig(_own);
-      OwnProviderHold.approve(const [], pendant: true);
-      Future<void> saved(int until) => prefs.saveInt('ownProviderSyncApprovedUntil:owner', until);
-      // Two hours after the date of the tap nothing more counts as confirmed.
-      await saved(_now() - 7200);
-      expect(OwnProviderHold.holds(await fromPendant(_now() - 7200 - 60)), isTrue);
-      // Corrected soon after the tap: the date is in the future, and stays unused once it has passed.
-      await saved(_now() + 7200);
-      expect(OwnProviderHold.holds(await fromPendant(_now())), isTrue);
-      expect(prefs.getInt('ownProviderSyncApprovedUntil:owner'), 0);
+    test('a yes for the pendant ends after two hours, a restart, or when the phone clock is set back', () async {
+      await SharedPreferencesUtil().saveCustomSttConfig(_own);
+      final phone = _Phone();
+      Future<bool> waits(int recorded) =>
+          withClock(phone, () async => OwnProviderHold.holds(await fromPendant(recorded)));
+      void yes() => withClock(phone, () => OwnProviderHold.approve(const [], pendant: true));
+      final now = _now();
+
+      yes();
+      expect(await waits(now - 60), isFalse);
+      phone.pass(7199);
+      expect(await waits(now - 60), isFalse);
+      phone.pass(1);
+      expect(await waits(now - 60), isTrue);
+
+      yes();
+      await SharedPreferencesUtil.init();
+      expect(await waits(now - 60), isTrue, reason: 'a restart');
+
+      // The clock ran two hours ahead at the tap. Corrected, its date has passed again three hours later.
+      phone.ahead += 7200;
+      yes();
+      phone.ahead -= 7200;
+      phone.pass(3 * 3600);
+      expect(await waits(now), isTrue);
+      yes();
+      expect(await waits(now), isFalse, reason: 'a new yes counts');
     });
 
     test('sound the phone saved itself keeps its mark over a restart, a sign-out and a changed period', () async {
@@ -631,4 +647,31 @@ class _Sync extends ChangeNotifier implements SyncProvider {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// A phone whose clock can be wrong, or corrected, while time passes.
+class _Phone extends Clock {
+  _Phone({this.ahead = 0});
+  int ahead;
+  int passed = 0;
+
+  void pass(int seconds) => passed += seconds;
+
+  @override
+  DateTime now() => DateTime.now().add(Duration(seconds: ahead + passed));
+
+  @override
+  Stopwatch stopwatch() => _Passed(this);
+}
+
+class _Passed extends Fake implements Stopwatch {
+  _Passed(this.phone) : from = phone.passed;
+  final _Phone phone;
+  final int from;
+
+  @override
+  void start() {}
+
+  @override
+  Duration get elapsed => Duration(seconds: phone.passed - from);
 }
