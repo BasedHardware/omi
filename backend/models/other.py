@@ -40,6 +40,10 @@ class SyncUserTimeZoneRequest(BaseModel):
         return stripped
 
 
+class RemoveFcmTokenRequest(BaseModel):
+    fcm_token: str = Field(min_length=1, max_length=4096)
+
+
 class FcmTokenResponse(BaseModel):
     status: str
 
