@@ -113,7 +113,7 @@ void main() {
         voiceReadiness: 'ready',
       ),
     ];
-    await provider.deletePersonSample(0, 0);
+    await provider.deletePersonSample('voice', 'a.wav');
     expect(provider.people.single.voiceReadiness, 'ready');
     expect(provider.people.single.speechSamples, ['b.wav']);
   });
@@ -158,7 +158,7 @@ void main() {
         voiceReadiness: 'ready',
       ),
     ];
-    await provider.deletePersonSample(0, 0);
+    await provider.deletePersonSample('voice', 'a.wav');
     expect(optimistic?.voiceReadiness, 'not_learned');
     expect(provider.people.single.voiceReadiness, 'not_learned');
     expect(provider.people.single.speechSamples, isEmpty);

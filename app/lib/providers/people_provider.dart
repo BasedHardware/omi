@@ -211,13 +211,39 @@ class PeopleProvider extends BaseProvider {
     notifyListeners();
   }
 
-  Future<void> deletePersonSample(int personIdx, int sampleIdx) async {
-    String personId = people[personIdx].id;
+  Future<void> _sampleDeletes = Future.value();
 
+  /// Deletes the sample stored at [sampleUrl]. The server addresses samples by position, and every
+  /// delete moves the ones after it, so deletes run one at a time and look the position up last.
+  Future<void> deletePersonSample(String personId, String sampleUrl) {
     final generation = _sessionGeneration;
-    bool success = await _deleteSample(personId, sampleIdx);
+    return _sampleDeletes = _sampleDeletes.then((_) => _deletePersonSampleNow(personId, sampleUrl, generation));
+  }
+
+  /// A signed URL is reissued on refresh; its path names the sample.
+  static String _samplePath(String url) => url.split('?').first;
+
+  Future<void> _deletePersonSampleNow(String personId, String sampleUrl, int generation) async {
+    if (generation != _sessionGeneration) return;
+    int personIndex() => people.indexWhere((person) => person.id == personId);
+    int sampleIndex(int personIdx) => personIdx < 0
+        ? -1
+        : (people[personIdx].speechSamples ?? const <String>[])
+            .indexWhere((url) => _samplePath(url) == _samplePath(sampleUrl));
+
+    final sentIdx = sampleIndex(personIndex());
+    if (sentIdx < 0) return;
+    var success = false;
+    try {
+      success = await _deleteSample(personId, sentIdx);
+    } catch (e) {
+      Logger.debug('Failed to delete speech sample: $e');
+    }
     if (generation != _sessionGeneration) return;
     if (success) {
+      final personIdx = personIndex();
+      final sampleIdx = sampleIndex(personIdx);
+      if (sampleIdx < 0) return;
       people[personIdx].speechSamples!.removeAt(sampleIdx);
       if (people[personIdx].speechSamples!.isEmpty) {
         people[personIdx] = Person.fromJson({
@@ -229,7 +255,7 @@ class PeopleProvider extends BaseProvider {
       await setPeople();
       notifyListeners();
     } else {
-      Logger.debug('Failed to delete speech sample at index: $sampleIdx');
+      Logger.debug('Failed to delete speech sample at index: $sentIdx');
     }
   }
 
