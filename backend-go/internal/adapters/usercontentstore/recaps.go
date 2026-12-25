@@ -13,7 +13,6 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/usercontent"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
-	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 const recaps = "daily_summaries"
@@ -172,11 +171,6 @@ func (s *Store) Shared(ctx context.Context, c apix.Call, id string) (usercontent
 	}
 	if err != nil {
 		return nil, usercontent.ErrUnavailable
-	}
-	// _is_hidden_daily_summary (backend/database/daily_summaries.py:49-50): a hidden recap is
-	// answered as one that does not exist.
-	if row["visibility"] != "shared" || playback.Quarantined(row) || row["hidden"] == true {
-		return nil, usercontent.ErrMissing
 	}
 	result, ok := recapProjection(row, true)
 	if !ok {

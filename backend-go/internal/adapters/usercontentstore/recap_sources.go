@@ -7,9 +7,10 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/usercontent"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
-// sharedRecap reads a recap and the deletion markers of its sources in one snapshot. One
+// sharedRecap reads a shared recap and the deletion markers of its sources in one snapshot. One
 // deleted source hides the whole recap, as visible_records does
 // (backend/database/conversation_sources.py): the headline and overview mix every source.
 func (s *Store) sharedRecap(ctx context.Context, c docstore.Live, id string) (record, error) {
@@ -21,6 +22,11 @@ func (s *Store) sharedRecap(ctx context.Context, c docstore.Live, id string) (re
 		}
 		if readErr != nil {
 			return readErr
+		}
+		// _is_hidden_daily_summary (backend/database/daily_summaries.py:49-50): a hidden recap is
+		// answered as one that does not exist, even when a marker read would fail.
+		if row["visibility"] != "shared" || playback.Quarantined(row) || row["hidden"] == true {
+			return usercontent.ErrMissing
 		}
 		for chunk := range slices.Chunk(recapSources(row), 100) {
 			markers, markerErr := tx.GetMany("deleted_conversations", chunk)

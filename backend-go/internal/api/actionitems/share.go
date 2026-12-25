@@ -48,12 +48,12 @@ func (u unit) lookup(ctx context.Context, call apix.Call, token string) (Share, 
 }
 
 // granted reads the sharer's rows a share names.
-func (u unit) granted(ctx context.Context, call apix.Call, token string, share Share) (rows []rules.Fields, dropped bool, err error) {
-	rows, dropped, err = u.p.Shares.ReadGranted(ctx, call, token, share)
+func (u unit) granted(ctx context.Context, call apix.Call, token string, share Share) ([]rules.Fields, error) {
+	rows, err := u.p.Shares.ReadGranted(ctx, call, token, share)
 	if errors.Is(err, ErrGrantReadUnavailable) {
-		return nil, false, errShareReadUnavailable()
+		return nil, errShareReadUnavailable()
 	}
-	return rows, dropped, known(err)
+	return rows, known(err)
 }
 
 // shared is the public preview of a share: the sharer's name, and the description and due
@@ -64,12 +64,14 @@ func (u unit) shared(ctx context.Context, call apix.Call, token string) (sharedW
 	if err != nil {
 		return sharedWire{}, err
 	}
-	rows, dropped, err := u.granted(ctx, call, token, share)
+	rows, err := u.granted(ctx, call, token, share)
 	if err != nil {
 		return sharedWire{}, err
 	}
 	tasks := make([]sharedTaskWire, 0, len(rows))
+	gone := false
 	for _, row := range rows {
+		gone = gone || row == nil
 		if rules.Admit(row != nil, row) != rules.AccessAllowed {
 			continue
 		}
@@ -80,7 +82,7 @@ func (u unit) shared(ctx context.Context, call apix.Call, token string) (sharedW
 		tasks = append(tasks, task)
 	}
 	// Departure AI-5 (docs/ports/actionitems/DESIGN.md): Python answers an empty list.
-	if dropped && len(tasks) == 0 {
+	if gone && len(tasks) == 0 {
 		return sharedWire{}, errShareNotFound()
 	}
 	return sharedWire{SenderName: share.DisplayName, Tasks: tasks, Count: len(tasks)}, nil
@@ -97,7 +99,7 @@ func (u unit) accept(ctx context.Context, call apix.Call, token string) (accepte
 	if share.UID == call.Tenant() { // backend/routers/action_items.py:1159-1160
 		return acceptedWire{}, &apix.Error{Status: 400, Reason: ReasonShareOwn, Detail: "Cannot accept your own shared tasks"}
 	}
-	rows, _, err := u.granted(ctx, call, token, share)
+	rows, err := u.granted(ctx, call, token, share)
 	if err != nil {
 		return acceptedWire{}, err
 	}

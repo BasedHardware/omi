@@ -35,6 +35,10 @@ func TestASharedTaskWithADeletedSourceIsAnsweredAsOneThatDoesNotExist(t *testing
 	}
 	a.seed(t, "none", map[string]any{"description": "none", "completed": false})
 	a.seed(t, "locked", map[string]any{"description": "locked", "is_locked": true})
+	a.seed(t, "removed", map[string]any{"description": "removed", "deleted": true, "conversation_id": "gone"})
+	a.seed(t, "removed malformed", map[string]any{"description": "removed", "deleted": true, "conversation_id": 7})
+	a.seed(t, "removed unnameable", map[string]any{"description": "removed", "deleted": true, "conversation_id": "a/b"})
+	a.seed(t, "hidden unnameable", map[string]any{"description": "hidden", "hidden": true, "conversation_id": "a/b"})
 
 	expired := a.refused(t, public, preview, request{path: map[string]string{"token": "no-such-token"}})
 	for name, tc := range map[string]struct {
@@ -42,10 +46,19 @@ func TestASharedTaskWithADeletedSourceIsAnsweredAsOneThatDoesNotExist(t *testing
 		preview, accept int
 	}{
 		"no deleted source": {tasks: []string{"none", "null", "empty", "kept", "redirected"}, shown: []string{"none", "null", "empty", "kept", "redirected"}, preview: 200, accept: 200},
-		"some deleted":      {tasks: []string{"none", "gone", "kept", "merged"}, shown: []string{"none", "kept"}, preview: 200, accept: 200},
+		"some deleted":      {tasks: []string{"none", "gone", "kept", "merged", "gone"}, shown: []string{"none", "kept"}, preview: 200, accept: 200},
 		"all deleted":       {tasks: []string{"gone", "merged"}, preview: 404, accept: 404},
 		"deleted or locked": {tasks: []string{"gone", "locked"}, preview: 404, accept: 402},
 		"only locked":       {tasks: []string{"locked"}, preview: 200, accept: 402},
+		"no such task":      {tasks: []string{"never"}, preview: 404, accept: 404},
+		"some do not exist": {tasks: []string{"never", "none"}, shown: []string{"none"}, preview: 200, accept: 200},
+		"missing or locked": {tasks: []string{"never", "locked"}, preview: 404, accept: 402},
+		// The owner removed these tasks, so their sources are not checked.
+		"only removed":      {tasks: []string{"removed"}, preview: 200, accept: 404},
+		"removed or locked": {tasks: []string{"removed", "locked"}, preview: 200, accept: 402},
+		"removed, bad source": {
+			tasks: []string{"removed malformed", "removed unnameable", "hidden unnameable", "none"}, shown: []string{"none"}, preview: 200, accept: 200,
+		},
 		"marker read fails": {tasks: []string{"none", "refused"}, preview: 503, accept: 503},
 		"unnameable source": {tasks: []string{"none", "unnameable"}, preview: 503, accept: 503},
 		"malformed source":  {tasks: []string{"none", "malformed"}, preview: 503, accept: 503},
@@ -79,5 +92,34 @@ func TestASharedTaskWithADeletedSourceIsAnsweredAsOneThatDoesNotExist(t *testing
 		} else if out, err := a.do(t, recipient, accept, link); err != nil || decoded(t, out)["count"] != float64(len(tc.shown)) {
 			t.Errorf("%s: accept = %v, %v, want %d copies", name, out, err, len(tc.shown))
 		}
+	}
+}
+
+// Deleting a conversation writes its marker first and removes its tasks after.
+func TestASharedLinkStaysGoneWhileADeleteRemovesItsTasks(t *testing.T) {
+	t.Parallel()
+	const preview = "GET /v1/action-items/shared/{token}"
+	a := serve(t, options{})
+	public := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthNone}, Unit: "action-items", Method: "GET", Pattern: "/v1/action-items/shared/{token}"})
+	a.seed(t, "task", map[string]any{"description": "synthetic", "conversation_id": "source"})
+	token, err := a.store.PutShare(t.Context(), a.call, "Sam", []string{"task"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := request{path: map[string]string{"token": token}}
+	if out, err := a.do(t, public, preview, link); err != nil || decoded(t, out)["count"] != float64(1) {
+		t.Fatalf("before the delete: %v, %v", out, err)
+	}
+	if _, err := a.docs.Raw.Doc("users/"+a.uid+"/deleted_conversations/source").Set(t.Context(), map[string]any{"conversation_id": "source"}); err != nil {
+		t.Fatal(err)
+	}
+	if gone := a.refused(t, public, preview, link); gone.Status != 404 {
+		t.Errorf("with the marker written: %v", gone)
+	}
+	if _, err := a.docs.Raw.Doc("users/" + a.uid + "/action_items/task").Delete(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if gone := a.refused(t, public, preview, link); gone.Status != 404 {
+		t.Errorf("with the task removed: %v", gone)
 	}
 }
