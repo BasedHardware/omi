@@ -24,6 +24,7 @@ from functools import partial
 import hashlib
 import json
 import logging
+import math
 import os
 from pathlib import Path
 import re
@@ -237,6 +238,22 @@ def _row_span(row: dict) -> Span:
     return _time(row.get('started_at'), 0.0), _time(row.get('finished_at'), float('inf'))
 
 
+def _put_away(card: dict) -> bool:
+    """Whether the person discarded this v3 card or merged it by hand. Its recordings do not say so."""
+    # Only the person's own discard writes False (conversations.set_conversation_as_discarded), and taking it back True.
+    discarded = card.get('sync_relevance_user_kept') is False
+    return discarded or bool((card.get('external_data') or {}).get('merge_metadata'))
+
+
+def _belongs(row: dict, low: float, high: float) -> bool:
+    """Whether the files lie within the longest recording of this one. Not if it has no start or end.
+
+    With another clock while it was recorded, a deletion near the files' time would say nothing about them.
+    """
+    start, end = (_time(row.get(field), math.nan) for field in ('started_at', 'finished_at'))
+    return start - MAX_RANGE_SECONDS <= low and high <= end + MAX_RANGE_SECONDS
+
+
 def _may_hold(marker: dict, files: list[Span]) -> bool:
     """Whether a deleted conversation may have held this audio. Its marker has no end, only a longest length."""
     # Older markers have only the creation, at most half an hour after the start (session_recovery.go).
@@ -272,7 +289,9 @@ def compare(upload: Upload, files: list[Span]) -> Found:
         raise Refused('many_conversations')
     if any(row.get('deleted') for row in rows) or any(_may_hold(marker, files) for marker in markers):
         raise Refused('deleted')
-    # A v3 card only shows recordings, and they are in the list themselves.
+    if any(row.get('v3_derived') and _put_away(row) and _touches(_row_span(row), files) for row in rows):
+        raise Refused('restricted')
+    # Apart from that, a v3 card only shows recordings, and they are in the list themselves.
     ids = {upload.cid, *(row['id'] for row in rows if not row.get('v3_derived'))}
     if len(ids) > MAX_CONVERSATIONS:
         raise Refused('many_conversations')
@@ -297,7 +316,10 @@ def compare(upload: Upload, files: list[Span]) -> Found:
             same_phone = _same_phone(row, upload)
             same_recording = (row.get('external_data') or {}).get('recording_origin_id') == upload.sid and same_phone
             if key == upload.cid and not (
-                same_recording and _closed_live(row) and row.get('private_cloud_sync_enabled') is True
+                same_recording
+                and _closed_live(row)
+                and row.get('private_cloud_sync_enabled') is True
+                and _belongs(row, low, high)
             ):
                 raise Refused('not_this_recording')
             if row.get('deleted') or row.get('sync_merged_into') or row.get('deleted_spans'):

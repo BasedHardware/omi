@@ -9,6 +9,8 @@ With the switch `late_rollover_upload` on for an account in Go custody (`to_go` 
 
 1. The conversation must be the later part of the same recording (`external_data.recording_origin_id` is the sent
    session; same user, source and device), closed, with cloud sync on, and not deleted, locked, discarded or merged.
+   No file may lie over 12 h (the longest recording) before its start or after its end: if the phone had another clock
+   while it recorded, the time of a deletion says nothing about the files.
 2. The files' time is compared with the sound of every conversation that overlaps it and with what Go holds
    (`POST /internal/batch/session-pieces`). Another conversation counts only from the same iPhone.
 3. Every original file is stored under the conversation, read back, and compared by size and hash.
@@ -85,6 +87,10 @@ New conversations are quiet by age. Under a day they are ordinary. Over three da
 120 s of a Go conversation that is not v3, the 409 stays (`wait_for_quiet`, `not_v3`). For audio over a day old,
 admission itself refuses when its own v3 check says no.
 
+Nor where a v3 card shows this time that the person discarded or merged by hand (`restricted`), because its recordings
+do not say so. A card that the server discarded, or whose text the person corrected, does not stop an upload: the
+speech becomes a conversation of its own and changes no text.
+
 Anything else keeps the 409 too: units that have expired (45 days), a phone clock more than 1 s off, another
 conversation that cannot be compared, or an earlier upload that Go gave up on (`go_failed`).
 
@@ -103,6 +109,8 @@ slow clock and is refused (`clock`). The phone sends the file again the next day
   stored: by another upload, by a second try with a new neighbour, or because the route had stored the file first
   (`audio_omimobilebatch…`). It then goes with the next deletion of another linked conversation or of the account. If
   the phone does send the file again, every try is refused (`deleted`), and the phone keeps it.
+- **A phone clock that was wrong by less than 12 h while it recorded** and is right again at the upload. A deletion of
+  this sound is then not found by its time, and the deleted speech can come back as a new conversation.
 - **A fast phone clock on an equally slow connection** passes the 1 s limit. The speech is then sent as much too late
   as the clock is ahead: a little at one end gets no words, a little at the other gets them twice.
 - **Too many links.** All files of one upload get the same links, and links are never taken back when a later try has

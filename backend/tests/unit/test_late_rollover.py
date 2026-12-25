@@ -310,6 +310,14 @@ def test_less_there_than_missing_in_short_holes_is_refused(late):
     refused(late, 'unit_holes', (0, voice(10.6, seed=3)))
 
 
+def test_a_short_hole_counts_only_for_the_file_it_is_in(late):
+    late.place(7200, unit=(-5.0, 100.0), ended=1)
+    # 1.4 of the first 3 s are missing. Half a second into the second file, 1.9 s are, and later 8 s to send.
+    late.sound[UNIT[1]] = [(late.start + start, late.start + end) for start, end in ((1.4, 3.5), (5.4, 8), (16, 23))]
+    assert late.send((0, voice(3, seed=3)), (3, voice(20, seed=4))) == 'sent'
+    assert late.seconds == {'covered': 11.7, 'sent': 8.0, 'leftover': 3.3}
+
+
 def another(case, **changes):
     """A second conversation of the person, recorded at the same time, with a finished unit for all of it."""
     row = dict(case.rows[TARGET], id='other', external_data=dict(recording_origin_id='another recording'))
@@ -397,6 +405,61 @@ def test_other_owners_and_removed_recordings_stay_out(late, path, change):
     response = late.post()
     assert response.status_code >= 400
     assert not late.go.sent and not late.originals()
+
+
+HALF_DAY = 12 * 3600
+
+
+@pytest.mark.parametrize(
+    'begins, ends, near',
+    [
+        (HALF_DAY - 5, HALF_DAY + 600, True),
+        (HALF_DAY + 5, HALF_DAY + 600, False),
+        (-HALF_DAY - 600, 30 - HALF_DAY + 5, True),
+        (-HALF_DAY - 600, 30 - HALF_DAY - 5, False),
+        (None, 600, False),
+        (-HALF_DAY - 600, None, False),
+    ],
+)
+def test_files_over_twelve_hours_from_the_recording_are_refused(late, begins, ends, near):
+    """The phone's clock was wrong while it recorded, so the deletion of this sound has another time than the file."""
+    late.place(5 * DAY)
+    times = {'started_at': begins, 'finished_at': ends}
+    late.rows[TARGET].update({key: None if value is None else at(late.start + value) for key, value in times.items()})
+    late.rows[UNIT].update(capture_at=late.start + (begins or -600))
+    late.rows.pop(FIRST)
+    deleted(late, 'first', (begins or -HALF_DAY) - 3000)  # found by its time only near the file
+    if near:
+        assert late.send() == 'sent'
+    else:
+        refused(late, 'not_this_recording')
+
+
+BY_HAND = {'external_data': {'merge_metadata': {'source_conversation_ids': ['x']}}}
+BY_THE_SERVER = {'discarded': True, 'relevance_decision': {'verdict': 'discard', 'decided_by': 'model'}}
+
+
+@pytest.mark.parametrize(
+    'change, starts, outcome',
+    [
+        ({'discarded': True, 'sync_relevance_user_kept': False}, 10, 'restricted'),
+        (BY_HAND, 10, 'restricted'),
+        ({'discarded': True, 'sync_relevance_user_kept': False}, 40, 'sent'),  # after the file
+        ({'discarded': False, 'sync_relevance_user_kept': True}, 10, 'sent'),  # and taken back
+        ({'discarded': True}, 10, 'sent'),
+        (BY_THE_SERVER, 10, 'sent'),
+        ({'has_transcript_corrections': True, 'transcript_correction_overlay': {'x': 1}}, 10, 'sent'),
+        ({'user_corrections': [{'from': 'a', 'to': 'b'}]}, 10, 'sent'),
+    ],
+)
+def test_a_card_the_person_put_away_keeps_the_refusal(late, change, starts, outcome):
+    times = {'started_at': at(late.start + starts), 'finished_at': at(late.start + starts + 50)}
+    card = dict(late.rows[TARGET], id='card', recording=None, record_lane_owner=None, v3_derived=True, **times)
+    late.rows[(*ROWS, 'card')] = {**card, 'external_data': None, **change}
+    if outcome == 'sent':
+        assert late.send() == 'sent'
+    else:
+        refused(late, outcome)
 
 
 def test_without_minutes_the_audio_waits_in_go(late):
