@@ -38,6 +38,7 @@ from tests.unit.test_sync_recording_lineage import (  # noqa: F401 - fixtures
 )
 from utils.sync import recording_lineage
 from utils.sync.recording_lineage import OUTCOMES, lineage_resolution_requested
+from tests.support.recording_arrival import stable_recording_arrival  # noqa: F401 - autouse fixture
 
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
 
@@ -427,23 +428,3 @@ def test_all_gated_services_resolve_private_cohorts_without_manifest_allowlists(
     # SCA-10037 (DEC-SYN-003): Listen keeps the key declared and empty, admitting every uid.
     assert _declared(prod, 'gke', 'backend-listen') == ''
     assert all(_declared(dev, kind, service) in (None, '') for kind, service in GATED_SERVICES)
-
-
-@pytest.fixture(autouse=True)
-def stable_recording_arrival(monkeypatch):
-    from datetime import datetime, timezone
-    from database import conversation_recorded_time
-
-    class ArrivalType(type):
-        def __instancecheck__(cls, value):
-            return isinstance(value, datetime)
-
-    class FixedArrival(datetime, metaclass=ArrivalType):
-        @classmethod
-        def now(cls, tz=None):
-            return datetime(2026, 10, 20, tzinfo=timezone.utc).astimezone(tz)
-
-    monkeypatch.setattr(conversation_recorded_time, 'datetime', FixedArrival)
-    from database import conversations
-
-    monkeypatch.setattr(conversations, 'datetime', FixedArrival)
