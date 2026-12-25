@@ -125,6 +125,33 @@ class TestGoalsToHTML(unittest.TestCase):
         self.assertEqual(disp_bad, "—")
         self.assertFalse(done_bad)
 
+    def test_descending_goal_progress_and_completion(self):
+        # Target below the start (min 5, target 2), matching goals_to_markdown.py.
+        start = {
+            "current_value": 5,
+            "target_value": 2,
+            "min_value": 5,
+            "is_active": True,
+        }
+        ratio, disp, done = g2html.calc_progress(start)
+        self.assertEqual(ratio, 0.0)
+        self.assertEqual(disp, "0.0%")
+        self.assertFalse(done)
+        self.assertEqual(g2html.derive_status(start), "active")
+
+        mid = dict(start, current_value=3.5)
+        ratio_mid, disp_mid, done_mid = g2html.calc_progress(mid)
+        self.assertAlmostEqual(ratio_mid, 0.5)
+        self.assertEqual(disp_mid, "50.0%")
+        self.assertFalse(done_mid)
+
+        reached = dict(start, current_value=2)
+        ratio_done, disp_done, done_reached = g2html.calc_progress(reached)
+        self.assertEqual(ratio_done, 1.0)
+        self.assertEqual(disp_done, "100.0%")
+        self.assertTrue(done_reached)
+        self.assertEqual(g2html.derive_status(reached), "completed")
+
     def test_derive_status_precedence(self):
         # Inactive precedence: is_active=False takes priority even if is_achieved=True
         self.assertEqual(

@@ -263,8 +263,11 @@ def derive_status(goal: Dict[str, Any]) -> str:
     elif max_v is not None and max_v != base:
         denominator = max_v - base
 
-    if current is not None and denominator is not None and denominator > 0:
-        if (current - base) >= denominator:
+    if current is not None and denominator is not None and denominator != 0:
+        if denominator > 0:
+            if (current - base) >= denominator:
+                return "completed"
+        elif (current - base) <= denominator:
             return "completed"
 
     if target == 0.0 and current == 0.0 and not is_qualitative(goal):
@@ -308,8 +311,10 @@ def calc_progress(goal: Dict[str, Any]) -> Tuple[float, str, bool]:
     elif max_v is not None and max_v != base:
         denominator = max_v - base
 
-    if denominator is not None and denominator > 0:
+    if denominator is not None and denominator != 0:
         ratio = (curr - base) / denominator
+        if ratio == 0:
+            ratio = 0.0
         clamped = max(0.0, min(1.0, ratio))
         disp = f"{ratio * 100.0:.1f}%"
         return clamped, disp, is_done
