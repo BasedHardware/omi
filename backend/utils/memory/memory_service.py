@@ -3,10 +3,8 @@
 from contextvars import ContextVar
 
 import hashlib
-import json
 import logging
 import os
-import re
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -187,7 +185,6 @@ McpSearchPayload = Dict[str, Any]
 
 MAX_LEDGER_HISTORY_PROVIDER_WINDOW = 500
 MAX_LEDGER_REVERT_CHAIN_LENGTH = 64
-_LEDGER_QUERY_TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9']{1,63}")
 
 
 # REST dispatches through the same registry as MCP tools. Keep its deadline
@@ -357,16 +354,6 @@ class LedgerHistoryPage:
     # deliberately separate from the filtered row offset so rejected/non-history
     # rows cannot stall paging.
     next_start_after: Optional[Tuple[datetime, str]] = None
-
-
-@dataclass(frozen=True)
-class LedgerHistorySearchPage:
-    """Historical query results plus whether the canonical provider window ended."""
-
-    matches: Tuple[MemorySearchMatch, ...]
-    truncated: bool
-    scanned_count: int
-    next_offset: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -3769,91 +3756,6 @@ class MemoryService:
             truncated=truncated,
             scanned_count=scanned_count,
             next_start_after=next_start_after,
-        )
-
-    def read_ledger_history(
-        self,
-        uid: str,
-        *,
-        limit: int = 100,
-        offset: int = 0,
-        budget: Optional[ListReadBudget] = None,
-    ) -> List[MemoryDB]:
-        """Compatibility list wrapper over :meth:`read_ledger_history_page`."""
-
-        return list(self.read_ledger_history_page(uid, limit=limit, offset=offset, budget=budget).memories)
-
-    def search_ledger_history_page(
-        self,
-        uid: str,
-        query: str,
-        *,
-        limit: int = 20,
-        offset: int = 0,
-        include_rejected: bool = False,
-        budget: Optional[ListReadBudget] = None,
-    ) -> LedgerHistorySearchPage:
-        """Search one bounded canonical history provider window.
-
-        This is intentionally a deterministic local ranking over the
-        authoritative canonical window. It does not consult legacy vectors or
-        claim exhaustive historical retrieval; callers must surface
-        ``truncated`` when the provider window or request budget is incomplete.
-        Offset pagination is deterministic for one live provider snapshot, but
-        concurrent history changes may shift later offsets and must be disclosed
-        by interactive callers.
-        """
-
-        normalized_query = " ".join((query or "").split()).casefold()
-        terms = tuple(dict.fromkeys(_LEDGER_QUERY_TOKEN_RE.findall(normalized_query)))
-        if not terms:
-            raise ValueError("historical ledger query must contain a searchable token")
-        bounded_limit = max(1, min(int(limit or 20), 20))
-        bounded_offset = max(0, int(offset or 0))
-        if bounded_offset + bounded_limit > MAX_LEDGER_HISTORY_PROVIDER_WINDOW:
-            raise HTTPException(status_code=413, detail="Ledger history search pagination window exceeded")
-        page = self.read_ledger_history_page(
-            uid,
-            limit=MAX_LEDGER_HISTORY_PROVIDER_WINDOW,
-            offset=0,
-            budget=budget,
-        )
-        matches: List[MemorySearchMatch] = []
-        for memory in page.memories:
-            if memory.kind != MemoryKind.fact:
-                continue
-            if memory.user_review is False and not include_rejected:
-                continue
-            try:
-                arguments_text = json.dumps(memory.arguments, sort_keys=True, default=str)[:4000]
-            except (TypeError, ValueError):
-                arguments_text = ""
-            searchable = " ".join(
-                value
-                for value in (memory.content, memory.body, memory.slot, memory.subject_entity_id, arguments_text)
-                if isinstance(value, str) and value.strip()
-            ).casefold()
-            tokens = set(_LEDGER_QUERY_TOKEN_RE.findall(searchable))
-            matched = sum(term in tokens for term in terms)
-            if not matched:
-                continue
-            matches.append(MemorySearchMatch(memory=memory, score=matched / len(terms)))
-
-        def sort_key(match: MemorySearchMatch) -> Tuple[float, float, str]:
-            value = match.memory.updated_at or match.memory.created_at
-            if value.tzinfo is None:
-                value = value.replace(tzinfo=timezone.utc)
-            return (-match.score, -value.timestamp(), match.memory.id)
-
-        matches.sort(key=sort_key)
-        page_end = bounded_offset + bounded_limit
-        selected = matches[bounded_offset:page_end]
-        next_offset = page_end if page_end < len(matches) else None
-        return LedgerHistorySearchPage(
-            matches=tuple(selected),
-            truncated=page.truncated or next_offset is not None,
-            scanned_count=page.scanned_count,
-            next_offset=next_offset,
         )
 
     def search_mcp(
