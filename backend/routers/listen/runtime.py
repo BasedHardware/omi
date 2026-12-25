@@ -136,7 +136,7 @@ from utils.other.storage import get_user_has_speech_profile
 
 from .contracts import ListenLimits, ListenRequest, ListenSessionState
 from .conversations import LiveConversationController
-from .persistence import ListenPersistence, limit_closing_storage
+from .persistence import ListenPersistence, limit_closing_storage, run_storage
 from .parity_capture import ListenParityCapture
 from utils.stt_cap_dispatch import customer_funded
 from . import receiver as receiver_module
@@ -1452,7 +1452,7 @@ class ListenSessionRuntime:
                 cohort.finish(completion[0], terminal_after_text=completion[1])
             if not self.request.owner_persistence_blocked.is_set():
                 try:
-                    await run_blocking(storage_executor, self.parity_capture.persist)
+                    await run_storage(storage_executor, self.parity_capture.persist)
                 except Exception as error:
                     logger.warning('Listen parity capture teardown failed type=%s', type(error).__name__)
 
