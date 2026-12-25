@@ -8,7 +8,7 @@ from google.api_core.exceptions import GoogleAPICallError, RetryError
 from database import conversation_tombstones
 from database._client import get_firestore_client
 from database.batch_account_authority_schema import recording_policy_denies
-from database.conversation_disclosure import disclose, project_intervals, transcript_fits_card
+from database.conversation_disclosure import disclose, project_intervals, recorded_no_speech, transcript_fits_card
 from utils.conversations import pre_pairing_quarantine as pairing
 
 PAIRING_FIELDS = (
@@ -84,6 +84,11 @@ def _claim_window(claim: dict[str, Any]) -> _Window:
 
 def _valid_id(value: object) -> TypeGuard[str]:
     return isinstance(value, str) and bool(value) and '/' not in value
+
+
+# Where the card is in the pipeline, never what was said: without it a client shows a recording
+# that is still going as finished, and stops asking for news.
+STATE_FIELDS = ('tile_state', 'home_step', 'v3_derived')
 
 
 class IntervalView(dict[str, Any]):
@@ -183,15 +188,18 @@ def _project(
         and (len(intervals) == 1 or not any(_touches(claim, start, end) for claim in elsewhere))
         and not withheld
         and not cuts
-        and transcript_fits_card(segments, (end - start).total_seconds())
-        and _claimed(segments, start, intervals)
+        and (
+            recorded_no_speech(row)
+            or transcript_fits_card(segments, (end - start).total_seconds())
+            and _claimed(segments, start, intervals)
+        )
     ):
         return row
     result = project_intervals(row, spans(cuts), claims=spans([w for w in intervals if w[0] < w[1]]))
     if not result.row:
         return None
     view = IntervalView(result.row, structured={'title': '', 'overview': ''})
-    view.update({k: row[k] for k in ('visibility', 'source', 'discarded') if k in row})
+    view.update({k: row[k] for k in ('visibility', 'source', 'discarded', *STATE_FIELDS) if k in row})
     return view
 
 
@@ -269,6 +277,7 @@ def _owner_text(row: dict[str, Any]) -> IntervalView:
         'discarded',
         'structured',
         'transcript_segments',
+        *STATE_FIELDS,
     )
     return IntervalView({key: row[key] for key in fields if key in row})
 
