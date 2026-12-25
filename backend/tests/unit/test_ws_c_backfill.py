@@ -1410,52 +1410,6 @@ def test_pagination_fetches_active_rows_across_sparse_pages(_trusted_account, mo
     assert len(item_paths) == 3
 
 
-def test_pagination_regression_would_miss_page_two_with_old_post_filtered_paging():
-    """Document the blocker: post-filtered paging stops early when page 1 is sparse."""
-    page_size = 10
-    page1: list[dict] = []
-    page1.append(_legacy_row(legacy_id="active-p1", content="Active page one", conversation_id="conv-p1"))
-    for index in range(1, page_size):
-        rejected = _legacy_row(
-            legacy_id=f"inactive-p1-{index}",
-            content=f"Rejected {index}",
-            conversation_id=f"conv-x-{index}",
-        )
-        rejected["user_review"] = False
-        page1.append(rejected)
-    page2 = [
-        _legacy_row(legacy_id="active-p2a", content="Active page two A", conversation_id="conv-p2a"),
-        _legacy_row(legacy_id="active-p2b", content="Active page two B", conversation_id="conv-p2b"),
-    ]
-    flat = page1 + page2
-
-    def _old_broken_post_filtered_pagination() -> list[dict]:
-        """Mirrors the bug: stop when filtered page is short, not when raw Firestore page is short."""
-        collected: list[dict] = []
-        offset = 0
-        while True:
-            raw_page = flat[offset : offset + page_size]
-            if not raw_page:
-                break
-            filtered_page = [row for row in raw_page if is_active_legacy_row(row)]
-            collected.extend(filtered_page)
-            if len(filtered_page) < page_size:
-                break
-            offset += page_size
-        return collected
-
-    old_rows = _old_broken_post_filtered_pagination()
-    new_rows = _fetch_active_legacy_memories(
-        LEGACY_UID,
-        db_client=MagicMock(),
-        get_non_filtered_memories_fn=_make_paginated_non_filtered_store(page_size=page_size, pages=[page1, page2]),
-        scan_page_size=page_size,
-    )
-
-    assert len(old_rows) == 1
-    assert len(new_rows) == 3
-
-
 def test_fetch_active_legacy_memories_passes_explicit_firestore_client():
     db_client = MagicMock(name="explicit-db-client")
     calls = []
