@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from dependencies import ApiKeyAuth
 from routers import developer, mcp
 from utils import external_list_reads as cache
+from utils.conversations import media_disclosure
 from utils.mcp_server.cursors import encode_cursor
 from utils.mcp_server.handlers import memories as memory_handlers
 from utils.observability.external_lists import ExternalListMetricsMiddleware
@@ -25,7 +26,8 @@ PATHS = ['/v1/dev/user/conversations', '/v1/dev/user/memories', '/v1/dev/user/ac
 @pytest.fixture
 def routes(monkeypatch):
     monkeypatch.setattr(cache, 'has_markers', lambda uid, **kwargs: False)
-    monkeypatch.setattr(developer, 'deleted_ids', lambda uid, ids, **kwargs: set())
+    monkeypatch.setattr(developer, 'has_markers', lambda uid, **kwargs: False)
+    monkeypatch.setattr(media_disclosure, 'visible_cards', lambda uid, rows, **kwargs: rows)
     # Legacy cache contract; the transcription gate has independent time-dependent responses.
     monkeypatch.setenv('HOME_TRANSCRIPTION_PRESENTATION_GATE', 'off')
     storage = FakeRedis()
@@ -500,7 +502,7 @@ def test_warm_cache_rechecks_sources_before_returning_a_page(routes, monkeypatch
     assert getattr(calls, origin).call_count == 1
     state.rows = []
     monkeypatch.setattr(cache, 'has_markers', lambda uid, **kwargs: True)
-    monkeypatch.setattr(developer, 'deleted_ids', lambda uid, ids, **kwargs: set(ids))
+    monkeypatch.setattr(developer, 'has_markers', lambda uid, **kwargs: True)
     assert client.get(path).json() == []
     assert getattr(calls, origin).call_count == 2
 
@@ -510,5 +512,5 @@ def test_developer_item_omits_a_marked_conversation(routes, monkeypatch):
     monkeypatch.setattr(
         developer.conversations_db, 'get_conversation', lambda *args: {'id': 'hidden', 'deleted': False}
     )
-    monkeypatch.setattr('utils.developer_item_reads.deleted_ids', lambda uid, ids: {'hidden'})
+    monkeypatch.setattr(media_disclosure, 'visible_cards', lambda uid, rows, **kwargs: [])
     assert client.get('/v1/dev/user/conversations/hidden').status_code == 404

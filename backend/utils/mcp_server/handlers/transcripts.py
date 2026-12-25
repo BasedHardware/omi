@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional
 
 import database.conversations as conversations_db
 from database.transcript_search import InvalidTranscriptCursor, read_transcript_search_page
-from utils.conversations import transcribing_hold
+from utils.conversations import media_disclosure, transcribing_hold
 from utils.conversations.mcp_transcript_search import build_transcript_match_snippets
 from utils.conversations.search import conversation_matches_date_range
 from utils.mcp_dates import local_date_window, localize_timestamps
@@ -88,6 +88,8 @@ def search_transcripts(
             page = read_transcript_search_page(
                 uid, query, cursor=cursor, start_date=start_dt, end_date=end_dt, budget=budget
             )
+            scanned = [entry.conversation for entry in page.rows if entry.conversation]
+            cards = {card['id']: card for card in media_disclosure.visible_cards(uid, scanned, owner=True)}
         except InvalidTranscriptCursor as exc:
             raise ToolExecutionError(
                 'Invalid or expired cursor. Restart with the same query and dates and no cursor.', code=-32602
@@ -113,7 +115,8 @@ def search_transcripts(
                 code=-32009,
                 http_status=503,
             )
-        entries = [(entry.conversation, entry.cursor) for entry in page.rows]
+        # A hidden conversation still counts as examined: its cursor moves the scan on.
+        entries = [(cards.get((entry.conversation or {}).get('id')), entry.cursor) for entry in page.rows]
         exhausted, unreadable = page.exhausted, page.unreadable
 
     matches: List[Dict[str, Any]] = []

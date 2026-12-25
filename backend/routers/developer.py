@@ -34,7 +34,7 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field, ValidationError
 
 import database.folders as folders_db
 import database.conversations as conversations_db
-from database.conversation_markers import ConversationMarkersUnavailable, deleted_ids
+from database.conversation_markers import ConversationMarkersUnavailable, has_markers
 import database.action_items as action_items_db
 from utils.action_item_visibility import MARKER_RESERVE_SECONDS, visible_action_items
 import database.goals as goals_db
@@ -121,7 +121,7 @@ from utils.observability.firestore_request_reads import ReadComponent, read_comp
 from utils import external_list_reads as external_lists
 from utils import external_polling_cache as polling_cache
 from utils.developer_item_reads import project_structured_defaults, read_conversation_item, redact_developer_summaries
-from utils.conversations import transcribing_hold
+from utils.conversations import media_disclosure, transcribing_hold
 from utils.conversations.deleted_upload import remove_deleted_upload_or_retry
 from config.home import home_transcription_presentation_gate_enabled
 from utils.mcp_server.handlers.conversations import conversation_cards_page_core
@@ -1519,9 +1519,13 @@ def ask_conversations(
     # Re-check is_locked on the authoritative Firestore records: the search index's
     # is_locked can lag, so a stale hit could otherwise leak a locked conversation
     # into the answer. Mirrors the post-hydration filter in /v1/conversations/search.
-    raw_conversations = [
-        c for c in conversations_db.get_conversations_by_id(uid, conversation_ids) if not c.get('is_locked')
-    ]
+    try:
+        cards = media_disclosure.visible_cards(
+            uid, conversations_db.get_conversations_by_id(uid, conversation_ids), owner=True
+        )
+    except ConversationMarkersUnavailable as exc:
+        raise HTTPException(status_code=503, detail="Search temporarily unavailable") from exc
+    raw_conversations = [c for c in cards if not c.get('is_locked')]
     conversations = deserialize_conversations(raw_conversations)
     if not conversations:
         return DeveloperAskResponse(answer=_ASK_NO_CONTEXT, sources=[])
@@ -1613,8 +1617,8 @@ def get_conversations(
         )
         if cached is not None:
             rows = json.loads(bytes(cached.body))
-            # A hidden row invalidates the cached body and its pagination headers.
-            if not deleted_ids(uid, [row.get('id') for row in rows], budget=budget):
+            # The cached body does not name its recordings, so any deletion sends the request to the source.
+            if not has_markers(uid, budget=budget):
                 status = 200
                 returned_count = len(rows)
                 return cached
@@ -1676,7 +1680,7 @@ def get_conversations(
             storage_rows = page.get('storage_rows')
             if isinstance(storage_rows, int) and not isinstance(storage_rows, bool):
                 offset_advance = storage_rows - (1 if over else 0)
-            conversations = conversations[:limit]
+            conversations = media_disclosure.visible_cards(uid, conversations[:limit], owner=True)
         if budget is not None:
             finish_list_budget(response, budget)
             has_more = has_more or budget.truncated
@@ -2970,9 +2974,14 @@ def update_conversation_endpoint(
             lifecycle_service.restore_discarded(uid, conversation_id)
 
     conversation = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)
-    if conversation:
-        populate_folder_names(uid, [conversation])
-    return project_structured_defaults(conversation) if conversation else conversation
+    try:
+        cards = media_disclosure.visible_cards(uid, [conversation], owner=True) if conversation else []
+    except ConversationMarkersUnavailable as exc:
+        raise HTTPException(status_code=503, detail='Conversation temporarily unavailable') from exc
+    if not cards:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    populate_folder_names(uid, cards)
+    return project_structured_defaults(cards[0])
 
 
 # ******************************************************

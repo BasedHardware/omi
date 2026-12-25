@@ -1,5 +1,6 @@
 """Read-time privacy checks for existing media and operator or shared views."""
 
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any, TypeGuard
 
@@ -9,7 +10,7 @@ from database import conversation_tombstones
 from database._client import get_firestore_client
 from database.batch_account_authority_schema import recording_policy_denies
 from database.conversation_disclosure import disclose, project_intervals, transcript_fits_card
-from database.conversation_markers import ConversationMarkersUnavailable, deleted_ids
+from database.conversation_markers import ConversationMarkersUnavailable, deleted_ids, has_markers
 from utils.conversations import pre_pairing_quarantine as pairing
 
 _READ_ERRORS = (GoogleAPICallError, RetryError, TimeoutError)
@@ -341,12 +342,14 @@ def project_card(
                         shared.append(_claim_window(claim))
                     else:
                         elsewhere.append(claim)
+        start, end = pairing.utc_datetime(row.get('started_at')), pairing.utc_datetime(row.get('finished_at'))
+        # A deletion elsewhere in the same recording says nothing about this card.
+        clear = not removed or bool(
+            not withheld and start and end and not any(a < end and b > start for a, b in removed)
+        )
+        if page and owner and clear and (uncertain or 'transcript_segments' not in row):
+            return row
         if uncertain:
-            start, end = pairing.utc_datetime(row.get('started_at')), pairing.utc_datetime(row.get('finished_at'))
-            # A deletion elsewhere in the same recording says nothing about this card.
-            clear = not removed or bool(
-                not withheld and start and end and not any(a < end and b > start for a, b in removed)
-            )
             return _owner_text(row) if owner and clear else None
         view = _project(row, [*allowed, *shared], removed, withheld, reach, elsewhere)
         if view is row and resolved_merges is not None:
@@ -374,13 +377,22 @@ def is_visible(uid: str, cid: str | None, row: dict[str, Any], *, marked: bool |
         return False
 
 
-def visible_cards(uid: str, rows: list[dict[str, Any]], *, owner: bool = False) -> list[dict[str, Any]]:
+def visible_cards(
+    uid: str,
+    rows: list[dict[str, Any]],
+    *,
+    owner: bool = False,
+    load: Callable[[list[str]], list[dict[str, Any]]] | None = None,
+) -> list[dict[str, Any]]:
     """What a reader may see of a page: ``is_visible``, then ``project_card``, with the reads of the page in batches.
 
     Rows need ``v3_recording_ids``, ``started_at``, ``finished_at`` and the decoded ``transcript_segments``. A query
     that leaves out ``v3_recording_ids`` gets nothing cut. Raises ConversationMarkersUnavailable if a source or a
     deletion marker cannot be read, so a failed read never looks like a shorter list. A locked row comes back as
     stored: the caller must withhold its text.
+
+    An owner's list row, read without ``transcript_segments``, comes back as stored unless a deletion touches it. Only
+    its lines tell whether anything is left of it then, so ``load`` reads those rows again, and they come back with them.
     """
     if not rows:
         return []
@@ -395,7 +407,16 @@ def visible_cards(uid: str, rows: list[dict[str, Any]], *, owner: bool = False) 
             items = [item.get(key) for item in items if isinstance(item, dict)]
         return {item for item in items if _valid_id(item)}
 
+    def project(row: dict[str, Any]) -> dict[str, Any] | None:
+        if row.get('is_locked'):
+            return row
+        return project_card(uid, row['id'], row, firestore_client=client, owner=owner, page=page)
+
     try:
+        lists = owner and not any('transcript_segments' in row for row in rows)
+        if lists and not has_markers(uid, client=client):
+            # Every deletion leaves a marker, so nothing was cut from these cards.
+            return [row for row in rows if is_visible(uid, row.get('id'), row, marked=False)]
         wanted = set[str]().union(*(ids(row.get('v3_recording_ids')) for row in rows))
         while wanted := wanted - sources.keys():
             sources.update(_load(client, user, [*wanted]))
@@ -405,18 +426,18 @@ def visible_cards(uid: str, rows: list[dict[str, Any]], *, owner: bool = False) 
         cids = ids(rows, 'id').union(*(ids(group, 'conversation_id') for group in claims))
         deleted = deleted_ids(uid, cids, client=client)
         page = sources, {markers.document(cid).path: cid in deleted for cid in cids}
-        cards = [
-            (
-                row
-                if row.get('is_locked')
-                else project_card(uid, row['id'], row, firestore_client=client, owner=owner, page=page)
-            )
-            for row in rows
-            if is_visible(uid, row.get('id'), row, marked=row.get('id') in deleted)
-        ]
+        shown = [row for row in rows if is_visible(uid, row.get('id'), row, marked=row.get('id') in deleted)]
+        cards = {row['id']: project(row) for row in shown}
+        cut = [row for row in shown if owner and cards[row['id']] is None and 'transcript_segments' not in row]
+        for row in load([row['id'] for row in cut]) if load and cut else cut:
+            if 'transcript_segments' in row:
+                cards[row['id']] = project(row)
+            else:
+                # Its lines cannot be read now. The card keeps its place without its notes.
+                cards[row['id']] = _owner_text({**row, 'structured': {'title': '', 'overview': ''}})
     except (*_READ_ERRORS, KeyError) as exc:
         raise ConversationMarkersUnavailable('Conversation visibility unavailable') from exc
-    return [card for card in cards if card is not None]
+    return [card for row in shown if (card := cards[row['id']]) is not None]
 
 
 def audio_allowed(uid: str, cid: str, row: dict[str, Any], *, trim_source: bool = False) -> bool:

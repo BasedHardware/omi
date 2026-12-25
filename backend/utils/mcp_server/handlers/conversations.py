@@ -2,12 +2,13 @@
 
 import logging
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from utils.other.list_budget import LIST_READ_DEFAULT_BUDGET_SECONDS, ListReadBudget, ListReadBudgetExhausted
 
-from typing import Any, Callable, Dict, List, Optional, cast
+from typing import Any, Callable, Dict, Iterator, List, Optional, cast
 
 from fastapi import HTTPException
 from google.api_core.exceptions import FailedPrecondition
@@ -17,6 +18,7 @@ from config.llm_spend import pinecone_enabled
 from database import conversation_markers, transcript_multipart
 import database.conversations as conversations_db
 import database.mcp_conversation_pages as mcp_conversation_pages
+from database.mcp_read_queries import MCP_DELETION_RULE_FIELD_PATHS
 import database.vector_db as vector_db
 from models.conversation_enums import CategoryEnum
 from utils.conversations.mcp_transcript_search import (
@@ -26,7 +28,7 @@ from utils.conversations.mcp_transcript_search import (
 from utils.conversations.search import keyword_search_conversation_ids, conversation_matches_date_range
 from utils.observability.fallback import record_fallback
 from utils.conversations.render import redact_conversation_for_list
-from utils.conversations import transcribing_hold
+from utils.conversations import media_disclosure, transcribing_hold
 from utils.external_read_contract import utc_window
 from utils.memory.product_authorization import ProductAuthorizationContext
 from utils.mcp_dates import local_date_window, localize_timestamps, resolve_timezone
@@ -65,12 +67,42 @@ from utils.retrieval.lexical_recall import conversation_missing_words, spoken_ph
 
 logger = logging.getLogger(__name__)
 
+# Reads one page may spend to replace cards it had to hide.
+MAX_PAGE_READS = 5
+
 
 def _utc_search_window(start_dt: Any, end_dt: Any) -> tuple:
     try:
         return utc_window(start_dt, end_dt)
     except HTTPException as exc:
         raise ToolExecutionError(str(exc.detail), code=-32602) from exc
+
+
+@contextmanager
+def _retry_if_unreadable() -> Iterator[None]:
+    try:
+        yield
+    except (transcript_multipart.MultipartReadExpired, conversation_markers.ConversationMarkersUnavailable) as exc:
+        raise ToolExecutionError('Conversations temporarily unavailable', code=-32009, http_status=503) from exc
+
+
+def _visible_cards(uid: str, rows: List[Dict[str, Any]], *, listed: bool = False) -> List[Dict[str, Any]]:
+    """Apply the rule of the conversation page in the app, for its owner. ``listed`` rows were read without lines."""
+    # Paging state of a read, not content: a cut card keeps it.
+    paging = {
+        row.get('id'): {k: v for k, v in row.items() if k == 'arrival_at' or k.startswith('_mcp_')} for row in rows
+    }
+
+    def load(ids: List[str]) -> List[Dict[str, Any]]:
+        return conversations_db.get_mcp_conversations_by_id(uid, ids, include_transcript=True)
+
+    with _retry_if_unreadable():
+        cards = media_disclosure.visible_cards(uid, rows, owner=True, load=load if listed else None)
+    for card in cards:
+        card.update(paging[card['id']])
+        for key in (*MCP_DELETION_RULE_FIELD_PATHS, *(['transcript_segments'] if listed else [])):
+            card.pop(key, None)
+    return cards
 
 
 def conversation_cards_page_core(
@@ -108,50 +140,34 @@ def conversation_cards_page_core(
         else:
             after = conversation_keyset_position(position)
 
-    if offset != 0:
-        try:
-            fetched = mcp_conversation_pages.get_mcp_conversation_cards(
-                uid,
-                limit + 1,
-                offset,
-                start_date=start_dt,
-                end_date=end_dt,
-                categories=valid_categories,
-                extra_field_paths=extra_field_paths,
-                **({'budget': budget} if budget is not None else {}),
-                **_listing_options(hide_home, kind),
-            )
-        except FailedPrecondition as e:
-            raise_conversation_index_error(e)
-        resume = None
-        if len(fetched) > limit or (budget is not None and budget.truncated):
-            if fetched:
-                resume = conversation_list_cursor_after(
-                    uid,
-                    fetched[min(limit, len(fetched)) - 1],
-                    cursor_kind=cursor_kind,
-                    start_dt=start_dt,
-                    end_dt=end_dt,
-                    categories=valid_categories,
-                    hide_home=hide_home,
-                    kind=kind,
-                )
-            if resume is None and budget is not None and budget.truncated:
-                resume = cursor_token or rest_conversation_retry_cursor(uid, offset, start_dt, end_dt, valid_categories)
-        return [transcribing_hold.project(row) for row in fetched[:limit]], resume
+    options: Dict[str, Any] = {
+        'start_date': start_dt,
+        'end_date': end_dt,
+        'categories': valid_categories,
+        'extra_field_paths': extra_field_paths,
+        **({'budget': budget} if budget is not None else {}),
+        **_listing_options(hide_home, kind),
+    }
 
+    def read(count: int, position: Any) -> tuple[List[Dict[str, Any]], Any]:
+        if offset == 0 or position is not None:
+            return mcp_conversation_pages.get_mcp_conversation_cards_page(uid, count, after=position, **options)
+        fetched = mcp_conversation_pages.get_mcp_conversation_cards(uid, count + 1, offset, **options)
+        rows = fetched[:count]
+        more = rows and (len(fetched) > count or (budget is not None and budget.truncated))
+        return rows, (rows[-1].get('created_at'), rows[-1].get('id')) if more else None
+
+    page: List[Dict[str, Any]] = []
+    resume = after
     try:
-        page, resume = mcp_conversation_pages.get_mcp_conversation_cards_page(
-            uid,
-            limit,
-            after=after,
-            start_date=start_dt,
-            end_date=end_dt,
-            categories=valid_categories,
-            extra_field_paths=extra_field_paths,
-            **({'budget': budget} if budget is not None else {}),
-            **_listing_options(hide_home, kind),
-        )
+        for _ in range(MAX_PAGE_READS):
+            with _retry_if_unreadable():
+                rows, resume = read(limit - len(page), resume)
+            cards = _visible_cards(uid, rows, listed=True)
+            page += cards
+            # A caller may take a short page for the last one, so fill the places of hidden cards.
+            if len(cards) == len(rows) or resume is None or (budget is not None and budget.truncated):
+                break
     except FailedPrecondition as e:
         raise_conversation_index_error(e)
 
@@ -228,11 +244,12 @@ def rest_conversation_retry_cursor(uid: str, offset: int, start_dt: Any, end_dt:
 
 def _read_conversations_by_id(uid: str, ids: List[str], **options: Any) -> List[Dict[str, Any]]:
     try:
-        return conversations_db.get_mcp_conversations_by_id(uid, ids, **options)
+        rows = conversations_db.get_mcp_conversations_by_id(uid, ids, **options)
     except (transcript_multipart.MultipartReadExpired, conversation_markers.ConversationMarkersUnavailable) as exc:
         raise ToolExecutionError(
             'Transcript revision is temporarily unavailable.', code=-32603, http_status=503
         ) from exc
+    return _visible_cards(uid, rows, listed=not options['include_transcript'])
 
 
 class CardTranscripts:
@@ -492,18 +509,20 @@ def _ingested_conversations(
     transcript_filters = _list_transcript_filters(arguments) if include_transcript else None
 
     try:
-        page, resume, pin, has_more, pending_ids = mcp_conversation_pages.get_mcp_conversation_ingest_page(
-            uid,
-            limit,
-            ingested_since=since,
-            query_started=query_started,
-            after=after,
-            pin=pin,
-            budget=ListReadBudget(deadline_monotonic=time.monotonic() + LIST_READ_DEFAULT_BUDGET_SECONDS),
-            **_listing_options(hide_home, kind),
-        )
+        with _retry_if_unreadable():
+            page, resume, pin, has_more, pending_ids = mcp_conversation_pages.get_mcp_conversation_ingest_page(
+                uid,
+                limit,
+                ingested_since=since,
+                query_started=query_started,
+                after=after,
+                pin=pin,
+                budget=ListReadBudget(deadline_monotonic=time.monotonic() + LIST_READ_DEFAULT_BUDGET_SECONDS),
+                **_listing_options(hide_home, kind),
+            )
     except FailedPrecondition as exc:
         raise_conversation_index_error(exc)
+    page = _visible_cards(uid, page, listed=True)
     cards, stopped_after = _render_conversation_cards(
         uid, [transcribing_hold.project(row) for row in page], arguments, zone, transcript_filters
     )

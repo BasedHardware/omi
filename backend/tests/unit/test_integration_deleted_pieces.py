@@ -14,7 +14,7 @@ from database import conversation_tombstones
 from routers import conversations as routes, integration
 from tests.unit.test_recording_reader_visibility import AT, UID, _row, store  # noqa: F401
 from utils.conversations import media_disclosure
-from utils.conversations.media_disclosure import project_card, visible_cards
+from utils.conversations.media_disclosure import _owner_text, project_card, visible_cards
 
 LIST = '/v2/integrations/app/conversations'
 SEARCH = '/v2/integrations/app/search/conversations'
@@ -454,7 +454,10 @@ def test_page_gives_the_same_cards_as_one_by_one(store, monkeypatch, owner):
     whole = {row['id'] for row, card in zip(rows, single) if card is row}
     assert whole == {f'{shape}-card' for shape in UNCUT + ['neighbor_live'] * owner}
     assert sum(card is None for card in single) == (1 if owner else 3)
-    assert visible_cards(UID, rows, owner=owner) == [card for card in single if card is not None]
+    # A page keeps the stored row where a single read keeps its title and lines only.
+    text = [row if card == _owner_text(row) else card for row, card in zip(rows, single)]
+    assert visible_cards(UID, rows, owner=owner) == [card for card in text if card is not None]
+    assert (text != single) is owner
 
 
 def _with_queries(store, reads=None):
