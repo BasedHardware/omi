@@ -43,6 +43,8 @@ class _Pendant implements OmiDeviceConnection {
   int? endsAfter; // packets it can read of the card, every time
   List<int> endAnswer = [100];
   bool surplusAfterEnd = false;
+  bool noListAfterRead = false; // the first listing after each read stays empty
+  bool _noList = false;
   bool stallsAfterAnswer = false; // the answer to READ is all that comes, before the write returns
   void Function(String point)? at;
   void Function(List<int> cleared)? onClear;
@@ -62,7 +64,11 @@ class _Pendant implements OmiDeviceConnection {
   }
 
   @override
-  Future<List<int>> getStorageList() async => up ? [card.length * 440, offset] : [];
+  Future<List<int>> getStorageList() async {
+    final empty = !up || _noList;
+    _noList = false;
+    return empty ? [] : [card.length * 440, offset];
+  }
 
   @override
   Future<BleAudioCodec> getAudioCodec() async => BleAudioCodec.opus;
@@ -136,6 +142,7 @@ class _Pendant implements OmiDeviceConnection {
     for (; again > 0; again--) {
       _onBytes?.call(_packet(card.last));
     }
+    _noList = noListAfterRead;
     _onBytes?.call(endAnswer);
     if (surplusAfterEnd) _onBytes?.call(_packet(card.last));
   }
@@ -455,6 +462,22 @@ void main() {
       expect(await syncOnce(sync), isNull);
       expect(phone.saved.toSet(), {for (var i = 300; i < 800; i++) i});
       expect(pendant.card, isEmpty);
+    });
+
+    test('$firmware: a card that cannot be listed after a read is read three times, then once a day', () async {
+      pendant.noListAfterRead = true;
+      final sync = launchApp();
+      for (var i = 0; i < 5; i++) {
+        await syncOnce(sync);
+      }
+      expect(pendant._reads, 3);
+      expect(pendant.card, hasLength(600));
+
+      pendant.noListAfterRead = false;
+      DeviceFileLog.now = () => DateTime.now().add(const Duration(days: 1, minutes: 1));
+      expect(await syncOnce(sync), isNull);
+      expect(pendant._reads, 4);
+      await expectEverythingOnce();
     });
 
     test('$firmware: an answer that comes before the write returns does not leave the read waiting for good', () async {

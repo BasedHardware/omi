@@ -982,6 +982,8 @@ class StorageSyncImpl implements StorageSync {
             if (staging) receivedFrames += spool.finish();
             end.complete(true);
           }
+          // Also after the last packet: it still forbids the delete.
+          if (!const [0, 4, 100].contains(value[0])) hasError = true;
           if (completer.isCompleted) return;
           Logger.debug(
             'StorageSync: Status byte: ${value[0]} for file ${wal.fileNum} offset=$offset frames=$receivedFrames',
@@ -990,7 +992,6 @@ class StorageSyncImpl implements StorageSync {
             Logger.debug('StorageSync: Ack received (good to go)');
           } else if (value[0] == 3) {
             Logger.debug('StorageSync: Bad file size / cancel from device');
-            hasError = true;
             if (!completer.isCompleted) {
               completer.complete(false);
             }
@@ -1006,7 +1007,6 @@ class StorageSyncImpl implements StorageSync {
             }
           } else {
             Logger.debug('StorageSync: Error/status byte: ${value[0]}');
-            hasError = true;
             if (!completer.isCompleted) {
               completer.complete(false);
             }

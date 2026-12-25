@@ -1085,6 +1085,7 @@ class SDCardWalSyncImpl implements SDCardWalSync {
     }
     // While the link was down the pendant may have recorded more, or another phone emptied it.
     final card = await _getStorageList(wal.device);
+    if (card.isEmpty) await _log.failed(wal.storageTotalBytes);
     if (generation != _attachmentGeneration || card.isEmpty || card[0] != wal.storageTotalBytes) {
       throw StateError('SD card is not the one that was read; refusing to clear');
     }

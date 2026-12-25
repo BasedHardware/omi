@@ -25,6 +25,9 @@ class DeviceFileLog {
   @visibleForTesting
   static DateTime Function() now = DateTime.now;
 
+  /// Failed reads that could not be written down yet, by file. They count until the app ends.
+  static final _unwritten = <String, List<List<Object>>>{};
+
   static File _beside(File checkpoint) => File('${checkpoint.path}.log');
 
   static Future<DeviceFileLog> open(File checkpoint) async {
@@ -36,15 +39,17 @@ class DeviceFileLog {
         // Cut short when the app died: that part is saved again.
       }
     }
-    return DeviceFileLog._(file, entries);
+    return DeviceFileLog._(file, entries..addAll(_unwritten[file.path] ?? const []));
   }
 
   static Future<void> remove(File checkpoint) async {
     final file = _beside(checkpoint);
+    _unwritten.remove(file.path);
     if (await file.exists()) await file.delete();
   }
 
-  bool get isEmpty => _entries.isEmpty;
+  /// Whether nothing is written down yet.
+  bool get isEmpty => _entries.length == (_unwritten[_file.path]?.length ?? 0);
 
   static String digestOf(Iterable<List<int>> frames) => sha256.convert(encodeWalFrames(frames)).toString();
 
@@ -60,14 +65,26 @@ class DeviceFileLog {
   }
 
   /// Only for audio that is durable on the phone.
-  Future<void> saved(int first, int count, String digest) => _add([first, count, digest]);
+  Future<void> saved(int first, int count, String digest) {
+    final entry = [first, count, digest];
+    _entries.add(entry);
+    return _append([entry]); // At worst that part is saved twice.
+  }
 
-  Future<void> failed(int size) => _add([size, _reached, now().millisecondsSinceEpoch ~/ 1000]);
+  Future<void> failed(int size) async {
+    final entry = [size, _reached, now().millisecondsSinceEpoch ~/ 1000];
+    _entries.add(entry);
+    final unwritten = (_unwritten[_file.path] ??= [])..add(entry);
+    if (await _append(unwritten)) _unwritten.remove(_file.path);
+  }
 
   int get _reached => [
         0,
         for (final entry in _entries)
-          if (entry case [int start, int count, String _]) start + count
+          if (entry case [int start, int count, String _])
+            start + count
+          else if (entry case [int _, int reached, int _])
+            reached // The saved parts it came from may not be written down.
       ].reduce(math.max);
 
   /// Whether the app may read the recording by itself: three times, then once a day, until its size
@@ -84,13 +101,15 @@ class DeviceFileLog {
     return since < 0 || since >= _rest.inSeconds;
   }
 
-  Future<void> _add(List<Object> entry) async {
-    _entries.add(entry);
+  Future<bool> _append(List<List<Object>> entries) async {
     try {
       await _file.parent.create(recursive: true);
-      await _file.writeAsString('\n${jsonEncode(entry)}', mode: FileMode.append, flush: true);
+      await _file.writeAsString(entries.map((entry) => '\n${jsonEncode(entry)}').join(),
+          mode: FileMode.append, flush: true);
+      return true;
     } on FileSystemException catch (e) {
-      Logger.debug('DeviceFileLog: could not note $entry: $e'); // At worst that part is saved twice.
+      Logger.debug('DeviceFileLog: could not note $entries: $e');
+      return false;
     }
   }
 }

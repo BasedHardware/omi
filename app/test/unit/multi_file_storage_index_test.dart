@@ -452,6 +452,46 @@ void main() {
       });
     });
 
+    test('is read three times, then once a day, also when the phone cannot note that', () async {
+      await quickly(() async {
+        await sync.refreshWalsFromDevice();
+        final wal = (await sync.getMissingWals()).firstWhere((wal) => wal.timerStart == 0);
+        // Nothing can be appended to a folder.
+        final log = Directory('${(await StorageDownloadCheckpoint.fileFor('owner', wal)).path}.log')
+          ..createSync(recursive: true);
+        for (var i = 0; i < 5; i++) {
+          await syncOnce();
+        }
+        expect(reads(), 3);
+
+        log.deleteSync(); // It can be noted again, and the earlier tries still count.
+        for (final day in [1, 2]) {
+          DeviceFileLog.now = () => DateTime.now().add(Duration(days: day, minutes: day));
+          for (var i = 0; i < 3; i++) {
+            await syncOnce();
+          }
+          expect(reads(), 3 + day);
+        }
+      });
+    });
+
+    test('with a date is saved once, also when the phone cannot note that', () async {
+      await quickly(() async {
+        final dated = Recording(day, 400, 9);
+        dated.bytes.setRange(100 * 440, 101 * 440, dated.bytes, 99 * 440);
+        pendant = MultiFilePendant([dated], recording: dated);
+        sync = open();
+        await sync.refreshWalsFromDevice();
+        final wal = (await sync.getMissingWals()).single;
+        Directory('${(await StorageDownloadCheckpoint.fileFor('owner', wal)).path}.log').createSync(recursive: true);
+        for (var i = 0; i < 5; i++) {
+          await syncOnce();
+        }
+        expect(pendant.reads, hasLength(3));
+        expect(phone.saved.fold(0, (total, wal) => total + wal.totalFrames), 4000);
+      });
+    });
+
     test('is tried again for another account, when it changed, and when the person asks', () async {
       await quickly(() async {
         for (var i = 0; i < 4; i++) {
@@ -508,6 +548,12 @@ void main() {
           if (point == 'sent') Timer(const Duration(seconds: 4), () => pendant.send(foreign));
         },
       'the end byte never comes': () => pendant.losesEnd = true,
+      for (final status in [3, 6])
+        'status $status comes after the last packet and before the end byte': () => pendant
+          ..ownDeleteTime = const Duration(seconds: 8)
+          ..at = (point) {
+            if (point == 'sent') Timer(const Duration(seconds: 4), () => pendant.send([status]));
+          },
     };
     for (final MapEntry(key: name, value: fault) in faults.entries) {
       test(name, () async {
