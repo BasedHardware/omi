@@ -2042,6 +2042,10 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
 
         if idle_automatic:
             return
+        # A deleted ID stays deleted: a result that arrives after its delete adds no row.
+        deletion_ref = user_ref.collection('deleted_conversations').document(conversation_data['id'])
+        if deletion_ref.get(transaction=transaction).exists:
+            return
         write_data.setdefault('has_photos', False)
         _quality_processing_notes(uid, write_data, {})
         _stage_notes_identity(transaction, user_ref, write_data, {})

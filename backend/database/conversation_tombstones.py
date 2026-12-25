@@ -3,11 +3,13 @@
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from typing import Any, Iterator, List, Optional, Tuple
 from uuid import uuid4
 
-from google.api_core.exceptions import AlreadyExists, NotFound
+from google.api_core.exceptions import InvalidArgument, NotFound
+from google.cloud.firestore_v1 import DELETE_FIELD
 
 from config.parked_conversations import parked_terminal_status_enabled
 from database._client import db
@@ -98,6 +100,19 @@ def _tombstone_payload(conversation_id: str, row: dict) -> dict:
     }
 
 
+def hide_row(transaction: Any, conversation_ref: Any, row: dict, *, drop_content: bool = False) -> None:
+    """Every deletion commits this with its tombstone, so a read of the row alone is enough to hide it."""
+    updates: dict[str, Any] = {} if row.get('deleted') else {'deleted': True}
+    if row.get('status') == 'processing' and parked_terminal_status_enabled():
+        updates['status'] = 'completed'
+    if drop_content:
+        updates['structured'] = DELETE_FIELD
+        if not isinstance(row.get('transcript_segments'), dict):  # a dict lists the parts still to be erased
+            updates['transcript_segments'] = DELETE_FIELD
+    if updates:
+        transaction.update(conversation_ref, updates)
+
+
 @cache_writer('tombstone_negative_cache')
 def accept_deletion(
     uid: str,
@@ -185,11 +200,7 @@ def accept_deletion(
             if existing.get('legal_hold_deferred') is not True or existing.get('erasure_armed') is not armed:
                 transaction.update(tombstone_ref, {'legal_hold_deferred': True, 'erasure_armed': armed})
         if row_snapshot.exists:
-            updates: dict[str, str | bool] = {} if row.get('deleted') else {'deleted': True}
-            if row.get('status') == 'processing' and parked_terminal_status_enabled():
-                updates['status'] = 'completed'
-            if updates:
-                transaction.update(conversation_ref, updates)
+            hide_row(transaction, conversation_ref, row)
         if owed is None:
             return
         arm(transaction, client, uid, conversation_id, row)
@@ -321,7 +332,13 @@ def _in_transaction(client: Any, body: Any) -> Any:
 
 @cache_writer('tombstone_negative_cache')
 def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = False) -> None:
-    from database.go_conversation_purge import GO_SESSION_BINDING, arm
+    """Commit the intent of a delete whose caller erases the conversation next.
+
+    One transaction writes the tombstone, hides the row and arms the obligations, so a caller
+    that stops at any later step leaves a hidden conversation and a delete that can be repeated.
+    """
+    from database._client import is_document_size_limit_error
+    from database.go_conversation_purge import arm
     from database.session_audio_purge_jobs import covered_by_delete, schedule
 
     user = db.collection('users').document(uid)
@@ -340,52 +357,39 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
             post_window_job(db, uid, conversation_id),
         )
 
-    if expected_exists or deferred is not None:
+    def body(transaction, *, drop_content=False):
+        row_snapshot = conversation_ref.get(transaction=transaction)
+        row = row_snapshot.to_dict() or {}
+        if expected_exists and (not row_snapshot.exists or row.get('sync_merged_into')):
+            raise ConversationDeleteTargetChanged(conversation_id)
+        tombstone = tombstone_ref.get(transaction=transaction)
+        # A merged source is on the list of the conversation it merged into.
+        owes_audio = deferred is not None and not row.get('sync_merged_into')
+        covered = covered_by_delete(transaction, db, uid, conversation_id) if owes_audio else []
+        for reference, fields in obligations:
+            snapshot = reference.get(transaction=transaction)
+            if not snapshot.exists and not fields.get('post_window'):
+                stage_queue_rows(transaction, 'conversation_batch_purge', 'in')
+        if not tombstone.exists:
+            transaction.create(tombstone_ref, _tombstone_payload(conversation_id, row))
+        if row_snapshot.exists:
+            hide_row(transaction, conversation_ref, row, drop_content=drop_content)
+        # A retried delete preserves the original tombstone and re-arms both passes.
+        arm(transaction, db, uid, conversation_id, row)
+        for reference, fields in obligations:
+            transaction.set(reference, fields, merge=True)
+        if owes_audio:
+            schedule(transaction, db, uid, row.get('sync_merged_from') or [], conversation_id, covered)
+        return row
 
-        def body(transaction):
-            row_snapshot = conversation_ref.get(transaction=transaction)
-            row = row_snapshot.to_dict() or {}
-            if expected_exists and (not row_snapshot.exists or row.get('sync_merged_into')):
-                raise ConversationDeleteTargetChanged(conversation_id)
-            tombstone = tombstone_ref.get(transaction=transaction)
-            # A merged source is on the list of the conversation it merged into.
-            owes_audio = deferred is not None and not row.get('sync_merged_into')
-            covered = covered_by_delete(transaction, db, uid, conversation_id) if owes_audio else []
-            for reference, fields in obligations:
-                snapshot = reference.get(transaction=transaction)
-                if not snapshot.exists and not fields.get('post_window'):
-                    stage_queue_rows(transaction, 'conversation_batch_purge', 'in')
-            if not tombstone.exists:
-                transaction.create(tombstone_ref, _tombstone_payload(conversation_id, row))
-            # A retried delete preserves the original tombstone and re-arms both passes.
-            arm(transaction, db, uid, conversation_id, row)
-            for reference, fields in obligations:
-                transaction.set(reference, fields, merge=True)
-            if owes_audio:
-                schedule(transaction, db, uid, row.get('sync_merged_from') or [], conversation_id, covered)
-            return row
-
-        row = _in_transaction(db, body)
-    else:
-        row = conversation_ref.get().to_dict() or {}
-        tombstone_payload = _tombstone_payload(conversation_id, row)
-        if row.get(GO_SESSION_BINDING):
-            try:
-                batch = db.batch()
-                batch.create(tombstone_ref, tombstone_payload)
-                arm(batch, db, uid, conversation_id, row)
-                batch.commit()
-            except AlreadyExists:
-                # A retried delete preserves the original tombstone.
-                batch = db.batch()
-                arm(batch, db, uid, conversation_id, row)
-                batch.commit()
-        else:
-            try:
-                tombstone_ref.create(tombstone_payload)
-            except AlreadyExists:
-                # Preserve the binding on retries after hard cleanup.
-                pass
+    with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.USER_DELETE):
+        try:
+            row = _in_transaction(db, body)
+        except InvalidArgument as error:
+            if not is_document_size_limit_error(error):
+                raise
+            # A row at Firestore's size ceiling has no room for the flag. Its content is erased next anyway.
+            row = _in_transaction(db, partial(body, drop_content=True))
     if deferred is not None and conversation_id not in deferred[1]:
         deferred[1].append(conversation_id)
     # Staged chunks are siblings, including when no conversation was ever created.

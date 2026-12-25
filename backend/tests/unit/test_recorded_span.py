@@ -117,6 +117,39 @@ def test_create_never_reads_retired_episode_links_and_writes_no_ghost_row(monkey
     assert read_paths and not any('episode_links' in path for path in read_paths)
 
 
+def test_create_that_arrives_after_the_delete_adds_no_row():
+    from database import conversation_recorded_time
+
+    store = StrictFirestore()
+    store.rows[('users', 'u', 'deleted_conversations', 'gone')] = {'conversation_id': 'gone'}
+    payload = {'id': 'gone', 'status': 'in_progress', 'started_at': T0, 'created_at': T0}
+    conversation_recorded_time.stamp_for_write(payload)
+    assert conversation_recorded_time.create_if_absent('u', payload, firestore_client=store) == (False, False)
+    assert ('users', 'u', 'conversations', 'gone') not in store.rows
+
+
+@pytest.mark.parametrize('deleted', [False, True])
+def test_processing_result_that_arrives_after_the_delete_adds_no_row(monkeypatch, deleted):
+    from database import conversations
+
+    store = StrictFirestore()
+    monkeypatch.setattr(conversations, 'db', store)
+    if deleted:
+        store.rows[('users', 'u', 'deleted_conversations', 'c')] = {'conversation_id': 'c'}
+    conversations.upsert_conversation_with_lifecycle(
+        'u',
+        {
+            'id': 'c',
+            'status': 'completed',
+            'started_at': T0,
+            'created_at': T0,
+            'transcript_segments': [],
+            'data_protection_level': 'standard',
+        },
+    )
+    assert (('users', 'u', 'conversations', 'c') in store.rows) is not deleted
+
+
 def test_conversation_write_paths_never_name_retired_episode_links():
     # Create and processing writes (upsert_conversation_with_lifecycle) used to
     # adopt an episode_links membership; that collection is retired (SCA-5535).
