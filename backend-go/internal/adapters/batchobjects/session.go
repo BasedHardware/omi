@@ -44,55 +44,82 @@ func (s SessionObjects) Stage(ctx context.Context, a queue.Admitting, key sessio
 // StageCreated distinguishes generations this admission created from those
 // recovered on retry. Only fresh generations are eligible for rollback.
 func (s SessionObjects) StageCreated(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, audio []byte) (session.ObjectRef, bool, error) {
-	return s.stage(ctx, a, key, audio, 0)
+	object, fresh, err := s.stage(ctx, a, key, audio, 0)
+	return s.stagedRef(object), fresh, err
+}
+
+func (s SessionObjects) stagedRef(object *gcs.Object) session.ObjectRef {
+	if object == nil {
+		return session.ObjectRef{}
+	}
+	return session.ObjectRef{URI: "gs://" + s.Bucket + "/" + object.Name, Generation: object.Generation}
 }
 
 // Restage puts a new attempt's audio in place of the copy an ended attempt left.
 // The bucket deletes a copy by its age, so reusing that one would leave the new
-// attempt less time than a first upload has. Any other copy belongs to another
-// upload of the same audio and is reused.
-func (s SessionObjects) Restage(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, ended session.ObjectRef, audio []byte) (session.ObjectRef, error) {
+// attempt less time than a first upload has. A copy under a hold is not deleted by
+// age and cannot be replaced, so it is reused without a write. Any other copy belongs
+// to another upload of the same audio and is reused too.
+func (s SessionObjects) Restage(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, ended session.ObjectRef, audio []byte) (session.ObjectRef, bool, error) {
 	if a.Err() != nil || !validSessionKey(key) || s.Objects == nil {
-		return session.ObjectRef{}, ErrObjectRef
+		return session.ObjectRef{}, false, ErrObjectRef
 	}
 	var replace int64
-	current, err := s.Objects.Get(s.Bucket, s.prefix(a.Tenant(), key)+"audio").Context(ctx).Do()
+	current, err := s.Objects.Get(s.Bucket, s.audioName(a, key)).Context(ctx).Do()
 	if failure, ok := errors.AsType[*googleapi.Error](err); err != nil && (!ok || failure.Code != http.StatusNotFound) {
-		return session.ObjectRef{}, ErrStorageCall
+		return session.ObjectRef{}, false, ErrStorageCall
+	}
+	if err == nil && underHold(current) && current.Generation > 0 {
+		current.Name = s.audioName(a, key)
+		return s.stagedRef(current), true, nil
 	}
 	if err == nil && current.Generation == ended.Generation {
 		replace = ended.Generation
 	}
-	ref, _, err := s.stage(ctx, a, key, audio, replace)
-	return ref, err
+	object, fresh, err := s.stage(ctx, a, key, audio, replace)
+	return s.stagedRef(object), err == nil && !fresh && underHold(object), err
+}
+
+func underHold(object *gcs.Object) bool {
+	return object.TemporaryHold || object.EventBasedHold
+}
+
+func (s SessionObjects) audioName(a queue.Admitting, key session.IdempotencyKey) string {
+	return s.prefix(a.Tenant(), key) + "audio"
 }
 
 // stage writes the audio only while the name still holds generation replace, zero
-// for no copy, and otherwise returns the copy that is there.
-func (s SessionObjects) stage(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, audio []byte, replace int64) (session.ObjectRef, bool, error) {
+// for no copy, and otherwise returns the copy that is there. The bucket may also
+// refuse the write because that copy is under a hold. A refusal for any other
+// reason stays a failure.
+func (s SessionObjects) stage(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, audio []byte, replace int64) (*gcs.Object, bool, error) {
 	if err := a.Err(); err != nil {
-		return session.ObjectRef{}, false, err
+		return nil, false, err
 	}
 	if !validSessionKey(key) || s.Objects == nil || len(audio) == 0 || len(audio) > maxSessionObject/2 {
-		return session.ObjectRef{}, false, ErrObjectRef
+		return nil, false, ErrObjectRef
 	}
-	name := s.prefix(a.Tenant(), key) + "audio"
+	name := s.audioName(a, key)
 	plain := append([]byte("audio:"+string(key)+":"), audio...)
 	sealed, err := s.Codec.Seal(a.Tenant(), plain)
 	if err != nil {
-		return session.ObjectRef{}, false, err
+		return nil, false, err
 	}
 	object := &gcs.Object{Name: name, ContentType: "application/octet-stream"}
 	created, err := s.Objects.Insert(s.Bucket, object).IfGenerationMatch(replace).
 		Media(strings.NewReader(sealed), googleapi.ChunkSize(0)).Context(ctx).Do()
 	fresh := err == nil
-	if failure, ok := errors.AsType[*googleapi.Error](err); ok && failure.Code == http.StatusPreconditionFailed {
+	if failure, ok := errors.AsType[*googleapi.Error](err); ok && (failure.Code == http.StatusPreconditionFailed || failure.Code == http.StatusForbidden) {
 		created, err = s.Objects.Get(s.Bucket, name).Context(ctx).Do()
+		if err == nil && failure.Code == http.StatusForbidden && !underHold(created) {
+			return nil, false, ErrStorageCall
+		}
 	}
 	if err != nil || created == nil || created.Generation <= 0 {
-		return session.ObjectRef{}, false, ErrStorageCall
+		return nil, false, ErrStorageCall
 	}
-	return session.ObjectRef{URI: "gs://" + s.Bucket + "/" + name, Generation: created.Generation}, fresh, nil
+	created.Name = name
+	return created, fresh, nil
 }
 
 func validSessionKey(key session.IdempotencyKey) bool {
@@ -170,6 +197,9 @@ func (s SessionObjects) readSessionObject(ctx context.Context, a queue.Admitting
 		return nil, err
 	}
 	resp, err := s.Objects.Get(loc.bucket, loc.name).Generation(ref.Generation).Context(ctx).Download()
+	if failure, ok := errors.AsType[*googleapi.Error](err); ok && failure.Code == http.StatusNotFound && !result {
+		return nil, session.ErrCopyGone
+	}
 	if err != nil {
 		return nil, ErrStorageCall
 	}
