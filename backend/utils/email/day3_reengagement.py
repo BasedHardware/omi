@@ -41,6 +41,7 @@ from database.firestore_index_registry import (
     DAY3_REENGAGEMENT_SIGNUP_COHORT_QUERY,
 )
 from models.conversation_enums import ConversationStatus
+from utils import mass_sends
 from utils.email.lifecycle import (
     LifecycleEmailDeliveryUnknown,
     LifecycleEmailNotConfigured,
@@ -437,10 +438,15 @@ def run_day3_reengagement(
         logger.info('day3 re-engagement: closed by authority; no user work performed')
         return summary
 
+    skip = mass_sends.skips()
     for facts in candidates:
         if account_deletion_blocks_user_work(facts.uid):
             continue
         summary.considered += 1
+        if skip(facts.uid):
+            # Before enrollment: the experiment never counts an account it will not write to.
+            summary.note_ineligible('mass_send_skipped')
+            continue
         decision = evaluate_candidate(facts, now=now)
         if not decision.eligible:
             summary.note_ineligible(decision.reason)
