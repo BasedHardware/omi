@@ -217,7 +217,9 @@ class PeopleProvider extends BaseProvider {
   /// delete moves the ones after it, so deletes run one at a time and look the position up last.
   Future<void> deletePersonSample(String personId, String sampleUrl) {
     final generation = _sessionGeneration;
-    return _sampleDeletes = _sampleDeletes.then((_) => _deletePersonSampleNow(personId, sampleUrl, generation));
+    Future<void> run() => _deletePersonSampleNow(personId, sampleUrl, generation);
+    // A delete that threw must not stop the ones queued behind it.
+    return _sampleDeletes = _sampleDeletes.then((_) => run(), onError: (_) => run());
   }
 
   /// A signed URL is reissued on refresh; its path names the sample.
@@ -233,12 +235,7 @@ class PeopleProvider extends BaseProvider {
 
     final sentIdx = sampleIndex(personIndex());
     if (sentIdx < 0) return;
-    var success = false;
-    try {
-      success = await _deleteSample(personId, sentIdx);
-    } catch (e) {
-      Logger.debug('Failed to delete speech sample: $e');
-    }
+    bool success = await _deleteSample(personId, sentIdx);
     if (generation != _sessionGeneration) return;
     if (success) {
       final personIdx = personIndex();
