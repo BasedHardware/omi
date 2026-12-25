@@ -30,7 +30,7 @@ def filter_extracted_items(uid: str, items: Sequence[Any]) -> list[Any]:
     kept = []
     counts = {'other_owner': 0, 'status_statement': 0}
     for item in items:
-        if clearly_other_owner(_field(item, 'owner_name'), profile_name):
+        if clearly_other_owner(_field(item, 'owner_name'), profile_name, _field(item, 'capture_owner')):
             counts['other_owner'] += 1
         elif clearly_status(_field(item, 'description')):
             counts['status_statement'] += 1

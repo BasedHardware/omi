@@ -33,13 +33,29 @@ def _given_name(name: str) -> str:
     return ''.join(char for char in token if not unicodedata.category(char).startswith('P'))
 
 
-def clearly_other_owner(owner_name: object, profile_name: str | None) -> bool:
+# Names in these scripts are written family name first and usually without a space, so either part may stand alone.
+_UNSPACED_NAME_SCRIPTS = {'CJK', 'HANGUL', 'HIRAGANA', 'KATAKANA'}
+
+
+def _script(name: str) -> str:
+    letter = next((char for char in name if char.isalpha()), '')
+    return unicodedata.name(letter, '').split(' ')[0]
+
+
+def clearly_other_owner(owner_name: object, profile_name: str | None, capture_owner: str | None = None) -> bool:
     name = normalized_name(owner_name)
     profile = normalized_name(profile_name)
     if name in UNKNOWN_OWNERS | OWNER_ALIASES or not profile:
         return False
     if re.fullmatch(r'(?:speaker|spk)\s*\d+', name):
         return False
+    script = _script(name)
+    if script != _script(profile):
+        # "Анна" and "Anna" cannot be compared, so only the model's own word decides.
+        return capture_owner == 'other'
+    if script in _UNSPACED_NAME_SCRIPTS:
+        name, profile = name.replace(' ', ''), profile.replace(' ', '')
+        return name not in profile and profile not in name
     # STT surnames and initials are unreliable. Prefer keeping a stray task over
     # losing the owner's commitment; only a different given name is a rejection.
     owner_given, profile_given = _given_name(name), _given_name(profile)
