@@ -23,12 +23,16 @@ import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/widgets/apple_watch_setup_bottom_sheet.dart';
 
+/// How long the app may take to stream a linked Watch. Its start waits for the transcription socket, on a bad
+/// network until that gives up after 15 seconds, and then goes on without it.
+const _streamLimit = Duration(seconds: 45);
+
+/// How long the app may take to drop a Watch that is let go.
+const _dropLimit = Duration(seconds: 10);
+
 /// How long the first sound of a Watch may take. It comes every 1.5 seconds, but the Watch asks for its own
 /// microphone the first time.
 const _soundLimit = Duration(seconds: 30);
-
-/// How long the app may take to stream a linked Watch, or to drop it. Its own calls take well under a second.
-const _stateLimit = Duration(seconds: 10);
 
 /// Connects the paired Watch [device]: asks for the Omi app to be installed or opened on it, then for
 /// the microphone, and calls [onConnected] once the app gets its sound. One connect at a time; it ends when
@@ -94,7 +98,7 @@ Future<bool> _connectWatch(BuildContext context, BtDevice device, OnboardingProv
   // [devices] takes the linked Watch over by itself, saves it and streams it. Saving it here first would drop
   // the Omi saved before in the middle of that, and the Omi's disconnect cancels it.
   if (!await connection.checkPermissionAndStartRecording() ||
-      !await _until(devices, () => devices.isConnected && devices.capturedDeviceId == device.id) ||
+      !await _until(devices, _streamLimit, () => devices.isConnected && devices.capturedDeviceId == device.id) ||
       !await _hears(connection)) {
     Logger.debug('The app gets no sound from the linked Apple Watch');
     await _letGo(device, devices, previous);
@@ -131,14 +135,14 @@ Future<bool> _hears(AppleWatchDeviceConnection watch) async {
 /// Watch as connected, as onboarding goes on by itself with a connected device.
 Future<void> _letGo(BtDevice watch, DeviceProvider devices, BtDevice previous) async {
   await ServiceManager.instance().device.disconnectDevice(watch.id, userInitiated: true);
-  await _until(devices, () => !devices.isConnected || devices.connectedDevice?.id != watch.id);
+  await _until(devices, _dropLimit, () => !devices.isConnected || devices.connectedDevice?.id != watch.id);
   if (previous.id == watch.id) return;
   await SharedPreferencesUtil().btDeviceForget(watch.id);
   if (previous.id.isNotEmpty) await SharedPreferencesUtil().btDeviceSet(previous);
 }
 
-/// Waits for [state], which [devices] reports; false when it does not come within [_stateLimit].
-Future<bool> _until(DeviceProvider devices, bool Function() state) async {
+/// Waits for [state], which [devices] reports; false when it does not come within [limit].
+Future<bool> _until(DeviceProvider devices, Duration limit, bool Function() state) async {
   final reached = Completer<bool>();
   void check() {
     if (!reached.isCompleted && state()) reached.complete(true);
@@ -148,7 +152,7 @@ Future<bool> _until(DeviceProvider devices, bool Function() state) async {
   devices.addListener(check);
   try {
     check();
-    return await reached.future.timeout(_stateLimit, onTimeout: () => false);
+    return await reached.future.timeout(limit, onTimeout: () => false);
   } finally {
     devices.removeListener(check);
   }

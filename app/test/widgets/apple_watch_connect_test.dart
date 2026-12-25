@@ -26,11 +26,11 @@ import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/devices.dart';
 import 'package:omi/services/devices/accessory_setup.dart';
-import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/discovery/device_locator.dart';
 import 'package:omi/services/devices/models.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/enums.dart';
 
 import '../helpers/render_shells.dart';
 import '../support/crashlytics_recorder.dart';
@@ -75,6 +75,7 @@ class _Phone {
     });
   }
 
+  /// Stays installed after the test: the cleanup of a failed one still has devices to let go.
   void install(WidgetTester tester) {
     final messenger = tester.binding.defaultBinaryMessenger;
     void answer(String api, MessageCodec<Object?> codec, String method, Object? Function(List<Object?> args) reply) {
@@ -86,7 +87,6 @@ class _Phone {
         if (latency > Duration.zero) await Future<void>.delayed(latency);
         return codec.encodeMessage(<Object?>[reply(args)]);
       });
-      addTearDown(() => messenger.setMockMessageHandler(channel, null));
     }
 
     final watch = <String, Object? Function()>{
@@ -137,11 +137,25 @@ class _Capture extends ChangeNotifier implements CaptureProvider {
   /// Set, the stream never starts.
   bool stuck = false;
 
+  /// How long the stream takes to start: the real one waits for the transcription socket.
+  Duration delay = Duration.zero;
+
+  /// The phone's own recording has the capture: a device's start ends without a stream.
+  bool phoneRecords = false;
+
+  @override
+  RecordingState recordingState = RecordingState.stop;
+  @override
+  String? get liveCaptureSource => phoneRecords ? 'phone' : streamed.lastOrNull?.name;
+
   @override
   void updateRecordingDevice(BtDevice? device, {String? reconnectDeviceId}) => recordingFrom = device?.type;
   @override
   Future streamDeviceRecording({BtDevice? device, bool userInitiated = false}) async {
     if (stuck) await Completer<void>().future;
+    if (delay > Duration.zero) await Future<void>.delayed(delay);
+    if (phoneRecords) return;
+    recordingState = RecordingState.deviceRecord;
     streamed.add(device?.type);
   }
 
@@ -183,11 +197,18 @@ final _omi = BtDevice(
 
 DeviceService get _service => ServiceManager.instance().device;
 
+Future<void> disconnectAll() async {
+  for (final id in [_watchId, _omiId]) {
+    await _service.disconnectDevice(id).timeout(const Duration(seconds: 2), onTimeout: () {});
+  }
+}
+
 void main() {
   late _Phone phone;
   late _Capture capture;
   late _Devices devices;
   late OnboardingProvider onboarding;
+  var closed = false;
 
   setUpAll(() async {
     await loadFonts();
@@ -208,6 +229,15 @@ void main() {
     capture = _Capture();
     devices = _Devices()..bindProviders(capture, _Recordings());
     onboarding = OnboardingProvider()..setDeviceProvider(devices);
+    closed = false;
+  });
+  // After a failed test, which never got to its own close: the next one shares the device service.
+  tearDown(() async {
+    if (closed) return;
+    phone.latency = Duration.zero;
+    devices.dispose();
+    onboarding.dispose();
+    await disconnectAll();
   });
 
   List<SingleChildWidget> providers() => [
@@ -270,6 +300,15 @@ void main() {
     await tester.tap(find.byKey(_row));
   }
 
+  /// Past the time the app gets to stream the Watch, and its let-go, which closes streams on the real event loop.
+  Future<void> waitUntilLetGo(WidgetTester tester) async {
+    await tester.pump(const Duration(seconds: 45));
+    for (var i = 0; i < 3; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await settleRenderFrames(tester, frames: 4);
+    }
+  }
+
   void expectWatchStreamed(List<DeviceType?> connected) {
     expect(connected, [DeviceType.appleWatch], reason: 'told once, with the Watch already streamed');
     expect(capture.streamed.where((type) => type == DeviceType.appleWatch), hasLength(1));
@@ -289,11 +328,8 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     devices.dispose();
     onboarding.dispose();
-    await tester.runAsync(() async {
-      for (final id in [_watchId, _omiId]) {
-        await _service.disconnectDevice(id).timeout(const Duration(seconds: 2), onTimeout: () {});
-      }
-    });
+    await tester.runAsync(disconnectAll);
+    closed = true;
     await tester.pump(const Duration(seconds: 90));
   }
 
@@ -351,18 +387,15 @@ void main() {
         if (omi) await haveOmi(tester, near: false);
         capture.stuck = true;
         final connected = await pumpConnectPage(tester);
+        var releasedConnected = false;
+        onboarding.addListener(() => releasedConnected |= !onboarding.isClicked && devices.isConnected);
         await tapWatch(tester);
         await settleRenderFrames(tester, frames: 25);
         expect(phone.records, isTrue);
         expect(devices.connectedDevice?.id, _watchId);
 
-        await tester.pump(const Duration(seconds: 10));
-        for (var i = 0; i < 3; i++) {
-          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
-          expect(onboarding.isClicked && devices.isConnected || !devices.isConnected, isTrue,
-              reason: 'the hold ends only once the app has dropped the Watch');
-          await settleRenderFrames(tester, frames: 4);
-        }
+        await waitUntilLetGo(tester);
+        expect(releasedConnected, isFalse, reason: 'the hold ends only once the app has dropped the Watch');
         expect(find.text(_l10n.appleWatchNotReachable), findsOneWidget);
         expect(phone.records, isFalse);
         expect(devices.isConnected, isFalse);
@@ -393,6 +426,71 @@ void main() {
       expect(devices.isConnected, isFalse);
       expect(connected, isEmpty);
       expect(SharedPreferencesUtil().btDevice.id, _omiId);
+      await close(tester);
+    });
+
+    testWidgets('a slow network: the Watch is kept until its stream starts', (tester) async {
+      await haveOmi(tester, near: true);
+      capture.delay = const Duration(seconds: 20); // the transcription socket gives up after 15
+      final connected = await pumpConnectPage(tester);
+      await tapWatch(tester);
+      await settleRenderFrames(tester, frames: 25);
+      await tester.pump(const Duration(seconds: 16));
+      expect(connected, isEmpty);
+      expect(phone.records, isTrue);
+      await tester.pump(const Duration(seconds: 4));
+      await settleRenderFrames(tester, frames: 45);
+      expectWatchStreamed(connected);
+      await close(tester);
+    });
+
+    testWidgets('during a phone recording the Watch is not called connected', (tester) async {
+      await haveOmi(tester, near: false);
+      capture.phoneRecords = true;
+      final connected = await pumpConnectPage(tester);
+      await tapWatch(tester);
+      await settleRenderFrames(tester, frames: 25);
+      expect(connected, isEmpty);
+      await waitUntilLetGo(tester);
+      expect(connected, isEmpty);
+      expect(phone.records, isFalse);
+      expect(devices.isConnected, isFalse);
+      expect(SharedPreferencesUtil().btDevice.id, _omiId);
+      await close(tester);
+    });
+
+    testWidgets('a Watch that drops and links again is connected only once it streams again', (tester) async {
+      await pumpConnectPage(tester);
+      await tapWatch(tester);
+      await settleRenderFrames(tester, frames: 45);
+      expect(devices.capturedDeviceId, _watchId);
+
+      capture.stuck = true;
+      await _service.connectionFor(_watchId)!.transport.disconnect();
+      await tester.pump();
+      expect(devices.capturedDeviceId, isNull);
+      final connected = await pumpConnectPage(tester);
+      await tapWatch(tester);
+      await settleRenderFrames(tester, frames: 25);
+      expect(devices.connectedDevice?.id, _watchId);
+      expect(connected, isEmpty);
+      await waitUntilLetGo(tester);
+      expect(connected, isEmpty);
+      await close(tester);
+    });
+
+    testWidgets('while an Omi connects, the Watch does not', (tester) async {
+      await pumpConnectPage(tester);
+      onboarding.holdPairing(_omi);
+      phone.calls.clear();
+      var connected = false;
+      unawaited(connectAppleWatch(tester.element(find.byKey(_row)),
+          device: _watchDevice, onConnected: () => connected = true));
+      await settleRenderFrames(tester, frames: 25);
+      expect(connected, isFalse);
+      expect(phone.calls, isEmpty);
+      expect(onboarding.isClicked, isTrue, reason: 'still held for the Omi');
+      onboarding.holdPairing(null);
       await close(tester);
     });
 
@@ -501,6 +599,28 @@ void main() {
       await settleRenderFrames(tester, frames: 45);
       expectWatchStreamed(connected);
       expect(find.text(_l10n.microphonePermission), findsNothing);
+      await close(tester);
+    });
+
+    testWidgets('backing out of the microphone page leaves a connected Omi streaming', (tester) async {
+      await haveOmi(tester, near: true);
+      phone.mic = false;
+      final connected = await pumpConnectPage(tester);
+      await tapWatch(tester);
+      await settleRenderFrames(tester, frames: 25);
+      expect(find.text(_l10n.microphonePermission), findsOneWidget);
+      await tester.tap(find.byType(OmiBackButton).last);
+      await settleRenderFrames(tester, frames: 25);
+
+      expect(connected, isEmpty);
+      expect(phone.calls, isNot(contains('startRecording')));
+      expect(capture.streamed, [DeviceType.omi]);
+      expect(capture.recordingFrom, DeviceType.omi);
+      expect(devices.isConnected, isTrue);
+      expect(devices.connectedDevice?.id, _omiId);
+      expect(_service.connectionFor(_omiId)?.status, DeviceConnectionState.connected);
+      expect(SharedPreferencesUtil().btDevice.id, _omiId);
+      expect(onboarding.isClicked, isFalse);
       await close(tester);
     });
 

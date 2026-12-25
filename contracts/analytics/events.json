@@ -6647,6 +6647,11 @@
         "unknownOwner": {
           "type": "int",
           "wire_name": "unknown_owner"
+        },
+        "sqliteRows": {
+          "type": "int",
+          "wire_name": "sqlite_rows",
+          "optional": true
         }
       },
       "consumers": [
@@ -7353,6 +7358,30 @@
       },
       "consumers": [
         "app-foreground-time"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "accountCheckErrorShown",
+      "wire_name": "Account Check Error Shown",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "reason": {
+          "type": "enum",
+          "wire_name": "reason",
+          "values": [
+            "network",
+            "session",
+            "server",
+            "other"
+          ]
+        }
+      },
+      "consumers": [
+        "account-check-error"
       ],
       "correlation": null
     },

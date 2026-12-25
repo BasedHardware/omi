@@ -4408,14 +4408,15 @@ final class OrphanAudioReceiptless extends RegisteredEvent {
 }
 
 final class OfflineSyncCoverage extends RegisteredEvent {
-  const OfflineSyncCoverage({required this.provenUnsent, required this.ambiguous, required this.unknownOwner});
+  const OfflineSyncCoverage({required this.provenUnsent, required this.ambiguous, required this.unknownOwner, this.sqliteRows});
   final int provenUnsent;
   final int ambiguous;
   final int unknownOwner;
+  final int? sqliteRows;
   @override
   String get wireName => "Offline Sync Coverage";
   @override
-  Map<String, Object> get properties => {"proven_unsent": provenUnsent, "ambiguous": ambiguous, "unknown_owner": unknownOwner};
+  Map<String, Object> get properties => {"proven_unsent": provenUnsent, "ambiguous": ambiguous, "unknown_owner": unknownOwner, if (sqliteRows != null) "sqlite_rows": sqliteRows!};
 }
 
 final class OrphanReclaimDryRun extends RegisteredEvent {
@@ -4621,6 +4622,24 @@ final class AppForegroundEnded extends RegisteredEvent {
   String get wireName => "App Foreground Ended";
   @override
   Map<String, Object> get properties => {"foreground_seconds": foregroundSeconds, "capturing_seconds": capturingSeconds};
+}
+
+enum AccountCheckErrorShownReason {
+  network("network"),
+  session("session"),
+  server("server"),
+  other("other");
+  const AccountCheckErrorShownReason(this.wireName);
+  final String wireName;
+}
+
+final class AccountCheckErrorShown extends RegisteredEvent {
+  const AccountCheckErrorShown({required this.reason});
+  final AccountCheckErrorShownReason reason;
+  @override
+  String get wireName => "Account Check Error Shown";
+  @override
+  Map<String, Object> get properties => {"reason": reason.wireName};
 }
 
 enum BatteryReadingHiddenReason {

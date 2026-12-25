@@ -29,6 +29,7 @@ import 'package:omi/services/devices/models.dart';
 import 'package:omi/services/retention_tuning.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/enums.dart';
 
 import '../../integration_test/visual_audit/fakes.dart' show AuditDeviceProvider, AuditVoiceCapture;
 import '../helpers/render_shells.dart';
@@ -106,7 +107,15 @@ class _Capture extends ChangeNotifier implements CaptureProvider {
   final streamed = <DeviceType?>[];
 
   @override
-  Future streamDeviceRecording({BtDevice? device, bool userInitiated = false}) async => streamed.add(device?.type);
+  RecordingState recordingState = RecordingState.stop;
+  @override
+  String? get liveCaptureSource => streamed.lastOrNull?.name;
+  @override
+  Future streamDeviceRecording({BtDevice? device, bool userInitiated = false}) async {
+    recordingState = RecordingState.deviceRecord;
+    streamed.add(device?.type);
+  }
+
   @override
   dynamic noSuchMethod(Invocation invocation) => null;
 }

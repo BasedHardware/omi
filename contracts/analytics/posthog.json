@@ -784,6 +784,15 @@
     "contracts/analytics/consumers/ios-accessory-setup-outcomes.sql"
    ]
   },
+  "Account Check Error Shown": {
+   "est_events_per_day": 150,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/account-check-error.sql"
+   ],
+   "note": "Mobile: the error page of the account check after sign-in or at launch, by reason. Default 2% sample; readers weight by omi_sample_pct. Pre-launch upper estimate; replace with a 7-day count once a release carries it."
+  },
   "Account Created": {
    "est_events_per_day": 333,
    "identified": true,

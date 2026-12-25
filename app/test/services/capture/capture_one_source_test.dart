@@ -7,10 +7,22 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/phone_call.dart';
+import 'package:omi/providers/capture_provider.dart';
+import 'package:omi/services/audio_sources/audio_source.dart';
+import 'package:omi/services/audio_sources/microphone_input.dart';
 import 'package:omi/utils/enums.dart';
 
 import '../../support/capture/capture_replay_world.dart';
 import '../../support/capture/scripted_device_connection.dart';
+
+class _Microphone implements MicrophoneInput {
+  @override
+  Future<void> start(void Function(WalFrame) consume, void Function() interrupted,
+      {required bool Function() admits}) async {}
+
+  @override
+  Future<void> stop() async {}
+}
 
 void main() {
   late Directory directory;
@@ -18,7 +30,11 @@ void main() {
 
   setUp(() async {
     directory = await Directory.systemTemp.createTemp('capture_one_source_');
-    world = await CaptureReplayWorld.boot(tempDir: directory);
+    world = await CaptureReplayWorld.boot(
+      tempDir: directory,
+      initialPrefs: {'uid': 'owner'},
+      microphoneInput: _Microphone.new,
+    );
   });
 
   tearDown(() async {
@@ -99,6 +115,44 @@ void main() {
       await callSwitch();
       expect(world.controller.isPaused, isTrue);
       expect(link.openAudioSubscriptions, 0);
+    });
+  });
+
+  group('a device streams only once it has the capture', () {
+    test('its start is over and it streams', () async {
+      expect(world.controller.isStreamingDevice, isFalse);
+      world.deviceConnection = ScriptedDeviceConnection();
+      await world.controller.streamDeviceRecording(device: pendant);
+      expect(world.controller.isStreamingDevice, isTrue);
+    });
+
+    test('without the transcription socket too', () async {
+      final link = world.deviceConnection = ScriptedDeviceConnection();
+      world.connected = false;
+      await world.controller.streamDeviceRecording(device: pendant);
+      expect(link.openAudioSubscriptions, 1);
+      expect(world.controller.isStreamingDevice, isTrue);
+    });
+
+    test('a start during a phone recording ends without a stream', () async {
+      await world.controller.startPhoneMic();
+      await world.settle();
+      await connectPendant();
+      expect(world.controller.recordingState, RecordingState.record);
+      expect(world.controller.isStreamingDevice, isFalse);
+    });
+
+    test('a start during a call ends without a stream', () async {
+      world.omiCall.value = PhoneCallState.active;
+      await callSwitch();
+      final link = await connectPendant();
+      expect(link.openAudioSubscriptions, 0);
+      expect(world.controller.isStreamingDevice, isFalse);
+
+      world.omiCall.value = PhoneCallState.ended;
+      await callSwitch();
+      expect(link.openAudioSubscriptions, 1);
+      expect(world.controller.isStreamingDevice, isTrue);
     });
   });
 }
