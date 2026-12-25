@@ -259,6 +259,7 @@ class MemoriesViewModel: ObservableObject {
   @Published var pendingDeleteMemory: ServerMemory? = nil
   @Published var undoTimeRemaining: Double = 0
   private var deleteTask: Task<Void, Never>? = nil
+  var isResendingMemories = false
   var finalizingDeleteMemoryIDs = Set<String>()
   private var cancellables = Set<AnyCancellable>()
   private var hasLoadedInitially = false
@@ -540,7 +541,10 @@ class MemoriesViewModel: ObservableObject {
     NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
       .merge(with: NotificationCenter.default.publisher(for: .networkDidBecomeAvailable))
       .sink { [weak self] _ in
-        Task { await self?.flushPendingDeletes() }
+        Task {
+          await self?.flushPendingDeletes()
+          await self?.resendUnsentMemories()
+        }
       }
       .store(in: &cancellables)
 
@@ -1262,6 +1266,7 @@ class MemoriesViewModel: ObservableObject {
     Task {
       await performFullSyncIfNeeded()
       await reconcileCacheIfNeeded()
+      await resendUnsentMemories()
       await purgeStaleLocalOnlyMemoriesIfNeeded()
     }
   }

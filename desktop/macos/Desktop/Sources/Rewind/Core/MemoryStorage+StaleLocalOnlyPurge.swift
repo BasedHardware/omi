@@ -8,8 +8,8 @@ extension MemoryStorage {
   ///
   /// The extraction durability pipeline inserts locally first; when the remote
   /// create fails (for example an expired auth refresh), the row stays
-  /// `backendId NULL, backendSynced false` forever because nothing retries
-  /// `getUnsyncedMemories()`. Such rows keep counting in cache-first surfaces
+  /// `backendId NULL, backendSynced false` until `resendUnsentMemories()` gets it
+  /// through. Rows the server keeps refusing go on counting in cache-first surfaces
   /// — home knowledge count, local search, Spotlight candidates — while the
   /// Memories page renders the authoritative server page, so the user has no
   /// delete affordance for them. Rows younger than `days` are kept so a stuck
