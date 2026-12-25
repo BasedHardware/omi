@@ -161,7 +161,7 @@ def test_voice_upload_marker_is_set_only_by_server_and_survives_storage():
             'server_input_source': 'voice_upload',
         }
         chat_db.add_message("test-user", row, voice_upload=server_marked)
-        return messages.add.call_args.args[0]
+        return messages.document.return_value.create.call_args.args[0]
 
     with patch.object(chat_db, "db", db):
         assert 'server_input_source' not in send('human', False, False)

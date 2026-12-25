@@ -46,11 +46,14 @@ def compare_and_swap(
     # All state for one obligation is in one document. Optimistic conditional
     # writes avoid read-lock upgrade deadlocks under simultaneous appends while
     # fencing claims, extension and completion against the exact read revision.
+    written = result = None
     for attempt in range(10):
         from_scan = scanned is not None
         snapshot = scanned if scanned is not None else ref.get()
         scanned = None
         old = snapshot.to_dict() if snapshot.exists else None
+        if written is not None and old == written:
+            return result  # The refused write is the one that landed: only its reply was lost.
         before = flow_state(old)
         new, result = operation(old)
         if new == old:
@@ -77,6 +80,7 @@ def compare_and_swap(
         except (AlreadyExists, FailedPrecondition, NotFound):
             if attempt == 9:
                 raise
+            written = new
             time.sleep(random.uniform(0.005, min(0.2, 0.01 * 2**attempt)))
     raise AssertionError('outbox CAS loop must return or raise within its retry budget')
 

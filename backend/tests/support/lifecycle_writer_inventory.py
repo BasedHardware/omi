@@ -1470,6 +1470,7 @@ FIELD_SITES = {
             'status',
             "'leased'",
             (
+                'lease_claim_id',
                 'lease_counts_worker_attempt',
                 'lease_epoch',
                 'lease_expires_at',

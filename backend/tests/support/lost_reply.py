@@ -18,11 +18,15 @@ def lose_reply(
     target: Any,
     method: str,
     *,
-    error: BaseException,
+    error: BaseException | None,
     times: int = 1,
     when: Callable[..., bool] = lambda *args, **kwargs: True,
 ) -> Iterator[list[tuple[Any, ...]]]:
-    """Lose the replies of the first ``times`` matching calls. Yields their arguments."""
+    """Lose the replies of the first ``times`` matching calls. Yields their arguments.
+
+    With ``error=None`` the same request is sent again and that answer is returned or raised, as a
+    client does that resends an unanswered request by itself (a Firestore commit after UNAVAILABLE).
+    """
     real = getattr(target, method)
     lost: list[tuple[Any, ...]] = []
 
@@ -35,13 +39,17 @@ def lose_reply(
     def call(*args: Any, **kwargs: Any) -> Any:
         result = real(*args, **kwargs)
         if losing(args, kwargs):
-            raise error
+            if error is not None:
+                raise error
+            return real(*args, **kwargs)
         return result
 
     async def call_async(*args: Any, **kwargs: Any) -> Any:
         result = await real(*args, **kwargs)
         if losing(args, kwargs):
-            raise error
+            if error is not None:
+                raise error
+            return await real(*args, **kwargs)
         return result
 
     with patch.object(target, method, call_async if inspect.iscoroutinefunction(real) else call):
