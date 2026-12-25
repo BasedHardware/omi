@@ -30,7 +30,7 @@ _redis_client = None
 
 
 def _get_redis() -> Optional[Any]:
-    """Get Redis client, return None if unavailable."""
+    """Get Redis client, return None if not configured."""
     global _redis_client
 
     if not REDIS_AVAILABLE:
@@ -41,11 +41,11 @@ def _get_redis() -> Optional[Any]:
         return None
 
     if _redis_client is None:
-        try:
-            _redis_client = redis.from_url(redis_url, decode_responses=True)
-            _redis_client.ping()
-        except Exception:
-            return None
+        # No fallback to files when Redis is configured: the next call would look
+        # in Redis and not find what was saved.
+        client = redis.from_url(redis_url, decode_responses=True)
+        client.ping()  # Test connection
+        _redis_client = client
 
     return _redis_client
 
