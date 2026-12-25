@@ -91,7 +91,8 @@ Future<List<ServerMessage>> getMessagesServer({
     method: 'GET',
     body: '',
   );
-  if (response == null) return [];
+  // A failed read is not an empty chat: callers greet an app chat they believe is new.
+  if (response == null) throw Exception('Failed to load chat');
   if (response.statusCode == 200) {
     var body = utf8.decode(response.bodyBytes);
     var messages = await parseMessageHistory(body);
@@ -109,7 +110,7 @@ Future<List<ServerMessage>> getMessagesServer({
     }
     return messages;
   }
-  return [];
+  throw Exception('Failed to load chat (${response.statusCode})');
 }
 
 Future<List<ServerMessage>> clearChatServer({String? appId, String? chatSessionId}) async {

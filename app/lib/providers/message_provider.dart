@@ -1208,6 +1208,8 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
   }
 
   Future sendInitialAppMessage(App? app) async {
+    // The chat only looks empty: its history could not be read, so it may already hold a greeting.
+    if (historyProblem != null) return;
     setSendingMessage(true);
     try {
       ServerMessage message = await getInitialAppMessage(app?.id);

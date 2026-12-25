@@ -358,4 +358,16 @@ void main() {
     expect(sessionProvider.historyProblem?.kind, ApiProblemKind.decode);
     expect(sessionProvider.messages.single.id, 'past', reason: 'a failed refresh keeps the visible transcript');
   });
+
+  test('an app chat whose history could not be loaded is not greeted as new', () async {
+    final provider = MessageProvider(sessionsApi: FakeSessions())
+      ..legacyMessagesLoader = ({appId, dropdownSelected = false}) async => throw Exception('503');
+    addTearDown(provider.dispose);
+    await provider.refreshMessages(dropdownSelected: true);
+    expect(provider.messages, isEmpty);
+    var sends = 0;
+    provider.addListener(() => sends += provider.sendingMessage ? 1 : 0);
+    await provider.sendInitialAppMessage(null);
+    expect(sends, 0);
+  });
 }

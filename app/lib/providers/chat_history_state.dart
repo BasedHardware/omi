@@ -300,6 +300,8 @@ mixin ChatHistoryState on ChangeNotifier {
       if (appScopedRead) {
         messages = [];
         hasCachedMessages = false;
+      } else if (chatSessionId == null && messages.isEmpty) {
+        setMessagesFromCache();
       }
       historyProblem = const ApiProblem(ApiProblemKind.decode);
       notifyListeners();
