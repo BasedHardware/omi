@@ -1515,7 +1515,10 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
 
   void _notifyCaptureLinkLost(String? deviceId) {
     final intentional = deviceId != null && _intentionalDisconnectDevices.contains(deviceId.toUpperCase());
-    if (!intentional && deviceId != null && BleBridge.instance.preservesCaptureIntent(deviceId)) return;
+    if (!intentional && deviceId != null && BleBridge.instance.preservesCaptureIntent(deviceId)) {
+      captureProvider?.pendantLinkInterrupted();
+      return;
+    }
     captureProvider?.updateRecordingDevice(null,
         reconnectDeviceId: !intentional &&
                 deviceId != null &&
