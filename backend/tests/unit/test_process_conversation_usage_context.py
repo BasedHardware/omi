@@ -2061,7 +2061,9 @@ def test_lazy_worker_uses_settled_notes_without_regenerating_them(monkeypatch):
     )
     lazy_enrichment.enrich_settled('uid', 'c', 'en')
     lazy_enrichment.enrich_settled('uid', 'c', 'en')
-    memory.assert_called_once_with('uid', completed)
+    memory.assert_called_once_with(
+        'uid', completed, effect_source=process_conversation.UndeletedConversation(completed.id)
+    )
     tasks.assert_called_once()
     vectors.assert_called_once()
     notes.assert_not_called()
