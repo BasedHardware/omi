@@ -110,7 +110,9 @@ export interface UseActionItemsReturn {
 export function useActionItems(): UseActionItemsReturn {
   const [items, setItems] = useState<ActionItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  // The last change that failed. It stands until the next change is tried.
+  const [actionError, setActionError] = useState<string | null>(null);
   // First paint only. A later refetch (cache invalidation after delete/snooze)
   // must not flip `loading` — TaskHub unmounts the list when `loading` is true
   // even if `items` is already populated.
@@ -125,14 +127,28 @@ export function useActionItems(): UseActionItemsReturn {
   const fetchInFlightRef = useRef<Promise<void> | null>(null);
   const refetchQueuedRef = useRef(false);
 
+  // A list read that overlaps a change may have been answered before it, and would
+  // put the old value back on screen. Such an answer is dropped and read again
+  // once no change is pending. Deletes ask for that themselves, by invalidating.
+  const changesRef = useRef(0);
+  const pendingChangesRef = useRef(0);
+  const rereadRef = useRef(false);
+
   // Read the task list once
   const loadItems = useCallback(async () => {
     try {
       if (!hasLoadedRef.current) {
         setLoading(true);
       }
-      setError(null);
+      setLoadError(null);
+      const changes = changesRef.current;
+      const changePending = pendingChangesRef.current > 0;
       const { items: data } = await getActionItems({ limit: 500 });
+      if (changePending || changes !== changesRef.current) {
+        if (pendingChangesRef.current > 0) rereadRef.current = true;
+        else refetchQueuedRef.current = true;
+        if (hasLoadedRef.current) return;
+      }
       // Another reload was requested while this read was in flight, usually
       // because a delete committed, so this answer can still list that task.
       // Keep what is shown; the queued read replaces it.
@@ -142,7 +158,7 @@ export function useActionItems(): UseActionItemsReturn {
       hasLoadedRef.current = true;
     } catch (err) {
       console.error('Failed to fetch action items:', err);
-      setError(err instanceof Error ? err.message : 'Failed to load tasks');
+      setLoadError(err instanceof Error ? err.message : 'Failed to load tasks');
       if (!hasLoadedRef.current) {
         setItems([]);
       }
@@ -170,6 +186,30 @@ export function useActionItems(): UseActionItemsReturn {
     fetchInFlightRef.current = run;
     return run;
   }, [loadItems]);
+
+  // Send a change to the server
+  const change = useCallback(
+    async <T>(request: () => Promise<T>): Promise<T> => {
+      setActionError(null);
+      changesRef.current += 1;
+      pendingChangesRef.current += 1;
+      try {
+        return await request();
+      } finally {
+        pendingChangesRef.current -= 1;
+        if (pendingChangesRef.current === 0 && rereadRef.current) {
+          rereadRef.current = false;
+          void fetchItems();
+        }
+      }
+    },
+    [fetchItems],
+  );
+
+  const refresh = useCallback(() => {
+    setActionError(null);
+    return fetchItems();
+  }, [fetchItems]);
 
   // Initial fetch
   useEffect(() => {
@@ -326,16 +366,16 @@ export function useActionItems(): UseActionItemsReturn {
   const addItem = useCallback(
     async (params: CreateActionItemParams): Promise<ActionItem | null> => {
       try {
-        const newItem = await createActionItem(params);
+        const newItem = await change(() => createActionItem(params));
         setItems((prev) => prependOrReplaceById(prev, newItem));
         return newItem;
       } catch (err) {
         console.error('Failed to create action item:', err);
-        setError(err instanceof Error ? err.message : 'Failed to create task');
+        setActionError(err instanceof Error ? err.message : 'Failed to create task');
         return null;
       }
     },
-    [],
+    [change],
   );
 
   // Toggle completion
@@ -358,7 +398,7 @@ export function useActionItems(): UseActionItemsReturn {
       );
 
       try {
-        await toggleActionItemCompleted(id, completed);
+        await change(() => toggleActionItemCompleted(id, completed));
       } catch (err) {
         console.error('Failed to toggle completion:', err);
         // Revert on error to the values this toggle replaced, so a task that
@@ -370,10 +410,10 @@ export function useActionItems(): UseActionItemsReturn {
               : i,
           ),
         );
-        setError(err instanceof Error ? err.message : 'Failed to update task');
+        setActionError(err instanceof Error ? err.message : 'Failed to update task');
       }
     },
-    [items],
+    [items, change],
   );
 
   // Snooze (add days to due date)
@@ -388,14 +428,14 @@ export function useActionItems(): UseActionItemsReturn {
           prev.map((i) => (i.id === id ? { ...i, due_at: null, due } : i)),
         );
         try {
-          await updateActionItemDueDate(id, null, due);
+          await change(() => updateActionItemDueDate(id, null, due));
         } catch (err) {
           setItems((prev) =>
             prev.map((i) =>
               i.id === id ? { ...i, due: item.due, due_at: item.due_at } : i,
             ),
           );
-          setError(err instanceof Error ? err.message : 'Failed to snooze task');
+          setActionError(err instanceof Error ? err.message : 'Failed to snooze task');
         }
         return;
       }
@@ -418,17 +458,17 @@ export function useActionItems(): UseActionItemsReturn {
       setItems((prev) => prev.map((i) => (i.id === id ? { ...i, due_at: newDueAt } : i)));
 
       try {
-        await updateActionItemDueDate(id, newDueAt);
+        await change(() => updateActionItemDueDate(id, newDueAt));
       } catch (err) {
         console.error('Failed to snooze task:', err);
         // Revert on error
         setItems((prev) =>
           prev.map((i) => (i.id === id ? { ...i, due_at: item.due_at } : i)),
         );
-        setError(err instanceof Error ? err.message : 'Failed to snooze task');
+        setActionError(err instanceof Error ? err.message : 'Failed to snooze task');
       }
     },
-    [items],
+    [items, change],
   );
 
   // Set specific due date
@@ -446,7 +486,7 @@ export function useActionItems(): UseActionItemsReturn {
       );
 
       try {
-        await updateActionItemDueDate(id, newDueAt, due);
+        await change(() => updateActionItemDueDate(id, newDueAt, due));
       } catch (err) {
         console.error('Failed to update due date:', err);
         // Revert on error
@@ -455,10 +495,10 @@ export function useActionItems(): UseActionItemsReturn {
             i.id === id ? { ...i, due_at: item.due_at, due: item.due } : i,
           ),
         );
-        setError(err instanceof Error ? err.message : 'Failed to update due date');
+        setActionError(err instanceof Error ? err.message : 'Failed to update due date');
       }
     },
-    [items],
+    [items, change],
   );
 
   // Update description
@@ -473,17 +513,17 @@ export function useActionItems(): UseActionItemsReturn {
       setItems((prev) => prev.map((i) => (i.id === id ? { ...i, description } : i)));
 
       try {
-        await updateActionItemDescription(id, description);
+        await change(() => updateActionItemDescription(id, description));
       } catch (err) {
         console.error('Failed to update description:', err);
         // Revert on error
         setItems((prev) =>
           prev.map((i) => (i.id === id ? { ...i, description: oldDescription } : i)),
         );
-        setError(err instanceof Error ? err.message : 'Failed to update task');
+        setActionError(err instanceof Error ? err.message : 'Failed to update task');
       }
     },
-    [items],
+    [items, change],
   );
 
   // Remove item
@@ -492,6 +532,7 @@ export function useActionItems(): UseActionItemsReturn {
       const item = items.find((i) => i.id === id);
       if (!item) return;
 
+      setActionError(null);
       // Optimistic update
       setItems((prev) => prev.filter((i) => i.id !== id));
 
@@ -501,7 +542,7 @@ export function useActionItems(): UseActionItemsReturn {
         console.error('Failed to delete task:', err);
         // Revert on error
         setItems((prev) => [...prev, item]);
-        setError(err instanceof Error ? err.message : 'Failed to delete task');
+        setActionError(err instanceof Error ? err.message : 'Failed to delete task');
       }
     },
     [items],
@@ -520,15 +561,17 @@ export function useActionItems(): UseActionItemsReturn {
       );
 
       try {
-        await Promise.all(ids.map((id) => toggleActionItemCompleted(id, true)));
+        await change(() =>
+          Promise.all(ids.map((id) => toggleActionItemCompleted(id, true))),
+        );
       } catch (err) {
         console.error('Failed to bulk complete:', err);
         // Refresh to get correct state
         fetchItems();
-        setError(err instanceof Error ? err.message : 'Failed to complete tasks');
+        setActionError(err instanceof Error ? err.message : 'Failed to complete tasks');
       }
     },
-    [fetchItems],
+    [change, fetchItems],
   );
 
   // Bulk delete
@@ -536,6 +579,7 @@ export function useActionItems(): UseActionItemsReturn {
     async (ids: string[]) => {
       const selected = new Set(ids);
       if (!selected.size) return;
+      setActionError(null);
       // A single locked task rejects the whole batch before any writes.
       const locked = items.filter((item) => item.is_locked && selected.has(item.id));
       for (const item of locked) selected.delete(item.id);
@@ -547,13 +591,13 @@ export function useActionItems(): UseActionItemsReturn {
           // The batch invalidates even on failure. Wait through any older
           // list read and its queued refresh instead of restoring stale rows.
           await fetchInFlightRef.current;
-          setError('Failed to delete some tasks');
+          setActionError('Failed to delete some tasks');
           return;
         }
       }
       if (locked.length) {
         await fetchInFlightRef.current;
-        setError('Locked tasks were not deleted');
+        setActionError('Locked tasks were not deleted');
       }
     },
     [items],
@@ -578,15 +622,17 @@ export function useActionItems(): UseActionItemsReturn {
       );
 
       try {
-        await Promise.all(ids.map((id) => updateActionItemDueDate(id, newDueAt)));
+        await change(() =>
+          Promise.all(ids.map((id) => updateActionItemDueDate(id, newDueAt))),
+        );
       } catch (err) {
         console.error('Failed to bulk snooze:', err);
         // Refresh to get correct state
         fetchItems();
-        setError(err instanceof Error ? err.message : 'Failed to snooze tasks');
+        setActionError(err instanceof Error ? err.message : 'Failed to snooze tasks');
       }
     },
-    [fetchItems, items, snooze],
+    [change, fetchItems, items, snooze],
   );
 
   // Bulk set due date (for no-due-date items)
@@ -606,26 +652,28 @@ export function useActionItems(): UseActionItemsReturn {
       );
 
       try {
-        await Promise.all(ids.map((id) => updateActionItemDueDate(id, newDueAt)));
+        await change(() =>
+          Promise.all(ids.map((id) => updateActionItemDueDate(id, newDueAt))),
+        );
       } catch (err) {
         console.error('Failed to bulk set due date:', err);
         // Refresh to get correct state
         fetchItems();
-        setError(err instanceof Error ? err.message : 'Failed to set due dates');
+        setActionError(err instanceof Error ? err.message : 'Failed to set due dates');
       }
     },
-    [fetchItems, items, setDueDate],
+    [change, fetchItems, items, setDueDate],
   );
 
   return {
     items,
     groupedItems,
     loading,
-    error,
+    error: actionError ?? loadError,
     sortedFlatList,
     stats,
     weekData,
-    refresh: fetchItems,
+    refresh,
     addItem,
     toggleComplete,
     snooze,

@@ -12,9 +12,13 @@ vi.mock('@/lib/api', () => ({
   deleteActionItemsBatch: vi.fn(),
 }));
 
-const { getActionItems, deleteActionItem, deleteActionItemsBatch } = await import(
-  '@/lib/api'
-);
+const {
+  getActionItems,
+  createActionItem,
+  toggleActionItemCompleted,
+  deleteActionItem,
+  deleteActionItemsBatch,
+} = await import('@/lib/api');
 const { useActionItems } = await import('@/hooks/useActionItems');
 
 function item(id: string) {
@@ -163,5 +167,104 @@ describe('useActionItems', () => {
     });
     expect(shownIds()).toEqual(['c']);
     expect(getActionItems).toHaveBeenCalledTimes(3);
+  });
+
+  describe('changes made while the list is being read', () => {
+    function deferred<T>() {
+      let resolve!: (value: T) => void;
+      const promise = new Promise<T>((done) => {
+        resolve = done;
+      });
+      return { promise, resolve };
+    }
+
+    it('keeps a task ticked when a read from before the tick answers after it', async () => {
+      const oldRead = deferred<never>();
+      vi.mocked(getActionItems)
+        .mockResolvedValueOnce({ items: [item('a'), item('b')], hasMore: false } as never)
+        .mockReturnValueOnce(oldRead.promise)
+        .mockResolvedValue({
+          items: [{ ...item('b'), completed: true }],
+          hasMore: false,
+        } as never);
+      vi.mocked(deleteActionItem).mockImplementation(async () => {
+        invalidateCache(invalidationPatterns.actionItems);
+      });
+      const { result } = renderHook(() => useActionItems());
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      // Deleting `a` reloads the list; `b` is ticked before that answer arrives.
+      await act(() => result.current.removeItem('a'));
+      await act(() => result.current.toggleComplete('b', true));
+      await act(async () =>
+        oldRead.resolve({ items: [item('b')], hasMore: false } as never),
+      );
+
+      expect(result.current.items).toEqual([
+        expect.objectContaining({ id: 'b', completed: true }),
+      ]);
+    });
+
+    it('waits for a pending change before it reads again', async () => {
+      const read = deferred<never>();
+      const write = deferred<void>();
+      vi.mocked(getActionItems)
+        .mockResolvedValueOnce({ items: [item('a')], hasMore: false } as never)
+        .mockReturnValueOnce(read.promise)
+        .mockResolvedValue({
+          items: [{ ...item('a'), completed: true }, item('new')],
+          hasMore: false,
+        } as never);
+      vi.mocked(toggleActionItemCompleted).mockReturnValueOnce(write.promise as never);
+      const { result } = renderHook(() => useActionItems());
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      let toggle!: Promise<void>;
+      act(() => {
+        void result.current.refresh();
+        toggle = result.current.toggleComplete('a', true);
+      });
+      await act(async () =>
+        read.resolve({ items: [item('a')], hasMore: false } as never),
+      );
+      expect(result.current.items[0].completed).toBe(true);
+      expect(getActionItems).toHaveBeenCalledTimes(2);
+
+      await act(async () => {
+        write.resolve();
+        await toggle;
+      });
+      await waitFor(() => expect(result.current.items).toHaveLength(2));
+      expect(getActionItems).toHaveBeenCalledTimes(3);
+    });
+  });
+
+  it('clears the message of a failed change when the next change succeeds', async () => {
+    vi.mocked(getActionItems).mockResolvedValue({
+      items: [item('a')],
+      hasMore: false,
+    } as never);
+    vi.mocked(toggleActionItemCompleted).mockRejectedValueOnce(new Error('offline'));
+    const { result } = renderHook(() => useActionItems());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    await act(() => result.current.toggleComplete('a', true));
+    expect(result.current.error).toBe('offline');
+
+    await act(() => result.current.toggleComplete('a', true));
+    expect(result.current.items[0].completed).toBe(true);
+    expect(result.current.error).toBeNull();
+  });
+
+  it('keeps saying the list could not be loaded after a task is added to it', async () => {
+    vi.mocked(getActionItems).mockRejectedValue(new Error('Failed to load tasks'));
+    vi.mocked(createActionItem).mockResolvedValue(item('new') as never);
+    const { result } = renderHook(() => useActionItems());
+    await waitFor(() => expect(result.current.error).toBe('Failed to load tasks'));
+
+    await act(async () => {
+      await result.current.addItem({ description: 'new' });
+    });
+    expect(result.current.error).toBe('Failed to load tasks');
   });
 });
