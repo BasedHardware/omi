@@ -69,11 +69,12 @@ def _has_cancel_offer(sub: Any, customer: Any) -> bool:
     )
 
 
-def _ends_before_paid_month(sub: Any) -> bool:
-    """Whether a fixed ``cancel_at`` (a refund, a Support correction) ends this monthly plan before its paid month.
+def _has_fixed_end(sub: Any) -> bool:
+    """Whether this monthly plan ends on a date of its own (``cancel_at``: a refund, a Support correction).
 
-    Stripe reports such an end as ``current_period_end`` too, so the month's own end is computed here. A fixed end
-    at the month's end is an ordinary cancellation (Stripe's portal can write it that way); the offer may undo it.
+    A fixed end at the paid month's end is an ordinary cancellation (Stripe's portal can write it that way); the
+    offer may undo it. Any other date, earlier or later, stays. Stripe reports an earlier end as
+    ``current_period_end`` too, so the month's own end is computed here.
     """
     end = _get(sub, 'cancel_at')
     if not end or _get(sub, 'cancel_at_period_end') is True:
@@ -85,7 +86,7 @@ def _ends_before_paid_month(sub: Any) -> bool:
     anchor = datetime.fromtimestamp(_get(sub, 'billing_cycle_anchor') or period_start, timezone.utc)
     year, month = (start.year + 1, 1) if start.month == 12 else (start.year, start.month + 1)
     month_end = start.replace(year=year, month=month, day=min(anchor.day, monthrange(year, month)[1]))
-    return end < int(month_end.timestamp())
+    return end != int(month_end.timestamp())
 
 
 def evaluate(sub: Any, customer: Any) -> RetentionOffer:
@@ -115,9 +116,9 @@ def evaluate(sub: Any, customer: Any) -> RetentionOffer:
     recurring = _get(price, 'recurring') or {}
     if _get(recurring, 'interval') != 'month' or int(_get(recurring, 'interval_count', 1) or 1) != 1:
         return _ineligible('not_monthly')
-    # Accepting clears cancel_at: Stripe would renew the plan and bill the time after the earlier end.
-    if _ends_before_paid_month(sub):
-        return _ineligible('ends_early')
+    # Accepting clears cancel_at: Stripe would renew the plan, and bill the time after an earlier end.
+    if _has_fixed_end(sub):
+        return _ineligible('fixed_end')
     amount = _get(price, 'unit_amount')
     currency = _get(price, 'currency')
     try:

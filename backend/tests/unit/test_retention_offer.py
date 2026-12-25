@@ -248,11 +248,12 @@ def _at(*date):
         (_at(2026, 12, 10), _at(2026, 10, 10), _at(2027, 1, 10), True),
         (_at(2027, 2, 28), _at(2026, 12, 31), _at(2027, 3, 30), False),  # a month anchored on the 31st
         (_at(2027, 2, 28), _at(2026, 12, 31), _at(2027, 3, 31), True),
+        (_at(2027, 1, 10), _at(2026, 10, 10), _at(2027, 5, 20), False),  # after the paid month
         (_at(2027, 1, 10), _at(2026, 10, 10), None, True),
         (None, None, _at(2027, 1, 20), False),  # the paid month is unknown: keep the end
     ],
 )
-def test_a_fixed_end_before_the_paid_month_survives_the_stay_offer(monkeypatch, start, anchor, cancel_at, eligible):
+def test_a_fixed_end_survives_the_stay_offer(monkeypatch, start, anchor, cancel_at, eligible):
     # Stripe reports the earlier end as current_period_end too.
     sub = _sub(
         cancel_at=cancel_at,
@@ -268,9 +269,22 @@ def test_a_fixed_end_before_the_paid_month_survives_the_stay_offer(monkeypatch, 
         ro.accept('sub_1')
         assert fake.subs['sub_1']['cancel_at'] is None and fake.discounted() == ['sub_1']
         return
-    with pytest.raises(ValueError, match='ends_early'):
+    with pytest.raises(ValueError, match='fixed_end'):
         ro.accept('sub_1')
     assert fake.calls == [] and fake.subs['sub_1']['cancel_at'] == cancel_at  # no claim, no write
+
+
+@pytest.mark.parametrize('status', ['trialing', 'active'])
+@pytest.mark.parametrize('cancel_at', [_at(2027, 1, 20), _at(2027, 5, 20), _at(2027, 12, 10)])
+def test_a_prepaid_year_with_a_fixed_end_is_never_offered_the_stay_discount(monkeypatch, status, cancel_at):
+    year = {'coupon': {'id': 'omi_shopify_pro_year_20261102'}, 'end': _at(2027, 12, 10)}
+    sub = _sub(status=status, discount=year, discounts=['di_1'], cancel_at=cancel_at, cancel_at_period_end=False)
+    fake = _FakeStripe(monkeypatch, [sub])
+
+    assert not ro.get_offer('sub_1').eligible
+    with pytest.raises(ValueError):
+        ro.accept('sub_1')
+    assert fake.calls == [] and fake.subs['sub_1']['cancel_at'] == cancel_at
 
 
 def test_a_period_end_cancellation_can_still_take_the_offer_without_proration(monkeypatch):
