@@ -311,6 +311,7 @@ class AppleRemindersSyncService {
 
     final backendUpdates = <Map<String, dynamic>>[];
     final agreed = <String, Map<String, dynamic>>{};
+    bool sameAccount() => SharedPreferencesUtil().uid == ownerUid;
 
     for (final item in syncedItems) {
       final reminderId = item.appleReminderId;
@@ -327,7 +328,7 @@ class AppleRemindersSyncService {
         if (pull.containsKey('completed')) stats['completionsPulled'] = stats['completionsPulled']! + 1;
         if (pull.keys.any((field) => field != 'completed')) stats['titleDuePulled'] = stats['titleDuePulled']! + 1;
       }
-      if (push.isNotEmpty) {
+      if (push.isNotEmpty && sameAccount()) {
         final dueAt = push['due_at'] as String?;
         final pushed = await _remindersService.updateReminderById(
           reminderId,
@@ -345,17 +346,17 @@ class AppleRemindersSyncService {
       updates: backendUpdates,
       deleteIds: removed,
       syncBatch: (updates) async {
-        if (SharedPreferencesUtil().uid != ownerUid || !await _syncBatch(updates)) return false;
+        if (!sameAccount() || !await _syncBatch(updates)) return false;
         for (final update in updates) {
           agreed[update['id']]!.addAll({...update}..remove('id'));
         }
         return true;
       },
-      deleteTask: (id) async => SharedPreferencesUtil().uid == ownerUid && await _deleteTask(id),
+      deleteTask: (id) async => sameAccount() && await _deleteTask(id),
       refreshTaskIndex: () async => SiriIntegration.current.queueRefreshAuthoritativeTasks(expectedUid: ownerUid),
       removeFromIndex: (ids) async => SiriIntegration.current.queueDeleteMany('task', ids, expectedUid: ownerUid),
     );
-    await _seenReminders.save(ownerUid, (seen: seen, agreed: agreed));
+    if (sameAccount()) await _seenReminders.save(ownerUid, (seen: seen, agreed: agreed));
     return stats;
   }
 

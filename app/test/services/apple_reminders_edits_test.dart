@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omi/backend/http/api/action_items.dart' show syncBatchWroteEveryItem;
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/action_item.dart';
 import 'package:omi/services/integrations/apple_reminders_service.dart';
@@ -220,10 +221,12 @@ void main() {
       expect(uploads, isEmpty);
     });
 
-    test('an account switch during a pass uploads nothing', () async {
-      phone.reminder = renamed;
+    test('an account switch during a pass writes to neither side', () async {
+      task = done;
+      phone.reminder = moved;
       await resume(afterFetch: () => SharedPreferencesUtil().uid = 'account-b');
       expect(uploads, isEmpty);
+      expect(phone.writes, 0);
     });
 
     test('a due date cleared in Omi stays cleared and does not hold up other edits', () async {
@@ -253,6 +256,18 @@ void main() {
       await resume();
       expectBoth(renamed);
     });
+  });
+
+  test('an upload the server answered but partly skipped is not confirmed', () {
+    expect(syncBatchWroteEveryItem('{"status":"ok","updated_count":2}'), isTrue);
+    expect(
+      syncBatchWroteEveryItem('{"status":"ok","updated_count":1,"updated_ids":["a"],"locked_ids":["b"]}'),
+      isFalse,
+    );
+    expect(
+      syncBatchWroteEveryItem('{"status":"ok","updated_count":1,"updated_ids":["a"],"missing_ids":["b"]}'),
+      isFalse,
+    );
   });
 
   group('the first pass after the update', () {

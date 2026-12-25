@@ -504,6 +504,14 @@ Future<PendingSyncResponse?> getPendingSyncItems({String platform = 'apple_remin
   }
 }
 
+/// The server answers 200 for a batch even when it skipped deleted or locked tasks.
+@visibleForTesting
+bool syncBatchWroteEveryItem(String body) {
+  final receipt = wire.GeneratedBatchMutationResponse.fromJson(jsonDecode(body) as Map<String, dynamic>);
+  return (receipt.missingIds ?? const []).isEmpty && (receipt.lockedIds ?? const []).isEmpty;
+}
+
+/// True only when the server wrote every item.
 Future<bool> syncBatchUpdate(List<Map<String, dynamic>> items) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/action-items/sync-batch',
@@ -515,8 +523,7 @@ Future<bool> syncBatchUpdate(List<Map<String, dynamic>> items) async {
   if (response == null) return false;
 
   if (response.statusCode == 200) {
-    wire.GeneratedBatchMutationResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
-    return true;
+    return syncBatchWroteEveryItem(response.body);
   } else {
     Logger.debug('syncBatchUpdate error ${response.statusCode}');
     return false;
