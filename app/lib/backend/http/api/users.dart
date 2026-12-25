@@ -992,6 +992,7 @@ Future<({List<DailySummary> items, bool ok})> getDailySummaries({int limit = 30,
   }
 }
 
+/// Null when there is no such summary (404). Throws when it could not be read.
 Future<DailySummary?> getDailySummary(String summaryId) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/users/daily-summaries/$summaryId',
@@ -999,15 +1000,10 @@ Future<DailySummary?> getDailySummary(String summaryId) async {
     method: 'GET',
     body: '',
   );
-  if (response == null || response.statusCode != 200) return null;
-
-  try {
-    final data = wire.GeneratedDailySummaryResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
-    return DailySummary.fromGenerated(data);
-  } catch (e) {
-    Logger.debug('Error parsing daily summary: $e');
-    return null;
-  }
+  if (response?.statusCode == 404) return null;
+  if (response == null || response.statusCode != 200) throw Exception('Failed to load the summary');
+  final data = wire.GeneratedDailySummaryResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
+  return DailySummary.fromGenerated(data);
 }
 
 Future<bool> setDailySummaryVisibility(String summaryId, {String visibility = 'shared'}) async {
