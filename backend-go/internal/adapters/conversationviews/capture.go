@@ -11,6 +11,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/convstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/convwire"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/disclosure"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/homemode"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/homeproject"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/pagecursor"
@@ -90,7 +91,9 @@ const (
 	reasonTranscript         = "transcript_unavailable"
 	reasonRefillNonTimestamp = "refill_nontimestamp"
 	reasonAdmissionUnread    = "admission_unread"
-	reasonMarkerUnread       = "marker_unread" // whether the owner deleted the conversation is unknown
+	reasonMarkerUnread       = "marker_unread"   // whether the owner deleted the conversation is unknown
+	reasonDeletionUnread     = "deletion_unread" // whether part of the card was deleted is unknown
+	reasonPairingUnknown     = "pairing_unknown"
 	reasonUnsupported        = "unsupported_shape"
 	reasonWireInvalid        = "wire_invalid"
 	reasonVisibleRaises      = "visible_raises"
@@ -127,6 +130,10 @@ func classify(err error) error {
 		return err // The client left; its unfinished marker read is not a refusal.
 	case errors.Is(err, readmodel.ErrMarkerUnread):
 		return refuse(reasonMarkerUnread)
+	case errors.Is(err, disclosure.ErrUnread):
+		return refuse(reasonDeletionUnread)
+	case errors.Is(err, disclosure.ErrPairingUnknown):
+		return refuse(reasonPairingUnknown)
 	case errors.Is(err, readmodel.ErrUnprovable):
 		return refuse(reasonUnprovable)
 	case errors.Is(err, convwire.ErrUnproven):
