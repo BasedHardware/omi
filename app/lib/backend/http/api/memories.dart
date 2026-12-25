@@ -30,7 +30,7 @@ Future<Memory?> createMemoryServer(
     }),
   );
   if (response == null) return null;
-  Logger.debug('createMemory response: ${response.body}');
+  Logger.debug('createMemory response: ${response.statusCode}');
   if (response.statusCode == 200) {
     return Memory.fromGeneratedWireJson(
       json.decode(response.body) as Map<String, dynamic>,
@@ -362,7 +362,7 @@ Future<GetLedgerHistoryResult> getLedgerHistory({
     );
     return result;
   } catch (error) {
-    Logger.error('Failed to decode ledger history 200 response: $error');
+    Logger.error('Failed to decode ledger history 200 response: ${error.runtimeType}');
     return const GetLedgerHistoryResult([], supported: false);
   }
 }
@@ -449,7 +449,7 @@ Future<RevertMemoryResult> revertMemoryServer(
       authoritativeMemory: authoritativeMemory,
     );
   } catch (error) {
-    Logger.warning('revertMemory response decode failed: $error');
+    Logger.warning('revertMemory response decode failed: ${error.runtimeType}');
     return const RevertMemoryResult(persisted: false);
   }
 }
@@ -477,7 +477,7 @@ Future<EditMemoryResult> editMemoryServer(String memoryId, String value) async {
       authoritativeMemory: authoritativeMemory,
     );
   } catch (error) {
-    Logger.warning('editMemory response decode failed: $error');
+    Logger.warning('editMemory response decode failed: ${error.runtimeType}');
     return const EditMemoryResult(persisted: false);
   }
 }

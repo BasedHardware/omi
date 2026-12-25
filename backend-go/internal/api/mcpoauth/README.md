@@ -2,7 +2,8 @@
 
 `apid` registers `MetadataUnit` and `HostedReads`. The latter serves GET, HEAD
 and stateless DELETE on `/v1/mcp` and `/v1/mcp/sse`, plus the API-key-only
-`GET /v1/mcp/chat/wait`. Its two POST handlers support JSON-RPC and SSE for 18 scope-filtered reads.
+`GET /v1/mcp/chat/wait`. Its two POST handlers support JSON-RPC and SSE for 18 scope-filtered reads,
+of which routed mode sends two searches to Python.
 
 * `get_conversations`, `get_conversation_by_id` and `get_conversations_by_ids` support
   bounded transcript pages. Detail also exposes section outlines. Multipart continuations bind the manifest and
@@ -24,8 +25,11 @@ and stateless DELETE on `/v1/mcp` and `/v1/mcp/sse`, plus the API-key-only
 
 The full `Unit` stays unmounted. The independent `mcp-read-post` wave starts
 at zero. In routed mode Go advertises all scope-visible, ungated tools.
-The router sends all 11 non-native tools, unknown methods and tools, and
-vector-enabled searches to backend-integration before Go admission. It sends
+The router sends all 11 non-native tools, unknown methods and tools,
+vector-enabled searches, `search_conversations` and `search_memories` to
+backend-integration before Go admission. Go's copies of those two searches sort
+newest first; only Python ranks by relevance (`backend/utils/retrieval/lexical_recall.py`).
+`OMI_GO_MCP_SEARCH_FORWARD=false` serves them from Go. It sends
 the original request once, including every message of a mixed batch.
 Read-only mode advertises and executes only the native reads. Interactive
 OAuth, token issuance and trailing-slash aliases remain on Python.

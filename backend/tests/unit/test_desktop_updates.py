@@ -1,14 +1,16 @@
 """Tests for desktop update system (appcast XML, channel filtering, download endpoint)."""
 
 from datetime import timedelta
+from types import SimpleNamespace
 import xml.etree.ElementTree as ET
 from unittest.mock import ANY, AsyncMock, call, patch
 
 import pytest
-from httpx import ASGITransport, AsyncClient
+from httpx import ASGITransport, AsyncClient, Response
 
 from fastapi import FastAPI
 
+from routers import updates as updates_module
 from routers.updates import (
     VALID_CHANNELS,
     _format_changelog_html,
@@ -31,6 +33,7 @@ from desktop_download_page import (
     product_hunt_badge_html,
 )
 from database.desktop_update_channels import normalize_release_manifest
+from utils import github_releases
 from tests.unit.fixtures.desktop_release_manifest import make_desktop_release_manifest
 
 # Minimal test app mounting only the updates router
@@ -584,6 +587,43 @@ class TestResolveDesktopReleases:
         legacy.assert_not_awaited()
 
     @pytest.mark.asyncio
+    async def test_pending_pointer_skips_legacy_channel(self):
+        from routers.updates import _get_live_desktop_releases
+
+        with (
+            patch(
+                "routers.updates.resolve_pointer_release",
+                side_effect=[
+                    (None, "none", "pointer_missing"),
+                    (None, "none", "publication_pending"),
+                ],
+            ),
+            patch(
+                "routers.updates._get_legacy_live_desktop_releases",
+                return_value=[
+                    {"channel": "beta", "release": {"published_at": "2026-07-10T12:00:00Z"}},
+                ],
+            ),
+        ):
+            assert await _get_live_desktop_releases("macos") == []
+
+    @pytest.mark.asyncio
+    async def test_unavailable_stores_do_not_restore_legacy_beta(self):
+        from routers.updates import _get_live_desktop_releases
+
+        legacy = {
+            "channel": "beta",
+            "release": {"published_at": "2026-07-10T12:00:00Z"},
+            "version_info": {"build": "12084"},
+        }
+        with (
+            patch("database.redis_db.request_deadline_redis_client", side_effect=ConnectionError),
+            patch("utils.desktop_update_resolver.get_channel_release", side_effect=ConnectionError),
+            patch("routers.updates._get_legacy_live_desktop_releases", return_value=[legacy]),
+        ):
+            assert await _get_live_desktop_releases("macos") == []
+
+    @pytest.mark.asyncio
     async def test_missing_pointer_falls_back_only_to_same_legacy_channel(self):
         from routers.updates import _get_live_desktop_releases
 
@@ -959,6 +999,145 @@ class TestAppcastEndpoint:
         assert "https://example.com/Omi-stable.zip" in resp.text
         assert "https://example.com/Omi-beta.zip" not in resp.text
         assert "<sparkle:channel>" not in resp.text
+
+
+# --- Sparkle key-rotation bridge ---
+
+
+class TestSparkleBridge:
+    TAG = "v0.12.600+12600-macos"
+    OLD_STABLE = "Omi/0.12.585 Sparkle/2.9.4"
+    OLD_BETA = "Omi Beta/0.12.599 Sparkle/2.9.4"
+
+    @pytest.fixture(autouse=True)
+    def _bridge(self, monkeypatch):
+        monkeypatch.setenv("OMI_DESKTOP_SPARKLE_BRIDGE_BUILD", "12600")
+        monkeypatch.setenv("OMI_DESKTOP_SPARKLE_BRIDGE_TAG", self.TAG)
+        monkeypatch.setattr(github_releases, "_release_by_tag_cache", {})
+
+    @classmethod
+    def _bridge_release(cls, **overrides):
+        release = _make_github_release(
+            cls.TAG,
+            body_kv={"isLive": "true", "edSignature": "bridge-sig", "betaEdSignature": "bridge-beta-sig"},
+            assets=[_zip_asset("https://b.com/Omi.zip"), _beta_zip_asset("https://b.com/Omi.Beta.zip")],
+        )
+        return {**release, **overrides}
+
+    @staticmethod
+    async def _get(user_agent=None, releases=(), latest_tag="v0.12.620+12620-macos", **params):
+        latest = [
+            {
+                **_beta_live_entry(
+                    channel=channel,
+                    assets=[_zip_asset("https://l.com/Omi.zip"), _beta_zip_asset("https://l.com/Omi.Beta.zip")],
+                    metadata={"edSignature": "latest-sig", "betaEdSignature": "latest-beta-sig"},
+                    tag=latest_tag,
+                ),
+                "version_info": updates_module._parse_desktop_version(latest_tag),
+            }
+            for channel in ("stable", "beta")
+        ]
+        headers = {"User-Agent": user_agent} if user_agent is not None else {}
+        with (
+            patch.object(updates_module, "_get_live_desktop_releases", AsyncMock(return_value=latest)),
+            patch.object(updates_module, "get_omi_github_releases", AsyncMock(return_value=list(releases))),
+        ):
+            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
+                if user_agent is None:
+                    del client.headers["user-agent"]
+                resp = await client.get("/v2/desktop/appcast.xml", params=params, headers=headers)
+        assert resp.status_code == 200
+        assert resp.text.count("<item>") == 1
+        return resp.text
+
+    @pytest.mark.asyncio
+    async def test_unset_env_is_unchanged(self, monkeypatch):
+        monkeypatch.delenv("OMI_DESKTOP_SPARKLE_BRIDGE_BUILD")
+        monkeypatch.delenv("OMI_DESKTOP_SPARKLE_BRIDGE_TAG")
+        text = await self._get(self.OLD_STABLE, [self._bridge_release()])
+        assert text == await self._get(None)
+        assert 'edSignature="latest-sig"' in text
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("user_agent", [OLD_STABLE, "Omi/12599 Sparkle/2.9.4"])
+    async def test_old_stable_client_gets_the_bridge(self, user_agent):
+        text = await self._get(user_agent, [self._bridge_release()])
+        assert 'url="https://b.com/Omi.zip"' in text
+        assert 'edSignature="bridge-sig"' in text
+        assert "<sparkle:version>12600</sparkle:version>" in text
+        assert "<sparkle:shortVersionString>0.12.600</sparkle:shortVersionString>" in text
+        assert "<sparkle:channel>" not in text
+
+    @pytest.mark.asyncio
+    async def test_old_beta_client_gets_the_beta_bridge(self):
+        text = await self._get(self.OLD_BETA, [self._bridge_release()], identity="beta")
+        assert 'url="https://b.com/Omi.Beta.zip"' in text
+        assert 'edSignature="bridge-beta-sig"' in text
+        assert "<sparkle:channel>beta</sparkle:channel>" in text
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "user_agent",
+        [
+            "Omi/0.12.600 Sparkle/2.9.4",
+            "Omi/0.12.601 Sparkle/2.9.4",
+            "Omi/1.0.0 Sparkle/2.9.4",
+            "Omi/? Sparkle/2.9.4",
+            "curl/8.7.1",
+            "",
+            None,
+        ],
+    )
+    async def test_rotated_and_non_sparkle_clients_get_the_latest(self, user_agent):
+        text = await self._get(user_agent, [self._bridge_release()])
+        assert 'edSignature="latest-sig"' in text
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("latest_tag", ["v0.12.590+12590-macos", TAG])
+    @pytest.mark.parametrize("identity, signature", [("stable", "latest-sig"), ("beta", "latest-beta-sig")])
+    async def test_channel_not_past_the_bridge_serves_its_own_latest(self, latest_tag, identity, signature):
+        text = await self._get(self.OLD_STABLE, [self._bridge_release()], latest_tag=latest_tag, identity=identity)
+        assert f'edSignature="{signature}"' in text
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("platform", ["windows", "linux"])
+    async def test_other_platforms_ignore_the_bridge(self, platform):
+        text = await self._get(self.OLD_STABLE, [self._bridge_release()], platform=platform)
+        assert 'edSignature="latest-sig"' in text
+
+    @pytest.mark.asyncio
+    async def test_bridge_missing_from_the_list_is_fetched_by_tag_once(self):
+        fetch = AsyncMock(return_value=Response(200, json=self._bridge_release()))
+        with patch.object(github_releases, "get_web_fetch_client", return_value=SimpleNamespace(get=fetch)):
+            for _ in range(3):
+                assert 'edSignature="bridge-sig"' in await self._get(self.OLD_STABLE)
+            assert 'edSignature="bridge-beta-sig"' in await self._get(self.OLD_BETA, identity="beta")
+        assert fetch.await_count == 1
+        assert fetch.await_args.args[0].endswith("/releases/tags/v0.12.600%2B12600-macos")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("failure", [{"return_value": Response(404, text="{}")}, {"side_effect": OSError("down")}])
+    async def test_fetch_failure_serves_the_latest_and_is_cached(self, failure):
+        fetch = AsyncMock(**failure)
+        with patch.object(github_releases, "get_web_fetch_client", return_value=SimpleNamespace(get=fetch)):
+            for _ in range(2):
+                assert 'edSignature="latest-sig"' in await self._get(self.OLD_STABLE)
+        assert fetch.await_count == 1
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("spoiled", [{"body": ""}, {"assets": []}, {"draft": True}])
+    @pytest.mark.parametrize("identity, signature", [("stable", "latest-sig"), ("beta", "latest-beta-sig")])
+    async def test_unservable_bridge_serves_the_latest(self, spoiled, identity, signature):
+        text = await self._get(self.OLD_STABLE, [self._bridge_release(**spoiled)], identity=identity)
+        assert f'edSignature="{signature}"' in text
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("build, tag", [("12601", TAG), ("x", TAG), ("12600", ""), ("", TAG), ("12600", "main")])
+    async def test_env_that_does_not_name_one_release_is_off(self, monkeypatch, build, tag):
+        monkeypatch.setenv("OMI_DESKTOP_SPARKLE_BRIDGE_BUILD", build)
+        monkeypatch.setenv("OMI_DESKTOP_SPARKLE_BRIDGE_TAG", tag)
+        assert 'edSignature="latest-sig"' in await self._get(self.OLD_STABLE, [self._bridge_release()])
 
 
 # --- Download endpoint ---

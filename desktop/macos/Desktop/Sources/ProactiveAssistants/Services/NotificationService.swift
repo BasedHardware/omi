@@ -1204,7 +1204,7 @@ class NotificationService: NSObject, UNUserNotificationCenterDelegate {
     notificationMetadata[notificationId]?.action = action
     notificationMetadata[notificationId]?.onInteraction = onInteraction
 
-    print("[\(assistantId)] Sending notification: \(title) - \(message)")
+    print("[\(assistantId)] Sending notification")
     UserNotificationCallbackBridge.add(request) { [weak self] result in
       if let errorDescription = result.errorDescription {
         print("Notification error: \(errorDescription)")

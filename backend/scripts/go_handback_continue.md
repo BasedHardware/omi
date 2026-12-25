@@ -1,6 +1,6 @@
 # Continue a parked external Go handback (#29267)
 
-Release operators only. Run from `backend/` in a trusted Sync runtime with its production identity, named Firestore database, Step 0 allowlist, session edge secret and internal workerd URL and audience. Keep workerd available and the production ramp locked at explicit zero for external Go Batch. Use a single operator process and disable job retries. This procedure never parks owners, submits audio, changes the ramp or releases held work.
+Release operators only. Run from `backend/` in a trusted Sync runtime with its production identity, named Firestore database, Step 0 allowlist, session edge secret and internal workerd URL and audience. Keep workerd available and the production ramp locked by `lead`. Any percent works; pass the live ramp revision, which the script compares with the stored one. Use a single operator process and disable job retries. This procedure never parks owners, submits audio, changes the ramp or releases held work.
 
 ## Select in memory
 

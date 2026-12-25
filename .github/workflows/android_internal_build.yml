@@ -178,16 +178,9 @@ jobs:
 
       - name: Prepare Firebase and production app configuration
         env:
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          INSTABUG_API_KEY: ${{ secrets.INSTABUG_API_KEY }}
-          ONESIGNAL_APP_ID: ${{ secrets.ONESIGNAL_APP_ID }}
-          GROWTHBOOK_API_KEY: ${{ secrets.GROWTHBOOK_API_KEY }}
-          GOOGLE_MAPS_API_KEY: ${{ secrets.GOOGLE_MAPS_API_KEY }}
           INTERCOM_APP_ID: ${{ secrets.INTERCOM_APP_ID }}
           INTERCOM_ANDROID_API_KEY: ${{ secrets.INTERCOM_ANDROID_API_KEY }}
           POSTHOG_API_KEY: ${{ secrets.POSTHOG_API_KEY }}
-          GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
-          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
         run: |
           bash scripts/install_release_firebase_config.sh
           umask 077
@@ -195,9 +188,7 @@ jobs:
           # Keep Codemagic's production profile and auth defaults. The
           # mobile_beta validation script is for the local device wrapper.
           printf 'API_BASE_URL=https://api.omi.me/\n' > .env
-          for key in OPENAI_API_KEY INSTABUG_API_KEY ONESIGNAL_APP_ID GROWTHBOOK_API_KEY \
-            GOOGLE_MAPS_API_KEY INTERCOM_APP_ID INTERCOM_ANDROID_API_KEY POSTHOG_API_KEY \
-            GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET; do
+          for key in INTERCOM_APP_ID INTERCOM_ANDROID_API_KEY POSTHOG_API_KEY; do
             value="${!key}"
             if [[ -z "$value" || "$value" == *$'\n'* || "$value" == *$'\r'* ]]; then
               echo "::error::Release setting $key must be a nonempty single line."

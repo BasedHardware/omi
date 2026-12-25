@@ -7,8 +7,8 @@ before a trial ends; this module decides whether that event earns a reminder pus
 what it says. Pure functions over Stripe dicts, so the webhook stays thin.
 
 A trial with one fixed-amount, one-time coupon (the cancel flow's US$199 first year) is still
-reminded, with the discounted first charge and the list price after it. Any other discount
-makes the next charge something we would have to guess, so it sends nothing.
+reminded, with the discounted first charge and the list price after it. For any other discount,
+the reminder names the recurring plan price without guessing the first charge.
 """
 
 import logging
@@ -22,7 +22,7 @@ from utils.subscription import get_plan_type_from_price_id, is_paid_plan
 
 logger = logging.getLogger(__name__)
 
-TRIAL_ENDING_NOTIFICATION_TITLE = 'Your Omi Pro trial ends in 2 days'
+TRIAL_ENDING_NOTIFICATION_TITLE = 'Your Omi Pro free trial ends soon'
 
 
 def recurring_terms(
@@ -51,7 +51,7 @@ def _one_time_amount_off(
 ) -> Optional[tuple[int, str]]:
     """(amount_off, currency) when the only discount is a fixed amount off the next charge, once.
 
-    None for any other shape, including a discount whose coupon cannot be read: then no reminder.
+    None for any other shape, including a discount whose coupon cannot be read: then the reminder names no amount.
     """
     discount = subscription.get('discount')
     if not isinstance(discount, Mapping) or any(item.get('discounts') for item in items):
@@ -91,12 +91,11 @@ def trial_ending_reminder_details(
     retrieve_coupon: Optional[Callable[[str], Any]] = None,
     timezone_name: str = 'UTC',
 ) -> Optional[dict[str, Any]]:
-    """Verified annual trial terms shared by the reminder and its read-only plan preview.
+    """Verified monthly or annual trial terms shared by the reminder and its read-only plan preview.
 
-    No reminder when the trial is already set to cancel, belongs to another account, is not a
-    paid Omi plan, or has a discount other than one fixed amount off once in the billed currency
-    (an included-year code makes the next charge something we cannot state). The date strings use
-    the account's stored IANA timezone, falling back to UTC when it is missing or invalid.
+    No reminder when the trial is already set to cancel, belongs to another account, or is not a
+    paid Omi plan. Unsupported discounts leave the first charge unknown but retain the recurring
+    plan price. The date strings use the account's stored IANA timezone, falling back to UTC when missing or invalid.
     """
     if subscription.get('status') != 'trialing':
         return None
@@ -115,8 +114,6 @@ def trial_ending_reminder_details(
         return None
     discounted = bool(subscription.get('discount') or subscription.get('discounts') or items[0].get('discounts'))
     one_time = _one_time_amount_off(subscription, items, retrieve_coupon) if discounted else None
-    if discounted and one_time is None:
-        return None
     price = items[0].get('price') or {}
     price_id = price.get('id')
     if not isinstance(price_id, str):
@@ -126,24 +123,30 @@ def trial_ending_reminder_details(
             return None
     except ValueError:
         return None
-    billed = _billed(price, subscription, retrieve_price)
-    if billed is None:
-        return None
-    amount, currency, money = billed
     interval = (price.get('recurring') or {}).get('interval')
-    quantity = items[0].get('quantity') or 1
-    if not isinstance(amount, int) or amount <= 0 or not currency or interval != 'year':
+    if interval not in ('month', 'year'):
         return None
-    total = amount * quantity
-    if one_time is not None:
-        amount_off, coupon_currency = one_time
-        if coupon_currency != currency.lower() or amount_off >= total:
-            return None
-        first = (money or format_money)(total - amount_off, currency)
-        period = 'year' if interval == 'year' else 'month'
-        terms = f'{first} for the first {period} and {recurring_terms(total, currency, interval, money)} after that'
-    else:
-        terms = recurring_terms(total, currency, interval, money)
+    quantity = items[0].get('quantity') or 1
+    if not isinstance(quantity, int) or quantity <= 0:
+        return None
+    billed = _billed(price, subscription, retrieve_price)
+    amount, currency, money = billed if billed is not None else (None, subscription.get('currency') or price.get('currency'), None)
+    if not isinstance(currency, str):
+        currency = None
+    total = amount * quantity if isinstance(amount, int) and amount > 0 else None
+    recurring = recurring_terms(total, currency, interval, money) if total is not None and currency else None
+    first_total = total
+    if discounted:
+        first_total = None
+        if one_time is not None and total is not None and currency:
+            amount_off, coupon_currency = one_time
+            if coupon_currency == currency.lower() and amount_off < total:
+                first_total = total - amount_off
+    first_charge = (
+        (money or format_money)(first_total, currency)
+        if first_total is not None and currency
+        else None
+    )
     try:
         tz = ZoneInfo(timezone_name)
     except (ZoneInfoNotFoundError, TypeError):
@@ -155,8 +158,10 @@ def trial_ending_reminder_details(
         'trial_end': trial_end,
         'trial_end_local_datetime': f'{local_date} at {local_time}',
         'trial_end_local_date': local_date,
-        'annual_first_charge_terms': terms,
-        'currency': currency.lower(),
+        'interval': interval,
+        'first_charge_amount': first_charge,
+        'recurring_terms': recurring,
+        'currency': currency.lower() if currency else None,
         'quantity': quantity,
     }
 
@@ -169,7 +174,7 @@ def trial_ending_reminder_body(
     retrieve_coupon: Optional[Callable[[str], Any]] = None,
     timezone_name: str = 'UTC',
 ) -> Optional[str]:
-    """Accepted transactional copy for an eligible annual trial, or None when ineligible."""
+    """Transactional copy for any eligible paid-plan trial, or None when ineligible."""
     details = trial_ending_reminder_details(
         uid,
         subscription,
@@ -180,11 +185,16 @@ def trial_ending_reminder_body(
     )
     if details is None:
         return None
-    return (
-        f"Your Omi Pro trial ends {details['trial_end_local_datetime']}. "
-        f"If you keep Annual, your card will be charged {details['annual_first_charge_terms']} "
-        f"on {details['trial_end_local_date']}."
-    )
+    interval = details['interval']
+    cadence = 'Annual' if interval == 'year' else 'Monthly'
+    first_charge = details['first_charge_amount']
+    recurring = details['recurring_terms']
+    ending = details['trial_end_local_datetime']
+    if first_charge and recurring:
+        return f'Your Omi Pro trial ends {ending}. You pay {first_charge} on {details["trial_end_local_date"]}, then {recurring}.'
+    if recurring:
+        return f'Your Omi Pro trial ends {ending}. Your {cadence} plan starts then; future charges are {recurring}.'
+    return f'Your Omi Pro trial ends {ending}. Your {cadence} plan starts when the trial ends.'
 
 
 def checkout_trial_terms(

@@ -65,6 +65,7 @@ NON_PLAY_CLIENTS = [name for name in CLIENTS if name != 'android_play_build']
 
 # sha256 of (status, content-type, body) pinned from origin/main 120dfa4c91 running this exact harness
 # with main's routers/users.py and routers/redeem_code.py checked out (see test_pin_main_responses).
+# Subscription bodies re-pinned for SCA-6157, which adds two fields to transcription_allowance for every client.
 BASE_FILE = os.path.join(os.path.dirname(__file__), 'fixtures', 'play_prepaid_code_entry_base.json')
 BASE = json.loads(open(BASE_FILE).read()) if os.path.exists(BASE_FILE) else {}
 
@@ -299,9 +300,10 @@ def test_pin_main_responses(client):
         client.settings(values)
         for name, headers in CLIENTS.items():
             got = _get(client, headers)
-            pins[f'{setting}|{name}|subscription'] = _digest(got)
             if setting == 'play_on_switch_off' and name == 'android_play_build':
                 pins[f'{setting}|{name}|subscription_body'] = got.json()
+            else:
+                pins[f'{setting}|{name}|subscription'] = _digest(got)
             pins[f'{setting}|{name}|redeem'] = _digest(_redeem(client, headers))
     with open(BASE_FILE, 'w') as handle:
         json.dump(pins, handle, indent=2, sort_keys=True)

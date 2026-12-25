@@ -10,6 +10,7 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/pages/home/widgets/payment_issue_row.dart' show PaymentIssueRow;
 import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/pages/paywall/paywall_pacing.dart';
 import 'package:omi/pages/settings/widgets/cancel_subscription_sheet.dart';
@@ -626,13 +627,24 @@ class _PlansSheetState extends State<PlansSheet> {
         }
       } else {
         // New subscription (for basic users or canceled subscriptions)
+        final account = provider.accountSession;
+        if (currentSub.plan == PlanType.basic && provider.subscription?.paymentIssue != null) return;
         final sessionData = await provider.createUserCheckoutSession(
           priceId: priceId,
           promotionCode: promoCode.isNotEmpty ? promoCode : null,
           currency: selectedOffer?['currency'] as String?,
         );
-        if (!mounted) return;
+        if (!mounted || provider.accountSession != account) return;
         if (sessionData != null && sessionData['error'] == true) {
+          if (currentSub.plan == PlanType.basic && PaywallCheckout.shouldRecheckPlan(sessionData)) {
+            final paid = await PaywallCheckout.refreshPaidPlan(provider);
+            if (!mounted || provider.accountSession != account) return;
+            if (paid) {
+              _closeOffer(plansRoute);
+              return;
+            }
+            if (provider.subscription?.paymentIssue != null && !provider.subscriptionStale) return;
+          }
           checkoutEnded = true;
           // Checkout's 409 is an existing subscription, not a pending cancellation.
           _surfacePurchaseError(
@@ -1035,6 +1047,15 @@ class _PlansSheetState extends State<PlansSheet> {
         }
         final current = provider.subscription?.subscription;
         final acceptedPrepaidCode = _acceptedPrepaidCode(provider);
+        // A declined renewal projects as Basic. Resolve its invoice instead of selling another plan.
+        if (!provider.buysThroughPlay &&
+            current?.plan == PlanType.basic &&
+            provider.subscription?.paymentIssue != null) {
+          return const Padding(
+            padding: EdgeInsets.all(OmiSpacing.md),
+            child: PaymentIssueRow(invoiceOnly: true),
+          );
+        }
         if (provider.buysThroughPlay && current != null && current.plan.isPaid && current.prepaid != true) {
           return _stripePlanOnPlayBuild(provider, current);
         }

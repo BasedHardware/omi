@@ -17,7 +17,18 @@ import subprocess
 import sys
 
 from worker_depth_only import ALLOWED_MAX_UNAVAILABLE, ROLLOUT_TIMEOUT, SIBLINGS, sibling_specs
-from worker_image_only import NAMESPACE, REPOSITORY, TARGET, digest, kubectl, pod_spec, require, target_state
+from worker_image_only import (
+    NAMESPACE,
+    PB_LIST,
+    REPOSITORY,
+    TARGET,
+    digest,
+    kubectl,
+    pod_spec,
+    require,
+    require_pb_inactive,
+    target_state,
+)
 
 T4 = f"{TARGET}-t4"
 CHART = "backend/charts/batch-pipeline-worker"
@@ -267,6 +278,7 @@ def execute(operation, change, digest_value, uid, version, emit, *, read, run=ku
     require(live["metadata"]["resourceVersion"] == version, "Deployment resourceVersion changed")
     require(state["image"] == image, "worker image does not match expected digest")
     require(value == before, f"live {key} is {json.dumps(value)}, not the expected {json.dumps(before)}")
+    require_pb_inactive(run(*PB_LIST)["items"], key)
     t4 = t4_identity(run)
     siblings = sibling_specs(run)
 

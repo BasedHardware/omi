@@ -6,8 +6,6 @@ from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any, Iterator
 
-import pytest
-
 from testing.import_isolation import load_module_fresh, stub_modules
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -238,18 +236,3 @@ def test_notification_enrichment_uses_auth_and_fcm_pool_without_consuming_db_poo
             (notifications.db_executor, notification_db.get_all_tokens),
             (notifications.postprocess_executor, notifications._send_messages),
         ]
-
-
-def test_async_notification_returns_delivery_count_and_can_surface_ambiguous_send_error() -> None:
-    with _loaded_notifications() as (notifications, _notification_db, messaging, _cache_writes):
-
-        async def exercise() -> None:
-            messaging.send_each = lambda _messages: _success_response()
-            assert await notifications.send_notification_async('user-6', 'title', 'body') == 1
-
-            messaging.send_each = lambda _messages: (_ for _ in ()).throw(RuntimeError('fcm unavailable'))
-            assert await notifications.send_notification_async('user-6', 'title', 'body') == 0
-            with pytest.raises(RuntimeError, match='fcm unavailable'):
-                await notifications.send_notification_async('user-6', 'title', 'body', raise_delivery_errors=True)
-
-        asyncio.run(exercise())

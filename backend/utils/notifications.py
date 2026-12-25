@@ -334,7 +334,6 @@ async def _send_to_user_async(
     priority: str = 'normal',
     tokens: Optional[List[str]] = None,
     *,
-    raise_delivery_errors: bool = False,
     client_displayed: bool = False,
     display_title: Optional[str] = None,
     display_body: Optional[str] = None,
@@ -373,8 +372,6 @@ async def _send_to_user_async(
         success_count, invalid_tokens = _collect_send_results(response, tokens)
     except Exception as e:
         logger.error('FCM batch send error_type=%s', type(e).__name__[:64])
-        if raise_delivery_errors:
-            raise
         return 0
 
     # Token cleanup failure must not erase provider receipts already read.
@@ -422,31 +419,14 @@ def send_notification_result(
 
 
 async def send_notification_async(
-    user_id: str,
-    title: str,
-    body: str,
-    data: Optional[Dict[str, Any]] = None,
-    tokens: Optional[List[str]] = None,
-    *,
-    raise_delivery_errors: bool = False,
-) -> int:
-    """Async counterpart returning the provider's successful-send count.
-
-    Most callers keep the historical fail-soft behavior. Delivery coordinators that must
-    distinguish an explicit zero from an ambiguous provider exception can opt to re-raise.
-    """
+    user_id: str, title: str, body: str, data: Optional[Dict[str, Any]] = None, tokens: Optional[List[str]] = None
+) -> None:
+    """Async counterpart used by event-loop callers while preserving the sync public API."""
     logger.info(f'send_notification to user {user_id}')
     body = to_plain_text(body)
     tag = _generate_notification_tag(user_id, title, body, data)
     notification = messaging.Notification(title=title, body=body)
-    return await _send_to_user_async(
-        user_id,
-        tag,
-        notification=notification,
-        data=data,
-        tokens=tokens,
-        raise_delivery_errors=raise_delivery_errors,
-    )
+    await _send_to_user_async(user_id, tag, notification=notification, data=data, tokens=tokens)
 
 
 def send_client_displayed_notification(

@@ -21,7 +21,7 @@ from database.batch_pipeline_indexes import (
     BATCH_PIPELINE_JOB_FIELD_REQUIREMENTS,
 )
 from database.messaging_queries import MESSAGING_INDEX_REQUIREMENTS, MESSAGING_FIELD_REQUIREMENTS
-from database.lifecycle_metrics_indexes import INDEX_REQUIREMENTS as LIFECYCLE_METRICS_INDEX_REQUIREMENTS
+from database.lifecycle_metrics_indexes import INDEX_REQUIREMENTS as LIFECYCLE_METRICS_INDEX_REQUIREMENTS, RETAINED_AT
 from .firestore_query_types import (
     FieldIndexRequirement,
     FirestoreIndexField,
@@ -2216,6 +2216,10 @@ FIELD_INDEX_REQUIREMENTS: tuple[FieldIndexRequirement, ...] = MESSAGING_FIELD_RE
     FieldIndexRequirement('conversations_id_group_ascending', 'conversations', 'id', ('ASCENDING',)),
     FieldIndexRequirement('conversations_source_group_ascending', 'conversations', 'source', ('ASCENDING',)),
     FieldIndexRequirement('conversations_status_group_ascending', 'conversations', 'status', ('ASCENDING',)),
+    # Guard rollback counts every marker, including conversations with no status.
+    FieldIndexRequirement(
+        'conversations_retention_marker_group_ascending', 'conversations', RETAINED_AT, ('ASCENDING',)
+    ),
     FieldIndexRequirement(
         'fair_use_events_case_ref_group_both', 'fair_use_events', 'case_ref', ('ASCENDING', 'DESCENDING')
     ),

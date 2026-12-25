@@ -11,6 +11,7 @@ returned both captures.
 """
 
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 
@@ -113,11 +114,14 @@ class _Query:
 
 
 class _Client:
-    def __init__(self, rows):
+    def __init__(self, rows, removed=()):
+        self._removed = set(removed)
         self._rows = {row['id']: row for row in rows}
         self._conversations = _Query(rows)
 
     def collection(self, name):
+        if name == 'deleted_conversations':
+            return SimpleNamespace(document=lambda cid: SimpleNamespace(id=cid, marker=True))
         assert name in {'users', 'conversations'}
         return self if name == 'users' else self._conversations
 
@@ -125,7 +129,9 @@ class _Client:
         assert uid == UID
         return self
 
-    def get_all(self, references, field_paths=None):
+    def get_all(self, references, field_paths=None, **kwargs):
+        if references and getattr(references[0], 'marker', False):
+            return [SimpleNamespace(id=ref.id, exists=ref.id in self._removed) for ref in references]
         return [_Snapshot(self._rows[reference.id], field_paths) for reference in references]
 
 
@@ -170,3 +176,16 @@ def test_projected_reads_by_id_hide_a_dream_duplicate():
     )
 
     assert [conversation['id'] for conversation in conversations] == ['c3', 'c1']
+
+
+def test_live_marker_filters_mcp_page_and_detail(monkeypatch):
+    client = _Client([_row(3), _row(2), _row(1)], removed=['c3'])
+    monkeypatch.setattr(conversations_handler.mcp_conversation_pages, 'get_firestore_client', lambda: client)
+    first = conversations_handler.get_conversations(UID, {'limit': 1})
+    assert [row['id'] for row in first['conversations']] == ['c2']
+    second = conversations_handler.get_conversations(UID, {'limit': 1, 'cursor': first['next_cursor']})
+    assert [row['id'] for row in second['conversations']] == ['c1']
+    rows = conversations_db.get_mcp_conversations_by_id(
+        UID, ['c3', 'c1'], include_transcript=True, firestore_client=client
+    )
+    assert [row['id'] for row in rows] == ['c1']

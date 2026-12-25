@@ -178,7 +178,9 @@ PhoneOnlyAlertState? phoneOnlyAlert({
   // Keyed by the episode: a phone that frees space and fills again is a new trigger. The episode
   // start is minted again on launch, so a snoozed card comes back after a restart while recording
   // is still paused, which errs on the side of not losing audio.
-  if (storage != null) add(PhoneOnlyTrigger.storage, 'storage:${storage.engagedAt.millisecondsSinceEpoch}');
+  if (storage != null && !storage.isEarlyWarning) {
+    add(PhoneOnlyTrigger.storage, 'storage:${storage.engagedAt.millisecondsSinceEpoch}');
+  }
   for (final r in kept) {
     if (_canSend(r) && !_inBacklog(r) && phoneOnlyAgeDays(r, now) >= phoneOnlyWarnAgeDays) {
       add(PhoneOnlyTrigger.aging, 'aging:${r.id}');
@@ -390,6 +392,7 @@ class _PhoneOnlySheetBodyState extends State<_PhoneOnlySheetBody> {
       // Out of allowance, a busy server or the edge throttle would refuse the rest the same way.
       if (outcome == LocalUploadOutcome.fairUseLimited ||
           outcome == LocalUploadOutcome.backendBusy ||
+          outcome == LocalUploadOutcome.planRefused ||
           outcome == LocalUploadOutcome.busy) {
         break;
       }
@@ -399,6 +402,8 @@ class _PhoneOnlySheetBodyState extends State<_PhoneOnlySheetBody> {
     final l = context.l10n;
     if (outcomes.contains(LocalUploadOutcome.fairUseLimited)) {
       OmiFeedback.error(context, l.fairUseBudgetExhausted);
+    } else if (outcomes.contains(LocalUploadOutcome.planRefused)) {
+      OmiFeedback.error(context, l.phoneKeptAudioUnsupported);
     } else if (outcomes.contains(LocalUploadOutcome.backendBusy) || outcomes.contains(LocalUploadOutcome.busy)) {
       AppReviewService().recordBadExperience(AppReviewBadExperience.captureFailure);
       OmiFeedback.error(context, l.msgUploadFileFailed);

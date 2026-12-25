@@ -22,6 +22,13 @@ static uint32_t generation;
 static int64_t stable_since;
 static struct battery_soc soc;
 
+#define CHARGE_DEBOUNCE_MS 150
+#define CHARGE_RETRY_MS 250
+static int (*charge_listener)(bool active);
+static bool charge_retried;
+static void charge_work_handler(struct k_work *work);
+static K_WORK_DELAYABLE_DEFINE(charge_work, charge_work_handler);
+
 /* Called with pin_lock held. Either GPIO edge invalidates an in-flight ADC
  * burst, even if a short pulse has returned to its previous level. */
 static void refresh_pins(bool edge)
@@ -31,6 +38,10 @@ static void refresh_pins(bool edge)
     if (edge || v != vin || c != chg) {
         generation++;
         stable_since = k_uptime_get();
+        if (charge_listener) {
+            charge_retried = false;
+            k_work_reschedule(&charge_work, K_MSEC(CHARGE_DEBOUNCE_MS));
+        }
     }
     if ((vin > 0 && v == 0) || (v < 0 && chg == 0 && c > 0)) {
         /* A whole undock/redock may occur between periodic samples. */
@@ -39,6 +50,48 @@ static void refresh_pins(bool edge)
     vin = v;
     chg = c;
     omi_diagnostics_set_charging(c < 0 ? UINT8_MAX : (c == 0));
+}
+
+void battery_set_charging_listener(int (*listener)(bool active))
+{
+    k_spinlock_key_t key = k_spin_lock(&pin_lock);
+    charge_listener = listener;
+    if (!listener) {
+        k_work_cancel_delayable(&charge_work);
+    }
+    k_spin_unlock(&pin_lock, key);
+}
+
+/* Both the periodic fallback and the edge worker must respect the last bounce.
+ * Never hold the GPIO lock across Bluetooth calls or report an unreadable pin as unplugged. */
+void battery_publish_charging(void)
+{
+    k_spinlock_key_t key = k_spin_lock(&pin_lock);
+    int (*listener)(bool) = charge_listener;
+    uint32_t before = generation;
+    bool active = chg == 0;
+    bool ready = chg >= 0 && k_uptime_get() - stable_since >= CHARGE_DEBOUNCE_MS;
+    k_spin_unlock(&pin_lock, key);
+
+    if (listener && ready && listener(active)) {
+        key = k_spin_lock(&pin_lock);
+        if (charge_listener == listener && before == generation && !charge_retried) {
+            charge_retried = true;
+            k_work_reschedule(&charge_work, K_MSEC(CHARGE_RETRY_MS));
+        }
+        k_spin_unlock(&pin_lock, key);
+    }
+}
+
+static void charge_work_handler(struct k_work *work)
+{
+    /* Recheck a missed edge or a failed GPIO read before publishing. */
+    k_spinlock_key_t key = k_spin_lock(&pin_lock);
+    if (charge_listener) {
+        refresh_pins(false);
+    }
+    k_spin_unlock(&pin_lock, key);
+    battery_publish_charging();
 }
 
 static void on_edge(const struct device *dev, struct gpio_callback *cb, uint32_t pins)

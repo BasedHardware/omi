@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from utils.sync import processing_hold, bridge_pending
 from config import batch_pipeline_ambient as ambient
-from config.record_wal_duplicate import has_retained_custody
+from config.record_wal_duplicate import has_device_original, has_retained_custody
 from config.recorded_time import late_audio_intake_enabled
 from config.conversations_v3 import SPEECH_LANDED_FIELD
 from models.conversation_continuity import DEFAULT_GAP_SECONDS
@@ -22,6 +22,7 @@ from config.sync_live_dedupe import sync_live_dedupe_active_for
 from config.sync_safety_wal import sync_safety_wal_enabled
 from config.sync_lineage import sync_lineage_resolve_enabled
 from database import transcript_pointer
+from database.go_conversation_purge import made_by_go
 from database.home_feed_writer import note_stored_conversation
 from database._client import firestore_document_kind, firestore_error_document_path, is_document_size_limit_error
 from database.batch_account_authority_schema import account_recording_policy_denies, recording_policy_denies
@@ -751,6 +752,16 @@ def assign_in_transaction(
                     speech_interval=speech_interval,
                     custody_anchor=custody_anchor,
                 )
+        if kept := {cid for cid, raw in matched.items() if cid != canonical and has_device_original(raw)}:
+            # A conversation with archived phone audio stays where it is; this audio still lands. A retry already
+            # held by such a conversation goes back to it.
+            return plan(
+                excluded | (matched.keys() - {own_id} if own_id in kept else kept),
+                segment_indices,
+                isolated_id=isolated_id,
+                speech_interval=speech_interval,
+                custody_anchor=custody_anchor,
+            )
         if undone_anchor(matched, incoming, own_id):
             raise SyncAssignmentSuperseded('sync anchor was undone')
         if placed := placed_donors(matched, canonical, incoming):
@@ -1098,8 +1109,9 @@ def assign_in_transaction(
             # verdict, and a promotion deliberately clears the receipt.
             stamp_terminal_decision(result, path='sync_intake')
         result['is_locked'] = bool(incoming.get('is_locked'))
-        result['private_cloud_sync_enabled'] = any(
-            row.get('private_cloud_sync_enabled') for row in [incoming, *records]
+        # As in a merge, a conversation Go made keeps the stricter setting.
+        result['private_cloud_sync_enabled'] = bool(incoming.get('private_cloud_sync_enabled')) or any(
+            row.get('private_cloud_sync_enabled') and not made_by_go(row) for row in records
         )
         # A codec must never be downgraded when bridge donors have mixed protection.
         result['data_protection_level'] = (

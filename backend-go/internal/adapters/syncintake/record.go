@@ -236,8 +236,7 @@ func (s *Store) answer(ctx context.Context, c apix.Call, b api.Batch, raw [][]by
 		}
 	}
 	if len(r.jobs) == 0 {
-		s.Waits.rememberMissing(ctx, r)
-		return api.RecordAnswer{Wait: "record_jobs_missing", Path: "conversation", Memo: "miss"}
+		return api.RecordAnswer{Wait: "record_jobs_missing", Path: "conversation", Memo: "off"}
 	}
 	return s.compare(ctx, c, b, raw, r, "")
 }
@@ -289,17 +288,6 @@ func (r *recordView) completed(data row, count int64) api.RecordAnswer {
 		return wait("receipt_status_missing")
 	}
 	return api.RecordAnswer{Status: api.Status{JobID: "bp_" + r.content, State: "completed", Files: int(files), Segments: int(count), Poll: new(0), Lane: lane}}
-}
-
-func (w WaitPolicy) rememberMissing(ctx context.Context, r *recordView) {
-	if w.redis == nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
-	defer cancel()
-	if err := w.redis.SetEX(ctx, conversationKey(r.uid, r.cid), `{"reason":"record_jobs_missing"}`, 30*time.Second); err != nil {
-		return
-	}
 }
 
 func (r *recordView) holds(tx *docstore.Tx) error {

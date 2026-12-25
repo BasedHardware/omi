@@ -86,6 +86,7 @@ import 'package:omi/services/capture/capture_continuity_monitor.dart';
 import 'package:omi/services/capture/empty_recording_notice.dart';
 import 'package:omi/services/capture/finish_outcome.dart';
 import 'package:omi/services/capture/home_row_telemetry.dart';
+import 'package:omi/services/capture/lead_agent_voice_capture.dart';
 import 'package:omi/services/capture/live_finalize_gate.dart';
 import 'package:omi/services/capture/locked_uplink_park.dart';
 import 'package:omi/services/capture/optimistic_processing.dart';
@@ -101,6 +102,7 @@ import 'package:omi/services/sockets/transcription_service.dart';
 import 'package:omi/services/audio_sources/audio_source.dart';
 import 'package:omi/services/capture/capture_ingress_health.dart';
 import 'package:omi/services/audio_sources/ble_device_source.dart';
+import 'package:omi/services/devices/connectors/bee_connection.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/connectors/limitless_connection.dart';
 import 'package:omi/services/devices/connectors/omi_connection.dart';
@@ -215,6 +217,7 @@ class CaptureController extends ChangeNotifier
   static bool nativeParkForTesting = false;
   bool _mobileBatchOwnsSocketAudio = false;
   HomeRowTelemetry? homeRowTelemetry;
+  LeadAgentVoiceCapture? leadAgentVoice;
 
   HomeCaptureKey? get _homeCaptureKey {
     final id = activeRecordingId;
@@ -745,6 +748,16 @@ class CaptureController extends ChangeNotifier
       omiCall.addListener(_onOmiCallStateChanged);
       lifetime.own(() => omiCall.removeListener(_onOmiCallStateChanged));
     }
+    // A Bee bracelet's capture-live state follows its encryption status (key
+    // installed, audio decoding), which changes outside the capture pipeline.
+    // Rebuild the capture surfaces when it does, so "needs key / no audio"
+    // clears the instant audio starts decoding and shows the instant it stops.
+    void onBeeEncryptionChanged() {
+      if (_recordingDevice?.type == DeviceType.bee && !_captureControllerDisposed) notifyListeners();
+    }
+
+    BeeDeviceConnection.encryptionStatus.addListener(onBeeEncryptionChanged);
+    lifetime.own(() => BeeDeviceConnection.encryptionStatus.removeListener(onBeeEncryptionChanged));
     lifetime.own(() {
       ble.removeBatchRecordingFinalizedListener(_onOfflineRecordingFinalized);
       _bleBytesStream?.cancel();
@@ -1176,7 +1189,7 @@ class CaptureController extends ChangeNotifier
     if (_nowOverride != null) {
       _lastPendantPacketAt = _now();
       CaptureContinuityMonitor.instance.onFrameInCustody();
-      SyncHealthWatchdog.instance.recordSyncActivity(source: 'ble_audio');
+      SyncHealthWatchdog.instance.recordSyncActivity(source: 'ble_audio', timestamp: _lastPendantPacketAt);
       return;
     }
     _lastPendantPacketUs = _packetSideEffectClock.elapsedMicroseconds;
@@ -1312,7 +1325,7 @@ class CaptureController extends ChangeNotifier
   bool _isProcessingButtonEvent = false; // Guard to prevent overlapping button operations
   bool _nativeVoiceQuestionsSending = false;
   final LiveFinalizeGate _finalizeGate = LiveFinalizeGate();
-  Timer? _voiceCommandTimeoutTimer; // 15s auto-end timer for voice questions
+  Timer? _voiceCommandTimeoutTimer; // Auto-end timer for voice questions
   static const Duration _voiceCommandAutoSubmitGrace = Duration(seconds: 2);
 
   @override
@@ -1378,6 +1391,11 @@ class CaptureController extends ChangeNotifier
   bool get isPendantAwaitingReconnect => _reconnectGraceDeadline?.isAfter(_now()) ?? false;
 
   bool get isPendantBatchRecording => _capture.readModel.pendantBatchSession;
+
+  /// The wearer resumed the pendant themselves since the app started, so what it records now was
+  /// asked for, not just worn in the background.
+  bool get pendantResumedByHand => _pendantResumedByHand;
+  bool _pendantResumedByHand = false;
 
   static const _phoneRestorePendingKey = 'capturePhoneRestorePending';
   static const _phoneRestoreMutedKey = 'capturePhoneRestoreMuted';
@@ -1476,7 +1494,20 @@ class CaptureController extends ChangeNotifier
     return ble is CaptureIngressPort ? ble as CaptureIngressPort : null;
   }
 
+  /// The recording Bee bracelet's encryption status, or null when the recording
+  /// device isn't a Bee (the native-pendant path below is then unchanged).
+  BeeEncryptionStatus? get _beeCaptureStatus {
+    final device = _recordingDevice;
+    if (device?.type != DeviceType.bee) return null;
+    return BeeDeviceConnection.encryptionStatus.value[device!.id];
+  }
+
   bool get pendantCaptureVerified {
+    // A Bee reads as listening only once its key is in and audio is decoding.
+    // Until then the link can be up and capture active with no decodable sound.
+    if (_recordingDevice?.type == DeviceType.bee) {
+      return BeeDeviceConnection.beeCaptureVerified(_beeCaptureStatus);
+    }
     if (!CaptureIngressHealth.hideUnverifiedListening || !_usesNativeIngress) return true;
     return _ingressPort!.ingressHealth(_recordingDevice!.id)?.verifiedAt(_now()) ?? false;
   }
@@ -1486,6 +1517,11 @@ class CaptureController extends ChangeNotifier
   /// automatic repair is left. The one ingress state surfaces may present as a
   /// failure with a reconnect action; every other unverified moment is a wait.
   bool get pendantCaptureActionRequired {
+    // A Bee that needs the key page (no key, wrong key, key won't decrypt) is a
+    // user action; awaiting the first decrypted audio is only a wait.
+    if (_recordingDevice?.type == DeviceType.bee) {
+      return BeeDeviceConnection.beeCaptureActionRequired(_beeCaptureStatus);
+    }
     if (!CaptureIngressHealth.hideUnverifiedListening || !_usesNativeIngress) return false;
     return _ingressPort!.ingressHealth(_recordingDevice!.id)?.actionable ?? false;
   }
@@ -1866,7 +1902,8 @@ class CaptureController extends ChangeNotifier
     String? source,
     bool ensureOnly = false,
   }) async {
-    if (_lockedPark.holdsUplink()) return; // locked_uplink_park: the uplink stays parked.
+    // locked_uplink_park: the uplink stays parked, or is about to park again after a reconnect.
+    if (_lockedPark.holdsUplink() || _lockedPark.defersUplink) return;
     if (_fenceUplinkForSync() || (isPaused && _capture.stagedReadModel.pendantOwns)) return;
     // Resolve the defaults here so two callers that spell the same
     // configuration differently (null vs the value it defaults to) share a key.
@@ -2454,15 +2491,15 @@ class CaptureController extends ChangeNotifier
     if (buttonState == 2) {
       Logger.debug("Double tap detected");
 
-      // Guard: ignore if already processing a button event
       if (_isProcessingButtonEvent) {
         Logger.debug("Double tap: already processing, ignoring");
         return;
       }
 
       final doubleTapAction = SharedPreferencesUtil().doubleTapAction;
-      if (doubleTapAction != 1 && doubleTapAction != 2 && !_finalizeGate.allowsDoubleTap) return;
+      // Acknowledge the gesture immediately even if Finish is still cooling down.
       unawaited(_acknowledgeButton(deviceId, link));
+      if (doubleTapAction != 1 && doubleTapAction != 2 && !_finalizeGate.allowsDoubleTap) return;
 
       if (doubleTapAction == 1) {
         // Pause/resume recording
@@ -2527,6 +2564,7 @@ class CaptureController extends ChangeNotifier
           return;
         }
         // Start voice question session (new toggle mode)
+        unawaited(_acknowledgeButton(deviceId, link, level: _questionStartedPulse));
         debugPrint("Starting voice question session (toggle mode)");
         // Cut off any in-flight voice playback from a prior reply so the
         // new recording starts clean.
@@ -2541,7 +2579,6 @@ class CaptureController extends ChangeNotifier
         if (_voiceCommandStartedDuringOnboarding) deviceOnboardingProvider!.onVoiceQuestionStarted();
 
         _startVoiceCommandTimeout(deviceId);
-        unawaited(_acknowledgeButton(deviceId, link));
         unawaited(DebugLogManager.logEvent('pendant_voice_question', {'phase': 'started'}));
       } else {
         debugPrint("Ending voice question session (toggle mode)");
@@ -2641,6 +2678,7 @@ class CaptureController extends ChangeNotifier
         final routedPayload = blePayload ?? source?.getSocketPayload(snapshot) ?? snapshot;
         if (_voiceCommandSession != null && voiceCommandSupported && collectCommandAudio) {
           _commandBytes.add(routedPayload);
+          _endVoiceCommandAfterSilence(deviceId, codec, routedPayload);
         }
 
         if (snapshot.length > BleDeviceSource.headerSize && snapshot[2] == 0) {
@@ -3465,7 +3503,7 @@ class CaptureController extends ChangeNotifier
     notifyListeners();
   }
 
-  Future<Geolocation?> _captureSessionLocation({bool uploadCompatibility = true, bool promptIfDenied = true}) async {
+  Future<Geolocation?> _captureSessionLocation({bool uploadCompatibility = true, required bool promptIfDenied}) async {
     final owner = _sessionOwner;
     final ownerToken = owner?.token;
     final generation = ++_sessionGeolocationGeneration;
@@ -3575,7 +3613,7 @@ class CaptureController extends ChangeNotifier
     unawaited(_dispatchLogged(const CallStateChanged()));
   }
 
-  Future streamDeviceRecording({BtDevice? device}) async {
+  Future streamDeviceRecording({BtDevice? device, bool userInitiated = false}) async {
     Logger.debug("streamDeviceRecording $device");
     _liveRecovery.deviceStoppedByCaller = false;
     if (SyncWakeScope.syncOnly) {
@@ -3583,7 +3621,7 @@ class CaptureController extends ChangeNotifier
       _deferDeviceStartPastSyncPass();
       return;
     }
-    final outcome = await _capture.dispatch(DeviceStartRequested(device: device));
+    final outcome = await _capture.dispatch(DeviceStartRequested(device: device, userInitiated: userInitiated));
     outcome.throwIfFailed();
   }
 
@@ -3595,11 +3633,6 @@ class CaptureController extends ChangeNotifier
     }
     _sessionRecordingDevice = _recordingDevice;
 
-    // Product: recording is the tap; location is metadata. Do not block
-    // device connect/start on the OS location dialog. Location still PATCHes
-    // when the grant/fix lands and stamps the recording-owned WAL snapshot.
-    // HomePage calls this with device == null on every entry — check-only so
-    // a fresh install cannot hit deniedForever before the user records.
     // Drain the old session's in-memory WAL tail before replacing its location
     // snapshot; otherwise those frames could be flushed under the next session's
     // location.

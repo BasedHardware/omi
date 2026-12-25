@@ -2,7 +2,7 @@ import re
 import threading
 from typing import TYPE_CHECKING, Any
 
-from config.backend_sync_workers import sidecar_port, worker_directory
+from config.backend_sync_workers import sidecar_port
 from database.fsr_cache_telemetry import OMI_FALLBACK_TOTAL as OMI_FALLBACK_TOTAL
 from utils.conversation_relevance_labels import DECISION_TRIGGERS, TERMINAL_METRIC_TRIGGERS, TERMINAL_METRIC_REASONS
 
@@ -1526,7 +1526,8 @@ OMI_ENRICHMENT_EARLY_ABORT_TOTAL = Counter(
 )
 OMI_ACTION_ITEM_REFRESH_TOTAL = Counter(
     'omi_action_item_refresh_total',
-    'Automatic refresh task preservation: kept_existing|added_new|transferred_from_donor|skipped_duplicate|disabled',
+    'Automatic refresh task preservation: kept_existing|added_new|transferred_from_donor|skipped_duplicate|disabled'
+    '|late_unmatched (rebuilds, not tasks)',
     ['outcome'],
 )
 
@@ -1799,14 +1800,7 @@ def metrics_response() -> 'Response':
     # /metrics route needs the web framework.
     from fastapi import Response
 
-    registry = REGISTRY
-    if directory := worker_directory():
-        # Shared metrics imports must stay usable without the Prometheus subpackages
-        # and worker runtime. Only the opted-in scrape needs the group registry.
-        from utils.sync.worker_metrics import worker_group_registry
-
-        registry = worker_group_registry(directory)
-    return Response(content=generate_latest(registry), media_type=CONTENT_TYPE_LATEST)
+    return Response(content=generate_latest(REGISTRY), media_type=CONTENT_TYPE_LATEST)
 
 
 _sidecar_server_lock = threading.Lock()

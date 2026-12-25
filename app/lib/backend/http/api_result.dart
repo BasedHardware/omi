@@ -143,10 +143,15 @@ ApiResult<T> _classifyResponse<T>(http.Response response, T Function(String) dec
       statusCode: response.statusCode,
       retryAfter:
           kind == ApiProblemKind.rateLimited || response.statusCode == 503 ? parseApiRetryAfter(response, now) : null,
-      detail: _boundedDetail(response.body),
+      // The lock's reason travels as a header, so the body stays the one released apps know.
+      detail: _boundedDetail(response.body) ??
+          (response.headers['x-omi-lock-reason'] == 'history' ? lockedByHistoryDetail : null),
     ),
   );
 }
+
+/// [ApiProblem.detail] of a 402 for a note that is only older than the free plan shows.
+const lockedByHistoryDetail = 'history';
 
 /// Existing shared.dart header/auth/pool/replay path supplies the default send.
 /// The typed path must never call nullable makeApiCall and guess why it failed.
@@ -199,6 +204,7 @@ Future<ApiResult<T>> executeApi<T>({
 /// classification while returning raw response bytes on 2xx.
 Future<ApiResult<Uint8List>> executeApiBytes({
   required ApiRequest request,
+  Duration? timeout,
   ApiSend? send,
   ApiExecutionSeams? execution,
   DateTime Function()? now,
@@ -219,6 +225,7 @@ Future<ApiResult<Uint8List>> executeApiBytes({
         headers: request.headers,
         body: request.body,
         method: request.method,
+        timeout: timeout,
         execution: execution,
         canSend: canSend,
         onAuthRefresh: (result) => observedRefresh = result,

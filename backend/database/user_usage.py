@@ -593,9 +593,13 @@ def _aggregate_stats_with_count(docs: Iterable[Any]) -> Tuple[Dict[str, Any], in
 
 
 def _s4_valid_month_stats(value) -> bool:
-    return isinstance(value, dict) and all(
-        type(value.get(key)) in (int, float) and math.isfinite(value[key]) and value[key] >= 0
-        for key in monthly_usage_totals.FIELDS
+    return (
+        isinstance(value, dict)
+        and value.get(monthly_usage_totals.GO_PUBLISHED_FIELD, 0) is not None  # unknown: ask again
+        and all(
+            type(value.get(key)) in (int, float) and math.isfinite(value[key]) and value[key] >= 0
+            for key in monthly_usage_totals.FIELDS
+        )
     )
 
 
@@ -697,7 +701,7 @@ def get_monthly_usage_stats_since(
         FirestoreReadMode.UNBOUNDED,
         document_count,
     )
-    return stats
+    return monthly_usage_totals.with_go_published(stats, uid, date, firestore_client=db)
 
 
 def get_ready_monthly_usage_stats_since(uid: str, date: datetime, start_date: datetime) -> dict | None:

@@ -166,6 +166,9 @@ def test_legacy_direct_session_does_not_reuse_totals_for_another_client(clock, m
 
 def test_chat_quota_forwards_explicit_client_through_adapter_without_provision(clock, monkeypatch):
     monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
+    from tests.unit.cloud_admission_enrollment import enroll_everyone_named
+
+    enroll_everyone_named(monkeypatch)
     monkeypatch.setenv('LADDER_V1_BUDGET_ENFORCEMENT_ENABLED', 'false')
     monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', 'true')
     monkeypatch.setattr(byok, 'has_validated_byok_keys', lambda: False)

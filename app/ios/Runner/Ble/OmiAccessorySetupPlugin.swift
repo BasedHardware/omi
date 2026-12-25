@@ -27,10 +27,15 @@ enum OmiAccessoryCatalog {
         /// matches them together.
         var bluetoothName: String? = nil
 
+        /// Disambiguates two descriptors of one device type and kind so each keeps a unique telemetry key.
+        /// The Bee has two `service` descriptors (its 16-bit advertised service and its full 128-bit GATT
+        /// service), so the short one carries `keySuffix: "short"`.
+        var keySuffix: String? = nil
+
         /// How the descriptor finds the device: `service`, `name` (with a company id) or `company`.
         var kind: String { bluetoothName != nil ? "name" : serviceUuid != nil ? "service" : "company" }
         /// The entry in pick telemetry, e.g. `limitless_name` (Dart `AccessoryCatalogEntry.key`).
-        var key: String { "\(deviceType)_\(kind)" }
+        var key: String { "\(deviceType)_\(kind)" + (keySuffix.map { "_\($0)" } ?? "") }
     }
 
     /// The name the app shows for an accessory: the picker's "Omi #2" or "Omi · 7A3F" (and an early
@@ -63,6 +68,11 @@ enum OmiAccessoryCatalog {
               serviceUuid: nil, companyId: 0x005D, manufacturerData: [0x04, 0x56, 0xCF, 0x00]),
         Entry(deviceType: "bee", name: "Bee", asset: "assets/images/bee_device.webp",
               serviceUuid: "03D5D5C4-A86C-11EE-9D89-8F2089A49E7E", companyId: nil, manufacturerData: nil),
+        // A factory-reset Bee advertises its 16-bit short service, not the full one above. On iOS 18+ the
+        // picker sheet is the only way to find a new device (no scan behind it), so the sheet needs a
+        // descriptor for each. keySuffix keeps its telemetry key distinct. Mirrors AccessoryCatalog (Dart).
+        Entry(deviceType: "bee", name: "Bee", asset: "assets/images/bee_device.webp",
+              serviceUuid: "D5C4", companyId: nil, manufacturerData: nil, keySuffix: "short"),
         Entry(deviceType: "fieldy", name: "Fieldy", asset: "assets/images/fieldy.webp",
               serviceUuid: "4FAFC201-1FB5-459E-8FCC-C5C9C331914B", companyId: nil, manufacturerData: nil),
         Entry(deviceType: "friendPendant", name: "Friend", asset: "assets/images/friend-pendant.webp",
@@ -875,7 +885,7 @@ private final class OmiAccessorySessionCore {
             "bluetooth_permission": permission,
         ]
         if active { summary["authorized_count"] = min(session.accessories.filter { $0.state == .authorized }.count, 100) }
-        if let failure = error as NSError?, failure.domain == ASErrorDomain,
+        if let failure = error as NSError?, failure.domain == OmiAccessoryPickerPolicy.errorDomain,
            (-9999...9999).contains(failure.code) {
             summary["error"] = failure.code
         }
@@ -1009,7 +1019,7 @@ private final class OmiAccessorySessionCore {
             NSLog("[OmiAccessorySetup] showPicker failed: \(error.localizedDescription)")
             let failure = error as NSError
             guard case .picking = self.operation, generation == self.pickGeneration else { return }
-            guard !retried, failure.domain == ASErrorDomain, failure.code == Self.pickerRestricted else {
+            guard !retried, failure.domain == OmiAccessoryPickerPolicy.errorDomain, failure.code == Self.pickerRestricted else {
                 if retried { self.pickRetry = "failed" }
                 self.finishOperation(error: error)
                 return
@@ -1068,7 +1078,7 @@ private final class OmiAccessorySessionCore {
     }
 
     private static func errorCode(_ error: NSError) -> String {
-        error.domain == ASErrorDomain ? "ASErrorDomain:\(error.code)" : "native_error"
+        error.domain == OmiAccessoryPickerPolicy.errorDomain ? "ASErrorDomain:\(error.code)" : "native_error"
     }
 
     /// Ends a pick. The picker reports the chosen accessory before it dismisses.
@@ -1112,7 +1122,7 @@ private final class OmiAccessorySessionCore {
             }
             let failure = error ?? setupError
             if let failure = failure as NSError? {
-                if failure.domain == ASErrorDomain, failure.code == ASError.Code.userCancelled.rawValue {
+                if failure.domain == OmiAccessoryPickerPolicy.errorDomain, failure.code == ASError.Code.userCancelled.rawValue {
                     var result: [String: Any] = [
                         "outcome": "cancelled", "error": Self.errorCode(failure), "sessionLaunch": sessionLaunch,
                         "discovery": discovery.payload,

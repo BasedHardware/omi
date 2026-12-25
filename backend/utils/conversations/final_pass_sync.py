@@ -9,7 +9,6 @@ import threading
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
-from config.backend_sync_workers import worker_directory
 from database.redis_db import create_bounded_redis_client
 
 from pydub import AudioSegment
@@ -76,22 +75,6 @@ def _skipped_budget():
 
 @contextmanager
 def _final_pass_slot():
-    if directory := worker_directory():
-        # Default sync admission needs only its local semaphore.
-        from utils.sync.worker_maintenance import try_worker_lock
-
-        try:
-            lease = try_worker_lock(directory, 'sync-final-pass')
-        except OSError as error:
-            logger.warning('Sync final pass lock unavailable exception_type=%s', type(error).__name__)
-            lease = None
-        if lease is None:
-            yield False
-        else:
-            with lease:
-                yield True
-        return
-
     acquired = _slots.acquire(blocking=False)
     try:
         yield acquired

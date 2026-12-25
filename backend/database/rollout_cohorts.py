@@ -15,6 +15,26 @@ from database.rollout_membership_cache import read_memberships_cached
 
 STT_CAP_DOCUMENT = 'stt-cap-dispatch'
 HELD_CONTENT_DOCUMENT = 'held-content'
+# Go intake pause. A separate document: an unknown name inside `_ramp` makes every older reader reject it.
+GO_BATCH_INTAKE_DOCUMENT = 'go-batch-intake'
+
+
+def go_batch_intake_open(doc: object) -> bool:
+    """Open only for an exact production document with ``open: true``. Everything else is paused."""
+    return (
+        isinstance(doc, dict)
+        and type(doc.get('schema_version')) is int
+        and doc['schema_version'] == 1
+        and doc.get('environment') == 'prod'
+        and doc.get('open') is True
+    )
+
+
+def read_go_batch_intake(*, firestore_client: Any | None = None) -> dict | None:
+    """One process-wide control document. None when absent; callers treat absent as paused."""
+    client = firestore_client or get_data_plane_firestore_client()
+    doc = client.collection(COLLECTION).document(GO_BATCH_INTAKE_DOCUMENT).get(timeout=1.0, retry=None)
+    return (doc.to_dict() or {}) if doc.exists else None
 
 
 def read_stt_cap_cohort(*, firestore_client: Any | None = None) -> dict | None:

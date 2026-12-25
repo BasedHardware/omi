@@ -118,7 +118,7 @@ module.exports = {
       body: body,
       method: 'POST',
       removeMissingValuesFrom: { body: true, params: true },
-      url: 'https://based-hardware--plugins-api.modal.run/zapier/action/memories',
+      url: 'https://plugins-hhibjajaja-uc.a.run.app/zapier/action/memories',
     },
   },
 };

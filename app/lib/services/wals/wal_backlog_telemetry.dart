@@ -1,7 +1,79 @@
+import 'dart:io';
+
+import 'package:path_provider/path_provider.dart';
+
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/wals/sync_job_poller.dart';
+import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/wals/wal_evidence_runs.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart' show AnalyticsManager;
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/utils/debug_log_manager.dart';
-import 'package:omi/services/wals/sync_job_poller.dart';
+import 'package:omi/utils/sync/offline_sync_amounts.dart' show walTimerStartPlausible;
+
+/// Collected during the existing startup/resume pass, before the drain can reset retries.
+/// A receipt stores a job ID, not its verdict. Only unsupportedAudio proves a permanent
+/// whole-job input failure. Exhaustion can also follow HTTP or transport errors.
+class LocalWalFailures {
+  static const maxFiles = 512;
+  final _files = <String, ({bool unsupported, int start, double seconds})>{};
+
+  void consider(Wal wal) {
+    if (_files.length >= maxFiles) return;
+    try {
+      if (wal.storage != WalStorage.disk || wal.playbackCopy || wal.audioReclaimed) return;
+      final unsupported = wal.status == WalStatus.unsupportedAudio;
+      if (!unsupported && wal.syncDisplayState != WalSyncDisplayState.failed) return;
+      final path = wal.filePath;
+      if (path == null || path.isEmpty || path.startsWith('$walPlaybackCopyDirectory/')) return;
+      _files.putIfAbsent(
+          wal.fileBasename, () => (unsupported: unsupported, start: wal.timerStart, seconds: walAudioSeconds(wal)));
+    } catch (_) {
+      // A malformed observation cannot interrupt the ledger's startup pass.
+    }
+  }
+
+  Future<WalLocalFailuresDaily?> _count(DateTime now, bool Function() current) async {
+    final directory = await getApplicationDocumentsDirectory();
+    final nowSeconds = now.millisecondsSinceEpoch ~/ 1000;
+    var unsupported = 0, exhausted = 0;
+    var seconds = 0.0;
+    int? oldest;
+    final ages = List.filled(5, 0);
+    for (final entry in _files.entries) {
+      if (!current()) return null;
+      // Asynchronous stat only, one outstanding at a time. Never open the audio.
+      final stat = await FileStat.stat('${directory.path}/${entry.key}');
+      if (stat.type != FileSystemEntityType.file || stat.size <= 0) continue;
+      final file = entry.value;
+      if (file.unsupported) {
+        unsupported++;
+      } else {
+        exhausted++;
+      }
+      seconds += file.seconds;
+      if (!walTimerStartPlausible(file.start) || file.start > nowSeconds) continue;
+      // Match the server boundary: even one second past 60 days is over the limit.
+      final days = ((nowSeconds - file.start) / Duration.secondsPerDay).ceil();
+      if (oldest == null || days > oldest) oldest = days;
+      final bucket = switch (days) { <= 7 => 0, <= 30 => 1, <= 45 => 2, <= 60 => 3, _ => 4 };
+      ages[bucket]++;
+    }
+    if (unsupported + exhausted == 0) return null;
+    return WalLocalFailuresDaily(
+      unsupportedAudioCount: unsupported,
+      retryExhaustedCount: exhausted,
+      audioMinutes: (seconds / 60).round(),
+      oldestAgeDays: oldest,
+      age0To7Count: ages[0],
+      age8To30Count: ages[1],
+      age31To45Count: ages[2],
+      age46To60Count: ages[3],
+      ageOver60Count: ages[4],
+    );
+  }
+}
 
 /// Count-only observations. No identifiers, paths, content, or client sampling.
 /// The PostHog ingestion keep-list is a separate operator-owned requirement.
@@ -47,7 +119,38 @@ class WalBacklogTelemetry {
     ));
   }
 
+  // Ordinary preference, deliberately absent from kPreferencesKeptOnSignOut.
+  static const _lastDayKey = 'wal_local_failures_utc_day';
+  int _accountEpoch = 0;
+  bool _checking = false;
+
+  Future<void> localFailures(LocalWalFailures sample, DateTime now) async {
+    if (_checking || sample._files.isEmpty) return;
+    _checking = true;
+    try {
+      final prefs = SharedPreferencesUtil();
+      final epoch = _accountEpoch, session = prefs.accountSession, identity = AnalyticsManager.identityEpoch;
+      final day = now.millisecondsSinceEpoch ~/ Duration.millisecondsPerDay;
+      bool current() =>
+          epoch == _accountEpoch &&
+          session == prefs.accountSession &&
+          identity == AnalyticsManager.identityEpoch &&
+          AnalyticsManager.trackingEnabled &&
+          prefs.getBool('product_analytics_enabled', defaultValue: true);
+      if (!current() || prefs.getInt(_lastDayKey) >= day) return;
+      final event = await sample._count(now, current);
+      if (event == null || !current() || prefs.getInt(_lastDayKey) >= day) return;
+      // Reserve before handoff, even if the emitter throws. Clock rollback cannot replay a day.
+      if (await prefs.saveInt(_lastDayKey, day) && current()) _safeEmit(event);
+    } catch (_) {
+      // A locked directory or unavailable preferences must never delay sync.
+    } finally {
+      _checking = false;
+    }
+  }
+
   void clearUserData() {
+    _accountEpoch++;
     _drops.clear();
     _totalDrops = 0;
   }

@@ -307,11 +307,19 @@ def test_strict_inventory_overflow_stops_minute_rescans(drained, monkeypatch, st
     error = TimeoutError(message)
     assert run(99990, error, stage=stage) == 60
     assert run(99400, error, stage=stage) == 300
-    assert run(96400, error, stage=stage) == 900
+    # Past the first hour a fixed object count cannot clear: retry daily (SCA-6215).
+    assert run(96400, error, stage=stage) == 86400
     assert run(96400, error, stage=stage, failure_env='off') == 60
     monkeypatch.setenv('RECORD_DRAIN_INVENTORY_BACKOFF', 'off')
     assert run(96400, error, stage=stage) == 60
     assert run(96400, ValueError(NOT_READY), stage='tail') == 900
+
+
+@pytest.mark.parametrize('age,delay', [(0, 60), (599, 60), (600, 300), (3599, 300), (3600, 86400), (9e6, 86400)])
+def test_inventory_limit_retry_delay_steps(age, delay):
+    from config.record_drain import inventory_limit_retry_delay
+
+    assert inventory_limit_retry_delay(age) == delay
 
 
 def test_inventory_backoff_excludes_transient_and_unrelated_timeouts(drained):

@@ -299,17 +299,21 @@ class GeneratedPaymentUpgradeSubscriptionResponse {
 }
 
 class GeneratedTrialEndingReminderPreviewResponse {
-  final String annualFirstChargeTerms;
-  final String monthlyPriceId;
-  final String monthlyTerms;
+  final String? firstChargeAmount;
+  final String? monthlyPriceId;
+  final String? monthlyTerms;
+  final String planInterval;
+  final String? recurringTerms;
   final int trialEnd;
   final String trialEndLocalDate;
   final String trialEndLocalDatetime;
 
   const GeneratedTrialEndingReminderPreviewResponse({
-    required this.annualFirstChargeTerms,
-    required this.monthlyPriceId,
-    required this.monthlyTerms,
+    this.firstChargeAmount,
+    this.monthlyPriceId,
+    this.monthlyTerms,
+    required this.planInterval,
+    this.recurringTerms,
     required this.trialEnd,
     required this.trialEndLocalDate,
     required this.trialEndLocalDatetime,
@@ -317,9 +321,11 @@ class GeneratedTrialEndingReminderPreviewResponse {
 
   factory GeneratedTrialEndingReminderPreviewResponse.fromJson(Map<String, dynamic> json) {
     return GeneratedTrialEndingReminderPreviewResponse(
-      annualFirstChargeTerms: _required(_readFieldValue<String>(_readField(json, const ["annual_first_charge_terms"]), "annual_first_charge_terms", _readString, requiredField: true, nullable: false), "annual_first_charge_terms"),
-      monthlyPriceId: _required(_readFieldValue<String>(_readField(json, const ["monthly_price_id"]), "monthly_price_id", _readString, requiredField: true, nullable: false), "monthly_price_id"),
-      monthlyTerms: _required(_readFieldValue<String>(_readField(json, const ["monthly_terms"]), "monthly_terms", _readString, requiredField: true, nullable: false), "monthly_terms"),
+      firstChargeAmount: _readFieldValue<String>(_readField(json, const ["first_charge_amount"]), "first_charge_amount", _readString, requiredField: false, nullable: true),
+      monthlyPriceId: _readFieldValue<String>(_readField(json, const ["monthly_price_id"]), "monthly_price_id", _readString, requiredField: false, nullable: true),
+      monthlyTerms: _readFieldValue<String>(_readField(json, const ["monthly_terms"]), "monthly_terms", _readString, requiredField: false, nullable: true),
+      planInterval: _required(_readFieldValue<String>(_readField(json, const ["plan_interval"]), "plan_interval", _readString, requiredField: true, nullable: false), "plan_interval"),
+      recurringTerms: _readFieldValue<String>(_readField(json, const ["recurring_terms"]), "recurring_terms", _readString, requiredField: false, nullable: true),
       trialEnd: _required(_readFieldValue<int>(_readField(json, const ["trial_end"]), "trial_end", _readInt, requiredField: true, nullable: false), "trial_end"),
       trialEndLocalDate: _required(_readFieldValue<String>(_readField(json, const ["trial_end_local_date"]), "trial_end_local_date", _readString, requiredField: true, nullable: false), "trial_end_local_date"),
       trialEndLocalDatetime: _required(_readFieldValue<String>(_readField(json, const ["trial_end_local_datetime"]), "trial_end_local_datetime", _readString, requiredField: true, nullable: false), "trial_end_local_datetime"),
@@ -328,9 +334,11 @@ class GeneratedTrialEndingReminderPreviewResponse {
 
   Map<String, dynamic> toJson() {
     return {
-      'annual_first_charge_terms': annualFirstChargeTerms,
+      'first_charge_amount': firstChargeAmount,
       'monthly_price_id': monthlyPriceId,
       'monthly_terms': monthlyTerms,
+      'plan_interval': planInterval,
+      'recurring_terms': recurringTerms,
       'trial_end': trialEnd,
       'trial_end_local_date': trialEndLocalDate,
       'trial_end_local_datetime': trialEndLocalDatetime,

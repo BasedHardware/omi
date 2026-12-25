@@ -46,14 +46,14 @@ func TestReleasePaidPacesOnlyAPaidOwnerOnce(t *testing.T) {
 	}
 
 	// Still free: nothing moves and nothing is recorded, so the free allowance is not spent.
-	if got, err := s.ReleasePaid(t.Context(), "owner", "paid-release:checkout", false); err != nil || got != (PaidRelease{State: "unpaid"}) {
+	if got, err := s.ReleasePaid(t.Context(), "owner", "paid-release:checkout", nil, false); err != nil || got != (PaidRelease{State: "unpaid"}) {
 		t.Fatalf("free owner = %+v %v", got, err)
 	}
 	if parked("owner") != 3 || receipts() != 0 {
 		t.Fatalf("free owner released %d or recorded %d", 3-parked("owner"), receipts())
 	}
 	// An owner workerd has never seen is unpaid too.
-	if got, err := s.ReleasePaid(t.Context(), "stranger", "paid-release:checkout", false); err != nil || got.State != "unpaid" {
+	if got, err := s.ReleasePaid(t.Context(), "stranger", "paid-release:checkout", nil, false); err != nil || got.State != "unpaid" {
 		t.Fatalf("stranger = %+v %v", got, err)
 	}
 
@@ -65,14 +65,14 @@ func TestReleasePaidPacesOnlyAPaidOwnerOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A dry run answers what the release would do and writes nothing.
-	dry, err := s.ReleasePaid(t.Context(), "owner", "paid-release:backfill:owner", true)
+	dry, err := s.ReleasePaid(t.Context(), "owner", "paid-release:backfill:owner", nil, true)
 	if err != nil || dry != (PaidRelease{State: "processing", Chunks: 3, Seconds: 120}) {
 		t.Fatalf("dry run = %+v %v", dry, err)
 	}
 	if parked("owner") != 3 || receipts() != 0 {
 		t.Fatalf("dry run released %d or recorded %d", 3-parked("owner"), receipts())
 	}
-	got, err := s.ReleasePaid(t.Context(), "owner", "paid-release:checkout", false)
+	got, err := s.ReleasePaid(t.Context(), "owner", "paid-release:checkout", nil, false)
 	if err != nil || got != (PaidRelease{State: "processing", Chunks: 3, Seconds: 120}) {
 		t.Fatalf("paid release = %+v %v", got, err)
 	}
@@ -108,10 +108,10 @@ func TestReleasePaidPacesOnlyAPaidOwnerOnce(t *testing.T) {
 	}
 
 	// A retried call returns its first state and releases nothing; a later webhook finds nothing held.
-	if got, err := s.ReleasePaid(t.Context(), "owner", "paid-release:checkout", false); err != nil || got != (PaidRelease{State: "processing"}) {
+	if got, err := s.ReleasePaid(t.Context(), "owner", "paid-release:checkout", nil, false); err != nil || got != (PaidRelease{State: "processing"}) {
 		t.Fatalf("retry = %+v %v", got, err)
 	}
-	if got, err := s.ReleasePaid(t.Context(), "owner", "paid-release:subscription", false); err != nil || got != (PaidRelease{State: "none"}) {
+	if got, err := s.ReleasePaid(t.Context(), "owner", "paid-release:subscription", nil, false); err != nil || got != (PaidRelease{State: "none"}) {
 		t.Fatalf("second webhook = %+v %v", got, err)
 	}
 	if receipts() != 2 {

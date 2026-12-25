@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-android-before.png",
+      "platform": "mobile-android",
+      "description": "Play build 1917, Russian at 360 dp",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-android-after.png",
+      "platform": "mobile-android",
+      "description": "Updated sign-in screen, Russian at 360 dp",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-android-german-large.png",
+      "platform": "mobile-android",
+      "description": "German at 320 dp with 200% text",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}

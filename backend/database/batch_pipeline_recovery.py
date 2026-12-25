@@ -5,7 +5,13 @@ from utils.observability.queue_flow_transaction import track_queue_transaction
 from database import batch_pipeline_queue_flow as flow
 from google.cloud import firestore
 from database.batch_account_authority_schema import account_recording_policy_denies
-from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason, assert_batch_write_allowed
+from database.batch_pipeline_policy import unit_privacy_ids
+from database.batch_pipeline_privacy import (
+    STRUCTURAL_REASONS,
+    BatchPrivacyBlocked,
+    BatchPrivacyReason,
+    assert_batch_write_allowed,
+)
 from database.batch_pipeline_shadow_hook import mirror_refresh
 from database.batch_privacy_write_authority import job_privacy_conversation_ids
 
@@ -13,6 +19,11 @@ from database.batch_privacy_write_authority import job_privacy_conversation_ids
 # merge_pending so OrderedMerge stops holding the owner's later captures behind it (no purge
 # follows every fence).
 PROVIDER_STATES = frozenset({'provider_pending', 'provider_running', 'vendor_held'})
+
+
+def awaits_link(job: dict, error: BatchPrivacyBlocked) -> bool:
+    """A vendor unit waits for a broken merge link, which may be repaired. Every other fence ends it."""
+    return job.get('state') in PROVIDER_STATES and error.reason in STRUCTURAL_REASONS
 
 
 def quarantine_fenced(client: Any, namespace: str, segment_id: str, now: float) -> bool:
@@ -34,7 +45,7 @@ def quarantine_fenced(client: Any, namespace: str, segment_id: str, now: float) 
                 client,
                 transaction,
                 job['owner_id'],
-                conversation_ids=job_privacy_conversation_ids(job),
+                conversation_ids=unit_privacy_ids(job),
                 expected_generation=job.get('privacy_generation'),
             )
             # A revoked journal generation leaves the account privacy row unchanged.
@@ -42,7 +53,9 @@ def quarantine_fenced(client: Any, namespace: str, segment_id: str, now: float) 
                 from database.pendant_journal_intake import check_journal_generation
 
                 check_journal_generation(client, transaction, job['owner_id'], job['journal_generation'])
-        except BatchPrivacyBlocked:
+        except BatchPrivacyBlocked as error:
+            if awaits_link(job, error):
+                return False
             # privacy_blocked is terminal (nothing resurrects a fenced unit), so every fenced
             # unit leaves the owner's merge, as provider fences, owner cancel and purge do.
             # A GPU unit that kept merge_pending stayed the owner's head forever: OrderedMerge

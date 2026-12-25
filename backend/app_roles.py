@@ -87,6 +87,7 @@ from routers import (
     memories,
     api_key_management,
     mcp,
+    voice_inbox,
     mcp_sse,
     oauth,
     auth,
@@ -267,9 +268,6 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(oauth),
     Mount(auth),
     Mount(payment),
-    Mount(
-        payment, attr='worker_router', roles=API_WORKERS
-    ),  # Cloud Tasks /v2/internal/payments/trial-ending-reminder/run
     Mount(retention_offer),
     Mount(new_owner_offer),
     Mount(new_owner_offer, attr='sweep_router', roles=API_WORKERS),  # Scheduler: new-owner last call
@@ -284,6 +282,7 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(storefront),
     Mount(api_key_management, attr='mcp_router'),
     Mount(mcp),
+    Mount(voice_inbox),
     Mount(mcp_sse),
     Mount(api_key_management, attr='developer_router'),
     Mount(developer),

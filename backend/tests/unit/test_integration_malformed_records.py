@@ -13,6 +13,9 @@ import sys
 import types
 from unittest.mock import MagicMock, patch
 
+from database import conversation_markers
+from utils.action_item_visibility import visible_action_items
+
 os.environ.setdefault('OPENAI_API_KEY', 'sk-test-not-real')
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
 
@@ -132,6 +135,7 @@ finally:
 
 
 def _setup_gates():
+    integ.visible_action_items = visible_action_items
     integ.apps_db.get_app_by_id_db = MagicMock(return_value={'id': 'app-1', 'name': 'test'})
     integ.redis_db.get_enabled_apps = MagicMock(return_value=['app-1'])
 
@@ -344,3 +348,27 @@ def test_resolve_geolocation_none_passthrough():
 
     assert result is None
     geo.assert_not_called()
+
+
+def test_get_tasks_hides_marked_conversations_before_truncating_locked_descriptions():
+    _setup_gates()
+    tasks = [
+        {
+            'id': 'attached',
+            'description': 'hidden',
+            'completed': False,
+            'conversation_id': 'removed',
+            'is_locked': True,
+        },
+        {'id': 'own', 'description': 'visible', 'completed': False},
+    ]
+    integ.action_items_db.get_action_items = MagicMock(return_value=tasks)
+    with (
+        patch.object(integ, 'verify_api_key', return_value=True),
+        patch.object(integ, 'apps_utils') as access,
+        patch.object(conversation_markers, 'deleted_ids', return_value={'removed'}) as markers,
+    ):
+        access.app_can_read_tasks.return_value = True
+        result = _call_tasks()
+    assert [task['id'] for task in result['tasks']] == ['own']
+    markers.assert_called_once_with('test-uid', ['removed'], budget=None)

@@ -144,7 +144,11 @@ func (f *recordFixture) recording() map[string]any {
 
 func (f *recordFixture) transcript() []string {
 	f.t.Helper()
-	stored := f.recording()
+	return f.texts(f.recording())
+}
+
+func (f *recordFixture) texts(stored map[string]any) []string {
+	f.t.Helper()
 	raw, err := json.Marshal(map[string]any{"base64": stored["transcript_segments"]})
 	if err != nil {
 		f.t.Fatal(err)

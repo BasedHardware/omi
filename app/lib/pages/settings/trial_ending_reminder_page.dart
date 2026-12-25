@@ -1,6 +1,6 @@
 import 'dart:async';
 
-// This page presents the live terms for an annual trial ending soon.
+// This page presents the live terms for a trial ending soon.
 // Every plan action is bound to the exact trial end returned by the preview.
 import 'package:flutter/material.dart';
 
@@ -25,7 +25,9 @@ class TrialEndingReminderPreview {
     required this.trialEnd,
     required this.trialEndLocalDateTime,
     required this.trialEndLocalDate,
-    required this.annualFirstChargeTerms,
+    required this.planInterval,
+    required this.firstChargeAmount,
+    required this.recurringTerms,
     required this.monthlyTerms,
     required this.monthlyPriceId,
   });
@@ -33,16 +35,20 @@ class TrialEndingReminderPreview {
   final int trialEnd;
   final String trialEndLocalDateTime;
   final String trialEndLocalDate;
-  final String annualFirstChargeTerms;
-  final String monthlyTerms;
-  final String monthlyPriceId;
+  final String planInterval;
+  final String? firstChargeAmount;
+  final String? recurringTerms;
+  final String? monthlyTerms;
+  final String? monthlyPriceId;
 
   static TrialEndingReminderPreview fromResponse(wire.GeneratedTrialEndingReminderPreviewResponse response) {
     return TrialEndingReminderPreview(
       trialEnd: response.trialEnd,
       trialEndLocalDateTime: response.trialEndLocalDatetime,
       trialEndLocalDate: response.trialEndLocalDate,
-      annualFirstChargeTerms: response.annualFirstChargeTerms,
+      planInterval: response.planInterval,
+      firstChargeAmount: response.firstChargeAmount,
+      recurringTerms: response.recurringTerms,
       monthlyTerms: response.monthlyTerms,
       monthlyPriceId: response.monthlyPriceId,
     );
@@ -96,11 +102,11 @@ class _TrialEndingReminderPageState extends State<TrialEndingReminderPage> {
 
   Future<void> _switchToMonthly() async {
     final preview = _preview;
-    if (preview == null) return;
+    if (preview == null || preview.planInterval != 'year' || preview.monthlyPriceId == null) return;
     setState(() => _state = TrialReminderScreenState.switching);
     try {
       final result = await payment_api.upgradeSubscription(
-        priceId: preview.monthlyPriceId,
+        priceId: preview.monthlyPriceId!,
         expectedTrialEnd: preview.trialEnd,
       );
       if (!mounted) return;
@@ -213,6 +219,7 @@ class TrialEndingReminderScreen extends StatelessWidget {
     }
 
     final facts = preview!;
+    final annualTrial = facts.planInterval == 'year';
     final busy = state == TrialReminderScreenState.switching || state == TrialReminderScreenState.cancelling;
     final finished = state == TrialReminderScreenState.switched || state == TrialReminderScreenState.cancelled;
     final failed = state == TrialReminderScreenState.failed;
@@ -229,15 +236,31 @@ class TrialEndingReminderScreen extends StatelessWidget {
           style: OmiType.headline.copyWith(color: OmiColors.textPrimary),
         ),
         const SizedBox(height: OmiSpacing.lg),
-        _TermsCard(
-          title: l10n.trialReminderAnnualLabel,
-          detail: l10n.trialReminderAnnualTerms(facts.annualFirstChargeTerms, facts.trialEndLocalDate),
-        ),
-        const SizedBox(height: OmiSpacing.md),
-        _TermsCard(
-          title: l10n.billingMonthly,
-          detail: l10n.trialReminderMonthlyTerms(facts.monthlyTerms, facts.trialEndLocalDate),
-        ),
+        if (annualTrial) ...[
+          _TermsCard(
+            title: l10n.trialReminderAnnualLabel,
+            detail: facts.firstChargeAmount != null && facts.recurringTerms != null
+                ? l10n.trialReminderAnnualTerms(
+                    facts.firstChargeAmount!, facts.trialEndLocalDate, facts.recurringTerms!)
+                : l10n.trialReminderAnnualTermsUnavailable,
+          ),
+          if (facts.monthlyTerms != null) ...[
+            const SizedBox(height: OmiSpacing.md),
+            _TermsCard(
+              title: l10n.billingMonthly,
+              detail: l10n.trialReminderMonthlyRecurringTerms(facts.trialEndLocalDate, facts.monthlyTerms!),
+            ),
+          ],
+        ] else
+          _TermsCard(
+            title: l10n.billingMonthly,
+            detail: facts.firstChargeAmount != null && facts.recurringTerms != null
+                ? l10n.trialReminderMonthlyTerms(
+                    facts.firstChargeAmount!, facts.trialEndLocalDate, facts.recurringTerms!)
+                : facts.recurringTerms != null
+                    ? l10n.trialReminderMonthlyRecurringTerms(facts.trialEndLocalDate, facts.recurringTerms!)
+                    : l10n.trialReminderMonthlyTermsUnavailable,
+          ),
         const SizedBox(height: OmiSpacing.md),
         Container(
           padding: const EdgeInsets.all(OmiSpacing.md),
@@ -273,15 +296,17 @@ class TrialEndingReminderScreen extends StatelessWidget {
         ],
         if (!finished) ...[
           const SizedBox(height: OmiSpacing.lg),
-          OmiButton(
-            label: l10n.monthlySwitchTitle,
-            onPressed: busy ? null : onSwitchToMonthly,
-            isLoading: state == TrialReminderScreenState.switching,
-            expand: true,
-          ),
-          const SizedBox(height: OmiSpacing.sm),
+          if (annualTrial) ...[
+            OmiButton(
+              label: l10n.monthlySwitchTitle,
+              onPressed: busy ? null : onSwitchToMonthly,
+              isLoading: state == TrialReminderScreenState.switching,
+              expand: true,
+            ),
+            const SizedBox(height: OmiSpacing.sm),
+          ],
           OmiButton.secondary(
-            label: l10n.cancel,
+            label: l10n.trialReminderCancelTrial,
             onPressed: busy ? null : onCancel,
             isLoading: state == TrialReminderScreenState.cancelling,
             expand: true,

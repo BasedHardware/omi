@@ -69,7 +69,7 @@ def test_prefer_close_prod_setting_and_rollback(chart, release, namespace, value
     off = _render(chart, release, namespace, values, extra, f'{key}=')
     on = _render(chart, release, namespace, values, extra, f'{key}=PreferClose')
 
-    assert prod == (off if chart.endswith(('/listend', '/pushd')) else on)
+    assert prod == (off if chart.endswith(('/pusher', '/listend', '/pushd')) else on)
 
     services = [doc for doc in off if doc['kind'] == 'Service']
     assert len(services) == 1

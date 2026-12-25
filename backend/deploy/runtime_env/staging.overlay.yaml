@@ -120,8 +120,6 @@ cloud_run:
     SUPERWALL_FIRST_REPORT_HANDLER_URL: '{run_url:backend-integration}/v2/internal/superwall/first-report'
     # Limitless import chunk tasks: staging's own backend-integration twin (queue name maps through queue_map).
     IMPORT_JOBS_HANDLER_URL: '{run_url:backend-integration}/v2/internal/imports/limitless/run'
-    TRIAL_ENDING_REMINDER_HANDLER_URL: '{run_url:backend-integration}/v2/internal/payments/trial-ending-reminder/run'
-    TRIAL_ENDING_REMINDER_TASKS_OIDC_AUDIENCE: '{run_url:backend-integration}/v2/internal/payments/trial-ending-reminder/run'
     FIREBASE_SIGNER_SERVICE_ACCOUNT: staging-runtime@based-hardware-dev.iam.gserviceaccount.com
     # Vendor spend caps (staging uses dev's test keys).
     SONIOX_MONTHLY_CEILING_USD: '50'
@@ -158,7 +156,6 @@ cloud_run:
     conversation-erasure: staging-conversation-erasure
     superwall-first-report: staging-superwall-first-report
     import-jobs: staging-import-jobs
-    trial-ending-reminders: staging-trial-ending-reminders
   # Secret bindings: prod env name -> staging Secret Manager secret (created by bootstrap_iam.sh).
   # Any prod secret binding not listed here is dropped in staging and reported by the
   # staging-mirrors-prod check as an allowlisted `secret_dropped` difference.

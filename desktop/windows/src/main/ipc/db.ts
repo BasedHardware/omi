@@ -6,7 +6,7 @@ import { isNewLocalDay } from '../usage/usageDay'
 import { buildRewindFtsMatch } from '../rewind/rewindSearchQuery'
 import { addColumnIfMissing as ensureColumn, runMigrations } from './dbMigrations'
 import { applyRewindEmbeddingSchema } from './rewindEmbeddingSchema'
-import { LOCAL_CONVERSATION_SCHEMA } from './localConversationSchema'
+import { LOCAL_CONVERSATION_SCHEMA, PRUNE_SYNCED_RECORDING } from './localConversationSchema'
 import {
   clearCorruptionFlags,
   isCorruptionError,
@@ -926,6 +926,17 @@ export function listLocalConversations(): LocalConversation[] {
     ).all() as LocalConversationRow[]
     return rows.map(mapLocalConversation)
   })
+}
+
+export function pruneSyncedRecording(
+  id: string,
+  cloudId: string,
+  endedAt: number,
+  transcript: string
+): boolean {
+  return (
+    cachedStmt(get(), PRUNE_SYNCED_RECORDING).run(id, cloudId, endedAt, transcript).changes === 1
+  )
 }
 
 export async function deleteLocalConversation(id: string): Promise<void> {

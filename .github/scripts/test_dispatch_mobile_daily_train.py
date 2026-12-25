@@ -93,6 +93,28 @@ class DispatchTests(unittest.TestCase):
         with self.assertRaises(dispatcher.DispatchError):
             dispatcher.build_payload("app", mode="ios-cycle", dry_run=False, platform="android")
 
+    def test_pending_release_hold_only_reaches_ios_release_runs(self):
+        with patch.dict(os.environ, {"IOS_PENDING_RELEASE_HOLD": "1.0.621/1926"}):
+            for mode in ("train", "ios-cycle"):
+                variables = dispatcher.build_payload("app", mode=mode, dry_run=False)["environment"]["variables"]
+                self.assertEqual(variables["IOS_PENDING_RELEASE_HOLD"], "1.0.621/1926")
+            for options in ({"mode": "promote-beta"}, {"platform": "android", "pin_android": "1.0.621/1927"}):
+                variables = dispatcher.build_payload("app", dry_run=False, **options)["environment"]["variables"]
+                self.assertNotIn("IOS_PENDING_RELEASE_HOLD", variables)
+
+    def test_submit_during_phase_travels_only_with_an_exact_scoped_ios_pin(self):
+        pair, pin = "1.0.621/1926>1.0.622", "1.0.622/1942"
+        with patch.dict(os.environ, {"IOS_SUBMIT_DURING_PHASE": pair}):
+            variables = dispatcher.build_payload("app", dry_run=False, platform="ios", pin_ios=pin)["environment"]["variables"]
+            self.assertEqual(variables["IOS_SUBMIT_DURING_PHASE"], pair)
+            for options in (
+                {}, {"pin_ios": pin}, {"mode": "ios-cycle"}, {"mode": "promote-beta"},
+                {"platform": "android", "pin_android": "1.0.622/1943"}, {"platform": "ios", "dry_run": True},
+            ):
+                with self.subTest(options=options):
+                    variables = dispatcher.build_payload("app", **{"dry_run": False, **options})["environment"]["variables"]
+                    self.assertNotIn("IOS_SUBMIT_DURING_PHASE", variables)
+
     def test_urgent_requires_exact_ios_scope_and_declaration(self):
         with patch.dict(os.environ, {"TRAIN_IOS_URGENT": "production-incident"}):
             for scope, pin in [("", ""), ("both", "1.0.611/1700"), ("ios", "none")]:

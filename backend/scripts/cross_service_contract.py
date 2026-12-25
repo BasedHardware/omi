@@ -196,18 +196,6 @@ TASK_EDGES: tuple[TaskEdge, ...] = (
         empty_target_ok=True,  # unset handler = falls back to in-process background task
         deadline_seconds=1500,
     ),
-    TaskEdge(
-        id='trial-ending-reminder',
-        route='/v2/internal/payments/trial-ending-reminder/run',
-        dispatch_when={'TRIAL_ENDING_REMINDER_ENABLED': 'true'},
-        target_env='TRIAL_ENDING_REMINDER_HANDLER_URL',
-        handler_requires={'TRIAL_ENDING_REMINDER_ENABLED': 'true'},
-        dispatch_audience_env='TRIAL_ENDING_REMINDER_TASKS_OIDC_AUDIENCE',
-        verify_audience_env='TRIAL_ENDING_REMINDER_TASKS_OIDC_AUDIENCE',
-        verify_audience_fallback_env='TRIAL_ENDING_REMINDER_HANDLER_URL',
-        audience_fallback=True,
-        deadline_seconds=300,
-    ),
 )
 
 # Flags whose effective value must agree on every listed deployment that exists in the environment. Use for

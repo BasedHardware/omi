@@ -20,18 +20,18 @@ from scripts.diff_prod_adapter import (
 
 BACKEND = Path(__file__).resolve().parents[2]
 MONITORING = BACKEND / 'charts/monitoring'
-RULES = MONITORING / 'batch-cost/auto-floor-recording-rules.yaml'
+STACK_VALUES = MONITORING / 'kube-prometheus-stack/prod_omi_monitoring_values.yaml'
 DEMAND = 'omi:batch_gpu_demand_replicas:5m'
 FLOOR = 'omi:batch_gpu_auto_floor_replicas'
 WEEK = 7 * 288  # five-minute samples
 
 
-def _document():
-    return yaml.safe_load(RULES.read_text())
+def _values():
+    return yaml.safe_load(STACK_VALUES.read_text())
 
 
 def _expressions():
-    (group,) = _document()['spec']['groups']
+    (group,) = _values()['additionalPrometheusRulesMap']['omi-batch-gpu-auto-floor']['groups']
     return {rule['record']: rule['expr'] for rule in group['rules']}
 
 
@@ -61,11 +61,13 @@ def _is(expr, at, value, labels=''):
 
 
 def test_prometheus_operator_selects_a_record_only_group():
-    document = _document()
-    assert document['kind'] == 'PrometheusRule'
-    assert document['metadata']['namespace'] == 'prod-omi-monitoring'
-    assert document['metadata']['labels'] == {'release': 'prod-omi-kube-prometheus-stack'}
-    (group,) = document['spec']['groups']
+    values = _values()
+    # The chart labels the rendered PrometheusRule with its release, which its default
+    # ruleSelector matches. An override of the selector could drop the group silently.
+    assert not {key for key in values['prometheus']['prometheusSpec'] if key.startswith('rule')}
+    rule_file = values['additionalPrometheusRulesMap']['omi-batch-gpu-auto-floor']
+    assert set(rule_file) == {'groups'}
+    (group,) = rule_file['groups']
     # The 288-sample warm-up is 24 h only at this interval.
     assert group['interval'] == '5m'
     assert all(set(rule) == {'record', 'expr'} for rule in group['rules'])

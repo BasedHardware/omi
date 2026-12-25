@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -24,8 +25,9 @@ import 'package:omi/services/notifications/important_conversation_notification_h
 import 'package:omi/services/notifications/merge_notification_handler.dart';
 import 'package:omi/services/notifications/notification_interface.dart';
 import 'package:omi/services/voice_playback/omi_voice_playback_service.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/analytics/intercom.dart';
-import 'package:omi/utils/analytics/product_telemetry.dart';
+import 'package:omi/utils/analytics/onboarding_notification_request.dart';
 import 'package:omi/utils/debugging/crashlytics_manager.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/notification_channel_strings.dart';
@@ -145,7 +147,10 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
         Logger.warning('Local notifications deferred: initialization declined');
         return;
       }
-      if (await _awesomeNotifications.getGlobalBadgeCounter() > 0) await _awesomeNotifications.resetGlobalBadge();
+      // The iOS badge getter blocks the main thread. Clear asynchronously on the first usable screen.
+      if (defaultTargetPlatform != TargetPlatform.iOS && await _awesomeNotifications.getGlobalBadgeCounter() > 0) {
+        await _awesomeNotifications.resetGlobalBadge();
+      }
       final listener = _actionListener;
       if (listener != null) await _awesomeNotifications.setListeners(onActionReceivedMethod: listener);
       _localReady = true;
@@ -201,8 +206,22 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
     }
   }
 
+  OnboardingNotificationObserver? _captureNotificationObserver() {
+    try {
+      if (!AnalyticsManager.trackingEnabled) return null;
+      final session = AuthService.instance.cachedAccountSession;
+      if (session == null) return null;
+      return OnboardingNotificationObserver.begin(
+        enabled: () => AnalyticsManager.trackingEnabled && AuthService.instance.isSessionSnapshotCurrent(session),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
   @override
-  Future<bool> requestNotificationPermissions() async {
+  Future<bool> requestNotificationPermissions({bool onboarding = false}) async {
+    final observer = onboarding ? _captureNotificationObserver() : null;
     if (!_localReady) {
       // A first-launch ask can arrive before startup finished local setup; finish it rather than
       // report "not allowed" for a prompt that was never shown. A missing Android core only
@@ -218,7 +237,8 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
     final owner = AuthService.instance.captureSessionSnapshot();
     bool isAllowed = await _awesomeNotifications.isNotificationAllowed();
     if (!isAllowed) {
-      isAllowed = await _awesomeNotifications.requestPermissionToSendNotifications();
+      Future<bool> request() => _awesomeNotifications.requestPermissionToSendNotifications();
+      isAllowed = await (observer?.observe(request) ?? request());
     }
     if (isAllowed && owner != null && AuthService.instance.isSessionSnapshotCurrent(owner)) {
       unawaited(register());

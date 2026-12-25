@@ -247,6 +247,26 @@ def test_reminder_cancel_binds_to_the_live_trial_and_preserves_trial_access(canc
     assert cancellation.retrieve.return_value['trial_end'] == TRIAL_END
 
 
+def test_reminder_cancel_accepts_a_monthly_trial(cancellation):
+    monthly_trial = _sub(
+        coupon=None,
+        items={'data': [{'price': {'id': 'price_pro_year', 'recurring': {'interval': 'month'}}}]},
+    )
+    cancellation.retrieve.return_value = monthly_trial
+    cancellation.modify.return_value = {
+        **monthly_trial,
+        'cancel_at': TRIAL_END,
+        'cancel_at_period_end': True,
+    }
+
+    response = cancellation.client.request(
+        'DELETE', '/v1/payments/subscription', json={'expected_trial_end': TRIAL_END}
+    )
+
+    assert response.status_code == 200, response.text
+    cancellation.modify.assert_called_once_with('sub_year', cancel_at_period_end=True)
+
+
 @pytest.mark.parametrize(
     'expected_trial_end, metadata',
     [(TRIAL_END + 1, {'uid': 'uid_1'}), (TRIAL_END, {'uid': 'someone-else'})],

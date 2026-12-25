@@ -155,7 +155,7 @@ def _default_sync_delivery(
 async def _default_async_delivery(user_id: str, title: str, body: str, data: Optional[dict[str, Any]]) -> Optional[int]:
     from utils.notifications import send_notification_async
 
-    return await send_notification_async(user_id, title, body, data, raise_delivery_errors=True)
+    return await send_notification_async(user_id, title, body, data)
 
 
 class NotificationDispatcher:

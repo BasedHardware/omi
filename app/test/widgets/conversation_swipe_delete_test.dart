@@ -12,6 +12,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/pages/conversations/conversation_actions.dart';
 import 'package:omi/pages/conversations/widgets/conversation_list_item.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
@@ -20,7 +21,10 @@ void main() {
   late ConversationProvider provider;
 
   setUp(() async {
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({
+      'conversationDeleteCascadeMigrated': true,
+      'showConversationDeleteConfirmation': false,
+    });
     await SharedPreferencesUtil.init();
     provider = ConversationProvider(
       conversationListFetcher: () async => (items: <ServerConversation>[], ok: true),
@@ -29,9 +33,9 @@ void main() {
   });
   tearDown(() => provider.dispose());
 
-  Future<void> pumpRow(WidgetTester tester) async {
+  Future<void> pumpRow(WidgetTester tester, {String id = 'a'}) async {
     final conversation = ServerConversation(
-      id: 'a',
+      id: id,
       createdAt: DateTime(2026, 9, 20, 10),
       structured: Structured('Design review', 'Overview', emoji: '🧠'),
       status: ConversationStatus.completed,
@@ -118,18 +122,53 @@ void main() {
     await tester.tap(button);
     await tester.pumpAndSettle();
     expect(deleteItem, findsOneWidget);
-    expect(find.text('This also deletes its memories, tasks, and audio files.'), findsOneWidget);
+    expect(
+        find.text('This also deletes its memories, tasks, and audio files. '
+            'Cloud copies are deleted from your account and all synced devices. '
+            'Deletion is permanent once Undo expires.'),
+        findsOneWidget);
     expect(find.text("Don't ask me again"), findsOneWidget);
     final item = tester.getRect(find.byKey(const ValueKey('omi_confirm_menu_confirm')));
     final anchor = tester.getRect(button);
     expect(item.top, greaterThan(anchor.bottom), reason: 'the menu opens below the button');
     expect(item.right, moreOrLessEquals(anchor.right), reason: 'and lines up with its trailing edge');
 
+    await tester.tap(find.text("Don't ask me again"));
+    await tester.pump();
     await tester.tapAt(const Offset(10, 400));
     await tester.pumpAndSettle();
     expect(deleteItem, findsNothing);
     expect(tester.getRect(card), rest);
     expect(provider.conversations, hasLength(1));
+    expect(SharedPreferencesUtil().showCloudConversationDeleteConfirmation, isTrue);
+  });
+
+  testWidgets('a phone-only conversation does not claim to delete a cloud copy', (tester) async {
+    SharedPreferencesUtil().showConversationDeleteConfirmation = true;
+    await pumpRow(tester, id: 'ondevice-a');
+    await swipe(tester, -340);
+    expect(find.text('This also deletes its memories, tasks, and audio files.'), findsOneWidget);
+    expect(find.textContaining('Cloud copies'), findsNothing);
+    await tester.tapAt(const Offset(10, 400));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('a mixed selection always warns even after a cloud opt-out', (tester) async {
+    SharedPreferencesUtil().showCloudConversationDeleteConfirmation = false;
+    await pumpRow(tester);
+    provider.conversations.add(ServerConversation(
+        id: 'ondevice-b', createdAt: DateTime(2026, 9, 20, 11), structured: Structured('Second', '')));
+    provider.selectedConversationIds.addAll(['a', 'ondevice-b']);
+    final delete = confirmAndDeleteSelectedConversations(tester.element(card));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete 2 Conversations?'), findsOneWidget);
+    expect(find.textContaining('This also deletes their memories, tasks, and audio files.'), findsOneWidget);
+    expect(find.textContaining('Cloud copies are deleted from your account and all synced devices.'), findsOneWidget);
+    expect(find.text("Don't ask me again"), findsNothing);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    await delete;
+    expect(provider.conversations, hasLength(2));
   });
 
   testWidgets('a long swipe asks straight away; Delete Conversation deletes with Undo', (tester) async {
@@ -156,7 +195,7 @@ void main() {
     expect(find.byIcon(Icons.check_rounded), findsOneWidget);
     await tester.tap(deleteItem);
     await tester.pumpAndSettle();
-    expect(SharedPreferencesUtil().showConversationDeleteConfirmation, isFalse);
+    expect(SharedPreferencesUtil().showCloudConversationDeleteConfirmation, isFalse);
     await tester.tap(find.text('Undo'));
     await tester.pumpAndSettle();
 

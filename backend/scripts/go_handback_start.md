@@ -2,7 +2,8 @@
 
 Use the trusted production Sync runtime and authorization described in
 [Continue a parked handback](go_handback_continue.md). Keep the external ramp
-locked by `lead` at explicit zero, revision 92. Only the incident operator
+locked by `lead`. Any percent works. Use the ramp revision read live from
+`rollout_cohorts/_ramp`; the request carries it and the script refuses a mismatch. Only the incident operator
 may select a canary. Keep the protected Step 0 owner and all other traffic
 out of scope. Disable retries. No job, HTTP route or additional credential
 is needed.
@@ -18,7 +19,7 @@ Send each frame as one JSON line with a final LF, at most 32 KiB, over an anonym
 Keep all input in memory. Disable tracing, shell interpolation, payload
 logs, temporary files and subprocess stderr collection.
 
-- The top level is `[92, uid, epoch, proof, page]`.
+- The top level is `[revision, uid, epoch, proof, page]`, where `revision` is the live ramp revision.
 - `proof` contains `owner_key=privacy_owner_key(uid)`, `epoch`, `at` (ISO
   timestamp with offset from the SQL transaction), `stage="needs_park"`,
   `sql_clear=true`, `refused=false`, `erased=false` and `sealed_through`

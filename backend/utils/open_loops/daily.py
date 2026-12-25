@@ -135,11 +135,11 @@ def eligible_day_rows(uid: str, rows: Sequence[Mapping[str, Any]]) -> List[Mappi
     """The day's conversation rows the pass may read.
 
     Merge donors (``sync_merged_into`` — their content lives in the merge
-    target), locked and discarded rows, and content excluded from derived
+    target), locked, discarded and quietly repaired rows, and content excluded from derived
     consumers (the recap's own eligibility rule) never contribute loops.
     """
     rows = [row for row in rows if not row.get('sync_merged_into')]
-    rows = [row for row in rows if not row.get('is_locked') and not row.get('discarded')]
+    rows = [row for row in rows if not any(row.get(k) for k in ('is_locked', 'discarded', 'v3_quiet_repair'))]
     return list(eligible_conversations(uid, rows))
 
 

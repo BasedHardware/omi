@@ -38,6 +38,14 @@ def test_pool_is_centroid_retry_idempotent_and_undo_restores_other_voice_evidenc
     assert retract_profile(person, ['other'], ['s']) == ({}, [])
 
 
+def test_pool_drops_the_model_name_when_an_older_print_has_none():
+    tagged = lambda conversation: {**profile(conversation, [1, 0]), 'speaker_embedding_model_version': 'm'}
+    person, _ = pool_profile({}, tagged('a'))
+    assert pool_profile(person, tagged('b'))[0]['speaker_embedding_model_version'] == 'm'
+    untagged = {**person, 'speaker_embedding_model_version': None}
+    assert pool_profile(untagged, tagged('b'))[0]['speaker_embedding_model_version'] is None
+
+
 def test_pool_bounded_and_evicted_sample_only_is_retired():
     person = {}
     for i in range(MAX_CONTRIBUTIONS + 1):

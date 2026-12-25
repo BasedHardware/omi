@@ -1,0 +1,14 @@
+id: battery/depleted-boot-button-held
+summary: Holding the button on a depleted cell wakes once more on release, then stays off instead of cycling while held.
+initial: {battery_mv: 2950}
+timeline:
+- {t: 2000, hold: 4000}
+end: 12000
+expect:
+  boot_count: 3
+  final: "off"
+  boots:
+    - {exit: poweroff, log: ["Critical battery at startup"]}
+    - {exit: poweroff, log: ["Critical battery at startup"], not_log: ["Device initialized successfully"]}
+    - {exit: poweroff, log: ["Critical battery at startup"], not_log: ["Device initialized successfully"]}
+  invariants: [poweroff-waits-release, no-watchdog, no-stuck-safe]

@@ -29,6 +29,7 @@ import types
 from unittest.mock import MagicMock
 
 import pytest
+import yaml
 
 from testing.import_isolation import restore_sys_modules_snapshot
 from testing.protobuf_collection_guard import (  # noqa: F401
@@ -38,8 +39,35 @@ from testing.protobuf_collection_guard import (  # noqa: F401
 
 snapshot_guarded_protobuf_modules(origin="tests/unit/conftest.py")
 
+
+def _use_libyaml_for_safe_loads():
+    """Parse ``yaml.safe_load``/``safe_load_all`` with libyaml when PyYAML was built with it.
+
+    Pure-Python tokenization of ``deploy/runtime_env.yaml`` alone costs about a third of the
+    1.0 s per-test CPU limit. ``CSafeLoader`` shares SafeLoader's resolver and constructor and
+    raises the same ``yaml.YAMLError`` subclasses; only message wording and end-of-file marks differ.
+    """
+
+    def loader():
+        # Read per call: a test that clears ``__with_libyaml__`` still gets the Python parser.
+        return yaml.CSafeLoader if yaml.__with_libyaml__ else yaml.SafeLoader
+
+    yaml.safe_load = lambda stream: yaml.load(stream, Loader=loader())
+    yaml.safe_load_all = lambda stream: yaml.load_all(stream, Loader=loader())
+
+
+_use_libyaml_for_safe_loads()
+
 # Capture the pure resolver boundary before legacy suites replace package objects.
 import config.rollout_cohorts as _rollout_cohorts
+
+
+@pytest.fixture
+def no_regional_merge_routes(monkeypatch):
+    """Non-audio merge scenarios have no regional uploads. Keep the route lookup offline."""
+    from database import raw_live_routes
+
+    monkeypatch.setattr(raw_live_routes, 'committed_and_pending_routes', lambda uid, cid, *, limit, timeout: [])
 
 
 @pytest.fixture(scope='session', autouse=True)
@@ -55,6 +83,8 @@ def legacy_offline_spend_policy():
 # Legacy suites exercise the shipped episode/capture shape. V3 contracts opt
 # in explicitly and verify the per-owner stage/kill-switch matrix.
 os.environ.setdefault('CONVERSATIONS_V3', 'off')
+# Scheduled Dream passes run without the evidence-reuse shadow; test_dream_reuse opts in explicitly.
+os.environ.setdefault('DREAM_EVIDENCE_REUSE_MODE', 'off')
 
 from tests.unit.memory_import_isolation import (  # noqa: F401 — re-export for test modules
     AutoMockModule as _AutoMockModule,

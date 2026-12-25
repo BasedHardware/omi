@@ -23,18 +23,20 @@ from scripts.go_handback_continue import (
     production_store,
     read_control,
     require,
+    require_not_admitting,
     valid_cursor,
 )
 from utils.batch_pipeline.go_session import is_handle
 from utils.rollout.runtime_percent import configure_runtime_percent
 
-REVISION = 92
 LIMIT = 32768
 
 
-def validate(request, *, terminal=False):
-    revision, uid, epoch, proof, page = request
-    require(type(request) is list and type(revision) is int and revision == REVISION)
+def validate(request, *, terminal=False, revision=None):
+    """The ramp revision comes from the signed request and is compared with the live one in read_control."""
+    require(type(request) is list and len(request) == 5)
+    request_revision, uid, epoch, proof, page = request
+    require(type(request_revision) is int and request_revision > 0 and revision in (None, request_revision))
     check_subject(uid, epoch)
     require(proof['owner_key'] == privacy_owner_key(uid) and type(proof['epoch']) is int and proof['epoch'] == epoch)
     stage = 'check_ledger' if page else 'no_cursor'
@@ -64,9 +66,11 @@ def validate(request, *, terminal=False):
 
 def run(store, request, *, apply=False, terminal_screen=None):
     uid, epoch, screened, receipts = validate(request)
+    revision = request[0]
     ref = fence.owner_reference(store, uid)
-    control = read_control(store, REVISION)
+    control = read_control(store, revision)
     require(control['locked_by'] == 'lead')
+    require_not_admitting(store, uid, control)
     initial = fence.EnginePin('to_go', epoch)
     parked = fence.EnginePin('to_python', epoch)
     final = fence.EnginePin('python', epoch + 1)
@@ -76,7 +80,8 @@ def run(store, request, *, apply=False, terminal_screen=None):
         def get(doc):
             return doc.get(transaction=tx, timeout=2, retry=None).to_dict() or {}
 
-        require(read_control(store, REVISION, transaction=tx) == control)
+        require(read_control(store, revision, transaction=tx) == control)
+        require_not_admitting(store, uid, control)
         require(fence.read_pin(owner) == pin)
         if pin == final:
             require(fence.EXTERNAL_PIN not in owner)
@@ -123,7 +128,7 @@ def run(store, request, *, apply=False, terminal_screen=None):
         def check_seal(after_id):
             require(expected == [] and after_id == (cursor or ''))
             requested = datetime.now(timezone.utc)
-            subject, version, at, page = validate(terminal_screen(), terminal=True)
+            subject, version, at, page = validate(terminal_screen(), terminal=True, revision=revision)
             require((subject, version, page) == (uid, epoch, receipts))
             require(screened < at and requested <= at <= datetime.now(timezone.utc))
 

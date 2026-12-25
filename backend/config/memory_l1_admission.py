@@ -34,6 +34,12 @@ property, company and personal insurance) heard in one segment that is not the
 owner's is dropped at any length. It also adds the joke, self-introduction and
 insurance rules to the L1 prompt, writes learned company and product spellings
 over misheard ones, and compares "last did X N years ago" claims.
+
+``MEMORY_L1_OWNER_INFERENCE_ENABLED`` (default on; false restores the previous
+messages): when no voice carries the owner label, the L1 call judges from the
+conversation which speaker is the owner instead of treating every first-person
+statement as unattributed. Labelled, weakly labelled and imported sources are
+unchanged.
 """
 
 from __future__ import annotations
@@ -79,3 +85,11 @@ def memory_claim_dedupe_enabled() -> bool:
 def memory_biography_guard_enabled() -> bool:
     """Kill switch: owner evidence for biographical claims and the L1 fidelity rules. On unless explicitly false."""
     return default_on(MEMORY_BIOGRAPHY_GUARD_ENV)
+
+
+MEMORY_L1_OWNER_INFERENCE_ENV = 'MEMORY_L1_OWNER_INFERENCE_ENABLED'
+
+
+def memory_l1_owner_inference_enabled() -> bool:
+    """Kill switch: the extraction call judges the owner when no voice is labelled. On unless explicitly false."""
+    return default_on(MEMORY_L1_OWNER_INFERENCE_ENV)

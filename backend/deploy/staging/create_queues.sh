@@ -59,7 +59,6 @@ QUEUES=(
   "staging-conversation-erasure|20|5|5|5s|300s"
   "staging-superwall-first-report|16|10|5|5s|60s"
   "staging-import-jobs|10|5|10|5s|60s"
-  "staging-trial-ending-reminders|10|5|5|5s|300s"
 )
 
 existing="$(gcloud tasks queues list --location="$REGION" --project="$PROJECT" --format='value(name.basename())')"

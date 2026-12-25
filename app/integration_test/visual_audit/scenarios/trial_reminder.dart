@@ -9,25 +9,35 @@ const _preview = TrialEndingReminderPreview(
   trialEnd: 1798160400,
   trialEndLocalDateTime: 'Dec 24, 2026 at 5:00 PM PST',
   trialEndLocalDate: 'Dec 24, 2026',
-  annualFirstChargeTerms: 'US\$199 for the first year and US\$269.91 a year after that',
+  planInterval: 'year',
+  firstChargeAmount: 'US\$199',
+  recurringTerms: 'US\$269.91 a year',
   monthlyTerms: 'US\$29.99 a month',
   monthlyPriceId: 'price_unlimited_v2_month',
 );
+const _monthlyPreview = TrialEndingReminderPreview(
+  trialEnd: 1798160400,
+  trialEndLocalDateTime: 'Dec 24, 2026 at 5:00 PM PST',
+  trialEndLocalDate: 'Dec 24, 2026',
+  planInterval: 'month',
+  firstChargeAmount: 'US\$29.99',
+  recurringTerms: 'US\$29.99 a month',
+  monthlyTerms: 'US\$29.99 a month',
+  monthlyPriceId: null,
+);
 
-const _notificationBody =
-    'Your Omi Pro trial ends Dec 24, 2026 at 5:00 PM PST. If you keep Annual, your card will be charged '
-    'US\$199 for the first year and US\$269.91 a year after that on Dec 24, 2026.';
+const _notificationBody = 'Your Omi Pro trial ends Dec 24, 2026 at 5:00 PM PST. '
+    'You pay US\$199 on Dec 24, 2026, then US\$269.91 a year.';
 
-Widget _screen(TrialReminderScreenState state) => Scaffold(
-      backgroundColor: OmiColors.surface0,
+Widget _screen(TrialReminderScreenState state, {TrialEndingReminderPreview preview = _preview}) => Scaffold(
       appBar: AppBar(
         leading: const OmiBackButton(),
         title: const Text('Manage your trial'),
       ),
       body: TrialEndingReminderScreen(
         state: state,
-        preview: _preview,
-        failureDate: _preview.trialEndLocalDate,
+        preview: preview,
+        failureDate: preview.trialEndLocalDate,
         onRetry: () async {},
         onSwitchToMonthly: () async {},
         onCancel: () async {},
@@ -37,7 +47,7 @@ Widget _screen(TrialReminderScreenState state) => Scaffold(
 final trialReminderScenarios = <AuditScenario>[
   AuditScenario(
     id: 'trial-reminder-notification',
-    title: '48-hour trial reminder notification with the discounted first charge',
+    title: 'Three-day trial reminder notification with the discounted first charge',
     page: 'lib/pages/settings/trial_ending_reminder_page.dart',
     state: 'FCM notification copy with the actual first annual charge, local date and trial end time',
     run: (audit) async {
@@ -71,10 +81,21 @@ final trialReminderScenarios = <AuditScenario>[
     id: 'trial-reminder-ready',
     title: 'Annual and monthly terms with the trial end date',
     page: 'lib/pages/settings/trial_ending_reminder_page.dart',
-    state: 'Eligible annual trial, discounted first charge, verified monthly amount, switch and cancel actions',
+    state:
+        'Eligible annual trial, exact first and recurring amounts, verified monthly amount, switch and cancel actions',
     run: (audit) async {
       await audit.pump(_screen(TrialReminderScreenState.ready));
       await audit.shot('Plan actions before selection');
+    },
+  ),
+  AuditScenario(
+    id: 'trial-reminder-monthly',
+    title: 'Monthly trial terms and cancellation only',
+    page: 'lib/pages/settings/trial_ending_reminder_page.dart',
+    state: 'Monthly trial shows its monthly price and Cancel Trial without an interval switch action',
+    run: (audit) async {
+      await audit.pump(_screen(TrialReminderScreenState.ready, preview: _monthlyPreview));
+      await audit.shot('Monthly terms and Cancel Trial');
     },
   ),
   AuditScenario(
@@ -121,10 +142,10 @@ final trialReminderScenarios = <AuditScenario>[
     id: 'trial-reminder-failed',
     title: 'Action could not be confirmed',
     page: 'lib/pages/settings/trial_ending_reminder_page.dart',
-    state: 'Action failure names the date and tells the reader to check plan status or retry',
+    state: 'Action failure names the date and says the next charge may still be scheduled',
     run: (audit) async {
       await audit.pump(_screen(TrialReminderScreenState.failed));
-      await audit.shot('Action failure with the annual charge date');
+      await audit.shot('Action failure with the next charge date');
     },
   ),
   AuditScenario(

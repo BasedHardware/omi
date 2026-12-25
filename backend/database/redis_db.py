@@ -1,7 +1,6 @@
 import ast
 import base64
 import json
-import secrets
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Callable, Dict, Iterator, List, Optional, TypeVar, Union, cast
@@ -184,7 +183,7 @@ def delete_generic_cache(path: str) -> None:
 
 
 _PUBLISH_BETA_POINTER_CACHE = r.register_script("""
-local generation = tonumber(ARGV[1])
+local generation, pending = tonumber(ARGV[1]), cjson.decode(ARGV[2]).pending
 local newer = nil
 for _, key in ipairs(KEYS) do
     local raw = redis.call('GET', key)
@@ -192,7 +191,7 @@ for _, key in ipairs(KEYS) do
         local ok, item = pcall(cjson.decode, raw)
         if ok and type(item) == 'table' and type(item.pointer) == 'table' then
             local current = tonumber(item.pointer.generation)
-            if current and current > generation then
+            if current and (current > generation or (current == generation and pending and not item.pending)) then
                 generation = current
                 newer = raw
             end
@@ -1228,40 +1227,19 @@ def payment_recovery_notification_claimed(uid: str, invoice_id: str) -> bool:
 TRIAL_ENDING_NOTIFICATION_TTL_SECONDS = 60 * 24 * 60 * 60
 
 
-def claim_trial_ending_notification(uid: str, subscription_id: str, trial_end: int) -> Optional[str]:
-    """Atomically claim one trial-ending reminder and return its release token.
+def claim_trial_ending_notification(uid: str, subscription_id: str, trial_end: int) -> bool:
+    """Atomically claim one trial-ending reminder per subscription and trial end.
 
     Stripe retries and replays of the same `trial_will_end` event send nothing twice; an
-    extended trial (new `trial_end`) earns its own reminder. The token lets a worker release
-    only its own claim after a confirmed zero-delivery result. Redis errors propagate so the
+    extended trial (new `trial_end`) earns its own reminder. Redis errors propagate so the
     webhook stays retryable and never sends without a confirmed claim.
     """
-    token = secrets.token_urlsafe(24)
-    claimed = r.set(
-        f'users:{uid}:trial_ending_notification:{subscription_id}:{trial_end}',
-        token,
-        nx=True,
-        ex=TRIAL_ENDING_NOTIFICATION_TTL_SECONDS,
-    )
-    return token if claimed else None
-
-
-_RELEASE_TRIAL_ENDING_NOTIFICATION_LUA = """
-if redis.call('GET', KEYS[1]) == ARGV[1] then
-    return redis.call('DEL', KEYS[1])
-end
-return 0
-"""
-
-
-def release_trial_ending_notification(uid: str, subscription_id: str, trial_end: int, token: str) -> bool:
-    """Release a claim only when it is still owned by the worker that claimed it."""
     return bool(
-        r.eval(
-            _RELEASE_TRIAL_ENDING_NOTIFICATION_LUA,
-            1,
+        r.set(
             f'users:{uid}:trial_ending_notification:{subscription_id}:{trial_end}',
-            token,
+            '1',
+            nx=True,
+            ex=TRIAL_ENDING_NOTIFICATION_TTL_SECONDS,
         )
     )
 
@@ -1576,6 +1554,11 @@ def set_persona_update_timestamp(uid: str, tz: Optional[Any] = None) -> None:
     tomorrow = datetime.combine(now.date() + timedelta(days=1), _time.min, tzinfo=zone)
     ttl = max(1, int((tomorrow - now).total_seconds()))
     r.set(f'users:{uid}:persona_updated', '1', ex=ttl)
+
+
+def clear_persona_update_timestamp(uid: str) -> None:
+    """Let the next persona refresh run today."""
+    r.delete(f'users:{uid}:persona_updated')
 
 
 def can_update_persona(uid: str) -> bool:

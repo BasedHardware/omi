@@ -234,8 +234,9 @@ env:
   # STT_CAP_DISPATCH_ENFORCEMENT and STT_CAP_DISPATCH_COHORT are private (privateSecretEnv above;
   # enforcement by ruling, lead2 4e5e71/45689e, b2cf73): no public literal, so none can be mistaken
   # for the live value.
+  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
   - name: CLOUD_ADMISSION_GATE_ENABLED
-    value: "false"
+    value: "true"
   - name: STT_CAP_DISPATCH_LANES
     value: "live"
   # Media/noise classifier: live shadow/0 (folded 2026-11-18, unchanged). The digest serve list is
@@ -275,6 +276,8 @@ env:
   - name: BATCH_INPUT_EXPIRING_ENABLED
     value: "true"
   - name: BATCH_HELD_DEAD_LETTER_ENABLED
+    value: "true"
+  - name: BATCH_GO_USAGE_PUBLISH_ENABLED
     value: "true"
   - name: BATCH_PARKED_JOB_SWEEPER_ENABLED
     value: "true"
@@ -382,7 +385,7 @@ env:
   - name: AUDIO_CANONICAL_REGIONAL_WAL_PERCENT
     value: "1"
   - name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT
-    value: "0"
+    value: "100"
   - name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED
     value: "true"
   - name: PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED
@@ -452,17 +455,16 @@ env:
       configMapKeyRef:
         name: prod-omi-backend-config
         key: BATCH_FINAL_PASS_ENABLED
+  - name: LIVE_AUDIO_HOLD_ENABLED
+    valueFrom:
+      configMapKeyRef:
+        name: prod-omi-backend-config
+        key: LIVE_AUDIO_HOLD_ENABLED
   - name: CONVERSATION_SMART_MERGE_FLATTEN_ENABLED
     value: "true"
   - name: SYNC_FINALIZE_TARGET_RECOVERY_ENABLED
     value: "true"
   - name: SYNC_BRIDGE_CONTAINED_DONOR_MERGE_ENABLED
-    value: "off"
-  - name: CAPTURE_GROUP_CONTAINMENT_MODE
-    value: "off"
-  - name: NOTES_PACKET_V2_MODE
-    value: "off"
-  - name: CALLS_RECAP_MODE
     value: "off"
   - name: LIFECYCLE_V2_MODE
     value: "shadow"
@@ -540,11 +542,6 @@ env:
     value: "1"
   - name: OMI_LLM_GATEWAY_FEATURE_MODE
     value: "gateway"
-  # Cached-evidence shadow only; authoritative grouping stays incumbent.
-  - name: SPEAKER_GROUPING_SHADOW
-    value: "off"
-  - name: SPEAKER_GROUPING_SHADOW_PERCENT
-    value: "0"
   - name: OMI_SHAPED_AGENT_MODE
     value: "on"
   - name: DREAM_AGENT_ENABLED
@@ -1000,6 +997,9 @@ env:
   # seals at the deadline. Rollback: 'false' here and on backend-sync in one config train.
   - name: LISTEN_BATCH_RECONNECT_ENABLED
     value: 'true'
+  # SCA-10916. Keep the capability disabled pending pre-live approval.
+  - name: LISTEN_IDLE_HEARTBEAT_ENABLED
+    value: 'false'
   - name: LISTEN_FINALIZATION_ORPHAN_STALE_SECONDS
     value: "900"
   # SCA-4790 PR1 producer activation (David 2026-12-12, confirmed 2026-12-14): listen
@@ -1106,19 +1106,15 @@ strategy:
     maxUnavailable: 0
     maxSurge: 4
 
-# preStop budget: readiness flips at T+0, sockets close with 1012 at uniform
-# offsets in T+20..T+260 (LISTEN_DRAIN_JITTER_SECONDS, default 240; 0 = legacy:
-# 20 s pause, then uvicorn closes every socket at SIGTERM), then SIGTERM.
-# Uvicorn's 60 s graceful shutdown (backend_server.py) plus the lifespan drains
-# fit inside the 360 s grace. The Listen backend service must keep
-# connectionDraining.drainingTimeoutSec >= 300 or the LB cuts the sockets when
-# the endpoint leaves the NEG. An image without the endpoint falls back to
-# the old 15 s sleep.
+# Ready -> 503, then 20s removal + <=180s jitter + <=10s parallel closes.
+# curl has 10s slack. On failure let TERM run immediately (up to 35s for
+# removal, compressed jitter and close). 220 + 35 + 60s Uvicorn leaves
+# 45s for lifespan cleanup. Keep LB connectionDraining.drainingTimeoutSec >= 300.
 terminationGracePeriodSeconds: 360
 lifecycle:
   preStop:
     exec:
-      command: ["sh", "-c", "curl -sf -m 300 -X POST 'http://127.0.0.1:8080/__internal/drain?wait=true' || sleep 15"]
+      command: ["curl", "-sf", "-m", "220", "-X", "POST", "http://127.0.0.1:8080/__internal/drain?wait=true"]
 
 # Additional volumes on the output Deployment definition.
 volumes:
@@ -1204,7 +1200,7 @@ podMonitoring:
   bulkInterval: 120s
   # Keep read attribution and overflow on the fast job for the 5m alert. Writes use bulk.
   dropMetrics: 'privacy_session_cycle_operations(_(bucket|sum|count|created))?|omi_stt_cost_routing_ignored_deaths_(total|created)|omi_batch_pipeline_inter_upload_gap_seconds(_(bucket|sum|count|created))?'
-  fastMetrics: 'omi_usage_month_total_shadow_total|omi_log_exception_events_total|omi_scan_loop_rows_total|backend_listen_active_ws_connections|pusher_active_ws_connections|privacy_.*|omi_audio_.*|omi_record_.*|omi_firestore_billed_reads_by_caller_total|omi_firestore_caller_label_overflow_total|omi_batch_pipeline_(completed_audio_seconds|privacy_post_window_dead_letters|backlog_refused)_total|omi_batch_pipeline_delivered_share_(ratio|admitted_units|sample_age_seconds)|omi_recovery_(attempted|failed)_total|omi_summary_auto_retry_total|omi_batch_pipeline_privacy_post_window_(account_deleted_oldest_age_seconds|dead_letter_units|execution_due|outcomes_total|pending|proof_due)|.*_(timestamp|refreshed_at|observed_at)_seconds'
+  fastMetrics: 'omi_usage_month_total_shadow_total|omi_log_exception_events_total|omi_scan_loop_rows_total|omi_go_session_audio_purge_passes_total|backend_listen_active_ws_connections|pusher_active_ws_connections|privacy_.*|omi_audio_.*|omi_record_.*|omi_firestore_billed_reads_by_caller_total|omi_firestore_caller_label_overflow_total|omi_batch_pipeline_(completed_audio_seconds|privacy_post_window_dead_letters|backlog_refused)_total|omi_batch_pipeline_delivered_share_(ratio|admitted_units|sample_age_seconds)|omi_recovery_(attempted|failed)_total|omi_summary_auto_retry_total|omi_batch_pipeline_privacy_post_window_(account_deleted_oldest_age_seconds|dead_letter_units|execution_due|outcomes_total|pending|proof_due)|.*_(timestamp|refreshed_at|observed_at)_seconds'
   # SCA-3881 W2A-2: families with no GMP reader (no gmp-cloud-run query, GMP rule, deploy
   # script or workspace tool reads them, checked 2026-12-17). They stay in local Prometheus
   # at 15s for alerts and HPA; only the GMP copy stops (~256M samples/d measured on
