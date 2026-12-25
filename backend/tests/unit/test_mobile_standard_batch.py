@@ -134,15 +134,16 @@ async def test_an_original_stored_for_a_named_conversation_checks_whether_it_is_
     events = []
 
     def archive(uid, paths, metadata):
-        events.append(('archive', metadata['conversation_id']))
+        events.append(('archive', metadata['conversation_id'], metadata['content_id']))
         return ['raw-mobile-batch/test-uid/file/sha.bin'] if stored else []
 
     module.archive_mobile_batch_raw_files = archive
+    module.compute_sync_content_id = lambda uid, paths: 'content'
     monkeypatch.setattr(module.upload_originals, 'follow', lambda *args: events.append(args))
     uploads = [UploadFile(filename='audio_omimobilebatch001_opus_16000_1_fs160_1000.bin', file=bytes_io(b'original'))]
     await module.sync_local_files_v2(files=uploads, uid='test-uid', conversation_id=named)
     followed = [('test-uid', ['raw-mobile-batch/test-uid/file/sha.bin'], [named])] if named and stored else []
-    assert events == [('archive', named), *followed]
+    assert events == [('archive', named, 'content'), *followed]
 
 
 @pytest.mark.asyncio

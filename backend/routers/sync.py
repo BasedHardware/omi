@@ -1479,6 +1479,8 @@ async def sync_local_files_v2(
                     'device_model': x_omi_device_model if isinstance(x_omi_device_model, str) else None,
                     'conversation_id': named,
                     'sync_job_id': job_id,
+                    # Go keeps its receipt of an upload under this ID, so the file can be found from there.
+                    'content_id': content_id,
                 },
             )
 

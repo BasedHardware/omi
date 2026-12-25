@@ -70,6 +70,8 @@ The merge moves the label to the merged conversation (`database/audio_purge.py`,
 `unreadable` and `unnamed` (no conversation is known). A purge that is repeated counts again.
 
 The label format is unchanged: `conversation_id` (one ID, `multiple` or `unknown`) and `conversation_ids` (a sorted JSON
-list). Uploads that Go accepts store no originals, so Go needs no change. Smart merges and sync bridges keep the
-originals under the earlier conversation's ID. The deletion rules are in the
-[archive runbook](../../runbooks/sync-ingest-archive.md).
+list). Smart merges and sync bridges keep the originals under the earlier conversation's ID. The deletion rules are in
+the [archive runbook](../../runbooks/sync-ingest-archive.md).
+
+These labels cover uploads that Python accepts. Go keeps its receipt of an upload under its `content_id`, so the upload
+route now also stores the `content_id` in the metadata of every new original.
