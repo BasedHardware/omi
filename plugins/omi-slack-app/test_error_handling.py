@@ -192,6 +192,28 @@ class SlackErrorHandlingTests(unittest.TestCase):
                         asyncio.run(main.monitor_session_timeouts())
                 self.assertEqual(post.call_args.kwargs["params"], {"uid": "u1", "message": expected})
 
+    def test_a_failed_channel_list_does_not_change_where_a_message_goes(self):
+        """With no list, a named channel looked unknown, or the message went to the default channel."""
+        stored = [{"id": "C123", "name": "general"}, {"id": "C7", "name": "marketing"}]
+        user = {"uid": "u1", "access_token": "t", "selected_channel": "C123", "available_channels": stored}
+        self.storage_mock.get_user.return_value = user
+        self.sdk.conversations_list.side_effect = SlackApiError()
+        self.sdk.chat_postMessage.return_value = {"ok": True, "message": {}}
+        main = self.main_mod
+        main.message_detector.detect_trigger.return_value = False
+        extract = AsyncMock(return_value=("C7", "marketing", "launch is live"))
+        main.message_detector.ai_extract_message_and_channel = extract
+
+        session = {"session_id": "s1", "message_mode": "recording", "segments_count": 4, "accumulated_text": "x"}
+        answer = asyncio.run(main.process_segments(session, [{"text": "go"}], user))
+        self.assertEqual(answer, "✅ Message sent to #marketing: launch is live")
+        self.assertEqual(extract.call_args.args[1], stored)
+
+        body = {"uid": "u1", "channel": "marketing", "message": "launch is live"}
+        response = asyncio.run(main.chat_tool_send_message(types.SimpleNamespace(json=AsyncMock(return_value=body))))
+        self.assertEqual(response.content, {"result": "Successfully sent message to #marketing"})
+        self.assertEqual(self.sdk.chat_postMessage.call_args.kwargs["channel"], "C7")
+
     def test_logout_hides_raw_exception(self):
         self.storage_mod.save_users.side_effect = RuntimeError("corrupted database file /etc/shadow")
         res = asyncio.run(self.main_mod.logout(self._authed_request("test-uid"), uid="test-uid"))

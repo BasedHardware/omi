@@ -83,6 +83,15 @@ def send_omi_notification(uid: str, message: str):
         print(f"❌ Error sending notification: {type(e).__name__}", flush=True)
 
 
+def current_channels(user: dict) -> List[dict]:
+    """Slack's channels now, or the stored ones when Slack cannot list them.
+
+    With an empty list a named channel looks unknown, and a message meant for it
+    can end up in the default channel.
+    """
+    return slack_client.list_channels(user["access_token"]) or user.get("available_channels") or []
+
+
 async def monitor_session_timeouts():
     """Background task that monitors sessions and processes them if idle for 5+ seconds.
     Processes any recording session after 5s of inactivity, regardless of segment count."""
@@ -122,7 +131,7 @@ async def monitor_session_timeouts():
                         # Process the message
                         try:
                             # Fetch fresh channels
-                            channels = slack_client.list_channels(user["access_token"])
+                            channels = current_channels(user)
                             
                             if channels:
                                 SimpleUserStorage.save_user(
@@ -922,7 +931,7 @@ async def process_segments(
             
             # Fetch fresh channels from Slack (always up-to-date)
             print(f"🔄 Fetching fresh channel list from Slack...", flush=True)
-            channels = slack_client.list_channels(user["access_token"])
+            channels = current_channels(user)
             
             # Update cached channels for next time
             if channels:
@@ -1022,7 +1031,7 @@ async def process_segments(
             
             # Fetch fresh channels from Slack (always up-to-date)
             print(f"🔄 Fetching fresh channel list from Slack...", flush=True)
-            channels = slack_client.list_channels(user["access_token"])
+            channels = current_channels(user)
             
             # Update cached channels for next time
             if channels:
@@ -1389,7 +1398,7 @@ async def chat_tool_send_message(request: Request):
         access_token = user["access_token"]
         
         # Get channels to find channel ID
-        channels = slack_client.list_channels(access_token)
+        channels = current_channels(user)
         channel_id, channel_name = resolve_channel_id(channel, channels)
         
         if not channel_id:
@@ -1484,7 +1493,7 @@ async def chat_tool_search_messages(request: Request):
         channel_id = None
         channel_name = None
         if channel:
-            channels = slack_client.list_channels(access_token)
+            channels = current_channels(user)
             channel_id, channel_name = resolve_channel_id(channel, channels)
         
         # Search messages
