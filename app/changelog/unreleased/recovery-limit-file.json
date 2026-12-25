@@ -1,0 +1,3 @@
+{
+  "change": "Fixed a rare case where recordings missing from your list stopped coming back after the app was closed"
+}

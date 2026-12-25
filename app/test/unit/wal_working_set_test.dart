@@ -66,6 +66,9 @@ class _NoTimer implements Timer {
 const _owner = 'owner-a';
 const _t0 = 1700000000;
 
+/// A fixed day: near [LocalAudioRetention.keepsUploadWindow]'s dates the sweeps keep more.
+final _sweepDay = DateTime.utc(2027, 3);
+
 Wal _row(
   int n, {
   String? owner = _owner,
@@ -120,10 +123,12 @@ void main() {
   }
 
   Future<LocalWalSyncImpl> startLedger(
-      {Future<bool?> Function()? existingRetentionOff,
+      {DateTime Function()? now,
+      Future<bool?> Function()? existingRetentionOff,
       bool Function()? workerMutationsOff,
       int freeBytes = 64 << 30}) async {
     final sync = LocalWalSyncImpl(_Listener(),
+        now: now,
         freeDiskBytes: () async => freeBytes,
         periodic: (_, __) => _NoTimer(),
         workerMutationsOff: workerMutationsOff,
@@ -910,7 +915,7 @@ void main() {
         SharedPreferences.setMockInitialValues({'uid': 'owner-b', 'autoRemoveSyncedCopies': false});
         await SharedPreferencesUtil.init();
         const shared = 'audio_shared_r3.bin';
-        final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+        final now = _sweepDay.millisecondsSinceEpoch ~/ 1000;
         Wal at(Wal wal, {required int start, required int synced}) => Wal.fromJson(wal.toJson()
           ..['timer_start'] = start
           ..['synced_at'] = synced);
@@ -923,7 +928,7 @@ void main() {
         ];
         await seed([a, b, ...recent], files: true);
         // Existing-install retention off: the legacy 30-day sweep runs.
-        final sync = await startLedger(existingRetentionOff: () async => true);
+        final sync = await startLedger(now: () => _sweepDay, existingRetentionOff: () async => true);
         expect(sync.testWals.any((w) => w.filePath == shared), isFalse, reason: 'A and B start cold');
 
         Future<void>? readIn;
@@ -950,7 +955,7 @@ void main() {
     test('a recount that fails after a finished batch saves the rows that batch unlinked (R3 converge)', () async {
       SharedPreferences.setMockInitialValues({'uid': _owner, 'autoRemoveSyncedCopies': false});
       await SharedPreferencesUtil.init();
-      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final now = _sweepDay.millisecondsSinceEpoch ~/ 1000;
       Wal at(Wal wal, {required int start, required int synced}) => Wal.fromJson(wal.toJson()
         ..['timer_start'] = start
         ..['synced_at'] = synced);
@@ -962,7 +967,7 @@ void main() {
         for (var i = 0; i < 12; i++) at(_row(50 + i), start: now - 86400 + i * 60, synced: now - 600),
       ];
       await seed([...expired, ...recent], files: true);
-      final sync = await startLedger(existingRetentionOff: () async => true);
+      final sync = await startLedger(now: () => _sweepDay, existingRetentionOff: () async => true);
       var reads = 0;
       WalFileManager.afterColdReferenceRead = () async {
         if (++reads > 1) throw const FileSystemException('cold read failed');

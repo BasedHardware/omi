@@ -127,6 +127,8 @@ func checkRetryCard(tx *docstore.Tx, uid, id string, r session.Session) error {
 
 // The operator can stop retries independently of normal uploads. Without
 // an affirmative decision the original receipt remains the only response.
+// Do not open rollout_cohorts/phone-upload-retry before apid's database login
+// has the UPDATE columns that README.md lists: it refuses every repair until then.
 func (s *Store) retrySelected(ctx context.Context, a queue.Admitting, charge int) bool {
 	var control row
 	err := s.Docs.FencedRead(ctx, a, a.Tenant(), func(tx *docstore.Tx) error {
