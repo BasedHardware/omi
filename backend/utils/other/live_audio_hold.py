@@ -16,6 +16,7 @@ from collections.abc import Callable
 
 from prometheus_client import Counter, Gauge
 
+from config import audio_outbox
 from database.account_deletion_marker import get_user_deletion_wipe_status
 from database.account_deletion_policy import (
     ACCOUNT_DELETION_INVALID_STATUS,
@@ -40,7 +41,7 @@ RETRY_MAX_SECONDS = 5.0
 # How long a finished session's audio keeps retrying, including a write that never returns.
 # A connected session has no time limit, only the byte limits below. Process shutdown cuts
 # this short (drain_held_audio), and so does a full process (SETTLE_WAIT_SECONDS instead).
-HOLD_SECONDS = 300.0
+HOLD_SECONDS = audio_outbox.HOLD_SECONDS
 # How long a caller that needs proof of storage waits before it is told "still pending".
 SETTLE_WAIT_SECONDS = 15.0
 # One session may already have four MAX_PACK_BYTES commits in memory; waiting uses half of that.
@@ -57,6 +58,7 @@ FRAME_OVERHEAD_BYTES = 512
 # the floor: one last real attempt that still leaves time for the remaining steps.
 DRAIN_SECONDS_AFTER_SIGTERM = 60.0
 DRAIN_FLOOR_SECONDS = 8.0
+WRITER_DRAIN_FLOOR_SECONDS = 2.0
 
 # 'muted' is always zero here: clients stop sending while muted, so that audio is never
 # received. The label exists so a future server-side mute cannot be reported as loss.
@@ -174,6 +176,7 @@ class SessionAudio:
 
 _held_bytes = 0
 _holding: dict[asyncio.Task[None], Callable[[], None]] = {}
+_settlements: set[asyncio.Task[None]] = set()
 
 
 def charge(size: int) -> None:
@@ -192,14 +195,32 @@ def track(task: asyncio.Task[None], *, on_timeout: Callable[[], None]) -> None:
     task.add_done_callback(_holding.pop)
 
 
-async def drain_held_audio() -> None:
-    """Give held audio its last attempts before executors and clients close.
+def track_settlement(task: asyncio.Task[None]) -> None:
+    """Keep a reference until the writer has waited for storage and released its token."""
+    _settlements.add(task)
+    task.add_done_callback(_settlements.discard)
 
-    Account for each straggler's remaining audio before cancelling it.
-    """
-    if not _holding:
-        return
+
+async def drain_held_audio() -> None:
+    """Drain packs, then the settlements they can start, before generic task cancellation."""
     timeout = max(DRAIN_FLOOR_SECONDS, DRAIN_SECONDS_AFTER_SIGTERM - drain_elapsed())
+    deadline = time.monotonic() + timeout
+    if _holding:
+        await _drain_packs(timeout)
+    await drain_writer_settlements(deadline - time.monotonic())
+
+
+async def drain_writer_settlements(remaining: float = 0) -> None:
+    """Also join late completions just before clients close. Never cancel or infer success on timeout."""
+    if _settlements:
+        timeout = max(WRITER_DRAIN_FLOOR_SECONDS, remaining)
+        _, pending = await asyncio.wait(tuple(_settlements), timeout=timeout)
+        if pending:
+            logger.warning('event=listen_audio_writer outcome=drain_timeout pending=%d', len(pending))
+
+
+async def _drain_packs(timeout: float) -> None:
+    """Account for each straggler's remaining audio before cancelling it."""
     started = time.monotonic()
     done, late = await asyncio.wait(tuple(_holding), timeout=timeout)
     for task in late:

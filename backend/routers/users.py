@@ -128,7 +128,8 @@ from models.users import (
 from utils.phone_calls import get_quota_snapshot as get_phone_call_quota_snapshot
 from utils.default_summary_template import DEFAULT_SUMMARY_APP_ID, default_summary_app
 from utils.apps import get_available_app_by_id
-from database.fsr_read_cache import fresh_cache_reads
+from database import cloud_admission_grace
+from database.fsr_read_cache import fresh_cache_reads, observe_funding_snapshot
 from utils.served_cancel_flag import with_served_cancel_flag
 from utils.subscription import (
     DESKTOP_CHAT_BYOK_PROVIDER,
@@ -143,7 +144,10 @@ from utils.subscription import (
     get_plan_display_name,
     get_plan_limits,
     plan_uses_overage,
+    free_plan_has_monthly_minutes,
+    free_plan_uploads_use_cloud,
     get_plan_features,
+    pairing_cloud_window_ends_at,
     get_monthly_usage_for_subscription,
     neo_grandfather_until,
     reconcile_basic_plan_with_stripe,
@@ -1438,7 +1442,17 @@ def _attach_subscription_allowance(
             **{key: value for key, value in already_read.items() if key in {'subscription', 'usage', 'byok_active'}},
         )
         funded = allowance
-    response.transcription_allowance = TranscriptionAllowanceSnapshot(**allowance.as_dict())
+    user_row = already_read.get('user_row')
+    first_paired_at = cloud_admission_grace.first_paired_seconds(user_row.to_dict()) if user_row else None
+    window_ends_at = pairing_cloud_window_ends_at(uid, already_read.get('subscription'), first_paired_at)
+    response.transcription_allowance = TranscriptionAllowanceSnapshot(
+        **allowance.as_dict(),
+        monthly_cloud_minutes=free_plan_has_monthly_minutes(uid, response.subscription.plan),
+        uploads_use_cloud_minutes=free_plan_uploads_use_cloud(
+            uid, response.subscription.plan, allowance, window_ends_at
+        ),
+        pairing_cloud_window_ends_at=window_ends_at,
+    )
     # A closed result with no resolved total is not an unlimited allowance.
     # Keep the already-built finite snapshot instead of emitting the wire's
     # 0 == unlimited sentinel. Known totals (including exhaustion) still win.
@@ -1576,8 +1590,12 @@ async def _user_subscription_response(
     # these users aren't surprised by a disabled phone-call feature.
     unlimited_phone_quota = PhoneCallQuota(has_access=True, is_paid=True)
 
-    byok_active = await read_billing_db(users_db.is_byok_active, uid)
+    with observe_funding_snapshot(uid) as snapshots:
+        byok_active = await read_billing_db(users_db.is_byok_active, uid)
     already_read['byok_active'] = byok_active
+    if snapshots and not byok_active:
+        # The same user row, so the pairing window costs no extra read.
+        already_read['user_row'] = snapshots[0]
     if byok_active and request_has_llm_byok_key():
         # Preserve synthetic Neo feature access; the outer resolver supplies the STT budget.
         if get_byok_key('deepgram'):
@@ -1668,7 +1686,10 @@ async def _user_subscription_response(
 
     # Populate dynamic fields for the response
     subscription.limits = get_plan_limits(subscription.plan)
-    subscription.features = get_plan_features(subscription.plan, simplified=is_mobile)
+    monthly_cloud_minutes = free_plan_has_monthly_minutes(uid, subscription.plan)
+    subscription.features = get_plan_features(
+        subscription.plan, simplified=is_mobile, monthly_cloud_minutes=monthly_cloud_minutes
+    )
 
     new_plans_enabled = should_show_new_plans(x_app_platform, x_app_version)
 
@@ -2058,9 +2079,7 @@ def test_daily_summary(
         uid, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
     )
     if conversations_data:
-        conversations_data = [
-            c for c in conversations_data if not c.get('is_locked', False) and not is_pre_pairing_quarantined(c)
-        ]
+        conversations_data = [c for c in conversations_data if recap_window.may_read(c)]
 
     if not conversations_data or len(conversations_data) == 0:
         raise HTTPException(status_code=400, detail=f'No conversations found for {date_str}')
@@ -2084,6 +2103,7 @@ def test_daily_summary(
     except DailySummaryUnavailable:
         raise HTTPException(status_code=502, detail='Daily recap generation returned invalid data') from None
     # Store in database
+    summary_data['coverage_basis'] = recap_window.COVERAGE_BASIS
     summary_id = daily_summaries_db.create_daily_summary(uid, summary_data)
 
     # Send notification
@@ -2288,10 +2308,9 @@ def create_user_daily_summary(
         )
 
     start_date_utc, end_date_utc = local_day_bounds_utc(target_date, time_zone_name)
-    since_last = target_date == today and recap_window.since_last_enabled()  # like the scheduled recap
     try:
         record, declined = generate_daily_summary_on_demand(
-            uid, date_str, start_date_utc, end_date_utc, since_last=since_last
+            uid, date_str, start_date_utc, end_date_utc, current=target_date == today  # like the scheduled recap
         )
     except DailySummaryUnavailable:
         raise HTTPException(status_code=502, detail='Daily recap generation returned invalid data') from None
@@ -2447,17 +2466,16 @@ def regenerate_daily_summary(
         start_date_utc = datetime.combine(target_date, time.min).replace(tzinfo=pytz.utc)
         end_date_utc = datetime.combine(target_date, time.max).replace(tzinfo=pytz.utc)
 
-    window_kept = recap_window.stored_window(summary)  # a since-last recap keeps its window
-    if window_kept:
-        start_date_utc, end_date_utc, conversations_data = recap_window.regenerate_inputs(uid, summary)
-    else:
+    kept = recap_window.stored_fields(summary)
+    conversations_data = recap_window.recorded_rows(uid, summary)
+    if conversations_data is None:
         conversations_data = conversations_db.get_conversations(
             uid, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
         )
+    else:
+        start_date_utc, end_date_utc = recap_window.stored_range(summary) or (start_date_utc, end_date_utc)
     if conversations_data:
-        conversations_data = [
-            c for c in conversations_data if not c.get('is_locked', False) and not is_pre_pairing_quarantined(c)
-        ]
+        conversations_data = [c for c in conversations_data if recap_window.may_read(c)]
     if not conversations_data:
         raise HTTPException(status_code=400, detail=f'No conversations found for {date_str}')
 
@@ -2481,8 +2499,7 @@ def regenerate_daily_summary(
     if 'created_at' in summary:
         summary_data['created_at'] = summary['created_at']
     summary_data['regenerated_at'] = datetime.utcnow().isoformat()
-    if window_kept:
-        summary_data.update(window_kept)
+    summary_data.update(kept)
 
     try:
         validated = require_daily_summary({**summary_data, 'id': summary_id}, uid=uid, operation='regenerate_result')

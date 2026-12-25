@@ -458,6 +458,24 @@ final class SignInFailureDetail extends RegisteredEvent {
   Map<String, Object> get properties => {"provider": provider.wireName, "error_code": errorCode.wireName};
 }
 
+enum OnboardingNotificationRequestStage {
+  requested("requested"),
+  allowed("allowed"),
+  notAllowed("not_allowed"),
+  error("error");
+  const OnboardingNotificationRequestStage(this.wireName);
+  final String wireName;
+}
+
+final class OnboardingNotificationRequest extends RegisteredEvent {
+  const OnboardingNotificationRequest({required this.stage});
+  final OnboardingNotificationRequestStage stage;
+  @override
+  String get wireName => "Onboarding Notification Request";
+  @override
+  Map<String, Object> get properties => {"stage": stage.wireName};
+}
+
 enum OnboardingPermissionResultPermission {
   notifications("notifications"),
   location("location"),
@@ -476,6 +494,27 @@ final class OnboardingPermissionResult extends RegisteredEvent {
   String get wireName => "Onboarding Permission Result";
   @override
   Map<String, Object> get properties => {"permission": permission.wireName, "granted": granted, "permanently_denied": permanentlyDenied, "services_disabled": servicesDisabled};
+}
+
+enum OnboardingWaitingRoomAction {
+  shown("shown"),
+  getOmi("get_omi"),
+  ordered("ordered"),
+  notOrdered("not_ordered"),
+  trackOrder("track_order"),
+  haveOmi("have_omi"),
+  connected("connected");
+  const OnboardingWaitingRoomAction(this.wireName);
+  final String wireName;
+}
+
+final class OnboardingWaitingRoom extends RegisteredEvent {
+  const OnboardingWaitingRoom({required this.action});
+  final OnboardingWaitingRoomAction action;
+  @override
+  String get wireName => "Onboarding Waiting Room";
+  @override
+  Map<String, Object> get properties => {"action": action.wireName};
 }
 
 enum DevicePairingBlockedReason {
@@ -561,7 +600,8 @@ final class DeviceConnectFailureShown extends RegisteredEvent {
 
 enum DevicePairingSettingsOpenedFailureReason {
   bluetoothPermissionDenied("bluetooth_permission_denied"),
-  nearbyDevicesDenied("nearby_devices_denied");
+  nearbyDevicesDenied("nearby_devices_denied"),
+  locationPermissionMissing("location_permission_missing");
   const DevicePairingSettingsOpenedFailureReason(this.wireName);
   final String wireName;
 }
@@ -3837,6 +3877,23 @@ final class MobileHeldWalBacklog extends RegisteredEvent {
   Map<String, Object> get properties => {"trigger": trigger.wireName, "held_wal_count": heldWalCount, "oldest_held_age_s": oldestHeldAgeS, "hold_flag_on": holdFlagOn, "hold_state": holdState.wireName, "cohort": cohort.wireName};
 }
 
+final class WalLocalFailuresDaily extends RegisteredEvent {
+  const WalLocalFailuresDaily({required this.unsupportedAudioCount, required this.retryExhaustedCount, required this.audioMinutes, this.oldestAgeDays, required this.age0To7Count, required this.age8To30Count, required this.age31To45Count, required this.age46To60Count, required this.ageOver60Count});
+  final int unsupportedAudioCount;
+  final int retryExhaustedCount;
+  final int audioMinutes;
+  final int? oldestAgeDays;
+  final int age0To7Count;
+  final int age8To30Count;
+  final int age31To45Count;
+  final int age46To60Count;
+  final int ageOver60Count;
+  @override
+  String get wireName => "WAL Local Failures Daily";
+  @override
+  Map<String, Object> get properties => {"unsupported_audio_count": unsupportedAudioCount, "retry_exhausted_count": retryExhaustedCount, "audio_minutes": audioMinutes, if (oldestAgeDays != null) "oldest_age_days": oldestAgeDays!, "age_0_7_count": age0To7Count, "age_8_30_count": age8To30Count, "age_31_45_count": age31To45Count, "age_46_60_count": age46To60Count, "age_over_60_count": ageOver60Count};
+}
+
 final class WalReconcilePollSummary extends RegisteredEvent {
   const WalReconcilePollSummary({required this.backlogJobs, required this.polledJobs, required this.transientJobs, required this.throttledJobs, required this.missingConfirmationJobs, required this.locallyDeferredJobs});
   final int backlogJobs;
@@ -4351,14 +4408,15 @@ final class OrphanAudioReceiptless extends RegisteredEvent {
 }
 
 final class OfflineSyncCoverage extends RegisteredEvent {
-  const OfflineSyncCoverage({required this.provenUnsent, required this.ambiguous, required this.unknownOwner});
+  const OfflineSyncCoverage({required this.provenUnsent, required this.ambiguous, required this.unknownOwner, this.sqliteRows});
   final int provenUnsent;
   final int ambiguous;
   final int unknownOwner;
+  final int? sqliteRows;
   @override
   String get wireName => "Offline Sync Coverage";
   @override
-  Map<String, Object> get properties => {"proven_unsent": provenUnsent, "ambiguous": ambiguous, "unknown_owner": unknownOwner};
+  Map<String, Object> get properties => {"proven_unsent": provenUnsent, "ambiguous": ambiguous, "unknown_owner": unknownOwner, if (sqliteRows != null) "sqlite_rows": sqliteRows!};
 }
 
 final class OrphanReclaimDryRun extends RegisteredEvent {
@@ -4564,6 +4622,24 @@ final class AppForegroundEnded extends RegisteredEvent {
   String get wireName => "App Foreground Ended";
   @override
   Map<String, Object> get properties => {"foreground_seconds": foregroundSeconds, "capturing_seconds": capturingSeconds};
+}
+
+enum AccountCheckErrorShownReason {
+  network("network"),
+  session("session"),
+  server("server"),
+  other("other");
+  const AccountCheckErrorShownReason(this.wireName);
+  final String wireName;
+}
+
+final class AccountCheckErrorShown extends RegisteredEvent {
+  const AccountCheckErrorShown({required this.reason});
+  final AccountCheckErrorShownReason reason;
+  @override
+  String get wireName => "Account Check Error Shown";
+  @override
+  Map<String, Object> get properties => {"reason": reason.wireName};
 }
 
 enum BatteryReadingHiddenReason {
@@ -5033,6 +5109,47 @@ final class OnboardingAiToolsAnswered extends RegisteredEvent {
   Map<String, Object> get properties => {"chatgpt": chatgpt, "claude": claude, "coding_agents": codingAgents, "personal_agents": personalAgents, "other": other, "none": none};
 }
 
+enum OnboardingAboutYouAnsweredWork {
+  founder("founder"),
+  sales("sales"),
+  manager("manager"),
+  engineer("engineer"),
+  student("student"),
+  other("other"),
+  unanswered("unanswered");
+  const OnboardingAboutYouAnsweredWork(this.wireName);
+  final String wireName;
+}
+
+final class OnboardingAboutYouAnswered extends RegisteredEvent {
+  const OnboardingAboutYouAnswered({required this.work, required this.meetings, required this.memory, required this.tasks, required this.studying});
+  final OnboardingAboutYouAnsweredWork work;
+  final bool meetings;
+  final bool memory;
+  final bool tasks;
+  final bool studying;
+  @override
+  String get wireName => "Onboarding About You Answered";
+  @override
+  Map<String, Object> get properties => {"work": work.wireName, "meetings": meetings, "memory": memory, "tasks": tasks, "studying": studying};
+}
+
+enum OnboardingOrderShownOrder {
+  connectFirst("connect_first"),
+  previous("previous");
+  const OnboardingOrderShownOrder(this.wireName);
+  final String wireName;
+}
+
+final class OnboardingOrderShown extends RegisteredEvent {
+  const OnboardingOrderShown({required this.order});
+  final OnboardingOrderShownOrder order;
+  @override
+  String get wireName => "Onboarding Order Shown";
+  @override
+  Map<String, Object> get properties => {"order": order.wireName};
+}
+
 final class HomeAgentCardShown extends RegisteredEvent {
   const HomeAgentCardShown();
   @override
@@ -5409,4 +5526,66 @@ final class LockedUplinkParkInterval extends RegisteredEvent {
   String get wireName => "Locked Uplink Park Interval";
   @override
   Map<String, Object> get properties => {"duration_s": durationS, "unpark_reason": unparkReason.wireName, "park_kind": parkKind.wireName, "bursts": bursts, if (entryWaitS != null) "entry_wait_s": entryWaitS!, if (nativeAttempts != null) "native_attempts": nativeAttempts!, if (heldDispatches != null) "held_dispatches": heldDispatches!};
+}
+
+enum OnDeviceCapabilityObservedEngine {
+  speechAnalyzer("speech_analyzer"),
+  sfspeech("sfspeech"),
+  parakeetV2("parakeet_v2"),
+  parakeetTdtV3("parakeet_tdt_v3"),
+  senseVoice("sense_voice"),
+  whisperSmall("whisper_small"),
+  whisperBase("whisper_base"),
+  none("none"),
+  other("other");
+  const OnDeviceCapabilityObservedEngine(this.wireName);
+  final String wireName;
+}
+
+enum OnDeviceCapabilityObservedBlockedReason {
+  none("none"),
+  runnerOff("runner_off"),
+  phoneFirstOff("phone_first_off"),
+  android17("android_17"),
+  notArm64("not_arm64"),
+  osUnknown("os_unknown"),
+  detectionFailed("detection_failed"),
+  engineUnavailable("engine_unavailable");
+  const OnDeviceCapabilityObservedBlockedReason(this.wireName);
+  final String wireName;
+}
+
+enum OnDeviceCapabilityObservedModelState {
+  unsupported("unsupported"),
+  notDownloaded("not_downloaded"),
+  waitingForWifi("waiting_for_wifi"),
+  downloading("downloading"),
+  installed("installed"),
+  failed("failed");
+  const OnDeviceCapabilityObservedModelState(this.wireName);
+  final String wireName;
+}
+
+enum OnDeviceCapabilityObservedSpeechPermission {
+  granted("granted"),
+  notAsked("not_asked"),
+  denied("denied"),
+  unknown("unknown");
+  const OnDeviceCapabilityObservedSpeechPermission(this.wireName);
+  final String wireName;
+}
+
+final class OnDeviceCapabilityObserved extends RegisteredEvent {
+  const OnDeviceCapabilityObserved({required this.capable, required this.monthlyCloudMinutes, required this.engine, required this.blockedReason, required this.modelState, required this.speechPermission, this.osVersion});
+  final bool capable;
+  final bool monthlyCloudMinutes;
+  final OnDeviceCapabilityObservedEngine engine;
+  final OnDeviceCapabilityObservedBlockedReason blockedReason;
+  final OnDeviceCapabilityObservedModelState modelState;
+  final OnDeviceCapabilityObservedSpeechPermission speechPermission;
+  final int? osVersion;
+  @override
+  String get wireName => "On Device Capability Observed";
+  @override
+  Map<String, Object> get properties => {"capable": capable, "monthly_cloud_minutes": monthlyCloudMinutes, "engine": engine.wireName, "blocked_reason": blockedReason.wireName, "model_state": modelState.wireName, "speech_permission": speechPermission.wireName, if (osVersion != null) "os_version": osVersion!};
 }

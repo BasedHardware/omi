@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 
@@ -41,6 +42,30 @@ class _OneRead implements File {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError(invocation.memberName.toString());
+}
+
+/// A body that can be sent but not hashed.
+class _Unhashable extends _OneRead {
+  _Unhashable(super.file, this.size, this.onHash);
+  final int size;
+  final void Function()? onHash;
+  @override
+  Stream<List<int>> openRead([int? start, int? end]) => Stream.value(_UnhashableBytes(size, onHash));
+}
+
+class _UnhashableBytes extends ListBase<int> {
+  _UnhashableBytes(this.length, this.onHash);
+  final void Function()? onHash;
+  @override
+  int length;
+  @override
+  int operator [](int index) {
+    onHash?.call();
+    throw StateError('unhashable');
+  }
+
+  @override
+  void operator []=(int index, int value) => throw UnsupportedError('read only');
 }
 
 class _NoJournal extends PendantJournal {
@@ -505,6 +530,42 @@ void main() {
     answer = null;
     await expectLater(upload(), held);
     expect([posts, checks], [1, 0]);
+  });
+
+  // The small body is hashed inline, the large one on a worker.
+  for (final size in [8, 8192]) {
+    test('a refusal is parked on disk before a $size byte hash that throws', () async {
+      bool? parkedFirst;
+      void onHash() => parkedFirst ??= RecordingWaitDeferrals(() => now, persist: true).isParked('wal:original.bin');
+      final fallbacks = offUiIsolateFallbacks;
+      await expectLater(upload(files: [_Unhashable(file, size, size == 8 ? onHash : null)]), rejected);
+      expect(offUiIsolateFallbacks, fallbacks);
+      if (size == 8) expect(parkedFirst, isTrue);
+      restart();
+      expect(gate.blocksFileRecovery(file.path), isTrue);
+      waits.confirmAccountSync(owner, true);
+      answer = null;
+      await expectLater(upload(), held);
+      expect([posts, checks], [1, 0]);
+    });
+  }
+
+  test('proof joins only the park it was computed for, and wakes a row sync already allows', () async {
+    final proof = {'wal:a': 'a' * 64, 'wal:b': 'b' * 64};
+    await waits.parkRefusal(owner, {'wal:a'});
+    final parked = await waits.parkRefusal(owner, {'wal:a', 'wal:b'}, fingerprints: const {});
+    expect(parked, {'wal:b'}, reason: 'wal:a was refused for good');
+    waits.confirmAccountSync(owner, true);
+    final releases = waits.releases;
+    await waits.attachProof(owner, parked, proof);
+    expect(waits.releases, greaterThan(releases));
+    restart();
+    waits.confirmAccountSync(owner, true);
+    expect(waits.isWaiting('wal:a'), isTrue);
+    expect(waits.isWaiting('wal:b'), isFalse);
+    await waits.clear({'wal:b'});
+    await waits.attachProof(owner, parked, proof);
+    expect(waits.isParked('wal:b'), isFalse, reason: 'proof never creates a park');
   });
 
   for (final logout in [false, true]) {

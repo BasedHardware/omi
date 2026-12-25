@@ -865,7 +865,7 @@ def test_forward_evidence_allows_differing_forward_shared_configmap_with_authent
 def test_rollback_evidence_compares_rendered_config_keys_and_preserves_out_of_band_keys(tmp_path):
     f = _rollback_fixture(tmp_path)
     rendered_key = "BATCH_FINAL_PASS_ENABLED"
-    out_of_band = "LIVE_AUDIO_HOLD_ENABLED"
+    out_of_band = "OUT_OF_BAND_TEST_KEY"
     prior_cm = {
         "metadata": {"name": "prod-omi-backend-config"},
         "data": {rendered_key: "false", out_of_band: "false"},
@@ -964,7 +964,7 @@ def test_pre_roll_receipt_excludes_previously_applied_removed_key_from_preserved
     f = _rollback_fixture(tmp_path)
     rendered_key = "BATCH_FINAL_PASS_ENABLED"
     removed_key = "REMOVED_RENDERED_KEY"
-    out_of_band = "LIVE_AUDIO_HOLD_ENABLED"
+    out_of_band = "OUT_OF_BAND_TEST_KEY"
     last_applied = json.dumps({"data": {rendered_key: "false", removed_key: "old"}}, sort_keys=True)
     config_map = {
         "metadata": {
@@ -992,7 +992,7 @@ def test_pre_roll_receipt_excludes_previously_applied_removed_key_from_preserved
 def test_legacy_forward_artifacts_accept_out_of_band_key_with_unchanged_whole_map(tmp_path):
     f = _rollback_fixture(tmp_path)
     rendered_key = "BATCH_FINAL_PASS_ENABLED"
-    out_of_band = "LIVE_AUDIO_HOLD_ENABLED"
+    out_of_band = "OUT_OF_BAND_TEST_KEY"
     prior_cm = {
         "metadata": {"name": "prod-omi-backend-config"},
         "data": {rendered_key: "false", out_of_band: "true"},

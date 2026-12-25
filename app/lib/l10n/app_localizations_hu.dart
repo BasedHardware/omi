@@ -9107,7 +9107,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String get syncStatusRetrying => 'A feldolgozás sikertelen — újrapróbálkozás';
 
   @override
-  String get syncStatusFailed => 'Sikertelen — koppintson az Újra gombra';
+  String get syncStatusFailed => 'A feltöltés sikertelen';
 
   @override
   String get syncStatusFileUnavailable => 'A fájl nem érhető el';
@@ -13168,7 +13168,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String get firstCaptureDescription => 'Choose how you want to capture your first conversation.';
 
   @override
-  String get firstCaptureOmi => 'I Have an Omi';
+  String get firstCaptureOmi => 'Van Omim';
 
   @override
   String get firstCapturePhone => 'This Phone';
@@ -13598,6 +13598,31 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get onboardingConnectTapToConnect => 'Koppints az Omidra a csatlakozáshoz.';
+
+  @override
+  String get waitingRoomTitle => 'A kezdéshez szükséged lesz egy Omira';
+
+  @override
+  String get waitingRoomBody =>
+      'Ez egy kis medál, amit viselsz. A beszélgetéseidből összefoglalókat és feladatokat készít.';
+
+  @override
+  String get waitingRoomOrderedTitle => 'Úton van az Omid';
+
+  @override
+  String get waitingRoomOrderedBody => 'Ha megérkezik, gyere vissza ide, és csatlakoztasd. Körülbelül egy perc.';
+
+  @override
+  String get waitingRoomArrived => 'Megérkezett az Omim';
+
+  @override
+  String get waitingRoomStepOrdered => 'Megrendelve';
+
+  @override
+  String get waitingRoomTrackOrder => 'Rendelés követése';
+
+  @override
+  String get waitingRoomTrackOrderDetail => 'Jelentkezz be azzal az e-mail-címmel, amellyel rendeltél';
 
   @override
   String get onboardingNoOmiYet => 'Még nincs meg az Omid?';
@@ -14489,7 +14514,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String get syncRejectionTooLarge => 'Túl nagy';
 
   @override
-  String get syncCardUploadsPaused => 'A feltöltések rövid szünetben vannak — automatikusan folytatódnak';
+  String get syncCardUploadsPaused => 'A feltöltések rövid szünetben vannak. Automatikusan folytatódnak.';
 
   @override
   String episodeContinues(Object title) {
@@ -15396,7 +15421,7 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'Az Omi továbbra is rögzít.';
+  String get freeCapBody => 'Az ingyenes felhőalapú átírás szünetel.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15411,10 +15436,10 @@ class AppLocalizationsHu extends AppLocalizations {
   String get freeCapProWaiting => 'Átírja a várakozó felvételeidet';
 
   @override
-  String get planChoiceRowTitle => 'Az Omi továbbra is rögzít';
+  String get planChoiceRowTitle => 'Válaszd ki, hogyan folytatódjon az átírás';
 
   @override
-  String get planChoiceRowSubtitle => 'Válaszd ki, hogyan folytatódjon az átírás';
+  String get planChoiceRowSubtitle => 'Omi Pro vagy ezen a telefonon';
 
   @override
   String get freeCapPhoneSubtitle => 'Ingyenes. Bekapcsolva marad, amíg vissza nem váltasz.';
@@ -16132,7 +16157,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String get homeLockedSubtitle => 'Biztonságban tárolva · olvasáshoz oldd fel';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Biztonságban őrzve · válts magasabb csomagra a feldolgozáshoz';
+  String get homeLockedSubtitleNoPlans => 'Biztonságban · a feldolgozás szünetel';
 
   @override
   String get homeTakingLonger => 'Szokásosnál tovább tart';
@@ -16513,7 +16538,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'Túllépi az e havi felhőperceket. A telefonod töltés közben ingyen leírja a felvételt.';
+      'Az Omi ezt a telefonodon tartotta. A telefonod töltés közben ingyenesen átiratozza.';
 
   @override
   String get phoneKeptAudioTranscribing => 'Átírás ezen a telefonon…';
@@ -16526,10 +16551,10 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get phoneKeptAudioUnsupported =>
-      'Ez a telefon nem tudja átírni. Használd fel az e havi perceket, vagy válts magasabb csomagra.';
+      'Ez a telefon nem tud átiratot készíteni az eszközön. Frissíts Omi Pro-ra a felhőben történő átirathoz.';
 
   @override
-  String get processOnPhoneNow => 'Átírás most a telefonon';
+  String get processOnPhoneNow => 'Átirat készítése ezen a telefonon';
 
   @override
   String get useThisMonthsMinutes => 'E havi percek felhasználása';
@@ -17843,6 +17868,92 @@ class AppLocalizationsHu extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'A visszaállítás nem fejeződött be';
 
   @override
+  String get freePlanPhoneOnlyDesc =>
+      'Az ingyenes csomagod a telefonodon készíti az átiratot. Frissíts a felhőben történő átirathoz.';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'Minden megnyomáskor egy felvétel összefoglaló nélkül, a hónaphoz tartozó percek felhasználásával átirattá alakul.';
+
+  @override
+  String get phoneKeptAudioLinkedSubtitle =>
+      'Ez a hang mentett beszélgetésekhez tartozik, ezért a telefonod nem tud átiratot készíteni róla. Frissíts Omi Pro-ra a felhőben történő átirathoz.';
+
+  @override
+  String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount) {
+    return 'A telefonod töltés közben ingyenesen átiratozza ezt: $freeAmount. A másik rész, $linkedAmount, mentett beszélgetésekhez tartozik, és Omi Pro kell hozzá.';
+  }
+
+  @override
+  String get continueOnThisPhone => 'Folytatás ezen a telefonon';
+
+  @override
+  String cloudTranscriptionEndsOn(String date) {
+    return 'A felhőbeli átiratkészítés vége: $date';
+  }
+
+  @override
+  String cloudTranscriptionThrough(String date) {
+    return 'A felhőbeli átiratkészítés eddig: $date';
+  }
+
+  @override
+  String get cloudWindowPaywallBody =>
+      'Az Omi Pro-val azonnali felhőbeli átiratokat kapsz. Ellenkező esetben az Omi korlátlan, ingyenes, az eszközön végzett átiratkészítésre vált — automatikusan éjszaka, amíg a telefonod töltődik, vagy bármikor igény szerint (az akkumulátort használja).';
+
+  @override
+  String cloudWindowPaywallUnsupportedBody(String date) {
+    return 'Ez a telefon nem tud átiratot készíteni az eszközön. Frissíts Omi Pro-ra, hogy $date után is folytathasd az átiratkészítést.';
+  }
+
+  @override
+  String get phoneHelpUnsupportedTitle => 'Miért nem tud ez a telefon átiratot készíteni';
+
+  @override
+  String get phoneHelpAndroid17Body =>
+      'Az offline átiratkészítés az Android 17 rendszeren ideiglenesen szünetel az összeomlások elkerülése érdekében. A felvételeid biztonságban maradnak a telefonodon — vagy frissíts Omi Pro-ra az azonnali felhőbeli átiratokért.';
+
+  @override
+  String get phoneHelpProcessorBody =>
+      'Az eszközön végzett átiratkészítés támogatott 64 bites telefonprocesszort igényel. A felvételeid biztonságban maradnak a telefonodon — vagy frissíts Omi Pro-ra az azonnali felhőbeli átiratokért.';
+
+  @override
+  String get phoneHelpUnavailableBody =>
+      'Az eszközön végzett átiratkészítés még nem érhető el ennél a telefonnál vagy nyelvnél. A felvételeid biztonságban maradnak a telefonodon — vagy frissíts Omi Pro-ra az azonnali felhőbeli átiratokért.';
+
+  @override
+  String get phoneHelpLinkedTitle => 'Miért nem tud a telefonod ezt átiratozni';
+
+  @override
+  String get phoneHelpLinkedBody =>
+      'Ez a hang további beszédanyag a már a felhőben mentett beszélgetésekhez. A telefonodon történő átiratkészítése duplikált beszélgetéseket hozna létre. Frissíts Omi Pro-ra, hogy az automatikusan a mentett beszélgetéseiddel egyesüljön.';
+
+  @override
+  String get phoneHelpHowTitle => 'Hogyan működik a telefonos átiratkészítés';
+
+  @override
+  String get phoneHelpChargingTitle => 'Ingyenes éjszaka, töltés közben';
+
+  @override
+  String get phoneHelpChargingBody =>
+      'Az Omi a megtartott felvételeket automatikusan átiratozza töltés közben (a beszédmodell letöltéséhez egyszer kell Wi-Fi).';
+
+  @override
+  String get phoneHelpOnDemandTitle => 'Igény szerint, bármikor';
+
+  @override
+  String phoneHelpOnDemandBody(String button) {
+    return 'Koppints a(z) $button gombra az azonnali feldolgozáshoz (az akkumulátort használja).';
+  }
+
+  @override
+  String get phoneHelpProTitle => 'Azonnali az Omi Pro-val';
+
+  @override
+  String get phoneHelpProBody =>
+      'Frissíts valós idejű felhőbeli átiratokért és beszélőcímkékért, töltőre várakozás nélkül.';
+
+  @override
   String get leadAgentTitle => 'Elsődleges ügynök';
 
   @override
@@ -17884,4 +17995,271 @@ class AppLocalizationsHu extends AppLocalizations {
   String leadAgentSentQueued(String name) {
     return 'Elküldve: $name · Sorban áll';
   }
+
+  @override
+  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+
+  @override
+  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+
+  @override
+  String personaSourcesPublicBody(String name) {
+    return '“$name” is public. People who chat with it can learn from anything it uses.';
+  }
+
+  @override
+  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+
+  @override
+  String personaSourcesPublishBody(String name) {
+    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+  }
+
+  @override
+  String get personaSourcesPublicOnly => 'Use Public Data Only';
+
+  @override
+  String get personaSourcesPublicOnlyDetail =>
+      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+
+  @override
+  String get personaSourcesAllow => 'Allow Private Data';
+
+  @override
+  String get personaSourcesAllowDetail =>
+      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+
+  @override
+  String get personaSourcesLater =>
+      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+
+  @override
+  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+
+  @override
+  String get personaSourcesSetting => 'Public Persona';
+
+  @override
+  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+
+  @override
+  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+
+  @override
+  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+
+  @override
+  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+
+  @override
+  String get freshNoOmiGetOne => 'Nincs még Omid? Szerezz be egyet';
+
+  @override
+  String get freshKickerPrivacy => 'Adatvédelem';
+
+  @override
+  String get freshDataEncrypted => 'Titkosítva';
+
+  @override
+  String get freshDataEncryptedDetail => 'Átvitel és tárolás közben is';
+
+  @override
+  String get freshDataOpenSource => 'Nyílt forráskódú';
+
+  @override
+  String get freshDataOpenSourceDetail => 'Bárki ellenőrizheti, mit csinál';
+
+  @override
+  String get freshDataDelete => 'Bármikor törölhető';
+
+  @override
+  String get freshDataDeleteDetail => 'Bármelyik beszélgetés vagy az összes adatod';
+
+  @override
+  String get freshKickerImportant => 'Fontos';
+
+  @override
+  String get freshPermissionsTitle => 'Kapcsold be az értesítéseket és a helymeghatározást';
+
+  @override
+  String get freshPermissionsNoteIphone => 'Az iPhone-od mindkettőre külön rákérdez.';
+
+  @override
+  String get freshPermissionsNotePhone => 'A telefonod mindkettőre külön rákérdez.';
+
+  @override
+  String get freshSampleNotification => 'Beszélgetés Sammel: 3 teendő';
+
+  @override
+  String get freshSamplePlace => 'Kávé Sammel';
+
+  @override
+  String get freshSamplePlaceDetail => 'Belváros · 10:30';
+
+  @override
+  String get freshNotificationsOffTitle => 'Az értesítések ki vannak kapcsolva';
+
+  @override
+  String get freshNotificationsOffBody => 'Nem fogsz értesülni, ha elkészül egy összefoglaló vagy feladat.';
+
+  @override
+  String get freshLocationOffTitle => 'A helymeghatározás ki van kapcsolva';
+
+  @override
+  String get freshLocationOffBody => 'A beszélgetéseidnél nem látszik majd, hol zajlottak.';
+
+  @override
+  String get freshTurnOnInSettings => 'Bekapcsolás a beállításokban';
+
+  @override
+  String get freshContinueWithout => 'Folytatás enélkül';
+
+  @override
+  String get freshMoreLanguages => 'További nyelvek';
+
+  @override
+  String get freshRedLightReady => 'A piros fény azt jelenti, hogy készen áll a csatlakozásra.';
+
+  @override
+  String get freshKickerTour => 'Bemutató';
+
+  @override
+  String get freshTourBody => 'Gyors, gyakorlati bemutató. Körülbelül 2 perc.';
+
+  @override
+  String get freshKickerAsk => 'Kérdezz';
+
+  @override
+  String get freshAskTitle => 'Az Omi válaszol a kérdéseidre';
+
+  @override
+  String get freshOneShortPress => 'Egy rövid megnyomás';
+
+  @override
+  String get freshAskOutLoud => 'Kérdezz bármit hangosan';
+
+  @override
+  String get freshPressAgain => 'Nyomd meg újra a gombot, ha végeztél';
+
+  @override
+  String get freshVoiceOffDetail => 'A válaszok csak a képernyőn jelennek meg';
+
+  @override
+  String get freshVoiceHeadphonesDetail => 'Privát, csak te hallod';
+
+  @override
+  String get freshVoiceAlwaysDetail => 'A telefon hangszórója, ha nincs fejhallgató';
+
+  @override
+  String get freshKickerPower => 'Be- és kikapcsolás';
+
+  @override
+  String get freshTurnOffTitle => 'Tanuljuk meg, hogyan kapcsolható ki az Omi';
+
+  @override
+  String get freshTurnOffDetail => 'A fény kialszik, és az Omi kikapcsol';
+
+  @override
+  String get freshTurnOnTitle => 'Tanuljuk meg, hogyan kapcsolható be az Omi';
+
+  @override
+  String get freshTurnOnPress => 'Nyomd meg egyszer a gombot';
+
+  @override
+  String get freshTurnOnDetail => 'Az Omi rezeg, és újra elkezd felvenni';
+
+  @override
+  String get freshLightBlue => 'Kék';
+
+  @override
+  String get freshLightRed => 'Piros';
+
+  @override
+  String get freshLightNone => 'Nincs fény';
+
+  @override
+  String get freshLightReady => 'Csatlakozásra kész';
+
+  @override
+  String get freshDoubleTapTitle => 'Válaszd ki, mit tegyen a dupla koppintás';
+
+  @override
+  String get freshMuteDetail => 'Szüneteltesd a felvételt, ha magánszférára vágysz';
+
+  @override
+  String get freshEndDetail => 'Mentsd el, és kezdj újat';
+
+  @override
+  String get freshStarDetail => 'Jelöld meg fontosként';
+
+  @override
+  String get freshAskSummary => 'Nyomd meg, beszélj, nyomd meg újra';
+
+  @override
+  String get freshVoiceAnswers => 'Hangos válaszok';
+
+  @override
+  String get freshHoldButton => 'Tartsd nyomva a gombot';
+
+  @override
+  String get freshReplay => 'A bemutatót bármikor újranézheted a beállításokban.';
+
+  @override
+  String get freshKickerFirstRecording => 'Első felvétel';
+
+  @override
+  String get freshWorkTitle => 'Mivel foglalkozol?';
+
+  @override
+  String get freshWorkFounder => 'Alapító';
+
+  @override
+  String get freshWorkManager => 'Vezető';
+
+  @override
+  String get freshWorkEngineer => 'Mérnök';
+
+  @override
+  String get freshWhyTitle => 'Miért az Omi?';
+
+  @override
+  String get freshChooseAny => 'Többet is választhatsz';
+
+  @override
+  String get freshWhyMeetings => 'Megbeszélések';
+
+  @override
+  String get freshWhyStudying => 'Tanulás';
+
+  @override
+  String get freshKickerOneQuestion => 'Egy kérdés';
+
+  @override
+  String get freshKickerAiTools => 'AI-eszközök';
+
+  @override
+  String get freshAiToolsTitle => 'Adj fület az AI-odnak';
+
+  @override
+  String freshAiToolsConnect(String app) {
+    return '$app csatlakoztatása';
+  }
+
+  @override
+  String get freshKickerAlmostThere => 'Mindjárt kész';
+
+  @override
+  String get freshUseOnMac => 'Használd az Omit a Maceden';
+
+  @override
+  String get freshWhileYouWait => 'Amíg vársz';
+
+  @override
+  String get freshTrialReminder => 'Emlékeztetünk, mielőtt lejár a próbaidőszakod.';
 }

@@ -96,7 +96,7 @@ func (s *Store) ReadGranted(ctx context.Context, _ apix.Call, token string, shar
 			return docstore.ActionItemGrant{}, ErrGrantReadUnavailable
 		}
 		return docstore.ActionItemGrant{Owner: stored.UID, TaskIDs: stored.TaskIDs}, nil
-	})
+	}, func(row map[string]any) bool { return rules.Admit(true, row) != rules.AccessMissing })
 	if err != nil {
 		return nil, errors.Join(ErrGrantReadUnavailable, err)
 	}

@@ -10,6 +10,8 @@ import ast
 import importlib
 import json
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -91,6 +93,16 @@ def _startup_inventory():
     return inventory
 
 
+def print_startup_samples():
+    """``{name: {'optional': bool, 'samples': [[name, labels, value]]}}`` of every inventoried metric."""
+    report = {}
+    for name, metric in _startup_inventory().items():
+        samples = [[s.name, s.labels, s.value] for family in metric.collect() for s in family.samples]
+        # Gauges and unlabelled metrics satisfy the requested family contract.
+        report[name] = {'optional': isinstance(metric, Gauge) or not metric._labelnames, 'samples': samples}
+    print(json.dumps(report))
+
+
 def _alert_metric_references():
     references = set()
     expressions = 0
@@ -117,23 +129,23 @@ def _alert_metric_references():
 
 
 @pytest.fixture(scope='module')
-def startup_inventory():
-    return _startup_inventory()
+def startup():
+    # A fresh interpreter: tests that ran earlier in this one have already counted into the shared registry.
+    code = f'from {__name__} import print_startup_samples; print_startup_samples()'
+    run = subprocess.run([sys.executable, '-c', code], cwd=BACKEND, capture_output=True, text=True, timeout=120)
+    assert run.returncode == 0, run.stderr[-2000:]
+    return json.loads(run.stdout.splitlines()[-1])
 
 
-def test_alert_metrics_have_startup_children_or_declared_sparse_debt(startup_inventory):
-    inventory = startup_inventory
-    references = _alert_metric_references() & inventory.keys()
+def test_alert_metrics_have_startup_children_or_declared_sparse_debt(startup):
+    references = _alert_metric_references() & startup.keys()
     assert 'omi_stt_stream_close_total' in references
     assert len(references) >= 25, 'registry scope unexpectedly shrank'
-    sparse = set()
-    for name in references:
-        metric = inventory[name]
-        # Gauges and unlabelled metrics satisfy the requested family contract.
-        if isinstance(metric, Gauge) or not metric._labelnames:
-            continue
-        if not any(sample.name == name for family in metric.collect() for sample in family.samples):
-            sparse.add(name)
+    sparse = {
+        name
+        for name in references
+        if not startup[name]['optional'] and not any(sample == name for sample, _, _ in startup[name]['samples'])
+    }
     assert sparse == DECLARED_SPARSE.keys(), (
         f'Undeclared sparse alert metrics: {sorted(sparse - DECLARED_SPARSE.keys())}; '
         f'remove obsolete sparse declarations: {sorted(DECLARED_SPARSE.keys() - sparse)}'
@@ -147,8 +159,7 @@ def test_close_initializer_is_wired_for_streaming_and_direct_vendor_users():
     assert initializer in _module_calls(BACKEND / 'utils/stt/stream_close.py')
 
 
-def test_queue_wait_starts_with_both_lanes_and_no_fabricated_observations(startup_inventory):
-    metric = startup_inventory['omi_sync_queue_wait_seconds_count']
-    samples = [sample for family in metric.collect() for sample in family.samples]
-    assert {sample.labels['lane'] for sample in samples} == {'fresh', 'backfill'}
-    assert all(sample.value == 0 for sample in samples if sample.name.endswith(('_count', '_sum')))
+def test_queue_wait_starts_with_both_lanes_and_no_fabricated_observations(startup):
+    samples = startup['omi_sync_queue_wait_seconds_count']['samples']
+    assert {labels['lane'] for _, labels, _ in samples} == {'fresh', 'backfill'}
+    assert all(value == 0 for name, _, value in samples if name.endswith(('_count', '_sum')))

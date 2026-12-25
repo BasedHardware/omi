@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'package:omi/gen/fonts.gen.dart';
+
 /// Omi colour tokens resolve to the selected light or dark appearance.
 ///
 /// Surfaces step up from the page: surface0 is the page, surface1 holds cards and sheets,
@@ -139,14 +141,52 @@ class OmiPalette {
     live: Color(0xFF000000),
     highlight: Color(0x61FFD60A),
   );
+
+  /// The light palette of the omi.me look (`fresh_look`): the same roles on a cooler, greener page,
+  /// with softer hairlines. White cards, black actions and every status colour stay as in [light].
+  static const fresh = OmiPalette(
+    surface0: Color(0xFFF6F8F7),
+    surface1: Color(0xFFFFFFFF),
+    surface2: Color(0xFFEBEEED),
+    surface3: Color(0xFFD9DDDC),
+    chipSurface: Color(0xFFE9ECEB),
+    messageSurface: Color(0xFFE9ECEB),
+    categorySurface: Color(0xFFF0F3F2),
+    conversationCard: Color(0xFFFFFFFF),
+    sourceBadgeSurface: Color(0xFFE9ECEB),
+    border: Color(0xFFD3D7D6),
+    textPrimary: Color(0xFF0E0E0E),
+    textSecondary: Color(0xFF6E7176),
+    textTertiary: Color(0xFF6E7176),
+    textDisabled: Color(0xFFA9ADB2),
+    accent: Color(0xFF0E0E0E),
+    onAccent: Color(0xFFFFFFFF),
+    success: Color(0xFF34C759),
+    successSurface: Color(0x2634C759),
+    warning: Color(0xFFFF9500),
+    danger: Color(0xFFFF3B30),
+    dangerSurface: Color(0x26FF3B30),
+    live: Color(0xFF0E0E0E),
+    highlight: Color(0x61FFD60A),
+  );
 }
 
 /// Colors for the resolved appearance. Read during build, after the root updates [active].
 abstract final class OmiColors {
   static OmiPalette active = OmiPalette.light;
 
-  static OmiPalette forBrightness(Brightness brightness) =>
-      brightness == Brightness.dark ? OmiPalette.dark : OmiPalette.light;
+  /// [fresh] is the omi.me look (`fresh_look`); it is a light look, so dark mode is the same with it.
+  static OmiPalette forBrightness(Brightness brightness, {bool fresh = false}) => brightness == Brightness.dark
+      ? OmiPalette.dark
+      : fresh
+          ? OmiPalette.fresh
+          : OmiPalette.light;
+
+  /// Either light palette. Ask this, not which palette is [active].
+  static bool get isLight => !identical(active, OmiPalette.dark);
+
+  /// The omi.me look is on: raised pill buttons ([OmiButton]) and the colour wash behind Home.
+  static bool get isFresh => identical(active, OmiPalette.fresh);
 
   static Color get surface0 => active.surface0;
   static Color get surface1 => active.surface1;
@@ -182,6 +222,122 @@ abstract final class OmiColors {
     Color(0xFFA2845E), // brown
     Color(0xFF8E8E93), // grey
   ];
+}
+
+/// The omi.me look: headlines in Electrolize, text in Geist, blue for the reader's own choice and for
+/// progress. First run is drawn with it in every appearance, always light; the rest of the app takes
+/// its palette ([OmiPalette.fresh]) and its buttons when `fresh_look` is on.
+abstract final class OmiFresh {
+  static const Color page = Color(0xFFF6F8F7);
+  static const Color card = Color(0xF0FFFFFF);
+  static const Color ink = Color(0xFF0E0E0E);
+  static const Color muted = Color(0xFF6E7176);
+  static const Color faint = Color(0xFFA9ADB2);
+  static const Color blue = Color(0xFF3A59D8);
+  static const Color blueWash = Color(0x1A3A59D8);
+  static const Color blueHalo = Color(0x243A59D8);
+  static const Color hairline = Color(0x170E0E0E);
+  static const Color track = Color(0x1A0E0E0E);
+  static const Color tile = Color(0xFFF0F3F2);
+  static const Color danger = Color(0xFFD93A32);
+
+  /// The night behind the sign-in photograph.
+  static const Color night = Color(0xFF06080C);
+  static const Color onNight = Color(0xFFFFFFFF);
+  static const Color nightGlass = Color(0xD126272B);
+  static const Color nightEdge = Color(0x38FFFFFF);
+
+  static const Color _shade = Color(0xFF0A0E1E);
+
+  /// Android's status and navigation bars take the page's colour; iOS reads only the icon brightness.
+  static const SystemUiOverlayStyle systemBars = SystemUiOverlayStyle(
+    statusBarColor: Colors.transparent,
+    statusBarIconBrightness: Brightness.dark,
+    statusBarBrightness: Brightness.light,
+    systemNavigationBarColor: page,
+    systemNavigationBarIconBrightness: Brightness.dark,
+  );
+
+  /// Raised black, lit from above.
+  static const LinearGradient primaryFill = LinearGradient(
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+    colors: [Color(0xFF2A2B2D), Color(0xFF121213), Color(0xFF0B0B0C)],
+    stops: [0, 0.46, 1],
+  );
+  static const LinearGradient secondaryFill = LinearGradient(
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+    colors: [Color(0xFFFFFFFF), Color(0xFFFBFCFC)],
+  );
+  static const Color disabledFill = Color(0x0F0E0E0E);
+  static const Color disabledText = Color(0x700E0E0E);
+
+  static List<BoxShadow> get primaryShadow => [
+        BoxShadow(color: _shade.withValues(alpha: 0.34), blurRadius: 20, spreadRadius: -8, offset: const Offset(0, 12)),
+        BoxShadow(color: _shade.withValues(alpha: 0.14), blurRadius: 5, offset: const Offset(0, 2)),
+      ];
+  static List<BoxShadow> get secondaryShadow => [
+        BoxShadow(color: _shade.withValues(alpha: 0.16), blurRadius: 16, spreadRadius: -8, offset: const Offset(0, 8)),
+        BoxShadow(color: _shade.withValues(alpha: 0.05), blurRadius: 2, offset: const Offset(0, 1)),
+      ];
+  static List<BoxShadow> get cardShadow => [
+        BoxShadow(
+            color: _shade.withValues(alpha: 0.14), blurRadius: 28, spreadRadius: -14, offset: const Offset(0, 16)),
+        BoxShadow(color: _shade.withValues(alpha: 0.03), blurRadius: 2, offset: const Offset(0, 1)),
+      ];
+  static List<BoxShadow> get selectedShadow =>
+      [BoxShadow(color: blue.withValues(alpha: 0.24), blurRadius: 24, spreadRadius: -10, offset: const Offset(0, 14))];
+
+  static const String text = FontFamily.geist;
+  static const String display = FontFamily.electrolize;
+
+  /// Languages every letter of which Electrolize has; the rest set headlines in Geist, so a word is
+  /// never half in one face and half in another.
+  static const Set<String> _displayLanguages = {
+    'en',
+    'es',
+    'fr',
+    'de',
+    'it',
+    'pt',
+    'nl',
+    'da',
+    'no',
+    'nb',
+    'sv',
+    'fi',
+    'id',
+    'ms',
+    'ca',
+    'tl',
+    'fil'
+  };
+
+  static String displayFamily(BuildContext context) =>
+      _displayLanguages.contains(Localizations.localeOf(context).languageCode) ? display : text;
+
+  static const TextStyle body = TextStyle(fontFamily: text, fontSize: 16, height: 1.5, color: muted);
+
+  /// A row's title and the line under it.
+  static const TextStyle rowTitle = TextStyle(
+      fontFamily: text, fontSize: 16.5, height: 1.33, letterSpacing: -0.15, fontWeight: FontWeight.w600, color: ink);
+  static const TextStyle rowDetail = TextStyle(fontFamily: text, fontSize: 14, height: 1.36, color: muted);
+
+  /// Words heard or said, and what is typed into a field.
+  static const TextStyle speech = TextStyle(
+      fontFamily: text, fontSize: 18.5, height: 1.46, letterSpacing: -0.15, fontWeight: FontWeight.w500, color: ink);
+  static const TextStyle small = TextStyle(fontFamily: text, fontSize: 13, height: 1.4, color: muted);
+  static const TextStyle label =
+      TextStyle(fontFamily: text, fontSize: 13, height: 1.2, fontWeight: FontWeight.w600, color: ink);
+
+  /// Brand marks on "How did you find us?".
+  static const Color youtube = Color(0xFFFF0000);
+  static const Color instagram = Color(0xFFD6337C);
+  static const Color reddit = Color(0xFFFF4500);
+  static const Color linkedIn = Color(0xFF0A66C2);
+  static const Color appStore = Color(0xFF0D84FF);
+  static const Color google = Color(0xFF4285F4);
 }
 
 /// Omi's type ramp, modelled on iOS text styles so that sizes land where the app's text already

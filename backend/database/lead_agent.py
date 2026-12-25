@@ -11,6 +11,7 @@ from typing import Any, Dict, Optional
 
 from google.api_core.exceptions import NotFound
 
+from config.mcp_agents import key_supports_voice_inbox
 from database._client import get_firestore_client
 from utils import encryption
 
@@ -59,13 +60,19 @@ def get_owned_key(uid: str, key_id: str, *, firestore_client: Any = None) -> Opt
 
 
 def get_lead_agent_key(uid: str, *, firestore_client: Any = None) -> Optional[Dict[str, Any]]:
-    """The Lead Agent's key document with its ``id``; None when unset or since deleted."""
+    """The Lead Agent's key document with its ``id``.
+
+    None when unset, since deleted, or held by an agent that cannot receive prompts (chosen before
+    that was refused), so Omi answers instead of queuing prompts nobody reads.
+    """
     snapshot = _user_ref(uid, firestore_client).get(['lead_agent_key_id'])
     key_id = (snapshot.to_dict() or {}).get('lead_agent_key_id') if snapshot.exists else None
     if not isinstance(key_id, str) or not key_id:
         return None
     key_data = get_owned_key(uid, key_id, firestore_client=firestore_client)
-    return {**key_data, 'id': key_id} if key_data is not None else None
+    if key_data is None or not key_supports_voice_inbox(key_data.get('name')):
+        return None
+    return {**key_data, 'id': key_id}
 
 
 def set_lead_agent_key_id(uid: str, key_id: Optional[str], *, firestore_client: Any = None) -> None:

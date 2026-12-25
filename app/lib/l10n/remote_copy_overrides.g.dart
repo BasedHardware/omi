@@ -787,6 +787,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'clientSecret',
     'close',
     'cloudHeldAudioBody',
+    'cloudHeldAudioBodyFree',
     'cloudHeldAudioProcessing',
     'cloudProvider',
     'cloudStorage',
@@ -795,6 +796,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'cloudStorageDisabled',
     'cloudStorageEnabled',
     'cloudTranscription',
+    'cloudWindowPaywallBody',
     'cmdRequired',
     'collapseAction',
     'collectingData',
@@ -929,6 +931,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'continueAnyway',
     'continueButton',
     'continueDeletingButton',
+    'continueOnThisPhone',
     'continueRecording',
     'continueText',
     'continueWithApple',
@@ -1806,6 +1809,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'freeCapProWaiting',
     'freeForEveryone',
     'freePlan',
+    'freePlanPhoneOnlyDesc',
     'freemiumLimitsIntro',
     'frequencyBalanced',
     'frequencyDescBalanced',
@@ -1819,6 +1823,73 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'frequencyMaximum',
     'frequencyMinimal',
     'frequencyOff',
+    'freshAiToolsTitle',
+    'freshAskOutLoud',
+    'freshAskSummary',
+    'freshAskTitle',
+    'freshChooseAny',
+    'freshContinueWithout',
+    'freshDataDelete',
+    'freshDataDeleteDetail',
+    'freshDataEncrypted',
+    'freshDataEncryptedDetail',
+    'freshDataOpenSource',
+    'freshDataOpenSourceDetail',
+    'freshDoubleTapTitle',
+    'freshEndDetail',
+    'freshHoldButton',
+    'freshKickerAiTools',
+    'freshKickerAlmostThere',
+    'freshKickerAsk',
+    'freshKickerFirstRecording',
+    'freshKickerImportant',
+    'freshKickerOneQuestion',
+    'freshKickerPower',
+    'freshKickerPrivacy',
+    'freshKickerTour',
+    'freshLightBlue',
+    'freshLightNone',
+    'freshLightReady',
+    'freshLightRed',
+    'freshLocationOffBody',
+    'freshLocationOffTitle',
+    'freshMoreLanguages',
+    'freshMuteDetail',
+    'freshNoOmiGetOne',
+    'freshNotificationsOffBody',
+    'freshNotificationsOffTitle',
+    'freshOneShortPress',
+    'freshPermissionsNoteIphone',
+    'freshPermissionsNotePhone',
+    'freshPermissionsTitle',
+    'freshPressAgain',
+    'freshRedLightReady',
+    'freshReplay',
+    'freshSampleNotification',
+    'freshSamplePlace',
+    'freshSamplePlaceDetail',
+    'freshStarDetail',
+    'freshTourBody',
+    'freshTrialReminder',
+    'freshTurnOffDetail',
+    'freshTurnOffTitle',
+    'freshTurnOnDetail',
+    'freshTurnOnInSettings',
+    'freshTurnOnPress',
+    'freshTurnOnTitle',
+    'freshUseOnMac',
+    'freshVoiceAlwaysDetail',
+    'freshVoiceAnswers',
+    'freshVoiceHeadphonesDetail',
+    'freshVoiceOffDetail',
+    'freshWhileYouWait',
+    'freshWhyMeetings',
+    'freshWhyStudying',
+    'freshWhyTitle',
+    'freshWorkEngineer',
+    'freshWorkFounder',
+    'freshWorkManager',
+    'freshWorkTitle',
     'fridayAbbr',
     'friendWordOfMouth',
     'from',
@@ -2960,6 +3031,22 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'personVoiceNoSample',
     'personVoiceSection',
     'personWhyConfidence',
+    'personaSourcesAllow',
+    'personaSourcesAllowDetail',
+    'personaSourcesChangeLater',
+    'personaSourcesLater',
+    'personaSourcesNow',
+    'personaSourcesPublicOnly',
+    'personaSourcesPublicOnlyDetail',
+    'personaSourcesPublishTitle',
+    'personaSourcesSavedAllowed',
+    'personaSourcesSavedPublicOnly',
+    'personaSourcesSetting',
+    'personaSourcesSettingDetail',
+    'personaSourcesStateAllowed',
+    'personaSourcesStatePublicOnly',
+    'personaSourcesStateUnanswered',
+    'personaSourcesTitle',
     'personalGrowthJourney',
     'personalizingExperience',
     'phone',
@@ -2988,7 +3075,20 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'phoneEnterNumber',
     'phoneFreeCallLimitReached',
     'phoneGetStarted',
+    'phoneHelpAndroid17Body',
+    'phoneHelpChargingBody',
+    'phoneHelpChargingTitle',
+    'phoneHelpHowTitle',
+    'phoneHelpLinkedBody',
+    'phoneHelpLinkedTitle',
+    'phoneHelpOnDemandTitle',
+    'phoneHelpProBody',
+    'phoneHelpProTitle',
+    'phoneHelpProcessorBody',
+    'phoneHelpUnavailableBody',
+    'phoneHelpUnsupportedTitle',
     'phoneHideKeypad',
+    'phoneKeptAudioLinkedSubtitle',
     'phoneKeptAudioSettingUp',
     'phoneKeptAudioSubtitle',
     'phoneKeptAudioTranscribing',
@@ -4302,6 +4402,14 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'waitingForDevice',
     'waitingForTranscriptOrPhotos',
     'waitingForTranscriptionAllowance',
+    'waitingRoomArrived',
+    'waitingRoomBody',
+    'waitingRoomOrderedBody',
+    'waitingRoomOrderedTitle',
+    'waitingRoomStepOrdered',
+    'waitingRoomTitle',
+    'waitingRoomTrackOrder',
+    'waitingRoomTrackOrderDetail',
     'walkthroughBackgroundRecordingNote',
     'wasThisHelpful',
     'watchCaptureOpen',
@@ -4633,6 +4741,9 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'cloudHeldAudioTitle': ['duration'],
     'cloudMinutesAvailable': ['minutes'],
     'cloudMinutesLeft': ['left', 'limit', 'date'],
+    'cloudTranscriptionEndsOn': ['date'],
+    'cloudTranscriptionThrough': ['date'],
+    'cloudWindowPaywallUnsupportedBody': ['date'],
     'confidenceIsConfirmed': ['name'],
     'confidenceMeterLabel': ['level'],
     'confidenceNextVoice': ['name'],
@@ -4780,6 +4891,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'firmwareUpdateNotInstalledCv1Message': ['version'],
     'firmwareUpdateNotInstalledMessage': ['version'],
     'freeMinutesResets': ['date'],
+    'freshAiToolsConnect': ['app'],
     'gattError': ['code'],
     'generatedBy': ['appName'],
     'greetingWithName': ['greeting', 'name'],
@@ -4924,8 +5036,12 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'personVoiceNeedsSeconds': ['seconds', 'name'],
     'personVoiceNoSampleDetail': ['name'],
     'personVoiceRecognized': ['name'],
+    'personaSourcesPublicBody': ['name'],
+    'personaSourcesPublishBody': ['name'],
     'phoneFreeCallsRemaining': ['remaining', 'limit'],
     'phoneFreeCallsRemainingWithMax': ['remaining', 'limit', 'minutes'],
+    'phoneHelpOnDemandBody': ['button'],
+    'phoneKeptAudioMixedSubtitle': ['freeAmount', 'linkedAmount'],
     'phoneKeptAudioTitle': ['duration'],
     'phoneOnlySendBefore': ['date'],
     'phoneRecordingsSendDuration': ['duration'],
@@ -8344,6 +8460,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('cloudHeldAudioBody', localeName) ?? super.cloudHeldAudioBody;
 
   @override
+  String get cloudHeldAudioBodyFree =>
+      RemoteCopy.active?.text('cloudHeldAudioBodyFree', localeName) ?? super.cloudHeldAudioBodyFree;
+
+  @override
   String get cloudHeldAudioProcessing =>
       RemoteCopy.active?.text('cloudHeldAudioProcessing', localeName) ?? super.cloudHeldAudioProcessing;
 
@@ -8384,6 +8504,24 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get cloudTranscription =>
       RemoteCopy.active?.text('cloudTranscription', localeName) ?? super.cloudTranscription;
+
+  @override
+  String cloudTranscriptionEndsOn(String date) =>
+      RemoteCopy.active?.format('cloudTranscriptionEndsOn', localeName, [date]) ?? super.cloudTranscriptionEndsOn(date);
+
+  @override
+  String cloudTranscriptionThrough(String date) =>
+      RemoteCopy.active?.format('cloudTranscriptionThrough', localeName, [date]) ??
+      super.cloudTranscriptionThrough(date);
+
+  @override
+  String get cloudWindowPaywallBody =>
+      RemoteCopy.active?.text('cloudWindowPaywallBody', localeName) ?? super.cloudWindowPaywallBody;
+
+  @override
+  String cloudWindowPaywallUnsupportedBody(String date) =>
+      RemoteCopy.active?.format('cloudWindowPaywallUnsupportedBody', localeName, [date]) ??
+      super.cloudWindowPaywallUnsupportedBody(date);
 
   @override
   String get cmdRequired => RemoteCopy.active?.text('cmdRequired', localeName) ?? super.cmdRequired;
@@ -8972,6 +9110,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get continueDeletingButton =>
       RemoteCopy.active?.text('continueDeletingButton', localeName) ?? super.continueDeletingButton;
+
+  @override
+  String get continueOnThisPhone =>
+      RemoteCopy.active?.text('continueOnThisPhone', localeName) ?? super.continueOnThisPhone;
 
   @override
   String get continueRecording => RemoteCopy.active?.text('continueRecording', localeName) ?? super.continueRecording;
@@ -12760,6 +12902,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
   String get freePlan => RemoteCopy.active?.text('freePlan', localeName) ?? super.freePlan;
 
   @override
+  String get freePlanPhoneOnlyDesc =>
+      RemoteCopy.active?.text('freePlanPhoneOnlyDesc', localeName) ?? super.freePlanPhoneOnlyDesc;
+
+  @override
   String get freemiumLimitsIntro =>
       RemoteCopy.active?.text('freemiumLimitsIntro', localeName) ?? super.freemiumLimitsIntro;
 
@@ -12801,6 +12947,242 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get frequencyOff => RemoteCopy.active?.text('frequencyOff', localeName) ?? super.frequencyOff;
+
+  @override
+  String freshAiToolsConnect(String app) =>
+      RemoteCopy.active?.format('freshAiToolsConnect', localeName, [app]) ?? super.freshAiToolsConnect(app);
+
+  @override
+  String get freshAiToolsTitle => RemoteCopy.active?.text('freshAiToolsTitle', localeName) ?? super.freshAiToolsTitle;
+
+  @override
+  String get freshAskOutLoud => RemoteCopy.active?.text('freshAskOutLoud', localeName) ?? super.freshAskOutLoud;
+
+  @override
+  String get freshAskSummary => RemoteCopy.active?.text('freshAskSummary', localeName) ?? super.freshAskSummary;
+
+  @override
+  String get freshAskTitle => RemoteCopy.active?.text('freshAskTitle', localeName) ?? super.freshAskTitle;
+
+  @override
+  String get freshChooseAny => RemoteCopy.active?.text('freshChooseAny', localeName) ?? super.freshChooseAny;
+
+  @override
+  String get freshContinueWithout =>
+      RemoteCopy.active?.text('freshContinueWithout', localeName) ?? super.freshContinueWithout;
+
+  @override
+  String get freshDataDelete => RemoteCopy.active?.text('freshDataDelete', localeName) ?? super.freshDataDelete;
+
+  @override
+  String get freshDataDeleteDetail =>
+      RemoteCopy.active?.text('freshDataDeleteDetail', localeName) ?? super.freshDataDeleteDetail;
+
+  @override
+  String get freshDataEncrypted =>
+      RemoteCopy.active?.text('freshDataEncrypted', localeName) ?? super.freshDataEncrypted;
+
+  @override
+  String get freshDataEncryptedDetail =>
+      RemoteCopy.active?.text('freshDataEncryptedDetail', localeName) ?? super.freshDataEncryptedDetail;
+
+  @override
+  String get freshDataOpenSource =>
+      RemoteCopy.active?.text('freshDataOpenSource', localeName) ?? super.freshDataOpenSource;
+
+  @override
+  String get freshDataOpenSourceDetail =>
+      RemoteCopy.active?.text('freshDataOpenSourceDetail', localeName) ?? super.freshDataOpenSourceDetail;
+
+  @override
+  String get freshDoubleTapTitle =>
+      RemoteCopy.active?.text('freshDoubleTapTitle', localeName) ?? super.freshDoubleTapTitle;
+
+  @override
+  String get freshEndDetail => RemoteCopy.active?.text('freshEndDetail', localeName) ?? super.freshEndDetail;
+
+  @override
+  String get freshHoldButton => RemoteCopy.active?.text('freshHoldButton', localeName) ?? super.freshHoldButton;
+
+  @override
+  String get freshKickerAiTools =>
+      RemoteCopy.active?.text('freshKickerAiTools', localeName) ?? super.freshKickerAiTools;
+
+  @override
+  String get freshKickerAlmostThere =>
+      RemoteCopy.active?.text('freshKickerAlmostThere', localeName) ?? super.freshKickerAlmostThere;
+
+  @override
+  String get freshKickerAsk => RemoteCopy.active?.text('freshKickerAsk', localeName) ?? super.freshKickerAsk;
+
+  @override
+  String get freshKickerFirstRecording =>
+      RemoteCopy.active?.text('freshKickerFirstRecording', localeName) ?? super.freshKickerFirstRecording;
+
+  @override
+  String get freshKickerImportant =>
+      RemoteCopy.active?.text('freshKickerImportant', localeName) ?? super.freshKickerImportant;
+
+  @override
+  String get freshKickerOneQuestion =>
+      RemoteCopy.active?.text('freshKickerOneQuestion', localeName) ?? super.freshKickerOneQuestion;
+
+  @override
+  String get freshKickerPower => RemoteCopy.active?.text('freshKickerPower', localeName) ?? super.freshKickerPower;
+
+  @override
+  String get freshKickerPrivacy =>
+      RemoteCopy.active?.text('freshKickerPrivacy', localeName) ?? super.freshKickerPrivacy;
+
+  @override
+  String get freshKickerTour => RemoteCopy.active?.text('freshKickerTour', localeName) ?? super.freshKickerTour;
+
+  @override
+  String get freshLightBlue => RemoteCopy.active?.text('freshLightBlue', localeName) ?? super.freshLightBlue;
+
+  @override
+  String get freshLightNone => RemoteCopy.active?.text('freshLightNone', localeName) ?? super.freshLightNone;
+
+  @override
+  String get freshLightReady => RemoteCopy.active?.text('freshLightReady', localeName) ?? super.freshLightReady;
+
+  @override
+  String get freshLightRed => RemoteCopy.active?.text('freshLightRed', localeName) ?? super.freshLightRed;
+
+  @override
+  String get freshLocationOffBody =>
+      RemoteCopy.active?.text('freshLocationOffBody', localeName) ?? super.freshLocationOffBody;
+
+  @override
+  String get freshLocationOffTitle =>
+      RemoteCopy.active?.text('freshLocationOffTitle', localeName) ?? super.freshLocationOffTitle;
+
+  @override
+  String get freshMoreLanguages =>
+      RemoteCopy.active?.text('freshMoreLanguages', localeName) ?? super.freshMoreLanguages;
+
+  @override
+  String get freshMuteDetail => RemoteCopy.active?.text('freshMuteDetail', localeName) ?? super.freshMuteDetail;
+
+  @override
+  String get freshNoOmiGetOne => RemoteCopy.active?.text('freshNoOmiGetOne', localeName) ?? super.freshNoOmiGetOne;
+
+  @override
+  String get freshNotificationsOffBody =>
+      RemoteCopy.active?.text('freshNotificationsOffBody', localeName) ?? super.freshNotificationsOffBody;
+
+  @override
+  String get freshNotificationsOffTitle =>
+      RemoteCopy.active?.text('freshNotificationsOffTitle', localeName) ?? super.freshNotificationsOffTitle;
+
+  @override
+  String get freshOneShortPress =>
+      RemoteCopy.active?.text('freshOneShortPress', localeName) ?? super.freshOneShortPress;
+
+  @override
+  String get freshPermissionsNoteIphone =>
+      RemoteCopy.active?.text('freshPermissionsNoteIphone', localeName) ?? super.freshPermissionsNoteIphone;
+
+  @override
+  String get freshPermissionsNotePhone =>
+      RemoteCopy.active?.text('freshPermissionsNotePhone', localeName) ?? super.freshPermissionsNotePhone;
+
+  @override
+  String get freshPermissionsTitle =>
+      RemoteCopy.active?.text('freshPermissionsTitle', localeName) ?? super.freshPermissionsTitle;
+
+  @override
+  String get freshPressAgain => RemoteCopy.active?.text('freshPressAgain', localeName) ?? super.freshPressAgain;
+
+  @override
+  String get freshRedLightReady =>
+      RemoteCopy.active?.text('freshRedLightReady', localeName) ?? super.freshRedLightReady;
+
+  @override
+  String get freshReplay => RemoteCopy.active?.text('freshReplay', localeName) ?? super.freshReplay;
+
+  @override
+  String get freshSampleNotification =>
+      RemoteCopy.active?.text('freshSampleNotification', localeName) ?? super.freshSampleNotification;
+
+  @override
+  String get freshSamplePlace => RemoteCopy.active?.text('freshSamplePlace', localeName) ?? super.freshSamplePlace;
+
+  @override
+  String get freshSamplePlaceDetail =>
+      RemoteCopy.active?.text('freshSamplePlaceDetail', localeName) ?? super.freshSamplePlaceDetail;
+
+  @override
+  String get freshStarDetail => RemoteCopy.active?.text('freshStarDetail', localeName) ?? super.freshStarDetail;
+
+  @override
+  String get freshTourBody => RemoteCopy.active?.text('freshTourBody', localeName) ?? super.freshTourBody;
+
+  @override
+  String get freshTrialReminder =>
+      RemoteCopy.active?.text('freshTrialReminder', localeName) ?? super.freshTrialReminder;
+
+  @override
+  String get freshTurnOffDetail =>
+      RemoteCopy.active?.text('freshTurnOffDetail', localeName) ?? super.freshTurnOffDetail;
+
+  @override
+  String get freshTurnOffTitle => RemoteCopy.active?.text('freshTurnOffTitle', localeName) ?? super.freshTurnOffTitle;
+
+  @override
+  String get freshTurnOnDetail => RemoteCopy.active?.text('freshTurnOnDetail', localeName) ?? super.freshTurnOnDetail;
+
+  @override
+  String get freshTurnOnInSettings =>
+      RemoteCopy.active?.text('freshTurnOnInSettings', localeName) ?? super.freshTurnOnInSettings;
+
+  @override
+  String get freshTurnOnPress => RemoteCopy.active?.text('freshTurnOnPress', localeName) ?? super.freshTurnOnPress;
+
+  @override
+  String get freshTurnOnTitle => RemoteCopy.active?.text('freshTurnOnTitle', localeName) ?? super.freshTurnOnTitle;
+
+  @override
+  String get freshUseOnMac => RemoteCopy.active?.text('freshUseOnMac', localeName) ?? super.freshUseOnMac;
+
+  @override
+  String get freshVoiceAlwaysDetail =>
+      RemoteCopy.active?.text('freshVoiceAlwaysDetail', localeName) ?? super.freshVoiceAlwaysDetail;
+
+  @override
+  String get freshVoiceAnswers => RemoteCopy.active?.text('freshVoiceAnswers', localeName) ?? super.freshVoiceAnswers;
+
+  @override
+  String get freshVoiceHeadphonesDetail =>
+      RemoteCopy.active?.text('freshVoiceHeadphonesDetail', localeName) ?? super.freshVoiceHeadphonesDetail;
+
+  @override
+  String get freshVoiceOffDetail =>
+      RemoteCopy.active?.text('freshVoiceOffDetail', localeName) ?? super.freshVoiceOffDetail;
+
+  @override
+  String get freshWhileYouWait => RemoteCopy.active?.text('freshWhileYouWait', localeName) ?? super.freshWhileYouWait;
+
+  @override
+  String get freshWhyMeetings => RemoteCopy.active?.text('freshWhyMeetings', localeName) ?? super.freshWhyMeetings;
+
+  @override
+  String get freshWhyStudying => RemoteCopy.active?.text('freshWhyStudying', localeName) ?? super.freshWhyStudying;
+
+  @override
+  String get freshWhyTitle => RemoteCopy.active?.text('freshWhyTitle', localeName) ?? super.freshWhyTitle;
+
+  @override
+  String get freshWorkEngineer => RemoteCopy.active?.text('freshWorkEngineer', localeName) ?? super.freshWorkEngineer;
+
+  @override
+  String get freshWorkFounder => RemoteCopy.active?.text('freshWorkFounder', localeName) ?? super.freshWorkFounder;
+
+  @override
+  String get freshWorkManager => RemoteCopy.active?.text('freshWorkManager', localeName) ?? super.freshWorkManager;
+
+  @override
+  String get freshWorkTitle => RemoteCopy.active?.text('freshWorkTitle', localeName) ?? super.freshWorkTitle;
 
   @override
   String get fridayAbbr => RemoteCopy.active?.text('fridayAbbr', localeName) ?? super.fridayAbbr;
@@ -17548,6 +17930,78 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('personWhyConfidence', localeName) ?? super.personWhyConfidence;
 
   @override
+  String get personaSourcesAllow =>
+      RemoteCopy.active?.text('personaSourcesAllow', localeName) ?? super.personaSourcesAllow;
+
+  @override
+  String get personaSourcesAllowDetail =>
+      RemoteCopy.active?.text('personaSourcesAllowDetail', localeName) ?? super.personaSourcesAllowDetail;
+
+  @override
+  String get personaSourcesChangeLater =>
+      RemoteCopy.active?.text('personaSourcesChangeLater', localeName) ?? super.personaSourcesChangeLater;
+
+  @override
+  String get personaSourcesLater =>
+      RemoteCopy.active?.text('personaSourcesLater', localeName) ?? super.personaSourcesLater;
+
+  @override
+  String get personaSourcesNow => RemoteCopy.active?.text('personaSourcesNow', localeName) ?? super.personaSourcesNow;
+
+  @override
+  String personaSourcesPublicBody(String name) =>
+      RemoteCopy.active?.format('personaSourcesPublicBody', localeName, [name]) ?? super.personaSourcesPublicBody(name);
+
+  @override
+  String get personaSourcesPublicOnly =>
+      RemoteCopy.active?.text('personaSourcesPublicOnly', localeName) ?? super.personaSourcesPublicOnly;
+
+  @override
+  String get personaSourcesPublicOnlyDetail =>
+      RemoteCopy.active?.text('personaSourcesPublicOnlyDetail', localeName) ?? super.personaSourcesPublicOnlyDetail;
+
+  @override
+  String personaSourcesPublishBody(String name) =>
+      RemoteCopy.active?.format('personaSourcesPublishBody', localeName, [name]) ??
+      super.personaSourcesPublishBody(name);
+
+  @override
+  String get personaSourcesPublishTitle =>
+      RemoteCopy.active?.text('personaSourcesPublishTitle', localeName) ?? super.personaSourcesPublishTitle;
+
+  @override
+  String get personaSourcesSavedAllowed =>
+      RemoteCopy.active?.text('personaSourcesSavedAllowed', localeName) ?? super.personaSourcesSavedAllowed;
+
+  @override
+  String get personaSourcesSavedPublicOnly =>
+      RemoteCopy.active?.text('personaSourcesSavedPublicOnly', localeName) ?? super.personaSourcesSavedPublicOnly;
+
+  @override
+  String get personaSourcesSetting =>
+      RemoteCopy.active?.text('personaSourcesSetting', localeName) ?? super.personaSourcesSetting;
+
+  @override
+  String get personaSourcesSettingDetail =>
+      RemoteCopy.active?.text('personaSourcesSettingDetail', localeName) ?? super.personaSourcesSettingDetail;
+
+  @override
+  String get personaSourcesStateAllowed =>
+      RemoteCopy.active?.text('personaSourcesStateAllowed', localeName) ?? super.personaSourcesStateAllowed;
+
+  @override
+  String get personaSourcesStatePublicOnly =>
+      RemoteCopy.active?.text('personaSourcesStatePublicOnly', localeName) ?? super.personaSourcesStatePublicOnly;
+
+  @override
+  String get personaSourcesStateUnanswered =>
+      RemoteCopy.active?.text('personaSourcesStateUnanswered', localeName) ?? super.personaSourcesStateUnanswered;
+
+  @override
+  String get personaSourcesTitle =>
+      RemoteCopy.active?.text('personaSourcesTitle', localeName) ?? super.personaSourcesTitle;
+
+  @override
   String get personalGrowthJourney =>
       RemoteCopy.active?.text('personalGrowthJourney', localeName) ?? super.personalGrowthJourney;
 
@@ -17657,7 +18111,65 @@ mixin RemoteCopyOverrides on AppLocalizations {
   String get phoneGetStarted => RemoteCopy.active?.text('phoneGetStarted', localeName) ?? super.phoneGetStarted;
 
   @override
+  String get phoneHelpAndroid17Body =>
+      RemoteCopy.active?.text('phoneHelpAndroid17Body', localeName) ?? super.phoneHelpAndroid17Body;
+
+  @override
+  String get phoneHelpChargingBody =>
+      RemoteCopy.active?.text('phoneHelpChargingBody', localeName) ?? super.phoneHelpChargingBody;
+
+  @override
+  String get phoneHelpChargingTitle =>
+      RemoteCopy.active?.text('phoneHelpChargingTitle', localeName) ?? super.phoneHelpChargingTitle;
+
+  @override
+  String get phoneHelpHowTitle => RemoteCopy.active?.text('phoneHelpHowTitle', localeName) ?? super.phoneHelpHowTitle;
+
+  @override
+  String get phoneHelpLinkedBody =>
+      RemoteCopy.active?.text('phoneHelpLinkedBody', localeName) ?? super.phoneHelpLinkedBody;
+
+  @override
+  String get phoneHelpLinkedTitle =>
+      RemoteCopy.active?.text('phoneHelpLinkedTitle', localeName) ?? super.phoneHelpLinkedTitle;
+
+  @override
+  String phoneHelpOnDemandBody(String button) =>
+      RemoteCopy.active?.format('phoneHelpOnDemandBody', localeName, [button]) ?? super.phoneHelpOnDemandBody(button);
+
+  @override
+  String get phoneHelpOnDemandTitle =>
+      RemoteCopy.active?.text('phoneHelpOnDemandTitle', localeName) ?? super.phoneHelpOnDemandTitle;
+
+  @override
+  String get phoneHelpProBody => RemoteCopy.active?.text('phoneHelpProBody', localeName) ?? super.phoneHelpProBody;
+
+  @override
+  String get phoneHelpProTitle => RemoteCopy.active?.text('phoneHelpProTitle', localeName) ?? super.phoneHelpProTitle;
+
+  @override
+  String get phoneHelpProcessorBody =>
+      RemoteCopy.active?.text('phoneHelpProcessorBody', localeName) ?? super.phoneHelpProcessorBody;
+
+  @override
+  String get phoneHelpUnavailableBody =>
+      RemoteCopy.active?.text('phoneHelpUnavailableBody', localeName) ?? super.phoneHelpUnavailableBody;
+
+  @override
+  String get phoneHelpUnsupportedTitle =>
+      RemoteCopy.active?.text('phoneHelpUnsupportedTitle', localeName) ?? super.phoneHelpUnsupportedTitle;
+
+  @override
   String get phoneHideKeypad => RemoteCopy.active?.text('phoneHideKeypad', localeName) ?? super.phoneHideKeypad;
+
+  @override
+  String get phoneKeptAudioLinkedSubtitle =>
+      RemoteCopy.active?.text('phoneKeptAudioLinkedSubtitle', localeName) ?? super.phoneKeptAudioLinkedSubtitle;
+
+  @override
+  String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount) =>
+      RemoteCopy.active?.format('phoneKeptAudioMixedSubtitle', localeName, [freeAmount, linkedAmount]) ??
+      super.phoneKeptAudioMixedSubtitle(freeAmount, linkedAmount);
 
   @override
   String get phoneKeptAudioSettingUp =>
@@ -23051,6 +23563,36 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get waitingForTranscriptionAllowance =>
       RemoteCopy.active?.text('waitingForTranscriptionAllowance', localeName) ?? super.waitingForTranscriptionAllowance;
+
+  @override
+  String get waitingRoomArrived =>
+      RemoteCopy.active?.text('waitingRoomArrived', localeName) ?? super.waitingRoomArrived;
+
+  @override
+  String get waitingRoomBody => RemoteCopy.active?.text('waitingRoomBody', localeName) ?? super.waitingRoomBody;
+
+  @override
+  String get waitingRoomOrderedBody =>
+      RemoteCopy.active?.text('waitingRoomOrderedBody', localeName) ?? super.waitingRoomOrderedBody;
+
+  @override
+  String get waitingRoomOrderedTitle =>
+      RemoteCopy.active?.text('waitingRoomOrderedTitle', localeName) ?? super.waitingRoomOrderedTitle;
+
+  @override
+  String get waitingRoomStepOrdered =>
+      RemoteCopy.active?.text('waitingRoomStepOrdered', localeName) ?? super.waitingRoomStepOrdered;
+
+  @override
+  String get waitingRoomTitle => RemoteCopy.active?.text('waitingRoomTitle', localeName) ?? super.waitingRoomTitle;
+
+  @override
+  String get waitingRoomTrackOrder =>
+      RemoteCopy.active?.text('waitingRoomTrackOrder', localeName) ?? super.waitingRoomTrackOrder;
+
+  @override
+  String get waitingRoomTrackOrderDetail =>
+      RemoteCopy.active?.text('waitingRoomTrackOrderDetail', localeName) ?? super.waitingRoomTrackOrderDetail;
 
   @override
   String get walkthroughBackgroundRecordingNote =>

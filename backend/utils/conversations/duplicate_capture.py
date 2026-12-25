@@ -26,11 +26,6 @@ from config.recorded_time_tolerances import CLOCK_SKEW_SECONDS
 from utils.capture.coverage_crossdevice import reconcile as reconcile_cross_device
 from database import capture_groups as capture_groups_db
 from database import conversations as conversations_db
-from utils.conversations.capture_containment import (
-    capture_group_containment_mode,
-    measure_capture_containment,
-    record_capture_containment,
-)
 from utils.conversations.shared_speech import measure_shared_speech
 from utils.observability.fallback import record_fallback
 from utils.product_metrics import record_product_event
@@ -217,34 +212,16 @@ def _group_confirmed_captures(uid: str, conversation: Any, candidate: CaptureRec
         return
     own_segments = _segments_of(own_row or {})
     own_window = _fresh_stored_window(candidate, own_row)
-    containment_mode = capture_group_containment_mode()
     for other in matches:
         try:
             other_row, other_fingerprint = conversations_db.get_conversation_for_capture_check(
                 uid, other.conversation_id
             )
             shared = measure_shared_speech(own_segments, _segments_of(other_row or {}))
-            containment = None
-            if containment_mode != 'off':
-                try:
-                    containment = measure_capture_containment(own_row or {}, other_row or {}, mode=containment_mode)
-                    record_capture_containment(containment, mode=containment_mode)
-                except Exception:
-                    logger.warning('capture_group_containment detector failed')
-                    _record_degraded(to_mode='separate_captures')
-                    containment = None
-            if shared.confirms():
-                evidence = shared.evidence()
-            elif (
-                containment_mode == 'on'
-                and containment is not None
-                and containment.would_join
-                and containment.basis == 'full'
-            ):
-                evidence = containment.evidence()
-            else:
+            if not shared.confirms():
                 record_product_event('capture_group_joined', outcome='none')
                 continue
+            evidence = shared.evidence()
             other_window = _fresh_stored_window(other, other_row)
             if own_window is None or other_window is None:
                 # Evidence confirms, but a recorded span moved since discovery (or a row is gone):

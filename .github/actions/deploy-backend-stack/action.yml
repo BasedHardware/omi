@@ -56,6 +56,14 @@ inputs:
     description: 'backend-sync memory input for dev; production uses backend/deploy/ops/prod.yaml'
     required: false
     default: '8Gi'
+  firebase_probe_password_secret:
+    description: >-
+      Optional Secret Manager secret name in project_id holding JSON
+      {"email","password"} for the fixed synthetic omi-release-probe user.
+      Used by development lanes so they never hold IAM signJwt on the
+      production Firebase project.
+    required: false
+    default: ''
   firebase_probe_signer_service_account:
     description: >-
       Optional service account for signing release-probe custom tokens when the
@@ -1168,8 +1176,8 @@ runs:
         fi
         echo "max_scale=$MAX_SCALE" >> "$GITHUB_OUTPUT"
 
-    - name: Read worker count from the admitted Sync revision
-      id: selected-sync-workers
+    - name: Bind the instance limit to the admitted Sync revision
+      id: selected-sync-revision
       if: ${{ inputs.cloud_run_service == 'backend-sync' && inputs.runtime_env == 'prod' && inputs.selected_split_binding == '' }}
       shell: bash
       env:
@@ -1180,7 +1188,7 @@ runs:
       run: |
         set -euo pipefail
         gcloud run revisions describe "$REVISION" --project="$PROJECT" --region="$REGION" --format=json |
-          python3 -I "$DEPLOY_CONTROL_SCRIPTS/selected_sync_workers.py" "$REVISION" --deployment-max "$MAX_SCALE" >> "$GITHUB_OUTPUT"
+          python3 -I "$DEPLOY_CONTROL_SCRIPTS/selected_sync_max_instances.py" "$REVISION" --deployment-max "$MAX_SCALE" >> "$GITHUB_OUTPUT"
 
     - name: Deploy ${{ inputs.service }}-sync to Cloud Run
       if: ${{ (inputs.cloud_run_service == 'all' || inputs.cloud_run_service == 'backend-sync') && (inputs.integration_only != 'true' && (success())) }}
@@ -1200,11 +1208,10 @@ runs:
           ${{ steps.runtime-env.outputs.backend_sync_flags }}
           ${{ steps.runtime-env.outputs.backend_sync_identity_flags }}
           --cpu=2
-          --max-instances=${{ steps.selected-sync-workers.outputs.revision_max || steps.live-max-scale.outputs.max_scale }}
+          --max-instances=${{ steps.selected-sync-revision.outputs.revision_max || steps.live-max-scale.outputs.max_scale }}
           --memory=${{ inputs.runtime_env == 'prod' && steps.ops-memory.outputs.backend_sync || inputs.backend_sync_memory }}
         env_vars: |-
           ${{ steps.runtime-env.outputs.backend_sync_env_vars }}
-          ${{ steps.selected-sync-workers.outputs.assignment }}
           OMI_BACKEND_RELEASE_SHA=${{ inputs.admitted_sha }}
           ${{ steps.sync-routing.outputs.sync_backfill_env_vars }}
         secrets: ${{ steps.runtime-env.outputs.backend_sync_secrets }}
@@ -1528,11 +1535,10 @@ runs:
                 | [.spec.containers[].env[]? | select(.name == "OMI_BACKEND_RELEASE_SHA") | .value]
                 | unique | if length == 1 then .[0] else error("source stamp missing or ambiguous") end')"
           [[ "$actual" == "$expected" ]] || { echo "Candidate source stamp mismatch: $service" >&2; exit 1; }
-          if [[ "$service" == backend-sync && -n "${{ steps.selected-sync-workers.outputs.count }}" ]]; then
-            observed="$(gcloud run revisions describe "$revision" --region='${{ inputs.region }}' \
+          if [[ "$service" == backend-sync && -n "${{ steps.selected-sync-revision.outputs.revision_max }}" ]]; then
+            gcloud run revisions describe "$revision" --region='${{ inputs.region }}' \
               --project='${{ inputs.project_id }}' --format=json |
-              python3 -I "$DEPLOY_CONTROL_SCRIPTS/selected_sync_workers.py" "$revision" --expected-max '${{ steps.selected-sync-workers.outputs.revision_max }}')"
-            [[ "$observed" == '${{ steps.selected-sync-workers.outputs.count }}' ]] || { echo "Sync worker count mismatch" >&2; exit 1; }
+              python3 -I "$DEPLOY_CONTROL_SCRIPTS/selected_sync_max_instances.py" "$revision" --expected-max '${{ steps.selected-sync-revision.outputs.revision_max }}'
           fi
         done
 
@@ -1675,13 +1681,13 @@ runs:
         candidate_api_url: ${{ steps.transcription-candidate.outputs.url }}
         project_id: ${{ inputs.project_id }}
         firebase_auth_project_id: based-hardware
-        # The development backend authenticates against production Firebase, so
-        # a development deploy identity cannot sign this gate's custom token as
-        # itself. It signs through IAM signJwt as the named no-role signer, on
-        # which the deploy identity holds roles/iam.serviceAccountTokenCreator.
-        # The deprecated key input is only consulted if a caller still passes it.
-        firebase_signer_service_account: ${{ inputs.firebase_probe_signer_credentials == '' && inputs.firebase_probe_signer_service_account || '' }}
-        firebase_signer_credentials: ${{ inputs.firebase_probe_signer_credentials }}
+        # The development backend authenticates against production Firebase.
+        # Sign in directly as the one fixed synthetic omi-release-probe user via
+        # Secret Manager password credentials so the development deploy identity
+        # holds no IAM signJwt right on the production Firebase project.
+        firebase_probe_password_secret: ${{ inputs.firebase_probe_password_secret }}
+        firebase_signer_service_account: ${{ inputs.firebase_probe_password_secret == '' && inputs.firebase_probe_signer_credentials == '' && inputs.firebase_probe_signer_service_account || '' }}
+        firebase_signer_credentials: ${{ inputs.firebase_probe_password_secret == '' && inputs.firebase_probe_signer_credentials || '' }}
 
     - name: Accept no-traffic Cloud Run candidate
       id: verify-cloud-run-candidate

@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -97,6 +99,67 @@ func TestMetricsScrapeServesCustodyCountersWhenDatabaseTimesOut(t *testing.T) {
 	for _, absent := range []string{"omi_queue_stranded_jobs ", "omi_go_batch_paid_unprocessed_owners_over_24h "} {
 		if strings.Contains(body, absent) {
 			t.Fatalf("served %q without a successful read", absent)
+		}
+	}
+}
+
+func TestCustomerWaitCollectorServesLastBackgroundPass(t *testing.T) {
+	t.Parallel()
+	registry := prometheus.NewRegistry()
+	collector := newCustomerWaitCollector(nil)
+	registry.MustRegister(collector)
+	body := scrape(t, metricsHandler(registry))
+	for _, absent := range []string{
+		"omi_queue_waiting_on_customer_owners ",
+		"omi_queue_waiting_on_customer_units ",
+		"omi_queue_waiting_on_customer_audio_seconds ",
+		"omi_queue_expired_unfunded_total ",
+	} {
+		if strings.Contains(body, absent) {
+			t.Fatalf("served %q before a successful pass", absent)
+		}
+	}
+	collector.last.Store(&queue.CustomerWait{Owners: 2, Units: 3, AudioSeconds: 12.5, ExpiredUnfunded: 4})
+	body = scrape(t, metricsHandler(registry))
+	for _, want := range []string{
+		"omi_queue_waiting_on_customer_owners 2",
+		"omi_queue_waiting_on_customer_units 3",
+		"omi_queue_waiting_on_customer_audio_seconds 12.5",
+		"omi_queue_expired_unfunded_total 4",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("metrics missing %q", want)
+		}
+	}
+}
+
+func TestCustomerWaitCollectorRefreshReadsCurrentCounts(t *testing.T) {
+	t.Parallel()
+	h := queuetest.Open(t, queuetest.Policy(), testKind())
+	ctx := t.Context()
+	conn, err := pgx.Connect(ctx, h.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if closeErr := conn.Close(context.Background()); closeErr != nil {
+			t.Errorf("close counts connection: %v", closeErr)
+		}
+	}()
+	collector := newCustomerWaitCollector(h.Store)
+	registry := prometheus.NewRegistry()
+	registry.MustRegister(collector)
+	for _, want := range []int{7, 9} {
+		if _, err := conn.Exec(ctx, "UPDATE queue_settings SET expired_unfunded=$1", want); err != nil {
+			t.Fatal(err)
+		}
+		if err := collector.refresh(ctx); err != nil {
+			t.Fatal(err)
+		}
+		body := scrape(t, metricsHandler(registry))
+		line := fmt.Sprintf("omi_queue_expired_unfunded_total %d", want)
+		if !strings.Contains(body, line) {
+			t.Fatalf("scrape missing %q:\n%s", line, body)
 		}
 	}
 }

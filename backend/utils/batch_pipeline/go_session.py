@@ -270,6 +270,8 @@ AUDIO_PATH = '/internal/batch/session-audio'
 AUDIO_SAVED_PATH = '/internal/batch/session-audio-saved'
 AUDIO_OWNED_PATH = '/internal/batch/session-audio-owned'
 AUDIO_PIECES_PER_CALL = 5000
+EVIDENCE_PATH = '/internal/batch/session-evidence'
+MAX_EVIDENCE_BYTES = 64 << 20  # workerd stops adding results at 4 MiB, but always sends the first one.
 PAID_RELEASE_PATH = '/internal/batch/session-paid-release'
 COVER_DUE_PATH = '/internal/batch/session-cover-due'
 USAGE_PATH = '/internal/batch/session-usage'
@@ -288,6 +290,8 @@ def _call(
     token_timeout=None,
     grant=None,
     capture=None,
+    replay=False,
+    limit=65536,
 ):
     origin, audience = workerd_endpoint()
     secret = session_edge_key().encode()
@@ -340,6 +344,7 @@ def _call(
                 'Authorization': 'Bearer ' + token,
                 'X-Omi-Session-Owner': f'{subject}.{proof}',
                 **grant_header,
+                **({'X-Omi-Session-Replay': '1'} if replay else {}),
                 'Content-Type': 'application/json',
                 **({CAPTURE_HEADER: _b64(capture)} if capture else {}),
             },
@@ -347,6 +352,8 @@ def _call(
             follow_redirects=False,
         ) as response:
             status = response.status_code
+            if status == 409 and (replay or path == '/internal/batch/session-receipt'):
+                raise AdmissionPrivacyBlocked('deleted session receipt')
             # A paid release must not read a workerd without the route as done: only 410 is final there.
             if path != ADMISSION_PATH and (status == 410 or (status == 404 and path != PAID_RELEASE_PATH)):
                 return None
@@ -357,10 +364,12 @@ def _call(
                     detail = response.headers.get('X-Omi-Session-Rejection-Detail')
                 raise ValueError
             reason = 'receipt'
-            reply = json.loads(read_workerd_receipt(response, 65536))
+            reply = json.loads(read_workerd_receipt(response, limit))
             if not isinstance(reply, dict):
                 raise ValueError
             return reply
+    except AdmissionPrivacyBlocked:
+        raise
     except Exception as error:
         if isinstance(error, _NotSent):
             raise AdmissionNotSent('session admission send deadline passed before sending') from None
@@ -535,6 +544,22 @@ def owns_pieces(uid, session, keys):
     return True
 
 
+def unit_evidence(uid, keys, *, results=False, timeout):
+    """The owner's published pieces among ``keys``, with their words when ``results``.
+
+    None when workerd is too old to say; an erased owner has none.
+    """
+    body = {'keys': keys, 'results': True} if results else {'keys': keys}
+    reply = _call(
+        'POST', EVIDENCE_PATH, uid, _json_bytes(body), timeout=timeout, token_timeout=2, limit=MAX_EVIDENCE_BYTES
+    )
+    if reply is None:
+        return None
+    if reply.get('version') != 1 or not (reply.get('gone') is True or isinstance(reply.get('pieces'), list)):
+        raise GoAdmissionUnavailable('session evidence unavailable')
+    return reply.get('pieces') or []
+
+
 def settle_audio(uid, session, states, *, finished):
     """Record ``{piece key: state}``. ``finished`` frees the session for its next save."""
     keys = sorted(states)
@@ -574,10 +599,10 @@ def committed_receipt(uid, epoch, content_id):
     return receipt
 
 
-def status(uid, handle):
+def status(uid, handle, *, replay=False):
     if not is_handle(handle):
         return None
-    reply = _call('GET', '/internal/batch/session-status/' + handle, uid)
+    reply = _call('GET', '/internal/batch/session-status/' + handle, uid, **({'replay': True} if replay else {}))
     if reply is not None and reply.get('job_id') != handle:
         raise GoAdmissionUnavailable('session status receipt mismatch', reason=AdmissionFailure.RECEIPT_MISMATCH)
     return reply

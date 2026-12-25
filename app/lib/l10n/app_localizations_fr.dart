@@ -9153,7 +9153,7 @@ class AppLocalizationsFr extends AppLocalizations {
   String get syncStatusRetrying => 'Échec du traitement — nouvelle tentative';
 
   @override
-  String get syncStatusFailed => 'Échec — appuyez sur Réessayer';
+  String get syncStatusFailed => 'Échec de l\'envoi';
 
   @override
   String get syncStatusFileUnavailable => 'Fichier indisponible';
@@ -13224,7 +13224,7 @@ class AppLocalizationsFr extends AppLocalizations {
   String get firstCaptureDescription => 'Choose how you want to capture your first conversation.';
 
   @override
-  String get firstCaptureOmi => 'I Have an Omi';
+  String get firstCaptureOmi => 'J\'ai un Omi';
 
   @override
   String get firstCapturePhone => 'This Phone';
@@ -13657,6 +13657,31 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get onboardingConnectTapToConnect => 'Touchez votre Omi pour le connecter.';
+
+  @override
+  String get waitingRoomTitle => 'Il vous faut un Omi pour commencer';
+
+  @override
+  String get waitingRoomBody =>
+      'C\'est un petit pendentif que vous portez. Il transforme vos conversations en résumés et en tâches.';
+
+  @override
+  String get waitingRoomOrderedTitle => 'Votre Omi est en route';
+
+  @override
+  String get waitingRoomOrderedBody => 'Quand il arrive, revenez ici et connectez-le. Cela prend environ une minute.';
+
+  @override
+  String get waitingRoomArrived => 'Mon Omi est arrivé';
+
+  @override
+  String get waitingRoomStepOrdered => 'Commandé';
+
+  @override
+  String get waitingRoomTrackOrder => 'Suivre la commande';
+
+  @override
+  String get waitingRoomTrackOrderDetail => 'Connectez-vous avec l\'e-mail de votre commande';
 
   @override
   String get onboardingNoOmiYet => 'Vous n\'avez pas encore votre Omi ?';
@@ -14552,7 +14577,7 @@ class AppLocalizationsFr extends AppLocalizations {
   String get syncRejectionTooLarge => 'Trop volumineux';
 
   @override
-  String get syncCardUploadsPaused => 'Envois en pause un instant — ils reprendront automatiquement';
+  String get syncCardUploadsPaused => 'Envois en pause un instant. Ils reprendront automatiquement.';
 
   @override
   String episodeContinues(Object title) {
@@ -15469,7 +15494,7 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'Omi enregistre toujours.';
+  String get freeCapBody => 'Votre transcription gratuite dans le cloud est en pause.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15484,10 +15509,10 @@ class AppLocalizationsFr extends AppLocalizations {
   String get freeCapProWaiting => 'Transcrit vos enregistrements en attente';
 
   @override
-  String get planChoiceRowTitle => 'Omi enregistre toujours';
+  String get planChoiceRowTitle => 'Choisissez comment continuer la transcription';
 
   @override
-  String get planChoiceRowSubtitle => 'Choisissez comment continuer la transcription';
+  String get planChoiceRowSubtitle => 'Omi Pro ou sur ce téléphone';
 
   @override
   String get freeCapPhoneSubtitle => 'Gratuit. Reste activé jusqu\'à ce que vous changiez.';
@@ -16213,7 +16238,7 @@ class AppLocalizationsFr extends AppLocalizations {
   String get homeLockedSubtitle => 'Conservée en sécurité · déverrouiller pour lire';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Conservés en sécurité · passez à une offre supérieure pour les traiter';
+  String get homeLockedSubtitleNoPlans => 'En sécurité · traitement en pause';
 
   @override
   String get homeTakingLonger => 'Prend plus de temps que d\'habitude';
@@ -16595,7 +16620,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'Au-delà des minutes cloud de ce mois-ci. Votre téléphone le transcrit gratuitement pendant la charge.';
+      'Omi a conservé cet audio sur votre téléphone. Votre téléphone le transcrit gratuitement pendant qu\'il se charge.';
 
   @override
   String get phoneKeptAudioTranscribing => 'Transcription sur ce téléphone…';
@@ -16609,10 +16634,10 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get phoneKeptAudioUnsupported =>
-      'Ce téléphone ne peut pas le transcrire. Utilisez les minutes de ce mois-ci ou passez à une offre supérieure.';
+      'Ce téléphone ne peut pas transcrire sur l\'appareil. Passez à Omi Pro pour la transcription dans le cloud.';
 
   @override
-  String get processOnPhoneNow => 'Transcrire maintenant sur le téléphone';
+  String get processOnPhoneNow => 'Transcrire sur ce téléphone';
 
   @override
   String get useThisMonthsMinutes => 'Utiliser les minutes de ce mois-ci';
@@ -17943,6 +17968,92 @@ class AppLocalizationsFr extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'La restauration n\'a pas abouti';
 
   @override
+  String get freePlanPhoneOnlyDesc =>
+      'Votre forfait gratuit transcrit sur votre téléphone. Effectuez une mise à niveau pour transcrire dans le cloud.';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'Chaque appui convertit un enregistrement en transcription, sans résumé, en utilisant les minutes de ce mois.';
+
+  @override
+  String get phoneKeptAudioLinkedSubtitle =>
+      'Cet audio appartient à des conversations enregistrées, votre téléphone ne peut donc pas le transcrire. Passez à Omi Pro pour la transcription dans le cloud.';
+
+  @override
+  String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount) {
+    return 'Votre téléphone transcrit $freeAmount gratuitement pendant qu\'il se charge. L\'autre $linkedAmount appartient à des conversations enregistrées et nécessite Omi Pro.';
+  }
+
+  @override
+  String get continueOnThisPhone => 'Continuer sur ce téléphone';
+
+  @override
+  String cloudTranscriptionEndsOn(String date) {
+    return 'La transcription cloud se termine le $date';
+  }
+
+  @override
+  String cloudTranscriptionThrough(String date) {
+    return 'Transcription cloud jusqu\'au $date';
+  }
+
+  @override
+  String get cloudWindowPaywallBody =>
+      'Gardez des transcriptions cloud instantanées avec Omi Pro. Sinon, Omi passe à une transcription gratuite et illimitée sur l\'appareil — automatiquement pendant la nuit pendant que votre téléphone se charge, ou à la demande à tout moment (utilise la batterie).';
+
+  @override
+  String cloudWindowPaywallUnsupportedBody(String date) {
+    return 'Ce téléphone ne peut pas transcrire sur l\'appareil. Passez à Omi Pro pour continuer à transcrire après le $date.';
+  }
+
+  @override
+  String get phoneHelpUnsupportedTitle => 'Pourquoi ce téléphone ne peut pas transcrire';
+
+  @override
+  String get phoneHelpAndroid17Body =>
+      'La transcription hors ligne est temporairement suspendue sur Android 17 pour éviter les plantages. Vos enregistrements restent en sécurité sur votre téléphone — ou passez à Omi Pro pour une transcription cloud instantanée.';
+
+  @override
+  String get phoneHelpProcessorBody =>
+      'La transcription sur l\'appareil nécessite un processeur de téléphone 64 bits pris en charge. Vos enregistrements restent en sécurité sur votre téléphone — ou passez à Omi Pro pour une transcription cloud instantanée.';
+
+  @override
+  String get phoneHelpUnavailableBody =>
+      'La transcription sur l\'appareil n\'est pas encore disponible pour ce téléphone ou cette langue. Vos enregistrements restent en sécurité sur votre téléphone — ou passez à Omi Pro pour une transcription cloud instantanée.';
+
+  @override
+  String get phoneHelpLinkedTitle => 'Pourquoi votre téléphone ne peut pas transcrire ceci';
+
+  @override
+  String get phoneHelpLinkedBody =>
+      'Cet audio est de la parole supplémentaire pour des conversations déjà enregistrées dans le cloud. Le transcrire sur votre téléphone créerait des conversations en double. Passez à Omi Pro pour le fusionner automatiquement dans vos conversations enregistrées.';
+
+  @override
+  String get phoneHelpHowTitle => 'Comment fonctionne la transcription sur le téléphone';
+
+  @override
+  String get phoneHelpChargingTitle => 'Gratuit la nuit pendant la charge';
+
+  @override
+  String get phoneHelpChargingBody =>
+      'Omi transcrit automatiquement les enregistrements conservés pendant la charge (nécessite le Wi-Fi une fois pour télécharger le modèle vocal).';
+
+  @override
+  String get phoneHelpOnDemandTitle => 'À la demande, à tout moment';
+
+  @override
+  String phoneHelpOnDemandBody(String button) {
+    return 'Appuyez sur $button pour un traitement immédiat (utilise la batterie).';
+  }
+
+  @override
+  String get phoneHelpProTitle => 'Instantané avec Omi Pro';
+
+  @override
+  String get phoneHelpProBody =>
+      'Effectuez une mise à niveau pour des transcriptions cloud en temps réel et des étiquettes de locuteur, sans attendre de chargeur.';
+
+  @override
   String get leadAgentTitle => 'Agent principal';
 
   @override
@@ -17984,4 +18095,271 @@ class AppLocalizationsFr extends AppLocalizations {
   String leadAgentSentQueued(String name) {
     return 'Envoyé à $name · En attente';
   }
+
+  @override
+  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+
+  @override
+  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+
+  @override
+  String personaSourcesPublicBody(String name) {
+    return '“$name” is public. People who chat with it can learn from anything it uses.';
+  }
+
+  @override
+  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+
+  @override
+  String personaSourcesPublishBody(String name) {
+    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+  }
+
+  @override
+  String get personaSourcesPublicOnly => 'Use Public Data Only';
+
+  @override
+  String get personaSourcesPublicOnlyDetail =>
+      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+
+  @override
+  String get personaSourcesAllow => 'Allow Private Data';
+
+  @override
+  String get personaSourcesAllowDetail =>
+      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+
+  @override
+  String get personaSourcesLater =>
+      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+
+  @override
+  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+
+  @override
+  String get personaSourcesSetting => 'Public Persona';
+
+  @override
+  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+
+  @override
+  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+
+  @override
+  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+
+  @override
+  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+
+  @override
+  String get freshNoOmiGetOne => 'Pas encore d’Omi ? Procurez-vous-en un';
+
+  @override
+  String get freshKickerPrivacy => 'Confidentialité';
+
+  @override
+  String get freshDataEncrypted => 'Chiffrées';
+
+  @override
+  String get freshDataEncryptedDetail => 'Lors du transfert et du stockage';
+
+  @override
+  String get freshDataOpenSource => 'Open source';
+
+  @override
+  String get freshDataOpenSourceDetail => 'Tout le monde peut vérifier son fonctionnement';
+
+  @override
+  String get freshDataDelete => 'Supprimables à tout moment';
+
+  @override
+  String get freshDataDeleteDetail => 'Une conversation ou toutes vos données';
+
+  @override
+  String get freshKickerImportant => 'Important';
+
+  @override
+  String get freshPermissionsTitle => 'Activez les notifications et la localisation';
+
+  @override
+  String get freshPermissionsNoteIphone => 'Votre iPhone vous demandera chaque autorisation.';
+
+  @override
+  String get freshPermissionsNotePhone => 'Votre téléphone vous demandera chaque autorisation.';
+
+  @override
+  String get freshSampleNotification => 'Conversation avec Sam : 3 suivis';
+
+  @override
+  String get freshSamplePlace => 'Café avec Sam';
+
+  @override
+  String get freshSamplePlaceDetail => 'Centre-ville · 10:30';
+
+  @override
+  String get freshNotificationsOffTitle => 'Les notifications sont désactivées';
+
+  @override
+  String get freshNotificationsOffBody => 'Vous ne saurez pas quand un résumé ou une tâche est prêt.';
+
+  @override
+  String get freshLocationOffTitle => 'La localisation est désactivée';
+
+  @override
+  String get freshLocationOffBody => 'Vos conversations n’indiqueront pas où elles ont eu lieu.';
+
+  @override
+  String get freshTurnOnInSettings => 'Activer dans les paramètres';
+
+  @override
+  String get freshContinueWithout => 'Continuer sans';
+
+  @override
+  String get freshMoreLanguages => 'Plus de langues';
+
+  @override
+  String get freshRedLightReady => 'Le voyant rouge signifie qu’Omi est prêt à se connecter.';
+
+  @override
+  String get freshKickerTour => 'Visite guidée';
+
+  @override
+  String get freshTourBody => 'Une prise en main rapide. Environ 2 minutes.';
+
+  @override
+  String get freshKickerAsk => 'Demander';
+
+  @override
+  String get freshAskTitle => 'Omi peut répondre à vos questions';
+
+  @override
+  String get freshOneShortPress => 'Un appui court';
+
+  @override
+  String get freshAskOutLoud => 'Posez n’importe quelle question à voix haute';
+
+  @override
+  String get freshPressAgain => 'Appuyez à nouveau sur le bouton quand vous avez fini';
+
+  @override
+  String get freshVoiceOffDetail => 'Les réponses restent à l’écran';
+
+  @override
+  String get freshVoiceHeadphonesDetail => 'En privé, rien que pour vos oreilles';
+
+  @override
+  String get freshVoiceAlwaysDetail => 'Haut-parleur du téléphone en l’absence d’écouteurs';
+
+  @override
+  String get freshKickerPower => 'Marche/arrêt';
+
+  @override
+  String get freshTurnOffTitle => 'Apprenons à éteindre votre Omi';
+
+  @override
+  String get freshTurnOffDetail => 'Le voyant s’éteint et Omi aussi';
+
+  @override
+  String get freshTurnOnTitle => 'Apprenons à allumer votre Omi';
+
+  @override
+  String get freshTurnOnPress => 'Appuyez une fois sur le bouton';
+
+  @override
+  String get freshTurnOnDetail => 'Omi vibre et recommence à enregistrer';
+
+  @override
+  String get freshLightBlue => 'Bleu';
+
+  @override
+  String get freshLightRed => 'Rouge';
+
+  @override
+  String get freshLightNone => 'Éteint';
+
+  @override
+  String get freshLightReady => 'Prêt à se connecter';
+
+  @override
+  String get freshDoubleTapTitle => 'Choisissez l’action du double appui';
+
+  @override
+  String get freshMuteDetail => 'Mettez l’enregistrement en pause pour plus de confidentialité';
+
+  @override
+  String get freshEndDetail => 'L’enregistrer et en commencer une nouvelle';
+
+  @override
+  String get freshStarDetail => 'La marquer comme importante';
+
+  @override
+  String get freshAskSummary => 'Appuyez, parlez, appuyez à nouveau';
+
+  @override
+  String get freshVoiceAnswers => 'Réponses vocales';
+
+  @override
+  String get freshHoldButton => 'Maintenez le bouton enfoncé';
+
+  @override
+  String get freshReplay => 'Revoyez cette visite à tout moment dans les paramètres.';
+
+  @override
+  String get freshKickerFirstRecording => 'Premier enregistrement';
+
+  @override
+  String get freshWorkTitle => 'Que faites-vous dans la vie ?';
+
+  @override
+  String get freshWorkFounder => 'Fondateur';
+
+  @override
+  String get freshWorkManager => 'Manager';
+
+  @override
+  String get freshWorkEngineer => 'Ingénieur';
+
+  @override
+  String get freshWhyTitle => 'Pourquoi Omi ?';
+
+  @override
+  String get freshChooseAny => 'Plusieurs choix possibles';
+
+  @override
+  String get freshWhyMeetings => 'Réunions';
+
+  @override
+  String get freshWhyStudying => 'Études';
+
+  @override
+  String get freshKickerOneQuestion => 'Une question';
+
+  @override
+  String get freshKickerAiTools => 'Outils IA';
+
+  @override
+  String get freshAiToolsTitle => 'Donnez des oreilles à votre IA';
+
+  @override
+  String freshAiToolsConnect(String app) {
+    return 'Connecter $app';
+  }
+
+  @override
+  String get freshKickerAlmostThere => 'Vous y êtes presque';
+
+  @override
+  String get freshUseOnMac => 'Utiliser Omi sur votre Mac';
+
+  @override
+  String get freshWhileYouWait => 'En attendant';
+
+  @override
+  String get freshTrialReminder => 'Nous vous préviendrons avant la fin de votre essai.';
 }

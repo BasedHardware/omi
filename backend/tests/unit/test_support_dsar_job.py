@@ -166,6 +166,7 @@ def test_every_readme_matches_the_exported_collections(setup, monkeypatch):
         "memory_graph_assertions": "relationships inferred from memories",
         "entity_pages": "summary pages about people and topics",
         "wrapped": "yearly recaps",
+        "dream_vocabulary": "learned vocabulary",
         "folders": "conversation folders",
     }
 
@@ -180,8 +181,8 @@ def test_every_readme_matches_the_exported_collections(setup, monkeypatch):
     with zipfile.ZipFile(io.BytesIO(client.store[receipt["parts"][0]["name"]])) as first:
         payload = json.loads(first.read("export.json"))
     other = payload.get("other_data", {})
-    if hasattr(data_export, "registry"):
-        assert set(labels).issubset(other)
+    # Text whose source conversations cannot be checked stays out, and every README names it.
+    assert set(labels) & set(other) == {"folders"}
     for part in receipt["parts"]:
         with zipfile.ZipFile(io.BytesIO(client.store[part["name"]])) as z:
             readme = z.read("README.txt").decode()
@@ -190,6 +191,7 @@ def test_every_readme_matches_the_exported_collections(setup, monkeypatch):
             )
             notes = readme.split("Not included:")[1].lower()
             assert "audio waiting for transcription" in notes and "verify every source" in notes
+            assert "left out for now" in notes and "not been deleted from your account" in notes
             assert "desktop screen history" in notes and "original chat attachment files" in notes
             assert "original audio kept separately" in notes
             assert ("intermediate transcription results" in notes) == ("nested_records" not in payload)

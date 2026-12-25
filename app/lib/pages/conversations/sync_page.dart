@@ -19,6 +19,7 @@ import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/synced_history_pager.dart';
+import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/pages/conversations/widgets/synced_history_footer.dart';
 import 'package:omi/services/wals.dart';
 import 'package:omi/services/wals/device_capture_clock.dart';
@@ -41,6 +42,8 @@ import 'package:omi/pages/conversations/widgets/status_action_pill.dart';
 import 'package:omi/pages/conversations/wal_delete_confirmation.dart';
 import 'package:omi/pages/conversations/wal_server_delete_copy.dart';
 import 'package:omi/pages/conversations/widgets/storage_clear_flow.dart';
+import 'package:omi/pages/held_audio/held_audio_cards.dart';
+import 'package:omi/pages/held_audio/held_audio_views.dart';
 
 Widget _buildFaIcon(FaIconData icon, {double size = 18, Color? color}) {
   color ??= OmiColors.textTertiary;
@@ -463,6 +466,14 @@ class _SyncPageState extends State<SyncPage> {
   }
 
   Widget _buildSettingsItem({required FaIconData icon, required String title, String? status, VoidCallback? onTap}) {
+    if (MediaQuery.textScalerOf(context).scale(1) >= 1.6) {
+      return OmiSettingsRow(
+        leading: FaIcon(icon, color: OmiColors.textTertiary, size: 18),
+        title: title,
+        value: status,
+        onTap: onTap,
+      );
+    }
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
@@ -722,6 +733,10 @@ class _SyncPageState extends State<SyncPage> {
       // A pause, not a fault: primary text, which also reads at 4.5:1 on a light card.
       title = syncCooldownTitle(syncProvider.rateLimitReason, l);
       subtitle = syncCooldownHint(syncProvider.rateLimitReason, l, pending: pending);
+      if (syncProvider.rateLimitReason == RateLimitReason.planRefused &&
+          canUpgradePlan(context.read<UsageProvider?>())) {
+        action = statusActionPill(l.upgrade, OmiColors.accent, () => openHeldAudioPlans(context));
+      }
     } else if (audio.hasUploads && !heldOnly) {
       // Audio length, never server jobs: "Processing 0/5914" was one job per 75 s file.
       // Audio held for the monthly allowance is waiting, never counted as transcribing.
@@ -760,10 +775,10 @@ class _SyncPageState extends State<SyncPage> {
       subtitle = l.heldAudioKeptNotice;
     } else if (syncProvider.derivedWals.stalledUploadsAt().isNotEmpty) {
       title = l.deviceUploadsWaitingOnServer;
-      titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;
+      titleColor = OmiColors.isLight ? OmiColors.textPrimary : OmiColors.textSecondary;
     } else {
       title = idleSyncTitle(syncProvider, l, held: _held);
-      titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;
+      titleColor = OmiColors.isLight ? OmiColors.textPrimary : OmiColors.textSecondary;
     }
 
     return Container(

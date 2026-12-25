@@ -9058,7 +9058,7 @@ class AppLocalizationsDa extends AppLocalizations {
   String get syncStatusRetrying => 'Kunne ikke behandles — prøver igen';
 
   @override
-  String get syncStatusFailed => 'Mislykkedes — tryk på Prøv igen';
+  String get syncStatusFailed => 'Upload mislykkedes';
 
   @override
   String get syncStatusFileUnavailable => 'Filen er utilgængelig';
@@ -13102,7 +13102,7 @@ class AppLocalizationsDa extends AppLocalizations {
   String get firstCaptureDescription => 'Choose how you want to capture your first conversation.';
 
   @override
-  String get firstCaptureOmi => 'I Have an Omi';
+  String get firstCaptureOmi => 'Jeg har en Omi';
 
   @override
   String get firstCapturePhone => 'This Phone';
@@ -13532,6 +13532,31 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get onboardingConnectTapToConnect => 'Tryk på din Omi for at forbinde.';
+
+  @override
+  String get waitingRoomTitle => 'Du skal bruge en Omi for at komme i gang';
+
+  @override
+  String get waitingRoomBody => 'Det er et lille vedhæng, du har på. Det gør dine samtaler til resuméer og opgaver.';
+
+  @override
+  String get waitingRoomOrderedTitle => 'Din Omi er på vej';
+
+  @override
+  String get waitingRoomOrderedBody =>
+      'Når den kommer, så vend tilbage hertil og tilslut den. Det tager cirka et minut.';
+
+  @override
+  String get waitingRoomArrived => 'Min Omi er kommet';
+
+  @override
+  String get waitingRoomStepOrdered => 'Bestilt';
+
+  @override
+  String get waitingRoomTrackOrder => 'Spor ordre';
+
+  @override
+  String get waitingRoomTrackOrderDetail => 'Log ind med den e-mail, du bestilte med';
 
   @override
   String get onboardingNoOmiYet => 'Har du ikke din Omi endnu?';
@@ -14424,7 +14449,7 @@ class AppLocalizationsDa extends AppLocalizations {
   String get syncRejectionTooLarge => 'For stor';
 
   @override
-  String get syncCardUploadsPaused => 'Uploads er sat på pause et øjeblik — de fortsætter automatisk';
+  String get syncCardUploadsPaused => 'Uploads er sat på pause et øjeblik. De fortsætter automatisk.';
 
   @override
   String episodeContinues(Object title) {
@@ -15331,7 +15356,7 @@ class AppLocalizationsDa extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'Omi optager stadig.';
+  String get freeCapBody => 'Din gratis transskription i skyen er sat på pause.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15346,10 +15371,10 @@ class AppLocalizationsDa extends AppLocalizations {
   String get freeCapProWaiting => 'Transskriberer dine ventende optagelser';
 
   @override
-  String get planChoiceRowTitle => 'Omi optager stadig';
+  String get planChoiceRowTitle => 'Vælg, hvordan du vil fortsætte med at transskribere';
 
   @override
-  String get planChoiceRowSubtitle => 'Vælg, hvordan du vil fortsætte med at transskribere';
+  String get planChoiceRowSubtitle => 'Omi Pro eller på denne telefon';
 
   @override
   String get freeCapPhoneSubtitle => 'Gratis. Forbliver slået til, indtil du skifter tilbage.';
@@ -16065,7 +16090,7 @@ class AppLocalizationsDa extends AppLocalizations {
   String get homeLockedSubtitle => 'Gemt sikkert · lås op for at læse';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Opbevaret sikkert · opgrader for at behandle';
+  String get homeLockedSubtitleNoPlans => 'Gemt sikkert · behandling sat på pause';
 
   @override
   String get homeTakingLonger => 'Tager længere tid end sædvanligt';
@@ -16443,7 +16468,7 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'Denne optagelse overskrider dine cloudminutter for denne måned. Din telefon transskriberer den gratis, mens den oplader.';
+      'Omi har gemt dette på din telefon. Din telefon laver transskription af det gratis, mens den oplades.';
 
   @override
   String get phoneKeptAudioTranscribing => 'Transskriberer på denne telefon…';
@@ -16457,10 +16482,10 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get phoneKeptAudioUnsupported =>
-      'Denne telefon kan ikke transskribere den. Brug denne måneds minutter, eller opgrader.';
+      'Denne telefon kan ikke lave transskription på enheden. Opgrader til Omi Pro for transskription i skyen.';
 
   @override
-  String get processOnPhoneNow => 'Behandl på telefonen nu';
+  String get processOnPhoneNow => 'Transskribér på denne telefon';
 
   @override
   String get useThisMonthsMinutes => 'Brug denne måneds minutter';
@@ -17770,6 +17795,92 @@ class AppLocalizationsDa extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Gendannelsen blev ikke fuldført';
 
   @override
+  String get freePlanPhoneOnlyDesc =>
+      'Din gratis plan laver transskription på din telefon. Opgrader for at lave transskription i skyen.';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'Hvert tryk omdanner én optagelse til en udskrift uden opsummering og bruger denne måneds minutter.';
+
+  @override
+  String get phoneKeptAudioLinkedSubtitle =>
+      'Denne lyd hører til gemte samtaler, så din telefon ikke kan transskribere den. Opgrader til Omi Pro for transskription i skyen.';
+
+  @override
+  String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount) {
+    return 'Din telefon transskriberer $freeAmount gratis, mens den oplades. De andre $linkedAmount hører til gemte samtaler og kræver Omi Pro.';
+  }
+
+  @override
+  String get continueOnThisPhone => 'Fortsæt på denne telefon';
+
+  @override
+  String cloudTranscriptionEndsOn(String date) {
+    return 'Transskription i skyen slutter $date';
+  }
+
+  @override
+  String cloudTranscriptionThrough(String date) {
+    return 'Transskription i skyen til og med $date';
+  }
+
+  @override
+  String get cloudWindowPaywallBody =>
+      'Behold øjeblikkelige udskrifter i skyen med Omi Pro. Ellers skifter Omi til ubegrænset gratis transskription på enheden — automatisk i løbet af natten, mens din telefon oplades, eller på anmodning når som helst (bruger batteri).';
+
+  @override
+  String cloudWindowPaywallUnsupportedBody(String date) {
+    return 'Denne telefon kan ikke lave transskription på enheden. Opgrader til Omi Pro for at fortsætte transskriptionen efter $date.';
+  }
+
+  @override
+  String get phoneHelpUnsupportedTitle => 'Hvorfor denne telefon ikke kan transskribere';
+
+  @override
+  String get phoneHelpAndroid17Body =>
+      'Offline-transskription er midlertidigt sat på pause på Android 17 for at forhindre nedbrud. Dine optagelser forbliver sikkert på din telefon — eller opgrader til Omi Pro for øjeblikkelig transskription i skyen.';
+
+  @override
+  String get phoneHelpProcessorBody =>
+      'Transskription på enheden kræver en understøttet 64-bit telefonprocessor. Dine optagelser forbliver sikkert på din telefon — eller opgrader til Omi Pro for øjeblikkelig transskription i skyen.';
+
+  @override
+  String get phoneHelpUnavailableBody =>
+      'Transskription på enheden er endnu ikke tilgængelig for denne telefon eller dette sprog. Dine optagelser forbliver sikkert på din telefon — eller opgrader til Omi Pro for øjeblikkelig transskription i skyen.';
+
+  @override
+  String get phoneHelpLinkedTitle => 'Hvorfor din telefon ikke kan transskribere dette';
+
+  @override
+  String get phoneHelpLinkedBody =>
+      'Denne lyd er ekstra tale til samtaler, der allerede er gemt i skyen. Transskription af den på din telefon ville give dobbelte samtaler. Opgrader til Omi Pro for automatisk at flette den sammen med dine gemte samtaler.';
+
+  @override
+  String get phoneHelpHowTitle => 'Sådan fungerer transskription på telefonen';
+
+  @override
+  String get phoneHelpChargingTitle => 'Gratis i løbet af natten, mens telefonen oplades';
+
+  @override
+  String get phoneHelpChargingBody =>
+      'Omi transskriberer gemte optagelser automatisk, mens telefonen er tilsluttet opladeren (har brug for Wi-Fi én gang for at downloade talmodellen).';
+
+  @override
+  String get phoneHelpOnDemandTitle => 'På anmodning når som helst';
+
+  @override
+  String phoneHelpOnDemandBody(String button) {
+    return 'Tryk på $button for at behandle med det samme (bruger batteri).';
+  }
+
+  @override
+  String get phoneHelpProTitle => 'Øjeblikkeligt med Omi Pro';
+
+  @override
+  String get phoneHelpProBody =>
+      'Opgrader for udskrifter i skyen i realtid og etiketter for talerne uden at vente på en oplader.';
+
+  @override
   String get leadAgentTitle => 'Primær agent';
 
   @override
@@ -17811,4 +17922,271 @@ class AppLocalizationsDa extends AppLocalizations {
   String leadAgentSentQueued(String name) {
     return 'Sendt til $name · I kø';
   }
+
+  @override
+  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+
+  @override
+  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+
+  @override
+  String personaSourcesPublicBody(String name) {
+    return '“$name” is public. People who chat with it can learn from anything it uses.';
+  }
+
+  @override
+  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+
+  @override
+  String personaSourcesPublishBody(String name) {
+    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+  }
+
+  @override
+  String get personaSourcesPublicOnly => 'Use Public Data Only';
+
+  @override
+  String get personaSourcesPublicOnlyDetail =>
+      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+
+  @override
+  String get personaSourcesAllow => 'Allow Private Data';
+
+  @override
+  String get personaSourcesAllowDetail =>
+      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+
+  @override
+  String get personaSourcesLater =>
+      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+
+  @override
+  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+
+  @override
+  String get personaSourcesSetting => 'Public Persona';
+
+  @override
+  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+
+  @override
+  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+
+  @override
+  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+
+  @override
+  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+
+  @override
+  String get freshNoOmiGetOne => 'Har du ikke en Omi? Få en';
+
+  @override
+  String get freshKickerPrivacy => 'Privatliv';
+
+  @override
+  String get freshDataEncrypted => 'Krypteret';
+
+  @override
+  String get freshDataEncryptedDetail => 'Under overførsel og lagring';
+
+  @override
+  String get freshDataOpenSource => 'Open source';
+
+  @override
+  String get freshDataOpenSourceDetail => 'Alle kan tjekke, hvad den gør';
+
+  @override
+  String get freshDataDelete => 'Slet når som helst';
+
+  @override
+  String get freshDataDeleteDetail => 'En enkelt samtale eller alle dine data';
+
+  @override
+  String get freshKickerImportant => 'Vigtigt';
+
+  @override
+  String get freshPermissionsTitle => 'Slå notifikationer og placering til';
+
+  @override
+  String get freshPermissionsNoteIphone => 'Din iPhone spørger om hver af dem.';
+
+  @override
+  String get freshPermissionsNotePhone => 'Din telefon spørger om hver af dem.';
+
+  @override
+  String get freshSampleNotification => 'Snak med Sam: 3 opfølgninger';
+
+  @override
+  String get freshSamplePlace => 'Kaffe med Sam';
+
+  @override
+  String get freshSamplePlaceDetail => 'Centrum · 10.30';
+
+  @override
+  String get freshNotificationsOffTitle => 'Notifikationer er slået fra';
+
+  @override
+  String get freshNotificationsOffBody => 'Du får ikke besked, når et resumé eller en opgave er klar.';
+
+  @override
+  String get freshLocationOffTitle => 'Placering er slået fra';
+
+  @override
+  String get freshLocationOffBody => 'Dine samtaler viser ikke, hvor de fandt sted.';
+
+  @override
+  String get freshTurnOnInSettings => 'Slå til i Indstillinger';
+
+  @override
+  String get freshContinueWithout => 'Fortsæt uden';
+
+  @override
+  String get freshMoreLanguages => 'Flere sprog';
+
+  @override
+  String get freshRedLightReady => 'Rødt lys betyder, at den er klar til at oprette forbindelse.';
+
+  @override
+  String get freshKickerTour => 'Rundvisning';
+
+  @override
+  String get freshTourBody => 'En hurtig, praktisk rundvisning. Cirka 2 minutter.';
+
+  @override
+  String get freshKickerAsk => 'Spørg';
+
+  @override
+  String get freshAskTitle => 'Omi kan svare på dine spørgsmål';
+
+  @override
+  String get freshOneShortPress => 'Ét kort tryk';
+
+  @override
+  String get freshAskOutLoud => 'Spørg om hvad som helst højt';
+
+  @override
+  String get freshPressAgain => 'Tryk på knappen igen, når du er færdig';
+
+  @override
+  String get freshVoiceOffDetail => 'Svarene bliver på skærmen';
+
+  @override
+  String get freshVoiceHeadphonesDetail => 'Privat, kun i dine ører';
+
+  @override
+  String get freshVoiceAlwaysDetail => 'Telefonens højttaler, når der ikke er hovedtelefoner';
+
+  @override
+  String get freshKickerPower => 'Tænd og sluk';
+
+  @override
+  String get freshTurnOffTitle => 'Vi viser dig, hvordan du slukker din Omi';
+
+  @override
+  String get freshTurnOffDetail => 'Lyset går ud, og Omi slukker';
+
+  @override
+  String get freshTurnOnTitle => 'Vi viser dig, hvordan du tænder din Omi';
+
+  @override
+  String get freshTurnOnPress => 'Tryk på knappen én gang';
+
+  @override
+  String get freshTurnOnDetail => 'Omi vibrerer og begynder at optage igen';
+
+  @override
+  String get freshLightBlue => 'Blå';
+
+  @override
+  String get freshLightRed => 'Rød';
+
+  @override
+  String get freshLightNone => 'Intet lys';
+
+  @override
+  String get freshLightReady => 'Klar til at oprette forbindelse';
+
+  @override
+  String get freshDoubleTapTitle => 'Vælg, hvad et dobbelttryk gør';
+
+  @override
+  String get freshMuteDetail => 'Sæt optagelsen på pause, når du vil være privat';
+
+  @override
+  String get freshEndDetail => 'Gem den, og start en ny';
+
+  @override
+  String get freshStarDetail => 'Markér den som vigtig';
+
+  @override
+  String get freshAskSummary => 'Tryk, tal, tryk igen';
+
+  @override
+  String get freshVoiceAnswers => 'Talte svar';
+
+  @override
+  String get freshHoldButton => 'Hold knappen nede';
+
+  @override
+  String get freshReplay => 'Se rundvisningen igen når som helst i Indstillinger.';
+
+  @override
+  String get freshKickerFirstRecording => 'Første optagelse';
+
+  @override
+  String get freshWorkTitle => 'Hvad laver du?';
+
+  @override
+  String get freshWorkFounder => 'Stifter';
+
+  @override
+  String get freshWorkManager => 'Leder';
+
+  @override
+  String get freshWorkEngineer => 'Ingeniør';
+
+  @override
+  String get freshWhyTitle => 'Hvorfor Omi?';
+
+  @override
+  String get freshChooseAny => 'Vælg gerne flere';
+
+  @override
+  String get freshWhyMeetings => 'Møder';
+
+  @override
+  String get freshWhyStudying => 'Studier';
+
+  @override
+  String get freshKickerOneQuestion => 'Ét spørgsmål';
+
+  @override
+  String get freshKickerAiTools => 'AI-værktøjer';
+
+  @override
+  String get freshAiToolsTitle => 'Giv din AI ører';
+
+  @override
+  String freshAiToolsConnect(String app) {
+    return 'Forbind $app';
+  }
+
+  @override
+  String get freshKickerAlmostThere => 'Næsten færdig';
+
+  @override
+  String get freshUseOnMac => 'Brug Omi på din Mac';
+
+  @override
+  String get freshWhileYouWait => 'Mens du venter';
+
+  @override
+  String get freshTrialReminder => 'Vi minder dig om det, før din prøveperiode slutter.';
 }

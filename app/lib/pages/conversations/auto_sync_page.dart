@@ -32,6 +32,7 @@ import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/providers/connectivity_provider.dart';
+import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/utils/sync/audio_pipeline_status.dart';
 import 'package:omi/utils/sync/auto_upload_gate.dart';
 import 'package:omi/utils/sync/offline_sync_amounts.dart';
@@ -41,6 +42,8 @@ import 'wal_item_detail/wal_item_detail_page.dart';
 import 'widgets/too_old_recording_help.dart';
 import 'package:omi/pages/conversations/widgets/status_action_pill.dart';
 import 'package:omi/pages/conversations/wal_delete_confirmation.dart';
+import 'package:omi/pages/held_audio/held_audio_cards.dart';
+import 'package:omi/pages/held_audio/held_audio_views.dart';
 
 class AutoSyncPage extends StatefulWidget {
   const AutoSyncPage({super.key});
@@ -108,6 +111,11 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         // An account whose recordings are all older history has no warm row.
         final hasAnyRecording = syncProvider.allWals.isNotEmpty || history?.hasRows == true;
         _pending.update(syncProvider.derivedWals, () => syncProvider.displaySortedWals, SharedPreferencesUtil().uid);
+        final singleRowRetry = _singleRowRetry(context, syncProvider, ringFirmware: ringFirmware);
+        final rowShowsError = syncState.hasError &&
+            SyncProvider.isPendingUploadError(syncState.errorMessage) &&
+            singleRowRetry &&
+            (syncState.failedWal == null || syncProvider.retryableAttentionWals.contains(syncState.failedWal));
         final blocks = hasAnyRecording && _filter == WalDisplayFilter.synced
             // Older history lives in wal_index.sqlite; loaded pages join the list in place.
             ? _synced.of(history?.merge(syncProvider.walsForDisplayFilter(WalDisplayFilter.synced), walDisplaySynced) ??
@@ -134,7 +142,10 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                         off: autoUploadOffShown(syncing: syncProvider.syncState.isSyncing)),
                     PhoneRecordings(syncProvider),
                     const OnDeviceChargerWaitLine(),
-                    if (syncState.hasError) ...[const SizedBox(height: 16), _buildErrorCard(syncState, syncProvider)],
+                    if (syncState.hasError && !rowShowsError) ...[
+                      const SizedBox(height: 16),
+                      _buildErrorCard(syncState, syncProvider),
+                    ],
                     if (ringFirmware && ringStatus != null) ...[
                       const SizedBox(height: 16),
                       DeviceStorageCard(status: ringStatus),
@@ -165,6 +176,18 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   // ─────────────────────────────────────────
   // Overall status card
   // ─────────────────────────────────────────
+
+  // The Synced tab hides Pending rows, AX5 pushes rows below the fold, and
+  // waiting or ring audio or custom transcription still need the card action.
+  bool _singleRowRetry(BuildContext context, SyncProvider p, {required bool ringFirmware}) =>
+      _filter == WalDisplayFilter.pending &&
+      _pending.attentionCount == 1 &&
+      _pending.retryableCount == 1 &&
+      _pending.rows.length == 1 &&
+      _pending.rows.single.wals.every(walRetryCanHelp) &&
+      (!ringFirmware || p.readyRingSeconds == 0) &&
+      MediaQuery.textScalerOf(context).scale(1) < 1.6 &&
+      !SharedPreferencesUtil().useCustomStt;
 
   /// Every amount on this card is audio length. File, upload-part and server-job
   /// counts used to leak through ("Processing 0/5914"); they are in Sync details now.
@@ -246,6 +269,9 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       // A pause, not a fault: primary text, which also reads at 4.5:1 on a light card.
       title = syncCooldownTitle(p.rateLimitReason, l);
       subtitle = syncCooldownHint(p.rateLimitReason, l, pending: p.derivedWals.pendingWork);
+      if (p.rateLimitReason == RateLimitReason.planRefused && canUpgradePlan(context.read<UsageProvider?>())) {
+        action = pill(l.upgrade, OmiColors.accent, () => openHeldAudioPlans(context));
+      }
     } else if (isActive && step == null) {
       title = l.syncCardSyncingTitle;
       action = pill(l.cancel, OmiColors.danger, () => _confirmCancel(context, p));
@@ -268,7 +294,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       title = '${l.activityNeedsAttention} · ${l.captureRecordingsCount(_pending.attentionCount)}';
       // A deliberate retry re-arms spent budgets and retained request refusals.
       // Missing files and permanent audio/lookback verdicts stay excluded.
-      if (p.retryableAttentionWals.isNotEmpty) {
+      if (!_singleRowRetry(context, p, ringFirmware: ringFirmware) && p.retryableAttentionWals.isNotEmpty) {
         action = KeyedSubtree(
           key: const Key('offline_sync_card_retry_attention'),
           child: pill(l.retry, OmiColors.accent, () async {
@@ -296,13 +322,13 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       subtitle = l.heldAudioKeptNotice;
     } else if (p.derivedWals.stalledUploadsAt().isNotEmpty) {
       title = l.deviceUploadsWaitingOnServer;
-      titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;
+      titleColor = OmiColors.isLight ? OmiColors.textPrimary : OmiColors.textSecondary;
       // The card's permanent Sync details link below opens the same sheet.
     } else {
       // Backup copies of saved conversations alone are internal custody, not user work, so they
       // never hold back the synced claim (ruling David 2026-12-14). They stay on disk and upload.
       title = idleSyncTitle(p, l, held: _held);
-      titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;
+      titleColor = OmiColors.isLight ? OmiColors.textPrimary : OmiColors.textSecondary;
     }
     // Independent of the branch above: a sync that created conversations can
     // still leave jobs processing or a recording that needs the user.

@@ -43,7 +43,7 @@ type sessionHTTP struct {
 	observeCustody func(reason string)
 	// observeRelease counts paid-release calls by the state ReleasePaid returned.
 	observeRelease func(state string)
-	admitUpload    func(context.Context, string, []sessionprivacy.Capture, float64, func() error) error
+	admitUpload    func(context.Context, string, sessionprivacy.PrepareCaptures, float64, func() error) error
 	// ownerPending asks the authority whether a refused owner's refusal can still lift.
 	ownerPending func(context.Context, string) (bool, error)
 	// byok admits uploads whose owner proof claims BYOK funding. When false
@@ -118,6 +118,8 @@ func (s sessionHTTP) mount(mux *http.ServeMux) {
 	mux.Handle("POST "+sessionAudioPath, s.auth(s.audio))
 	mux.Handle("POST "+sessionAudioSavedPath, s.auth(s.audioSaved))
 	mux.Handle("POST "+sessionAudioOwnedPath, s.auth(s.audioOwned))
+	mux.Handle("POST "+sessionPiecesPath, s.auth(s.pieces))
+	mux.Handle("POST "+sessionEvidencePath, s.auth(s.evidence))
 	mux.Handle("GET "+sessionUsagePath, s.auth(s.usage))
 	// An ordinary session-ready response does not prove Record admission is enabled.
 	mux.Handle("GET /internal/batch/session-native-ready", s.auth(func(w http.ResponseWriter, _ *http.Request, _ string) {
@@ -215,16 +217,8 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), limit)
 	defer cancel()
-	var receipt session.UploadReceipt
-	upload := func() error {
-		if err := s.checkClaim(ctx, wire, proof); err != nil {
-			return err
-		}
-		var err error
-		receipt, err = s.intake.AdmitUpload(ctx, uid, input, details)
-		return err
-	}
-	err := s.settleRefusal(ctx, uid, s.admitUpload(ctx, uid, spans, session.CaptureGap.Seconds(), upload))
+	receipt, skipped, err := s.admitReplay(ctx, uid, wire, proof, details, input, spans)
+	err = s.settleRefusal(ctx, uid, err)
 	s.recordCustody(details.Kind, err)
 	s.recordIntake(err)
 	if err != nil {
@@ -236,7 +230,7 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 		return
 	}
 	disposition := "cache_hit"
-	if len(receipt.Chunks) == 0 {
+	if len(receipt.Chunks) == 0 && !skipped {
 		disposition = "staged"
 	} else if receipt.Inserted {
 		disposition = "accepted"
@@ -419,6 +413,11 @@ func (s sessionHTTP) status(w http.ResponseWriter, r *http.Request, uid string) 
 	}
 	err := s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
 		var err error
+		if r.Header.Get("X-Omi-Session-Replay") == "1" {
+			if err = s.store.CheckVendorDeletion(ctx, sc.Admitting(), "", handle); err != nil {
+				return err
+			}
+		}
 		status.UploadStatus, err = s.store.Status(ctx, sc.Admitting(), handle)
 		if err == nil && status.Failed > 0 {
 			status.Reopenable, err = s.store.ReopenableUpload(ctx, sc.Admitting(), handle)
@@ -426,6 +425,8 @@ func (s sessionHTTP) status(w http.ResponseWriter, r *http.Request, uid string) 
 		return err
 	})
 	switch {
+	case errors.Is(err, session.ErrDeleted):
+		batchComputeError(w, http.StatusConflict)
 	case errors.Is(err, session.ErrAbsent), errors.Is(err, queue.ErrErased):
 		batchComputeError(w, http.StatusNotFound)
 	case err != nil:

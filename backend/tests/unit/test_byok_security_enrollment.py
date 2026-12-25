@@ -147,7 +147,7 @@ class TestBYOKSubscriptionEntitlements:
             'get_plan_limits',
             lambda _plan: PlanLimits(transcription_seconds=37, words_transcribed=50, insights_gained=3),
         )
-        monkeypatch.setattr(users, 'get_plan_features', lambda _plan, simplified: [])
+        monkeypatch.setattr(users, 'get_plan_features', lambda _plan, **_kwargs: [])
         monkeypatch.setattr(users, 'should_show_new_plans', lambda _platform, _version: True)
         monkeypatch.setattr(users, 'get_monthly_usage_for_subscription', lambda _uid: {})
         monkeypatch.setattr(users, 'get_paid_plan_definitions', lambda: [])
@@ -204,7 +204,7 @@ class TestBYOKSubscriptionEntitlements:
             'get_plan_limits',
             lambda _plan: PlanLimits(transcription_seconds=37, words_transcribed=50, insights_gained=3),
         )
-        monkeypatch.setattr(users, 'get_plan_features', lambda _plan, simplified: [])
+        monkeypatch.setattr(users, 'get_plan_features', lambda _plan, **_kwargs: [])
         monkeypatch.setattr(users, 'should_show_new_plans', lambda _platform, _version: True)
         monkeypatch.setattr(users, 'get_monthly_usage_for_subscription', lambda _uid: {})
         monkeypatch.setattr(users, 'get_paid_plan_definitions', lambda: [])

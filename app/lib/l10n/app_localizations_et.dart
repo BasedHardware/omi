@@ -9064,7 +9064,7 @@ class AppLocalizationsEt extends AppLocalizations {
   String get syncStatusRetrying => 'Töötlemine ebaõnnestus — proovin uuesti';
 
   @override
-  String get syncStatusFailed => 'Ebaõnnestus — puuduta Proovi uuesti';
+  String get syncStatusFailed => 'Üleslaadimine ebaõnnestus';
 
   @override
   String get syncStatusFileUnavailable => 'Fail pole saadaval';
@@ -13112,7 +13112,7 @@ class AppLocalizationsEt extends AppLocalizations {
   String get firstCaptureDescription => 'Choose how you want to capture your first conversation.';
 
   @override
-  String get firstCaptureOmi => 'I Have an Omi';
+  String get firstCaptureOmi => 'Mul on Omi';
 
   @override
   String get firstCapturePhone => 'This Phone';
@@ -13542,6 +13542,32 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get onboardingConnectTapToConnect => 'Ühendamiseks puuduta oma Omit.';
+
+  @override
+  String get waitingRoomTitle => 'Alustamiseks on sul vaja Omit';
+
+  @override
+  String get waitingRoomBody =>
+      'See on väike ripats, mida kannad. See muudab su vestlused kokkuvõteteks ja ülesanneteks.';
+
+  @override
+  String get waitingRoomOrderedTitle => 'Sinu Omi on teel';
+
+  @override
+  String get waitingRoomOrderedBody =>
+      'Kui see kohale jõuab, tule siia tagasi ja ühenda see. Selleks kulub umbes minut.';
+
+  @override
+  String get waitingRoomArrived => 'Minu Omi jõudis kohale';
+
+  @override
+  String get waitingRoomStepOrdered => 'Tellitud';
+
+  @override
+  String get waitingRoomTrackOrder => 'Jälgi tellimust';
+
+  @override
+  String get waitingRoomTrackOrderDetail => 'Logi sisse e-postiga, millega tellisid';
 
   @override
   String get onboardingNoOmiYet => 'Sul pole veel Omit?';
@@ -14429,7 +14455,7 @@ class AppLocalizationsEt extends AppLocalizations {
   String get syncRejectionTooLarge => 'Liiga suur';
 
   @override
-  String get syncCardUploadsPaused => 'Üleslaadimine on hetkeks peatatud — see jätkub automaatselt';
+  String get syncCardUploadsPaused => 'Üleslaadimine on hetkeks peatatud. See jätkub automaatselt.';
 
   @override
   String episodeContinues(Object title) {
@@ -15335,7 +15361,7 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'Omi salvestab edasi.';
+  String get freeCapBody => 'Tasuta transkribeerimine pilves on peatatud.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15350,10 +15376,10 @@ class AppLocalizationsEt extends AppLocalizations {
   String get freeCapProWaiting => 'Transkribeerib ootel salvestused';
 
   @override
-  String get planChoiceRowTitle => 'Omi salvestab edasi';
+  String get planChoiceRowTitle => 'Vali, kuidas transkribeerimist jätkata';
 
   @override
-  String get planChoiceRowSubtitle => 'Vali, kuidas transkribeerimist jätkata';
+  String get planChoiceRowSubtitle => 'Omi Pro või selles telefonis';
 
   @override
   String get freeCapPhoneSubtitle => 'Tasuta. Jääb sisse, kuni lülitad tagasi.';
@@ -16069,7 +16095,7 @@ class AppLocalizationsEt extends AppLocalizations {
   String get homeLockedSubtitle => 'Turvaliselt hoitud · ava lugemiseks';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Turvaliselt talletatud · mine üle kõrgemale paketile töötlemiseks';
+  String get homeLockedSubtitleNoPlans => 'Turvaliselt salvestatud · töötlemine peatatud';
 
   @override
   String get homeTakingLonger => 'Võtab tavapärasest rohkem aega';
@@ -16448,7 +16474,7 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'Ületab selle kuu pilveminutite limiidi. Telefon transkribeerib selle laadimise ajal tasuta.';
+      'Omi hoidis selle teie telefonis. Teie telefon transkribeerib selle laadimise ajal tasuta.';
 
   @override
   String get phoneKeptAudioTranscribing => 'Selles telefonis transkribeerimine…';
@@ -16461,10 +16487,10 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get phoneKeptAudioUnsupported =>
-      'See telefon ei saa seda transkribeerida. Kasuta selle kuu minuteid või uuenda paketti.';
+      'See telefon ei saa seadmes transkribeerida. Täiendage Omi Pro-le, et transkribeerida pilves.';
 
   @override
-  String get processOnPhoneNow => 'Transkribeeri telefonis kohe';
+  String get processOnPhoneNow => 'Transkribeeri selles telefonis';
 
   @override
   String get useThisMonthsMinutes => 'Kasuta selle kuu minuteid';
@@ -17774,6 +17800,92 @@ class AppLocalizationsEt extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Taastamine ei lõppenud';
 
   @override
+  String get freePlanPhoneOnlyDesc =>
+      'Teie tasuta pakett transkribeerib teie telefonis. Täiendage, et transkribeerida pilves.';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'Iga vajutus muudab ühe salvestise transkriptsiooniks ilma kokkuvõtteta, kasutades selle kuu minuteid.';
+
+  @override
+  String get phoneKeptAudioLinkedSubtitle =>
+      'See heli kuulub salvestatud vestluste juurde, seega ei saa teie telefon seda transkribeerida. Täiendage Omi Pro-le, et transkribeerida pilves.';
+
+  @override
+  String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount) {
+    return 'Teie telefon transkribeerib $freeAmount laadimise ajal tasuta. Ülejäänud $linkedAmount kuulub salvestatud vestluste juurde ja selle jaoks on vaja Omi Pro.';
+  }
+
+  @override
+  String get continueOnThisPhone => 'Jätka selles telefonis';
+
+  @override
+  String cloudTranscriptionEndsOn(String date) {
+    return 'Pilves transkribeerimine lõpeb $date';
+  }
+
+  @override
+  String cloudTranscriptionThrough(String date) {
+    return 'Pilves transkribeerimine kuni $date';
+  }
+
+  @override
+  String get cloudWindowPaywallBody =>
+      'Säilitage Omi Pro-ga kohesed pilves transkriptsioonid. Muidu lülitub Omi üle tasuta ja piiramatu seadmesisese transkribeerimise juurde — automaatselt öösel, kui teie telefon laeb, või igal ajal nõudmisel (kulutab akut).';
+
+  @override
+  String cloudWindowPaywallUnsupportedBody(String date) {
+    return 'See telefon ei saa seadmes transkribeerida. Täiendage Omi Pro-le, et jätkata transkribeerimist pärast $date.';
+  }
+
+  @override
+  String get phoneHelpUnsupportedTitle => 'Miks see telefon ei saa transkribeerida';
+
+  @override
+  String get phoneHelpAndroid17Body =>
+      'Võrguühenduseta transkribeerimine on Android 17-s krahhide vältimiseks ajutiselt peatatud. Teie salvestised jäävad turvaliselt teie telefonisse — või täiendage Omi Pro-le kohese pilves transkribeerimise jaoks.';
+
+  @override
+  String get phoneHelpProcessorBody =>
+      'Seadmes transkribeerimine nõuab toetatud 64-bitist telefoniprotsessorit. Teie salvestised jäävad turvaliselt teie telefonisse — või täiendage Omi Pro-le kohese pilves transkribeerimise jaoks.';
+
+  @override
+  String get phoneHelpUnavailableBody =>
+      'Seadmes transkribeerimine ei ole veel selle telefoni või keele jaoks saadaval. Teie salvestised jäävad turvaliselt teie telefonisse — või täiendage Omi Pro-le kohese pilves transkribeerimise jaoks.';
+
+  @override
+  String get phoneHelpLinkedTitle => 'Miks teie telefon ei saa seda transkribeerida';
+
+  @override
+  String get phoneHelpLinkedBody =>
+      'See heli on lisakõne juba pilves salvestatud vestlustele. Selle transkribeerimine teie telefonis looks duplikaatvestlusi. Täiendage Omi Pro-le, et see automaatselt teie salvestatud vestlustega liituks.';
+
+  @override
+  String get phoneHelpHowTitle => 'Kuidas toimib transkribeerimine telefonis';
+
+  @override
+  String get phoneHelpChargingTitle => 'Tasuta öösel laadimise ajal';
+
+  @override
+  String get phoneHelpChargingBody =>
+      'Omi transkribeerib säilitatud salvestised automaatselt, kui telefon laeb (kõnemudeli allalaadimiseks on vaja ühekordset Wi-Fi-ühendust).';
+
+  @override
+  String get phoneHelpOnDemandTitle => 'Nõudmisel igal ajal';
+
+  @override
+  String phoneHelpOnDemandBody(String button) {
+    return 'Puudutage $button, et töödelda kohe (kulutab akut).';
+  }
+
+  @override
+  String get phoneHelpProTitle => 'Kohene Omi Pro-ga';
+
+  @override
+  String get phoneHelpProBody =>
+      'Täiendage, et saada reaalajas pilves transkriptsioone ja kõnelejate silte ilma laadija ootamiseta.';
+
+  @override
   String get leadAgentTitle => 'Peamine agent';
 
   @override
@@ -17815,4 +17927,271 @@ class AppLocalizationsEt extends AppLocalizations {
   String leadAgentSentQueued(String name) {
     return 'Saadetud: $name · Järjekorras';
   }
+
+  @override
+  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+
+  @override
+  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+
+  @override
+  String personaSourcesPublicBody(String name) {
+    return '“$name” is public. People who chat with it can learn from anything it uses.';
+  }
+
+  @override
+  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+
+  @override
+  String personaSourcesPublishBody(String name) {
+    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+  }
+
+  @override
+  String get personaSourcesPublicOnly => 'Use Public Data Only';
+
+  @override
+  String get personaSourcesPublicOnlyDetail =>
+      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+
+  @override
+  String get personaSourcesAllow => 'Allow Private Data';
+
+  @override
+  String get personaSourcesAllowDetail =>
+      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+
+  @override
+  String get personaSourcesLater =>
+      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+
+  @override
+  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+
+  @override
+  String get personaSourcesSetting => 'Public Persona';
+
+  @override
+  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+
+  @override
+  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+
+  @override
+  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+
+  @override
+  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+
+  @override
+  String get freshNoOmiGetOne => 'Pole veel Omit? Hangi endale';
+
+  @override
+  String get freshKickerPrivacy => 'Privaatsus';
+
+  @override
+  String get freshDataEncrypted => 'Krüpteeritud';
+
+  @override
+  String get freshDataEncryptedDetail => 'Edastamisel ja salvestatuna';
+
+  @override
+  String get freshDataOpenSource => 'Avatud lähtekood';
+
+  @override
+  String get freshDataOpenSourceDetail => 'Igaüks saab kontrollida, mida see teeb';
+
+  @override
+  String get freshDataDelete => 'Kustuta igal ajal';
+
+  @override
+  String get freshDataDeleteDetail => 'Üksik vestlus või kõik sinu andmed';
+
+  @override
+  String get freshKickerImportant => 'Oluline';
+
+  @override
+  String get freshPermissionsTitle => 'Lülita teavitused ja asukoht sisse';
+
+  @override
+  String get freshPermissionsNoteIphone => 'Sinu iPhone küsib kummagi jaoks luba.';
+
+  @override
+  String get freshPermissionsNotePhone => 'Sinu telefon küsib kummagi jaoks luba.';
+
+  @override
+  String get freshSampleNotification => 'Vestlus Samiga: 3 järeltegevust';
+
+  @override
+  String get freshSamplePlace => 'Kohv Samiga';
+
+  @override
+  String get freshSamplePlaceDetail => 'Kesklinn · 10:30';
+
+  @override
+  String get freshNotificationsOffTitle => 'Teavitused on väljas';
+
+  @override
+  String get freshNotificationsOffBody => 'Sa ei saa teada, millal kokkuvõte või ülesanne on valmis.';
+
+  @override
+  String get freshLocationOffTitle => 'Asukoht on väljas';
+
+  @override
+  String get freshLocationOffBody => 'Vestluste juures ei ole näha, kus need toimusid.';
+
+  @override
+  String get freshTurnOnInSettings => 'Lülita seadetes sisse';
+
+  @override
+  String get freshContinueWithout => 'Jätka ilma';
+
+  @override
+  String get freshMoreLanguages => 'Rohkem keeli';
+
+  @override
+  String get freshRedLightReady => 'Punane tuli tähendab, et see on ühendamiseks valmis.';
+
+  @override
+  String get freshKickerTour => 'Tutvustus';
+
+  @override
+  String get freshTourBody => 'Kiire praktiline tutvustus. Umbes 2 minutit.';
+
+  @override
+  String get freshKickerAsk => 'Küsi';
+
+  @override
+  String get freshAskTitle => 'Omi oskab sinu küsimustele vastata';
+
+  @override
+  String get freshOneShortPress => 'Üks lühike vajutus';
+
+  @override
+  String get freshAskOutLoud => 'Küsi valjusti mida tahes';
+
+  @override
+  String get freshPressAgain => 'Kui oled lõpetanud, vajuta nuppu uuesti';
+
+  @override
+  String get freshVoiceOffDetail => 'Vastused jäävad ekraanile';
+
+  @override
+  String get freshVoiceHeadphonesDetail => 'Privaatselt, ainult sinu kõrvus';
+
+  @override
+  String get freshVoiceAlwaysDetail => 'Telefoni kõlar, kui kõrvaklappe pole';
+
+  @override
+  String get freshKickerPower => 'Sisse ja välja';
+
+  @override
+  String get freshTurnOffTitle => 'Õpime, kuidas Omit välja lülitada';
+
+  @override
+  String get freshTurnOffDetail => 'Tuli kustub ja Omi lülitub välja';
+
+  @override
+  String get freshTurnOnTitle => 'Õpime, kuidas Omit sisse lülitada';
+
+  @override
+  String get freshTurnOnPress => 'Vajuta nuppu üks kord';
+
+  @override
+  String get freshTurnOnDetail => 'Omi vibreerib ja hakkab uuesti salvestama';
+
+  @override
+  String get freshLightBlue => 'Sinine';
+
+  @override
+  String get freshLightRed => 'Punane';
+
+  @override
+  String get freshLightNone => 'Tuli ei põle';
+
+  @override
+  String get freshLightReady => 'Ühendamiseks valmis';
+
+  @override
+  String get freshDoubleTapTitle => 'Vali, mida topeltpuudutus teeb';
+
+  @override
+  String get freshMuteDetail => 'Peata salvestamine, kui soovid privaatsust';
+
+  @override
+  String get freshEndDetail => 'Salvesta see ja alusta uut';
+
+  @override
+  String get freshStarDetail => 'Märgi see oluliseks';
+
+  @override
+  String get freshAskSummary => 'Vajuta, räägi, vajuta uuesti';
+
+  @override
+  String get freshVoiceAnswers => 'Häälvastused';
+
+  @override
+  String get freshHoldButton => 'Hoia nuppu all';
+
+  @override
+  String get freshReplay => 'Korda tutvustust igal ajal seadetes.';
+
+  @override
+  String get freshKickerFirstRecording => 'Esimene salvestus';
+
+  @override
+  String get freshWorkTitle => 'Millega sa tegeled?';
+
+  @override
+  String get freshWorkFounder => 'Asutaja';
+
+  @override
+  String get freshWorkManager => 'Juht';
+
+  @override
+  String get freshWorkEngineer => 'Insener';
+
+  @override
+  String get freshWhyTitle => 'Miks Omi?';
+
+  @override
+  String get freshChooseAny => 'Võid valida mitu';
+
+  @override
+  String get freshWhyMeetings => 'Koosolekud';
+
+  @override
+  String get freshWhyStudying => 'Õppimine';
+
+  @override
+  String get freshKickerOneQuestion => 'Üks küsimus';
+
+  @override
+  String get freshKickerAiTools => 'AI-tööriistad';
+
+  @override
+  String get freshAiToolsTitle => 'Anna oma AI-le kõrvad';
+
+  @override
+  String freshAiToolsConnect(String app) {
+    return 'Ühenda $app';
+  }
+
+  @override
+  String get freshKickerAlmostThere => 'Peaaegu valmis';
+
+  @override
+  String get freshUseOnMac => 'Kasuta Omit oma Macis';
+
+  @override
+  String get freshWhileYouWait => 'Kuni ootad';
+
+  @override
+  String get freshTrialReminder => 'Tuletame sulle meelde enne prooviperioodi lõppu.';
 }

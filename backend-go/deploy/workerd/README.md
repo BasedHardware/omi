@@ -36,8 +36,8 @@ effective lifecycle configuration before enabling intake. This rule is the hard
 stop for staged objects, including results written by a late external worker.
 
 For [#29267](https://github.com/BasedHardware/omi/issues/29267), apid upload
-startup and workerd preflight also accept a 14-day Delete rule from December 22,
-2026 through January 5, 2027 UTC. It must cover only
+startup and workerd preflight also accept a 14-day or 21-day Delete rule from December 22,
+2026 through January 26, 2027 UTC. It must cover only
 `batch-pipeline/batch_pipeline_prod/session-staging/` in
 `based-hardware-batch-pipeline-staging` with no other condition. This covers
 all staged generations under the prefix, including results. Deploy compatible
@@ -45,12 +45,11 @@ binaries before replacing the rule. Verify the effective policy separately,
 including the absence of a shorter overlapping Delete. The rule does not
 change SQL deadlines, entitlements or explicit erasure.
 
-Restore seven days between January 5 at 18:00 UTC and January 6 at 00:00 UTC, from
-SCA-10711 only, once no pending or reserved chunk's stored copy is older than 6 days
-20 hours. Until 14:00 UTC a release still reopens older copies, and it can take two
-hours to make them claimable. If the count is not zero, extend the window first. Seven
-days remains valid throughout. The exception ends January 6 at 00:00 UTC and does not
-itself modify GCS.
+Restore seven days only through SCA-10711, no earlier than January 5 at 18:00 UTC.
+First verify lasting copies of Go audio and check for dependent inputs older than
+seven days. Seven days remains valid throughout. The exception ends January 27
+at 00:00 UTC, when apid upload startup and workerd preflight accept only seven days.
+It does not itself modify GCS.
 `expiredFence` in `sessionstore/cover.go` returns to the seven-day limit by itself at
 January 5, 14:00 UTC. If this window moves, move it too. Restoring seven days earlier
 deletes expired audio a paying owner could still get back, so deploy the earlier date in

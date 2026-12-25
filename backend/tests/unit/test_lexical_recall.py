@@ -4,6 +4,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from testing.evals.mcp_chat_search_blind_corpus import BLIND_CASES
 from testing.evals.mcp_chat_search_corpus import CASES
 from testing.evals.mcp_chat_search_eval import documents, metrics, mount_rules, run_cases
 from testing.evals.typesense_sim import SimulatedTypesense
@@ -130,6 +131,41 @@ def test_missing_words_are_named_and_synonyms_do_not_count_as_missing():
     assert conversation_missing_words('surgery', []) == []
 
 
+def test_general_dictionary_reaches_words_the_short_list_lacks():
+    plan = plan_query('where did I put the bungalow keys')
+    assert 'cottage' not in ' '.join(lexical_recall.GROUPS)
+    rows = [Document('d', 'Cottage Keys', 'The cottage keys are with Ann.'), Document('x', 'Car', 'The car is ready.')]
+    assert [hit.id for hit in rank_documents(plan, rows)] == ['d']
+    assert conversation_missing_words('bungalow', [{'structured': {'title': 'Cottage'}}]) == []
+
+
+def test_a_missing_name_outweighs_a_shared_ordinary_word():
+    row = Document('d', '', 'Asked how hotel points expire.')
+    assert rank_documents(plan_query('the hotel in Reykjavik'), [row]) == []
+    # The opening word is capitalised in any question.
+    assert [concept.name for concept in plan_query('Hotel in Reykjavik').concepts] == [False, True]
+
+
+def test_a_known_phrase_does_not_hide_the_names_around_it():
+    plan = plan_query('Anna sent the real estate contract for Reykjavik')
+    assert [c.word for c in plan.concepts if c.name] == ['Reykjavik']
+    assert 'property' in [c.word for c in plan.concepts]
+    rows = [{'structured': {'title': 'Property contract', 'overview': 'Anna sent it.'}}]
+    assert conversation_missing_words('Anna sent the real estate contract for Reykjavik', rows) == ['Reykjavik']
+
+
+def test_a_missing_verb_does_not_hide_the_thing_asked_about():
+    rows = [Document('d', '', 'The user drives a 2019 Honda Civic.')]
+    assert [hit.id for hit in rank_documents(plan_query('what vehicle do they own'), rows)] == ['d']
+
+
+def test_words_are_named_missing_only_when_half_are_or_a_name_is():
+    rows = [{'structured': {'title': 'Acme contract', 'overview': 'A discount for two years.'}}]
+    assert conversation_missing_words('acme contract discount clause', rows) == []
+    assert conversation_missing_words('acme contract discount with Beatrice', rows) == ['Beatrice']
+    assert conversation_missing_words('acme warehouse inventory', rows) == ['warehouse', 'inventory']
+
+
 def test_result_header_never_claims_semantic_search_and_names_what_is_missing():
     header = keyword_result_header('Berlin warehouse', 2, ['Berlin'])
     assert header.startswith('2 conversations whose title or summary shares words')
@@ -241,6 +277,21 @@ def test_golden_eval_floor_on_held_out_cases():
     after = run_cases(SimulatedTypesense(documents()), improved=True, cases=HOLDOUT)
     assert metrics(after)['recall@5'] >= 0.80
     assert sum(outcome.passed for outcome in after) / len(after) >= 0.75
+
+
+# The honest numbers. If one drops, fix the ranking; never add a word for one of these cases.
+def _unseen(cases):
+    return metrics(run_cases(SimulatedTypesense(documents(blind=True)), improved=True, cases=cases))
+
+
+def test_unseen_questions_still_find_their_record():
+    after = _unseen([case for case in BLIND_CASES if case.expected][::2])
+    assert after['recall@5'] >= 0.50
+    assert after['warned_on_correct'] <= 0.20
+
+
+def test_unseen_traps_still_return_nothing():
+    assert _unseen([case for case in BLIND_CASES if not case.expected])['trap_abstention'] >= 0.75
 
 
 def test_golden_eval_is_deterministic_and_beats_the_kill_switch():

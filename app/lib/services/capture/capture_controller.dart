@@ -1189,7 +1189,7 @@ class CaptureController extends ChangeNotifier
     if (_nowOverride != null) {
       _lastPendantPacketAt = _now();
       CaptureContinuityMonitor.instance.onFrameInCustody();
-      SyncHealthWatchdog.instance.recordSyncActivity(source: 'ble_audio');
+      SyncHealthWatchdog.instance.recordSyncActivity(source: 'ble_audio', timestamp: _lastPendantPacketAt);
       return;
     }
     _lastPendantPacketUs = _packetSideEffectClock.elapsedMicroseconds;
@@ -1897,7 +1897,8 @@ class CaptureController extends ChangeNotifier
     String? source,
     bool ensureOnly = false,
   }) async {
-    if (_lockedPark.holdsUplink()) return; // locked_uplink_park: the uplink stays parked.
+    // locked_uplink_park: the uplink stays parked, or is about to park again after a reconnect.
+    if (_lockedPark.holdsUplink() || _lockedPark.defersUplink) return;
     if (_fenceUplinkForSync() || (isPaused && _capture.stagedReadModel.pendantOwns)) return;
     // Resolve the defaults here so two callers that spell the same
     // configuration differently (null vs the value it defaults to) share a key.
@@ -2558,6 +2559,7 @@ class CaptureController extends ChangeNotifier
           return;
         }
         // Start voice question session (new toggle mode)
+        unawaited(_acknowledgeButton(deviceId, link, level: _questionStartedPulse));
         debugPrint("Starting voice question session (toggle mode)");
         // Cut off any in-flight voice playback from a prior reply so the
         // new recording starts clean.
@@ -2572,7 +2574,6 @@ class CaptureController extends ChangeNotifier
         if (_voiceCommandStartedDuringOnboarding) deviceOnboardingProvider!.onVoiceQuestionStarted();
 
         _startVoiceCommandTimeout(deviceId);
-        unawaited(_acknowledgeButton(deviceId, link));
         unawaited(DebugLogManager.logEvent('pendant_voice_question', {'phase': 'started'}));
       } else {
         debugPrint("Ending voice question session (toggle mode)");
@@ -3497,7 +3498,7 @@ class CaptureController extends ChangeNotifier
     notifyListeners();
   }
 
-  Future<Geolocation?> _captureSessionLocation({bool uploadCompatibility = true, bool promptIfDenied = true}) async {
+  Future<Geolocation?> _captureSessionLocation({bool uploadCompatibility = true, required bool promptIfDenied}) async {
     final owner = _sessionOwner;
     final ownerToken = owner?.token;
     final generation = ++_sessionGeolocationGeneration;
@@ -3607,7 +3608,7 @@ class CaptureController extends ChangeNotifier
     unawaited(_dispatchLogged(const CallStateChanged()));
   }
 
-  Future streamDeviceRecording({BtDevice? device}) async {
+  Future streamDeviceRecording({BtDevice? device, bool userInitiated = false}) async {
     Logger.debug("streamDeviceRecording $device");
     _liveRecovery.deviceStoppedByCaller = false;
     if (SyncWakeScope.syncOnly) {
@@ -3615,7 +3616,7 @@ class CaptureController extends ChangeNotifier
       _deferDeviceStartPastSyncPass();
       return;
     }
-    final outcome = await _capture.dispatch(DeviceStartRequested(device: device));
+    final outcome = await _capture.dispatch(DeviceStartRequested(device: device, userInitiated: userInitiated));
     outcome.throwIfFailed();
   }
 
@@ -3627,11 +3628,6 @@ class CaptureController extends ChangeNotifier
     }
     _sessionRecordingDevice = _recordingDevice;
 
-    // Product: recording is the tap; location is metadata. Do not block
-    // device connect/start on the OS location dialog. Location still PATCHes
-    // when the grant/fix lands and stamps the recording-owned WAL snapshot.
-    // HomePage calls this with device == null on every entry — check-only so
-    // a fresh install cannot hit deniedForever before the user records.
     // Drain the old session's in-memory WAL tail before replacing its location
     // snapshot; otherwise those frames could be flushed under the next session's
     // location.

@@ -5,18 +5,12 @@ Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 ### Audio timeline v2 (AUDIO_TIMELINE_V2, dev-only until promoted)
 
 The flag-off capture clock exposes `omi_audio_timeline_segments_total{mode="legacy",outcome="mapped|rejected"}`
-for the accepted-send denominator and `omi_audio_timeline_rejects_total{mode="legacy|v2",reason="...",provider="..."}`
-for bounded reject reasons. Reject and mapped children appear on events only;
-idle exporters no longer pre-create their mode × provider × send path × reason
-products. Use the scrape target's `up` to check exporter liveness.
-`omi_audio_timeline_mapped_total{mode="legacy|v2",provider="..."}`
-attributes successful mappings to the same closed provider set (Modulate,
-Soniox, Deepgram, Parakeet, unknown). Callback failures are separate batch
-events in `omi_audio_timeline_callback_errors_total`; they do not inflate the
-segment reject denominator. These counts contain no user or session labels.
-A mapped legacy segment follows the existing v1 timestamp path, including the
-active gate's remap for non-passthrough providers; the mapping only attaches a
-private capture window for live speaker identification.
+for the accepted-send denominator, `omi_audio_timeline_rejects_total{mode="legacy|v2",reason="...",provider="..."}` for bounded reject
+reasons and `omi_audio_timeline_mapped_total{mode="legacy|v2",provider="..."}` for successful mappings by the same closed provider set
+(Modulate, Soniox, Deepgram, Parakeet, unknown). Children appear on events only; use the scrape target's `up` for exporter liveness.
+Callback failures are separate batch events in `omi_audio_timeline_callback_errors_total`, outside the reject denominator. No labels carry
+users or sessions. A mapped legacy segment follows the v1 timestamp path, including the active gate's remap for non-passthrough providers;
+the mapping only attaches a private capture window for live speaker identification.
 
 `SONIOX_CAPTURE_AXIS_DIAGNOSTICS=false` is measurement only. When enabled,
 each actual Soniox socket retains queued/written PCM sample counts and two
@@ -30,33 +24,20 @@ PCM. Those processing fields are measured as reported, without assigning them
 clock semantics. Each observation is one response with original final tokens
 (maximum final-token end), rather than a persisted segment or distinct ID.
 Processing-field observations can also occur on responses without tokens.
-Signed buckets are seconds; use bucket/count distributions, not rate of signed
-sums. `inflight` marks a wire write awaiting completion: only `settled` events
-can establish overshoot beyond successfully written PCM. Successful text
-keepalive/finalize/end and binary audio frames have bounded sibling event counts;
-control frames add zero samples. The sibling
-`omi_soniox_capture_axis_comparison_total` joins wire overshoot (greater than
-100 ms), exact queued/compact-ledger conservation, phase, write state and queue on the
-same response. `queue=drained|backlogged` compares written and queued samples exactly
-at response receipt. `settled` alone can still have backlog. Query
-`ledger="equal",queue="drained",write_state="settled"` on the joint counter for
-conserved, drained PCM; every delta histogram also has the queue discriminator.
-Histogram marginals do not additionally select ledger equality. The full static
-label Cartesian product is at most 1,150 series per process including `_created`:
-56 histogram children x 16 samples, 96 comparison children x 2, six event children
-x 2 and 25 validation-detail children x 2. The 100 ms threshold is diagnostic only. Numeric overshoot
-samples log at most four times per socket and once per minute per process;
-no audio, text or identity is logged. Missing ledgers and diagnostic errors count
-separately. Constructor, binding, queue/write accounting, response, getter, metric
-and log failures disable diagnostics for that actual socket and attempt one bounded
-`diagnostic_error` increment without changing connection, PCM or parsing. If the
-error collector itself fails, transport still proceeds. All four new families
-(including HELP/TYPE) are hidden from scrapes while the switch is OFF, even after
-an ON observation; existing families keep their registration and data. Admission
-remains pinned at socket construction; runtime OFF hides old samples immediately
-but new socket construction/restart is needed to remove existing socket state.
-Initial and idle-reopened transports have separate phase labels;
-reopened ledger references subtract the exact configured provider resume offset.
+Signed buckets are seconds; use bucket/count distributions, not rate of signed sums. `inflight` marks a wire write awaiting completion: only
+`settled` events can establish overshoot beyond successfully written PCM. Successful text keepalive/finalize/end and binary audio frames
+have bounded sibling event counts; control frames add zero samples. The sibling `omi_soniox_capture_axis_comparison_total` joins wire
+overshoot (greater than 100 ms, diagnostic only), exact queued/compact-ledger conservation, phase, write state and queue on the same
+response. `queue=drained|backlogged` compares written and queued samples exactly at response receipt; `settled` alone can still have
+backlog. Query `ledger="equal",queue="drained",write_state="settled"` on the joint counter for conserved, drained PCM; histogram marginals
+do not select ledger equality. The static label product is at most 1,150 series per process including `_created`.
+
+Numeric overshoot samples log at most four times per socket and once per minute per process; no audio, text or identity is logged. Missing
+ledgers and diagnostic errors count separately. Any diagnostic failure (constructor, binding, accounting, response, getter, metric or log)
+disables diagnostics for that socket and attempts one bounded `diagnostic_error` increment without changing connection, PCM or parsing. All
+four families (including HELP/TYPE) are hidden from scrapes while the switch is OFF. Admission is pinned at socket construction; runtime OFF
+hides old samples immediately, but a new socket or restart is needed to remove existing socket state. Initial and idle-reopened transports
+have separate phase labels; reopened ledger references subtract the exact configured provider resume offset.
 
 When diagnostics are enabled, the Modulate control also emits
 `omi_audio_timeline_elapsed_validation_detail_total` by
@@ -100,23 +81,16 @@ With the wire ledger enabled, placement uses compact sends with reported holes
 and retains strict observed-send containment. Unknown text persists without an
 audio window. OFF retains the compact admission-time ledger exactly.
 
-Live sockets use the reported clock when the wire ledger is enabled. The
-[2026-11-23 Soniox probe](changes/2026-11-23-soniox-ordered-clock-unreachable.md)
-found that both v5 and v6 acknowledge the exact sent cursor. The ordered clock
-remains covered by synthetic tests.
+Live sockets use the reported clock when the wire ledger is enabled; v5 and v6 both acknowledge the exact sent cursor ([2026-11-23 Soniox
+probe](changes/2026-11-23-soniox-ordered-clock-unreachable.md)). Only synthetic tests cover the ordered clock.
 
-`other_refused` counts refused translator candidates outside retained raced-PCM
-attribution, not a single causal cohort. It includes nonnumeric/nonfinite and
-zero/reversed intervals, missing/unknown send origins, padding holes or outside
-accepted sends (including early token-edge jitter), provider/capture or wall gaps,
-collapsed intervals and compacted/evicted proof. Historical races outside the
-bounded diagnostic history also land here. On the new path, unverified predictions
-can temporarily land here. Existing capture-window attribution and outside-send
-geometry counters further describe these reasons; this aggregate alone cannot
-split a production count into causes. A whole continuous capture window across
-a hole/gap, or without receiver evidence, is not provable. Race verification can
-recover some candidates even when this label obscured their race attribution;
-zero-duration source text does not prove an audio duration in clock-only mode.
+`other_refused` counts refused translator candidates outside retained raced-PCM attribution, not a single cause: nonnumeric/nonfinite and
+zero/reversed intervals, missing/unknown send origins, padding holes or outside accepted sends (including early token-edge jitter),
+provider/capture or wall gaps, collapsed intervals, compacted/evicted proof, races outside the bounded history, and temporarily unverified
+predictions. Capture-window attribution and outside-send geometry counters describe these further; this aggregate alone cannot split a count
+into causes. A continuous capture window across a hole/gap, or without receiver evidence, is not provable. Race verification can recover
+some candidates even when this label obscured their race attribution; zero-duration source text does not prove an audio duration in
+clock-only mode.
 
 Idle reopen freezes its provider offset after the old writer and receiver drain,
 including any acknowledged provider-only padding. The replacement transport starts
@@ -163,20 +137,13 @@ Live rollout gate metrics use the `mode="reported"` label:
 | `omi_soniox_wire_ledger_sockets{mode,state="placeable\|uncertain\|association_lost"}` | Active socket occupancy. `uncertain` marks a reported PCM race. `association_lost` stays locked until a fresh transport. Close releases occupancy exactly once; late queued writes cannot re-enter it. Integrate uncertain/lost occupancy over time for socket-seconds of refused coverage. |
 | `omi_soniox_wire_ledger_recoveries_total{mode}` | Reported uncertainty recovered with intact association. Association-lost sockets have no same-socket recovery. Fresh clocks start placeable; inspect idle/reconnect counts separately. |
 
-Stop rollout on **any mismatch or association-lost delta > 0 pending diagnosis**,
-any false known window, or unexplained missing-ack cohort growth. There
-is zero tolerated mismatch percentage. Compare sent and settled units over intervals including drain; use the old clean/raced/missing_ack cohorts
-to distinguish ordering from verification. Conserving actual PCM, candidate
-refusals/known fraction, distinct and committed coverage, fallback occupancy and
-independently inspected known placements are all required together. A lower
-refusal rate alone is never success. Prior proven prefix windows stay valid;
-new PCM on a locked socket loses known coverage through its remaining lifetime. Text and wire bytes remain intact.
-The anomaly frequency and fleet coverage cost require these new cohorts; no
-production-data reads or fleet-rate estimate are implied by synthetic tests.
-There is no expected reduction in `wire=past` or
-`total_audio_proc_ms` minus written PCM: ON retains every finalize frame and
-provider-only padding. R12's finalize-suppression drift-collapse criterion is
-superseded. No production cohort or enablement is established by local tests.
+Stop rollout on **any mismatch or association-lost delta > 0 pending diagnosis**, any false known window, or unexplained missing-ack cohort
+growth. There is zero tolerated mismatch percentage. Compare sent and settled units over intervals including drain; use the
+clean/raced/missing_ack cohorts to distinguish ordering from verification. Conserving actual PCM, candidate refusals/known fraction,
+distinct and committed coverage, fallback occupancy and independently inspected known placements are all required together; a lower refusal
+rate alone is never success. Prior proven prefix windows stay valid; new PCM on a locked socket loses known coverage through its remaining
+lifetime. Text and wire bytes remain intact. Expect no reduction in `wire=past` or `total_audio_proc_ms` minus written PCM: ON retains every
+finalize frame and provider-only padding.
 
 Soniox uses its compact send map for placement. The managed Soniox capture-axis
 probe measures provider timing independently of placement. Mapped Modulate
@@ -200,11 +167,8 @@ unavailable. The listen supervisor has a bounded shutdown drain, so this
 in-memory queue cannot survive a process loss during a simultaneous legacy
 store outage; a durable external dead-letter would be needed for that stronger
 guarantee. No v2 marker or speaker clip is created by the fallback.
-Mapped rows retain their accepted capture-run start for live merging; rows
-across a skipped VAD gap stay separate so merging cannot invent a wider window.
-The expected remaining speaker-recognition gap is the fraction of segments
-without a proven capture window; production per-reason and per-provider counts
-are still needed to size that gap before any v2 production flag change.
+Mapped rows retain their accepted capture-run start for live merging; rows across a skipped VAD gap stay separate so merging cannot invent a
+wider window.
 
 `AUDIO_TIMELINE_V2` admits **new eligible recordings only**: single-channel,
 server-STT live capture on a fresh conversation. Existing sockets, resumed v1
@@ -279,13 +243,8 @@ over before replay audio is evicted, with its own bounded reason
 carry a bounded `subtype` identifying PCM buffer, admission, or queue-timeout
 capacity without adding a metric label.
 
-When no admitted speech is awaiting an answer, the ring retains **15 seconds**
-of recent VAD-negative capture before trimming settled silence. This is the
-full default streaming replay horizon, rather than the 300 ms VAD pre-roll,
-and preserves a generous recent margin for VAD misses. Silence alone cannot
-fill the 90-second window ring. A fresh 40 ms blip after a full silence ring
-previously admitted 280 ms with pre-roll and failed on the next packet,
-before the 12-second first-text deadline (armed on speech send) was due.
+When no admitted speech is awaiting an answer, the ring retains **15 seconds** of recent VAD-negative capture before trimming settled
+silence: the full default streaming replay horizon, not the 300 ms VAD pre-roll. Silence alone cannot fill the 90-second window ring.
 
 Managed window sessions retain the original VAD end-of-speech POST and
 1.5-second provider-silence / 2-second wall-idle paths for ordinary utterances
@@ -322,29 +281,17 @@ mapped through the provider epoch's accepted-send spans. Answered history can
 age out while new speech is pending, but no unresolved sample can be evicted
 to make room. Ring-pressure cuts use the pending span, excluding retained
 answered history. A stalled POST still fails through the existing replay path,
-and a late answer from the dead leg emits nothing. The 12-second deadline and
-four-POST empty-streak limits still rescue real speech, even after an empty
-stranded answer. Only a fully answered, quiet episode of **less than one second
-of VAD-admitted provider audio** retires its startup timer and empty streak.
-This one-second bound is conservative relative to the observed 280ms blip:
-pre-roll counts as admitted audio, and no unresolved or in-flight fragment is
-exempted regardless of size. The cancellation allowance is additionally bounded
-by **three seconds of
-unique VAD-admitted speech answered empty since the last emitted text**. Empty
-POSTs with overlapping context count each admitted sample once. Neither a
-cancelled timer, a new episode, long silence nor context aging resets this
-budget. At or above three seconds, keep the current episode's deadline and
-empty streak; subsequent short episodes cannot renew it. Only actual emitted
-text resets the budget; parsed text held for sentence anchoring does not.
-Three seconds permits isolated 280ms admissions but rescues several short
-real utterances: eleven such blips (3.08s), four 760ms episodes (3.04s), or
-five 600ms episodes (exactly 3s). No PCM, POST anchor or replay boundary changes
-in this transition. Speech resuming while a POST is in flight remains protected.
+and a late answer from the dead leg emits nothing. The 12-second deadline and four-POST empty-streak limits still rescue real speech, even
+after an empty stranded answer. Only a fully answered, quiet episode of **less than one second of VAD-admitted provider audio** (pre-roll
+counts) retires its startup timer and empty streak; no unresolved or in-flight fragment is exempted regardless of size. The cancellation
+allowance is additionally bounded by **three seconds of unique VAD-admitted speech answered empty since the last emitted text**. Empty POSTs
+with overlapping context count each admitted sample once. A cancelled timer, a new episode, long silence or context aging never resets this
+budget; only actual emitted text does, not parsed text held for sentence anchoring. At or above three seconds, keep the current episode's
+deadline and empty streak; subsequent short episodes cannot renew it. No PCM, POST anchor or replay boundary changes in this transition.
+Speech resuming while a POST is in flight remains protected.
 
-On later speech, a new deadline starts immediately on admission rather than
-waiting to cross a floor. The existing first-text histogram continues to
-measure from the **session's first VAD speech**, including prior answered
-blips and quiet intervals, so its bake baseline retains the original semantics.
+On later speech, a new deadline starts immediately on admission. The first-text histogram measures from the **session's first VAD speech**,
+including prior answered blips and quiet intervals.
 `first_text_deadline` fallback logs carry `vad_admitted_seconds` (lifetime),
 `posts`, `empty_posts`, `answered_empty_stranded_flushes`,
 `seconds_since_first_speech` (original admission), `episode_admitted_seconds`,
@@ -493,31 +440,17 @@ rebinds the current conversation before its first 101, so audio buffered
 across a same-conversation reconnect keeps its binding instead of waiting for
 a new conversation boundary.
 
-The dev qualification probe sends the same 17-word release fixture eight
-times (136 expected words) at the fixture's 100 ms PCM cadence, then
-near-silence while finalization completes. The paced send takes about 39 s;
-the terminal readback allows 240 s within the five-minute probe token lifetime.
-The base probe checks that the completed client conversation contains the
-fixture phrase and has at least four passes' words (68), while bounding that one
-conversation to at most 120% of all eight sends. Late STT flushes can land in
-a rollover generation; the observed client conversation held about six passes
-in run 35583992730, leaving two passes of headroom at this lower bound. The
-136 words remain a diagnostic total sent. Its receipt and CI status line
-report the observed and expected counts and the failure stage without text.
-Candidate-pod attribution is checked after terminal readback even if the
-durable fixture phrase is missing, so a transcript mismatch still reports
-whether the candidate Pusher handled the finalization handoff. Passing still
-requires both candidate attribution and the durable transcript checks.
-Its separate opt-in alignment scenario sends the fixture twice (34 expected
-words), with delivered silence and an inter-arrival gap between sends. The
-shadow pass uses the first stored chunk as its time origin; its result records
-the scalar difference between that origin and `conversation.started_at` so a
-text-estimated remap shift can be checked against the capture clock. The two
-offsets should have opposite signs when the live and stored audio clocks
-refer to the same samples; the result also exposes the v2 marker verdict.
-The shadow annotation remap verifies each target's text against its live source,
-or an exact sequential text partition, before carrying speaker receipts and
-summary references. Sequential filler is unresolved even when its time overlaps.
+The dev qualification probe sends the same 17-word release fixture eight times (136 expected words) at the fixture's 100 ms PCM cadence,
+then near-silence while finalization completes. The paced send takes about 39 s; the terminal readback allows 240 s within the five-minute
+probe token lifetime. The base probe checks that the completed client conversation contains the fixture phrase and at least four passes'
+words (68), and at most 120% of all eight sends: late STT flushes can land in a rollover generation. Its receipt and CI status line report
+observed and expected counts and the failure stage without text. Passing requires both the durable transcript checks and candidate-pod
+attribution, which is checked after terminal readback even if the fixture phrase is missing. The separate opt-in alignment scenario sends
+the fixture twice (34 expected words), with delivered silence and an inter-arrival gap between sends. The shadow pass uses the first stored
+chunk as its time origin and records the scalar difference from `conversation.started_at`; the two offsets should have opposite signs when
+live and stored clocks refer to the same samples. The result also exposes the v2 marker verdict. The shadow annotation remap verifies each
+target's text against its live source, or an exact sequential text partition, before carrying speaker receipts and summary references.
+Sequential filler is unresolved even when its time overlaps.
 
 Storage. v2 audio runs compare against the last accepted run's end with 1 ms
 tolerance: a positive discontinuity flushes the partial 60 s chunk and closes
@@ -795,60 +728,40 @@ No transcript, path, cache key, provider error body or user identifier is logged
 Reason labels measure processing outcomes, not unique conversations or voice accuracy.
 Invalid cached vectors are counted but retain the existing cache policy.
 
-The consumer flag and legacy arithmetic have been removed. Rollback requires
-reverting DEC-PRD-004. The independent switches still apply:
-`CONVERSATION_SPEAKER_RESOLUTION_ENABLED=false` disables the stage entirely,
-`LIVE_SPEAKER_CAPTURE_CLOCK=false` stops new capture windows being written.
-Eligible new sessions always negotiate span storage; rollback requires reverting
-the graduation and redeploying listen.
-
-Eligible listen/pusher sessions always negotiate span storage; processing
-hosts use trusted placement unconditionally, including dev. Watch
+Rollback of trusted placement requires reverting DEC-PRD-004; rollback of span storage, which eligible listen/pusher sessions always
+negotiate, requires reverting the graduation and redeploying listen. The independent switches still apply:
+`CONVERSATION_SPEAKER_RESOLUTION_ENABLED=false` disables the stage entirely, `LIVE_SPEAKER_CAPTURE_CLOCK=false` stops new capture windows
+being written. Watch
 `omi_audio_placement_total` for capture placements and refusal reasons.
 
 #### Live speaker ID runs on the capture clock for every server-STT session
 
-The clock itself is **not** flag-gated. Every single-channel server-STT
-listen session runs the capture sample cursor, the per-provider-epoch
-translators (rebuilt by `_rebuild_stt_socket_locked` on every mid-session
-failover, including streams whose timestamps restart at zero) and the
-capture-positioned `AudioRingBuffer`; `state.capture_timeline_v2` alone
-admits the v2 persistence described above. With the flag off the translator
-runs in clock-only mode: the non-passthrough callback still applies the
-active VAD gate's `remap_segments` to provider timestamps exactly as
-`make_stream_callback` did on main — the epoch translation only *attaches*
-the private capture window without rewriting `start`/`end` — so
-provider-native segment times, conversation ownership and the pusher wire
-stay unchanged. Known windows also persist as private `audio_capture_start` and
-`audio_capture_end` (absolute Unix seconds); unknown windows add no fields.
-These fields are absent from generated client schemas and live/pusher frames.
-Text absorption unions only overlapping or touching windows; gaps, missing windows
-or partial sentence redistribution clear them without changing text or public times. With
-the flag on, the send-map translation replaces the gate mapper; both never
-apply. Introduction detection ("My name is …") runs on the merged segments in
-clock-only mode exactly as without windows; only the duplicate embedding
-enqueue is re-homed to the provider's raw segments, each carrying its capture
-window — the live merge relabels merged turns with the absorbing segment id,
-and the matcher's covered-audio subtraction already dedupes overlapping
-re-sends. The capture-positioned `AudioRingBuffer` walks its per-write span
-ledger on `extract`, so a clip window crossing a client stall returns the
-audio on both sides of the gap, never the gap itself as audio. Multi-channel
-and custom-STT sessions keep no capture clock. The counter `omi_live_audio_capture_windows_total{outcome="persisted|unavailable",reason="known_window|missing_window|merge_unavailable"}` observes committed legacy segment versions after text merging, not distinct segments or provider tokens; identity-only history rewrites are excluded. Existing provider-reject metrics explain missing mappings. Capture-window presence does not prove durable legacy chunk alignment: burst arrival and wall-clock jumps can still disagree with arrival-stamped chunks. Consumers must validate placement/coverage; no buffer-retention or v2 rollout change is part of this additive write.
+The clock itself is **not** flag-gated. Every single-channel server-STT listen session runs the capture sample cursor, the
+per-provider-epoch translators (rebuilt by `_rebuild_stt_socket_locked` on every mid-session failover, including streams whose timestamps
+restart at zero) and the capture-positioned `AudioRingBuffer`; `state.capture_timeline_v2` alone admits the v2 persistence described above.
+Multi-channel and custom-STT sessions keep no capture clock.
 
-`LIVE_SPEAKER_CAPTURE_CLOCK` (default on, read at the call boundary in
-`config/audio_timeline.py`) is the runtime kill switch for this always-on
-speaker path: a falsy value reverts both halves of the pair together — the
-ring buffer returns to arrival-timestamped writes and clock-only segments
-attach no capture window, disabling new private-window writes as well as capture-based matching,
-without a deploy; already-stored windows remain. The v2 persistence and wire stay unchanged.
-It only applies to legacy (clock-only)
-sessions: while a session's v2 persistence is on, its speaker queries and
-persisted offsets project capture samples onto the wall axis, so the ring
-buffer stays capture-positioned even with the switch off (arrival spans under
-capture-clock queries would mismatch every speaker window for the whole
-recording, not just one buffer length). Flipping it mid-session can mismatch
-the retained ring-buffer spans for up to the buffer's duration; it is an
-emergency lever, not a toggle.
+- **Flag off (clock-only).** The non-passthrough callback still applies the active VAD gate's `remap_segments` to provider timestamps; the
+  epoch translation only *attaches* the private capture window without rewriting `start`/`end`, so provider-native segment times,
+  conversation ownership and the pusher wire stay unchanged. **Flag on:** the send-map translation replaces the gate mapper; both never
+  apply.
+- **Private windows.** Known windows persist as private `audio_capture_start` and `audio_capture_end` (absolute Unix seconds); unknown
+  windows add no fields. They are absent from generated client schemas and live/pusher frames. Text absorption unions only overlapping or
+  touching windows; gaps, missing windows or partial sentence redistribution clear them without changing text or public times.
+- **Detection.** Introduction detection ("My name is …") runs on the merged segments. Only the embedding enqueue uses the provider's raw
+  segments, each carrying its capture window; the matcher's covered-audio subtraction dedupes overlapping re-sends. The ring buffer walks
+  its per-write span ledger on `extract`, so a clip window crossing a client stall returns the audio on both sides of the gap, never the gap
+  itself as audio.
+- **Metric.** `omi_live_audio_capture_windows_total{outcome="persisted|unavailable",reason="known_window|missing_window|merge_unavailable"}`
+  observes committed legacy segment versions after text merging, not distinct segments or provider tokens. Capture-window presence does not
+  prove durable legacy chunk alignment: burst arrival and wall-clock jumps can still disagree with arrival-stamped chunks. Consumers must
+  validate placement/coverage.
+
+`LIVE_SPEAKER_CAPTURE_CLOCK` (default on, read at the call boundary in `config/audio_timeline.py`) is the runtime kill switch for this
+always-on speaker path. A falsy value reverts both halves together without a deploy: the ring buffer returns to arrival-timestamped writes
+and clock-only segments attach no capture window. Already-stored windows remain, and the v2 persistence and wire stay unchanged. It only
+applies to legacy (clock-only) sessions: while a session's v2 persistence is on, the ring buffer stays capture-positioned even with the
+switch off, because arrival spans under capture-clock queries would mismatch every speaker window. It is an emergency lever, not a toggle.
 
 Live matching records bounded exits in `omi_speaker_id_match_exits_total` and evidence/decision logs.
 Live query admission additionally records the following closed-label counters:
@@ -862,21 +775,13 @@ Live query admission additionally records the following closed-label counters:
 | `omi_speaker_id_rejector_demotions_total{action="deferred\|coalesced"}` | `deferred` counts newly created or converted proven-rejector pending entries placed behind ordinary work; `coalesced` counts provider updates absorbed into an existing pending rejector entry. Repeated queue inspection does not recount either. These measure scheduling opportunities, not comparisons or saved GPU calls. |
 | `omi_speaker_id_rejector_tail_denials_total{reason="reserved_tail"}` | One otherwise-admissible reservation denied because a proven rejector would spend the last two socket tokens. No token or voice attempt is spent. Actual voice/socket exhaustion still uses the existing exclusive cap counters instead. |
 
-Compare exit rates by cap to locate pressure. Compare summed exits with summed
-voice/socket incidence over a long window to distinguish repeated blocked updates
-from affected voices/sockets; these are incidence cohorts, not active gauges or
-distinct-user counts. Each of the four original budget/extraction counters has exactly three preinitialized label values:
-12 counter series per target, plus 12 Prometheus `_created` series. No UID, socket,
+Compare exit rates by cap to locate pressure. No UID, socket,
 recording, conversation, generation, speaker, or provider scope is a metric label.
 
-The first denied reservation for each voice/generation writes exactly one
-`speaker_id_budget_first_block` metadata line with `uid`, `socket`, `recording`,
-`conversation`, `generation`, numeric `speaker`, provider `scope`, spent `attempts`,
-refilled `tokens`, successful `evidence_seconds`, available `pending_seconds`, and
-exclusive `cap`. Later denials, including cap transitions, do not repeat the line.
-UIDs occur only in this log; there is no transcript, PCM, or embedding payload.
-The old per-update `speaker_id_exit reason=embedding_budget` log is suppressed;
-its legacy metric continues to increment alongside the exclusive counter.
+The first denied reservation for each voice/generation writes exactly one `speaker_id_budget_first_block` metadata line with `uid`,
+`socket`, `recording`, `conversation`, `generation`, numeric `speaker`, provider `scope`, spent `attempts`, refilled `tokens`, successful
+`evidence_seconds`, available `pending_seconds`, and exclusive `cap`. Later denials do not repeat it. UIDs occur only in this log; there is
+no transcript, PCM, or embedding payload.
 
 The live matcher queue holds at most 100 pending entries. Ordinary provider
 updates remain separate and in exact FIFO arrival order; there is no untried,
@@ -884,60 +789,33 @@ near-owner, duration, or age-based priority. Queued work carries timing/identity
 and the enqueue-time matcher generation, never PCM or transcript text. The
 existing per-voice lock serializes tasks, and at most 16 matcher tasks run.
 
-Only a proven rejector is deferred behind all ordinary work, and its pending
-updates coalesce with merged audio intervals and the latest segment ID. Three
-completed comparison rounds in the current matcher generation must all clearly
-reject every enrolled owner/person candidate. Each round requires the existing
-five-second evidence floor; attempts, extraction failures, duplicate audio,
-pending evidence and roster re-evaluations do not count as completed rounds.
-Any non-clear completed result permanently prevents proof in that generation:
-accepts, margin ambiguity, contention, invalid/empty comparisons and the whole
-calibrated owner near band remain protected. Known manual authority also
-prevents demotion. Current distances are rechecked, so profile re-evaluation
-cannot leave a newly close voice in the rejector tail. Proof resets on rollover.
-Coalescing never crosses generation, conversation or provider-scope fences;
-each entry retains at most 128 disjoint intervals. Other voices use identical
-per-update clip selection and initial-evidence cadence.
-Deferred entries retain their earliest enqueue position. If current proof is
-revoked by manual authority or profile re-evaluation, the pending entry returns
-to that position among ordinary work; later arrivals cannot keep overtaking it.
-The entry drops its pooled audio ranges and restores the latest provider update's
-original start, end and duration, so ordinary clip selection uses only that latest
-interval rather than the former rejector pool.
+Only a proven rejector is deferred behind all ordinary work, and its pending updates coalesce with merged audio intervals and the latest
+segment ID.
 
-After the existing monotonic socket refill and actual cap checks, a proven
-rejector cannot reserve with two or fewer tokens remaining. Those tokens remain
-available to any ordinary voice, including a tried voice still building initial
-evidence. This records `rejector_tail_reserved` in the bounded exit/diagnostic
-reason vocabulary, separately from actual `embedding_budget` exhaustion. It
-does not add tokens, refund failures, or create retries.
-The approved cutoff applies to the fractional balance literally: a balance of
-2.1 can spend one token and leave 1.1. It does not reserve two whole request
-opportunities at every fractional balance; that would require a different cutoff.
+- **Proof.** Three completed comparison rounds in the current matcher generation must all clearly reject every enrolled owner/person
+  candidate, each on the five-second evidence floor. Attempts, extraction failures, duplicate audio, pending evidence and roster
+  re-evaluations do not count. Any non-clear completed result permanently prevents proof in that generation: accepts, margin ambiguity,
+  contention, invalid/empty comparisons and the whole calibrated owner near band. Known manual authority also prevents demotion. Current
+  distances are rechecked. Proof resets on rollover.
+- **Fences.** Coalescing never crosses generation, conversation or provider-scope fences; each entry retains at most 128 disjoint intervals.
+  Other voices use identical per-update clip selection and initial-evidence cadence.
+- **Revocation.** Deferred entries retain their earliest enqueue position. If proof is revoked by manual authority or profile re-evaluation,
+  the pending entry returns to that position among ordinary work, drops its pooled audio ranges and restores the latest provider update's
+  original start, end and duration.
 
-Each dequeued update contributes its own audio interval to the existing pending
-minimum-evidence accumulation. Successful queries subtract already-embedded
-ranges, select at most ten seconds using the existing centered/chronological
-policy, and clear pending metadata. Unselected leftovers do not create another
-queue entry: only an ordinary provider update can drive another query. Duplicate
-or overlapping updates cannot double-count successful evidence. Failures and
-budget denials retain pending metadata, but introduce no autonomous retry.
+After the monotonic socket refill and actual cap checks, a proven rejector cannot reserve with two or fewer tokens remaining. Those tokens
+stay available to any ordinary voice. This records `rejector_tail_reserved`, separately from actual `embedding_budget` exhaustion. It does
+not add tokens, refund failures, or create retries.
 
-This retains the restored scheduling/query cadence for all ordinary voices,
-while preserving #21181 budget telemetry and all authority/stale-generation guards. The telemetry
-names, labels, first-block semantics, and exclusive-cap/legacy-count equality
-above remain compatible with owner-recognition diagnostics. The initial 12-attempt
-voice allowance (with targeted recovery below), shared 16-token burst/refill of 240 per hour, acceptance thresholds,
-margins, manual veto, and contention remain unchanged. Actual calls and latency
-can differ for proven rejectors inside the same request ceiling. The new
-counters add exactly three `_total` series (plus three `_created` series) using
-closed labels and no UID, socket, conversation, scope or speaker labels.
+Each dequeued update contributes its own audio interval to the pending minimum-evidence accumulation. Successful queries subtract
+already-embedded ranges, select at most ten seconds using the centered/chronological policy, and clear pending metadata; only an ordinary
+provider update can drive another query. Failures and budget denials retain pending metadata without autonomous retry.
 
-Owner diagnostics keep their query/comparison, budget, progress/refusal and
-stop hooks with this FIFO scheduler. Stop/checkpoint `pending_queue` samples
-`queue.qsize()`: it counts pending entries, including separate ordinary updates
-for the same voice and a collapsed entry per proven rejector/fence. Closed generation summaries stay frozen when stale queued
-work is examined after a rollover.
+The initial 12-attempt voice allowance (with targeted recovery below), shared 16-token burst/refill of 240 per hour, acceptance thresholds,
+margins, manual veto, and contention apply to every voice.
+
+Stop/checkpoint `pending_queue` samples `queue.qsize()`: pending entries, including separate ordinary updates for the same voice and a
+collapsed entry per proven rejector/fence. Closed generation summaries stay frozen after a rollover.
 
 The old `too_short` exit is three reasons: `segment_shorter_than_minimum`, `no_fresh_audio`, and
 `window_shorter_than_minimum`. An attempt that spent an embedding but cannot publish because final

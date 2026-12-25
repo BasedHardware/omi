@@ -10,6 +10,9 @@ from utils import encryption
 from utils.other import storage
 
 TOLERANCE = 0.001
+# Encoding is the largest part of a save's CPU. Effort 5 takes about half the CPU of libopus's own 9, at the same size
+# and nearly the same sound.
+OPUS_COMPLEXITY = 5
 
 
 def retained_segments(row: dict, segments: list[dict], start: float, end: float, unit: str) -> list[dict]:
@@ -46,11 +49,11 @@ def slices(wav: bytes, start: float, parts: list[tuple[float, float]] | None) ->
     return [(start + a, cut) for a, b in parts if (cut := pcm16_16k_slice(pcm, a, b))]
 
 
-def compare(bucket, name: str, timestamp: float, samples: int, digests: set[str] | None) -> str | None:
+def compare(bucket, name: str, timestamp: float, samples: int, pcm: bytes | None) -> str | None:
     """None when no object has this name, else ``present`` or ``conflict``, from its stored metadata alone.
 
     Only the same start, length and content is ``present``. An object without the length or a digest proves
-    nothing, so it is a conflict. ``digests`` None (a dry run) compares start and length only.
+    nothing, so it is a conflict. ``pcm`` None (a dry run) compares start and length only.
     """
     blob = bucket.blob(name)
     try:
@@ -60,13 +63,20 @@ def compare(bucket, name: str, timestamp: float, samples: int, digests: set[str]
     stored = blob.metadata or {}
     try:
         same = abs(float(stored['v2_start']) - timestamp) <= TOLERANCE and (
-            abs(int(stored['v2_samples']) - samples) <= (0 if digests is not None else 1600)
+            abs(int(stored['v2_samples']) - samples) <= (0 if pcm is not None else 1600)
             and int(stored['v2_sample_rate']) == 16000
         )
     except (KeyError, TypeError, ValueError):
         return 'conflict'
-    known = {stored.get('pcm_sha256'), stored.get('sha256')} - {None}
-    return 'present' if same and (digests is None or known & digests) else 'conflict'
+    if not same:
+        return 'conflict'
+    if pcm is None:
+        return 'present'
+    if known := stored.get('pcm_sha256'):
+        return 'present' if known == hashlib.sha256(pcm).hexdigest() else 'conflict'
+    # Live capture and older saves kept only the hash of their own encoding, made at libopus's default effort.
+    known = stored.get('sha256')
+    return 'present' if known and known == hashlib.sha256(storage.encode_pcm_to_opus(pcm)).hexdigest() else 'conflict'
 
 
 def names(uid: str, conversation_id: str, timestamp: float, level: str) -> tuple[str, str]:
@@ -78,11 +88,10 @@ def names(uid: str, conversation_id: str, timestamp: float, level: str) -> tuple
 def store(uid: str, conversation_id: str, timestamp: float, pcm: bytes, level: str) -> str:
     """``stored``, ``present`` or ``conflict``. An existing object is never overwritten, patched or deleted."""
     bucket = storage.get_private_cloud_sync_bucket()
-    opus = storage.encode_pcm_to_opus(pcm)
-    digests = {hashlib.sha256(pcm).hexdigest(), hashlib.sha256(opus).hexdigest()}
+    opus = storage.encode_pcm_to_opus(pcm, complexity=OPUS_COMPLEXITY)
     samples = len(pcm) // 2
     name, other = names(uid, conversation_id, timestamp, level)
-    if (found := compare(bucket, other, timestamp, samples, digests)) is not None:
+    if (found := compare(bucket, other, timestamp, samples, pcm)) is not None:
         return found
     blob = bucket.blob(name)
     blob.metadata = {
@@ -101,7 +110,7 @@ def store(uid: str, conversation_id: str, timestamp: float, pcm: bytes, level: s
         except PreconditionFailed:
             pass
     # Refused because the name exists: that alone never counts as saved. One that vanished since is retried.
-    found = compare(bucket, name, timestamp, samples, digests)
+    found = compare(bucket, name, timestamp, samples, pcm)
     if found is None:
         raise ConnectionError('stored piece vanished during its write')
     return found

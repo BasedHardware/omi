@@ -328,6 +328,16 @@ def test_reconnect_recovery_switch_copied_to_pusher_is_rejected(gate: SimpleName
     )
 
 
+def test_idle_heartbeat_is_prod_listen_only(gate: SimpleNamespace, chart_fixture: Path) -> None:
+    name = 'LISTEN_IDLE_HEARTBEAT_ENABLED'
+    assert name in gate.LISTEN_ONLY_ALLOWED['prod']
+    assert name not in gate.LISTEN_ONLY_ALLOWED['dev']
+    assert gate.validate_preflight(chart_fixture) == []
+    path = chart_fixture / 'backend/charts/pusher/prod_omi_pusher_values.yaml'
+    path.write_text(path.read_text().replace('env:\n', f'env:\n  - name: {name}\n    value: "false"\n', 1))
+    assert any(f'{name} is no longer listen-only' in error for error in gate.validate_preflight(chart_fixture))
+
+
 def test_replay_binding_is_explained_only_on_prod_listen(gate: SimpleNamespace) -> None:
     keys = gate._FINALIZATION_REPLAY_LISTEN_ONLY
     assert keys <= gate.LISTEN_ONLY_ALLOWED['prod']

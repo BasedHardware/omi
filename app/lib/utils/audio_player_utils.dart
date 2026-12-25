@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
 
-import 'package:disk_space_2/disk_space_2.dart';
+import 'package:omi/utils/free_disk_space.dart';
 import 'package:flutter_sound/flutter_sound.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -365,10 +365,9 @@ class AudioPlayerUtils extends ChangeNotifier {
     final override = debugFreeDiskBytes;
     if (override != null) return override();
     try {
-      final mb = await DiskSpace.getFreeDiskSpaceForPath(path);
+      final bytes = await FreeDiskSpace.instance.bytes(path, fresh: true);
       // The iOS plugin answers 0 when it cannot read the volume.
-      if (mb == null || mb <= 0) return null;
-      return (mb * 1024 * 1024).round();
+      return bytes == null || bytes <= 0 ? null : bytes;
     } catch (e) {
       Logger.debug('Audio export: free space unknown: $e');
       return null;

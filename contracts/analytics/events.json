@@ -587,6 +587,30 @@
       "correlation": null
     },
     {
+      "id": "onboardingNotificationRequest",
+      "wire_name": "Onboarding Notification Request",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "stage": {
+          "type": "enum",
+          "wire_name": "stage",
+          "values": [
+            "requested",
+            "allowed",
+            "not_allowed",
+            "error"
+          ]
+        }
+      },
+      "consumers": [
+        "onboarding-activation-funnel"
+      ],
+      "correlation": null
+    },
+    {
       "id": "onboardingPermissionResult",
       "wire_name": "Onboarding Permission Result",
       "status": "active",
@@ -614,6 +638,33 @@
         "servicesDisabled": {
           "type": "bool",
           "wire_name": "services_disabled"
+        }
+      },
+      "consumers": [
+        "onboarding-activation-funnel"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "onboardingWaitingRoom",
+      "wire_name": "Onboarding Waiting Room",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "action": {
+          "type": "enum",
+          "wire_name": "action",
+          "values": [
+            "shown",
+            "get_omi",
+            "ordered",
+            "not_ordered",
+            "track_order",
+            "have_omi",
+            "connected"
+          ]
         }
       },
       "consumers": [
@@ -751,7 +802,8 @@
           "wire_name": "failure_reason",
           "values": [
             "bluetooth_permission_denied",
-            "nearby_devices_denied"
+            "nearby_devices_denied",
+            "location_permission_missing"
           ]
         },
         "platform": {
@@ -5586,6 +5638,57 @@
       "correlation": null
     },
     {
+      "id": "walLocalFailuresDaily",
+      "wire_name": "WAL Local Failures Daily",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "unsupportedAudioCount": {
+          "type": "int",
+          "wire_name": "unsupported_audio_count"
+        },
+        "retryExhaustedCount": {
+          "type": "int",
+          "wire_name": "retry_exhausted_count"
+        },
+        "audioMinutes": {
+          "type": "int",
+          "wire_name": "audio_minutes"
+        },
+        "oldestAgeDays": {
+          "type": "int",
+          "wire_name": "oldest_age_days",
+          "optional": true
+        },
+        "age0To7Count": {
+          "type": "int",
+          "wire_name": "age_0_7_count"
+        },
+        "age8To30Count": {
+          "type": "int",
+          "wire_name": "age_8_30_count"
+        },
+        "age31To45Count": {
+          "type": "int",
+          "wire_name": "age_31_45_count"
+        },
+        "age46To60Count": {
+          "type": "int",
+          "wire_name": "age_46_60_count"
+        },
+        "ageOver60Count": {
+          "type": "int",
+          "wire_name": "age_over_60_count"
+        }
+      },
+      "consumers": [
+        "wal-local-failures"
+      ],
+      "correlation": null
+    },
+    {
       "id": "walReconcilePollSummary",
       "wire_name": "WAL Reconcile Poll Summary",
       "status": "active",
@@ -6210,7 +6313,8 @@
       },
       "consumers": [
         "pendant-ring-read-disconnects",
-        "device-link-build-health"
+        "device-link-build-health",
+        "device-link-readiness"
       ],
       "correlation": null
     },
@@ -6543,6 +6647,11 @@
         "unknownOwner": {
           "type": "int",
           "wire_name": "unknown_owner"
+        },
+        "sqliteRows": {
+          "type": "int",
+          "wire_name": "sqlite_rows",
+          "optional": true
         }
       },
       "consumers": [
@@ -7253,6 +7362,30 @@
       "correlation": null
     },
     {
+      "id": "accountCheckErrorShown",
+      "wire_name": "Account Check Error Shown",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "reason": {
+          "type": "enum",
+          "wire_name": "reason",
+          "values": [
+            "network",
+            "session",
+            "server",
+            "other"
+          ]
+        }
+      },
+      "consumers": [
+        "account-check-error"
+      ],
+      "correlation": null
+    },
+    {
       "id": "batteryReadingHidden",
       "wire_name": "Battery Reading Hidden",
       "status": "active",
@@ -7871,6 +8004,71 @@
       "correlation": null
     },
     {
+      "id": "onboardingAboutYouAnswered",
+      "wire_name": "Onboarding About You Answered",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "work": {
+          "type": "enum",
+          "wire_name": "work",
+          "values": [
+            "founder",
+            "sales",
+            "manager",
+            "engineer",
+            "student",
+            "other",
+            "unanswered"
+          ]
+        },
+        "meetings": {
+          "type": "bool",
+          "wire_name": "meetings"
+        },
+        "memory": {
+          "type": "bool",
+          "wire_name": "memory"
+        },
+        "tasks": {
+          "type": "bool",
+          "wire_name": "tasks"
+        },
+        "studying": {
+          "type": "bool",
+          "wire_name": "studying"
+        }
+      },
+      "consumers": [
+        "onboarding-activation-funnel"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "onboardingOrderShown",
+      "wire_name": "Onboarding Order Shown",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "order": {
+          "type": "enum",
+          "wire_name": "order",
+          "values": [
+            "connect_first",
+            "previous"
+          ]
+        }
+      },
+      "consumers": [
+        "onboarding-activation-funnel"
+      ],
+      "correlation": null
+    },
+    {
       "id": "homeAgentCardShown",
       "wire_name": "Home Agent Card Shown",
       "status": "active",
@@ -8448,6 +8646,84 @@
       },
       "consumers": [
         "locked-uplink-park"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "onDeviceCapabilityObserved",
+      "wire_name": "On Device Capability Observed",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "capable": {
+          "type": "bool",
+          "wire_name": "capable"
+        },
+        "monthlyCloudMinutes": {
+          "type": "bool",
+          "wire_name": "monthly_cloud_minutes"
+        },
+        "engine": {
+          "type": "enum",
+          "wire_name": "engine",
+          "values": [
+            "speech_analyzer",
+            "sfspeech",
+            "parakeet_v2",
+            "parakeet_tdt_v3",
+            "sense_voice",
+            "whisper_small",
+            "whisper_base",
+            "none",
+            "other"
+          ]
+        },
+        "blockedReason": {
+          "type": "enum",
+          "wire_name": "blocked_reason",
+          "values": [
+            "none",
+            "runner_off",
+            "phone_first_off",
+            "android_17",
+            "not_arm64",
+            "os_unknown",
+            "detection_failed",
+            "engine_unavailable"
+          ]
+        },
+        "modelState": {
+          "type": "enum",
+          "wire_name": "model_state",
+          "values": [
+            "unsupported",
+            "not_downloaded",
+            "waiting_for_wifi",
+            "downloading",
+            "installed",
+            "failed"
+          ]
+        },
+        "speechPermission": {
+          "type": "enum",
+          "wire_name": "speech_permission",
+          "values": [
+            "granted",
+            "not_asked",
+            "denied",
+            "unknown"
+          ]
+        },
+        "osVersion": {
+          "type": "int",
+          "wire_name": "os_version",
+          "optional": true
+        }
+      },
+      "consumers": [
+        "on-device-capability"
       ],
       "correlation": null
     }

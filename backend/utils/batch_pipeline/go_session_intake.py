@@ -332,7 +332,10 @@ async def prior_go_response(uid, previous, cid, *, store=None, pin=None, readmit
     handle = previous.get('job_id')
     if not isinstance(handle, str) or not go_session.is_handle(handle):
         return sync_unavailable_response('go_status_missing')
-    status = await run_blocking(sync_executor, go_session.status, uid, handle)
+    try:
+        status = await run_blocking(sync_executor, go_session.status, uid, handle, replay=True)
+    except go_session.AdmissionPrivacyBlocked:
+        return privacy_blocked_response()
     if not status or status.get('job_id') != handle:
         return sync_unavailable_response('go_status_missing')
     if pin and pin.admits_go and status.get('reopenable') is True and pin.follows_receipt(previous):
@@ -563,7 +566,10 @@ async def admit_session_upload(
         and not seed.conversation_id
         and not step0_session_cohort_contains(uid)
     ):
-        previous = await run_blocking(sync_executor, go_session.committed_receipt, uid, pin.epoch, content_id)
+        try:
+            previous = await run_blocking(sync_executor, go_session.committed_receipt, uid, pin.epoch, content_id)
+        except go_session.AdmissionPrivacyBlocked:
+            return privacy_blocked_response()
         if previous is not None:
             return start_response(previous)
     route, provider, _ = select_intake_route(
@@ -632,7 +638,7 @@ async def admit_session_upload(
                         'is_locked': locked,
                         'fresh': seed.priority == Priority.FRESH,
                         'untrusted_capture': bool(recovery_id),
-                        **({'recovery_id': recovery_id} if recovery_id else {}),
+                        # SCA-10804: hold this field until serving workerd includes 14ce0baf68.
                         **evidence_fields,
                         **(backfill.metadata() if backfill else {}),
                     },

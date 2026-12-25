@@ -12,6 +12,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/queue/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
@@ -232,6 +233,7 @@ func (s *sessionRuntime) publish(ctx context.Context) error {
 					s.records.retries.Inc()
 					s.records.failures.WithLabelValues(sessionFailureCause(result)).Inc()
 				}
+				s.records.logFailure(result)
 				passErr = errors.Join(passErr, result)
 			}
 		}
@@ -254,4 +256,17 @@ func (s *sessionRuntime) publishOne(ctx context.Context, target sessionprivacy.P
 		}
 		return s.store.Publish(work, scope.Admitting(), target.ID, now, s.records.writer)
 	})
+}
+
+// logFailure records a failed publication by cause and size only. The error text
+// and every identifier stay out of the log.
+func (p *recordPublisher) logFailure(err error) {
+	if p.logger == nil {
+		return
+	}
+	attrs := []any{"cause", sessionFailureCause(err)}
+	if stats, ok := errors.AsType[*sessionstore.FlushError](err); ok {
+		attrs = append(attrs, "chunks", stats.Chunks, "result_bytes", stats.ResultBytes, "revision_lag", stats.Lag)
+	}
+	p.logger.Warn("go_batch_publication_failed", attrs...)
 }

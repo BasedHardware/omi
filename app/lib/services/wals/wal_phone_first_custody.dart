@@ -44,10 +44,15 @@ extension WalPhoneFirstCustody on LocalWalSyncImpl {
   /// upgrade releases them, a new month does not). The runner still transcribes the unlinked ones.
   /// With [maxSeconds], newest first, those whose recorded length still fits. Each goes once per
   /// process, so a server that keeps one again is not asked on every plan read.
-  Future<int> releaseLinkedAudioForUpgrade({int? maxSeconds}) async {
+  /// [includeUnlinked]: this phone can no longer transcribe anything (an OS update can do that), so
+  /// the plan takes the rest of what it kept too.
+  Future<int> releaseLinkedAudioForUpgrade({int? maxSeconds, bool includeUnlinked = false}) async {
     final prefs = SharedPreferencesUtil.rawPreferences;
     if (prefs == null || _cloudUploadNeedsHold(prefs)) return 0;
-    var rows = _wals.where((wal) => wal.isLinkedAudioKept && _upgradeReleases[wal] != true).toList()
+    var rows = _wals
+        .where((wal) =>
+            (wal.isLinkedAudioKept || includeUnlinked && isPhoneKeptWaiting(wal)) && _upgradeReleases[wal] != true)
+        .toList()
       ..sort((a, b) => b.timerStart.compareTo(a.timerStart));
     if (maxSeconds != null) {
       var left = maxSeconds;

@@ -67,7 +67,8 @@ void main() {
         providers: [ChangeNotifierProvider<UsageProvider>.value(value: usage(allowance: credit))],
       );
       expect(row, findsOneWidget);
-      expect(find.text("Omi is still recording"), findsOneWidget);
+      expect(find.text('Omi is still recording'), findsNothing);
+      expect(find.text('Omi Pro or on this phone'), findsOneWidget);
       await captureRenderFrame(tester, name(1, 'home-plan-choice'));
     });
 

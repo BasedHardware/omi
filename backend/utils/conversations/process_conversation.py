@@ -11,13 +11,13 @@ vs custom-STT credit gates sit here so one path cannot bill the wrong budget
 from utils import funded_processing
 from utils.generated_compute import idle_dispatch_scope
 from utils.sync import processing_hold
-from utils.conversations.summary_delivery import ACCEPT_CONTEXT, PROCESS_CONTEXT
+from utils.conversations.summary_delivery import ACCEPT_CONTEXT, PROCESS_CONTEXT, late_rebuild, late_reminder_passed
 from utils.llm import structure_flex
 from utils.processing_backlog import defer_estimate
 import os
 import time
 import json
-from contextlib import AbstractContextManager, nullcontext
+from contextlib import AbstractContextManager, nullcontext, suppress
 import re
 import sys
 import uuid
@@ -181,6 +181,7 @@ from utils.conversations.owner_attribution import (
     quote_source_attribution,
     explicitly_self_referential,
 )
+from utils.conversations.owner_subject_metrics import observe_owner_subject
 from utils.conversations.processing_speakers import resolve_speakers_for_processing
 from utils.observability.owner_identity_retry import identity_pass
 from utils.memory import memory_service as _memory_service_module
@@ -223,7 +224,6 @@ from utils.managed_compute import (
 )
 from models.other import Person
 from models.structured import Section, Structured  # type: ignore[reportAttributeAccessIssue]  # SDK/fallback export is runtime-complete.
-from models.notification_message import NotificationMessage
 from utils.default_summary_template import DEFAULT_SUMMARY_APP_ID, default_summary_app
 from utils.apps import get_available_app_model_by_id, get_available_apps, update_persona_prompt
 from utils import ai_profile_refresh
@@ -265,7 +265,6 @@ from utils.llm.chat import (
 )
 from utils.llm.external_integrations import get_message_structure
 from utils.llm.clients import generate_embedding
-from utils.notifications import send_notification
 from utils.other.request_deadline import (
     RequestDeadlineExceeded,
     future_result_within_request_deadline,
@@ -276,7 +275,7 @@ from utils.notifications import send_action_item_data_message, sync_action_item_
 from utils.task_sync import auto_sync_action_items_batch
 from utils.conversations.task_export_age import conversation_ended_at, skip_old_creation, skip_old_export
 from utils.task_intelligence import conversation_capture
-from utils.conversations.action_item_refresh import preserve as preserve_refresh_tasks
+from utils.conversations.action_item_refresh import count_left_alone, preserve as preserve_refresh_tasks
 from utils.conversations.action_item_extraction import action_items_for_write, filter_extracted_items
 from utils.conversations.action_item_identity import ReplacementPlan, plan_replacement
 from utils.conversations.calendar_linking import get_overlapping_calendar_event
@@ -1591,6 +1590,8 @@ def _l1_candidate_subject(
         owner_about = about_norm in {'user', 'the user', 'primary user'} or bool(
             user_alias and about_norm == user_alias
         )
+        if owner_about or subject[1] == SubjectAttribution.user:
+            observe_owner_subject(subject[1], evidence_quotes, segments)
         if owner_about and not explicitly_self_referential(evidence_quotes, segments):
             # A speaker can report somebody else's fact. An ungrounded model
             # subject must not be silently replaced with the quote's author.
@@ -1679,7 +1680,7 @@ def _canonical_quote_ref(
 
 
 # A memory extracted from a conversation older than this is a backfill, not something learned now.
-MEMORY_BACKFILL_AGE = timedelta(days=7)
+MEMORY_BACKFILL_AGE = timedelta(days=3)
 
 
 def _canonical_conversation_write_payload(
@@ -2274,20 +2275,6 @@ def _transcript_artifact_ref(conversation: Conversation) -> Dict[str, Any]:
     }
 
 
-def send_new_memories_notification(user_id: str, memories: List[MemoryDB]) -> None:
-    memories_str = ", ".join([memory.content for memory in memories])
-    message = f"New memories {memories_str}"
-    ai_message = NotificationMessage(
-        text=message,
-        from_integration='false',
-        type='text',
-        notification_type='new_fact',
-        navigate_to="/facts",
-    )
-
-    send_notification(user_id, "omi" + ' says', message, NotificationMessage.get_message_as_dict(ai_message))
-
-
 def _write_action_items(
     uid: str,
     conversation: Conversation,
@@ -2301,6 +2288,8 @@ def _write_action_items(
     action_items_data = action_items_for_write(
         uid, conversation, now, conversation_capture.canonical_conversation_fields
     )
+    if v3_policy.flag(conversation, 'v3_quiet_repair'):
+        return  # A quiet repair makes no tasks, and leaves the ones a conversation has as they are.
     # Before any write or delete: an old conversation's existing tasks stay exactly as they were.
     if skip_old_creation(conversation, trigger, action_items_data, automatic_retry=automatic_retry):
         if finalization_job_id is None:
@@ -2383,7 +2372,7 @@ def _deliver_written_action_items(
     for action_item in saved_items:
         if identity.reconcile_kept_reminder(uid, action_item['id'], action_item, sync_action_item_reminder):
             continue
-        if action_item.get('due_at'):
+        if action_item.get('due_at') and not late_reminder_passed(conversation.id, action_item['due_at']):
             send_action_item_data_message(
                 user_id=uid,
                 action_item_id=action_item['id'],
@@ -2425,6 +2414,8 @@ def apply_settled_enrichment(
     effect_source: ConversationEffectSource | None = None,
 ) -> None:
     """Apply canonical enrichment and refresh the vector for demand enrichment by default."""
+    if v3_policy.flag(conversation, 'v3_quiet_repair'):
+        return
     if effect_source is None:
         extract_memories(uid, conversation)
     else:
@@ -2440,6 +2431,8 @@ def apply_eager_sync_enrichment(
     uid: str, conversation: Conversation, *, effect_source: ConversationEffectSource
 ) -> None:
     """Generate the ordinary sync effects for a revision reserved by workerd."""
+    if v3_policy.flag(conversation, 'v3_quiet_repair'):
+        return
     people = _conversation_people(uid, conversation)
     trigger_conversation_apps(
         uid, conversation, is_reprocess=True, people=people, language_code=conversation.language or 'en'
@@ -2470,6 +2463,13 @@ def _save_action_items(
     if finalization_job_id is None:
         finalization_job_id = getattr(conversation, '_pending_task_capture', None)
     if conversation.structured and not exclude_from_derived(uid, conversation, consumer='action_items'):
+        if finalization_job_id is None and late_rebuild(conversation.id).get('keep_tasks'):
+            # Late words rebuilt notes that already had tasks. The new wording would copy them or bring back
+            # deleted ones, so all stay as they are. A task first spoken in the late words is missed.
+            now = datetime.now(timezone.utc)
+            items = action_items_for_write(uid, conversation, now, conversation_capture.canonical_conversation_fields)
+            count_left_alone(uid, conversation, items)
+            return
         if not _proposes_task_candidates(conversation):
             _write_action_items(
                 uid, conversation, trigger, finalization_job_id=finalization_job_id, automatic_retry=automatic_retry
@@ -3088,6 +3088,8 @@ def _process_conversation_steps(
         # Sync/REST callers finalize here; leased jobs defer this metadata work
         # to finalizer.py after the fanout fence, including completed replays.
         if current and completed is not None and not defer_derived_effects and not historical:
+            if v3_policy.flag(completed, 'v3_quiet_repair'):
+                return
             link_duplicate_captures(uid, completed)
             dispatch_primary_notes_refresh(uid, completed)
 
@@ -3347,7 +3349,13 @@ def _process_conversation_steps(
     # calendar links, usage, or webhooks from a stale in-memory snapshot.
     conversation.status = ConversationStatus.completed
     content_excluded = exclude_from_derived(uid, conversation, consumer='notes')
+    quiet = v3_policy.flag(conversation, 'v3_quiet_repair')
+    explicit = quiet and trigger is ProcessingTrigger.USER_REPROCESS and not automatic_retry
+    if explicit:
+        conversation.v3_quiet_repair = quiet = False
     payload = _normal_persist_payload(conversation, clear_terminal_marker=clear_stale_terminal_marker)
+    if explicit:
+        payload['v3_quiet_repair'] = False
     if settle_manual_deferral:
         payload['deferred'] = False
     if user_kept and not conversation.discarded:
@@ -3375,7 +3383,7 @@ def _process_conversation_steps(
         # model, like RELEVANCE_DECISION_FIELD below. None is a fresh parse
         # that found nothing; it clears a stale prior value on reprocess.
         # Content excluded from derived consumers must not seed open loops either.
-        payload[OPEN_LOOP_EXTRACTIONS_FIELD] = None if content_excluded else open_loop_sink['extractions']
+        payload[OPEN_LOOP_EXTRACTIONS_FIELD] = None if quiet or content_excluded else open_loop_sink['extractions']
 
     if not dedupe_enabled() and not is_initial_creation:
         # Rollback keeps generating normally; clear server-only checkpoints in
@@ -3422,7 +3430,7 @@ def _process_conversation_steps(
         persisted = persist_with_fences(payload)
     if persisted and settle_manual_deferral:
         conversation.deferred = False
-    if recovery_minimum_fallback or historical or content_excluded or empty_structure_minimum_applied:
+    if quiet or recovery_minimum_fallback or historical or content_excluded or empty_structure_minimum_applied:
         report_persistence(
             persisted,
             completed=conversation,
@@ -3438,9 +3446,11 @@ def _process_conversation_steps(
         )
         return conversation
 
-    if historical or content_excluded:
-        # Historical enrichment is summary-only. No extraction/reminder, app,
-        # goal, webhook, lazy-effects queue or notification can escape this seam.
+    if quiet and not (historical or content_excluded):
+        with suppress(Exception):  # Search and chat find it, but the notes stand without it. The saver counts errors.
+            save_structured_vector(uid, conversation)
+    if quiet or historical or content_excluded:
+        # Summary-only: no extraction, reminder, app, goal, webhook, lazy effect or notification can escape this seam.
         if derived_effects_disposition_observer is not None:
             derived_effects_disposition_observer(DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS)
         if historical_tier:
@@ -3550,19 +3560,23 @@ def _process_conversation_steps(
             # selected app's own call: starting it with a spent budget would answer a
             # 502 app failure instead of the retryable budget answer.
             require_request_budget()
+            # Late words refresh the Omi notes only. A template summary is the owner's choice, and may hold
+            # their edits, so it stays. It then lacks the late words until they run the template again.
+            keep_template = bool(late_rebuild(conversation.id)) and any(r.content for r in conversation.apps_results)
             try:
-                trigger_conversation_apps(
-                    uid,
-                    conversation,
-                    is_reprocess=is_reprocess,
-                    app_id=app_id,
-                    explicit_app=explicit_app,
-                    usage_attribution=app_usage_attribution,
-                    language_code=language_code,
-                    people=people,
-                    replace_selected_result=user_reprocess,
-                    first_party_only=first_party_only and not app_id,
-                )
+                if not keep_template:
+                    trigger_conversation_apps(
+                        uid,
+                        conversation,
+                        is_reprocess=is_reprocess,
+                        app_id=app_id,
+                        explicit_app=explicit_app,
+                        usage_attribution=app_usage_attribution,
+                        language_code=language_code,
+                        people=people,
+                        replace_selected_result=user_reprocess,
+                        first_party_only=first_party_only and not app_id,
+                    )
             except ExplicitAppSelectionFailedError as error:
                 # Fail closed without stranding the bundle: the write-back below still
                 # persists apps_results exactly as it does today (opt-in clears a stale

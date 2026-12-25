@@ -11,6 +11,7 @@ import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/analytics/adapters/posthog_adapter.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:omi/utils/analytics/device_health_telemetry.dart';
+import 'package:omi/utils/analytics/secure_link_telemetry.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -105,6 +106,7 @@ void main() {
     SharedPreferences.setMockInitialValues({
       CaptureStallLedger.clocksKey: '{}',
       CaptureStallLedger.dayKey(DateTime(2026, 11, 15)): '{}',
+      SecureLinkTelemetry.storageKey('dev-retire'): '{}',
       'unrelated': 'kept',
     });
     await DeviceHealthTelemetry.syncPolicy(enabled: true, retire: true);

@@ -37649,9 +37649,9 @@
       "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census",
       "summary": "For six hours a late-sweep stage had due intents and settled none of them.",
       "user_impact": "Artifacts that landed after a privacy change or account deletion stay stored until the stalled stage drains.",
-      "scope": "Production FSR-leader late-sweep census (exact due counts) and per-stage settled outcomes in 15-minute windows; proof settles as superseded, scope_verified or proof_unresolved, execution as completed or superseded. A paused bpp_late_erasure_execute with due execution rows fires this page.",
+      "scope": "Production FSR-leader late-sweep census (exact due counts) and per-stage settled outcomes in 15-minute windows; proof settles as superseded, scope_verified or proof_unresolved, execution as completed or superseded.",
       "verification": "In Grafana Explore on gmp-cloud-run, read omi_batch_pipeline_privacy_post_window_proof_due, _execution_due and increase(omi_batch_pipeline_privacy_post_window_outcomes_total[1h]) by stage and outcome; check the 'batch privacy late sweep tick' log line.",
-      "safe_next_action": "Check is_conversation_batch_purge_dispatch_configured, the FSR leader, bpp_late_erasure_execute and the tick's retry error types. Preserve legal-hold fences; do not bulk-delete intents.",
+      "safe_next_action": "Check is_conversation_batch_purge_dispatch_configured, the FSR leader and the tick's retry error types. Preserve legal-hold fences; do not bulk-delete intents.",
       "runbook": "backend/docs/listen_pusher_pipeline/changes/2026-11-24-batch-privacy-window.md"
     },
     "labels": {
@@ -37735,7 +37735,7 @@
       "user_impact": "A deleted account may still have batch artifacts stored more than a day after deletion.",
       "scope": "Production FSR-leader census of pending account_deleted intents (execute_at or due_at present), aged from the wipe commit. Dead-lettered rows alert through dead-letter stock instead.",
       "verification": "In Grafana Explore on gmp-cloud-run, read omi_batch_pipeline_privacy_post_window_account_deleted_oldest_age_seconds with its census observation time.",
-      "safe_next_action": "Sev1. Confirm bpp_late_erasure_execute is on and BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS admits account_deleted, then check legal holds and the tick's error types for that row. Preserve legal-hold fences.",
+      "safe_next_action": "Sev1. Confirm BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS admits account_deleted, then check legal holds and the tick's error types for that row. Preserve legal-hold fences.",
       "runbook": "backend/docs/listen_pusher_pipeline/changes/2026-11-24-batch-privacy-window.md"
     },
     "labels": {
@@ -40840,6 +40840,137 @@
     "record": null
   },
   {
+    "uid": "omi-live-audio-unreceipted",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Pusher",
+    "title": "Audio custody - live session ended with unreceipted audio",
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "range",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "prometheus",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(omi_live_audio_unreceipted_sessions_total[5m]))",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "B",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "B",
+          "type": "reduce"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "B",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        }
+      }
+    ],
+    "noDataState": "Alerting",
+    "execErrState": "KeepLast",
+    "for": "0s",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "dashboard_url": "https://monitor.omi.me/d/c758b698-01a0-4b5c-b58c-e81e4ff33ccd",
+      "runbook": "backend/docs/runbooks/audio-durable-outbox.md",
+      "threshold": "Any increase in unreceipted live sessions over five minutes. Missing telemetry also alerts.",
+      "summary": "Live audio ended without a stored receipt or custody telemetry is unavailable.",
+      "user_impact": "A recording may have gaps until the client replays its unacknowledged audio.",
+      "scope": "Listen, Pusher and pushd live audio sessions with durable custody enabled.",
+      "verification": "Check scrape health, then group the five-minute counter increase by job, reason and bucket_mode. Compare with the active storage rollout.",
+      "safe_next_action": "Preserve client replay and deletion fences. Pause an affected storage rollout and check route reservations and media and manifest writes.",
+      "evaluated_bad": "At least one session ended with unreceipted audio, or the counter is unavailable.",
+      "evaluated_good": "The counter is present and has not increased over five minutes."
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "30s",
+      "group_interval": "5m",
+      "repeat_interval": "4h"
+    },
+    "record": null,
+    "labels": {
+      "severity": "critical",
+      "instatus_component": "live-transcription",
+      "alert_identity": "omi-live-audio-unreceipted",
+      "component": "live-transcription",
+      "impact": "user-experience",
+      "tier": "page",
+      "audience": "human",
+      "owner": "omi-lifecycle"
+    }
+  },
+  {
     "uid": "omi-go-batch-route-oldest-runnable-stuck",
     "orgID": 1,
     "folderUID": "betdycdziadc0e",
@@ -41236,6 +41367,137 @@
       "tier": "agent",
       "audience": "agent",
       "owner": "two-lane-lead"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    },
+    "record": null
+  },
+  {
+    "uid": "omi-stuck-people-rising",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Stuck people",
+    "title": "More people have stuck recordings than a day ago",
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "((sum by (symptom) (max by (symptom, cause, age) (last_over_time(omi_stuck_people{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\"}[2h]) and on (instance, symptom) (last_over_time(omi_stuck_people_observed_at_seconds{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\"}[2h]) == on (symptom) group_left () max by (symptom) (last_over_time(omi_stuck_people_observed_at_seconds{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\"}[2h])))))) - (sum by (symptom) (max by (symptom, cause, age) (last_over_time(omi_stuck_people{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\"}[2h] offset 24h) and on (instance, symptom) (last_over_time(omi_stuck_people_observed_at_seconds{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\"}[2h] offset 24h) == on (symptom) group_left () max by (symptom) (last_over_time(omi_stuck_people_observed_at_seconds{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\"}[2h] offset 24h)))))) > 100 and (sum by (symptom) (max by (symptom, cause, age) (last_over_time(omi_stuck_people{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\"}[2h]) and on (instance, symptom) (last_over_time(omi_stuck_people_observed_at_seconds{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\"}[2h]) == on (symptom) group_left () max by (symptom) (last_over_time(omi_stuck_people_observed_at_seconds{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\"}[2h])))))) > 1.1 * (sum by (symptom) (max by (symptom, cause, age) (last_over_time(omi_stuck_people{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\"}[2h] offset 24h) and on (instance, symptom) (last_over_time(omi_stuck_people_observed_at_seconds{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\"}[2h] offset 24h) == on (symptom) group_left () max by (symptom) (last_over_time(omi_stuck_people_observed_at_seconds{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\"}[2h] offset 24h))))))) or absent(max(last_over_time(omi_stuck_people_observed_at_seconds{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",symptom=\"held_upload\"}[4h])) > time() - 10800)",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "B",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$A > 0",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "B",
+          "type": "math"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ],
+                "type": "query"
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "B",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "C",
+          "type": "reduce"
+        }
+      }
+    ],
+    "updated": "2026-11-14T00:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "1h",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "At least 100 and 10% more people than 24 hours ago have a recording stuck for over a day, or the people count stopped.",
+      "user_impact": "These people have recordings that never reached a transcript.",
+      "scope": "Distinct people per symptom: refused_upload, held_upload, and either (their union). Plan holds are excluded.",
+      "verification": "Open the People with stuck recordings panel. Split omi_stuck_people by cause and age for the symptom that fired.",
+      "safe_next_action": "Fix the cause that grew. If the count is missing, read the event=stuck_people log lines from backend-sync.",
+      "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census",
+      "runbook": "backend/docs/runbooks/batch-stuck-census.md"
+    },
+    "labels": {
+      "alert_identity": "omi-stuck-people-rising",
+      "component": "stuck-people",
+      "impact": "product",
+      "severity": "warning",
+      "tier": "agent",
+      "audience": "agent",
+      "instatus_component": "speech-processing",
+      "owner": "goal-pipeline"
     },
     "isPaused": false,
     "notification_settings": {

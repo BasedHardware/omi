@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Changes how CI runs the Dart tests and when the Android emulator check runs; nothing in the app changes."
+}
