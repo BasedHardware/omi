@@ -1684,12 +1684,11 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
           selectedSpeakerId == null &&
           !showStarredOnly &&
           !showDiscardedConversations;
-      if (siriFetchIsUnfiltered && !pageResult.truncated) {
-        final coveredAfter = _conversationServerHasMore && newConversations.isNotEmpty
-            ? newConversations.map((row) => row.startedAt ?? row.createdAt).reduce((a, b) => a.isBefore(b) ? a : b)
-            : null;
+      // A page adds its own rows. Sending every loaded row again made each page cost the whole list;
+      // only the end of the list, like the daily refresh, can prove a row is gone.
+      if (siriFetchIsUnfiltered && !pageResult.truncated && !_conversationServerHasMore) {
         final serverRows = conversations.where((row) => _conversationServerLoadedIds.contains(row.id)).toList();
-        SiriIntegration.current.queueReconcileConversations(serverRows, coveredAfter: coveredAfter);
+        SiriIntegration.current.queueReconcileConversations(serverRows);
       } else {
         SiriIntegration.current.queueUpsertConversations(visiblePage);
       }
