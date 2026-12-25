@@ -62,12 +62,22 @@ class Transaction:
 
 class Batch:
     def __init__(self):
-        self.refs = []
+        self.refs, self.creates, self.sets = [], [], []
+
+    def create(self, ref, data):
+        self.creates.append((ref, data))
+
+    def set(self, ref, data):
+        self.sets.append((ref, data))
 
     def delete(self, ref):
         self.refs.append(ref)
 
     def commit(self):
+        for ref, data in self.creates:
+            ref.create(data)  # Raises before any other write, as a failed precondition does.
+        for ref, data in self.sets:
+            ref.store.rows[ref.path] = data
         for ref in self.refs:
             ref.delete()
 
@@ -469,7 +479,9 @@ def test_account_wipe_enumerates_tombstones_even_without_root(store, monkeypatch
     )
     assert wipe('u')['status'] == 'ok'
     assert data_plane.rows == {'llm_gateway_attempts/other': {'keyed_notes_owner': 'other'}}
-    assert store.rows == {other_job: {'uid': 'other', 'conversation_id': 'c'}}
+    # The declared-store wipe stubbed above erases the search-index retry (test_search_index_retry.py).
+    left = {path: row for path, row in store.rows.items() if 'search_index_owner' not in row}
+    assert left == {other_job: {'uid': 'other', 'conversation_id': 'c'}}
     assert not tombstones.is_deleted('u', 'c')
 
 

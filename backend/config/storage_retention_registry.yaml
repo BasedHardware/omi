@@ -65,7 +65,7 @@ firestore_collections:
   client_telemetry_rate: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   client_telemetry_signal_hour_shards: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   client_telemetry_signal_memberships: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
-  conversation_batch_purge_jobs: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  conversation_batch_purge_jobs: {"retention_class": "user_data", "owner": "field:search_index_owner", "notes": "Only the search-index retries carry this field, and the account wipe erases them; retention and erasure of the purge jobs themselves are not yet reviewed"}
   conversation_erasure_jobs: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   conversation_finalization_projection_shards: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   conversation_recovery_state: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}

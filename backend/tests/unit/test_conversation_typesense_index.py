@@ -114,13 +114,13 @@ def _policy_db(level: str = "enhanced") -> MagicMock:
     return db_client
 
 
-def _firestore_with_doc(doc: dict | None) -> MagicMock:
-    snapshot = MagicMock()
-    snapshot.exists = doc is not None
-    snapshot.to_dict = lambda: dict(doc) if doc is not None else None
+def _firestore_with_doc(doc: dict | None, *, marked: bool = False) -> MagicMock:
+    """One conversation document, and whether the owner holds a deletion mark for it."""
+    row = MagicMock(exists=doc is not None, to_dict=lambda: dict(doc) if doc is not None else None)
+    rows = {"conversations": row, "deleted_conversations": MagicMock(exists=marked)}
     client = MagicMock()
-    client.collection.return_value.document.return_value.collection.return_value.document.return_value.get.return_value = (
-        snapshot
+    client.collection.return_value.document.return_value.collection.side_effect = lambda name: MagicMock(
+        **{"document.return_value.get.return_value": rows[name]}
     )
     return client
 
@@ -402,7 +402,7 @@ class TestSync:
 
     def test_projection_read_failure_does_not_raise(self, index_env, mock_typesense):
         firestore = _firestore_with_doc(_conversation_data())
-        firestore.collection.return_value.document.return_value.collection.return_value.document.return_value.get.side_effect = Exception(
+        firestore.collection.return_value.document.return_value.collection.side_effect = Exception(
             "firestore unavailable"
         )
 

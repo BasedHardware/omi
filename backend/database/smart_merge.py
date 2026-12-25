@@ -17,7 +17,7 @@ transaction.
 from __future__ import annotations
 
 from models.finalization_owner import python_owns_finalization
-from database import transcript_pointer
+from database import search_index_retry, transcript_pointer
 from database.conversation_epoch import EpochWriter, bump_conversation_epochs
 
 import logging
@@ -536,6 +536,7 @@ def absorb_conversation(
         transaction.update(donor_ref, donor_update)
         for ancestor_id, patch in ancestor_updates.items():
             transaction.update(collection.document(ancestor_id), patch)
+        search_index_retry.arm(transaction, client, uid, [donor_id, survivor_id])
         audit = audit or audit_db.stage_audit(
             transaction,
             client,

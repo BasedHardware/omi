@@ -24,6 +24,7 @@ from database import conversations_v3_leases as leases
 from database import conversations_v3_processing as writers
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.v3 import backfill, outline, service
+from tests.unit.fixtures.search_index_rows import owed
 from tests.unit.test_conversations_v3_review import AT, builder  # noqa: F401
 from tests.unit.test_conversations_v3_transactions import R, strict  # noqa: F401
 
@@ -630,6 +631,7 @@ def test_conversion_keeps_legacy_notes_and_undo_restores_the_donor_exactly(stric
     )
     assert stored(strict.rows[R]) == {**LEGACY_DONOR, 'home_list_visible': True}
     assert COPY not in strict.rows
+    assert COPY[-1] in owed(strict.rows)
     # No tombstone: the window can be derived again later.
     assert ('users', 'synthetic', 'deleted_conversations', 'c0') not in strict.rows
 

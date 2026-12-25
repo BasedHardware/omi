@@ -38,6 +38,7 @@ from utils.conversations.v3 import bind_request_log_trace, metrics, policy, serv
 from utils.conversations import (
     lifecycle,
 )  # noqa: F401 -- the commit path's import graph is paid at collection, not in a test's CPU budget
+from tests.unit.fixtures.search_index_rows import owed
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreSnapshot
 
 AT = datetime.now(timezone.utc)
@@ -288,6 +289,8 @@ def test_purge_closes_recording_owner_before_storage_delete(strict):
     assert store.claim_audio_purge('synthetic', 'r', firestore_client=strict)
     assert strict.rows[R]['deleted'] is True
     assert strict.rows[_tombstone('r')]['started_at'] == AT
+    # The row stays, hidden: nothing else would take its title out of search.
+    assert owed(strict.rows) == ['r']
 
 
 def test_delete_subtracts_surviving_claim_from_merged_window(strict):
@@ -886,6 +889,7 @@ def test_a_claim_with_many_sources_marks_them_all_in_bounded_commits(merged, str
         'synthetic', 'r', defer_intake_purge=True, go_closed=frozenset(names + donors), firestore_client=strict
     )
     assert claim and claim.go_source_ids == tuple(names) and claim.custody_invalidated and claim.intakes == 'pending'
+    assert owed(strict.rows) == [*donors, 'r']
     assert max(map(_writes, opened)) <= 500
     assert merged.rows[R][store.AUDIO_PURGE_GO_SOURCES_FIELD] == names
     assert all(merged.rows[_row(name)]['v3_audio_erased'] is True for name in names + donors)
@@ -1761,6 +1765,7 @@ def test_locked_refinement_commits_redirect_and_transferred_claims_together(stri
     assert strict.rows[later]['deleted'] and strict.rows[later]['home_hidden']
     assert strict.rows[later]['sync_merged_into'] == strict.rows[later]['v3_claims_transferred_to'] == 'older'
     assert strict.rows[later]['sync_content_revision'] == 4
+    assert owed(strict.rows) == ['later', 'older']
     assert strict.rows[R]['claims'] == [{**claim, 'conversation_id': 'older'} for claim in old_claims]
 
 

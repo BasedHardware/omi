@@ -24,6 +24,7 @@ from database import (
     mobile_late_marker,
     mobile_late_metrics,
     record_projection_rebuild,
+    search_index_retry,
     transcript_pointer,
 )
 from database.go_conversation_purge import GO_SESSION_BINDING
@@ -450,6 +451,7 @@ def tombstone_and_delete_empty_conversation(
         if delete_marker:
             transaction.delete(marker)
         transaction.delete(conversation_ref)
+        search_index_retry.arm(transaction, client, uid, [conversation_id])
         return True
 
     with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.EMPTY_DELETE):

@@ -29,7 +29,7 @@ from database import (
 )
 from database.people_generation import bump_people_generation
 from database.action_items_cache import bump_action_items_list_version
-from database import review_exact_undo
+from database import review_exact_undo, search_index_retry
 from database.review_field_states import read_field_state, write_field_state
 from utils import dream_telemetry
 from utils.dream_metrics import record_undo
@@ -195,6 +195,9 @@ def record_agent_change(
                     transaction.update(target, edit.patch)
                 if edit.collection == 'people':
                     bump_people_generation(transaction, target)
+            search_index_retry.arm(
+                transaction, store.client(), uid, [e.document_id for e in edits if 'dream_duplicate_of' in e.patch]
+            )
             transaction.set(ref, store.encode_doc(uid, journal))
 
         return {'mutations': mutations, 'projection_writer': write}
@@ -470,6 +473,9 @@ def set_undone(uid: str, change_id: str, undone: bool, *, now: datetime | None =
                     transaction.set(target, exact_restores[identity])
                 else:
                     transaction.update(target, patch)
+            search_index_retry.arm(
+                transaction, store.client(), uid, [t.id for _, t, patch, _ in rows if 'dream_duplicate_of' in patch]
+            )
             transaction.update(ref, store.encode_doc(uid, {'change': change}))
             if undone:
                 marker = store.user(uid).collection('review_do_not_redo').document(store.safe_id(data['edit_key']))

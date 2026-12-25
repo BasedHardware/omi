@@ -122,6 +122,11 @@ def _merge(world, donor='n'):
 # --------------------------------------------------------------------------- written once, in the transaction
 
 
+def _audit_sets(absorb):
+    # Every absorb also owes the search index a look at both rows (database.search_index_retry).
+    return [path for path, row in absorb.sets if 'search_index_due_at' not in row]
+
+
 def test_audit_is_written_once_inside_the_absorb_transaction(world, recorded, reads):
     assert _merge(world) is True
     audit = world.store.rows[_audit_path('n')]
@@ -137,7 +142,7 @@ def test_audit_is_written_once_inside_the_absorb_transaction(world, recorded, re
     assert audit['model'] == JEV_MODEL and audit['question_version'] == config.QUESTION_VERSION
     # Same transaction as the donor tombstone: committed together or not at all.
     absorb = _absorb_transaction(world.store)
-    assert [path for path, _ in absorb.sets] == [_audit_path('n')]
+    assert _audit_sets(absorb) == [_audit_path('n')]
     assert len(absorb.updates) == 2
     # Durable deletion marker plus the destructive-operation gate.
     assert [path for txn, path in reads if txn is absorb] == [
@@ -368,7 +373,7 @@ def test_flag_off_is_the_pre_audit_absorb(world, recorded, reads, monkeypatch, r
     monkeypatch.setattr(audit_db, 'assert_no_destructive_operation_transaction', forbidden)
     assert _merge(world) is True
     absorb = _absorb_transaction(world.store)
-    assert absorb.sets == [] and len(absorb.updates) == 2
+    assert _audit_sets(absorb) == [] and len(absorb.updates) == 2
     assert [path for txn, path in reads if txn is absorb] == [
         ('users', UID, 'conversations', 'p'),
         ('users', UID, 'conversations', 'n'),

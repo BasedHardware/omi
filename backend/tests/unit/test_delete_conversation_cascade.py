@@ -31,14 +31,20 @@ def warm_merge_cleanup():
 class _FakeBatch:
     def __init__(self, store: "_FakeFirestore"):
         self._store = store
-        self._pending: list[_FakeDocumentReference] = []
+        self._pending: list = []
 
     def delete(self, doc_ref: "_FakeDocumentReference") -> None:
-        self._pending.append(doc_ref)
+        self._pending.append(doc_ref.delete)
+
+    def create(self, doc_ref: "_FakeDocumentReference", data: dict) -> None:
+        self._pending.append(lambda: doc_ref.create(data))
+
+    def set(self, doc_ref: "_FakeDocumentReference", data: dict) -> None:
+        self._pending.append(lambda: setattr(doc_ref, 'data', data))
 
     def commit(self) -> None:
-        for doc_ref in self._pending:
-            doc_ref.delete()
+        for write in self._pending:
+            write()
         self._pending = []
 
 

@@ -7,6 +7,7 @@ import pytest
 from google.cloud import firestore
 
 from database import _client, go_conversation_purge as purge
+from tests.unit.fixtures.search_index_rows import owed as index_checks
 
 USER = ('users', 'u')
 SOURCE = (*USER, 'conversations', 'source')
@@ -126,7 +127,8 @@ def test_a_source_without_a_go_session_is_removed_as_before(delete):
     del row[purge.GO_SESSION_BINDING]
     store = {SOURCE: row, MERGED: {}}
     assert delete(store) == []
-    assert store == {MERGED: {}}
+    assert index_checks(store) == ['merged', 'source']
+    assert {path: row for path, row in store.items() if path[0] == 'users'} == {MERGED: {}}
 
 
 def _later(store):

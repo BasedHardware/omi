@@ -22,6 +22,7 @@ from database import smart_merge as smart_merge_db
 from database import sync_bridges, action_item_refresh as refresh_db
 from database.firestore_index_registry import CONVERSATIONS_SMART_MERGE_PRECEDING_QUERY, INDEX_ONLY_REQUIREMENTS
 from database.legal_holds import DestructiveOperationInProgress
+from tests.unit.fixtures.search_index_rows import owed
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreDocument
 from tests.unit.test_sync_size_rollover import _RejectingStore
 from utils.conversations.size_limit import projected_document_bytes
@@ -409,6 +410,7 @@ def test_merge_at_threshold_absorbs_redirects_and_refreshes_once(world):
     donor = world.raw('n')
     assert donor['deleted'] is True and donor['discarded'] is True and donor['sync_merged_into'] == 'p'
     assert donor['smart_merge']['role'] == 'donor' and donor['smart_merge_decision']['decision'] == 'merged'
+    assert owed(world.store.rows) == ['n', 'p']
     survivor = world.get(UID, 'p')
     assert [s['id'] for s in survivor['transcript_segments']] == ['p-s0', 'p-s1', 'n-s0', 'n-s1']
     assert survivor['transcript_segments'][2]['start'] == pytest.approx(15 * 60.0)

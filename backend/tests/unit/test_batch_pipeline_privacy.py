@@ -84,9 +84,17 @@ def test_tombstone_precedes_batch_cleanup_and_failure_is_retryable(monkeypatch, 
     rows = {'users/u/conversations/c': {'created_at': 'synthetic'}}
     if retry:
         rows['users/u/deleted_conversations/c'] = {'conversation_id': 'c', 'created_at': 'original'}
-    staged = []
-    batch = SimpleNamespace(delete=staged.append, commit=lambda: [ref.delete() for ref in staged])
-    client = SimpleNamespace(collection=lambda key: Ref(rows, key), batch=lambda: batch)
+
+    def new_batch():
+        staged = []
+        return SimpleNamespace(
+            create=lambda ref, data: staged.append(lambda: ref.create(data)),
+            delete=lambda ref: staged.append(ref.delete),
+            set=lambda ref, data: staged.append(lambda: rows.update({ref.path: data})),
+            commit=lambda: [write() for write in staged],
+        )
+
+    client = SimpleNamespace(collection=lambda key: Ref(rows, key), batch=new_batch)
     monkeypatch.setattr(conversation_tombstones, 'db', client)
 
     def reject(uid, **kwargs):
