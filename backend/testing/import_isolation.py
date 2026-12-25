@@ -31,12 +31,13 @@ D3). Do not extend it; migrate its consumers to the mechanisms here.
 
 from __future__ import annotations
 
+import ctypes
 import sys
 import sysconfig
 from contextlib import contextmanager
 from importlib.machinery import ExtensionFileLoader
 from itertools import compress, repeat
-from operator import is_, is_not
+from operator import attrgetter, is_, is_not
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Iterable, Iterator, Mapping
@@ -127,12 +128,81 @@ def same_module_entries(left: Mapping[str, Any], right: Mapping[str, Any]) -> bo
     return len(left) == len(right) and list(left) == list(right) and all(map(is_, left.values(), right.values()))
 
 
+# ``PyDictObject.ma_version_tag`` (PEP 509): CPython gives a dict a new, never reused tag on
+# every write, so an equal tag proves an unchanged dict without reading its entries. The field
+# follows ob_refcnt, ob_type and ma_used on a normal 64-bit build. It is private and leaves in
+# 3.12, so it is used only where the self-check below sees it work.
+_VERSION_TAG_OFFSET = 24
+
+
+def _version_tag(mapping: dict[str, Any]) -> ctypes.c_uint64:
+    """A live view of the dict's tag. The caller must keep ``mapping`` alive while using it."""
+    return ctypes.c_uint64.from_address(id(mapping) + _VERSION_TAG_OFFSET)
+
+
+def _version_tags_work() -> bool:
+    if sys.implementation.name != "cpython" or sys.version_info[:2] != (3, 11):
+        return False
+    if sys.maxsize <= 2**32 or object.__basicsize__ != 16:
+        return False
+    probe: dict[str, Any] = {"a": 1}
+    tag = _version_tag(probe)
+    seen = [tag.value]
+    probe.get("a")
+    if tag.value != seen[0]:
+        return False
+    for write in (lambda: probe.update(a=2), lambda: probe.update(b=3), lambda: probe.pop("b")):
+        write()
+        seen.append(tag.value)
+    return len(set(seen)) == len(seen)
+
+
+_VERSION_TAGS_WORK = _version_tags_work()
+_read_tag = attrgetter("value")
+
+
+class _VersionTags:
+    """Version tags of several dicts, compared as one value; never equal where tags are unavailable."""
+
+    def __init__(self, mappings: Iterable[dict[str, Any]]) -> None:
+        self._mappings = list(mappings)  # keeps every address valid
+        self._tags = [_version_tag(mapping) for mapping in self._mappings] if _VERSION_TAGS_WORK else []
+
+    def read(self) -> object:
+        return list(map(_read_tag, self._tags)) if self._tags else object()
+
+
+_copied_modules: dict[str, Any] = {}
+_copied_from: Any = None
+_copied_tags = _VersionTags([])
+_copied_version: object = None
+
+
+def sys_modules_copy() -> dict[str, Any]:
+    """A shared read-only copy of ``sys.modules``: the same object until an entry changes.
+
+    "Changes" is :func:`same_module_entries`: names, order and object identity.
+    """
+    global _copied_modules, _copied_from, _copied_tags, _copied_version
+    live = sys.modules
+    if live is not _copied_from:
+        _copied_from, _copied_tags, _copied_version = live, _VersionTags([live]), None
+    version = _copied_tags.read()  # before the copy, so a concurrent import is seen next time
+    if version != _copied_version:
+        current = dict(live)
+        if not same_module_entries(_copied_modules, current):
+            _copied_modules = current
+        _copied_version = version
+    return _copied_modules
+
+
 class _ParentAttrs:
     """Where each ``pkg.child`` module of one ``sys.modules`` snapshot is bound on its package.
 
-    The bindings are read again for every test, so a rebinding is never missed; only the
-    list of places to look is reused while ``sys.modules`` is unchanged. A plain module's
-    attribute lives in its ``__dict__``, so ``map`` reads those without a Python-level loop.
+    The bindings are read again whenever a package's ``__dict__`` was written, so a rebinding
+    is never missed; only the list of places to look is reused while ``sys.modules`` is
+    unchanged. A plain module's attribute lives in its ``__dict__``, so ``map`` reads those
+    without a Python-level loop.
     """
 
     def __init__(self, modules: dict[str, Any]) -> None:
@@ -146,13 +216,28 @@ class _ParentAttrs:
                 (self.plain if type(parent) is ModuleType else self.other).append((parent, child_name))
         self._dicts = [vars(parent) for parent, _ in self.plain]
         self._names = [child_name for _, child_name in self.plain]
+        self._tags = _VersionTags({id(namespace): namespace for namespace in self._dicts}.values())
+        self._version: object = None
+        self._plain_values: list[Any] = []
+        self._absent = list(self.plain)  # places whose name is not in the package's ``__dict__``
 
     def read_plain(self) -> list[Any]:
-        return list(map(dict.get, self._dicts, self._names, repeat(_MISSING)))
+        """Current ``__dict__`` bindings: the same list object while no package was written."""
+        version = self._tags.read()
+        if version != self._version:
+            values = list(map(dict.get, self._dicts, self._names, repeat(_MISSING)))
+            if len(values) != len(self._plain_values) or any(map(is_not, values, self._plain_values)):
+                self._plain_values = values
+                self._absent = list(compress(self.plain, map(is_, values, repeat(_MISSING))))
+            self._version = version
+        return self._plain_values
 
-    def read_other(self, plain: list[Any]) -> list[tuple[ModuleType, str, Any]]:
-        """Bindings only ``getattr`` can see: module subclasses and module ``__getattr__``."""
-        places = [*self.other, *compress(self.plain, map(is_, plain, repeat(_MISSING)))]
+    def read_other(self) -> list[tuple[ModuleType, str, Any]]:
+        """Bindings only ``getattr`` can see: module subclasses and module ``__getattr__``.
+
+        Which plain packages need it is known from the last :meth:`read_plain`.
+        """
+        places = [*self.other, *self._absent]
         found = ((parent, child_name, getattr(parent, child_name, _MISSING)) for parent, child_name in places)
         return [entry for entry in found if entry[2] is not _MISSING]
 
@@ -173,21 +258,21 @@ def restore_sys_modules_snapshot() -> Iterator[None]:
     callable).
     """
     global _parent_attrs
-    saved_modules: dict[str, Any] = dict(sys.modules)
+    saved_modules = sys_modules_copy()
     saved_meta_path = list(sys.meta_path)
-    if not same_module_entries(_parent_attrs.modules, saved_modules):
+    if _parent_attrs.modules is not saved_modules:
         _parent_attrs = _ParentAttrs(saved_modules)
     parent_attrs = _parent_attrs
     saved_plain = parent_attrs.read_plain()
-    saved_other = parent_attrs.read_other(saved_plain)
+    saved_other = parent_attrs.read_other()
     try:
         yield
     finally:
         if sys.meta_path != saved_meta_path:
             sys.meta_path[:] = saved_meta_path
 
-        current_modules = dict(sys.modules)
-        if not same_module_entries(current_modules, saved_modules):
+        current_modules = sys_modules_copy()
+        if current_modules is not saved_modules:
             for extra in current_modules.keys() - saved_modules.keys():
                 current = sys.modules.get(extra)
                 if _is_fake_module_entry(extra, current):
@@ -210,12 +295,15 @@ def restore_sys_modules_snapshot() -> Iterator[None]:
         # swaps, tests whose own teardown restored sys.modules but left a fake on
         # the parent, and packages where parent.child intentionally shadows the
         # submodule with a callable).
-        changed = map(is_not, parent_attrs.read_plain(), saved_plain)
-        saved_changed = [
-            (parent, child_name, original)
-            for (parent, child_name), original in compress(zip(parent_attrs.plain, saved_plain), changed)
-            if original is not _MISSING
-        ]
+        saved_changed: list[tuple[ModuleType, str, Any]] = []
+        current_plain = parent_attrs.read_plain()
+        if current_plain is not saved_plain:
+            changed = map(is_not, current_plain, saved_plain)
+            saved_changed = [
+                (parent, child_name, original)
+                for (parent, child_name), original in compress(zip(parent_attrs.plain, saved_plain), changed)
+                if original is not _MISSING
+            ]
         for parent, child_name, original in saved_changed + saved_other:
             if getattr(parent, child_name, _MISSING) is not original:
                 setattr(parent, child_name, original)

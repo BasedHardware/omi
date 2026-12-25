@@ -1,6 +1,8 @@
 """Shared pytest hooks for the whole backend test tree."""
 
 from collections import defaultdict
+import gc
+from functools import lru_cache
 from importlib.machinery import PathFinder
 from itertools import repeat
 import os
@@ -46,7 +48,7 @@ if 'tiktoken' not in sys.modules:
 
 from testing.fast_collect import pytest_collect_directory  # noqa: F401
 from testing.hermetic_network import block_local_redis, block_outbound_network
-from testing.import_isolation import same_module_entries
+from testing.import_isolation import sys_modules_copy
 
 
 @pytest.fixture
@@ -92,16 +94,20 @@ def _env_enabled(name, default='1'):
     return os.environ.get(name, default).lower() not in {'0', 'false', 'no', 'off'}
 
 
+@lru_cache(maxsize=None)
+def _located(path, cwd):
+    """``path`` below the backend, or None, and whether it is in a unit root. Asked several times for every test."""
+    resolved = Path(cwd, path).resolve()
+    relative = resolved.relative_to(BACKEND_DIR).as_posix() if resolved.is_relative_to(BACKEND_DIR) else None
+    return relative, any(resolved.is_relative_to(root) for root in _UNIT_TEST_ROOTS)
+
+
 def _backend_relative(path):
-    try:
-        return Path(path).resolve().relative_to(BACKEND_DIR).as_posix()
-    except ValueError:
-        return None
+    return _located(os.fspath(path), os.getcwd())[0]
 
 
 def _is_unit_test_path(path):
-    resolved = Path(path).resolve()
-    return any(resolved.is_relative_to(root) for root in _UNIT_TEST_ROOTS)
+    return _located(os.fspath(path), os.getcwd())[1]
 
 
 def _read_duration_allowlist():
@@ -115,21 +121,31 @@ def _read_duration_allowlist():
     return entries
 
 
+_INSTALLED_PREFIXES = tuple(os.path.join(prefix, '') for prefix in {sys.prefix, sys.base_prefix})
 _namespace_modules = {}
 _plain_namespaces = []
 _other_namespaces = []
 
 
+def _is_installed_module(module):
+    """True for a module loaded from the interpreter or its site-packages, not from this repository."""
+    origin = getattr(getattr(module, '__spec__', None), 'origin', None)
+    return isinstance(origin, str) and (origin == 'built-in' or origin.startswith(_INSTALLED_PREFIXES))
+
+
 def _account_deletion_predicates():
-    """Every loaded module's current ``account_deletion_blocks_user_work``.
+    """Every repository module's current ``account_deletion_blocks_user_work``.
 
     The namespaces to read are listed again only when ``sys.modules`` changes. The name
-    is read from each of them for every test, so a rebinding is never missed.
+    is read from each of them for every test, so a rebinding is never missed. Installed
+    packages, about three quarters of a full app process, never bind it and are not read.
     """
     global _namespace_modules, _plain_namespaces, _other_namespaces
-    modules = dict(sys.modules)
-    if not same_module_entries(_namespace_modules, modules):
-        namespaces = [getattr(module, '__dict__', None) for module in modules.values()]
+    modules = sys_modules_copy()
+    if _namespace_modules is not modules:
+        namespaces = [
+            getattr(module, '__dict__', None) for module in modules.values() if not _is_installed_module(module)
+        ]
         _plain_namespaces = [namespace for namespace in namespaces if type(namespace) is dict]
         # For example a class, whose __dict__ is a mappingproxy.
         _other_namespaces = [
@@ -245,13 +261,6 @@ def pytest_configure(config):
             raise pytest.UsageError(str(exc)) from exc
 
 
-def pytest_unconfigure(config):
-    global _clock_canary
-    if _clock_canary is not None:
-        _clock_canary.stop()
-        _clock_canary = None
-
-
 def pytest_sessionstart(session):
     global _network_guard, _timing_recheck_dir, _timing_result, _file_failed_marker, _rechecked_node
     # These files belong to this pytest session. Child test subprocesses must
@@ -269,6 +278,25 @@ def pytest_sessionstart(session):
     _network_guard.__enter__()
     sys.meta_path[sys.meta_path.index(PathFinder)] = _import_timing_finder
     session.config._backend_test_start_time = time.perf_counter()
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_collection(session):
+    """Keep the collector off the modules that collection imports and that live until exit.
+
+    Every full collection walks each imported module and collected test again and frees
+    nothing: 15 to 30% of the suite's CPU. Collection therefore runs with the collector
+    off, and what it leaves moves to the permanent generation. Objects made by tests and
+    fixtures are collected as before, automatically and by ``gc.collect()``.
+    """
+    was_enabled = gc.isenabled()
+    gc.disable()
+    try:
+        return (yield)
+    finally:
+        gc.freeze()
+        if was_enabled:
+            gc.enable()
 
 
 def pytest_collection_finish(session):
@@ -351,6 +379,22 @@ def _report_failed_files(terminalreporter, offenders):
         return
     for test_id in sorted({str(test_id).split('::', 1)[0] for test_id, _ in offenders}):
         terminalreporter.line(f'{_FAILED_FILE_MARKER} {test_id}')
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_unconfigure(config):
+    """Collect once while pytest still reports unraisable errors, then stop walking live modules.
+
+    pytest collects five more times after this hook and the interpreter does so again at exit.
+    """
+    global _clock_canary
+    result = yield
+    if _clock_canary is not None:
+        _clock_canary.stop()
+        _clock_canary = None
+    gc.collect()
+    gc.freeze()
+    return result
 
 
 def pytest_sessionfinish(session, exitstatus):

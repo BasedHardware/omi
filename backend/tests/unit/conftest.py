@@ -1,7 +1,9 @@
 """Shared unit-test fallbacks for optional import-time dependencies."""
 
 import atexit
+from collections import deque
 from contextlib import contextmanager
+import copy
 import importlib.util
 import logging
 import os
@@ -299,6 +301,27 @@ def _restore_sys_modules_per_test():
                 root_logger.handlers[:] = saved_handlers
 
 
+_reset_states = {}
+
+
+def _remember_reset(shared):
+    """Record the state a reset left, with its own copy of each container (none holds a mutable value)."""
+    state = {
+        key: copy.copy(value) if isinstance(value, (dict, set, list, deque)) else value
+        for key, value in vars(shared).items()
+    }
+    _reset_states[id(shared)] = (shared, state)
+
+
+def _still_reset(shared):
+    """True when no attribute, and no entry of a container, differs from the last reset."""
+    owner, state = _reset_states.get(id(shared), (None, None))
+    if owner is not shared:
+        return False
+    with shared._lock:
+        return vars(shared) == state
+
+
 @pytest.fixture(autouse=True)
 def _reset_live_stt_fleet_health():
     """Reset the module-level live STT fleet-health singleton in place.
@@ -320,9 +343,11 @@ def _reset_live_stt_fleet_health():
     from utils.stt import live_health
 
     shared = live_health.health
-    fresh = type(shared)()
-    with shared._lock:
-        vars(shared).update({key: value for key, value in vars(fresh).items() if key != '_lock'})
+    if not _still_reset(shared):
+        fresh = type(shared)()
+        with shared._lock:
+            vars(shared).update({key: value for key, value in vars(fresh).items() if key != '_lock'})
+        _remember_reset(shared)
     if 'utils.stt.streaming' in sys.modules:
         # Clear both breaker evidence and its identity latch so the next test
         # starts with closed family circuits, including account quarantine.
@@ -348,7 +373,13 @@ def _reset_live_stt_fleet_health():
                 streaming._modulate_circuit,
                 streaming._soniox_circuit,
             ):
-                circuit.reset()
+                if not _still_reset(circuit):
+                    circuit.reset()
+                else:
+                    # A reset always strands the callbacks an earlier test was handed.
+                    with circuit._lock:
+                        circuit._generation += 1
+                _remember_reset(circuit)
             streaming._family_circuits_identity.clear()
     yield
 
