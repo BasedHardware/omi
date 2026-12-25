@@ -2,7 +2,6 @@ from utils.observability.sync_phases import sync_phase
 from datetime import datetime, timezone
 import logging
 import os
-import re
 import shutil
 import struct
 import wave
