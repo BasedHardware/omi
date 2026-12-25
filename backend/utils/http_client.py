@@ -255,13 +255,22 @@ class WebhookCircuitBreaker:
     loops, so both they and the semaphores are keyed by loop ID.
     """
 
-    __slots__ = ('_failures', '_last_failure_time', '_last_access_time', '_state', '_half_open_in_flight', '_url')
+    __slots__ = (
+        '_failures',
+        '_last_failure_time',
+        '_last_access_time',
+        '_last_probe_time',
+        '_state',
+        '_half_open_in_flight',
+        '_url',
+    )
 
     def __init__(self, url: str):
         self._url = url
         self._failures = 0
         self._last_failure_time = 0.0
         self._last_access_time = time.monotonic()
+        self._last_probe_time = 0.0
         self._state = 'closed'
         self._half_open_in_flight = 0
 
@@ -283,8 +292,12 @@ class WebhookCircuitBreaker:
         if s == 'closed':
             return True
         if s == 'half_open':
+            now = time.monotonic()
+            if now - self._last_probe_time >= _CIRCUIT_BREAKER_RECOVERY_TIMEOUT:
+                self._half_open_in_flight = 0  # a probe that never reported back must not block the target for good
             if self._half_open_in_flight < _CIRCUIT_BREAKER_HALF_OPEN_MAX:
                 self._half_open_in_flight += 1
+                self._last_probe_time = now
                 return True
             return False
         return False  # open
