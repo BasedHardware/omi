@@ -9,8 +9,10 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/models/voice_question_result.dart';
 import 'package:omi/gen/assets.gen.dart';
+import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/device_onboarding_provider.dart';
 import 'package:omi/pages/onboarding/interactive_device_onboarding/widgets/onboarding_step_scaffold.dart';
+import 'package:omi/services/capture/capture_mute_source.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
 String _stripMarkdown(String text) {
@@ -39,6 +41,22 @@ class _SinglePressStepState extends State<SinglePressStep> with TickerProviderSt
   bool _wasListening = false;
   bool _showPressAgain = false;
   Timer? _pressAgainTimer;
+  bool _resuming = false;
+
+  /// Unpauses the Omi, so the next press has sound to send. Capture clears the paused notice.
+  Future<void> _resumeRecording(CaptureProvider capture) async {
+    if (_resuming) return;
+    OmiHaptics.medium();
+    setState(() => _resuming = true);
+    try {
+      await capture.resumeCapture(source: CaptureMuteSource.deviceSettings);
+    } catch (_) {
+      // Still paused: reported below.
+    }
+    if (!mounted) return;
+    setState(() => _resuming = false);
+    if (capture.isPaused) OmiFeedback.error(context, context.l10n.voiceProfileCouldNotResume);
+  }
 
   @override
   void initState() {
@@ -57,6 +75,7 @@ class _SinglePressStepState extends State<SinglePressStep> with TickerProviderSt
 
   @override
   Widget build(BuildContext context) {
+    final capture = context.watch<CaptureProvider?>();
     return Consumer<DeviceOnboardingProvider>(
       builder: (context, provider, _) {
         if (provider.voiceSessionActive && !_wasListening) {
@@ -75,11 +94,16 @@ class _SinglePressStepState extends State<SinglePressStep> with TickerProviderSt
 
         final listening = provider.voiceSessionActive;
         final waiting = !listening && !provider.questionSent && provider.aiResponse == null;
+        // A paused Omi sends no sound, so a press cannot ask anything until recording resumes.
+        final pausedCapture = waiting && (_resuming || capture?.isPaused == true) ? capture : null;
         final String title;
         final String subtitle;
         if (provider.aiResponse != null || provider.questionSent) {
           title = context.l10n.deviceOnboardingAskQuestionTitle;
           subtitle = '';
+        } else if (pausedCapture != null) {
+          title = context.l10n.phoneOnlyRecordingPaused;
+          subtitle = context.l10n.deletePauseConfirmation;
         } else if (listening) {
           title = context.l10n.deviceOnboardingAskNowTitle;
           subtitle = context.l10n.deviceOnboardingAskNowSubtitle;
@@ -92,23 +116,49 @@ class _SinglePressStepState extends State<SinglePressStep> with TickerProviderSt
         return OnboardingStepScaffold(
           title: title,
           subtitle: subtitle,
-          content: Column(children: [const Spacer(flex: 1), _buildContent(provider), const Spacer(flex: 2)]),
+          content: Column(children: [
+            const Spacer(flex: 1),
+            pausedCapture != null ? _buildPausedOmi() : _buildContent(provider),
+            const Spacer(flex: 2),
+          ]),
           // Answered: Continue. A reply that failed (no connection, a stack without AI) offers "Skip this
           // step", so the reader is never stuck here; the close X still leaves the whole tour.
           bottomAction: provider.aiResponse != null
               ? OnboardingContinueButton(onPressed: widget.onComplete)
-              : provider.questionFailed
-                  ? OmiButton.tertiary(
-                      key: const Key('device_onboarding_skip_step'),
-                      label: context.l10n.deviceOnboardingSkipStep,
-                      size: OmiButtonSize.compact,
-                      onPressed: widget.onComplete,
+              : pausedCapture != null
+                  ? Column(
+                      children: [
+                        OmiButton(
+                          key: const Key('device_onboarding_resume_recording'),
+                          label: context.l10n.resumeRecording,
+                          expand: true,
+                          maxLines: null,
+                          isLoading: _resuming,
+                          onPressed: () => _resumeRecording(pausedCapture),
+                        ),
+                        const SizedBox(height: 12),
+                        _skipButton(),
+                      ],
                     )
-                  : null,
+                  : provider.questionFailed
+                      ? _skipButton()
+                      : null,
         );
       },
     );
   }
+
+  Widget _skipButton() => OmiButton.tertiary(
+        key: const Key('device_onboarding_skip_step'),
+        label: context.l10n.deviceOnboardingSkipStep,
+        size: OmiButtonSize.compact,
+        onPressed: widget.onComplete,
+      );
+
+  Widget _buildPausedOmi() => Opacity(
+        opacity: 0.4,
+        child: Image.asset(Assets.images.omiWithoutRope.path, height: 140, width: 140),
+      );
 
   Widget _buildContent(DeviceOnboardingProvider provider) {
     // Response received

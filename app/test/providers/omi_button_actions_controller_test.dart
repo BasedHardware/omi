@@ -431,7 +431,7 @@ void main() {
     provider.updateRecordingDevice(_device(DeviceType.omi));
     provider.handleButtonEventForTesting('test-id', 1);
     provider.handleButtonEventForTesting('test-id', 1);
-    expect(pulses, [2, 1]);
+    expect(pulses, [2, 1, 3], reason: 'the question held no sound, so it also says it failed');
     expect(actions.sendCount, 0);
   });
 
