@@ -1,10 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
-const { getTrainingDataOptIn, setTrainingDataOptIn } = vi.hoisted(() => ({
-  getTrainingDataOptIn: vi.fn(async () => ({ opted_in: true })),
-  setTrainingDataOptIn: vi.fn(async (_optIn: boolean) => {}),
-}));
+const { getRecordingPermission, getTrainingDataOptIn, setTrainingDataOptIn } = vi.hoisted(
+  () => ({
+    getRecordingPermission: vi.fn(async () => ({ enabled: false })),
+    getTrainingDataOptIn: vi.fn(async () => ({ opted_in: true })),
+    setTrainingDataOptIn: vi.fn(async (_optIn: boolean) => {}),
+  }),
+);
 
 vi.mock('@tschk/moonshine-next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
@@ -27,7 +30,7 @@ vi.mock('@/components/auth/AuthProvider', () => ({
 vi.mock('@/components/ui/Toast', () => ({ useToast: () => ({ showToast: vi.fn() }) }));
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
-  getRecordingPermission: vi.fn(async () => ({ enabled: false })),
+  getRecordingPermission,
   getTrainingDataOptIn,
   setTrainingDataOptIn,
 }));
@@ -66,5 +69,15 @@ describe('Settings > Privacy > Training Data', () => {
     fireEvent.click(toggle);
 
     await waitFor(() => expect(setTrainingDataOptIn).toHaveBeenCalledWith(true));
+  });
+
+  it('does not show a setting that failed to load as off', async () => {
+    getRecordingPermission.mockRejectedValueOnce(new Error('offline'));
+    getTrainingDataOptIn.mockRejectedValueOnce(new Error('offline'));
+    render(<SettingsPage />);
+
+    expect(await screen.findAllByText('Could not load this setting')).toHaveLength(2);
+    expect(screen.getByRole('button', { name: 'Store Recordings' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Training Data' })).toBeDisabled();
   });
 });

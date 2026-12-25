@@ -562,8 +562,8 @@ function PrivacySection({
   onRecordingChange,
   onTrainingDataChange,
 }: {
-  recordingPermission: boolean;
-  trainingDataOptIn: boolean;
+  recordingPermission: boolean | null;
+  trainingDataOptIn: boolean | null;
   onRecordingChange: (enabled: boolean) => void;
   onTrainingDataChange: (enabled: boolean) => void;
 }) {
@@ -572,23 +572,32 @@ function PrivacySection({
       <Card>
         <SettingRow
           label="Store Recordings"
-          description="Allow storing audio recordings for improved accuracy"
+          description={
+            recordingPermission === null
+              ? 'Could not load this setting'
+              : 'Allow storing audio recordings for improved accuracy'
+          }
         >
           <Toggle
-            enabled={recordingPermission}
+            enabled={recordingPermission ?? false}
             onChange={onRecordingChange}
+            disabled={recordingPermission === null}
             label="Store Recordings"
           />
         </SettingRow>
 
         <SettingRow
           label="Training Data"
-          description="Help improve Omi by contributing anonymous usage data"
+          description={
+            trainingDataOptIn === null
+              ? 'Could not load this setting'
+              : 'Help improve Omi by contributing anonymous usage data'
+          }
         >
           <Toggle
-            enabled={trainingDataOptIn}
+            enabled={trainingDataOptIn ?? false}
             onChange={onTrainingDataChange}
-            disabled={trainingDataOptIn}
+            disabled={trainingDataOptIn !== false}
             label="Training Data"
           />
         </SettingRow>
@@ -1759,8 +1768,11 @@ export function SettingsPage() {
   // null until the settings are known: the save sends the whole object, so a
   // default must not be written over the user's delivery time.
   const [dailySummary, setDailySummary] = useState<DailySummarySettings | null>(null);
-  const [recordingPermission, setRecordingPermissionState] = useState(false);
-  const [trainingDataOptIn, setTrainingDataOptInState] = useState(false);
+  // null until known: a failed load must not be shown as "off".
+  const [recordingPermission, setRecordingPermissionState] = useState<boolean | null>(
+    null,
+  );
+  const [trainingDataOptIn, setTrainingDataOptInState] = useState<boolean | null>(null);
   const [allUsage, setAllUsage] = useState<AllUsageData | null>(null);
   const [subscription, setSubscription] = useState<UserSubscription | null>(null);
   const subscriptionRead = useRef(0);
@@ -1788,11 +1800,13 @@ export function SettingsPage() {
         switch (section) {
           case 'privacy':
             const [recording, training] = await Promise.all([
-              getRecordingPermission().catch(() => ({ enabled: false })),
-              getTrainingDataOptIn().catch(() => ({ opted_in: false })),
+              getRecordingPermission().catch(() => null),
+              getTrainingDataOptIn().catch(() => null),
             ]);
-            setRecordingPermissionState(recording.enabled);
-            setTrainingDataOptInState(training.opted_in);
+            setRecordingPermissionState(recording?.enabled ?? null);
+            setTrainingDataOptInState(training?.opted_in ?? null);
+            // Not marked as loaded, so opening the section again retries.
+            if (!recording || !training) return;
             break;
           case 'account': {
             const read = ++subscriptionRead.current;
