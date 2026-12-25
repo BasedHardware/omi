@@ -6,6 +6,7 @@ from types import ModuleType
 from typing import Any, Iterator
 
 from testing.import_isolation import load_module_fresh, stub_modules
+from tests.support.async_boundary import assert_loop_responsive_while_worker_waits
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 
@@ -60,23 +61,6 @@ def _loaded_task_sync() -> Iterator[tuple[ModuleType, ModuleType, list[list[dict
         yield task_sync, action_items_db, pushed_batches
 
 
-async def _assert_loop_responsive_while_worker_waits(
-    awaitable: Any,
-    entered: asyncio.Event,
-    release: threading.Event,
-) -> Any:
-    task = asyncio.create_task(awaitable)
-    try:
-        await asyncio.wait_for(entered.wait(), timeout=2)
-        loop_tick = asyncio.Event()
-        asyncio.get_running_loop().call_soon(loop_tick.set)
-        await asyncio.wait_for(loop_tick.wait(), timeout=1)
-        assert not task.done()
-    finally:
-        release.set()
-    return await asyncio.wait_for(task, timeout=2)
-
-
 def test_single_apple_reminder_sync_offloads_batch_update_and_preserves_result() -> None:
     with _loaded_task_sync() as (task_sync, action_items_db, pushed_batches):
 
@@ -94,7 +78,7 @@ def test_single_apple_reminder_sync_offloads_batch_update_and_preserves_result()
             action_items_db.batch_set_sync_requested = blocking_batch_update
             item = {'id': 'task-1', 'description': 'Plan launch'}
 
-            result = await _assert_loop_responsive_while_worker_waits(
+            result = await assert_loop_responsive_while_worker_waits(
                 task_sync.auto_sync_action_item('user-1', item),
                 entered,
                 release,
@@ -127,7 +111,7 @@ def test_batch_apple_reminder_sync_offloads_batch_update_and_preserves_per_item_
                 {'id': 'task-2', 'description': 'Write notes'},
             ]
 
-            results = await _assert_loop_responsive_while_worker_waits(
+            results = await assert_loop_responsive_while_worker_waits(
                 task_sync.auto_sync_action_items_batch('user-1', items),
                 entered,
                 release,

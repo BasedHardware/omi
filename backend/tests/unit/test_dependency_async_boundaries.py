@@ -10,6 +10,7 @@ import pytest
 from fastapi import HTTPException
 
 from testing.import_isolation import load_module_fresh, stub_modules
+from tests.support.async_boundary import assert_loop_responsive_while_worker_waits
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 
@@ -94,23 +95,6 @@ def _loaded_dependencies() -> Iterator[tuple[ModuleType, ModuleType, ModuleType,
     ):
         dependencies = load_module_fresh('dependencies', str(BACKEND_DIR / 'dependencies.py'))
         yield dependencies, firebase_auth, mcp_api_key_db, dev_api_key_db
-
-
-async def _assert_loop_responsive_while_worker_waits(
-    awaitable: Any,
-    entered: asyncio.Event,
-    release: threading.Event,
-) -> Any:
-    task = asyncio.create_task(awaitable)
-    try:
-        await asyncio.wait_for(entered.wait(), timeout=2)
-        loop_tick = asyncio.Event()
-        asyncio.get_running_loop().call_soon(loop_tick.set)
-        await asyncio.wait_for(loop_tick.wait(), timeout=1)
-        assert not task.done()
-    finally:
-        release.set()
-    return await asyncio.wait_for(task, timeout=2)
 
 
 def test_firebase_verification_uses_the_critical_executor() -> None:
@@ -380,7 +364,7 @@ def test_firebase_verification_keeps_the_event_loop_responsive() -> None:
             safety_release = threading.Timer(1, release.set)
             safety_release.start()
             try:
-                result = await _assert_loop_responsive_while_worker_waits(
+                result = await assert_loop_responsive_while_worker_waits(
                     dependencies.get_current_user_id(SimpleNamespace(credentials='firebase-token')),
                     entered,
                     release,
@@ -414,7 +398,7 @@ def test_persisted_api_key_lookup_keeps_the_event_loop_responsive() -> None:
             safety_release = threading.Timer(1, release.set)
             safety_release.start()
             try:
-                result = await _assert_loop_responsive_while_worker_waits(
+                result = await assert_loop_responsive_while_worker_waits(
                     dependencies.get_uid_from_mcp_api_key('Bearer omi_mcp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'),
                     entered,
                     release,
@@ -449,7 +433,7 @@ def test_api_key_rate_limit_keeps_the_event_loop_responsive_and_propagates_http_
             safety_release = threading.Timer(1, release.set)
             safety_release.start()
             try:
-                result = await _assert_loop_responsive_while_worker_waits(
+                result = await assert_loop_responsive_while_worker_waits(
                     dependencies.get_auth_with_action_items_write(auth),
                     entered,
                     release,
@@ -589,7 +573,7 @@ def test_directory_resolution_keeps_the_event_loop_responsive() -> None:
             safety_release = threading.Timer(1, release.set)
             safety_release.start()
             try:
-                result = await _assert_loop_responsive_while_worker_waits(
+                result = await assert_loop_responsive_while_worker_waits(
                     dependencies.get_current_user_id(SimpleNamespace(credentials='firebase-token')), entered, release
                 )
             finally:
