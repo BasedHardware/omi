@@ -26,7 +26,8 @@ LONGEST_QUESTION_SECONDS = 24 * 3600
 SHORTEST_QUESTION_SECONDS = 60
 MAX_QUESTIONS = 32
 SLACK_SECONDS = 0.1  # As in validate_record_tail.
-PHONE_CLOCK_SECONDS = 1.0  # A phone file is timed to the whole second, so a row of them drifts by up to one second.
+# Phone files are timed to the whole second, so in an unbroken row a gap of up to this is paid back by later overlaps.
+PHONE_CLOCK_SECONDS = 1.0
 # Go recognized these or found nothing to recognize. A state this build does not know is not one of them.
 SETTLED = frozenset({'text', 'silence', 'no_words'})
 # In this order one of them names the wait. speech_no_text: speech was measured, and no words came back.
@@ -39,7 +40,7 @@ ATTEMPTS = Counter(
 )
 SECONDS = Counter(
     'omi_batch_record_go_tail_seconds_total',
-    'Tail seconds proven to be handled by Go Batch, by what became of them',
+    'Tail seconds left to Go Batch, by what became of them; gap: between its pieces, held by nobody',
     ['state'],
 )
 
@@ -178,7 +179,7 @@ class GoTail:
             raise
 
     def _beyond(self, pieces, units):
-        """Seconds of the tail by state. Raises unless the pieces cover all of it and nothing Python holds.
+        """Seconds of the tail by state, and the gaps passed over. Raises unless the pieces cover all of it and nothing Python holds.
 
         Python would recognize and bill shared audio again, and its projection replaces Go's lines there.
         """
@@ -195,6 +196,8 @@ class GoTail:
             missing = max(0.0, missing + start - reached)
             if missing > PHONE_CLOCK_SECONDS:
                 raise TailWait('hole')
+            if start > reached:
+                handled['gap'] += start - reached
             handled[state] += end - max(start, reached)
             reached = end
         if reached + SLACK_SECONDS < self.finish:

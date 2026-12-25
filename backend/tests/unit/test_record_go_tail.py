@@ -10,6 +10,7 @@ from config.record_drain import RECORD_GO_TAIL_FROM, TAIL_NOT_DURABLE, record_go
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
 from utils.batch_pipeline import go_session, go_tail, live
 from utils.batch_pipeline.live import record_identity, register_recording
+from utils.executors import sync_executor
 
 HOURS = 3600
 START = 1_000_000.0  # Python holds 100 s of it and Go the next 50 s.
@@ -198,7 +199,7 @@ async def test_no_answer_does_not_restart_the_two_hours(workerd):
         ([piece('a', HELD, FINISH - 0.2)], 'hole'),
         # Two pieces of the same audio do not make up for audio nobody holds.
         ([piece('a', HELD, HELD + 20), piece('b', HELD + 10, HELD + 30), piece('c', HELD + 35, FINISH)], 'hole'),
-        # One second is what a row of phone files drifts by, all of them together.
+        # Gaps add up until an overlap pays them back.
         ([piece('a', HELD + 0.6, HELD + 30), piece('b', HELD + 30.6, FINISH)], 'hole'),
         ([piece(str(i), HELD + i, HELD + i + 0.5) for i in range(1, 50)] + [piece('z', FINISH, FINISH + 1)], 'hole'),
         ([piece('a', HELD - 0.2, FINISH)], 'overlap'),
@@ -213,23 +214,26 @@ async def test_the_pieces_must_cover_the_tail_and_nothing_python_holds(workerd, 
 
 
 @pytest.mark.parametrize(
-    'held, seconds',
+    'held, seconds, gaps',
     [
-        ([piece('a', HELD - 0.1, HELD + 30), piece('b', HELD + 29, FINISH)], 50),
-        ([piece('a', HELD + 1, HELD + 30), piece('b', HELD + 30, FINISH - 0.1)], 48.9),
-        ([piece('a', HELD + 0.4, HELD + 30), piece('b', HELD + 30.5, FINISH)], 49.1),
-        # Each file is up to a second early or late, never more in total.
-        ([piece('a', HELD + 1, HELD + 20), piece('b', HELD + 19, HELD + 30), piece('c', HELD + 31, FINISH)], 48),
-        ([piece('a', HELD, FINISH), piece('b', HELD + 10, HELD + 20)], 50),
+        ([piece('a', HELD - 0.1, HELD + 30), piece('b', HELD + 29, FINISH)], 50, 0),
+        ([piece('a', HELD + 1, HELD + 30), piece('b', HELD + 30, FINISH - 0.1)], 48.9, 1),
+        ([piece('a', HELD + 0.4, HELD + 30), piece('b', HELD + 30.5, FINISH)], 49.1, 0.9),
+        # In an unbroken row a file that starts late is followed by one that starts early.
+        ([piece('a', HELD + 1, HELD + 20), piece('b', HELD + 19, HELD + 30), piece('c', HELD + 31, FINISH)], 48, 2),
+        ([piece('a', HELD, FINISH), piece('b', HELD + 10, HELD + 20)], 50, 0),
     ],
 )
-async def test_whole_second_file_clocks_do_not_hold_the_record(monkeypatch, workerd, held, seconds):
-    counted = Mock()
-    monkeypatch.setattr(go_tail, 'SECONDS', counted)
+async def test_whole_second_file_clocks_do_not_hold_the_record(monkeypatch, workerd, held, seconds, gaps):
+    counted = {}
+    monkeypatch.setattr(
+        go_tail, 'SECONDS', Mock(labels=lambda state: Mock(inc=lambda value: counted.update({state: value})))
+    )
     workerd.held = held
     assert await settled(workerd)
-    # Audio that two pieces hold, or Python too, counts once.
-    assert sum(call.args[0] for call in counted.labels().inc.call_args_list) == pytest.approx(seconds)
+    # Audio that two pieces hold, or Python too, counts once. What nobody holds is counted apart.
+    assert counted.pop('gap', 0) == pytest.approx(gaps)
+    assert sum(counted.values()) == pytest.approx(seconds)
 
 
 async def test_a_refused_comparison_is_not_repeated_until_something_changes(workerd, outcomes):
@@ -391,6 +395,30 @@ async def test_a_piece_that_changes_between_two_questions_waits(workerd, outcome
     assert outcomes == ['working'] and not replies
 
 
+CARD = {
+    'id': 'record',
+    'record_lane_owner': 'batch_live_v1',
+    'language': 'en',
+    'private_cloud_sync_enabled': True,
+    'status': 'completed',
+    'data_protection_level': 'standard',
+    'transcript_segments': [],
+    'record_audio_closed': True,
+}
+
+
+def admission_chunk():
+    return {
+        'path': 'raw-live/owner/record/pack.bin',
+        'generation': 7,
+        'metageneration': 1,
+        'timestamp': START,
+        'size': 64,
+        'raw_offset_samples': 0,
+        'span': {'sample_rate': 16000, 'samples': 1_600_000},
+    }
+
+
 @pytest.fixture
 def admission(monkeypatch, workerd):
     """admit_recording and the drain over a card whose end Go has moved."""
@@ -398,17 +426,7 @@ def admission(monkeypatch, workerd):
     monkeypatch.setenv('BATCH_PIPELINE_RECORD_PROTOCOL_READY', 'true')
     monkeypatch.setenv('OMI_BACKEND_RELEASE_SHA', 'e' * 40)
     store = MemoryStore()
-    current = {
-        'id': 'record',
-        'record_lane_owner': 'batch_live_v1',
-        'language': 'en',
-        'private_cloud_sync_enabled': True,
-        'status': 'completed',
-        'data_protection_level': 'standard',
-        'transcript_segments': [],
-        'record_audio_closed': True,
-        **row(finished_at=at(HELD)),
-    }
+    current = {**CARD, **row(finished_at=at(HELD))}
     register_recording('owner', current, store=store, now=START)
     _, segment = record_identity('owner', 'record')
     current['finished_at'] = at(FINISH)
@@ -419,16 +437,7 @@ def admission(monkeypatch, workerd):
     monkeypatch.setattr(live, 'create_artifact_store', Mock())
     monkeypatch.setattr(live, 'authorize_record_language', AsyncMock(return_value=(None, False)))
     monkeypatch.setattr(live, 'native_finish_route', Mock(return_value=None))
-    chunk = {
-        'path': 'raw-live/owner/record/pack.bin',
-        'generation': 7,
-        'metageneration': 1,
-        'timestamp': START,
-        'size': 64,
-        'raw_offset_samples': 0,
-        'span': {'sample_rate': 16000, 'samples': 1_600_000},
-    }
-    monkeypatch.setattr(live, 'list_audio_chunks', lambda *_, **__: [dict(chunk)])
+    monkeypatch.setattr(live, 'list_audio_chunks', lambda *_, **__: [admission_chunk()])
     walks, routed = [], AsyncMock(return_value={'outcome': 'go'})
     monkeypatch.setattr(
         live, 'retained_record_units', lambda *_, **__: walks.append(1) or (unit for unit in [(START, 100.0, [])])
@@ -479,6 +488,45 @@ async def test_the_drain_compares_the_pieces_with_the_decoded_audio_once(
     assert len(walks) == (1 if read_cut == 'on' else 4)
     assert set(outcomes) == {'recent', outcome} and outcomes.count(outcome) > 90
     assert store.rows['jobs', segment]['state'] == 'record_pending' and not routed.await_count
+
+
+@pytest.mark.parametrize('changed', ['audio', 'conversation end', 'stored end'])
+async def test_the_drain_compares_again_once_the_audio_or_an_end_changes(
+    monkeypatch, admission, workerd, outcomes, changed
+):
+    workerd.held = [piece('a', HELD + 5, FINISH + 5)]
+    store, segment, walks, routed = admission
+    clock = [ACCEPTED]
+    monkeypatch.setattr(live.time, 'time', lambda: clock[0])
+
+    async def attempts(hours):
+        until = clock[0] + hours * HOURS
+        while clock[0] < until:
+            await live.drain_recordings(store)
+            clock[0] = store.rows['jobs', segment]['available_at']
+
+    await attempts(6)
+    assert len(walks) == 1 and outcomes[-1] == 'hole'
+    if changed == 'audio':
+        monkeypatch.setattr(live, 'list_audio_chunks', lambda *_, **__: [{**admission_chunk(), 'generation': 8}])
+    elif changed == 'conversation end':
+        store.client.get.return_value.to_dict.side_effect = lambda: {**CARD, **row(finished_at=at(FINISH + 1))}
+    else:
+        store.rows['jobs', segment]['record_snapshot']['finished_at'] = at(FINISH + 2)
+    await attempts(6)
+    assert len(walks) == 2 and not routed.await_count
+
+
+async def test_the_question_does_not_occupy_the_database_threads(workerd, monkeypatch):
+    used = []
+
+    async def run_blocking(executor, call, *args):
+        used.append(executor)
+        return call(*args)
+
+    monkeypatch.setattr(go_tail, 'run_blocking', run_blocking)
+    await attempt(waiting(), now=READY)
+    assert used == [sync_executor]
 
 
 async def test_the_drain_keeps_waiting_with_the_switch_off(monkeypatch, admission, workerd):

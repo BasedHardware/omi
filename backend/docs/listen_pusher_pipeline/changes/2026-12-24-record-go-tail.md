@@ -8,8 +8,10 @@ Now `admit_recording` asks workerd (`POST /internal/batch/session-pieces`) what 
 once per attempt, and admits its own audio without it only when all of this holds
 (`utils/batch_pipeline/go_tail.py`):
 
-- the pieces cover the whole time from Python's last sample to `finished_at`. All gaps together may reach one second:
-  phone files are timed to the whole second, so a row of them drifts by that much and no more;
+- the pieces cover the whole time from Python's last sample to `finished_at`. Phone files are timed to the whole
+  second, so gaps are allowed while they, less the overlaps between Go's pieces since, stay within one second. The
+  sum of all gaps has no limit of its own: overlapping copies in Go could hide a real gap of up to a second each. The
+  seconds passed over are counted as `state="gap"`;
 - every piece is `text`, `silence` or `no_words`. `speech_no_text` waits: Go measured speech and got no words;
 - no piece holds audio that Python holds too. Python would recognize and bill it again, and its projection would
   replace Go's lines there;
@@ -29,4 +31,4 @@ own units.
 retry, about 96 a day, and `handled` counts again if the admission fails later. The outcome is `handled`, or why the
 record waits: `recent` (two hours not over), `working`, `failed`, `unknown`, `speech_no_text`, `hole`, `overlap`,
 `too_many`, `gone`, `short`, `unavailable`. `omi_batch_record_go_tail_seconds_total{state}` counts the seconds left to
-Go. `silence` and `no_words` are audio that got no text.
+Go. `silence` and `no_words` are audio that got no text, `gap` is time between Go's pieces that nobody holds.
