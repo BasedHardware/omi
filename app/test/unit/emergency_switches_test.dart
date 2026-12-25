@@ -8,10 +8,23 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/env/env.dart';
+import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/services/experiments/emergency_switches.dart';
 import 'package:omi/services/experiments/on_device_runner_gate.dart';
+import 'package:omi/utils/analytics/analytics_adapter.dart';
 import 'package:omi/utils/analytics/analytics_choice.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
+
+/// The analytics SDK: every call it gets, so a profile or an event would show up here.
+class _Sdk implements AnalyticsAdapter {
+  final calls = <String>[];
+
+  @override
+  bool get isInitialized => false;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => calls.add('${invocation.memberName}');
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -72,6 +85,60 @@ void main() {
     expect(requests.single.headers.keys.toSet(), {'host', 'user-agent', 'accept-encoding', 'content-length'});
     expect(requests.single.headers['user-agent'], startsWith('Dart/'));
     expect(requests.single.headers['content-length'], '0');
+  });
+
+  test('off: the request is the same for everyone, through sign-in, restart, sign-out and another account', () async {
+    final sdk = _Sdk();
+
+    Future<void> launch() async {
+      AnalyticsManager.resetForTesting();
+      EmergencySwitches.resetForTesting();
+      AnalyticsManager.configure(sdk);
+      await SharedPreferencesUtil.init();
+      final uid = SharedPreferencesUtil().uid;
+      AnalyticsManager().bindIdentity(uid.isEmpty ? null : uid);
+      await AnalyticsManager.init();
+      expect(AnalyticsManager.trackingEnabled, isFalse);
+      await AnalyticsManager().reloadFeatureFlags();
+    }
+
+    Future<void> signIn(String uid) async {
+      SharedPreferencesUtil().uid = uid;
+      SharedPreferencesUtil().email = '$uid@example.com';
+      SharedPreferencesUtil().givenName = 'Name of $uid';
+      AnalyticsManager().bindIdentity(uid);
+      EmergencySwitches.resetForTesting(); // The next read is due.
+      await AnalyticsManager().reloadFeatureFlags();
+    }
+
+    Future<void> signOut() async {
+      await clearPreferencesForSignOut();
+      AnalyticsManager().bindIdentity(null);
+      EmergencySwitches.resetForTesting();
+      await AnalyticsManager().reloadFeatureFlags();
+    }
+
+    await launch();
+    await signIn('account-1');
+    await launch();
+    await signOut();
+    await launch();
+    await signIn('account-2');
+    await launch();
+
+    expect(requests, hasLength(7), reason: 'one per launch, sign-in and sign-out');
+    for (final request in requests) {
+      expect(request.line, 'GET /v1/flags/emergency?platform=android');
+      expect(request.body, isEmpty);
+      expect(request.headers, requests.first.headers, reason: 'nothing tells two people or two launches apart');
+    }
+    expect(requests.first.headers, {
+      'host': '127.0.0.1:${server.port}',
+      'user-agent': startsWith('Dart/'),
+      'accept-encoding': 'gzip',
+      'content-length': '0',
+    });
+    expect(sdk.calls, isEmpty, reason: 'no profile, no event');
   });
 
   test('off: a feature stopped for everyone stops here too, and comes back when Omi lifts it', () async {
