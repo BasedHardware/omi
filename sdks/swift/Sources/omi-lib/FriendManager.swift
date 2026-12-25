@@ -198,7 +198,7 @@ class FriendManager {
     }
     
     func startScan() {
-        self.bluetoothScanner.centralManager.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+        self.bluetoothScanner.centralManager.scanForPeripherals(withServices: [Friend.deviceConfiguration.scanServiceUUID], options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
     }
     
     func startRecordingWhenReady() {
@@ -288,15 +288,13 @@ class FriendManager {
 
 extension FriendManager: BluetoothScannerDelegate {
     func deviceFound(device: CBPeripheral) {
-        if device.name == "Friend" || device.name == "Friend DevKit 2" || device.name == "Omi DevKit 2" {
-            print("found friend device")
-            try? WearableDeviceRegistry.shared.registerDevice(wearable: Friend.self)
-            self.bleManager = BLEManager(deviceRegistry: WearableDeviceRegistry.shared)
-            self.bleManager?.delegate = self
-            let friend_device = Friend(bleManager: bleManager!, name: "Friend")
-            friend_device.id = device.identifier
-            self.deviceCompletion?(friend_device, nil)
-        }
+        print("found friend device")
+        try? WearableDeviceRegistry.shared.registerDevice(wearable: Friend.self)
+        self.bleManager = BLEManager(deviceRegistry: WearableDeviceRegistry.shared)
+        self.bleManager?.delegate = self
+        let friend_device = Friend(bleManager: bleManager!, name: "Friend")
+        friend_device.id = device.identifier
+        self.deviceCompletion?(friend_device, nil)
     }
     
     func connectToDevice(device: Friend) {
@@ -367,7 +365,7 @@ class BluetoothScanner: NSObject, CBCentralManagerDelegate {
         case .poweredOn:
             // Bluetooth is powered on and available, you can start scanning
             print("ready to start scan")
-            centralManager.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+            centralManager.scanForPeripherals(withServices: [Friend.deviceConfiguration.scanServiceUUID], options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
         case .poweredOff:
             print("Bluetooth is off.")
         case .resetting, .unauthorized, .unknown, .unsupported:
@@ -379,8 +377,6 @@ class BluetoothScanner: NSObject, CBCentralManagerDelegate {
 
     // This is called when a new peripheral (device) is discovered during scanning
     func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral, advertisementData: [String: Any], rssi RSSI: NSNumber) {
-        if let name = peripheral.name, name == "Friend" || name == "Friend DevKit 2" || name == "Omi DevKit 2" {
-            self.delegate?.deviceFound(device: peripheral)
-        }
+        self.delegate?.deviceFound(device: peripheral)
     }
 }
