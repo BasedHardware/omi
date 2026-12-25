@@ -1149,7 +1149,13 @@ def delete_conversation_with_sync_sources(
     row = (
         conversation_row
         if conversation_row is not None
-        else read_product_conversation(conversations_db.get_conversation, uid, conversation_id) or {}
+        else read_product_conversation(
+            # A merged source was copied already, and an interrupted delete can have taken its transcript.
+            conversations_db.get_conversation_raw_snapshot if merged_into else conversations_db.get_conversation,
+            uid,
+            conversation_id,
+        )
+        or {}
     )
     # A stopped attempt can have a prior before the row is stamped. Use the requested ID even
     # on a retry without row metadata, and purge the known lineage before deleting its rows.

@@ -278,8 +278,9 @@ def test_merge_failure_aborts_target_cleanup_when_canonical_retraction_fails():
 @pytest.mark.parametrize('merged_into', ['merged', None])
 def test_bridge_ancestor_cleanup_never_implies_canonical_erasure(merged_into):
     merge_mod = sys.modules['utils.conversations.merge_conversations']
+    reader = 'get_conversation_raw_snapshot' if merged_into else 'get_conversation'
     with (
-        patch.object(merge_mod.conversations_db, 'get_conversation', return_value={'sync_merged_from': ['donor']}),
+        patch.object(merge_mod.conversations_db, reader, return_value={'sync_merged_from': ['donor']}),
         patch.object(merge_mod, '_delete_conversation_and_related_data') as cleanup,
         patch.object(merge_mod.conversation_tombstones, 'record_deletion'),
         patch.object(merge_mod, 'record_survivor_deleted'),

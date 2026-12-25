@@ -944,6 +944,25 @@ def prepare_conversation_for_read(
     )
 
 
+def prepare_listed_conversation(data, uid, **options) -> Optional[Dict[str, Any]]:
+    """Leave a card with an unreadable part out of the page, as one whose transcript object is gone.
+
+    It must not fail the other cards, nor look like a conversation without speech.
+    """
+    try:
+        return prepare_conversation_for_read(data, uid, **options)
+    except transcript_pointer.MultipartTranscriptUnreadable:
+        record_fallback(
+            component='firestore_read',
+            from_mode='multipart_transcript',
+            to_mode='row_omitted',
+            reason='malformed',
+            outcome='degraded',
+            log=logger,
+        )
+        return None
+
+
 def document_data_with_revision(document) -> Optional[Dict[str, Any]]:
     """Return Firestore document data with its canonical server revision."""
     data = document.to_dict()
@@ -1750,9 +1769,7 @@ def _collect_visible_conversation_page(
         budget.check()
         try:
             # The projected reader checks compact evidence before preparation.
-            prepared = (
-                row if hydrate_fields is not None else prepare_conversation_for_read(row, uid, read_budget=budget)
-            )
+            prepared = row if hydrate_fields is not None else prepare_listed_conversation(row, uid, read_budget=budget)
         except ListReadBudgetExhausted as error:
             budget.mark_exhausted(error.reason)
             raise
@@ -2996,7 +3013,7 @@ def get_conversation_audio_stamp(uid: str, conversation_id: str) -> Optional[dic
 
 @transcript_multipart.bounded_read_attempt
 @_with_conversation_cursor_envelope
-@prepare_for_read(decrypt_func=prepare_conversation_for_read)
+@prepare_for_read(decrypt_func=prepare_listed_conversation)
 @with_photos(get_conversation_photos)
 def get_conversations(
     uid: str,
@@ -3162,7 +3179,7 @@ def count_conversations_with_geolocation(uid: str, *, firestore_client: Any = No
 
 @transcript_multipart.bounded_read_attempt
 @_with_conversation_cursor_envelope
-@prepare_for_read(decrypt_func=prepare_conversation_for_read)
+@prepare_for_read(decrypt_func=prepare_listed_conversation)
 def get_conversations_without_photos(
     uid: str,
     limit: int = 100,
@@ -3374,7 +3391,7 @@ def get_conversations_without_photos(
     def publish(row, checkpoint):
         budget.check()
         try:
-            prepared = prepare_conversation_for_read(row, uid, read_budget=budget)
+            prepared = prepare_listed_conversation(row, uid, read_budget=budget)
         except ListReadBudgetExhausted as error:
             budget.mark_exhausted(error.reason)
             raise
@@ -3821,12 +3838,15 @@ def iter_all_conversations(
         deleted = export_deleted_ids(uid, [doc.id for doc in snapshots]) if on_read is not None else set()
         for doc in snapshots:
             check_portability_read()
+            row = doc.to_dict() or {}
             if on_read is not None:
-                metadata = {**(doc.to_dict() or {}), 'id': doc.id}
+                metadata = {**row, 'id': doc.id}
                 if doc.id in deleted:
                     on_read({**metadata, 'deleted': True})
                     continue
                 on_read(metadata)
+            if is_soft_deleted(row):
+                continue  # Never exported, and a merged source may already have lost its parts.
             conv = _read_export_conversation(doc, uid, deadline)
             if conv is None:
                 continue
@@ -4337,6 +4357,8 @@ def delete_conversation(uid, conversation_id, *, merged_into=None, erase_later=F
     user_ref = db.collection('users').document(uid)
     conversation_ref = user_ref.collection(conversations_collection).document(conversation_id)
     for sub in conversation_ref.collections():
+        if merge_claim is not None and sub.id == transcript_multipart.COLLECTION:
+            continue  # The parent delete can still be refused. It takes the parts with it.
         delete_collection_recursive(sub, client=db)
     from database.go_conversation_purge import delete_document
 

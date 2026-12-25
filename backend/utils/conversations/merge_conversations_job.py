@@ -180,7 +180,8 @@ def resume_source_cleanup(job: dict) -> bool:
         raise MergeLeaseLost('merge survivor unavailable; retain remaining sources')
     for cid in job['conversation_ids']:
         checkpoint(job['job_id'], job['lease_epoch'])
-        source = conversations.get_conversation(owner, cid)
+        # Raw: an interrupted delete can already have taken the source's transcript.
+        source = conversations.get_conversation_raw_snapshot(owner, cid)
         if source is None:
             continue
         if source.get('merge_job_id') != job['job_id'] or source.get('transcript_corrections_moved_to') != target:
