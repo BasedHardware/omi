@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
@@ -83,6 +84,9 @@ func TestDesktopRoutesAnswerAsThePythonRoutesForEveryRecordedRequest(t *testing.
 		}
 		if ok && want.Text != nil {
 			ok = got.text == *want.Text
+		}
+		if ok && (want.Text != nil || want.Digest != nil) {
+			ok = got.header["Content-Length"] == strconv.Itoa(len(got.text))
 		}
 		if ok && want.Digest != nil {
 			sum := sha256.Sum256([]byte(got.text))
@@ -276,6 +280,22 @@ func TestARequestMissingARequiredParameterIsRefusedBeforeAnythingIsRead(t *testi
 	}
 }
 
+// The pattern is visible twice in FastAPI's response. Preserve the Python wire
+// answer, including the ordering of the allowed values.
+func TestInvalidDesktopChannelMatchesPython(t *testing.T) {
+	const recorded = `{"detail":[{"type":"string_pattern_mismatch","loc":["query","channel"],"msg":"String should match pattern '^(beta|stable)$'","input":"BETA","ctx":{"pattern":"^(beta|stable)$"}}]}`
+	var want any
+	if err := json.Unmarshal([]byte(recorded), &want); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/v2/desktop/download/latest", "/v2/desktop/update-feed/windows"} {
+		got := (&world{}).serve(t, get(path, "channel", "BETA"))
+		if got.status != 422 || !sameJSON(t, got.body, want) {
+			t.Errorf("%s: got %d %v, want Python response %s", path, got.status, got.body, recorded)
+		}
+	}
+}
+
 func TestAParameterOutsideItsSetIsRefusedAndTheLastValueWins(t *testing.T) {
 	w := &world{}
 	for _, r := range []request{
@@ -457,5 +477,34 @@ func policyBody(p rules.Policy) map[string]any {
 		"id": p.ID, "active": p.Active, "severity": p.Severity, "maximum_build_number": build(p.MaximumBuild),
 		"latest_build_number": build(p.LatestBuild), "title": optional(p.Title), "message": optional(p.Message),
 		"cta_text": p.CTAText, "download_url": p.DownloadURL, "can_dismiss": p.CanDismiss, "platforms": platforms,
+	}
+}
+
+func TestMacBetaLegacyRequiresAnAbsentPointer(t *testing.T) {
+	lists := feedLists(updates.FeedDesktop, load(t).releases(4))
+	absent := &world{lists: lists}
+	blocked := &world{lists: lists, pointers: map[rules.Channel]updates.PointerLookup{
+		rules.Beta: {Miss: rules.MissInvalid}, rules.Stable: {Miss: rules.MissInvalid},
+	}}
+	for _, tc := range []struct {
+		r     request
+		asset string
+	}{
+		{get("/v2/desktop/appcast.xml", "identity", "beta"), "Omi.Beta.zip"},
+		{get("/v2/desktop/download/latest", "channel", "beta"), "omi-beta.dmg"},
+		{get("/v2/desktop/download/beta"), "omi-beta.dmg"},
+	} {
+		if got := absent.serve(t, tc.r); got.status != 200 || !strings.Contains(got.text, tc.asset) {
+			t.Fatalf("%s missing legacy release", tc.r.pattern)
+		}
+		if got := blocked.serve(t, tc.r); got.status >= 500 || strings.Contains(got.text, tc.asset) || strings.Contains(got.text, "<item>") {
+			t.Errorf("%s offered legacy Beta", tc.r.pattern)
+		}
+	}
+	for _, r := range []request{get("/v2/desktop/appcast.xml"), get("/v2/desktop/download/latest")} {
+		want, got := absent.serve(t, r), blocked.serve(t, r)
+		if got.status != 200 || got.text != want.text {
+			t.Errorf("%s changed Stable", r.pattern)
+		}
 	}
 }
