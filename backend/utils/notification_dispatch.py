@@ -62,6 +62,8 @@ class NotificationIntent:
     app_id: Optional[str] = None
     # Asked by the transport after its own reads, right before FCM; False sends nothing. Sync dispatch only.
     before_send: Optional[Callable[[], bool]] = field(default=None, compare=False)
+    # False when the message reaches the person another way: policy still applies, nothing is pushed.
+    push: bool = True
 
     @classmethod
     def app_integration(
@@ -74,6 +76,7 @@ class NotificationIntent:
         target: str = 'app',
         source: str,
         policy: NotificationPolicy = NotificationPolicy.DIRECT,
+        push: bool = True,
     ) -> 'NotificationIntent':
         navigate_to = '/chat/omi' if target == 'main' else f'/chat/{app_id}'
         notification_message = NotificationMessage(
@@ -93,6 +96,7 @@ class NotificationIntent:
             policy=policy,
             data=NotificationMessage.get_message_as_dict(notification_message),
             app_id=app_id,
+            push=push,
         )
 
 
@@ -238,6 +242,15 @@ class NotificationDispatcher:
             reason='rate_limit',
         )
 
+    @staticmethod
+    def _not_pushed(policy_outcome: Optional[NotificationDispatchOutcome]) -> NotificationDispatchOutcome:
+        return NotificationDispatchOutcome(
+            NotificationDispatchStatus.DISPATCHED,
+            rate_limit=policy_outcome.rate_limit if policy_outcome else None,
+            reason='push_not_requested',
+            delivered=0,
+        )
+
     def dispatch(self, intent: NotificationIntent) -> NotificationDispatchOutcome:
         deletion_outcome = self._deletion_outcome(intent)
         if deletion_outcome is not None:
@@ -245,6 +258,8 @@ class NotificationDispatcher:
         policy_outcome = self._apply_policy(intent)
         if policy_outcome and policy_outcome.status == NotificationDispatchStatus.SUPPRESSED:
             return policy_outcome
+        if not intent.push:
+            return self._not_pushed(policy_outcome)
 
         try:
             if intent.before_send is None:
@@ -287,6 +302,8 @@ class NotificationDispatcher:
         policy_outcome = self._apply_policy(intent)
         if policy_outcome and policy_outcome.status == NotificationDispatchStatus.SUPPRESSED:
             return policy_outcome
+        if not intent.push:
+            return self._not_pushed(policy_outcome)
 
         try:
             delivered = await self._async_delivery(intent.user_id, intent.title, intent.body, dict(intent.data))
