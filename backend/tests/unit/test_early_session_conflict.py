@@ -21,7 +21,7 @@ import uuid
 from fastapi.responses import JSONResponse
 import pytest
 
-from config import go_batch
+from config import batch_pipeline_refused_speech as speech_config, go_batch
 from config.policy import BatchUnitPolicy
 from config.record_audio import record_identity
 from config.record_wal_duplicate import MERGE_TARGET_FIELD, RECEIPT_FIELD, SETTLED_FIELD
@@ -566,7 +566,7 @@ def _later_generation(rows):
 
 
 def test_an_upload_refused_early_is_accepted_once_a_late_session_change_may_act(send, monkeypatch):
-    """No such change is on main yet, so a stand-in accepts in its place."""
+    """No change accepts these uploads yet, so a stand-in accepts in its place."""
     current, active = live_upload._registered_record_response, []
 
     async def accepting(**request):
@@ -636,16 +636,55 @@ def test_the_rollover_probe_keeps_its_uploads(send, monkeypatch):
     assert (answer.outcome, answer.staged) == ('request', 1)
 
 
-def test_the_refused_speech_count_loses_no_upload(send, monkeypatch):
-    """#29757 measures only uploads with no Go replay pin, and the early check answers only Go-custody owners."""
-    launch = Mock()
+@pytest.fixture
+def speech_count(monkeypatch):
+    """Every account pinned to Go is in the refused-speech sample. Returns what that count is asked to measure."""
+    monkeypatch.setattr(speech_config, 'GO_ACCOUNT_PERCENT', 100)
+    monkeypatch.setattr(speech_config, 'GO_ENDS_AT', time.time() + 86400)
+    monkeypatch.setenv('RECORD_REFUSED_SPEECH_MEASURE_ENABLED', 'true')
+    launch, refusals = Mock(), Mock()
     monkeypatch.setattr(live_upload.refused_speech, 'launch', launch)
-    for case in CASES.values():
-        if case.outcome == HIT:
-            send(case, switch=False)
-    launch.assert_not_called()
+    monkeypatch.setattr(live_upload.refused_speech, 'count_refusal', refusals)
+
+    def taken():
+        found = [call.kwargs['go'] for call in launch.call_args_list], refusals.call_count
+        launch.reset_mock()
+        refusals.reset_mock()
+        return found
+
+    return taken
+
+
+@pytest.mark.parametrize('name', [name for name, case in CASES.items() if case.outcome == HIT])
+def test_the_refused_speech_count_loses_no_upload(send, speech_count, name):
+    """The count covers sampled accounts pinned to Go, so the early check must leave all their uploads to it."""
+    off, expected = send(CASES[name], switch=False), speech_count()
+    on, found = send(CASES[name], switch=True), speech_count()
+    assert (on.outcome, on.staged) == ('late_session', 1)
+    assert found == expected
+    assert found[1] == 1
+    assert (on.status, on.headers, on.body, on.attribution) == (off.status, off.headers, off.body, off.attribution)
+    if name == 'session_mismatch':
+        assert found[0] == ['same']
+
+
+@pytest.mark.parametrize('case', ['account', 'switch', 'ended'])
+def test_a_go_account_outside_the_speech_sample_is_still_answered_early(send, speech_count, monkeypatch, case):
+    assert send(CASES['session_mismatch'], switch=True).outcome == 'late_session'
+    assert speech_count() == (['same'], 1)
+    if case == 'switch':
+        monkeypatch.setenv('RECORD_REFUSED_SPEECH_MEASURE_ENABLED', 'false')
+    else:
+        monkeypatch.setattr(speech_config, 'GO_ACCOUNT_PERCENT' if case == 'account' else 'GO_ENDS_AT', 0)
+    answer = send(CASES['session_mismatch'], switch=True)
+    assert (answer.status, answer.outcome, answer.staged, answer.hashed) == (409, HIT, 0, 0)
+    assert speech_count() == ([], 0)
+
+
+def test_a_python_owner_still_reaches_the_speech_count(send, speech_count, monkeypatch):
+    monkeypatch.setattr(speech_config, 'GO_ACCOUNT_PERCENT', 0)
     assert send(CASES['python_owner'], switch=True).outcome == 'owner'
-    launch.assert_called_once()
+    assert speech_count()[0] == [None]
 
 
 def test_a_failed_read_takes_the_full_route(send, monkeypatch):
