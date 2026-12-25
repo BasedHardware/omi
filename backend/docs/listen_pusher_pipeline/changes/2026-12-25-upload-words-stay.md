@@ -22,11 +22,12 @@
   wrote one. A sound uploaded twice, or two pieces that overlap, are the exception: a line is a second copy if most of
   what the server wrote of it is phrases of 5 words or more that an overlapping line already stands for, at most half
   the length of the phrase away from it. Further away it is one if at least half of it, and of another such line within
-  30 s that is as late (give or take 0.75 s on the phone's clock), lies over lines of another piece of the upload: one
-  piece has a sound once, so a line that mostly says again what its own piece already has is another voice. A line with
-  fewer words in a row goes with a second copy at most 10 s from it that is as late. Someone who repeats what another
-  one says keeps his lines, also beside a second transcript, unless he is half the length of a phrase behind or less. If
-  the sound was uploaded twice, that limit is up to about 2 s.
+  30 s that is as late (give or take 0.75 s on the phone's clock), lies over lines of another copy. Pieces of
+  an upload that follow each other, or overlap by up to 2 s, are one copy, and one copy has a sound once: a line that
+  mostly says again what its own copy already has is another voice. A line with fewer words in a row goes with a second
+  copy at most 10 s from it that is as late. Someone who repeats what another one says keeps his lines, also beside a
+  second transcript, unless he is half the length of a phrase behind or less. If the sound was uploaded twice, that
+  limit can grow by the distance between the two clocks.
   Where the scopes of the pieces are gone (past 256 lines), he also needs a pause of the other one, or another delay each
   time.
 - A sound uploaded twice on two clocks 1 s apart or more can still stand twice in part: lines the transcripts word

@@ -527,14 +527,27 @@ def test_somebody_who_repeats_after_each_phrase_does_not_take_the_words_of_a_sec
     assert {entry['id'] for entry in echo} <= {entry['id'] for entry in landed['transcript_segments']}
 
 
+@pytest.mark.parametrize('scopes', [(PHONE, AGAIN), (PHONE, PHONE)], ids=['two units', 'one unit'])
 @pytest.mark.parametrize('step', [60, 100])
-def test_a_talk_does_not_stand_twice_when_the_clock_steps_back_between_two_pieces(step):
+def test_a_talk_does_not_stand_twice_when_the_clock_steps_back_between_two_pieces(step, scopes):
     talk = lambda scopes, step: [
         line(scopes[i // 4], 110 + 5 * i - step * (i // 4), 114 + 5 * i - step * (i // 4), words)
         for i, words in enumerate(PHRASES)
     ]
-    landed = land(recording(*talk([PHONE, AGAIN], step)), talk([SERVER, SERVER], 0))
+    landed = land(recording(*talk(scopes, step)), talk([SERVER, SERVER], 0))
     assert text(landed) == PHRASES
+
+
+@pytest.mark.parametrize('pause', [0.3, 1.5])
+@pytest.mark.parametrize('scopes', [(PHONE, AGAIN), (PHONE, PHONE)], ids=['two units', 'one unit'])
+@pytest.mark.parametrize(
+    'missed, heard',
+    [('that is okay', 'no that is not okay'), ('we can go now', 'can we go now or not')],
+)
+def test_a_short_line_at_the_end_of_a_piece_does_not_take_the_words_of_the_next_piece(missed, heard, scopes, pause):
+    first, second = line(scopes[0], 10, 11, missed), line(scopes[1], 11 + pause, 12.8 + pause, heard)
+    landed = land(recording(first, second), [line(SERVER, 11 + pause, 12.8 + pause, heard)])
+    assert text(landed) == [missed, heard]
 
 
 def unscoped(*lines):

@@ -24,6 +24,7 @@ SHORT_LINE_MISSING = 1 / 3  # and may miss no more of them than this.
 LINE_MISSING = 1 / 2  # Another wording of a longer line: the server lacks up to half of its words,
 PHRASE_WORDS = 5  # but not so many in a row.
 SAME_LATE_SECONDS = 0.75  # The lines of one copy are as late as each other, give or take this.
+PIECE_OVERLAP_SECONDS = 2.0  # Pieces of an upload that overlap no more than this follow each other.
 SKIPPED_WORDS = 3  # The server wrote nothing in place of so many words in a row: it did not hear them,
 LINE_SKIPPED = 1 / 4  # nor when it skipped more than this share of the line.
 SHARED_SCOPES = (sync_repeats.BATCH_CONVERSATION_SCOPE, 'conversation:', 'legacy-conversation:')
@@ -125,19 +126,20 @@ def _compared(placed, heard):
     """Every line with its words and, per word, the index of the server word it is, or None; and those indexes, each
     with the instant the phone has for the word."""
     # Lines of one transcript that overlap are two speakers, so each server word stands for one of them only, or they
-    # are one sound that was uploaded twice. So the lines of each unit stay together. Where nothing tells the units
+    # are one sound that was uploaded twice. So the lines of each upload stay together. Where nothing tells the uploads
     # apart, the lines of a copy do: they are as late as each other.
     strands: list = []
     instants = [at for at, *_ in heard]
     placed = sorted(placed, key=lambda entry: (entry[3]['start'], -entry[3]['end'], entry[2]))
+    upload = _uploads([entry[3] for entry in placed])
     for entry in placed:
         line, late = _timed(entry[3], entry[0]), None
         if _overlap(entry[3], placed) >= 1 / 2:
             late = _late(entry, _paired([line], heard, MATCH_SECONDS)[0], instants, heard)
         for entries, words, lates in strands:
             last = entries[-1][3]
-            follows = _scope(last) == _scope(entry[3]) and last['end'] <= entry[3]['start'] + EDGE_SECONDS
-            if follows and _as_late(lates[-1], late):
+            same = upload[_scope(last)] == upload[_scope(entry[3])]
+            if same and last['end'] <= entry[3]['start'] + EDGE_SECONDS and _as_late(lates[-1], late):
                 break
         else:
             strands.append(([], [], [None]))
@@ -146,13 +148,13 @@ def _compared(placed, heard):
         words.append(line)
         lates.append(lates[-1] if late is None else late)
     used: dict[int, float] = {}
-    said: dict[str, set] = {}  # Per unit, the server words that its lines are so far.
+    said: dict[int, set] = {}  # Per upload, the server words that its lines are so far.
     result: list = []
     for order, (entries, words, _) in enumerate(strands):
         pairs = _paired(words, heard, MATCH_SECONDS)
-        scope = _scope(entries[0][3])
-        known = said.get(scope, set()) if scope else set()
-        said[scope] = known.union(match for found in pairs for match in found if match is not None)
+        whose = upload[_scope(entries[0][3])]
+        known = said.get(whose, set()) if whose else set()
+        said[whose] = known.union(match for found in pairs for match in found if match is not None)
         if any(match in used for found in pairs for match in found):
             copies = _again(entries, pairs, heard, used, strands[:order], known)
             own = [index for index, copy in enumerate(copies) if not copy]
@@ -164,6 +166,24 @@ def _compared(placed, heard):
             used.update({match: at for (at, *_), match in zip(_timed(entry[3]), found) if match is not None})
         result.extend(zip(entries, words, pairs))
     return result, used
+
+
+def _uploads(lines) -> dict[str, int]:
+    """Which upload of the sound each unit is a piece of: the pieces of one follow each other, those of another lie over
+    them. 0 where nothing tells the units apart."""
+    spans: dict[str, tuple] = {}
+    for line in lines:
+        start, end = spans.get(_scope(line), (line['start'], line['end']))
+        spans[_scope(line)] = min(start, line['start']), max(end, line['end'])
+    spans.pop('', None)
+    result, ends = {'': 0}, [float('inf')]
+    for scope, (start, end) in sorted(spans.items(), key=itemgetter(1)):
+        follows = (index for index, last in enumerate(ends) if last <= start + PIECE_OVERLAP_SECONDS)
+        result[scope] = upload = next(follows, len(ends))
+        if upload == len(ends):
+            ends.append(end)
+        ends[upload] = max(ends[upload], end)
+    return result
 
 
 def _late(entry, found, instants, heard, least=PHRASE_WORDS) -> float | None:
@@ -194,7 +214,7 @@ def _again(entries, pairs, heard, used, earlier, known) -> list[bool]:
     """Which lines are a sound that was uploaded twice: most of what the server wrote of the line is phrases that an
     overlapping line already stands for. Someone who repeats a phrase at once says it about its own length later: that is
     no second copy, unless at least half of it and of another line near it, as late, is over the first one. Then he is
-    another voice still if most of it is words that his own unit already has (``known``). A line with fewer words in a
+    another voice still if most of it is words that his own upload already has (``known``). A line with fewer words in a
     row goes with a copy."""
     late, whole, close, over = [], [], [], []
     for entry, found in zip(entries, pairs):
