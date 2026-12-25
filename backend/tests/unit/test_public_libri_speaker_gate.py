@@ -38,7 +38,7 @@ def test_ci_receipt_holds_the_public_libri_floors_and_carries_numbers_only(tmp_p
     speakers = receipt['checks']['speakers_public_libri']
     assert speakers['passed'] and speakers['failures'] == [] and speakers['cassette_misses'] == 0, speakers
     assert speakers['metrics']['conversations'] == 5 and speakers['metrics']['words'] == 386
-    assert receipt['checks']['memory_accuracy']['passed'], receipt['checks']['memory_accuracy']
+    assert receipt['checks']['notes_quality']['passed'], receipt['checks']['notes_quality']
     assert receipt['checks']['stt_wer']['passed'], receipt['checks']['stt_wer']
     assert list(_strings(receipt)) == []
 
