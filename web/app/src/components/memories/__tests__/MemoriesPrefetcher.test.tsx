@@ -64,6 +64,12 @@ describe('MemoriesPrefetcher', () => {
     });
 
     expect(mocks.getMemories).toHaveBeenCalledTimes(1);
+    // The same rows the page asks for, or the cached list would change on open.
+    expect(mocks.getMemories).toHaveBeenCalledWith({
+      limit: 25,
+      offset: 0,
+      includeOwnSensitive: true,
+    });
     expect(mocks.cacheMemories).toHaveBeenCalledWith([{ id: 'memory-owner-a' }], {
       ownerId: 'owner-a',
       backendScope: 'https://backend-a',

@@ -632,6 +632,8 @@ export interface GetMemoriesParams {
   offset?: number;
   categories?: MemoryCategory[];
   cursor?: string;
+  /** For the Memories list alone, which marks the `owner_only` rows this adds. */
+  includeOwnSensitive?: boolean;
 }
 
 export interface MemoriesPage {
@@ -644,13 +646,14 @@ export interface MemoriesPage {
 export async function getMemoriesPage(
   params: GetMemoriesParams = {},
 ): Promise<MemoriesPage> {
-  const { limit = 100, offset = 0, cursor } = params;
+  const { limit = 100, offset = 0, cursor, includeOwnSensitive } = params;
 
   const queryParams = new URLSearchParams({
     limit: limit.toString(),
     offset: cursor ? '0' : offset.toString(),
   });
   if (cursor) queryParams.set('cursor', cursor);
+  if (includeOwnSensitive) queryParams.set('include_own_sensitive', 'true');
 
   const { data: raw, response } = await fetchWithAuthResponse<unknown>(
     `/v3/memories?${queryParams}`,

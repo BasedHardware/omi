@@ -110,6 +110,7 @@ describe('useMemories standard list and cache scope', () => {
     expect(mocks.getMemoriesPage.mock.calls[0][0]).toMatchObject({
       limit: 25,
       offset: 0,
+      includeOwnSensitive: true,
     });
     expect(mocks.getMemoriesPage.mock.calls[0][0]).not.toHaveProperty('view');
     expect(result.current.memories[0]?.content).toBe('A useful memory');

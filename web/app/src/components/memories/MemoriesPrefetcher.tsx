@@ -49,7 +49,11 @@ export function MemoriesPrefetcher() {
         console.log('[MemoriesPrefetcher] Starting background prefetch...');
 
         // Fetch memories in the background (backend returns up to 5000 when offset=0)
-        const memories = await getMemories({ limit: 25, offset: 0 });
+        const memories = await getMemories({
+          limit: 25,
+          offset: 0,
+          includeOwnSensitive: true,
+        });
         if (scopeKeyRef.current !== scopeKey) return;
 
         // Cache them in IndexedDB

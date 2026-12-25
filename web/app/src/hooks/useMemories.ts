@@ -225,6 +225,7 @@ export function useMemories(options: UseMemoriesOptions = {}): UseMemoriesReturn
         offset: currentOffset,
         cursor: cursor || undefined,
         categories: categories.length > 0 ? categories : undefined,
+        includeOwnSensitive: true,
       });
     },
     [limit],

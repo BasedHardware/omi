@@ -111,7 +111,8 @@ export function MemoriesPage() {
     const targetId = highlightedMemoryId || singleSelectedId;
     if (targetId) {
       const memory = memoriesById.get(targetId);
-      if (memory) {
+      // An owner-only memory is for the list alone; chat never receives it.
+      if (memory && !memory.owner_only) {
         setContext({
           type: 'memory',
           id: memory.id,
