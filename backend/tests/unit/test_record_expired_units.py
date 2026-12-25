@@ -15,6 +15,7 @@ from tests.unit.test_record_wal_handoff import CID, NS, ROW_PATH, UID, world  # 
 from utils.batch_pipeline import live_upload as live
 from utils.batch_pipeline import record_lease_append
 from utils.batch_pipeline.contracts import ProjectionBinding
+from utils.batch_pipeline.retention import RECEIPT_RETENTION
 from utils.sync import capture_receipt_telemetry
 
 CONTENT, FIRST = live.record_identity(UID, CID)
@@ -22,6 +23,7 @@ SEGMENTS = [FIRST, 'second']
 RECEIPT_PATH = (f'{NS}_intakes', 'bp_' + CONTENT)
 NOW = datetime.now(timezone.utc)
 OLD, RECENT = NOW.timestamp() - 7200, NOW.timestamp() - 60
+EXPIRED = (NOW - RECEIPT_RETENTION - timedelta(minutes=1)).timestamp()
 
 
 @pytest.fixture
@@ -38,7 +40,13 @@ def late(world, monkeypatch):  # noqa: F811
     covered = Mock(return_value=False)
     monkeypatch.setattr(live, '_covered', covered)
     rows = world.client.rows
-    rows[RECEIPT_PATH] = {'owner_id': UID, 'conversation_id': CID, 'content_id': CONTENT, 'segment_ids': SEGMENTS}
+    rows[RECEIPT_PATH] = {
+        'owner_id': UID,
+        'conversation_id': CID,
+        'content_id': CONTENT,
+        'segment_ids': SEGMENTS,
+        'accepted_at': EXPIRED,
+    }
     for segment in SEGMENTS:
         rows[(f'{NS}_jobs', segment)] = {
             'segment_id': segment,
@@ -79,6 +87,18 @@ async def test_expired_units_answer_like_an_expired_receipt(late, gone, end, sta
 @pytest.mark.parametrize('patch', [{'owner_id': 'other'}, {'privacy_generation': 9}, {'audio_erased_at': 1.0}])
 async def test_an_invalid_unit_still_fails_the_coverage_check(late, patch, gone):
     late.rows[(f'{NS}_jobs', FIRST)].update(patch)
+    drop(late, *gone)
+    late.covered.side_effect = ValueError('unreadable unit')
+    status, _, reason = await late.answer(OLD)
+    assert (status, reason[0]) == (503, 'coverage_check_failed')
+
+
+@pytest.mark.parametrize('gone', [SEGMENTS, SEGMENTS[1:]])
+@pytest.mark.parametrize(
+    'receipt', [{'accepted_at': EXPIRED + 120}, {'owner_cancelled_at': 1.0}], ids=['new', 'cancelled']
+)
+async def test_a_unit_that_cannot_have_expired_is_not_reported_as_expired(late, receipt, gone):
+    late.rows[RECEIPT_PATH].update(receipt)
     drop(late, *gone)
     late.covered.side_effect = ValueError('unreadable unit')
     status, _, reason = await late.answer(OLD)

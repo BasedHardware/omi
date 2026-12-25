@@ -395,6 +395,7 @@ func TestRecordExpiredUnits(t *testing.T) {
 		ids          []string
 		patch        row
 		gone         bool
+		receipt      row
 	}{
 		{name: "all gone", ids: []string{"", second}, gone: true, reason: "record_jobs_missing"},
 		{name: "some gone", ids: []string{"", second}, reason: "record_jobs_missing"},
@@ -402,6 +403,8 @@ func TestRecordExpiredUnits(t *testing.T) {
 		{name: "other owner", ids: []string{""}, patch: row{"owner_id": "other"}},
 		{name: "other generation", ids: []string{""}, patch: row{"privacy_generation": 2}},
 		{name: "erased beside gone", ids: []string{"", second}, patch: row{"audio_erased_at": 1234}},
+		{name: "lost early", ids: []string{"", second}, receipt: row{"accepted_at": float64(1800000100 - 45*24*3600 + 60)}},
+		{name: "cancelled", ids: []string{""}, gone: true, receipt: row{"owner_cancelled_at": 1234.5}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := openRecord(t)
@@ -411,7 +414,9 @@ func TestRecordExpiredUnits(t *testing.T) {
 			maps.Copy(f.job, tc.patch)
 			f.seedJobs(t)
 			tc.ids[0] = f.Segment
-			f.put(t, intakes+"/bp_"+f.Record, row{"owner_id": recordOwner, "conversation_id": "target", "content_id": f.Record, "segment_ids": tc.ids, "total_files": 1, "lane": "fresh"})
+			receipt := row{"owner_id": recordOwner, "conversation_id": "target", "content_id": f.Record, "segment_ids": tc.ids, "total_files": 1, "lane": "fresh", "accepted_at": float64(1800000100 - 45*24*3600 - 60)}
+			maps.Copy(receipt, tc.receipt)
+			f.put(t, intakes+"/bp_"+f.Record, receipt)
 			if tc.gone {
 				if _, err := f.db.Raw.Doc("batch_pipeline_prod_jobs/" + f.Segment).Delete(t.Context()); err != nil {
 					t.Fatal(err)
