@@ -12,6 +12,7 @@ final class ProcessingConversationWatcherTests: XCTestCase {
     id: String = "c1",
     status: ConversationStatus,
     deferred: Bool = false,
+    isFromCache: Bool = false,
     title: String = ""
   ) -> ServerConversation {
     ServerConversation(
@@ -20,6 +21,7 @@ final class ProcessingConversationWatcherTests: XCTestCase {
       updatedAt: nil,
       startedAt: nil,
       finishedAt: base,
+      isFromCache: isFromCache,
       structured: Structured(title: title, overview: "", emoji: "", category: "", actionItems: [], events: []),
       transcriptSegments: [],
       transcriptSegmentsIncluded: false,
@@ -273,6 +275,30 @@ final class ProcessingConversationWatcherTests: XCTestCase {
     watcher.sync(with: [Self.conversation(status: .completed, title: "Notes")])
     watcher.sync(with: [processing])
     XCTAssertEqual(watcher.restartedAt("c1"), dayLater)
+  }
+
+  func test_openingAWaitingRowStartsItsWait_andACachedPaintDoesNot() async {
+    let clock = StepClock()
+    var time = Self.base.addingTimeInterval(86_400)
+    var stalled = 0
+    let watcher = ProcessingConversationWatcher(
+      fetch: { _ in throw Boom() },
+      sleeper: { try await clock.sleep($0) },
+      now: { time },
+      onResolved: { _ in },
+      onCompleted: { _, _, _ in },
+      onStalled: { _, _ in stalled += 1 }
+    )
+    defer { watcher.stopAll() }
+    watcher.sync(with: [Self.conversation(status: .processing, deferred: true)])
+    watcher.sync(with: [Self.conversation(status: .processing, isFromCache: true)])
+    await settle()
+    XCTAssertNil(watcher.restartedAt("c1"), "The cache drops the waiting flag; that is not a new run")
+    XCTAssertEqual(stalled, 0, "A cached row cannot tell that a run is stuck")
+
+    time = time.addingTimeInterval(3600)
+    watcher.sync(with: [Self.conversation(status: .processing)])
+    XCTAssertEqual(watcher.restartedAt("c1"), time)
   }
 
   func test_reprocessRestartsTheWait_untilItFails() {

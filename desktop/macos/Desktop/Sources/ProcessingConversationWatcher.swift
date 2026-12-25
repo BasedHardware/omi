@@ -119,7 +119,7 @@ final class ProcessingConversationWatcher: ObservableObject {
     restarts[conversationID]
   }
 
-  /// Reprocess was tapped: its wait starts now, also when the row already looked stuck.
+  /// Reprocess was tapped, or a waiting conversation was opened: its wait starts now, also when the row already looked stuck.
   func reprocessStarted(_ conversationID: String) {
     restarts[conversationID] = now()
     stalledReported.remove(conversationID)
@@ -138,8 +138,9 @@ final class ProcessingConversationWatcher: ObservableObject {
   func sync(with conversations: [ServerConversation]) {
     let wanted = conversations.filter(Self.shouldWatch)
     let wantedIDs = Set(wanted.map(\.id))
-    for id in wantedIDs where settledIDs.remove(id) != nil {
-      reprocessStarted(id)
+    // The cache shows a row that waits to be opened as processing.
+    for row in wanted where !row.isFromCache && settledIDs.remove(row.id) != nil {
+      reprocessStarted(row.id)
     }
     settledIDs.formUnion(conversations.map(\.id).filter { !wantedIDs.contains($0) })
     for (id, task) in tasks where !wantedIDs.contains(id) {
@@ -205,11 +206,12 @@ final class ProcessingConversationWatcher: ObservableObject {
   }
 
   private func reportStalledIfNeeded(_ conversation: ServerConversation) {
-    let elapsed = ConversationProcessingProgress.elapsed(
-      for: conversation, restartedAt: restarts[conversation.id], now: now())
-    guard ConversationProcessingProgress.phase(elapsed: elapsed) == .stalled,
+    let (restartedAt, now) = (restarts[conversation.id], now())
+    guard
+      ConversationProcessingProgress.phase(for: conversation, restartedAt: restartedAt, now: now) == .stalled,
       stalledReported.insert(conversation.id).inserted
     else { return }
+    let elapsed = ConversationProcessingProgress.elapsed(for: conversation, restartedAt: restartedAt, now: now)
     onStalled(conversation.id, Int(elapsed))
   }
 }

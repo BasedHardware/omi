@@ -777,6 +777,7 @@ extension TranscriptionSessionRecord {
       updatedAt: serverUpdatedAt,
       startedAt: startedAt,
       finishedAt: finishedAt,
+      isFromCache: true,
       structured: Structured(
         title: title ?? "",
         overview: overview ?? "",
