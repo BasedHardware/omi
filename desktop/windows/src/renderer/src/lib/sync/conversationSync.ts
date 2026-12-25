@@ -99,6 +99,19 @@ function refusedForSize(c: LocalConversation): boolean {
   )
 }
 
+// A server that was down or busy says nothing about the row, so running out of attempts
+// against it must not leave a recording on this PC only. Such a row is tried hourly.
+// A 500 is left out: it can be about the row itself.
+const OUTAGE_RETRY_INTERVAL_MS = 60 * 60_000
+const lastOutageRetryAt = new Map<string, number>()
+
+function dueAfterOutage(c: LocalConversation, now: number): boolean {
+  if (!/^(compacted: )?HTTP (401|408|429|502|503|504)\b/.test(c.syncError ?? '')) return false
+  if (now - (lastOutageRetryAt.get(c.id) ?? 0) < OUTAGE_RETRY_INTERVAL_MS) return false
+  lastOutageRetryAt.set(c.id, now)
+  return true
+}
+
 /** Run the outbox for one row, compacting it when it is over the segment limit. The
  * stored row keeps every original segment. */
 async function driveOutbox(
@@ -202,9 +215,10 @@ export async function retryUnsyncedConversations(locals: LocalConversation[], no
   for (const c of locals) {
     if (!isAwaitingSync(c)) continue
     const outOfAttempts = (c.syncAttempts ?? 0) >= MAX_AUTO_SYNC_ATTEMPTS
-    if (outOfAttempts && !refusedForSize(c)) continue
+    const resend = outOfAttempts && refusedForSize(c)
+    if (outOfAttempts && !resend && !dueAfterOutage(c, now)) continue
     try {
-      const out = await (outOfAttempts ? resyncConversation(c.id) : syncLocalConversation(c))
+      const out = await (resend ? resyncConversation(c.id) : syncLocalConversation(c))
       if (out?.status === 'done') anyDone = true
     } catch (e) {
       console.warn('[conv-sync] retry failed for', c.id, e)
@@ -216,4 +230,5 @@ export async function retryUnsyncedConversations(locals: LocalConversation[], no
 /** Test hook: reset the throttle (module state persists across tests). */
 export function __resetRetryThrottle(): void {
   lastRetryPassAt = 0
+  lastOutageRetryAt.clear()
 }

@@ -470,6 +470,82 @@ describe('optimistic update', () => {
   })
 })
 
+describe('an edit the server did not take', () => {
+  const NOW = Date.now()
+  // One task on a server that can be down; the store keeps the engine's saved edits.
+  let remote: Record<string, unknown>
+  let down: number
+  const patches = (): unknown[] =>
+    asCalls(h.netFetch.mock.calls)
+      .filter((c) => methodOf(c) === 'PATCH')
+      .map((c) => JSON.parse((c[1] as { body: string }).body))
+
+  beforeEach(() => {
+    remote = backendItem({ updated_at: new Date(NOW - 60_000).toISOString() })
+    down = 503
+    h.setAppMeta.mockImplementation((key: string, value: string) => {
+      h.appMeta.values[key] = value
+    })
+    h.getSyncedActionItemIds.mockReturnValue([{ backendId: 'b1', completed: false }])
+    h.netFetch.mockImplementation(async (url: string, init?: { method?: string; body?: string }) => {
+      if (init?.method === 'PATCH') {
+        if (down) return h.jsonResponse({}, false, down)
+        remote = { ...remote, ...JSON.parse(init.body ?? '{}') }
+        return h.jsonResponse(remote)
+      }
+      if (String(url).includes('/ids')) {
+        return h.jsonResponse({ ids: String(url).includes('=false') ? ['b1'] : [] })
+      }
+      return h.jsonResponse(remote)
+    })
+  })
+
+  it('is sent again at the next sync, even after a restart', async () => {
+    const first = await freshEngine()
+    first.engine.updateTask('b1', { description: 'edited' })
+    first.engine.updateTask('b1', { dueAt: NOW })
+    await flush()
+    expect(remote.description).toBe('from server')
+
+    down = 0
+    const { engine } = await freshEngine()
+    await engine.scheduleBackgroundSync()
+    expect(remote.description).toBe('edited')
+    expect(remote.due_at).toBe(new Date(NOW).toISOString())
+    const sent = patches().length
+
+    const later = await freshEngine()
+    await later.engine.scheduleBackgroundSync()
+    expect(patches()).toHaveLength(sent) // delivered once
+  })
+
+  it('never overwrites a newer edit from another device', async () => {
+    const { engine } = await freshEngine()
+    engine.updateTask('b1', { description: 'edited' })
+    await flush()
+    down = 0
+    remote = { ...remote, description: 'phone', updated_at: new Date(NOW + 60_000).toISOString() }
+    await engine.scheduleBackgroundSync()
+    expect(remote.description).toBe('phone')
+    expect(patches()).toHaveLength(1)
+  })
+
+  it('is dropped when the server refuses it for good, or on sign-out', async () => {
+    down = 422
+    const { engine } = await freshEngine()
+    engine.updateTask('b1', { description: 'edited' })
+    await flush()
+    expect(h.appMeta.values.tasksPendingEdits).toBe('')
+
+    down = 503
+    engine.updateTask('b1', { description: 'edited' })
+    await flush()
+    expect(h.appMeta.values.tasksPendingEdits).toContain('edited')
+    engine.resetPendingDeletes()
+    expect(h.appMeta.values.tasksPendingEdits).toBe('')
+  })
+})
+
 describe('optimistic delete', () => {
   it('hard-deletes locally, fires the deletion listener with the ids, and keeps the deletion on DELETE failure', async () => {
     h.deleteActionItemByBackendId.mockReturnValue([9])

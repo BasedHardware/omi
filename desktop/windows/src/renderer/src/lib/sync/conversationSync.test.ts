@@ -223,6 +223,31 @@ describe('recordings over the server segment limit', () => {
   })
 })
 
+describe('a row that ran out of attempts while the server was down', () => {
+  const HOUR = 60 * 60_000
+  const down = (syncError: string): LocalConversation =>
+    row({ syncState: 'failed', syncAttempts: 10, syncError })
+
+  it.each(['HTTP 503', 'HTTP 429 slow down', 'compacted: HTTP 502'])(
+    'uploads once the server is back (%s)',
+    async (syncError) => {
+      store.set('local-1', down(syncError))
+      expect(await retryUnsyncedConversations([down(syncError)])).toBe(true)
+      expect(store.get('local-1')!.syncState).toBe('done')
+    }
+  )
+
+  it('is tried at most hourly while the outage lasts', async () => {
+    post.mockRejectedValue({ isAxiosError: true, response: { status: 503 } })
+    store.set('local-1', down('HTTP 503'))
+    const start = Date.now()
+    for (const at of [0, HOUR / 2, HOUR]) {
+      await retryUnsyncedConversations([down('HTTP 503')], start + at)
+    }
+    expect(post).toHaveBeenCalledTimes(2)
+  })
+})
+
 describe('uploads and the account', () => {
   it('fences every retry to the account that owns the recording', async () => {
     const pending = row({})

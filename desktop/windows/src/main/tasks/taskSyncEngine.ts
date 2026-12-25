@@ -188,6 +188,7 @@ function isTombstoned(backendId: string): boolean {
 export function resetPendingDeletes(): void {
   pendingDeletes.clear()
   lockedItemSkips.clear()
+  if (getAppMeta(PENDING_EDITS_KEY)) setAppMeta(PENDING_EDITS_KEY, '')
   lastSyncAt = 0
   lastReconcileAt = 0
   lastCompletedReconcileAt = 0
@@ -621,6 +622,8 @@ async function doBackgroundSync(): Promise<void> {
   try {
     await retryUnsynced()
     if (getSessionEpoch() !== epoch) return
+    await retryPendingEdits(session)
+    if (getSessionEpoch() !== epoch) return
     // First run per (user, version) pages everything once. Its sweeps already
     // run against the census keep-set (see runFullSync), and its content pages
     // cover everything the per-id path would fetch — no separate diff needed.
@@ -832,38 +835,104 @@ async function pushToggle(backendId: string, completed: boolean, epoch: number):
   }
 }
 
+// --- Pending edits -----------------------------------------------------------
+// The ID census never sees an in-place edit, so nothing else would ever resend a
+// failed one: this PC would show it and every other device would not. The body is
+// saved before the request and removed once the server has answered for good.
+const PENDING_EDITS_KEY = 'tasksPendingEdits'
+type PendingEdit = { body: Record<string, unknown>; editedAt: number }
+type PendingEdits = Record<string, PendingEdit>
+
+function readPendingEdits(uid: string): PendingEdits {
+  try {
+    const saved = JSON.parse(getAppMeta(PENDING_EDITS_KEY) || '{}') as {
+      uid?: string
+      edits?: PendingEdits
+    }
+    return saved.uid === uid ? (saved.edits ?? {}) : {}
+  } catch {
+    return {}
+  }
+}
+
+function savePendingEdit(uid: string, backendId: string, edit: PendingEdit | null): void {
+  const edits = readPendingEdits(uid)
+  if (edit) edits[backendId] = edit
+  else delete edits[backendId]
+  setAppMeta(
+    PENDING_EDITS_KEY,
+    Object.keys(edits).length > 0 ? JSON.stringify({ uid, edits }) : ''
+  )
+}
+
+/** A refusal that sending the same edit again cannot change. */
+function isFinalRefusal(e: unknown): boolean {
+  return e instanceof HttpError && [400, 402, 403, 404, 409, 422].includes(e.status)
+}
+
 /** Edit task fields: apply locally, PATCH the mappable fields in the background. On
- *  FAILURE keep the local edit (the next sync reconciles) — no revert. */
+ *  FAILURE keep the local edit and send it again at the next background sync. */
 export function updateTask(backendId: string, fields: TaskUpdateFields): void {
   updateActionItemFields(backendId, fields, Date.now())
   broadcastTasksChanged()
-  void pushUpdate(backendId, fields, getSessionEpoch())
+  const session = getBackendSession()
+  const uid = session && uidFromToken(session.token)
+  const body = updateBody(fields)
+  if (!uid || Object.keys(body).length === 0) return // only Windows-local-only fields changed
+  const earlier = readPendingEdits(uid)[backendId]
+  const edit = {
+    body: { ...earlier?.body, ...body },
+    editedAt: Math.max(Date.now(), (earlier?.editedAt ?? 0) + 1)
+  }
+  savePendingEdit(uid, backendId, edit)
+  void pushEdit(uid, backendId, edit, getSessionEpoch(), false)
 }
 
-async function pushUpdate(
+/** Send one saved edit. A retry first checks that nobody edited the task since. */
+async function pushEdit(
+  uid: string,
   backendId: string,
-  fields: TaskUpdateFields,
-  epoch: number
+  edit: PendingEdit,
+  epoch: number,
+  isRetry: boolean
 ): Promise<void> {
-  const session = getBackendSession()
-  if (!session) return
-  const body = updateBody(fields)
-  if (Object.keys(body).length === 0) return // only Windows-local-only fields changed
   const external = getAbortSignal()
+  const path = `/v1/action-items/${encodeURIComponent(backendId)}`
+  // A newer edit replaces the saved one while this request is out; it is not ours to settle.
+  const isCurrent = (): boolean =>
+    getSessionEpoch() === epoch && readPendingEdits(uid)[backendId]?.editedAt === edit.editedAt
   try {
-    const res = await apiFetch(
-      'PATCH',
-      `/v1/action-items/${encodeURIComponent(backendId)}`,
-      body,
-      external
-    )
-    if (!res.ok) throw new HttpError(res.status)
-    const item = (await res.json()) as BackendActionItem
-    if (getSessionEpoch() !== epoch) return
+    let item: BackendActionItem | null = null
+    if (isRetry) {
+      item = await fetchItemById(backendId, external)
+      if (!isCurrent()) return
+      if (!item) {
+        savePendingEdit(uid, backendId, null) // gone or locked
+        return
+      }
+    }
+    if (!item || (toEpochMs(item.updated_at) ?? 0) < edit.editedAt) {
+      const res = await apiFetch('PATCH', path, edit.body, external)
+      if (!res.ok) throw new HttpError(res.status)
+      item = (await res.json()) as BackendActionItem
+    }
+    if (!isCurrent()) return
+    savePendingEdit(uid, backendId, null)
     syncTaskActionItems([mapBackendItem(item, Date.now())], { now: Date.now(), isTombstoned })
     broadcastTasksChanged()
   } catch (e) {
+    if (isFinalRefusal(e) && isCurrent()) savePendingEdit(uid, backendId, null)
     console.warn('[tasks] update sync failed (kept local):', errName(e))
+  }
+}
+
+async function retryPendingEdits(session: BackendSession): Promise<void> {
+  const uid = uidFromToken(session.token)
+  if (!uid) return
+  const epoch = getSessionEpoch()
+  for (const [backendId, edit] of Object.entries(readPendingEdits(uid))) {
+    if (getSessionEpoch() !== epoch) return
+    await pushEdit(uid, backendId, edit, epoch, true)
   }
 }
 
@@ -1060,6 +1129,8 @@ async function doReconcile(): Promise<void> {
   const external = getAbortSignal()
   try {
     await retryUnsynced()
+    if (getSessionEpoch() !== epoch) return
+    await retryPendingEdits(session)
     if (getSessionEpoch() !== epoch) return
     const changed = await runFullSync(epoch, external)
     if (getSessionEpoch() !== epoch) return
