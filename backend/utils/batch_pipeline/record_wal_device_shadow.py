@@ -29,8 +29,9 @@ logger = logging.getLogger(__name__)
 
 # The packet verdict's own words, except the three answers this exists to count.
 _ANSWERS = {'matched': 'full', 'partial': 'partial', 'unmatched': 'none'}
-# Says nothing about these bytes, so the next retry compares them again.
-_RETRY = packets.RETRYABLE | {'authority_refused', 'skip_not_ready'}
+# Says nothing about these bytes, so the next retry compares them again. A failed check waits out the memo:
+# most fail the same way on every retry.
+_RETRY = (packets.RETRYABLE - {'check_failed'}) | {'authority_refused', 'skip_not_ready'}
 
 results = Counter(
     'omi_record_wal_handoff_device_shadow_total',
