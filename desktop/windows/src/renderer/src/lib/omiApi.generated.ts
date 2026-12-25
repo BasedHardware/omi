@@ -6507,6 +6507,12 @@ export interface TaskIntegrationMutationResponse {
 export interface TaskIntegrationStatus {
   app_key: string;
   connected: boolean;
+  default_list_id?: string | null;
+  list_id?: string | null;
+  project_gid?: string | null;
+  space_id?: string | null;
+  team_id?: string | null;
+  workspace_gid?: string | null;
 }
 
 export interface TaskIntegrationsResponse {

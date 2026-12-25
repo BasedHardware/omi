@@ -4,7 +4,7 @@ All reads and writes use the account deletion fence. Generation and data are che
 
 | Contract | Verification |
 | --- | --- |
-| Firestore projects only `connected`, including on continuation pages | `TestConnectionQueryRequestsOnlyConnectedAcrossPages` |
+| Firestore projects only `connected` and the chosen destination ids, including on continuation pages | `TestConnectionQueryRequestsOnlyStatusAndDestinationAcrossPages` |
 | Status projects connection state and reads the selected default independently | `TestStatusReturnsOnlyConnectionStateAndIndependentDefault` |
 | Debug visibility accepts the legacy bare hash and drops malformed audit rows | `TestDebugScopeExpiryAndMalformedRecords` |
 | Concurrent intervention writes replay one receipt | `TestInterventionReceiptReplaysAcrossConcurrentRequests` |
