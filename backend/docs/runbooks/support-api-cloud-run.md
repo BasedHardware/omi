@@ -66,9 +66,12 @@ deleters do not read Firestore holds. `hold place` therefore also sets `temporar
 (no 50,000-object cap) across the account's batch staging prefixes
 (`batch-pipeline/<ns>/session-staging/owners/<sha256(uid)>/` and
 `batch-pipeline/<ns>/owners/<sha256(uid)>/`, both namespaces) and temporal sync
-prefixes (`syncing/<uid>/`, `_incident-hold-1022/syncing/<uid>/`, and `/tmp/<uid>_`
-in `BUCKET_TEMPORAL_SYNC_LOCAL` / `syncing-local`, prioritizing objects with
-`custom_time` set before `session-staging/`, then remaining objects). The
+prefixes (`syncing/<uid>/`, `_incident-hold-1022/syncing/<uid>/`, `imports/<uid>/`
+and `/tmp/<uid>_` in `BUCKET_TEMPORAL_SYNC_LOCAL` / `syncing-local`, prioritizing
+objects with `custom_time` set before `session-staging/`, then remaining objects).
+`syncing-local` keeps versions: a delete without a generation only hides a file, and
+the age rule erases the hidden version later. `place` and `release` therefore also
+cover hidden versions that have a `custom_time`. The
 account-wipe path already treats those markers as a protected legal hold.
 `hold release` clears only objects carrying this marker for this uid and restores
 an operational temporary hold that was there before.
@@ -77,8 +80,15 @@ an operational temporary hold that was there before.
   with `apply: true` for each uid that `GET /holds` lists as active. It is
   idempotent: objects already held are skipped and the Firestore hold only gets
   its audit fields refreshed.
-- **New objects:** objects staged after a placement are not covered until `place`
-  runs again. Re-run it for each active hold before day 60 of any new staging.
+- **New objects:** chat voice messages (`/tmp/<uid>_` and `syncing/<uid>/`) and import
+  archives (`imports/<uid>/`) protect themselves: the upload and the delete both check
+  the hold (`utils/other/temporary_files.py`). If the hold cannot be read, the file gets
+  `owner_check=pending` and a `custom_time` seven days ahead, and nothing is erased
+  meanwhile. Watch `omi_temporary_files_total{reason}`: `unverified` and `unprotected`
+  should stay near zero. Every other object staged after a placement is not covered
+  until `place` runs again. An operations job outside this repository protects new
+  objects of every active hold each six hours and checks the pending marks. Without it,
+  re-run `place` for each active hold before day 6 of any new staging.
 - A partial failure or a capped scan answers 409 after the account hold is
   written; re-run the same call. `release` can be re-run after the account hold
   is already released, to finish clearing staging markers.

@@ -25,6 +25,7 @@ from utils.observability.reasons import (
     HeldRecoverySkipOutcome,
     ReasonFamily,
     StagingRetryOutcome,
+    TemporaryFileReason,
     TransitionTailOutcome,
     reason_label,
 )
@@ -199,6 +200,12 @@ PUBLICATION_RETRY = Counter(
     'and dropped connections (connection). Labels are a closed set and never identify a person',
     ['outcome', 'cause'],
 )
+TEMPORARY_FILES = Counter(
+    'omi_temporary_files',
+    'Attempts that a legal hold stopped, or that left a chat voice message or import archive behind. '
+    'busy and other are retried, so one file can count more than once',
+    ['reason'],
+)
 COHORT_SOURCE = Gauge('omi_held_content_cohort_source', 'Active held-content cohort source', ['source'])
 COHORT_PERCENT = Gauge('omi_held_content_cohort_percent', 'Active held-content cohort percent; 0 denies by percent')
 COHORT_REFRESH_FAILURES = Counter(
@@ -224,6 +231,8 @@ for _source in BACKLOG_CHOICE_SOURCES:
         )
 for _outcome in HeldRecoverySkipOutcome:
     RECOVERY_SKIPPED.labels(outcome=reason_label(ReasonFamily.HELD_CONTENT, _outcome, HeldRecoverySkipOutcome))
+for _outcome in TemporaryFileReason:
+    TEMPORARY_FILES.labels(reason=reason_label(ReasonFamily.HELD_CONTENT, _outcome, TemporaryFileReason))
 for _outcome in PACING_OUTCOMES:
     PACING.labels(outcome=_outcome)
     PACING_AUDIO.labels(outcome=_outcome)
@@ -243,6 +252,10 @@ def _inc(counter, **labels) -> None:
         counter.labels(**labels).inc() if labels else counter.inc()
     except Exception:
         logger.warning('event=held_content_metric outcome=dropped')
+
+
+def record_temporary_file(reason: TemporaryFileReason) -> None:
+    _inc(TEMPORARY_FILES, reason=reason_label(ReasonFamily.HELD_CONTENT, reason, TemporaryFileReason))
 
 
 def record_transition_tail(outcome: str) -> None:
