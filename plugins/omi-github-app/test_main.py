@@ -1122,7 +1122,7 @@ class OAuthCallbackRebindTests(unittest.TestCase):
         "selected_repo": "",
     }
 
-    def _run_callback(self, login, user=None, request=None, state="rebind_state", state_uid="u1", plugin_session=None):
+    def _run_callback(self, login, user=None, request=None, state="rebind_state", state_uid="u1", plugin_session=None, repos=()):
         with patch.object(main, "finish_oauth", return_value=state_uid), patch.object(
             main, "session_uid", return_value=plugin_session
         ), patch.object(main.SimpleUserStorage, "get_user", return_value=user), patch.object(
@@ -1130,7 +1130,7 @@ class OAuthCallbackRebindTests(unittest.TestCase):
         ), patch.object(
             main.github_client, "get_user_info", return_value={"login": login}
         ), patch.object(
-            main.github_client, "list_user_repos", return_value=[]
+            main.github_client, "list_user_repos", return_value=list(repos)
         ), patch.object(
             main.SimpleUserStorage, "save_user"
         ) as save_user:
@@ -1142,6 +1142,14 @@ class OAuthCallbackRebindTests(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         save_user.assert_called_once()
         self.assertEqual(resp.cookie["key"], main.COOKIE_NAME)
+
+    def test_signing_in_again_keeps_the_chosen_repository(self):
+        user = {**self.EXISTING, "selected_repo": "acme/two"}
+        repos = [{"full_name": "acme/one"}, {"full_name": "acme/two"}]
+        _, save_user = self._run_callback("octocat", user=user, repos=repos)
+        self.assertEqual(save_user.call_args.kwargs["selected_repo"], "acme/two")
+        _, save_user = self._run_callback("octocat", user=user, repos=repos[:1])
+        self.assertEqual(save_user.call_args.kwargs["selected_repo"], "acme/one")
 
     def test_different_identity_cannot_rebind_without_a_session(self):
         resp, save_user = self._run_callback("attacker", user=self.EXISTING)

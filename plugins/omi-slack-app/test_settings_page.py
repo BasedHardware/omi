@@ -314,17 +314,17 @@ class SlackSettingsPageEncodingTests(unittest.TestCase):
 
     LINKED = {"access_token": "xoxb-victim", "team_id": "T-VICTIM", "team_name": "Victim"}
 
-    def _callback(self, token_team, *, state_uid="victim", request=None, plugin_session=None):
+    def _callback(self, token_team, *, state_uid="victim", request=None, plugin_session=None, linked=None, channels=None):
         with patch.object(main, "finish_oauth", return_value=state_uid) as finish_mock, patch.object(
             main, "session_uid", return_value=plugin_session
-        ), patch.object(main.SimpleUserStorage, "get_user", return_value=self.LINKED), patch.object(
+        ), patch.object(main.SimpleUserStorage, "get_user", return_value=linked or self.LINKED), patch.object(
             main.SimpleUserStorage, "save_user"
         ) as save_mock, patch.object(
             main.slack_client,
             "exchange_code_for_token",
             return_value={"access_token": "xoxb-new", "team_id": token_team, "team_name": "Team"},
         ) as exchange_mock, patch.object(
-            main.slack_client, "list_channels", return_value=[{"id": "C1", "name": "general"}]
+            main.slack_client, "list_channels", return_value=channels or [{"id": "C1", "name": "general"}]
         ):
             req = request or self._req()
             res = asyncio.run(main.auth_callback(req, code="code", state="st", error=None))
@@ -359,6 +359,14 @@ class SlackSettingsPageEncodingTests(unittest.TestCase):
         self.assertEqual(res.cookies[main.COOKIE_NAME]["samesite"], "lax")
         self.assertTrue(res.cookies[main.COOKIE_NAME]["secure"])
         save_mock.assert_called_once()
+
+    def test_signing_in_again_keeps_the_chosen_channel(self):
+        linked = {**self.LINKED, "selected_channel": "C2"}
+        channels = [{"id": "C1", "name": "general"}, {"id": "C2", "name": "marketing"}]
+        _, save_mock, _ = self._callback("T-VICTIM", plugin_session="victim", linked=linked, channels=channels)
+        self.assertEqual(save_mock.call_args.kwargs["selected_channel"], "C2")
+        _, save_mock, _ = self._callback("T-VICTIM", plugin_session="victim", linked=linked, channels=channels[:1])
+        self.assertEqual(save_mock.call_args.kwargs["selected_channel"], "C1")
 
     def test_oauth_callback_rebinds_with_the_settings_session(self):
         res, save_mock, _ = self._callback("T-OTHER", request=self._authed_req("victim"))
