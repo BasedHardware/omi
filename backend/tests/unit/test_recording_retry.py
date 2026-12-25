@@ -19,12 +19,13 @@ from database import (
     processing_attention as ledger,
 )
 from database.conversations_v3_fence import ProcessingPersistenceFenced
+from models.conversation import Conversation
 from routers import pending_work as routes
 from tests.unit import test_repair_go_late_audio_dead_letters as quiet
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreSnapshot
 from tests.unit.test_repair_go_late_audio_dead_letters import CARD, JOB, NOW, ROW, USER, card, settings, store
 from utils.conversations import lifecycle, media_disclosure, process_conversation as process, recording_retry
-from utils.conversations.v3 import policy, service
+from utils.conversations.v3 import Conflict, policy, processing, service
 
 ITEM = ledger.item_id('rec', quiet.recording())
 ATTENTION = (*USER, 'processing_attention_items', ITEM)
@@ -293,7 +294,10 @@ def builder(client, monkeypatch):
     """The ordinary pass over the released card. ``during`` runs while the model works."""
     client.rows[CARD].update(created_at=NOW, kind='conversation', summary_output_present=True)
     client.rows[CARD]['transcript_segments'][0]['is_user'] = False
-    seen = SimpleNamespace(calls=[], saved=[], during=lambda: None, unreadable=False)
+    client.rows[ROW]['claims'] = [
+        {'conversation_id': 'card', 'start': client.rows[CARD]['started_at'], 'end': client.rows[CARD]['finished_at']}
+    ]
+    seen = SimpleNamespace(calls=[], saved=[], during=lambda: None, unreadable=False, written={})
 
     def get_all(refs, field_paths=None):
         if seen.unreadable:
@@ -301,7 +305,7 @@ def builder(client, monkeypatch):
         for ref in refs:
             row = client.rows.get(ref.path)
             snapshot = StrictFirestoreSnapshot(row and {key: row[key] for key in field_paths if key in row})
-            snapshot.reference = ref
+            snapshot.reference, snapshot.update_time = ref, seen.written.get(ref.path)
             yield snapshot
 
     reader = SimpleNamespace(collection=client.collection, get_all=get_all)
@@ -329,12 +333,30 @@ def builder(client, monkeypatch):
     return seen
 
 
-def cut(client, start=0, end=9):
-    """The owner deletes a piece of the recording that reaches into the card."""
-    at = client.rows[CARD]['started_at']
-    span = {'start': at + timedelta(seconds=start), 'end': at + timedelta(seconds=end)}
-    client.rows[ROW]['claims'] = [{'conversation_id': 'card', 'start': span['end'], 'end': NOW}]
-    client.rows[ROW]['deleted_spans'] = [{'conversation_id': 'gone', **span}]
+def cut(client, how='piece'):
+    """The owner deletes a part of the recording, and what is stored about that takes one of these forms."""
+    row, at = client.rows[ROW], client.rows[CARD]['started_at']
+    instant = {'start': at + timedelta(seconds=5), 'end': at + timedelta(seconds=5)}
+    marker = (*USER, 'deleted_conversations')
+    if how == 'piece':
+        span = {'start': at, 'end': at + timedelta(seconds=9)}
+        row['claims'][0]['start'] = span['end']
+        row['deleted_spans'] = [{'conversation_id': 'gone', **span}]
+    elif how == 'instant span':
+        row['deleted_spans'] = [{'conversation_id': 'gone', **instant}]
+    elif how == 'instant claim':
+        row['claims'].append({'conversation_id': 'gone', **instant})
+        client.rows[(*marker, 'gone')] = {}
+    elif how == 'erased':
+        row.update(v3_audio_erased=True, started_at=at, finished_at=client.rows[CARD]['finished_at'])
+    elif how == 'merged and erased':
+        row.update(sync_merged_into='rec2', deleted=True, v3_audio_erased=True)
+    elif how == 'row gone':
+        del client.rows[ROW]
+        client.rows[(*marker, 'rec')] = {}
+
+
+CUTS = ['piece', 'instant span', 'instant claim', 'erased', 'merged and erased', 'row gone']
 
 
 def test_the_ordinary_pass_writes_the_notes(client, builder):
@@ -347,15 +369,15 @@ def test_the_ordinary_pass_writes_the_notes(client, builder):
     assert client.rows[CARD]['summary_covers_through'] == owed['finished_at']
 
 
-@pytest.mark.parametrize('everything', [False, True])
-def test_the_pass_makes_nothing_from_a_deleted_piece(client, builder, monkeypatch, everything):
+@pytest.mark.parametrize('how, everything', [*((how, False) for how in CUTS), ('piece', True)])
+def test_the_pass_makes_nothing_from_a_deleted_piece(client, builder, monkeypatch, how, everything):
     if everything:
         monkeypatch.setattr(ledger, 'list_items', lambda uid: [client.rows[ATTENTION]])
         routes.retry_all(routes.RetryAllRequest(idempotency_key='batch-key'), BackgroundTasks(), 'u')
     else:
         retry()
     assert client.rows[CARD]['v3_process_pending']
-    cut(client)
+    cut(client, how)
     completed = []
     monkeypatch.setattr(lifecycle, 'complete', lambda uid, cid: completed.append(cid))
     builder.run()
@@ -388,9 +410,32 @@ def test_the_pass_waits_while_the_deletion_state_is_unreadable(client, builder):
     assert builder.calls == [] and client.rows[CARD]['v3_process_pending']
 
 
-def test_a_piece_deleted_while_the_pass_runs_stops_the_save(client, builder, monkeypatch):
+def test_the_pass_waits_while_a_delete_releases_its_claims(client, builder, monkeypatch):
+    """A line can lie in two cards. Deleting one of them leaves the line to the other."""
     retry()
-    builder.during = lambda: cut(client)
+    end = client.rows[CARD]['started_at'] + timedelta(seconds=5)
+    own = deepcopy(client.rows[ROW]['claims'])
+    client.rows[ROW]['claims'].append({**own[0], 'conversation_id': 'next', 'end': end})
+    marker = (*USER, 'deleted_conversations', 'next')
+    client.rows[marker], builder.written[marker] = {}, NOW
+    assert builder.run() == service.NOT_BEGUN
+    assert builder.calls == [] and client.rows[CARD]['v3_process_pending']
+    released = deepcopy(client.rows)
+    released[ROW]['claims'] = own
+    # A delete that stopped halfway is not waited for.
+    builder.written[marker] = NOW - timedelta(hours=1)
+    monkeypatch.setattr(lifecycle, 'complete', lambda uid, cid: None)
+    builder.run()
+    assert builder.calls == [] and not client.rows[CARD]['v3_process_pending']
+    client.rows = released
+    builder.run()
+    assert builder.saved == ['card'] and client.rows[CARD]['v3_notes_written']
+
+
+@pytest.mark.parametrize('how', CUTS)
+def test_a_piece_deleted_while_the_pass_runs_stops_the_save(client, builder, monkeypatch, how):
+    retry()
+    builder.during = lambda: cut(client, how)
     with pytest.raises(ProcessingPersistenceFenced):
         builder.run()
     assert len(builder.calls) == 1 and builder.saved == []
@@ -399,6 +444,63 @@ def test_a_piece_deleted_while_the_pass_runs_stops_the_save(client, builder, mon
     monkeypatch.setattr(lifecycle, 'complete', lambda uid, cid: None)
     builder.run()
     assert len(builder.calls) == 1 and not client.rows[CARD]['v3_process_pending']
+
+
+def other_text(client, monkeypatch):
+    """The grouping pass commits the card's next text, which owes its own notes."""
+    monkeypatch.setattr(writers.store, 'decode_row', lambda uid, snapshot: {**snapshot.to_dict(), 'id': 'card'})
+    client.rows[CARD].update(
+        transcript_segments=[{**quiet.words(100)[0], 'start': 10.0, 'end': 20.0}],
+        sync_content_revision=7,
+        v3_process_pending=True,
+    )
+
+
+def test_the_pass_leaves_text_that_landed_meanwhile_due(client, builder, monkeypatch):
+    retry()
+    cut(client)
+    monkeypatch.setattr(lifecycle, 'complete', lambda uid, cid: other_text(client, monkeypatch))
+    with pytest.raises(Conflict, match='processing_source_changed'):
+        builder.run()
+    assert builder.calls == [] and client.rows[CARD]['v3_process_pending']
+
+
+@pytest.mark.parametrize('case', ['deleted', 'discarded', 'other text', 'unreadable'])
+def test_a_reprocess_stopped_by_a_deletion_does_not_mark_the_card_failed(client, builder, monkeypatch, case):
+    row = client.rows[CARD]
+    row.update(v3_process_failed=False, tile_state='done', summary_retryable=False, discarded=case == 'discarded')
+    monkeypatch.setattr(leases, 'get_firestore_client', lambda: client)
+    # The lifecycle leaves a discarded row alone.
+    done = lambda uid, cid: case == 'discarded' or client.rows[CARD].update(status='completed')
+    monkeypatch.setattr(lifecycle, 'complete', done)
+
+    def during():
+        assert client.rows[CARD]['status'] == 'processing'
+        if case == 'unreadable':
+            builder.unreadable = True
+        else:
+            cut(client)
+        if case == 'other text':
+            other_text(client, monkeypatch)
+
+    builder.during = during
+    refuse = media_disclosure.refuse_deleted_text('u', 'card', deepcopy(row))
+    with pytest.raises(ProcessingPersistenceFenced):
+        processing.run_external(
+            process.process_conversation,
+            'u',
+            'en',
+            Conversation(**deepcopy(row)),
+            trigger=service.ProcessingTrigger.USER_REPROCESS,
+            before_persist=refuse,
+        )
+    assert len(builder.calls) == 1 and builder.saved == []
+    row = client.rows[CARD]
+    assert row['status'] == 'completed' and row['v3_process_pending'] is (case == 'other text')
+    if case == 'unreadable':
+        assert row['v3_process_failed'] and row['summary_retryable']
+    else:
+        assert not row['v3_process_failed'] and not row['summary_retryable']
 
 
 def test_changed_job_cannot_inherit_an_older_item(client):

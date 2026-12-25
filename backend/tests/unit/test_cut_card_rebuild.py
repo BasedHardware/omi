@@ -2,7 +2,7 @@
 
 import json
 import zlib
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -160,6 +160,16 @@ def test_a_line_that_runs_out_of_the_card_into_a_deleted_piece_counts(store, car
     assert operation['state'] == 'failed' and run.read == []
 
 
+def test_a_restore_that_fails_costs_no_slot(card, run, http, released, monkeypatch):
+    card['discarded'] = True
+    failed = Mock(side_effect=routes.lifecycle_service.RestoredRecordingRegistrationUnavailable('synthetic'))
+    monkeypatch.setattr(routes.lifecycle_service, 'restore_discarded', failed)
+    answer = http.post('/v1/conversations/visible/reprocess')
+    assert answer.status_code == 503 and answer.json()['detail']['code'] == 'recording_restore_retry_required'
+    assert run.read == []
+    released.assert_called_once()
+
+
 def test_reprocess_restores_a_discarded_cut_card_without_the_model(card, run, http, monkeypatch):
     card['discarded'] = True
 
@@ -191,7 +201,7 @@ def test_reprocess_still_works_where_nothing_of_the_card_was_deleted(store, card
 
 
 @pytest.mark.parametrize('case', ['all_deleted', 'no_line_left', 'locked_source', 'no_length', 'malformed_ids'])
-def test_a_card_that_shows_nothing_is_not_found_by_reprocess_either(store, card, run, http, case):
+def test_a_card_that_shows_nothing_is_not_found_by_reprocess_either(store, card, run, http, released, case):
     _undelete(store)
     if case == 'all_deleted':
         store._rows['source'].update(claims=[], deleted_spans=[_claim('gone', 0, 10)])
@@ -207,6 +217,25 @@ def test_a_card_that_shows_nothing_is_not_found_by_reprocess_either(store, card,
     assert http.get('/v1/conversations/visible').status_code == 404
     assert http.post('/v1/conversations/visible/reprocess').status_code == 404
     assert run.read == []
+    released.assert_called_once()
+    row = dict(card, transcript_segments=[] if case == 'no_line_left' else LINES)
+    deleted = case not in ('locked_source', 'no_length')
+    assert media_disclosure.read_card(UID, 'visible', row, owner=True).holds_deleted is deleted
+
+
+@pytest.mark.parametrize('field, gone', [('is_locked', False), ('v3_audio_erased', True)])
+def test_a_card_loses_the_part_of_a_recording_that_is_locked_or_gone(store, card, run, http, field, gone):
+    card['v3_recording_ids'] = ['source', 'other']
+    store._rows['source'].update(deleted_spans=[])
+    store._rows['other'] = _row('other', recording=True, **{field: True})
+    store._rows['other'].update(started_at=_seconds(3), finished_at=_seconds(6))
+    answer = http.post('/v1/conversations/visible/reprocess')
+    assert answer.status_code == 200
+    assert answer.json() == http.get('/v1/conversations/visible').json()
+    assert [line['text'] for line in answer.json()['transcript_segments']] == ['kept before', 'kept after']
+    assert run.read == []
+    read = media_disclosure.read_card(UID, 'visible', dict(card, transcript_segments=LINES), owner=True)
+    assert read.cut and read.holds_deleted is gone
 
 
 @pytest.mark.parametrize('case', ['source', 'pairing'])
@@ -226,10 +255,30 @@ def test_reprocess_asks_for_a_retry_when_the_deletion_state_is_unreadable(
     released.assert_called_once()
 
 
-@pytest.mark.parametrize('case', ['deleted', 'unreadable'])
+@pytest.mark.parametrize(
+    'case', ['deleted', 'instant_span', 'instant_claim', 'merged_and_erased', 'row_gone', 'unreadable']
+)
 def test_a_piece_deleted_while_the_model_works_stops_the_save(store, card, run, http, released, monkeypatch, case):
     _undelete(store)
-    run.during = lambda: _delete(store) if case == 'deleted' else _unreadable(store, monkeypatch)
+
+    def delete():
+        source = store._rows['source']
+        if case == 'deleted':
+            _delete(store)
+        elif case == 'instant_span':
+            source['deleted_spans'] = [_claim('gone', 4, 4)]
+        elif case == 'instant_claim':
+            source['claims'].append(_claim('gone', 4, 4))
+            store.tombstones.add('gone')
+        elif case == 'merged_and_erased':
+            source.update(deleted=True, sync_merged_into='target', v3_audio_erased=True)
+        elif case == 'row_gone':
+            del store._rows['source']
+            store.tombstones.add('source')
+        else:
+            _unreadable(store, monkeypatch)
+
+    run.during = delete
     answer = http.post('/v1/conversations/visible/reprocess')
     assert answer.status_code == 503 and answer.headers['Retry-After'] == '2'
     assert len(run.read) == 1 and run.saved == []
@@ -248,7 +297,17 @@ def test_a_piece_deleted_during_a_retry_stops_the_save(store, card, run):
 
 
 @pytest.mark.parametrize(
-    'case', ['withdrawn', 'text_rebuilt', 'instant_word', 'claimed_late', 'no_line_left', 'unreadable']
+    'case',
+    [
+        'withdrawn',
+        'text_rebuilt',
+        'instant_word',
+        'claimed_late',
+        'no_line_left',
+        'locked',
+        'releasing',
+        'unreadable',
+    ],
 )
 def test_attention_and_automatic_retries_never_read_deleted_lines(store, card, run, monkeypatch, case):
     card['structured'] = dict(title='', overview='')
@@ -261,6 +320,12 @@ def test_attention_and_automatic_retries_never_read_deleted_lines(store, card, r
         lines = []
     elif case == 'claimed_late':
         store._rows['source'].update(claims=[_claim('visible', 0.5, 10)], deleted_spans=[])
+    elif case == 'locked':
+        store._rows['source'].update(is_locked=True, deleted_spans=[])
+    elif case == 'releasing':
+        store._rows['source'].update(claims=[_claim('visible', 0, 10), _claim('next', 3, 6)], deleted_spans=[])
+        store.tombstones.add('next')
+        store.written['next'] = datetime.now(timezone.utc)
     elif case == 'unreadable':
         _unreadable(store, monkeypatch)
     _set_lines(card, lines)
@@ -271,17 +336,20 @@ def test_attention_and_automatic_retries_never_read_deleted_lines(store, card, r
     monkeypatch.setattr(queue, 'claim', lambda uid, cid, generation, key, reason: claims.append((bool(key), reason)))
     monkeypatch.setattr(summary_auto_retry, 'account_deletion_blocks_user_work', lambda *args, **kwargs: False)
     operation = dict(conversation_id='visible', generation='g')
-    if case == 'unreadable':
+    if case in ('unreadable', 'releasing'):
         with pytest.raises(media_disclosure.CardUnreadable):
             summary_auto_retry._claim_one(UID, 'visible')
-        with pytest.raises(routes.HTTPException) as error:
-            pending_work.run_claimed_retry(UID, 'item', operation, Mock())
-        assert claims == [] and error.value.status_code == 503
+        assert claims == []
     else:
         summary_auto_retry._claim_one(UID, 'visible')
-        pending_work.run_claimed_retry(UID, 'item', operation, Mock())
         skipped = 'skipped_no_speech' if case == 'no_line_left' else 'skipped_privacy'
         assert claims == [(True, None) if works else (False, skipped)]
+    if case == 'unreadable':
+        with pytest.raises(routes.HTTPException) as error:
+            pending_work.run_claimed_retry(UID, 'item', operation, Mock())
+        assert error.value.status_code == 503
+    else:
+        pending_work.run_claimed_retry(UID, 'item', operation, Mock())
     assert run.saved == run.read == ([[line['text'] for line in lines]] if works else [])
     assert operation['state'] == ('succeeded' if works else 'failed')
 
@@ -295,6 +363,12 @@ def test_app_prompt_test_reads_only_the_remaining_lines(card, http, monkeypatch)
     answer = http.post('/v1/conversations/visible/test-prompt', json=dict(prompt='Summarize'))
     assert answer.json() == {'summary': 'summary'}
     assert seen == ['kept before\nkept after']
+
+
+@pytest.mark.parametrize('times, holds', [(dict(start=None), True), (dict(start=7, end=7), False)])
+def test_a_line_without_times_counts_as_deleted(card, times, holds):
+    row = dict(card, transcript_segments=[LINES[0], dict(LINES[1], **times), LINES[2]])
+    assert media_disclosure.read_card(UID, 'visible', row, owner=True).holds_deleted is holds
 
 
 def test_a_cut_card_has_the_latest_revision_behind_it(store, card):

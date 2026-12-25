@@ -1276,9 +1276,8 @@ def reprocess_conversation(
         return pending
     try:
         cut = cut_view(uid, conversation_id, conversation)
-    except HTTPException as error:
-        if isinstance(rate_limit_expiry, int):
-            _release_retryable_reprocess_slot(uid, rate_limit_expiry, error)
+    except HTTPException:
+        _release_reprocess_slot(uid, rate_limit_expiry)
         raise
     if cut is not None:
         # A new summary would stay hidden like the old one (project_card), so make none. Reprocess is also
@@ -1287,6 +1286,7 @@ def reprocess_conversation(
             try:
                 cut['discarded'] = not lifecycle_service.restore_discarded(uid, conversation_id)
             except lifecycle_service.RestoredRecordingRegistrationUnavailable as error:
+                _release_reprocess_slot(uid, rate_limit_expiry)
                 raise _restore_retry_http_exception() from error
         _release_reprocess_slot(uid, rate_limit_expiry)
         return cut

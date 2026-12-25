@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, TypeGuard
 
 from google.api_core.exceptions import GoogleAPICallError, RetryError
@@ -30,6 +30,8 @@ PAIRING_FIELDS = (
 
 
 _READ_ERRORS = (GoogleAPICallError, RetryError, TimeoutError)
+# A delete releases its claims right after it writes its marker. An older marker is not waited for.
+_RELEASE_TIME = timedelta(minutes=10)
 
 
 def pairing_allows(uid: str, row: dict[str, Any], *, firestore_client: Any = None, strict: bool = False) -> bool:
@@ -97,6 +99,10 @@ def _valid_id(value: object) -> TypeGuard[str]:
     return isinstance(value, str) and bool(value) and '/' not in value
 
 
+# Why a save is refused for good: the text it was made from holds a deleted piece.
+PIECE_DELETED = 'conversation_piece_deleted'
+
+
 class IntervalView(dict[str, Any]):
     """Output only. Never enrich this subset with stored derivatives of the entire card."""
 
@@ -111,8 +117,11 @@ class CardRead:
     view: dict[str, Any] | None
     # A deleted or withheld interval reaches the card or one of its lines.
     cut: bool = False
-    # A deleted piece reaches one of the card's lines, or the card has none. Make nothing from them.
+    # A deleted piece reaches one of the card's lines, or the card has none, or that cannot be told.
+    # Make nothing from them.
     holds_deleted: bool = False
+    # A delete is still releasing its claims. Until then it also seems to reach lines that stay.
+    releasing: bool = False
 
 
 def _windows(
@@ -376,7 +385,8 @@ def read_card(
     if ids is None or ids == []:
         return CardRead(row)
     if not isinstance(ids, list) or not all(_valid_id(rid) and rid != cid for rid in ids):
-        return CardRead(None)
+        return CardRead(None, holds_deleted=True)
+    releasing = False
     try:
         client = firestore_client if firestore_client is not None else get_firestore_client()
         user = client.collection('users').document(uid)
@@ -412,6 +422,8 @@ def read_card(
             refs = [markers.document(other) for other in others]
             found = list(client.get_all(refs, field_paths=['id']))
             intents = {doc.reference.path: doc.exists for doc in found}
+            marked = [at for doc in found if doc.exists and (at := _revision(doc))]
+            releasing = any(datetime.now(timezone.utc) - at < _RELEASE_TIME for at in marked)
             reads.extend(_revision(doc) for doc in found)
             for ref in refs:
                 if intents[ref.path]:
@@ -434,11 +446,11 @@ def read_card(
             _stamp(view, row, reads)
         if view is row and resolved_merges is not None:
             resolved_merges.update(redirects)
-        return CardRead(view, bool(cuts), holds_deleted)
+        return CardRead(view, bool(cuts), holds_deleted, releasing)
     except (*_READ_ERRORS, KeyError) as error:
         raise CardUnreadable from error
     except (ValueError, OverflowError):
-        return CardRead(None)
+        return CardRead(None, holds_deleted=True, releasing=releasing)
 
 
 def refuse_deleted_text(uid: str, cid: str, row: dict[str, Any]) -> Callable[[Any], None]:
@@ -446,11 +458,11 @@ def refuse_deleted_text(uid: str, cid: str, row: dict[str, Any]) -> Callable[[An
 
     def check(_conversation: Any) -> None:
         try:
-            refused = read_card(uid, cid, row, owner=True).holds_deleted
-        except CardUnreadable:
-            refused = True
-        if refused:
-            raise ProcessingPersistenceFenced('conversation_piece_deleted')
+            card = read_card(uid, cid, row, owner=True)
+        except CardUnreadable as error:
+            raise ProcessingPersistenceFenced('deletion_state_unreadable') from error
+        if card.holds_deleted:
+            raise ProcessingPersistenceFenced('deletion_state_unreadable' if card.releasing else PIECE_DELETED)
 
     return check
 

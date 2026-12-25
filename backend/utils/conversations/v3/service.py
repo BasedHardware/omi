@@ -2763,6 +2763,7 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
     from utils.conversations import lifecycle
     from utils.conversations.process_conversation import process_conversation
     from utils.conversations.v3 import memory as v3_memory
+    from utils.conversations.v3.processing import settle_deleted_text
 
     if not row or not python_owns_finalization(row):
         return
@@ -2770,12 +2771,13 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
         writers.settle_processing(uid, row['id'], token, row.get('sync_content_revision'), None, skipped=True)
         return
     try:
-        holds_deleted = media_disclosure.read_card(uid, row['id'], row, owner=True).holds_deleted
+        card = media_disclosure.read_card(uid, row['id'], row, owner=True)
     except media_disclosure.CardUnreadable:
         return NOT_BEGUN
-    if holds_deleted:
-        lifecycle.complete(uid, row['id'])
-        writers.settle_processing(uid, row['id'], token, row.get('sync_content_revision'), None, skipped=True)
+    if card.holds_deleted:
+        if card.releasing:
+            return NOT_BEGUN
+        settle_deleted_text(uid, row, token)
         return
     if policy.transcription_failed(row):
         writers.fail_processing(
