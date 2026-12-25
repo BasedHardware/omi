@@ -127,6 +127,8 @@ def words_left(uid: str, row: Mapping, deletions: list[dict]) -> Reason | None:
         ValueError,
     ):
         return Reason.UNREADABLE
+    if not times and not (empty_transcription.terminal(row) or units_landed(row) or row.get(GO_SESSION_BINDING)):
+        return Reason.UNHEARD  # The deleted card had words. None here means that they have not landed yet.
     if all(any(low - EDGE <= start and end <= high + EDGE for low, high in seen) for start, end in times):
         return None
     return Reason.UNREADABLE if any(d.get('seen') is None for d in deletions) else Reason.OUTSIDE_WORDS

@@ -309,6 +309,7 @@ def test_unreadable_words_keep_the_recording(db):
         ({'record_lane_owner': 'batch_live_v1', 'record_sealed_at': 9.0, 'record_units_landed_seal_at': 8.0}, True),
         ({'record_lane_owner': 'batch_live_v1', 'record_sealed_at': 9.0, 'record_units_landed_seal_at': 9.0}, False),
         ({'record_lane_owner': 'batch_sync_v1', 'record_projection_revision': 1}, False),
+        ({'transcript_segments': []}, True),
         ({'record_lane_owner': 'batch_sync_v1'}, True),
         ({'record_lane_owner': 'batch_live_v1', 'sync_batch_session_id': 's'}, False),  # Go closes it in the purge.
     ],
@@ -323,6 +324,15 @@ def test_sound_that_was_not_transcribed_yet_keeps_the_recording(db, state, waits
 def test_the_words_are_timed_by_the_builders_clock():
     row = {'id': 'r', 'started_at': START, 'transcript_segments': [*words(5, 90), {'text': 'x', 'start': 3, 'end': 1}]}
     assert recording_deletions.word_times(UID, row) == [(w['start'], w['end']) for w in outline._timed_lines([row])]
+
+
+def test_a_blocked_builder_is_never_asked(db):
+    lease = ('users', UID, 'conversation_v3_leases', 'builder')
+    db.rows[lease] = blocked = {'v3_blocked_reason': 'target_deleted', 'v3_backoff_until': NOW + timedelta(days=99)}
+    record(db, status='completed', v3_pending=True, v3_pending_since=START)
+    delete(db)
+    assert look(db, SOON) == [Reason.WAITING] and look(db, NEXT_DAY) == [Reason.ARMED]
+    assert erasable(db) and db.rows[R]['v3_pending_since'] is None and db.rows[lease] == blocked
 
 
 def test_only_owed_work_becomes_overdue_and_one_failure_does_not_hide_the_next(db, monkeypatch):
