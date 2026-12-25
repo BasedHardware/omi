@@ -78,9 +78,10 @@ export async function restoreAccountData(uid: string): Promise<void> {
   const dir = rewindAccountDir(uid)
   const days = heldRetentionDays(dir)
   if (days !== null) {
+    // Removed first, so it is given back once and never over a later choice of the owner.
+    rmSync(join(dir, HELD_RETENTION), { force: true, ...RETRY })
     updateRewindSettings({ ...getRewindSettings(), retentionDays: days })
     announceRewindSettings()
-    rmSync(join(dir, HELD_RETENTION), { force: true, ...RETRY })
   }
   const file = usableHeldFile(dir)
   if (!file) return

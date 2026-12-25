@@ -9,7 +9,8 @@ const h = vi.hoisted(() => ({
   imagePaths: [] as string[],
   heldPaths: [] as string[],
   /** Runs before each file operation; may throw. */
-  onFile: (_op: 'write' | 'rename' | 'mkdir' | 'record', _path: string): unknown => undefined,
+  onFile: (_op: 'write' | 'rename' | 'mkdir' | 'record' | 'note', _path: string): unknown =>
+    undefined,
   wipeUserData: vi.fn(async () => {}),
   holdRewindRows: vi.fn<(file: string, ownerDir: string, accountsPrefix: string) => void>(),
   restoreRewindRows:
@@ -40,7 +41,11 @@ vi.mock('fs', async (original) => {
     if (String(path).includes('rewind-erase')) h.onFile('record', String(path))
     return real.writeFileSync(path, ...rest)
   }
-  return { ...real, writeFileSync }
+  const rmSync: typeof real.rmSync = (path, ...rest) => {
+    if (String(path).includes('held-retention')) h.onFile('note', String(path))
+    return real.rmSync(path, ...rest)
+  }
+  return { ...real, writeFileSync, rmSync }
 })
 vi.mock('fs/promises', async (original) => {
   const real = await original<typeof import('fs/promises')>()
@@ -118,6 +123,10 @@ afterEach(async () => {
 function writeSync(file: string): void {
   writeFileSync(file, 'rows')
 }
+/** The first try and the one after the trash is emptied. */
+function rejectWipe(why: string): void {
+  h.wipeUserData.mockRejectedValueOnce(new Error(why)).mockRejectedValueOnce(new Error(why))
+}
 function fail(code: string): never {
   throw Object.assign(new Error(code), { code })
 }
@@ -162,7 +171,7 @@ describe('sign-out', () => {
   it('finishes an erase whose rows could not be cleared', async () => {
     const mine = await frame('a')
     h.imagePaths = [mine]
-    h.wipeUserData.mockRejectedValueOnce(new Error('locked'))
+    rejectWipe('locked')
     await expect(clearAccountData('a', 'sign-out')).rejects.toThrow('locked')
     expect(existsSync(mine)).toBe(false)
 
@@ -173,11 +182,11 @@ describe('sign-out', () => {
 
   it('does not keep the rows for later when their erase had failed', async () => {
     h.imagePaths = [await frame('a')]
-    h.wipeUserData.mockRejectedValueOnce(new Error('locked'))
+    rejectWipe('locked')
     await expect(clearAccountData('a', 'sign-out')).rejects.toThrow('locked')
     await clearAccountData('a', 'switch') // another account signs in
     expect(h.holdRewindRows).not.toHaveBeenCalled()
-    expect(h.wipeUserData).toHaveBeenCalledTimes(2)
+    expect(h.wipeUserData).toHaveBeenCalledTimes(3)
     await finishErase('b')
     expect(h.deleteRewindRows).not.toHaveBeenCalled()
   })
@@ -231,13 +240,42 @@ describe('sign-out', () => {
     expect(existsSync(mine)).toBe(false)
   })
 
+  it('clears the rows once the moved files no longer fill the disk', async () => {
+    h.imagePaths = [await frame('a')]
+    h.wipeUserData.mockImplementationOnce(async () => {
+      expect(await trash()).toHaveLength(1)
+      fail('SQLITE_FULL')
+    })
+    h.wipeUserData.mockImplementationOnce(async () => expect(await trash()).toEqual([]))
+    await clearAccountData('a', 'sign-out')
+    expect(h.wipeUserData).toHaveBeenCalledTimes(2)
+    expect(erasePending()).toBe(false)
+  })
+
+  it('keeps one retry waiting, however often an erase fails', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await frame('a')
+      writeSync(heldDb('a'))
+      h.isHeldFileDamaged.mockImplementation(() => fail('SQLITE_BUSY'))
+      await clearAccountData('a', 'sign-out')
+      await expect(finishErase('a')).rejects.toThrow()
+      await expect(finishErase('a')).rejects.toThrow()
+      expect(vi.getTimerCount()).toBe(1)
+      h.isHeldFileDamaged.mockReturnValue(false)
+      await finishErase('a')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('remembers an erase that could be neither finished nor written down', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout'] })
     try {
       const mine = await frame('a')
       h.imagePaths = [mine]
       h.onFile = (op) => op === 'record' && fail('EACCES')
-      h.wipeUserData.mockRejectedValueOnce(new Error('disk full'))
+      rejectWipe('disk full')
       await expect(clearAccountData('a', 'sign-out')).rejects.toThrow()
       expect(erasePending()).toBe(false)
       expect(h.deleteRewindRows).not.toHaveBeenCalled()
@@ -456,6 +494,18 @@ describe('another account signs in after a session ended', () => {
     const old = await frame('a', NOW - 60 * DAY)
     await pruneInactiveRewind(NOW)
     expect(existsSync(old)).toBe(true)
+  })
+
+  it("never puts the owner's old setting over a newer one", async () => {
+    h.imagePaths = [await frame('a')]
+    await clearAccountData('a', 'switch')
+    h.settings = { ...h.settings, retentionDays: 90 }
+    h.onFile = (op) => op === 'note' && fail('EBUSY')
+    await expect(restoreAccountData('a')).rejects.toThrow()
+    expect(h.settings.retentionDays).toBe(90)
+    h.onFile = () => undefined
+    await restoreAccountData('a')
+    expect(h.settings.retentionDays).toBe(14)
   })
 
   it("notes the owner's setting again only after they had it back", async () => {

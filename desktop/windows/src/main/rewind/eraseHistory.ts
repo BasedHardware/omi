@@ -139,7 +139,7 @@ async function settle(erase: Erase, wipe: () => Promise<void> | void): Promise<E
   }
   if (!recorded) await emptyRewindTrash() // makes room for the wipe
   try {
-    if (left.rows) await wipe()
+    if (left.rows) await wipeTwice(wipe)
     left.rows = false
   } finally {
     if (!isDone(left)) retryLater()
@@ -147,6 +147,17 @@ async function settle(erase: Erase, wipe: () => Promise<void> | void): Promise<E
     saveRecord(left)
   }
   return left
+}
+
+/** The files that were moved aside may be what fills the disk: once they are gone, try again. */
+async function wipeTwice(wipe: () => Promise<void> | void): Promise<void> {
+  try {
+    await wipe()
+  } catch (e) {
+    console.warn('[rewind] could not clear the rows yet:', reason(e))
+    await emptyRewindTrash()
+    await wipe()
+  }
 }
 
 /** Delete without moving or listing anything first. Returns what is still there. */
@@ -159,10 +170,13 @@ async function deleteNow({ dirs, files }: Erase): Promise<Pick<Erase, 'dirs' | '
   return { dirs: dirs.filter((name) => existsSync(path(name))), files: failed }
 }
 
+let retry: NodeJS.Timeout | undefined
+
 function retryLater(): void {
   const again = (): void =>
     void finishErase(null).catch((e) => console.warn('[rewind] erase step failed:', reason(e)))
-  setTimeout(again, RETRY_LATER_MS).unref()
+  clearTimeout(retry)
+  retry = setTimeout(again, RETRY_LATER_MS).unref()
 }
 
 let filling: string | null = null
