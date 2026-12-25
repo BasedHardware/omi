@@ -17,6 +17,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+import yaml
 from google.api_core.exceptions import PermissionDenied, ServiceUnavailable
 
 from config.refactor_modes import live_audio_hold_enabled
@@ -991,6 +992,20 @@ async def test_expiry_log_feeds_the_alert_that_survives_a_stopped_scrape(world, 
         await settled(archive)
     lines = [record.getMessage() for record in caplog.records if re.search(pattern, record.getMessage())]
     assert [re.search(label, line).group(1) for line in lines] == ['hold_expired_client_copy']
+    # The scrape that would have carried the seconds is gone too, so the line names the length.
+    assert [re.search(r' lost_seconds=(\S+)', line).group(1) for line in lines] == ['5.0']
+
+
+def test_shutdown_waits_for_held_audio_within_the_pods_grace():
+    """preStop, this wait and the steps after it must fit the chart, or the pod is killed mid-write."""
+    charts = Path(__file__).resolve().parents[2] / 'charts' / 'backend-listen'
+    for environment in ('dev', 'prod'):
+        values = yaml.safe_load((charts / f'{environment}_omi_backend_listen_values.yaml').read_text())
+        command = values['lifecycle']['preStop']['exec']['command']
+        before_sigterm = int(command[command.index('-m') + 1])
+        after_sigterm = values['terminationGracePeriodSeconds'] - before_sigterm
+        assert hold.DRAIN_SECONDS_AFTER_SIGTERM + 40 <= after_sigterm
+        assert hold.DRAIN_SECONDS_AFTER_SIGTERM > 60  # Longer than uvicorn's own graceful shutdown.
 
 
 @pytest.mark.asyncio

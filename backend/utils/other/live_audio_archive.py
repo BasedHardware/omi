@@ -621,11 +621,13 @@ class LiveAudioArchive:
         reason = reason or ('hold_expired_client_copy' if kept else 'hold_expired')
         # A pack with a receipt is stored; only a later metadata step kept failing.
         lost = keys - self._committed
+        samples = sum(frame['samples'] for key in lost for frame in self.frames.get(key, ()))
         logger.error(
-            'event=live_audio_hold outcome=expired reason=%s lost_packs=%d unlinked_packs=%d uid=%s',
+            'event=live_audio_hold outcome=expired reason=%s lost_packs=%d unlinked_packs=%d lost_seconds=%.1f uid=%s',
             reason,
             len(lost),
             len(keys) - len(lost),
+            samples / self.host.request.sample_rate,
             self.host.request.uid,
         )
         hold.HOLD_EVENTS.labels('merged' if reason == 'merged_away' else 'expired').inc(len(lost))
