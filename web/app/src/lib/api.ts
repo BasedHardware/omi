@@ -741,9 +741,9 @@ export async function createMemory(params: CreateMemoryParams): Promise<Memory> 
  * Update memory content
  */
 export async function updateMemoryContent(id: string, content: string): Promise<void> {
-  const encodedValue = encodeURIComponent(content);
-  await fetchWithAuth(`/v3/memories/${id}?value=${encodedValue}`, {
+  await fetchWithAuth(`/v3/memories/${id}`, {
     method: 'PATCH',
+    body: JSON.stringify({ value: content }),
   });
   invalidateCache(invalidationPatterns.memories);
 }
