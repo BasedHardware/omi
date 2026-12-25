@@ -172,7 +172,7 @@ def test_cached_result_is_queued_without_trusting_hint(store, monkeypatch):
     }
     snap = snapshot(ref)
     snap.reference = Mock()
-    follow.deliver(store, Mock(), snap)
+    follow.deliver(store, bucket()[0], snap)
     fields = snap.reference.update.call_args.args[0]
     assert fields['ids'] == ['source'] and fields['state'] == 'ready'
 
@@ -224,7 +224,7 @@ def test_live_alias_uses_authoritative_result(store):
     }
     snap = snapshot(ref)
     snap.reference = Mock()
-    follow.deliver(store, Mock(), snap)
+    follow.deliver(store, bucket()[0], snap)
     assert snap.reference.update.call_args.args[0]['ids'] == ['target']
 
 
@@ -463,7 +463,7 @@ def test_full_coverage_without_ledger(store, ids):
 def test_unresolved_registration_grace(store):
     ref = waiting(store, state='unresolved', registered=follow.time.time(), ids=['source'])
     b, blob = bucket()
-    blob.exists.return_value = False
+    blob.reload.side_effect = NotFound('registration in progress')
     with pytest.raises(NotFound):
         follow.deliver(store, b, snapshot(ref))
     assert ref.path in store.rows
