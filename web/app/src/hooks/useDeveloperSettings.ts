@@ -228,15 +228,16 @@ export function useDeveloperSettings() {
       } else {
         await disableDeveloperWebhook(webhookType);
       }
-      setWebhooks({
-        ...webhooks,
+      // From the latest state: another webhook may have changed during the awaits.
+      setWebhooks((current) => ({
+        ...current,
         [type]: {
           enabled,
           // Mirror what was sent: audio_bytes keeps its interval in the URL, and
           // storing the bare URL here made the interval field fall back to 5.
-          url: webhookUrl || webhooks[type as keyof DeveloperWebhooks]?.url || '',
+          url: webhookUrl || current[type as keyof DeveloperWebhooks]?.url || '',
         },
-      });
+      }));
     } catch (error) {
       console.error('Failed to update webhook:', error);
     }
