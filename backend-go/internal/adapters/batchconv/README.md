@@ -15,6 +15,18 @@ owed nothing, and only the session outbox may start the summary.
 `TestFirstTextCompletesThisSessionsPlaceholder` and
 `backend/tests/unit/test_go_upload_facts.py` cover both sides.
 
+A recording whose trusted clock is more than 72 hours old at publication gets
+Python's historical mark instead of that debt (`historical_batch.stamp_batch`):
+no notes until the owner opens it. Home shows it under the first sentence as its
+title. It keeps the server's stand-in title, which Home hides, while its speech
+is below the short-recording floor of `notes_short_clip.py`, or while cards that
+Home shows already carry its words at the same time. A late row therefore skips
+the blind first write and reads up to 16 cards that start before it ends; a card
+it cannot read, or one past that bound, hides nothing. Later speech is judged
+again until the row is shown. `session_late_test.go` and
+`backend/tests/unit/test_go_late_uploads.py` check one set of rows from both
+sides; `backend/scripts/repair_go_late_uploads.py` marks rows stored before.
+
 An owner whom Python admits to v3 (`Metadata.V3`, decided at the edge by
 `triggers.admits_new`) gets a hidden, completed source row instead, like
 `triggers.mark_new`. Every publication that puts words on a v3 source, including

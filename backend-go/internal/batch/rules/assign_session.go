@@ -236,8 +236,7 @@ func PublishSessionV3(fields, stored AssignmentRow, own bool, now time.Time) {
 	for _, field := range []string{"recorded_start", "recorded_end", "arrival_at", "clock"} {
 		fields[field] = span[field]
 	}
-	if assignText(stored, "capture_time_trust") != "untrusted" && now.Sub(assignTime(fields, "started_at")) > historicalAge {
-		fields["processing_tier"], fields["terminal_no_derived_effects"] = "historical", true
-		fields["summary_due_at"], fields["deferred"] = nil, false
+	if historicalCapture(assignText(stored, "capture_time_trust"), assignTime(fields, "started_at"), now) {
+		markHistorical(fields)
 	}
 }

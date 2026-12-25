@@ -341,8 +341,9 @@ func addScopes(added map[string]bool, segments, previous []any) {
 }
 
 // sessionFields encodes the next revision. inParts says the transcript is stored in parts,
-// where Python limits speaker sidecars per part rather than across the conversation.
-func (s SessionWriter) sessionFields(row session.Session, spans []rules.SessionSpan, stored map[string]any, added map[string]bool, inParts bool) (map[string]any, error) {
+// where Python limits speaker sidecars per part rather than across the conversation. late is
+// set only when the row holds speech too old for automatic notes.
+func (s SessionWriter) sessionFields(row session.Session, spans []rules.SessionSpan, stored map[string]any, added map[string]bool, inParts bool, late *lateSpeech) (map[string]any, error) {
 	logical, err := decode(s.Codec, row.UID, stored)
 	if err != nil {
 		return nil, err
@@ -383,6 +384,7 @@ func (s SessionWriter) sessionFields(row session.Session, spans []rules.SessionS
 	switch {
 	case stored["recording"] != true:
 		completeFirstText(fields, row, stored, s.Clock.Now())
+		late.publish(fields, stored)
 	case len(segments) > 0 || row.Live:
 		rules.PublishSessionV3(fields, stored, !row.Live, s.Clock.Now())
 	}

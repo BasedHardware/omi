@@ -66,13 +66,20 @@ func (s SessionWriter) flushIn(tx *docstore.Tx, ref docstore.Ref, row session.Se
 	if err != nil {
 		return false, err
 	}
+	replayed := value[int64](stored, "sync_batch_session_revision") >= row.Revision
+	var late *lateSpeech
+	if !replayed && s.isLate(row, stored) {
+		if late, err = s.readLate(tx, row); err != nil {
+			return false, err
+		}
+	}
 	if err = s.retireDeviceBinding(tx, "flush", row); err != nil {
 		return false, err
 	}
-	if value[int64](stored, "sync_batch_session_revision") >= row.Revision {
+	if replayed {
 		return false, nil
 	}
-	fields, err := s.sessionFields(row, spans, logical, added, parts != nil)
+	fields, err := s.sessionFields(row, spans, logical, added, parts != nil, late)
 	if err != nil {
 		return false, err
 	}
@@ -89,7 +96,8 @@ func (s SessionWriter) flushIn(tx *docstore.Tx, ref docstore.Ref, row session.Se
 
 func (s SessionWriter) flushPlaceholder(ctx context.Context, a queue.Admitting, row session.Session, spans []rules.SessionSpan, added map[string]bool) (bool, error) {
 	update, ok := any(s.Docs).(sessionUpdater)
-	if row.Metadata.JournalGeneration != nil || !ok || !row.FirstFlush || row.Live || row.Protection == "" || row.ConversationVersion.IsZero() || row.Metadata.UntrustedCapture {
+	if row.Metadata.JournalGeneration != nil || !ok || !row.FirstFlush || row.Live || row.Protection == "" || row.ConversationVersion.IsZero() || row.Metadata.UntrustedCapture ||
+		rules.LateSession(nil, partTime(row.CaptureStart), s.Clock.Now()) { // A late row needs the cards around it.
 		return false, nil
 	}
 	// The processing placeholder has an empty transcript. Publish the first
@@ -97,7 +105,7 @@ func (s SessionWriter) flushPlaceholder(ctx context.Context, a queue.Admitting, 
 	// so retries read current fields and recover any intervening edits.
 	fields, encodeErr := s.sessionFields(row, spans, map[string]any{
 		"data_protection_level": row.Protection, "started_at": partTime(row.CaptureStart), "status": "processing",
-	}, added, false)
+	}, added, false, nil)
 	if encodeErr != nil {
 		return true, encodeErr
 	}
