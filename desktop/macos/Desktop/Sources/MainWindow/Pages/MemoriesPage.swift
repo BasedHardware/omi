@@ -559,13 +559,16 @@ class MemoriesViewModel: ObservableObject {
     NotificationCenter.default.publisher(for: .conversationDeleted)
       .sink { [weak self] notification in
         guard let conversationId = notification.userInfo?["conversationId"] as? String else { return }
-        Task { await self?.handleConversationDeleted(conversationId) }
+        let localOnly = notification.userInfo?["localOnly"] as? Bool ?? false
+        Task { await self?.handleConversationDeleted(conversationId, refreshing: !localOnly) }
       }
       .store(in: &cancellables)
   }
 
   /// After conversation delete (server cascade retract + local cache purge).
-  func handleConversationDeleted(_ conversationId: String) async {
+  ///
+  /// `refreshing` also re-reads the whole list and prunes against it.
+  func handleConversationDeleted(_ conversationId: String, refreshing: Bool = true) async {
     conversationDeleteInvocations += 1
     guard AuthState.shared.isSignedIn else { return }
 
@@ -582,7 +585,7 @@ class MemoriesViewModel: ObservableObject {
     recomputeFilteredMemories()
 
     // Re-fetch from backend (source of truth after cascade retract).
-    if hasLoadedInitially {
+    if refreshing, hasLoadedInitially {
       await refreshMemoriesAfterConversationCascade()
     }
   }

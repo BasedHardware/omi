@@ -244,7 +244,13 @@ extension AppState {
   func deleteConversation(_ conversationId: String) async -> ConversationDeleteOutcome {
     do {
       let outcome = try await conversationRepository.delete(id: conversationId)
-      if outcome.succeeded { HomeFailurePlacementStore.shared.forget(conversationId) }
+      if outcome.succeeded {
+        HomeFailurePlacementStore.shared.forget(conversationId)
+        // The server removes this conversation's memories with it.
+        NotificationCenter.default.post(
+          name: .conversationDeleted, object: nil,
+          userInfo: ["conversationId": conversationId, "localOnly": true])
+      }
       return outcome
     } catch {
       logError("Conversations: Failed to delete conversation", error: error)
