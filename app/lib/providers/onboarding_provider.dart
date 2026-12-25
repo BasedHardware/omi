@@ -119,8 +119,8 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
   final Set<String> _saving = {};
   bool isSaving(BtDevice device) => _saving.contains(device.id.toUpperCase());
 
-  /// A connect that does not run through [handleTap] (an Apple Watch): pairing screens wait for it as they
-  /// do for a tapped device, until null.
+  /// A connect that does not run through [handleTap] (an Apple Watch) holds the pairing screens as a tapped
+  /// device does, until null: one connect at a time.
   void holdPairing(BtDevice? device) {
     if (_isDisposed) return;
     isClicked = device != null;

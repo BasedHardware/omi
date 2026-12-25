@@ -1,7 +1,9 @@
-// "Connect Apple Watch" on onboarding's Connect, in both orders: only a Watch that connected and records
-// gets the reader past it. The native Watch bridge is faked at its channel; the connect runs through the
+// "Connect Apple Watch" on onboarding's Connect, in both orders: only a Watch whose sound the app gets lets
+// the reader past it. The native Watch bridge is faked at its channel; the connect runs through the
 // real DeviceService, DeviceProvider and OnboardingProvider. With `--dart-define=OMI_RENDER_OUTPUT=<dir>`
 // it also writes the PNGs used as PR evidence.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,10 +19,13 @@ import 'package:omi/pages/onboarding/device_gate/device_gate_state.dart';
 import 'package:omi/pages/onboarding/device_gate/device_gate_step.dart';
 import 'package:omi/pages/onboarding/first_memory/first_memory_step.dart';
 import 'package:omi/pages/onboarding/variants/pocket/pocket_pairing_step.dart';
+import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/home_provider.dart';
+import 'package:omi/providers/local_recordings_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/services/devices/accessory_setup.dart';
+import 'package:omi/services/devices/models.dart';
 import 'package:omi/services/retention_tuning.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/ui/ui.dart';
@@ -33,6 +38,7 @@ import 'onboarding_polish_test.dart' show PairingHomeProvider;
 final _l10n = AppLocalizationsEn();
 const _row = Key('connect_apple_watch');
 const _watchId = 'apple-watch';
+const _omiId = 'B56E190F-1298-F479-A89D-21C3B506DEA5';
 
 /// What the iPhone reports about its Watch, and what the app asked of it.
 class _Watch {
@@ -40,9 +46,27 @@ class _Watch {
   bool reachable = true;
   bool mic = true;
   bool starts = true;
+
+  /// Its sound reaches the iPhone.
+  bool sound = true;
+  Timer? _pieces;
   final calls = <String>[];
 
   bool get records => calls.lastIndexOf('startRecording') > calls.lastIndexOf('stopRecording');
+
+  /// The Watch sends its sound in pieces of 1.5 seconds.
+  void _record(WidgetTester tester) {
+    _pieces?.cancel();
+    _pieces = null;
+    if (!sound || !records) return;
+    _pieces = Timer.periodic(const Duration(milliseconds: 1500), (piece) {
+      tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'dev.flutter.pigeon.omi_pigeon.WatchRecorderFlutterAPI.onAudioChunk',
+        WatchRecorderFlutterAPI.pigeonChannelCodec.encodeMessage(<Object?>[Uint8List(320), piece.tick, false, 16000.0]),
+        (_) {},
+      );
+    });
+  }
 
   void install(WidgetTester tester) {
     final answers = <String, Object? Function()>{
@@ -63,6 +87,7 @@ class _Watch {
       tester.binding.defaultBinaryMessenger.setMockMessageHandler(channel, (_) async {
         calls.add(method);
         final failed = method == 'startRecording' && !starts;
+        if (!failed && method.endsWith('Recording')) _record(tester);
         return WatchRecorderHostAPI.pigeonChannelCodec
             .encodeMessage(failed ? <Object?>['failed', 'The Watch did not answer', null] : <Object?>[answer()]);
       });
@@ -76,6 +101,23 @@ class _Watch {
   }
 }
 
+/// Records which device the app streams.
+class _Capture extends ChangeNotifier implements CaptureProvider {
+  final streamed = <DeviceType?>[];
+
+  @override
+  Future streamDeviceRecording({BtDevice? device, bool userInitiated = false}) async => streamed.add(device?.type);
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _Recordings extends ChangeNotifier implements LocalRecordingsProvider {
+  @override
+  Future<void> refresh({bool force = false}) async {}
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
 enum _Order { connectFirst, today }
 
 /// The pairing step of one order, on the page after "Turn on Omi", where Apple's sheet was closed.
@@ -86,10 +128,11 @@ class _Pairing {
   final _Watch watch;
   final _Order order;
   final done = <bool>[];
-  late final DeviceProvider devices = DeviceProvider();
+  final capture = _Capture();
+  late final DeviceProvider devices = DeviceProvider()..bindProviders(capture, _Recordings());
   late final OnboardingProvider onboarding = OnboardingProvider()..setDeviceProvider(devices);
 
-  Future<void> open({Size viewport = const Size(393, 852)}) async {
+  Future<void> open({Size viewport = const Size(393, 852), bool listed = false}) async {
     watch.install(tester);
     RetentionTuning.apply({'onboarding_connect_first': 100});
     addTearDown(RetentionTuning.resetForTesting);
@@ -99,7 +142,12 @@ class _Pairing {
       debugLog: (_) {},
       invoke: (method, [args]) async => switch (method) {
         'isSupported' => true,
-        'status' => {'active': true, 'accessories': const []},
+        'status' => {
+            'active': true,
+            'accessories': [
+              if (listed) {'bluetoothId': _omiId, 'state': 'authorized', 'name': 'Omi', 'serviceUuid': omiServiceUuid},
+            ]
+          },
         'nearby' => <String, int>{},
         'pick' => {'outcome': 'cancelled'},
         _ => null,
@@ -135,30 +183,32 @@ class _Pairing {
   Future<void> tapRow() async {
     await tester.ensureVisible(find.byKey(_row));
     await tester.tap(find.byKey(_row));
-    await settleRenderFrames(tester, frames: 20);
+    await settleRenderFrames(tester, frames: 45);
   }
 
   Future<void> tapText(String text) async {
     await tester.tap(find.text(text).last);
-    await settleRenderFrames(tester, frames: 20);
+    await settleRenderFrames(tester, frames: 45);
   }
 
   void expectPassed() {
     expect(done, [true], reason: 'goes on once');
     expect(watch.records, isTrue);
+    expect(capture.streamed, contains(DeviceType.appleWatch));
     expect(devices.isConnectedForAccount, isTrue);
     expect(devices.connectedDevice?.type, DeviceType.appleWatch);
     expect(SharedPreferencesUtil().btDevice.type, DeviceType.appleWatch);
   }
 
   /// Still on Connect, with nothing connected or saved: a relaunch would hold the reader there too.
-  void expectHeld() {
+  /// [open] while the connect still waits for the reader.
+  void expectHeld({bool open = false}) {
     expect(done, isEmpty);
     expect(devices.isConnected, isFalse);
     expect(watch.records, isFalse);
     expect(SharedPreferencesUtil().btDevice.id, isEmpty);
     expect(SharedPreferencesUtil().savedDeviceOwnership?.paired, isNot(true));
-    expect(onboarding.isClicked, isFalse);
+    expect(onboarding.isClicked, open);
     expect(find.byKey(_row), findsOneWidget);
   }
 
@@ -228,7 +278,7 @@ void main() {
         await pairing.tapRow();
         expect(find.text(_l10n.openOmiOnAppleWatch), findsOneWidget);
         await captureRenderFrame(tester, connectFirst ? '002-mobile-ios-onboarding-open-on-watch' : 'today-open');
-        pairing.expectHeld();
+        pairing.expectHeld(open: true);
 
         watch.reachable = true;
         await pairing.tapText(_l10n.iveInstalledAndOpenedTheApp);
@@ -284,6 +334,43 @@ void main() {
         await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
         await settleRenderFrames(tester, frames: 20);
         pairing.expectHeld();
+        await pairing.close();
+      });
+
+      testWidgets('a Watch that records but sends no sound does not pass, and is let go', (tester) async {
+        watch.sound = false;
+        final pairing = _Pairing(tester, watch, order);
+        await pairing.open();
+        await pairing.tapRow();
+        expect(pairing.devices.isConnectedForAccount && watch.records, isTrue);
+        expect(pairing.done, isEmpty, reason: 'connected, recording and streamed, but silent');
+        // The whole wait and half a second beyond the let-go, in small steps: it must never pass in between.
+        for (var i = 0; i < 40; i++) {
+          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+          await settleRenderFrames(tester, frames: 10);
+          expect(pairing.done, isEmpty);
+        }
+        pairing.expectHeld();
+
+        watch.sound = true;
+        await tester.pump(const Duration(seconds: 10)); // the notice leaves the row
+        await settleRenderFrames(tester);
+        await pairing.tapRow();
+        pairing.expectPassed();
+        await pairing.close();
+      });
+
+      testWidgets('one connect at a time: an Omi waits for the Watch', (tester) async {
+        watch.sound = false;
+        final pairing = _Pairing(tester, watch, order);
+        await pairing.open(listed: true);
+        final omi = find.byKey(const Key('accessory_device_$_omiId'));
+        final add = find.byKey(const Key('pairing_accessory_pair_new'));
+        bool waits() =>
+            tester.widget<OmiSettingsRow>(omi).onTap == null && tester.widget<OmiButton>(add).onPressed == null;
+        expect(waits(), isFalse);
+        await pairing.tapRow();
+        expect(waits(), isTrue);
         await pairing.close();
       });
 
