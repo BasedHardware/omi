@@ -72,6 +72,12 @@ class _TranscriptionPreference {
   }
 }
 
+/// "This phone" as the transcription source belongs to the phone, for the next account too: without
+/// it new sound goes to Omi. It holds no API key. The second key says that a paid plan may end it.
+abstract final class PhoneSttChoice {
+  static const keys = {'customSttConfig', 'paywallOnDeviceSttConfigId'};
+}
+
 /// Sign-out erases the provider configs with their API keys. Only an account's choice not to send
 /// raw audio stays, so choosing a provider again does not turn it back on.
 extension RawAudioChoice on SharedPreferencesUtil {

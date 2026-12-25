@@ -2139,6 +2139,7 @@ class SharedPreferencesUtil {
       deviceIdHashPinnedKey,
       OwnProviderPeriods.key,
       RawAudioChoice.offUidsKey,
+      if (onDeviceSttSelected) ...PhoneSttChoice.keys,
       _pendantReconnectNudgeLastShownKey
     };
     for (final key in prefs.getKeys().difference(kept)) {
