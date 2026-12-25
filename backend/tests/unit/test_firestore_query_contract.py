@@ -51,6 +51,8 @@ from database.firestore_index_registry import (
     firebase_index_manifest,
 )
 from scripts import generate_firestore_indexes
+from tests.support.firestore_index_rules import is_served
+from tests.support.firestore_shape_recorder import QueryFilter, QueryShape
 from utils.memory import canonical_graph as canonical_graph_service
 
 
@@ -956,3 +958,27 @@ def test_document_id_range_with_additional_ordering_field_still_requires_composi
     requirements = firestore_index_registry._query_spec_index_requirements()
 
     assert [requirement.identifier for requirement in requirements] == [spec.identifier]
+
+
+_DAY = (('discarded', '==', False), ('started_at', '>=', 1), ('started_at', '<=', 2))
+_PLACE = (('geolocation.latitude', '!=', None),)
+_FOLDER = (('folder_id', '==', 'folder-1'), ('discarded', '==', False))
+_DELETED = ('deleted', '==', True)
+_RECORDING = ('recording', '==', True)
+
+
+@pytest.mark.parametrize(
+    'filters',
+    [
+        (*_DAY, _DELETED),
+        (*_DAY, _DELETED, _RECORDING),
+        (*_PLACE, _DELETED),
+        (*_PLACE, _DELETED, _RECORDING),
+        (*_FOLDER, _DELETED),
+    ],
+    ids=['day', 'day-recording', 'place', 'place-recording', 'folder'],
+)
+def test_subtracted_deleted_counts_are_served(filters):
+    """Recorded drivers see zero counts, so they stop before the day's deleted count."""
+    manifest = json.loads((Path(__file__).resolve().parents[3] / 'firestore.indexes.json').read_text())
+    assert is_served(QueryShape('conversations', filters=tuple(QueryFilter(*row) for row in filters)), manifest)

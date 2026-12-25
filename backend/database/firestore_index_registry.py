@@ -164,6 +164,12 @@ INDEX_ONLY_REQUIREMENTS = (
         (_asc('deleted'), _asc('geolocation.latitude'), _asc('__name__')),
     ),
     FirestoreIndexRequirement(
+        'conversations_deleted_recording_geolocation_count',
+        'conversations',
+        'COLLECTION',
+        (_asc('deleted'), _asc('recording'), _asc('geolocation.latitude'), _asc('__name__')),
+    ),
+    FirestoreIndexRequirement(
         'conversations_summary_repair_window',
         'conversations',
         'COLLECTION_GROUP',
