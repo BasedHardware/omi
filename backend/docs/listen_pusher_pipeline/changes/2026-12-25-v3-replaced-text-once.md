@@ -11,20 +11,28 @@ This matters most for people whose builder was parked: their waiting recordings 
 `utils/conversations/v3/replaced_text.py`, in [Recording-derived conversations v3](../conversations-v3.md#recording-derived-conversations-v3):
 
 - The builder compares a recording's lines with the card's stored lines that no loaded recording holds any more.
-  Words are aligned in order, at most 10 s apart. Each stored word answers for one new word.
-- A run of six or more shown words, or nearly a whole line, is not added. Where two recognisers disagree on a few
-  words inside such a run, the stored wording stays.
-- All other words are added. A short line the card has no words for is added too, so "yes" said again is kept.
+  Words are aligned in order, at most 10 s apart. A phone clock that runs off by more is corrected first, where enough
+  phrases agree. Each stored word answers for one new word.
+- A run of six or more shown words, or nearly a whole line, is not added. Words beside such a run are not added either
+  when they sound like the card's own words at that moment ("con venience" and "convenience").
+- All other words are added, even one or two: a "not", an amount or a time the phone missed, a "yes" said again, or
+  a different sentence between two repeated ones.
 - A line the card shows in full stays with that card, also when the server times it past the card's end. That holds
   for a deleted card too: its last words no longer come back as a small card.
 
-Stored lines are never changed or removed, so hand-made corrections and speaker names stay on them.
+Stored lines are never changed or removed.
 
 ## Limits
 
-- The stored wording wins even where the server heard better.
+- The stored wording wins where two words sound alike, even where the server heard better: "can" stays although the
+  server heard "can't".
+- A small word the phone missed is added as a short line of its own, beside the stored one.
 - Where the phone misheard a third of the words, many server lines do not match and are still added.
+- A line that a recording still holds is not compared.
+- When its owner deleted a card, the same sentence said again within about 10 s of its end is not shown.
 - Cards that already show words twice are not repaired.
+- A new line above a corrected one hides the corrections of that card, as before this change. The stored corrections
+  are kept; reading them by line id is a separate change.
 
 `CONVERSATIONS_V3_REPLACED_TEXT_ONCE=off` restores the old behaviour for later passes. No data rewrite.
 Each pass that hides or trims lines logs `event=v3_replaced_text_once hidden=N trimmed=N`, without ids.

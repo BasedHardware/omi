@@ -9,6 +9,7 @@ from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import json
 import random
+import zlib
 
 import pytest
 
@@ -193,6 +194,20 @@ async def test_a_card_shows_every_word_once_when_the_text_is_replaced(world, siz
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('late', [-40.0, 40.0, 110.0])
+async def test_a_phone_clock_that_runs_off_shows_nothing_twice(world, late):
+    """The server times the same words tens of seconds away. New words still find their place by the server's clock."""
+    heard = texts(12)
+    said = phone(*heard, at=120)
+    cid = await world.publish([line for i, line in enumerate(said) if i != 6])
+    before = deepcopy(world.lines(cid))
+    world.record(server(said, 7, shift=late))
+    assert await world.go() == 'committed'
+    assert sorted(world.words()) == sorted(' '.join(heard).split())
+    assert [line for line in world.lines(world.cards()[0]['id']) if line['id'].startswith('phone')] == before
+
+
+@pytest.mark.asyncio
 async def test_the_kill_switch_restores_the_old_behaviour(world, monkeypatch):
     said = phone(*texts())
     await world.publish(said)
@@ -200,6 +215,17 @@ async def test_the_kill_switch_restores_the_old_behaviour(world, monkeypatch):
     world.record(server(said, 7))
     assert await world.go() == 'committed'
     assert len(world.words()) == 2 * 72
+
+
+@pytest.mark.asyncio
+async def test_a_pass_logs_one_line_of_counts_for_a_card(world, caplog):
+    said = phone(*texts())
+    await world.publish(said)
+    caplog.set_level('INFO')
+    world.record(server(said, 7))
+    assert await world.go() == 'committed'
+    logged = [r.getMessage() for r in caplog.records if 'v3_replaced_text_once' in r.getMessage()]
+    assert logged == [f'event=v3_replaced_text_once hidden={len(server(said, 7))} trimmed=0']
 
 
 @pytest.mark.asyncio
@@ -212,6 +238,72 @@ async def test_new_speech_in_the_replaced_text_is_added(world, size):
     world.record(server(said, size))
     assert await world.go() == 'committed'
     assert (world.card(), world.words()) == (cid, ' '.join(heard).split())
+
+
+DIFFERENT = {
+    # Two people talk at once, and each recogniser wrote another one of them.
+    'at once': (
+        'the dog is outside and wants to come in now',
+        5.0,
+        'I already signed the contract with the other landlord',
+        5.0,
+    ),
+    'minutes apart': ('can you pass me the salt', 10.0, 'the doctor called about your results', 200.0),
+    'misheard': (
+        'yo no say don the esta la jave del coach',
+        5.0,
+        'tengo que llevar a mi madre al hospital temprano',
+        5.0,
+    ),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('shown, at, heard, later', DIFFERENT.values(), ids=DIFFERENT)
+async def test_a_different_sentence_between_two_repeated_ones_is_added(world, shown, at, heard, later):
+    before, after = (
+        'so what do you think about the new apartment downtown',
+        'well we could go and see it again on saturday',
+    )
+    end = later + 40
+    await world.publish(
+        [segment('p0', 0, 4, before), segment('p1', at, at + 3.6, shown), segment('p2', end, end + 4, after)]
+    )
+    new = [
+        segment('s0', 0, 3.6, before),
+        segment('s1', later, later + 3.6, heard),
+        segment('s2', end, end + 3.6, after),
+    ]
+    for _ in range(3):
+        world.record(new)
+        await world.go()
+        assert sorted(world.words()) == sorted(' '.join([before, shown, heard, after]).split())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('how', ['deleted', 'discarded', 'merged', 'private'])
+@pytest.mark.parametrize('raw', ['bytes', 'text'])
+async def test_a_recording_that_arrives_undecoded_stops_nothing(world, how, raw):
+    """The loader returns such a recording as it is stored. The card's other recording still gets its new text."""
+    heard, watch = texts(3), texts(3, seed=2)
+    a, b = phone(*heard), phone(*watch, name='watch', at=4.9)
+    world.record(a)
+    world.record(b, rid='b')
+    assert await world.go() == 'committed'
+    blob = zlib.compress(json.dumps(b).encode())
+    fields = {
+        'deleted': {'deleted': True},
+        'discarded': {'discarded': True},
+        'merged': {'sync_merged_into': 'another'},
+        'private': {'data_protection_level': 'private'},
+    }[how]
+    world.strict.rows[path('b')].update(
+        transcript_segments=blob if raw == 'bytes' else blob.hex(), transcript_segments_compressed=True, **fields
+    )
+    world.record(server([*a, *phone('some new words', at=31.0, name='late')], 7))
+    assert await world.go() == 'committed'
+    shown = world.words()
+    assert [shown.count(word) for word in ' '.join([*heard, 'some new words']).split()] == [1] * 39
 
 
 @pytest.mark.asyncio
@@ -390,14 +482,116 @@ def test_only_the_new_words_of_a_line_are_added():
 
 def test_two_recognisers_that_disagree_on_a_word_show_the_stored_one():
     said = speech(14)
-    other = [*said[:6], 'whatever', *said[7:]]
+    other = [*said[:6], said[6][:-1] + 'x', *said[7:]]
     assert told([segment('old', 0, 5.6, ' '.join(said))], [segment('new', 0, 5.6, ' '.join(other))]) == {'new': None}
 
 
-def test_one_or_two_words_left_of_a_repeated_line_are_not_added():
+SMALL_FACTS = {
+    'amount': (
+        'the total for the repair comes to about',
+        'the total for the repair comes to about 450 dollars',
+        '450 dollars',
+    ),
+    'time': ('call the doctor', 'call the doctor at three', 'at three'),
+    'negation': ('sign the contract', "don't sign the contract", "don't"),
+    'middle': ('we can meet on friday if you want to come', 'we can not meet on friday if you want to come', 'not'),
+    'chinese': (
+        '\u8fd9\u4e2a\u836f\u4e00\u5929\u53ef\u4ee5\u5403',
+        '\u8fd9\u4e2a\u836f\u4e00\u5929\u53ef\u4ee5\u5403\u4e09\u6b21',
+        '\u4e09\u6b21',
+    ),
+    'japanese': (
+        '\u85ac\u3092\u98f2\u3093\u3067\u306f',
+        '\u85ac\u3092\u98f2\u3093\u3067\u306f\u3060\u3081',
+        '\u3060\u3081',
+    ),
+}
+
+
+@pytest.mark.parametrize('card, heard, missed', SMALL_FACTS.values(), ids=SMALL_FACTS)
+def test_one_or_two_words_the_card_does_not_show_are_added(card, heard, missed):
+    """Two small words can turn a sentence around. Only its other words are repeats."""
+    before, after = ' '.join(speech(10)), ' '.join(speech(10, seed=2))
+    old = [segment('old0', 0, 4, before), segment('old1', 5, 9, card), segment('old2', 10, 14, after)]
+    new = [segment('new0', 0, 4, before), segment('new1', 5, 9.5, heard), segment('new2', 10, 14, after)]
+    assert told(old, new) == {'new0': None, 'new1': missed, 'new2': None}
+    assert told(old[1:2], new[1:2]) == {'new1': missed}  # also with nothing around it
+
+
+@pytest.mark.parametrize(
+    'stored, heard, added',
+    [
+        ('what ever', 'whatever', None),
+        ('the big con venience store on the corner', 'the big convenience store on the corner', None),
+        ('yes please', 'no thanks', 'no thanks'),  # two people answered at once
+        ('fifty', '15', '15'),
+    ],
+)
+def test_another_wording_of_the_same_speech_is_not_added(stored, heard, added):
+    """Two recognisers often write the same sounds differently. Words that sound different are different words."""
     said = speech(12)
-    card = [segment('old', 0, 4.8, ' '.join(said))]
-    assert told(card, [segment('new', 0, 5.6, ' '.join([*said, 'you', 'know']))]) == {'new': None}
+    card = [segment('old', 0, 5.2, ' '.join([*said[:6], stored, *said[6:]]))]
+    assert told(card, [segment('new', 0, 5.2, ' '.join([*said[:6], heard, *said[6:]]))]) == {'new': added}
+
+
+@pytest.mark.parametrize(
+    'stored, heard, added', [('whatefer', 'whatever not', 'not'), ('there car', 'their car now', 'now')]
+)
+def test_a_missed_word_beside_a_misheard_one_is_added(stored, heard, added):
+    said = speech(12)
+    card = [segment('old', 0, 5.2, ' '.join([*said[:6], stored, *said[6:]]))]
+    assert told(card, [segment('new', 0, 6, ' '.join([*said[:6], heard, *said[6:]]))]) == {'new': added}
+
+
+def test_other_words_of_another_moment_do_not_answer_for_a_new_one():
+    """A long silence between the same two sentences: what the card shows at its start says nothing about its end."""
+    before, after = ' '.join(speech(10)), ' '.join(speech(10, seed=2))
+    old = [segment('old0', 0, 4, before), segment('old1', 5, 5.4, 'yep'), segment('old2', 100, 104, after)]
+    new = [segment('new0', 0, 4, before), segment('new1', 95, 95.4, 'yes'), segment('new2', 100, 104, after)]
+    assert told(old, new) == {'new0': None, 'new1': 'yes', 'new2': None}
+
+
+def test_another_wording_answers_once():
+    """The stored "yes" stands for the new "yes" after the sentence, so nothing is left for the "yep" before it."""
+    before, after = ' '.join(speech(6)), ' '.join(speech(6, seed=2))
+    old = [segment('old0', 0, 2.4, before), segment('old1', 3, 3.3, 'yes'), segment('old2', 3.5, 5, after)]
+    new = [segment('new0', 0, 2.4, before), segment('new1', 3, 3.3, 'yep'), segment('new2', 3.5, 5, after)]
+    new.append(segment('new3', 5.1, 5.4, 'yes'))
+    assert told(old, new) == {'new0': None, 'new1': 'yep', 'new2': None, 'new3': None}
+
+
+def test_another_wording_is_found_when_the_clock_runs_a_little_off():
+    """Too few words to correct the clock by: the words around it still tell where it was said."""
+    old = [segment('old', 0, 2.8, 'we can all sea the old house')]
+    assert told(old, [segment('new', 8, 10.8, 'we can all see the old house')]) == {'new': None}
+
+
+def test_a_disagreement_in_the_middle_of_a_longer_line_does_not_end_the_repeat():
+    said, other = speech(8), speech(20, seed=2)
+    card = [segment('old', 4, 7.6, ' '.join([*said[:4], 'convenience', *said[4:]]))]
+    line = [*other[:10], *said[:4], 'convenient', *said[4:], *other[10:]]
+    (added,) = told(card, [segment('new', 0, 11.6, ' '.join(line))]).values()
+    assert added.replace('…', ' ').split() == other
+
+
+def test_lines_in_another_order_are_still_repeats():
+    """Where people talk over each other the two texts can order the lines differently."""
+    one, two = ' '.join(speech(8)), ' '.join(speech(8, seed=2))
+    card = [segment('old0', 0, 3.2, one), segment('old1', 2, 5.2, two)]
+    assert told(card, [segment('new0', 1, 4.2, two), segment('new1', 2, 5.2, one)]) == {'new0': None, 'new1': None}
+
+
+def test_a_sentence_repeated_at_once_is_new_the_second_time():
+    said = ' '.join(speech(8))
+    new = [segment('new0', 0, 3.2, said), segment('new1', 4, 7.2, said)]
+    assert told([segment('old', 0, 3.2, said)], new) == {'new0': None, 'new1': said}
+
+
+def test_a_few_words_shared_by_different_sentences_stay():
+    heard = 'my brother said we went there every single summer'
+    assert told([segment('old', 0, 2.4, 'then we went there by bus')], [segment('new', 1, 4.6, heard)]) == {
+        'new': heard
+    }
 
 
 def test_a_short_line_between_two_repeated_ones_is_kept():

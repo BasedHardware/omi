@@ -63,14 +63,21 @@ def covering_index(covers: Iterable[tuple[float, list[str], float]]) -> dict[Phr
     """``ANCHOR_WORDS``-word phrases of the covering lines -> sorted instants of their first word.
 
     ``covers`` are ``(origin, tokens, step)``: a line's start (epoch seconds), its words and the seconds per word."""
+    return stream_index(
+        (tokens, [origin + step * (i + 0.5) for i in range(len(tokens))]) for origin, tokens, step in covers
+    )
+
+
+def stream_index(streams: Iterable[tuple[list[str], list[float]]]) -> dict[Phrase, list[float]]:
+    """``covering_index`` of runs of consecutive lines, as ``(tokens, instants)``: a phrase can cross a line break."""
     found: dict[Phrase, list[float]] = {}
-    for origin, tokens, step in covers:
+    for tokens, instants in streams:
         weights = [_token_weight(token) for token in tokens]
         for i in range(len(tokens)):
             stop = _anchor_end(weights, i)
             if stop is None:
                 break
-            found.setdefault(tuple(tokens[i:stop]), []).append(origin + step * (i + 0.5))
+            found.setdefault(tuple(tokens[i:stop]), []).append(instants[i])
     for instants in found.values():
         instants.sort()
     return found

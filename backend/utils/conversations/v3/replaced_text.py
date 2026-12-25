@@ -7,28 +7,33 @@ card showed every word twice: in the phone's line and in the server's. A server 
 even became a small card of its own, also when the card was deleted.
 
 ``repeats`` compares the recording's lines with the replaced ones: the card's stored lines that no loaded recording
-holds any more. The words of both are aligned in order, at most ``sync_repeats.WINDOW`` apart in recorded time, and
-each stored word answers for one new word, so a sentence said twice stays twice. A new line loses:
+holds any more. The words of both are aligned in order, at most ``sync_repeats.WINDOW`` apart in recorded time. A phone
+clock can run tens of seconds off, so ``sync_offset`` corrects that first where enough phrases agree. Each stored word
+answers for one new word, so a sentence said twice stays twice. A new line loses:
 
-- a run of at least ``sync_repeats.MIN_REPEAT_WORDS`` aligned words, or a shorter one that is nearly the whole line;
-- a few other words between two such runs, where the card has about as many of its own: two recognisers heard the
-  same speech differently, and the stored wording stays;
-- what is left between them when it is under ``sync_repeats.MIN_KEPT_WORDS`` words.
+- a run of at least ``sync_repeats.MIN_REPEAT_WORDS`` aligned words, or a shorter one that is nearly the whole line
+  (one or two other words inside it do not end the run);
+- other words next to such a run that sound like what the card has at that moment (``_alike``): two recognisers heard
+  the same speech differently, and the stored wording stays.
 
-Every other word is new speech and is added. Stored lines are never changed or removed. A line its owner corrected is
-compared by the words it was heard with (``original_text``) and keeps the correction. The answer depends only on the
-stored card and its recordings, so the next pass decides the same.
+Every other word is new speech and is added, even a single one: "call the doctor" on the card and "call the doctor at
+three" in the new text add "at three". So is a sentence that only shares its place with another one.
+
+Stored lines are never changed or removed. A line its owner corrected is compared by the words it was heard with
+(``original_text``) and keeps the correction. The answer depends only on the stored card and its recordings, so the
+next pass decides the same.
 """
 
 import logging
-from collections import Counter
+from bisect import bisect_left, bisect_right
 from collections.abc import Iterable, Mapping
 from datetime import datetime, timedelta
+from difflib import SequenceMatcher
 from typing import Any, NamedTuple
 
 from config.refactor_modes import default_on
-from utils.conversations.final_pass_split import MAX_CHAIN, split_segment_id, unsplit_lines
-from utils.conversations.v3 import sync_repeats
+from utils.conversations.final_pass_split import expand_split, unsplit_lines
+from utils.conversations.v3 import sync_offset, sync_repeats
 from utils.conversations.v3.sync_repeats import (
     _MIN_KEPT_WEIGHT,  # pyright: ignore[reportPrivateUsage] -- one definition of a repeat
     _MIN_REPEAT_WEIGHT,  # pyright: ignore[reportPrivateUsage]
@@ -42,7 +47,11 @@ REPLACED_TEXT_ONCE_ENV = 'CONVERSATIONS_V3_REPLACED_TEXT_ONCE'
 # The order of the lines can differ where people talk over each other. Each round aligns what the last one left.
 _ROUNDS = 3
 _PHRASE = 3  # words; shorter runs say nothing, except a short line that repeats this close to where it was said
-_NEAR = 3.0  # seconds
+_NEAR = 3.0  # seconds; also how far apart two wordings of one moment can be
+# Share of the same letters in order. Two wordings of one speech measured 0.6 to 1 on 14 of 17 samples ("fifty" and
+# "15" have none); 99 of 100 pairs of different speech stayed under 0.5 from three words on, 0.6 for one word.
+_SAME_LETTERS = 0.6
+_LONGEST_WORDING = 40  # words
 
 _Span = tuple[datetime, datetime, str]
 Repeats = dict[tuple[str, str], list[bool]]  # (recording, line id) -> per word of the line, whether it is new
@@ -86,19 +95,21 @@ def _align(new: list[_Word], old: list[_Word], shown: set[int], used: set[int]) 
     Two words pair when they are the same, at most ``WINDOW`` apart. A pair that continues the one before it counts
     more, and of equal alignments the one closest in time wins."""
     window = sync_repeats.WINDOW.total_seconds()
-    places: dict[str, list[int]] = {}
+    places: dict[str, list[tuple[float, int]]] = {}
     for j, word in enumerate(old):
         if j not in used:
-            places.setdefault(word.token, []).append(j)
+            places.setdefault(word.token, []).append((word.at, j))
+    for instants in places.values():
+        instants.sort()
     best = [(0.0, -1)] * (len(old) + 1)  # Fenwick tree over the stored words: the best pair that ends before one
     pairs: list[tuple[int, int, int]] = []  # new word, stored word, the pair before
     ended: dict[tuple[int, int], tuple[float, int]] = {}
     for i, word in enumerate(new):
         found = []
-        for j in places.get(word.token, ()) if i not in shown else ():
-            apart = abs(old[j].at - word.at) / window
-            if apart > 1:
-                continue
+        near = places.get(word.token, []) if i not in shown else []
+        begin, stop = bisect_left(near, (word.at - window, -1)), bisect_right(near, (word.at + window, len(old)))
+        for at, j in near[begin:stop]:
+            apart = abs(at - word.at) / window
             score, k = (0.0, -1), j
             while k > 0:
                 score = max(score, best[k])
@@ -121,9 +132,27 @@ def _align(new: list[_Word], old: list[_Word], shown: set[int], used: set[int]) 
     return result[::-1]
 
 
+def _alike(words: list[_Word], stored: list[_Word]) -> list[bool]:
+    """Per word whether ``stored`` can be another wording of it: two recognisers often write the same sounds
+    differently. None is when most letters differ; else a word is that has more than half of its letters there."""
+    if not stored or max(len(words), len(stored)) > _LONGEST_WORDING:
+        return [False] * len(words)
+    left, right = (''.join(word.token for word in side) for side in (words, stored))
+    blocks = SequenceMatcher(None, left, right, autojunk=False).get_matching_blocks()
+    same = {at for block in blocks for at in range(block.a, block.a + block.size)}
+    if 2 * len(same) < _SAME_LETTERS * (len(left) + len(right)):
+        return [False] * len(words)
+    result, begin = [], 0
+    for word in words:
+        end = begin + len(word.token)
+        result.append(2 * len(same.intersection(range(begin, end))) > end - begin)
+        begin = end
+    return result
+
+
 def _runs(new: list[_Word], old: list[_Word], pairs: list[tuple[int, int]], sizes: Mapping[int, int]) -> list[_Run]:
-    """Pairs that continue one another: a phrase, or all of a shorter line. Runs with only a few other words between
-    them, about as many on both sides, are one run; a short line the card has no words for is not."""
+    """Pairs that continue one another: a phrase, or all of a shorter line. One or two other words between them do not
+    end a run, nor does another wording of the same speech."""
     runs: list[_Run] = []
     for i, j in pairs:
         if runs and (runs[-1].new[1], runs[-1].old[1]) == (i - 1, j - 1):
@@ -139,12 +168,8 @@ def _runs(new: list[_Word], old: list[_Word], pairs: list[tuple[int, int]], size
         if joined:
             before = joined[-1]
             words, stored = new[before.new[1] + 1 : first], old[before.old[1] + 1 : left]
-            in_lines = Counter(word.line for word in words)
-            whole_lines = sum(count for line, count in in_lines.items() if count == sizes[line])
-            if (
-                max(len(words), len(stored)) <= min(before.size, run.size)
-                and _weight(words) - _weight(stored) < _MIN_KEPT_WEIGHT
-                and whole_lines <= len(stored)
+            if max(len(words), len(stored)) <= min(before.size, run.size) and (
+                _weight(words) < _MIN_KEPT_WEIGHT or any(_alike(words, stored))
             ):
                 joined[-1] = _Run((before.new[0], last), (before.old[0], right), before.size + run.size)
                 continue
@@ -152,53 +177,68 @@ def _runs(new: list[_Word], old: list[_Word], pairs: list[tuple[int, int]], size
     return joined
 
 
-def _shown(new: list[_Word], old: list[_Word]) -> set[int]:
-    """The new words the stored ones already show."""
-    shown: set[int] = set()
-    used: set[int] = set()
+def _shown(new: list[_Word], old: list[_Word]) -> dict[int, int]:
+    """The new words the card already shows, each with the stored word that shows it."""
+    shown: dict[int, int] = {}
     lines: dict[int, list[_Word]] = {}
     for word in new:
         lines.setdefault(word.line, []).append(word)
     sizes = {line: len(words) for line, words in lines.items()}
     for _ in range(_ROUNDS):
         before = len(shown)
-        for run in _runs(new, old, _align(new, old, shown, used), sizes):
+        pairs = _align(new, old, set(shown), set(shown.values()))
+        for run in _runs(new, old, pairs, sizes):
             first, last = run.new
             words, line = new[first : last + 1], lines[new[first].line]
             nearly_whole = new[last].line == new[first].line and (
                 2 * len(words) >= len(line) and _weight(line) - _weight(words) < _MIN_KEPT_WEIGHT
             )
             if _weight(words) >= _MIN_REPEAT_WEIGHT or nearly_whole:
-                shown.update(range(first, last + 1))
-                used.update(range(run.old[0], run.old[1] + 1))
+                shown.update((i, j) for i, j in pairs if first <= i <= last)
         if len(shown) == before:
             break
     return shown
 
 
-def _new_words(new: list[_Word], shown: set[int]) -> list[bool]:
-    """Per new word whether it is added: a run of new words that is long enough, across line breaks too. (A line
-    without a shown word is not trimmed at all, however short.)"""
-    kept = [False] * len(new)
+def _new_words(new: list[_Word], old: list[_Word], shown: Mapping[int, int]) -> list[bool]:
+    """Per new word whether it is added: every word without a stored one, except where the card has another wording
+    of the same speech."""
+    kept = [i not in shown for i in range(len(new))]
+    if not shown:
+        return kept
+    answered = set(shown.values())
     begin = 0
-    for i in range(len(new) + 1):
-        if i < len(new) and i not in shown:
+    for stop in [*sorted(shown), len(new)]:
+        words, begin, first = new[begin:stop], stop + 1, begin
+        if not words or len(words) > _LONGEST_WORDING:
             continue
-        if _weight(new[begin:i]) >= _MIN_KEPT_WEIGHT:
-            kept[begin:i] = [True] * (i - begin)
-        begin = i + 1
+        before, after = shown.get(first - 1), shown.get(stop)
+        drift = new[first - 1].at - old[before].at if before is not None else new[stop].at - old[after or 0].at
+        left, right = words[0].at - drift - _NEAR, words[-1].at - drift + _NEAR
+        own = [
+            old[j]
+            for j in range(0 if before is None else before + 1, len(old) if after is None else after)
+            if j not in answered and left <= old[j].at <= right
+        ]
+        kept[first:stop] = [not alike for alike in _alike(words, own)]
     return kept
+
+
+def _segments(row: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """The row's lines. A recording that was merged, discarded, deleted or could not be read arrives undecoded."""
+    lines = row.get('transcript_segments')
+    return [line for line in lines if isinstance(line, dict)] if isinstance(lines, list) else []
 
 
 def _replaced(card: Mapping[str, Any], held: set[Any]) -> list[_Span]:
     """The card's stored lines that no loaded recording holds any more (``held``: the ids they hold)."""
-    stored = card.get('transcript_segments') or []
-    if all(s.get('id') in held or not s.get('id') for s in stored):
+    stored = {s['id']: s for s in _segments(card) if s.get('id')}
+    if stored.keys() <= held:
         return []
     # The later pieces of a line the final pass split have ids of their own.
-    pieces = {split_segment_id(s['id'], k) for s in stored if s.get('id') in held for k in range(1, MAX_CHAIN)}
-    gone = [s for s in stored if s.get('id') and s['id'] not in held | pieces]
-    return sorted((_span(s, card['started_at']) for s in gone), key=lambda span: span[:2])
+    pieces = {piece['id'] for sid in stored if sid in held for piece in expand_split(sid, stored)}
+    gone = [line for sid, line in stored.items() if sid not in held and sid not in pieces]
+    return sorted((_span(line, card['started_at']) for line in gone), key=lambda span: span[:2])
 
 
 def _span(segment: Mapping[str, Any], origin: datetime) -> _Span:
@@ -210,22 +250,49 @@ def _span(segment: Mapping[str, Any], origin: datetime) -> _Span:
 
 def repeats(cards: Iterable[Mapping[str, Any]], recordings: Mapping[str, Any]) -> dict[str, Repeats]:
     """Card id -> which words of its recordings' new lines the finished card does not show yet. Only cards whose
-    text was replaced, and only lines they show at least in part."""
+    text was replaced, and only lines that lose a word."""
     if not enabled():
         return {}
-    held = {s.get('id') for r in recordings.values() for s in r.get('transcript_segments') or ()}
+    held = {s.get('id') for recording in recordings.values() for s in _segments(recording)}
     found = {}
     for card in cards:
         replaced = _replaced(card, held)
         if replaced and (words := _compare(card, replaced, recordings)):
-            hidden = sum(not any(kept) for kept in words.values())
-            logger.info('event=v3_replaced_text_once hidden=%d trimmed=%d', hidden, len(words) - hidden)
             found[card['id']] = words
     return found
 
 
+def report(words: Repeats) -> None:
+    """One line per card a pass writes, with counts only."""
+    if words:
+        hidden = sum(not any(kept) for kept in words.values())
+        logger.info('event=v3_replaced_text_once hidden=%d trimmed=%d', hidden, len(words) - hidden)
+
+
+def _on_the_cards_clock(lines: list[tuple[str, _Span]], replaced: list[_Span]) -> list[tuple[str, _Span]]:
+    """``lines`` at the times the card's own text has for the same phrases, where enough of them agree."""
+
+    def streams(spans: Iterable[_Span]) -> list[tuple[list[str], list[float]]]:
+        """Speech without a pause. A phrase across one would start at another time in the two texts."""
+        found: list[tuple[list[str], list[float]]] = []
+        for word in _words(sorted(spans, key=lambda span: span[:2])):
+            if not found or word.at - found[-1][1][-1] > _NEAR:
+                found.append(([], []))
+            found[-1][0].append(word.token)
+            found[-1][1].append(word.at)
+        return found
+
+    index = sync_offset.stream_index(streams(replaced))
+    offset = sync_offset.shift(sync_offset.agreeing(sync_offset.anchors(streams(span for _, span in lines), index)))
+    moved = []
+    for sid, (start, end, text) in lines:
+        late = timedelta(seconds=offset(start.timestamp()))
+        moved.append((sid, (start + late, end + late, text)))
+    return moved
+
+
 def _compare(card: Mapping[str, Any], replaced: list[_Span], recordings: Mapping[str, Any]) -> Repeats:
-    stored = card['transcript_segments']
+    stored = _segments(card)
     on_card = {s.get('id'): _span(s, card['started_at'])[2].strip() for s in [*stored, *unsplit_lines(stored)]}
     slack = sync_repeats.WINDOW
     result: Repeats = {}
@@ -245,17 +312,17 @@ def _compare(card: Mapping[str, Any], replaced: list[_Span], recordings: Mapping
 
         lines = [
             (s['id'], span)
-            for s in recording.get('transcript_segments') or ()
+            for s in _segments(recording)
             # A line the card holds in full needs no answer and takes none. One it holds in part is compared again.
-            if s.get('id') and on_card.get(s['id']) != (span := _span(s, origin))[2].strip() and near(span)
+            if s.get('id') and on_card.get(s['id']) != (span := _span(s, origin))[2].strip()
         ]
-        lines.sort(key=lambda line: line[1][:2])
+        lines = _on_the_cards_clock(lines, replaced)
+        lines = sorted((line for line in lines if near(line[1])), key=lambda line: line[1][:2])
         new, old = _words([span for _, span in lines]), _words([span for span in replaced if near(span)])
-        shown = _shown(new, old) if new and old else set()
-        kept = _new_words(new, shown)
+        kept = _new_words(new, old, _shown(new, old) if new and old else {})
         begin = 0
         for sid, count in ((sid, len(_tokens(span[2]))) for sid, span in lines):
-            if not shown.isdisjoint(range(begin, begin + count)):
+            if not all(kept[begin : begin + count]):
                 result[rid, sid] = kept[begin : begin + count]
             begin += count
     return result

@@ -839,6 +839,7 @@ def build(
     if existing is not None and retained:
         # The server's text replaced words this card already shows: only its new words are added.
         repeated = replaced_text.repeats([existing], recordings).get(cid, {})
+        replaced_text.report(repeated)
         shown = [line for line in replaced_text.trim(shown, repeated) if not line.get(sync_repeats.HIDDEN)]
     segments = []
     for line in shown:
