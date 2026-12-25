@@ -16021,11 +16021,15 @@
     "@paywallTrialBrand": {
         "description": "Paywall header: plan name"
     },
+    "paywallPhoneCallsHeadline": "Record your phone calls with Omi",
+    "@paywallPhoneCallsHeadline": {
+        "description": "Headline of the trial paywall opened from the phone-call screens. Free accounts have no calls, so it never says 'keep recording'."
+    },
     "paywallTrialHeadline": "Here's how your free trial works.",
     "@paywallTrialHeadline": {
         "description": "Paywall headline"
     },
-    "paywallTrialSlideSummariesTitle": "Unlimited summaries, kept forever",
+    "paywallTrialSlideSummariesTitle": "Unlimited summaries, always open on Pro",
     "@paywallTrialSlideSummariesTitle": {
         "description": "Paywall carousel caption"
     },
@@ -19822,6 +19826,55 @@
     "homeLockedSubtitleNoPlans": "Kept safe · processing paused",
     "@homeLockedSubtitleNoPlans": {
         "description": "Read-only Home row in builds without billing. Recordings are kept safe and processing is paused. Separate the phrases with a middle dot. Do not suggest upgrading."
+    },
+    "homeOlderNotesTitle": "{count, plural, =1{1 older note} other{{count} older notes}}",
+    "@homeOlderNotesTitle": {
+        "description": "Title of the one Home row that stands for a day of notes older than the free plan shows. {count} is how many.",
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
+    },
+    "homeOlderNotesSubtitle": "Over 30 days old · not deleted",
+    "@homeOlderNotesSubtitle": {
+        "description": "Second line of that Home row. The notes are hidden, not deleted. Separate the phrases with a middle dot."
+    },
+    "olderNotesTitle": "Older than 30 days",
+    "@olderNotesTitle": {
+        "description": "Title of the dialog shown when a hidden older note is tapped."
+    },
+    "olderNotesPlan": "The free plan shows notes from the last 30 days. Pro shows the older ones again.",
+    "@olderNotesPlan": {
+        "description": "Dialog text about the plans, shown only where the app sells plans."
+    },
+    "freeHistoryNoticeTitle": "Older notes will need Pro",
+    "@freeHistoryNoticeTitle": {
+        "description": "Title of the notice a free account gets at least 7 days before its older notes are hidden."
+    },
+    "freeHistoryNoticeBody": "Starting {date}, the free plan shows notes from the last {days} days. Older notes are hidden, not deleted. Pro shows all of them again. You can export everything at any time in Settings, under {page}.",
+    "@freeHistoryNoticeBody": {
+        "description": "Notice text. date is a month and day; page is the Data & Privacy settings group.",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            },
+            "days": {
+                "type": "int"
+            },
+            "page": {
+                "type": "String"
+            }
+        }
+    },
+    "olderNotesSafe": "Nothing is deleted. You can export everything in Settings, under {page}.",
+    "@olderNotesSafe": {
+        "description": "Dialog text: the older notes still exist and can be exported. {page} is the name of the Data & Privacy settings page.",
+        "placeholders": {
+            "page": {
+                "type": "String"
+            }
+        }
     },
     "homeTakingLonger": "Taking longer than usual",
     "@homeTakingLonger": {

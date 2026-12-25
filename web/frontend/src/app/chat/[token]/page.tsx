@@ -26,7 +26,8 @@ export async function generateMetadata(
   try {
     const response = await fetch(
       sharedApiUrl(envConfig.API_URL, 'v2', 'messages', 'shared', params.token),
-      { next: { revalidate: 60 } },
+      // A stored copy would outlive the link.
+      { cache: 'no-store' },
     );
     if (response.ok) {
       const contentType = response.headers.get('content-type');

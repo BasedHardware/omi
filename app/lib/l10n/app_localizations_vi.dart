@@ -13270,10 +13270,13 @@ class AppLocalizationsVi extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Ghi âm cuộc gọi điện thoại của bạn với Omi';
+
+  @override
   String get paywallTrialHeadline => 'Đây là cách dùng thử miễn phí của bạn hoạt động.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Tóm tắt Unlimited, lưu trữ vĩnh viễn';
+  String get paywallTrialSlideSummariesTitle => 'Tóm tắt Unlimited, luôn mở với Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -16101,6 +16104,39 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get homeLockedSubtitleNoPlans => 'Được lưu an toàn · tạm dừng xử lý';
+
+  @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ghi chú cũ hơn',
+      one: '1 ghi chú cũ hơn',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Hơn 30 ngày · không bị xóa';
+
+  @override
+  String get olderNotesTitle => 'Cũ hơn 30 ngày';
+
+  @override
+  String get olderNotesPlan => 'Gói miễn phí hiển thị ghi chú trong 30 ngày qua. Pro hiển thị lại các ghi chú cũ hơn.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Ghi chú cũ hơn sẽ cần Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'Từ $date, gói miễn phí hiển thị ghi chú trong $days ngày qua. Ghi chú cũ hơn sẽ bị ẩn, không bị xóa. Pro hiển thị lại tất cả. Bạn có thể xuất mọi thứ bất cứ lúc nào trong Cài đặt, ở mục $page.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Không có gì bị xóa. Bạn có thể xuất mọi thứ trong Cài đặt, ở mục $page.';
+  }
 
   @override
   String get homeTakingLonger => 'Mất lâu hơn bình thường';

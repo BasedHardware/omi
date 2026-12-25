@@ -13282,10 +13282,13 @@ class AppLocalizationsSv extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Spela in dina telefonsamtal med Omi';
+
+  @override
   String get paywallTrialHeadline => 'Så fungerar din gratis provperiod.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Obegränsade sammanfattningar, sparade för alltid';
+  String get paywallTrialSlideSummariesTitle => 'Obegränsade sammanfattningar, alltid öppna med Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -16112,6 +16115,39 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get homeLockedSubtitleNoPlans => 'Säkert sparat · bearbetning pausad';
+
+  @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count äldre anteckningar',
+      one: '1 äldre anteckning',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Över 30 dagar gammal · inte raderad';
+
+  @override
+  String get olderNotesTitle => 'Äldre än 30 dagar';
+
+  @override
+  String get olderNotesPlan => 'Gratisplanen visar anteckningar från de senaste 30 dagarna. Pro visar de äldre igen.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Äldre anteckningar kommer att kräva Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'Från och med $date visar gratisplanen anteckningar från de senaste $days dagarna. Äldre anteckningar döljs, de raderas inte. Pro visar alla igen. Du kan när som helst exportera allt i Inställningar, under $page.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Inget är raderat. Du kan exportera allt i Inställningar, under $page.';
+  }
 
   @override
   String get homeTakingLonger => 'Tar längre tid än vanligt';
