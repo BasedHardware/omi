@@ -632,6 +632,28 @@ def clear_notion_refusals(uid: str) -> None:
     r.delete(f'notion_crm_refused:{uid}', f'notion_crm_skipped:{uid}')
 
 
+def store_notion_status(uid: str, works: bool) -> None:
+    """Record the connection's status where Omi keeps it for Google Calendar: users/{uid}/integrations.
+
+    Never fails a save: the next conversation writes the same status again.
+    """
+    try:
+        client = _get_firestore()
+        if client is None:
+            return
+        client.collection('users').document(uid).collection('integrations').document('notion_crm').set(
+            {
+                'connected': works,
+                'reauth_required': not works,
+                'reauth_reason': None if works else 'notion_refused',
+                'updated_at': datetime.now(timezone.utc),
+            },
+            merge=True,
+        )
+    except Exception as e:
+        _log('notion_status_error', type(e).__name__)
+
+
 # **********************************************************
 # ************ ZAPIER UTILS ************
 # **********************************************************

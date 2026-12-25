@@ -21,6 +21,7 @@ type Status struct {
 	AppKey                  string `json:"app_key"`
 	ReadSelectionConfigured *bool  `json:"read_selection_configured,omitempty"`
 	Available               *bool  `json:"available,omitempty"`
+	NeedsReconnect          *bool  `json:"needs_reconnect,omitempty"`
 }
 
 // Onboarding is the public Google Calendar onboarding state.

@@ -3552,6 +3552,7 @@ export interface IntegrationResponse {
   app_key: string;
   available?: boolean | null;
   connected: boolean;
+  needs_reconnect?: boolean | null;
   read_selection_configured?: boolean | null;
 }
 

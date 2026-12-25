@@ -74,13 +74,36 @@ class FakeNotion:
         return response
 
 
+class FakeFirestore:
+    """The one document the plugin writes its status to."""
+
+    def __init__(self):
+        self.path = []
+        self.docs = {}
+        self.fail = False
+
+    def collection(self, name):
+        self.path.append(name)
+        return self
+
+    document = collection
+
+    def set(self, data, merge):
+        path, self.path = "/".join(self.path), []
+        if self.fail:
+            raise RuntimeError("sample")
+        self.docs[path] = {**(self.docs.get(path, {}) if merge else {}), **data}
+
+
 class DeliveryTestCase(unittest.TestCase):
     def setUp(self):
         self.notion = FakeNotion()
         self.redis = fakeredis.FakeRedis()
+        self.firestore = FakeFirestore()
         for patcher in (
             mock.patch.dict(os.environ, {"PLUGIN_CREDENTIAL_STORE": "redis"}),
             mock.patch.object(db, "r", self.redis),
+            mock.patch.object(db, "_get_firestore", lambda: self.firestore),
             mock.patch.object(requests, "get", self.notion.get),
             mock.patch.object(requests, "post", self.notion.post),
             mock.patch("builtins.print"),
@@ -92,6 +115,13 @@ class DeliveryTestCase(unittest.TestCase):
         self.http = TestClient(app)
         db.store_notion_crm_api_key(UID, "key-1")
         db.store_notion_database_id(UID, "db-1")
+
+    def status(self):
+        """The words of the existing status: users/{uid}/integrations/notion_crm as Omi reads it."""
+        stored = self.firestore.docs.get(f"users/{UID}/integrations/notion_crm", {})
+        if stored.get("connected"):
+            return "Connected"
+        return "Needs attention" if stored.get("reauth_required") else "Not connected"
 
     def deliver(self, conversation="c1", title="Weekly sync"):
         started = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -185,11 +215,14 @@ class StopTests(DeliveryTestCase):
     def test_works_lost_stopped_reconnected_works(self):
         self.deliver("before")
         self.assertEqual(len(self.notion.pages), 1)
+        self.assertEqual(self.status(), "Connected")
 
         self.lose_database(["l1", "l2", "l3", "l4"])
         self.assertFalse(db.notion_saves_stopped(UID))
+        self.assertEqual(self.status(), "Connected")
         self.lose_database(["l5"])
         self.assertTrue(db.notion_saves_stopped(UID))
+        self.assertEqual(self.status(), "Needs attention")
 
         self.notion.calls.clear()
         for conversation in ("s1", "s2", "s2"):
@@ -201,8 +234,34 @@ class StopTests(DeliveryTestCase):
         self.reconnect()
         self.assertFalse(db.notion_saves_stopped(UID))
         self.assertFalse(self.redis.exists(f"notion_crm_skipped:{UID}"))
+        self.assertEqual(self.status(), "Connected")
         self.deliver("after")
         self.assertEqual(len(self.notion.pages), 2)
+
+    def test_a_reconnect_while_the_status_is_written_wins(self):
+        self.lose_database("abcd")
+        write = self.firestore.set
+
+        def reconnect_then_write(data, merge):
+            path = list(self.firestore.path)
+            self.firestore.set, self.firestore.path = write, []
+            self.notion.fail = {}
+            self.reconnect()
+            self.firestore.path = path
+            write(data, merge)
+
+        self.firestore.set = reconnect_then_write
+        self.deliver("e")
+        self.assertEqual(self.status(), "Connected")
+
+    def test_a_status_that_cannot_be_stored_does_not_change_the_answer(self):
+        self.firestore.fail = True
+        self.assertEqual(self.deliver("saved").status_code, 200)
+        self.lose_database("abcde")
+        self.assertEqual(self.status(), "Not connected")
+        self.firestore.fail = False
+        self.deliver("f")
+        self.assertEqual(self.status(), "Needs attention")
 
     def test_every_refusal_that_needs_the_person_counts(self):
         self.lose_database(["a", "b"], 401)

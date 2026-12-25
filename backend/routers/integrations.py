@@ -205,6 +205,9 @@ class IntegrationResponse(BaseModel):
         default=None, description="Google Calendar has an explicit saved read scope, even if its grant is disconnected"
     )
     available: Optional[bool] = Field(default=None, description="False when this integration cannot be connected yet")
+    needs_reconnect: Optional[bool] = Field(
+        default=None, description="True when the integration was connected and stopped working until it is reconnected"
+    )
 
 
 class IntegrationMutationResponse(BaseModel):
@@ -337,7 +340,8 @@ def get_integration(app_key: str, uid: str = Depends(auth.get_current_user_uid))
     if integration and integration.get('connected'):
         return IntegrationResponse(connected=True, app_key=app_key)
     else:
-        return IntegrationResponse(connected=False, app_key=app_key)
+        needs_reconnect = bool(integration and integration.get('reauth_required'))
+        return IntegrationResponse(connected=False, app_key=app_key, needs_reconnect=needs_reconnect or None)
 
 
 @router.put("/v1/integrations/{app_key}", tags=['integrations'], response_model=IntegrationMutationResponse)

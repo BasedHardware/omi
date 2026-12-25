@@ -62,12 +62,14 @@ class GeneratedIntegrationResponse {
   final String appKey;
   final bool? available;
   final bool connected;
+  final bool? needsReconnect;
   final bool? readSelectionConfigured;
 
   const GeneratedIntegrationResponse({
     required this.appKey,
     this.available,
     required this.connected,
+    this.needsReconnect,
     this.readSelectionConfigured,
   });
 
@@ -76,6 +78,7 @@ class GeneratedIntegrationResponse {
       appKey: _required(_readFieldValue<String>(_readField(json, const ["app_key"]), "app_key", _readString, requiredField: true, nullable: false), "app_key"),
       available: _readFieldValue<bool>(_readField(json, const ["available"]), "available", _readBool, requiredField: false, nullable: true),
       connected: _required(_readFieldValue<bool>(_readField(json, const ["connected"]), "connected", _readBool, requiredField: true, nullable: false), "connected"),
+      needsReconnect: _readFieldValue<bool>(_readField(json, const ["needs_reconnect"]), "needs_reconnect", _readBool, requiredField: false, nullable: true),
       readSelectionConfigured: _readFieldValue<bool>(_readField(json, const ["read_selection_configured"]), "read_selection_configured", _readBool, requiredField: false, nullable: true),
     );
   }
@@ -85,6 +88,7 @@ class GeneratedIntegrationResponse {
       'app_key': appKey,
       'available': available,
       'connected': connected,
+      'needs_reconnect': needsReconnect,
       'read_selection_configured': readSelectionConfigured,
     };
   }

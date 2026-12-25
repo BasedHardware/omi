@@ -15,7 +15,10 @@ import os
 os.environ.setdefault("ENCRYPTION_SECRET", "omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv")
 os.environ.setdefault("OPENAI_API_KEY", "sk-test")
 
+import pytest
+
 import routers.calendar_onboarding as co
+import routers.integrations as integrations
 
 # --- pure state helper ---
 
@@ -129,3 +132,21 @@ def test_reset_endpoint_clears_flags(monkeypatch):
     assert calls["uid"] == "u1"
     assert calls["key"] == "google_calendar"
     assert calls["data"] == {"onboarding_skipped": False, "reauth_required": False, "reauth_reason": None}
+
+
+@pytest.mark.parametrize(
+    'stored, expected',
+    [
+        (None, {'connected': False}),
+        ({'connected': False}, {'connected': False}),
+        (
+            {'connected': False, 'reauth_required': True, 'reauth_reason': 'notion_refused'},
+            {'connected': False, 'needs_reconnect': True},
+        ),
+        ({'connected': True, 'reauth_required': False}, {'connected': True}),
+    ],
+)
+def test_integration_status_says_when_a_connection_stopped_working(monkeypatch, stored, expected):
+    monkeypatch.setattr(integrations.users_db, 'get_integration', lambda uid, key: stored)
+    answer = integrations.get_integration('notion_crm', uid='uid')
+    assert answer.model_dump(exclude_none=True) == {'app_key': 'notion_crm', **expected}

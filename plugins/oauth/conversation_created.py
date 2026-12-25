@@ -129,7 +129,7 @@ async def callback_auth_notion_crm(request: Request, state: str, code: str):
     # Save
     store_notion_crm_api_key(uid, access_token)
     store_notion_database_id(uid, database_id)
-    clear_notion_refusals(uid)
+    _saves_work(uid)
     return templates.TemplateResponse("okpage.html", {"request": request, "uid": uid})
 
 
@@ -157,6 +157,7 @@ def notion_crm(request: Request, conversation: Conversation, uid: str):
     conversation_id = conversation.id or delivery_key or str(conversation.created_at)
     if notion_saves_stopped(uid):
         print('notion_crm outcome: skipped, in total', record_notion_skip(uid, conversation_id))
+        _saves_stopped(uid)
         return {}
 
     outcome = save_delivery(
@@ -172,12 +173,25 @@ def notion_crm(request: Request, conversation: Conversation, uid: str):
     if outcome == REFUSED:
         raise HTTPException(status_code=422, detail='Notion refused the request')
     if outcome == SAVED:
-        clear_notion_refusals(uid)
-    elif count_notion_refusal(uid, conversation_id) == NOTION_REFUSALS_BEFORE_STOP:
+        _saves_work(uid)
+    elif count_notion_refusal(uid, conversation_id) >= NOTION_REFUSALS_BEFORE_STOP:
         print('notion_crm outcome: stopped')
+        _saves_stopped(uid)
     # One person's lost database answers 200: any other status counts against the app for
     # everybody who uses it, and trying again cannot help.
     return {}
+
+
+def _saves_work(uid: str) -> None:
+    clear_notion_refusals(uid)
+    store_notion_status(uid, works=True)
+
+
+def _saves_stopped(uid: str) -> None:
+    store_notion_status(uid, works=False)
+    # The person can reconnect while this is being written, and then the new connection must win.
+    if not notion_saves_stopped(uid):
+        store_notion_status(uid, works=True)
 
 
 def save_delivery(uid: str, delivery_key: str | None, notion_api_key: str, database_id: str, conversation) -> str:

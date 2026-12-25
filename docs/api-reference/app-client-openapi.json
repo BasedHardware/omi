@@ -22565,6 +22565,18 @@
             "title": "Connected",
             "type": "boolean"
           },
+          "needs_reconnect": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "True when the integration was connected and stopped working until it is reconnected",
+            "title": "Needs Reconnect"
+          },
           "read_selection_configured": {
             "anyOf": [
               {

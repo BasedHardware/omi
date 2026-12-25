@@ -25,6 +25,7 @@ func (s *Store) status(ctx context.Context, call apix.Call, key string) (integra
 		var flags struct {
 			Connected     any `firestore:"connected"`
 			GrantedScopes any `firestore:"granted_scopes"`
+			Reauth        any `firestore:"reauth_required"`
 		}
 		if err := grant(tx, grantKey, &flags); err != nil {
 			return err
@@ -44,6 +45,10 @@ func (s *Store) status(ctx context.Context, call apix.Call, key string) (integra
 				return err
 			}
 			out.ReadSelectionConfigured = new(len(data.Selections) > 0)
+		default:
+			if !out.Connected && truth(flags.Reauth) {
+				out.NeedsReconnect = new(true)
+			}
 		}
 		return nil
 	})

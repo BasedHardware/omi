@@ -78,6 +78,43 @@
     "reads": 3
   },
   {
+    "id": "notion_needs_reconnect",
+    "method": "GET",
+    "path": "/v1/integrations/notion_crm",
+    "auth": "user",
+    "docs": {
+      "users/uid-test-integrations/integrations/notion_crm": {
+        "connected": false,
+        "reauth_required": true
+      }
+    },
+    "status": 200,
+    "response": {
+      "connected": false,
+      "app_key": "notion_crm",
+      "needs_reconnect": true
+    },
+    "reads": 3
+  },
+  {
+    "id": "notion_reconnected",
+    "method": "GET",
+    "path": "/v1/integrations/notion_crm",
+    "auth": "user",
+    "docs": {
+      "users/uid-test-integrations/integrations/notion_crm": {
+        "connected": true,
+        "reauth_required": false
+      }
+    },
+    "status": 200,
+    "response": {
+      "connected": true,
+      "app_key": "notion_crm"
+    },
+    "reads": 3
+  },
+  {
     "id": "invalid_integration_key",
     "method": "GET",
     "path": "/v1/integrations/__invalid__",
