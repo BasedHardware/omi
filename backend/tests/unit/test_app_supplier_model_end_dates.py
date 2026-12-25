@@ -28,6 +28,8 @@ MODEL_NAME = re.compile(
     r'''[a-z0-9._-]*)["'`]'''
 )
 
+PREFIXES = ('gpt-', 'whisper-', 'gemini-', 'claude-', 'text-embedding-', 'nova-', 'eleven_')  # keeps the scan fast
+
 OPENAI = 'https://developers.openai.com/api/docs/deprecations'
 GOOGLE = 'https://aistudio.google.com/docs/deprecations'
 # Left out: gemini-2.5-flash and gemini-2.5-pro. They ended on 2026-12-01, and
@@ -59,9 +61,13 @@ def _compiled_names() -> dict[str, set[str]]:
     names: dict[str, set[str]] = {}
     for root, suffixes in SOURCES.items():
         for path in (ROOT / root).rglob('*'):
-            if path.suffix not in suffixes or '.test.' in path.name:
+            # Translations are most of the bytes and name no model.
+            if path.suffix not in suffixes or '.test.' in path.name or 'l10n' in path.parts:
                 continue
-            for name in MODEL_NAME.findall(path.read_text(encoding='utf-8')):
+            text = path.read_text(encoding='utf-8')
+            if not any(prefix in text for prefix in PREFIXES):
+                continue
+            for name in MODEL_NAME.findall(text):
                 names.setdefault(name, set()).add(path.relative_to(ROOT).as_posix())
     return names
 
