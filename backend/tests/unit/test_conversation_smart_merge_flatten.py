@@ -1375,23 +1375,24 @@ def test_absorb_cap_checks_every_inherited_redirect_before_writing(world):
 
 
 @pytest.mark.parametrize(
-    'survivor_quiet, donor_quiet, saved_days_ago, quiet',
+    'survivor, donor_quiet, saved_days_ago, quiet',
     [
-        (False, True, 2, True),  # Words of a released file join an old conversation nobody touched since.
-        (False, True, 0, False),  # That one was just saved, so its own tasks may still be due.
-        (False, True, None, False),
-        (True, True, 0, True),
-        (True, False, 2, False),  # The joining words are ordinary.
-        (False, False, 2, None),
+        ({}, True, 2, True),  # Words of a released file join an old conversation nobody touched since.
+        ({}, True, 0, False),  # That one was just saved, so its own tasks may still be due.
+        ({}, True, None, False),
+        ({'sync_processing_hold': {'held': True}}, True, 2, False),  # Its own notes are still due.
+        ({'v3_quiet_repair': True}, True, 0, True),
+        ({'v3_quiet_repair': True}, False, 2, False),  # The joining words are ordinary.
+        ({}, False, 2, None),
     ],
 )
 def test_a_quiet_conversation_keeps_its_silence_through_a_merge(
-    world, monkeypatch, survivor_quiet, donor_quiet, saved_days_ago, quiet
+    world, monkeypatch, survivor, donor_quiet, saved_days_ago, quiet
 ):
     world.add('p', 0, 10)
     world.add('n', 15, 10)
-    for cid, marked in (('p', survivor_quiet), ('n', donor_quiet)):
-        world.raw(cid).update({'v3_quiet_repair': True} if marked else {})
+    world.raw('p').update(survivor)
+    world.raw('n').update({'v3_quiet_repair': True} if donor_quiet else {})
     saved = None if saved_days_ago is None else datetime.now(timezone.utc) - timedelta(days=saved_days_ago)
     real = StrictFirestoreDocument.get
 

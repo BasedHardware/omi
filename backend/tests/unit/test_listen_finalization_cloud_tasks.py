@@ -2832,9 +2832,12 @@ async def test_finalizer_emits_zero_derived_effects_when_claim_loses_after_persi
 
 
 @pytest.mark.anyio
-async def test_finalizer_runs_derived_effects_only_after_winning_claim(monkeypatch):
+@pytest.mark.parametrize('quiet, terminal', [(False, False), (True, True), (False, True)])
+async def test_finalizer_runs_derived_effects_only_after_winning_claim(monkeypatch, quiet, terminal):
     """#10468 r5: when the claim WINS, the deferred derived-effect runner fires
-    exactly once (after the claim, before integration fanout)."""
+    exactly once (after the claim, before integration fanout). A quiet conversation
+    hands back its memories only, and nothing goes to integrations. Any other
+    conversation without effects, such as a recovery's minimum, runs none."""
 
     async def inline_run_blocking(_executor, func, *args, **kwargs):
         return func(*args, **kwargs)
@@ -2853,6 +2856,10 @@ async def test_finalizer_runs_derived_effects_only_after_winning_claim(monkeypat
         effects_observer = kwargs.get('derived_effects_observer')
         if effects_observer:
             effects_observer(derived_runner)
+        if terminal:
+            kwargs['derived_effects_disposition_observer'](
+                persisted_finalizer.DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS
+            )
         return conv
 
     monkeypatch.setattr(persisted_finalizer, 'run_blocking', inline_run_blocking)
@@ -2863,6 +2870,7 @@ async def test_finalizer_runs_derived_effects_only_after_winning_claim(monkeypat
             'id': 'conversation-1',
             'status': ConversationStatus.processing.value,
             'discarded': False,
+            'v3_quiet_repair': quiet,
         },
     )
     monkeypatch.setattr(persisted_finalizer, 'deserialize_conversation', lambda value: conversation)
@@ -2886,8 +2894,8 @@ async def test_finalizer_runs_derived_effects_only_after_winning_claim(monkeypat
     )
 
     assert disposition == ConversationFinalizationDisposition.completed
-    derived_runner.assert_called_once()
-    integrations.assert_awaited_once()
+    assert derived_runner.call_count == (0 if terminal and not quiet else 1)
+    assert integrations.await_count == (0 if terminal else 1)
     complete.assert_called_once_with('job-1', 2, 3)
 
 
@@ -3001,7 +3009,7 @@ async def test_finalizer_completes_when_an_app_permanently_rejects_the_delivery(
         ('completed', False, False, False, False),
     ],
 )
-@pytest.mark.parametrize('terminal', [False, True])
+@pytest.mark.parametrize('terminal', [False, True, 'quiet'])
 @pytest.mark.parametrize('vector_case', ['success', 'embedding_error', 'stale', 'index_unavailable', 'minimum'])
 async def test_finalizer_summary_vector_requires_visible_structure_and_winning_claim(
     monkeypatch, claim_status, deleted, discarded, structured, emits, vector_case, caplog, terminal
@@ -3065,6 +3073,7 @@ async def test_finalizer_summary_vector_requires_visible_structure_and_winning_c
             'deleted': deleted,
             persisted_finalizer.TERMINAL_NO_DERIVED_EFFECTS_FIELD: terminal is True,
             'recording': terminal == 'recording',
+            'v3_quiet_repair': terminal == 'quiet',
         },
     )
     monkeypatch.setattr(persisted_finalizer, 'deserialize_conversation', deserialize)
@@ -3123,6 +3132,8 @@ async def test_finalizer_summary_vector_requires_visible_structure_and_winning_c
             persisted_finalizer.extract_memories.assert_called_once()
         else:
             persisted_finalizer.extract_memories.assert_not_called()
+        if terminal:
+            persisted_finalizer.trigger_external_integrations.assert_not_awaited()
         persisted_finalizer.record_finalized_meeting_receipt.assert_called_once()
 
 

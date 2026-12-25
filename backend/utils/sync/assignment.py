@@ -288,7 +288,7 @@ def assign_in_transaction(
     redrive_target = incoming.pop('_batch_redrive_target', False)
     record_span = incoming.pop('_batch_replace_live', None)
     held_accepted_at = incoming.pop('_batch_held_accepted_at', None)
-    held_file = incoming.pop('_batch_held_file', False)
+    kept_since = held_accepted_at if incoming.pop('_batch_held_file', False) else None
     # Reliability experiment end_open_conversation: the Ends around this unit's first speech (None when off).
     end_cuts = incoming.pop(END_CUTS_KEY, None)
     collection = user_ref.collection('conversations')
@@ -416,7 +416,7 @@ def assign_in_transaction(
             if current.get('recording'):
                 # v3: the landing time commits with the appended speech.
                 result[SPEECH_LANDED_FIELD] = now
-            quiet_server.mark_old_card(result, [current], written, held_accepted_at if held_file else None, now)
+            quiet_server.mark_old_card(result, incoming, [current], written, kept_since, now)
         invalidate(result)
         encoded = encode(result)
         estimated = _stored_document_bytes(collection.document(target_id), encoded, target, invalidate)
@@ -1188,7 +1188,7 @@ def assign_in_transaction(
                 # v3: the landing time commits with the speech it describes.
                 result[SPEECH_LANDED_FIELD] = now
                 quiet_server.stamp_released_words(result, records, held_accepted_at)
-            quiet_server.mark_old_card(result, records, written, held_accepted_at if held_file else None, now)
+            quiet_server.mark_old_card(result, incoming, records, written, kept_since, now)
         donor_updates = {cid: _donor_redirect_patch(raw, canonical) for cid, raw in matched.items() if cid != canonical}
         custody_donors = {
             row['id']: row

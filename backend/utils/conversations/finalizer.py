@@ -614,7 +614,7 @@ async def _finalize_admitted_conversation(
                     derived_effects_observer=derived_effects.append,
                     derived_effects_disposition_observer=lambda d: derived_disposition.__setitem__(0, d),
                 )
-        elif conversation_data.get(TERMINAL_NO_DERIVED_EFFECTS_FIELD) or conversation_data.get('recording'):
+        elif any(conversation_data.get(k) for k in (TERMINAL_NO_DERIVED_EFFECTS_FIELD, 'recording', 'v3_quiet_repair')):
             # The coordinator persisted a no-effects result (including budget waiting).
             # That write is durable; this request-scoped default is not. A
             # completed replay skips process_conversation, so restore the
@@ -821,7 +821,8 @@ async def _finalize_admitted_conversation(
                 outcome='degraded',
                 log=logger,
             )
-        if skip_derived_effects:
+        quiet_memories = conversation_data.get('v3_quiet_repair') and derived_effects  # All a quiet one left to run.
+        if skip_derived_effects and not quiet_memories:
             logger.info(
                 'persisted conversation finalization terminal with suppressed intelligence uid=%s conversation=%s',
                 uid,

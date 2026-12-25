@@ -3446,11 +3446,36 @@ def _process_conversation_steps(
         )
         return conversation
 
+    effect_kwargs = {}
+    if trigger in {
+        ProcessingTrigger.SYNC_UPDATE,
+        ProcessingTrigger.BACKLOG_CHOICE,
+        ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE,
+    }:
+        effect_kwargs['effect_source'] = ConversationEffectSource(
+            conversation.id, conversation.sync_content_revision, conversation.finalization_owner_epoch
+        )
+
+    def run_memory_extraction() -> None:
+        try:
+            # A durable background caller may let inline memory extraction try Flex first.
+            with memory_flex() if memory_flex is not None else nullcontext():
+                _extract_memories(uid, conversation, **effect_kwargs)
+        except ConversationEffectFenced as error:
+            raise SyncConversationPersistenceFenced(str(error)) from error
+
     if quiet and not (historical or content_excluded):
         with suppress(Exception):  # Search and chat find it, but the notes stand without it. The saver counts errors.
             save_structured_vector(uid, conversation)
+        # Extraction sends nothing. The v3 builder has a stage of its own for it.
+        if not v3_policy.flag(conversation, 'v3_derived'):
+            if not defer_derived_effects:
+                yield
+                run_memory_extraction()
+            elif derived_effects_observer is not None:
+                derived_effects_observer(run_memory_extraction)
     if quiet or historical or content_excluded:
-        # Summary-only: no extraction, reminder, app, goal, webhook, lazy effect or notification can escape this seam.
+        # Summary-only: no task, reminder, app, goal, webhook, lazy effect or notification can escape this seam.
         if derived_effects_disposition_observer is not None:
             derived_effects_disposition_observer(DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS)
         if historical_tier:
@@ -3486,15 +3511,6 @@ def _process_conversation_steps(
     # The finalizer defers effects until its ownership claim (#10468 r5). Explicit
     # app failures propagate after the bundle; automatic selection is fail-open.
     explicit_selection_failures: list[ExplicitAppSelectionFailedError] = []
-    effect_kwargs = {}
-    if trigger in {
-        ProcessingTrigger.SYNC_UPDATE,
-        ProcessingTrigger.BACKLOG_CHOICE,
-        ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE,
-    }:
-        effect_kwargs['effect_source'] = ConversationEffectSource(
-            conversation.id, conversation.sync_content_revision, conversation.finalization_owner_epoch
-        )
     # User reprocess preserves template results on failure.
 
     def derived_effects_steps() -> Steps[None]:
@@ -3635,12 +3651,7 @@ def _process_conversation_steps(
                 # fail-closed. Do not hide a retryable apply/store failure in an
                 # unobserved future while reporting finalization as successful.
                 yield
-                try:
-                    # A durable background caller may let inline memory extraction try Flex first.
-                    with memory_flex() if memory_flex is not None else nullcontext():
-                        _extract_memories(uid, conversation, **effect_kwargs)
-                except ConversationEffectFenced as error:
-                    raise SyncConversationPersistenceFenced(str(error)) from error
+                run_memory_extraction()
                 memories_ran = True
             if lazy_effects:
                 pass  # Coalesced memory, vector and task work is durably owned above.

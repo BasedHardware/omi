@@ -17,6 +17,7 @@ A conversation without a recording (an app without v3) has no builder. ``mark_ol
 from datetime import datetime, timedelta, timezone
 
 from config.conversations_v3 import SPEECH_LANDED_FIELD
+from database.finalization_tasks import PENDING_JOB
 from utils.conversations.v3 import policy
 
 QUIET_FIELD = 'v3_quiet_repair'
@@ -79,19 +80,22 @@ def stamp_released_words(result, stored, accepted_at):
     result[HELD_ACCEPTED_FIELD] = max([datetime.fromtimestamp(accepted_at, timezone.utc), *filter(None, earlier)])
 
 
-def mark_old_card(result, stored, written, accepted_at, now):
+def mark_old_card(result, incoming, stored, written, accepted_at, now):
     """Save a conversation without a recording quietly when a held file brought its new words over a day late.
 
-    ``accepted_at`` is set for a held file only. ``stored`` are the conversations it joined and ``written`` when each
-    was last saved: one that somebody or something touched within the day may still owe its own tasks and pushes, so it
-    stays an ordinary one. Later words of any other upload make a quiet one ordinary again.
+    ``accepted_at`` is set for a held file only. The bridge to a live conversation brings a stored conversation
+    instead, which may be a quiet one (``incoming``). ``stored`` are the conversations the words joined and ``written``
+    when each was last saved: one that still owes its notes, or that was touched within the day, stays an ordinary one.
+    Later words of any other upload make a quiet one ordinary again.
     """
     if result.get('recording') or result.get('v3_derived'):
         return  # ``mark`` decides for these.
-    joined = [written.get(row['id']) for row in stored if not row.get(QUIET_FIELD)]
-    if accepted_at and _day_old(
-        [datetime.fromtimestamp(accepted_at, timezone.utc), result['finished_at'], *joined], now
-    ):
+    joined = [row for row in stored if not row.get(QUIET_FIELD)]
+    times = [result.get('finished_at'), *(written.get(row['id']) for row in joined)]
+    if accepted_at:
+        times.append(datetime.fromtimestamp(accepted_at, timezone.utc))
+    late = accepted_at or incoming.get(QUIET_FIELD)
+    if late and not any(map(_owes_notes, joined)) and _day_old(times, now):
         result[QUIET_FIELD] = True
     elif result.get(QUIET_FIELD):
         result[QUIET_FIELD] = False
@@ -100,9 +104,17 @@ def mark_old_card(result, stored, written, accepted_at, now):
 def merge_old_cards(update, survivor, donor, written, now):
     """The same for two conversations that the server joins: ``survivor``, last saved at ``written``, takes ``donor``."""
     if donor.get(QUIET_FIELD):
-        update[QUIET_FIELD] = bool(survivor.get(QUIET_FIELD)) or _day_old([written], now)
+        update[QUIET_FIELD] = bool(survivor.get(QUIET_FIELD)) or (
+            not _owes_notes(survivor) and _day_old([written], now)
+        )
     elif survivor.get(QUIET_FIELD):
         update[QUIET_FIELD] = False
+
+
+def _owes_notes(row):
+    """Whether a conversation waits for its notes or tasks, however long ago it was saved."""
+    held = (row.get('sync_processing_hold') or {}).get('held')
+    return bool(row.get('processing_deferred') or held or row.get(PENDING_JOB))
 
 
 def _day_old(times, now):
