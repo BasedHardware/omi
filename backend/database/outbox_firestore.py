@@ -20,7 +20,6 @@ from __future__ import annotations
 from datetime import datetime
 import json
 import re
-import time
 import uuid
 from typing import TYPE_CHECKING, Any, Callable, Literal, Mapping
 
@@ -38,7 +37,6 @@ from config.summary_guarantee import FIRST_WEEK_FORCED_POLICY_FIELD, first_week_
 from database import record_notes_hold
 from database import users as users_db
 from models.finalization_owner import CUSTODY_FIELD, ENGINE_FIELD
-from config import held_backlog
 from utils.observability.fallback import record_fallback
 from utils.observability.queue_flow import record_queue_rows
 from utils.observability.queue_flow_transaction import stage_queue_rows
@@ -115,14 +113,7 @@ def _outbox():
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
-class _HeldClaim(Claim):
-    # The committed held-backlog charge (utils.enrichment.held_backlog.Grant). Only a privacy-fenced claim
-    # transaction that committed it can set this; the row's marker alone never authorizes a model call.
-    held_summary: Any = dataclasses.field(default=None, repr=False, compare=False)
-
-
-@dataclasses.dataclass(frozen=True, kw_only=True)
-class _VersionedClaim(_HeldClaim):
+class _VersionedClaim(Claim):
     write_version: tuple[DocumentReference, datetime] = dataclasses.field(repr=False, compare=False)
     held_source: DocumentSnapshot | None = dataclasses.field(default=None, repr=False, compare=False)
 
@@ -142,7 +133,6 @@ def _claim(
     row_id: str,
     write_version: tuple[DocumentReference, datetime] | None = None,
     held_source: DocumentSnapshot | None = None,
-    held_summary: Any = None,
 ) -> Claim:
     fields = (
         _PAYLOAD_FIELDS
@@ -167,11 +157,7 @@ def _claim(
         policy_id=row.get('policy_id'),
     )
     if write_version is not None:
-        return _VersionedClaim(
-            **vars(claim), write_version=write_version, held_source=held_source, held_summary=held_summary
-        )
-    if held_summary is not None:
-        return _HeldClaim(**vars(claim), held_summary=held_summary)
+        return _VersionedClaim(**vars(claim), write_version=write_version, held_source=held_source)
     return claim
 
 
@@ -454,12 +440,6 @@ class FirestoreEnrichmentOutbox:
                 new['record_notes_producers'] = producers
             elif old and old.get('dormant') and not outbox.ownership_parked(old):
                 new.pop('record_notes_producers', None)
-            # Only the initial projection can opt a new conversation into the pilot.
-            # A coalesced append or reopened obligation must not inherit that authority.
-            if old is None and payload.get(held_backlog.FIELD) is True:
-                new[held_backlog.FIELD] = True
-            else:
-                new.pop(held_backlog.FIELD, None)
             provenance = payload.get('record_notes_processing_hold') if record_notes_eager_enabled() else None
             if isinstance(provenance, dict):
                 # Carry provenance without treating a notes wake as new content.
@@ -539,7 +519,6 @@ class FirestoreEnrichmentOutbox:
         from config.demand_processing import enabled
 
         from utils.enrichment import age_gate
-        from utils.enrichment import held_backlog as held_credits
         from utils.enrichment import late_words
 
         outbox = _outbox()
@@ -558,7 +537,7 @@ class FirestoreEnrichmentOutbox:
             if blocked:
                 return Outcome.DISCARDED
         if demand_enabled:
-            if age_gate.park_if_expired(row_id, wake_token, now=now, client=self._bound_client, allow_pilot=False):
+            if age_gate.park_if_expired(row_id, wake_token, now=now, client=self._bound_client):
                 return Outcome.STALE
             if not admit(row_id, now=now, token=wake_token):
                 enrichment_route.demand_parked()
@@ -572,7 +551,6 @@ class FirestoreEnrichmentOutbox:
 
         held_source = None
         early = False
-        held_decision: list[held_credits.Grant | str | None] = [None]  # Final attempt's held-summary grant or denial.
         late_skip: list[str | None] = [None]  # Why the final attempt left an extra late-words run for the next day.
 
         def claim(
@@ -584,7 +562,7 @@ class FirestoreEnrichmentOutbox:
             nonlocal held_source, early
             held_source = None
             early = False
-            held_decision[0] = late_skip[0] = None
+            late_skip[0] = None
             expired_sources.clear()
             claim_owner.clear()
             stamps.clear()
@@ -592,19 +570,9 @@ class FirestoreEnrichmentOutbox:
                 return old, (Outcome.STALE, None)
             if old.get('lease_until', 0) > now or outbox.batch_notes_reserved(old):
                 return old, (Outcome.BUSY, None)
-            park = None
-            if not demand_enabled or old.get(held_backlog.FIELD) is True:
-                # Preflight can nominate a candidate. Only this transaction may
-                # exchange a historical park for a budgeted, privacy-fenced lease.
-                park = age_gate.expiration_patch(
-                    old, self._bound_client, now=now, load_created_at=load_created_at, allow_pilot=False
-                )
-                if park and (
-                    transaction is None
-                    or old.get(held_backlog.FIELD) is not True
-                    or age_gate.parked(old)
-                    or late_words.extra(old)
-                ):
+            if not demand_enabled:
+                park = age_gate.expiration_patch(old, self._bound_client, now=now, load_created_at=load_created_at)
+                if park:
                     return park, (Outcome.STALE, old)
             row = dict(old)
             outbox.stamp_claim_policy(row, cache, stamps)
@@ -660,13 +628,6 @@ class FirestoreEnrichmentOutbox:
                 held_source = source_snapshot
             if _batch_eager(row):
                 held_source = source_snapshot
-            if park:
-                charged_at = max(now, time.time())
-                decision = held_credits.reserve(row, self._client(), transaction, now=charged_at)
-                held_decision[0] = decision
-                if not isinstance(decision, held_credits.Grant):
-                    return park, (Outcome.STALE, park)
-                row[held_credits.CHARGES_FIELD] = held_credits.charge_record(decision, charged_at)
             row, late_skip[0] = late_words.admit(row, self._client(), transaction, now=now)
             if late_skip[0]:
                 return row, (Outcome.DEFERRED, row)
@@ -694,8 +655,6 @@ class FirestoreEnrichmentOutbox:
         outcome, row = result
         if outcome in (Outcome.BUSY, Outcome.DEFERRED):
             record_queue_rows('enrichment_outbox', 'noop')
-        decision = held_decision[0]
-        held_credits.record_claim(decision)
         late_words.record_skipped(late_skip[0])
         outbox.record_summary_stamps(stamps)
         if expired_sources:
@@ -712,13 +671,7 @@ class FirestoreEnrichmentOutbox:
             self._rearmed(row)
             return outcome
         enrichment_route.claimed(row)
-        return _claim(
-            row,
-            row_id,
-            committed_version[0] if committed_version else None,
-            held_source,
-            decision if isinstance(decision, held_credits.Grant) else None,
-        )
+        return _claim(row, row_id, committed_version[0] if committed_version else None, held_source)
 
     def claim(self, n: int, lease_seconds: float, *, now: float) -> list[Claim]:
         """Pull: claim up to ``n`` due, unleased rows by their stored wake token.

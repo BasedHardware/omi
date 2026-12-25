@@ -9,7 +9,6 @@ import uuid
 
 from config import enrichment as enrichment_config
 from config.summary_guarantee import first_week_open
-from config import held_backlog
 from utils.enrichment import late_words
 
 logger = logging.getLogger(__name__)
@@ -129,9 +128,7 @@ def conversation_created_at(row, client, *, transaction=None):
     return data.get('created_at')
 
 
-def expiration_patch(
-    row, client, *, now: float, load_created_at: Callable[[], object] | None = None, allow_pilot: bool = True
-):
+def expiration_patch(row, client, *, now: float, load_created_at: Callable[[], object] | None = None):
     """Return a parking update for the caller's current, unleased row."""
     if parked(row):
         return park_row(row, now=now) if needs_park_repair(row) else None
@@ -139,7 +136,7 @@ def expiration_patch(
     if seconds == 0 or now <= seconds or first_week_open(row, now=now):
         return None
     if expired(row, now=now):
-        return None if allow_pilot and held_backlog.candidate(row) else park_row(row, now=now)
+        return park_row(row, now=now)
     if load_created_at is None:
         if client is None:
             from utils.enrichment import outbox
@@ -149,7 +146,7 @@ def expiration_patch(
     else:
         created_at = load_created_at()
     if expired(row, created_at, now=now):
-        return None if allow_pilot and held_backlog.candidate(row) else park_row(row, now=now)
+        return park_row(row, now=now)
     return None
 
 
@@ -160,14 +157,8 @@ def record_parked(row=None) -> None:
         late_words.record_expired(row)
 
 
-def park_if_expired(
-    row_id: str, token: str | None, *, now: float | None = None, client=None, allow_pilot: bool = True
-) -> bool:
-    """CAS park only this unleased wake. True means it is durably parked.
-
-    HTTP preflight can nominate a marked row for a budgeted direct claim. Demand
-    admission must disable this exemption before it can schedule another wake.
-    """
+def park_if_expired(row_id: str, token: str | None, *, now: float | None = None, client=None) -> bool:
+    """CAS park only this unleased wake. True means it is durably parked."""
     seconds = max_age_seconds()
     current = time.time() if now is None else now
     if seconds == 0 or current <= seconds:
@@ -189,7 +180,7 @@ def park_if_expired(
             return old, True
         if old.get('dormant') or not owns_wake or not unleased:
             return old, False
-        updated = expiration_patch(old, client, now=current, allow_pilot=allow_pilot)
+        updated = expiration_patch(old, client, now=current)
         return (updated, True) if updated else (old, False)
 
     result = outbox.mutate_row(row_id, update, client=client)

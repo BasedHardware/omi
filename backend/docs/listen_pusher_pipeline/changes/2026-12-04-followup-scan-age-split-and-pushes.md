@@ -1,5 +1,8 @@
 # Follow-up scan split by age, and two follow-up pushes
 
+> **Change 1 was deleted on 2026-12-22** (K-067: the rule was rolled back on 2026-12-07 and never re-enabled; see
+> [2026-12-22](2026-12-22-delete-held-backlog-summaries-and-followup-recent-read.md)). Kept as history.
+
 Two changes to the batch pipeline's follow-up step on the serving backend (`backend-integration`), each
 behind its own rule, both off. Off is today's behaviour.
 

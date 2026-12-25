@@ -218,7 +218,6 @@ tests/unit/test_record_custody_admission_privacy.py	10.5
 tests/unit/test_live_shadow_replay.py	10.4
 tests/unit/test_firestore_cutover_workloads.py	10.4
 tests/unit/test_mcp_streamable_http.py	10.0
-tests/unit/test_enrichment_held_backlog.py	10.0
 tests/unit/test_batch_pipeline_serving.py	10.0
 tests/unit/test_apps_exception_hardening.py	10.0
 tests/unit/test_transcript_file_import.py	9.9
@@ -929,7 +928,6 @@ tests/unit/test_conversation_features_prompt_cache.py	2.9
 tests/unit/test_live_session_transcript_outcome.py	2.8
 tests/unit/test_firestore_attribution_charts.py	2.8
 tests/unit/test_reliability_experiment_live_words_cascade.py	2.8
-tests/unit/test_batch_pipeline_followup_recent.py	2.8
 tests/unit/test_llm_gateway_idempotency.py	2.8
 tests/unit/test_memory_replace_policy.py	2.8
 tests/unit/test_daily_summary_paged.py	2.8

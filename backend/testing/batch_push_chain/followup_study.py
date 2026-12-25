@@ -1,14 +1,13 @@
-"""The follow-up scan split by age, and the two follow-up pushes: three arms on the whole chain.
+"""The follow-up scan pace and the follow-up pushes: three arms on the whole chain.
 
 Arms, each in a world of its own on its own Firestore emulator, with the same old stock and the same load:
 
 - ``A``: today. The follow-up discovery read runs on every serving pass of every process.
 - ``B``: that read paced to the interval and nothing else
   (``BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS``, the way ``push_pace`` reads it).
-- ``C``: the same pace, plus rule ``batch_followup_recent_read`` (the read of recent commits, on the
-  serving maintenance leader) and rule ``batch_followup_push`` for the cohort accounts.
-- ``D`` (only when asked for with ``--arms``): arm A's read on every pass with arm C's two rules on, the
-  state between switching the rules on and pacing the read.
+- ``C``: the same pace, plus rule ``batch_followup_push`` for the cohort accounts.
+- ``D`` (only when asked for with ``--arms``): arm A's read on every pass with arm C's rule on, the
+  state between switching the rule on and pacing the read.
 
 Rule ``commit_wake`` is on for the cohort accounts in every arm and rule ``batch_scan_pace`` is off in
 every arm, so the first scan (the projection sweep) reads on every pass everywhere and only the follow-up
@@ -49,8 +48,7 @@ Phases, in every arm, in this order:
 A crash phase ends when every unit of it is closed or at ``crash_cap``; a unit still open then is
 reported as not recovered within the cap, never dropped.
 
-``real`` runs production's durations (serving pass every 20 s, pace 300 s, the recent window 90 s to
-15 min, leases 60 s). ``smoke`` compresses them five to tenfold on a small stock: it checks the driver and
+``real`` runs production's durations (serving pass every 20 s, pace 300 s, leases 60 s). ``smoke`` compresses them five to tenfold on a small stock: it checks the driver and
 is not a measurement.
 
 Run (starts one emulator per arm on a free loopback port; needs Java, the Firestore emulator jar and
@@ -86,12 +84,12 @@ from testing.batch_push_chain.stack import Instance, Stack, World, free_port, li
 
 INTERVAL_SETTING = 'BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS'
 ARMS = {
-    'A': {'paced': False, 'recent': False, 'push': False},
-    'B': {'paced': True, 'recent': False, 'push': False},
-    'C': {'paced': True, 'recent': True, 'push': True},
-    # Today's interval with both rules on: the state between switching the rules on and pacing the read.
+    'A': {'paced': False, 'push': False},
+    'B': {'paced': True, 'push': False},
+    'C': {'paced': True, 'push': True},
+    # Today's interval with the push rule on: the state between switching it on and pacing the read.
     # Not in the default run; ask for it with ``--arms``.
-    'D': {'paced': False, 'recent': True, 'push': True},
+    'D': {'paced': False, 'push': True},
 }
 # The phases that kill a process inside follow-up attempts: phase -> the victim is the maintenance leader.
 CLAIM_PHASES = {'claim': False, 'claim_leader': True}
@@ -321,8 +319,6 @@ def digest(change: dict[str, float]) -> dict:
         ),
         'text_to_closed_count_by_source': by_label(change, 'omi_batch_pipeline_text_to_closed_seconds_count', 'source'),
         'text_to_closed_sum_by_source': by_label(change, 'omi_batch_pipeline_text_to_closed_seconds_sum', 'source'),
-        'recent_reads': by_label(change, 'omi_batch_pipeline_followup_recent_reads_total', 'outcome'),
-        'recent_rows': by_label(change, 'omi_batch_pipeline_followup_recent_rows_total', 'outcome'),
         'pushes': by_label(change, 'omi_batch_pipeline_followup_push_total', 'push', 'outcome'),
         'source_reuse': by_label(change, 'omi_batch_pipeline_source_reuse_total', 'event'),
     }
@@ -611,9 +607,7 @@ def run_arm(arm: str, shape: Shape, root: Path, seed_only: bool = False) -> dict
         # paces the projection sweep. A paced arm is paced through INTERVAL_SETTING above, the setting
         # ``push_pace.followup_interval_seconds`` reads with the rule off, so only the follow-up step
         # differs between arms.
-        world = stack.world(
-            f'arm-{arm.lower()}', rules=rules, pace=False, recent=spec['recent'], settings=settings, tick=timing.tick
-        )
+        world = stack.world(f'arm-{arm.lower()}', rules=rules, pace=False, settings=settings, tick=timing.tick)
         marks = {'begin': time.time()}
         # Seeding: the worker commits the whole stock with no instance up, then seeding instances on a
         # short tick write it. Both orders of work contend for the emulator's collection locks otherwise.
@@ -1141,11 +1135,7 @@ def report(out: Path) -> str:
             for key in outcomes
         ],
     )
-    for title, field_name in (
-        ('recent-commits read, passes by outcome', 'recent_reads'),
-        ('recent-commits read, rows by outcome', 'recent_rows'),
-        ('follow-up pushes by kind and outcome', 'pushes'),
-    ):
+    for title, field_name in (('follow-up pushes by kind and outcome', 'pushes'),):
         keys = sorted({key for arm in arms.values() for key in arm['totals_since_measuring_began'][field_name]})
         if keys:
             table(

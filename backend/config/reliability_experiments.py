@@ -40,7 +40,6 @@ BATCH_SCAN_PACE_FLAG_KEY = 'batch_scan_pace'
 BATCH_CLEANUP_PACE_FLAG_KEY = 'batch_cleanup_pace'
 BATCH_RESULT_ATTACH_RETIREMENT_FLAG_KEY = 'batch_result_attach_retirement'
 END_LOCK_PRIORITY_FLAG_KEY = 'end_lock_priority'
-BATCH_FOLLOWUP_RECENT_READ_FLAG_KEY = 'batch_followup_recent_read'
 BATCH_FOLLOWUP_PUSH_FLAG_KEY = 'batch_followup_push'
 RECOVERY_FRESH_DISPATCH_FLAG_KEY = 'recovery_fresh_dispatch'
 MANUAL_END_LANDING_WAKE_FLAG_KEY = 'manual_end_landing_wake'
@@ -57,7 +56,6 @@ TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY = 'tombstone_check_written_rows'
 PENDING_AUDIO_CARD_FLAG_KEY = 'pending_audio_card'
 SPEECH_FIRST_LID_FLAG_KEY = 'speech_first_lid'
 GPU_PAST_HELD_HEAD_FLAG_KEY = 'gpu_past_held_head'
-HELD_BACKLOG_SUMMARIES_FLAG_KEY = 'held_backlog_summaries'
 PARAKEET_PHRASE_BOOST_FLAG_KEY = 'batch_parakeet_phrase_boost'
 
 # name -> what turning it on changes. Register here before using a name.
@@ -193,23 +191,6 @@ EXPERIMENTS = {
         'nobody is waiting for the background pass, and a wait without the key on the failed step '
         'for the End. The lock itself, what a pass writes and the busy answer after a wait that ran out are '
         'unchanged. Off, the End\'s task answers busy at once and no pass reads the key.'
-    ),
-    BATCH_FOLLOWUP_RECENT_READ_FLAG_KEY: (
-        'Batch pipeline, the follow-up scan split by age: one switch for every account, read like '
-        'batch_scan_pace (on only when the rule admits everyone). On: the serving maintenance leader, and '
-        'only a process that really holds that lease, also reads the unfinished rows committed between 90 s '
-        'and 15 minutes ago (two pages of 100 per pass, at most one read per 10 s, in commit order, starting '
-        'again at the old edge when it reaches the young one), offers each row once and hands it to the '
-        'ordinary follow-up attempt, ahead of the rows the cursor found and never ahead of a row a wake, a walk '
-        'or a retry of that process named. Only the periodic serving pass makes the read, and the lease is '
-        'checked again right before it. A row whose attempt answers incomplete or blocked is not offered again; one '
-        'whose attempt broke (retry, timeout), or met another process\'s claim (claim_busy, offered again '
-        '150 s later), is offered up to three times in all. A new leader starts at the old edge with an empty '
-        'memory. The cursor over the whole stock is unchanged and stays on every process, paced by '
-        'batch_scan_pace or its setting; this read is what finds a lost follow-up within minutes while that '
-        'cursor is slow. The page is the cursor\'s own query (same states, order and index), started at a '
-        'commit time. With leases switched off or the lease store failing nobody runs the read. Nothing is '
-        'durable. Off, no process makes the read.'
     ),
     BATCH_FOLLOWUP_PUSH_FLAG_KEY: (
         'Batch pipeline, two pushes of the follow-up step, per account. (1) A walk that stops on a duplicate '
@@ -399,12 +380,6 @@ EXPERIMENTS = {
         'depth hold, record siblings, the engine pin and the privacy fence still decide. The passed rows keep '
         'their places and append later as late_capture. Off, GPU results wait behind a held head until the head '
         'itself is released.'
-    ),
-    HELD_BACKLOG_SUMMARIES_FLAG_KEY: (
-        'Give new held legacy conversations of paid owners one bounded, first-party, summary-only summary past '
-        'the 72 h age gate. Each attempt needs a privacy-fenced claim that commits a prepaid charge against the '
-        'held_summary_credits campaign ceiling, at most two per revision. Off stops new charges at once. Never '
-        'unparks history, appends or v3 recordings.'
     ),
     PARAKEET_PHRASE_BOOST_FLAG_KEY: (
         'Batch GPU Parakeet phrase boosting per owner (SCA-9157; utils/batch_pipeline/admission_vocabulary.py). A worker '

@@ -466,9 +466,7 @@ class Projector:
     def owes_followups(self) -> bool:
         """Walk-owed or queued follow-ups are waiting even if no async row was seen this pass."""
         f = self.followups
-        return bool(self.chain_followups) or bool(
-            f is not None and (f.owed or f.pending or f.targeted_pending or f.recent_pending)
-        )
+        return bool(self.chain_followups) or bool(f is not None and (f.owed or f.pending or f.targeted_pending))
 
     @property
     def owes_drains(self) -> bool:
@@ -519,7 +517,7 @@ class Projector:
                 raise ProjectionBlocked('projection assignment claim busy')
             return self._assign(segment_id, job, entry, binding, finish=False, hint=hint)
 
-    async def start_followups(self, priority=(), *, discover=True, include_walk=False, recent=False):
+    async def start_followups(self, priority=(), *, discover=True, include_walk=False):
         # Imported lazily: the synchronous worker seam remains lightweight.
         from utils.batch_pipeline.projection_followup import ProjectionFollowups
 
@@ -531,7 +529,7 @@ class Projector:
             )
         if not discover and include_walk:
             priority, tail = (*priority, *tail), ()
-        await self.followups.schedule(priority, tail=tail, discover=discover, **({'recent': True} if recent else {}))
+        await self.followups.schedule(priority, tail=tail, discover=discover)
 
     def project(self, segment_id: str) -> dict | None:
         return self._project_read(segment_id, *self.store.read(segment_id))

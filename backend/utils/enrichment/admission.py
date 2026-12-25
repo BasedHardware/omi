@@ -6,7 +6,6 @@ from typing import cast
 from prometheus_client import REGISTRY, Counter
 
 from models.conversation import Conversation
-from utils.conversations.processing_trigger import held_summary_active
 
 # Sync tests re-import admission while retaining the process-wide metrics registry.
 TRANSCRIPT_DECODE_FAILURES = cast(
@@ -38,11 +37,8 @@ def require_current_persistence(persisted: bool) -> None:
 
 
 def run_created_webhook(uid: str, conversation: Conversation) -> None:
-    """Load the webhook surface only in the post-processing worker that uses it.
-
-    A held-backlog summary (the context is copied into this worker) announces nothing: it is not a new conversation.
-    """
-    if held_summary_active() or getattr(conversation, 'processing_tier', None) == 'historical':
+    """Load the webhook surface only in the post-processing worker that uses it."""
+    if getattr(conversation, 'processing_tier', None) == 'historical':
         return
     from utils.webhooks import conversation_created_webhook
 
