@@ -10,6 +10,7 @@ import 'package:nested/nested.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/http/api_result.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/gen/speaker_tag_prompts_wire.g.dart';
 import 'package:omi/providers/speaker_tag_prompts_provider.dart';
 import 'package:omi/backend/preferences.dart';
@@ -103,7 +104,8 @@ void main() {
 
       // The server says nothing about the plan either.
       final auth = KnownAccountAuth(uid, answer: answer);
-      await JourneyHermeticBoot.pumpPage(tester, page: const MobileApp(), providers: _homeProviders(auth: auth));
+      await JourneyHermeticBoot.pumpPage(tester,
+          page: const MobileApp(), providers: _homeProviders(auth: auth, capture: _NoRecording()));
       if (answer == serverSaysNothing) {
         await tester.pump(startupAuthTimeout - const Duration(seconds: 1));
         expect(find.byType(HomePage), findsNothing);
@@ -173,10 +175,17 @@ void main() {
   });
 }
 
-List<SingleChildWidget> _homeProviders({AuthenticationProvider? auth}) {
+/// Home starts a recording that waits for a file, and would go on after the test has closed Home.
+class _NoRecording extends CaptureProvider {
+  _NoRecording() : super(localSegmentStore: LocalSegmentStore.disabled());
+  @override
+  Future streamDeviceRecording({BtDevice? device, bool userInitiated = false}) async {}
+}
+
+List<SingleChildWidget> _homeProviders({AuthenticationProvider? auth, CaptureProvider? capture}) {
   return [
     ChangeNotifierProvider(create: (_) => auth ?? AuthenticationProvider(initializeListeners: false)),
-    ChangeNotifierProvider(create: (_) => CaptureProvider(localSegmentStore: LocalSegmentStore.disabled())),
+    ChangeNotifierProvider(create: (_) => capture ?? CaptureProvider(localSegmentStore: LocalSegmentStore.disabled())),
     ChangeNotifierProvider(create: (_) => LocalRecordingsProvider(initialize: false)),
     ChangeNotifierProvider(
       create: (_) => DeviceProvider(
