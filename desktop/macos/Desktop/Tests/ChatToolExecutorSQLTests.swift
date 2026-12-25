@@ -453,7 +453,7 @@ final class ChatToolExecutorSQLTests: XCTestCase {
     XCTAssertFalse(taskCount.contains("screenshot_sharing_disabled"))
     let update = await run("UPDATE action_items SET description = 'buy bread' WHERE id = 1")
     XCTAssertEqual(update, "OK: 1 row(s) affected")
-    let allowed = await run("SELECT ocrText FROM screenshots", allowed: true)
+    let allowed = await run("SELECT substr(ocrText, 1, 200) AS preview FROM screenshots", allowed: true)
     XCTAssertTrue(allowed.contains("made-up secret"), allowed)
   }
 
