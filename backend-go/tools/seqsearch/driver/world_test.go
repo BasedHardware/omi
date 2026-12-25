@@ -150,7 +150,7 @@ func openWorld(t *testing.T) *world {
 	setup := must(pgx.Connect(ctx, server.String()))
 	must(setup.Exec(ctx, virtualSQL("clock_timestamp", "VOLATILE")+virtualSQL("statement_timestamp", "STABLE")+
 		virtualSQL("transaction_timestamp", "STABLE")+virtualSQL("now", "STABLE")+
-		"ALTER DATABASE "+name+" SET search_path=public,pg_catalog"))
+		"ALTER DATABASE "+name+" SET search_path=public,pg_catalog;ALTER DATABASE "+name+" SET jit=off"))
 	setup.Close(ctx)
 	w.admin = must(pgxpool.New(ctx, server.String()))
 	t.Cleanup(w.admin.Close)

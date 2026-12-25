@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"runtime/pprof"
 	"slices"
 	"strings"
 	"testing"
@@ -67,6 +68,12 @@ func (w *world) run(events []seqsearch.Event) (out seqsearch.Result) {
 			fmt.Printf("slow: %s for %s\n", took.Round(time.Second), seqsearch.Format(events))
 		}
 	}(time.SeqReal())
+	dog := time.AfterFunc(8*time.Second, func() {
+		f, _ := os.Create(fmt.Sprintf("/tmp/claude-0/s/886613888443/scratchpad/dog%d.txt", os.Getpid()))
+		pprof.Lookup("goroutine").WriteTo(f, 2)
+		f.Close()
+	})
+	defer dog.Stop()
 	w.reset()
 	before := w.state()
 	for _, e := range events {
@@ -115,7 +122,7 @@ func (w *world) quiet() {
 			w.close(rec)
 		}
 	}
-	for _, wait := range []string{"11s", "61s", "7m", "11m", "16m", "31m", "31m", "61m", "7h", "7h", "25h"} {
+	for _, wait := range []string{"11s", "61s", "7m", "11m", "16m", "16m", "31m", "31m", "61m", "61m", "7h", "7h", "25h", "25h"} {
 		w.settle(wait)
 		if w.idle() {
 			break
@@ -125,18 +132,15 @@ func (w *world) quiet() {
 }
 
 func (w *world) settle(wait string) {
-	for range 2 {
-		w.apply(seqsearch.Event{Op: seqsearch.Tick, Arg: wait})
-		w.pass("expire")
-		w.gpu()
-		w.vendors()
-		w.gpu()
-		w.apply(seqsearch.Event{Op: seqsearch.Tick, Arg: "11s"})
-		for _, name := range []string{"promote", "reopen", "publish", "promote", "publish", "summary"} {
-			w.pass(name)
-		}
-		w.notes(true)
+	w.apply(seqsearch.Event{Op: seqsearch.Tick, Arg: wait})
+	w.pass("expire")
+	w.gpu()
+	w.vendors()
+	w.apply(seqsearch.Event{Op: seqsearch.Tick, Arg: "11s"})
+	for _, name := range []string{"promote", "reopen", "publish", "publish", "summary"} {
+		w.pass(name)
 	}
+	w.notes(true)
 }
 
 // resend sends pieces again: those whose sender never heard back, or all accepted ones.
