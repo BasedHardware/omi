@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 
 	"google.golang.org/api/option"
@@ -21,11 +22,21 @@ func TestStoredFindsOnlyTheExactGeneration(t *testing.T) {
 		current string // the generation under the name, empty for none
 		status  int    // a failure of the bucket itself
 		held    bool
+		marks   string // the copy's metadata
 		want    session.StoredCopy
 		err     error
 	}{
-		"stored":              {current: "42", want: session.StoredCopy{Found: true}},
-		"stored under a hold": {current: "42", held: true, want: session.StoredCopy{Found: true, Held: true}},
+		"stored":             {current: "42", want: session.StoredCopy{Found: true}},
+		"our hold":           {current: "42", held: true, marks: `"mux-held-audio":"chief-20261223"`, want: session.StoredCopy{Found: true, Held: true}},
+		"our mark, no hold":  {current: "42", marks: `"mux-held-audio":"chief-20261223"`, want: session.StoredCopy{Found: true}},
+		"our mark, not ours": {current: "42", held: true, marks: `"mux-held-audio":"other"`, want: session.StoredCopy{Found: true, Barred: true}},
+		"a legal hold":       {current: "42", held: true, marks: `"legal_hold_owner":"support_legal_hold"`, want: session.StoredCopy{Found: true, Barred: true}},
+		"our and a legal hold": {current: "42", held: true, marks: `"mux-held-audio":"chief-20261223","legal_hold_owner":"support_legal_hold"`,
+			want: session.StoredCopy{Found: true, Barred: true}},
+		"a hold without a mark": {current: "42", held: true, want: session.StoredCopy{Found: true, Barred: true}},
+		"must not be opened":    {current: "42", held: true, marks: `"mux-keep":"pre-pairing"`, want: session.StoredCopy{Found: true, Barred: true}},
+		"ours, must not be opened": {current: "42", held: true, marks: `"mux-held-audio":"chief-20261223","mux-keep":"pre-pairing"`,
+			want: session.StoredCopy{Found: true, Barred: true}},
 		"deleted":             {},
 		"replaced":            {current: "43"},
 		"no access":           {current: "42", status: http.StatusForbidden, err: ErrStorageCall},
@@ -47,7 +58,11 @@ func TestStoredFindsOnlyTheExactGeneration(t *testing.T) {
 					return
 				}
 				w.Header().Set("Content-Type", "application/json")
-				if _, err := fmt.Fprintf(w, `{"generation":%q,"temporaryHold":%t}`, tc.current, tc.held); err != nil {
+				marks := tc.marks
+				if !strings.Contains(q.Get("fields"), "metadata") {
+					marks = "" // the bucket sends only what was asked for
+				}
+				if _, err := fmt.Fprintf(w, `{"generation":%q,"temporaryHold":%t,"metadata":{%s}}`, tc.current, tc.held, marks); err != nil {
 					t.Error(err)
 				}
 			}))

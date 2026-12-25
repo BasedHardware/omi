@@ -92,9 +92,10 @@ type ObjectRef struct {
 }
 
 // StoredCopy is what the bucket has at the generation an ObjectRef names. The
-// bucket's age rule skips a copy under a hold.
+// bucket's age rule skips a copy under any hold. Held is our own hold, placed so that
+// the owner can still get the audio. Barred is any other: that audio stays closed.
 type StoredCopy struct {
-	Found, Held bool
+	Found, Held, Barred bool
 }
 
 // Chunk capture clocks are seconds since Unix epoch. SpeechSeconds and Result

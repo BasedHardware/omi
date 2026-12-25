@@ -33,7 +33,8 @@ type coverFixture struct {
 type stagingBucket struct {
 	mu      sync.Mutex
 	changed map[session.IdempotencyKey]int64
-	held    bool
+	held    bool   // by us
+	barred  bool   // by anyone else
 	lost    string // the first letter of keys whose copies are gone, but for number kept
 	kept    int
 	fail    error
@@ -54,7 +55,7 @@ func (b *stagingBucket) Stored(_ context.Context, _ queue.Admitting, chunks []se
 		if b.lost != "" && string(c.Key) != fmt.Sprintf("%s%063d", b.lost, b.kept) {
 			generation, changed = 0, true
 		}
-		stored[i] = session.StoredCopy{Found: !changed || generation == c.Object.Generation, Held: b.held}
+		stored[i] = session.StoredCopy{Found: !changed || generation == c.Object.Generation, Held: b.held, Barred: b.barred}
 	}
 	return stored, b.fail
 }

@@ -28,7 +28,9 @@ const erasedTime = `EXISTS (SELECT FROM session_privacy_purges p WHERE p.uid=c.u
 
 // sealFrom is one owner's sealed epochs, and whether Go still has work of them. It
 // is read once for a query: the same for every chunk, it walks the owner's chunks.
+// Audio that a release brought back into a finished epoch does not make it unfinished.
 const sealFrom = `SELECT e.uid,e.sealed_through,EXISTS (SELECT FROM session_chunks o WHERE o.uid=e.uid AND o.state IN ('pending','reserved')
+  AND NOT COALESCE(o.metadata ? 'epoch_over',false)
   AND COALESCE((o.metadata->>'engine_epoch')::bigint,1)<=e.sealed_through) AS open FROM session_engine_seals e`
 
 // sameOwnerPrivacy is a phone upload with no owner privacy purge begun since.
@@ -78,8 +80,10 @@ const coveredSQL = `WITH ` + ownerSeal + `
 // finite release is tagged as an admission under the claim is, so settling gives
 // back what a chunk did not use. Days of held speech are not today's, so they stop
 // counting as fresh: fair use would judge an owner who has just paid by them.
-const releaseCoveredSQL = `WITH picked AS (
- SELECT c.chunk_key,c.session_id,c.state='failed' AS expired,r.after
+// epoch_over marks a chunk reopened after its sealed epoch had no work left (sealFrom).
+const releaseCoveredSQL = `WITH ` + ownerSeal + `, picked AS (
+ SELECT c.chunk_key,c.session_id,c.state='failed' AS expired,r.after,
+ c.state='failed' AND EXISTS (SELECT FROM seal e WHERE NOT e.open AND e.sealed_through>=COALESCE((c.metadata->>'engine_epoch')::bigint,1)) AS over
  FROM unnest($2::text[],$3::float8[]) AS r(chunk_key,after) JOIN session_chunks c ON c.uid=$1 AND c.chunk_key=r.chunk_key
  ), reopened AS (
  UPDATE sessions SET last_chunk_at=clock_timestamp(),` + reopenEmptySQL + `
@@ -87,6 +91,7 @@ const releaseCoveredSQL = `WITH picked AS (
  UPDATE session_chunks c SET state='pending',settled_at=NULL,allowance_deadline=NULL,
  ready_at=statement_timestamp()+p.after*interval '1 second',
  metadata=(COALESCE(c.metadata,'{}'::jsonb)-'fresh')
+  ||CASE WHEN p.over THEN '{"epoch_over":true}'::jsonb ELSE '{}'::jsonb END
   ||CASE WHEN $4::bigint>0 THEN jsonb_build_object('paid_until',$4::bigint) ELSE '{}'::jsonb END
   ||CASE WHEN $5::text<>'' THEN jsonb_build_object('free_period',$5::text,'free_reserved',c.capture_end_s-c.capture_start_s) ELSE '{}'::jsonb END
  FROM picked p WHERE c.uid=$1 AND c.chunk_key=p.chunk_key AND c.state IN ('pending','failed')`
@@ -117,7 +122,7 @@ func pickCovered(ctx context.Context, tx pgx.Tx, uid string, limit float64, copi
 		return pick, out, err
 	}
 	chunks, err := pgx.CollectRows(rows, scanCovered)
-	picked, changed := make(map[string]float64), int64(0)
+	picked, changed := make(map[capture]float64), int64(0)
 	for _, c := range chunks {
 		seconds, read := recorded[c.key]
 		switch {
@@ -128,7 +133,7 @@ func pickCovered(ctx context.Context, tx pgx.Tx, uid string, limit float64, copi
 			out.Recorded++
 			out.RecordedSeconds += seconds
 			out.LeftSeconds += c.seconds() - seconds
-		case read && c.expired && !c.givenBack && c.at.sentAgain(done[c.by.source], picked[c.by.source]):
+		case read && c.expired && !c.givenBack && c.at.sentAgain(done.of(c.by), pickedUntil(picked, c.by)):
 			out.SentAgain++
 		case out.OverLimit > 0 || !read || out.Seconds+c.seconds() > limit:
 			out.OverLimit++
@@ -138,7 +143,7 @@ func pickCovered(ctx context.Context, tx pgx.Tx, uid string, limit float64, copi
 			out.Chunks++
 			if c.expired {
 				out.Reopened++
-				picked[c.by.source] = max(picked[c.by.source], c.at.end)
+				picked[c.by] = max(picked[c.by], c.at.end)
 			}
 		}
 	}

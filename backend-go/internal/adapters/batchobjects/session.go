@@ -129,15 +129,25 @@ func (s SessionObjects) Stored(ctx context.Context, a queue.Admitting, chunks []
 	return stored, group.Wait()
 }
 
+// releasable says that a hold was placed only to keep the copy for its owner. Support's
+// legal hold sets the same flag and adds its mark to ours, and mux-keep marks audio
+// whose recording must not be opened.
+func releasable(marks map[string]string) bool {
+	_, legal := marks["legal_hold_owner"]
+	_, kept := marks["mux-keep"]
+	return marks["mux-held-audio"] == "chief-20261223" && !legal && !kept
+}
+
 func (s SessionObjects) lookup(ctx context.Context, loc address, generation int64) (session.StoredCopy, error) {
-	object, err := s.Objects.Get(loc.bucket, loc.name).Generation(generation).Fields("generation", "temporaryHold").Context(ctx).Do()
+	object, err := s.Objects.Get(loc.bucket, loc.name).Generation(generation).Fields("generation", "temporaryHold", "metadata").Context(ctx).Do()
 	if failure, ok := errors.AsType[*googleapi.Error](err); ok && failure.Code == http.StatusNotFound {
 		return session.StoredCopy{}, nil
 	}
 	if err != nil {
 		return session.StoredCopy{}, ErrStorageCall
 	}
-	return session.StoredCopy{Found: true, Held: object.TemporaryHold}, nil
+	ours := releasable(object.Metadata)
+	return session.StoredCopy{Found: true, Held: object.TemporaryHold && ours, Barred: object.TemporaryHold && !ours}, nil
 }
 
 // OpenResult reads the result object for a chunk.

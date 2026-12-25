@@ -50,10 +50,10 @@ First verify lasting copies of Go audio and check for dependent inputs older tha
 seven days. Seven days remains valid throughout. The exception ends January 27
 at 00:00 UTC, when apid upload startup and workerd preflight accept only seven days.
 It does not itself modify GCS.
-`expiredFence` in `sessionstore/cover.go` returns to the seven-day limit by itself at
+`oldCopy` in `sessionstore/cover_expired.go` returns to the seven-day limit by itself at
 January 5, 14:00 UTC. If this window moves, move it too. Restoring seven days earlier
 deletes expired audio a paying owner could still get back, so deploy the earlier date in
-`expiredFence` first.
+`oldCopy` first.
 `TestStagingIncidentWindow` covers both boundaries and early rollback.
 
 **Do not restore seven days until the Go audio backfill has finished.** Until

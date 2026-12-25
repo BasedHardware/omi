@@ -133,7 +133,7 @@ type PaidRelease struct {
 	Seconds float64
 	// Reopened of the Chunks had expired. OverLimit more wait for another call.
 	// Gone more had expired without a stored copy a worker will be able to read: it
-	// was deleted, or its age says it is about to be. SentAgain more had expired and
+	// was deleted, its age says it is about to be, or it is under a hold that is not ours. SentAgain more had expired and
 	// the owner's other audio covers their time. NotConsidered more had expired and
 	// this call did not look at them, nor does it ask for another. These are
 	// counted only for a release under the edge's allowance decision.

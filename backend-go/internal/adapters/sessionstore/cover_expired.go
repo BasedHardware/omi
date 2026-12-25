@@ -60,19 +60,20 @@ const expiredSQL = `WITH ` + ownerSeal + `, stored AS MATERIALIZED (
  (SELECT c.chunk_key FROM session_chunks c WHERE c.uid=$1 AND ` + expiredHold + ` AND NOT ` + oldCopy + ` AND NOT ` + copyGone + `)
  UNION ALL (SELECT c.chunk_key` + oldExpired + `
   ORDER BY ` + copyWritten + ` DESC,c.chunk_key LIMIT $2))
- SELECT c.chunk_key,c.object_uri,c.object_generation,` + oldCopy + ` AS old,c.capture_start_s,c.capture_end_s,` + chunkSource + `,` + givenBack +
+ SELECT c.chunk_key,c.object_uri,c.object_generation,` + oldCopy + ` AS old,c.capture_start_s,c.capture_end_s,` + chunkSource + `,COALESCE(c.metadata->>'client_device_id',''),` + givenBack +
 	ownerCoverable + ` AND c.state='failed' AND c.chunk_key=ANY(ARRAY(SELECT chunk_key FROM stored))
  ORDER BY old,CASE WHEN ` + oldCopy + ` THEN ` + copyWritten + ` END DESC,c.capture_start_s,c.chunk_key`
 
 // oldBehindSQL counts the old expired chunks that expiredSQL leaves out.
 const oldBehindSQL = `SELECT greatest(count(*)-$2,0)` + oldExpired
 
-// transcribedSQL lists the time the owner's other audio covers for each kind of
-// source, merged and in order: what is transcribed, silent or still going to be. A
-// phone and a pendant may record the same time, and neither replaces the other.
-const transcribedSQL = `SELECT o.source,lower(r)::float8,upper(r)::float8 FROM (
- SELECT ` + chunkSource + ` AS source,range_agg(numrange(capture_start_s::numeric,capture_end_s::numeric)) AS spans
- FROM session_chunks c WHERE uid=$1 AND state<>'failed' AND capture_end_s>capture_start_s GROUP BY 1) o, unnest(o.spans) r ORDER BY 1,2`
+// transcribedSQL lists the time the owner's other audio covers for each source and
+// device, merged and in order: what is transcribed, silent or still going to be. A
+// phone and a pendant, or two phones, may record the same time in different rooms, and
+// neither replaces the other.
+const transcribedSQL = `SELECT o.source,o.device,lower(r)::float8,upper(r)::float8 FROM (
+ SELECT ` + chunkSource + ` AS source,COALESCE(c.metadata->>'client_device_id','') AS device,range_agg(numrange(capture_start_s::numeric,capture_end_s::numeric)) AS spans
+ FROM session_chunks c WHERE uid=$1 AND state<>'failed' AND capture_end_s>capture_start_s GROUP BY 1,2) o, unnest(o.spans) r ORDER BY 1,2,3`
 
 // An expired chunk counts as a recording the phone cut differently and sent again
 // once other audio covers more than sentAgainShare of it, or more than
@@ -95,7 +96,8 @@ type expiredCopies struct {
 	found map[stagedCopy]bool
 	keys  []string // of the found copies
 	old   map[session.IdempotencyKey]bool
-	// gone have no copy a worker will be able to read. missing of them have none at all.
+	// gone have no copy to open: deleted, about to be, or under a hold that is not ours.
+	// missing of them have none at all.
 	gone, missing []session.Chunk
 	// again are covered by the owner's other audio and were not looked up.
 	again []session.Chunk
@@ -105,9 +107,10 @@ type expiredCopies struct {
 
 // expiredCopies looks up the stored copies of the owner's expired chunks. A row can
 // name a copy that is gone: a new upload replaced it and was then refused, or the
-// bucket deleted it. An old copy counts only under a hold, which the bucket's age
-// rule skips. Chunks that were sent again are not looked up. It stops after the
-// first batch that found a copy, so missing ones never hide the rest.
+// bucket deleted it. An old copy counts only under our hold, which the bucket's age
+// rule skips; under another hold a copy of any age stays closed. Chunks that were sent
+// again are not looked up. It stops after the first batch that found a copy, so missing
+// ones never hide the rest.
 func (s *Store) expiredCopies(ctx context.Context, a queue.Admitting) (expiredCopies, error) {
 	out := expiredCopies{found: make(map[stagedCopy]bool), old: make(map[session.IdempotencyKey]bool)}
 	done, err := otherAudio(ctx, s.pool, a.Tenant())
@@ -121,11 +124,11 @@ func (s *Store) expiredCopies(ctx context.Context, a queue.Admitting) (expiredCo
 	var chunks []session.Chunk
 	var c session.Chunk
 	var aged, wanted bool
-	var source string
+	var by capture
 	var at span
-	if _, err = pgx.ForEachRow(rows, []any{&c.Key, &c.Object.URI, &c.Object.Generation, &aged, &at.start, &at.end, &source, &wanted}, func() error {
+	if _, err = pgx.ForEachRow(rows, []any{&c.Key, &c.Object.URI, &c.Object.Generation, &aged, &at.start, &at.end, &by.source, &by.device, &wanted}, func() error {
 		out.old[c.Key] = aged
-		if !wanted && at.sentAgain(done[source], 0) {
+		if !wanted && at.sentAgain(done.of(by), 0) {
 			out.again = append(out.again, c)
 		} else {
 			chunks = append(chunks, c)
@@ -155,7 +158,7 @@ func (s *Store) lookUp(ctx context.Context, a queue.Admitting, batch []session.C
 	}
 	for i, c := range batch {
 		switch {
-		case stored[i].Found && (stored[i].Held || !out.old[c.Key]):
+		case stored[i].Found && !stored[i].Barred && (stored[i].Held || !out.old[c.Key]):
 			out.found[stagedCopy{c.Key, c.Object.Generation}] = true
 			out.keys = append(out.keys, string(c.Key))
 			continue
@@ -234,20 +237,53 @@ func (c span) sentAgain(done []span, picked float64) bool {
 	return c.covered(done, picked) > min(sentAgainShare*(c.end-c.start), sentAgainSeconds)
 }
 
-// otherAudio reads the time the owner's other audio covers, by source.
+// mayShare says that two recordings can be of the same sound: one source, and one device
+// as far as both are known.
+func (by capture) mayShare(other capture) bool {
+	return by.source == other.source && (by.device == other.device || by.device == "" || other.device == "")
+}
+
+// pickedUntil is the end of the picked chunks that by may share.
+func pickedUntil(picked map[capture]float64, by capture) (end float64) {
+	for other, until := range picked {
+		if by.mayShare(other) {
+			end = max(end, until)
+		}
+	}
+	return end
+}
+
+// heard is the time the owner's other audio covers, by what recorded it.
+type heard struct{ spans, shared map[capture][]span }
+
+// of is the time covered by audio that by may share.
+func (h heard) of(by capture) []span {
+	spans, known := h.shared[by]
+	if !known {
+		for other, more := range h.spans {
+			if by.mayShare(other) {
+				spans = append(spans, more...)
+			}
+		}
+		spans = disjoint(spans)
+		h.shared[by] = spans
+	}
+	return spans
+}
+
 func otherAudio(ctx context.Context, db interface {
 	Query(context.Context, string, ...any) (pgx.Rows, error)
-}, uid string) (map[string][]span, error) {
+}, uid string) (heard, error) {
+	out := heard{make(map[capture][]span), make(map[capture][]span)}
 	rows, err := db.Query(ctx, transcribedSQL, uid)
 	if err != nil {
-		return nil, err
+		return out, err
 	}
-	var source string
+	var by capture
 	var d span
-	done := make(map[string][]span)
-	_, err = pgx.ForEachRow(rows, []any{&source, &d.start, &d.end}, func() error {
-		done[source] = append(done[source], d)
+	_, err = pgx.ForEachRow(rows, []any{&by.source, &by.device, &d.start, &d.end}, func() error {
+		out.spans[by] = append(out.spans[by], d)
 		return nil
 	})
-	return done, err
+	return out, err
 }
