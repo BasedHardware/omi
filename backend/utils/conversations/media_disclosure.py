@@ -452,7 +452,11 @@ def project_card(
                 removed.append(_interval(dict(start=source.get('started_at'), end=source.get('finished_at'))))
                 withheld = True
                 marker = sources.get(str(source.get('id')), (None, True))[1]
-                gone = gone or page is not None and not _only_locked(uid, source, marker, client)
+                if page is not None and _only_locked(uid, source, marker, client):
+                    # Its words are withheld, but what the owner deleted from it still counts.
+                    _windows(source, cid, others, [], removed, [])
+                else:
+                    gone = True
             elif not _windows(source, cid, others, allowed, removed, reach):
                 uncertain = True
             elif _valid_id(target := source.get('id')) and target != rid:

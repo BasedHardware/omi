@@ -750,6 +750,47 @@ def test_a_locked_recording_takes_only_its_own_words_from_an_app(store, app, end
     assert visible_cards(UID, [row]) == [] and 'card' not in _by_id(app(endpoint))
 
 
+@pytest.mark.parametrize('deleted', ['span', 'neighbor'])
+def test_what_was_deleted_from_a_locked_recording_still_counts(store, deleted):
+    """Its stored times can miss the deletion."""
+    row = _stored(store, claims=[('gone', 2, 2.5), ('card', 0, 1)], other=[('card', 0, 10)])
+    store._rows['source'].update(started_at=_at(0), finished_at=_at(1), is_locked=True)
+    (card,) = visible_cards(UID, [row])
+    assert [line['text'] for line in card['transcript_segments']] == ['retained']
+    if deleted == 'span':
+        store._rows['source']['deleted_spans'] = [_claim('past', 2, 2.5)]
+    else:
+        store.tombstones.add('gone')
+    assert not any(
+        line['text'] == 'retained' for card in visible_cards(UID, [row]) for line in card['transcript_segments']
+    )
+
+
+@pytest.mark.parametrize(
+    'fields',
+    [
+        dict(deleted=True),
+        dict(v3_claims_transferred_to='elsewhere'),
+        dict(v3_audio_erased=True),
+        dict(v3_audio_purge_pending=True),
+        dict(home_hidden_reason='pre_pairing', pre_pairing_quarantined=True),
+        dict(id=None),
+    ],
+)
+def test_a_locked_recording_that_was_also_withdrawn_hides_the_whole_card(store, fields):
+    """Its stored times lie elsewhere and another recording claims the card, so only the rule for origins can tell.
+
+    Without its id the marker of the recording cannot be found.
+    """
+    row = _stored(store, claims=[('card', 0, 1)], other=[('card', 0, 10)])
+    store._rows['source'].update(started_at=_at(50), finished_at=_at(60), is_locked=True)
+    assert visible_cards(UID, [row]) != []
+    store._rows['source'].update(fields)
+    if fields == dict(id=None):
+        del store._rows['source']['id']
+    assert visible_cards(UID, [row]) == []
+
+
 ORIGINS_UNKNOWN = {
     'merged_from_nothing': dict(external_data=_merge()),
     'merged_from_a_bad_id': dict(external_data=_merge('first', 'a/b')),
@@ -757,6 +798,9 @@ ORIGINS_UNKNOWN = {
     'merge_not_readable': dict(external_data=dict(merge_metadata='first')),
     'earlier_merge_not_a_list': dict(
         external_data=dict(merge_metadata=dict(source_conversation_ids=['first'], earlier_source_ids='last'))
+    ),
+    'earlier_merge_with_a_bad_id': dict(
+        external_data=dict(merge_metadata=dict(source_conversation_ids=['first'], earlier_source_ids=['a/b']))
     ),
     'donors_not_a_list': dict(sync_merged_from='first'),
     'donor_with_a_bad_id': dict(sync_merged_from=['first', 'a/b']),
@@ -824,6 +868,20 @@ def test_a_card_merged_again_is_hidden_when_a_source_of_the_first_merge_is_delet
     assert visible_cards(UID, [card]) == [card] * (not before)
     store.tombstones.add(deleted)
     store.moved.pop(deleted, None)
+    assert visible_cards(UID, [card]) == []
+
+
+def test_a_card_merged_three_times_still_names_the_sources_of_the_first_merge(store, world):
+    for i, cid in enumerate(['source', 'last', 'next', 'final']):
+        world.v3(cid, f'rec{i}', 200 * i, 10, 1)
+        world.rows[cid]['transcript_segments'] = [dict(SPEECH[2], id=cid, text=cid)]
+    world.merge('merged', 'source', 'last')
+    world.merge('twice', 'merged', 'next')
+    world.merge('thrice', 'twice', 'final')
+    card = world.rows['thrice']
+    store._rows.update(world.rows)
+    assert visible_cards(UID, [card]) == [card]
+    store.tombstones.add('source')
     assert visible_cards(UID, [card]) == []
 
 
