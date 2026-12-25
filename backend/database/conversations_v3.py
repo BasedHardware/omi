@@ -3163,9 +3163,19 @@ def _outside(intervals, cuts):
     return intervals
 
 
+def _merged(spans):
+    out = []
+    for start, end in sorted(spans):
+        if out and start <= out[-1][1]:
+            out[-1] = (out[-1][0], max(end, out[-1][1]))
+        else:
+            out.append((start, end))
+    return out
+
+
 def _surviving(intervals, protected):
     """What of ``intervals`` may be erased. Unknown surviving coverage is not permission to erase."""
-    return [] if any(edge is None for span in protected for edge in span) else _outside(intervals, protected)
+    return [] if any(edge is None for span in protected for edge in span) else _outside(intervals, _merged(protected))
 
 
 def _lasting(spans):
@@ -3173,9 +3183,20 @@ def _lasting(spans):
     return [(start, end) for start, end in spans if start is not None and end is not None and start < end]
 
 
-def _played(row, rid, recording, claimed):
+def _widened(span):
+    """A claim of one instant holds words too. A mark a millisecond around it hides them, and nothing else."""
+    start, end = span
+    if start is None or start != end:
+        return span
+    return start - timedelta(milliseconds=1), end + timedelta(milliseconds=1)
+
+
+def _played(row, rid, recording, own, claimed):
     """When the conversation plays this recording. A piece that says no time, or whose file was replaced since, may be
-    all the time it ``claimed``."""
+    all the time it ``claimed``. A recording that does not say when it was claimed, or no longer does because the
+    deletion runs again, may be all the time of the conversation."""
+    if not own or any(None in span for span in own):
+        yield row['started_at'], row['finished_at']
     for piece in row.get('recording_pieces') or []:
         if piece.get('recording_id') != rid:
             continue
@@ -3240,11 +3261,7 @@ def release_claims(uid, row, *, firestore_client=None):
         claimed = _lasting(span for own in removed.values() for span in own)
         # The sound a conversation plays goes with it, also where it owns no words of this recording.
         lent = {
-            rid: [
-                part
-                for played in _played(current, rid, snapshot.to_dict() or {}, claimed)
-                for part in _surviving(_lasting([played]), removed[rid] or [(row['started_at'], row['finished_at'])])
-            ]
+            rid: _merged(_lasting(_played(current, rid, snapshot.to_dict() or {}, removed[rid], claimed)))
             for rid, snapshot in snapshots
         }
         sharers = {
@@ -3261,13 +3278,13 @@ def release_claims(uid, row, *, firestore_client=None):
             spans = list(recording.get('deleted_spans') or [])
             if not any(s.get('conversation_id') == row['id'] for s in spans):
                 protected = [(claim.get('start'), claim.get('end')) for claim in claims]
-                own = removed[rid] or [(row['started_at'], row['finished_at'])]
                 # Beside a living conversation only a time that lasts is marked: any other mark would hide all of it.
-                intervals = _surviving(_lasting(own) if claims else own, protected)
-                # A conversation shows nothing across a deletion on a recording it names, so lent sound goes only
-                # outside the whole time of the others here.
+                own = removed[rid] if claims else removed[rid] or [(row['started_at'], row['finished_at'])]
+                intervals = _surviving(_lasting(map(_widened, own)) if claims else own, protected)
+                # A conversation shows nothing across a deletion on a recording it names, so what was not claimed goes
+                # only outside the whole time of the others here.
                 others = [windows[cid] for cid in sharers.get(rid, ()) if cid in windows]
-                intervals += _outside(_surviving(lent[rid], [*protected, *others]), intervals)
+                intervals += _surviving(lent[rid], [*protected, *others, *intervals])
                 spans.extend({'conversation_id': row['id'], 'start': start, 'end': end} for start, end in intervals)
             deleted_copies = list(recording.get('v3_backfill_deleted_copies') or [])
             if recording.get('v3_backfill_run') and row['id'] not in deleted_copies:

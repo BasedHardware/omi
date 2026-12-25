@@ -500,9 +500,9 @@ async def test_deleting_a_card_with_lent_sound_leaves_its_living_neighbour_whole
     assert view is cards['kept']
 
 
-@pytest.mark.parametrize('claim', [(10, 10), (None, 10), (10, None)])
-async def test_a_claim_that_names_no_lasting_time_hides_no_neighbour(monkeypatch, claim):
-    """One instant word on a recording that a living conversation shares: a mark there would hide all of that one."""
+@pytest.mark.parametrize('claim, marked', [((10, 10), [(9.999, 10.001)]), ((None, 10), []), ((10, None), [])])
+async def test_a_claim_that_names_no_lasting_time_hides_no_neighbour(monkeypatch, claim, marked):
+    """One instant word on a recording that a living conversation shares: only a mark that lasts leaves that one whole."""
     when = lambda second: None if second is None else at(second)
     held = lambda cid, a, b: {'conversation_id': cid, 'start': when(a), 'end': when(b)}
     cards = {
@@ -523,11 +523,77 @@ async def test_a_claim_that_names_no_lasting_time_hides_no_neighbour(monkeypatch
     store.release_claims('u', cards['gone'], firestore_client=client)
 
     after = client.rows[path('conversations', 'phone')]
-    assert [c['conversation_id'] for c in after['claims']] == ['kept'] and not after['deleted_spans']
+    assert [c['conversation_id'] for c in after['claims']] == ['kept']
+    assert [(s['start'], s['end']) for s in after['deleted_spans'] or ()] == [(at(a), at(b)) for a, b in marked]
     view = media_disclosure.project_card(
         'u', 'kept', cards['kept'], firestore_client=Store({'phone': after}), owner=True
     )
     assert view is cards['kept']
+
+
+def deletable(monkeypatch, claim, pieces=()):
+    """``gone`` (0 to 60) and the living ``kept`` (28 to 99, from another device too) name one recording."""
+    held = lambda cid, a, b: {'conversation_id': cid, 'start': None if a is None else at(a), 'end': at(b)}
+    cards = {
+        cid: card(cid, rids, {}, list(own), started_at=at(a), finished_at=at(b), v3_derived=True)
+        | {
+            'structured': {'title': 'A title', 'overview': 'An overview'},
+            'transcript_segments': [{'id': 'line', 'text': 'a line', 'start': 0.0, 'end': float(b - a)}],
+        }
+        for cid, rids, a, b, own in (('gone', ['phone'], 0, 60, pieces), ('kept', ['phone', 'mac'], 28, 99, ()))
+    }
+    path = lambda *steps: ('users', 'u', *steps)
+    client = StrictFirestore()
+    row = lambda rid, *held_by: {**phone(), 'id': rid, 'recording': True, 'v3_pending': False, 'claims': [*held_by]}
+    client.rows[path('conversations', 'phone')] = row('phone', held('gone', *claim), held('kept', 90, 94))
+    mac = client.rows[path('conversations', 'mac')] = row('mac', held('kept', 28, 99))
+    client.rows.update({path('conversations', cid): row for cid, row in cards.items()})
+    client.rows[path('deleted_conversations', 'gone')] = {'conversation_id': 'gone'}
+    monkeypatch.setattr(store.firestore, 'transactional', lambda body: body)
+
+    def delete():
+        store.release_claims('u', cards['gone'], firestore_client=client)
+        after = client.rows[path('conversations', 'phone')]
+        reader = Store({'phone': after, 'mac': mac})
+        assert (
+            media_disclosure.project_card('u', 'kept', cards['kept'], firestore_client=reader, owner=True)
+            == cards['kept']
+        )
+        return [(s['start'], s['end']) for s in after['deleted_spans']]
+
+    return delete
+
+
+@pytest.mark.parametrize(
+    'claim, first, again',
+    [
+        ((20, 24), [(20, 24)], [(20, 24)]),
+        ((20, 20), [(19.999, 20.001)], [(19.999, 20.001)]),
+        ((None, 20), [(0, 28)], [(0, 28)]),
+        # Words both hold stay with the living one. The second run finds no claim, so it takes the free time.
+        ((91, 91), [], [(0, 28)]),
+    ],
+)
+async def test_a_deletion_that_runs_twice_leaves_the_living_neighbour_whole(monkeypatch, claim, first, again):
+    """A failure later in the deletion runs all of it again, and by then the claim is gone."""
+    delete = deletable(monkeypatch, claim)
+    assert delete() == [(at(a), at(b)) for a, b in first]
+    assert delete() == [(at(a), at(b)) for a, b in again]
+
+
+async def test_pieces_of_a_replaced_file_mark_a_time_once(monkeypatch):
+    # The claim is inside the words of the living one, so each piece may be all of the time that is free.
+    replaced = [{'recording_id': 'phone', 'audio_file_id': 'old', 'start': 0.0, 'end': 9.0}] * 20
+    assert deletable(monkeypatch, (91, 91), replaced)() == [(at(0), at(28))]
+
+
+async def test_a_deleted_instant_does_not_come_back_in_a_neighbour(project):
+    """The mark of a deleted one-instant line, then a pass that builds the living conversation beside it."""
+    marks = [{'conversation_id': 'gone', 'start': at(29.999), 'end': at(30.001)}]
+    words = ((20, 24, LIVE_WORDS), (30, 30, 'zebra'), (31, 60, COPY_WORDS))
+    [built] = await project(live(words=words, deleted_spans=marks))
+    text = ' '.join(line['text'] for line in built['transcript_segments'])
+    assert LIVE_WORDS in text and COPY_WORDS in text and 'zebra' not in text
 
 
 async def test_nothing_is_lent_while_a_named_recording_is_not_loaded():
