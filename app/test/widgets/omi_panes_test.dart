@@ -875,5 +875,38 @@ void main() {
       expect(await widths(890), (440.0, 480.0));
       expect(await widths(375), (375.0, 375.0), reason: 'a phone is unchanged');
     });
+
+    testWidgets('switching text direction while two panes are open swaps their halves', (tester) async {
+      final app = _Harness();
+      await app.pump(tester, size: _duoOpen);
+      app.push('Detail');
+      await tester.pumpAndSettle();
+      expect(_rect(tester, 'Home').left, 0.0);
+      expect(_rect(tester, 'Detail').left, 445.0);
+      await tester.pumpWidget(app.app(direction: TextDirection.rtl));
+      await tester.pumpAndSettle();
+      expect(_rect(tester, 'Home').left, 445.0);
+      expect(_rect(tester, 'Detail').left, 0.0);
+    });
+
+    testWidgets('single-pane push and pop emit no pane-scope rebuild notifications', (tester) async {
+      final app = _Harness();
+      await app.pump(tester, size: _duoClosed);
+      var builds = 0;
+      app.navigator.currentState!.push(omiPageRoute<void>(
+        builder: (_) => Builder(builder: (context) {
+          OmiPanes.geometryOf(context);
+          builds++;
+          return const Scaffold(body: Text('Watcher'));
+        }),
+      ));
+      await tester.pumpAndSettle();
+      final afterFirstPush = builds;
+      app.push('Detail');
+      await tester.pumpAndSettle();
+      app.navigator.currentState!.pop();
+      await tester.pumpAndSettle();
+      expect(builds, afterFirstPush);
+    });
   });
 }

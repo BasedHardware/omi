@@ -63,6 +63,7 @@ class _PaneFrameState extends State<_PaneFrame> with SingleTickerProviderStateMi
   late final AnimationController _slide;
   OmiPaneGeometry _geometry = OmiPaneGeometry.off;
   OmiPaneSlot _slot = OmiPaneSlot.window;
+  TextDirection? _direction;
   double _from = 0;
   double _to = 0;
   bool _placed = false;
@@ -89,16 +90,17 @@ class _PaneFrameState extends State<_PaneFrame> with SingleTickerProviderStateMi
   void didChangeDependencies() {
     super.didChangeDependencies();
     final geometry = OmiPanes.geometryOf(context);
+    final direction = Directionality.of(context);
     final slot = geometry.twoPane || !_current.docked ? _current : OmiPaneSlot.single;
-    final resized = !_placed || geometry != _geometry;
+    final resized = !_placed || geometry != _geometry || direction != _direction;
     if (!resized && slot == _slot) return;
     final slides = !resized && slot.docked && _slot.docked;
     final here = slides ? _left : 0.0;
     _geometry = geometry;
+    _direction = direction;
     _slot = slot;
     _placed = true;
     if (!slot.docked) return;
-    final direction = Directionality.of(context);
     _to = _leftOf(slot, direction);
     _from = slides ? here : _to;
     final motion = OmiMotion.of(context);

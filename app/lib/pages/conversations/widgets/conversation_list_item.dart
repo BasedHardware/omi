@@ -229,6 +229,24 @@ class _ConversationListItemState extends State<ConversationListItem> {
   }
 
   bool _pendingShown = false;
+  OmiPanesController? _panes;
+  bool _openBeside = false;
+
+  void _onPanesChanged() {
+    final open = _panes?.isKeyBeside(widget.conversation.id) ?? false;
+    if (open != _openBeside && mounted) setState(() => _openBeside = open);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final panes = OmiPanes.controllerOf(context);
+    if (!identical(panes, _panes)) {
+      _panes?.removeListener(_onPanesChanged);
+      _panes = panes?..addListener(_onPanesChanged);
+    }
+    _openBeside = _panes?.isKeyBeside(widget.conversation.id) ?? false;
+  }
 
   /// Title and retry area follow the not-transcribed set, including marks made on other surfaces.
   void _onPendingChanged() {
@@ -240,6 +258,7 @@ class _ConversationListItemState extends State<ConversationListItem> {
   void didUpdateWidget(covariant ConversationListItem oldWidget) {
     super.didUpdateWidget(oldWidget);
     _observeCachedPassage();
+    _openBeside = _panes?.isKeyBeside(widget.conversation.id) ?? false;
     if (!oldWidget.conversation.isLocked) _offerAtCapIfLocked();
   }
 
@@ -255,6 +274,7 @@ class _ConversationListItemState extends State<ConversationListItem> {
 
   @override
   void dispose() {
+    _panes?.removeListener(_onPanesChanged);
     TranscriptionPendingConversations.ids.removeListener(_onPendingChanged);
     _conversationNewStatusResetTimer?.cancel();
     super.dispose();
@@ -437,11 +457,7 @@ class _ConversationListItemState extends State<ConversationListItem> {
       });
     }
 
-    return OmiPaneSelection(paneKey: widget.conversation.id, builder: _buildRow);
-  }
-
-  /// [openBeside]: this conversation is open in the pane beside the list.
-  Widget _buildRow(BuildContext context, bool openBeside) {
+    final openBeside = _openBeside;
     return RepaintBoundary(
       child: Selector<ConversationProvider,
           ({int visualSignature, bool isSelectionMode, bool isSelected, bool isMerging, bool isEligible})>(

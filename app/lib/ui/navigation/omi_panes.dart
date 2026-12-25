@@ -55,8 +55,12 @@ class OmiPanesController extends NavigatorObserver with ChangeNotifier {
   Map<Route<dynamic>, Route<dynamic>> _beside = const {};
   Route<dynamic>? _home;
   OmiPaneGeometry _geometry = OmiPaneGeometry.off;
+  final _PaneLayoutNotifier _layout = _PaneLayoutNotifier();
   bool _notifyQueued = false;
   bool _resized = false;
+  bool _layoutDirty = false;
+  bool _hadPanes = false;
+  bool _wasActive = false;
   bool _disposed = false;
 
   OmiPaneGeometry get geometry => _geometry;
@@ -66,6 +70,9 @@ class OmiPanesController extends NavigatorObserver with ChangeNotifier {
 
   /// The step shown in the trailing pane beside [route], when [route] is in the leading one.
   Route<dynamic>? besideOf(Route<dynamic> route) => _beside[route];
+
+  /// Whether a page carrying [key] currently stands in the trailing pane beside any leading pane.
+  bool isKeyBeside(Object key) => _beside.values.any((route) => route is OmiPaneRoute && route.paneKey == key);
 
   bool isHome(Route<dynamic> route) => identical(route, _home);
 
@@ -160,9 +167,14 @@ class OmiPanesController extends NavigatorObserver with ChangeNotifier {
     flush();
 
     final before = _slots;
+    final hasPanes = active && _geometry.twoPane;
+    final affectsLayout = resized || hasPanes || _hadPanes || active != _wasActive;
     if (!resized && mapEquals(before, slots) && mapEquals(_beside, beside)) return;
     _slots = slots;
     _beside = beside;
+    _hadPanes = hasPanes;
+    _wasActive = active;
+    _layoutDirty |= affectsLayout;
     _resized |= resized;
     for (final route in _routes) {
       if (route is! OmiPaneRoute || isHome(route)) continue;
@@ -229,20 +241,28 @@ class OmiPanesController extends NavigatorObserver with ChangeNotifier {
 
   void _publish() {
     final resized = _resized;
+    final layoutDirty = _layoutDirty;
     _resized = false;
+    _layoutDirty = false;
     for (final (index, route) in _routes.indexed) {
       if (route is! OmiPaneRoute) continue;
       route._syncOpacity();
       if (resized) route._resized(_routes.elementAtOrNull(index + 1));
     }
     notifyListeners();
+    if (layoutDirty) _layout.bump();
   }
 
   @override
   void dispose() {
     _disposed = true;
+    _layout.dispose();
     super.dispose();
   }
+}
+
+class _PaneLayoutNotifier extends ChangeNotifier {
+  void bump() => notifyListeners();
 }
 
 /// Puts [OmiPaneGeometry] and the controller above the navigator. One, in `MaterialApp.builder`.
@@ -389,9 +409,9 @@ class _OmiPanesState extends State<OmiPanes> with WidgetsBindingObserver {
   }
 }
 
-class _OmiPanesScope extends InheritedNotifier<OmiPanesController> {
-  const _OmiPanesScope({required this.controller, required this.geometry, required super.child})
-      : super(notifier: controller);
+class _OmiPanesScope extends InheritedNotifier<_PaneLayoutNotifier> {
+  _OmiPanesScope({required this.controller, required this.geometry, required super.child})
+      : super(notifier: controller._layout);
 
   final OmiPanesController controller;
   final OmiPaneGeometry geometry;

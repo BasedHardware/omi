@@ -110,19 +110,14 @@ mixin OmiPaneRoute<T> on PageRoute<T> {
   ) {
     if (OmiPanes._watch(context) == null) return transitions(context, animation, secondaryAnimation, child);
     final still = docked && (_exitsInPlace || (_entersInPlace && animation.status != AnimationStatus.reverse));
-    return _PaneFrame(
-      panes: _panes,
-      route: this,
-      child: FadeTransition(
-        opacity: still && !_exitsInPlace ? animation : kAlwaysCompleteAnimation,
-        child: transitions(
-          context,
-          still ? kAlwaysCompleteAnimation : animation,
-          secondaryAnimation,
-          _PageColumn(route: this, child: child),
-        ),
-      ),
+    Widget body = transitions(
+      context,
+      still ? kAlwaysCompleteAnimation : animation,
+      secondaryAnimation,
+      _PageColumn(route: this, child: child),
     );
+    if (still && !_exitsInPlace) body = FadeTransition(opacity: animation, child: body);
+    return _PaneFrame(panes: _panes, route: this, child: body);
   }
 }
 

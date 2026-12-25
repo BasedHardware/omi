@@ -1849,9 +1849,12 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
 
   // One group for the page's frosted controls, top bar and footer: one read of the page for all.
   @override
-  Widget build(BuildContext context) => FooterGlassGroup(
-        child: SnapshotWidget(controller: _leaving, mode: SnapshotMode.permissive, child: _page(context)),
-      );
+  Widget build(BuildContext context) {
+    final page = _page(context);
+    return FooterGlassGroup(
+      child: _pages > 1 ? SnapshotWidget(controller: _leaving, mode: SnapshotMode.permissive, child: page) : page,
+    );
+  }
 
   Widget _page(BuildContext context) {
     // Empty shell on first build (before initState's setCachedConversation
@@ -2010,10 +2013,10 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                 onTap: _closeSearchIfEmpty,
                 child: Builder(builder: (context) {
                   final experimental = ExperimentalDesign.of(context);
-                  // On a short window (an unfolded phone held sideways) a fixed title and tab row
-                  // leave the text too little room. The height is the window's, not what the
-                  // keyboard leaves: moving the title while it is being edited would drop the edit.
-                  final scrolls = experimental || MediaQuery.sizeOf(context).height < 640;
+                  // On a short landscape phone a fixed title and tab row leave the text too little
+                  // room. The height is the window's, not what the keyboard leaves: moving the title
+                  // while it is being edited would drop the edit.
+                  final scrolls = experimental || MediaQuery.sizeOf(context).height < 520;
                   final summaryHidden = experimental && !_endKeepsPage && _hidesSummaryTab(conversation);
                   _followSummaryTab(summaryHidden);
                   final header = <Widget>[
