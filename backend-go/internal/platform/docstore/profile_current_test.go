@@ -1,6 +1,7 @@
 package docstore_test
 
 import (
+	"maps"
 	"testing"
 	"time"
 
@@ -14,9 +15,7 @@ func TestCurrentProfileFollowsDeletions(t *testing.T) {
 	generated := map[string]any{"profile_text": "text", "source": "backend", "refreshed_at": "2026-01-02T03:00:00.000001+00:00"}
 	marker := func(at any, fields map[string]any) map[string]any {
 		row := map[string]any{"deleted_at": at}
-		for key, value := range fields {
-			row[key] = value
-		}
+		maps.Copy(row, fields)
 		return row
 	}
 	for name, tc := range map[string]struct {

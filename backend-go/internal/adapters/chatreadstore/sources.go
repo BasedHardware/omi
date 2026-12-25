@@ -19,8 +19,8 @@ func AnswerSources(row Row) []string {
 	seen := map[string]bool{}
 	var ids []string
 	add := func(value any) {
-		id, _ := value.(string)
-		if segment(id) && !seen[id] && len(id) <= 1500 && utf8.ValidString(id) && !reservedID.MatchString(id) {
+		id, ok := value.(string)
+		if ok && segment(id) && !seen[id] && len(id) <= 1500 && utf8.ValidString(id) && !reservedID.MatchString(id) {
 			seen[id], ids = true, append(ids, id)
 		}
 	}

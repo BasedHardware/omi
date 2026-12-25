@@ -65,8 +65,9 @@ func (p *mcpReads) chatPage(ctx context.Context, c apix.Call, q mcpoauth.ReadQue
 	if err != nil {
 		return nil, err
 	}
-	page, _ := out["messages"].([]mcpRow)
-	out["messages"] = slices.DeleteFunc(page, func(r mcpRow) bool { return r == nil })
+	if page, ok := out["messages"].([]mcpRow); ok {
+		out["messages"] = slices.DeleteFunc(page, func(r mcpRow) bool { return r == nil })
+	}
 	return out, nil
 }
 
