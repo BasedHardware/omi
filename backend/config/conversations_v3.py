@@ -285,6 +285,11 @@ def r20261026_02_gate_enabled() -> bool:
     return default_on(R20261026_02_GATE_ENV)
 
 
+def card_sound_enabled() -> bool:
+    """A card plays the saved sound of its device's other recording where its own words have none, each moment once."""
+    return default_on('CONVERSATIONS_V3_CARD_SOUND')
+
+
 def quality_guards_enabled() -> bool:
     """Zero-owner memory/task guard, non-owner repeat collapse and write-time hollow/fragment Home hide."""
     return default_on(QUALITY_GUARDS_ENV)

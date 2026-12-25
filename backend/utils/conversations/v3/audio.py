@@ -129,9 +129,13 @@ def build_artifact(uid, conversation):
     spans = []
     listing_memo = ReadMemo()
     origin = utc(conversation['started_at'])
+    # In recorded time: one recording's piece can sit between two pieces of another recording's file.
     parts = sorted(
         conversation['_v3_playback_parts'],
-        key=lambda p: (str(p.get('origin') or ''), p['piece']['start'], p['piece']['recording_id']),
+        key=lambda p: (
+            utc(p['origin']).timestamp() + p['piece']['start'] if p.get('origin') else float('-inf'),
+            p['piece']['recording_id'],
+        ),
     )
     for part in parts:
         if part.get('pending'):

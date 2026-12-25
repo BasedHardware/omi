@@ -1,0 +1,31 @@
+# A conversation plays all the saved sound of its own time, once (2026-12-25)
+
+One pendant often has two recordings of the same minutes: the live stream, and the phone's own copy that is uploaded
+later. A conversation took its sound only from the recordings that own its words. That failed in two ways:
+
+- **Missing.** The copy owned the words and had no saved sound, while the live recording had the sound and few words of
+  its own. The conversation showed its text and played a few seconds. From 18 to 24 December this hid saved sound in
+  about 12,000 conversations (2.6 %) of about 1,600 people.
+- **Doubled.** When both recordings owned words and both had sound, the builder joined both, so the same minutes
+  played twice.
+
+`utils/conversations/v3/card_sound.py` now runs on the planned rows of each pass, after `planner.build`:
+
+- **Lend.** Where a conversation owns words of a device and plays nothing, it plays another recording of that device
+  that it already names. Its audio claim on that recording grows with the sound, so deleting the conversation deletes
+  the sound too. Sound inside another conversation's claim, under words nobody has placed yet or in a deleted span is
+  never lent. Neither is sound with an untrusted clock, another owner lock or another protection level.
+- **Once.** A moment that two recordings of one device cover plays from the phone's copy; the live recording fills what
+  the copy lost. Overlaps under one second stay.
+- **Order.** Pieces play in recorded time, not file by file (`v3/audio.py`, `backend-go/internal/playback`).
+
+Only sound changes: words, notes, summaries, minutes and transcription are untouched.
+
+**Not covered.** Sound under a recording the conversation does not name; sound that was never saved; the clock of a
+copy that runs seconds off the live one, which moves the lent sound by as much.
+
+**Rollout.** `CONVERSATIONS_V3_CARD_SOUND` (default on, kill switch). There is no backfill: a conversation changes the
+next time a pass plans it. `off` stops new changes and leaves claims and pieces already written.
+
+**Metric.** `omi_fallback_total{component="conversations_v3",from="card_sound"}` counts conversations whose stored
+audio list could not be read; they keep the sound they had.
