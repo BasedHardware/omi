@@ -213,13 +213,13 @@ final class ChatPauseTests: XCTestCase {
     }
   }
 
-  func testAnUnreadQuotaFallsBackToTheCachedPlan() {
-    let saved = UserDefaults.standard.string(forKey: .floatingBarCachedPlan)
-    defer { UserDefaults.standard.set(saved, forKey: .floatingBarCachedPlan) }
-    UserDefaults.standard.set(omiProPlanId, forKey: .floatingBarCachedPlan)
-    XCTAssertFalse(FloatingBarUsageLimiter().hasLimitToExplain)
-    UserDefaults.standard.set("basic", forKey: .floatingBarCachedPlan)
-    XCTAssertTrue(FloatingBarUsageLimiter().hasLimitToExplain)
+  func testAnUnreadQuotaFallsBackToTheCachedPlan() throws {
+    let defaults = try makeIsolatedDefaults()
+    defaults.set(omiProPlanId, forKey: .floatingBarCachedPlan)
+    XCTAssertTrue(FloatingBarUsageLimiter.isTopPlan(nil, defaults: defaults))
+    XCTAssertFalse(FloatingBarUsageLimiter.isTopPlan(try quota(planType: "basic"), defaults: defaults))
+    defaults.set("basic", forKey: .floatingBarCachedPlan)
+    XCTAssertFalse(FloatingBarUsageLimiter.isTopPlan(nil, defaults: defaults))
   }
 
   // MARK: - Banner

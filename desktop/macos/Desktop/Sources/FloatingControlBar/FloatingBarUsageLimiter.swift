@@ -163,8 +163,10 @@ final class FloatingBarUsageLimiter: ObservableObject {
     isLimitReached ? serverQuota?.topPlanPause() : nil
   }
 
-  private var isTopPlan: Bool {
-    (serverQuota?.planType ?? UserDefaults.standard.string(forKey: .floatingBarCachedPlan)) == omiProPlanId
+  private var isTopPlan: Bool { Self.isTopPlan(serverQuota) }
+
+  static func isTopPlan(_ quota: APIClient.ChatUsageQuota?, defaults: UserDefaults = .standard) -> Bool {
+    (quota?.planType ?? defaults.string(forKey: .floatingBarCachedPlan)) == omiProPlanId
   }
 
   /// The voice provider's own quota can run out too. On the top plan that is not the person's limit.
