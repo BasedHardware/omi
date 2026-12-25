@@ -146,17 +146,14 @@ def _new_record(platform: str, version: str, version_code: str | None, now: date
     return row if version_code is None else {**row, 'version_code': version_code}
 
 
-def _track_listed_hide(
-    hidden: list[Any],
+def _track_pending(
     entries: list[dict[str, Any]],
     platform: str,
     version: str,
     version_code: str | None,
     now: datetime,
 ) -> None:
-    """Give a hide that is already listed a deadline when its receipt is missing. Never adds a hide."""
-    if not any(_same_visible_version(item, version) for item in hidden):
-        return
+    """Record a version in review when its receipt is missing, so a hide someone lists has an end. Never adds a hide."""
     for entry in entries:
         if entry.get('platform') != platform or entry.get('state') not in ('active', 'expired'):
             continue
@@ -238,14 +235,14 @@ def expire_config_entries(config: dict[str, Any], *, now: datetime) -> tuple[dic
 def reconcile_ios_config(
     config: dict[str, Any], *, version_states: dict[str, str], now: datetime
 ) -> tuple[dict[str, Any], int]:
-    """Clear hides of versions that left review and track listed ones. Returns config, clears."""
+    """Clear hides of versions that left review and record pending ones. Returns config, clears."""
     hidden = _hidden(config)
     entries = _entries(config)
     clears = 0
 
     for version, state in version_states.items():
         if state in APPLE_REVIEW_STATES:
-            _track_listed_hide(hidden, entries, 'ios', version, None, now)
+            _track_pending(entries, 'ios', version, None, now)
         if state not in APPLE_CLEAR_STATES:
             continue
         before_hidden = len(hidden)
@@ -271,13 +268,13 @@ def reconcile_android_config(
     pending_versions_by_code: dict[str, str] | None = None,
     now: datetime | None = None,
 ) -> tuple[dict[str, Any], int]:
-    """Clear hides once production is completed and track listed ones. Returns config, clears."""
+    """Clear hides once production is completed and record pending ones. Returns config, clears."""
     hidden = _hidden(config)
     entries = _entries(config)
     clears = 0
     pending_versions_by_code = pending_versions_by_code or {}
     for code, version in pending_versions_by_code.items():
-        _track_listed_hide(hidden, entries, 'android', version, code, now or _now_utc())
+        _track_pending(entries, 'android', version, code, now or _now_utc())
 
     kept: list[dict[str, Any]] = []
     for entry in entries:

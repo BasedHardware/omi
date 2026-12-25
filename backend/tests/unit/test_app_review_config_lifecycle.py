@@ -201,6 +201,19 @@ def test_listed_hide_without_a_receipt_still_clears_when_its_android_build_compl
     assert clears == 1
 
 
+def test_hide_listed_by_hand_after_the_sweep_clears_when_its_android_build_completes():
+    swept, _ = lifecycle.reconcile_android_config(
+        {'hidden_versions': ['legacy']}, production_codes=set(), pending_versions_by_code={'413': '3.0.0'}, now=NOW
+    )
+    by_hand = {**swept, 'hidden_versions': ['legacy', '3.0.0']}
+    completed, clears = lifecycle.reconcile_android_config(by_hand, production_codes={'413'}, now=NOW)
+
+    assert swept['hidden_versions'] == ['legacy']
+    assert completed['hidden_versions'] == ['legacy']
+    assert completed['review_submission_entries'] == []
+    assert clears == 1
+
+
 @pytest.mark.parametrize('state', ['expired', 'unknown'])
 def test_other_records_do_not_stop_a_listed_ios_hide_from_expiring(state):
     version = '2.1.0+22' if state == 'expired' else '2.1.0'
