@@ -4283,6 +4283,19 @@ def delete_pipeline_ledger_row(uid: str, conversation_id: str) -> None:
     db.collection('users').document(uid).collection('pipeline_ledger').document(conversation_id).delete()
 
 
+def _refresh_after_carried_edits(
+    uid: str, survivor_id: str, old_folder: Optional[str], carried: Dict[str, Any]
+) -> None:
+    """Search and folder counts of a merged conversation that took over a source's title, summary or folder."""
+    _sync_conversation_search_index(uid, survivor_id)
+    if 'folder_id' in carried and old_folder and old_folder != carried['folder_id']:
+        # The merge refreshes the source's folder, which is now this one.
+        try:
+            folders_db.update_folder_conversation_count(uid, str(old_folder))
+        except Exception as error:
+            logger.warning('folder count refresh failed after merge error_class=%s', type(error).__name__)
+
+
 def delete_conversation(uid, conversation_id, *, merged_into=None, erase_later=False):
     """Delete a conversation and every subcollection underneath it.
 
@@ -4307,7 +4320,9 @@ def delete_conversation(uid, conversation_id, *, merged_into=None, erase_later=F
     from database.go_conversation_purge import delete_document
 
     with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.USER_DELETE):
-        delete_document(db, conversation_ref, uid, conversation_id, merged_into, erase_later=erase_later)
+        moved = delete_document(db, conversation_ref, uid, conversation_id, merged_into, erase_later=erase_later)
+    if merged_into and moved:
+        _refresh_after_carried_edits(uid, *moved)
     stop_quiet_check_for_conversation(uid, conversation_id, firestore_client=db)
     from config.stt_cap_dispatch import any_execution_admission_enabled
 

@@ -38,8 +38,17 @@ class _Transaction:
     def update(self, ref, patch):
         self.wrote = True
         for key, value in patch.items():
-            prior = self.store[ref.path].get(key) or []
-            self.store[ref.path][key] = [*prior, *(v for v in value.values if v not in prior)]
+            *parents, leaf = key.split('.')
+            row = self.store[ref.path]
+            for parent in parents:
+                row = row.setdefault(parent, {})
+            if value is firestore.DELETE_FIELD:
+                row.pop(leaf, None)
+            elif isinstance(value, firestore.ArrayUnion):
+                prior = row.get(leaf) or []
+                row[leaf] = [*prior, *(v for v in value.values if v not in prior)]
+            else:
+                row[leaf] = value
 
     def delete(self, ref):
         self.wrote = True
@@ -136,6 +145,47 @@ def test_a_merged_card_is_removed_because_its_words_belong_to_its_recording(dele
     store = {SOURCE: {'id': 'source', 'v3_derived': True}, MERGED: {}}
     assert delete(store) == []
     assert store == {MERGED: {}}
+
+
+EDITS = {
+    'user_title': 'My title',
+    'user_overview': 'My summary.',
+    'starred': True,
+    'folder_id': 'mine',
+    'folder_user_set': True,
+}
+
+
+@pytest.mark.parametrize('card', [False, True])
+def test_a_merge_keeps_what_a_person_set_on_a_source(delete, card):
+    new = {'title': 'Generated', 'overview': 'Merged notes.', 'sections': [{'heading': 'Generated'}]}
+    store = {SOURCE: _source(**EDITS), MERGED: {'structured': new, 'folder_id': 'automatic'}}
+    if card:
+        store[SOURCE] = {'id': 'source', 'v3_derived': True, **EDITS}
+    delete(store)
+    delete(store)  # A resumed cleanup adds nothing twice.
+    merged = store[MERGED]
+    merged.pop('sync_merged_from', None)
+    assert merged == {
+        **EDITS,
+        'user_overview': 'Merged notes.\n\nMy summary.',
+        'structured': {'title': 'My title', 'overview': 'Merged notes.\n\nMy summary.'},
+    }
+
+
+def test_the_first_title_stays_and_every_typed_summary_does(delete):
+    own = {'user_title': 'Earlier title', 'user_overview': 'Earlier summary.', 'folder_user_set': True}
+    store = {SOURCE: _source(**EDITS), MERGED: {**own, 'structured': {'overview': 'Earlier summary.'}}}
+    delete(store)
+    merged = store[MERGED]
+    assert (merged['user_title'], merged['starred'], merged.get('folder_id')) == ('Earlier title', True, None)
+    assert merged['user_overview'] == merged['structured']['overview'] == 'Earlier summary.\n\nMy summary.'
+
+
+def test_edits_of_a_source_its_owner_deleted_go_with_it(delete):
+    store = {SOURCE: _source(**EDITS), MERGED: {}, (*USER, 'deleted_conversations', 'source'): {}}
+    delete(store)
+    assert store[MERGED] == {}
 
 
 def _later(store):

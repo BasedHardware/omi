@@ -11,3 +11,6 @@ Found by checking every order of events in a conversation's life. See the
   phone to drop audio it still held, although the words' conversation was visible.
 - Speech that arrives after a merge has copied a conversation's words, and before the merge replaces that conversation,
   now goes to a conversation of its own. Go Batch and phone uploads used to write it into the row about to be emptied.
+- A manual merge now keeps what a person set on a source: the first title, every typed summary (below the merged notes),
+  a star, and the first chosen folder. They are taken over in the commit that empties the source, so an edit made while
+  the merge runs is kept too. An edit of the merged conversation itself wins.

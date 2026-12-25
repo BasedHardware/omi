@@ -101,20 +101,55 @@ def _tombstoned(transaction, user_ref, conversation_id):
     return user_ref.collection('deleted_conversations').document(conversation_id).get(transaction=transaction).exists
 
 
+# What a person set on a merged row, which the merge would otherwise drop with it.
+CARRIED_FIELDS = ('user_title', 'user_overview', 'starred', 'folder_id', 'folder_user_set')
+
+
+def _carried_edits(row, survivor) -> dict:
+    """The patch that keeps a merged row's edits on ``survivor``. An edit of the merged conversation itself wins.
+
+    Rows are merged oldest first, so the first title and folder stay. Every typed summary stays, after the new one.
+    """
+
+    def typed(owner, field):
+        value = owner.get(field)
+        return value.strip() if isinstance(value, str) else ''
+
+    patch = {}
+    if typed(row, 'user_title') and not typed(survivor, 'user_title'):
+        patch |= {'user_title': row['user_title'], 'structured.title': row['user_title']}
+    if typed(row, 'user_overview'):
+        current = typed(survivor, 'user_overview') or typed(survivor.get('structured') or {}, 'overview')
+        overview = '\n\n'.join(filter(None, [current, row['user_overview']]))
+        # As for an edit in place: sections describe a generated summary only.
+        patch |= {
+            'user_overview': overview,
+            'structured.overview': overview,
+            'structured.sections': firestore.DELETE_FIELD,
+        }
+    if row.get('starred') and not survivor.get('starred'):
+        patch['starred'] = True
+    if row.get('folder_user_set') and row.get('folder_id') and not survivor.get('folder_user_set'):
+        patch |= {'folder_id': row['folder_id'], 'folder_user_set': True}
+    return patch
+
+
 def _living_survivor(transaction, user_ref, conversation_id):
-    """The live row that now holds a merge target's words, or None once it is deleted."""
+    """The live row that now holds a merge target's words, as (reference, row), or (None, {}) once it is deleted."""
     for _ in range(MAX_MERGE_HOPS):
         if _tombstoned(transaction, user_ref, conversation_id):
-            return None
+            return None, {}
         ref = user_ref.collection('conversations').document(conversation_id)
-        snapshot = ref.get(field_paths=['deleted', 'sync_merged_into'], transaction=transaction)
+        snapshot = ref.get(
+            field_paths=['deleted', 'sync_merged_into', *CARRIED_FIELDS, 'structured'], transaction=transaction
+        )
         row = snapshot.to_dict() or {}
         if snapshot.exists and not row.get('deleted'):
-            return ref
+            return ref, row
         conversation_id = row.get('sync_merged_into')
         if not conversation_id:
-            return None
-    return None
+            return None, {}
+    return None, {}
 
 
 def delete_document(client, conversation_ref, uid, conversation_id, merged_into=None, *, erase_later=False):
@@ -122,7 +157,8 @@ def delete_document(client, conversation_ref, uid, conversation_id, merged_into=
 
     A merge is not a deletion. While the merged row lives, a source keeps a redirect with no content
     (``keeps_redirect``) instead of owing a purge, and the merged row lists it so that deleting the
-    merged row also deletes the source.
+    merged row also deletes the source. The merged row also takes over what a person set on the source, in
+    this commit, so that no edit can come too late. Returns that row's ID, its folder and the patch, if any.
 
     ``erase_later`` is for a removal that no delete by the owner covers: a merged source, or the target of a merge
     that was rolled back. The same commit then owes the later erasures of its audio, once however often it repeats.
@@ -132,25 +168,34 @@ def delete_document(client, conversation_ref, uid, conversation_id, merged_into=
 
     fields = [GO_SESSION_BINDING]
     if merged_into is not None:
-        fields = [*REDIRECT_FIELDS, 'v3_derived', 'sync_content_revision', 'sync_merged_into', 'sync_merged_from']
+        fields = [
+            *REDIRECT_FIELDS,
+            *CARRIED_FIELDS,
+            'v3_derived',
+            'sync_content_revision',
+            'sync_merged_into',
+            'sync_merged_from',
+        ]
 
     @firestore.transactional
     def commit(transaction):
         snapshot = conversation_ref.get(field_paths=fields, transaction=transaction)
         row = snapshot.to_dict() or {}
-        survivor = None
-        if merged_into and keeps_redirect(snapshot.to_dict()):
+        survivor, target = None, {}
+        if merged_into and snapshot.exists:
             user_ref = client.collection('users').document(uid)
             # The owner can delete a source while its merge runs. That deletion wins.
             if not _tombstoned(transaction, user_ref, conversation_id):
-                survivor = _living_survivor(transaction, user_ref, merged_into)
+                survivor, target = _living_survivor(transaction, user_ref, merged_into)
         # A repeat finds the row gone, or already redirected to this survivor.
         repeated = not snapshot.exists or (survivor is not None and row.get('sync_merged_into') == survivor.id)
         if erase_later and not repeated:
             # The same list as a delete of this row by its owner, which shares the obligation's id.
             covered = covered_by_delete(transaction, client, uid, conversation_id)
             schedule(transaction, client, uid, row.get('sync_merged_from') or [], conversation_id, covered)
-        if survivor is not None:
+        carried = {} if survivor is None else _carried_edits(row, target)
+        moved = (survivor.id, target.get('folder_id'), carried) if carried else None
+        if survivor is not None and keeps_redirect(row):
             # The shape of the redirects that automatic merges keep, so their readers follow it.
             redirect = {field: row[field] for field in REDIRECT_FIELDS if row.get(field) is not None}
             redirect.update(
@@ -163,12 +208,15 @@ def delete_document(client, conversation_ref, uid, conversation_id, merged_into=
                 }
             )
             transaction.set(conversation_ref, redirect)
-            transaction.update(survivor, {'sync_merged_from': firestore.ArrayUnion([conversation_id])})
-            return
+            transaction.update(survivor, {'sync_merged_from': firestore.ArrayUnion([conversation_id]), **carried})
+            return moved
+        if carried:
+            transaction.update(survivor, carried)
         arm(transaction, client, uid, conversation_id, row)
         transaction.delete(conversation_ref)
+        return moved
 
-    run_transactional(client, commit, transient=True)
+    return run_transactional(client, commit, transient=True)
 
 
 def reconcile(limit: int = 4) -> int:

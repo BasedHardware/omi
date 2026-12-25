@@ -107,3 +107,26 @@ def test_every_source_of_two_merges_leads_to_the_result_until_its_owner_deletes_
 
     assert not any(world.documents.document(cid).get().exists for cid in [*sources, second])
     assert all(deleted(cid) for cid in sources)
+
+
+def test_a_merge_keeps_the_title_summary_star_and_folder_a_person_chose(world, monkeypatch):
+    for cid, offset in (('a', 0), ('b', 100)):
+        world.ordinary(cid, (offset, 10, 1))
+    world.rows['b'] |= {'user_overview': 'My summary.', 'starred': True, 'folder_id': 'mine', 'folder_user_set': True}
+    world.seed()
+    reindexed = []
+    monkeypatch.setattr(conversations, '_sync_conversation_search_index', lambda _uid, cid: reindexed.append(cid))
+    retract = merge.fence_record_audio_removal
+
+    def rename_while_merging(uid, cid):
+        # The merge has already copied and sealed this source.
+        if cid == 'a':
+            world.documents.document('a').update({'user_title': 'My title', 'structured.title': 'My title'})
+        return retract(uid, cid)
+
+    monkeypatch.setattr(merge, 'fence_record_audio_removal', rename_while_merging)
+    merged = world.merge('a', 'b')
+    row = conversations.get_conversation(world.uid, merged)
+    assert (row['structured']['title'], row['structured']['overview']) == ('My title', 'My summary.')
+    assert (row['starred'], row['folder_id'], row['folder_user_set']) == (True, 'mine', True)
+    assert merged in reindexed
