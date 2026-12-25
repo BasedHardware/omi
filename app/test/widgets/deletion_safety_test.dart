@@ -235,4 +235,82 @@ void main() {
     expect(productBuilds, 0);
     expect(find.text('Restore my account'), findsOneWidget);
   });
+
+  group('opening while the first check is in flight', () {
+    late Completer<ApiResult<AccountDeletionStatus>> answer;
+    late int mounts;
+
+    Future<void> open(WidgetTester tester) async {
+      answer = Completer();
+      mounts = 0;
+      await tester.pumpWidget(deletionTestHost(AccountDeletionGate(
+        openWhileChecking: true,
+        check: ({bool refresh = false}) => answer.future,
+        productBuilder: (_) => _Product(onMount: () => mounts++),
+        onFinished: () {},
+        onRestored: () {},
+      )));
+      await tester.pump();
+      expect(find.text('Product'), findsOneWidget);
+    }
+
+    testWidgets('an active answer keeps the product and what was opened over it', (tester) async {
+      await open(tester);
+      tester.state<NavigatorState>(find.byType(Navigator)).push(
+            MaterialPageRoute<void>(builder: (_) => const Text('Opened')),
+          );
+      await tester.pumpAndSettle();
+      answer.complete(const ApiSuccess(AccountDeletionStatus()));
+      await tester.pumpAndSettle();
+      expect(find.text('Opened'), findsOneWidget);
+      expect(mounts, 1);
+    });
+
+    testWidgets('a pending deletion takes the screen over, whatever was opened', (tester) async {
+      await open(tester);
+      tester.state<NavigatorState>(find.byType(Navigator)).push(
+            MaterialPageRoute<void>(builder: (_) => const Text('Opened')),
+          );
+      await tester.pumpAndSettle();
+      answer.complete(const ApiSuccess(AccountDeletionStatus(pendingDeletion: true)));
+      await tester.pumpAndSettle();
+      expect(find.text('Restore my account'), findsOneWidget);
+      expect(find.text('Opened'), findsNothing);
+      expect(find.text('Product'), findsNothing);
+    });
+
+    testWidgets('a failed answer offers retry, which waits for its result', (tester) async {
+      await open(tester);
+      answer.complete(const ApiFailure(ApiProblem(ApiProblemKind.server)));
+      await tester.pumpAndSettle();
+      expect(find.text('Product'), findsNothing);
+      answer = Completer();
+      await tester
+          .tap(find.descendant(of: find.byKey(const Key('deletion_status_retry')), matching: find.byType(OmiButton)));
+      await tester.pump();
+      expect(find.text('Product'), findsNothing);
+      answer.complete(const ApiSuccess(AccountDeletionStatus()));
+      await tester.pumpAndSettle();
+      expect(find.text('Product'), findsOneWidget);
+    });
+  });
+}
+
+class _Product extends StatefulWidget {
+  const _Product({required this.onMount});
+  final VoidCallback onMount;
+
+  @override
+  State<_Product> createState() => _ProductState();
+}
+
+class _ProductState extends State<_Product> {
+  @override
+  void initState() {
+    super.initState();
+    widget.onMount();
+  }
+
+  @override
+  Widget build(BuildContext context) => const Text('Product');
 }

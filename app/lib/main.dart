@@ -35,6 +35,7 @@ import 'package:omi/services/sync_health_watchdog.dart';
 import 'package:omi/utils/first_run_launch.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/services/app_review_service.dart';
+import 'package:omi/services/account_cutover/account_cutover_last_allow.dart';
 import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
 import 'package:omi/widgets/bluetooth_guidance_listener.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
@@ -405,10 +406,21 @@ Future _init() async {
     SharedPreferencesUtil().onboardingCompleted = true;
   }
 
-  bool isAuth = await PhysicalQualification.startupStage(
-    'resolve_auth',
-    () => resolveStartupAuth(() => AuthService.instance.getIdToken()),
-  );
+  // The account this phone already knows opens on what the phone has. Its token refresh and account
+  // checks run behind Home, and a refused session still ends on the sign-in screen.
+  final opensRestoredAccount = !PhysicalQualification.enabled &&
+      AuthenticationProvider.canOpenRestoredAccount(FirebaseAuth.instance.currentUser);
+  if (opensRestoredAccount) {
+    unawaited(AuthService.instance.getIdToken().catchError((Object error) {
+      Logger.debug('Launch token refresh failed: ${error.runtimeType}');
+      return null;
+    }));
+  }
+  final isAuth = opensRestoredAccount ||
+      await PhysicalQualification.startupStage(
+        'resolve_auth',
+        () => resolveStartupAuth(() => AuthService.instance.getIdToken()),
+      );
   if (isAuth) {
     OnboardingSyncRuntime.wake();
     final firebaseUser = FirebaseAuth.instance.currentUser;
@@ -426,10 +438,18 @@ Future _init() async {
     // Anonymous Firebase sessions are not cutover product owners.
     final bootstrapUser = FirebaseAuth.instance.currentUser;
     if (bootstrapUser != null && !bootstrapUser.isAnonymous) {
-      await PhysicalQualification.startupStage(
-        'bind_owner',
-        () => AccountCutoverRuntime.instance.bindAuthenticatedOwner(bootstrapUser.uid),
-      );
+      AccountCutoverRuntime.instance.rememberAllow = rememberCutoverAllow;
+      // An account the server allowed last time opens on that; its answer now still fences.
+      final lastAllow = opensRestoredAccount ? readCutoverAllow(bootstrapUser.uid) : null;
+      if (lastAllow != null) {
+        // Not a start-up stage: the boot journal follows one stage at a time, and this outlives start-up.
+        unawaited(AccountCutoverRuntime.instance.bindAuthenticatedOwner(bootstrapUser.uid, lastAllow: lastAllow));
+      } else {
+        await PhysicalQualification.startupStage(
+          'bind_owner',
+          () => AccountCutoverRuntime.instance.bindAuthenticatedOwner(bootstrapUser.uid),
+        );
+      }
     }
   }
   initOpus(await PhysicalQualification.startupStage<dynamic>('opus_load', opus_flutter.load));

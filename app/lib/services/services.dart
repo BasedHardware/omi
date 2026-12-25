@@ -66,7 +66,7 @@ class ServiceManager {
       throw Exception("Service manager is initiated");
     }
     _instance = ServiceManager._create();
-    await ConnectivityService().init();
+    await ConnectivityService().init(awaitProbe: false);
     // Pooled sockets opened on the previous network fail once reused there.
     ConnectivityService().onNetworkChange.listen((_) => HttpPoolManager.instance.resetConnections());
   }

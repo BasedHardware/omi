@@ -24,6 +24,21 @@ void main() {
     });
   });
 
+  test('launch does not wait for the probe, and hears a dead network from it later', () {
+    _exercise((h) {
+      var launched = false;
+      h.service.init(awaitProbe: false).then((_) => launched = true);
+      h.time.flushMicrotasks();
+      expect(launched, isTrue);
+      expect(h.service.observedInterface, isNot('unknown'));
+      expect(h.service.isConnected, isTrue);
+      h.answer(false);
+      h.time.flushMicrotasks();
+      expect(h.service.isConnected, isFalse);
+      expect(h.changes, [false]);
+    });
+  });
+
   test('steady online and healthy resume perform no periodic probes', () {
     _exercise((h) {
       h.boot();

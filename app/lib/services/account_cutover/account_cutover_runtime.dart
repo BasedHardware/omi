@@ -40,6 +40,14 @@ class AccountCutoverRuntime extends ChangeNotifier {
   String? _ownerUid;
   int _refreshEpoch = 0;
   bool _resolvedForOwner = true;
+
+  /// The UI opened from the allow this owner's last launch saved, while this launch's answer is still
+  /// in flight. Offline uploads stay fenced until that answer lands.
+  bool _openedFromLastAllow = false;
+  Future<void>? _firstBind;
+
+  /// Keeps the owner's latest allow for the next launch; null forgets it. Unset, nothing is kept.
+  void Function(String uid, AccountCutoverControl? allow)? rememberAllow;
   AccountCutoverBlockingReason _blockingReason = AccountCutoverBlockingReason.none;
 
   AccountCutoverControl get control => _control;
@@ -88,7 +96,7 @@ class AccountCutoverRuntime extends ChangeNotifier {
   AccountCutoverGateDecision get decision {
     // Owner transitions fail closed until the matching refresh settles so a
     // prior account's allow decision cannot leak into the new session.
-    if (!_resolvedForOwner) {
+    if (!_resolvedForOwner && !_openedFromLastAllow) {
       return AccountCutoverGateDecision.migrationMaintenance;
     }
     return _gate.decide(_control);
@@ -117,6 +125,9 @@ class AccountCutoverRuntime extends ChangeNotifier {
     _ownerUid = null;
     _refreshEpoch = 0;
     _resolvedForOwner = true;
+    _openedFromLastAllow = false;
+    _firstBind = null;
+    rememberAllow = null;
     _blockingReason = AccountCutoverBlockingReason.none;
     controlClientOverrideForTesting = null;
   }
@@ -126,7 +137,25 @@ class AccountCutoverRuntime extends ChangeNotifier {
   /// A null/empty [uid] clears to legacy defaults. Owner changes immediately
   /// clear prior-account state and block product traffic until the in-flight
   /// refresh for that owner completes. Stale in-flight results are discarded.
-  Future<void> bindAuthenticatedOwner(String? uid, {AccountCutoverControlClient? client}) async {
+  ///
+  /// [lastAllow] is the allow the server gave this owner on an earlier launch. The first bind of a
+  /// process opens on it at once instead of holding the first screen for the network; the answer in
+  /// flight still fences the app if it says so.
+  Future<void> bindAuthenticatedOwner(
+    String? uid, {
+    AccountCutoverControlClient? client,
+    AccountCutoverControl? lastAllow,
+  }) {
+    // Launch and the auth listener both bind the restored owner: one answer serves both.
+    final firstBind = _firstBind;
+    if (firstBind != null && !_resolvedForOwner && uid == _ownerUid) return firstBind;
+    final isFirstOwner = _ownerUid == null;
+    final bind = _bind(uid, client: client, lastAllow: isFirstOwner ? lastAllow : null);
+    _firstBind = isFirstOwner ? bind : null;
+    return bind;
+  }
+
+  Future<void> _bind(String? uid, {AccountCutoverControlClient? client, AccountCutoverControl? lastAllow}) async {
     final epoch = ++_refreshEpoch;
     final normalized = (uid == null || uid.isEmpty) ? null : uid;
 
@@ -136,6 +165,7 @@ class AccountCutoverRuntime extends ChangeNotifier {
       _hasAuthoritative = false;
       _lastAuthoritativeControl = null;
       _resolvedForOwner = true;
+      _openedFromLastAllow = false;
       _blockingReason = AccountCutoverBlockingReason.none;
       notifyListeners();
       return;
@@ -161,6 +191,13 @@ class AccountCutoverRuntime extends ChangeNotifier {
       if (isGenuineOwnerSwitch) {
         _control = AccountCutoverControl.unavailable();
       }
+      _openedFromLastAllow =
+          lastAllow != null && _gate.decide(lastAllow) == AccountCutoverGateDecision.allowProductTraffic;
+      if (_openedFromLastAllow) {
+        _control = lastAllow!;
+        _lastAuthoritativeControl = lastAllow;
+        _blockingReason = AccountCutoverBlockingReason.none;
+      }
       notifyListeners();
     }
 
@@ -172,6 +209,14 @@ class AccountCutoverRuntime extends ChangeNotifier {
 
     applyFetchResult(result);
     _resolvedForOwner = true;
+    _openedFromLastAllow = false;
+    // Only the server's own answer changes what the next launch may open on; no answer leaves it.
+    if (result.kind != AccountCutoverFetchKind.transportFailure) {
+      rememberAllow?.call(
+        normalized,
+        result.kind == AccountCutoverFetchKind.success ? _lastAuthoritativeAllow : null,
+      );
+    }
     notifyListeners();
   }
 
@@ -179,7 +224,7 @@ class AccountCutoverRuntime extends ChangeNotifier {
   Future<void> refresh({AccountCutoverControlClient? client}) async {
     final owner = _ownerUid;
     if (owner == null) return;
-    await bindAuthenticatedOwner(owner, client: client);
+    await _bind(owner, client: client);
   }
 
   @visibleForTesting

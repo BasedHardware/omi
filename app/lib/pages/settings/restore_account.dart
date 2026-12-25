@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'package:omi/backend/http/api/account_deletion.dart';
@@ -148,13 +150,17 @@ class _RestoreAccountState extends State<RestoreAccount> {
 
 /// Construct product widgets only after status is known. Older endpoints are
 /// supported, while network failures remain retryable rather than masquerading as active accounts.
+/// With [openWhileChecking] the account this phone already knows shows its product during the first
+/// check; the answer still replaces it.
 class AccountDeletionGate extends StatefulWidget {
   const AccountDeletionGate(
       {super.key,
       required this.check,
       required this.productBuilder,
       required this.onFinished,
-      required this.onRestored});
+      required this.onRestored,
+      this.openWhileChecking = false});
+  final bool openWhileChecking;
   final Future<ApiResult<AccountDeletionStatus>> Function({bool refresh}) check;
   final WidgetBuilder productBuilder;
   final VoidCallback onFinished;
@@ -166,8 +172,24 @@ class AccountDeletionGate extends StatefulWidget {
 
 class _AccountDeletionGateState extends State<AccountDeletionGate> {
   late Future<ApiResult<AccountDeletionStatus>> _status = widget.check();
+  bool _firstCheck = true;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.openWhileChecking) unawaited(_closeProductUnlessActive(_status));
+  }
+
+  /// Anything opened over the product meanwhile would cover the answer that replaces it.
+  Future<void> _closeProductUnlessActive(Future<ApiResult<AccountDeletionStatus>> check) async {
+    final result = await check;
+    if (!mounted) return;
+    if (result case ApiSuccess<AccountDeletionStatus>(:final data) when !data.pendingDeletion) return;
+    Navigator.of(context).popUntil((route) => route.isFirst);
+  }
 
   Future<void> _retry() async {
+    _firstCheck = false;
     final next = widget.check(refresh: true);
     setState(() {
       _status = next;
@@ -186,6 +208,9 @@ class _AccountDeletionGateState extends State<AccountDeletionGate> {
         future: _status,
         builder: (context, snapshot) {
           final result = snapshot.data;
+          if (_firstCheck && widget.openWhileChecking && snapshot.connectionState != ConnectionState.done) {
+            return widget.productBuilder(context);
+          }
           if (result case ApiSuccess<AccountDeletionStatus>(:final data)) {
             if (!data.pendingDeletion) return widget.productBuilder(context);
             return RestoreAccount(
