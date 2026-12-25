@@ -281,7 +281,7 @@ def _parts(retained, segments: int) -> list[tuple[float, float]] | None:
     return [(s['start'], s['end']) for s in retained if s['end'] > s['start']]
 
 
-def _save_piece(save: '_Save', piece: dict) -> str:
+def _save_piece(save: 'Save', piece: dict) -> str:
     """What happened to one piece: a member of ``SETTLED``, ``failed`` or ``sync_off``."""
     start, end, key = piece['capture_start'], piece['capture_end'], piece['key']
     if not piece['segments']:
@@ -304,7 +304,7 @@ def _save_piece(save: '_Save', piece: dict) -> str:
         return _would_store(save, item, parts, end - start)
     try:
         try:
-            wav = fetch_session_audio(save.artifacts, item)
+            wav = save.fetch(item)
         except NotFound:
             return 'staged_missing'
         cuts = piece_audio.slices(wav, start, parts)
@@ -312,7 +312,7 @@ def _save_piece(save: '_Save', piece: dict) -> str:
         if not owner_cloud_sync.owner_allows(save.client, save.uid):
             return 'sync_off'
         save.owe()
-        results = [piece_audio.store(save.uid, save.target, at, pcm, save.level) for at, pcm in cuts]
+        results = [save.store(at, pcm) for at, pcm in cuts]
     except Exception as error:
         if transient(error):
             raise
@@ -340,7 +340,7 @@ def _would_store(save, item, parts, duration) -> str:
     return next(r for r in ('conflict', 'stored', 'present') if r in results)
 
 
-class _Save:
+class Save:
     """One save of one session into the live conversation that holds its words."""
 
     def __init__(self, client, uid, session, origin, target, row, level, dry_run):
@@ -350,6 +350,12 @@ class _Save:
         self.artifacts = artifacts_for(FirestoreStore(f'batch_pipeline_{current_stage()}'))
         self.counts: Tally[str] = Tally()
         self.obligation: str | None = None
+
+    def fetch(self, item: _Piece) -> bytes:
+        return fetch_session_audio(self.artifacts, item)
+
+    def store(self, start: float, pcm: bytes) -> str:
+        return piece_audio.store(self.uid, self.target, start, pcm, self.level)
 
     def owe(self) -> None:
         """Written before the first upload. A delete and a manual merge owe their own later erasures, but an account
@@ -417,16 +423,17 @@ def _correct(client, uid, session, origin, target, row, pieces, dry_run) -> tupl
     return _mark_synced(client, uid, session, target, keys, dry_run=dry_run)
 
 
-def save(uid: str, session: str, *, dry_run: bool = False) -> dict[str, int]:
-    """Save what is missing and settle it with workerd. Raises when the request must be retried.
+@dataclass
+class Attempt:
+    outcome: str
+    counts: Tally[str]
+    states: dict[str, str]  # The piece states that are still to be recorded.
+    kept: str | None  # Why the row's own off stayed.
+    corrected: dict[str, int]
 
-    ``dry_run`` checks every piece the same way and writes nothing. It counts a row it would correct as corrected.
-    """
-    listed = go_session.unsaved_audio(uid, session)
-    if listed is None:
-        SESSIONS.labels('gone').inc()
-        return {'gone': 1}
-    origin, pieces = listed
+
+def attempt(uid: str, session: str, origin: str, pieces: list[dict], *, dry_run: bool = False, make=Save) -> Attempt:
+    """Store these pieces where the session's words are now. Settling the outcome with workerd is the caller's."""
     client = get_firestore_client()
     counts: Tally[str] = Tally()
     states: dict[str, str] = {}
@@ -447,13 +454,28 @@ def save(uid: str, session: str, *, dry_run: bool = False) -> dict[str, int]:
                 elif kept:
                     outcome = 'row_sync_off'
                 else:
-                    work = _Save(client, uid, session, origin, target, row, level, dry_run)
+                    work = make(client, uid, session, origin, target, row, level, dry_run)
                     counts = work.counts
                     outcome, states = work.run(pieces)
             except BatchPrivacyBlocked:
                 outcome = 'blocked'  # A migration, a purge or a deletion grace period can still end.
     else:
         outcome = 'redirect_unresolved' if state == 'unresolved' else state
+    return Attempt(outcome, counts, states, kept, corrected)
+
+
+def save(uid: str, session: str, *, dry_run: bool = False) -> dict[str, int]:
+    """Save what is missing and settle it with workerd. Raises when the request must be retried.
+
+    ``dry_run`` checks every piece the same way and writes nothing. It counts a row it would correct as corrected.
+    """
+    listed = go_session.unsaved_audio(uid, session)
+    if listed is None:
+        SESSIONS.labels('gone').inc()
+        return {'gone': 1}
+    origin, pieces = listed
+    tried = attempt(uid, session, origin, pieces, dry_run=dry_run)
+    outcome, counts, states, kept, corrected = tried.outcome, tried.counts, tried.states, tried.kept, tried.corrected
     notes = {f'row_sync_off_{kept}': 1} if kept else {name: count for name, count in corrected.items() if count}
     if dry_run:
         return {**counts, **notes, outcome: 1}

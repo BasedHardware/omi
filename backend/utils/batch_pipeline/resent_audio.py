@@ -1,0 +1,183 @@
+"""Save playable audio from a phone's own files, for transcribed pieces that have none stored.
+
+A piece's key names its owner, its start and the exact decoded sound (``go_session.chunk_key``). A file is therefore
+never trusted for its name: its sound is stored only where it reproduces a key the server asked for. Everything about
+the conversation (deletions, merges, the owner's settings, words that are gone, erasure) is decided by
+``go_session_audio``. Nothing here transcribes, creates a conversation or spends an allowance.
+"""
+
+import logging
+from collections import Counter as Tally
+
+from fastapi import HTTPException
+from prometheus_client import Counter
+
+from database import audio_resend
+from database._client import get_firestore_client
+from database.audio_timeline import chunk_span
+from utils.batch_pipeline import go_session, go_session_audio, owner_cloud_sync, piece_audio
+from utils.batch_pipeline.audio import RATE, audio_unit
+from utils.batch_pipeline.capture_decode import decode_units, validated_frame_count
+from utils.other import storage
+
+logger = logging.getLogger(__name__)
+
+PIECES = Counter(
+    'omi_audio_resend_pieces_total',
+    'Pieces of stretches a phone sent again, by what happened to their sound; stored is one piece now playable',
+    ['outcome'],
+)
+WINDOWS = Counter('omi_audio_resend_windows_total', 'Stretches a phone sent again, by the answer it got', ['result'])
+OUTCOMES = ('stored', 'present', 'conflict', 'no_words', 'no_retained_text', 'unproven', 'refused', 'later')
+RESULTS = ('stored', 'not_needed', 'unproven', 'later')
+for _outcome in OUTCOMES:
+    PIECES.labels(_outcome)
+for _result in RESULTS:
+    WINDOWS.labels(_result)
+
+MAX_ATTEMPTS = 3  # Uploads of one stretch without a proof before the server stops asking for it.
+MAX_FRAMES = 120_000  # 20 minutes of 10 ms frames, before anything is decoded.
+WAV_HEADER = 44
+# A stored chunk without a known length is assumed to last this long, the longest piece there is.
+UNKNOWN_SECONDS = 310.0
+SAME_START = piece_audio.TOLERANCE
+
+
+def wanted(uid: str, page: int) -> tuple[list[dict], int | None]:
+    """The page's stretches in time order, and the next page. Nothing for an owner with cloud sync off."""
+    if not owner_cloud_sync.owner_allows(get_firestore_client(), uid):
+        return [], None
+    row = audio_resend.read(uid, page)
+    if row is None:
+        return [], None
+    windows = [
+        {'id': f'{page}.{name}', 'start': window['start'], 'end': window['end']}
+        for name, window in row['windows'].items()
+    ]
+    return sorted(windows, key=lambda window: window['start']), None if row['last'] else page + 1
+
+
+def prove(uid: str, paths: list[str], pieces: list[dict]) -> dict[str, bytes]:
+    """``{key: wav}`` for the pieces whose exact sound these files hold."""
+    try:
+        if sum(validated_frame_count(path) for path in paths) > MAX_FRAMES:
+            return {}
+        # The files lie on one clock whatever upload they once belonged to, so a piece is cut by its own times.
+        units = list(decode_units(paths))
+    except ValueError:
+        return {}
+    except HTTPException as error:
+        if error.status_code != 400:
+            raise
+        return {}  # Not one file could be decoded.
+    proven = {}
+    for piece in pieces:
+        start, frames = piece['start'], round((piece['end'] - piece['start']) * RATE)
+        for unit in units:
+            first = round((start - unit.capture_at) * RATE)
+            pcm = unit.wav[WAV_HEADER + 2 * first : WAV_HEADER + 2 * (first + frames)] if first >= 0 else b''
+            if not pcm or len(pcm) != 2 * frames:
+                continue
+            wav = audio_unit(start, pcm).wav
+            if go_session.chunk_key(uid.encode(), wav, start) == piece['key']:
+                proven[piece['key']] = wav
+                break
+    return proven
+
+
+class _ResentSave(go_session_audio.Save):
+    """A save that takes a piece's sound from the phone and never puts it over sound the conversation has."""
+
+    def __init__(self, *args, wavs: dict[str, bytes]):
+        super().__init__(*args)
+        self.wavs = wavs
+        self._taken: list[tuple[float, float]] | None = None
+
+    def fetch(self, item) -> bytes:
+        return self.wavs[item.segment_id]
+
+    def store(self, start: float, pcm: bytes) -> str:
+        if self._taken is None:
+            self._taken = [_bounds(chunk) for chunk in self._stored_chunks()]
+        end = start + len(pcm) / (2 * RATE)
+        # The same start is an earlier try or other sound under this name: ``piece_audio.store`` tells them apart.
+        if any(a < end - SAME_START and b > start + SAME_START and abs(a - start) > SAME_START for a, b in self._taken):
+            return 'conflict'
+        result = super().store(start, pcm)
+        self._taken.append((start, end))
+        return result
+
+    def _stored_chunks(self) -> list[dict]:
+        go_session_audio.LISTINGS.inc()
+        return storage.list_audio_chunks(self.uid, self.target, require_archive=True, include_raw=True)
+
+
+def _bounds(chunk: dict) -> tuple[float, float]:
+    span = chunk_span(chunk)
+    if span is None:
+        return chunk['timestamp'], chunk['timestamp'] + UNKNOWN_SECONDS
+    return span['start'], span['start'] + span['samples'] / span['sample_rate']
+
+
+def _save_session(uid: str, session: str, origin: str, pieces: list[dict], wavs: dict[str, bytes]) -> Tally[str]:
+    """What happened to one session's proven pieces, by outcome."""
+    owned = go_session.owns_pieces(uid, session, [piece['key'] for piece in pieces])
+    if owned is None:
+        return Tally(later=len(pieces))
+    if not owned:
+        return Tally(refused=len(pieces))  # The session or its audio was deleted, or sync was off back then.
+    listed = [
+        {
+            'key': piece['key'],
+            'capture_start': piece['start'],
+            'capture_end': piece['end'],
+            'segments': piece['segments'],
+            'audio_uri': 'phone',
+        }
+        for piece in pieces
+    ]
+    tried = go_session_audio.attempt(uid, session, origin, listed, make=lambda *args: _ResentSave(*args, wavs=wavs))
+    if tried.outcome in go_session_audio.REFUSED:
+        return Tally(refused=len(pieces))
+    if tried.outcome != 'saved':
+        return Tally(later=len(pieces))
+    saved = {key: state for key, state in tried.states.items() if state == 'saved'}
+    if saved:
+        # Not finished: workerd's own turn for this session, if it has one, is not ours to end.
+        go_session.settle_audio(uid, session, saved, finished=False)
+    return Tally({name: count for name, count in tried.counts.items() if count})
+
+
+def receive(uid: str, window_id: str, paths: list[str]) -> str:
+    """The answer for one stretch: a member of ``RESULTS``. Raises when the phone should try again soon."""
+    page, _, name = window_id.partition('.')
+    row = audio_resend.read(uid, int(page))
+    window = (row or {}).get('windows', {}).get(name)
+    if window is None:
+        WINDOWS.labels('not_needed').inc()
+        return 'not_needed'
+    pieces = window['pieces']
+    wavs = prove(uid, paths, pieces)
+    counts: Tally[str] = Tally(unproven=len(pieces) - len(wavs))
+    sessions: dict[tuple[str, str], list[dict]] = {}
+    for piece in pieces:
+        if piece['key'] in wavs:
+            sessions.setdefault((piece['session'], piece['conversation_id']), []).append(piece)
+    for (session, origin), group in sessions.items():
+        counts += _save_session(uid, session, origin, group, wavs)
+    if counts['later']:
+        result = 'later'
+    elif counts['unproven']:
+        result = 'unproven'
+        if window.get('attempts', 0) + 1 < MAX_ATTEMPTS:
+            audio_resend.missed(uid, int(page), name)
+        else:
+            audio_resend.finish(uid, int(page), name)
+    else:
+        result = 'stored' if counts['stored'] or counts['present'] else 'not_needed'
+        audio_resend.finish(uid, int(page), name)
+    for outcome, count in counts.items():
+        PIECES.labels(outcome).inc(count)
+    WINDOWS.labels(result).inc()
+    logger.info('event=audio_resend result=%s %s', result, ' '.join(f'{k}={v}' for k, v in sorted(counts.items()) if v))
+    return result
