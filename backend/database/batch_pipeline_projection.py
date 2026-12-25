@@ -756,6 +756,15 @@ class ProjectionStore:
                 break
         return entries
 
+    def late_part(self, intake: dict, now: float) -> bool:
+        """Whether this page belongs to a recording received over 72 h ago.
+
+        A partial recording admits its pages one after another, so a page's own units look new however long it waited.
+        That wait is ours: such a page charges nothing. A page whose recording is unknown is charged as before.
+        """
+        parent = intake.get('record_partial_parent')
+        return bool(parent) and late_period(self.ref('jobs', parent).get().to_dict() or {}, now) is not None
+
     def prepare_accounting(
         self, binding: ProjectionBinding, now: float, *, held: bool = False, result_entries: dict | None = None
     ) -> dict | None:
@@ -880,19 +889,26 @@ class ProjectionStore:
             ledger.get('usage_committed_seconds_idle', {}) if ledger.get('status') == BATCH_PARTIAL_STATUS else {}
         )
         previous_nonidle = ledger.get('usage_committed_nonidle_periods') if charged else None
+        late_part = binding.partial_record and self.late_part(intake, now)
+        if late_part:
+            idle_execution_seconds = seconds
         if intake.get('usage_period'):  # The owner chose the month that pays; a late close keeps it.
             late_seconds = {'intake': sum(late_seconds.values())} if late_seconds else {}
         for period, value in bill_late(late_seconds, (previous_nonidle or {}).get('intake', 0.0)).items():
             nonidle_seconds[period] = nonidle_seconds.get(period, 0.0) + value
-        deltas = billing_parts(
-            stamp,
-            intake.get('usage_period'),
-            idle_seconds,
-            nonidle_seconds,
-            previous_idle,
-            previous_nonidle,
-            seconds,
-            charged,
+        deltas = (
+            {}
+            if late_part
+            else billing_parts(
+                stamp,
+                intake.get('usage_period'),
+                idle_seconds,
+                nonidle_seconds,
+                previous_idle,
+                previous_nonidle,
+                seconds,
+                charged,
+            )
         )
         by_hour = {}
         billing_delta = 0
@@ -925,6 +941,7 @@ class ProjectionStore:
             'billing_hours': by_hour,
             'billing_delta': billing_delta,
             'idle_billed': idle_billed,
+            'late_part_seconds': max(0, int(seconds) - int(charged)) if late_part else 0,
             'idle_seconds': idle_seconds,
             'previous_idle': previous_idle,
             'extra_usage': [{'hour': key, 'updates': updates} for key, updates in by_hour.items() if key != hour_key],
@@ -1545,7 +1562,7 @@ class ProjectionStore:
             else writing('usage_month_cache', binding.owner_id)
         ):
             result, changed, seconds = self.run(commit, policy=policy)
-        if changed and completion_accounting.get('idle_seconds'):
+        if changed:
             from utils.batch_pipeline.idle_metrics import observe_billing
 
             observe_billing(completion_accounting, now)
