@@ -68,10 +68,14 @@ extension _MemoriesProviderLoading on MemoriesProvider {
     var ledgerHistoryHasMore = false;
     var ledgerHistoryOffset = 0;
     String? ledgerHistoryNextCursor;
+    var siriRows = 0;
     void publishProvisional({bool failed = false}) {
+      // Siri keeps what it was sent, so each page sends its own rows; the finished load sends the whole list once.
+      final arrived = _visibleMemories(all.sublist(siriRows));
+      siriRows = all.length;
+      if (arrived.isNotEmpty) SiriIntegration.current.queueUpsertMemories(arrived);
       _memories = _visibleMemories(all);
       _addPendingMemories();
-      SiriIntegration.current.queueUpsertMemories(_memories);
       _deviceScopeSupported = deviceScopeSupported;
       _loadFailed = failed;
       _loading = false;
