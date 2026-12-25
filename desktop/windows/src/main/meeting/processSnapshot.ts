@@ -1,13 +1,11 @@
 // Full process snapshot via CreateToolhelp32Snapshot (koffi/kernel32), following
 // the lazy-load + never-throw pattern of usage/nativeForeground.ts. Returns
 // lowercase image names ('zoom.exe') for Tier 1 matching.
-import koffi from 'koffi'
-
 const TH32CS_SNAPPROCESS = 0x00000002
 const INVALID_HANDLE_VALUE = -1
 
 type Native = {
-  listProcessNames: () => string[]
+  listProcesses: () => { pid: number; name: string }[]
 }
 
 let cached: Native | null = null
@@ -17,6 +15,8 @@ function load(): Native | null {
   if (cached) return cached
   if (loadFailed) return null
   try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const koffi = require('koffi') as typeof import('koffi')
     const kernel32 = koffi.load('kernel32.dll')
 
     // szExeFile is the image NAME only (not a path) — exactly what Tier 1 wants.
@@ -47,21 +47,23 @@ function load(): Native | null {
     const entrySize = koffi.sizeof(PROCESSENTRY32W)
 
     cached = {
-      listProcessNames(): string[] {
+      listProcesses(): { pid: number; name: string }[] {
         const snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
         if (!snap || snap === INVALID_HANDLE_VALUE) return []
-        const names: string[] = []
+        const processes: { pid: number; name: string }[] = []
         try {
           const entry: Record<string, unknown> = { dwSize: entrySize }
-          if (!Process32FirstW(snap, entry)) return names
+          if (!Process32FirstW(snap, entry)) return processes
           do {
             const exe = entry.szExeFile
-            if (typeof exe === 'string' && exe) names.push(exe.toLowerCase())
+            if (typeof exe === 'string' && exe) {
+              processes.push({ pid: Number(entry.th32ProcessID), name: exe.toLowerCase() })
+            }
           } while (Process32NextW(snap, entry))
         } finally {
           CloseHandle(snap)
         }
-        return names
+        return processes
       }
     }
     return cached
@@ -72,14 +74,20 @@ function load(): Native | null {
   }
 }
 
-/** Lowercase image names of every running process, or [] when unavailable.
+/** Every running process with its lowercase image name, or [] when unavailable.
  *  Never throws. */
-export function listProcessNames(): string[] {
+export function listProcesses(): { pid: number; name: string }[] {
   if (process.platform !== 'win32') return []
   try {
-    return load()?.listProcessNames() ?? []
+    return load()?.listProcesses() ?? []
   } catch (e) {
     console.warn('[meeting] process snapshot failed:', e)
     return []
   }
+}
+
+/** Lowercase image names of every running process, or [] when unavailable.
+ *  Never throws. */
+export function listProcessNames(): string[] {
+  return listProcesses().map((p) => p.name)
 }

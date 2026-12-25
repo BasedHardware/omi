@@ -1,6 +1,6 @@
 import { powerMonitor, nativeImage } from 'electron'
 import { writeFileSync } from 'fs'
-import { win32 } from 'path'
+import { basename } from 'path'
 import { getForegroundExePath, getForegroundWindowTitle } from '../usage/nativeForeground'
 import { averageHash } from './frameHash'
 import { shouldCaptureFrame } from './captureDecision'
@@ -89,43 +89,6 @@ async function refreshCurrentScreen(frameId: number, jpeg: Buffer): Promise<void
   }
 }
 
-/** App name for an exe path: its basename without `.exe`, capitalized. */
-export function appFromExePath(exe: string): { app: string; processName: string } {
-  const processName = win32.basename(exe).replace(/\.exe$/i, '')
-  return { app: processName.charAt(0).toUpperCase() + processName.slice(1), processName }
-}
-
-/** The window in front right now: app, title and process name ('' when unreadable). */
-export async function foregroundWindow(): Promise<{
-  app: string
-  title: string
-  processName: string
-}> {
-  const exe = getForegroundExePath()
-  const win = {
-    ...(exe ? appFromExePath(exe) : { app: '', processName: '' }),
-    title: getForegroundWindowTitle() ?? ''
-  }
-  if (!win.app || !win.title) {
-    try {
-      const info = await helperProcess.windowInfo()
-      if (!win.app) {
-        win.app = info.app || info.processName || ''
-        win.processName = win.processName || info.processName || ''
-      }
-      if (!win.title) win.title = info.title || ''
-    } catch {
-      /* helper unavailable */
-    }
-  }
-  return win
-}
-
-/** Every app that must not be captured: the built-in list plus the user's own. */
-export function captureExcludedApps(): string[] {
-  return [...BUILT_IN_EXCLUDED_APPS, ...settings.excludedApps]
-}
-
 /**
  * Ingest one screen frame (JPEG bytes) sampled by the renderer's capture host
  * (a getUserMedia desktop stream → canvas, the app's proven efficient path).
@@ -143,7 +106,29 @@ export async function ingestRewindFrame(jpeg: Buffer): Promise<IngestResult> {
   // other app; the timeline keeps filling (and the chat's screen cache stays fresh)
   // even while Omi is focused. The dedup hash below still skips unchanged frames.
 
-  const win = await foregroundWindow()
+  let win = { app: '', title: '', processName: '' }
+  const exe = getForegroundExePath()
+  if (exe) {
+    const proc = basename(exe).replace(/\.exe$/i, '')
+    win = {
+      app: proc ? proc.charAt(0).toUpperCase() + proc.slice(1) : '',
+      title: '',
+      processName: proc
+    }
+  }
+  win.title = getForegroundWindowTitle() ?? ''
+  if (!win.app || !win.title) {
+    try {
+      const info = await helperProcess.windowInfo()
+      if (!win.app) {
+        win.app = info.app || info.processName || ''
+        win.processName = win.processName || info.processName || ''
+      }
+      if (!win.title) win.title = info.title || ''
+    } catch {
+      /* helper unavailable */
+    }
+  }
 
   const image = nativeImage.createFromBuffer(jpeg)
   if (image.isEmpty()) return { captured: false, reason: 'decode-failed' }
@@ -160,7 +145,7 @@ export async function ingestRewindFrame(jpeg: Buffer): Promise<IngestResult> {
     appName: win.app,
     processName: win.processName,
     windowTitle: win.title,
-    excludedApps: captureExcludedApps(),
+    excludedApps: [...BUILT_IN_EXCLUDED_APPS, ...settings.excludedApps],
     hash,
     lastHash,
     nowMs,

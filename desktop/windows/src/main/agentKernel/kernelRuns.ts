@@ -46,6 +46,7 @@ export class KernelRuns extends KernelCore {
       clientId: input.clientId,
       requestId: input.requestId,
       prompt: input.prompt,
+      savedPrompt: input.savedPrompt,
       promptBlocks: input.promptBlocks,
       systemPrompt: input.systemPrompt,
       mode: input.mode,

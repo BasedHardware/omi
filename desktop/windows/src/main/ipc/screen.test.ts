@@ -6,10 +6,7 @@ const state = vi.hoisted(() => ({
   cachedText: '',
   latestFrame: vi.fn(),
   readRewindFrame: vi.fn(),
-  ocr: vi.fn(),
-  front: { app: 'Omi', title: 'Omi', processName: 'omi' },
-  previousExe: null as string | null,
-  windows: [] as string[]
+  ocr: vi.fn()
 }))
 
 const getSources = vi.hoisted(() => vi.fn())
@@ -37,14 +34,6 @@ vi.mock('../rewind/frameFile', () => ({
 vi.mock('../appSettings', () => ({
   getAppSettings: () => ({ chatScreenshotSharingEnabled: state.sharing })
 }))
-vi.mock('../automation/foregroundTarget', () => ({
-  getAutomationTargetExePath: () => state.previousExe
-}))
-vi.mock('../rewind/captureService', () => ({
-  foregroundWindow: async () => state.front,
-  captureExcludedApps: () => ['1Password', 'Signal'],
-  appFromExePath: (exe: string) => ({ app: exe.split('\\').pop(), processName: '' })
-}))
 
 import { registerScreenHandlers } from './screen'
 
@@ -55,22 +44,9 @@ beforeEach(() => {
   state.handlers.clear()
   state.sharing = true
   state.cachedText = ''
-  state.front = { app: 'Omi', title: 'Omi', processName: 'omi' }
-  state.previousExe = null
-  state.windows = ['Omi', 'Notes']
   state.latestFrame.mockReturnValue({ imagePath: '/rewind/frame.jpg', ocrText: '' })
   state.readRewindFrame.mockResolvedValue(Buffer.from('jpeg'))
   state.ocr.mockResolvedValue({ ok: true, fullText: 'screen text' })
-  getSources.mockImplementation(async ({ types }: { types: string[] }) =>
-    types.includes('window')
-      ? state.windows.map((name, i) => ({ id: `window:${i}:0`, name }))
-      : [
-          {
-            id: 'screen:0:0',
-            thumbnail: { isEmpty: () => false, toJPEG: () => Buffer.from('shot') }
-          }
-        ]
-  )
   registerScreenHandlers()
 })
 

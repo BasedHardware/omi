@@ -72,6 +72,7 @@ import type {
   DesktopIntentSessionCandidate
 } from './desktopIntentRouter'
 import { OmiArtifactStorage } from './artifactStorage'
+import { runInputJson } from './screenFreeOutput'
 import {
   ACTIVE_STATUSES,
   DEFAULT_DELEGATION_MAX_BUDGET_USD,
@@ -226,11 +227,7 @@ export class KernelCore {
         requestId: input.requestId,
         status: 'queued',
         mode: input.mode ?? 'ask',
-        inputJson: JSON.stringify({
-          prompt: input.prompt,
-          systemPrompt: input.systemPrompt ?? '',
-          metadata: input.metadata ?? {}
-        }),
+        inputJson: runInputJson(input),
         requestedModelId: input.model ?? null,
         cwd: input.cwd ?? session.defaultCwd
       })
@@ -705,11 +702,7 @@ export class KernelCore {
         requestId: childRunInput.requestId,
         status: 'queued',
         mode: childRunInput.mode ?? 'ask',
-        inputJson: JSON.stringify({
-          prompt: childRunInput.prompt,
-          systemPrompt: childRunInput.systemPrompt ?? '',
-          metadata: childRunInput.metadata ?? {}
-        }),
+        inputJson: runInputJson(childRunInput),
         requestedModelId: childRunInput.model ?? null,
         cwd: childRunInput.cwd ?? session.defaultCwd
       })

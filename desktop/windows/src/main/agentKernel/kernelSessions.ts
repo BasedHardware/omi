@@ -59,8 +59,8 @@ import type {
   StaleProcessLocalBindingsResult
 } from './kernelTypes'
 
-const SCREEN_DATA_SHARED = 'session.screen_shared'
-const SCREEN_DATA_FORGOTTEN = 'session.screen_forgotten'
+/** Set in a session's metadata while its model holds something from the screen. */
+const HOLDS_SCREEN_DATA = '$.holdsScreenData'
 
 export class KernelSessions extends KernelArtifacts {
   /**
@@ -427,19 +427,14 @@ export class KernelSessions extends KernelArtifacts {
   }
 
   /** A session's model was given something from the screen (screen text with a chat
-   *  message, or the answer of a screen tool). Kept in the event log because native
+   *  message, or the answer of a screen tool). Kept on the session row because native
    *  agent sessions outlive the app. */
   noteScreenDataShared(sessionId: string): void {
-    if (this.sessionsHoldingScreenData(sessionId).length > 0) return
-    if (this.store.allRows('SELECT 1 FROM sessions WHERE session_id = ?', [sessionId]).length === 0)
-      return
-    this.appendEvent({
-      sessionId,
-      runId: null,
-      attemptId: null,
-      type: SCREEN_DATA_SHARED,
-      payload: {}
-    })
+    this.store.execute(
+      `UPDATE sessions SET metadata_json = json_set(metadata_json, ?, 1)
+       WHERE session_id = ? AND json_extract(metadata_json, ?) IS NULL`,
+      [HOLDS_SCREEN_DATA, sessionId, HOLDS_SCREEN_DATA]
+    )
   }
 
   /**
@@ -449,7 +444,12 @@ export class KernelSessions extends KernelArtifacts {
    * opens a new model session that starts from it.
    */
   forgetSharedScreenData(): void {
-    for (const sessionId of this.sessionsHoldingScreenData()) {
+    const holding = this.store.allRows(
+      'SELECT session_id FROM sessions WHERE json_extract(metadata_json, ?) IS NOT NULL',
+      [HOLDS_SCREEN_DATA]
+    )
+    for (const row of holding) {
+      const sessionId = String(row.session_id)
       const active = this.store.allRows(
         'SELECT binding_id FROM adapter_bindings WHERE session_id = ? AND status = ?',
         [sessionId, 'active']
@@ -463,13 +463,10 @@ export class KernelSessions extends KernelArtifacts {
             updatedAtMs: now
           })
         }
-        this.appendEvent({
-          sessionId,
-          runId: null,
-          attemptId: null,
-          type: SCREEN_DATA_FORGOTTEN,
-          payload: { invalidatedBindings: active.length }
-        })
+        this.store.execute(
+          'UPDATE sessions SET metadata_json = json_remove(metadata_json, ?) WHERE session_id = ?',
+          [HOLDS_SCREEN_DATA, sessionId]
+        )
       })
       const running = this.store.allRows(
         `SELECT run_id FROM runs
@@ -482,26 +479,6 @@ export class KernelSessions extends KernelArtifacts {
         )
       }
     }
-  }
-
-  /** Sessions given screen data since they last forgot it. */
-  private sessionsHoldingScreenData(sessionId?: string): string[] {
-    return this.store
-      .allRows(
-        `SELECT session_id FROM events
-         WHERE type IN (?, ?) ${sessionId ? 'AND session_id = ?' : ''}
-         GROUP BY session_id
-         HAVING MAX(CASE WHEN type = ? THEN event_seq ELSE 0 END) >
-                MAX(CASE WHEN type = ? THEN event_seq ELSE 0 END)`,
-        [
-          SCREEN_DATA_SHARED,
-          SCREEN_DATA_FORGOTTEN,
-          ...(sessionId ? [sessionId] : []),
-          SCREEN_DATA_SHARED,
-          SCREEN_DATA_FORGOTTEN
-        ]
-      )
-      .map((row) => String(row.session_id))
   }
 
   staleProcessLocalBindings(
