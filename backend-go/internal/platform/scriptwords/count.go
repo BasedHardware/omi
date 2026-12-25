@@ -10,11 +10,6 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-var unspaced = []*unicode.RangeTable{
-	unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul,
-	unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar, unicode.Tibetan,
-}
-
 // scriptLetter reports a letter of an unspaced script. The listed marks (such
 // as the Japanese long vowel) belong to those scripts, but Unicode files them
 // under Common because several scripts share them.
@@ -25,7 +20,8 @@ func scriptLetter(r rune) bool {
 	case r == 0x3006, r >= 0x3031 && r <= 0x3035, r == 0x303C, r == 0x30FC, r == 0xFF70, r == 0xFF9E, r == 0xFF9F:
 		return true
 	}
-	return unicode.IsLetter(r) && unicode.In(r, unspaced...)
+	return unicode.IsLetter(r) && unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul,
+		unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar, unicode.Tibetan)
 }
 
 // Unspaced reports whether the text holds a letter of an unspaced script.
