@@ -200,7 +200,11 @@ class _ConnectAgentPageState extends State<ConnectAgentPage> with WidgetsBinding
   Future<void> _pickPendantAgent() async {
     final connections = _connections;
     if (connections == null) return;
-    final choice = await showPendantButtonPicker(context, connections: connections);
+    final choice = await showPendantButtonPicker(
+      context,
+      connections: connections,
+      sendTest: _service.testLeadAgent,
+    );
     if (choice == null || !mounted) return;
     if (choice.setUpAgent) return OmiFeedback.info(context, context.l10n.pendantButtonSetUpHint);
     final current = _connections?.leadAgentKey?.id;
@@ -317,7 +321,6 @@ class _ConnectAgentPageState extends State<ConnectAgentPage> with WidgetsBinding
                       leadAgentKey: connections.leadAgentKey,
                       saving: _savingLeadAgent > 0,
                       onPick: _pickPendantAgent,
-                      sendTest: _service.testLeadAgent,
                     ),
                     const SizedBox(height: OmiSpacing.xl),
                   ],

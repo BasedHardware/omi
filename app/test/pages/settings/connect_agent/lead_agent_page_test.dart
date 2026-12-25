@@ -105,7 +105,7 @@ void main() {
       expect(within(card, status), findsOneWidget);
       final dot = tester.widget<OmiStatusDot>(find.descendant(of: card, matching: find.byType(OmiStatusDot)));
       expect(dot.color, color, reason: status);
-      expect(find.byKey(test), findsOneWidget);
+      expect(find.byKey(test), findsNothing, reason: 'the test lives in the picker');
     }
 
     await expectCard(webhook, 'Live · Webhook', OmiPalette.dark.success);
@@ -117,7 +117,7 @@ void main() {
     await pumpPage(tester, FakeAgentBackend(channel: AppChannel.beta, keys: {'OpenClaw': used}));
     expect(within(find.byKey(destination), 'Omi (Default)'), findsOneWidget);
     expect(within(find.byKey(destination), 'Answers your pendant button'), findsOneWidget);
-    expect(find.byKey(test), findsNothing, reason: 'Omi needs no test');
+    expect(find.byKey(test), findsNothing);
     expect(tester.getTopLeft(find.byKey(destination)).dy,
         lessThan(tester.getTopLeft(find.byKey(const ValueKey('connect_agent_chatgpt'))).dy));
   });
@@ -146,6 +146,7 @@ void main() {
     expect(within(pick('key-Hermes'), 'Live · Listening'), findsOneWidget);
     expect(within(pick('key-OpenClaw'), 'Live · Webhook'), findsOneWidget);
     expect(find.descendant(of: pick('omi'), matching: find.byIcon(Icons.check)), findsOneWidget);
+    expect(find.byKey(test), findsNothing, reason: 'Omi needs no test');
 
     await tap(tester, pick('key-OpenClaw'));
     expect(backend.leadAgentWrites, ['key-OpenClaw']);
@@ -155,6 +156,9 @@ void main() {
     expect(LeadAgentState.instance.isActive, isTrue);
 
     await tap(tester, find.byKey(destination));
+    expect(tester.getTopLeft(find.byKey(test)).dy, tester.getBottomLeft(pick('key-OpenClaw')).dy,
+        reason: 'the test sits right under the chosen agent');
+    expect(tester.getTopLeft(find.byKey(test)).dx, greaterThan(tester.getTopLeft(pick('key-OpenClaw')).dx));
     await tap(tester, pick('key-OpenClaw'));
     expect(backend.leadAgentWrites, ['key-OpenClaw'], reason: 'it was already chosen');
     await tap(tester, find.byKey(destination));
@@ -215,6 +219,7 @@ void main() {
       voiceInbox: {'OpenClaw': webhook},
     );
     await pumpPage(tester, backend);
+    await tap(tester, find.byKey(destination));
     Future<void> expectResult(Future<LeadAgentTestResult> Function() answer, String text) async {
       backend.leadAgentTest = answer;
       await tap(tester, find.byKey(test));
@@ -243,6 +248,8 @@ void main() {
         () async => throw const LeadAgentTestException(429), 'Too many tests. Wait a minute and try again.');
     await expectResult(() async => throw const LeadAgentTestException(null), "Couldn't send the test. Try again.");
     expect(backend.leadAgentTests, 12);
+    expect(pick('key-OpenClaw'), findsOneWidget, reason: 'the sheet stayed open');
+    expect(backend.leadAgentWrites, isEmpty);
   });
 
   testWidgets('a test in flight shows progress, and its result never lands on another agent', (tester) async {
@@ -255,21 +262,24 @@ void main() {
     )..leadAgentTest = () => answer.future;
     const delivered = LeadAgentTestResult(ok: true, mode: 'webhook', latencyMs: 143);
     await pumpPage(tester, backend);
+    await tap(tester, find.byKey(destination));
     await tap(tester, find.byKey(test));
     expect(find.descendant(of: find.byKey(test), matching: find.byType(OmiSpinner)), findsOneWidget);
     await tester.tap(find.byKey(test), warnIfMissed: false);
     expect(backend.leadAgentTests, 1, reason: 'one at a time');
-    await tap(tester, find.byKey(destination));
     await tap(tester, pick('key-Hermes'));
+    await tap(tester, find.byKey(destination));
     answer.complete(delivered);
     await settle(tester);
+    expect(find.byKey(test), findsOneWidget);
     expect(find.textContaining('Delivered'), findsNothing);
 
     backend.leadAgentTest = () async => delivered;
     await tap(tester, find.byKey(test));
     expect(find.text('Delivered in 143 ms'), findsOneWidget);
-    await tap(tester, find.byKey(destination));
     await tap(tester, pick('key-OpenClaw'));
+    await tap(tester, find.byKey(destination));
+    expect(find.byKey(test), findsOneWidget);
     expect(find.textContaining('Delivered'), findsNothing, reason: 'that was the other agent');
   });
 
@@ -432,10 +442,11 @@ void main() {
       await pumpRenderApp(tester, ConnectAgentPage(service: backend.service()),
           brightness: brightness, includeDefaultProviders: false);
       await settle(tester);
-      await tap(tester, find.byKey(test));
-      expect(find.text('Delivered in 143 ms'), findsOneWidget);
+      expect(find.byKey(test), findsNothing);
       await captureRenderFrame(tester, 'pendant-button-card-${brightness.name}');
       await tap(tester, find.byKey(destination));
+      await tap(tester, find.byKey(test));
+      expect(find.text('Delivered in 143 ms'), findsOneWidget);
       await captureRenderFrame(tester, 'pendant-button-picker-${brightness.name}');
     });
 
