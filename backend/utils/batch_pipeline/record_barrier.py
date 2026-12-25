@@ -1,5 +1,6 @@
 """Shared retained-tail proof for record admission and exact-scope repair."""
 
+from datetime import datetime, timezone
 import math
 
 
@@ -35,3 +36,22 @@ def precheck_fragment_tail(chunks, *finishes):
         upper = ceiling + 2 / 16000 + 8 * math.ulp(ceiling)
         for finish in finishes:
             validate_record_tail([(upper, 0, [])], finish)
+
+
+def recorder_finish(row, finish):
+    """The end a closed recording's own audio must reach.
+
+    A phone upload can move ``finished_at`` past the last audio the server stored. The upload already brought the words
+    for that time, so the retained audio is asked only for the stored end.
+    """
+    uploaded, stored = row.get('sync_recorded_end_at'), row.get('server_batch_audio_end')
+    if (
+        row.get('record_audio_closed') is True
+        and isinstance(finish, datetime)
+        and isinstance(uploaded, datetime)
+        and type(stored) in (int, float)
+        and math.isfinite(stored)
+        and stored < finish.timestamp() <= uploaded.timestamp() + 0.1
+    ):
+        return datetime.fromtimestamp(stored, timezone.utc)
+    return finish

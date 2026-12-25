@@ -91,7 +91,7 @@ from utils.batch_pipeline.source_audio import (
     validate_reference,
     batch_timing_store,
 )
-from utils.batch_pipeline.record_barrier import precheck_fragment_tail, validate_record_tail
+from utils.batch_pipeline.record_barrier import precheck_fragment_tail, recorder_finish, validate_record_tail
 from utils.batch_pipeline.record_wal_source import attest
 from utils.batch_pipeline.record_language import authorize_record_language, prove_manifest
 from utils.batch_pipeline.language_receipt import admission as language_admission_receipt
@@ -950,11 +950,14 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     finish_route = await run_blocking(
         db_executor, native_finish_route, uid, {**current, 'language': row.get('language')}
     )
-    tail_fingerprint = _tail_refusal_fingerprint(chunks, row.get('finished_at'), current.get('finished_at'))
+    finishes = [row.get('finished_at'), current.get('finished_at')]
+    if pending.get('record_uploaded_end_accepted') is True:
+        finishes = [recorder_finish(current, finish) for finish in finishes]
+    tail_fingerprint = _tail_refusal_fingerprint(chunks, *finishes)
     if default_on('RECORD_READ_CUT_ENABLED'):
         _admission_stage.set('tail')
         try:
-            precheck_fragment_tail(chunks, row.get('finished_at'), current.get('finished_at'))
+            precheck_fragment_tail(chunks, *finishes)
         except ValueError as error:
             _tail_tagged(error, tail_fingerprint)
             raise
@@ -1000,8 +1003,8 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     # from the durable upload. The pending obligation has no TTL.
     _admission_stage.set('tail')
     try:
-        validate_record_tail(units, row.get('finished_at'))
-        validate_record_tail(units, current.get('finished_at'))
+        for finish in finishes:
+            validate_record_tail(units, finish)
     except ValueError as error:
         _tail_tagged(error, tail_fingerprint)
         raise

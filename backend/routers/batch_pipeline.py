@@ -15,7 +15,7 @@ from config import reliability_experiments
 from config.batch_pipeline import read_only_metrics_enabled
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_projection_protocol import ProjectionBlocked
-from database.batch_pipeline_record_dead_letter import requeue_record as requeue_record_job
+from database.batch_pipeline_record_dead_letter import accept_uploaded_end, requeue_record as requeue_record_job
 from utils.batch_pipeline.contracts import PoolCapacity, WorkResult
 from utils.batch_pipeline.admission import authorize
 from utils.batch_pipeline import admission_vocabulary
@@ -233,6 +233,18 @@ async def requeue_record(body: RedriveRequest):
     try:
         accepted = await run_blocking(
             db_executor, requeue_record_job, body.service().store, body.segment_id, time.time()
+        )
+    except BatchPrivacyBlocked:
+        accepted = False
+    return {'accepted': accepted}
+
+
+@router.post('/accept-uploaded-end', include_in_schema=False)
+async def accept_record_uploaded_end(body: RedriveRequest):
+    """Private worker OIDC; one waiting recording, with the commit privacy fence."""
+    try:
+        accepted = await run_blocking(
+            db_executor, accept_uploaded_end, body.service().store, body.segment_id, time.time()
         )
     except BatchPrivacyBlocked:
         accepted = False

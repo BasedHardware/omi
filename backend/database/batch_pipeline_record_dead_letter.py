@@ -1,4 +1,4 @@
-"""Retained record dead letters: private requeue and aggregate stock.
+"""Retained record dead letters and waiting records: private requeue and aggregate stock.
 
 No audio, conversation, custody or provider operations belong here. The normal
 store commit boundary supplies the same privacy fence as record admission.
@@ -22,6 +22,20 @@ def requeue_record(store, segment_id, now):
             record_dead_letter_at=None,
             record_dead_letter_deadline_at=None,
         )
+        tx.put('jobs', segment_id, job)
+        return True
+
+    return store.run(commit)
+
+
+def accept_uploaded_end(store, segment_id, now):
+    """Let one waiting recording be admitted without the tail a phone upload added to its end."""
+
+    def commit(tx):
+        job = tx.get('jobs', segment_id)
+        if job.get('state') != 'record_pending' or job.get('partial_coordinator'):
+            return False
+        job.update(record_uploaded_end_accepted=True, available_at=now)
         tx.put('jobs', segment_id, job)
         return True
 
