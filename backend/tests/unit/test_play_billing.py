@@ -95,12 +95,7 @@ class FakeStore:
         return dict(self.docs[key]) if key in self.docs else None
 
     def bind_purchase(self, key, uid, record):
-        if key not in self.docs or not self.docs[key].get('uid'):
-            self.docs[key] = {**self.docs.get(key, {}), **record, 'uid': uid}
-            return uid
-        if self.docs[key]['uid'] == uid:
-            self.docs[key].update({k: v for k, v in record.items() if k != 'uid'})
-        return self.docs[key]['uid']
+        return play_db.bind_purchase(key, uid, record, firestore_client=_Client(self.docs))
 
     def record_unbound(self, key, record):
         self.docs.setdefault(key, {}).update({k: v for k, v in record.items() if k != 'uid'})
@@ -476,6 +471,20 @@ def test_notification_for_unclaimed_token_is_kept_for_later_binding(env):
     assert _notify(4) == 'unbound'
     assert env.users.writes == []
     assert _verify().status == 'active'
+    assert env.store.docs[play_db.token_key(TOKEN)]['uid'] == UID
+    assert _verify().status == 'active'  # Restore, or the same purchase reported twice
+    assert _notify(4) != 'unbound'
+    with pytest.raises(play_billing.PlayBillingError) as error:
+        _verify(uid=OTHER)
+    assert error.value.code == 'purchase_owned_elsewhere'
+
+
+def test_a_refund_noticed_before_the_app_still_refuses_the_purchase(env):
+    env.publisher.resources[TOKEN] = resource()
+    assert _notify(12) == 'unbound'
+    with pytest.raises(play_billing.PlayBillingError):
+        _verify()
+    assert env.users.writes == []
 
 
 def test_other_package_and_test_notifications_are_ignored(env):
@@ -810,18 +819,28 @@ class _Doc:
 
     def get(self, *_):
         data = self.store.get(self.key)
-        return SimpleNamespace(exists=data is not None, to_dict=lambda: dict(data) if data else None, id=self.key)
+        return SimpleNamespace(
+            exists=data is not None, to_dict=lambda: dict(data) if data else None, id=self.key, update_time=0
+        )
 
     def set(self, data, merge=False):
         self.store[self.key] = {**self.store.get(self.key, {}), **data} if merge else dict(data)
 
+    def update(self, data, option=None):
+        self.store[self.key].update(data)
+
 
 class _Client:
-    def __init__(self):
-        self.store = {}
+    """Sequential only, one collection; interleaved callers are tested in test_play_billing_guards."""
+
+    def __init__(self, store=None):
+        self.store = {} if store is None else store
+
+    def write_option(self, last_update_time):
+        return last_update_time
 
     def collection(self, name):
-        return SimpleNamespace(document=lambda key: _Doc(self.store, (name, key)))
+        return SimpleNamespace(document=lambda key: _Doc(self.store, key))
 
 
 def test_bind_purchase_create_is_exclusive_per_token():
@@ -829,9 +848,9 @@ def test_bind_purchase_create_is_exclusive_per_token():
     key = play_db.token_key(TOKEN)
     assert play_db.bind_purchase(key, UID, {'state': 'A'}, firestore_client=client) == UID
     assert play_db.bind_purchase(key, OTHER, {'state': 'B'}, firestore_client=client) == UID
-    assert client.store[(play_db.COLLECTION, key)] == {'state': 'A', 'uid': UID}
+    assert client.store[key] == {'state': 'A', 'uid': UID}
     assert play_db.bind_purchase(key, UID, {'state': 'C', 'uid': OTHER}, firestore_client=client) == UID
-    assert client.store[(play_db.COLLECTION, key)]['uid'] == UID
+    assert client.store[key]['uid'] == UID
 
 
 def test_publisher_rest_urls_and_missing_token_mapping():
