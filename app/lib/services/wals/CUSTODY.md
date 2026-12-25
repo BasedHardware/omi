@@ -1040,12 +1040,14 @@ later mode switch never rewrites custody.
   every chunk of the group to `synced` with `syncedAt` in one save, so a crash never strands audio
   outside retention or splits a group. Only the existing synced-copy retention deletes the bytes.
   Keep-everything-on-device never posts, so it never releases.
-- A manual Sync the user confirmed (after the custom-STT and SD-card warnings) calls
-  `SyncProvider.syncWalsAfterConfirmation`. Whatever mode is selected now, it returns drained device
-  audio that is still waiting (no on-device conversation, no prepared upload, not claimed by the
-  runner) to the ordinary upload path, and for 15 minutes chunks drained by that Sync are persisted
-  uploadable for the same account and provider revision. A cancelled warning releases nothing. Phone-captured on-device audio is never
-  released there.
+- A manual Sync the user confirmed (after the SD-card and custom-STT warnings; the second also
+  comes with Omi selected when such audio waits) calls `SyncProvider.syncWalsAfterConfirmation`.
+  Whatever mode is selected now, it returns the drained device audio the question named
+  (`Wal.syncApproval`) that is still waiting (no on-device conversation, no prepared upload, not
+  claimed by the runner) to the ordinary upload path, and for 15 minutes chunks drained by that Sync are persisted
+  uploadable for the same account and provider revision if they were recorded before the
+  confirmation. A cancelled warning releases nothing. Phone-captured on-device
+  audio is never released there.
 - The runner claims the WALs it is transcribing (`claimForOnDevice`), and re-checks custody before
   posting, so a manual Sync and the runner never both process the same audio.
 - Drained chunks keep their drain-time consent: after a switch back to cloud STT the runner still

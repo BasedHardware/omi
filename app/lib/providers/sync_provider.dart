@@ -1259,9 +1259,26 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   StorageClearOutcome _abandonedClear(DateTime started) => verifyStorageClear(
       targets: const [], current: const [], elapsed: DateTime.now().difference(started), failed: true);
 
-  /// A manual Sync the user confirmed (after every warning): drained pendant audio waiting for
-  /// on-device transcription, and audio this Sync drains, go to the cloud. A failed release
-  /// never blocks the Sync.
+  /// The user confirmed sending recordings: keep that with them over a restart. If the write is
+  /// lost, the next Sync asks again.
+  Future<void> saveSyncApprovals() async {
+    try {
+      await _phoneLedger.saveSyncApprovals();
+    } catch (e) {
+      Logger.debug('SyncProvider: sync approvals not saved: $e');
+    }
+  }
+
+  /// What the error card's Retry sends; null when it starts a whole Sync.
+  Iterable<Wal>? get retryTargets => switch (_retryableFailedWal) {
+        final failed? => [failed],
+        null when retryableAttentionWals.isNotEmpty => retryableAttentionWals,
+        _ => null,
+      };
+
+  /// A manual Sync after every warning: drained pendant audio waiting for on-device transcription
+  /// that the user confirmed, and audio this Sync drains, go to the cloud. A failed release never
+  /// blocks the Sync.
   Future<void> syncWalsAfterConfirmation() async {
     DrainedAudioCustody.confirmCloudSync();
     // A failed release is logged, not shown: the Sync below still runs and reports its own errors.
@@ -1297,8 +1314,6 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     if (_deviceSyncs?.transfersHeldForClear == true) return;
     if (trigger == WakeTrigger.userRetry) {
       _deviceSyncs?.prepareManualRetry();
-      // With an own provider selected every manual Sync sends what waits, as the sync pages say.
-      if (SharedPreferencesUtil().useCustomStt) OwnProviderHold.approveRecorded();
     }
     final generation = _sessionGeneration;
     if (_startBackgroundSync) {
@@ -1579,16 +1594,20 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   bool get _isLegacySdReadError =>
       _syncState.errorMessage?.contains(SDCardWalSyncImpl.readRejectionMessagePrefix) ?? false;
 
+  /// A deterministic too_large refusal is the one failed upload a retry can
+  /// never fix — the same bytes are the same size — so the error card's
+  /// Retry falls through to work that can still move (the row's own Delete
+  /// owns the too-large recording).
+  Wal? get _retryableFailedWal {
+    final failed = _syncState.failedWal;
+    return failed?.status == WalStatus.miss && failed?.uploadRejectionReason != WalUploadRejection.tooLarge
+        ? failed
+        : null;
+  }
+
   Future<void> retrySync() async {
-    final failedWal = _syncState.failedWal;
-    // A deterministic too_large refusal is the one failed upload a retry can
-    // never fix — the same bytes are the same size — so the error card's
-    // Retry falls through to work that can still move (the row's own Delete
-    // owns the too-large recording).
-    if (failedWal != null &&
-        failedWal.status == WalStatus.miss &&
-        failedWal.uploadRejectionReason != WalUploadRejection.tooLarge &&
-        !OwnProviderHold.holds(failedWal)) {
+    final failedWal = _retryableFailedWal;
+    if (failedWal != null && !OwnProviderHold.holds(failedWal)) {
       await syncWal(failedWal);
       return;
     }

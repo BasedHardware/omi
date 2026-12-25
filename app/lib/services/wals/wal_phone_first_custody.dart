@@ -38,7 +38,9 @@ extension WalPhoneFirstCustody on LocalWalSyncImpl {
   /// The user chose "Use this month's minutes": phone-kept recordings the runner is not transcribing
   /// now return to the ordinary cloud upload path. All of them: the server charges only the speech it
   /// finds, so recorded length cannot say here what the minutes cover. Returns how many moved.
-  Future<int> releaseKeptAudioForUpload() => _releasePhoneRows(keptForAllowanceWals, _sessionGeneration);
+  /// One the user was asked about and did not confirm ([OwnProviderHold]) stays.
+  Future<int> releaseKeptAudioForUpload() =>
+      _releasePhoneRows(keptForAllowanceWals.where((w) => !OwnProviderHold.holds(w)), _sessionGeneration);
 
   /// A paid plan can take the linked recordings the free allowance kept here (David 2026-12-01: an
   /// upgrade releases them, a new month does not). The runner still transcribes the unlinked ones.

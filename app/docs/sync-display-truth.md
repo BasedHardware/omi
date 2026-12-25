@@ -83,11 +83,14 @@ With automatic upload on, a recording made while the user's own transcription
 provider was selected still waits for a Sync (`OwnProviderHold`). It gets its mark
 (`Wal.ownProviderAt`) when it is saved on the phone. The phone keeps the periods of
 that choice (`OwnProviderPeriods`) over sign-out and account changes; they decide
-the mark, and they alone decide for rows saved before marks existed. A pendant clock
+the mark, and they alone decide for rows saved before marks existed. A period without
+an end covers every recording whatever its date, and an end in the future counts as
+over when the app notices it, because a phone clock can be corrected. A pendant clock
 can be wrong: once the pendant was seen empty after the last period, what it sends
-is Omi's whatever its date; before that, only sound dated after the period is. A
-confirmed Sync covers everything recorded so far, also after a restart, until
-sign-out. Cancel keeps back only these recordings while Omi is selected. They read
+is Omi's whatever its date; before that, only sound dated after the period is. The
+question names recordings, and a yes approves exactly those (`Wal.syncApproval`), also
+after a restart, until sign-out; no other action approves anything. A Sync also asks
+about pendant sound kept for on-device transcription, with neutral words. Cancel keeps back only these recordings while Omi is selected. They read
 "Automatic upload off" in the status only when nothing else is pending. The server
 takes recordings for 60 days; after that they stay on the phone. A new phone or a
 reinstall knows neither marks nor periods.

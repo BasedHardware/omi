@@ -612,18 +612,12 @@ class _SyncPageState extends State<SyncPage> {
   }
 
   void _handleSyncWals(BuildContext context, SyncProvider syncProvider) async {
-    // Custom STT users: offline files are transcribed on Omi and count toward
-    // the limit. Confirm before proceeding.
-    if (!await confirmSyncForCustomStt(context)) return;
-    if (!context.mounted) return;
-
     final sdCardWals = syncProvider.missingWals.where((wal) => wal.storage == WalStorage.sdcard).toList();
-
-    if (sdCardWals.isNotEmpty) {
-      _showSdCardWarningDialog(context, syncProvider, sdCardWals.length);
-    } else {
-      syncProvider.syncWalsAfterConfirmation();
-    }
+    if (sdCardWals.isNotEmpty && !await _confirmSdCard(context, sdCardWals.length)) return;
+    if (!context.mounted) return;
+    // Custom STT users: offline files are transcribed on Omi and count toward the limit. Asked
+    // last: a yes is saved with the recordings, so nothing may cancel the Sync after it.
+    if (await confirmSyncForCustomStt(context)) syncProvider.syncWalsAfterConfirmation();
   }
 
   String _formatErrorMessage(BuildContext context, String errorMessage) {
@@ -641,15 +635,12 @@ class _SyncPageState extends State<SyncPage> {
     return errorMessage;
   }
 
-  void _showSdCardWarningDialog(BuildContext context, SyncProvider syncProvider, int sdCardCount) async {
-    final process = await showOmiConfirm(
-      context,
-      title: context.l10n.sdCardProcessing,
-      message: context.l10n.sdCardProcessingMessage(sdCardCount),
-      confirmLabel: context.l10n.process,
-    );
-    if (process) syncProvider.syncWalsAfterConfirmation();
-  }
+  Future<bool> _confirmSdCard(BuildContext context, int sdCardCount) => showOmiConfirm(
+        context,
+        title: context.l10n.sdCardProcessing,
+        message: context.l10n.sdCardProcessingMessage(sdCardCount),
+        confirmLabel: context.l10n.process,
+      );
 
   Widget _buildProcessCard(SyncProvider syncProvider) {
     final l = context.l10n;
@@ -833,7 +824,7 @@ class _SyncPageState extends State<SyncPage> {
     return SyncErrorCard(
       message: _formatErrorMessage(context, syncProvider.syncError!),
       onRetry: () async {
-        if (await confirmSyncForCustomStt(context)) await syncProvider.retrySync();
+        if (await confirmSyncForCustomStt(context, only: syncProvider.retryTargets)) await syncProvider.retrySync();
       },
     );
   }
