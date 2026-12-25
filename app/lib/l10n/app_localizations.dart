@@ -31358,6 +31358,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'This line changed while you were editing. Open it again to correct it.'**
   String get transcriptLineChanged;
+
+  /// Error on the AI app generator's prompt page when the app text was generated but its icon was not. Sending the unchanged prompt again retries only the icon.
+  ///
+  /// In en, this message translates to:
+  /// **'Your app is ready, but its icon failed. Send your prompt again to retry only the icon.'**
+  String get aiGenIconFailedSendAgain;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {
