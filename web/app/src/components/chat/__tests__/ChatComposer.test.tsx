@@ -14,6 +14,8 @@ vi.mock('@/lib/api', () => ({
   transcribeVoiceMessage: vi.fn(),
   uploadChatFiles: vi.fn(),
 }));
+const { showToast } = vi.hoisted(() => ({ showToast: vi.fn() }));
+vi.mock('@/components/ui/Toast', () => ({ useToast: () => ({ showToast }) }));
 
 const { uploadChatFiles } = await import('@/lib/api');
 
@@ -171,6 +173,22 @@ describe('ChatComposer attachments', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
 
     await waitFor(() => expect(onSend).toHaveBeenCalledWith('', [attachment]));
+  });
+
+  it('says so when a file could not be uploaded', async () => {
+    vi.mocked(uploadChatFiles).mockRejectedValueOnce(new Error('offline'));
+    const { container } = render(
+      <ChatComposer onSend={vi.fn(async () => true)} isStreaming={false} />,
+    );
+    fireEvent.change(container.querySelector('input[type="file"]')!, {
+      target: { files: [new File(['notes'], 'notes.txt', { type: 'text/plain' })] },
+    });
+    await waitFor(() =>
+      expect(showToast).toHaveBeenCalledWith(
+        'Failed to upload files. Please try again.',
+        'error',
+      ),
+    );
   });
 
   it('blocks Enter while an attachment upload is pending', async () => {
