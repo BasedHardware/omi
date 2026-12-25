@@ -102,6 +102,55 @@ worker's lease. If a leader is gone, followers recover through finite leases.
 A product revert restores the readiness gate. Release must write a fresh
 readiness marker after re-verifying the consumer revision set to resume coalescing.
 
+## Delayed pass
+
+Every deleted conversation is erased twice. The second pass takes what landed late. It is planned within 24 hours
+of the delete and has to be done by the 30th day. Its jobs are the `post_window: true` rows of
+`conversation_batch_purge_jobs`. `CONVERSATION_BATCH_PURGE_COALESCING_ENABLED` does not touch them.
+
+**Who goes next.** One reconciler pass looks at people, not at rows: one job per person, people in the order of
+their oldest delete (`post_window_started_at`). The schedule (`post_window_due_at`) only says whether a job may go
+now. Dispatches, batches and rechecks move it, so it says nothing about how long a job has waited. If at most 2,000
+jobs are due, a pass can read all of them. Otherwise it reads pages of 300 from the oldest delete, at most 2,100
+rows, and then as many again from a random later time. So jobs that cannot go, such as those of people under a hold,
+never hide everyone behind them.
+
+**One traversal per person.** A person with a live run is skipped. A saved cursor is continued before any other job
+of that person starts. A run that finds another one gives way (`busy`, again in 30 seconds). A leader takes the
+oldest 200 jobs that nobody else has taken. Cursors left from side-by-side traversals before 2026-12-25 are folded:
+the oldest goes on, the others become ordinary jobs again.
+
+**Limits.** Both are read once per pass, so they change with a new revision's environment, without new code.
+
+| Setting | `CONVERSATION_DELAYED_ERASURE_MAX_RUNNING` | `CONVERSATION_DELAYED_ERASURE_STARTS_PER_PASS` |
+|---|---|---|
+| Slow (default) | 4 | 2 |
+| Full | 12 | 6 |
+| Stop | 0 | 0 |
+
+The ceiling is 16, because the erasure queue delivers 20 tasks at once and user deletes keep 4 places. 0 in either
+stops new delayed runs only. Runs that were already sent end, and the first pass is never limited by these.
+
+**Brake.** No delayed run starts while the deletes people asked for are behind: a full page of 50 is due, or one was
+accepted more than 10 minutes ago and has never had a run. Both kinds of run use the same queue, worker threads and
+account gate, so a waiting delete is the first thing a user would notice. The rows are already read in the same pass.
+Deletes that ran and failed, or are under a hold, do not brake. The brake does not see a slow Firestore, or slow
+sync requests, as long as deletes still start in time.
+
+**What to watch.** `omi_batch_pipeline_privacy_post_window_overdue_seconds` is how far the oldest delayed job is past
+its plan. People under a legal hold are left out, because their jobs wait on purpose. The alert
+`omi-bpp-delayed-erasure-overdue` pages above 24 hours, and when nothing measured it for 24 hours. The reconciler log
+line carries `delayed_running`, `delayed_braked` and `delayed_dispatched`.
+
+**Rollout.** Deploy with the defaults. Provision the alert once the backlog is below 24 hours, or expect it to fire
+until then. After an hour, compare first-pass delete age, erasure queue depth and Firestore reads with the hour
+before, then raise to the full setting. Old and new servers can run side by side. The new reconciler counts runs of
+old ones by their leases. An old reconciler can still send a second job of one person, which gives way on a new
+consumer. Tasks that were queued before the rollout still run, so the limits hold fully only after they drain.
+
+**Rollback.** Redeploy the old revision. There is nothing to undo in the data: the only new value is
+`last_outcome: dispatched`, which old code ignores, and every job keeps a finite schedule.
+
 ## Canary and owner
 
 **Release is the canary executor and owns expansion or rollback.** Lead2 owns the

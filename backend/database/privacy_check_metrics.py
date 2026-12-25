@@ -92,6 +92,15 @@ POST_WINDOW_PENDING_OBSERVED_AT = Gauge(
     'Unix time of the last successful delayed erasure count by phase',
     ['phase'],
 )
+POST_WINDOW_OVERDUE = Gauge(
+    'omi_batch_pipeline_privacy_post_window_overdue_seconds',
+    'How far the oldest delayed conversation erasure is past its planned time, 0 when none is; '
+    'people under a legal hold are left out',
+)
+POST_WINDOW_OVERDUE_OBSERVED_AT = Gauge(
+    'omi_batch_pipeline_privacy_post_window_overdue_observed_at_seconds',
+    'Unix time at which this replica last measured the oldest delayed conversation erasure',
+)
 # Late-sweep readback (SCA-6348). The FSR leader's reconcile tick publishes these
 # with a paired observation time, so a stale replica's values can be excluded.
 POST_WINDOW_OUTCOMES = Counter(
@@ -173,6 +182,11 @@ def observe_post_window_pending(collection, schedule_field: str, phase: str) -> 
         POST_WINDOW_PENDING_OBSERVED_AT.labels(phase).set(time.time())
     except (google_errors.GoogleAPICallError, TimeoutError, IndexError, TypeError, ValueError, AttributeError) as error:
         logger.warning('delayed privacy backlog count unavailable phase=%s error_type=%s', phase, type(error).__name__)
+
+
+def observe_post_window_overdue(seconds: float) -> None:
+    POST_WINDOW_OVERDUE.set(max(0.0, seconds))
+    POST_WINDOW_OVERDUE_OBSERVED_AT.set(time.time())
 
 
 ACCOUNT_AUTHORITY_WRITES = Counter(

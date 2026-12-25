@@ -1006,8 +1006,9 @@ def test_delayed_pass_keeps_every_member_under_a_legal_hold(plane, route, monkey
     legal_holds.place_legal_hold(plane.uid, issuer='admin')
     now = datetime.now(timezone.utc) + timedelta(days=2)
     monkeypatch.setattr(jobs, '_now', lambda: now)
-    [(leader, generation)] = _reconcile(monkeypatch)
-    assert _quick(leader, generation) == 'held'
+    assert _reconcile(monkeypatch) == []  # Nothing starts for a held person.
+    leader = jobs.post_window_job(plane.client, plane.uid, cids[0])[0].id  # Nor does a run already sent erase.
+    assert _quick(leader, jobs.claim_dispatch(leader)[0]) == 'held'
     assert [_results_left(plane, cid) for cid in cids] == [1, 1]
     assert len(list(plane.client.collection(jobs.COLLECTION).stream())) == 2
 

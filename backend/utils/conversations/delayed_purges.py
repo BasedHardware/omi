@@ -1,0 +1,119 @@
+"""Choose the delayed erasure runs one reconciler pass starts, and measure how late the oldest one is.
+
+Few runs go at once, and none starts while a user's own delete is waiting. The limits and their
+reasons: docs/runbooks/conversation-purge-coalescing.md, "Delayed pass".
+"""
+
+import logging
+import random
+from datetime import datetime, timedelta
+from typing import Any, Iterator
+
+from config.conversation_purge_switches import delayed_max_running, delayed_starts_per_pass
+from database import conversation_batch_purge_jobs as jobs
+from database import delayed_purge_queue as queue
+from database.legal_holds import LegalHoldActive, LegalHoldAuthorityUnavailable, assert_account_deletion_permitted
+from database.privacy_check_metrics import observe_post_window_overdue
+
+logger = logging.getLogger(__name__)
+
+# A delete whose first run has not begun this long after it was accepted: its queue is behind.
+DELETE_WAIT_LIMIT = timedelta(minutes=10)
+# Owners of whom nothing can start (a saved cursor waits for its retry) that one pass looks at.
+BLOCKED_OWNERS = 20
+
+
+def deletes_are_waiting(first_pass: list[Any], erasures: list[Any], *, page: int, now: datetime) -> bool:
+    """Whether the deletes people asked for are behind, from the rows this pass has already read."""
+    if len(first_pass) >= page:
+        return True  # More of them than one pass sends.
+    for snapshot in [*first_pass, *erasures]:
+        row = snapshot.to_dict() or {}
+        # One that ran and then failed, or is under a hold, says nothing about the queue.
+        asked = row.get('accepted_at') or row.get('armed_at')
+        if not row.get('last_outcome') and isinstance(asked, datetime) and asked <= now - DELETE_WAIT_LIMIT:
+            return True
+    return False
+
+
+def _scan(now: datetime) -> Iterator[Any]:
+    """Delayed jobs, oldest delete first, read only as far as the caller needs them."""
+    if queue.due_count(now) <= queue.SCAN_ROWS:
+        yield from sorted(
+            queue.due_rows(now, limit=queue.SCAN_ROWS),
+            key=lambda row: (jobs.delayed_order(row.to_dict() or {}), row.id),
+        )
+        return
+    first = queue.oldest_rows(limit=1)
+    oldest = jobs.delayed_order(first[0].to_dict() or {}) if first else now
+    # The oldest rows can all be ones that cannot go, such as those of people under a hold. The second look starts
+    # at a random time, so that these never hide everyone behind them. No state has to survive the pass.
+    for start in (oldest, oldest + (now - oldest) * random.random()):
+        after = None
+        for _ in range(0, queue.SCAN_ROWS, queue.PAGE_ROWS):
+            rows = queue.oldest_rows(start=start, after=after, limit=queue.PAGE_ROWS)
+            yield from rows
+            if len(rows) < queue.PAGE_ROWS:
+                return
+            after = rows[-1]
+
+
+def choose(now: datetime, *, braked: bool) -> tuple[list[Any], dict[str, int]]:
+    """The jobs to dispatch now, at most one per owner, and counts for the log."""
+    begun: dict[str, dict[str, Any]] = {}
+    running, settled = 0, set[str]()  # Owners of whom nothing else may start.
+    for snapshot in [*queue.started_rows(), *queue.leased_rows(now)]:
+        row = snapshot.to_dict() or {}
+        slot = jobs.delayed_slot(row)
+        if snapshot.id in begun or row.get('post_window') is not True or (slot is not None and slot > now):
+            continue  # The first pass, or a job that was deleted again and waits for its new slot.
+        begun[snapshot.id] = row
+        waiting = not jobs.delayed_due(row, now)
+        live = jobs.lease_held(row, now=now) or (waiting and row.get('last_outcome') == jobs.DISPATCHED)
+        # Without either its task or its worker is gone, or it is time to try again: it is chosen like any other.
+        running += live
+        if live or (waiting and jobs.unfinished(row)):
+            settled.add(str(row.get('uid')))
+    free = 0 if braked else min(delayed_starts_per_pass(), delayed_max_running() - running)
+    chosen: list[Any] = []
+    blocked = 0
+    overdue: float | None = None
+    permitted: dict[str, bool] = {}
+
+    def may_erase(uid: str) -> bool:
+        if uid not in permitted:
+            try:
+                assert_account_deletion_permitted(uid)
+                permitted[uid] = True
+            except LegalHoldActive:
+                permitted[uid] = False
+            except LegalHoldAuthorityUnavailable as error:
+                logger.warning('delayed erasure waits for the hold check error_type=%s', type(error).__name__)
+                permitted[uid] = False
+        return permitted[uid]
+
+    for row in sorted(begun.values(), key=jobs.delayed_order):
+        if may_erase(str(row.get('uid'))):
+            overdue = (now - (jobs.delayed_slot(row) or now)).total_seconds()
+            break
+    measured = False
+    for snapshot in _scan(now):
+        row = snapshot.to_dict() or {}
+        uid, slot = str(row.get('uid')), jobs.delayed_slot(row)
+        if slot is not None and slot > now:
+            continue
+        looking = len(chosen) < free and blocked < BLOCKED_OWNERS
+        if not measured and may_erase(uid):
+            measured = True
+            overdue = max(overdue or 0.0, (now - (slot or now)).total_seconds())
+        if looking and uid not in settled and jobs.delayed_due(row, now) and may_erase(uid):
+            settled.add(uid)
+            job = queue.next_job(uid, now)
+            if job is None:
+                blocked += 1
+            else:
+                chosen.append(job)
+        if measured and (len(chosen) >= free or blocked >= BLOCKED_OWNERS):
+            break
+    observe_post_window_overdue(overdue or 0.0)
+    return chosen, {'delayed_running': running, 'delayed_braked': int(braked)}
