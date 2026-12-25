@@ -17,7 +17,10 @@ test_github_client.py.
 """
 import asyncio
 import importlib.util
+import json
 import os
+import shutil
+import subprocess
 import sys
 import types
 import unittest
@@ -1092,6 +1095,43 @@ class OAuthAndHtmlSinkSanitizationTests(unittest.TestCase):
             self.assertNotIn('<b onmouseover="alert(1)">', resp.content)
             self.assertIn('&lt;b onmouseover=&quot;alert(1)&quot;&gt;user&lt;/b&gt;', resp.content)
             self.assertNotIn('?uid=test"uid', resp.content)
+
+    AGENT_USER = {
+        "access_token": "tok",
+        "github_username": "octocat",
+        "agent_provider": "cursor",
+        "agent_api_keys": {"cursor": "key_0123456789abcdef", "devin": "apk_0123456789abcdef"},
+    }
+
+    def _run_page_script(self, script, reply=None):
+        """Run the rendered settings script in Node with a minimal DOM; returns what it alerted and fetched."""
+        with patch.object(main.SimpleUserStorage, "get_user", return_value=self.AGENT_USER):
+            page = asyncio.run(main.root(_Request(), uid="u1")).content
+        page_script = page.split("<script>")[1].split("</script>")[0]
+        key_box = page.split('id="agentKey"')[1].split(">")[0]
+        self.assertNotIn("value=", key_box)
+        harness = """
+            const elements = {agentProviderSelect: {value: 'cursor'}, agentKey: {value: '', placeholder: ''}};
+            const document = {getElementById: id => elements[id] || (elements[id] = {}), addEventListener() {}};
+            const window = {location: {}, addEventListener() {}};
+            const alerts = [], fetched = [];
+            const alert = text => alerts.push(text), confirm = () => true;
+            const fetch = async url => { fetched.push(url); return {ok: REPLY.ok, json: async () => REPLY.body}; };
+        """
+        source = "const REPLY = " + json.dumps(reply) + ";" + harness + page_script + "(async () => {" + script
+        source += "console.log(JSON.stringify({alerts, fetched, box: elements.agentKey}));})();"
+        done = subprocess.run(["node", "-e", source], capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout)
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_saving_without_typing_a_key_does_not_overwrite_the_stored_one(self):
+        for provider, hint in (("cursor", "key_012345..."), ("devin", "apk_012345...")):
+            result = self._run_page_script(
+                f"elements.agentProviderSelect.value = '{provider}'; updateAgentPlaceholder(); await saveAgentKey();"
+            )
+            self.assertEqual(result["box"], {"value": "", "placeholder": hint})
+            self.assertEqual(result["fetched"], [])
 
     def test_root_page_escapes_unauthenticated_uid(self):
         with patch.object(main.SimpleUserStorage, "get_user", return_value=None):

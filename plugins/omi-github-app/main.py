@@ -1005,7 +1005,9 @@ async def root(request: Request, uid: str = Query(None), omi_token: str = Query(
 
     agent_api_keys = user.get("agent_api_keys", {})
     current_agent_key = agent_api_keys.get(agent_provider, "")
-    masked_agent_key = (current_agent_key[:10] + "...") if current_agent_key else ""
+    agent_key_placeholder = html.escape(
+        (current_agent_key[:10] + "...") if current_agent_key else "API key for selected provider", quote=True
+    )
     masked_keys_by_provider = {
         key: (value[:10] + "...") if value else ""
         for key, value in agent_api_keys.items()
@@ -1073,9 +1075,8 @@ async def root(request: Request, uid: str = Query(None), omi_token: str = Query(
 
                     <input type="password"
                            id="agentKey"
-                           placeholder="API key for selected provider"
-                           style="width: 100%; padding: 12px; background: #0d1117; border: 1px solid #30363d; border-radius: 6px; color: #c9d1d9; font-size: 14px; margin-bottom: 12px;"
-                           value="{masked_agent_key}">
+                           placeholder="{agent_key_placeholder}"
+                           style="width: 100%; padding: 12px; background: #0d1117; border: 1px solid #30363d; border-radius: 6px; color: #c9d1d9; font-size: 14px; margin-bottom: 12px;">
 
                     <div style="display: flex; gap: 8px;">
                         <button class="btn btn-secondary" onclick="saveAgentProvider()">
@@ -1236,8 +1237,8 @@ async def root(request: Request, uid: str = Query(None), omi_token: str = Query(
                     const provider = getSelectedProvider();
                     const label = agentProviderLabels[provider] || 'Agent';
                     const input = document.getElementById('agentKey');
-                    input.placeholder = label + ' API key';
-                    input.value = agentProviderKeys[provider] || '';
+                    input.placeholder = agentProviderKeys[provider] || label + ' API key';
+                    input.value = '';
                 }}
 
                 async function saveAgentProvider() {{
