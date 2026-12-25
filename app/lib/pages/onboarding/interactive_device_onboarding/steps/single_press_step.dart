@@ -51,12 +51,13 @@ class _SinglePressStepState extends State<SinglePressStep> with TickerProviderSt
     setState(() => _resuming = true);
     try {
       await capture.resumeCapture(source: CaptureMuteSource.deviceSettings);
+      if (mounted && capture.isPaused) OmiFeedback.error(context, context.l10n.voiceProfileCouldNotResume);
     } catch (error) {
-      Logger.debug('Resume from the tutorial failed: $error'); // Still paused, so the reader is told below.
+      Logger.debug('Resume from the tutorial failed: $error');
+      if (mounted) OmiFeedback.error(context, context.l10n.voiceProfileCouldNotResume);
+    } finally {
+      if (mounted) setState(() => _resuming = false);
     }
-    if (!mounted) return;
-    setState(() => _resuming = false);
-    if (capture.isPaused) OmiFeedback.error(context, context.l10n.voiceProfileCouldNotResume);
   }
 
   @override
