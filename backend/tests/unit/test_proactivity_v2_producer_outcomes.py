@@ -104,7 +104,8 @@ def test_canonical_mentor_human_persistence_observes_after_commit(monkeypatch):
     import inspect
 
     events = []
-    messages = SimpleNamespace(add=lambda payload: events.append('persisted'))
+    message = SimpleNamespace(create=lambda payload: events.append('persisted'))
+    messages = SimpleNamespace(document=lambda: message)
     owner = SimpleNamespace(collection=lambda name: messages)
     monkeypatch.setattr(
         chat, 'db', SimpleNamespace(collection=lambda name: SimpleNamespace(document=lambda uid: owner))
