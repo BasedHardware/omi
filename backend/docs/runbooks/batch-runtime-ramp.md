@@ -289,6 +289,26 @@ summaries takes over 30 minutes, or while the ledger's CPU is at 65% or above. O
 **Stuck.** A mark that is open for half an hour moves from `open` to `stuck` and no longer holds up the rest, also after
 a restart with the same journal. `workerd` goes on asking for it. More than 500 end the run. Look at them with `check`.
 
+**Before the saver starts (`mark --first`).** With `intake.saveSessionAudio` on `off` or `pull` the older recordings can
+be put in the queue ahead of time and before everything else that waits. It needs the approval of the queue's owner: it
+is their queue and their daily budget.
+
+1. Make the list and the `--leave-out` file as above. That file has to name everybody who may not be kept.
+2. `mark --first` without `--apply` only counts. `hours_at_least` is the time for marking, not for saving.
+3. `mark --first --apply --limit 10`, then `check`: `waiting` is 10. Then without a limit. A recording that has no
+   published text yet is not listed; publishing it makes it owe its save by itself. One whose newest part is not
+   published yet is saved up to there, and publishing the rest owes the next save.
+4. Right before `pull`, and after every change of the `--leave-out` file: `undo --leave-out FILE`, first without
+   `--apply`. It takes back the marks of those who must be left out by now. The save itself refuses deleted
+   conversations and accounts, storage that is off and files due for erasure, but knows no legal hold and no such file.
+5. To take everything back: `undo --apply`. Marks of `--first` are the only ones in January 2026.
+
+How fast it goes is the saver's budget. Files saved an hour:
+`sum(increase(omi_go_session_audio_chunks_total{outcome="stored"}[1h]))`. Files a dollar, which the trial already shows:
+`sum(increase(omi_go_session_audio_chunks_total{outcome="stored"}[1d])) / sum(increase(omi_go_audio_saver_spent_usd_total[1d]))`.
+Three of four places of a claim go to the last day, so the older ones get at least a quarter. `copyKept` in `cover.go`
+does not limit this: it only decides whether a piece that expired without text may be opened again.
+
 **Leaving out more people.** Replace the `--leave-out` file in one move. The next step reads it. A recording that is
 already open is still saved, so stop and `undo` first if that matters. `mark` compares the file with
 `--leave-out-sha256` once, at its start. Note the checksum when you build the file, not when you start `mark`.

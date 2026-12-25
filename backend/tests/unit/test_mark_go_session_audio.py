@@ -126,12 +126,12 @@ class World:
         if self.minutes == self.at[0]:
             self.at[1]()
 
-    def begin(self, ahead, marks=(), **options):
+    def begin(self, ahead, marks=(), run=marker.Run, **options):
         options.update(trouble=self.look, late=lambda _closed: self.late)
         options.update(names=lambda: self.names(), delete_after=lambda: self.keeps)
         options['say'] = lambda line, **_options: self.said.append(json.loads(line))
         with marker.private(self.path, 'a') as journal:
-            self.run = marker.Run(self.ledger, self, journal, self.stop_file, **options)
+            self.run = run(self.ledger, self, journal, self.stop_file, **options)
             self.run.resume(marks, marker.poll(self.ledger, marks))
             return self.run.go(ahead, self.sleep)
 
@@ -175,6 +175,48 @@ def test_marks_that_the_ledger_refused_are_tried_again_and_not_counted(start, er
     assert start.ledger.order == [('owner', f's{i:05d}') for i in range(240)]
     refused = [line for line in start.said if line['state'] == 'unreadable_Unreadable']
     assert [(line['open'], line['marked'], line['left_in_list']) for line in refused] == [(0, 0, 250)] * 3
+
+
+def _oldest_first(n, clock):
+    return deque({**row, 'staged_at': clock.now + i, 'files': 900} for i, row in enumerate(rows(n, clock)))
+
+
+def test_the_older_ones_are_marked_before_all_others_while_nothing_is_saved(start):
+    start.ledger.takes, start.ledger.others = False, 900_000  # Saving is off, and days of newer recordings wait.
+    start.at = (2, lambda: start.out.update({'s01100': 'legal_hold'}))  # Every step looks again.
+    ahead = _oldest_first(1200, start.clock)
+    assert start.begin(ahead.copy(), run=marker.First) == 'done'
+    assert len(start.ledger.marks) == 1199 and start.run.totals['left_out_legal_hold'] == 1 and start.minutes == 3
+    marked = [datetime.fromisoformat(start.ledger.marks[key][0]) for key in start.ledger.order]
+    assert marked == sorted(set(marked)) and datetime(2026, 1, 1, tzinfo=timezone.utc) < marked[0]
+    assert marked[-1] < datetime(2026, 2, 1, tzinfo=timezone.utc)
+    # Another list or run finds the same place, and what no rule deletes comes last.
+    assert marker.place(ahead[7]) == marked[7] and marked[-1] < marker.place({'staged_at': None})
+    journal = marker.journaled(start.path)
+    assert len(start.ledger.run('undo', journal, write=True)) == 1199 and not start.ledger.marks
+
+
+@pytest.mark.parametrize(
+    'change, end, marked',
+    [
+        (lambda s: s.stop_file.touch(), 'stop_file', 500),
+        (lambda s: setattr(s, 'trouble', ('saving_on', None)), 'saving_on', 500),
+        (lambda s: setattr(s, 'trouble', (None, 'ledger_cpu')), 'list_old', 500),
+        (lambda s: setattr(s, 'names', lambda: marker.named_people(Path('/dev/null'))), 'leave_out', 500),
+        (lambda s: setattr(s.ledger, 'lost', 1), 'limit', 700),
+        (lambda s: setattr(s.ledger, 'errors', ['LockNotAvailable']), 'limit', 700),
+    ],
+)
+def test_marking_the_older_ones_first_ends_and_counts_like_the_other_way(start, change, end, marked):
+    def happens():
+        change(start)
+        if start.trouble == (None, 'ledger_cpu'):  # Busy for longer than a list may be old.
+            start.clock.now += marker.MAX_AGE
+            start.at = (3, lambda: setattr(start, 'trouble', (None, None)))
+
+    start.ledger.takes, start.at = False, (1, happens)
+    assert start.begin(_oldest_first(1200, start.clock), run=marker.First, limit=700) == end
+    assert len(start.ledger.marks) == start.run.totals['marked'] == marked
 
 
 def test_nothing_is_marked_while_new_recordings_wait(start):
@@ -340,6 +382,21 @@ def test_no_answer_is_not_good_news(values):
         marker.trouble(lambda: True, {**NORMAL, **values}.get)
 
 
+@pytest.mark.parametrize(
+    'values, saving, want',
+    [
+        ({}, 'off', (None, None)),
+        ({marker.QUEUE: 9_000.0, marker.SUMMARY: 9_000.0}, 'pull', (None, None)),  # It adds nothing to that queue.
+        ({}, 'on', ('saving_on', None)),
+        ({}, 'mixed', ('saving_on', None)),
+        ({marker.CPU: 0.65}, 'off', (None, 'ledger_cpu')),
+        ({marker.CPU_TEN_MINUTES: 0.76}, 'off', ('ledger_cpu', None)),
+    ],
+)
+def test_what_stops_marking_the_older_ones_first(values, saving, want):
+    assert marker.trouble_first(lambda: saving, {**NORMAL, **values}.get) == want
+
+
 def test_a_cpu_sample_older_than_three_minutes_is_no_answer():
     sample = marker.CPU_SAMPLE
     assert marker.CPU == f'max({sample} and timestamp({sample}) > time() - 180)'
@@ -361,13 +418,16 @@ def test_the_erasure_check_is_the_alerts_own():
     assert condition['model']['expression'] == f'$A > {marker.OVERDUE_PASSES}'
 
 
-@pytest.mark.parametrize('settings, on', [([], True), (['on'], True), (['off'], False), (['on', 'off'], False)])
-def test_saving_is_read_from_the_deployment(settings, on):
+@pytest.mark.parametrize(
+    'settings, want',
+    [([], 'on'), (['on'], 'on'), ([''], 'on'), (['off'], 'off'), (['pull'], 'pull'), (['on', 'off'], 'mixed')],
+)
+def test_saving_is_read_from_the_deployment(settings, want):
     other = {'name': 'OTHER', 'value': 'off'}
     containers = [{'env': [other, {'name': marker.SAVING, 'value': value}]} for value in settings]
     spec = {'spec': {'template': {'spec': {'containers': containers or [{}]}}}}
     ledger = marker.Ledger(lambda *_args, **_options: SimpleNamespace(returncode=0, stdout=json.dumps(spec).encode()))
-    assert ledger.saving_on() is on
+    assert (ledger.saving(), ledger.saving_on()) == (want, want == 'on')
 
 
 def test_the_ledger_is_read_only_unless_it_marks_and_errors_name_nobody(monkeypatch):
@@ -825,6 +885,8 @@ def command(tmp_path, monkeypatch, capsys):
             'trouble': lambda *_views: (None, None),
             'delete_after': lambda _bucket: 0,
             'run': marker.Run,
+            'first': marker.First,
+            'trouble_first': lambda *_views: (None, None),
         }
         code = marker.quietly(lambda: marker.main([*map(str, arguments)], SimpleNamespace(**{**outside, **own})))
         out = capsys.readouterr().out.splitlines()
@@ -934,6 +996,44 @@ def test_recordings_left_out_are_never_marked_and_their_file_is_checked_first(le
     else:
         assert (said['listed'], said['to_mark']) == (3, 2)
         assert _left_out(said) == (1, 0, 2)
+
+
+def test_the_older_ones_first_is_a_choice_of_mark(tmp_path, command):
+    now, sent = time.time(), []
+    listed, journal = tmp_path / 'listed', tmp_path / 'journal'
+    row = {'uid': 'u', 'listed_at': now, 'files': 900, 'missing': 0, 'staged_at': now, 'conversation': 'c'}
+    marker.write_list(listed, [{**row, 'session': s} for s in 'ab'])
+
+    def answer(name, arguments=(), **_options):
+        sent.extend(arguments if name == 'mark' else ())
+        states = [['u', row['session'], 'unmarked', {}] for row in arguments]
+        return {'poll': states, 'others': [[7, '']], 'mark': [['u', 'a'], ['u', 'b']]}.get(name, [['u']])
+
+    ledger = SimpleNamespace(run=answer, saving_on=lambda: pytest.fail('asked'), saving=lambda: 'off')
+    arguments = ['mark', '--first', *_people(tmp_path), '--no-recordings-left-out', '--input', listed]
+    arguments += ['--journal', journal, '--stop-file', tmp_path / 'STOP']
+    own = {'trouble': None, 'delete_after': lambda _bucket: 14 * 86400}
+    code, said = command((), ledger, *arguments, **own)
+    assert (code, said['mode'], said['to_mark'], said['files'], said['expiring']) == (0, 'dry_run', 2, 1800, 0)
+    assert not sent and not journal.exists()
+
+    class First(marker.First):
+        def go(self, ahead):
+            return super().go(ahead, lambda _seconds: None)
+
+    assert command((), ledger, *arguments, '--apply', first=First, **own) == (0, {'mode': 'apply', 'ended': 'done'})
+    assert [mark['at'] for mark in sent] == [marker.place(row).isoformat()] * 2
+
+
+def test_undo_can_take_back_only_what_must_be_left_out_by_now(tmp_path, command):
+    marks = [{'uid': uid, 'session': f's-{uid}', 'conversation': 'c', 'at': DAY.isoformat()} for uid in ('a', 'b')]
+    (tmp_path / 'journal').write_text(''.join(json.dumps(mark) + '\n' for mark in marks))
+    sent = []
+    ledger = SimpleNamespace(run=lambda name, rows, **_options: sent.append((name, rows)) or [['b', 's-b']])
+    records = SimpleNamespace(left_out=lambda found: ['named' if row['uid'] == 'b' else None for row in found])
+    arguments = 'undo', '--journal', tmp_path / 'journal', '--leave-out', tmp_path / 'names', '--apply'
+    assert command((), ledger, *arguments, records=lambda _names: records) == (0, {'mode': 'undo', 'undone': 1})
+    assert [(name, [row['uid'] for row in rows]) for name, rows in sent] == [('undo', ['b'])]
 
 
 def _left_out(said):

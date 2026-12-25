@@ -161,6 +161,52 @@ func TestMarksKeepTheOrderOfTheListAndUndoTakesBackOnlyUntakenOnes(t *testing.T)
 		"owner bss_c taken map[unsettled:1]", "owner bss_d unmarked map[unsettled:1]")
 }
 
+// "mark --first" runs while saving is off: its marks lie in January 2026, before every other.
+func TestTheSaverTakesMarksOfOlderRecordingsBeforeWhatWaits(t *testing.T) {
+	f := newSessionAudioFixture(t)
+	front := time.Date(2026, 1, 21, 0, 0, 0, 0, time.UTC)
+	for _, id := range []string{"bss_waits", "bss_late", "bss_soon", "bss_today", "bss_growing"} {
+		f.seed("owner", id, "conv-"+id, 2)
+	}
+	f.exec("UPDATE sessions SET last_result_at=now()-interval '9 days' WHERE session_id<>'bss_today'")
+	f.exec("UPDATE sessions SET audio_retry_at=now()-interval '4 days' WHERE session_id='bss_waits'")
+	f.exec("UPDATE sessions SET audio_retry_at=now()-interval '1 hour' WHERE session_id='bss_today'")
+	// Its newest piece has text that is not published yet.
+	f.exec("UPDATE session_chunks SET result_revision=9 WHERE session_id='bss_growing' AND capture_start_s=104")
+	marks := []audioMark{{"owner", "bss_soon", front}, {"owner", "bss_growing", front.Add(time.Millisecond)}, {"owner", "bss_late", front.Add(time.Hour)}}
+	f.want("mark", f.marks("mark", marks), "owner bss_growing", "owner bss_late", "owner bss_soon")
+	f.want("poll", f.marks("poll", marks[:1]), "owner bss_soon waiting map[unsettled:2]")
+
+	// A quarter of a claim goes to the longest owed. The rest is for the last day, or theirs too when that is done.
+	claim := func(limit int) (ids []string) {
+		targets, err := f.s.ClaimAudio(t.Context(), f.now, limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, target := range targets {
+			ids = append(ids, target.ID)
+		}
+		slices.Sort(ids)
+		return ids
+	}
+	f.want("first claim", claim(2), "bss_soon", "bss_today")
+	f.want("second claim", claim(2), "bss_growing", "bss_late")
+	f.want("third claim", claim(2), "bss_waits")
+
+	// The saver gets the published piece only. Publishing the other one owes the next save.
+	_, reply := f.call("owner", sessionAudioPath, `{"session":"bss_growing"}`)
+	if len(reply.Chunks) != 1 {
+		t.Fatalf("pieces of a growing recording: %v", reply)
+	}
+	saved := `{"session":"bss_growing","pieces":{"saved":["` + string(reply.Chunks[0].Key) + `"]},"finished":true}`
+	if _, reply = f.call("owner", sessionAudioSavedPath, saved); !reply.Saved {
+		t.Fatal("not settled")
+	}
+	f.want("poll", f.marks("poll", marks[1:2]), "owner bss_growing settled map[saved:1]")
+	f.publish("bss_growing", 9)
+	f.want("poll", f.marks("poll", marks[1:2]), "owner bss_growing taken map[saved:1 unsettled:1]")
+}
+
 func TestOnlyAPublishedRecordingThatOwesNothingIsMarked(t *testing.T) {
 	f := newSessionAudioFixture(t)
 	var marks []audioMark

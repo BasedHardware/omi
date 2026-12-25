@@ -50,12 +50,21 @@ more tasks than it runs at once, or while summaries take over 30 minutes.
 A mark that is open for half an hour counts as ``stuck``. workerd goes on asking for it, but it no longer holds up the
 run. When the staging bucket deletes a file is read from its rule for each step.
 
+``mark --first`` is for the time before the playback saver starts: it marks while GO_BATCH_SAVE_SESSION_AUDIO is ``off``
+or ``pull`` and refuses ``on``. Its marks lie in January 2026, before every other, in the order in which staging deletes
+the recordings, whichever list or run they come from. The saver gives a quarter of each claim, and what the last day
+leaves over, to the marks that are earliest. Nobody has to take a mark, so there is no limit on open ones: 500 recordings
+a minute, each step with the same checks, and it only pauses or ends for the ledger's CPU (``saving_on`` is its other
+reason to end). The save knows neither legal holds nor --leave-out, and the marks may wait for days. So take back what
+must be left out by now before the saver starts and after every change of that file: ``undo --leave-out FILE``.
+
 ``mark --apply`` looks once a minute and ends by itself (``ended`` in the last line):
 
     done, limit       nothing left, or --limit recordings marked, and none open. Some may be stuck
     stop_file         the stop file exists
     list_old          the list is older than a day
-    saving_off        GO_BATCH_SAVE_SESSION_AUDIO is off in the workerd deployment
+    saving_off        GO_BATCH_SAVE_SESSION_AUDIO is not ``on`` in the workerd deployment
+    saving_on         with --first: it is not ``off`` or ``pull``
     not_taken         workerd left a mark alone for 10 minutes: saving is off or it does not run
     ledger_cpu        the ledger's CPU was above 75% in every minute of the last 10. From 65% now it pauses
     summaries_slow    1 in 10 new recordings of the last 30 minutes waited over an hour for its summary
@@ -80,7 +89,8 @@ credentials that read Firestore and the buckets, and this environment:
     python scripts/mark_go_session_audio.py list --leave-out P/leave-out.txt --copies-bucket B --output P/list.jsonl
     python scripts/mark_go_session_audio.py mark --leave-out P/leave-out.txt --leave-out-sha256 SHA256 \\
         --leave-out-recordings P/recordings.jsonl SHA256 --input P/list.jsonl --journal P/journal.jsonl \\
-        --stop-file P/STOP [--limit 10] [--apply]
+        --stop-file P/STOP [--limit 10] [--first] [--apply]
+    python scripts/mark_go_session_audio.py undo --journal P/journal.jsonl [--leave-out P/leave-out.txt] [--apply]
 """
 
 from __future__ import annotations
@@ -115,6 +125,9 @@ STEP = 200
 OPEN = 100
 FILES_PER_MINUTE = 500
 OTHERS = 500
+FIRST_STEP = 500  # Recordings a minute of ``mark --first``.
+# Before every mark of workerd and of a run without --first. A mark of 2026-01 is one of ``mark --first``.
+FRONT = datetime(2026, 1, 1, tzinfo=timezone.utc)
 CPU_LIMIT = 0.75
 STATEMENT_SECONDS = 30  # The server ends a statement after 25, and a connection may take 5.
 CPU_PAUSE = 0.65  # From here on nothing is marked and ``list`` asks nothing. From CPU_LIMIT on ``list`` ends.
@@ -213,12 +226,15 @@ class Ledger:
         out = self._out(('exec', '-i', POD, '--', 'nice', 'python', '-B', '-c', REMOTE), stdin)
         return json.loads(zlib.decompress(out))
 
-    def saving_on(self) -> bool:
+    def saving(self) -> str:
         """The setting of the deployed workerd. Unset is on (cmd/workerd/README.md)."""
         spec = json.loads(self._out(('get', 'deployment', 'prod-omi-workerd', '-o', 'json')))
         containers = spec['spec']['template']['spec']['containers']
-        values = [e.get('value') for c in containers for e in c.get('env') or [] if e['name'] == SAVING]
-        return all(value in ('on', '', None) for value in values)
+        values = {e.get('value') or 'on' for c in containers for e in c.get('env') or [] if e['name'] == SAVING}
+        return values.pop() if len(values) == 1 else 'mixed' if values else 'on'
+
+    def saving_on(self) -> bool:
+        return self.saving() == 'on'
 
 
 def prometheus(query: str) -> float:
@@ -310,13 +326,17 @@ class Gently:
             raise AssertionError('the third attempt returns or raises')
 
 
+def number_of(value, query) -> float:
+    if not math.isfinite(number := value(query)):
+        raise Unreadable('not a number')  # It would pass every comparison.
+    return number
+
+
 def trouble(saving_on, value) -> tuple[str | None, str | None]:
     """Why the run must end, or why it must pause."""
 
     def read(query) -> float:
-        if not math.isfinite(number := value(query)):
-            raise Unreadable('not a number')  # It would pass every comparison below.
-        return number
+        return number_of(value, query)
 
     if not saving_on():
         return 'saving_off', None
@@ -333,6 +353,15 @@ def trouble(saving_on, value) -> tuple[str | None, str | None]:
     if read(QUEUE) > QUEUE_SLOTS:
         return None, 'queue_full'
     return None, 'ledger_cpu' if read(CPU) >= CPU_PAUSE else None
+
+
+def trouble_first(saving, value) -> tuple[str | None, str | None]:
+    """The same for ``mark --first``. It saves nothing itself, so only the setting and the ledger matter."""
+    if saving() not in ('off', 'pull'):
+        return 'saving_on', None  # workerd would ask for everything at once, before all new recordings.
+    if number_of(value, CPU_TEN_MINUTES) > CPU_LIMIT:
+        return 'ledger_cpu', None
+    return None, 'ledger_cpu' if number_of(value, CPU) >= CPU_PAUSE else None
 
 
 def owner_key(uid: str) -> str:
@@ -599,8 +628,16 @@ def poll(ledger, rows) -> dict[tuple[str, str], tuple[str, dict]]:
     return found
 
 
+def place(row) -> datetime:
+    """The mark of ``mark --first``: before all others, and among themselves in the order in which staging deletes them,
+    whichever list or run they come from. A recording that no rule deletes comes last."""
+    return FRONT + timedelta(milliseconds=row['staged_at'] or 4e9)
+
+
 class Run:
     """One ``mark --apply``. The keyword arguments up to ``delete_after`` are its views of the world."""
+
+    most = STEP
 
     def __init__(
         self,
@@ -679,10 +716,14 @@ class Run:
             return 'stalled'
         return None
 
+    def mark_at(self, row, now: datetime) -> datetime:
+        self.last_at = max(self.last_at + timedelta(microseconds=1), now)
+        return self.last_at
+
     def step(self, ahead: deque, now: datetime) -> None:
         """Mark the next recordings of the list. ``now`` is the database's time."""
         rows, files, erased_after = [], 0, self.delete_after()
-        room = STEP if self.limit is None else min(STEP, self.limit - self.totals['marked'])
+        room = self.most if self.limit is None else min(self.most, self.limit - self.totals['marked'])
         while ahead and len(rows) < room and (not rows or files + ahead[0]['files'] <= self.files_per_minute):
             row = ahead.popleft()
             if row['staged_at'] and row['staged_at'] + erased_after < time.time() + ERASE_MARGIN:
@@ -696,8 +737,7 @@ class Run:
                 if why:
                     left_out[f'left_out_{why}'] += 1
                 else:
-                    self.last_at = max(self.last_at + timedelta(microseconds=1), now)
-                    good.append({**row, 'at': self.last_at.isoformat()})
+                    good.append({**row, 'at': self.mark_at(row, now).isoformat()})
             # Journal first: a mark that nobody wrote down could not be undone. Its line starts anew after a cut one.
             self.journal.write(''.join('\n' + json.dumps(row) for row in good))
             self.journal.flush()
@@ -733,6 +773,15 @@ class Run:
                 self.totals['marked'] -= 1
                 self.totals['not_markable'] += 1
 
+    def read_names(self) -> bool:
+        try:
+            self.records.named = self.names()
+        except Unreadable:
+            return False
+        self.totals['names'] = len(self.records.named)
+        self.totals['names_unmatched'] = unmatched(self.records.named, self.owners)
+        return True
+
     def round(self, ahead: deque) -> str | None:
         if self.stop_file.exists():
             return 'stop_file'
@@ -748,12 +797,8 @@ class Run:
         elif ahead and not limited and len(self.open) < OPEN and time.time() >= self.next_step:
             if self.oldest_listing < time.time() - MAX_AGE:
                 return 'list_old'
-            try:
-                self.records.named = self.names()
-            except Unreadable:
+            if not self.read_names():
                 return 'leave_out'
-            self.totals['names'] = len(self.records.named)
-            self.totals['names_unmatched'] = unmatched(self.records.named, self.owners)
             [[owed, now]] = self.ledger.run('others')
             self.totals['others_open'] = owed - len(self.open) - len(self.stuck)
             if self.totals['others_open'] > self.others:
@@ -786,6 +831,35 @@ class Run:
                 self.report('ended', ahead)
                 return end
             sleep(max(60 - (time.monotonic() - start), 0))
+
+
+class First(Run):
+    """One ``mark --first --apply``. Nothing is saved meanwhile, or only by the saver, which takes what it can. So this
+    waits for nobody: every step has the same checks of people and conversations, and then the next one follows."""
+
+    most = FIRST_STEP
+
+    def __init__(self, *args, **options):
+        super().__init__(*args, **{**options, 'files_per_minute': math.inf})
+
+    def mark_at(self, row, now: datetime) -> datetime:
+        return place(row)
+
+    def round(self, ahead: deque) -> str | None:
+        if self.stop_file.exists():
+            return 'stop_file'
+        end, pause = self.trouble()
+        limited = self.limit is not None and self.totals['marked'] >= self.limit
+        if end or not ahead or limited:
+            return end or ('limit' if limited else 'done')
+        if not pause:
+            if self.oldest_listing < time.time() - MAX_AGE:
+                return 'list_old'
+            if not self.read_names():
+                return 'leave_out'
+            self.step(ahead, FRONT)
+        self.report(f'paused_{pause}' if pause else 'marked', ahead)
+        return None
 
 
 def journaled(path: Path) -> list[dict]:
@@ -870,7 +944,7 @@ class World:
     """What the commands use outside their own files. Tests bring their own."""
 
     ledger, gently, run, buckets, records = Ledger, Gently, Run, open_buckets, open_records
-    trouble, delete_after = trouble, delete_after
+    first, trouble, trouble_first, delete_after = First, trouble, trouble_first, delete_after
 
 
 def main(arguments: list[str] | None = None, world=World) -> int:
@@ -887,6 +961,8 @@ def main(arguments: list[str] | None = None, world=World) -> int:
     single.add_argument('--leave-out-recordings', nargs=2, metavar=('FILE', 'SHA256'), help='never mark these')
     single.add_argument('--no-recordings-left-out', action='store_true')
     marking.add_argument('--stop-file', type=Path, required=True)
+    marking.add_argument('--first', action='store_true', help='while saving is off or pull: before all that is owed')
+    undoing.add_argument('--leave-out', type=Path, help='take back only what must be left out by now')
     marking.add_argument('--limit', type=int, help='mark at most this many recordings')
     marking.add_argument('--others', type=int, default=OTHERS, help='mark only while at most this many others owe')
     marking.add_argument('--files-per-minute', type=int, default=FILES_PER_MINUTE)
@@ -897,8 +973,15 @@ def main(arguments: list[str] | None = None, world=World) -> int:
     args = parser.parse_args(arguments)
     ledger = world.ledger()
 
+    unset = [name for name in ENVIRONMENT if not os.environ.get(name)]
+    if unset and (args.command != 'undo' or args.leave_out):
+        parser.error('not set: ' + ', '.join(unset))
+
     if args.command == 'undo':
         marks = journaled(args.journal)
+        if args.leave_out:
+            why = world.records(named_people(args.leave_out)).left_out(marks)
+            marks = [row for row, reason in zip(marks, why) if reason]
         if args.apply:
             undone = 0
             try:
@@ -909,9 +992,6 @@ def main(arguments: list[str] | None = None, world=World) -> int:
         else:
             print(json.dumps({'mode': 'dry_run', **Counter(state for state, _ in poll(ledger, marks).values())}))
         return 0
-
-    if unset := [name for name in ENVIRONMENT if not os.environ.get(name)]:
-        parser.error('not set: ' + ', '.join(unset))
 
     buckets, gently = world.buckets(), world.gently(ledger)
     bucket = buckets.bucket(os.environ['BUCKET_PRIVATE_CLOUD_SYNC'])
@@ -982,12 +1062,15 @@ def main(arguments: list[str] | None = None, world=World) -> int:
     owners = [uid for uid, in gently.run('owners')]
 
     def checks():
+        if args.first:
+            return world.trouble_first(ledger.saving, prometheus)
         return world.trouble(ledger.saving_on, prometheus)
 
     if not args.apply:
         end, pause = checks()
         files = sum(row['files'] for row in ahead)
-        plan = {'to_mark': len(ahead), 'files': files, 'hours_at_least': round(files / args.files_per_minute / 60, 1)}
+        minutes = len(ahead) / FIRST_STEP if args.first else files / args.files_per_minute
+        plan = {'to_mark': len(ahead), 'files': files, 'hours_at_least': round(minutes / 60, 1)}
         plan.update({'others_open': gently.run('others')[0][0], 'would_end': end, 'would_pause': pause})
         plan.update({'names': len(records.named), 'names_unmatched': unmatched(records.named, owners)})
         soon = time.time() + ERASE_MARGIN - world.delete_after(staging)
@@ -1000,7 +1083,7 @@ def main(arguments: list[str] | None = None, world=World) -> int:
             fcntl.flock(journal, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             raise SystemExit('another run uses this journal') from None
-        run = world.run(
+        run = (world.first if args.first else world.run)(
             ledger,
             records,
             journal,
@@ -1014,8 +1097,9 @@ def main(arguments: list[str] | None = None, world=World) -> int:
             others=args.others,
             files_per_minute=args.files_per_minute,
         )
-        marks = journaled(args.journal)
-        run.resume(marks, poll(gently, marks))
+        if not args.first:
+            marks = journaled(args.journal)
+            run.resume(marks, poll(gently, marks))
         end = run.go(ahead)
     print(json.dumps({'mode': 'apply', 'ended': end}))
     return 0 if end in ('done', 'limit', 'stop_file') and not run.stuck else 1
