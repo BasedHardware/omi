@@ -61,14 +61,15 @@ class ServiceManager {
 
   IWalService get wal => _wal;
 
+  static StreamSubscription<void>? _networkChanges;
+
+  /// Creates the one manager. Called again after it failed or got stuck, it finishes that same one.
   static Future<void> init() async {
-    if (_instance != null) {
-      throw Exception("Service manager is initiated");
-    }
-    _instance = ServiceManager._create();
+    _instance ??= ServiceManager._create();
     await ConnectivityService().init(awaitProbe: false);
     // Pooled sockets opened on the previous network fail once reused there.
-    ConnectivityService().onNetworkChange.listen((_) => HttpPoolManager.instance.resetConnections());
+    _networkChanges ??=
+        ConnectivityService().onNetworkChange.listen((_) => HttpPoolManager.instance.resetConnections());
   }
 
   Future<void> start() async {

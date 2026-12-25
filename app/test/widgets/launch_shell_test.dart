@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -15,6 +16,7 @@ import 'package:omi/services/account_cutover/account_cutover_blocking_gate.dart'
 import 'package:omi/services/account_cutover/account_cutover_control.dart';
 import 'package:omi/services/account_cutover/account_cutover_control_client.dart';
 import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
+import 'package:omi/services/services.dart';
 import 'package:omi/startup/launch_shell.dart';
 
 final _noAnswer = find.byKey(const Key('launch_no_answer'));
@@ -76,19 +78,73 @@ void main() {
     });
   });
 
-  testWidgets('no answer says so, and Try Again waits once more', (tester) async {
-    var retries = 0;
-    await tester.pumpWidget(LaunchShell(onRetry: () => retries++));
+  testWidgets('no answer says so, and Try Again asks once more', (tester) async {
+    var asked = 0;
+    final wait = LaunchWait();
+    unawaited(wait.run(() {
+      asked++;
+      return Completer<void>().future;
+    }));
+    await tester.pumpWidget(LaunchShell(wait: wait));
     await tester.pump(launchAnswerLimit - const Duration(seconds: 1));
     expect(_noAnswer, findsNothing);
     await tester.pump(const Duration(seconds: 1));
     expect(find.text("Can't connect right now."), findsOneWidget);
     await tester.tap(find.text('Try Again'));
     await tester.pump();
-    expect((retries, _noAnswer.evaluate().length), (1, 0));
+    expect((asked, _noAnswer.evaluate().length), (2, 0));
     await tester.pump(launchAnswerLimit);
     expect(_noAnswer, findsOneWidget);
     expect(find.byType(Navigator), findsNothing, reason: 'nothing can open over the shell');
+  });
+
+  testWidgets('Try Again is there only while a check runs, ten seconds into that check', (tester) async {
+    final wait = LaunchWait();
+    await tester.pumpWidget(LaunchShell(wait: wait));
+    await tester.pump(launchAnswerLimit * 2);
+    expect(find.text('Try Again'), findsNothing, reason: 'nothing was asked, so there is nothing to ask again');
+
+    final answer = Completer<void>();
+    unawaited(wait.run(() => answer.future));
+    await tester.pump();
+    await tester.pump(launchAnswerLimit - const Duration(seconds: 1));
+    expect(find.text('Try Again'), findsNothing);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Try Again'), findsOneWidget);
+
+    answer.complete();
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Try Again'), findsNothing);
+  });
+
+  testWidgets('a step on the phone that never ends fails, so the start-up failure page can restart', (tester) async {
+    Object? failure;
+    unawaited(LaunchWait.step(() => Completer<void>().future).catchError((Object error) => failure = error));
+    await tester.pump(launchStepLimit);
+    expect(failure, isA<TimeoutException>());
+    expect(await LaunchWait.step(() async => 7), 7);
+  });
+
+  test('running the start-up again finishes the same service manager', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    SharedPreferences.setMockInitialValues({});
+    await SharedPreferencesUtil.init();
+    var stuck = true;
+    const channel = MethodChannel('dev.fluttercommunity.plus/connectivity');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) {
+      if (call.method == 'check' && stuck) return Completer<List<String>>().future;
+      return Future.value(<String>['none']);
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    unawaited(ServiceManager.init());
+    final first = ServiceManager.instance();
+    stuck = false;
+    await expectLater(
+        ServiceManager.init().timeout(const Duration(milliseconds: 100)), throwsA(isA<TimeoutException>()),
+        reason: 'it waits for the step that is still running instead of making another manager');
+    expect(ServiceManager.instance(), same(first));
   });
 
   testWidgets('a running account check says when there is no answer', (tester) async {
@@ -175,6 +231,23 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(find.text('Product'), findsOneWidget);
+    });
+
+    testWidgets('Try Again asks again while the last question is still out', (tester) async {
+      var asked = 0;
+      AccountCutoverRuntime.controlClientOverrideForTesting = AccountCutoverControlClient(fetch: () {
+        asked++;
+        return Completer<AccountCutoverFetchResult>().future;
+      });
+      unawaited(runtime.bindAuthenticatedOwner('a'));
+      await tester.pumpWidget(_host(const AccountCutoverBlockingGate(child: Text('Product'))));
+      for (final expected in [2, 3]) {
+        await tester.pump(launchAnswerLimit);
+        await tester.tap(find.text('Try Again'));
+        await tester.pump();
+        expect(asked, expected);
+      }
+      await tester.pumpWidget(const SizedBox());
     });
   });
 

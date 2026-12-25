@@ -373,7 +373,7 @@ Future _init() async {
     final brightness = resolveAppearanceBrightness(appearance.shown, platformBrightness);
     OmiColors.active = OmiColors.forBrightness(brightness, fresh: appearance.fresh);
     runApp(LaunchShell(
-      onRetry: launch.askAgain,
+      wait: launch,
       themeMode: appearance.shown,
       fresh: appearance.fresh,
       locale: LocaleProvider.savedIn(await SharedPreferences.getInstance()),
@@ -386,17 +386,18 @@ Future _init() async {
   // before the first connectivity probe.
   if (!_serviceManagerInitialized) {
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      // No limit: transcription that is running in the background finishes first.
       await const MethodChannel('com.omi/on_device').invokeMethod<void>('awaitBackgroundIdle');
     }
-    await PhysicalQualification.startupStage('service_manager_init', () => ServiceManager.init());
+    await PhysicalQualification.startupStage('service_manager_init', () => LaunchWait.step(ServiceManager.init));
     _serviceManagerInitialized = true;
   }
   await PhysicalQualification.startupStage(
     'autoremove_default',
-    () async {
+    () => LaunchWait.step(() async {
       await SharedPreferencesUtil().migrateAutoRemoveSyncedCopiesDefault();
       await SharedPreferencesUtil().migrateLocalAudioRetentionDefault();
-    },
+    }),
   );
   OnboardingSyncRuntime.initialize();
   SiriIntegration.instance.installEvents();
@@ -408,7 +409,7 @@ Future _init() async {
   // TestFlight remains a distribution/telemetry signal; production-family
   // builds always use the established production backend.
   if (F.env == Environment.prod) {
-    Env.isTestFlight = await EnvironmentDetector.isTestFlight();
+    Env.isTestFlight = await LaunchWait.step(EnvironmentDetector.isTestFlight);
   }
 
   if (PhysicalQualification.enabled) {
@@ -452,7 +453,8 @@ Future _init() async {
       );
     }
   }
-  initOpus(await PhysicalQualification.startupStage<dynamic>('opus_load', opus_flutter.load));
+  initOpus(await PhysicalQualification.startupStage<dynamic>(
+      'opus_load', () => LaunchWait.step<dynamic>(opus_flutter.load)));
 
   // Register native BLE bridge
   if (PhysicalQualification.enabled) {
