@@ -1463,8 +1463,8 @@
     },
     "RECORD_REFUSED_SPEECH_MEASURE_ENABLED": {
       "owner": "Goal: Pipeline",
-      "review_by": "2026-12-31",
-      "reason": "SCA-9435 ship-on kill switch for the temporary count of speech in refused late uploads; delete after one full weekday"
+      "review_by": "2027-01-08",
+      "reason": "SCA-9435 ship-on kill switch for the temporary count of speech in refused late uploads; delete once accounts pinned to Go also have a full weekday"
     },
     "RECORD_WAL_HANDOFF_SETTLE_ENABLED": {
       "owner": "quality WAL custody",
