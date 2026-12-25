@@ -1,0 +1,304 @@
+"""The operator's script that writes which stretches a phone is asked for: only what is still allowed, and never half."""
+
+from datetime import datetime, timezone
+import hashlib
+import json
+from unittest.mock import Mock
+
+import pytest
+
+from database import audio_resend
+from scripts import load_audio_resend_windows as loader
+from tests.unit.test_audio_resend import phone  # noqa: F401
+from tests.unit.test_go_session_audio import CID, SESSION, START, UID, world  # noqa: F401
+from utils.batch_pipeline import go_session, go_session_audio
+from utils.sync import audio_resend_endpoint
+
+
+def _piece(number, start, seconds=10.0):
+    return {'key': f'{number:064x}', 'start': start, 'end': start + seconds, 'session': SESSION} | {
+        'conversation_id': CID,
+        'segments': 1,
+    }
+
+
+def test_stretches_hold_what_one_upload_can_carry():
+    pieces = [_piece(i, START + 60 * i, 60.0) for i in range(7)] + [_piece(9, START + 460)]
+    spans = [(w['start'] - START, w['end'] - START, len(w['pieces'])) for _, w in loader.windows(pieces)]
+    assert spans == [(0, 300, 5), (300, 420, 2), (460, 470, 1)]
+    assert loader.windows(pieces) == loader.windows(pieces[::-1])
+
+
+def _listed(number, start, segments=1):
+    return {'key': f'{number:064x}', 'capture_start': start, 'capture_end': start + 10, 'segments': segments}
+
+
+def _recorded(*numbers, uid=UID, session=SESSION, consent=0, **fields):
+    pieces = [{'key': f'{i:064x}', 'start': START + 1000 * i, 'end': START + 1000 * i + 10} for i in numbers]
+    return {
+        'uid': uid,
+        'session': session,
+        'consent': consent,
+        'pieces': [{**p, 'segments': 1, **fields} for p in pieces],
+    }
+
+
+def _calls(**changes):
+    calls = {
+        'consent': Mock(return_value=0),
+        'published': Mock(return_value=(CID, [])),
+        'owns': Mock(return_value=True),
+        'in_place': Mock(return_value=True),
+        'transient': go_session_audio.transient,
+        'write': Mock(),
+        'clear': Mock(),
+        'sleep': Mock(),
+    }
+    return loader.Calls(**{**calls, **changes})
+
+
+def test_the_input_keeps_workerds_own_times_and_lines(phone):
+    assert phone.recorded == [
+        {
+            **{'uid': UID, 'session': SESSION, 'consent': 0},
+            'pieces': [{name: piece[name] for name in ('key', 'start', 'end', 'segments')} for piece in phone.pieces],
+        }
+    ]
+
+
+def test_recording_leaves_out_who_and_what_gets_no_list():
+    rows = [{'uid': UID, 'session': SESSION, 'keys': [f'{i:064x}' for i in (1, 2)]}]
+    calls = _calls(published=Mock(return_value=(CID, [_listed(1, START), _listed(3, START)])))
+    totals, recorded = loader.run(rows, calls, step=loader.record)
+    assert totals == {'owners': 1, 'sessions': 1, 'pieces': 1, 'not_listed_pieces': 1}
+    assert [piece['key'] for piece in recorded[0][0]['pieces']] == [f'{1:064x}']
+    for nobody in ({'consent': Mock(return_value=None)}, {'published': Mock(return_value=None)}):
+        assert loader.run(rows, _calls(**nobody), step=loader.record)[1] == {0: []}
+    assert loader.run(rows, _calls(in_place=Mock(return_value=False)), step=loader.record)[1] == {0: []}
+
+
+def test_the_list_holds_the_recorded_pieces_that_are_still_the_sessions_own(monkeypatch):
+    monkeypatch.setattr(loader, 'PAGE_WINDOWS', 2)
+    listed = [_listed(i, START + 1000 * i) for i in range(4)] + [_listed(7, START, segments=0)]
+    calls = _calls(
+        consent=Mock(return_value=7),
+        published=lambda _uid, session: (CID, listed) if session == SESSION else None,
+        owns=lambda _uid, _session, keys: f'{8:064x}' not in keys,  # Its staging entry is gone, or sync was off.
+    )
+    # 0 to 2 are listed, 3 was not recorded, 4 and 5 were settled by a save, 7 has no lines.
+    rows = [_recorded(0, 1, 2, 4, 5, 7, 8, consent=7), _recorded(9, session='gone', consent=7)]
+    totals, _ = loader.run(rows, calls)
+    written = [(call.args[1], len(call.args[2]), *call.kwargs.values()) for call in calls.write.call_args_list]
+    assert written == [(2, 1, True, 7), (1, 2, False, 7), (0, 2, False, 7)]  # The last page first.
+    calls.clear.assert_called_once_with(UID, 3)  # Pages of a longer list written earlier.
+    assert totals == {
+        **{'owners': 1, 'pieces': 5, 'pages': 3, 'windows': 5, 'sessions_gone': 1},
+        **{'recorded_pieces': 2, 'left_out_pieces': 2},
+    }
+    (window,) = calls.write.call_args_list[0].args[2].values()
+    assert window == {
+        **{'start': START + 5000, 'end': START + 5010, 'attempts': 0},
+        'pieces': [
+            {'key': f'{5:064x}', 'start': START + 5000, 'end': START + 5010}
+            | {'session': SESSION, 'conversation_id': CID, 'segments': 1}
+        ],
+    }
+
+
+def test_a_wrong_recorded_time_or_line_count_stores_nothing_it_should_not(phone):
+    for piece in phone.recorded[0]['pieces']:
+        piece['start'] += 1
+    phone.load(phone.recorded)
+    assert phone.send() == 'unproven' and phone.world.stored == {}
+
+
+def test_an_owner_who_switched_cloud_sync_after_the_recording_gets_no_list(phone):
+    phone.world.user['speaker_auto_enroll_privacy_version'] = 1  # Off and on again.
+    totals, _ = phone.load(phone.recorded)
+    assert totals == {'switched_owners': 1} and phone.pages == {}
+
+
+def test_a_rerun_that_finds_nothing_takes_the_old_list_back(phone):
+    phone.world.chunks = []
+    totals, _ = phone.load(phone.recorded)
+    assert totals == {'left_out_pieces': 2, 'owners_without_pieces': 1} and phone.pages == {}
+
+
+def test_owners_who_are_left_alone_or_left_out_get_no_list():
+    rows, calls = [_recorded(1)], _calls(consent=Mock(return_value=None))
+    assert loader.run(rows, calls)[0] == {'left_alone_owners': 1}
+    calls.clear.assert_not_called()
+    for done in ((), {0}):  # A newer leave-out file takes back what this very run wrote, too.
+        calls = _calls()
+        assert loader.run(rows, calls, leave_out={UID, 'stranger'}, done=done)[0] == {'left_out_owners': 1}
+        calls.clear.assert_called_once_with(UID)
+        calls.write.assert_not_called()
+        calls.published.assert_not_called()
+
+
+@pytest.mark.parametrize('gone', ['deleted', 'tombstone', 'merged'])
+def test_a_deleted_or_merged_recording_is_not_listed(phone, gone):
+    rows = phone.world.client.rows
+    if gone == 'tombstone':
+        rows[('users', UID, 'deleted_conversations', CID)] = {'deleted': True}
+    else:
+        phone.world.row['deleted'] = True
+    if gone == 'merged':
+        rows[('users', UID, 'conversations', 'survivor')] = {'id': 'survivor', 'status': 'completed'}
+        phone.world.row['sync_merged_into'] = 'survivor'
+    assert phone.load(phone.recorded)[0] == {'left_out_sessions': 1, 'owners_without_pieces': 1}
+    assert phone.pages == {}
+
+
+def test_a_call_that_fails_is_tried_again_and_one_owner_never_ends_the_run():
+    answers = {'a': 0, 'b': 0, 'c': 0}
+
+    def published(uid, _session):
+        answers[uid] += 1
+        if uid == 'b' or (uid == 'a' and answers[uid] < 3):
+            raise ConnectionError('cut')
+        return CID, [_listed(1, START)]
+
+    calls, finished = _calls(published=published), []
+    totals, _ = loader.run([_recorded(1, uid=uid) for uid in answers], calls, finished=finished.append)
+    assert answers == {'a': 3, 'b': len(loader.WAITS) + 1, 'c': 1}
+    assert {name: totals[name] for name in ('owners', 'failed_owners', 'error_ConnectionError', 'stopped')} == {
+        **{'owners': 2, 'failed_owners': 1, 'error_ConnectionError': 1},
+        'stopped': 0,
+    }
+    assert sorted(finished) == [0, 2]
+    broken = _calls(published=Mock(side_effect=KeyError('a bug')))
+    assert loader.run([_recorded(1)], broken)[0]['error_KeyError'] == 1 == broken.published.call_count
+
+
+def test_a_run_stops_when_everything_fails():
+    calls = _calls(consent=Mock(side_effect=ConnectionError('down')))
+    totals, _ = loader.run([_recorded(1, uid=f'u{i}') for i in range(500)], calls)
+    assert totals['stopped'] == 1 and totals['failed_owners'] == loader.STOP_AFTER
+    assert calls.consent.call_count < 500
+
+
+def test_an_owner_with_more_pages_than_a_phone_reads_gets_none(monkeypatch):
+    monkeypatch.setattr(loader, 'PAGE_WINDOWS', 1)
+    monkeypatch.setattr(loader, 'PAGES', 2)
+    calls = _calls()
+    assert loader.run([_recorded(1, 2, 3)], calls)[0] == {'failed_owners': 1, 'error_ValueError': 1}
+    calls.write.assert_not_called()
+
+
+@pytest.fixture
+def script(tmp_path, monkeypatch, capsys):
+    """The command itself, over one owner's row and with every call to a server replaced."""
+    files = {name: tmp_path / name for name in ('pieces', 'names', 'progress', 'out')}
+    files['pieces'].write_text(json.dumps(_recorded(1)) + '\n')
+    files['names'].write_text('stranger\n')
+    calls = _calls()
+    for module, name, call in (
+        (audio_resend, 'consent', calls.consent),
+        (audio_resend, 'write', calls.write),
+        (audio_resend, 'clear', calls.clear),
+        (go_session, 'unsaved_audio', calls.published),
+        (go_session, 'owns_pieces', calls.owns),
+        (go_session_audio, 'in_place', calls.in_place),
+    ):
+        monkeypatch.setattr(module, name, call)
+
+    def main(*options):
+        paths = ['--input', str(files['pieces']), '--leave-out', str(files['names'])]
+        monkeypatch.setattr('sys.argv', ['x', *paths, *map(str, options)])
+        code = loader.main()
+        return code, json.loads(capsys.readouterr().out)
+
+    main.files, main.calls = files, calls
+    main.digest = lambda: hashlib.sha256(files['pieces'].read_bytes()).hexdigest()
+    return main
+
+
+def test_only_the_approved_input_is_written(script):
+    counts = {'owners': 1, 'pages': 1, 'pieces': 1, 'recorded_pieces': 1, 'windows': 1}
+    approved, progress = script.digest(), ('--progress', script.files['progress'], '--per-day', 1, '--total', 1)
+    assert script() == (0, {'mode': 'dry_run', 'input': approved, **counts})
+    script.calls.write.assert_not_called()
+    script.calls.clear.assert_not_called()
+    for missing in ((0, 2), (2, 4), (4, 6)):  # Without a progress file or one of the limits.
+        with pytest.raises(SystemExit):
+            script(*progress[: missing[0]], *progress[missing[1] :], '--apply', approved)
+    script.files['pieces'].write_text(json.dumps(_recorded(1)) + ' \n')
+    with pytest.raises(SystemExit):
+        script(*progress, '--apply', approved)
+    assert script(*progress, '--apply', script.digest())[1] == {'mode': 'apply', 'input': script.digest(), **counts}
+    script.calls.write.assert_called_once()
+    script.files['names'].write_text('')
+    with pytest.raises(SystemExit):
+        script()
+    assert loader.PAGES == audio_resend.PAGES == audio_resend_endpoint.MAX_PAGE + 1
+
+
+def test_a_run_goes_on_where_it_stopped(script):
+    rows = [_recorded(1, uid=uid) for uid in ('a', 'b', 'c')]
+    script.files['pieces'].write_text(''.join(json.dumps(row) + '\n' for row in rows))
+    options = ('--progress', script.files['progress'], '--per-day', 9, '--total', 9, '--apply', script.digest())
+    script.calls.consent.side_effect = lambda uid: 0 if uid != 'b' else {}['down']
+    code, said = script(*options)
+    assert (code, said['owners'], said['failed_owners']) == (1, 2, 1)
+    progress = script.files['progress']
+    assert (
+        sorted(line.split()[0] for line in progress.read_text().splitlines()[1:]) == ['0', '2']
+        and progress.stat().st_mode & 0o777 == 0o600
+    )
+    progress.write_text(progress.read_text() + '1')  # Cut off in the middle of a line.
+    script.calls.consent.side_effect = None
+    code, said = script(*options)
+    assert (code, said['owners'], said['done_before_owners']) == (0, 1, 2)
+    assert [call.args[0] for call in script.calls.write.call_args_list].count('b') == 1
+    assert sorted(line.split()[0] for line in progress.read_text().splitlines()[1:]) == ['0', '1', '2']
+    script.files['pieces'].write_text(json.dumps(rows[0]) + '\n')
+    with pytest.raises(SystemExit):
+        script('--progress', progress, '--per-day', 9, '--total', 9, '--apply', script.digest())
+
+
+def test_the_limits_count_what_earlier_runs_did(script, monkeypatch):
+    script.files['pieces'].write_text(''.join(json.dumps(_recorded(1, uid=f'u{i}')) + '\n' for i in range(6)))
+    clock = Mock(wraps=datetime)
+    monkeypatch.setattr(loader, 'datetime', clock)
+
+    def owners(day, per_day, total):
+        clock.now.return_value = datetime(2026, 12, day, tzinfo=timezone.utc)
+        limits = ('--per-day', per_day, '--total', total)
+        code, said = script('--progress', script.files['progress'], *limits, '--apply', script.digest())
+        assert code == 0
+        return said.get('owners', 0), said.get('owners_not_reached', 0)
+
+    assert owners(27, 1, 1) == (1, 5) and owners(27, 2, 9) == (1, 4) and owners(27, 2, 9) == (0, 4)
+    assert owners(28, 2, 3) == (1, 3) and owners(29, 9, 3) == (0, 3) and owners(29, 9, 1) == (0, 3)
+    assert [call.args[0] for call in script.calls.write.call_args_list] == ['u0', 'u1', 'u2']
+    script.files['names'].write_text('u0\nu5\n')  # Taking lists back is never put off.
+    script.calls.clear.reset_mock()
+    assert owners(29, 9, 3) == (0, 2)
+    assert {call.args for call in script.calls.clear.call_args_list} == {('u0',), ('u5',)}
+
+
+def test_the_command_records_a_private_input_for_the_next_step(script):
+    script.calls.published.return_value = (CID, [_listed(1, START + 1000)])
+    script.files['names'].write_text('')  # Made after this step, so it may not be there yet.
+    script.files['pieces'].write_text(json.dumps({'uid': UID, 'session': SESSION, 'keys': [f'{1:064x}']}) + '\n')
+    out = script.files['out']
+    code, said = script('--record', out)
+    assert code == 0 and said['output'] == hashlib.sha256(out.read_bytes()).hexdigest()
+    assert json.loads(out.read_text()) == _recorded(1) and out.stat().st_mode & 0o777 == 0o600
+    with pytest.raises(FileExistsError):
+        script('--record', out)
+    script.files['names'].write_text('stranger')
+    with pytest.raises(SystemExit):
+        script()  # Keys alone are no input for a list.
+    script.calls.write.assert_not_called()
+
+
+def test_taking_a_list_back_removes_every_page(monkeypatch):
+    client = Mock()
+    monkeypatch.setattr(audio_resend, 'get_firestore_client', lambda: client)
+    audio_resend.clear(UID)
+    assert client.batch().delete.call_count == audio_resend.PAGES
+    audio_resend.clear(UID, 98)
+    assert client.batch().delete.call_count == audio_resend.PAGES + 2
+    assert client.batch().commit.call_count == 2

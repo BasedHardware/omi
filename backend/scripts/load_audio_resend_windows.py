@@ -24,16 +24,23 @@ version is not the recorded one switched cloud sync in between and gets no list 
 
 A failed call is tried again a few times. An owner whose calls keep failing is counted and skipped, and the run stops
 after several such owners in a row. Then the exit code is 1, and the same command goes on where it stopped:
-``--progress FILE`` holds the numbers of the owners that are done with this input. With a new file every page is
-written again, also of stretches that were finished. ``--report`` only adds up what phones said they still have.
-Phones see nothing until the ``audio_resend`` rule admits their account.
+``--progress FILE`` holds the numbers of the owners that are done with this input, each with its day. With a new file
+every page is written again, also of stretches that were finished.
+
+``--per-day N`` and ``--total N`` stop ``--apply`` after so many owners on one UTC day and altogether, both counted from
+the progress file. What a list costs comes later, when phones send, so the first run is one owner. Taking lists back has
+no limit.
+
+``--report`` only adds up what phones said they still have. Phones see nothing until the ``audio_resend`` rule admits
+their account.
 
 Output has counts only, never owners or sessions.
 
 Usage (from backend/):
     python scripts/load_audio_resend_windows.py --input keys.jsonl --record pieces.jsonl
     python scripts/load_audio_resend_windows.py --input pieces.jsonl --leave-out accounts.txt
-    python scripts/load_audio_resend_windows.py --input pieces.jsonl --leave-out accounts.txt --progress done.txt --apply SHA256
+    python scripts/load_audio_resend_windows.py --input pieces.jsonl --leave-out accounts.txt --progress done.txt \\
+        --per-day 1 --total 1 --apply SHA256
     python scripts/load_audio_resend_windows.py --input pieces.jsonl --report
 """
 
@@ -43,6 +50,7 @@ import argparse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, replace
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -230,15 +238,18 @@ def load(uid: str, rows: list[dict], calls: Calls, totals: Counter) -> None:
 
 
 def run(
-    rows: list[dict], calls: Calls, *, step=load, leave_out=frozenset(), done=frozenset(), finished=None
+    rows: list[dict], calls: Calls, *, step=load, leave_out=frozenset(), done=(), limit=None, finished=None
 ) -> tuple[Counter, dict[int, Any]]:
     """Do ``step`` for each owner, several at a time: the totals, and what each step returned by the owner's number.
 
-    ``done`` are the numbers of owners to skip, and ``finished`` is told each number that is done now.
+    ``done`` are the numbers of owners to skip, ``limit`` is how many others may be done, and ``finished`` is told each
+    number that is done now.
     """
     owners: dict[str, list[dict]] = {}
     for row in rows:
         owners.setdefault(row['uid'], []).append(row)
+    open_owners = [number for number, uid in enumerate(owners) if uid not in leave_out and number not in done]
+    reached = frozenset(open_owners[:limit])
     totals: Counter = Counter()
     results: dict[int, Any] = {}
 
@@ -251,6 +262,8 @@ def run(
                 return number, 'left out', Counter(left_out_owners=1), None
             if number in done:
                 return number, 'skipped', Counter(done_before_owners=1), None
+            if number not in reached:
+                return number, 'skipped', Counter(owners_not_reached=1), None
             return number, 'done', counts, step(uid, owners[uid], calls, counts)
         except Exception as error:
             return number, 'failed', Counter({'failed_owners': 1, f'error_{type(error).__name__}': 1}), None
@@ -296,18 +309,18 @@ def _private(path: Path, mode: str) -> Any:
     return os.fdopen(os.open(path, flags, 0o600), mode)
 
 
-def _done(path: Path, digest: str) -> frozenset[int]:
-    """The owners an earlier run finished with this input."""
+def _done(path: Path, digest: str) -> dict[int, str]:
+    """The owners earlier runs finished with this input, each with its day."""
     if not path.exists():
         with _private(path, 'a') as out:
             out.write(f'{digest}\n')
     raw = path.read_bytes()
     whole = raw.rfind(b'\n') + 1
     os.truncate(path, whole)  # A line that was cut off would swallow the next number; its owner is done again.
-    first, *numbers = raw[:whole].decode().splitlines() or ['']
+    first, *lines = raw[:whole].decode().splitlines() or ['']
     if first != digest:
         raise SystemExit('the progress file belongs to another input')
-    return frozenset(map(int, numbers))
+    return {int(number): day for number, day in map(str.split, lines)}
 
 
 def main() -> int:
@@ -315,6 +328,8 @@ def main() -> int:
     parser.add_argument('--input', type=Path, required=True)
     parser.add_argument('--leave-out', type=Path)
     parser.add_argument('--progress', type=Path)
+    parser.add_argument('--per-day', type=int, metavar='N')
+    parser.add_argument('--total', type=int, metavar='N')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--record', type=Path, metavar='OUT')
     mode.add_argument('--apply', metavar='SHA256')
@@ -337,8 +352,8 @@ def main() -> int:
         parser.error('--record reads keys, every other step reads what --record wrote')
     if args.apply and args.apply != digest:
         parser.error('the input is not the approved file')
-    if args.apply and args.progress is None:
-        parser.error('--apply needs --progress')
+    if args.apply and (args.progress is None or min(args.per_day or 0, args.total or 0) < 1):
+        parser.error('--apply needs --progress, --per-day and --total')
     from utils.batch_pipeline.go_session import owns_pieces, unsaved_audio
     from utils.batch_pipeline.go_session_audio import in_place, transient
 
@@ -351,14 +366,16 @@ def main() -> int:
         found = {'output': hashlib.sha256(args.record.read_bytes()).hexdigest()}
     elif args.apply:
         calls = replace(calls, write=audio_resend.write, clear=audio_resend.clear)
-        done = _done(args.progress, digest)
+        done, today = _done(args.progress, digest), datetime.now(timezone.utc).date().isoformat()
+        left = min(args.per_day - list(done.values()).count(today), args.total - len(done))
         with _private(args.progress, 'a') as out:
             totals, _ = run(
                 rows,
                 calls,
                 leave_out=leave_out,
                 done=done,
-                finished=lambda number: print(number, file=out, flush=True),
+                limit=max(left, 0),
+                finished=lambda number: print(number, today, file=out, flush=True),
             )
         found = {}
     else:

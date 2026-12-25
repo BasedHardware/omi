@@ -26,6 +26,7 @@
   account. `--record` first writes the times, line counts and consent versions to a private file, so a save that settles
   a piece as `staged_missing` before the list is written changes nothing. The list itself is a dry run by default and
   takes only the input whose checksum it is given. Failed calls are tried again, and a stopped run goes on where it was.
+  A daily and a total number of owners limit every run that writes.
 - **Refactor:** `go_session_audio.save` is split into listing, `attempt` and settling, so both callers share one save. Its
   behavior is unchanged.
 - **Watch:** `omi_audio_resend_pieces_total{outcome}` and `omi_audio_resend_windows_total{result}`.
