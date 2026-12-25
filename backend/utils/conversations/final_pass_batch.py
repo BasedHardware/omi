@@ -406,7 +406,7 @@ def read_unit_references(
             read_budget=read_budget,
         )
         absent = [(unit, error) for unit, error in absent if unit not in found]
-        errors = [(unit, value) for unit, value in found.items() if isinstance(value, ReferenceUnavailable)]
+        errors.extend((unit, value) for unit, value in found.items() if isinstance(value, ReferenceUnavailable))
         references.update((unit, value) for unit, value in found.items() if isinstance(value, tuple))
     missing = {unit for unit, _ in absent}
     for segment in conversation.transcript_segments:
@@ -634,9 +634,12 @@ def decode_unit_evidence(
                     failure_context.unit = unit
                     raise
 
-            if isinstance(item, go_units.GoUnit):
-                validate = go_units.Check({unit: reference}, go_unchanged, go_inline)
-            yield item, pcm, words, validate
+            check = (
+                go_units.Check({unit: reference}, go_unchanged, go_inline)
+                if isinstance(item, go_units.GoUnit)
+                else validate
+            )
+            yield item, pcm, words, check
             # Release the suspended generator's references before fetching the
             # next artifact. The assembler has already retained the word objects.
             del pcm, audio, payload, parts, words, local, mapped, output
