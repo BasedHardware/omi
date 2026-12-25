@@ -115,9 +115,9 @@ extension _CaptureVoiceQuestions on CaptureController {
     }
   }
 
-  /// The press did nothing, and says so.
+  /// The press did nothing, and says so. It does not count, so feedback still due is not cancelled.
   void _refusePress(String deviceId, DeviceConnection? link) =>
-      unawaited(_acknowledgeButton(deviceId, link, level: _questionFailedPulse, press: ++_buttonPress));
+      unawaited(_acknowledgeButton(deviceId, link, level: _questionFailedPulse, press: _buttonPress));
 
   /// Pendant audio never reaches a question while the Omi is paused or an Omi call holds the
   /// microphone. Refuse instead of listening to nothing.
