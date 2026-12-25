@@ -200,7 +200,6 @@ func respond(ctx context.Context, t *testing.T, out apix.Output, err error) resp
 			got.detail = text
 			return got
 		}
-		got.body = map[string]any{"detail": refused.Detail}
 		data, marshalErr := json.Marshal(refused.Detail)
 		if marshalErr != nil {
 			t.Fatal(marshalErr)

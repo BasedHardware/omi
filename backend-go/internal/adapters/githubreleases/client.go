@@ -79,7 +79,8 @@ func (c *Client) Close() { c.http.Close() }
 
 // List reads every page of the release list, newest first, and keeps the releases whose tag
 // keep accepts. A page that does not arrive makes the refresh rules.FetchFailed, carrying what
-// the earlier pages kept. A malformed page or release fails the entire refresh.
+// the earlier pages kept; a page that arrives as JSON other than a list ends the list, as in
+// Python (utils/github_releases.py reads it as an empty page).
 //
 // CLEANUP-NOTE: live is apix.Call's Err method. Replace the parameter type with apix.Call
 // when internal/platform/apix is published, so the client satisfies the unit's port directly.
@@ -105,13 +106,12 @@ func (c *Client) List(ctx context.Context, live interface{ Err() error }, keep f
 			c.breakers.Failure(c.target)
 			return rules.Refresh{Outcome: rules.FetchFailed, Raw: kept, Cause: cause}
 		}
-		matches, valid := matchingReleases(page, keep)
-		if !valid {
-			c.breakers.Failure(c.target)
-			return rules.Refresh{Outcome: rules.FetchFailed, Raw: kept, Cause: rules.CauseNotJSON}
-		}
 		pages++
-		kept = append(kept, matches...)
+		for _, raw := range page {
+			if keep(tagOf(raw)) {
+				kept = append(kept, raw)
+			}
+		}
 		lastFull = len(page) >= pageSize
 		if !lastFull {
 			break
@@ -157,8 +157,8 @@ func (c *Client) page(ctx context.Context, number int) ([]json.RawMessage, rules
 	})
 	if fault == nil {
 		var page []json.RawMessage
-		if json.Unmarshal(body, &page) != nil || page == nil {
-			return nil, rules.CauseNotJSON
+		if json.Unmarshal(body, &page) != nil {
+			return nil, rules.CauseNone // JSON, but not a list: an empty page
 		}
 		return page, rules.CauseNone
 	}
@@ -176,22 +176,15 @@ func (c *Client) page(ctx context.Context, number int) ([]json.RawMessage, rules
 	return nil, rules.CauseTransport
 }
 
-// Reject the whole page if any item lacks a string tag. Otherwise a partial
-// list could replace the last good firmware list for 24 hours.
-func matchingReleases(page []json.RawMessage, keep func(string) bool) ([]json.RawMessage, bool) {
-	var matches []json.RawMessage
-	for _, raw := range page {
-		var release struct {
-			Tag *string `json:"tag_name"`
-		}
-		if err := json.Unmarshal(raw, &release); err != nil || release.Tag == nil {
-			return nil, false
-		}
-		if keep(*release.Tag) {
-			matches = append(matches, raw)
-		}
+// tagOf reads a release's tag; a release without a readable tag has the empty tag.
+func tagOf(raw json.RawMessage) string {
+	var release struct {
+		Tag string `json:"tag_name"`
 	}
-	return matches, true
+	if err := json.Unmarshal(raw, &release); err != nil {
+		return ""
+	}
+	return release.Tag
 }
 
 func (c *Client) headers() map[string]string {

@@ -2,7 +2,6 @@ package updates
 
 import (
 	"context"
-	"strconv"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/updates/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -115,7 +114,6 @@ func encodePage(p page) apix.Output {
 		header["Cache-Control"] = p.cacheControl
 	}
 	body := []byte(p.body)
-	header["Content-Length"] = strconv.Itoa(len(body))
 	return apix.Output{Header: header, Stream: func(_ context.Context, w apix.StreamWriter) error {
 		_, err := w.Write(body)
 		return err
@@ -173,7 +171,7 @@ func decodeDownloadLatest(in apix.Input) (desktopRequest, *apix.Error) {
 	q := query{in: in}
 	req := desktopRequest{
 		platform: rules.Platform(q.oneOf("platform", "macos", "macos", "windows", "linux")),
-		channel:  rules.Channel(q.oneOf("channel", "stable", "beta", "stable")),
+		channel:  rules.Channel(q.oneOf("channel", "stable", "stable", "beta")),
 	}
 	if _, named := q.last("identity"); named {
 		req.identity = rules.Channel(q.oneOf("identity", "stable", "stable", "beta"))
@@ -219,7 +217,7 @@ func (u unit) landing(l *live, found rules.Download, outcome rules.DownloadOutco
 
 func decodeWindows(in apix.Input) (desktopRequest, *apix.Error) {
 	q := query{in: in}
-	req := desktopRequest{platform: rules.Windows, channel: rules.Channel(q.oneOf("channel", "stable", "beta", "stable"))}
+	req := desktopRequest{platform: rules.Windows, channel: rules.Channel(q.oneOf("channel", "stable", "stable", "beta"))}
 	return req, q.refused()
 }
 
