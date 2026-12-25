@@ -138,7 +138,7 @@ class TestDevApiDeletedConversationGuard:
 
         result = dev_routes.delete_conversation_endpoint(conversation_id='conv-1', uid='test-uid')
         assert result == {"success": True}
-        mock_record_deletion.assert_called_once_with('test-uid', 'conv-1', expected_exists=True)
+        mock_record_deletion.assert_called_once_with('test-uid', 'conv-1', expected_exists=True, by_owner=True)
         mock_prompt_cache.assert_called_once_with('test-uid', 'conv-1')
         mock_audio.assert_called_once_with('test-uid', 'conv-1', source_ids=['donor-1'])
         mock_frames.assert_called_once_with('test-uid', 'conv-1')

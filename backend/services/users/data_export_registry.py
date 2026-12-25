@@ -405,6 +405,8 @@ USER_COLLECTIONS: dict[str, Export | str] = {
     'processing_retry_claims': _LEASE,
     'pushd_app_integration_requests': _OUTBOX,
     'raw_live_routes': _INTERNAL,
+    'recording_deletion_waits': _INTERNAL,
+    'recording_deletions': _INTERNAL,
     'recording_sessions': _INTERNAL,
     'review_attention': _INTERNAL,
     'smart_merge_audit': _INTERNAL,

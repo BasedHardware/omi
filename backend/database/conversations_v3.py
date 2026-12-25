@@ -74,7 +74,7 @@ from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_fin
 from utils.encryption import encrypt, decrypt
 from utils.firestore_document_size import estimate_firestore_document_bytes
 from utils.home_feed.projection import stamp as stamp_home_display
-from database import go_conversation_purge, session_audio_purge_jobs
+from database import go_conversation_purge, recording_deletions, session_audio_purge_jobs
 from database.conversation_batch_purge_jobs import arm_fields, job_ref
 from database.record_wal_merge import adds_original_claim, original_claims_changed, projection_blocked
 from config.record_wal_duplicate import (
@@ -3187,6 +3187,8 @@ def release_claims(uid, row, *, firestore_client=None):
             p['recording_id'] for p in current.get('recording_pieces') or []
         }
         snapshots = [(rid, coll.document(rid).get(transaction=tx)) for rid in ids]
+        by_owner = recording_deletions.by_owner(intent.to_dict())
+        noted = recording_deletions.read(tx, client, uid, ids) if by_owner else {}
         for rid, snapshot in snapshots:
             recording = snapshot.to_dict() or {}
             if not recording.get('recording'):
@@ -3233,6 +3235,9 @@ def release_claims(uid, row, *, firestore_client=None):
                     and recording.get('status') == 'completed',
                 },
             )
+            if by_owner:
+                # A recording that is not finished yet erases nothing now; this note lets the sweep finish it.
+                recording_deletions.note(tx, client, uid, rid, recording, row['id'], spans, noted[rid])
 
     remove(client.transaction())
 

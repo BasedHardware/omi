@@ -93,6 +93,7 @@ from utils.conversations.v3 import (
     context,
 )
 from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, rederive_plan, summary_wake
+from utils.conversations.v3 import deletion_finish
 from utils.conversations.v3 import finish_landing, handoff, pass_budget, pass_timing, triggers, wake_coalesce
 from utils.conversations.v3 import end_priority, end_record, end_requests, live_tail, locked_append, size_check
 from utils.conversations.v3 import capture_device, capture_timezone, late_absorb, outline_calls, owner_language, retitle
@@ -3169,6 +3170,8 @@ async def sweep():
     for phase, run in (
         ('stale_owners', partial(_sweep_stale_owners, client, now, users)),
         ('processing', partial(_sweep_processing, client, now, users)),
+        # Before the purges, so that what it arms is erased in this sweep.
+        ('owner_deletions', partial(deletion_finish.sweep, client, now, partial(_sweep_failure, 'owner_deletions'))),
         ('audio_purges', partial(_sweep_audio_purges, client, now)),
         ('transcript_parts', partial(_sweep_transcript_parts, now)),
         ('memory', partial(memory.redrive_pending, client, now)),

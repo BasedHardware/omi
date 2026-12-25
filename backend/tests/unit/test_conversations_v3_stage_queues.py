@@ -605,6 +605,7 @@ class SweepQuery(StrictFirestore):
         self.field = None
 
     def collection_group(self, name):
+        self.field = None  # The scan of waiting owner deletes has no filter, and no rows here.
         return self
 
     def where(self, *, filter):

@@ -120,6 +120,7 @@ EMULATOR_PROOF_PATHS = (
     "backend/tests/integration/test_go_handback_release_hold_firestore.py",
     "backend/tests/integration/test_held_custody_conformance.py",
     "backend/tests/integration/test_held_partial_cursor_emulator.py",
+    "backend/tests/integration/test_owner_deletion_finish_emulator.py",
     "backend/tests/integration/test_parity_outbox_durability.py",
     "backend/tests/integration/test_partial_pull_conformance.py",
     "backend/tests/integration/test_pending_deletion_conformance.py",

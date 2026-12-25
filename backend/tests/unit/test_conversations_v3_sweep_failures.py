@@ -17,10 +17,10 @@ WAKE_ERROR = RuntimeError('synthetic queue error')
 
 
 class Scans:
-    """The sweep's collection-group scans, answered by the first filtered field."""
+    """The sweep's collection-group scans, answered by the first filtered field. The unfiltered one has no rows."""
 
     def __init__(self):
-        self.rows = {'v3_pending': [], 'v3_process_pending': [], 'v3_audio_purge_pending': []}
+        self.rows = {None: [], 'v3_pending': [], 'v3_process_pending': [], 'v3_audio_purge_pending': []}
         self.broken = set()
 
     def add(self, field, uid, cid, **row):
