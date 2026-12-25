@@ -399,6 +399,21 @@ def test_a_source_that_a_merge_has_not_removed_yet_keeps_its_voices(plane, casca
     assert 'erases_voice_samples' not in marker if moved else marker['erases_voice_samples'] is True
 
 
+@pytest.mark.parametrize('road', ['at_once', 'accepted', 'held'])
+@pytest.mark.parametrize('again', [False, True])
+def test_a_merge_that_took_the_row_over_after_the_route_read_it_keeps_the_voices(plane, cascade, road, again):
+    """Only the transaction that writes the marker sees the merge."""
+    plane.docs[_conversation_path('c1')].update(status='merging', transcript_corrections_moved_to='merged')
+    if again:
+        plane.docs[f'users/{UID}/deleted_conversations/c1'] = {'erases_voice_samples': False}
+    if road == 'accepted':
+        plane.docs[GATE_PATH] = _gate_doc()
+    if road == 'held':
+        _hold(plane)
+    _delete_from(cascade, 'ios')
+    assert _tombstone(plane, 'c1').get('erases_voice_samples') is (False if again else None)
+
+
 @pytest.mark.usefixtures('stored_rows')
 def test_a_repeated_tap_waits_if_it_cannot_read_what_the_first_delete_left(plane, cascade, monkeypatch):
     _delete_from(cascade, 'windows')

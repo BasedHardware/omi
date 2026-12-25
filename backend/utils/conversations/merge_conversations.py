@@ -1197,7 +1197,7 @@ def delete_conversation_with_sync_sources(
     # A stopped attempt can have a prior before the row is stamped. Use the requested ID even
     # on a retry without row metadata, and purge the known lineage before deleting its rows.
     _purge_rederive_priors(uid, [conversation_id, *(row.get('sync_merged_from') or [])])
-    # A merge keeps the words, so it keeps the voices taught from them.
+    # A merge keeps the words, so it keeps the voices taught from them. If the marker does not say, neither do theirs.
     voice_samples_too = None if merged_into else conversation_tombstones.erases_voice_samples(uid, conversation_id)
     for source_id in row.get('sync_merged_from', []):
         if source_id != conversation_id:
