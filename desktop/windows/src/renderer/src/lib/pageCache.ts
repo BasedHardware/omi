@@ -20,6 +20,8 @@ export type ConversationRow = {
   // True for optimistic placeholder rows shown immediately on finalize (titled
   // client-side, dropped once the backend's real conversation arrives).
   pending?: boolean
+  // Pending rows only: when the conversation began, to match the server's row.
+  startedAt?: number
   // --- Track 4: folders / starred (cloud rows only) ---
   // Starred flag + folder assignment from the backend Conversation. Undefined for
   // local-only/chat rows (they have no backend id, so can't be starred/filed —
@@ -210,7 +212,7 @@ export function getPendingConversations(): ConversationRow[] {
 
 // Add a placeholder row (empty title → the list renders "loading…" in italic) and
 // notify mounted lists. Returns its id so the titler can fill it in.
-export function addPendingConversation(transcript: string): string {
+export function addPendingConversation(transcript: string, startedAt: number): string {
   const id = `pending-${Date.now()}-${(pendingIdSequence++).toString(36)}`
   const now = Date.now()
   pending = [
@@ -222,6 +224,7 @@ export function addPendingConversation(transcript: string): string {
       preview: transcript.slice(0, 200) || '(no transcript)',
       source: 'cloud',
       pending: true,
+      startedAt,
       sortAt: now
     },
     ...pending
@@ -244,16 +247,17 @@ export function setPendingTopic(id: string, title: string, emoji: string): void 
   subscribers.forEach((cb) => cb())
 }
 
-// Drop pendings the backend has now produced (a cloud conversation within ~2min of
-// the pending), plus any past a TTL safety net. Call with the freshly-fetched cloud
-// rows during a list load.
+// Drop pendings the backend has now produced (a cloud row is dated when its
+// conversation began, so any time from the pending's start to just after its end),
+// plus any past a TTL safety net. Call with the freshly-fetched cloud rows during a
+// list load.
 export function reconcilePending(cloudRows: ConversationRow[]): void {
   const TTL = 5 * 60_000
   const now = Date.now()
   pending = pending.filter((p) => {
     if (now - p.sortAt > TTL) return false
     const replaced = cloudRows.some(
-      (c) => c.sortAt >= p.sortAt - 30_000 && c.sortAt <= p.sortAt + 180_000
+      (c) => c.sortAt >= (p.startedAt ?? p.sortAt) - 30_000 && c.sortAt <= p.sortAt + 180_000
     )
     return !replaced
   })

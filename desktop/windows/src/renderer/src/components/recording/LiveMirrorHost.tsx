@@ -45,7 +45,7 @@ export function LiveMirrorHost(): null {
         maybeTriggerTranscriptionQuotaPopup(ev.op.status, ev.op.error)
       }
       if (ev.op.op === 'saved') {
-        createPendingConversation(ev.op.segments)
+        createPendingConversation(ev.op.segments, ev.op.startedAt)
         pollForNewConversation()
         requestKgRebuild()
       }

@@ -44,9 +44,13 @@ describe('LiveMirrorHost', () => {
   it('runs the save side effects on a saved op', () => {
     render(<LiveMirrorHost />)
     const segments = [{ id: 'a', text: 'hi' }]
-    emit({ type: 'live', op: { op: 'saved', segments } })
-    expect(liveConversation.applyRemoteOp).toHaveBeenCalledWith({ op: 'saved', segments })
-    expect(createPendingConversation).toHaveBeenCalledWith(segments)
+    emit({ type: 'live', op: { op: 'saved', segments, startedAt: 5 } })
+    expect(liveConversation.applyRemoteOp).toHaveBeenCalledWith({
+      op: 'saved',
+      segments,
+      startedAt: 5
+    })
+    expect(createPendingConversation).toHaveBeenCalledWith(segments, 5)
     expect(refreshCloudConversations).toHaveBeenCalled()
   })
 
