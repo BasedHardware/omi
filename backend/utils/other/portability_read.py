@@ -22,6 +22,9 @@ class PortabilityReadVerificationError(RuntimeError):
 
 class PortabilityReadContext:
     def __init__(self, cancelled: Optional[threading.Event] = None) -> None:
+        # Bound failed marker attempts across all sections. Healthy reads
+        # scale with account size and must not consume the retry budget.
+        self.marker_seconds_remaining = 12.0
         self.cancelled = cancelled if cancelled is not None else threading.Event()
 
     def cancel(self) -> None:

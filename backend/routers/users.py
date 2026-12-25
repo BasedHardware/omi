@@ -2674,7 +2674,9 @@ def export_all_user_data(
             description=(
                 'Stream the export lazily instead of spooling it server-side before headers. '
                 'When true, clients MUST verify the body ends with the "export_complete": true '
-                'completion suffix; a truncated body is a failed export even after HTTP 200.'
+                'completion suffix; a truncated body is a failed export even after HTTP 200. '
+                'If conversation visibility cannot be verified, retry the entire export. '
+                'Streaming returns export_complete=false with a retryable error, and eager export returns HTTP 503.'
             )
         ),
     ] = False,

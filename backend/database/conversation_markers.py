@@ -69,6 +69,7 @@ def deleted_ids(
     batch_get: bool = False,
     read_deadline=None,
     timeout_limit: float = 2.0,
+    export_context=None,
 ) -> set[str]:
     from database._client import db
     from database.firestore_retry import FIRESTORE_NO_RETRY
@@ -111,11 +112,18 @@ def deleted_ids(
         batch = keys[start : start + size]
         refs = [markers.document(key) for key in batch]
         for attempt in range(2):
-            # An expired transcript parent cannot authorize even a retry.
-            limit = min(timeout_limit, read_deadline.remaining()) if read_deadline is not None else timeout_limit
+            if export_context is not None:
+                from database.transcript_multipart import ReadDeadline
+
+                # Each RPC is capped at five seconds. Only failed
+                # attempts draw down the shared export recovery allowance.
+                read_deadline = ReadDeadline.start(export_context.marker_seconds_remaining)
+                limit = min(5.0, read_deadline.remaining())
+            else:
+                limit = min(timeout_limit, read_deadline.remaining()) if read_deadline is not None else timeout_limit
             try:
                 if probe:
-                    timeout = min(limit, _marker_timeout(budget))
+                    timeout = limit if export_context is not None else min(limit, _marker_timeout(budget))
                     if not has_markers(uid, client=client, budget=budget, timeout_limit=timeout):
                         if budget is not None:
                             budget.visibility_pending = False
@@ -123,7 +131,11 @@ def deleted_ids(
                     probe = False
                     if read_deadline is not None:
                         limit = min(limit, read_deadline.remaining())
-                timeout = min(limit, _marker_timeout(budget, standard_tail=standard_tail))
+                timeout = (
+                    limit
+                    if export_context is not None
+                    else min(limit, _marker_timeout(budget, standard_tail=standard_tail))
+                )
                 if budget is not None:
                     # Reserve the worst case including retries before issuing the query.
                     budget.charge(len(refs))
@@ -146,7 +158,9 @@ def deleted_ids(
                 deleted.update(key for key, exists in seen.items() if exists)
                 break
             except Exception as exc:
-                if read_deadline is not None:
+                if export_context is not None:
+                    export_context.marker_seconds_remaining = read_deadline.remaining()
+                elif read_deadline is not None:
                     read_deadline.remaining()
                 if attempt or isinstance(exc, ListReadBudgetExhausted):
                     if start and budget is not None:
