@@ -230,6 +230,34 @@ async def test_a_new_piece_starts_the_two_hours_again(workerd, outcomes):
     assert outcomes == ['recent', 'recent', 'recent', 'handled', 'working', 'handled']
 
 
+@pytest.mark.parametrize(
+    'changed',
+    [
+        piece('b', HELD + 30.05, FINISH),
+        piece('b', HELD + 30, FINISH + 0.05),
+        piece('c', HELD + 30, FINISH),
+    ],
+)
+async def test_a_longer_or_replaced_piece_starts_them_again_too(workerd, outcomes, changed):
+    pending = waiting()
+    await attempt(pending, now=ACCEPTED)
+    workerd.held[1] = changed
+    assert not await attempt(pending, now=READY)
+    assert await attempt(pending, now=READY + 2 * HOURS)
+    assert outcomes == ['recent', 'recent', 'handled']
+
+
+async def test_the_tail_ends_at_the_later_of_the_two_finishes(workerd, outcomes):
+    """The end stored with the waiting record may be past the one on the conversation."""
+    pending = waiting(record_snapshot=row(finished_at=at(FINISH + 20)))
+    await attempt(pending, now=ACCEPTED)
+    assert not await attempt(pending, now=READY)
+    workerd.held.append(piece('c', FINISH, FINISH + 20))
+    await attempt(pending, now=READY)
+    assert await attempt(pending, now=READY + 2 * HOURS)
+    assert outcomes == ['recent', 'hole', 'recent', 'handled']
+
+
 @pytest.mark.parametrize('field', ['finished_at', 'go_batch_last_accepted_at'])
 async def test_the_two_hours_also_count_from_the_end_and_the_last_accepted_audio(workerd, field):
     pending, current = waiting(), row(**{field: at(READY)})
