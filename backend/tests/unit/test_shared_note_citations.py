@@ -63,13 +63,19 @@ def test_shared_read_drops_transcript_ids_from_the_overview_and_every_section(cl
 
 def test_shared_read_drops_only_proven_citations_from_an_edited_overview(client, monkeypatch):
     stored = _stored()
-    stored['structured']['overview'] = f'My own words ({KNOWN}). Ticket ({UNKNOWN}), both ({KNOWN}, {UNKNOWN}).'
+    stored['structured']['overview'] = (
+        f'My own words ({KNOWN}). Seeds ({KNOWN}, {KNOWN}) first.\n\n'
+        f'Ticket ({UNKNOWN}), both ({KNOWN}, {UNKNOWN}), [link]({KNOWN}), step (1).'
+    )
+    stored['transcript_segments'].append({**stored['transcript_segments'][0], 'id': '1'})
     stored['structured']['sections'] = [{**SECTIONS[0], 'source_segment_ids': [KNOWN]}]
     monkeypatch.setattr(routes, '_get_valid_conversation_by_id', lambda uid, cid, **kw: stored)
 
     structured = client.get('/v1/conversations/garden/shared').json()['structured']
 
-    assert structured['overview'] == f'My own words. Ticket ({UNKNOWN}), both ({KNOWN}, {UNKNOWN}).'
+    assert structured['overview'] == (
+        f'My own words. Seeds first.\n\nTicket ({UNKNOWN}), both ({KNOWN}, {UNKNOWN}), [link]({KNOWN}), step (1).'
+    )
     # The note's references are kept on purpose. Only its text is cleaned.
     assert structured['sections'][0]['source_segment_ids'] == [KNOWN]
     assert KNOWN in stored['structured']['overview']

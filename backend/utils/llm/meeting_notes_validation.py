@@ -154,7 +154,6 @@ def _repair_note_citation_pass(
     *,
     safe_fallback: bool = True,
     uuid_parentheticals_only: bool = False,
-    known_ids_only: bool = False,
     report: Optional[PresentationContractReport] = None,
 ) -> tuple[str, list[str]]:
     """Render-time sweep and generation-time gate; never edit a partial bracket unit.
@@ -191,8 +190,6 @@ def _repair_note_citation_pass(
             uuid_tokens = [token for token in re.split(r'[\s,;]+', value[1:-1]) if token]
             if uuid_tokens and all(_SEGMENT_UUID_RE.fullmatch(token) for token in uuid_tokens):
                 ids = [token for token in uuid_tokens if token in valid_ids]
-                if known_ids_only and len(ids) != len(uuid_tokens):
-                    return value
                 reason = 'inline_source_citation' if len(ids) == len(uuid_tokens) else 'unknown_citation_dropped'
                 return remove(ids, reason)
             if uuid_parentheticals_only:
@@ -276,13 +273,11 @@ def repair_note_citations(
     *,
     safe_fallback: bool = True,
     uuid_parentheticals_only: bool = False,
-    known_ids_only: bool = False,
     report: Optional[PresentationContractReport] = None,
 ) -> tuple[str, list[str]]:
     """Sweep to a fixed point: removing an inner unit may expose an outer shell.
 
-    Stored note presentation can opt into just UUID-only citation units, and for text a
-    person may have written, into just those whose every ID is a known one.
+    Stored note presentation can opt into just UUID-only citation units.
     """
     recovered: list[str] = []
     while True:
@@ -291,7 +286,6 @@ def repair_note_citations(
             valid_ids,
             safe_fallback=safe_fallback,
             uuid_parentheticals_only=uuid_parentheticals_only,
-            known_ids_only=known_ids_only,
             report=report,
         )
         recovered.extend(ids)

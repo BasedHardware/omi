@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import logging
 from datetime import datetime, tzinfo
 from typing import Any, Dict, List, Optional, Sequence, Set, cast
@@ -171,6 +172,11 @@ def _strip_match_scores(conv: Dict[str, Any]) -> Dict[str, Any]:
     return conv
 
 
+# A parenthesis of nothing but UUIDs, and not the address of a Markdown link.
+_UUID = r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
+_ID_PARENTHESIS_RE = re.compile(rf'(?<!\])[ \t]?\((?P<ids>{_UUID}(?:[ \t,;]+{_UUID})*)\)', re.I)
+
+
 def _transcript_ids(conversation: dict[str, Any]) -> set[str]:
     return {
         segment['id']
@@ -235,10 +241,9 @@ def present_shared_note(conversation: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(structured, dict) or not isinstance(overview, str):
         return conversation
 
-    from utils.llm.meeting_notes_validation import repair_note_citations
-
-    clean, _ = repair_note_citations(
-        overview, _transcript_ids(conversation), uuid_parentheticals_only=True, known_ids_only=True
+    known = _transcript_ids(conversation)
+    clean = _ID_PARENTHESIS_RE.sub(
+        lambda match: '' if known.issuperset(re.split(r'[ \t,;]+', match['ids'])) else match[0], overview
     )
     if clean == overview:
         return conversation
