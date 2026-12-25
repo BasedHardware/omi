@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Measurement only: counts recording files the server refused and adds the status to the existing upload failure event. Nothing a person sees changes, and no file is sent, stopped or reopened differently."
+}

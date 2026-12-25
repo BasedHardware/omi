@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/recording_park_preferences.dart';
+import 'package:omi/services/wals/recording_upload_counts.dart';
 import 'package:omi/services/wals/wal_coverage_waits.dart';
 
 /// Paces repeat custody probes for one recording. The WAL ledger owns audio and
@@ -52,6 +53,8 @@ class RecordingWaitDeferrals {
   // Keep the original -1 deadline for older clients. A missing, malformed
   // or unrecognised tag never turns a permanent park into a retry.
   final Map<String, ({String fingerprint, int nextMs})> _accountHolds = {};
+
+  final _counts = RecordingUploadCounts();
 
   /// When each batch of checks was reserved, and how many recordings it covered. The last 24 hours only.
   List<({int ms, int count})> _parkChecks = [];
@@ -198,7 +201,13 @@ class RecordingWaitDeferrals {
     for (final key in keys.where(isUnexplainedPark).toList()) {
       final id = _storageKey(key);
       final first = min(now, _waits[id]!.firstMs);
-      if (allowed) _daily.add(id);
+      if (allowed) {
+        _daily.add(id);
+        _counts.stops.remove(id);
+        _counts.reopened++;
+      } else {
+        _counts.stops[id] = UploadStop.recheckRefused;
+      }
       _waits[id] = allowed
           ? (deadlineMs: now, baseSeconds: _maxBaseSeconds, firstMs: first)
           : (deadlineMs: _parked, baseSeconds: _answeredPark, firstMs: first);
@@ -206,6 +215,13 @@ class RecordingWaitDeferrals {
     }
     if (allowed && files > 0) releases++;
     return files;
+  }
+
+  /// The check was sent and got no usable answer. [finishParkChecks] stores it.
+  void noteUnansweredParkCheck(Set<String> keys) {
+    for (final key in keys.where(isUnexplainedPark)) {
+      _counts.stops[_storageKey(key)] = UploadStop.recheckNoAnswer;
+    }
   }
 
   Future<void> finishParkChecks({required bool failed}) async {
@@ -262,7 +278,9 @@ class RecordingWaitDeferrals {
   /// Persist a refusal and any available proof in one write. Never reopen the
   /// file here. A missed digest or a prior permanent refusal keeps the park.
   /// Returns the keys this call parked with no proof, for [attachProof].
-  Future<Set<String>> parkRefusal(String owner, Set<String> keys, {Map<String, String>? fingerprints}) async {
+  /// [stop] is only counted.
+  Future<Set<String>> parkRefusal(String owner, Set<String> keys,
+      {Map<String, String>? fingerprints, UploadStop? stop}) async {
     final unproven = <String>{};
     if (keys.isEmpty) return unproven;
     final target = _forOwner(owner);
@@ -271,6 +289,11 @@ class RecordingWaitDeferrals {
     var changed = target._dirty;
     for (final key in keys) {
       final id = _storageKey(key);
+      // Without a reason an earlier one still explains a file that is stopped, never a new stop.
+      if (target._counts.stops[id] != stop && (stop != null || target._waits[id]?.deadlineMs != _parked)) {
+        stop == null ? target._counts.stops.remove(id) : target._counts.stops[id] = stop;
+        changed = true;
+      }
       if (fingerprints == null && target._accountHolds.remove(id) != null) changed = true;
       if (target._waits[id]?.deadlineMs == _parked) {
         if (!target._accountHolds.containsKey(id) && target._waits[id]!.baseSeconds != _answeredPark) {
@@ -367,6 +390,7 @@ class RecordingWaitDeferrals {
         continue;
       }
       if (_daily.remove(id) || terminal) transientOnly = false;
+      if (terminal && !park) _counts.stops[id] = UploadStop.age;
       final base = min(_maxBaseSeconds, max(hint, (previous?.baseSeconds ?? 0) * 2));
       final jitter = base >= maxServerWaitSeconds ? 0 : min(_maxBaseSeconds - base, base ~/ 4);
       _waits[id] = (
@@ -399,11 +423,62 @@ class RecordingWaitDeferrals {
     await _save();
   }
 
+  /// When the server first refused any of [keys], in epoch milliseconds, as far as this phone remembers.
+  int? firstRefusedAt(Set<String> keys) {
+    _loadOwner();
+    if (_waits.isEmpty && _counts.isEmpty) return null;
+    int? first;
+    for (final id in keys.map(_storageKey)) {
+      for (final ms in [_waits[id]?.firstMs, _counts.refusedAt(id)]) {
+        if (ms != null) first = first == null ? ms : min(first, ms);
+      }
+    }
+    return first;
+  }
+
+  /// Counts files the server refused with [status]. Returns how many were not counted under it before.
+  int countRefusal(Set<String> keys, int status) {
+    _loadOwner();
+    final added = _counts.addRefusal(keys.map(_storageKey), status, _now().millisecondsSinceEpoch);
+    if (added > 0) unawaited(_saveTransient());
+    return added;
+  }
+
+  /// Files by state for one report, zeros left out. Every key is a registered fleet state. Refusals since
+  /// the last report are handed out once: if that cannot be stored they wait for the next report.
+  Future<Map<String, int>> takeUploadCounts(Set<String> keys) async {
+    _loadOwner();
+    final session = _ownerSession;
+    final counts = <String, int>{};
+    void add(String state) => counts[state] = (counts[state] ?? 0) + 1;
+    for (final key in keys) {
+      if (isDailyProbe(key)) add('daily_retry');
+      if (!isParked(key)) continue;
+      final id = _storageKey(key);
+      // A stored account hold is itself the proof that cloud sync was off, also from an earlier build.
+      final stop = _accountHolds.containsKey(id) ? UploadStop.syncOff : _counts.stops[id];
+      if (stop == UploadStop.recheckNoAnswer) add('recheck_no_answer');
+      add(switch (stop) {
+        null || UploadStop.recheckNoAnswer => isUnexplainedPark(key) ? 'stopped_unknown' : 'stopped_refused_unlabelled',
+        _ => 'stopped_${stop.code}',
+      });
+    }
+    if (_counts.reopened > 0) counts['recheck_reopened'] = _counts.reopened;
+    final refused = _counts.takeUnreported();
+    if (refused.isEmpty || await _save()) return counts..addAll(refused);
+    if (session == _ownerSession) _counts.putBack(refused);
+    return counts;
+  }
+
   Future<void> clear(Set<String> keys) async {
     if (keys.isEmpty) return;
     _loadOwner();
-    if (_waits.isEmpty) return;
-    var changed = false, transientOnly = true;
+    final counted = !_counts.isEmpty && [for (final key in keys) _counts.forget(_storageKey(key))].contains(true);
+    if (_waits.isEmpty) {
+      if (counted) await _saveTransient();
+      return;
+    }
+    var changed = counted, transientOnly = true;
     for (final key in keys) {
       final id = _storageKey(key);
       if (isWaiting(key)) releases++;
@@ -452,6 +527,7 @@ class RecordingWaitDeferrals {
     _waits.clear();
     _daily.clear();
     _failedHolds.clear();
+    _counts.clear();
     _maxDeadlineMs = 0;
     _hasParked = false;
     if (owner.isEmpty) return;
@@ -462,6 +538,7 @@ class RecordingWaitDeferrals {
       final decoded = jsonDecode(raw);
       if (decoded is! Map) return;
       if (decoded.containsKey('owner') ? decoded['owner'] != owner : decoded['ownerHash'] != _storageKey(owner)) return;
+      _counts.load(decoded['counts'], _now().millisecondsSinceEpoch);
       final failedHolds = decoded['failedHolds'];
       if (failedHolds is List) _failedHolds.addAll(failedHolds.whereType<String>());
       final waits = decoded['waits'];
@@ -538,6 +615,7 @@ class RecordingWaitDeferrals {
     _trailingSave = null;
     _savedAt = _now();
     _dirty = false;
+    final counts = _counts.toJson();
     try {
       final saved = await prefs.saveString(
         _ownerKey(owner),
@@ -558,6 +636,7 @@ class RecordingWaitDeferrals {
               entry.key: [entry.value.deadlineMs, entry.value.baseSeconds, entry.value.firstMs]
           },
           if (_failedHolds.isNotEmpty) 'failedHolds': _failedHolds.toList(),
+          if (counts.isNotEmpty) 'counts': counts,
         }),
       );
       if (!saved && owner == _owner) _dirty = true;

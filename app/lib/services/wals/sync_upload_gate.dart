@@ -16,6 +16,7 @@ import 'package:omi/services/telemetry/client_telemetry.dart';
 import 'package:omi/services/telemetry/client_telemetry_flags.dart';
 import 'package:omi/services/wals/checked_wal_file.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
+import 'package:omi/services/wals/recording_upload_counts.dart';
 import 'package:omi/services/wals/recording_wait_deferrals.dart';
 import 'package:omi/services/wals/sync_rate_limit_reconciliation.dart';
 import 'package:omi/services/phone_first/phone_first.dart';
@@ -204,6 +205,12 @@ class SyncUploadGate {
   bool blocksFileRecovery(String? filePath) =>
       _recordingWaits.blocksRecovery(RecordingWaitDeferrals.key(filePath: filePath));
 
+  /// Counts for one fleet report over the files still waiting on this phone. Changes no upload decision.
+  Future<Map<String, int>> takeUploadCounts(Iterable<String?> filePaths) => _recordingWaits.takeUploadCounts({
+        for (final path in filePaths)
+          if (RecordingWaitDeferrals.key(filePath: path) case final key?) key,
+      });
+
   bool isDailyProbe(String? filePath) => _recordingWaits.isDailyProbe(RecordingWaitDeferrals.key(filePath: filePath));
 
   bool isRecordingWaiting({String? recordingGroup, String? filePath}) {
@@ -272,6 +279,7 @@ class SyncUploadGate {
           }
           if (!valid()) return;
           if (answer == SyncPrivacyAnswer.none) {
+            _recordingWaits.noteUnansweredParkCheck(keys);
             failed = true;
             return;
           }
@@ -469,6 +477,20 @@ class SyncUploadGate {
       }
       final attemptId = _attemptIdFactory();
       final startedAt = _clock();
+      // Read before this answer is stored, or a file refused for the first time would look refused before.
+      final firstRefusedAt = _recordingWaits.firstRefusedAt(fileKeys);
+      UploadRefusalFacts? refusal(Object error) {
+        final status = RecordingUploadTelemetry.refusalStatus(error);
+        if (status == null) return null;
+        return UploadRefusalFacts(
+          status: status,
+          firstRefusalAge: RecordingUploadTelemetry.refusalAge(firstRefusedAt, _clock()),
+          // Another account's ledger may be loaded by now, and an opted-out phone keeps no count.
+          newFiles:
+              sameSession() && AnalyticsManager.trackingEnabled ? _recordingWaits.countRefusal(fileKeys, status) : null,
+        );
+      }
+
       final totalBytes = await RecordingUploadTelemetry.totalBytes(files);
       // A park can begin during the awaits above (fair-use check, sizing): nothing is sent yet.
       if (_dispatchHeld?.call() == true) throw SyncParkedUplinkHeldException();
@@ -604,6 +626,7 @@ class SyncUploadGate {
             heldForUser: heldForUser,
             startedAt: startedAt,
             telemetrySource: telemetrySource,
+            refusal: refusal(error),
           );
         } else {
           _mirrorUpload(
@@ -647,7 +670,10 @@ class SyncUploadGate {
               }
               // Store the park before hashing. A hash that fails costs the later retry, never the park.
               final parked = await _recordingWaits.parkRefusal(owner, fileKeys,
-                  fingerprints: error.accountSyncDisabled ? checked ?? const {} : null);
+                  fingerprints: error.accountSyncDisabled ? checked ?? const {} : null,
+                  stop: error.accountSyncDisabled
+                      ? UploadStop.syncOff
+                      : RecordingUploadTelemetry.uploadStop(error.serverCode));
               if (error.accountSyncDisabled && checked == null && parked.isNotEmpty) {
                 final proofs = await _fingerprints(outgoing, owner, conversationId, recordingSessionId);
                 await _recordingWaits.attachProof(owner, parked, proofs);
@@ -685,6 +711,7 @@ class SyncUploadGate {
             heldForUser: heldForUser,
             startedAt: startedAt,
             telemetrySource: telemetrySource,
+            refusal: refusal(error),
           );
         }
         rethrow;
@@ -718,6 +745,7 @@ class SyncUploadGate {
     bool heldForUser = false,
     required DateTime startedAt,
     required String telemetrySource,
+    required UploadRefusalFacts? refusal,
   }) {
     if (error is SyncUploadHttpException && error.reasonCode == 'retain_local_audio' && !error.allowDailyRetry) {
       _emitTelemetry(
@@ -741,6 +769,7 @@ class SyncUploadGate {
         durationSeconds: _durationSeconds(startedAt),
         failureClass: RecordingUploadTelemetry.failureClass(error),
         serverCode: error is SyncUploadHttpException ? error.serverCode : null,
+        refusal: refusal,
       ),
     );
     _mirrorUpload(
@@ -795,6 +824,15 @@ class SyncUploadGate {
   }
 }
 
+/// What the server's refusal adds to the failure event. [newFiles]: files of this request that this phone
+/// and account had not counted under this status before; null when that is not known.
+class UploadRefusalFacts {
+  const UploadRefusalFacts({required this.status, required this.firstRefusalAge, required this.newFiles});
+  final int status;
+  final String firstRefusalAge;
+  final int? newFiles;
+}
+
 class RecordingUploadTelemetry {
   static const String startedEvent = 'Recording Upload Started';
   static const String completedEvent = 'Recording Upload Completed';
@@ -814,6 +852,38 @@ class RecordingUploadTelemetry {
         'record_capture_byok_conflict' => 'own_key',
         _ => 'other',
       };
+
+  static UploadStop? uploadStop(String? serverCode) => switch (parkReason(serverCode)) {
+        'privacy' => UploadStop.privacyOrDeleted,
+        'own_key' => UploadStop.ownKey,
+        _ => null,
+      };
+
+  /// The HTTP status of the server's refusal. Null when the server gave no answer to this upload, and for 401:
+  /// that is about the sign-in, and the app raises it by itself when the account changes during an upload.
+  static int? refusalStatus(Object error) {
+    final status = switch (error) {
+      SyncUploadHttpException(:final statusCode) => statusCode,
+      SyncRateLimitedException(:final statusCode) => statusCode,
+      SyncInvalidCaptureTimeException() => 400,
+      SyncRecoveryWindowExceededException() => 422,
+      _ => null,
+    };
+    return status == 401 ? null : status;
+  }
+
+  /// How long ago the server first refused the oldest file of the request. `first`: never before.
+  static String refusalAge(int? firstRefusedAtMs, DateTime now) {
+    if (firstRefusedAtMs == null) return 'first';
+    final hours = (now.millisecondsSinceEpoch - firstRefusedAtMs) / Duration.millisecondsPerHour;
+    return switch (hours) {
+      < 1 => 'under_1h',
+      < 24 => 'under_1d',
+      < 72 => 'under_3d',
+      < 168 => 'under_7d',
+      _ => 'over_7d',
+    };
+  }
 
   static Future<int> totalBytes(List<File> files) async {
     var bytes = 0;
@@ -878,6 +948,7 @@ class RecordingUploadTelemetry {
     required double durationSeconds,
     required String failureClass,
     String? serverCode,
+    UploadRefusalFacts? refusal,
   }) =>
       {
         ..._basePayload(
@@ -892,6 +963,11 @@ class RecordingUploadTelemetry {
         'failure_class': _failureClasses.contains(failureClass) ? failureClass : 'unknown',
         // The server's body code on a 4xx refusal, and only a code from the closed list.
         if (syncUploadServerCodes.contains(serverCode)) 'server_code': serverCode,
+        if (refusal != null) ...{
+          'http_status': refusal.status,
+          'first_refusal_age': refusal.firstRefusalAge,
+          if (refusal.newFiles != null) 'new_file_count': refusal.newFiles,
+        },
       };
 
   static const Set<String> _failureClasses = {

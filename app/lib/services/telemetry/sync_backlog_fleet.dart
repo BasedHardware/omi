@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/widgets.dart';
 import 'package:http/http.dart' as http;
@@ -17,6 +18,7 @@ import 'package:omi/services/experiments/sync_backlog_fleet_gate.dart';
 import 'package:omi/services/telemetry/foreground_poll.dart';
 import 'package:omi/services/telemetry/phone_resource_observations.dart';
 import 'package:omi/services/telemetry/ring_fleet_observations.dart';
+import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_syncs.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
@@ -45,6 +47,7 @@ class SyncBacklogFleet with WidgetsBindingObserver {
   FleetInstallationHour? _installationHour;
   FleetInstallationHour? _resourcePeriod;
   FleetInstallationHour? _storageObservation;
+  FleetInstallationHour? _uploadFilesDay;
 
   void start() {
     if (_poll.active || !(Platform.isIOS || Platform.isAndroid)) return;
@@ -241,6 +244,16 @@ class SyncBacklogFleet with WidgetsBindingObserver {
       } catch (_) {
         // Keep the eligible backlog and any resource families already reserved.
       }
+      try {
+        // Once a day per installation, so the server's totals count phones and not open hours.
+        final day =
+            _uploadFilesDay ??= FleetInstallationHour(await getApplicationSupportDirectory(), name: 'upload_files_day');
+        if (current() && await day.reserve(hour ~/ 24) && current()) {
+          values['upload_files'] = await uploadFileCounts(rows, SyncUploadGate.instance.takeUploadCounts);
+        }
+      } catch (_) {
+        // Keep the eligible backlog.
+      }
       if (!current() || !SyncBacklogFleetGate.cached) return;
       request.body = jsonEncode({
         'schema_version': 1,
@@ -332,6 +345,23 @@ Map<String, Object> phoneBacklogSnapshot(List<Wal> rows, DateTime now) {
     if (oldestServer != null) 'oldest_awaiting_server_age_seconds': oldestServer,
   };
 }
+
+/// Refused files still waiting for an upload from this phone, by registered state; `{}` when there are none.
+@visibleForTesting
+Future<Map<String, int>> uploadFileCounts(
+  List<Wal> rows,
+  Future<Map<String, int>> Function(Iterable<String?> filePaths) take,
+) async {
+  final counts = await take([
+    for (final wal in rows)
+      if (wal.status == WalStatus.miss && !wal.onDeviceOnly && !walIsOnDevice(wal)) wal.filePath,
+  ]);
+  return counts.map((state, files) => MapEntry(state, min(files, maxReportedUploadFiles)));
+}
+
+/// The server refuses a summary with a larger count.
+@visibleForTesting
+const maxReportedUploadFiles = 100000;
 
 int? _oldestAge(int? oldest, int timestamp, int now) {
   if (oldest == null || !walTimerStartPlausible(timestamp) || timestamp > now) return null;

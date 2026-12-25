@@ -272,6 +272,9 @@ void main() {
       'duration_seconds': 0.0,
       'failure_class': 'refused',
       'server_code': 'sync_batch_privacy_blocked',
+      'http_status': 409,
+      'first_refusal_age': 'first',
+      'new_file_count': 1,
     });
     expect(SyncRateLimiter.instance.isLimited, isFalse);
     expect(gate.hasActiveRecordingWaits, isFalse);
