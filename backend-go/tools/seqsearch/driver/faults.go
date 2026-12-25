@@ -35,7 +35,8 @@ type faults struct {
 	conns  []net.Conn
 
 	database string
-	open     [][]byte // document transactions that began here
+	busy     chan struct{} // held by the open document transaction
+	open     [][]byte      // document transactions that began here
 	calls    sync.WaitGroup
 	upstream *grpc.ClientConn // the emulator
 }
@@ -217,6 +218,30 @@ func (rawCodec) Unmarshal(data []byte, v any) error {
 	return nil
 }
 
+// turn lets one document transaction run at a time. Two at once can block each other in
+// the emulator until its own timeout, in real time that no virtual clock can shorten.
+func (f *faults) turn(method string, request []byte) {
+	var read firestorepb.BatchGetDocumentsRequest
+	if !strings.HasSuffix(method, "/BeginTransaction") &&
+		(!strings.HasSuffix(method, "/BatchGetDocuments") || proto.Unmarshal(request, &read) != nil || read.GetNewTransaction() == nil) {
+		return
+	}
+	select {
+	case f.busy <- struct{}{}:
+	case <-time.After(2 * time.Second): // one inside another
+	}
+}
+
+// ended frees the turn after a commit or rollback.
+func (f *faults) ended(method string) {
+	if strings.HasSuffix(method, "/Commit") || strings.HasSuffix(method, "/Rollback") {
+		select {
+		case <-f.busy:
+		default:
+		}
+	}
+}
+
 // began remembers a transaction that this answer opens.
 func (f *faults) began(method string, answer []byte) {
 	var opened interface {
@@ -264,13 +289,15 @@ func (f *faults) serveFirestore(l net.Listener) *grpc.Server {
 		decision, lost := pass, status.Error(codes.DeadlineExceeded, "write lost")
 		var request firestorepb.CommitRequest
 		if f.isDead() {
-			return lost
+			return status.Error(codes.Canceled, "worker is dead") // no client retries this
 		} else if strings.HasSuffix(method, "/Commit") && proto.Unmarshal(msg, &request) == nil && len(request.GetWrites()) > 0 {
 			decision = f.commit("fs")
 		}
 		if decision != pass {
 			defer f.cut()
 		}
+		f.turn(method, msg)
+		defer f.ended(method)
 		if decision == refuse {
 			return lost
 		}

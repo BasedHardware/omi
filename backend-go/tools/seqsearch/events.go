@@ -92,6 +92,7 @@ const (
 	Title   Op = "title"   // the person renames the conversation that shows the piece
 	Speaker Op = "speaker" // the person names who spoke the piece
 	Tick    Op = "tick"    // Arg: duration
+	Idle    Op = "idle"    // Arg: duration. Time passes and the worker does all that is due
 	Restart Op = "restart" // a new worker replaces an idle one
 	Crash   Op = "crash"   // Arg: db-side. N: which commit. The worker dies there
 	Lose    Op = "lose"    // like Crash, but only that write fails and the worker lives on
@@ -126,9 +127,10 @@ var ops = []opSpec{
 	{Vendor, 6, nil, false, 1},
 	{Pass, 14, PassNames, false, 1},
 	{Notes, 4, nil, false, 1},
-	{Title, 4, nil, true, 1},
-	{Speaker, 4, nil, true, 1},
+	{Title, 7, nil, true, 1},
+	{Speaker, 7, nil, true, 1},
 	{Tick, 14, []string{"11s", "61s", "3m", "7m", "11m", "31m", "25h"}, false, 1},
+	{Idle, 14, []string{"61s", "11m", "61m", "25h"}, false, 1},
 	{Restart, 2, nil, false, 1},
 	{Crash, 5, commits, false, 5},
 	{Lose, 5, commits, false, 5},
@@ -177,7 +179,7 @@ func (e Event) valid() bool {
 	if i < 0 || e.N < 0 || !slices.Contains(All, Piece{e.Rec, e.Piece}) {
 		return false
 	}
-	if e.Op == Tick {
+	if e.Op == Tick || e.Op == Idle {
 		_, err := time.ParseDuration(e.Arg)
 		return err == nil
 	}

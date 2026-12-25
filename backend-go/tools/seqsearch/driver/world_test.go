@@ -212,7 +212,7 @@ func (w *world) wiper() string {
 // openQueue plugs a new worker in behind new faults. A fault that was armed for the last
 // worker and did not fire yet waits for this one.
 func (w *world) openQueue(last *faults) config {
-	w.faults = &faults{database: "projects/" + w.project + "/databases/(default)"}
+	w.faults = &faults{busy: make(chan struct{}, 1), database: "projects/" + w.project + "/databases/(default)"}
 	if last != nil {
 		w.faults.armed, w.faults.left, w.faults.kill = last.armed, last.left, last.kill
 	}
@@ -590,6 +590,8 @@ func (w *world) apply(e seqsearch.Event) {
 		w.edit(e)
 	case seqsearch.Tick:
 		w.clock(time.Now().Add(must(time.ParseDuration(e.Arg))))
+	case seqsearch.Idle:
+		w.settle(e.Arg)
 	case seqsearch.Restart:
 		w.halt()
 		w.start()
