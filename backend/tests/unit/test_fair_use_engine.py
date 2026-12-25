@@ -13,6 +13,7 @@ import pytest
 
 import utils.fair_use as fair_use_mod
 from models.fair_use import SoftCapTrigger
+from models.users import PlanType
 
 # Module-level fakes patched onto the module under test by the autouse fixture
 # below. Tests mutate these directly (e.g. ``_mock_redis.zrangebyscore...``);
@@ -875,3 +876,19 @@ class TestNormalizeExpiredRestrictionState:
         )
         assert result['stage'] == 'throttle'
         _fair_use_db.update_fair_use_state.assert_not_called()
+
+
+def test_the_saved_event_records_the_limits_that_were_applied(monkeypatch):
+    raised = fair_use_mod.fair_use_caps_for_plan(PlanType.unlimited)
+    assert raised != fair_use_mod.fair_use_caps_for_plan()
+    monkeypatch.setattr(fair_use_mod, 'fair_use_caps_for_user', lambda uid: raised)
+    monkeypatch.setattr(
+        fair_use_mod, 'get_rolling_speech_ms', lambda uid: {'daily_ms': 0, 'three_day_ms': 0, 'weekly_ms': 0}
+    )
+    _fair_use_db.get_fair_use_state.return_value = {'stage': 'none'}
+    _fair_use_db.get_violation_counts.return_value = {'violation_count_7d': 0, 'violation_count_30d': 0}
+
+    fair_use_mod.escalate_enforcement('user1', [], None)
+
+    event = _fair_use_db.create_fair_use_event.call_args.args[1]
+    assert event['thresholds_ms'] == dict(zip(('daily', 'three_day', 'weekly'), raised))
