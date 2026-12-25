@@ -140,6 +140,34 @@ func TestListReadsABucketLargerThanOneScanPage(t *testing.T) {
 	}
 }
 
+func TestOpenPagesAreCutFromTheWholeOpenSet(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	const count = 150
+	// The document ids run against the due dates, so an id-ordered prefix holds the least urgent.
+	b.seedMany(t, count, func(i int) (string, map[string]any) {
+		return fmt.Sprintf("task-%03d", i), map[string]any{
+			"completed": false, "due_at": b.now.AddDate(0, 0, count-i), "created_at": b.now.AddDate(0, 0, -i),
+		}
+	})
+	want := make([]string, count)
+	for i := range count {
+		want[i] = fmt.Sprintf("task-%03d", count-1-i)
+	}
+	notDone, from := false, b.now.AddDate(-1, 0, 0)
+	for name, query := range map[string]actionitemstore.ListQuery{
+		"default": {}, "open only": {Completed: &notDone}, "created range": {Start: &from},
+	} {
+		var got []string
+		for query.Limit = 50; query.Offset < count; query.Offset += query.Limit {
+			got = append(got, rowIDs(b.list(t, query).Rows)...)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: pages = %v\n want %v", name, got, want)
+		}
+	}
+}
+
 func TestListStopsAtItsDocumentBudgetAndSaysSo(t *testing.T) {
 	t.Parallel()
 	b := open(t)

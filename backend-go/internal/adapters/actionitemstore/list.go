@@ -196,7 +196,14 @@ func countReads(n int64) int {
 
 // bucket reads the rows of one completion bucket, ranked, at most want of them.
 func (r bucketReader) bucket(completed *bool, want int) ([]rules.Row, error) {
-	scanned, err := r.scan(completed, rules.ScanBudget(want))
+	budget := rules.ScanBudget(want)
+	if want > 0 && !*completed && r.query.DueStart == nil && r.query.DueEnd == nil {
+		// Only a due range streams in list order. Any other prefix is cut by document id or
+		// creation date: ranking it hides urgent tasks and makes pages overlap and skip.
+		// Rank the whole open set, then cut the page.
+		budget = rules.ListHardMax
+	}
+	scanned, err := r.scan(completed, budget)
 	if err != nil {
 		return nil, err
 	}
