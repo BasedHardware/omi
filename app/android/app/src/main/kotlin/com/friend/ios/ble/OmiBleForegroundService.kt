@@ -7,6 +7,8 @@ import com.friend.ios.R
 
 import com.friend.ios.batch.LimitlessBatchAudioWriter
 import com.friend.ios.batch.OmiBackgroundAudioStreamer
+import com.friend.ios.batch.SharedPreferencesValues
+import com.friend.ios.batch.UnattendedCapture
 import com.friend.ios.fgs.ForegroundStartContract
 import com.friend.ios.limitless.LimitlessFlashDrainEngine
 
@@ -18,6 +20,9 @@ import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattService
 import android.content.*
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -211,6 +216,22 @@ class OmiBleForegroundService : Service() {
     private val bleManager get() = OmiBleManager.instance
     private val backgroundAudioStreamer by lazy { OmiBackgroundAudioStreamer(applicationContext) }
     private val batchAudioWriter get() = bleManager.batchAudioWriter
+    private val unattendedCapture by lazy {
+        val prefs = getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE)
+        UnattendedCapture(SharedPreferencesValues(prefs), { OmiBleManager.isFlutterAlive }) { streaming ->
+            prefs.edit().putBoolean("flutter.nativeBleStreamingEnabled", streaming).apply()
+        }
+    }
+    private var network = UnattendedCapture.Network.UNPROVEN
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onCapabilitiesChanged(changed: Network, capabilities: NetworkCapabilities) = onNetwork(
+            if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+                UnattendedCapture.Network.VALIDATED
+            } else UnattendedCapture.Network.UNPROVEN
+        )
+
+        override fun onLost(lost: Network) = onNetwork(UnattendedCapture.Network.NONE)
+    }
     private val limitlessBatchWriter by lazy { LimitlessBatchAudioWriter(applicationContext) }
     private val limitlessDrainEngine by lazy { LimitlessFlashDrainEngine(applicationContext, limitlessBatchWriter) }
 
@@ -375,6 +396,7 @@ class OmiBleForegroundService : Service() {
         // so native keeps receiving audio after the Flutter engine is gone. Never deferred
         // to Dart: enabling notifications is idempotent, and waiting on an engine that is
         // gone left the characteristic subscribed by nobody (issue #10847).
+        unattendedCapture.reconcile(network)
         val target = backgroundAudioStreamer.configuredAudioTargetFor(address)
             ?: batchAudioWriter.configuredAudioTargetFor(address)
             ?: return
@@ -386,6 +408,39 @@ class OmiBleForegroundService : Service() {
 
         Log.i(TAG, "Ensuring BLE audio subscription for background transcription on $address")
         bleManager.subscribeCharacteristic(address, target.first, target.second)
+    }
+
+    private fun watchNetwork() {
+        val connectivity = getSystemService(ConnectivityManager::class.java) ?: return
+        // No callback comes while there is no network to report.
+        if (connectivity.activeNetwork == null) network = UnattendedCapture.Network.NONE
+        try {
+            connectivity.registerDefaultNetworkCallback(networkCallback, handler)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Network watch unavailable: ${e.message}")
+            network = UnattendedCapture.Network.UNPROVEN
+        }
+    }
+
+    private fun onNetwork(current: UnattendedCapture.Network) {
+        if (network == current) return
+        network = current
+        reconcileUnattendedCapture()
+    }
+
+    /** Main thread. Call when the network or the Flutter engine changed under a connected pendant. */
+    fun reconcileUnattendedCapture() {
+        val config = unattendedCapture.reconcile(network) ?: return
+        val address = config.deviceId
+        val streaming = backgroundAudioStreamer.isConfiguredFor(address)
+        Log.i(TAG, "Background capture without the app: streaming=$streaming network=$network")
+        if (!streaming) backgroundAudioStreamer.stop("offline")
+        if (!bleManager.isPeripheralConnected(address)) return
+        if (streaming) {
+            bleManager.subscribeCharacteristic(address, config.serviceUuid, config.characteristicUuid)
+        } else {
+            bleManager.unsubscribeCharacteristic(address, config.serviceUuid, config.characteristicUuid)
+        }
     }
 
     private fun mapGattServices(services: List<BluetoothGattService>): List<BleService> =
@@ -849,6 +904,7 @@ class OmiBleForegroundService : Service() {
             RECEIVER_NOT_EXPORTED
         )
         registerReceiver(powerReceiver, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED), RECEIVER_NOT_EXPORTED)
+        watchNetwork()
         bleManager.connectionListener = connectionListener
         bleManager.characteristicValueListener = object : OmiBleManager.CharacteristicValueListener {
             override fun onCharacteristicValue(
@@ -992,6 +1048,7 @@ class OmiBleForegroundService : Service() {
         try { unregisterReceiver(bluetoothReceiver) } catch (_: Exception) {}
         try { unregisterReceiver(bondStateReceiver) } catch (_: Exception) {}
         try { unregisterReceiver(powerReceiver) } catch (_: Exception) {}
+        try { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(networkCallback) } catch (_: Exception) {}
 
         super.onDestroy()
     }

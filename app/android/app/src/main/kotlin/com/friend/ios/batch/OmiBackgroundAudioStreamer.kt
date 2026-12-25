@@ -65,7 +65,7 @@ class OmiBackgroundAudioStreamer internal constructor(
             }
     }
 
-    private val settingsReader = NativeBleStreamSettingsReader(preferences, flutterAlive)
+    private val settingsReader = NativeBleStreamSettingsReader(preferences)
 
     @Volatile
     private var hasNativeState = false
@@ -136,7 +136,7 @@ class OmiBackgroundAudioStreamer internal constructor(
         }
         val inactiveReason = when {
             flutterAlive() && preferences.boolean("nativeBleForegroundReady") -> "foreground_ready"
-            !settingsReader.enabled() -> "disabled"
+            !preferences.boolean("nativeBleStreamingEnabled") -> "disabled"
             else -> null
         }
         if (inactiveReason != null) {
@@ -146,7 +146,7 @@ class OmiBackgroundAudioStreamer internal constructor(
                     // A stale gate read must not tear down a newly enabled session.
                     if (flutterAlive() && preferences.boolean("nativeBleForegroundReady")) {
                         stop("foreground_ready")
-                    } else if (!settingsReader.enabled()) {
+                    } else if (!preferences.boolean("nativeBleStreamingEnabled")) {
                         stop("disabled")
                     }
                 }

@@ -78,7 +78,7 @@ class OmiBackgroundAudioStreamerTest {
 
     @Test fun `unchanged frames reuse parsed config and socket`() {
         val h = Harness()
-        val reader = NativeBleStreamSettingsReader(h.prefs) { h.foreground }
+        val reader = NativeBleStreamSettingsReader(h.prefs)
         assertSame(reader.config(), reader.config())
         h.frame()
         h.sockets.single().open()
@@ -216,52 +216,28 @@ class OmiBackgroundAudioStreamerTest {
         assertEquals(listOf(1, 2), h.sockets.last().values())
     }
 
-    /** The state a link drop leaves behind when the engine dies before the pendant is back. */
-    private fun droppedLink() = Harness().apply {
-        prefs.values["nativeBleStreamingEnabled"] = false
-        prefs.values["backgroundModeEnabled"] = true
-    }
+    @Test fun `a pendant that returns after the engine died is heard and handed back`() {
+        val h = Harness()
+        // What a link drop leaves behind when the engine dies before the pendant is back.
+        h.prefs.values["nativeBleStreamingEnabled"] = false
+        h.prefs.values["backgroundModeEnabled"] = true
+        h.prefs.values["nativeBleStreamConfig"] = """{"uid":"account-a","deviceId":"device","serviceUuid":"service","characteristicUuid":"audio","deviceType":"omi"}"""
+        assertNull(h.streamer.configuredAudioTargetFor("device"))
 
-    @Test fun `a pendant that returns after the engine died is heard in Background Mode`() {
-        val h = droppedLink()
+        UnattendedCapture(h.prefs, { h.foreground }) { h.prefs.values["nativeBleStreamingEnabled"] = it }
+            .reconcile(UnattendedCapture.Network.VALIDATED)
         assertEquals("service" to "audio", h.streamer.configuredAudioTargetFor("device"))
         h.frame(7)
         h.sockets.single().open()
         assertEquals(listOf(7), h.sockets.single().values())
-    }
 
-    @Test fun `a living engine keeps the reconnect to itself`() {
-        val h = droppedLink()
         h.foreground = true
-        assertNull(h.streamer.configuredAudioTargetFor("device"))
-        h.frame()
-        assertTrue(h.sockets.isEmpty())
-    }
-
-    @Test fun `native steps back when the engine returns`() {
-        val h = droppedLink()
-        h.frame()
-        h.foreground = true
-        h.frame()
+        h.frame(8)
+        assertEquals("Native keeps the audio until Dart is ready", listOf(7, 8), h.sockets.single().values())
+        h.prefs.values["nativeBleForegroundReady"] = true
+        h.frame(9)
         assertTrue(h.sockets.single().closed)
-    }
-
-    @Test fun `Background Mode never overrides another capture choice`() {
-        val muted = "{\"version\":1,\"revision\":1,\"muted\":true}"
-        val local = "{\"provider\":\"onDeviceWhisper\",\"send_raw_audio_to_omi\":false}"
-        val limitless = "{\"deviceId\":\"device\",\"serviceUuid\":\"service\",\"characteristicUuid\":\"audio\",\"deviceType\":\"limitless\"}"
-        for ((key, value) in listOf<Pair<String, Any>>(
-            "backgroundModeEnabled" to false, "batchModeEnabled" to true, "onDeviceOverflowActive" to true,
-            "capturePolicy" to muted, "customSttConfig" to local, "nativeBleStreamConfig" to limitless,
-            "uid" to "",
-        )) {
-            CaptureAdmissionLatch.resetForTest()
-            val h = droppedLink()
-            h.prefs.values[key] = value
-            assertNull(key, h.streamer.configuredAudioTargetFor("device"))
-            h.frame()
-            assertTrue(key, h.sockets.isEmpty())
-        }
+        assertEquals(listOf(7, 8), h.sockets.single().values())
     }
 
     @Test fun `policy revoked before onOpen cannot drain queued audio`() {

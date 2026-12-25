@@ -3129,6 +3129,7 @@ class CaptureController extends ChangeNotifier
       'nativeBleStreamConfig',
       jsonEncode(
         buildNativeBleStreamConfig(
+          uid: _preferences.uid,
           deviceId: device.id,
           codec: codec.toString(),
           sampleRate: mapCodecToSampleRate(codec),

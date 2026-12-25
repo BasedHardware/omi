@@ -22,6 +22,8 @@ internal data class NativeBleStreamConfig(
     val characteristicUuid: String,
     val deviceType: String,
     val geolocation: String?,
+    /** Account that wrote the config; empty in configs saved by older builds. */
+    val uid: String = "",
 )
 
 internal data class NativeBleStreamSettings(
@@ -37,31 +39,18 @@ internal data class NativeBleStreamSettings(
 
 /** Read security gates synchronously: SharedPreferences listeners can lag BLE callbacks.
  * Only JSON decoding is cached; every use observes the current preference values. */
-internal class NativeBleStreamSettingsReader(
-    private val prefs: NativeBlePreferences,
-    private val flutterAlive: () -> Boolean,
-) {
+internal class NativeBleStreamSettingsReader(private val prefs: NativeBlePreferences) {
     private var configRaw: String? = null
     private var config: NativeBleStreamConfig? = null
     private var policyRaw: String? = null
     private var allowsForwarding = false
 
-    /**
-     * Whether native may stream. Dart clears `nativeBleStreamingEnabled` when the pendant link
-     * drops and sets it again when it restarts capture. If the engine dies in between, nobody
-     * sets it, and the reconnected pendant stays silent until the app is opened. So without an
-     * engine the user's own Background Mode choice decides. A muted pendant and a signed-out
-     * phone stay unsubscribed: nobody would send that audio, and the pendant can store it itself.
-     */
-    fun enabled(): Boolean =
-        prefs.boolean("nativeBleStreamingEnabled") ||
-            (!flutterAlive() && prefs.boolean("backgroundModeEnabled") && prefs.string("uid").isNotEmpty() &&
-                !prefs.boolean("batchModeEnabled") && !prefs.boolean("onDeviceOverflowActive") &&
-                !CaptureAdmissionPolicy.load(prefs).muted)
+    fun config(): NativeBleStreamConfig? =
+        if (prefs.boolean("nativeBleStreamingEnabled")) forwardableConfig() else null
 
+    /** The config if raw audio may leave the phone at all, whatever the streaming switch says. */
     @Synchronized
-    fun config(): NativeBleStreamConfig? {
-        if (!enabled()) return null
+    fun forwardableConfig(): NativeBleStreamConfig? {
         val policy = prefs.string("customSttConfig")
         if (policyRaw != policy) {
             allowsForwarding = CustomSttRawAudioPolicy.allowsForwarding(policy)
@@ -73,8 +62,7 @@ internal class NativeBleStreamSettingsReader(
             config = parseConfig(raw)
             configRaw = raw
         }
-        // LimitlessFlashDrainEngine owns that device; it has no background stream.
-        return config?.takeIf { it.deviceType != "limitless" }
+        return config
     }
 
     fun settings(): NativeBleStreamSettings? {
@@ -103,6 +91,7 @@ internal class NativeBleStreamSettingsReader(
                 deviceId, json.optString("codec", "pcm8"), json.optInt("sampleRate", 16000),
                 json.optString("source"), json.optString("apiBaseUrl"), serviceUuid, characteristicUuid,
                 json.optString("deviceType"), json.optJSONObject("geolocation")?.toString(),
+                json.optString("uid"),
             )
         }
     } catch (_: Exception) {
