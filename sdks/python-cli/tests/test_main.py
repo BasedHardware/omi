@@ -148,7 +148,8 @@ def test_env_key_overrides_saved_key_without_persisting(
     original_config = config_path.read_bytes()
     monkeypatch.setenv("OMI_API_KEY", env_key)
     if operation in ("list", "whoami"):
-        route = respx_mock.get("/v1/dev/user/memories").respond(json=[])
+        path = "/v1/dev/key" if operation == "whoami" else "/v1/dev/user/memories"
+        route = respx_mock.get(path).respond(json=[])
         args = ["auth", "whoami"] if operation == "whoami" else ["memory", "list"]
     else:
         route = respx_mock.post("/v1/dev/user/memories").respond(json={"id": "synthetic"})
@@ -159,6 +160,21 @@ def test_env_key_overrides_saved_key_without_persisting(
     assert result.exit_code == 0, result.output
     assert route.calls.last.request.headers["Authorization"] == f"Bearer {env_key}"
     assert config_path.read_bytes() == original_config
+
+
+@pytest.mark.parametrize("scopes, reads_memories", [(["goals:read"], False), (["memories:read"], True)])
+def test_whoami_accepts_a_key_without_memory_access(
+    scopes, reads_memories, authed_profile, cli_runner, respx_mock
+) -> None:
+    respx_mock.get("/v1/dev/key").respond(json={"scopes": scopes})
+    respx_mock.get("/v1/dev/user/memories").respond(403, json={"detail": "Insufficient permissions"})
+
+    result = cli_runner.invoke(app, ["--json", "auth", "whoami"])
+
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.stdout)
+    assert payload["scopes"] == scopes
+    assert payload["owns_memories"] is reads_memories
 
 
 def test_invalid_env_key_does_not_fall_back_to_saved_account(

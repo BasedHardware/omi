@@ -246,17 +246,18 @@ def status(typer_ctx: typer.Context) -> None:
 )
 def whoami(typer_ctx: typer.Context) -> None:
     ctx = _ctx(typer_ctx)
-    # The public dev surface doesn't expose a /me endpoint, but a memories list
-    # round-trip with the credential confirms the credential is alive and
-    # identifies the user implicitly (the count belongs to *this* user).
+    # The same check as login, so a key without memory access passes too.
     with ctx.make_client() as client:
-        memories = client.get("/v1/dev/user/memories", params={"limit": 1})
+        scopes, warning = verify_key(client)
+    if warning:
+        ctx.renderer.warn(warning)
     payload = {
         "profile": ctx.profile_name,
         "credential": ctx.get_profile().masked_credential(),
         "auth_method": ctx.get_profile().auth_method,
         "api_base": ctx.get_profile().api_base,
-        "owns_memories": isinstance(memories, list),
+        "scopes": scopes,
+        "owns_memories": not warning and (scopes is None or "memories:read" in scopes),
     }
     ctx.renderer.emit(payload, title="omi whoami")
 
