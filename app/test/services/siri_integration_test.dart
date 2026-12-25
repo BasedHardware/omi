@@ -151,6 +151,11 @@ class _HungIndexHost extends SiriIndexApi {
   }
 }
 
+class _RefusingHost extends _CooldownHost {
+  @override
+  Future<void> deleteEntities(String uid, String type, List<String> ids) async => throw StateError('refused');
+}
+
 class _CooldownHost extends RecordingSiriHost {
   final firstDelete = Completer<void>();
   final deletions = <(String, String, List<String>)>[];
@@ -626,6 +631,40 @@ void main() {
     expect(host.wipes, 1);
     expect(host.owner, 'owner-race');
     expect(host.publications, 1);
+  });
+
+  test('thousands of rows that left the index are removed in one call, without wiping it', () {
+    fakeAsync((time) {
+      final host = _CooldownHost()..firstDelete.complete();
+      final siri = SiriIntegration.forTest(host, 'owner-a');
+      final old = DateTime.now().subtract(const Duration(days: 90));
+      siri.queueUpsertTasks([
+        for (var i = 0; i < 5000; i++)
+          ActionItemWithMetadata(id: 'old-$i', description: 'x', completed: true, completedAt: old, createdAt: old),
+      ]);
+      time.elapse(const Duration(minutes: 1));
+      expect(host.repairs, 0);
+      expect(host.deletions, hasLength(1));
+      expect(host.deletions.single.$3, hasLength(5000));
+    });
+  });
+
+  test('removals the phone keeps refusing still end in an owner repair', () {
+    fakeAsync((time) {
+      final host = _RefusingHost();
+      final siri = SiriIntegration.forTest(
+        host,
+        'owner-a',
+        taskPageFetcher: ({required limit, required offset, required completed}) async =>
+            const ApiSuccess(ActionItemsResponse(actionItems: [], hasMore: false)),
+        conversationPageFetcher: ({required limit, required offset, required startDate}) async =>
+            const ApiSuccess<List<ServerConversation>>([]),
+        memoryPageFetcher: ({required limit, required offset, cursor}) async => const GetMemoriesResult([], true),
+      );
+      unawaited(siri.deleteMany('task', List.generate(257, (i) => 'gone-$i')));
+      time.elapse(const Duration(minutes: 1));
+      expect(host.repairs, 1);
+    });
   });
 
   test('Siri starts and stops device listening only when needed', () async {

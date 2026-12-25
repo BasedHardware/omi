@@ -202,6 +202,10 @@ class SiriIntegration extends SiriEventsApi {
   Timer? _removalRetry;
   int _retryAttempt = 0;
   static const _maxPendingRemovalIds = 256;
+
+  /// Fenced ids are only compared, never sent, so their bound is memory. An account's old completed
+  /// tasks and replaced memories run to thousands, and each breach costs a wipe and a full refill.
+  static const _maxFencedIds = 20000;
   int _projectionEpoch = 0;
   int _minimumSourceEpoch = 0;
   bool _repairRequired = false;
@@ -287,10 +291,10 @@ class SiriIntegration extends SiriEventsApi {
 
   void _checkFenceBudget() {
     if (_repairRequired || _uid == null) return;
-    final count = _pendingRemovals.values.fold<int>(0, (n, ids) => n + ids.length) +
-        _suppressedIds.values.fold<int>(0, (n, ids) => n + ids.length) +
-        _eligibilityFence.values.fold<int>(0, (n, ids) => n + ids.length);
-    if (count <= _maxPendingRemovalIds) return;
+    final removals = _pendingRemovals.values.fold<int>(0, (n, ids) => n + ids.length) +
+        _suppressedIds.values.fold<int>(0, (n, ids) => n + ids.length);
+    final fenced = _eligibilityFence.values.fold<int>(0, (n, ids) => n + ids.length);
+    if (removals <= _maxPendingRemovalIds && fenced <= _maxFencedIds) return;
     _repairRequired = true;
     for (final ids in _pendingRemovals.values) {
       ids.clear();
@@ -401,8 +405,9 @@ class SiriIntegration extends SiriEventsApi {
     if (_uid != uid || _accountGeneration != generation) return;
     if (_repairRequired) return;
     _pendingRemovals[type]!.addAll(ids.where((id) => id.isNotEmpty));
-    _checkFenceBudget();
     await _flushPendingWork(uid, generation);
+    // One call removes any number of ids; only ids it could not remove count against the budget.
+    if (_currentOwner(uid, generation)) _checkFenceBudget();
   }
 
   void queueUpsertMemories(List<Memory> rows, {bool restoreDeleted = false}) {
