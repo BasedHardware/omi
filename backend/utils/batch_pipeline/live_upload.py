@@ -727,7 +727,9 @@ async def registered_record_response(
     ):
         # An unresolved Go replay, immutable prior receipt, or wrong device
         # must never fall through to an unrelated Python/Go dispatcher.
-        return _custody_conflict(response.wait_reason)
+        conflict = _custody_conflict(response.wait_reason)
+        setattr(conflict, 'changed_phone_id', getattr(response, 'changed_phone_id', None))
+        return conflict
     return response
 
 
@@ -940,6 +942,7 @@ async def _registered_record_response(
         or row.get('source') != source
         or row.get('client_device_id') != client_device_id
     ):
+        response = _pending(RecordUploadWait.OWNER_CONTEXT_MISMATCH)
         if expired and not row.get('deleted') and row.get('source') == source:
             # Only the device differs. Count what the server holds; the answer never changes.
             await record_wal_device_shadow.observe(
@@ -953,7 +956,9 @@ async def _registered_record_response(
                 session_id=recording_session_id,
                 artifacts=lambda: artifacts_for(store),
             )
-        return _pending(RecordUploadWait.OWNER_CONTEXT_MISMATCH)
+            # The router may still accept these files as audio of their own (SCA-9435).
+            setattr(response, 'changed_phone_id', conversation_id)
+        return response
     content, _ = record_identity(uid, conversation_id)
 
     consider_recovery = (

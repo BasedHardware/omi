@@ -1786,3 +1786,32 @@ def test_original_receipt_survives_retries_and_late_write_is_swept(world, monkey
     assert not list(bucket.list_blobs(prefix=f'record-wal/{uid}/'))
     assert not list(handoff.intake_collection(client, namespace).stream())
     assert capacity.sample(client) == {'bytes': 0, 'files': 0}
+
+
+def test_missing_audio_reads_find_every_recording_and_deletion_near_a_time(world):
+    """SCA-9435: the two queries that keep accepted audio off another recording's time."""
+    from google.cloud import firestore
+
+    from database import missing_audio
+
+    client, _, uid, cid, conversation, _, _, _ = world
+
+    def at(minute):
+        return datetime.fromtimestamp(1700000000 + 60 * minute, timezone.utc)
+
+    user = client.collection('users').document(uid)
+
+    @firestore.transactional
+    def read(tx):
+        rows = missing_audio.overlapping_recordings(tx, user, at(10), at(11))
+        return {found for found, _ in rows}, missing_audio.deletions_since(tx, user, at(10))
+
+    conversation.update(dict(started_at=at(5), finished_at=at(20), created_at=at(5)))
+    neighbor = user.collection('conversations').document('neighbor')
+    for start, end, found in ((0, 9, False), (12, 30, False), (0, 10, True), (10.5, 30, True), (0, 60, True)):
+        neighbor.set(dict(started_at=at(start), finished_at=at(end), created_at=at(end), deleted=True))
+        assert read(client.transaction()) == ({cid, 'neighbor'} if found else {cid}, []), (start, end)
+    deleted = user.collection('deleted_conversations')
+    deleted.document('earlier').set(dict(deleted_at=at(9), started_at=at(0)))
+    deleted.document('later').set(dict(deleted_at=at(30), started_at=at(0)))
+    assert read(client.transaction())[1] == [dict(started_at=at(0))]

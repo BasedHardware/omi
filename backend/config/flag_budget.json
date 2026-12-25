@@ -1127,6 +1127,11 @@
       "review_by": "2026-12-14",
       "registry": "config/feature-flags.yaml"
     },
+    "MISSING_AUDIO_ACCEPT_PERCENT": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-01-15",
+      "reason": "SCA-9435 ship-on kill switch and ramp for accepting audio the server never received from a phone whose device id changed; 0 keeps every refusal"
+    },
     "RECORD_WAL_DEVICE_SHADOW_ENABLED": {
       "owner": "Goal: Pipeline",
       "review_by": "2027-01-15",
