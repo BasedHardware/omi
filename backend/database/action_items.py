@@ -833,41 +833,6 @@ def normalize_action_item_description(description: str) -> str:
     return _normalize_description(description)
 
 
-def get_active_action_item_by_description(uid: str, description: str) -> Optional[Dict[str, Any]]:
-    """Find an active (not completed, not deleted) action_item with a matching
-    description for the given user, or return None.
-
-    Match is case-insensitive and ignores ``[screen]`` markers and surrounding
-    whitespace, mirroring ``database.staged_tasks.create_staged_task``'s
-    dedup logic so that the staged → action_item promotion path can avoid
-    creating semantic duplicates.
-
-    Streams active items (typically a small bounded set per user) rather than
-    relying on a Firestore equality filter, because Firestore cannot do
-    case-insensitive matching natively without a normalized companion field.
-    """
-    target = _normalize_description(description)
-    if not target:
-        return None
-
-    user_ref = db.collection('users').document(uid)
-    query = ACTION_ITEMS_COMPLETION_ID_SCAN_QUERY.build(
-        user_ref.collection(action_items_collection),
-        {'completed': False},
-        field_filter_factory=FieldFilter,
-    ).order_by('__name__')
-
-    for doc in _iter_query_pages(query):
-        data: Dict[str, Any] = typed_doc(doc)
-        if data.get('deleted'):
-            continue
-        if _normalize_description(data.get('description')) == target:
-            data['id'] = doc.id
-            return prepare_action_item_for_read(data)
-
-    return None
-
-
 def get_action_items_by_conversation(
     uid: str, conversation_id: str, *, extra_fields: tuple[str, ...] = ()
 ) -> List[Dict[str, Any]]:

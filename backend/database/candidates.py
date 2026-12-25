@@ -3,12 +3,10 @@
 import hashlib
 import json
 from database.action_item_fence import fenced_action_item_commit
-from dataclasses import dataclass
 from database.dream_dirty import after_write
 from database.s5_candidates_cache import invalidate_after_write
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional, cast
-from uuid import uuid4
 
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
@@ -44,7 +42,6 @@ CANDIDATE_RESOLUTION_CLAIMS_COLLECTION = 'candidate_resolution_claims'
 TASK_INTELLIGENCE_CONTROL_COLLECTION = 'task_intelligence_control'
 TASK_INTELLIGENCE_CONTROL_DOCUMENT = 'state'
 PENDING_CANDIDATE_SEMANTIC_VERSION = 'task-create.v1'
-WORKSTREAM_CANDIDATE_SEMANTIC_VERSION = 'workstream-create.v1'
 MAX_CANDIDATE_EVIDENCE_REFS = 20
 # A suggestion the user does not act on expires and is gone. This is a real
 # stored deadline, not a display filter: every read treats a lapsed pending
@@ -96,12 +93,6 @@ class WorkstreamCandidateResolverUnavailableError(CandidateStoreError):
     pass
 
 
-@dataclass(frozen=True)
-class LegacyPromotionReservation:
-    task_id: str
-    kind: str
-
-
 def _stable_contract_id(prefix: str, *parts: object) -> str:
     encoded = '\x1f'.join(str(part) for part in parts).encode('utf-8')
     return f'{prefix}_{hashlib.sha256(encoded).hexdigest()[:32]}'
@@ -113,24 +104,6 @@ def candidate_id_for_idempotency(uid: str, account_generation: int, idempotency_
 
 def task_id_for_candidate(uid: str, account_generation: int, candidate_id: str) -> str:
     return _stable_contract_id('task', uid, account_generation, candidate_id)
-
-
-def task_id_for_conversation_item(
-    uid: str,
-    account_generation: int,
-    conversation_id: str,
-    semantic_key: str,
-    occurrence: int,
-) -> str:
-    return _stable_contract_id(
-        'task',
-        uid,
-        account_generation,
-        'conversation',
-        conversation_id,
-        semantic_key,
-        occurrence,
-    )
 
 
 def _candidate_ref(uid: str, candidate_id: str):
@@ -281,32 +254,6 @@ def pending_candidate_semantic_identity(proposal: CandidateCreate) -> Optional[s
         )
         encoded = json.dumps([semantic_payload, scope, precision], sort_keys=True, separators=(',', ':'))
     return _stable_contract_id('semantic', PENDING_CANDIDATE_SEMANTIC_VERSION, encoded)
-
-
-def suggested_candidate_semantic_identity(proposal: CandidateCreate) -> Optional[str]:
-    """Return the exact user-facing create identity for Suggested deduplication."""
-
-    task_identity = pending_candidate_semantic_identity(proposal)
-    if task_identity is not None:
-        return task_identity
-    if proposal.subject_kind != CandidateSubjectKind.workstream or proposal.proposed_action != CandidateAction.create:
-        return None
-    workstream = proposal.workstream_proposal
-    if workstream is None:
-        return None
-    semantic_payload = {
-        'title': action_items_db.normalize_action_item_description(workstream.title),
-        'objective': action_items_db.normalize_action_item_description(workstream.objective),
-        'anchor_task': _task_create_semantic_payload(
-            workstream.anchor_task,
-            goal_id=proposal.goal_id,
-            workstream_id=proposal.workstream_id,
-        ),
-        'goal_id': proposal.goal_id or '',
-        'workstream_id': proposal.workstream_id or '',
-    }
-    encoded = json.dumps(semantic_payload, sort_keys=True, separators=(',', ':'))
-    return _stable_contract_id('semantic', WORKSTREAM_CANDIDATE_SEMANTIC_VERSION, encoded)
 
 
 def _pending_semantic_claim_id(
@@ -790,40 +737,6 @@ def update_staged_scores(
     return apply(client.transaction())
 
 
-@invalidate_after_write
-def update_candidate_compatibility_score(
-    uid: str,
-    candidate_id: str,
-    *,
-    relevance_score: int,
-    account_generation: int,
-) -> CandidateRecord:
-    """Update the released staged-task score on the canonical Candidate envelope."""
-    if not 0 <= relevance_score <= 1000:
-        raise ValueError('relevance_score must be between 0 and 1000')
-    candidate_ref = _candidate_ref(uid, candidate_id)
-    transaction = db.transaction()
-
-    @firestore.transactional
-    def apply(write_transaction):
-        control_snapshot = _task_control_ref(uid).get(transaction=write_transaction)
-        _validate_write_control(control_snapshot, uid=uid, account_generation=account_generation)
-        snapshot = candidate_ref.get(transaction=write_transaction)
-        if not snapshot.exists:
-            raise CandidateNotFoundError(candidate_id)
-        candidate = parse_snapshot_strict(CandidateRecord, snapshot)
-        if candidate.account_generation != account_generation:
-            raise CandidateGenerationMismatchError(candidate_id)
-        if candidate.status != CandidateStatus.pending or not is_staged_compatibility_candidate(candidate):
-            raise CandidateConflictError('Candidate is not an active staged-task compatibility proposal')
-        existing = candidate.compatibility or CandidateCompatibilityMetadata()
-        compatibility = existing.model_copy(update={'relevance_score': relevance_score})
-        write_transaction.update(candidate_ref, {'compatibility': compatibility.model_dump(mode='python')})
-        return candidate.model_copy(update={'compatibility': compatibility})
-
-    return apply(transaction)
-
-
 def list_candidates(
     uid: str,
     *,
@@ -1223,250 +1136,17 @@ def resolve_candidate_without_mutation(
     return apply(transaction)
 
 
-@invalidate_after_write
-def reconcile_migrated_candidate(
-    uid: str,
-    candidate_id: str,
-    *,
-    status: CandidateStatus,
-    account_generation: int,
-    result_task_id: Optional[str] = None,
-    reason: Optional[str] = None,
-    resolved_at: Optional[datetime] = None,
-    claim_token: Optional[str] = None,
-) -> CandidateRecord:
-    """Import legacy terminal history without replaying task mutations or side effects."""
-
-    if status == CandidateStatus.pending:
-        raise ValueError('migration reconciliation requires terminal status')
-    if status == CandidateStatus.accepted and not result_task_id:
-        raise ValueError('accepted migration requires result_task_id')
-    candidate_ref = _candidate_ref(uid, candidate_id)
-    resolution_time = resolved_at or datetime.now(timezone.utc)
-    transaction = db.transaction()
-
-    @firestore.transactional
-    def apply(write_transaction):
-        control_snapshot = _task_control_ref(uid).get(transaction=write_transaction)
-        _validate_write_control(control_snapshot, uid=uid, account_generation=account_generation)
-        snapshot = candidate_ref.get(transaction=write_transaction)
-        if not snapshot.exists:
-            raise CandidateNotFoundError(candidate_id)
-        candidate = parse_snapshot_strict(CandidateRecord, snapshot)
-        if candidate.account_generation != account_generation:
-            raise CandidateGenerationMismatchError(candidate_id)
-        if candidate.status == status:
-            return candidate
-        if candidate.status != CandidateStatus.pending:
-            raise CandidateConflictError(f'Candidate already {candidate.status.value}')
-        claim_ref = _candidate_resolution_claim_ref(uid, candidate_id)
-        claim_snapshot = claim_ref.get(transaction=write_transaction)
-        active_claim = _snapshot_dict(claim_snapshot) if claim_snapshot.exists else {}
-        if _claim_blocks_resolution(active_claim, now=resolution_time):
-            if claim_token is None or active_claim.get('claim_token') != claim_token:
-                raise CandidateConflictError('Candidate resolution is claimed by another operation')
-            if not _claim_owner_is_active(active_claim, now=resolution_time):
-                raise CandidateConflictError('Candidate resolution claim lease expired')
-            if active_claim.get('phase') != 'mutation_started':
-                raise CandidateConflictError('Candidate legacy mutation has not started')
-            if status != CandidateStatus.accepted or active_claim.get('result_task_id') != result_task_id:
-                raise CandidateConflictError('Candidate resolution does not match the claimed legacy mutation')
-        elif claim_token is not None:
-            raise CandidateConflictError('Candidate resolution claim is missing')
-        patch = {
-            'status': status.value,
-            'resolution_reason': reason or f'legacy_{status.value}',
-            'resolved_at': resolution_time,
-            'expires_at': None,
-        }
-        if result_task_id:
-            patch['result_task_id'] = result_task_id
-        write_transaction.update(candidate_ref, patch)
-        if claim_token is not None:
-            write_transaction.update(
-                claim_ref,
-                {
-                    'status': 'consumed',
-                    'consumed_at': resolution_time,
-                    'updated_at': resolution_time,
-                },
-            )
-        return CandidateRecord.from_storage({**candidate.model_dump(mode='python'), **patch})
-
-    return apply(transaction)
-
-
-def claim_candidate_for_legacy_promotion(
-    uid: str,
-    candidate_id: str,
-    *,
-    account_generation: int,
-    now: Optional[datetime] = None,
-    lease_seconds: int = 60,
-    resume_active_claim: bool = False,
-) -> str:
-    """Fence a pending Candidate before its legacy staged projection mutates task state."""
-
-    candidate_ref = _candidate_ref(uid, candidate_id)
-    claim_ref = _candidate_resolution_claim_ref(uid, candidate_id)
-    claim_time = now or datetime.now(timezone.utc)
-    claim_token = uuid4().hex
-    lease_expires_at = claim_time + timedelta(seconds=lease_seconds)
-    transaction = db.transaction()
-
-    @firestore.transactional
-    def apply(write_transaction):
-        control_snapshot = _task_control_ref(uid).get(transaction=write_transaction)
-        _validate_write_control(control_snapshot, uid=uid, account_generation=account_generation)
-        candidate_snapshot = candidate_ref.get(transaction=write_transaction)
-        if not candidate_snapshot.exists:
-            raise CandidateNotFoundError(candidate_id)
-        candidate = parse_snapshot_strict(CandidateRecord, candidate_snapshot)
-        if candidate.account_generation != account_generation:
-            raise CandidateGenerationMismatchError(candidate_id)
-        if candidate.status != CandidateStatus.pending:
-            raise CandidateConflictError(f'Candidate already {candidate.status.value}')
-        claim_snapshot = claim_ref.get(transaction=write_transaction)
-        if claim_snapshot.exists:
-            claim = _snapshot_dict(claim_snapshot)
-            if _claim_owner_is_active(claim, now=claim_time):
-                if resume_active_claim and isinstance(claim.get('claim_token'), str):
-                    return cast(str, claim['claim_token'])
-                raise CandidateConflictError('Candidate has an active resolution claim')
-            if claim.get('status') == 'active' and claim.get('phase') == 'mutation_started':
-                result_task_id = claim.get('result_task_id')
-                if not isinstance(result_task_id, str) or not result_task_id:
-                    raise CandidateConflictError('Candidate mutation claim has no reserved task')
-                write_transaction.update(
-                    claim_ref,
-                    {
-                        'claim_token': claim_token,
-                        'lease_expires_at': lease_expires_at,
-                        'reclaimed_at': claim_time,
-                        'updated_at': claim_time,
-                    },
-                )
-                return claim_token
-        write_transaction.set(
-            claim_ref,
-            {
-                'candidate_id': candidate_id,
-                'claim_kind': 'legacy_promotion',
-                'claim_token': claim_token,
-                'account_generation': account_generation,
-                'status': 'active',
-                'phase': 'pre_mutation',
-                'lease_expires_at': lease_expires_at,
-                'created_at': claim_time,
-                'updated_at': claim_time,
-            },
-        )
-        return claim_token
-
-    return apply(transaction)
-
-
-def begin_candidate_legacy_promotion(
-    uid: str,
-    candidate_id: str,
-    *,
-    account_generation: int,
-    claim_token: str,
-    result_task_id: str,
-    preferred_existing_task_id: Optional[str] = None,
-    legacy_mutation_already_committed: bool = False,
-    now: Optional[datetime] = None,
-    lease_seconds: int = 60,
-) -> LegacyPromotionReservation:
-    """Persist the non-expiring resolution fence immediately before a legacy task write."""
-
-    if not result_task_id:
-        raise ValueError('result_task_id is required')
-    candidate_ref = _candidate_ref(uid, candidate_id)
-    claim_ref = _candidate_resolution_claim_ref(uid, candidate_id)
-    mutation_time = now or datetime.now(timezone.utc)
-    lease_expires_at = mutation_time + timedelta(seconds=lease_seconds)
-    transaction = db.transaction()
-
-    @firestore.transactional
-    def apply(write_transaction):
-        control_snapshot = _task_control_ref(uid).get(transaction=write_transaction)
-        _validate_write_control(control_snapshot, uid=uid, account_generation=account_generation)
-        candidate_snapshot = candidate_ref.get(transaction=write_transaction)
-        if not candidate_snapshot.exists:
-            raise CandidateNotFoundError(candidate_id)
-        candidate = parse_snapshot_strict(CandidateRecord, candidate_snapshot)
-        if candidate.account_generation != account_generation:
-            raise CandidateGenerationMismatchError(candidate_id)
-        if candidate.status != CandidateStatus.pending:
-            raise CandidateConflictError(f'Candidate already {candidate.status.value}')
-
-        claim_snapshot = claim_ref.get(transaction=write_transaction)
-        if not claim_snapshot.exists:
-            raise CandidateConflictError('Candidate resolution claim is missing')
-        claim = _snapshot_dict(claim_snapshot)
-        if claim.get('status') != 'active' or claim.get('claim_token') != claim_token:
-            raise CandidateConflictError('Candidate resolution is claimed by another operation')
-        if not _claim_owner_is_active(claim, now=mutation_time):
-            raise CandidateConflictError('Candidate resolution claim lease expired')
-        if claim.get('phase') == 'mutation_started':
-            reserved_task_id = claim.get('result_task_id')
-            if not isinstance(reserved_task_id, str) or not reserved_task_id:
-                raise CandidateConflictError('Candidate mutation claim has no reserved task')
-            reservation_kind = claim.get('reservation_kind')
-            if reservation_kind not in {'create', 'existing', 'committed'}:
-                raise CandidateConflictError('Candidate mutation claim has no reservation kind')
-            return LegacyPromotionReservation(task_id=reserved_task_id, kind=cast(str, reservation_kind))
-        if claim.get('phase', 'pre_mutation') != 'pre_mutation':
-            raise CandidateConflictError('Candidate resolution claim has an invalid phase')
-
-        reserved_task_id = result_task_id
-        reservation_kind = 'committed' if legacy_mutation_already_committed else 'create'
-        if preferred_existing_task_id is not None and not legacy_mutation_already_committed:
-            preferred_snapshot = _task_ref(uid, preferred_existing_task_id).get(transaction=write_transaction)
-            preferred_task = _snapshot_dict(preferred_snapshot) if preferred_snapshot.exists else {}
-            preferred_is_active = (
-                preferred_snapshot.exists
-                and preferred_task.get('completed') is False
-                and not preferred_task.get('deleted', False)
-                and preferred_task.get('status', TaskStatus.active.value) == TaskStatus.active.value
-            )
-            if preferred_is_active:
-                reserved_task_id = preferred_existing_task_id
-                reservation_kind = 'existing'
-
-        write_transaction.update(
-            claim_ref,
-            {
-                'phase': 'mutation_started',
-                'result_task_id': reserved_task_id,
-                'reservation_kind': reservation_kind,
-                'mutation_started_at': mutation_time,
-                'lease_expires_at': lease_expires_at,
-                'updated_at': mutation_time,
-            },
-        )
-        return LegacyPromotionReservation(task_id=reserved_task_id, kind=reservation_kind)
-
-    return apply(transaction)
-
-
 __all__ = [
     'CandidateConflictError',
     'CandidateGenerationMismatchError',
     'CandidateNotFoundError',
     'CandidateStoreError',
-    'LegacyPromotionReservation',
     'WorkstreamCandidateResolverUnavailableError',
     'candidate_id_for_idempotency',
-    'begin_candidate_legacy_promotion',
-    'claim_candidate_for_legacy_promotion',
     'create_candidate',
     'get_candidate',
-    'update_candidate_compatibility_score',
     'list_candidates',
     'pending_candidate_semantic_identity',
-    'reconcile_migrated_candidate',
     'candidate_has_lapsed',
     'stored_candidate_has_lapsed',
     'resolve_candidate_without_mutation',

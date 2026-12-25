@@ -6,7 +6,6 @@ Covers:
    deep-merge, message field expectations)
 3. Score computation (weekly uses created_at, default_tab logic)
 4. LLM usage (dual-write, cost-only sums desktop_chat bucket)
-5. Batch limit (commit triggers at BATCH_LIMIT=500)
 """
 
 import importlib.util
@@ -1880,41 +1879,6 @@ class TestLlmUsage:
             total = llm_usage_db.get_total_llm_cost('test-uid')
 
         assert total == 0.01
-
-
-# ===========================================================================
-# 5. BATCH LIMIT TEST
-# ===========================================================================
-
-
-class TestBatchLimit:
-    """Verify _commit_batch triggers commit at BATCH_LIMIT=500."""
-
-    def test_commit_at_batch_limit(self):
-        """_commit_batch commits and returns fresh batch when count >= BATCH_LIMIT."""
-        mock_batch = MagicMock()
-        new_batch = MagicMock()
-        with patch.object(staged_tasks_db, 'db') as patched_db:
-            patched_db.batch.return_value = new_batch
-            result_batch, result_count = staged_tasks_db._commit_batch(mock_batch, 500)
-
-        mock_batch.commit.assert_called_once()
-        assert result_batch is new_batch
-        assert result_count == 0
-
-    def test_no_commit_below_limit(self):
-        """_commit_batch does NOT commit when count < BATCH_LIMIT."""
-        mock_batch = MagicMock()
-
-        result_batch, result_count = staged_tasks_db._commit_batch(mock_batch, 499)
-
-        mock_batch.commit.assert_not_called()
-        assert result_batch is mock_batch
-        assert result_count == 499
-
-    def test_batch_limit_is_500(self):
-        """BATCH_LIMIT constant is 500."""
-        assert staged_tasks_db.BATCH_LIMIT == 500
 
 
 # ===========================================================================

@@ -10,7 +10,6 @@ from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, St
 from database import staged_promote_cache, s5_candidates_cache
 from fastapi import HTTPException
 
-from database import action_items as action_items_db
 from database import staged_tasks as staged_tasks_db
 from models.candidate import CandidateAction, CandidateCreate, CandidateRecord, CandidateStatus
 from models.task_intelligence import TaskWorkflowControl
@@ -65,44 +64,6 @@ def _candidate(candidate_id: str, *, row_id: str = 'compat-1', description: str 
     )
 
 
-def test_storage_promotes_exact_historical_row(monkeypatch):
-    collection, updates = _stub_staged_by_id(
-        monkeypatch,
-        'staged-x',
-        {'id': 'staged-x', 'description': 'Unique task', 'completed': False},
-    )
-    monkeypatch.setattr(action_items_db, 'get_active_action_item_by_description', lambda uid, desc: None)
-    monkeypatch.setattr(action_items_db, 'create_action_item', lambda uid, data: 'fresh-1')
-    monkeypatch.setattr(
-        action_items_db,
-        'get_action_item',
-        lambda uid, task_id: {'id': task_id, 'description': 'Unique task'},
-    )
-
-    result = staged_tasks_db.promote_staged_task('uid', task_id='staged-x')
-
-    assert result == {'id': 'fresh-1', 'description': 'Unique task'}
-    collection.document.assert_any_call('staged-x')
-    assert updates['completed'] is True
-    assert updates['promoted_to'] == 'fresh-1'
-
-
-def test_storage_clear_deletes_only_active_rows(monkeypatch):
-    query = MagicMock()
-    query.select.return_value = query
-    query.stream.return_value = iter([_make_doc('a', {}), _make_doc('b', {})])
-    collection = MagicMock()
-    collection.where.return_value = query
-    batch = MagicMock()
-    monkeypatch.setattr(staged_tasks_db, '_user_col', lambda uid, name: collection)
-    monkeypatch.setattr(staged_tasks_db, 'db', MagicMock(batch=MagicMock(return_value=batch)))
-
-    assert staged_tasks_db.clear_staged_tasks('uid') == 2
-    assert batch.delete.call_count == 2
-    batch.commit.assert_called_once()
-    collection.where.assert_called_once()
-
-
 def test_historical_projection_reads_every_row_and_includes_pre_completed_schema(monkeypatch):
     snapshots = [
         _make_doc('old-1', {'description': 'Old task'}),
@@ -149,11 +110,6 @@ def test_candidate_by_id_promotion_never_calls_historical_promoter(monkeypatch):
         router.staged_tasks_db,
         'get_staged_task_for_compatibility',
         lambda uid, staged_id: pytest.fail('canonical id must not read historical rows'),
-    )
-    monkeypatch.setattr(
-        router.staged_tasks_db,
-        'promote_staged_task',
-        lambda *args, **kwargs: pytest.fail('router must not use historical action-item authority'),
     )
     retired = []
     monkeypatch.setattr(

@@ -120,14 +120,6 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         "A pure builder of a task patch dict. 'status' is a task status (candidates.py:892-901)",
     ),
-    'backend/database/candidates.py::claim_candidate_for_legacy_promotion': _writer(
-        NOT_LIVE,
-        'Writes only the candidate and resolution-claim docs (candidates.py:1295, 1305; refs at 135, 159)',
-    ),
-    'backend/database/candidates.py::reconcile_migrated_candidate': _writer(
-        NOT_LIVE,
-        'Writes only the candidate and claim docs (candidates.py:1239, 1241)',
-    ),
     'backend/database/candidates.py::resolve_candidate_without_mutation': _writer(
         NOT_LIVE,
         'Writes only the candidate doc (candidates.py:1161)',

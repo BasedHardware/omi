@@ -947,7 +947,6 @@ _add(
         covered_by=(
             'database.action_items.create_action_item',
             'database.action_items.get_action_item_ids',
-            'database.action_items.get_active_action_item_by_description',
             'database.action_items.get_scores',
             'database.action_items.get_visible_action_item_ids',
             'database.action_items.iter_all_action_items',
@@ -1051,11 +1050,6 @@ _add(
 _add(
     DriverEntry(
         'database.action_items.get_action_items_count_by_conversation', base={'uid': UID, 'conversation_id': 'conv-1'}
-    )
-)
-_add(
-    DriverEntry(
-        'database.action_items.get_active_action_item_by_description', base={'uid': UID, 'description': 'shape-task'}
     )
 )
 _add(
@@ -3446,36 +3440,11 @@ _add(
 )
 _add(
     DriverEntry(
-        'database.staged_tasks.batch_update_staged_scores', base={'uid': UID, 'scores': [{'id': 'task-1', 'score': 1}]}
-    )
-)
-_add(
-    DriverEntry(
         'database.staged_tasks.clear_page', base={'uid': UID, 'collection': 'staged_tasks', 'after': 'a', 'limit': 25}
     )
 )
-_add(DriverEntry('database.staged_tasks.clear_staged_tasks', base={'uid': UID}))
-_add(DriverEntry('database.staged_tasks.create_staged_task', base={'uid': UID, 'description': 'shape-task'}))
 _add(DriverEntry('database.staged_tasks.get_active_staged_tasks_for_compatibility', base={'uid': UID}))
 _add(DriverEntry('database.staged_tasks.get_all_staged_tasks_for_migration', base={'uid': UID}))
-_add(
-    DriverEntry(
-        'database.staged_tasks.get_staged_tasks', base={'uid': UID}, neutrals={'limit': _LIMIT, 'offset': _OFFSET}
-    )
-)
-_add(DriverEntry('database.staged_tasks.get_top_staged_task_for_promotion', base={'uid': UID}))
-_add(
-    DriverEntry(
-        'database.staged_tasks.promote_staged_task',
-        base={'uid': UID},
-        domains={
-            'task_id': [None, 'task-1'],
-            'include_staged_id': [False, True],
-            'action_item_id': [None, 'ai-1'],
-            'reservation_kind': [None, 'create', 'existing'],
-        },
-    )
-)
 _add(
     DriverEntry(
         'database.staged_tasks.restore_legacy_conversation_items',

@@ -283,15 +283,6 @@ def test_projection_selection_and_cold_read_counts_unchanged(serving, storage, m
         selected.assert_not_called()
 
 
-def test_real_legacy_create_invalidates_cached_empty(serving, storage):
-    client, store, selected, _ = serving
-    assert client.post(STAGED_PROMOTE_ROUTE).content == EMPTY
-    storage[0].seconds += 1800
-    created = staged_tasks.create_staged_task('owner', 'New historical task')
-    assert client.post(STAGED_PROMOTE_ROUTE).json()['promoted'] is True
-    selected.assert_called_once_with(created['id'], uid='owner')
-
-
 def test_real_candidate_create_invalidates_cached_empty(serving, storage, monkeypatch):
     client, store, selected, _ = serving
     assert client.post(STAGED_PROMOTE_ROUTE).content == EMPTY

@@ -328,11 +328,6 @@ def test_clear_reconciles_every_historical_row_after_5000(monkeypatch):
 
 
 def test_create_writes_candidate_only_with_stable_idempotency(monkeypatch):
-    monkeypatch.setattr(
-        staged_router.staged_tasks_db,
-        'create_staged_task',
-        lambda *args, **kwargs: pytest.fail('new creates must not write historical staged_tasks'),
-    )
     calls = []
 
     def create_candidate(uid, proposal, *, idempotency_key, account_generation):
