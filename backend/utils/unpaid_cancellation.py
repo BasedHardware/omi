@@ -35,9 +35,10 @@ from google.api_core.exceptions import GoogleAPIError
 
 from config import prepaid_code_redeem
 from database import stripe_checkout, users as users_db
+from database.firestore_read_scope import request_read_budget
 from utils import cancel_grace_reads
 from utils import stripe as stripe_utils
-from utils.billing_reads import read_billing_stripe, stripe_read
+from utils.billing_reads import OPTIONAL_READ_SECONDS, read_billing_stripe, stripe_read
 from utils.executors import db_executor, run_blocking, stripe_executor
 from utils.observability.fallback import record_fallback
 from utils.storefront_copy import copy_for, format_long_date
@@ -51,15 +52,18 @@ _DRAFT_SECONDS = 3 * 3600
 # On an invoice whose collection a cancel switched off, so that keeping the plan switches exactly that one on again.
 _STOPPED = 'stopped_by_cancel'
 _CANCEL_FIELDS = ('cancel_at_period_end', 'cancel_at')
-# The plan read waits this long for the shown end date. The cancel paths wait longer for the switch.
-_SHOWN_SECONDS = 2.0
 _SWITCH_SECONDS = 2.0
 
 
 def enabled(uid: Optional[str], *, quick: bool = False) -> bool:
     """Raises when the switch cannot be read. A cancel waits and asks twice; ``quick`` is for wording only."""
     if quick:
-        return stripe_checkout.rollout(uid or '', SWITCH) != 'legacy'
+        # Its own 0.25 s. A slow answer must not use up the plan read's budget, which would fail that read.
+        token = request_read_budget.set(None)
+        try:
+            return stripe_checkout.rollout(uid or '', SWITCH) != 'legacy'
+        finally:
+            request_read_budget.reset(token)
     try:
         return stripe_checkout.rollout(uid or '', SWITCH, timeout=_SWITCH_SECONDS) != 'legacy'
     except GoogleAPIError:
@@ -95,7 +99,7 @@ def _invoices(subscription_id: str) -> list[Mapping[str, Any]]:
         stripe.Invoice.list,
         'invoices',
         'list',
-        max_timeout=_SHOWN_SECONDS,
+        max_timeout=OPTIONAL_READ_SECONDS,
         subscription=subscription_id,
         limit=100,
         expand=['data.payment_intent'],
@@ -154,7 +158,8 @@ def _set_collection(invoice_id: str, on: bool) -> None:
         stripe.Invoice.modify(invoice_id, auto_advance=on, metadata={_STOPPED: '' if on else 'true'})
     except stripe.InvalidRequestError:
         # Stripe refuses it for an invoice paid or closed a moment ago, which leaves nothing to collect. A started
-        # charge cannot be stopped either; if it fails, Stripe's next event of the plan comes back here.
+        # charge cannot be stopped either; if it fails, Stripe's next event of the plan comes back here. A resumed
+        # plan has no such event, so there the refusal is an error and Stripe delivers the event again.
         invoice = stripe.Invoice.retrieve(invoice_id, expand=['payment_intent'])
         if _unpaid(invoice) and (on or not _charge_started(invoice)):
             raise
@@ -167,6 +172,9 @@ def collect_again(subscription_id: str) -> None:
         _set_collection(invoice['id'], on=True)
     if stopped:
         logger.info('unpaid_cancellation subscription=%s collected_again=%d', subscription_id, len(stopped))
+        sub = stripe.Subscription.retrieve(subscription_id)
+        if not _renews(sub):  # cancelled again meanwhile
+            settle(sub)
 
 
 def _end_now(subscription_id: str) -> Mapping[str, Any]:
@@ -179,9 +187,10 @@ def _end_now(subscription_id: str) -> Mapping[str, Any]:
     return sub
 
 
-def settle(sub: Mapping[str, Any]) -> Mapping[str, Any]:
+def settle(sub: Mapping[str, Any], *, asked: bool = False) -> Mapping[str, Any]:
     """Stop collecting a cancelled plan's unpaid invoices and end it if its running period is unpaid.
 
+    ``asked``: the owner cancels right now. Stripe does not show that on a plan already set to end at that date.
     Returns the subscription as this left it. Safe to repeat. Stripe errors propagate."""
     subscription_id = sub['id']
     if _emailed(sub):
@@ -197,7 +206,7 @@ def settle(sub: Mapping[str, Any]) -> Mapping[str, Any]:
     invoices = _invoices(subscription_id)
     if _renews(sub):
         collect_again(subscription_id)  # resumed meanwhile
-    elif requested(sub) and _owed(sub, invoices) == 'unpaid':
+    elif (asked or requested(sub)) and _owed(sub, invoices) == 'unpaid':
         sub = _end_now(subscription_id)
     still_unpaid = {i['id'] for i in invoices if _unpaid(i)}
     logger.info(
@@ -249,7 +258,7 @@ def ended_notice(locale: Optional[str]) -> str:
 
 async def shown_period_end(uid: str, sub: Mapping[str, Any], stored_end: Optional[int]) -> Optional[int]:
     """The end date a phone shows for its plan: today while a cancel would end it today. The stored date when that
-    cannot be read within ``_SHOWN_SECONDS``."""
+    cannot be read in time."""
     now = int(time.time())
     just_renewed = now - (sub.get('current_period_start') or 0) < _DRAFT_SECONDS
     if sub.get('status') not in _BILLED or (sub.get('status') == 'active' and not just_renewed) or requested(sub):
@@ -259,7 +268,7 @@ async def shown_period_end(uid: str, sub: Mapping[str, Any], stored_end: Optiona
         return enabled(uid, quick=True) and _owed(sub, _invoices(sub['id'])) == 'unpaid'
 
     try:
-        async with asyncio.timeout(_SHOWN_SECONDS):
+        async with asyncio.timeout(OPTIONAL_READ_SECONDS):
             return now if await read_billing_stripe(ends_today) else stored_end
     except Exception as error:  # noqa: BLE001 - only wording
         _report('renewal_date_shown', 'degraded', error)
@@ -291,7 +300,7 @@ def after_cancel(uid: str, sub: Mapping[str, Any]) -> tuple[Mapping[str, Any], b
     try:
         if ended(sub):
             return sub, _ended_unpaid(sub)
-        sub = settle(sub)
+        sub = settle(sub, asked=True)
         return sub, ended(sub)
     except (stripe.StripeError, stripe_utils.CancellationUnconfirmed) as error:
         _report('webhook_retry', 'degraded', error)

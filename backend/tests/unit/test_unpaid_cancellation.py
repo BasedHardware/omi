@@ -16,13 +16,15 @@ os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7
 import pytest  # noqa: E402
 import stripe  # noqa: E402
 from fastapi import HTTPException  # noqa: E402
-from google.api_core.exceptions import ServiceUnavailable  # noqa: E402
+from google.api_core.exceptions import DeadlineExceeded, ServiceUnavailable  # noqa: E402
 
 from config import prepaid_year  # noqa: E402
 from database import stripe_checkout  # noqa: E402
+from database.firestore_read_scope import budget_firestore_rpc  # noqa: E402
 from routers import payment, retention_offer  # noqa: E402
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore  # noqa: E402
-from utils import monthly_switch, storefront_copy, unpaid_cancellation  # noqa: E402
+from utils import billing_reads, monthly_switch, storefront_copy, unpaid_cancellation  # noqa: E402
+from utils.other.list_budget import ListReadBudget  # noqa: E402
 from utils.retention_offer import RetentionOffer  # noqa: E402
 
 DAY = 86400
@@ -405,6 +407,13 @@ def test_an_owner_who_resumes_while_the_cancel_runs_keeps_the_plan_and_its_charg
     assert not world.ended and world.collecting() == ['in_new']
 
 
+def test_a_cancel_during_a_resume_wins(world, monkeypatch):
+    world.add(bill('in_new', auto_advance=False, metadata={'stopped_by_cancel': 'true'}))
+    world.during_stop = lambda: world.sub.update(cancel_at_period_end=True)
+    resume(world, monkeypatch)
+    assert world.ended and world.collecting() == []
+
+
 def test_a_late_cancel_event_repairs_a_resumed_plan(world, monkeypatch):
     world.add(bill('in_new', auto_advance=False, metadata={'stopped_by_cancel': 'true'}))
     deliver(world, monkeypatch, cancel_at_period_end=True)
@@ -454,6 +463,14 @@ def test_a_fixed_term_ends_when_its_owner_cancels(world, monkeypatch):
     world.sub.update(FIXED_TERMS['in its last period'])
     app_cancel(world)
     assert world.ended
+
+
+def test_a_plan_already_set_to_end_at_this_date_ends_when_its_owner_cancels(world):
+    """A schedule's last period: the cancel changes nothing at Stripe, so only the tap says that it was asked."""
+    world.add(bill('in_new', 'open'))
+    world.sub.update(cancel_at=END, canceled_at=START - 90 * DAY)
+    _plan, ended_unpaid = unpaid_cancellation.after_cancel('user-1', world.retrieve_plan('sub_1'))
+    assert ended_unpaid and world.ended and world.collecting() == []
 
 
 def test_an_emailed_invoice_is_still_owed(world, monkeypatch):
@@ -583,7 +600,7 @@ def test_unreadable_stripe_keeps_the_usual_wording(world, monkeypatch):
 
 
 def test_a_slow_stripe_does_not_hold_up_the_plan_read(world, monkeypatch):
-    monkeypatch.setattr(unpaid_cancellation, '_SHOWN_SECONDS', 0.2)
+    monkeypatch.setattr(unpaid_cancellation, 'OPTIONAL_READ_SECONDS', 0.2)
     world.add(bill('in_new'))
     world.answer = threading.Event()
     loop = asyncio.new_event_loop()  # asyncio.run would wait for the slow thread
@@ -591,6 +608,26 @@ def test_a_slow_stripe_does_not_hold_up_the_plan_read(world, monkeypatch):
     assert shown == END
     world.answer.set()
     loop.close()
+
+
+@pytest.mark.parametrize('rows', [{}, None])
+def test_a_slow_switch_does_not_fail_the_plan_read(world, rows):
+    """The switch is read inside the plan read, whose Firestore budget a slow answer would use up: a 503."""
+
+    def get(_document, *, timeout=None, retry=None):
+        raise DeadlineExceeded('slow')
+
+    slow = SimpleNamespace(get=lambda **params: budget_firestore_rpc(get)(None, **params))
+    world.switches = StrictFirestore(rows)
+    if rows is None:
+        world.switches = SimpleNamespace(collection=lambda _: SimpleNamespace(document=lambda _: slow))
+    world.add(bill('in_new'))
+    request = SimpleNamespace(scope={}, state=SimpleNamespace(), headers={})
+    budget = ListReadBudget.for_request(request, route='plan', seconds=20, strict_documents=True)
+    read = billing_reads.run_billing_read(
+        budget, lambda: unpaid_cancellation.shown_period_end('user-1', world.sub, END)
+    )
+    assert asyncio.run(read) == END
 
 
 @pytest.mark.parametrize('settled', ['paid long ago', 'already cancelled', 'in its trial'])

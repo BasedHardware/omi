@@ -13,6 +13,7 @@ from database import redis_db
 from database.checkout_intents import AccountChanged
 from utils.checkout_guard import AlreadySubscribed, create as guarded_checkout
 from utils import local_currency, subscription_schedule_discounts
+from utils.billing_reads import OPTIONAL_READ_SECONDS, stripe_read
 from utils.trial_reminder import checkout_trial_terms
 import logging
 
@@ -431,7 +432,14 @@ _SCHEDULE_EXPAND = [
 
 
 def _read_schedule(schedule_id: str) -> Mapping:
-    return stripe.SubscriptionSchedule.retrieve(schedule_id, expand=_SCHEDULE_EXPAND)
+    return stripe_read(
+        stripe.SubscriptionSchedule.retrieve,
+        'subscription_schedules',
+        'retrieve',
+        schedule_id,
+        max_timeout=OPTIONAL_READ_SECONDS,
+        expand=_SCHEDULE_EXPAND,
+    )
 
 
 def has_prepaid_year(subscription: Mapping, now: int) -> bool:

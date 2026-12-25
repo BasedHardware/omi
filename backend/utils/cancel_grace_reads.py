@@ -5,6 +5,7 @@ from __future__ import annotations
 import stripe
 
 from utils import cancel_grace, refunded_period
+from utils.billing_reads import OPTIONAL_READ_SECONDS, stripe_read
 
 # A ``once`` Shopify-term coupon can sit only on an invoice line, where Stripe gives the discount as an id; two or
 # more discounts on the invoice itself are ids as well.
@@ -21,7 +22,14 @@ def with_discounts(stripe_sub: dict) -> dict:
     ids_only = not stripe_sub.get('discount') and any(isinstance(d, str) for d in stripe_sub.get('discounts') or [])
     if stripe_sub.get('status') != 'canceled' or not ids_only:
         return stripe_sub
-    live = stripe.Subscription.retrieve(stripe_sub['id'], expand=['discounts'])
+    live = stripe_read(
+        stripe.Subscription.retrieve,
+        'subscriptions',
+        'retrieve',
+        stripe_sub['id'],
+        max_timeout=OPTIONAL_READ_SECONDS,
+        expand=['discounts'],
+    )
     return {**stripe_sub, 'discounts': live.get('discounts') or []}
 
 
@@ -35,7 +43,14 @@ def grace_end(stripe_sub: dict, now: int, invoice: dict | None = None) -> int | 
     latest = invoice if invoice is not None else stripe_sub.get('latest_invoice')
     if isinstance(latest, str):
         try:
-            latest = stripe.Invoice.retrieve(latest, expand=INVOICE_EXPAND)
+            latest = stripe_read(
+                stripe.Invoice.retrieve,
+                'invoices',
+                'retrieve',
+                latest,
+                max_timeout=OPTIONAL_READ_SECONDS,
+                expand=INVOICE_EXPAND,
+            )
         except stripe.InvalidRequestError as e:
             if e.code != 'resource_missing':
                 raise
