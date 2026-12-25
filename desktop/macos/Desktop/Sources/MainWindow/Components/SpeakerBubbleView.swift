@@ -16,6 +16,9 @@ struct SpeakerBubbleView: View {
   let text: String
   /// Raw diarization index (0-based); labels and avatars show it 1-based.
   let speakerId: Int
+  /// The label and avatar character for a speaker nobody has named.
+  let anonymousLabel: String
+  let anonymousInitial: String
   let start: Double
   let translations: [Translation]
   let isUser: Bool
@@ -46,6 +49,8 @@ struct SpeakerBubbleView: View {
     segmentID = segment.id
     text = segment.text
     speakerId = segment.speakerId
+    anonymousLabel = SpeakerLabelFormatter.anonymousLabel(for: segment)
+    anonymousInitial = SpeakerLabelFormatter.anonymousInitial(for: segment)
     start = segment.start
     translations = segment.translations.map { Translation(lang: $0.lang, text: $0.text) }
     self.isUser = isUser
@@ -62,6 +67,8 @@ struct SpeakerBubbleView: View {
     segmentID = liveSegment.id
     text = liveSegment.text
     speakerId = liveSegment.speaker
+    anonymousLabel = SpeakerLabelFormatter.anonymousLabel(speakerId: liveSegment.speaker)
+    anonymousInitial = String(SpeakerLabelFormatter.displayNumber(speakerId: liveSegment.speaker))
     start = liveSegment.start
     translations = liveSegment.translations.map { Translation(lang: $0.lang, text: $0.text) }
     isUser = liveSegment.isUser
@@ -86,7 +93,7 @@ struct SpeakerBubbleView: View {
   var speakerLabel: String {
     if isUser { return "You" }
     if let name = personName, !name.isEmpty { return name }
-    return SpeakerLabelFormatter.anonymousLabel(speakerId: speakerId)
+    return anonymousLabel
   }
 
   var avatarInitial: String {
@@ -94,7 +101,7 @@ struct SpeakerBubbleView: View {
     if let name = personName, let first = name.first {
       return String(first).uppercased()
     }
-    return String(SpeakerLabelFormatter.displayNumber(speakerId: speakerId))
+    return anonymousInitial
   }
 
   var body: some View {
