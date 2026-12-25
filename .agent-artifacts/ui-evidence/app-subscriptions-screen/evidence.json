@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-app-subscriptions.png",
+      "platform": "mobile-ios",
+      "description": "The new section on the plan and usage page, rendered by a widget test with example data: one app subscription that can be cancelled and one already set to end.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

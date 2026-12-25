@@ -25,6 +25,7 @@ import 'package:omi/pages/settings/fair_use_page.dart';
 import 'package:omi/pages/settings/transcription/cloud_balance.dart';
 import 'package:omi/pages/settings/transcription_settings_page.dart';
 import 'package:omi/pages/paywall/paywall_router.dart';
+import 'package:omi/pages/settings/widgets/app_subscriptions_section.dart';
 import 'package:omi/pages/settings/widgets/plans_sheet.dart';
 import 'package:omi/pages/settings/widgets/plans/contextual_plans.dart';
 import 'package:omi/pages/settings/widgets/usage/usage_chart.dart';
@@ -427,6 +428,7 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
             return Column(
               children: [
                 if (provider.subscription != null) _buildSubscriptionInfo(context, provider),
+                if (!widget.debugSkipFetch) const AppSubscriptionsSection(),
                 _buildFairUseBanner(),
                 Expanded(
                   child: OmiErrorState(
@@ -441,6 +443,7 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
           if (!provider.isLoading && !hasAnyData && provider.error == null) {
             return Column(
               children: [
+                if (!widget.debugSkipFetch) const AppSubscriptionsSection(),
                 _buildFairUseBanner(),
                 Expanded(child: _buildEmptyState()),
               ],
@@ -692,6 +695,7 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
             padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.md, OmiSpacing.md, OmiSpacing.xl),
             children: [
               _buildSubscriptionInfo(context, provider),
+              if (!widget.debugSkipFetch) const AppSubscriptionsSection(),
               const BudgetUpsellBanner(),
               _buildFairUseBanner(),
               if (stats == null)
