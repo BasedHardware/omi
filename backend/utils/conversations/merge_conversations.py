@@ -1102,10 +1102,13 @@ def _cancel_open_dated_task_reminders(uid: str, items: List[Dict]) -> None:
             )
 
 
-def _keep_touched_tasks(uid: str, source_id: str, target_id: str) -> None:
+def _keep_touched_tasks(uid: str, source_id: str, target_id: str, *, removing: bool = False) -> List[Dict]:
+    """Give the tasks its owner touched to the merged conversation. Returns the source's other tasks."""
     from utils.conversations.action_item_refresh import carry_touched
 
-    _forget_deleted_tasks(uid, target_id, carry_touched(uid, source_id, target_id))
+    copies, rest = carry_touched(uid, source_id, target_id, removing=removing)
+    _forget_deleted_tasks(uid, target_id, copies)
+    return rest
 
 
 def _delete_conversation_tasks(uid: str, conversation_id: str, merged_into: Optional[str] = None) -> None:
@@ -1117,7 +1120,10 @@ def _delete_conversation_tasks(uid: str, conversation_id: str, merged_into: Opti
     import database.action_items as action_items_db
 
     if merged_into:
-        _keep_touched_tasks(uid, conversation_id, merged_into)
+        _forget_deleted_tasks(
+            uid, conversation_id, _keep_touched_tasks(uid, conversation_id, merged_into, removing=True)
+        )
+        return
     # Read them first: a deleted row can still own a client-scheduled reminder, and the client only cancels
     # it on the deletion data message (#5085), so the merge has to send one per open dated task, like the
     # conversation delete path does.

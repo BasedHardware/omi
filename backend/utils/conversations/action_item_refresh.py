@@ -67,7 +67,7 @@ def preserve(uid: str, conversation: Any, items: list[dict], trigger: Any, vecto
             conversation.id,
             filter_extracted_items(uid, items),
             expected_revision=getattr(conversation, 'sync_content_revision', None),
-            any_revision=merged,
+            merged=merged,
         )
     except refresh_db.RefreshConversationUnavailable:
         if merged:
@@ -128,21 +128,34 @@ def transfer_donor(uid: str, donor_id: str, survivor_id: str) -> None:
         _emit(result['counts'])
 
 
-def carry_touched(uid: str, source_id: str, target_id: str) -> list[dict]:
+def carry_touched(uid: str, source_id: str, target_id: str, *, removing: bool = False) -> tuple[list[dict], list[dict]]:
     """Keep what the owner did with a source's tasks through a manual merge.
 
-    Returns the merged notes' own copies of them, which are hidden now and still have reminders and vectors.
+    Returns the merged notes' own copies of them, now hidden, and the source's other tasks, with ``removing`` deleted.
+    Both still have reminders and vectors.
     """
-    moved, copies = refresh_db.carry_touched(uid, source_id, target_id)
+    moved, copies, rest = refresh_db.carry_touched(uid, source_id, target_id, removing=removing)
     for row in moved:
-        if row.get('completed') and not row.get('deleted'):
-            task = {**row, 'conversation_id': target_id}  # The merged notes may list it as open.
-            action_items_db.mirror_completion_to_conversation(uid, row['id'], True, task)
-    return copies
+        if row.get('completed') and not row.get('deleted'):  # The merged notes may list it as open.
+            action_items_db.mirror_completion_to_conversation(uid, row['id'], True, row)
+    return copies, rest
 
 
 def drop_known(uid: str, conversation: Any) -> None:
     """Leave out of the notes in hand what a task the conversation has, or had, already says."""
     items = conversation.structured.action_items
-    new = refresh_db.are_new(uid, conversation.id, [{'description': item.description} for item in items])
+    if not items:
+        return
+    said = [
+        {
+            'description': item.description,
+            'provenance': [{'transcript_segment_ids': getattr(item, 'source_segment_ids', None) or []}],
+        }
+        for item in items
+    ]
+    try:
+        new = refresh_db.are_new(uid, conversation.id, said)
+    except Exception as error:  # A repeated suggestion is better than a lost one.
+        logger.warning('event=action_item_identity mode=merge outcome=error type=%s', type(error).__name__)
+        return
     conversation.structured.action_items = [item for item, is_new in zip(items, new) if is_new]

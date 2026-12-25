@@ -406,6 +406,7 @@ def _merged_world(world, monkeypatch, listed=()):
 
 def _notes_write(owner, cid, *texts, trigger=ProcessingTrigger.MERGE):
     now = datetime.now(timezone.utc)
+    heard = now - timedelta(seconds=2)  # The notes stamp a task before the writer runs.
     process_conversation._write_action_items(
         owner,
         Conversation(
@@ -416,7 +417,9 @@ def _notes_write(owner, cid, *texts, trigger=ProcessingTrigger.MERGE):
             structured=Structured(
                 title='synthetic',
                 overview='synthetic',
-                action_items=[ActionItem(description=text, source_segment_ids=['a']) for text in texts],
+                action_items=[
+                    ActionItem(description=text, source_segment_ids=['a'], created_at=heard) for text in texts
+                ],
             ),
             transcript_segments=[{'id': 'a', 'text': 'synthetic', 'start': 0, 'end': 1, 'is_user': False}],
         ),
@@ -432,6 +435,29 @@ def _tasks(user, cid):
 def _task_id(user, description):
     (row,) = [row for row in user.collection('action_items').stream() if row.to_dict()['description'] == description]
     return row.id
+
+
+def _living(user, cid):
+    rows = [row.to_dict() for row in user.collection('action_items').stream()]
+    return sorted(row['description'] for row in rows if row['conversation_id'] == cid and not row.get('deleted'))
+
+
+def _absorb(owner, user, *texts):
+    """An older conversation with its own notes, which an automatic merge put into a."""
+    donor = user.collection('conversations').document('d')
+    donor.set({'status': 'completed'})
+    _notes_write(owner, 'd', *texts)
+    donor.set({'deleted': True, 'smart_merge': {'survivor_id': 'a'}})
+    refresh_flow.transfer_donor(owner, 'd', 'a')
+
+
+def _merge(owner, target, *texts):
+    """What a manual merge does to the tasks of a and b, in its order."""
+    for cid in ('a', 'b'):
+        worker._keep_touched_tasks(owner, cid, target.id)
+    _notes_write(owner, target.id, *texts)
+    for cid in ('a', 'b'):
+        worker._delete_conversation_tasks(owner, cid, target.id)
 
 
 @pytest.mark.parametrize('by_refresh', [False, True])
@@ -550,6 +576,149 @@ def test_a_task_that_moves_while_the_new_ones_are_written_stays(world, monkeypat
     monkeypatch.setattr(process_conversation, 'preserve_refresh_tasks', then_moves)
     _notes_write(owner, target.id, 'Book a room')
     assert set(_tasks(user, target.id)) == {'Call the plumber', 'Book a room'}
+
+
+@pytest.mark.parametrize('by_refresh', [False, True])
+def test_a_merge_keeps_tasks_whose_times_went_lost_in_a_database_copy(world, monkeypatch, by_refresh):
+    client, owner, user, target = _merged_world(world, monkeypatch, listed=['Call the plumber'])
+    if by_refresh:
+        action_items.create_action_item(owner, {'description': 'Older', 'conversation_id': 'a', 'source': 'manual'})
+    _notes_write(owner, 'a', 'Call the plumber', trigger=ProcessingTrigger.SYNC_UPDATE)
+    task = _task_id(user, 'Call the plumber')
+    action_items.update_action_item(owner, task, {'description': 'Call Bob the plumber'})
+    row = action_items.mark_action_item_completed(owner, task) and user.collection('action_items').document(task)
+    copied = row.get().to_dict()
+    copied.update({name: copied[name] - timedelta(days=9) for name in ('created_at', 'updated_at')})
+    row.delete()
+    row.set(copied)
+    unknown = action_item_refresh.CARRIED.labels('kept_unknown')._value.get()
+    _merge(owner, target, 'Call the plumber', 'Book a room')
+    assert _tasks(user, target.id)['Call Bob the plumber']['completed']
+    assert action_item_refresh.CARRIED.labels('kept_unknown')._value.get() == unknown + 1
+    # Its first wording is in the notes only, so the merged notes do not write it again.
+    assert _living(user, target.id) == ['Book a room', 'Call Bob the plumber'] + ['Older'] * by_refresh
+
+
+def test_a_merge_keeps_a_task_that_is_in_a_task_app_already(world, monkeypatch):
+    client, owner, user, target = _merged_world(world, monkeypatch, listed=['Call the plumber'])
+    _notes_write(owner, 'a', 'Call the plumber')
+    task = _task_id(user, 'Call the plumber')
+    action_items.update_action_item(owner, task, {'exported': True, 'export_platform': 'synthetic'})
+    _notes_write(owner, 'a', 'Call the plumber', trigger=ProcessingTrigger.USER_REPROCESS)  # Written anew, same id.
+    _merge(owner, target, 'Call the plumber')
+    (left,) = user.collection('action_items').stream()
+    assert left.id == task and left.to_dict()['exported']
+
+
+@pytest.mark.parametrize('case', ['own removed', 'absorbed removed', 'removed in the other source', 'hidden copy'])
+def test_a_task_goes_on_when_its_owner_removed_an_equal_one(world, monkeypatch, case):
+    client, owner, user, target = _merged_world(world, monkeypatch, listed=['Call the plumber'])
+    _notes_write(owner, 'a', 'Call the plumber')
+    task = _task_id(user, 'Call the plumber')
+    if case == 'removed in the other source':
+        _notes_write(owner, 'a', 'Call the plumber', trigger=ProcessingTrigger.SYNC_UPDATE)  # Remembers it.
+        action_items.delete_action_item(owner, task)
+        _notes_write(owner, 'b', 'Call the plumber')
+    else:
+        _absorb(owner, user, 'Call the plumber')
+        (other,) = {row.id for row in user.collection('action_items').stream()} - {task}
+        if case == 'hidden copy':
+            user.collection('action_items').document(other).update({'deleted': True})
+        else:
+            action_items.delete_action_item(owner, task if case == 'own removed' else other)
+    _merge(owner, target, 'Call the plumber')
+    worker._delete_conversation_tasks(owner, 'a', target.id)  # A repeat changes nothing.
+    assert _living(user, target.id) == ['Call the plumber'] and _living(user, 'a') == _living(user, 'b') == []
+
+
+def test_a_removed_task_does_not_come_back_with_the_merged_notes(world, monkeypatch):
+    client, owner, user, target = _merged_world(world, monkeypatch, listed=['Call the plumber'])
+    for trigger in (ProcessingTrigger.MERGE, ProcessingTrigger.SYNC_UPDATE):
+        _notes_write(owner, 'a', 'Call the plumber', 'Water the plants', trigger=trigger)
+    action_items.delete_action_item(owner, _task_id(user, 'Call the plumber'))
+    _merge(owner, target, 'Call the plumber', 'Water the plants')
+    assert _living(user, target.id) == ['Water the plants']
+
+
+def test_notes_written_anew_silence_no_task_nobody_touched(world, monkeypatch):
+    client, owner, user, target = _merged_world(world, monkeypatch, listed=['Send draft', 'Call plumber'])
+    _notes_write(owner, 'a', 'Send the draft', 'Call the plumber')
+    _notes_write(owner, 'a', 'Send draft', 'Call plumber', trigger=ProcessingTrigger.SYNC_UPDATE)
+    action_items.mark_action_item_completed(owner, _task_id(user, 'Call the plumber'))
+    _merge(owner, target, 'Send draft', 'Call plumber')
+    assert _living(user, target.id) == ['Call the plumber', 'Send draft']
+
+
+def test_tasks_of_an_absorbed_conversation_that_nobody_touched_go_with_the_source(world, monkeypatch):
+    client, owner, user, target = _merged_world(world, monkeypatch, listed=['Call the plumber'])
+    _notes_write(owner, 'a', 'Call the plumber')
+    _absorb(owner, user, 'Water the plants')
+    _merge(owner, target, 'Ring the plumber', 'Give the plants some water')
+    assert _living(user, target.id) == ['Give the plants some water', 'Ring the plumber']
+
+
+def test_a_done_task_does_not_come_back_in_other_words(world, monkeypatch):
+    client, owner, user, target = _merged_world(world, monkeypatch, listed=['Call the plumber', 'Water the plants'])
+    _notes_write(owner, 'a', 'Call the plumber', 'Water the plants')
+    for text in ('Call the plumber', 'Water the plants'):
+        action_items.mark_action_item_completed(owner, _task_id(user, text))
+    _merge(owner, target, 'Call the plumber about the leak', 'Water the plants', 'Water the plants on the balcony')
+    # One item repeats the second task as it is, so the longer one is another task.
+    assert _living(user, target.id) == ['Call the plumber', 'Water the plants', 'Water the plants on the balcony']
+
+
+def test_a_task_touched_during_the_removal_goes_on_or_is_refused(world, monkeypatch):
+    client, owner, user, target = _merged_world(world, monkeypatch, listed=['Call the plumber'])
+    _notes_write(owner, 'a', 'Call the plumber')
+    task, taken = _task_id(user, 'Call the plumber'), []
+    remove = action_item_refresh.carry_touched
+
+    def then_done(*args, **kwargs):
+        found = remove(*args, **kwargs)
+        taken.append(action_items.mark_action_item_completed(owner, task))
+        return found
+
+    monkeypatch.setattr(action_item_refresh, 'carry_touched', then_done)
+    worker._delete_conversation_tasks(owner, 'a', target.id)
+    assert taken == [False] and [*user.collection('action_items').stream()] == []
+
+
+def test_a_repeated_removal_hides_none_of_the_new_tasks(world, monkeypatch):
+    client, owner, user, target = _merged_world(world, monkeypatch, listed=['Call the plumber'])
+    for trigger in (ProcessingTrigger.MERGE, ProcessingTrigger.SYNC_UPDATE):
+        _notes_write(owner, 'a', 'Call the plumber', trigger=trigger)
+    _merge(owner, target, 'Call the plumber')
+    for _ in range(2):  # The source is still there: removing its audio failed.
+        worker._delete_conversation_tasks(owner, 'a', target.id)
+    assert _living(user, target.id) == ['Call the plumber']
+
+
+def test_a_merge_takes_any_number_of_tasks_and_old_notes(world, monkeypatch):
+    client, owner, user, target = _merged_world(world, monkeypatch)
+    user.collection('conversations').document('a').update({'structured': {'action_items': ['Call the plumber']}})
+    batch = client.batch()
+    for number in range(201):
+        task = {'conversation_id': 'a', 'description': f'Order part {number}', 'source': 'manual'}
+        batch.set(user.collection('action_items').document(f't{number}'), task)
+    batch.commit()
+    _merge(owner, target, 'Book a room', 'Order part 7')
+    assert len(_living(user, target.id)) == 202 and 'Book a room' in _living(user, target.id)
+    says = [{'description': text} for text in ('Order part 7', 'Pay the rent', '')]
+    assert action_item_refresh.are_new(owner, target.id, says) == [False, True, True]
+
+
+@pytest.mark.parametrize('deleted', [False, True])
+def test_touched_tasks_follow_a_merged_conversation_that_another_one_absorbed(world, monkeypatch, deleted):
+    client, owner, user, target = _merged_world(world, monkeypatch)
+    _notes_write(owner, 'a', 'Call the plumber', 'Water the plants')
+    action_items.mark_action_item_completed(owner, _task_id(user, 'Call the plumber'))
+    user.collection('conversations').document('later').set({'status': 'completed'})
+    target.update({'deleted': True, 'sync_merged_into': 'later'})
+    if deleted:
+        user.collection('deleted_conversations').document(target.id).set({'client_session_id': None})
+    worker._delete_conversation_tasks(owner, 'a', target.id)
+    assert _living(user, 'later') == ([] if deleted else ['Call the plumber'])
+    assert len([*user.collection('action_items').stream()]) == (0 if deleted else 1)
 
 
 def test_deleting_the_merged_conversation_takes_the_touched_tasks_too(world, monkeypatch):

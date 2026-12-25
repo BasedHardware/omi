@@ -4349,6 +4349,7 @@ _add(
     DriverEntry(
         'database.action_item_refresh.task_refs',
         base={'user': ref_document(f'users/{UID}'), 'conversation_id': 'conv-1', 'transaction': ref_transaction()},
+        domains={'limit': [200, None]},
     )
 )
 
@@ -4362,7 +4363,7 @@ _add(
     DriverEntry(
         'database.action_item_refresh.reconcile',
         base={'uid': UID, 'conversation_id': 'conv-1', 'items': [], 'expected_revision': None},
-        domains={'donor_id': [None, 'donor-1'], 'any_revision': [False, True]},
+        domains={'donor_id': [None, 'donor-1'], 'merged': [False, True]},
         setup=_refresh_seed,
         patchers=(_redis_noop('database.action_item_refresh.bump_action_items_list_version'),),
     )

@@ -25,8 +25,8 @@ def near_duplicate(left: object, right: object) -> bool:
     return near_duplicate_tokens(a, b)
 
 
-def near_duplicate_tokens(a: frozenset[str], b: frozenset[str]) -> bool:
-    """Compare cached token sets; exact identities are checked separately by the planner."""
+def extends_tokens(a: frozenset[str], b: frozenset[str]) -> bool:
+    """Whether one text says all of the other and at most adds words. Alone this does not make them one task."""
     if not a or not b:
         return False
     # Preserve numbers, codes, negation, conjunctions and directional/time qualifiers.
@@ -39,8 +39,11 @@ def near_duplicate_tokens(a: frozenset[str], b: frozenset[str]) -> bool:
     # Substituting a recipient, object or action is not a paraphrase, even when
     # most words match. Only reordering, known verb variants and small additions
     # qualify. In particular token_set_ratio's subset=100 would be too permissive.
-    if a - b and b - a:
-        return False
-    if (a ^ b) - _ELABORATION:
+    return a <= b or b <= a
+
+
+def near_duplicate_tokens(a: frozenset[str], b: frozenset[str]) -> bool:
+    """Compare cached token sets; exact identities are checked separately by the planner."""
+    if not extends_tokens(a, b) or (a ^ b) - _ELABORATION:
         return False
     return len(a & b) / len(a | b) >= 0.8
