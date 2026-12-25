@@ -9110,6 +9110,10 @@ class AppLocalizationsTe extends AppLocalizations {
       'మీరు మీ సొంత ట్రాన్స్‌క్రిప్షన్ ప్రొవైడర్‌ను ఉపయోగిస్తున్నందున ఆటోమేటిక్ అప్‌లోడ్ ఆఫ్‌లో ఉంది. “సమకాలీకరణ” ఈ రికార్డింగ్‌లను Omi కి పంపుతుంది.';
 
   @override
+  String get autoUploadOffOwnProviderRecordings =>
+      'కొన్ని రికార్డింగ్‌లు మీ సొంత ట్రాన్స్‌క్రిప్షన్ ప్రొవైడర్‌తో చేయబడ్డాయి. “సమకాలీకరణ” ఈ రికార్డింగ్‌లను Omi కి పంపుతుంది.';
+
+  @override
   String get autoUploadOffAutoSync =>
       '“ఆటో సింక్” ఆఫ్‌లో ఉన్నందున ఆటోమేటిక్ అప్‌లోడ్ ఆఫ్‌లో ఉంది. “సమకాలీకరణ” ఈ రికార్డింగ్‌లను Omi కి పంపుతుంది.';
 
@@ -9298,6 +9302,10 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get syncCustomSttWarningTitle => 'సింక్ Omi ట్రాన్స్‌క్రిప్షన్‌ను ఉపయోగిస్తుంది';
+
+  @override
+  String get syncOwnProviderRecordingsMessage =>
+      'కొన్ని రికార్డింగ్‌లు మీ సొంత ట్రాన్స్‌క్రిప్షన్ ప్రొవైడర్‌తో చేయబడ్డాయి. ఈ రికార్డింగ్‌లను సింక్ చేస్తే అవి Omi సర్వర్‌లలో ట్రాన్స్‌క్రైబ్ చేయబడతాయి మరియు మీ ప్లాన్ ట్రాన్స్‌క్రిప్షన్ పరిమితిలో లెక్కించబడతాయి.';
 
   @override
   String get syncCustomSttWarningMessage =>

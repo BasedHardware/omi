@@ -9089,6 +9089,10 @@ class AppLocalizationsEs extends AppLocalizations {
       'La subida automática está desactivada porque usas tu propio proveedor de transcripción. «Sinc» envía estas grabaciones a Omi.';
 
   @override
+  String get autoUploadOffOwnProviderRecordings =>
+      'Algunas grabaciones se hicieron con tu propio proveedor de transcripción. «Sinc» envía estas grabaciones a Omi.';
+
+  @override
   String get autoUploadOffAutoSync =>
       'La subida automática está desactivada porque «Sincronización automática» está desactivada. «Sinc» envía estas grabaciones a Omi.';
 
@@ -9277,6 +9281,10 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get syncCustomSttWarningTitle => 'La sincronización usa la transcripción de Omi';
+
+  @override
+  String get syncOwnProviderRecordingsMessage =>
+      'Algunas grabaciones se hicieron con tu propio proveedor de transcripción. Sincronizar estas grabaciones las transcribe en los servidores de Omi y cuentan para el límite de transcripción de tu plan.';
 
   @override
   String get syncCustomSttWarningMessage =>

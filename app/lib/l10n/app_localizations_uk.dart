@@ -9077,6 +9077,10 @@ class AppLocalizationsUk extends AppLocalizations {
       'Автозавантаження вимкнено, бо ви використовуєте власний сервіс транскрипції. Кнопка «Синхронізувати» надсилає ці записи в Omi.';
 
   @override
+  String get autoUploadOffOwnProviderRecordings =>
+      'Деякі записи зроблено з вашим власним сервісом транскрипції. Кнопка «Синхронізувати» надсилає ці записи в Omi.';
+
+  @override
   String get autoUploadOffAutoSync =>
       'Автозавантаження вимкнено, бо «Автоматична синхронізація» вимкнена. Кнопка «Синхронізувати» надсилає ці записи в Omi.';
 
@@ -9269,6 +9273,10 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get syncCustomSttWarningTitle => 'Синхронізація використовує транскрипцію Omi';
+
+  @override
+  String get syncOwnProviderRecordingsMessage =>
+      'Деякі записи зроблено з вашим власним сервісом транскрипції. Синхронізація цих записів розшифрує їх на серверах Omi, і вони зараховуються до ліміту транскрипції вашого тарифу.';
 
   @override
   String get syncCustomSttWarningMessage =>

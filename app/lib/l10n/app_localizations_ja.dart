@@ -8933,6 +8933,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get autoUploadOffCustomStt => 'ご自身の文字起こしプロバイダーを使用しているため、自動アップロードはオフです。「同期」でこれらの録音を Omi に送信します。';
 
   @override
+  String get autoUploadOffOwnProviderRecordings => '一部の録音は、ご自身の文字起こしプロバイダーを使用して録音されました。「同期」でこれらの録音を Omi に送信します。';
+
+  @override
   String get autoUploadOffAutoSync => '「自動同期」がオフのため、自動アップロードはオフです。「同期」でこれらの録音を Omi に送信します。';
 
   @override
@@ -9116,6 +9119,10 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get syncCustomSttWarningTitle => '同期では Omi の文字起こしを使用します';
+
+  @override
+  String get syncOwnProviderRecordingsMessage =>
+      '一部の録音は、ご自身の文字起こしプロバイダーを使用して録音されました。これらの録音を同期すると Omi のサーバーで文字起こしされ、プランの文字起こし上限にカウントされます。';
 
   @override
   String get syncCustomSttWarningMessage =>

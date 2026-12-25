@@ -8999,6 +8999,10 @@ class AppLocalizationsAr extends AppLocalizations {
       'الرفع التلقائي متوقف لأنك تستخدم مزوّد النسخ الخاص بك. زر «مزامنة» يرسل هذه التسجيلات إلى Omi.';
 
   @override
+  String get autoUploadOffOwnProviderRecordings =>
+      'تم تسجيل بعض التسجيلات باستخدام مزوّد النسخ الخاص بك. زر «مزامنة» يرسل هذه التسجيلات إلى Omi.';
+
+  @override
   String get autoUploadOffAutoSync =>
       'الرفع التلقائي متوقف لأن «المزامنة التلقائية» متوقفة. زر «مزامنة» يرسل هذه التسجيلات إلى Omi.';
 
@@ -9194,6 +9198,10 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get syncCustomSttWarningTitle => 'المزامنة تستخدم خدمة النسخ في Omi';
+
+  @override
+  String get syncOwnProviderRecordingsMessage =>
+      'تم تسجيل بعض التسجيلات باستخدام مزوّد النسخ الخاص بك. مزامنة هذه التسجيلات تنسخها على خوادم Omi بدلاً من ذلك، وتُحتسب ضمن حد النسخ في باقتك.';
 
   @override
   String get syncCustomSttWarningMessage =>

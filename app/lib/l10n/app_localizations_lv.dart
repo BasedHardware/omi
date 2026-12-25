@@ -9083,6 +9083,10 @@ class AppLocalizationsLv extends AppLocalizations {
       'Automātiskā augšupielāde ir izslēgta, jo izmantojat savu transkripcijas pakalpojumu. “Sinhronizēt” nosūta šos ierakstus uz Omi.';
 
   @override
+  String get autoUploadOffOwnProviderRecordings =>
+      'Daži ieraksti tika veikti ar jūsu pašu transkripcijas pakalpojumu. “Sinhronizēt” nosūta šos ierakstus uz Omi.';
+
+  @override
   String get autoUploadOffAutoSync =>
       'Automātiskā augšupielāde ir izslēgta, jo “Automātiska sinhronizācija” ir izslēgta. “Sinhronizēt” nosūta šos ierakstus uz Omi.';
 
@@ -9274,6 +9278,10 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get syncCustomSttWarningTitle => 'Sinhronizācija izmanto Omi transkripciju';
+
+  @override
+  String get syncOwnProviderRecordingsMessage =>
+      'Daži ieraksti tika veikti ar jūsu pašu transkripcijas pakalpojumu. Šo ierakstu sinhronizēšana tos transkribē Omi serveros, un tie tiek ieskaitīti jūsu plāna transkripcijas limitā.';
 
   @override
   String get syncCustomSttWarningMessage =>

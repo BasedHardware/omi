@@ -8,12 +8,15 @@ import 'package:omi/utils/sync/offline_sync_amounts.dart';
 
 /// Why recordings on the phone do not upload by themselves.
 enum AutoUploadOff {
-  /// A transcription provider other than Omi is selected, or was when the audio was recorded
-  /// ([OwnProviderHold]): uploads wait for a manual Sync.
+  /// A transcription provider other than Omi is selected: uploads wait for a manual Sync.
   customStt('custom_transcription_provider'),
 
   /// The Auto-Sync switch in device settings is off.
-  autoSyncOff('auto_sync_off');
+  autoSyncOff('auto_sync_off'),
+
+  /// Only for recordings: Omi is selected, but these were made with an own provider
+  /// ([OwnProviderHold]) and wait for a manual Sync.
+  ownProviderRecordings('own_provider_recordings');
 
   const AutoUploadOff(this.diagnosticsName);
 
@@ -30,12 +33,13 @@ AutoUploadOff? autoUploadOff() {
 }
 
 /// [autoUploadOff] as every sync surface words it for [rows]: null while a Sync runs, because the
-/// recordings behind the current batch are on their way then.
+/// recordings behind the current batch are on their way then. One held for its provider is not.
 AutoUploadOff? autoUploadOffShown({required bool syncing, Iterable<Wal> rows = const []}) {
-  if (syncing) return null;
   final off = autoUploadOff();
-  if (off != null || OwnProviderPeriods.isEmpty) return off;
-  return rows.any((wal) => OwnProviderHold.holds(wal) && walWaitsForManualSync(wal)) ? AutoUploadOff.customStt : null;
+  if (off != null || OwnProviderPeriods.isEmpty) return syncing ? null : off;
+  return rows.any((wal) => OwnProviderHold.holds(wal) && walWaitsForManualSync(wal))
+      ? AutoUploadOff.ownProviderRecordings
+      : null;
 }
 
 /// A recording on the phone that only a manual Sync moves while automatic upload is off: bound for

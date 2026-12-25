@@ -9100,6 +9100,10 @@ class AppLocalizationsHu extends AppLocalizations {
       'Az automatikus feltöltés ki van kapcsolva, mert saját átírási szolgáltatót használsz. A „Szinkronizálás” elküldi ezeket a felvételeket az Omi-nak.';
 
   @override
+  String get autoUploadOffOwnProviderRecordings =>
+      'Néhány felvétel a saját átírási szolgáltatóddal készült. A „Szinkronizálás” elküldi ezeket a felvételeket az Omi-nak.';
+
+  @override
   String get autoUploadOffAutoSync =>
       'Az automatikus feltöltés ki van kapcsolva, mert az „Automatikus szinkronizálás” ki van kapcsolva. A „Szinkronizálás” elküldi ezeket a felvételeket az Omi-nak.';
 
@@ -9290,6 +9294,10 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get syncCustomSttWarningTitle => 'A szinkronizálás az Omi átiratát használja';
+
+  @override
+  String get syncOwnProviderRecordingsMessage =>
+      'Néhány felvétel a saját átírási szolgáltatóddal készült. Ezek a felvételek szinkronizáláskor az Omi szerverein kerülnek átírásra, és beleszámítanak a csomagod átírási keretébe.';
 
   @override
   String get syncCustomSttWarningMessage =>

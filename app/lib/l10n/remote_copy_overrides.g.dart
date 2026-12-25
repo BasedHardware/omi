@@ -361,6 +361,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'autoSyncDescription',
     'autoUploadOffAutoSync',
     'autoUploadOffCustomStt',
+    'autoUploadOffOwnProviderRecordings',
     'automaticTranslation',
     'automaticallyCreateNewPerson',
     'available',
@@ -3921,6 +3922,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'syncInProgress',
     'syncKeepOnPhone',
     'syncNow',
+    'syncOwnProviderRecordingsMessage',
     'syncPhoneReviewFailed',
     'syncProcessingBackgroundHint',
     'syncRejectionInvalidDate',
@@ -6508,6 +6510,11 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get autoUploadOffCustomStt =>
       RemoteCopy.active?.text('autoUploadOffCustomStt', localeName) ?? super.autoUploadOffCustomStt;
+
+  @override
+  String get autoUploadOffOwnProviderRecordings =>
+      RemoteCopy.active?.text('autoUploadOffOwnProviderRecordings', localeName) ??
+      super.autoUploadOffOwnProviderRecordings;
 
   @override
   String get automaticTranslation =>
@@ -21556,6 +21563,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get syncNow => RemoteCopy.active?.text('syncNow', localeName) ?? super.syncNow;
+
+  @override
+  String get syncOwnProviderRecordingsMessage =>
+      RemoteCopy.active?.text('syncOwnProviderRecordingsMessage', localeName) ?? super.syncOwnProviderRecordingsMessage;
 
   @override
   String syncPhonePending(String duration) =>

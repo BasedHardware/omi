@@ -9146,6 +9146,10 @@ class AppLocalizationsFr extends AppLocalizations {
       'L\'envoi automatique est désactivé, car vous utilisez votre propre fournisseur de transcription. « Synchroniser » envoie ces enregistrements à Omi.';
 
   @override
+  String get autoUploadOffOwnProviderRecordings =>
+      'Certains enregistrements ont été faits avec votre propre fournisseur de transcription. « Synchroniser » envoie ces enregistrements à Omi.';
+
+  @override
   String get autoUploadOffAutoSync =>
       'L\'envoi automatique est désactivé, car « Synchronisation automatique » est désactivée. « Synchroniser » envoie ces enregistrements à Omi.';
 
@@ -9335,6 +9339,10 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get syncCustomSttWarningTitle => 'La synchronisation utilise la transcription d\'Omi';
+
+  @override
+  String get syncOwnProviderRecordingsMessage =>
+      'Certains enregistrements ont été faits avec votre propre fournisseur de transcription. Synchroniser ces enregistrements les transcrit sur les serveurs d\'Omi et ils comptent dans la limite de transcription de votre forfait.';
 
   @override
   String get syncCustomSttWarningMessage =>

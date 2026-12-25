@@ -203,6 +203,36 @@ void main() {
     });
   }
 
+  group('back on Omi, one recording made with an own provider waits', () {
+    // The period covers the older recording only.
+    final recordings = [_phone(1800), _phone(3 * 3600)];
+    final own = recordings.last.timerStart;
+    final prefs = {'uid': 'owner', 'ownProviderPeriods': '[[${own - 60},${own + 1200}]]'};
+
+    testWidgets('Offline Sync marks that row only and says why, not that automatic upload is off', (tester) async {
+      for (final page in <Widget>[const AutoSyncPage(), const SyncPage()]) {
+        await _pump(tester, page, prefs, recordings: recordings);
+        expect(find.text(_status), findsOneWidget, reason: '$page');
+        expect(find.text('Waiting to sync'), findsOneWidget, reason: '$page');
+        expect(find.text(_customLine), findsNothing, reason: '$page');
+        expect(
+            find.text('Some recordings were made with your own transcription provider. '
+                'Sync sends these recordings to Omi.'),
+            findsOneWidget,
+            reason: '$page');
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    });
+
+    testWidgets('On the Way keeps the status of the day the others upload on', (tester) async {
+      await _pump(tester, await _onTheWay(), prefs, recordings: recordings);
+      expect(find.text(_status), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _pump(tester, await _onTheWay(), prefs, recordings: [recordings.last]);
+      expect(find.text(_status), findsOneWidget);
+    });
+  });
+
   group('Offline Sync, custom transcription provider', () {
     testWidgets('rows say automatic upload is off, the line says why, and Sync still confirms', (tester) async {
       await _pump(tester, const AutoSyncPage(), _customStt);

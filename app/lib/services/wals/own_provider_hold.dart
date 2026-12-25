@@ -3,42 +3,42 @@
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/wals/wal.dart';
 
-/// Only a Sync the user taps sends such a recording to Omi. The approval lives in memory for one
-/// account session: after a restart or a sign-out, what is left waits for the next tap.
+/// Only a Sync the user confirms sends such a recording to Omi. Audio still on the pendant is not
+/// held: it moves to the phone and gets its mark there.
 abstract final class OwnProviderHold {
   static int? _session;
-  static int _approvedUntil = 0;
   static final Set<String> _approvedIds = {};
 
-  static bool holds(Wal wal) =>
-      !OwnProviderPeriods.isEmpty && OwnProviderPeriods.covers(wal.timerStart, wal.seconds) && !_approved(wal);
+  /// Changes with every approval, for callers that memoize an answer.
+  static int revision = 0;
 
-  /// The user confirmed a Sync: it covers everything recorded so far, also on the pendant.
-  static void approveRecorded() {
-    _enterSession();
-    _approvedUntil = _nowSeconds();
+  static bool holds(Wal wal) {
+    if (wal.storage == WalStorage.sdcard || wal.storage == WalStorage.flashPage) return false;
+    final mark = wal.ownProviderAt;
+    final own = mark == null ? OwnProviderPeriods.covers(wal.timerStart, wal.seconds) : mark > 0;
+    return own && !_approved(wal, mark);
   }
 
-  /// The user tapped this recording's own action.
+  /// The user confirmed a Sync: it covers everything recorded so far, also on the pendant, and
+  /// goes on after a restart.
+  static void approveRecorded() {
+    revision++;
+    OwnProviderPeriods.approveRecorded();
+  }
+
+  /// The user confirmed this recording's own action. Kept until the app closes.
   static void approve(Wal wal) {
-    _enterSession();
+    final session = SharedPreferencesUtil().accountSession;
+    if (_session != session) _approvedIds.clear();
+    _session = session;
+    revision++;
     _approvedIds.add(wal.id);
   }
 
-  static bool _approved(Wal wal) {
-    if (_session != SharedPreferencesUtil().accountSession) return false;
-    // A wrong pendant clock can date audio in the future; it existed at the tap all the same.
-    return _approvedIds.contains(wal.id) ||
-        (_approvedUntil > 0 && (wal.timerStart <= _approvedUntil || wal.timerStart > _nowSeconds()));
+  static bool _approved(Wal wal, int? mark) {
+    if (_approvedIds.contains(wal.id) && _session == SharedPreferencesUtil().accountSession) return true;
+    final until = OwnProviderPeriods.approvedUntil;
+    // A row without a mark is older than marks, so than any approval.
+    return until > 0 && (mark ?? 0) <= until;
   }
-
-  static void _enterSession() {
-    final session = SharedPreferencesUtil().accountSession;
-    if (_session == session) return;
-    _session = session;
-    _approvedUntil = 0;
-    _approvedIds.clear();
-  }
-
-  static int _nowSeconds() => DateTime.now().millisecondsSinceEpoch ~/ 1000;
 }

@@ -20,6 +20,7 @@ import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
+import 'package:omi/utils/sync/audio_pipeline_status.dart';
 import 'package:omi/utils/sync/auto_upload_gate.dart';
 import 'package:omi/utils/sync_confirmation.dart';
 import 'package:omi/utils/wal_file_manager.dart';
@@ -195,8 +196,9 @@ void main() {
     await signOutAndIn('owner');
     final omi = await recording('omi.bin', at: _now() + 120);
     expect(autoUploadOff(), isNull);
-    expect(autoUploadOffShown(syncing: false, rows: [omi, own]), AutoUploadOff.customStt);
-    expect(autoUploadOffShown(syncing: true, rows: [omi, own]), isNull);
+    expect(autoUploadOffShown(syncing: false, rows: [omi, own]), AutoUploadOff.ownProviderRecordings);
+    expect(autoUploadOffShown(syncing: true, rows: [omi, own]), AutoUploadOff.ownProviderRecordings,
+        reason: 'the Sync that runs does not take it');
     expect(autoUploadOffShown(syncing: false, rows: [omi]), isNull);
   });
 
@@ -230,6 +232,146 @@ void main() {
     await SharedPreferencesUtil().saveCustomSttConfig(_own);
     await signOutAndIn('owner');
     expect(SharedPreferencesUtil().sendRawAudioToOmiByDefault, isTrue);
+  });
+
+  group('the mark is set when the audio is saved', () {
+    const day = 86400;
+    Future<LocalWalSyncImpl> ledger() async =>
+        LocalWalSyncImpl(CustodyListener(), uploadGate: gate, freeDiskBytes: () async => 1 << 40);
+
+    /// Sound downloaded from the pendant, dated [at] by the pendant's clock.
+    var chunk = 0;
+    Future<Wal> fromPendant(int at) async => (await ledger()).persistDeviceChunk(
+          source: Wal(
+              timerStart: at,
+              codec: BleAudioCodec.opus,
+              seconds: 60,
+              storage: WalStorage.sdcard,
+              status: WalStatus.miss,
+              device: 'pendant'),
+          frames: List.generate(100, (_) => List<int>.filled(40, 1)),
+          timerStart: at,
+          admittedGeneration: 0,
+          nextCollisionSequence: () => ++chunk,
+        );
+
+    /// The provider choice ended [ago] seconds ago, after a day of use.
+    Future<void> usedOwnProvider({required int endedAgo, bool sinceEver = false}) async {
+      SharedPreferences.setMockInitialValues({
+        'uid': 'owner',
+        'batchAudioDir': dir.path,
+        OwnProviderPeriods.key: jsonEncode([
+          [sinceEver ? 0 : _now() - endedAgo - day, _now() - endedAgo]
+        ]),
+      });
+      await SharedPreferencesUtil.init();
+    }
+
+    test('someone who always used Omi: pendant sound uploads whatever its date', () async {
+      for (final at in [_now() - 3 * day, _now() - 60, _now() + day]) {
+        final wal = await fromPendant(at);
+        expect(wal.ownProviderAt, 0);
+        expect(OwnProviderHold.holds(wal), isFalse);
+      }
+    });
+
+    test('back on Omi, a pendant clock that runs behind does not hold new recordings', () async {
+      await usedOwnProvider(endedAgo: 3600, sinceEver: true);
+      expect(OwnProviderHold.holds(await fromPendant(_now() - 3 * day)), isTrue, reason: 'may be from before');
+      OwnProviderPeriods.pendantEmpty('pendant');
+      final fresh = await fromPendant(_now() - 3 * day);
+      expect(fresh.ownProviderAt, 0);
+      await automaticPass([fresh]);
+      expect(uploads, [fresh.filePath]);
+    });
+
+    test('a pendant clock that runs ahead does not send own-provider sound', () async {
+      await SharedPreferencesUtil().saveCustomSttConfig(_own);
+      final during = await fromPendant(_now() + day);
+      await SharedPreferencesUtil().saveCustomSttConfig(CustomSttConfig.defaultConfig);
+      final after = await fromPendant(_now() + day);
+      final undated = await fromPendant(0);
+      await automaticPass([during, after, undated]);
+      expect(uploads, isEmpty);
+    });
+
+    test('a pendant seen empty too early, or another one, settles nothing', () async {
+      await usedOwnProvider(endedAgo: 5);
+      OwnProviderPeriods.pendantEmpty('pendant');
+      expect(OwnProviderHold.holds(await fromPendant(_now() - 3600)), isTrue, reason: 'last packets still arrive');
+      await usedOwnProvider(endedAgo: 3600);
+      OwnProviderPeriods.pendantEmpty('other');
+      expect(OwnProviderHold.holds(await fromPendant(_now() - 7200)), isTrue);
+    });
+
+    test('a later own-provider period holds again on a pendant seen empty before', () async {
+      await usedOwnProvider(endedAgo: 3600);
+      OwnProviderPeriods.pendantEmpty('pendant');
+      await SharedPreferencesUtil().saveCustomSttConfig(_own);
+      final at = _now();
+      await SharedPreferencesUtil().saveCustomSttConfig(CustomSttConfig.defaultConfig);
+      expect(OwnProviderHold.holds(await fromPendant(at)), isTrue);
+    });
+
+    test('a confirmed Sync takes what was still on the pendant, not what it records later', () async {
+      final prefs = SharedPreferencesUtil();
+      await prefs.saveCustomSttConfig(_own);
+      await prefs.saveInt('ownProviderSyncApprovedUntil:owner', _now() - 600);
+      expect(OwnProviderHold.holds(await fromPendant(_now() - 3600)), isFalse);
+      OwnProviderPeriods.pendantEmpty('pendant');
+      final later = await fromPendant(_now() - 3 * day);
+      expect(OwnProviderHold.holds(later), isTrue, reason: 'the clock runs behind');
+      await prefs.saveCustomSttConfig(CustomSttConfig.defaultConfig);
+      await automaticPass([later]);
+      expect(uploads, isEmpty);
+    });
+
+    test('sound the phone saved itself keeps its mark over a restart, a sign-out and a changed period', () async {
+      await SharedPreferencesUtil().saveCustomSttConfig(_own);
+      final sync = await ledger();
+      final own = await recording('own.bin', at: _now());
+      await sync.addExternalWal(own, admittedGeneration: sync.sessionGeneration);
+      expect(own.ownProviderAt, greaterThan(0));
+      await SharedPreferencesUtil().saveCustomSttConfig(CustomSttConfig.defaultConfig);
+      final omi = await recording('omi.bin', at: _now() + 120);
+      await sync.addExternalWal(omi, admittedGeneration: sync.sessionGeneration);
+      expect(omi.ownProviderAt, 0);
+
+      SharedPreferences.setMockInitialValues({'uid': 'owner', 'batchAudioDir': dir.path});
+      await SharedPreferencesUtil.init();
+      await automaticPass([Wal.fromJson(own.toJson()), Wal.fromJson(omi.toJson())]);
+      expect(uploads, ['omi.bin']);
+    });
+  });
+
+  test('a confirmed Sync goes on after a restart, until the sign-out', () async {
+    await SharedPreferencesUtil().saveCustomSttConfig(_own);
+    final own = await recording('own.bin', at: _now());
+    await SharedPreferencesUtil().saveCustomSttConfig(CustomSttConfig.defaultConfig);
+    OwnProviderHold.approveRecorded();
+    await SharedPreferencesUtil.init();
+    expect(OwnProviderHold.holds(own), isFalse);
+    await signOutAndIn('owner');
+    expect(OwnProviderHold.holds(own), isTrue);
+    OwnProviderHold.approveRecorded();
+    await automaticPass([own]);
+    expect(uploads, ['own.bin']);
+  });
+
+  test('the status names waiting audio only when nothing else is pending', () async {
+    await SharedPreferencesUtil().saveCustomSttConfig(_own);
+    final own = await recording('own.bin', at: _now());
+    await SharedPreferencesUtil().saveCustomSttConfig(CustomSttConfig.defaultConfig);
+    final omi = await recording('omi.bin', at: _now() + 120);
+    AudioPipelineStatus of(List<Wal> rows, {bool online = true}) => AudioPipelineStatus.of(rows,
+        transferActive: false, uploadsFailing: false, online: online, manualSyncOnly: false, ringSeconds: 0);
+    expect(of([omi, own]).state, AudioPipelineState.uploading);
+    expect(of([omi, own]).phoneSeconds, 60);
+    expect(of([omi, own], online: false).state, AudioPipelineState.waitingForInternet);
+    final alone = [own];
+    expect(of(alone).state, AudioPipelineState.autoUploadOff);
+    OwnProviderHold.approveRecorded();
+    expect(of(alone).state, AudioPipelineState.uploading, reason: 'the same list, after the confirmation');
   });
 
   Future<BuildContext> pump(WidgetTester tester, List<Wal> missing) async {
@@ -270,6 +412,56 @@ void main() {
     await tester.pumpAndSettle();
     expect(await answer, isFalse);
     expect(OwnProviderHold.holds(row(at)), isTrue, reason: 'a cancel approves nothing');
+  });
+
+  testWidgets('Cancel keeps only the asked recordings; the ones made with Omi go', (tester) async {
+    final at = _now();
+    await tester.runAsync(() async {
+      await SharedPreferencesUtil().saveCustomSttConfig(_own);
+      await SharedPreferencesUtil().saveCustomSttConfig(CustomSttConfig.defaultConfig);
+    });
+    final context = await pump(tester, [row(at), row(at - 3600)]);
+    final answer = confirmSyncForCustomStt(context);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('were made with your own transcription provider'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(await answer, isTrue);
+    expect(OwnProviderHold.holds(row(at)), isTrue);
+    expect(OwnProviderHold.holds(row(at - 3600)), isFalse);
+  });
+
+  testWidgets('a confirmed Sync approves; on one recording only that one', (tester) async {
+    final at = _now();
+    await tester.runAsync(() async {
+      await SharedPreferencesUtil().saveCustomSttConfig(_own);
+      await SharedPreferencesUtil().saveCustomSttConfig(CustomSttConfig.defaultConfig);
+    });
+    final other = row(at)..device = 'other';
+    final context = await pump(tester, [row(at), other]);
+    Future<void> confirm(Future<bool> answer) async {
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sync').last);
+      await tester.pumpAndSettle();
+      expect(await answer, isTrue);
+    }
+
+    await confirm(confirmSyncForCustomStt(context, only: [row(at)]));
+    expect(OwnProviderHold.holds(row(at)), isFalse);
+    expect(OwnProviderHold.holds(other), isTrue);
+    await confirm(confirmSyncForCustomStt(context));
+    expect(OwnProviderHold.holds(other), isFalse);
+  });
+
+  testWidgets('with the own provider still selected the text and Cancel are as before', (tester) async {
+    await tester.runAsync(() => SharedPreferencesUtil().saveCustomSttConfig(_own));
+    final context = await pump(tester, [row(_now()), row(_now() - 3600)]);
+    final answer = confirmSyncForCustomStt(context);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('were made with your own transcription provider'), findsNothing);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(await answer, isFalse);
   });
 
   testWidgets('a tap on one recording asks only for a recording made with the own provider', (tester) async {

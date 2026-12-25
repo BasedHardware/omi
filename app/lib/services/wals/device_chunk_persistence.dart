@@ -299,6 +299,7 @@ extension DeviceChunkPersistence on LocalWalSync {
       await File('${dir.path}/$name').writeAsBytes(data, flush: true);
       PhoneWorkCounters.walWritten += data.length;
       final fps = source.codec.getFramesPerSecond();
+      final effectiveSeconds = seconds ?? (fps > 0 ? frameCount ~/ fps : 0);
       final wal = Wal(
           codec: codec ?? source.codec,
           channel: channel ?? source.channel,
@@ -309,7 +310,7 @@ extension DeviceChunkPersistence on LocalWalSync {
           status: WalStatus.miss,
           device: source.device,
           deviceModel: deviceModel ?? source.deviceModel,
-          seconds: seconds ?? (fps > 0 ? frameCount ~/ fps : 0),
+          seconds: effectiveSeconds,
           totalFrames: frameCount,
           originalStorage: originalStorage,
           recordingSessionId: recordingSessionId,
@@ -322,6 +323,9 @@ extension DeviceChunkPersistence on LocalWalSync {
           downloadFileBytes: downloadRingId != null ? data.length : null,
           fileSha256: downloadRingId != null || stampFileDigest ? payloadSha256 : null,
           clockRun: clockRun,
+          // A repaired copy keeps the mark of its original.
+          ownProviderAt:
+              source.ownProviderAt ?? OwnProviderPeriods.stamp(timerStart, effectiveSeconds, pendant: source.device),
           onDeviceOnly: phoneOnly,
           capturedOnDeviceOnly: phoneOnly ? true : null);
       if (beforeRegistration != null) await beforeRegistration(wal);

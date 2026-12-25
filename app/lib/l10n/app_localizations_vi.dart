@@ -9066,6 +9066,10 @@ class AppLocalizationsVi extends AppLocalizations {
       'Tự động tải lên đang tắt vì bạn đang dùng nhà cung cấp phiên âm riêng. “Đồng bộ” gửi các bản ghi này đến Omi.';
 
   @override
+  String get autoUploadOffOwnProviderRecordings =>
+      'Một số bản ghi được tạo khi bạn dùng nhà cung cấp phiên âm riêng. “Đồng bộ” gửi các bản ghi này đến Omi.';
+
+  @override
   String get autoUploadOffAutoSync =>
       'Tự động tải lên đang tắt vì “Tự động đồng bộ” đang tắt. “Đồng bộ” gửi các bản ghi này đến Omi.';
 
@@ -9251,6 +9255,10 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get syncCustomSttWarningTitle => 'Đồng bộ sử dụng phiên âm của Omi';
+
+  @override
+  String get syncOwnProviderRecordingsMessage =>
+      'Một số bản ghi được tạo khi bạn dùng nhà cung cấp phiên âm riêng. Đồng bộ các bản ghi này sẽ phiên âm chúng trên máy chủ của Omi và được tính vào giới hạn phiên âm của gói của bạn.';
 
   @override
   String get syncCustomSttWarningMessage =>

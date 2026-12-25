@@ -9083,6 +9083,10 @@ class AppLocalizationsMs extends AppLocalizations {
       'Muat naik automatik dimatikan kerana anda menggunakan penyedia transkripsi sendiri. “Segerak” menghantar rakaman ini ke Omi.';
 
   @override
+  String get autoUploadOffOwnProviderRecordings =>
+      'Sesetengah rakaman dibuat dengan penyedia transkripsi anda sendiri. “Segerak” menghantar rakaman ini ke Omi.';
+
+  @override
   String get autoUploadOffAutoSync =>
       'Muat naik automatik dimatikan kerana “Penyegerakan automatik” dimatikan. “Segerak” menghantar rakaman ini ke Omi.';
 
@@ -9270,6 +9274,10 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get syncCustomSttWarningTitle => 'Penyegerakan menggunakan transkripsi Omi';
+
+  @override
+  String get syncOwnProviderRecordingsMessage =>
+      'Sesetengah rakaman dibuat dengan penyedia transkripsi anda sendiri. Menyegerakkan rakaman ini akan mentranskripsikannya di pelayan Omi dan dikira dalam had transkripsi pelan anda.';
 
   @override
   String get syncCustomSttWarningMessage =>

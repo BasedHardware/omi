@@ -220,6 +220,38 @@ void main() {
         }
       }
 
+      for (final policy in ['recent7d', 'kill30d', 'existing7d', 'legacyAuto']) {
+        test('$policy keeps a recording that waits for its own provider rollback=$rollback', () async {
+          final waiting = _row(1)
+            ..status = WalStatus.miss
+            ..syncedAt = 0
+            ..ownProviderAt = 1;
+          final confirmed = _row(2);
+          await seed([waiting, confirmed], files: true);
+          final sync = LocalWalSyncImpl(_Listener(),
+              freeDiskBytes: () async => 1 << 30,
+              periodic: (_, __) => _NoTimer(),
+              workerMutationsOff: () => rollback,
+              retentionV2Off: () => policy == 'kill30d',
+              retentionPayload: () async => null,
+              existingRetentionOff: () async => policy != 'existing7d');
+          ledgers.add(sync);
+          sync.start();
+          await sync.walReady;
+          await pumpEventQueue(times: 20);
+          final row = (await sync.getAllWals()).firstWhere((w) => w.filePath == waiting.filePath);
+          expect(row.ownProviderAt, 1, reason: 'the mark is read back from the index');
+          final prefs = SharedPreferencesUtil()..unlimitedLocalStorageEnabled = false;
+          if (policy == 'recent7d' || policy == 'kill30d') {
+            prefs.localAudioRetention = SharedPreferencesUtil.localAudioRecent;
+          }
+          if (policy == 'legacyAuto') prefs.autoRemoveSyncedCopies = true;
+          await sync.applySyncedCopyRetention();
+          expect(onDisk(confirmed), isFalse, reason: 'the sweep ran');
+          expect(onDisk(waiting), isTrue);
+        });
+      }
+
       test('existing install respects playback leases and keeps metadata rollback=$rollback', () async {
         final held = _row(1), expired = _row(2);
         await seed([held, expired], files: true);

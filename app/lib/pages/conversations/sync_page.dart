@@ -3,7 +3,6 @@ import 'package:flutter/services.dart';
 
 import 'package:clock/clock.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
-import 'package:omi/services/wals/own_provider_hold.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:provider/provider.dart';
 
@@ -231,7 +230,7 @@ class WalListItem extends StatelessWidget {
         label: context.l10n.tryAgain,
         size: OmiButtonSize.compact,
         onPressed: () async {
-          if (!await confirmSyncForCustomStt(context, ownProvider: _members.any(OwnProviderHold.holds))) return;
+          if (!await confirmSyncForCustomStt(context, only: _members)) return;
           await (_members.length == 1 ? syncProvider.syncWal(wal) : syncProvider.retryRecordingFiles(_members));
         },
       );

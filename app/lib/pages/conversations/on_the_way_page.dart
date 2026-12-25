@@ -126,7 +126,8 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
           final dates = dateFormat(context, widget.clock);
           final days = _groupByDay(work.dated.where((i) => !i.isServer).toList());
           final serverDays = _groupByDay(work.dated.where((i) => i.isServer).toList());
-          final statuses = _dayStatuses(days, work.undated.where((i) => !i.isServer).toList(), l);
+          final statuses = _dayStatuses(days, work.undated.where((i) => !i.isServer).toList(), l,
+              someUpload: uploadOff == AutoUploadOff.ownProviderRecordings);
           body = ListView(
             padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.xs, OmiSpacing.md, OmiSpacing.xxl),
             children: [
@@ -276,7 +277,9 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
   /// the rest are Queued; a day moving now is Uploading, and a day whose audio has all landed is
   /// awaiting the server. Attention and server-reported stages retain their actual labels.
   /// Keyed by local midnight; null is the undated row.
-  static Map<DateTime?, String> _dayStatuses(List<_Day> days, List<_PendingItem> undated, AppLocalizations l) {
+  /// [someUpload]: only some recordings wait for a Sync, so a day with others keeps their status.
+  static Map<DateTime?, String> _dayStatuses(List<_Day> days, List<_PendingItem> undated, AppLocalizations l,
+      {bool someUpload = false}) {
     final statuses = <DateTime?, String>{};
     final waiting = <DateTime?>[];
     void classify(DateTime? day, List<_PendingItem> items) {
@@ -284,7 +287,8 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
         statuses[day] = items.firstWhere((i) => i.needsAttention).label;
       } else if (items.any((i) => i.moving)) {
         statuses[day] = l.onTheWayDayUploading;
-      } else if (items.any((i) => i.waitsForManualSync)) {
+      } else if (items.any((i) => i.waitsForManualSync) &&
+          !(someUpload && items.any((i) => i.step == 1 && !i.waitsForManualSync))) {
         // Not Next or Queued: no upload drain takes these.
         statuses[day] = l.syncStatusAutoUploadOff;
       } else if (items.any((i) => i.step == 1)) {

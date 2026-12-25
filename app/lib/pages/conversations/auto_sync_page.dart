@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:provider/provider.dart';
 
-import 'package:omi/services/wals/own_provider_hold.dart';
 import 'package:omi/pages/conversations/wal_server_delete_copy.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/models/sync_state.dart';
@@ -821,7 +820,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         size: OmiButtonSize.compact,
         onPressed: () async {
           final sync = context.read<SyncProvider>();
-          if (!await confirmSyncForCustomStt(context, ownProvider: block.wals.any(OwnProviderHold.holds))) return;
+          if (!await confirmSyncForCustomStt(context, only: block.wals)) return;
           for (final wal in block.wals.where(walRetryCanHelpOrRetrying)) {
             await sync.syncWal(wal);
           }
@@ -1054,7 +1053,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         size: OmiButtonSize.compact,
         onPressed: () async {
           final sync = context.read<SyncProvider>();
-          if (await confirmSyncForCustomStt(context, ownProvider: OwnProviderHold.holds(wal))) await sync.syncWal(wal);
+          if (await confirmSyncForCustomStt(context, only: [wal])) await sync.syncWal(wal);
         },
       );
     }

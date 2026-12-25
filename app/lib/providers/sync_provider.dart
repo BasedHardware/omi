@@ -358,7 +358,6 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   Future<void> retryNeedsAttentionWals() async {
     for (final wal in retryableAttentionWals) {
       wal.prepareManualRetry();
-      OwnProviderHold.approve(wal);
     }
     await syncWals();
   }
@@ -1265,7 +1264,6 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   /// never blocks the Sync.
   Future<void> syncWalsAfterConfirmation() async {
     DrainedAudioCustody.confirmCloudSync();
-    OwnProviderHold.approveRecorded();
     // A failed release is logged, not shown: the Sync below still runs and reports its own errors.
     await _walService
         .getSyncs()
@@ -1278,7 +1276,6 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   /// "Use this month's minutes" (phone-first free tier, SCA-6157 C): recordings the server kept on
   /// this phone go back to the ordinary cloud upload path and a sync starts. Returns how many moved.
   Future<int> uploadPhoneKeptAudio() async {
-    _phoneLedger.keptForAllowanceWals.forEach(OwnProviderHold.approve);
     final released = await _phoneLedger.releaseKeptAudioForUpload();
     if (released > 0) await syncWals();
     return released;
@@ -1339,10 +1336,9 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       }
       return;
     }
-    if (wal.status == WalStatus.uploadRejected) return;
+    if (wal.status == WalStatus.uploadRejected || OwnProviderHold.holds(wal)) return;
     final generation = _sessionGeneration;
     wal.prepareManualRetry();
-    OwnProviderHold.approve(wal);
     // UI Sync/Auto Sync still call syncWal for a single row, but must not
     // race a coordinator drain (or device download) on the same WAL stack.
     if (_startBackgroundSync && _isTransferSeamBusy()) {
@@ -1591,7 +1587,8 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     // owns the too-large recording).
     if (failedWal != null &&
         failedWal.status == WalStatus.miss &&
-        failedWal.uploadRejectionReason != WalUploadRejection.tooLarge) {
+        failedWal.uploadRejectionReason != WalUploadRejection.tooLarge &&
+        !OwnProviderHold.holds(failedWal)) {
       await syncWal(failedWal);
       return;
     }
@@ -1977,13 +1974,12 @@ extension SyncPipelineStatusView on SyncProvider {
   /// [rows] lets a caller that already read `derivedWals.pendingWork` in the same pass reuse it.
   AudioPipelineStatus pipelineStatus({required bool online, int? nowSeconds, List<Wal>? rows}) {
     final transfer = isPendantTransferActive;
-    final pending = rows ?? derivedWals.pendingWork;
     return AudioPipelineStatus.of(
-      pending,
+      rows ?? derivedWals.pendingWork,
       transferActive: transfer,
       uploadsFailing: uploadsFailing,
       online: online,
-      manualSyncOnly: autoUploadOffShown(syncing: syncState.isSyncing, rows: pending) != null,
+      manualSyncOnly: autoUploadOffShown(syncing: syncState.isSyncing) != null,
       ringSeconds: transfer ? readyRingSeconds : 0,
       nowSeconds: nowSeconds,
     );

@@ -9091,6 +9091,10 @@ class AppLocalizationsKn extends AppLocalizations {
       'ನೀವು ನಿಮ್ಮ ಸ್ವಂತ ಪ್ರತಿಲೇಖನ ಪೂರೈಕೆದಾರರನ್ನು ಬಳಸುತ್ತಿರುವುದರಿಂದ ಸ್ವಯಂಚಾಲಿತ ಅಪ್‌ಲೋಡ್ ಆಫ್ ಆಗಿದೆ. “ಸಿಂಕ್ ಮಾಡಿ” ಈ ಧ್ವನಿಮುದ್ರಣಗಳನ್ನು Omi ಗೆ ಕಳುಹಿಸುತ್ತದೆ.';
 
   @override
+  String get autoUploadOffOwnProviderRecordings =>
+      'ಕೆಲವು ಧ್ವನಿಮುದ್ರಣಗಳನ್ನು ನಿಮ್ಮ ಸ್ವಂತ ಪ್ರತಿಲೇಖನ ಪೂರೈಕೆದಾರರೊಂದಿಗೆ ಮಾಡಲಾಗಿದೆ. “ಸಿಂಕ್ ಮಾಡಿ” ಈ ಧ್ವನಿಮುದ್ರಣಗಳನ್ನು Omi ಗೆ ಕಳುಹಿಸುತ್ತದೆ.';
+
+  @override
   String get autoUploadOffAutoSync =>
       '“ಸ್ವಯಂಚಾಲಿತ ಸಿಂಕ್” ಆಫ್ ಆಗಿರುವುದರಿಂದ ಸ್ವಯಂಚಾಲಿತ ಅಪ್‌ಲೋಡ್ ಆಫ್ ಆಗಿದೆ. “ಸಿಂಕ್ ಮಾಡಿ” ಈ ಧ್ವನಿಮುದ್ರಣಗಳನ್ನು Omi ಗೆ ಕಳುಹಿಸುತ್ತದೆ.';
 
@@ -9279,6 +9283,10 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get syncCustomSttWarningTitle => 'ಸಿಂಕ್ Omi ಪ್ರತಿಲೇಖನವನ್ನು ಬಳಸುತ್ತದೆ';
+
+  @override
+  String get syncOwnProviderRecordingsMessage =>
+      'ಕೆಲವು ಧ್ವನಿಮುದ್ರಣಗಳನ್ನು ನಿಮ್ಮ ಸ್ವಂತ ಪ್ರತಿಲೇಖನ ಪೂರೈಕೆದಾರರೊಂದಿಗೆ ಮಾಡಲಾಗಿದೆ. ಈ ಧ್ವನಿಮುದ್ರಣಗಳನ್ನು ಸಿಂಕ್ ಮಾಡಿದರೆ ಅವು Omi ಸರ್ವರ್‌ಗಳಲ್ಲಿ ಪ್ರತಿಲೇಖನಗೊಳ್ಳುತ್ತವೆ ಮತ್ತು ನಿಮ್ಮ ಯೋಜನೆಯ ಪ್ರತಿಲೇಖನ ಮಿತಿಗೆ ಎಣಿಸಲಾಗುತ್ತದೆ.';
 
   @override
   String get syncCustomSttWarningMessage =>

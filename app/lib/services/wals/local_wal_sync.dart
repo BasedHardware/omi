@@ -1067,6 +1067,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     // is owned by the signed-in account. Stamp only when unstamped so a
     // record surfaced by native recovery keeps its original owner.
     wal.ownerUid ??= _currentWalOwnerUid();
+    wal.ownProviderAt ??= OwnProviderPeriods.stamp(wal.timerStart, wal.seconds);
     wal.repairLegacyImportedCustody();
     // Native-storage recovery can surface old WALs while a new recording is
     // active. Only inherit the current session's location for WALs that began
@@ -2150,6 +2151,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       final wal = wals[i];
 
       if (wal.storage == WalStorage.mem) {
+        if ((wal.ownProviderAt ?? 0) == 0) {
+          wal.ownProviderAt = OwnProviderPeriods.stamp(wal.timerStart, wal.seconds);
+        }
         if (!_pendingRetiredMicrophone.contains(wal) &&
             wal.status == WalStatus.miss &&
             !wal.holdForUser &&

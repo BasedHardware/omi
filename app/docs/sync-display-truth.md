@@ -80,12 +80,17 @@ unchanged. Diagnostics export carries the same answer as `transcription_mode`
 and `automatic_upload`, never the provider name or a key.
 
 With automatic upload on, a recording made while the user's own transcription
-provider was selected still waits for a Sync (`OwnProviderHold`). The phone keeps
-the periods of that choice (`OwnProviderPeriods`) over sign-out and account
-changes and matches each recording by its time, so audio still on the pendant is
-covered. Such a recording reads "Automatic upload off", and Sync, Try again and
-Transcribe ask first; the other recordings upload as usual. The periods are kept
-per phone: a new phone or a reinstall does not know them.
+provider was selected still waits for a Sync (`OwnProviderHold`). It gets its mark
+(`Wal.ownProviderAt`) when it is saved on the phone. The phone keeps the periods of
+that choice (`OwnProviderPeriods`) over sign-out and account changes; they decide
+the mark, and they alone decide for rows saved before marks existed. A pendant clock
+can be wrong: once the pendant was seen empty after the last period, what it sends
+is Omi's whatever its date; before that, a date that settles nothing waits. A
+confirmed Sync covers everything recorded so far, also after a restart, until
+sign-out. Cancel keeps back only these recordings while Omi is selected. They read
+"Automatic upload off" in the status only when nothing else is pending. The server
+takes recordings for 60 days; after that they stay on the phone. A new phone or a
+reinstall knows neither marks nor periods.
 
 Drops are non-manual disconnect rows in the observed seven-day window, including
 rows whose reconnect time is still unknown. Only completed non-manual disconnects

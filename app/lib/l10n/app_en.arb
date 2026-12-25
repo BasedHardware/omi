@@ -10837,6 +10837,10 @@
     "@autoUploadOffCustomStt": {
         "description": "One line on Offline Sync and On the Way when recordings stay on the phone because a third-party transcription provider is selected. Sync is the existing Sync button."
     },
+    "autoUploadOffOwnProviderRecordings": "Some recordings were made with your own transcription provider. Sync sends these recordings to Omi.",
+    "@autoUploadOffOwnProviderRecordings": {
+        "description": "One line on Offline Sync when Omi transcription is selected now but some recordings on the phone were made with the user's own provider. Sync is the existing Sync button."
+    },
     "autoUploadOffAutoSync": "Automatic upload is off because Auto-Sync is turned off. Sync sends these recordings to Omi.",
     "@autoUploadOffAutoSync": {
         "description": "One line on Offline Sync and On the Way when recordings stay on the phone because the Auto-Sync switch in device settings is off. Sync is the existing Sync button."
@@ -10987,6 +10991,10 @@
     "syncCustomSttWarningTitle": "Sync uses Omi transcription",
     "@syncCustomSttWarningTitle": {
         "description": "Title of the dialog shown when a third-party (custom) STT user manually syncs offline recordings"
+    },
+    "syncOwnProviderRecordingsMessage": "Some recordings were made with your own transcription provider. Syncing these recordings transcribes them on Omi's servers instead, and they count toward your plan's transcription limit.",
+    "@syncOwnProviderRecordingsMessage": {
+        "description": "Body warning before Sync when Omi transcription is selected now but some waiting recordings were made with the user's own provider. Cancel keeps those on the phone."
     },
     "syncCustomSttWarningMessage": "You use your own transcription provider. Syncing these recordings transcribes them on Omi's servers instead, and they count toward your plan's transcription limit.",
     "@syncCustomSttWarningMessage": {

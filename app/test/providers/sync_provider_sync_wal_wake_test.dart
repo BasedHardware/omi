@@ -7,6 +7,7 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/l10n/app_localizations_en.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
+import 'package:omi/services/wals/own_provider_hold.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_transfer_keep_alive.dart';
@@ -448,6 +449,37 @@ void main() {
     expect(stops, 1, reason: 'the cancelled upload cannot stop the new reader lease');
     await releaseReader();
     expect(stops, 2);
+    provider.dispose();
+  });
+
+  test('Retry on the error card sends an own-provider recording only after the confirmation', () async {
+    SharedPreferences.setMockInitialValues({'uid': 'owner'});
+    await SharedPreferencesUtil.init();
+    SyncRateLimiter.instance.clear();
+    final wal = Wal(timerStart: 1000, codec: BleAudioCodec.pcm16, seconds: 30, status: WalStatus.miss);
+    final syncs = _FakeSyncs([wal])..nextError = Exception('upload failed');
+    final provider = SyncProvider(
+      walService: _FakeWalService(syncs),
+      startBackgroundSync: true,
+      waitForWalReady: (_) async {},
+      startRecovery: () async {},
+      wakeTransfer: (_) async {},
+    );
+    await provider.initialized;
+    await provider.syncWal(wal);
+    expect(provider.syncState.failedWal, wal);
+    expect(syncs.syncWalCalls, 1);
+    syncs.nextError = null;
+    wal.ownProviderAt = 1000;
+
+    await provider.retrySync();
+    expect(syncs.syncWalCalls, 1, reason: 'Cancel approved nothing; the other recordings go');
+    expect(OwnProviderHold.holds(wal), isTrue);
+
+    OwnProviderHold.approveRecorded(); // what the confirmation does
+    await provider.retrySync();
+    expect(syncs.syncWalCalls, 2);
+    expect(wal.status, WalStatus.uploaded);
     provider.dispose();
   });
 }
