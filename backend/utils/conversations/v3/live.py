@@ -6,6 +6,7 @@ from typing import Any, Mapping, Optional, Sequence
 from config.conversations_v3 import SPEECH_LANDED_FIELD
 
 # FINISH_STAMP_FIELD is re-exported for the writers and readers that import the Finish fields from here.
+from utils.conversations.screen_content_window import aware_or_none
 from utils.conversations.v3.finish_stamp import FINISH_STAMP_FIELD as FINISH_STAMP_FIELD
 from utils.conversations.v3.finish_stamp import FINISH_STAMP_MAX_AGE, FINISH_STAMP_PATHS
 
@@ -60,12 +61,6 @@ def has_finish_content(row: Mapping[str, Any], window: Mapping[str, Any], record
     return bool(source_has_speech or any(rid != recording_id for rid in window.get('v3_recording_ids') or ()))
 
 
-def _aware(value: Any) -> Optional[datetime]:
-    if not isinstance(value, datetime):
-        return None
-    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
-
-
 def finish_stamp(at: datetime, path: str) -> dict:
     return {'at': at, 'path': path}
 
@@ -74,7 +69,7 @@ def finish_stamp_sample(stamp: Any, now: datetime) -> Optional[tuple]:
     """``(path, seconds)`` from a Finish stamp, or None when it is malformed or older than ``FINISH_STAMP_MAX_AGE``."""
     if not isinstance(stamp, Mapping) or stamp.get('path') not in FINISH_STAMP_PATHS:
         return None
-    at = _aware(stamp.get('at'))
+    at = aware_or_none(stamp.get('at'))
     if at is None or now - at > FINISH_STAMP_MAX_AGE:
         return None
     return stamp['path'], max(0.0, (now - at).total_seconds())
@@ -103,7 +98,12 @@ def active(rows: Sequence[Mapping[str, Any]], now: Optional[datetime] = None) ->
         ):
             continue
         last = next(
-            (_aware(row.get(k)) for k in ('finished_at', 'started_at', 'created_at') if _aware(row.get(k))), None
+            (
+                aware_or_none(row.get(k))
+                for k in ('finished_at', 'started_at', 'created_at')
+                if aware_or_none(row.get(k))
+            ),
+            None,
         )
         if last is None or last < fresh_after:
             continue

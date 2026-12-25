@@ -77,6 +77,17 @@ class EvidenceRef(BaseModel):
         return self
 
 
+def _reconcile_due_precision(self: Any) -> Any:
+    if self.due is not None:
+        if self.due.kind != 'instant' and self.due_at is not None:
+            raise ValueError('date/none/unresolved due cannot carry due_at')
+        if self.due.kind == 'instant':
+            if self.due_at is not None and self.due_at != self.due.instant:
+                raise ValueError('due_at must agree with due.instant')
+            self.due_at = self.due.instant
+    return self
+
+
 class CanonicalTaskCreate(BaseModel):
     """Shared create contract accepted by every task-writing surface."""
 
@@ -105,16 +116,7 @@ class CanonicalTaskCreate(BaseModel):
     export_platform: Optional[str] = Field(default=None, max_length=64)
     apple_reminder_id: Optional[str] = Field(default=None, max_length=512)
 
-    @model_validator(mode="after")
-    def reconcile_due_precision(self):
-        if self.due is not None:
-            if self.due.kind != 'instant' and self.due_at is not None:
-                raise ValueError('date/none/unresolved due cannot carry due_at')
-            if self.due.kind == 'instant':
-                if self.due_at is not None and self.due_at != self.due.instant:
-                    raise ValueError('due_at must agree with due.instant')
-                self.due_at = self.due.instant
-        return self
+    reconcile_due_precision = model_validator(mode='after')(_reconcile_due_precision)
 
     @model_validator(mode="after")
     def reconcile_legacy_completed(self):
@@ -159,16 +161,7 @@ class CanonicalTaskUpdate(BaseModel):
     export_platform: Optional[str] = Field(default=None, max_length=64)
     apple_reminder_id: Optional[str] = Field(default=None, max_length=512)
 
-    @model_validator(mode="after")
-    def reconcile_due_precision(self):
-        if self.due is not None:
-            if self.due.kind != 'instant' and self.due_at is not None:
-                raise ValueError('date/none/unresolved due cannot carry due_at')
-            if self.due.kind == 'instant':
-                if self.due_at is not None and self.due_at != self.due.instant:
-                    raise ValueError('due_at must agree with due.instant')
-                self.due_at = self.due.instant
-        return self
+    reconcile_due_precision = model_validator(mode='after')(_reconcile_due_precision)
 
     @model_validator(mode="after")
     def reconcile_legacy_completed(self):
@@ -357,16 +350,7 @@ class TaskCreatePayload(BaseModel):
     recurrence_rule: Optional[str] = Field(default=None, max_length=128)
     recurrence_parent_id: Optional[StableId] = None
 
-    @model_validator(mode="after")
-    def reconcile_due_precision(self):
-        if self.due is not None:
-            if self.due.kind != 'instant' and self.due_at is not None:
-                raise ValueError('date/none/unresolved due cannot carry due_at')
-            if self.due.kind == 'instant':
-                if self.due_at is not None and self.due_at != self.due.instant:
-                    raise ValueError('due_at must agree with due.instant')
-                self.due_at = self.due.instant
-        return self
+    reconcile_due_precision = model_validator(mode='after')(_reconcile_due_precision)
 
 
 class TaskChangePayload(BaseModel):
@@ -383,16 +367,7 @@ class TaskChangePayload(BaseModel):
     recurrence_parent_id: Optional[StableId] = None
     superseded_by: Optional[StableId] = None
 
-    @model_validator(mode="after")
-    def reconcile_due_precision(self):
-        if self.due is not None:
-            if self.due.kind != 'instant' and self.due_at is not None:
-                raise ValueError('date/none/unresolved due cannot carry due_at')
-            if self.due.kind == 'instant':
-                if self.due_at is not None and self.due_at != self.due.instant:
-                    raise ValueError('due_at must agree with due.instant')
-                self.due_at = self.due.instant
-        return self
+    reconcile_due_precision = model_validator(mode='after')(_reconcile_due_precision)
 
     @model_validator(mode="after")
     def require_change(self):

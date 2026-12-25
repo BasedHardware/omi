@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 import database.users as users_db
+from utils.conversations.screen_content_window import as_utc
 from models.conversation import CalendarEventLink
 from utils.conversations import calendar_specificity
 from utils.conversations.calendar_utils import extract_attendees, parse_event_times
@@ -39,12 +40,6 @@ MIN_OVERLAP_PERCENTAGE = 0.50
 # Capture-gap ceiling: events longer than this (all-day blocks, travel days)
 # are never reported as "not captured" — nobody records a 9h block end to end.
 MAX_CAPTURE_GAP_EVENT_SECONDS = 8 * 60 * 60
-
-
-def _as_utc(value) -> Optional[datetime]:
-    if not isinstance(value, datetime):
-        return None
-    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
 
 
 def event_attendance_excluded(event: Dict[str, Any]) -> bool:
@@ -166,8 +161,8 @@ def select_capture_gaps(
     for conversation in conversations:
         if conversation.get('discarded'):
             continue
-        start = _as_utc(conversation.get('started_at'))
-        end = _as_utc(conversation.get('finished_at'))
+        start = as_utc(conversation.get('started_at'))
+        end = as_utc(conversation.get('finished_at'))
         if start is None or end is None or end <= start:
             continue
         conversation_windows.append((start, end))

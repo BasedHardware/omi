@@ -16,12 +16,12 @@ binding path.
 from __future__ import annotations
 
 import math
-import uuid
 from bisect import bisect_right
 from collections.abc import Mapping, Sequence
 from typing import Any, Optional, TypeGuard
 
 from utils.sync.committed_coverage import (
+    valid_capture_root,
     MAX_CAPTURE_LIFETIME_SKEW_SECONDS,
     MAX_DECODED_FRAMES,
     MAX_ENVELOPES,
@@ -33,16 +33,6 @@ def _is_int(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def _valid_capture_root(root: object) -> bool:
-    if not isinstance(root, str):
-        return False
-    try:
-        uuid.UUID(root)
-    except (ValueError, AttributeError):
-        return False
-    return True
-
-
 def _is_finite_seconds(value: object) -> TypeGuard[int | float]:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
@@ -51,7 +41,7 @@ def _claim_valid(claim: object) -> TypeGuard[Mapping]:
     raw: Any = claim
     if not isinstance(raw, Mapping):
         return False
-    if not _valid_capture_root(raw.get('capture_root')):
+    if not valid_capture_root(raw.get('capture_root')):
         return False
     epoch: Any = raw.get('clock_epoch')
     start: Any = raw.get('source_frame_start')

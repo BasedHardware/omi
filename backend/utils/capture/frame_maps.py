@@ -19,22 +19,13 @@ from utils.request_validation import parse_sync_filename_timestamp
 from utils.sync.audio_coverage import MAX_DECODED_FRAMES, MAX_OUTPUT_INTERVALS
 from utils.sync.files import get_timestamp_from_path
 from utils.sync.capture_clock import is_early_capture_time
+from utils.sync.committed_coverage import valid_capture_root
 
 logger = logging.getLogger(__name__)
 
 
 def _is_int(value: object) -> bool:
     return type(value) is int
-
-
-def _valid_capture_root(root: object) -> bool:
-    if not isinstance(root, str):
-        return False
-    try:
-        uuid.UUID(root)
-    except (ValueError, AttributeError):
-        return False
-    return True
 
 
 def remove_generated(paths: set) -> None:
@@ -53,7 +44,7 @@ def _claim_valid(claim: Any) -> TypeGuard[dict]:
     raw: Any = claim
     if not isinstance(raw, Mapping):
         return False
-    if not _valid_capture_root(raw.get('capture_root')):
+    if not valid_capture_root(raw.get('capture_root')):
         return False
     epoch: Any = raw.get('clock_epoch')
     start: Any = raw.get('source_frame_start')

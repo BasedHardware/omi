@@ -24,9 +24,10 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any, Optional
 
+from utils.conversations.screen_content_window import ensure_aware
 from utils.observability.fallback import record_fallback
 
 
@@ -73,18 +74,12 @@ def _wall_duration_seconds(conversation: Any) -> Optional[float]:
     # A naive timestamp on either side of the subtraction raises TypeError
     # against an aware one (naive Firestore reads vs aware model defaults), so
     # normalize both to UTC before measuring the wall window.
-    started_at = _as_utc(started_at)
-    finished_at = _as_utc(finished_at)
+    started_at = ensure_aware(started_at)
+    finished_at = ensure_aware(finished_at)
     try:
         return max(0.0, (finished_at - started_at).total_seconds())
     except TypeError:
         return None
-
-
-def _as_utc(value: datetime) -> datetime:
-    if value.tzinfo is None:
-        return value.replace(tzinfo=timezone.utc)
-    return value
 
 
 def conversation_duration_seconds(conversation: Any) -> Optional[float]:

@@ -1912,6 +1912,43 @@ def _collect_visible_conversation_page(
     data_arg_name='conversation_data', prepare_func=partial(_prepare_conversation_for_write, allow_offload=False)
 )
 @after_write('conversations')
+def _keep_user_owned_fields(write_data: dict, existing: Mapping[str, Any]) -> None:
+    """Put the owner's own edits back into generated content before it is stored."""
+    # A null existing value means "never user-set" (stub docs dump None
+    # fields), so only non-null values are preserved — otherwise the
+    # stub's folder_id: None would revert every AI folder assignment.
+    for field in (
+        'starred',
+        'folder_id',
+        'visibility',
+        'user_title',
+        'user_corrections',
+        'user_corrections_compressed',
+        'user_overview',
+    ):
+        if existing.get(field) is not None:
+            write_data[field] = existing[field]
+
+    # folder_id is user-owned even when explicitly cleared: the folder
+    # move endpoints stamp folder_user_set, so "no folder" chosen by the
+    # user (folder_id None + marker) must survive processing output.
+    # Only a stub's never-user-touched None may be overwritten by the
+    # AI folder assignment above.
+    if existing.get('folder_user_set'):
+        write_data['folder_id'] = existing.get('folder_id')
+
+    user_title = effective_user_title(existing.get('user_title'))
+    if user_title is not None:
+        structured = write_data.get('structured')
+        if not isinstance(structured, dict):
+            structured = {}
+            write_data['structured'] = structured
+        structured['title'] = user_title
+
+    if existing.get('user_overview'):
+        write_data.setdefault('structured', {})['overview'] = existing['user_overview']
+
+
 def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
     from database.conversation_idle_policy import preserve_idle_processing_write
     from database.conversation_processing_result import privacy_neutral_update
@@ -1975,38 +2012,7 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
             # Processing owns generated content, while these fields are explicitly
             # user-owned. The transaction retries if a concurrent mutation lands,
             # so an older in-memory Conversation cannot clobber that edit.
-            # A null existing value means "never user-set" (stub docs dump None
-            # fields), so only non-null values are preserved — otherwise the
-            # stub's folder_id: None would revert every AI folder assignment.
-            for field in (
-                'starred',
-                'folder_id',
-                'visibility',
-                'user_title',
-                'user_corrections',
-                'user_corrections_compressed',
-                'user_overview',
-            ):
-                if existing.get(field) is not None:
-                    write_data[field] = existing[field]
-
-            # folder_id is user-owned even when explicitly cleared: the folder
-            # move endpoints stamp folder_user_set, so "no folder" chosen by the
-            # user (folder_id None + marker) must survive processing output.
-            # Only a stub's never-user-touched None may be overwritten by the
-            # AI folder assignment above.
-            if existing.get('folder_user_set'):
-                write_data['folder_id'] = existing.get('folder_id')
-
-            user_title = effective_user_title(existing.get('user_title'))
-            if user_title is not None:
-                structured = write_data.get('structured')
-                if not isinstance(structured, dict):
-                    structured = {}
-                    write_data['structured'] = structured
-                structured['title'] = user_title
-            if existing.get('user_overview'):
-                write_data.setdefault('structured', {})['overview'] = existing['user_overview']
+            _keep_user_owned_fields(write_data, existing)
 
             _quality_processing_notes(uid, write_data, existing)
             _reapply_current_manual_assignments(uid, write_data, existing)
@@ -2387,39 +2393,7 @@ def persist_processing_result_with_lifecycle(
             write_data['sync_relevance'] = 'keep'
 
         # Generated processing content never owns user-managed fields.
-        # A null existing value means "never user-set" (stub docs dump None
-        # fields), so only non-null values are preserved — otherwise the
-        # stub's folder_id: None would revert every AI folder assignment.
-        for field in (
-            'starred',
-            'folder_id',
-            'visibility',
-            'user_title',
-            'user_corrections',
-            'user_corrections_compressed',
-            'user_overview',
-        ):
-            if existing.get(field) is not None:
-                write_data[field] = existing[field]
-
-        # folder_id is user-owned even when explicitly cleared: the folder
-        # move endpoints stamp folder_user_set, so "no folder" chosen by the
-        # user (folder_id None + marker) must survive processing output.
-        # Only a stub's never-user-touched None may be overwritten by the
-        # AI folder assignment above.
-        if existing.get('folder_user_set'):
-            write_data['folder_id'] = existing.get('folder_id')
-
-        user_title = effective_user_title(existing.get('user_title'))
-        if user_title is not None:
-            structured = write_data.get('structured')
-            if not isinstance(structured, dict):
-                structured = {}
-                write_data['structured'] = structured
-            structured['title'] = user_title
-
-        if existing.get('user_overview'):
-            write_data.setdefault('structured', {})['overview'] = existing['user_overview']
+        _keep_user_owned_fields(write_data, existing)
 
         _quality_processing_notes(uid, write_data, existing)
 

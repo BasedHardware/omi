@@ -3325,6 +3325,21 @@ def _advance_stale_processing_sweep_cursor_txn(
     return True
 
 
+def _advance_sweep_cursor(
+    state_doc: str, expected_generation: int, new_resume_after_path: str | None, firestore_client: Any
+) -> bool:
+    client = _client(firestore_client)
+    transaction = client.transaction()
+    transactional = firestore.transactional(_advance_stale_processing_sweep_cursor_txn)
+    return transactional(
+        transaction,
+        client.collection(STALE_PROCESSING_SWEEP_STATE_COLLECTION).document(state_doc),
+        expected_generation,
+        new_resume_after_path,
+        _now(),
+    )
+
+
 def advance_stale_processing_sweep_cursor(
     expected_generation: int, new_resume_after_path: str | None, *, firestore_client: Any = None
 ) -> bool:
@@ -3336,15 +3351,8 @@ def advance_stale_processing_sweep_cursor(
     — but the cursor does not advance from this pod's perspective, so the next sweep
     safely re-scans the same window.
     """
-    client = _client(firestore_client)
-    transaction = client.transaction()
-    transactional = firestore.transactional(_advance_stale_processing_sweep_cursor_txn)
-    return transactional(
-        transaction,
-        client.collection(STALE_PROCESSING_SWEEP_STATE_COLLECTION).document(STALE_PROCESSING_SWEEP_STATE_DOC),
-        expected_generation,
-        new_resume_after_path,
-        _now(),
+    return _advance_sweep_cursor(
+        STALE_PROCESSING_SWEEP_STATE_DOC, expected_generation, new_resume_after_path, firestore_client
     )
 
 
@@ -3745,15 +3753,8 @@ def advance_byok_abandonment_sweep_cursor(
     expected_generation: int, new_resume_after_path: str | None, *, firestore_client: Any = None
 ) -> bool:
     """Atomically advance the BYOK sweep cursor; ``None`` rotates the next sweep to the top."""
-    client = _client(firestore_client)
-    transaction = client.transaction()
-    transactional = firestore.transactional(_advance_stale_processing_sweep_cursor_txn)
-    return transactional(
-        transaction,
-        client.collection(STALE_PROCESSING_SWEEP_STATE_COLLECTION).document(BYOK_ABANDONMENT_SWEEP_STATE_DOC),
-        expected_generation,
-        new_resume_after_path,
-        _now(),
+    return _advance_sweep_cursor(
+        BYOK_ABANDONMENT_SWEEP_STATE_DOC, expected_generation, new_resume_after_path, firestore_client
     )
 
 

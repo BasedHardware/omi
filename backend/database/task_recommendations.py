@@ -311,6 +311,21 @@ def save_projection(
     return published_projection
 
 
+def _read_for_generation(client: Any, uid: str, account_generation: int, ref: Any) -> Any:
+    """Read one document in the same transaction that checks the account generation."""
+
+    @firestore.transactional
+    def read(read_transaction):
+        _validate_generation(
+            _control_ref(uid, firestore_client=client).get(transaction=read_transaction),
+            uid=uid,
+            account_generation=account_generation,
+        )
+        return ref.get(transaction=read_transaction)
+
+    return read(client.transaction())
+
+
 def get_projection(
     uid: str,
     *,
@@ -326,18 +341,7 @@ def get_projection(
         .collection(PROJECTIONS_COLLECTION)
         .document(_stable_id('projection', account_generation, device_scope))
     )
-    transaction = client.transaction()
-
-    @firestore.transactional
-    def read(read_transaction):
-        _validate_generation(
-            _control_ref(uid, firestore_client=client).get(transaction=read_transaction),
-            uid=uid,
-            account_generation=account_generation,
-        )
-        return ref.get(transaction=read_transaction)
-
-    snapshot = read(transaction)
+    snapshot = _read_for_generation(client, uid, account_generation, ref)
     if not snapshot.exists:
         return None
     payload = _snapshot_dict(snapshot)
@@ -384,18 +388,7 @@ def get_decisions(
         .collection(DECISIONS_COLLECTION)
         .document(_stable_id('decision', account_generation, device_scope, evaluation_id))
     )
-    transaction = client.transaction()
-
-    @firestore.transactional
-    def read(read_transaction):
-        _validate_generation(
-            _control_ref(uid, firestore_client=client).get(transaction=read_transaction),
-            uid=uid,
-            account_generation=account_generation,
-        )
-        return ref.get(transaction=read_transaction)
-
-    snapshot = read(transaction)
+    snapshot = _read_for_generation(client, uid, account_generation, ref)
     if not snapshot.exists:
         return []
     payload = _snapshot_dict(snapshot)
@@ -443,18 +436,7 @@ def get_evaluation_projection(
         .collection(DECISIONS_COLLECTION)
         .document(_stable_id('decision', account_generation, device_scope, evaluation_id))
     )
-    transaction = client.transaction()
-
-    @firestore.transactional
-    def read(read_transaction):
-        _validate_generation(
-            _control_ref(uid, firestore_client=client).get(transaction=read_transaction),
-            uid=uid,
-            account_generation=account_generation,
-        )
-        return ref.get(transaction=read_transaction)
-
-    snapshot = read(transaction)
+    snapshot = _read_for_generation(client, uid, account_generation, ref)
     if not snapshot.exists:
         return None
     payload = _snapshot_dict(snapshot)

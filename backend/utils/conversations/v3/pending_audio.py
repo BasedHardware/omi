@@ -21,6 +21,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 from config import reliability_experiments
 from config.home import home_step_projection_enabled
+from utils.conversations.screen_content_window import aware_or_none
 from database import batch_pipeline_store, conversations_v3_live
 from utils.executors import conversation_list_executor
 from utils.sync.stage import current_stage
@@ -109,12 +110,6 @@ def arrived_at(units: Sequence[Mapping[str, Any]], stretch: tuple[float, float])
     return max([end, *queued])
 
 
-def _aware(value: Any) -> Optional[datetime]:
-    if not isinstance(value, datetime):
-        return None
-    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
-
-
 def represented(stretch: tuple[float, float], windows: Sequence[Mapping[str, Any]]) -> bool:
     """True when the owner already has a conversation for this audio: one that covers part of its time, or
     an open one whose last speech is within the conversation gap of it, which the builder will extend.
@@ -125,7 +120,7 @@ def represented(stretch: tuple[float, float], windows: Sequence[Mapping[str, Any
     for window in windows:
         if window.get('recording') or window.get('deleted') or window.get('discarded'):
             continue
-        began, finished = _aware(window.get('started_at')), _aware(window.get('finished_at'))
+        began, finished = aware_or_none(window.get('started_at')), aware_or_none(window.get('finished_at'))
         if not began or not finished:
             continue
         reach = JOIN_GAP_SECONDS if window.get('status') == 'in_progress' else 0.0

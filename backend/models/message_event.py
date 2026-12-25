@@ -57,12 +57,6 @@ class ConversationEvent(MessageEvent):
     lifecycle_phase: Optional[str] = None
     lifecycle_sequence: Optional[int] = None
 
-    def to_json(self):
-        j = self.model_dump(mode="json")
-        j["type"] = self.event_type
-        del j["event_type"]
-        return j
-
 
 class NewConversationCreated(MessageEvent):
     processing_memory_id: Optional[str] = None
@@ -71,22 +65,10 @@ class NewConversationCreated(MessageEvent):
     memory: Conversation
     messages: Optional[List[Message]] = []
 
-    def to_json(self):
-        j = self.model_dump(mode="json")
-        j["type"] = self.event_type
-        del j["event_type"]
-        return j
-
 
 class NewProcessingConversationCreated(MessageEvent):
     processing_memory_id: Optional[str] = None
     memory_id: Optional[str] = None
-
-    def to_json(self):
-        j = self.model_dump(mode="json")
-        j["type"] = self.event_type
-        del j["event_type"]
-        return j
 
 
 class ProcessingConversationStatusChanged(MessageEvent):
@@ -94,21 +76,9 @@ class ProcessingConversationStatusChanged(MessageEvent):
     processing_memory_status: Optional[str] = None
     memory_id: Optional[str] = None
 
-    def to_json(self):
-        j = self.model_dump(mode="json")
-        j["type"] = self.event_type
-        del j["event_type"]
-        return j
-
 
 class MemoryBackwardSycnedEvent(MessageEvent):
     name: Optional[str] = None
-
-    def to_json(self):
-        j = self.model_dump(mode="json")
-        j["type"] = self.event_type
-        del j["event_type"]
-        return j
 
 
 class MessageServiceStatusEvent(MessageEvent):
@@ -152,32 +122,14 @@ class ConversationSessionEvent(MessageEvent):
     lifecycle_phase: Optional[str] = None
     lifecycle_sequence: Optional[int] = None
 
-    def to_json(self):
-        j = self.model_dump(mode="json")
-        j["type"] = self.event_type
-        del j["event_type"]
-        return j
-
 
 class PingEvent(MessageEvent):
     event_type: str = "ping"
-
-    def to_json(self):
-        j = self.model_dump(mode="json")
-        j["type"] = self.event_type
-        del j["event_type"]
-        return j
 
 
 class LastConversationEvent(MessageEvent):
     event_type: str = "last_memory"
     memory_id: str
-
-    def to_json(self):
-        j = self.model_dump(mode="json")
-        j["type"] = self.event_type
-        del j["event_type"]
-        return j
 
 
 class TranslationEvent(MessageEvent):
@@ -198,24 +150,12 @@ class PhotoProcessingEvent(MessageEvent):
     temp_id: str
     photo_id: str
 
-    def to_json(self):
-        j = self.model_dump(mode="json")
-        j["type"] = self.event_type
-        del j["event_type"]
-        return j
-
 
 class PhotoDescribedEvent(MessageEvent):
     event_type: str = "photo_described"
     photo_id: str
     description: str
     discarded: bool
-
-    def to_json(self):
-        j = self.model_dump(mode="json")
-        j["type"] = self.event_type
-        del j["event_type"]
-        return j
 
 
 class SpeakerLabelSuggestionEvent(MessageEvent):
@@ -249,34 +189,16 @@ class SttCapLiveHeldEvent(MessageEvent):
     paused: bool
     reset_at: int
 
-    def to_json(self):
-        j = self.model_dump(mode="json")
-        j["type"] = self.event_type
-        del j["event_type"]
-        return j
-
 
 class FreemiumThresholdReachedEvent(MessageEvent):
     event_type: str = "freemium_threshold_reached"
     remaining_seconds: int
     action: str
 
-    def to_json(self):
-        j = self.model_dump(mode="json")
-        j["type"] = self.event_type
-        del j["event_type"]
-        return j
-
 
 class SegmentsDeletedEvent(MessageEvent):
     event_type: str = "segments_deleted"
     segment_ids: List[str]
-
-    def to_json(self):
-        j = self.model_dump(mode="json")
-        j["type"] = self.event_type
-        del j["event_type"]
-        return j
 
 
 class ProactiveMessageEvent(MessageEvent):

@@ -11,12 +11,11 @@ mismatched evidence yields no proof; the segment is simply a normal candidate.
 
 from __future__ import annotations
 
-import uuid
 from collections import Counter
 from collections.abc import Mapping
 from typing import Any
 
-from utils.sync.committed_coverage import validated_committed_runs
+from utils.sync.committed_coverage import valid_capture_root, validated_committed_runs
 
 MAX_INCOMING_SEGMENTS = 64
 MAX_RECEIPTS = 64
@@ -24,16 +23,6 @@ MAX_RECEIPTS = 64
 
 def _is_int(value: object) -> bool:
     return type(value) is int
-
-
-def _valid_capture_root(root: object) -> bool:
-    if not isinstance(root, str):
-        return False
-    try:
-        uuid.UUID(root)
-    except (ValueError, AttributeError):
-        return False
-    return True
 
 
 def incoming_receipts(envelope: Any) -> list | None:
@@ -61,7 +50,7 @@ def receipt_span(receipt: Any) -> tuple[dict, int, int, int] | None:
     """
     if not isinstance(receipt, Mapping):
         return None
-    if not _valid_capture_root(receipt.get('capture_root')):
+    if not valid_capture_root(receipt.get('capture_root')):
         return None
     epoch: Any = receipt.get('clock_epoch')
     start_frame: Any = receipt.get('source_start_frame')
