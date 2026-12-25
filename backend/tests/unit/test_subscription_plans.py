@@ -19,6 +19,7 @@ from unittest.mock import MagicMock, call
 
 import pytest
 
+from models.stripe_subscription_write import StripeSubscriptionWrite
 from models.users import PlanType
 from testing.import_isolation import load_module_fresh, stub_modules
 
@@ -339,12 +340,24 @@ async def test_reconcile_basic_subscription_without_stored_stripe_id(monkeypatch
     stored = SimpleNamespace(plan=PlanType.basic, stripe_subscription_id=None, current_period_end=None)
     recovered = MagicMock()
     recovered.model_dump.return_value = {"stripe_subscription_id": "sub_recovered"}
-    users_db = SimpleNamespace(update_user_subscription=MagicMock(), get_stripe_customer_id=lambda uid: "cus_fixture")
+    stripe_row = {"status": "active", "current_period_start": 1_700_000_000}
+    users_db = SimpleNamespace(
+        update_user_subscription=MagicMock(return_value='applied'), get_stripe_customer_id=lambda uid: "cus_fixture"
+    )
     monkeypatch.setattr(sub, "users_db", users_db)
-    monkeypatch.setattr(sub, "_find_active_paid_subscription_for_customer", lambda uid, customer_id: recovered)
+    monkeypatch.setattr(sub, "_listed_paid_subscription", lambda uid, customer_id: (recovered, stripe_row))
 
     assert await sub.reconcile_basic_plan_with_stripe("u1", stored) is recovered
-    users_db.update_user_subscription.assert_called_once_with("u1", {"stripe_subscription_id": "sub_recovered"})
+    stripe_write = StripeSubscriptionWrite(stored, None, 'cus_fixture')
+    users_db.update_user_subscription.assert_called_once_with(
+        "u1",
+        {
+            "stripe_subscription_id": "sub_recovered",
+            "_first_week_payment_status": "active",
+            "_first_week_paid_since": 1_700_000_000,
+        },
+        stripe_write=stripe_write,
+    )
 
 
 def test_unlimited_transcription_plan_skips_monthly_usage_scan(monkeypatch, subscription_module):

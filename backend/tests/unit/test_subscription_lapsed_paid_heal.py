@@ -27,22 +27,31 @@ def _stored(plan: PlanType, period_end: int | None) -> Subscription:
     )
 
 
+# Read by the first-week rule and dropped before storage. These fixtures carry no period start.
+ACTIVE_FACTS = {'_first_week_payment_status': 'active', '_first_week_paid_since': None}
+
+
+def _store(writes):
+    def write(uid, data, *, stripe_write):
+        writes.append((uid, data, stripe_write.customer) if stripe_write.customer else (uid, data))
+        return 'applied'
+
+    return write
+
+
 def _heal(monkeypatch, stored: Subscription, stripe_active: Subscription | None, elsewhere=None):
     writes = []
     lookups = []
     monkeypatch.setattr(subscription_utils.stripe_uid_heal, 'claim', lambda uid: True)
     monkeypatch.setattr(subscription_utils, '_find_active_paid_subscription_by_uid', lambda uid: elsewhere)
-    monkeypatch.setattr(subscription_utils.users_db, 'set_stripe_customer_id', lambda uid, cus: writes.append(cus))
     monkeypatch.setattr(subscription_utils.users_db, 'get_stripe_customer_id', lambda uid: 'cus_fixture')
     monkeypatch.setattr(
         subscription_utils,
-        '_find_active_paid_subscription_for_customer',
-        lambda uid, customer_id: lookups.append(uid) or stripe_active,
+        '_listed_paid_subscription',
+        lambda uid, customer_id: lookups.append(uid) or (stripe_active and (stripe_active, {'status': 'active'})),
     )
-    monkeypatch.setattr(
-        subscription_utils.users_db, 'update_user_subscription', lambda uid, data: writes.append((uid, data))
-    )
-    monkeypatch.setattr(subscription_utils.stripe.Subscription, 'retrieve', lambda sub_id: None)
+    monkeypatch.setattr(subscription_utils.users_db, 'update_user_subscription', _store(writes))
+    monkeypatch.setattr(subscription_utils.stripe.Subscription, 'retrieve', lambda sub_id, expand=None: None)
     result = asyncio.run(subscription_utils.reconcile_basic_plan_with_stripe('uid-1', stored))
     return result, writes, lookups
 
@@ -52,7 +61,7 @@ def test_lapsed_paid_period_heals_from_the_active_stripe_subscription(monkeypatc
     result, writes, _ = _heal(monkeypatch, _stored(PlanType.unlimited, NOW - 86400), renewed)
 
     assert result is renewed
-    assert writes == [('uid-1', renewed.model_dump())]
+    assert writes == [('uid-1', {**renewed.model_dump(), **ACTIVE_FACTS})]
 
 
 def test_current_paid_period_never_calls_stripe(monkeypatch):
@@ -74,7 +83,6 @@ def test_lapsed_paid_with_nothing_active_in_stripe_is_left_alone(monkeypatch):
 def test_lapsed_paid_heals_from_stripe_subscription_id_directly(monkeypatch):
     stored = _stored(PlanType.unlimited, NOW - 86400)
     writes = []
-    saved_customer = []
 
     class FakeStripeSub:
         def to_dict(self):
@@ -86,20 +94,13 @@ def test_lapsed_paid_heals_from_stripe_subscription_id_directly(monkeypatch):
                 'customer': 'cus_neo_vip',
             }
 
-    monkeypatch.setattr(subscription_utils.stripe.Subscription, 'retrieve', lambda sub_id: FakeStripeSub())
-    monkeypatch.setattr(
-        subscription_utils.users_db, 'update_user_subscription', lambda uid, data: writes.append((uid, data))
-    )
-    monkeypatch.setattr(
-        subscription_utils.users_db,
-        'set_stripe_customer_id',
-        lambda uid, cus: saved_customer.append((uid, cus)),
-    )
+    monkeypatch.setattr(subscription_utils.stripe.Subscription, 'retrieve', lambda sub_id, expand=None: FakeStripeSub())
+    monkeypatch.setattr(subscription_utils.users_db, 'update_user_subscription', _store(writes))
     # Ensure fallback customer listing is never needed
     monkeypatch.setattr(subscription_utils.users_db, 'get_stripe_customer_id', lambda uid: 'cus_fixture')
     monkeypatch.setattr(
         subscription_utils,
-        '_find_active_paid_subscription_for_customer',
+        '_listed_paid_subscription',
         lambda uid, customer_id: None,
     )
 
@@ -107,8 +108,7 @@ def test_lapsed_paid_heals_from_stripe_subscription_id_directly(monkeypatch):
     assert result.current_period_end == NOW + 30 * 86400
     assert result.plan == PlanType.unlimited
     assert result.status == SubscriptionStatus.active
-    assert len(writes) == 1
-    assert saved_customer == [('uid-neo', 'cus_neo_vip')]
+    assert [(uid, customer) for uid, _, customer in writes] == [('uid-neo', 'cus_neo_vip')]
 
 
 def test_lapsed_paid_stripe_retrieve_fails_falls_back_to_customer_search(monkeypatch):
@@ -117,24 +117,22 @@ def test_lapsed_paid_stripe_retrieve_fails_falls_back_to_customer_search(monkeyp
     writes = []
     lookups = []
 
-    def mock_retrieve(sub_id):
+    def mock_retrieve(sub_id, expand=None):
         raise RuntimeError("Stripe API down")
 
     monkeypatch.setattr(subscription_utils.stripe.Subscription, 'retrieve', mock_retrieve)
     monkeypatch.setattr(subscription_utils.users_db, 'get_stripe_customer_id', lambda uid: 'cus_fixture')
     monkeypatch.setattr(
         subscription_utils,
-        '_find_active_paid_subscription_for_customer',
-        lambda uid, customer_id: lookups.append(uid) or renewed,
+        '_listed_paid_subscription',
+        lambda uid, customer_id: lookups.append(uid) or (renewed, {'status': 'active'}),
     )
-    monkeypatch.setattr(
-        subscription_utils.users_db, 'update_user_subscription', lambda uid, data: writes.append((uid, data))
-    )
+    monkeypatch.setattr(subscription_utils.users_db, 'update_user_subscription', _store(writes))
 
     result = asyncio.run(subscription_utils.reconcile_basic_plan_with_stripe('uid-fallback', stored))
     assert result is renewed
     assert lookups == ['uid-fallback']
-    assert writes == [('uid-fallback', renewed.model_dump())]
+    assert writes == [('uid-fallback', {**renewed.model_dump(), **ACTIVE_FACTS})]
 
 
 def test_lapsed_paid_canceled_in_stripe_falls_back_to_customer_search(monkeypatch):
@@ -151,16 +149,16 @@ def test_lapsed_paid_canceled_in_stripe_falls_back_to_customer_search(monkeypatc
                 'customer': 'cus_neo_canceled',
             }
 
-    monkeypatch.setattr(subscription_utils.stripe.Subscription, 'retrieve', lambda sub_id: FakeCanceledSub())
+    monkeypatch.setattr(
+        subscription_utils.stripe.Subscription, 'retrieve', lambda sub_id, expand=None: FakeCanceledSub()
+    )
     monkeypatch.setattr(subscription_utils.users_db, 'get_stripe_customer_id', lambda uid: 'cus_fixture')
     monkeypatch.setattr(
         subscription_utils,
-        '_find_active_paid_subscription_for_customer',
+        '_listed_paid_subscription',
         lambda uid, customer_id: lookups.append(uid) or None,
     )
-    monkeypatch.setattr(
-        subscription_utils.users_db, 'update_user_subscription', lambda uid, data: writes.append((uid, data))
-    )
+    monkeypatch.setattr(subscription_utils.users_db, 'update_user_subscription', _store(writes))
 
     result = asyncio.run(subscription_utils.reconcile_basic_plan_with_stripe('uid-canceled', stored))
     assert result is stored
@@ -199,7 +197,7 @@ def test_owner_paying_on_a_second_customer_heals_and_adopts_that_customer(monkey
     result, writes, lookups = _heal(monkeypatch, stored, None, elsewhere)
 
     assert result is elsewhere[0]
-    assert writes == ['cus_second', ('uid-1', elsewhere[0].model_dump())]
+    assert writes == [('uid-1', elsewhere[0].model_dump(), 'cus_second')]
     assert lookups == ['uid-1']
 
 
@@ -209,6 +207,9 @@ def test_uid_search_projects_the_paid_subscription_and_its_customer(monkeypatch,
         subscription_utils.stripe_uid_heal,
         'search_active',
         lambda uid: [_live('sub_other_owner', uid='someone-else'), _live(status=status)],
+    )
+    monkeypatch.setattr(
+        subscription_utils.stripe.Subscription, 'retrieve', lambda sub_id, expand=None: _live(sub_id, status=status)
     )
     subscription, customer = subscription_utils._find_active_paid_subscription_by_uid('uid-1')
     assert (subscription.stripe_subscription_id, customer) == ('sub_elsewhere', 'cus_second')
@@ -239,8 +240,8 @@ def test_heal_claims_before_searching_and_a_failed_search_changes_nothing(monkey
     stored = Subscription(plan=PlanType.basic, stripe_subscription_id='sub_old_canceled')
     searches = []
     monkeypatch.setattr(subscription_utils.users_db, 'get_stripe_customer_id', lambda uid: 'cus_fixture')
-    monkeypatch.setattr(subscription_utils, '_find_active_paid_subscription_for_customer', lambda uid, cus: None)
-    monkeypatch.setattr(subscription_utils.stripe.Subscription, 'retrieve', lambda sub_id: None)
+    monkeypatch.setattr(subscription_utils, '_listed_paid_subscription', lambda uid, cus: None)
+    monkeypatch.setattr(subscription_utils.stripe.Subscription, 'retrieve', lambda sub_id, expand=None: None)
     monkeypatch.setattr(subscription_utils.stripe_uid_heal, 'claim', lambda uid: False)
     monkeypatch.setattr(subscription_utils.stripe_uid_heal, 'search_active', lambda uid: searches.append(uid) or [])
     assert asyncio.run(subscription_utils.reconcile_basic_plan_with_stripe('uid-1', stored)) is stored

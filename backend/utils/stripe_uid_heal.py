@@ -9,7 +9,7 @@ BILLING_UID_SUBSCRIPTION_HEAL=false turns the fallback off.
 """
 
 import logging
-from typing import Any, Iterator
+from typing import Any, Iterator, Mapping
 
 import stripe
 
@@ -41,15 +41,18 @@ def stripe_binding_guard(uid: str) -> bool:
         return False
 
 
-def claim(uid: str) -> bool:
-    """True when this owner may be searched now. A Redis error skips the search (fail closed)."""
+def claim(uid: str, session: str | None = None, *, seconds: int = INTERVAL_SECONDS, renew: bool = False) -> bool:
+    """True when this owner (or this one checkout of theirs) may be looked up now.
+
+    ``renew`` extends a claim already held. A Redis error skips the lookup (fail closed)."""
     if not default_on(GUARD):
         return False
     try:
         # Inside read_billing_db's bounded scope this is the 1s-bounded client, so a stalled Redis reaches
         # the skip below instead of holding a worker.
         client = redis_db.request_deadline_redis_client()
-        return bool(client.set(f'billing:uid_heal:{uid}', '1', nx=True, ex=INTERVAL_SECONDS))
+        key = f'billing:uid_heal:{uid}:{session}' if session else f'billing:uid_heal:{uid}'
+        return bool(client.set(key, '1', nx=not renew, ex=seconds))
     except Exception as e:
         logger.warning('Stripe uid heal skipped: %s', type(e).__name__)
         record_fallback(
@@ -66,6 +69,38 @@ def claim(uid: str) -> bool:
 LIVE_STATUSES = ('active', 'trialing')
 # Creator purchases share metadata.uid and can fill an entire search page.
 SEARCH_LIMIT = 100
+# Read with a subscription that may be stored, for returned().
+INVOICE = ['latest_invoice.charge']
+
+
+def returned(invoice: Any) -> bool:
+    """The payment went back to the buyer, or their bank is taking it back."""
+    if not isinstance(invoice, Mapping):
+        return False
+    charge = invoice.get('charge') or {}
+    paid = invoice.get('amount_paid') or 0
+    back = max(charge.get('amount_refunded') or 0, invoice.get('post_payment_credit_notes_amount') or 0)
+    return charge.get('disputed') is True or 0 < paid <= back
+
+
+def take_returned(row: dict[str, Any]) -> bool:
+    """``returned`` for a subscription row, whose other readers expect the plain invoice ID that is left in it."""
+    invoice = row.get('latest_invoice')
+    if isinstance(invoice, Mapping):
+        row['latest_invoice'] = invoice.get('id')
+    return returned(invoice)
+
+
+def owned(session: Any, uid: str, customer: str | None) -> bool:
+    """This Checkout session was started by this person, for a plan."""
+    meta = session.get('metadata') or {}
+    return (
+        session.get('mode') == 'subscription'
+        and session.get('client_reference_id') == uid
+        and meta.get('uid') == uid
+        and not meta.get('app_id')
+        and (not customer or session.get('customer') == customer)
+    )
 
 
 def query(uid: str) -> str:
@@ -95,14 +130,14 @@ def search_active(uid: str, *, all_pages: bool = False) -> list[Any]:
         params['page'] = token
 
 
-def verified_candidates(uid: str, old_id: str | None = None) -> Iterator[Any]:
+def verified_candidates(uid: str, old_id: str | None = None, **read: Any) -> Iterator[Any]:
     """Search may return canceled or transferred subscriptions. Verify again by ID."""
     for hit in search_active(uid, all_pages=True):
         sid = hit.get('id')
         if not sid or sid == old_id or not hit.get('customer') or (hit.get('metadata') or {}).get('uid') != uid:
             continue
         try:
-            live = stripe_read(stripe.Subscription.retrieve, 'subscriptions', 'retrieve', sid)
+            live = stripe_read(stripe.Subscription.retrieve, 'subscriptions', 'retrieve', sid, **read)
         except stripe.InvalidRequestError as exc:
             if exc.code == 'resource_missing':
                 continue

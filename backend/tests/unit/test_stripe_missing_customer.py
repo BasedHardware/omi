@@ -72,7 +72,7 @@ def missing_customer(monkeypatch, store):
     reads = []
     claimed = {}
 
-    def retrieve(sid):
+    def retrieve(sid, expand=None):
         reads.append(sid)
         assert sid in (OLD, CURRENT)
         return stripe.Subscription.construct_from(old if sid == OLD else new, 'fixture')
@@ -180,7 +180,7 @@ def test_live_id_requires_ownership_and_atomic_recheck(missing_customer, store, 
         case.old['id'] = 'sub-other'
     else:
 
-        def retrieve(sid):
+        def retrieve(sid, expand=None):
             store.rows[USER]['stripe_customer_id'] = 'cus-winner'
             store.rows[USER]['subscription']['stripe_subscription_id'] = 'sub-winner'
             return stripe.Subscription.construct_from(case.old, 'fixture')

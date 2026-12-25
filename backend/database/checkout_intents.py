@@ -1,4 +1,5 @@
-"""Provisional Stripe identity. The webhook alone links the billing customer for trial eligibility."""
+"""Provisional Stripe identity. Only a completed purchase links the billing customer: its webhook, or the
+app-open repair that reads the same completed session (utils/checkout_repair.py)."""
 
 from typing import Any
 from uuid import uuid4
@@ -9,12 +10,35 @@ from config.refactor_modes import cohort_bucket, uid_digest
 
 from database._client import get_data_plane_firestore_client, run_transactional
 from database.conversation_effect_fence import ConversationEffectFenced, require_active_account
+from models.stripe_subscription_write import open_checkouts
 
 CHECKOUT_INTENT_FIELD = 'stripe_checkout_intent'
+OPEN_CHECKOUTS_FIELD = 'stripe_open_checkouts'
+MAX_OPEN_CHECKOUTS = 5
 
 
 class AccountChanged(Exception):
     pass
+
+
+def remember(uid: str, session: str, *, settled: str | None = None, firestore_client: Any = None) -> str | None:
+    """List a first checkout so app open can find its purchase. ``settled`` leaves the list in the same write.
+
+    A full list is left as it is and its oldest session returned: the caller settles that one at Stripe first."""
+    client = firestore_client or get_data_plane_firestore_client()
+    ref = client.collection('users').document(uid)
+
+    @firestore.transactional
+    def save(transaction: Any) -> str | None:
+        require_active_account(transaction, client, uid)
+        snap = ref.get(field_paths=[CHECKOUT_INTENT_FIELD, OPEN_CHECKOUTS_FIELD], transaction=transaction)
+        kept = [known for known in open_checkouts(snap.to_dict() or {}) if known not in (session, settled)]
+        if len(kept) >= MAX_OPEN_CHECKOUTS:
+            return kept[0]
+        transaction.update(ref, {OPEN_CHECKOUTS_FIELD: [*kept, session]})
+        return None
+
+    return run_transactional(client, save, transient=True)
 
 
 def rollout(uid: str) -> str:

@@ -80,6 +80,15 @@ _MOBILE_LATE_FIELDS = [
     'allowance_billed_seconds',
 ]
 
+_CHECKOUTS = ['stripe_checkout_intent', 'stripe_open_checkouts']
+_REPAIR_BASE = ['subscription', 'stripe_renewal_state', 'stripe_customer_id']
+_FIRST_WEEK = ['paid_since', 'first_week_trialing', 'first_week_pending_paid_start']
+_CHECKOUT_REPAIR_MASKS = (
+    [*_REPAIR_BASE, *_CHECKOUTS],
+    [*_REPAIR_BASE, *_FIRST_WEEK],
+    [*_REPAIR_BASE, *_CHECKOUTS, *_FIRST_WEEK],
+)
+
 _SUPPORTED_OPERATIONS = (
     'document get/create, transaction-bound document get, transaction create/set/update/delete, bounded equality id queries, '
     'app-review config merge writes, projected client folder-membership BatchGet, '
@@ -171,6 +180,9 @@ class StrictFirestoreDocument:
                 ['stripe_checkout_state'],
                 ['stripe_checkout_intent', 'stripe_customer_id'],
                 ['subscription', 'stripe_checkout_state'],
+                ['stripe_customer_id'],
+                _CHECKOUTS,
+                *_CHECKOUT_REPAIR_MASKS,
                 ['subscription', 'paid_since', 'first_week_trialing', 'first_week_pending_paid_start'],
                 [
                     'subscription',
