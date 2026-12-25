@@ -101,6 +101,7 @@ from models.conversation import (
     project_shared_conversation,
 )
 from utils.sync.bridge_pending import hidden_from_default_detail
+from utils.client_device import resolve_client_device_from_request
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.processing_retry import ProcessingNotCompleted
@@ -1477,6 +1478,18 @@ def _pending_audio_served(uid: str, request: Optional[Request]) -> bool:
     )
 
 
+def _reads_truncation(request: Optional[Request]) -> bool:
+    """Whether this client tells an interrupted page from an empty account."""
+    return request is None or resolve_client_device_from_request(request).platform in {'ios', 'android'}
+
+
+def _list_unavailable() -> HTTPException:
+    # Released Windows apps send a 503 up to six times and wait this long between sends.
+    return HTTPException(
+        status_code=503, detail='Conversation list temporarily unavailable', headers={'Retry-After': '10'}
+    )
+
+
 def _within_list_page_deadline(fn, deadline, *, executor):
     if time.monotonic() >= deadline:
         raise ListReadBudgetExhausted('deadline')
@@ -1686,7 +1699,7 @@ def get_conversations(
 
     def unavailable():
         record_unavailable()
-        return HTTPException(status_code=503, detail='Conversation list temporarily unavailable')
+        return _list_unavailable()
 
     run_read = trace.worker(read_page, 'read') if trace is not None else read_page
 
@@ -1824,6 +1837,10 @@ def get_conversations(
         (budget.truncated and (limit > 50 or (budget.used_deadline_queries and not compact_marker_prefix)))
         or (limit > 50 and len(conversations) < limit and page_result.get('has_more'))
     ):
+        raise unavailable()
+    # Only the phone reads the truncation header. To every other client an interrupted read with
+    # no rows is "you have no conversations", so it gets the failure it already knows how to show.
+    if budget is not None and budget.truncated and not conversations and not _reads_truncation(request):
         raise unavailable()
 
     if default_home and not offset and cursor is None and not budget.truncated and _pending_audio_served(uid, request):
