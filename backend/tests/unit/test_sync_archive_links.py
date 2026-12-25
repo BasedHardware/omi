@@ -443,3 +443,72 @@ def test_incomplete_is_sticky_and_unknown_stays_counted(store):
     follow.patch(blob, 'owner', {'source'}, True)
     assert blob.metadata[links.UNCERTAIN] == links.INCOMPLETE
     assert links.final_ids(blob.metadata) == {'source'}
+
+
+@pytest.mark.parametrize('ids', [[], ['source']])
+def test_full_coverage_without_ledger(store, ids):
+    from database.batch_pipeline_store import FirestoreStore
+
+    ref = waiting(store)
+    FirestoreStore('batch_pipeline_prod', firestore_client=store).run(
+        lambda tx: links.covered(tx, 'owner', 'bundle', ids)
+    )
+    b, blob = bucket()
+    follow.deliver(store, b, snapshot(ref))
+    assert blob.metadata[links.UNCERTAIN] == links.INCOMPLETE
+    assert blob.metadata.get(links.FINAL) != '[]'
+    assert links.final_ids(blob.metadata) == set(ids)
+    assert any(r.get('state') == ('missed' if ids else 'covered') for r in store.rows.values())
+
+
+def test_unresolved_registration_grace(store):
+    ref = waiting(store, state='unresolved', registered=follow.time.time(), ids=['source'])
+    b, blob = bucket()
+    blob.exists.return_value = False
+    with pytest.raises(NotFound):
+        follow.deliver(store, b, snapshot(ref))
+    assert ref.path in store.rows
+
+
+@pytest.mark.parametrize('version,expected', [(None, links.LEGACY), (1, 'true')])
+def test_cached_multipart_marker(store, version, expected):
+    ref = waiting(store)
+    store.rows[(*USER, 'sync_content_ledger', 'bundle')] = {
+        'status': 'completed',
+        'result': {**VALID, 'updated_memories': ['source'], 'total_segments': 2, 'archive_evidence_version': version},
+    }
+    b, blob = bucket()
+    snap = snapshot(ref)
+    snap.reference = Mock()
+    follow.deliver(store, b, snap)
+    store.transaction().update(ref, snap.reference.update.call_args.args[0])
+    follow.deliver(store, b, snapshot(ref))
+    follow.patch(blob, 'owner', {'source'}, True)
+    assert blob.metadata[links.UNCERTAIN] == expected
+    follow.patch(blob, 'owner', {'source'}, True, incomplete=True)
+    follow.patch(blob, 'owner', {'source'}, True, legacy=True)
+    assert blob.metadata[links.UNCERTAIN] == links.INCOMPLETE
+
+
+@pytest.mark.parametrize('repair', [True, False])
+def test_old_admission_checks_server_intake(store, repair):
+    ref = waiting(store)
+    store.rows[(*USER, 'sync_content_ledger', 'bundle')] = {
+        'status': 'completed',
+        'dispatch_protocol': 'batch_v1',
+        'job_id': 'job',
+        'result': EMPTY if repair else {**VALID, 'new_memories': ['source']},
+    }
+    store.rows[('batch_pipeline_prod_intakes', 'job')] = {
+        'owner_id': 'owner',
+        'content_id': 'bundle',
+        **({'wal_overlap_repair': {'cuts': {'0': []}}} if repair else {'coalesce_target': 'joined'}),
+    }
+    b, blob = bucket()
+    snap = snapshot(ref)
+    snap.reference = Mock()
+    follow.deliver(store, b, snap)
+    store.transaction().update(ref, snap.reference.update.call_args.args[0])
+    follow.deliver(store, b, snapshot(ref))
+    assert blob.metadata.get(links.FINAL) != '[]'
+    assert blob.metadata[links.UNCERTAIN] == (links.INCOMPLETE if repair else links.LEGACY)

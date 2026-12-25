@@ -44,6 +44,7 @@ from config.policy.kill_switches import cloud_admission_enabled
 from config.request_clock import context_fields
 from config.stt_cap_dispatch import offline_enforcement_enabled
 from config.stt_provider_policy import normalized_stt_language, PARAKEET_SUPPORTED_LANGUAGES_BY_MODEL
+from database import archive_links
 from database import batch_pipeline_allowance_hold as allowance_hold
 from database.batch_engine_pin import EnginePin, requires_python_byok
 from database import record_wal_duplicate as wal_duplicate
@@ -1580,9 +1581,15 @@ async def accept_upload(
             items.append(await stage_unit(unit, item, len(items)))
             phase = 'decode'
         if not items and overlap is not None and overlap.cuts:
-            await run_blocking(db_executor, store.run, overlap.commit)
+
+            def acknowledge(tx):
+                overlap.commit(tx)
+                archive_links.covered(tx, uid, content_id, overlap.covering_ids)
+
+            await run_blocking(db_executor, store.run, acknowledge)
             return covered_response()
         if not items and serving_for('CAPTURE_COVERAGE_MODE', uid):
+            await run_blocking(db_executor, store.run, lambda tx: archive_links.covered(tx, uid, content_id, ()))
             return covered_response()
         binding = ProjectionBinding(
             owner_id=uid,
@@ -1640,9 +1647,23 @@ async def accept_upload(
             language=language,
         )
         wal_overlap_repair = (
-            {'cuts': overlap.cuts, 'ceiling': max_unit_seconds, 'per_file': per_file}
+            {
+                'cuts': overlap.cuts,
+                'ceiling': max_unit_seconds,
+                'per_file': per_file,
+                'conversation_ids': overlap.covering_ids,
+            }
             if overlap is not None and overlap.cuts
             else None
+        )
+
+        cut = any(item.live_receipt_overlap_samples for item in items) or (
+            bool((intake_context or {}).get('capture_evidence_claims')) and serving_for('CAPTURE_COVERAGE_MODE', uid)
+        )
+        cut_ids = (
+            sorted({item.conversation_id for item in live_receipt_proof.dependencies.values() if item.conversation_id})
+            if live_receipt_proof
+            else []
         )
 
         async def admit_prepared():
@@ -1670,6 +1691,7 @@ async def accept_upload(
                     **_end_checkpoint_metadata(intake_context),
                     'repair_lineage': lineage_record(intake_context),
                     'repair_languages': repair_languages,
+                    **({'archive_cut': True, 'archive_cut_ids': cut_ids} if cut else {}),
                     **({'wal_overlap_repair': wal_overlap_repair} if wal_overlap_repair is not None else {}),
                     **context_fields(intake_context),
                     # Funded period the owner's choice was made in (cap-hold re-entry); projection

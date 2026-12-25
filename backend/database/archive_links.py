@@ -11,11 +11,12 @@ from google.api_core.retry import Retry
 from config.policy import kill_switch
 from database._client import db
 from database.sync_content_documents import LEDGER_RETENTION_DAYS
-from utils.sync.stage import collection_name
+from utils.sync.stage import collection_name, current_stage
 
 FINAL = 'final_conversation_ids'
 UNCERTAIN = 'final_conversation_ids_uncertain'
 INCOMPLETE = 'incomplete'
+LEGACY = 'legacy'
 _REGISTER_RETRY = Retry(initial=0.1, maximum=1, timeout=5)
 
 
@@ -93,16 +94,78 @@ def evidence(result, *, partial=False):
     if (
         not partial
         and not result.get('reason_code')
+        and not result.get('speech_detected_no_text')
         and (
             result.get('outcome') == 'expected_silence'
             or (
                 result.get('total_segments', 0) > 0
-                and result.get('no_recoverable_speech_segments') == result['total_segments']
+                and result.get('no_recoverable_speech_segments', 0) + result.get('silent_segments', 0)
+                == result['total_segments']
             )
         )
     ):
         return 'empty'
     return 'unknown'
+
+
+def legacy(result, *, joined=False):
+    # Member receipts replace total_segments with their original unit count.
+    # A single original unit can still represent a joined multipart result.
+    return bool(
+        destinations(result)
+        and (joined or result.get('total_segments', 0) > 1)
+        and result.get('archive_evidence_version') != 1
+    )
+
+
+def cut_fields(intake):
+    repair = intake.get('wal_overlap_repair') or {}
+    ids = set(repair.get('conversation_ids') or ()) | set(intake.get('archive_cut_ids') or ())
+    return {'archive_cut': bool(repair or ids or intake.get('archive_cut')), 'archive_cut_ids': sorted(ids)}
+
+
+def ledger_cut(client, uid, content, ledger, transaction=None):
+    if 'archive_cut' in ledger or ledger.get('dispatch_protocol') != 'batch_v1' or not ledger.get('job_id'):
+        return cut_fields(ledger)
+    # Older admissions kept the repair only on the server's intake.
+    ref = client.collection(f'batch_pipeline_{current_stage()}_intakes').document(ledger['job_id'])
+    intake = (
+        ref.get(
+            transaction=transaction,
+            field_paths=[
+                'owner_id',
+                'content_id',
+                'wal_overlap_repair',
+                'archive_cut',
+                'archive_cut_ids',
+                'coalesce_target',
+            ],
+        ).to_dict()
+        or {}
+    )
+    if intake.get('owner_id') != uid or intake.get('content_id') != content:
+        return cut_fields({'archive_cut': True})
+    return {**cut_fields(intake), "joined": bool(intake.get("coalesce_target"))}
+
+
+def covered(tx, uid, content, ids):
+    """A server coverage acknowledgement has no projection or ledger."""
+    if not enabled() or not hasattr(tx, 'client'):
+        return
+    ref = pending(tx.client, uid, content)
+    row = ref.get(transaction=tx.transaction).to_dict()
+    if row:
+        tx.transaction.update(
+            ref,
+            {
+                **transition(row, 'ready'),
+                'ids': sorted(set(row.get('ids', ())).union(ids)),
+                'suppressed': True,
+                'covered': True,
+                'offset': 0,
+                'due': time.time(),
+            },
+        )
 
 
 def prepare(client, transaction, binding, ledger):
@@ -111,25 +174,28 @@ def prepare(client, transaction, binding, ledger):
     members = (ledger.get('coalescing') or {}).get('members') or []
     contents = {binding.content_id, *(member['content_id'] for member in members)}
     rows = []
+    cut = None
     for content in contents:
         ref = pending(client, binding.owner_id, content)
         row = ref.get(transaction=transaction).to_dict()
         if row:
-            rows.append((ref, bool(members), row))
+            if cut is None:
+                cut = ledger_cut(client, binding.owner_id, binding.content_id, ledger, transaction)
+            rows.append((ref, bool(members), {**row, **cut}))
     return rows
 
 
 def publish(transaction, rows, result, previous=None, *, partial=False, completed_at=None):
     for ref, joined, prior in rows:
-        ids = destinations(result)
-        proof = evidence(result, partial=partial)
+        ids = sorted(set(destinations(result) + prior.get('archive_cut_ids', [])))
+        proof = INCOMPLETE if prior.get('archive_cut') or suppressed(result) else evidence(result, partial=partial)
         fields = {'due': time.time(), 'state': 'ready', 'partial': partial, 'offset': 0, 'empty': proof == 'empty'}
-        if not partial and proof == 'unknown' and not ids and not suppressed(result):
+        if not partial and proof == 'unknown' and not ids:
             fields['state'] = 'waiting'
         fields.update(transition(prior, fields['state']))
         if completed_at is not None and not partial:
             fields['expiry'] = fields[fields['state'] + '_expiry'] = completed_at + LEDGER_RETENTION_DAYS * 86400
-        if suppressed(result):
+        if proof == INCOMPLETE:
             fields['suppressed'] = True
             ids = sorted(set(ids + destinations(previous or {})))
         if ids:

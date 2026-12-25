@@ -1191,6 +1191,8 @@ class ProjectionStore:
                     else 'expected_silence'
                 ),
             }
+            if len(receipts) > 1 or session.ledger.get('coalescing'):
+                result['archive_evidence_version'] = 1
             if erased_count:
                 result['erased_segments'] = erased_count
             privacy_deleted = sum(r.get('privacy_reason') == 'conversation_deleted' for r in receipts)
@@ -1198,6 +1200,8 @@ class ProjectionStore:
                 result['privacy_deleted_segments'] = privacy_deleted
             if terminal_empty_count:
                 result['no_recoverable_speech_segments'] = terminal_empty_count
+                if terminal_empty_count < silent_count == len(binding.segment_ids):
+                    result['silent_segments'] = silent_count - terminal_empty_count
             if speech_detected_no_text and not source_deleted:
                 result['speech_detected_no_text'] = True
             if superseded_count:
@@ -1216,12 +1220,24 @@ class ProjectionStore:
                 old = session.ledger.get('result')
                 if not isinstance(old, dict) or not is_valid_completed_sync_content_result(old):
                     raise ProjectionBlocked('invalid existing ledger completion')
+                fresh = {
+                    key: result[key]
+                    for key in (
+                        'erased_segments',
+                        'privacy_deleted_segments',
+                        'superseded_segments',
+                        'deleted_output_segments',
+                        'silent_segments',
+                        'speech_detected_no_text',
+                    )
+                    if key in result
+                }
                 if source_deleted:
                     suppressed = {**old, 'new_memories': [], 'updated_memories': [], 'reason_code': 'source_deleted'}
+                    archive_links.publish(transaction, archive_rows, {**suppressed, **fresh}, old)
                     if suppressed != old:
                         # Repair an older completion's output only. Its usage
                         # and original part receipts remain unchanged.
-                        archive_links.publish(transaction, archive_rows, suppressed, old)
                         transaction.update(session.ledger_ref, {'result': suppressed})
                         for sibling in live_siblings:
                             transaction.update(self.ref('jobs', sibling), {'client_result': suppressed})
@@ -1240,7 +1256,7 @@ class ProjectionStore:
                         'updated_memories': updated,
                         'deleted_output_segments': deleted_output_count,
                     }
-                archive_links.publish(transaction, archive_rows, old, session.ledger.get('result'))
+                archive_links.publish(transaction, archive_rows, {**old, **fresh}, session.ledger.get('result'))
                 coalescing_completion.write(transaction, members, old, now)
                 return old, False, 0
             # Part-level attribution need not sum to the worker's speech union

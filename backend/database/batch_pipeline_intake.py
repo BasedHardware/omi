@@ -3,6 +3,7 @@
 from database import batch_privacy_cert, record_pause_custody as custody
 from database import batch_pipeline_upload_metrics as upload_metrics
 from config.request_clock import context_fields
+from database.archive_links import cut_fields
 from config import batch_pipeline_ambient as ambient
 
 from collections import Counter
@@ -510,6 +511,7 @@ def admit(
             content_key,
             {
                 **coalescing_completion.manifest(coalescing_group),
+                **cut_fields(intake or {}),
                 **context_fields(intake),
                 **({'end_checkpoint': intake['end_checkpoint']} if intake and intake.get('end_checkpoint') else {}),
                 'status': 'processing',

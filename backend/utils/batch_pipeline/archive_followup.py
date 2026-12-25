@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 _next_counts = 0.0
 
 
-def patch(blob, uid, ids, uncertain, *, completed_empty=False, incomplete=False):
+def patch(blob, uid, ids, uncertain, *, completed_empty=False, incomplete=False, legacy=False):
     if not blob.name.startswith((f'raw-mobile-batch/{uid}/', f'raw-sync/{uid}/')) or any(
         part in ('', '.', '..') for part in blob.name.split('/')
     ):
@@ -35,7 +35,13 @@ def patch(blob, uid, ids, uncertain, *, completed_empty=False, incomplete=False)
         metadata[links.FINAL] = json.dumps(combined, separators=(',', ':'))
     if incomplete:
         metadata[links.UNCERTAIN] = links.INCOMPLETE
-    elif metadata.get(links.UNCERTAIN) != links.INCOMPLETE and combined and (uncertain or bool(previous - set(ids))):
+    elif legacy and metadata.get(links.UNCERTAIN) != links.INCOMPLETE:
+        metadata[links.UNCERTAIN] = links.LEGACY
+    elif (
+        metadata.get(links.UNCERTAIN) not in (links.INCOMPLETE, links.LEGACY)
+        and combined
+        and (uncertain or bool(previous - set(ids)))
+    ):
         metadata[links.UNCERTAIN] = 'true'
     if metadata != blob.metadata:
         blob.metadata = metadata
@@ -67,20 +73,21 @@ def settle(client, snapshot, blob, applied, edges, suppressed, uncertain, partia
             debt = links.collection(client).document(links.key('missed', uid, blob.name, str(blob.generation)))
             previous = debt.get(transaction=tx).to_dict() or {}
             since = previous.get('since', now)
+            cause = 'covered' if row.get('covered') and not applied else 'missed'
             tx.set(
                 debt,
                 {
-                    **previous,
+                    **{k: v for k, v in previous.items() if not k.endswith(('_since', '_expiry'))},
                     'owner': uid,
                     'path': blob.name,
                     'generation': int(blob.generation),
-                    'state': 'missed',
+                    'state': cause,
                     'deleted': sorted(deleted.union(previous.get('deleted', []))),
                     'since': since,
-                    'missed_since': since,
+                    cause + '_since': since,
                     'due': now + 86400,
                     'uncertain': bool(suppressed or uncertain or previous.get('uncertain')),
-                    **({'expiry': row['expiry'], 'missed_expiry': row['expiry']} if row.get('expiry') else {}),
+                    **({'expiry': row['expiry'], cause + '_expiry': row['expiry']} if row.get('expiry') else {}),
                 },
             )
         changed = set(resolved.values()) - applied
@@ -124,7 +131,7 @@ def deliver(client, bucket, snapshot):
     uid = row['owner']
     option = client.write_option(last_update_time=snapshot.update_time)
     ref = snapshot.reference
-    if row['state'] == 'missed':
+    if row['state'] in ('missed', 'covered'):
         blob = bucket.blob(row['path'], generation=row['generation'])
         if blob.exists(timeout=5, retry=None):
             ref.update({'due': time.time() + 86400}, option=option)
@@ -152,6 +159,12 @@ def deliver(client, bucket, snapshot):
                 ledger = latest
         result = ledger.get('result') or {}
         proof = links.evidence(result)
+        if ledger.get('status') == 'completed':
+            cut = links.ledger_cut(client, uid, canonical if canonical and authoritative else row['content'], ledger)
+            if cut['archive_cut']:
+                proof = links.INCOMPLETE
+                suppressed = True
+                ids.update(cut['archive_cut_ids'])
         if ledger.get('status') != 'completed' or proof == 'unknown' or (not authoritative and proof == 'empty'):
             attempts = row.get('attempts', 0) + 1
             delay = min(86400, 60 * 2 ** min(attempts, 11))
@@ -173,6 +186,7 @@ def deliver(client, bucket, snapshot):
                 **({'expiry': expiry.timestamp(), 'ready_expiry': expiry.timestamp()} if expiry else {}),
                 'uncertain': True,
                 'suppressed': suppressed,
+                'legacy': links.legacy(result, joined=cut.get('joined') or ledger.get('coalescing')),
                 'partial': False,
                 'empty': proof == 'empty',
                 'due': time.time(),
@@ -186,6 +200,8 @@ def deliver(client, bucket, snapshot):
     name = row['paths'][row.get('offset', 0)]
     blob = bucket.blob(name, generation=row.get('generation'))
     if row['state'] == 'unresolved' and not blob.exists(timeout=5, retry=None):
+        if time.time() - row.get('registered', row['since']) < 600:
+            raise NotFound('archive registration in progress')
         settle(client, snapshot, blob, set(), {}, False, uncertain, partial)
         return
     edges = dict(row.get('edges', {}))
@@ -199,6 +215,7 @@ def deliver(client, bucket, snapshot):
             uncertain or len(ids) > 1,
             completed_empty=bool(row.get('empty')) and not ids and not suppressed and not partial,
             incomplete=suppressed,
+            legacy=row.get("legacy", False),
         )
     except NotFound:
         if time.time() - row.get('registered', row['since']) < 600:
@@ -241,7 +258,7 @@ def clear_report():
 
 def report(work, now):
     results = []
-    for state in ('waiting', 'ready', 'unresolved', 'missed'):
+    for state in ('waiting', 'ready', 'unresolved', 'missed', 'covered'):
         since = state + '_since'
         oldest = next(work.order_by(since).select([since]).limit(1).stream(), None)
         age = max(0, now - oldest.to_dict()[since]) if oldest else 0

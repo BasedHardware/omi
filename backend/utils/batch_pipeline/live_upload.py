@@ -1641,6 +1641,12 @@ async def _answer_registered_upload(
                 store=store,
             )
             if acked:
+                if before_coverage is not None:
+                    from database import archive_links
+
+                    await run_blocking(
+                        db_executor, store.run, lambda tx: archive_links.covered(tx, uid, content_id, [conversation_id])
+                    )
                 return covered_response()
         if expired:
             owner = (uid, conversation_id, source, client_device_id)
