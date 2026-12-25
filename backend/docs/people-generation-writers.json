@@ -59,7 +59,7 @@
   "backend/database/user_data_deletion.py:purge_user_subtree": "933731262b73893827994530827c3daa680b9405514cae8869b5a4836a2f4a00",
   "backend/database/users.py:_invalidate_speech_profile_transaction": "56bf9dbdf4ab05214169019f77e2352644b8907d20d403f473019767dd5847ea",
   "backend/database/users.py:_remove_sample_transaction": "7e33932de87ec44695f710dfbfd82bf1adf03e9313d557bddf30bd21383ee36c",
-  "backend/database/users.py:_replace_speech_profile_transaction": "f05e346c05901503dc445a79ea77c133c4ccc1e86230faf437eb783b834f824b",
+  "backend/database/users.py:_replace_speech_profile_transaction": "ac653ca64703ac16345fc3e5e23c53f382cdf17fec4c095f50daf15fe8eec7b1",
   "backend/database/users.py:add_person_speech_sample": "e7016f8de51a55148b1902714dadbaf7bfb58a189392e43dba0be5247b8852a9",
   "backend/database/users.py:clear_person_speaker_embedding": "3e7d98ade1bbe2c49d55cb02a93a7565e6ac5233f0ec183874e250c9ca36f7db",
   "backend/database/users.py:count_people": "54cf3b477ae6f337ef65a3940e1a42f3b4c28537ed4ba0061c75b3d831489a31",
