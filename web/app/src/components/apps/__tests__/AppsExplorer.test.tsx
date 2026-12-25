@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { App } from '@/types/apps';
 
@@ -106,5 +106,39 @@ describe('AppsExplorer', () => {
     render(<AppCard app={app('paid', 'Paid App')} />);
     fireEvent.click(screen.getByRole('button', { name: 'Install' }));
     await waitFor(() => expect(showToast).toHaveBeenCalledWith(refusal, 'error'));
+  });
+
+  it('shows the newest search even when an older one answers later', async () => {
+    let answerOld!: (value: unknown) => void;
+    api.searchApps.mockImplementation(({ q }: { q?: string }) =>
+      q === 'old'
+        ? new Promise((resolve) => (answerOld = resolve))
+        : Promise.resolve({ data: [app('new', 'New Result')] }),
+    );
+    render(<AppsExplorer />);
+    const search = screen.getByRole('textbox', { name: 'Search apps...' });
+    fireEvent.change(search, { target: { value: 'old' } });
+    await waitFor(() => expect(api.searchApps).toHaveBeenCalled());
+    fireEvent.change(search, { target: { value: 'new' } });
+    await screen.findByText('New Result');
+    await act(async () => answerOld({ data: [app('old', 'Old Result')] }));
+    expect(screen.getByText('New Result')).toBeInTheDocument();
+    expect(screen.queryByText('Old Result')).toBeNull();
+  });
+
+  it('does not call a failed search or tab empty', async () => {
+    api.searchApps.mockRejectedValue(new Error('offline'));
+    render(<AppsExplorer />);
+    fireEvent.click(screen.getByRole('button', { name: 'My Apps' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load apps');
+    expect(screen.queryByText('No apps created yet')).toBeNull();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search apps...' }), {
+      target: { value: 'tea' },
+    });
+    await waitFor(() =>
+      expect(api.searchApps).toHaveBeenCalledWith(expect.objectContaining({ q: 'tea' })),
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load apps');
+    expect(screen.queryByText('No apps match your search')).toBeNull();
   });
 });
