@@ -234,13 +234,13 @@ def word_count(lines):
     return sum(text_word_count(line.get('text') or '') for line in lines if not line.get(sync_repeats.HIDDEN))
 
 
-def _capped(lines, ownership=None, *, size_cap=False, budget=None, size_cuts=None, evidence_cuts=None):
+def _capped(lines, sections=(), ownership=None, *, size_cap=False, budget=None, size_cuts=None, evidence_cuts=None):
     """Cut a stretch over two hours after the longest prefix that ends within two hours of its start; repeat.
 
     Every part but the last locks. A cut that moved with later speech (the old middle cut) or with the
     outline (a topic boundary the first paid outline adds) froze a different prefix on each pass and
     stranded the lines between cuts as one-line cards. Line starts are append-only for live speech, so
-    this cut stays put.
+    this cut stays put. ``sections`` is accepted for callers and ignored on purpose.
 
     ``ownership`` (an ``Ownership``) decides who owns each line, the same way
     ``preserve_finished_windows`` does. A part whose first line a locked row owns keeps that row's
@@ -462,7 +462,14 @@ def _cohesive_groups(
             continue
         entries = _keep_published(group, entries, ownership, size_cap, _held(cuts))
         manual = _cohesive_manual_group(group)
-        parts = _capped(group['lines'], ownership, size_cap=size_cap, **_cut_args(group, budgets, cuts))
+        cut_points = [entry['first_line'] - 1 for entry in entries]
+        cut_points.extend(
+            section['first_line'] - 1
+            for entry in entries
+            for section in entry.get('sections') or []
+            if isinstance(section.get('first_line'), int)
+        )
+        parts = _capped(group['lines'], cut_points, ownership, size_cap=size_cap, **_cut_args(group, budgets, cuts))
         start = 1
         for index, part in enumerate(parts):
             end = start + len(part)
@@ -551,7 +558,10 @@ def windows(
             begin = entry['first_line'] - 1
             end = entries[index + 1]['first_line'] - 1 if index + 1 < len(entries) else len(group['lines'])
             lines = group['lines'][begin:end]
-            capped = _capped(lines, ownership, size_cap=size_cap or args['budget'] is not None, **args)
+            sections = [
+                s['first_line'] - 1 - begin for s in entry.get('sections', []) if isinstance(s.get('first_line'), int)
+            ]
+            capped = _capped(lines, sections, ownership, size_cap=size_cap or args['budget'] is not None, **args)
             for part_index, part in enumerate(capped):
                 candidate = {
                     **entry,
