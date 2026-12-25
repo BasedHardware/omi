@@ -9,9 +9,10 @@ even became a small card of its own, also when the card was deleted.
 ``repeats`` compares the recording's lines with the replaced ones: the card's stored lines that no loaded recording
 holds any more, in the time a recording it could read claims. The words of both are aligned in order. They are one
 speech where the two texts time them at most ``_NEAR`` apart, or where the speech, up to its next silence, lasts longer
-than they are apart: a sentence said again starts after it ended (``_same_speech``). Each stored word answers for one new
-word, also across recordings that follow one another; only two recordings of the same moment share an answer. For the
-same reason ``planner.present_in`` does not find a stored line that has answered again by its text. A new line loses:
+than they are apart: a sentence said again starts after it ended (``_same_speech``). Each stored word answers for one
+new word, also across recordings that follow one another; only two recordings of the same moment share an answer. For
+the same reason ``planner.present_in`` does not find a stored line that has answered again by its text. A new line
+loses:
 
 - a run of at least ``sync_repeats.MIN_REPEAT_WORDS`` aligned words, or a shorter one that is nearly the whole line
   (one or two other words inside it do not end the run);
@@ -23,8 +24,8 @@ three" in the new text add "at three". So is a sentence that only shares its pla
 
 A sentence said twice stays twice, with one exception: the card has only the first of two sayings less than ``_NEAR``
 apart (more in a line with a silence, whose words have no sure time), and the new text only the second. Where a clock is
-off by more than ``WINDOW``, or by more than the speech lasts up to its next silence, the words show twice, as before this
-rule. Guessing that difference from repeated phrases (``sync_offset``) hid sentences people really said again.
+off by more than ``WINDOW``, or by more than the speech lasts up to its next silence, the words show twice, as before
+this rule. Guessing that difference from repeated phrases (``sync_offset``) hid sentences people really said again.
 
 Stored lines are never changed or removed. A line its owner corrected is compared by the words it was heard with
 (``original_text``) and keeps the correction. The answer depends only on the stored card and its recordings. A line
