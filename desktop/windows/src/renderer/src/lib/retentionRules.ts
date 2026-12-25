@@ -11,6 +11,17 @@ export type SweepConvo = {
   text: string
 }
 
+// One letter of a script written without spaces between words, plus Hangul.
+const UNSPACED_LETTER =
+  /(?=\p{L})[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}\p{scx=Thai}\p{scx=Lao}\p{scx=Khmer}\p{scx=Myanmar}\p{scx=Tibetan}]/u
+
+// The server's text_word_count: each such letter counts, and so does each spaced word.
+function wordsInToken(token: string): number {
+  const parts = token.normalize('NFC').split(UNSPACED_LETTER)
+  if (parts.length === 1) return 1
+  return parts.length - 1 + parts.filter((part) => /[\p{L}\p{N}]/u.test(part)).length
+}
+
 // Count real words in a transcript, dropping the section/speaker scaffolding the
 // recorder adds ("Microphone:", "System audio:", "You:", "Speaker 1:").
 export function transcriptWordCount(transcript: string): number {
@@ -20,7 +31,7 @@ export function transcriptWordCount(transcript: string): number {
     .replace(/\s+/g, ' ')
     .trim()
   if (!cleaned) return 0
-  return cleaned.split(' ').filter(Boolean).length
+  return cleaned.split(' ').reduce((total, token) => total + wordsInToken(token), 0)
 }
 
 // A conversation is "empty" (not worth keeping) under 5 real words.
