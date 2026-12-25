@@ -122,4 +122,18 @@ describe("the organization edit dialog", () => {
     const [, body] = state.updateOrganization.mock.calls[0];
     expect(body).toHaveProperty("stripe_payment_id");
   });
+
+  it("sends an emptied Max Seats as unlimited", async () => {
+    state.scopes = ["partners:read", "partners:write"];
+    render(createElement(OrganizationsPage));
+    fireEvent.click(await screen.findByRole("button", { name: /edit/i }));
+    const seats = await screen.findByLabelText("Max Seats");
+    fireEvent.change(seats, { target: { value: "5" } });
+    fireEvent.change(seats, { target: { value: "" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: /update organization/i })
+    );
+    const [, body] = state.updateOrganization.mock.calls[0];
+    expect(body.max_seats).toBeNull();
+  });
 });

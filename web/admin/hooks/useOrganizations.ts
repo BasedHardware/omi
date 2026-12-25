@@ -36,7 +36,7 @@ export interface Organization {
   added_on: string | null;
   is_active?: boolean;
   employees: Employee[];
-  max_seats?: number;
+  max_seats?: number | null;
   subscription?: StripePayment; // Database field name
 }
 
@@ -52,7 +52,7 @@ export interface CreateOrganizationData {
 export interface UpdateOrganizationData {
   organisation_name?: string;
   website?: string;
-  max_seats?: number;
+  max_seats?: number | null; // null means unlimited
   is_active?: boolean;
   stripe_payment_id?: string; // UI field name
 }
@@ -85,8 +85,6 @@ export const useOrganizations = () => {
 
   const createOrganization = async (organizationData: CreateOrganizationData) => {
     try {
-      setError(null);
-
       const response = await fetchWithAuth('/api/organizations', {
         method: 'POST',
         body: JSON.stringify(organizationData),
@@ -99,6 +97,7 @@ export const useOrganizations = () => {
       }
 
       // Send invitation to the admin email with the newly created org ID
+      let invitationSent = true;
       try {
         await sendOrganizationInvitation({
           email: organizationData.admin_email,
@@ -109,21 +108,19 @@ export const useOrganizations = () => {
         console.log(`Invitation sent to ${organizationData.admin_email} for organization ${data.organization.id}`);
       } catch (inviteError) {
         console.error('Failed to send invitation:', inviteError);
+        invitationSent = false;
       }
 
       await fetchOrganizations();
-      return data.organization;
+      return { organization: data.organization, invitationSent };
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : 'An error occurred';
-      setError(errorMessage);
       throw new Error(errorMessage);
     }
   };
 
   const toggleOrganizationStatus = async (organizationId: string, isActive: boolean) => {
     try {
-      setError(null);
-
       const response = await fetchWithAuth(`/api/organizations/${organizationId}`, {
         method: 'PATCH',
         body: JSON.stringify({ is_active: isActive }),
@@ -142,15 +139,12 @@ export const useOrganizations = () => {
       return data.organization;
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : 'An error occurred';
-      setError(errorMessage);
       throw new Error(errorMessage);
     }
   };
 
   const updateMaxSeats = async (organizationId: string, maxSeats: number) => {
     try {
-      setError(null);
-
       const response = await fetchWithAuth(`/api/organizations/${organizationId}`, {
         method: 'PATCH',
         body: JSON.stringify({ max_seats: maxSeats }),
@@ -169,15 +163,12 @@ export const useOrganizations = () => {
       return data.organization;
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : 'An error occurred';
-      setError(errorMessage);
       throw new Error(errorMessage);
     }
   };
 
   const updateOrganization = async (organizationId: string, updateData: UpdateOrganizationData) => {
     try {
-      setError(null);
-
       const response = await fetchWithAuth(`/api/organizations/${organizationId}`, {
         method: 'PATCH',
         body: JSON.stringify(updateData),
@@ -196,15 +187,12 @@ export const useOrganizations = () => {
       return data.organization;
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : 'An error occurred';
-      setError(errorMessage);
       throw new Error(errorMessage);
     }
   };
 
   const resendInvitation = async (email: string, role: 'admin' | 'member' = 'member', organisationId?: string) => {
     try {
-      setError(null);
-
       await sendOrganizationInvitation({
         email,
         role,
@@ -216,7 +204,6 @@ export const useOrganizations = () => {
       return { success: true, message: 'Invitation sent successfully' };
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : 'Failed to resend invitation';
-      setError(errorMessage);
       throw new Error(errorMessage);
     }
   };
