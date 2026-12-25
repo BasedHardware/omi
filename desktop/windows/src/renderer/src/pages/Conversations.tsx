@@ -18,6 +18,7 @@ import {
   subscribeCloudRefresh,
   subscribeConversationRowChange,
   invalidateConversationsCache,
+  notifyConversationRowChange,
   refreshCloudConversations,
   getPendingConversations,
   reconcilePending,
@@ -709,7 +710,7 @@ export function Conversations(): React.JSX.Element {
 
   // --- Row mutations (optimistic; revert on error) ---
 
-  const patchRow = applyRowChange
+  const patchRow = notifyConversationRowChange
 
   const handleStar = (row: ConversationRow, next: boolean): void => {
     patchRow(row.id, { starred: next })
@@ -803,6 +804,8 @@ export function Conversations(): React.JSX.Element {
   useEffect(() => {
     return () => {
       mountedRef.current = false
+      // A read still in flight must not overwrite the stored rows, which may change now.
+      loadGenRef.current += 1
       if (pendingTimeoutRef.current) clearTimeout(pendingTimeoutRef.current)
       if (pollTimerRef.current) clearTimeout(pollTimerRef.current)
     }
@@ -866,7 +869,7 @@ export function Conversations(): React.JSX.Element {
     if (folderFilter.kind === 'folder' && folderFilter.id === id) setFolderFilter({ kind: 'all' })
     void fetchFolders().then(setFolders)
     // The server unfiles the conversations that were in it.
-    for (const r of rowsRef.current) if (r.folderId === id) applyRowChange(r.id, { folderId: null })
+    for (const r of rowsRef.current) if (r.folderId === id) patchRow(r.id, { folderId: null })
     refreshCloudConversations()
   }
 

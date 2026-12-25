@@ -173,8 +173,9 @@ export function invalidateConversationsCache(): void {
   subscribers.forEach((cb) => cb())
 }
 
-// A change made to one conversation on another page. The list re-reads only its first page
-// from the cloud, so an older row has to be told. null means deleted.
+// A change made to one conversation. It goes into the stored rows, because the list is not
+// mounted while a conversation's own page is open, and to the list if it is mounted. The
+// loaded older pages stay. null means deleted.
 type RowChange = Partial<ConversationRow> | null
 const rowChangeSubscribers = new Set<(id: string, change: RowChange) => void>()
 
@@ -188,6 +189,17 @@ export function subscribeConversationRowChange(
 }
 
 export function notifyConversationRowChange(id: string, change: RowChange): void {
+  // A deleted cloud copy no longer proves that the local one can go.
+  if (change === null) completedUploads.delete(id)
+  const { rows, loaded } = conversationsCache
+  if (rows) {
+    publishConversationsCache(
+      change === null
+        ? rows.filter((r) => r.id !== id)
+        : rows.map((r) => (r.id === id ? { ...r, ...change } : r))
+    )
+    conversationsCache.loaded = loaded // a changed row is not a fresh read
+  }
   rowChangeSubscribers.forEach((cb) => cb(id, change))
 }
 

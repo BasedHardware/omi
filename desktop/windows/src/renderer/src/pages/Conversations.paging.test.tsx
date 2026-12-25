@@ -2,9 +2,18 @@
 // The real Conversations page against a pretend server that stores rows the way the
 // backend does: newest first, hidden rows included in the offset.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, configure, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  act,
+  cleanup,
+  configure,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within
+} from '@testing-library/react'
 import { useEffect } from 'react'
-import { MemoryRouter, useNavigate } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useNavigate, useParams } from 'react-router-dom'
 import type { LocalConversation } from '../../../shared/types'
 
 type Stored = {
@@ -69,6 +78,8 @@ async function list(params: Params): Promise<{ data: unknown; headers: Record<st
 vi.mock('../lib/apiClient', () => ({
   omiApi: {
     get: vi.fn((url: string, config: { params: Params }) => {
+      const one = server.rows.find((r) => url === `/v1/conversations/${r.id}`)
+      if (one) return Promise.resolve({ data: { ...one, structured: { title: one.title } } })
       if (url !== '/v1/conversations') return Promise.reject(new Error(`unexpected GET ${url}`))
       return list(config.params)
     }),
@@ -124,9 +135,9 @@ vi.mock('../lib/analytics', () => ({ trackEvent: vi.fn() }))
 import {
   conversationsCache,
   invalidateConversationsCache,
-  notifyConversationRowChange,
   refreshCloudConversations
 } from '../lib/pageCache'
+import { ConversationDetail } from './ConversationDetail'
 import { Conversations } from './Conversations'
 
 const observers = new Set<{ el: Element | null; fire: () => void }>()
@@ -191,11 +202,18 @@ function Nav(): null {
   }, [navigate])
   return null
 }
+function Detail(): React.JSX.Element {
+  return <ConversationDetail conversationId={useParams().id!} />
+}
+// As in MainViews: a conversation's own page replaces the list, which unmounts.
 const open = async (): Promise<void> => {
   render(
     <MemoryRouter initialEntries={['/conversations']}>
       <Nav />
-      <Conversations />
+      <Routes>
+        <Route path="/conversations" element={<Conversations />} />
+        <Route path="/conversations/:id" element={<Detail />} />
+      </Routes>
     </MemoryRouter>
   )
   await settled()
@@ -533,22 +551,89 @@ describe('changes to an older row', () => {
     expect(titles()).toContain('Talk 140')
   })
 
-  it('a delete or rename on the conversation page reaches it, and coming back keeps the pages', async () => {
+  const goTo = async (path: string): Promise<void> => {
+    act(() => nav.go(path))
+    await settled()
+  }
+  const renameTo = async (title: string): Promise<void> => {
+    fireEvent.click(await screen.findByTitle('Edit title'))
+    fireEvent.change(await screen.findByLabelText('Conversation title'), {
+      target: { value: title }
+    })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    })
+  }
+
+  it('a rename, move or delete on its own page keeps the loaded pages', async () => {
+    server.rows = make(250)
+    await open()
+    await scrollThrough()
+    const reads = server.lists.length
+
+    await goTo('/conversations/c180')
+    expect(screen.queryByPlaceholderText('Search conversations…')).toBeNull()
+    await renameTo('Renamed')
+    await goTo('/conversations')
+    expect(titles()).toHaveLength(250)
+    expect(titles()[179]).toBe('Renamed')
+
+    await goTo('/conversations/c181')
+    fireEvent.click(await screen.findByLabelText('Move to folder'))
+    await act(async () => {
+      fireEvent.click(await screen.findByText('Work'))
+    })
+    expect(conversationsCache.rows?.find((r) => r.id === 'c181')?.folderId).toBe('work')
+
+    await goTo('/conversations/c182')
+    fireEvent.click(await screen.findByTitle('Delete conversation'))
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    })
+    await settled()
+    header('249 conversations')
+    expect(titles()).not.toContain('Talk 182')
+    expect(titles()[179]).toBe('Renamed')
+    expect(server.lists).toHaveLength(reads)
+  })
+
+  it('a change made in the list is still there after opening another conversation', async () => {
     server.rows = make(150)
     await open()
     await scrollThrough()
-    act(() => nav.go('/conversations/c140'))
-    act(() => {
-      notifyConversationRowChange('c140', null)
-      notifyConversationRowChange('c141', { title: 'Renamed' })
-      server.rows = server.rows.filter((r) => r.id !== 'c140')
-      invalidateConversationsCache()
-    })
-    act(() => nav.go('/conversations'))
-    await settled()
-    expect(titles()).toHaveLength(149)
-    expect(titles()).toContain('Renamed')
-    expect(titles()).not.toContain('Talk 140')
+    const row = (): HTMLElement => screen.getByText('Talk 140').closest('.group') as HTMLElement
+    fireEvent.click(within(row()).getByLabelText('Star'))
+    await goTo('/conversations/c1')
+    await goTo('/conversations')
+    expect(within(row()).getByLabelText('Unstar')).toBeTruthy()
+  })
+
+  it('a page still loading when the list closes does not undo a change', async () => {
+    server.rows = make(250)
+    await open()
+    let release = (): void => {}
+    server.beforeList = () => new Promise<void>((resolve) => (release = resolve))
+    await scrollToEnd()
+    server.beforeList = null
+    act(() => nav.go('/conversations/c50'))
+    await renameTo('Renamed')
+    await act(async () => release())
+    await goTo('/conversations')
+    expect(titles()[49]).toBe('Renamed')
+    await scrollThrough()
+    expect(titles()).toHaveLength(250)
+  })
+
+  it('signing out still clears every loaded page', async () => {
+    server.rows = make(150)
+    await open()
+    await scrollThrough()
+    await goTo('/conversations/c140')
+    await renameTo('Renamed')
+    invalidateConversationsCache() // what teardownUserData calls
+    expect(conversationsCache.rows).toBeNull()
+    expect(conversationsCache.next).toBeUndefined()
+    expect(conversationsCache.loaded).toBe(false)
   })
 
   it('merging older rows shows the merged conversation', async () => {
