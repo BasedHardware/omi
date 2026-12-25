@@ -56,7 +56,7 @@ export async function POST(req: Request) {
 
     for (const memory of memories) {
       const payload = JSON.stringify({ text: memory, text_source: 'other' });
-      console.log(`[store-facts] Sending memory to OMI: ${memory.substring(0, 50)}...`);
+      console.log(`[store-facts] Sending memory to OMI: ${memory.length} chars`);
       try {
         const res = await fetch(url, {
           method: 'POST',
@@ -94,7 +94,11 @@ export async function POST(req: Request) {
       }
     }
 
-    console.log('[store-facts] Finished processing memories. Results:', results);
+    console.log(
+      `[store-facts] Finished processing memories: ${
+        results.filter((result) => result.success).length
+      }/${results.length} saved`,
+    );
     return NextResponse.json({ results });
   } catch (err: any) {
     console.error('[store-facts] Unexpected error in route handler:', err);
