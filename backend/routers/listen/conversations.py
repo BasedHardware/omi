@@ -217,7 +217,7 @@ class LiveConversationController:
             and not getattr(self.host, '_receive_scheduled', True)
             and listen_producer_wait.sends_each_packet_once(self.host.request.websocket.headers.get('user-agent'))
         )
-        waiter = listen_batch_reconnect.Waiter(
+        waiter = listen_producer_wait.Waiter(
             datetime.fromtimestamp(getattr(self.host, 'opened_at', 0), timezone.utc),
             holding=getattr(self.host, 'early_packets', None) is not None,
         )
@@ -1735,7 +1735,7 @@ class LiveConversationController:
         token = self.batch_producer_token(conversation_id)
         if token and producer.get('token') != token:
             return _LifecyclePlan('close', conversation, renewed)
-        if token and listen_batch_reconnect.open_request(producer, self.clock()) is not None:
+        if token and listen_producer_wait.open_request(producer, self.clock()) is not None:
             return _LifecyclePlan('answer', conversation, renewed)
         if token and conversation.get('status') == ConversationStatus.in_progress:
             if renewed is None:

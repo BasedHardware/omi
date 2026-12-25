@@ -1,6 +1,11 @@
 """How long a returning phone waits for its old connection to let go of the recording (SCA-9435)."""
 
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime
 import os
+
+from config.listen_reconnect import utc
 
 # Seconds after the first ``busy`` at which the claim is tried again.
 TRY_AT = (1.0, 2.0, 3.5, 5.5, 8.0, 10.0, 12.5, 15.0)
@@ -29,3 +34,46 @@ def sends_each_packet_once(user_agent: str | None) -> bool:
     same pendant and queues packets before it opens, so neither side of a wait may be one.
     """
     return (user_agent or '').startswith('Dart/')
+
+
+@dataclass
+class Waiter:
+    """A connection that may wait for a recording another one still holds."""
+
+    connected_at: datetime
+    # It holds packets the phone already sent, so a recording it takes must not have them too.
+    holding: bool = False
+    # Token and session of the holder it found. Only that holder's own release can vouch for the packets.
+    holder: tuple | None = None
+
+
+def _age(now, value):
+    at = utc(value)
+    return None if at is None else (now - at).total_seconds()
+
+
+def open_request(state: Mapping, now: datetime) -> Mapping | None:
+    """The unanswered hand-over request made to this row's current holder, while it is fresh."""
+    request = state.get('handover')
+    if (
+        state.get('phase') != 'active'
+        or not isinstance(request, Mapping)
+        or request.get('token') != state.get('token')
+        or request.get('answer')
+    ):
+        return None
+    age = _age(now, request.get('asked_at'))
+    return request if age is not None and age <= REQUEST_SECONDS else None
+
+
+def holder_answer(state, now) -> str | None:
+    """What a waiter hears: the holder's fresh answer, ``busy`` while a request is open, None if nobody asked."""
+    if open_request(state, now) is not None:
+        return 'busy'
+    last = state.get('handover')
+    if isinstance(last, Mapping) and last.get('token') == state.get('token') and last.get('answer'):
+        age = _age(now, last.get('answered_at'))
+        limit = REQUEST_SECONDS if last['answer'] == 'closing' else ANSWER_SECONDS
+        if age is not None and age <= limit:
+            return last['answer']
+    return None

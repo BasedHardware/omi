@@ -229,7 +229,7 @@ def test_a_request_binds_one_holder_lapses_and_is_answered_once(batch):
         device_id='phone',
         now=NOW + timedelta(seconds=second),
         timeout=1800,
-        waiter=reconnect.Waiter(NOW + timedelta(seconds=second)),
+        waiter=config.Waiter(NOW + timedelta(seconds=second)),
         firestore_client=batch,
     )
     answer = lambda token, value, second: reconnect.answer_handover(
@@ -245,7 +245,7 @@ def test_a_request_binds_one_holder_lapses_and_is_answered_once(batch):
     assert disconnect(batch, 'old', NOW + timedelta(seconds=15)) == 'held'
     assert ask('new', 16) == 'claimed'
     # The next holder does not inherit a request made to the last one.
-    assert reconnect.open_request(batch.rows[ROW][PRODUCER], NOW + timedelta(seconds=16)) is None
+    assert config.open_request(batch.rows[ROW][PRODUCER], NOW + timedelta(seconds=16)) is None
 
 
 @pytest.mark.asyncio

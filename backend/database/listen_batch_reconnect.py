@@ -5,14 +5,13 @@ finalization and deletion. No job, generation, transcript or billing is changed.
 """
 
 from collections.abc import Mapping
-from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from google.cloud import firestore
 
-from config import listen_producer_wait as wait_config
+from config import listen_producer_wait as producer_wait
 from config import listen_reconnect as config
 from config.occasion_conversations import OCCASION_MAX_SPAN_SECONDS
 from config.server_batch import owned, has_audio
@@ -52,49 +51,6 @@ def _boundary(row, now, zone_name):
     if window:
         end = min(end, window[1])
     return end
-
-
-@dataclass
-class Waiter:
-    """A connection that may wait for a recording another one still holds."""
-
-    connected_at: datetime
-    # It holds packets the phone already sent, so a recording it takes must not have them too.
-    holding: bool = False
-    # Token and session of the holder it found. Only that holder's own release can vouch for the packets.
-    holder: tuple | None = None
-
-
-def _age(now, value):
-    at = config.utc(value)
-    return None if at is None else (now - at).total_seconds()
-
-
-def open_request(state: Mapping, now: datetime) -> Mapping | None:
-    """The unanswered hand-over request made to this row's current holder, while it is fresh."""
-    request = state.get('handover')
-    if (
-        state.get('phase') != 'active'
-        or not isinstance(request, Mapping)
-        or request.get('token') != state.get('token')
-        or request.get('answer')
-    ):
-        return None
-    age = _age(now, request.get('asked_at'))
-    return request if age is not None and age <= wait_config.REQUEST_SECONDS else None
-
-
-def _holder_answer(state, now) -> str | None:
-    """What a waiter hears: the holder's fresh answer, ``busy`` while a request is open, None if nobody asked."""
-    if open_request(state, now) is not None:
-        return 'busy'
-    last = state.get('handover')
-    if isinstance(last, Mapping) and last.get('token') == state.get('token') and last.get('answer'):
-        age = _age(now, last.get('answered_at'))
-        limit = wait_config.REQUEST_SECONDS if last['answer'] == 'closing' else wait_config.ANSWER_SECONDS
-        if age is not None and age <= limit:
-            return last['answer']
-    return None
 
 
 def _held(state, token, now) -> bool:
@@ -144,7 +100,7 @@ def answer_handover(uid, conversation_id, token, answer, *, now, firestore_clien
         if state.get('phase') != 'active' or state.get('token') != token or not isinstance(request, Mapping):
             return False
         taking_back = answer == 'in_use' and request.get('answer') == 'closing' and request.get('token') == token
-        if open_request(state, now) is None and not taking_back:
+        if producer_wait.open_request(state, now) is None and not taking_back:
             return False
         tx.update(row_ref, {f'{config.FIELD}.handover': {**request, 'answer': answer, 'answered_at': now}})
         return True
@@ -164,7 +120,7 @@ def claim(
     device_id: str,
     now: datetime,
     timeout: int,
-    waiter: Waiter | None = None,
+    waiter: producer_wait.Waiter | None = None,
     firestore_client: Any = None,
 ) -> str:
     """Take the recording, or say why not.
@@ -213,7 +169,7 @@ def claim(
             if waiter is None:
                 return 'busy'
             waiter.holder = _holder(state)
-            answer = _holder_answer(state, now)
+            answer = producer_wait.holder_answer(state, now)
             if answer is None:
                 request = {'token': state.get('token'), 'by': token, 'asked_at': now}
                 tx.update(row_ref, {f'{config.FIELD}.handover': request})
