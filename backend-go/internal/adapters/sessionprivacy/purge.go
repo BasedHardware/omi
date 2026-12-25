@@ -363,6 +363,15 @@ const returnReservedSQL = `UPDATE session_audio_reservations r
 			FROM removed WHERE r.uid=$1 AND r.request_key='monthly:'||(removed.metadata->>'free_period')
 			AND NOT removed.metadata ? 'free_settled'`
 
+// A conversation purge owns the last chance to count a pending file. DELETE
+// and the publisher's conditional UPDATE serialize on the same chunk.
+const countRemovedSQL = `INSERT INTO session_audio_reservations(uid,request_key,period,state,seconds)
+ SELECT $1,k||(metadata->>'free_period'),metadata->>'free_period','none',speech_seconds
+ FROM removed CROSS JOIN unnest(ARRAY['speech:','metered:','fresh:']) AS k
+ WHERE state='complete' AND metadata ? 'speech_due' AND metadata ? 'free_period'
+ AND (k<>'fresh:' OR metadata->'fresh'='true'::jsonb)
+ ON CONFLICT(uid,request_key) DO UPDATE SET seconds=session_audio_reservations.seconds+excluded.seconds`
+
 func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, remove func(context.Context, string, string) error) (bool, error) {
 	if conversation == "" {
 		err := remove(ctx, uid, "")
@@ -396,7 +405,7 @@ func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, remo
 		k := session.IdempotencyKey(key)
 		if _, err := tx.Exec(ctx, `WITH removed AS (
 			DELETE FROM session_chunks WHERE uid=$1 AND chunk_key=$2 RETURNING session_id,kind,state,speech_seconds,metadata
-			), returned AS (`+returnReservedSQL+`)
+			), returned AS (`+returnReservedSQL+`), counted AS (`+countRemovedSQL+`)
 			INSERT INTO session_privacy_purges(uid,conversation_id,fenced_at,finished_at)
 			SELECT $1,$3,clock_timestamp(),clock_timestamp() FROM removed
 			WHERE kind='external_upload' AND session_id=$4 AND session_id<>$5

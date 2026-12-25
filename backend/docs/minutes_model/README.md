@@ -57,9 +57,8 @@ The first takes about ten minutes, the second about three, and both find no erro
   limit at the same moment are all finished. Shortest order: Go admits x, Python starts y, both finish.
 - `first_contact` is how `go_usage.py` works on purpose: past use is never charged when publishing starts, so an
   owner's first Go file is taken off in Go and never shown in the app.
-- `go_repeat_not_held` is how Go's admission works: it compares only audio it held. A file that arrives while minutes
-  are left, with audio a live recording already has, is transcribed and charged again. The edge leaves out frames that
-  the phone's own frame numbers prove were captured (`utils/capture/batch_coverage.py`), when it has those numbers.
+- `go_repeat_not_held` models the immediate charge. With [deferred counting](../listen_pusher_pipeline/changes/2026-12-25-repeat-charge.md),
+  treat a pending file as still transcribing until publication. The model does not explore the proof timeout or read limit.
 - The three `live_` faults are open in `routers/listen/runtime.py`. The run without a fault assumes that a live count
   is written exactly once and that an unreadable plan stops nobody.
 

@@ -57,7 +57,7 @@ func (s *Store) ReplayVendorReceipt(ctx context.Context, route session.Route) (b
 			return err
 		}
 		var handles []string
-		changed, err = settle(ctx, tx, uid, key, token, result, &handles, &actual, &charged, &audio)
+		changed, err = s.settle(ctx, tx, uid, key, token, result, &handles, &actual, &charged, &audio)
 		if err != nil || !changed || s.KeepStagedAudio {
 			return err
 		}
@@ -128,7 +128,7 @@ func (s *Store) Settle(ctx context.Context, a queue.Admitting, key session.Idemp
 	uid := a.Tenant()
 	var handles []string
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		updated, err := settle(ctx, tx, uid, key, token, result, &handles, &route, &charged, &audio)
+		updated, err := s.settle(ctx, tx, uid, key, token, result, &handles, &route, &charged, &audio)
 		changed = updated
 		return err
 	})
@@ -164,18 +164,20 @@ const settleSQL = `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds
 		c.kind='external_upload' AND NOT (COALESCE(c.metadata ? 'journal_generation',false) OR COALESCE(c.metadata ? 'journal_content',false) OR COALESCE(c.metadata ? 'hold_content',false)),
 		COALESCE(c.metadata->'fresh'='true'::jsonb,false),
 		COALESCE(c.metadata->>'free_period',to_char(c.received_at AT TIME ZONE 'UTC','YYYY-MM')),COALESCE(c.metadata->>'free_period',''),
-		COALESCE(c.route,''),c.capture_end_s-c.capture_start_s,COALESCE(c.metadata ? 'recovery_metered',false)`
+		COALESCE(c.route,''),c.capture_end_s-c.capture_start_s,COALESCE(c.metadata ? 'recovery_metered',false),
+        ` + oneIPhone + ` AND NOT COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false)`
 
 // settle also returns the month whose claim reserved the chunk's seconds, empty when none did.
-func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey, token string, result session.Result, handles *[]string, route *session.Route, charged *string, audio *settledAudio) (bool, error) {
+func (s *Store) settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey, token string, result session.Result, handles *[]string, route *session.Route, charged *string, audio *settledAudio) (bool, error) {
 	state := session.Complete
 	if result.Failed {
 		state = session.Failed
 	}
 	var sid string
-	var byok, ordinary, fresh, counted bool
+	var byok, ordinary, fresh, counted, dated bool
+	var due bool
 	var period string
-	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText, result.FailureReason).Scan(route, &sid, handles, &byok, &ordinary, &fresh, &period, charged, &audio.route, &audio.seconds, &counted)
+	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText, result.FailureReason).Scan(route, &sid, handles, &byok, &ordinary, &fresh, &period, charged, &audio.route, &audio.seconds, &counted, &dated)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var same bool
 		readErr := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_chunks
@@ -193,13 +195,12 @@ func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyK
 	// but owner_usage meters platform funding only. A chunk is metered once, when
 	// it completes: the owner never pays for a failed or repeated send.
 	if !byok && !result.Failed {
-		if counted {
-			result.Paid = false
-		}
+		result.Paid = result.Paid && !counted
 		if writeErr := meterOwner(ctx, tx, uid, result); writeErr != nil {
 			return false, writeErr
 		}
-		if ordinary && !result.Failed && result.SpeechSeconds > 0 {
+		due = ordinary && result.SpeechSeconds > 0 && *charged != "" && dated && !s.DisableRepeatCheck
+		if ordinary && result.SpeechSeconds > 0 && !due {
 			if writeErr := recordSpeech(ctx, tx, uid, period, result.SpeechSeconds, fresh, *charged != ""); writeErr != nil {
 				return false, writeErr
 			}
@@ -214,9 +215,10 @@ func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyK
 			WHERE uid=$1 AND session_id=$2 AND deleted_at IS NULL RETURNING revision
 		)
 		UPDATE session_chunks SET result_revision=(SELECT revision FROM advanced),
+            metadata=CASE WHEN $4 THEN metadata||'{"speech_due":true}'::jsonb ELSE metadata END,
 			backfill_revision=CASE WHEN metadata ? 'journal_content' OR metadata ? 'hold_content'
 				THEN COALESCE((SELECT revision FROM advanced),0) ELSE backfill_revision END
-		WHERE uid=$1 AND chunk_key=$3`, uid, sid, key)
+		WHERE uid=$1 AND chunk_key=$3`, uid, sid, key, due)
 	}
 	return true, err
 }
@@ -251,6 +253,12 @@ func recordSpeech(ctx context.Context, tx pgx.Tx, uid, period string, seconds fl
 // settled for the owner, in all, in the fresh lane and under the monthly claim.
 // Erasing the owner removes it, so it can fall.
 func (s *Store) OwnerSpeech(ctx context.Context, uid string) (all, fresh, metered map[string]float64, err error) {
+	if resolveErr := s.resolveSpeech(ctx, uid); resolveErr != nil {
+		// A later publish retries. Always return the committed receipts.
+		if s.observeReleaseFailed != nil {
+			s.observeReleaseFailed()
+		}
+	}
 	rows, err := s.pool.Query(ctx, `SELECT request_key,period,seconds FROM session_audio_reservations
  WHERE uid=$1 AND request_key ~ $2`, uid, usageKeys)
 	if err != nil {

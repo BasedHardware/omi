@@ -152,3 +152,28 @@ func TestSessionAdmissionObeysTheSignedAllowance(t *testing.T) {
 		}
 	}
 }
+
+func TestRepeatChecksDefaultOn(t *testing.T) {
+	env := fixtureEnv()
+	var cfg sessionConfig
+	if err := cfg.read(envLookup(env)); err != nil || cfg.disableRepeatCheck {
+		t.Fatalf("default: %v, %v", cfg.disableRepeatCheck, err)
+	}
+	env["GO_BATCH_REPEAT_CHECK_ENABLED"] = "false"
+	if err := cfg.read(envLookup(env)); err != nil || !cfg.disableRepeatCheck {
+		t.Fatalf("disabled: %v, %v", cfg.disableRepeatCheck, err)
+	}
+}
+
+func (f *resendFixture) publishPendingSpeech() {
+	f.t.Helper()
+	// The replay leaves the completed file pending exactly once. With no
+	// recording lookup available, the next day's publish must count it.
+	if f.one("SELECT count(*) FROM session_chunks WHERE metadata ? 'speech_due'") != 1 || f.reserved() != 4 {
+		f.t.Fatal("completed resend did not keep its pending charge")
+	}
+	f.exec("UPDATE session_chunks SET settled_at=now()-interval '24 hours'")
+	if _, _, _, err := f.gpu.store.OwnerSpeech(f.t.Context(), "owner"); err != nil {
+		f.t.Fatal(err)
+	}
+}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 // heldReleaseTime bounds a release that an upload or a settlement waits for.
@@ -63,6 +64,10 @@ func (s *Store) releaseFitting(ctx context.Context, a queue.Admitting, period st
 	if err != nil {
 		return err
 	}
+	return s.releaseCompared(ctx, uid, period, recorded)
+}
+
+func (s *Store) releaseCompared(ctx context.Context, uid, period string, recorded map[session.IdempotencyKey]float64) error {
 	var aside, wanted []string
 	var seconds []float64
 	for key, repeat := range recorded {
