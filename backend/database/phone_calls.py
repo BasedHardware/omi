@@ -135,7 +135,8 @@ def get_primary_phone_number(uid: str) -> Optional[Dict[str, Any]]:
 # ********** PENDING VERIFICATIONS ***************
 # ************************************************
 
-PENDING_VERIFICATION_TTL_SECONDS = 300  # 5 minutes
+# A day: a code can be confirmed after the app stopped checking, and this is the only record of who asked.
+PENDING_VERIFICATION_TTL_SECONDS = 86400
 
 
 def set_pending_verification(uid: str, phone_number: str) -> None:

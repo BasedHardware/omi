@@ -110,6 +110,24 @@ class TokenResponse(BaseModel):
 # ************************************************
 
 
+def _save_verified_number(uid: str, phone_number: str, caller_id_info: Optional[Dict[str, Any]]) -> str:
+    """Store a number Twilio has confirmed for this user and close its pending record. Returns the new id."""
+    existing_numbers = phone_calls_db.get_phone_numbers(uid)
+
+    phone_number_id = str(uuid.uuid4())
+    phone_number_data: Dict[str, Any] = {
+        'id': phone_number_id,
+        'phone_number': phone_number,
+        'friendly_name': caller_id_info.get('friendly_name') if caller_id_info else None,
+        'twilio_sid': caller_id_info.get('sid') if caller_id_info else None,
+        'verified_at': datetime.now(timezone.utc).isoformat(),
+        'is_primary': len(existing_numbers) == 0,
+    }
+    phone_calls_db.upsert_phone_number(uid, phone_number_data)
+    phone_calls_db.delete_pending_verification(phone_number)
+    return phone_number_id
+
+
 @router.post("/v1/phone/numbers/verify", response_model=VerifyPhoneNumberResponse, tags=['phone-calls'])
 def verify_phone_number(
     request: VerifyPhoneNumberRequest,
@@ -137,6 +155,13 @@ def verify_phone_number(
         if e.code == 21450:
             caller_id_info = get_caller_id(phone_number)
             if caller_id_info:
+                if phone_calls_db.get_pending_verification_uid(phone_number) == uid:
+                    # This user asked last and confirmed the code after the app stopped checking.
+                    # No call is running, so there is no code to show: the app's next check answers verified.
+                    _save_verified_number(uid, phone_number, caller_id_info)
+                    return VerifyPhoneNumberResponse(
+                        verification_sid='', phone_number=phone_number, validation_code='', status='verified'
+                    )
                 # Number is already verified in Twilio by someone else — block this attempt
                 raise HTTPException(
                     status_code=409,
@@ -182,21 +207,7 @@ def check_phone_verification(
         return CheckVerificationResponse(verified=False)
 
     # Store the verified number
-    caller_id_info = get_caller_id(phone_number)
-    existing_numbers = phone_calls_db.get_phone_numbers(uid)
-
-    phone_number_id = str(uuid.uuid4())
-    phone_number_data: Dict[str, Any] = {
-        'id': phone_number_id,
-        'phone_number': phone_number,
-        'friendly_name': caller_id_info.get('friendly_name') if caller_id_info else None,
-        'twilio_sid': caller_id_info.get('sid') if caller_id_info else None,
-        'verified_at': datetime.now(timezone.utc).isoformat(),
-        'is_primary': len(existing_numbers) == 0,
-    }
-    phone_calls_db.upsert_phone_number(uid, phone_number_data)
-    phone_calls_db.delete_pending_verification(phone_number)
-
+    phone_number_id = _save_verified_number(uid, phone_number, get_caller_id(phone_number))
     return CheckVerificationResponse(verified=True, phone_number_id=phone_number_id)
 
 

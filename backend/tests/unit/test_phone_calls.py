@@ -148,6 +148,35 @@ def test_verify_phone_number_already_verified_in_twilio(mock_start, mock_get_cid
     mock_db.upsert_phone_number.assert_not_called()
 
 
+@patch('routers.phone_calls.phone_calls_db')
+@patch('routers.phone_calls.get_caller_id')
+@patch('routers.phone_calls.start_caller_id_verification')
+@pytest.mark.parametrize('asked_last,status', [(TEST_UID, 200), (TEST_UID_OTHER, 409), (None, 409)])
+def test_a_code_confirmed_after_the_app_stopped_waiting(
+    mock_start, mock_get_cid, mock_db, client, monkeypatch, asked_last, status
+):
+    """Twilio already holds the number: save it for the user who asked last, and for nobody else."""
+    from twilio.base.exceptions import TwilioRestException
+
+    monkeypatch.setattr(auth, 'rate_limit_custom', lambda *args: True)
+    mock_db.get_phone_number_by_number.return_value = None
+    mock_db.get_phone_numbers.return_value = []
+    mock_db.get_pending_verification_uid.return_value = asked_last
+    mock_start.side_effect = TwilioRestException(status=400, uri='', code=21450, msg='already exists')
+    mock_get_cid.return_value = {'sid': 'PN123', 'friendly_name': 'Mine'}
+
+    resp = client.post('/v1/phone/numbers/verify', json={'phone_number': '+15551234567'})
+
+    assert resp.status_code == status
+    if status == 409:
+        mock_db.upsert_phone_number.assert_not_called()
+        return
+    assert (resp.json()['status'], resp.json()['validation_code']) == ('verified', '')
+    [(uid, row)] = [call.args for call in mock_db.upsert_phone_number.call_args_list]
+    assert (uid, row['phone_number'], row['twilio_sid'], row['is_primary']) == (TEST_UID, '+15551234567', 'PN123', True)
+    mock_db.delete_pending_verification.assert_called_once_with('+15551234567')
+
+
 # ---------------------------------------------------------------------------
 # POST /v1/phone/numbers/verify/check
 # ---------------------------------------------------------------------------
