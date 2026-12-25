@@ -2133,7 +2133,7 @@ class SharedPreferencesUtil {
       _pendantReconnectNudgeLastShownKey
     };
     for (final key in prefs.getKeys().difference(kept)) {
-      if (isRecordingWaitsKey(key)) continue;
+      if (isRecordingWaitsKey(key) || key == 'supportChatLogin') continue;
       final removal = prefs.remove(key);
       _noteAccountBtDevice(key);
       await removal;
