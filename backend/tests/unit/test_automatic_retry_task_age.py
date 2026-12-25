@@ -75,6 +75,7 @@ def test_quiet_retry_makes_no_tasks_and_sends_nothing_then_user_retry_does_both(
     assert retry(RECENT, True, quiet=True) == (0, 0, 0)
     commit.assert_not_called()
     pc.save_structured_vector.assert_called_once()
+    pc._extract_memories.assert_not_called()
     pc.trigger_conversation_apps.assert_not_called()
     pc.sync_action_item_reminder.assert_not_called()
     monkeypatch.setattr(pc.action_items_db, 'create_action_items_batch', create)

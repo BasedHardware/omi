@@ -44,11 +44,18 @@ can deploy in any order: until both have it, such a card is ordinary. So are hel
 Any other upload that Python batch kept for over a day counts from its arrival (the job's `enqueued_at`), as in Go. It
 waited in the queue, or was parked until its owner had allowance again. Uploads that wait already are covered too.
 
+A conversation outside v3 has no recording and no builder, so assignment writes the mark when Python adds the words of
+a held file to it. The server accepted the file, the talk ended and the conversation it joins was last saved, all over
+a day ago. A conversation saved within the day may still owe its own tasks, so it stays ordinary. Later words of any
+other upload take the mark off. When the server merges two such conversations, the words that join decide in the same
+way. These quiet conversations get their text and notes, but no new memories, tasks, app results, webhooks or pushes.
+Tasks and memories they had stay. If the person regenerates the notes, it is an ordinary conversation again.
+
 Not covered, so ordinary:
 
 - Pendant journal audio that waits before the journal worker hands it over. Nothing on it says when the server had the
   last of it. Once handed over, it counts like any other upload.
-- Conversations outside v3. The quiet mark is written by the v3 builder only.
+- Conversations outside v3 whose words Go Batch adds, or whose upload waited here without being held.
 
 With `RECORD_TOKEN_LEASE_MODE` or `RECORD_GAP_FILL` on, a phone can also add sound to a closed recording, and nothing on
 the row says when. Both are off. Before one is turned on, that sound needs a time of its own that this rule reads.

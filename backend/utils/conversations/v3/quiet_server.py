@@ -10,6 +10,8 @@ such sound too, in any recording: its day starts when the server accepted it, or
 Everything else keeps its own clock: a recording the phone uploads by itself, sound a phone returned to a lost
 recording, a server recording whose newest words are those of a phone upload that joined it, and a recording that
 is still open.
+
+A conversation without a recording (an app without v3) has no builder. ``mark_old_card`` marks it with the words.
 """
 
 from datetime import datetime, timedelta, timezone
@@ -75,6 +77,38 @@ def stamp_released_words(result, stored, accepted_at):
     earlier = [_released_file_accepted_at(row) or _clock(row.get(SPEECH_LANDED_FIELD)) for row in stored]
     result[RELEASED_LANDED_FIELD] = result[SPEECH_LANDED_FIELD]
     result[HELD_ACCEPTED_FIELD] = max([datetime.fromtimestamp(accepted_at, timezone.utc), *filter(None, earlier)])
+
+
+def mark_old_card(result, stored, written, accepted_at, now):
+    """Save a conversation without a recording quietly when a held file brought its new words over a day late.
+
+    ``accepted_at`` is set for a held file only. ``stored`` are the conversations it joined and ``written`` when each
+    was last saved: one that somebody or something touched within the day may still owe its own tasks and pushes, so it
+    stays an ordinary one. Later words of any other upload make a quiet one ordinary again.
+    """
+    if result.get('recording') or result.get('v3_derived'):
+        return  # ``mark`` decides for these.
+    joined = [written.get(row['id']) for row in stored if not row.get(QUIET_FIELD)]
+    if accepted_at and _day_old(
+        [datetime.fromtimestamp(accepted_at, timezone.utc), result['finished_at'], *joined], now
+    ):
+        result[QUIET_FIELD] = True
+    elif result.get(QUIET_FIELD):
+        result[QUIET_FIELD] = False
+
+
+def merge_old_cards(update, survivor, donor, written, now):
+    """The same for two conversations that the server joins: ``survivor``, last saved at ``written``, takes ``donor``."""
+    if donor.get(QUIET_FIELD):
+        update[QUIET_FIELD] = bool(survivor.get(QUIET_FIELD)) or _day_old([written], now)
+    elif survivor.get(QUIET_FIELD):
+        update[QUIET_FIELD] = False
+
+
+def _day_old(times, now):
+    """Whether every time is known and over a day ago."""
+    clocks = [_clock(at) for at in times]
+    return all(clocks) and now - max(clocks) > AFTER
 
 
 def _upload_landed_last(source):
