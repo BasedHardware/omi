@@ -337,6 +337,25 @@ def test_cloud_switch_waits_for_a_short_erase_and_is_saved(store, switch, value)
     assert 8 <= switch.waited < 9
 
 
+@pytest.mark.parametrize('older, newer', [('false', 'true'), ('true', 'false')])
+def test_a_waiting_cloud_switch_does_not_undo_a_later_one(store, switch, older, newer):
+    switch.hold()
+    later = []
+
+    def on_sleep():
+        switch.on_sleep = lambda: None
+        store.rows.pop(GATE)
+        later.append(switch.press(newer).status_code)
+        switch.hold()
+        switch.on_sleep = lambda: store.rows.pop(GATE, None)
+
+    switch.on_sleep = on_sleep
+    response = switch.press(older)
+    assert (response.status_code, later) == (409, [200])
+    assert response.json()['detail'] == {'code': 'privacy_choice_superseded'}
+    assert store.rows[OWNER]['private_cloud_sync_enabled'] is (newer == 'true')
+
+
 def test_cloud_switch_answers_in_time_when_the_erase_goes_on(store, switch):
     switch.hold()
     response = switch.press()

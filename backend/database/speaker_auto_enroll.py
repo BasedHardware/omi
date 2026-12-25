@@ -41,6 +41,10 @@ PRIVACY_COMMIT_RESERVE_SECONDS = 5
 logger = logging.getLogger(__name__)
 
 
+class NewerPrivacyChoiceSaved(RuntimeError):
+    """A later privacy choice was saved while this one waited for an erase. The later one stands."""
+
+
 def audio_guard(uid: str, *, firestore_client: Any = None) -> dict:
     client = firestore_client if firestore_client is not None else get_firestore_client()
     user = client.collection('users').document(uid).get().to_dict() or {}
@@ -239,6 +243,7 @@ def update_privacy(
     stable_id = operation_id or uuid4().hex
     user = client.collection('users').document(uid)
     changes_cloud_sync = 'private_cloud_sync_enabled' in updates
+    refused_at: int | None = None  # the privacy version when an erase first refused this choice
 
     @firestore.transactional
     def commit(transaction):
@@ -257,6 +262,8 @@ def update_privacy(
             version = owner.get(PRIVACY_VERSION, 0)
             if type(version) is not int:
                 raise ValueError('Invalid speaker enrollment privacy version')
+            if refused_at not in (None, version):
+                raise NewerPrivacyChoiceSaved
             patch = {
                 **updates,
                 PRIVACY_VERSION: version + 1,
@@ -314,6 +321,8 @@ def update_privacy(
                     break
                 except DestructiveOperationInProgress:
                     # Nothing was saved. A short erase on the account ends in seconds; the choice must not be lost.
+                    if refused_at is None:
+                        refused_at = (user.get(field_paths=[PRIVACY_VERSION]).to_dict() or {}).get(PRIVACY_VERSION, 0)
                     until = request_deadline - PRIVACY_COMMIT_RESERVE_SECONDS
                     if not wait_out_running_erase(uid, until=until, firestore_client=client):
                         raise
