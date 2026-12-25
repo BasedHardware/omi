@@ -491,9 +491,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     return result ?? summarize(const []);
   }
 
-  /// The signed-in account's cold rows that could hold [conversation]'s audio:
-  /// stamped with it, or overlapping its window. Read-only: never tracked.
-  Future<List<Wal>> coldPlaybackCandidates(String conversationId, String ownerUid,
+  /// The signed-in account's cold rows that could hold a conversation's audio:
+  /// stamped with it (if named), or overlapping the window. Read-only: never tracked.
+  Future<List<Wal>> coldPlaybackCandidates(String? conversationId, String ownerUid,
       {required int startSeconds, required int endSeconds}) async {
     final before = _coldBefore;
     if (before == null) return const [];

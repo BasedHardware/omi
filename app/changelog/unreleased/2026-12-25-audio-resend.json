@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Sending kept copies of transcribed recordings again is behind audio_resend, off by default. It shows nothing and nothing changes for anyone until it is ramped."
+}
