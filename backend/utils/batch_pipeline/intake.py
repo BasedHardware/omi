@@ -903,7 +903,7 @@ async def _mobile_upload_files(store, uid, content_id, paths, decode):
     return files
 
 
-async def _acknowledge_coverage(store, uid, content_id, overlap=None):
+def _acknowledge_coverage(store, uid, content_id, overlap=None):
     if overlap is None and not archive_links.enabled():
         return
 
@@ -912,7 +912,7 @@ async def _acknowledge_coverage(store, uid, content_id, overlap=None):
             overlap.commit(tx)
         archive_links.covered(tx, uid, content_id, ())
 
-    await run_blocking(db_executor, store.run, acknowledge)
+    store.run(acknowledge)
 
 
 def _archive_context(uid, context, overlap, ceiling, per_file):
@@ -1603,10 +1603,10 @@ async def accept_upload(
             items.append(await stage_unit(unit, item, len(items)))
             phase = 'decode'
         if not items and overlap is not None and overlap.cuts:
-            await _acknowledge_coverage(store, uid, content_id, overlap)
+            await run_blocking(db_executor, _acknowledge_coverage, store, uid, content_id, overlap)
             return covered_response()
         if not items and serving_for('CAPTURE_COVERAGE_MODE', uid):
-            await _acknowledge_coverage(store, uid, content_id)
+            await run_blocking(db_executor, _acknowledge_coverage, store, uid, content_id)
             return covered_response()
         binding = ProjectionBinding(
             owner_id=uid,

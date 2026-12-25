@@ -282,14 +282,26 @@ def due(work, now):
     return list(work.where(filter=FieldFilter('due', '<=', now)).order_by('due').limit(64).stream(timeout=5))
 
 
-async def sweep(lease=None, *, firestore_client=None):
-    global _next_counts
+def _load_page(firestore_client):
     if not links.enabled():
-        return False
+        return None
     db = firestore_client if firestore_client is not None else get_firestore_client()
     work = links.collection(client=db)
+    return db, work, due(work, time.time())
+
+
+def _current_report(work):
+    rows = report(work, time.time())
+    return rows if links.enabled() else None
+
+
+async def sweep(lease=None, *, firestore_client=None):
+    global _next_counts
     deadline = time.monotonic() + 4
-    page = await run_blocking(storage_executor, due, work, time.time())
+    loaded = await run_blocking(storage_executor, _load_page, firestore_client)
+    if loaded is None:
+        return False
+    db, work, page = loaded
     for index in range(0, len(page), 12):
         results = await asyncio.gather(
             *(run_blocking(storage_executor, reconcile, row, firestore_client=db) for row in page[index : index + 12]),
@@ -302,8 +314,8 @@ async def sweep(lease=None, *, firestore_client=None):
             break
     if time.monotonic() >= _next_counts:
         _next_counts = time.monotonic() + 600
-        rows = await run_blocking(storage_executor, report, work, time.time())
-        if (lease is None or lease.seconds_left() > 0) and links.enabled():
+        rows = await run_blocking(storage_executor, _current_report, work)
+        if rows is not None and (lease is None or lease.seconds_left() > 0):
             publish_report(rows)
         else:
             clear_report()
