@@ -153,6 +153,11 @@ fallbacks pass 1% of the reads the rule decides. Success is more accounts paying
    answer to "where are my notes".
 4. Pass the marketplace reviewer accounts with `--deny`: Go apid does not know that list.
 5. Keep the MCP and developer cards on Python. Go serves only the detail read of this rule.
+6. For stage `hide`: read one old note through the Go detail read the way production routes it (gateway to apid) with a
+   QA account: explanation while free, full note again on Pro. The restore test covers Python only; Go has the shared
+   fixtures.
+7. For stage `hide`: open the web app with a QA account that has a hidden note. Write down what the screen shows, and
+   that the note is back after Pro (the web app keeps its list for up to 5 minutes and a note for 60 seconds).
 
 ## Commands
 
