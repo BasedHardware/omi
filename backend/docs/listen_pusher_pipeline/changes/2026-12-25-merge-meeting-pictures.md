@@ -9,8 +9,15 @@ sides, applies the per-conversation cap and commits the docs, and then the old o
 deleted. The survivor stops sharing pictures when either side did not share them. Nothing is moved or deleted under a
 legal hold, to a conversation its owner deleted, or across environments' buckets.
 
-A failure removes the copies no doc names. A manual merge then keeps the old row and is retried. A bridge or a smart
-merge keeps the old row as a hidden redirect, so it finishes, counts the failure (`omi_fallback_total`,
+Every attempt copies to file names of its own and writes a `screen_frame_cleanup` record before it copies. The commit
+that names a copy removes the record, so no worker can delete a file another one needs, and a copy nobody committed is
+always on record. A source goes only after its copy is seen in the bucket.
+
+A file storage refuses to delete never stops a merge or its undo: it is recorded, the conversation goes on, and the
+existing drain on the screenshots route retries it and counts every failure (`omi_fallback_total`,
+`to_mode=screen_frame_cleanup_pending`). The drain leaves files of an account under a legal hold.
+
+When the copy itself fails, a manual merge keeps the old row and is retried. A bridge or a smart merge keeps the old row as a hidden redirect, so it finishes, counts the failure (`omi_fallback_total`,
 `to_mode=screen_frames_left_with_donor`) and leaves the pictures with that row. `pusher` may only read the bucket, so it
 always ends there. `backend-integration` now gets `BUCKET_SCREEN_FRAMES` like the other hosts that bridge; notes written
 there can use a meeting's pictures too.

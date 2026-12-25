@@ -3471,7 +3471,7 @@ _add(
             'uid': UID,
             'survivor_id': 'conv-1',
             'donor_id': 'conv-2',
-            'frame_ids': ['frame-1'],
+            'copies': {'frame-1': 'copy-1'},
             'bucket': 'bucket-1',
             'choose': lambda present, arriving: (present, arriving),
         },
