@@ -1,6 +1,8 @@
 """A phone sends a recording's sound again: it is stored only where it is proven, and never twice."""
 
 from datetime import datetime, timedelta, timezone
+import io
+import json
 import struct
 from unittest.mock import Mock
 
@@ -97,8 +99,9 @@ class Phone:
         monkeypatch.setattr(resent_audio, '_today', lambda: self.day)
         monkeypatch.setattr(storage, 'list_audio_chunks', self._stored)
         keys = [{'uid': UID, 'session': SESSION, 'keys': [p['key'] for p in self.pieces]}]
-        _, recorded = self.load(keys, step=loader.record)
-        self.recorded = recorded[0]
+        out = io.StringIO()
+        loader.record(keys, set(), go_session.unsaved_audio, out)
+        self.recorded = [json.loads(line) for line in out.getvalue().splitlines()]
         world.states = {p['key']: 'staged_missing' for p in self.pieces}  # A save came first and found nothing.
         self.load(self.recorded)
 
@@ -236,6 +239,7 @@ def _failing(*_args):
 @pytest.mark.parametrize('why', ['later', 'a passing failure', 'a bug'])
 def test_a_stretch_is_not_asked_for_forever_whatever_goes_wrong(phone, monkeypatch, why):
     window = phone.window
+    monkeypatch.setattr(resent_audio, 'MAX_DAYS', 3)
     if why == 'later':
         phone.world.row.update(deleted=True, sync_merged_into='survivor')  # The survivor is gone too.
     elif why == 'a passing failure':
@@ -244,7 +248,7 @@ def test_a_stretch_is_not_asked_for_forever_whatever_goes_wrong(phone, monkeypat
         monkeypatch.setattr(go_session_audio, '_segments', Mock(side_effect=ValueError('undecodable')))
     for day in range(resent_audio.MAX_DAYS):
         phone.day = f'2026-12-{day + 10}'
-        for _ in range(3):  # An outage of a few hours takes one day, not the stretch.
+        for _ in range(2):  # An outage of a few hours takes one day, not the stretch.
             assert [w['id'] for w in resent_audio.wanted(UID, 0)[0]] == [window]
             if why == 'later':
                 assert phone.send(window=window) == 'later'

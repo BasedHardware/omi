@@ -38,7 +38,10 @@ def consent(uid: str) -> int | None:
         return None
     if (read_legal_hold(uid, firestore_client=client) or {}).get('active'):
         return None
-    return owner.get(SPEAKER_PRIVACY_VERSION, 0)
+    version = owner.get(SPEAKER_PRIVACY_VERSION, 0)
+    if type(version) is not int:
+        raise ValueError('the consent version is not a number')
+    return version
 
 
 def _page(client: Any, uid: str, page: int) -> Any:
