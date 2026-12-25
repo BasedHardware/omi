@@ -302,6 +302,15 @@ export function KnowledgeGraph({ onNodeSelect }: KnowledgeGraphProps) {
     [selectedNode],
   );
 
+  // A failed load is not an empty graph
+  if (!loading && error && !graphData) {
+    return (
+      <div className="flex flex-col items-center justify-center h-full text-center p-8">
+        <p className="text-sm text-error">{error}</p>
+      </div>
+    );
+  }
+
   // Empty state
   if (!loading && (!graphData || graphData.nodes.length <= 1)) {
     return (

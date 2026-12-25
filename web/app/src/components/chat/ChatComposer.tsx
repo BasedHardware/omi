@@ -18,6 +18,7 @@ import { OmiPulseMark } from '@/components/ui/OmiPulseMark';
 import { uploadChatFiles } from '@/lib/api';
 import type { MessageFile } from '@/types/conversation';
 import { cn } from '@/lib/utils';
+import { useToast } from '@/components/ui/Toast';
 import { shouldSubmitComposerKey } from '@/lib/chatComposerKey';
 
 /**
@@ -113,6 +114,8 @@ export function ChatComposer({
     }
   }, [input]);
 
+  const { showToast } = useToast();
+
   const updateDraftInput = (value: string) => {
     setInput(value);
     if (value) {
@@ -166,6 +169,7 @@ export function ChatComposer({
       );
     } catch (err) {
       console.error('Failed to upload files:', err);
+      showToast('Failed to upload files. Please try again.', 'error');
       // Remove failed uploads
       setSelectedFiles((prev) => prev.filter((item) => !filesToAdd.includes(item.file)));
     } finally {

@@ -222,8 +222,12 @@ export function ManagePeopleModal({ isOpen, onClose, peopleState }: ManagePeople
                 </div>
               )}
 
+              {!loading && peopleState.error && (
+                <p className="py-8 text-center text-sm text-error">{peopleState.error}</p>
+              )}
+
               {/* People List */}
-              {!loading && people.length === 0 && (
+              {!loading && !peopleState.error && people.length === 0 && (
                 <div className="text-center py-8 text-text-tertiary">
                   <User className="w-12 h-12 mx-auto mb-3 opacity-50" />
                   <p className="text-sm">No people added yet</p>
