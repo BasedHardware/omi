@@ -38,6 +38,9 @@ CONVERSATIONS_COLLECTION = 'conversations'
 RECORDING_SESSION_SCHEMA_VERSION = 1
 LIFECYCLE_ENVELOPE_VERSION = 1
 RECORDING_SESSION_LEASE_DURATION = timedelta(minutes=5)
+# Only the commit that removes an empty conversation writes it, here and in Go's quiet check. ``discarded`` alone does not
+# say why the row is gone: a phone that reconnects to a missing row closes its session the same way.
+EMPTY_ROW_REMOVED_AT = 'empty_row_removed_at'
 RecordingPhase = Literal['in_progress', 'processing', 'completed', 'failed', 'discarded']
 
 _PHASE_ORDER: dict[str, int] = {
@@ -440,6 +443,7 @@ def tombstone_and_delete_empty_conversation(
                                 'lifecycle_phase': 'discarded',
                                 'lifecycle_sequence': int(session.get('lifecycle_sequence') or 0) + 1,
                                 'updated_at': updated_at,
+                                EMPTY_ROW_REMOVED_AT: updated_at,
                             },
                         )
         if deleted_conversation is not None:

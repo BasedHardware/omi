@@ -115,7 +115,7 @@ func deleteQuietEmpty(tx *docstore.Tx, rows quietRows, ref finalization.Ref, rec
 	if err != nil {
 		return err
 	}
-	if err := tx.Update(recording.path, document{"lifecycle_phase": "discarded", "lifecycle_sequence": recording.sequence + 1, "updated_at": now}); err != nil {
+	if err := tx.Update(recording.path, document{"lifecycle_phase": "discarded", "lifecycle_sequence": recording.sequence + 1, "updated_at": now, "empty_row_removed_at": now}); err != nil {
 		return err
 	}
 	if err := tx.Set(tombstone, docstore.ConversationTombstone(ref.ID, rows.row, now)); err != nil {
