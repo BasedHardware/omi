@@ -4430,6 +4430,13 @@ _add(
 )
 _add(
     DriverEntry(
+        'database.action_item_refresh.undo_merge',
+        base={'uid': UID, 'conversation_id': 'conv-1', 'from_deleted': lambda row: False},
+        patchers=(_redis_noop('database.action_item_refresh.bump_action_items_list_version'),),
+    )
+)
+_add(
+    DriverEntry(
         'database.action_item_refresh.has_unmatched',
         base={'uid': UID, 'conversation_id': 'conv-1', 'items': []},
     )
