@@ -1123,7 +1123,7 @@ STUCK = {
     'deleted': {'state': 'privacy_blocked', 'privacy_blocked_reason': 'conversation_deleted'},
     'erased': {'state': 'privacy_blocked', 'audio_erased_at': NOW},
 }
-DELETED_BY_OWNER = ('cancelled', 'deleted', 'erased')
+DELETED_BY_OWNER = ('cancelled', 'deleted')
 
 
 @pytest.mark.parametrize('stuck', STUCK)

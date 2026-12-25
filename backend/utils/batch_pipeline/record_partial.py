@@ -117,7 +117,7 @@ def unit_finished(job):
     """Its audio is never planned again: it is recognized, or the owner deleted it."""
     if job.get('state') != 'privacy_blocked':
         return job.get('state') == 'committed'
-    return job.get('audio_erased_at') is not None or job.get('privacy_blocked_reason') in DELETED_BY_OWNER
+    return job.get('privacy_blocked_reason') in DELETED_BY_OWNER
 
 
 def finished_units(store, content, units):
