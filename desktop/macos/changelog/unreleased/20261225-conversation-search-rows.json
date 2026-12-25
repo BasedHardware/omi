@@ -1,0 +1,3 @@
+{
+  "change": "Fixed conversation search results keeping deleted, renamed, moved, starred and merged conversations as they were"
+}

@@ -43,6 +43,7 @@ extension AppState {
   func setConversationStarred(_ conversationId: String, starred: Bool) async {
     do {
       try await conversationRepository.setStarred(id: conversationId, starred: starred)
+      conversationChanged.send((id: conversationId, deleted: false))
     } catch {
       logError("Conversations: Failed to update starred state", error: error)
     }
@@ -172,6 +173,7 @@ extension AppState {
   func moveConversationToFolder(_ conversationId: String, folderId: String?) async {
     do {
       try await conversationRepository.moveToFolder(id: conversationId, folderId: folderId)
+      conversationChanged.send((id: conversationId, deleted: false))
       log("Folders: Moved conversation \(conversationId) to folder \(folderId ?? "none")")
     } catch {
       logError("Folders: Failed to move conversation to folder", error: error)
@@ -182,6 +184,7 @@ extension AppState {
   func updateConversationTitle(_ conversationId: String, title: String) async {
     do {
       try await conversationRepository.updateTitle(id: conversationId, title: title)
+      conversationChanged.send((id: conversationId, deleted: false))
     } catch {
       logError("Conversations: Failed to update title", error: error)
     }
@@ -232,7 +235,10 @@ extension AppState {
   func deleteConversation(_ conversationId: String) async -> ConversationDeleteOutcome {
     do {
       let outcome = try await conversationRepository.delete(id: conversationId)
-      if outcome.succeeded { HomeFailurePlacementStore.shared.forget(conversationId) }
+      if outcome.succeeded {
+        HomeFailurePlacementStore.shared.forget(conversationId)
+        conversationChanged.send((id: conversationId, deleted: true))
+      }
       return outcome
     } catch {
       logError("Conversations: Failed to delete conversation", error: error)

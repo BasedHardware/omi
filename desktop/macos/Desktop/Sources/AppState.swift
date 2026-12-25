@@ -390,6 +390,8 @@ class AppState: ObservableObject {
   @Published var filteredConversationsCount: Int? = nil  // Count matching the active conversations filters.
   let conversationRepository = ConversationRepository()
   let conversationRestored = PassthroughSubject<ServerConversation, Never>()
+  /// Sent once the server stored a change. Search results are a separate copy that the repository does not update.
+  let conversationChanged = PassthroughSubject<(id: String, deleted: Bool), Never>()
 
   // Conversation filters
   @Published var showStarredOnly: Bool = false
