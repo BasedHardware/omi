@@ -1,0 +1,131 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-android-trial-reminder-notification-dark.png",
+      "platform": "mobile-android",
+      "description": "Trial reminder notification with first annual charge (dark theme)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-android-trial-reminder-notification-light.png",
+      "platform": "mobile-android",
+      "description": "Trial reminder notification with first annual charge (light theme)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-android-trial-reminder-loading-dark.png",
+      "platform": "mobile-android",
+      "description": "Loading current trial terms (dark theme)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-android-trial-reminder-loading-light.png",
+      "platform": "mobile-android",
+      "description": "Loading current trial terms (light theme)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-android-trial-reminder-ready-dark.png",
+      "platform": "mobile-android",
+      "description": "Annual and monthly terms with actions (dark theme)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "006-mobile-android-trial-reminder-ready-light.png",
+      "platform": "mobile-android",
+      "description": "Annual and monthly terms with actions (light theme)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "007-mobile-android-trial-reminder-switching-dark.png",
+      "platform": "mobile-android",
+      "description": "Switch to monthly in progress (dark theme)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "008-mobile-android-trial-reminder-switching-light.png",
+      "platform": "mobile-android",
+      "description": "Switch to monthly in progress (light theme)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "009-mobile-android-trial-reminder-cancelling-dark.png",
+      "platform": "mobile-android",
+      "description": "Cancellation in progress (dark theme)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "010-mobile-android-trial-reminder-cancelling-light.png",
+      "platform": "mobile-android",
+      "description": "Cancellation in progress (light theme)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "011-mobile-android-trial-reminder-switched-dark.png",
+      "platform": "mobile-android",
+      "description": "Monthly switch confirmed (dark theme)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "012-mobile-android-trial-reminder-switched-light.png",
+      "platform": "mobile-android",
+      "description": "Monthly switch confirmed (light theme)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "013-mobile-android-trial-reminder-cancelled-dark.png",
+      "platform": "mobile-android",
+      "description": "Trial cancellation confirmed (dark theme)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "014-mobile-android-trial-reminder-cancelled-light.png",
+      "platform": "mobile-android",
+      "description": "Trial cancellation confirmed (light theme)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "015-mobile-android-trial-reminder-failed-dark.png",
+      "platform": "mobile-android",
+      "description": "Billing action could not be confirmed (dark theme)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "016-mobile-android-trial-reminder-failed-light.png",
+      "platform": "mobile-android",
+      "description": "Billing action could not be confirmed (light theme)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "017-mobile-android-trial-reminder-load-failed-dark.png",
+      "platform": "mobile-android",
+      "description": "Trial terms unavailable with retry (dark theme)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "018-mobile-android-trial-reminder-load-failed-light.png",
+      "platform": "mobile-android",
+      "description": "Trial terms unavailable with retry (light theme)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

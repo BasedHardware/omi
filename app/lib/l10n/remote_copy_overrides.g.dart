@@ -4196,6 +4196,14 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'translationNotice',
     'translationNoticeMessage',
     'trialChargeDeclinedMessage',
+    'trialReminderAnnualLabel',
+    'trialReminderAnnualTermsUnavailable',
+    'trialReminderCancelTrial',
+    'trialReminderLoadFailure',
+    'trialReminderLoading',
+    'trialReminderManageTitle',
+    'trialReminderMonthlyTermsUnavailable',
+    'trialReminderNotificationTitle',
     'trialUpsellCardNote',
     'triggerAudioBytes',
     'triggerConversationCreation',
@@ -5197,6 +5205,14 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'transcriptionsPendingCount': ['count'],
     'transcriptionsPendingFraction': ['pending', 'total'],
     'transferFailedMessage': ['error'],
+    'trialReminderActionFailed': ['date'],
+    'trialReminderAnnualTerms': ['firstCharge', 'date', 'renewalTerms'],
+    'trialReminderCancelled': ['dateTime'],
+    'trialReminderHeadline': ['dateTime'],
+    'trialReminderMonthlyRecurringTerms': ['date', 'renewalTerms'],
+    'trialReminderMonthlyTerms': ['firstCharge', 'date', 'renewalTerms'],
+    'trialReminderNoChargeToday': ['dateTime'],
+    'trialReminderSwitched': ['dateTime'],
     'trialUpsellClaim': ['days'],
     'trialUpsellRenewalTerms': ['days'],
     'trialUpsellTitle': ['days'],
@@ -22768,6 +22784,80 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get trialChargeDeclinedMessage =>
       RemoteCopy.active?.text('trialChargeDeclinedMessage', localeName) ?? super.trialChargeDeclinedMessage;
+
+  @override
+  String trialReminderActionFailed(String date) =>
+      RemoteCopy.active?.format('trialReminderActionFailed', localeName, [date]) ??
+      super.trialReminderActionFailed(date);
+
+  @override
+  String get trialReminderAnnualLabel =>
+      RemoteCopy.active?.text('trialReminderAnnualLabel', localeName) ?? super.trialReminderAnnualLabel;
+
+  @override
+  String trialReminderAnnualTerms(String firstCharge, String date, String renewalTerms) =>
+      RemoteCopy.active?.format('trialReminderAnnualTerms', localeName, [firstCharge, date, renewalTerms]) ??
+      super.trialReminderAnnualTerms(firstCharge, date, renewalTerms);
+
+  @override
+  String get trialReminderAnnualTermsUnavailable =>
+      RemoteCopy.active?.text('trialReminderAnnualTermsUnavailable', localeName) ??
+      super.trialReminderAnnualTermsUnavailable;
+
+  @override
+  String get trialReminderCancelTrial =>
+      RemoteCopy.active?.text('trialReminderCancelTrial', localeName) ?? super.trialReminderCancelTrial;
+
+  @override
+  String trialReminderCancelled(String dateTime) =>
+      RemoteCopy.active?.format('trialReminderCancelled', localeName, [dateTime]) ??
+      super.trialReminderCancelled(dateTime);
+
+  @override
+  String trialReminderHeadline(String dateTime) =>
+      RemoteCopy.active?.format('trialReminderHeadline', localeName, [dateTime]) ??
+      super.trialReminderHeadline(dateTime);
+
+  @override
+  String get trialReminderLoadFailure =>
+      RemoteCopy.active?.text('trialReminderLoadFailure', localeName) ?? super.trialReminderLoadFailure;
+
+  @override
+  String get trialReminderLoading =>
+      RemoteCopy.active?.text('trialReminderLoading', localeName) ?? super.trialReminderLoading;
+
+  @override
+  String get trialReminderManageTitle =>
+      RemoteCopy.active?.text('trialReminderManageTitle', localeName) ?? super.trialReminderManageTitle;
+
+  @override
+  String trialReminderMonthlyRecurringTerms(String date, String renewalTerms) =>
+      RemoteCopy.active?.format('trialReminderMonthlyRecurringTerms', localeName, [date, renewalTerms]) ??
+      super.trialReminderMonthlyRecurringTerms(date, renewalTerms);
+
+  @override
+  String trialReminderMonthlyTerms(String firstCharge, String date, String renewalTerms) =>
+      RemoteCopy.active?.format('trialReminderMonthlyTerms', localeName, [firstCharge, date, renewalTerms]) ??
+      super.trialReminderMonthlyTerms(firstCharge, date, renewalTerms);
+
+  @override
+  String get trialReminderMonthlyTermsUnavailable =>
+      RemoteCopy.active?.text('trialReminderMonthlyTermsUnavailable', localeName) ??
+      super.trialReminderMonthlyTermsUnavailable;
+
+  @override
+  String trialReminderNoChargeToday(String dateTime) =>
+      RemoteCopy.active?.format('trialReminderNoChargeToday', localeName, [dateTime]) ??
+      super.trialReminderNoChargeToday(dateTime);
+
+  @override
+  String get trialReminderNotificationTitle =>
+      RemoteCopy.active?.text('trialReminderNotificationTitle', localeName) ?? super.trialReminderNotificationTitle;
+
+  @override
+  String trialReminderSwitched(String dateTime) =>
+      RemoteCopy.active?.format('trialReminderSwitched', localeName, [dateTime]) ??
+      super.trialReminderSwitched(dateTime);
 
   @override
   String get trialUpsellCardNote =>

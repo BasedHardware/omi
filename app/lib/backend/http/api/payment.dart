@@ -177,12 +177,17 @@ Future<void> reportSuperwallTransaction(String customTransactionId, {String? ses
   } catch (_) {} // omi-ux-allow: silent-catch -- attribution only; the purchase is already complete
 }
 
-Future<bool> cancelSubscription({String? reason, String? reasonDetails}) async {
+Future<bool> cancelSubscription({String? reason, String? reasonDetails, int? expectedTrialEnd}) async {
+  final body = <String, dynamic>{
+    if (reason != null) 'reason': reason,
+    if (reasonDetails != null) 'reason_details': reasonDetails,
+    if (expectedTrialEnd != null) 'expected_trial_end': expectedTrialEnd,
+  };
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/payments/subscription',
     headers: {},
     method: 'DELETE',
-    body: reason != null ? jsonEncode({'reason': reason, 'reason_details': reasonDetails}) : '',
+    body: body.isNotEmpty ? jsonEncode(body) : '',
   );
   if (response != null && response.statusCode == 200) {
     final generated = wire.GeneratedPaymentStatusMessageResponse.fromJson(
@@ -191,6 +196,28 @@ Future<bool> cancelSubscription({String? reason, String? reasonDetails}) async {
     return generated.status == 'ok';
   }
   return false;
+}
+
+/// Reads the current annual and monthly terms for the exact trial end carried by the reminder.
+/// This authenticated GET never changes a subscription; a stale trial is reported by the server.
+Future<wire.GeneratedTrialEndingReminderPreviewResponse?> getTrialEndingReminderPreview({
+  required int expectedTrialEnd,
+}) async {
+  final query = Uri(queryParameters: {'expected_trial_end': '$expectedTrialEnd'}).query;
+  final response = await makeApiCall(
+    url: '${Env.apiBaseUrl}v1/payments/trial-ending-reminder/preview?$query',
+    headers: {},
+    method: 'GET',
+    body: '',
+  );
+  if (response == null || response.statusCode != 200) return null;
+  try {
+    return wire.GeneratedTrialEndingReminderPreviewResponse.fromJson(
+      jsonDecode(response.body) as Map<String, dynamic>,
+    );
+  } catch (_) {
+    return null;
+  }
 }
 
 /// The stay offer on the last cancel step; null when it cannot be read.
@@ -379,8 +406,10 @@ Future<Map<String, dynamic>?> upgradeSubscription({
   int? prorationDate,
   int? expectedAmountDue,
   bool firstYearOffer = false,
+  int? expectedTrialEnd,
 }) async {
   final body = <String, dynamic>{'price_id': priceId};
+  if (expectedTrialEnd != null) body['expected_trial_end'] = expectedTrialEnd;
   if (promotionCode != null && promotionCode.trim().isNotEmpty) {
     body['promotion_code'] = promotionCode.trim();
   }

@@ -102,8 +102,13 @@ function buildDb(file: string): void {
 
 /** Overwrite `len` bytes at `offset` with random noise — real page corruption. */
 function clobber(file: string, offset: number, len: number): void {
+  clobberWith(file, offset, randomBytes(len))
+}
+
+/** Overwrite a page with known bytes when the test needs repeatable SQLite errors. */
+function clobberWith(file: string, offset: number, bytes: Uint8Array): void {
   const fd = openSync(file, 'r+')
-  writeSync(fd, randomBytes(len), 0, len, offset)
+  writeSync(fd, bytes, 0, bytes.length, offset)
   closeSync(fd)
 }
 
@@ -345,7 +350,13 @@ describe('openDatabaseWithRecovery — corruption is detected and handled', () =
   it.each([
     ['zeroed header magic', (f: string) => clobber(f, 0, 16)],
     ['damaged page-1 b-tree header', (f: string) => clobber(f, 100, 8)],
-    ['garbage inside the schema page', (f: string) => clobber(f, 3000, 500)],
+    // Random schema bytes can produce SQLITE_TOOBIG on Windows SQLite and
+    // SQLITE_CORRUPT elsewhere. Use stable garbage so the recovery contract is
+    // tested independently of SQLite's error classification for malformed varints.
+    [
+      'garbage inside the schema page',
+      (f: string) => clobberWith(f, 3000, Buffer.alloc(500, 0xff))
+    ],
     ['truncated file', (f: string) => truncateSync(f, Math.floor(statSync(f).size * 0.6))]
   ])('detects %s, backs it up, and resets to a working database', (_label, damage) => {
     buildDb(dbFile)
@@ -639,8 +650,7 @@ describe('runtime corruption trip (option B)', () => {
       try {
         return (
           d.prepare("SELECT value FROM app_meta WHERE key = 'db_repair_attempts'").get() as
-            | { value: string }
-            | undefined
+            { value: string } | undefined
         )?.value
       } finally {
         d.close()

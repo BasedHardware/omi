@@ -31832,6 +31832,102 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'We\'ll remind you before your trial ends.'**
   String get freshTrialReminder;
+
+  /// App bar title for the trial reminder screen.
+  ///
+  /// In en, this message translates to:
+  /// **'Manage your trial'**
+  String get trialReminderManageTitle;
+
+  /// Loading status while the app checks live trial terms.
+  ///
+  /// In en, this message translates to:
+  /// **'Loading your plan…'**
+  String get trialReminderLoading;
+
+  /// Error when the read-only trial preview cannot load or the trial is no longer eligible.
+  ///
+  /// In en, this message translates to:
+  /// **'We couldn’t load your current plan. Refresh to check whether the trial has changed.'**
+  String get trialReminderLoadFailure;
+
+  /// Trial end time in the account timezone.
+  ///
+  /// In en, this message translates to:
+  /// **'Your Omi Pro trial ends {dateTime}.'**
+  String trialReminderHeadline(String dateTime);
+
+  /// Annual plan terms card label.
+  ///
+  /// In en, this message translates to:
+  /// **'Annual'**
+  String get trialReminderAnnualLabel;
+
+  /// Actual first annual charge and recurring annual amount, with the trial-end date.
+  ///
+  /// In en, this message translates to:
+  /// **'You pay {firstCharge} on {date}, then {renewalTerms}.'**
+  String trialReminderAnnualTerms(String firstCharge, String date, String renewalTerms);
+
+  /// Shown when the first annual trial charge cannot be read safely.
+  ///
+  /// In en, this message translates to:
+  /// **'Your annual price couldn’t be confirmed. Refresh to check your trial terms.'**
+  String get trialReminderAnnualTermsUnavailable;
+
+  /// Actual first monthly charge and recurring monthly amount, with the trial-end date.
+  ///
+  /// In en, this message translates to:
+  /// **'You pay {firstCharge} on {date}, then {renewalTerms}.'**
+  String trialReminderMonthlyTerms(String firstCharge, String date, String renewalTerms);
+
+  /// Recurring monthly amount and its start date when the first charge cannot be verified.
+  ///
+  /// In en, this message translates to:
+  /// **'Your monthly plan starts {date}. Future charges are {renewalTerms}.'**
+  String trialReminderMonthlyRecurringTerms(String date, String renewalTerms);
+
+  /// Shown when the monthly trial price cannot be read safely.
+  ///
+  /// In en, this message translates to:
+  /// **'Your monthly price couldn’t be confirmed. Refresh to check your trial terms.'**
+  String get trialReminderMonthlyTermsUnavailable;
+
+  /// Reassurance that the trial remains active through its end time.
+  ///
+  /// In en, this message translates to:
+  /// **'No charge today. Your current Omi Pro trial access continues through {dateTime}.'**
+  String trialReminderNoChargeToday(String dateTime);
+
+  /// Failure after a trial plan action; the next charge may still be scheduled.
+  ///
+  /// In en, this message translates to:
+  /// **'We couldn’t confirm the change. Check your plan status or try again; the next charge may still be scheduled for {date}.'**
+  String trialReminderActionFailed(String date);
+
+  /// Success after switching an annual trial to monthly.
+  ///
+  /// In en, this message translates to:
+  /// **'Your plan will switch to Monthly at the end of your trial. No charge today. Your trial access continues through {dateTime}.'**
+  String trialReminderSwitched(String dateTime);
+
+  /// Success after canceling a trial; access remains through its end.
+  ///
+  /// In en, this message translates to:
+  /// **'Your trial is canceled. You won’t be charged when it ends, and your Omi Pro access continues through {dateTime}.'**
+  String trialReminderCancelled(String dateTime);
+
+  /// Button that cancels the current trial before it converts to a paid plan.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel Trial'**
+  String get trialReminderCancelTrial;
+
+  /// Title of the existing Stripe trial-ending reminder notification.
+  ///
+  /// In en, this message translates to:
+  /// **'Your Omi Pro free trial ends soon'**
+  String get trialReminderNotificationTitle;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

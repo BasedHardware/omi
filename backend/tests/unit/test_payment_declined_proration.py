@@ -107,6 +107,9 @@ def _install_stub_modules() -> None:
     redis_mod.bounded_redis = nullcontext
     redis_mod.claim_payment_recovery_notification = _shared_mock()
     redis_mod.claim_trial_ending_notification = _shared_mock()
+    redis_mod.complete_trial_ending_notification_claim = _shared_mock()
+    redis_mod.release_trial_ending_notification_claim = _shared_mock()
+    redis_mod.release_trial_ending_notification = _shared_mock()
     redis_mod.set_credits_invalidation_signal = _shared_mock()
 
     locked_content_mod = sys.modules["database.locked_content"]
@@ -140,6 +143,9 @@ def _install_stub_modules() -> None:
     fallback_mod = types.ModuleType("utils.observability.fallback")
     fallback_mod.bucket_outcome = fallback_mod.bucket_reason = fallback_mod.safe_label = str
     fallback_mod.record_fallback = _shared_mock()
+    fallback_mod.bucket_outcome = _shared_mock()
+    fallback_mod.bucket_reason = _shared_mock()
+    fallback_mod.safe_label = _shared_mock()
     sys.modules["utils.observability.fallback"] = fallback_mod
 
     billing_ledger_mod = types.ModuleType("utils.observability.billing_ledger")
@@ -186,6 +192,7 @@ def _install_stub_modules() -> None:
 
     exec_mod = sys.modules["utils.executors"]
     exec_mod.db_executor = _shared_mock()
+    exec_mod.postprocess_executor = _shared_mock()
     exec_mod.stripe_executor = _shared_mock()
     exec_mod.run_blocking = _shared_mock()
     exec_mod.start_background_task = _shared_mock()

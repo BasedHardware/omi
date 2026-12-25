@@ -465,9 +465,10 @@ def test_trial_reminder_names_the_local_charge(env):
         usd = trial_reminder.trial_ending_reminder_body('fixture', usd_trial, int(time.time()))
         env.monkeypatch.setattr(stripe.Price, 'retrieve', Mock(side_effect=stripe.APIConnectionError('offline')))
         unreadable = trial_reminder.trial_ending_reminder_body('fixture', trial, int(time.time()))
-    assert 'charged £206.99 a year' in gbp and 'US$' not in gbp  # switch off, table empty
-    assert 'charged US$269.91 a year' in usd  # a USD trial: today's text
-    assert unreadable is None  # never a guessed amount
+    assert 'You pay £206.99 on ' in gbp and 'then £206.99 a year.' in gbp and 'US$' not in gbp
+    assert 'You pay US$269.91 on ' in usd and 'then US$269.91 a year.' in usd
+    assert 'Your Annual plan starts when the trial ends.' in unreadable
+    assert '£' not in unreadable and 'US$' not in unreadable  # no guessed amount
 
 
 def test_promo_minimum_is_checked_in_the_subscription_currency(env):
@@ -657,11 +658,15 @@ def test_rollback_keeps_every_subscriber_surface_in_the_subscription_currency(en
 
     offer = retention_offer.evaluate(stripe.Subscription.construct_from(gbp_case.obj, 'k'), {})
     assert (offer.currency, offer.regular_amount) == ('gbp', 2299)
+    annual_trial = {
+        **gbp_case.obj,
+        'status': 'trialing',
+        'trial_end': int(time.time()) + 86400,
+        'items': {'data': [{'quantity': 1, 'price': dict(BASE[PRO_YEAR])}]},
+    }
     with patch.object(trial_reminder, 'get_plan_type_from_price_id', return_value=PlanType.unlimited_v2):
-        body = trial_reminder.trial_ending_reminder_body(
-            'fixture', {**gbp_case.obj, 'status': 'trialing', 'trial_end': int(time.time()) + 86400}, int(time.time())
-        )
-    assert body is not None and '£22.99 a month' in body
+        body = trial_reminder.trial_ending_reminder_body('fixture', annual_trial, int(time.time()))
+    assert body is not None and '£206.99 a year' in body
     promotion_redemption._check_eligible({}, {'valid': True, 'percent_off': 100}, gbp_case.obj)
 
     env.monkeypatch.setattr(storefront_route.redis_db, 'get_generic_cache', Mock(side_effect=RuntimeError('down')))

@@ -6658,6 +6658,18 @@
       },
       "CancelSubscriptionRequest": {
         "properties": {
+          "expected_trial_end": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Trial End"
+          },
           "reason": {
             "anyOf": [
               {
@@ -41673,6 +41685,78 @@
         "title": "Translation",
         "type": "object"
       },
+      "TrialEndingReminderPreviewResponse": {
+        "properties": {
+          "first_charge_amount": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Charge Amount"
+          },
+          "monthly_price_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monthly Price Id"
+          },
+          "monthly_terms": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monthly Terms"
+          },
+          "plan_interval": {
+            "title": "Plan Interval",
+            "type": "string"
+          },
+          "recurring_terms": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recurring Terms"
+          },
+          "trial_end": {
+            "title": "Trial End",
+            "type": "integer"
+          },
+          "trial_end_local_date": {
+            "title": "Trial End Local Date",
+            "type": "string"
+          },
+          "trial_end_local_datetime": {
+            "title": "Trial End Local Datetime",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trial_end",
+          "trial_end_local_datetime",
+          "trial_end_local_date",
+          "plan_interval"
+        ],
+        "title": "TrialEndingReminderPreviewResponse",
+        "type": "object"
+      },
       "TrialMetadata": {
         "description": "Structured trial state for desktop clients to render countdown UI.",
         "properties": {
@@ -42724,6 +42808,18 @@
               }
             ],
             "title": "Expected Amount Due"
+          },
+          "expected_trial_end": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Trial End"
           },
           "first_year_offer": {
             "default": false,
@@ -76150,6 +76246,91 @@
           }
         ],
         "summary": "Attach Superwall Transaction"
+      }
+    },
+    "/v1/payments/trial-ending-reminder/preview": {
+      "get": {
+        "description": "Read current, owned monthly or annual trial terms for the authenticated reminder destination.",
+        "operationId": "trial_ending_reminder_preview_v1_payments_trial_ending_reminder_preview_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "expected_trial_end",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "title": "Expected Trial End",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrialEndingReminderPreviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Trial Ending Reminder Preview"
       }
     },
     "/v1/payments/upgrade-subscription": {

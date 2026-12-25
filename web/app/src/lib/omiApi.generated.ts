@@ -1058,6 +1058,7 @@ export interface CancelFlowOfferResponse {
 }
 
 export interface CancelSubscriptionRequest {
+  expected_trial_end?: number | null;
   reason?: string | null;
   reason_details?: string | null;
 }
@@ -6693,6 +6694,17 @@ export interface Translation {
   text: string;
 }
 
+export interface TrialEndingReminderPreviewResponse {
+  first_charge_amount?: string | null;
+  monthly_price_id?: string | null;
+  monthly_terms?: string | null;
+  plan_interval: string;
+  recurring_terms?: string | null;
+  trial_end: number;
+  trial_end_local_date: string;
+  trial_end_local_datetime: string;
+}
+
 export interface TrialMetadata {
   plan_after_trial?: string;
   trial_duration_seconds?: number;
@@ -6845,6 +6857,7 @@ export interface UpdateSummaryRequest {
 
 export interface UpgradeSubscriptionRequest {
   expected_amount_due?: number | null;
+  expected_trial_end?: number | null;
   first_year_offer?: boolean;
   price_id: string;
   promotion_code?: string | null;
@@ -8127,6 +8140,7 @@ export interface OmiApiSchemas {
   "TranscriptionPreferencesResponse": TranscriptionPreferencesResponse;
   "TranscriptionPreferencesUpdate": TranscriptionPreferencesUpdate;
   "Translation": Translation;
+  "TrialEndingReminderPreviewResponse": TrialEndingReminderPreviewResponse;
   "TrialMetadata": TrialMetadata;
   "TriggerType": TriggerType;
   "TtsSynthesizeRequest": TtsSynthesizeRequest;
@@ -11759,6 +11773,16 @@ export interface OmiApiPaths {
       operationId: "attach_superwall_transaction_v1_payments_superwall_transaction_post";
       responses: {
         "200": SuperwallTransactionResponse;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v1/payments/trial-ending-reminder/preview": {
+    get: {
+      operationId: "trial_ending_reminder_preview_v1_payments_trial_ending_reminder_preview_get";
+      responses: {
+        "200": TrialEndingReminderPreviewResponse;
         "401": void;
         "422": HTTPValidationError;
       };
@@ -20987,6 +21011,28 @@ export async function attach_superwall_transaction_v1_payments_superwall_transac
       ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
     },
     body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function trial_ending_reminder_preview_v1_payments_trial_ending_reminder_preview_get(query: { expected_trial_end: number }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<TrialEndingReminderPreviewResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/payments/trial-ending-reminder/preview`;
+  const _params = query ? Object.entries(query)
+    .filter(([, v]) => v !== undefined && v !== null)
+    .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join('&') : '';
+  const _search = _params ? `?${_params}` : "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "GET",
+    headers: {
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
   });
   if (!_res.ok) throw new OmiApiError(_res.status, _res);
   return _res.status === 204 ? (undefined as any) : await _res.json();

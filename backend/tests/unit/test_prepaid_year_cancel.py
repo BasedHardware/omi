@@ -138,6 +138,7 @@ def test_normal_trial_cancel_projection_is_unchanged():
 
 @pytest.fixture
 def cancellation(monkeypatch):
+    monkeypatch.setenv('STRIPE_UNLIMITED_V2_ANNUAL_PRICE_ID', 'price_pro_year')
     app = FastAPI()
     app.include_router(payment.router)
     app.dependency_overrides[payment.auth.get_current_user_uid] = lambda: 'uid_1'
@@ -231,6 +232,55 @@ def test_normal_trial_cancel_still_ends_at_trial_end(cancellation):
 
     assert cancellation.client.delete('/v1/payments/subscription').status_code == 200
     cancellation.modify.assert_called_once_with('sub_year', cancel_at_period_end=True)
+
+
+def test_reminder_cancel_binds_to_the_live_trial_and_preserves_trial_access(cancellation):
+    cancellation.retrieve.return_value = _sub(coupon=None)
+    cancellation.modify.return_value = _sub(coupon=None, cancel_at=TRIAL_END, cancel_at_period_end=True)
+
+    response = cancellation.client.request(
+        'DELETE', '/v1/payments/subscription', json={'expected_trial_end': TRIAL_END}
+    )
+
+    assert response.status_code == 200, response.text
+    cancellation.modify.assert_called_once_with('sub_year', cancel_at_period_end=True)
+    assert cancellation.retrieve.return_value['trial_end'] == TRIAL_END
+
+
+def test_reminder_cancel_accepts_a_monthly_trial(cancellation):
+    monthly_trial = _sub(
+        coupon=None,
+        items={'data': [{'price': {'id': 'price_pro_year', 'recurring': {'interval': 'month'}}}]},
+    )
+    cancellation.retrieve.return_value = monthly_trial
+    cancellation.modify.return_value = {
+        **monthly_trial,
+        'cancel_at': TRIAL_END,
+        'cancel_at_period_end': True,
+    }
+
+    response = cancellation.client.request(
+        'DELETE', '/v1/payments/subscription', json={'expected_trial_end': TRIAL_END}
+    )
+
+    assert response.status_code == 200, response.text
+    cancellation.modify.assert_called_once_with('sub_year', cancel_at_period_end=True)
+
+
+@pytest.mark.parametrize(
+    'expected_trial_end, metadata',
+    [(TRIAL_END + 1, {'uid': 'uid_1'}), (TRIAL_END, {'uid': 'someone-else'})],
+    ids=['stale-trial-end', 'wrong-owner'],
+)
+def test_reminder_cancel_rejects_stale_or_foreign_trial_before_mutation(cancellation, expected_trial_end, metadata):
+    cancellation.retrieve.return_value = _sub(coupon=None, metadata=metadata)
+
+    response = cancellation.client.request(
+        'DELETE', '/v1/payments/subscription', json={'expected_trial_end': expected_trial_end}
+    )
+
+    assert response.status_code == 409
+    cancellation.modify.assert_not_called()
 
 
 def test_cancel_moves_a_period_end_cancel_made_in_the_portal(cancellation):

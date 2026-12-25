@@ -34,6 +34,19 @@ def management_binding(price_id: str) -> tuple[PlanType, str, str] | None:
     return None
 
 
+def management_price_id_for(plan: PlanType, interval: str, currency: str) -> str | None:
+    """Find the explicit management price for one plan interval and currency."""
+    expected = (plan.value, interval, currency.lower())
+    return next(
+        (
+            price_id
+            for price_id, binding in MANAGEMENT_CURRENCY_PRICES.items()
+            if (binding['plan_id'], binding['interval'], binding['currency']) == expected
+        ),
+        None,
+    )
+
+
 def price_for_currency(price: stripe.Price, currency: str | None, *, allow_options: bool = False) -> stripe.Price:
     """Resolve an explicit currency variant; never convert or invent an amount.
 
