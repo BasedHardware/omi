@@ -12830,5 +12830,6 @@
     "personaSourcesSettingDetail": "What people can learn from your persona",
     "personaSourcesStatePublicOnly": "Uses public memories and X posts only",
     "personaSourcesStateAllowed": "Can use private memories and conversations",
-    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations"
+    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations",
+    "otaUnconfirmed": "అప్‌డేట్ పూర్తయిందని {deviceName} నిర్ధారించలేదు. కాసేపు ఆగి, దాని వెర్షన్‌ను చూడటానికి మళ్లీ ప్రయత్నించండి."
 }

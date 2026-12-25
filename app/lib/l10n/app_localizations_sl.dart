@@ -17990,4 +17990,9 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName ni potrdil, da je posodobitev končana. Počakajte trenutek in poskusite znova, da preverite različico.';
+  }
 }

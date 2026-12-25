@@ -12830,5 +12830,6 @@
     "personaSourcesSettingDetail": "What people can learn from your persona",
     "personaSourcesStatePublicOnly": "Uses public memories and X posts only",
     "personaSourcesStateAllowed": "Can use private memories and conversations",
-    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations"
+    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations",
+    "otaUnconfirmed": "ಅಪ್‌ಡೇಟ್ ಮುಗಿದಿದೆ ಎಂದು {deviceName} ದೃಢೀಕರಿಸಿಲ್ಲ. ಸ್ವಲ್ಪ ಕಾಯಿರಿ, ನಂತರ ಅದರ ಆವೃತ್ತಿಯನ್ನು ಪರಿಶೀಲಿಸಲು ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ."
 }

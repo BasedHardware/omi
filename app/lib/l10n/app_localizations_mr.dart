@@ -17965,4 +17965,9 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return 'अपडेट पूर्ण झाल्याची पुष्टी $deviceName ने केली नाही. थोडे थांबा, मग त्याची आवृत्ती तपासण्यासाठी पुन्हा प्रयत्न करा.';
+  }
 }

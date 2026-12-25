@@ -5356,5 +5356,6 @@
     "personaSourcesSettingDetail": "What people can learn from your persona",
     "personaSourcesStatePublicOnly": "Uses public memories and X posts only",
     "personaSourcesStateAllowed": "Can use private memories and conversations",
-    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations"
+    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations",
+    "otaUnconfirmed": "{deviceName} ने अपडेट पूरा होने की पुष्टि नहीं की। थोड़ा रुकें, फिर उसका वर्शन जाँचने के लिए दोबारा कोशिश करें।"
 }

@@ -280,6 +280,34 @@
       "description": "Live page of a paused phone recording with no lines yet, after (light mode), sample data",
       "captured_by": "agent",
       "source": "visual-audit"
+    },
+    {
+      "file": "041-mobile-ios-openglass-installing-dark-before.png",
+      "platform": "mobile-ios",
+      "description": "OpenGlass still installing, after Try Again on Update Not Confirmed, before (dark mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "042-mobile-ios-openglass-installing-dark-after.png",
+      "platform": "mobile-ios",
+      "description": "OpenGlass still installing, after Try Again on Update Not Confirmed, after (dark mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "043-mobile-ios-openglass-installing-light-before.png",
+      "platform": "mobile-ios",
+      "description": "OpenGlass still installing, after Try Again on Update Not Confirmed, before (light mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "044-mobile-ios-openglass-installing-light-after.png",
+      "platform": "mobile-ios",
+      "description": "OpenGlass still installing, after Try Again on Update Not Confirmed, after (light mode), sample data",
+      "captured_by": "agent",
+      "source": "visual-audit"
     }
   ]
 }

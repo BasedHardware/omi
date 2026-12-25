@@ -17955,4 +17955,9 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName پایان به‌روزرسانی را تأیید نکرد. کمی صبر کنید، سپس برای بررسی نسخهٔ آن دوباره امتحان کنید.';
+  }
 }

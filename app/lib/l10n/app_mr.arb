@@ -12830,5 +12830,6 @@
     "personaSourcesSettingDetail": "What people can learn from your persona",
     "personaSourcesStatePublicOnly": "Uses public memories and X posts only",
     "personaSourcesStateAllowed": "Can use private memories and conversations",
-    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations"
+    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations",
+    "otaUnconfirmed": "अपडेट पूर्ण झाल्याची पुष्टी {deviceName} ने केली नाही. थोडे थांबा, मग त्याची आवृत्ती तपासण्यासाठी पुन्हा प्रयत्न करा."
 }

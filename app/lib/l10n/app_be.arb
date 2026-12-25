@@ -12830,5 +12830,6 @@
     "personaSourcesSettingDetail": "What people can learn from your persona",
     "personaSourcesStatePublicOnly": "Uses public memories and X posts only",
     "personaSourcesStateAllowed": "Can use private memories and conversations",
-    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations"
+    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations",
+    "otaUnconfirmed": "{deviceName} не пацвердзіла, што абнаўленне завершана. Пачакайце крыху, а потым паспрабуйце яшчэ раз, каб праверыць версію."
 }

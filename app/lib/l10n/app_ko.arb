@@ -5356,5 +5356,6 @@
     "personaSourcesSettingDetail": "What people can learn from your persona",
     "personaSourcesStatePublicOnly": "Uses public memories and X posts only",
     "personaSourcesStateAllowed": "Can use private memories and conversations",
-    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations"
+    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations",
+    "otaUnconfirmed": "{deviceName}에서 업데이트 완료를 확인해 주지 않았습니다. 잠시 기다린 후 다시 시도하여 버전을 확인하세요."
 }

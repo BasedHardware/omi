@@ -17962,4 +17962,9 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName ei kinnitanud, et värskendus on lõppenud. Oota hetk ja proovi siis uuesti, et versiooni kontrollida.';
+  }
 }

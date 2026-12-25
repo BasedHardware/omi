@@ -18103,4 +18103,9 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return 'Το $deviceName δεν επιβεβαίωσε ότι η ενημέρωση ολοκληρώθηκε. Περιμένετε λίγο και δοκιμάστε ξανά για να ελέγξετε την έκδοσή του.';
+  }
 }

@@ -110,6 +110,7 @@ class _OmiGlassOtaUpdateState extends State<OmiGlassOtaUpdate> {
       _status = _OtaMessage.checking;
     });
 
+    String? version;
     try {
       // Check OTA support
       final connection = await _connect();
@@ -125,6 +126,22 @@ class _OmiGlassOtaUpdateState extends State<OmiGlassOtaUpdate> {
             });
           }
           return;
+        }
+        // Trying again after silence near the end: the glasses may still be at it. Offer no second install then.
+        if (_reachedHighProgress) {
+          final running = await connection.getOtaStatus();
+          if (running != null && !running.isIdle) {
+            await connection.subscribeToOtaStatus(
+              onStatusReceived: _handleOtaStatus,
+              onStreamEnded: _handleConnectionLost,
+              onStreamError: (_) => _handleConnectionLost(),
+            );
+            _isUpdating = true;
+            _handleOtaStatus(running);
+            return;
+          }
+          // Read from the glasses: the app may not have noticed yet that they restarted.
+          version = await connection.readFirmwareRevision() ?? '';
         }
       } else {
         if (mounted) {
@@ -148,8 +165,12 @@ class _OmiGlassOtaUpdateState extends State<OmiGlassOtaUpdate> {
       }
       // The glasses may have reconnected with new firmware since the page opened.
       final paired = _deviceProvider!.pairedDevice;
-      if (paired != null && paired.id == widget.device?.id) _currentVersion = paired.firmwareRevision;
-      _checkFailed = !_isAnswer(details);
+      if (version != null) {
+        _currentVersion = version;
+      } else if (paired != null && paired.id == widget.device?.id) {
+        _currentVersion = paired.firmwareRevision;
+      }
+      _checkFailed = !_isAnswer(details) || version == '';
       _hasUpdate = false;
 
       if (!_checkFailed && !DeviceUtils.isNoNewerFirmware(details)) {
@@ -324,8 +345,9 @@ class _OmiGlassOtaUpdateState extends State<OmiGlassOtaUpdate> {
       case _OtaMessage.notSupported:
         return l10n.otaNotSupported;
       case _OtaMessage.connectFailed:
-      case _OtaMessage.unconfirmed:
         return l10n.otaConnectFailed(_deviceName);
+      case _OtaMessage.unconfirmed:
+        return l10n.otaUnconfirmed(_deviceName);
       case _OtaMessage.starting:
         return l10n.otaStarting;
       case _OtaMessage.startFailed:

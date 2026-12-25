@@ -1,6 +1,8 @@
 // Pages that asked the server or the device for something and got no usable answer: each says so and
 // offers another try, instead of "up to date", "not made yet" or nothing at all.
 // Pictures: flutter test --dart-define=OMI_RENDER_OUTPUT=<dir> test/widgets/failed_answer_pages_test.dart
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -61,8 +63,30 @@ class _Connection extends Fake implements OmiGlassConnection {
   bool otaSupported = true;
   void Function(OmiGlassOtaStatus status)? report;
 
+  /// What the glasses answer when asked how the update stands.
+  OmiGlassOtaStatus? otaStatus;
+
   @override
   Future<bool> isOtaSupported() async => otaSupported;
+
+  /// The version the glasses report; null when it cannot be read.
+  String? firmware;
+
+  @override
+  Future<String?> readFirmwareRevision() async => firmware;
+
+  @override
+  Future<OmiGlassOtaStatus?> getOtaStatus() async => otaStatus;
+
+  @override
+  Future<StreamSubscription?> subscribeToOtaStatus({
+    required void Function(OmiGlassOtaStatus status) onStatusReceived,
+    void Function()? onStreamEnded,
+    void Function(dynamic error)? onStreamError,
+  }) async {
+    report = onStatusReceived;
+    return null;
+  }
 
   @override
   Future<bool> performOtaUpdate({
@@ -161,6 +185,8 @@ void main() {
 
   const upToDate = 'Your device is up to date';
   const checkFailed = "Couldn't check for updates.";
+  const notConfirmed =
+      "OMI Glass didn't confirm that the update finished. Wait a moment, then try again to check its version.";
 
   Future<(_Glasses, _Connection)> openGlassPage(
     WidgetTester tester, {
@@ -244,12 +270,48 @@ void main() {
     expect(find.text('Firmware Updated'), findsNothing);
     await tester.pump(const Duration(seconds: 25));
     expect(find.text('Update Not Confirmed'), findsOneWidget);
+    expect(find.text(notConfirmed), findsOneWidget);
+    expect(find.textContaining("Couldn't connect"), findsNothing);
 
     // The glasses were only slow: their next word is shown, whichever way it went.
     connection.report!(OmiGlassOtaStatus(otaStatusInstallFailed, 0));
     await tester.pump();
     expect(find.text('Update Failed'), findsOneWidget);
     expect(find.text('Installation failed. Your device is still on its current firmware.'), findsOneWidget);
+  });
+
+  testWidgets('Try Again after silence offers no second install while the glasses are still installing',
+      (tester) async {
+    final (_, connection) = await updateTo95(tester);
+    await tester.pump(const Duration(seconds: 31));
+    connection.otaStatus = OmiGlassOtaStatus(otaStatusInstalling, 0);
+    connection.report = null;
+    await tapTryAgain(tester);
+    expect(find.byKey(const Key('omiglass_ota_install')), findsNothing);
+    expect(find.text('Installing Firmware'), findsOneWidget);
+
+    // Silent again: the page still does not know. Then the glasses say how it went.
+    await tester.pump(const Duration(seconds: 31));
+    expect(find.text('Update Not Confirmed'), findsOneWidget);
+    await tapTryAgain(tester);
+    connection.report!(OmiGlassOtaStatus(otaStatusInstallComplete, 100));
+    await tester.pump();
+    expect(find.text('Firmware Updated'), findsOneWidget);
+  });
+
+  testWidgets('Try Again after silence checks the version once the glasses are done', (tester) async {
+    // The app's own copy still says 2.3.2: only the glasses know.
+    final (_, connection) = await updateTo95(tester);
+    await tester.pump(const Duration(seconds: 31));
+    connection.otaStatus = OmiGlassOtaStatus(otaStatusIdle, 0);
+    await tapTryAgain(tester);
+    expect(find.text('Unable to determine current firmware version'), findsOneWidget);
+    expect(find.byKey(const Key('omiglass_ota_install')), findsNothing);
+
+    connection.firmware = '2.4.0';
+    await tapTryAgain(tester);
+    expect(find.text(upToDate), findsOneWidget);
+    expect(find.text('2.4.0'), findsOneWidget);
   });
 
   testWidgets('an OpenGlass update the glasses confirm is a success', (tester) async {
@@ -365,6 +427,16 @@ void main() {
         await tester.pump(const Duration(seconds: 31));
         await settleRenderFrames(tester);
         await captureRenderFrame(tester, 'openglass-not-confirmed-$mode', pixelRatio: 2);
+      });
+
+      testWidgets('OpenGlass still installing, after Try Again ($mode)', (tester) async {
+        final (_, connection) = await updateTo95(tester, brightness: brightness);
+        await tester.pump(const Duration(seconds: 31));
+        connection.otaStatus = OmiGlassOtaStatus(otaStatusInstalling, 0);
+        final retry = find.text('Try Again');
+        if (retry.evaluate().isNotEmpty) await tapTryAgain(tester);
+        await captureRenderFrame(tester, 'openglass-still-installing-$mode', pixelRatio: 2);
+        await tester.pumpWidget(const SizedBox.shrink());
       });
 
       testWidgets('OpenGlass without Wi-Fi updates, after Try Again ($mode)', (tester) async {

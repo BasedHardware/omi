@@ -4935,6 +4935,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'operatorSubtitle': ['count'],
     'otaConnectFailed': ['deviceName'],
     'otaRebooting': ['deviceName'],
+    'otaUnconfirmed': ['deviceName'],
     'otaUpdatedMessage': ['deviceName'],
     'pairingNotNearbyCount': ['count'],
     'participantsSummaryUncounted': ['name'],
@@ -16491,6 +16492,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get otaStarting => RemoteCopy.active?.text('otaStarting', localeName) ?? super.otaStarting;
+
+  @override
+  String otaUnconfirmed(Object deviceName) =>
+      RemoteCopy.active?.format('otaUnconfirmed', localeName, [deviceName]) ?? super.otaUnconfirmed(deviceName);
 
   @override
   String get otaUpdateCancelled =>
