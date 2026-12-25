@@ -574,6 +574,24 @@ def consume_notion_state_token(state: str) -> Optional[str]:
     return val.decode('utf-8') if val else None
 
 
+NOTION_DELIVERY_TTL = 7 * 24 * 60 * 60
+
+
+@try_catch_decorator
+def get_notion_delivery(uid: str, delivery_key: str) -> Optional[str]:
+    """What is known about saving this delivery: None, 'saved', or the time a save was started."""
+    return _text(r.get(f'notion_crm_delivery:{uid}:{delivery_key}'))
+
+
+@try_catch_decorator
+def set_notion_delivery(uid: str, delivery_key: str, value: Optional[str]) -> None:
+    key = f'notion_crm_delivery:{uid}:{delivery_key}'
+    if value is None:
+        r.delete(key)
+    else:
+        r.setex(key, NOTION_DELIVERY_TTL, value)
+
+
 # **********************************************************
 # ************ ZAPIER UTILS ************
 # **********************************************************

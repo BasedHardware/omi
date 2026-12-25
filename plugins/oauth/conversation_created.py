@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 import re
 
 import requests
@@ -21,7 +22,19 @@ templates = Jinja2Templates(directory="templates")
 TEXT_OBJECT_LIMIT = 2000
 TEXT_OBJECTS_PER_PROPERTY = 100
 
-DATABASE_FIELDS = ("Title", "Speakers", "Category", "Duration (seconds)", "Overview")
+# How a save ended. Omi's backend tries a 5xx again and drops any other failure.
+SAVED = "saved"
+TRY_AGAIN = "try_again"  # Notion is busy or unreachable
+NEEDS_PERSON = "needs_person"  # the database is gone, no longer shared, or changed
+REFUSED = "refused"  # our own request was wrong
+
+DATABASE_FIELDS = {
+    "Title": "title",
+    "Speakers": "number",
+    "Category": "select",
+    "Duration (seconds)": "number",
+    "Overview": "rich_text",
+}
 
 
 @router.get('/setup-notion-crm', response_class=HTMLResponse, tags=['notion'])
@@ -130,7 +143,7 @@ def is_setup_completed(uid: str):
 
 
 @router.post('/notion-crm', tags=['notion'], response_model=EndpointResponse)
-def notion_crm(conversation: Conversation, uid: str):
+def notion_crm(request: Request, conversation: Conversation, uid: str):
     """
     The actual plugin that gets triggered when a conversation gets created, and adds the conversation to the Notion CRM.
     """
@@ -138,9 +151,91 @@ def notion_crm(conversation: Conversation, uid: str):
     if not notion_api_key:
         return {'message': 'Your Notion CRM plugin is not setup properly. Check your plugin settings.'}
 
-    create_notion_row(notion_api_key, get_notion_database_id(uid), conversation)
-
+    outcome = save_delivery(
+        uid,
+        request.headers.get('X-Omi-Idempotency-Key'),
+        notion_api_key,
+        get_notion_database_id(uid),
+        conversation,
+    )
+    print('notion_crm outcome:', outcome)
+    if outcome == TRY_AGAIN:
+        raise HTTPException(status_code=503, detail='Notion is unavailable')
+    if outcome == REFUSED:
+        raise HTTPException(status_code=422, detail='Notion refused the request')
+    # One person's lost database answers 200: any other status counts against the app for
+    # everybody who uses it, and trying again cannot help.
     return {}
+
+
+def save_delivery(uid: str, delivery_key: str | None, notion_api_key: str, database_id: str, conversation) -> str:
+    """Save a conversation once, even when Omi delivers it again after an answer that got lost."""
+    started = get_notion_delivery(uid, delivery_key) if delivery_key else None
+    if started == SAVED:
+        return SAVED
+    if started:
+        found = _find_page(notion_api_key, database_id, conversation, started)
+        if found is None:
+            return TRY_AGAIN
+        if found:
+            set_notion_delivery(uid, delivery_key, SAVED)
+            return SAVED
+    elif delivery_key:
+        set_notion_delivery(uid, delivery_key, datetime.now(timezone.utc).isoformat())
+    outcome = create_notion_row(notion_api_key, database_id, conversation)
+    if delivery_key and outcome != TRY_AGAIN:
+        set_notion_delivery(uid, delivery_key, SAVED if outcome == SAVED else None)
+    return outcome
+
+
+def _find_page(notion_api_key: str, database_id: str, conversation, started: str) -> bool | None:
+    """Whether an earlier attempt that got no clear answer did save the page. None when Notion cannot say."""
+    properties = _build_notion_conversation_properties(conversation)[0]
+    title = properties["Title"]["title"][0]["text"]["content"]
+    # Notion rounds created_time down to the minute.
+    since = datetime.fromisoformat(started) - timedelta(minutes=2)
+    try:
+        resp = requests.post(
+            f'https://api.notion.com/v1/databases/{database_id}/query',
+            json={
+                "page_size": 1,
+                "filter": {
+                    "and": [
+                        {"timestamp": "created_time", "created_time": {"on_or_after": since.isoformat()}},
+                        {"property": "Title", "title": {"starts_with": title}},
+                        {
+                            "property": "Duration (seconds)",
+                            "number": {"equals": properties["Duration (seconds)"]["number"]},
+                        },
+                    ]
+                },
+            },
+            headers=_notion_headers(notion_api_key),
+            timeout=DEFAULT_TIMEOUT,
+        )
+    except requests.RequestException:
+        return None
+    if resp.status_code != 200:
+        # A refusal the save itself will meet again is left for the save to report.
+        return None if _outcome(resp.status_code) == TRY_AGAIN else False
+    return bool(_safe_json(resp).get("results"))
+
+
+def _outcome(status_code: int) -> str:
+    """https://developers.notion.com/reference/status-codes"""
+    if 200 <= status_code < 300:
+        return SAVED
+    if status_code in (401, 403, 404):
+        return NEEDS_PERSON
+    if status_code in (409, 429) or status_code >= 500:
+        return TRY_AGAIN
+    return REFUSED
+
+
+class DatabaseUnusable(HTTPException):
+    def __init__(self, detail: str, outcome: str):
+        super().__init__(status_code=400, detail=detail)
+        self.outcome = outcome
 
 
 def validate_database(database_id: str, notion_api_key: str):
@@ -148,28 +243,21 @@ def validate_database(database_id: str, notion_api_key: str):
     database_ok = get_notion().get_database(database_id, notion_api_key)
     if not isinstance(database_ok, dict) or "error" in database_ok:
         err = database_ok.get("error", {}) if isinstance(database_ok, dict) else {}
-        raise HTTPException(status_code=400, detail=f"Something went wrong.\n{err}")
+        raise DatabaseUnusable(f"Something went wrong.\n{err}", _outcome(err.get("status") or 500))
 
     result = database_ok.get("result")
     if not result or not hasattr(result, "properties") or not isinstance(result.properties, list):
-        raise HTTPException(status_code=400, detail="Invalid database schema returned from Notion")
+        raise DatabaseUnusable("Invalid database schema returned from Notion", TRY_AGAIN)
 
-    # Use set to optimize exists validating
-    property_set = set()
-    for field in result.properties:
-        if hasattr(field, "name") and field.name:
-            property_set.add(field.name)
-
-    # Collect all miss fields
-    missing_fields = []
-    for field in DATABASE_FIELDS:
-        if field not in property_set:
-            missing_fields.append(field)
+    # A column of another type is as unusable as a missing one: Notion refuses every save to it.
+    found = {field.name: field.property_type for field in result.properties if getattr(field, "name", "")}
+    missing_fields = [name for name, kind in DATABASE_FIELDS.items() if found.get(name, "") not in (kind, "")]
+    missing_fields += [name for name in DATABASE_FIELDS if name not in found]
 
     # If any missing, raise error
     if len(missing_fields) > 0:
         value = ", ".join(missing_fields)
-        raise HTTPException(status_code=400, detail=f"Fields are missing: {value}")
+        raise DatabaseUnusable(f"Fields are missing: {value}", NEEDS_PERSON)
 
     return True
 
@@ -272,16 +360,12 @@ def create_notion_row(
     database_id: str,
     conversation: Conversation,
     timeout: float = DEFAULT_TIMEOUT,
-) -> bool:
-    # Validate table exists and has correct fields
+) -> str:
+    """Add the conversation to the database and say how it ended."""
     try:
-        ok = validate_database(database_id, notion_api_key)
-        if not ok:
-            return False
-    except HTTPException:
-        return False
-    except Exception:
-        return False
+        validate_database(database_id, notion_api_key)
+    except DatabaseUnusable as problem:
+        return problem.outcome
 
     properties, emoji = _build_notion_conversation_properties(conversation)
     # A summary beyond 200,000 characters continues in the page itself.
@@ -303,9 +387,9 @@ def create_notion_row(
             del data["icon"]
             resp = _post_page(data, notion_api_key, timeout)
         # TODO: after, write inside the page the transcript and everything else.
-        return 200 <= resp.status_code < 300
+        return _outcome(resp.status_code)
     except requests.RequestException:
-        return False
+        return TRY_AGAIN
 
 
 def _refusal(resp: requests.Response) -> tuple[str, str, str]:
@@ -317,16 +401,20 @@ def _refusal(resp: requests.Response) -> tuple[str, str, str]:
     return str(body.get("code") or ""), path.group(0) if path else named, message
 
 
+def _notion_headers(notion_api_key: str) -> dict:
+    return {
+        'Authorization': f'Bearer {notion_api_key}',
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+        'Notion-Version': '2022-06-28',
+    }
+
+
 def _post_page(data: dict, notion_api_key: str, timeout: float) -> requests.Response:
     resp = requests.post(
         'https://api.notion.com/v1/pages',
         json=data,
-        headers={
-            'Authorization': f'Bearer {notion_api_key}',
-            'Content-Type': 'application/json',
-            'Accept': 'application/json',
-            'Notion-Version': '2022-06-28',
-        },
+        headers=_notion_headers(notion_api_key),
         timeout=timeout,
     )
     code, field = ("", "") if 200 <= resp.status_code < 300 else _refusal(resp)[:2]

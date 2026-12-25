@@ -436,8 +436,7 @@ class ConversationPayloadHardeningTests(unittest.TestCase):
         mock_validate.return_value = True
         mock_post.return_value = FakeResponse(200)
         conv = Conversation(id="conv_1", structured=Structured(title="Doc Review"))
-        success = create_notion_row("tok_1", "db_1", conv)
-        self.assertTrue(success)
+        self.assertEqual(create_notion_row("tok_1", "db_1", conv), "saved")
         mock_post.assert_called_once()
         _, kwargs = mock_post.call_args
         self.assertEqual(kwargs.get("timeout"), DEFAULT_TIMEOUT)
@@ -448,8 +447,7 @@ class ConversationPayloadHardeningTests(unittest.TestCase):
         mock_validate.return_value = True
         mock_post.side_effect = sys.modules["requests.exceptions"].Timeout("Timed out")
         conv = Conversation(id="conv_1", structured=Structured())
-        success = create_notion_row("tok_1", "db_1", conv)
-        self.assertFalse(success)
+        self.assertEqual(create_notion_row("tok_1", "db_1", conv), "try_again")
 
     @patch("oauth.conversation_created.get_notion")
     def test_validate_database_missing_fields(self, mock_get_notion):
@@ -505,7 +503,7 @@ def saved_page(overview, title="Sample"):
     with patch("requests.get", return_value=FakeResponse(200, DATABASE)), patch(
         "requests.post", return_value=FakeResponse(200, {"id": "page_1"})
     ) as post:
-        assert create_notion_row("key", "db_1", Conversation(structured=structured))
+        assert create_notion_row("key", "db_1", Conversation(structured=structured)) == "saved"
     return post.call_args.kwargs["json"]
 
 
@@ -576,7 +574,7 @@ class RefusedFieldTests(unittest.TestCase):
             "message": "body failed validation: body.icon.emoji should be a valid emoji, instead was `brain`.",
         }
         saved, pages, log = self.save(FakeResponse(400, refusal), FakeResponse(200, {}), emoji="brain")
-        self.assertTrue(saved)
+        self.assertEqual(saved, "saved")
         self.assertEqual(len(pages), 2)
         self.assertNotIn("icon", pages[1])
         self.assertIn("validation_error body.icon.emoji", log)
@@ -588,7 +586,7 @@ class RefusedFieldTests(unittest.TestCase):
             "should be shorter, instead was `private words`.",
         }
         saved, pages, log = self.save(FakeResponse(400, refusal))
-        self.assertFalse(saved)
+        self.assertEqual(saved, "refused")
         self.assertEqual(len(pages), 1)
         self.assertIn("400 validation_error body.properties.Overview.rich_text[0].text.content.length", log)
         self.assertNotIn("private words", log)
