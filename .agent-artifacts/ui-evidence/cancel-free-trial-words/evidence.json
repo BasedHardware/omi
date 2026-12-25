@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-web-cancel-question-before.png",
+      "platform": "web",
+      "description": "Plan page, cancel question before: the sentence speaks only of a subscription",
+      "captured_by": "agent",
+      "source": "manual"
+    },
+    {
+      "file": "002-web-cancel-question-after.png",
+      "platform": "web",
+      "description": "Plan page, cancel question after: the sentence covers a plan or a free trial and says it won't renew",
+      "captured_by": "agent",
+      "source": "manual"
+    }
+  ]
+}

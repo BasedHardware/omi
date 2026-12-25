@@ -1593,9 +1593,9 @@ export function UsageSectionContent({
         title="Cancel Subscription?"
         message={
           subscription?.current_period_end
-            ? `Your subscription will remain active until ${formatDate(
+            ? `Your plan or free trial stays active until ${formatDate(
                 subscription.current_period_end,
-              )}. After that, you'll be moved to the Free plan.`
+              )} and won't renew. After that, you'll be moved to the Free plan.`
             : "Are you sure you want to cancel your subscription? You'll lose access to unlimited features."
         }
         confirmLabel="Cancel Subscription"
