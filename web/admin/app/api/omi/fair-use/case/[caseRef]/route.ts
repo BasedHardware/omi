@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireScope } from "@/lib/auth";
 import { getDb } from "@/lib/firebase/admin";
+import { withoutDeletedEvidence } from "@/lib/deleted-content";
 
 export const dynamic = "force-dynamic";
 
@@ -29,9 +30,12 @@ export async function GET(
     }
 
     const doc = snapshot.docs[0];
-    const data = doc.data();
     const pathParts = doc.ref.path.split("/");
     const uid = pathParts.length >= 2 ? pathParts[1] : "";
+    const [data] = await withoutDeletedEvidence(
+      db.collection("users").doc(uid),
+      [doc.data()]
+    );
 
     return authResult.json({
       ...data,

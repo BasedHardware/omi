@@ -21,6 +21,12 @@ All fetches use `hooks/useAuthToken.ts`; never call `getIdToken()`, create auth 
 
 - Routes that read one user's data, or sample many users' messages, first write a `user_data.read` entry to `adminUserReadAuditLog` through `auditUserDataRead` (`lib/audit-user-read.ts`): `timestamp`, `actor` (uid, email), `targetUid` (null for Chat Lab sampling), `route` pattern, `fieldsAccessed` names and an optional `?reason=`, never the data. The collection is server-written only and separate from `adminAuditLog`, so no team or agent audit endpoint lists it. The write is fail-closed — if it fails the route answers 500 and reads nothing. Routes: `user-notifications`, `fair-use/user/[uid]`, and the Chat Lab sampling branch of `chat-lab/questions`.
 - Enhanced data-protection payloads (messages, transcripts, memories) stay encrypted: the dashboard holds no key, shows `[encrypted]` for notification text, omits enhanced transcripts and memories, and skips enhanced messages when Chat Lab samples questions.
+- What an owner deleted is not returned to staff. `lib/deleted-content.ts` decides before any text is decoded; every route that returns text from a conversation, a recording or something derived from one goes through it.
+
+  - A conversation or recording row is left out when it carries any deletion mark (`deleted`, `v3_audio_erased`, `v3_audio_purge_pending`), was absorbed (`sync_merged_into`), has a deleted part (non-empty `deleted_spans`), or when it or a card claiming it has a marker in `users/{uid}/deleted_conversations`. Nothing is cut out of a partly deleted row: its title and overview may describe the deleted words.
+  - A malformed mark counts as a deletion. If the markers cannot be read, no conversation text is returned.
+  - `user-notifications` applies this to conversation context and to memories sourced from a conversation. A notification whose own conversation is hidden gets an empty `conversation_context`, never the next closest one.
+  - `fair-use/user/[uid]` and `fair-use/case/[caseRef]` drop classifier `evidence` entries whose conversation is deleted, gone or unverifiable, and with them the free-text `reasoning`. Scores and stages stay.
 
 - Parallel fetches use `Promise.allSettled`, returning `partial: true` on partial failure and 502 on total failure.
 - SWR configuration belongs in `components/swr-provider.tsx`; keys are `token ? [url, token] : null`.

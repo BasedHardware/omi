@@ -3,6 +3,7 @@ import { getDb, getAdminAuth } from "@/lib/firebase/admin";
 import { requireScope } from "@/lib/auth";
 import { isSafeDocumentId } from "@/lib/firestore-doc-id.mjs";
 import { auditUserDataRead } from "@/lib/audit-user-read";
+import { readVisibleContent } from "@/lib/deleted-content";
 import zlib from "zlib";
 
 export const dynamic = "force-dynamic";
@@ -150,11 +151,20 @@ export async function GET(request: NextRequest) {
     // 3. Fetch user memories (split into generated vs manually_added)
     const memoriesSnap = await userRef.collection("memories").limit(1000).get();
 
+    // What the owner deleted is never decoded or returned.
+    const visible = await readVisibleContent(userRef, {
+      conversations: new Map([
+        ...allConversations.map(({ id, data }) => [id, data] as const),
+        ...Object.entries(conversations),
+      ]),
+      memories: new Map(memoriesSnap.docs.map((doc) => [doc.id, doc.data()])),
+    });
+
     const generatedMemories: string[] = [];
     const manualMemories: string[] = [];
     for (const doc of memoriesSnap.docs) {
       const data = doc.data();
-      if (data.deleted === true) continue;
+      if (!visible.memories.has(doc.id)) continue;
       // Enhanced-protection memories are ciphertext; never decrypted here.
       if (data.data_protection_level === "enhanced") continue;
       const text = data.structured?.content || data.content || "";
@@ -223,12 +233,16 @@ export async function GET(request: NextRequest) {
           : msg.text || "";
 
       // Get linked conversation context with transcript
-      let linkedConversations = (msg.memories_id || [])
-        .filter((id: string) => conversations[id])
-        .map((id: string) => buildConvoContext(conversations[id], id));
+      const linkedIds: string[] = (msg.memories_id || []).filter(
+        (id: string) => conversations[id]
+      );
+      let linkedConversations = linkedIds
+        .filter((id) => visible.conversations.has(id))
+        .map((id) => buildConvoContext(conversations[id], id));
 
-      // If no linked conversations (memories_id empty), find by timestamp
-      if (linkedConversations.length === 0 && allConversations.length > 0) {
+      // If no linked conversations (memories_id empty), find by timestamp. A
+      // hidden match stays empty: the next closest one is not its source.
+      if (linkedIds.length === 0 && allConversations.length > 0) {
         const notifTime = createdAt.getTime();
         // Find the conversation closest to (and before/around) the notification time
         // A notification is sent during or shortly after a conversation
@@ -246,7 +260,7 @@ export async function GET(request: NextRequest) {
             bestMatch = convo;
           }
         }
-        if (bestMatch) {
+        if (bestMatch && visible.conversations.has(bestMatch.id)) {
           linkedConversations = [
             buildConvoContext(bestMatch.data, bestMatch.id),
           ];

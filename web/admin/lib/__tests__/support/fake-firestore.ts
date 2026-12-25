@@ -87,6 +87,28 @@ export class FakeFirestore {
     return new FakeGroupQuery(rows, [], null, null);
   }
 
+  /** Batched reads; a trailing `{ fieldMask }` limits what each row returns. */
+  async getAll(...args: (FakeDocRef | { fieldMask?: string[] })[]) {
+    const refs = args.filter((a): a is FakeDocRef => a instanceof FakeDocRef);
+    const options = args.find((a) => !(a instanceof FakeDocRef)) as
+      | { fieldMask?: string[] }
+      | undefined;
+    return Promise.all(
+      refs.map(async (ref) => {
+        const snapshot = await ref.get();
+        const data = snapshot.data();
+        const mask = options?.fieldMask;
+        const kept =
+          data && mask
+            ? Object.fromEntries(
+                Object.entries(data).filter(([key]) => mask.includes(key))
+              )
+            : data;
+        return { ...snapshot, ref, data: () => kept };
+      })
+    );
+  }
+
   autoId() {
     return `auto-${String(this.nextId++).padStart(4, "0")}`;
   }
@@ -108,6 +130,10 @@ export class FakeDocRef {
     readonly collectionName: string,
     readonly id: string
   ) {}
+
+  get firestore() {
+    return this.db;
+  }
 
   /** A subcollection, stored as a "collection/{id}/name" table. */
   collection(name: string) {
