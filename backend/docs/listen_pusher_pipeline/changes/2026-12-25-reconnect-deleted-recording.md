@@ -7,7 +7,7 @@ back into a recording on [live listen](../live-listen.md) now read the marker:
 - its later continuation: in the transaction that resolves the pointer (`database/listen_continuations.py`);
 - a socket without its own id: after the in-progress lookup (`utils/conversations/live_continuation.py`).
 
-A marked recording counts as deleted, and nothing is written to its row or its session. For a later part, and for a
+A marked recording counts as deleted: the binding does not change its row or renew its session's lease. For a later part, and for a
 socket without its own id, the speech starts a new conversation and later reconnects stay in that one. A client that
 names a deleted recording itself is still refused at admission (1008, `routers/listen/runtime.py`); the check in the
 binding transaction closes the moment between admission and binding.
