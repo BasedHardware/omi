@@ -345,6 +345,9 @@ class AuthService {
     return user != null && !user.isAnonymous;
   }
 
+  /// The account Firebase has signed in right now, anonymous ones included.
+  String? get signedInUid => _tokenGateway.currentUser?.uid;
+
   static const _pkceCodeVerifierLength = 64;
   static const _pkceCharset = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~';
 
