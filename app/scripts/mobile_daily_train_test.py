@@ -602,6 +602,17 @@ class RunIOSTests(unittest.TestCase):
             train.run_ios(dry_run=False, release_date="2026-10-06", asc=self._pending_asc())
         release.assert_called_once_with("pend", "1.0.554")
 
+    @patch.object(promote, "submission_hold", _SUBMISSION_HOLD)
+    def test_an_automatic_pause_needs_no_allowed_build(self):
+        unscoped = {"TRAIN_PLATFORM": "", "TRAIN_PIN_IOS": ""}
+        for scoped, env in ((True, {}), (False, unscoped)):
+            with self.subTest(scoped=scoped):
+                summary, _, calls = self._during_phase(
+                    verdict="halt", scoped=scoped, env={"IOS_SUBMIT_ALLOWED_BUILD": None, **env}
+                )
+                self.assertIn("AUTO_PAUSED: ios 1.0.553", summary)
+                self.assertEqual(calls, ["pause"])
+
     def test_urgent_hide_holds_before_submission(self):
         env = {"TRAIN_IOS_URGENT": "customer-blocking", "TRAIN_PLATFORM": "ios", "TRAIN_PIN_IOS": "1.0.554/1334"}
         with patch.dict(os.environ, env), patch.object(train, "ios_paywall_hidden", side_effect=[False, True]), patch.object(
@@ -2841,7 +2852,10 @@ class CaptureHealthWiringTests(unittest.TestCase):
                 self.assertEqual(train.hop_held(verdict, train.ANDROID_THIN_LIMIT_HOURS), held)
                 self.assertEqual(train.hop_held(verdict, 72), held)
 
+    @patch.object(promote, "submission_hold", _SUBMISSION_HOLD)
+    @patch.dict(os.environ, {"ANDROID_SUBMIT_ALLOWED_BUILD": ""})
     def test_an_android_rollout_auto_halts_on_confirmed_health_breach_even_inside_window(self):
+        # Runs with the real submission check and no allowed build: a halt never needs one.
         client = Mock()
         fresh_name = f"1.0.554 (gate {datetime.now(timezone.utc):%Y-%m-%d-%H%M})"
         staged = {"name": fresh_name, "versionCodes": ["1340"], "status": "inProgress", "userFraction": 0.01}

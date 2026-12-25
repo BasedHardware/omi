@@ -9,6 +9,7 @@ import sys
 import unittest
 from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -111,6 +112,12 @@ class DispatchTests(unittest.TestCase):
                     self.assertEqual({key: variables[key] for key in allowed}, allowed)
         with patch.dict(os.environ, dict.fromkeys(allowed, "")):
             self.assertNotIn("", dispatcher.build_payload("app", dry_run=False)["environment"]["variables"].values())
+
+    def test_the_train_workflow_passes_both_allowed_builds(self):
+        workflow = (Path(__file__).parents[1] / "workflows/mobile_daily_train.yml").read_text(encoding="utf-8")
+        env = workflow.split("\nenv:\n")[1].split("\njobs:\n")[0]
+        for name in ("IOS_SUBMIT_ALLOWED_BUILD", "ANDROID_SUBMIT_ALLOWED_BUILD"):
+            self.assertIn(f"\n  {name}: ${{{{ vars.{name} }}}}\n", env)
 
     def test_submit_during_phase_travels_only_with_an_exact_scoped_ios_pin(self):
         pair, pin = "1.0.621/1926>1.0.622", "1.0.622/1942"

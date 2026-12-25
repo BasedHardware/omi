@@ -70,19 +70,27 @@ names exactly that `X.Y.Z/build`:
 
 ```bash
 gh variable set IOS_SUBMIT_ALLOWED_BUILD --repo BasedHardware/omi --body '1.0.622/1942'
+gh variable delete IOS_SUBMIT_ALLOWED_BUILD --repo BasedHardware/omi
 ```
+
+Set it only on a written yes from Nik or the chief of staff that names the version and build.
+Delete it as soon as the build is `WAITING_FOR_REVIEW`, and always before you cancel a build.
 
 Unset or naming another build, the train submits nothing, ends green and reports
 `ios=hold (IOS_SUBMIT_ALLOWED_BUILD ...; nothing submitted)`. This covers scheduled, pinned,
 urgent and `ios-cycle` runs. It lifts no other check. TestFlight, the release of an approved
 version, active rollouts, pauses and halts never read it. A run reads the value when it
-starts, so cancel a running train after changing it. GitHub variables do not reach a
+starts, so cancel running and queued trains after changing it. If a newer build replaces the
+named one as the candidate, an unpinned run holds and a pinned run fails. GitHub variables do not reach a
 Codemagic lane started by hand: pass `IOS_SUBMIT_ALLOWED_BUILD` in that request. Without it
 `mobile-store-promote` fails before any store call. App Store Connect does not check it.
 
 `ANDROID_SUBMIT_ALLOWED_BUILD` does the same for a new Google Play production version, in the
 train, in `mobile-store-promote` and in `BRAKE_ACTION=stage`. A rollout already in flight keeps
-advancing, and halt and resume work without it. Play Console does not check it.
+advancing, and halt and resume work without it. The same yes is needed. Delete it as soon as the
+staged release is written, and always before you discard that release in Play Console, because
+the train could start it again. A halt never waits for this.
+Play Console does not check it.
 
 To submit one iOS version while the previous one is still in its phased rollout,
 set `IOS_SUBMIT_DURING_PHASE` to the live version, its build and the candidate
