@@ -385,6 +385,10 @@ removes the staged upload files.
 - **Match rule.** A packet matches only by identity: equal (SHA-256, duration, size) to the live packet at a unique position placed by an
   anchor of four distinct consecutive digests or by one diagonal step from a placed neighbour, with placements strictly increasing and
   time-contiguous, and no live packet claimed twice.
+- **Near packs first.** The manifests of packs captured within 10 s of the uploaded files are read first. If every packet of every file is
+  there, no more than 10 s from its own time, the answer is `matched` (`near=True` in the log) and the rest of the record is not read. A gap,
+  a phone clock further off, the same bytes twice near the file, or a pack without capture times leads to the full read below, with the same
+  limits: if it does not finish, the phone keeps its file.
 - **Admitted audio only.** A live packet counts only inside the record jobs' admitted source slices, so audio dropped by overlap trimming
   never matches. `enforce` strictly requires the intake's `wal_duplicate_source_v1` attestation for the current record revision and units.
   `shadow` alone may derive slices from committed jobs' authenticated `OMIRECORD1` manifests.
