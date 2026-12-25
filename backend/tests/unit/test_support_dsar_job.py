@@ -182,7 +182,9 @@ def test_every_readme_matches_the_exported_collections(setup, monkeypatch):
         payload = json.loads(first.read("export.json"))
     other = payload.get("other_data", {})
     # Text whose source conversations cannot be checked stays out, and every README names it.
-    assert set(labels) & set(other) == {"folders"}
+    assert set(labels) & set(other) == {"folders", "dream_vocabulary", "memory_graph_assertions"}
+    assert other.pop("memory_graph_assertions") == []  # this row names no memory in the file
+    labels.pop("memory_graph_assertions")
     for part in receipt["parts"]:
         with zipfile.ZipFile(io.BytesIO(client.store[part["name"]])) as z:
             readme = z.read("README.txt").decode()
