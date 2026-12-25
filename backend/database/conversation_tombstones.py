@@ -107,6 +107,7 @@ def accept_deletion(
     legal_hold_deferred: bool = False,
     arm_erasure: bool = True,
     expected_exists: bool = False,
+    reviewed: Optional[Tuple[datetime, datetime]] = None,
 ) -> None:
     """Accept a delete without the account gate: hide it now, owe its erasure durably.
 
@@ -125,6 +126,8 @@ def accept_deletion(
     armed, because the runner's erasure is a cascade the user did not ask for.
     ``expected_exists`` ties a prior route observation to this transaction, so
     a concurrent backfill undo cannot turn a stale delete into a successful no-op.
+    ``reviewed`` is the row's update time and the marker's ``deleted_at`` that an operator
+    checked. A write or a removed marker since then refuses the delete.
     """
     from database._client import get_firestore_client
     from database.conversation_batch_purge_jobs import accept_fields, erasure_job_ref
@@ -159,6 +162,8 @@ def accept_deletion(
             raise ConversationDeleteTargetChanged(conversation_id)
         tombstone = tombstone_ref.get(transaction=transaction)
         tombstone_exists = tombstone.exists
+        if reviewed and reviewed != (row_snapshot.update_time, (tombstone.to_dict() or {}).get('deleted_at')):
+            raise ConversationDeleteTargetChanged(conversation_id)
         owed = obligation_ref.get(transaction=transaction) if arm_erasure else None
         # A held non-cascade delete arms nothing, but an obligation an earlier accept armed still erases it.
         prior_owed = (

@@ -231,6 +231,7 @@ if [[ "$FIRESTORE_EMULATOR_HOST" == 127.0.0.1:* || "$FIRESTORE_EMULATOR_HOST" ==
     tests/integration/test_conversation_batch_purge_emulator.py \
     tests/integration/test_conversation_purge_coalescing_emulator.py \
     tests/integration/test_conversation_purge_mixed_version_emulator.py \
+    tests/integration/test_redrive_failed_conversation_deletes_emulator.py \
     tests/integration/test_session_audio_purge_emulator.py \
     tests/unit/test_record_wal_handoff_emulator.py
 elif [[ "$phase" == run ]]; then
