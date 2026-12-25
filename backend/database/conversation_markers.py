@@ -31,6 +31,15 @@ def _marker_timeout(budget: ListReadBudget | None, *, standard_tail: bool = Fals
     return timeout
 
 
+class PartialMarkerCheck(ConversationMarkersUnavailable):
+    """Only IDs in fully checked batches have a known deletion status."""
+
+    def __init__(self, checked: set[str], deleted: set[str]):
+        super().__init__('Conversation visibility unavailable')
+        self.checked = checked
+        self.deleted = deleted
+
+
 def has_markers(uid: str, *, client=None, budget=None, timeout_limit: float = 2.0) -> bool:
     """Probe before reusing responses that no longer carry source references."""
     from database._client import db
@@ -63,6 +72,7 @@ def deleted_ids(
 ) -> set[str]:
     from database._client import db
     from database.firestore_retry import FIRESTORE_NO_RETRY
+    from utils.observability.home_reads import marker_retry
 
     unique: dict[str, None] = {}
     for key in ids:
@@ -97,7 +107,7 @@ def deleted_ids(
         probe = False
         grouped = True
     size = 30 if grouped else 100
-    deleted = set()
+    deleted: set[str] = set()
     for start in range(0, len(keys), size):
         batch = keys[start : start + size]
         refs = [markers.document(key) for key in batch]
@@ -105,8 +115,11 @@ def deleted_ids(
             # An expired transcript parent cannot authorize even a retry.
             limit = min(timeout_limit, read_deadline.remaining()) if read_deadline is not None else timeout_limit
             try:
+                retry_batch = attempt and not probe
                 if probe:
                     timeout = min(limit, _marker_timeout(budget))
+                    if attempt:
+                        marker_retry()
                     if not has_markers(uid, client=client, budget=budget, timeout_limit=timeout):
                         if budget is not None:
                             budget.visibility_pending = False
@@ -118,6 +131,8 @@ def deleted_ids(
                 if budget is not None:
                     # Reserve the worst case including retries before issuing the query.
                     budget.charge(len(refs))
+                if retry_batch:
+                    marker_retry()
                 if grouped:
                     query = markers.where(filter=FieldFilter('__name__', 'in', refs)).select([])
                     hits = list(query.stream(retry=FIRESTORE_NO_RETRY, timeout=timeout))
@@ -139,10 +154,12 @@ def deleted_ids(
             except Exception as exc:
                 if read_deadline is not None:
                     read_deadline.remaining()
-                if attempt and isinstance(exc, ConversationMarkersUnavailable):
-                    # Preserve the probe's timeout cause for verified-prefix recovery.
-                    raise
                 if attempt or isinstance(exc, ListReadBudgetExhausted):
+                    if start and budget is not None:
+                        raise PartialMarkerCheck(set(keys[:start]), deleted) from exc
+                    if isinstance(exc, ConversationMarkersUnavailable):
+                        # Preserve the probe's timeout cause for verified-prefix recovery.
+                        raise
                     raise ConversationMarkersUnavailable('Conversation visibility unavailable') from exc
     if budget is not None:
         budget.visibility_pending = False

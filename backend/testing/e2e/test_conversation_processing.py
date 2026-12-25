@@ -158,6 +158,85 @@ def test_conversation_create_process_finalize_lifecycle(client, auth_headers, mo
     assert kg_calls == []
 
 
+@pytest.mark.parametrize('route, tier', [('review', 'short_term'), ('archive', 'archive'), (None, 'short_term')])
+def test_quiet_repair_saves_memories_without_sending_anything(
+    client, auth_headers, monkeypatch, fake_firestore, route, tier
+):
+    """The repair of wrongly failed cards (SCA-10783): real memory storage, with every way out watched."""
+    from utils import notifications, webhooks
+    from utils.conversations.v3 import memory, policy
+    from utils.memory import canonical_consolidation as intake
+    from utils.memory.short_term_promotion import run_canonical_short_term_maintenance
+
+    _patch_process_conversation_boundaries(monkeypatch)
+    sent = Mock()
+    for module, name in (
+        (notifications.messaging, 'send_each'),
+        (notifications, '_send_to_user'),
+        (notifications, '_send_to_user_async'),
+        (webhooks, '_post_dev_webhook'),
+        (process_module, 'conversation_created_webhook'),
+        (process_module, 'trigger_conversation_apps'),
+        (process_module, 'send_action_item_data_message'),
+        (process_module, 'auto_sync_action_items_batch'),
+    ):
+        monkeypatch.setattr(module, name, sent)
+    started = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(days=5)
+    text = 'I want conversation lifecycle tests to fail hard, and I want every durable memory to be checked. ' * 10
+    row = Conversation(
+        id='quiet-card',
+        created_at=started,
+        started_at=started,
+        finished_at=started + timedelta(minutes=5),
+        source='omi',
+        language='en',
+        kind='conversation',
+        v3_derived=True,
+        v3_quiet_repair=True,
+        structured=Structured(title='Outline'),
+        transcript_segments=[
+            TranscriptSegment(id='s', text=text, speaker='SPEAKER_00', is_user=True, start=0.0, end=60.0)
+        ],
+    ).model_dump()
+    row.update(v3_derived=True, v3_quiet_repair=True, kind='conversation')
+    seed_conversation('123', row)
+
+    def decide(items):
+        if route is None:
+            raise TimeoutError  # The model is down, now and three days on.
+        return [
+            intake.ConsolidationAgentDecision(source_memory_id=item.memory_id, route=route, rationale='test')
+            for item in items
+        ]
+
+    monkeypatch.setattr(intake, 'plan_observation_intake', decide)  # The model's answer. Everything after it is real.
+    process_module.process_conversation(
+        '123', 'en', Conversation(**row), trigger=process_module.ProcessingTrigger.CAPTURE_END
+    )
+    stored = read_conversation('123', 'quiet-card')
+    assert stored['structured']['overview'] and policy.memory_eligible(stored)
+    assert client.get('/v3/memories', headers=auth_headers).json() == []
+
+    memory._extract('123', 'quiet-card', conversations.get_conversation('123', 'quiet-card'))
+
+    def listed():
+        return client.get('/v3/memories', headers=auth_headers).json()
+
+    kept = ['David wants conversation lifecycle tests to fail hard.'] if route != 'archive' else []
+    assert [item['content'] for item in listed()] == kept
+    if kept:
+        # The conversation's date. Storage time (created_at) still orders the list and starts the 48-hour clock.
+        assert datetime.fromisoformat(listed()[0]['valid_at']) == started
+    # The automatic step decides, as for any conversation. Three days on, past the 48-hour clock and with nobody
+    # having done anything, a memory that is in doubt or still undecided is there. Only one it archived is not.
+    later = datetime.now(timezone.utc) + timedelta(days=3)
+    run_canonical_short_term_maintenance('123', db_client=fake_firestore, now=later, run_id='later')
+    assert [item['content'] for item in listed()] == kept
+    rows = [row.to_dict() for row in fake_firestore.collection('users/123/memory_items').stream()]
+    assert [(row['tier'], row['status']) for row in rows] == [(tier, 'active')]
+    sent.assert_not_called()
+
+
 @pytest.mark.parametrize('existing_debt', [False, True])
 def test_short_recording_minimum_survives_api_readback_without_paid_intelligence(
     client, auth_headers, monkeypatch, existing_debt

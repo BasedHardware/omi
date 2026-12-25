@@ -34,6 +34,7 @@ vi.mock('@/lib/api', () => ({
 }));
 
 vi.mock('@/lib/cache', () => ({
+  cacheSession: () => () => true,
   getCache: mocks.getCache,
   setCache: mocks.setCache,
   updateCache: mocks.updateCache,

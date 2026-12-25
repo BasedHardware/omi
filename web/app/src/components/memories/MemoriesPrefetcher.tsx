@@ -17,7 +17,7 @@ import { useEffect, useRef } from 'react';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { getMemories } from '@/lib/api';
 import { cacheMemories, isCacheFresh } from '@/lib/indexeddb';
-import { getMemoryBackendScope, memoryCacheScopeKey } from '@/lib/cache';
+import { cacheSession, getMemoryBackendScope, memoryCacheScopeKey } from '@/lib/cache';
 
 export function MemoriesPrefetcher() {
   const { user, loading } = useAuth();
@@ -36,11 +36,12 @@ export function MemoriesPrefetcher() {
     if (prefetchedScopeRef.current === scopeKey) return;
     prefetchedScopeRef.current = scopeKey;
 
+    const isCurrentSession = cacheSession();
     const prefetchMemories = async () => {
       try {
         // Check if we already have fresh cache
         const cacheFresh = await isCacheFresh(scope);
-        if (scopeKeyRef.current !== scopeKey) return;
+        if (scopeKeyRef.current !== scopeKey || !isCurrentSession()) return;
         if (cacheFresh) {
           console.log('[MemoriesPrefetcher] Cache is fresh, skipping prefetch');
           return;
@@ -54,7 +55,7 @@ export function MemoriesPrefetcher() {
           offset: 0,
           includeOwnSensitive: true,
         });
-        if (scopeKeyRef.current !== scopeKey) return;
+        if (scopeKeyRef.current !== scopeKey || !isCurrentSession()) return;
 
         // Cache them in IndexedDB
         await cacheMemories(memories, scope);

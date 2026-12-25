@@ -23,6 +23,7 @@ import {
   cacheKeys,
   getMemoryBackendScope,
   memoryCacheScopeKey,
+  cacheSession,
   type MemoryCacheScope,
 } from '@/lib/cache';
 import {
@@ -177,7 +178,9 @@ export function useMemories(options: UseMemoriesOptions = {}): UseMemoriesReturn
   const captureScopeGeneration = () => {
     const requestScopeKey = scopeKeyRef.current;
     const requestGeneration = scopeGenerationRef.current;
+    const isCurrentSession = cacheSession();
     return () =>
+      isCurrentSession() &&
       Boolean(requestScopeKey) &&
       scopeKeyRef.current === requestScopeKey &&
       scopeGenerationRef.current === requestGeneration;
@@ -240,7 +243,9 @@ export function useMemories(options: UseMemoriesOptions = {}): UseMemoriesReturn
     const requestScopeKey = scopeKey;
     const requestGeneration = scopeGenerationRef.current;
     const requestQuery = JSON.stringify(activeCategories);
+    const isCurrentSession = cacheSession();
     const isCurrentRequest = () =>
+      isCurrentSession() &&
       scopeKeyRef.current === requestScopeKey &&
       scopeGenerationRef.current === requestGeneration;
     // Fence by query as well as scope: a view/category change mid-request
@@ -709,7 +714,7 @@ export function useMemories(options: UseMemoriesOptions = {}): UseMemoriesReturn
       } catch (err) {
         suppressedIdsRef.current.delete(id);
         // A page that landed while the id was suppressed hid a row that still exists.
-        void refresh();
+        if (isCurrentRequest()) void refresh();
         setError(err instanceof Error ? err.message : 'Failed to delete memory');
         return false;
       }
@@ -740,7 +745,7 @@ export function useMemories(options: UseMemoriesOptions = {}): UseMemoriesReturn
             await deleteMemoriesBatch(chunk);
           } catch (err) {
             chunk.forEach((id) => suppressedIdsRef.current.delete(id));
-            void refresh();
+            if (isCurrentRequest()) void refresh();
             throw err;
           }
           if (!isCurrentRequest()) return { success: false, deletedIds };
