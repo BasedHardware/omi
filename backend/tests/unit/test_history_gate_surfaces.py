@@ -20,6 +20,7 @@ import pytest
 from database import conversations as conversations_db
 from database import (
     conversation_tombstones,
+    free_history as free_history_db,
     home_feed as compact_home,
     legal_holds,
     redis_db,
@@ -110,6 +111,8 @@ class World:
         self.user = FREE
         self.rule = True
         self.told = NOW - timedelta(days=8)
+        self.starts = NOW - timedelta(days=1)
+        self.stage = 'hide'
         self.devices = [('ios', '1.0.700+1')]
         self.account_reads = 0
 
@@ -137,13 +140,15 @@ def world(monkeypatch):
             history_gate.FLAG_KEY,
             active=True,
             rollout_percentage=100,
-            payload='{"days":30,"audience":"all_free","min_version":{"ios":"1.0.700"}}',
+            payload='{"days":30,"audience":"all_free","stage":"hide","starts_on":"2026-12-01","min_version":{"ios":"1.0.700"}}'.replace(
+                'hide', state.stage
+            ),
         )
         return omi_flags.Snapshot(rules={history_gate.FLAG_KEY: rule} if state.rule else {})
 
     def account(uid, fields, **_kwargs):
         state.account_reads += 1
-        doc = {'free_history_notice_at': state.told, **deepcopy(state.user)}
+        doc = {'free_history_notice_at': state.told, 'free_history_starts_at': state.starts, **deepcopy(state.user)}
         sub = users_db.Subscription(**doc['subscription']) if 'subscription' in doc else None
         return sub, {name: doc.get(name) for name in fields}
 
@@ -153,7 +158,7 @@ def world(monkeypatch):
 
     patch(omi_flags, snapshot=snapshot, snapshot_age_seconds=lambda: 1.0)
     patch(users_db, get_existing_user_subscription_and_fields=account, get_people_by_ids=lambda *_a, **_k: [])
-    patch(users_db, get_app_versions=lambda _uid: state.devices)
+    patch(free_history_db, get_app_versions=lambda _uid: state.devices)
     patch(
         conversations_db,
         get_conversations=state.list,
@@ -430,7 +435,16 @@ def test_a_shared_link_stays_open_in_full_for_everyone_who_has_it(surface, world
 
 
 @pytest.mark.parametrize('surface', SURFACES, ids=lambda surface: surface.__name__)
-@pytest.mark.parametrize('change', [{'told': None}, {'devices': [('ios', '1.0.699+9')]}, {'devices': []}])
+@pytest.mark.parametrize(
+    'change',
+    [
+        {'stage': 'notice'},
+        {'told': None},
+        {'starts': NOW + timedelta(days=1)},
+        {'devices': [('ios', '1.0.699+9')]},
+        {'devices': []},
+    ],
+)
 def test_shown_until_told_and_on_a_new_enough_app(surface, change, world):
     world.rule = False
     original = refused(lambda: surface(world))

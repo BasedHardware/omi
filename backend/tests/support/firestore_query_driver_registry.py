@@ -518,6 +518,8 @@ _add(
     )
 )
 # Paid-release intents (F6): one single-field ``due_at`` range, oldest first.
+_add(DriverEntry('database.free_history.get_app_versions', base={'uid': UID}))
+_add(DriverEntry('database.free_history.has_note_before', base={'uid': UID, 'before': T0}))
 _add(
     DriverEntry(
         'database.go_paid_release.due',

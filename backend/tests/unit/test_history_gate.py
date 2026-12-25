@@ -13,6 +13,7 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi import HTTPException
 
+from database import free_history as free_history_db
 from database import users as users_db
 from utils import omi_flags, product_telemetry
 from utils.conversations import history_gate
@@ -21,7 +22,7 @@ from utils.conversations.render import redact_conversation_for_list
 NOW = datetime.now(timezone.utc)
 OLD, RECENT = NOW - timedelta(days=31), NOW - timedelta(days=29)
 CASES = json.loads((Path(__file__).parents[1] / 'fixtures' / 'history_gate_cases.json').read_text())
-RULE = '{"days":30,"audience":"all_free","min_version":{"ios":"1.0.700"}}'
+RULE = '{"days":30,"audience":"all_free","stage":"hide","starts_on":"2026-12-01","min_version":{"ios":"1.0.700"}}'
 READY = [('ios', '1.0.700+1')]
 FIXTURE_NOW = datetime.fromisoformat(CASES['now'].replace('Z', '+00:00'))
 
@@ -64,8 +65,10 @@ def account(monkeypatch):
     """The stored flag rule and user document, behind the two real reads. Returns the document reader."""
     reader = MagicMock()
 
-    def set_up(user, *, payload=RULE, rollout=100.0, active=True, rule=True, age=1.0, told=OLD, devices=READY):
-        user = None if user is None else {'free_history_notice_at': told, **user}
+    def set_up(
+        user, *, payload=RULE, rollout=100.0, active=True, rule=True, age=1.0, told=OLD, starts=OLD, devices=READY
+    ):
+        user = None if user is None else {'free_history_notice_at': told, 'free_history_starts_at': starts, **user}
         rules = {}
         if rule:
             rules[history_gate.FLAG_KEY] = omi_flags.FlagRule(
@@ -82,7 +85,7 @@ def account(monkeypatch):
         client = MagicMock()
         client.collection.return_value.document.return_value = reader
         monkeypatch.setattr(users_db, 'db', client)
-        monkeypatch.setattr(users_db, 'get_app_versions', MagicMock(return_value=devices))
+        monkeypatch.setattr(free_history_db, 'get_app_versions', MagicMock(return_value=devices))
         reader.get.reset_mock()
         return reader
 
@@ -150,12 +153,12 @@ def test_an_app_too_old_costs_no_account_read_and_a_new_one_no_device_read(accou
     reader.get.assert_not_called()
     with asked_by('ios', '1.0.700+1'):
         assert history_gate.hides('u', note())
-    users_db.get_app_versions.assert_not_called()
+    free_history_db.get_app_versions.assert_not_called()
 
 
 def test_an_unreadable_device_list_shows_the_notes(account, monkeypatch):
     account({'subscription': {'plan': 'basic'}})
-    monkeypatch.setattr(users_db, 'get_app_versions', MagicMock(side_effect=RuntimeError('down')))
+    monkeypatch.setattr(free_history_db, 'get_app_versions', MagicMock(side_effect=RuntimeError('down')))
     assert not history_gate.hides('u', note())
 
 
@@ -166,6 +169,17 @@ def test_nothing_is_hidden_until_seven_days_after_the_notice(account):
     assert not history_gate.hides('u', note())
     account({'subscription': {'plan': 'basic'}}, told=NOW - timedelta(days=7))
     assert history_gate.hides('u', note())
+
+
+def test_nothing_is_hidden_before_any_date_the_account_was_shown(account):
+    free = {'subscription': {'plan': 'basic'}}
+    account(free, starts=NOW + timedelta(hours=1))
+    assert not history_gate.hides('u', note())
+    account(free, starts=None)
+    assert not history_gate.hides('u', note())
+    later = (NOW + timedelta(days=2)).date().isoformat()
+    account(free, payload=RULE.replace('2026-12-01', later))
+    assert not history_gate.hides('u', note()), 'the rule moved its date back: everybody waits'
 
 
 def test_a_hidden_note_carries_no_content_and_leaves_the_stored_row_alone(account):
@@ -196,7 +210,8 @@ def test_a_quota_locked_note_keeps_its_own_lock(account):
         {'rollout': 0.0},
         {'payload': None},
         {'payload': '{"days":30}'},
-        {'payload': '{"days":30,"audience":"all_free"}'},
+        {'payload': RULE.replace('hide', 'notice')},
+        {'payload': '{"days":30,"audience":"all_free","stage":"hide","starts_on":"2026-12-01"}'},
         {'age': 3600.0},
         {'age': float('inf')},
     ],
@@ -206,6 +221,7 @@ def test_a_quota_locked_note_keeps_its_own_lock(account):
         'zero percent',
         'no payload',
         'half a payload',
+        'notice stage',
         'no minimum version',
         'stale store',
         'store unreadable',

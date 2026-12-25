@@ -107,7 +107,7 @@ func (s *Store) freeHistory(ctx context.Context, call apix.Call, q conversations
 	}
 	settings, ok := historygate.ParseSettings(payload)
 	client := historygate.ClientOf(settings, q.Platform, q.AppVersion)
-	if !ok || client == historygate.ClientOld {
+	if !ok || !settings.Hide || client == historygate.ClientOld {
 		return nil
 	}
 	return &historyRule{settings, client}

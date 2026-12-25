@@ -19,7 +19,6 @@ from database.announcements import (
     is_announcement_dismissed,
     update_announcement,
 )
-from database.users import record_free_history_notice
 from models.announcement import Announcement, AnnouncementType, Display, Targeting
 from utils import free_history_notice, maintenance_notice
 from utils.admin_key import has_valid_admin_key
@@ -166,10 +165,8 @@ def dismiss_announcement_endpoint(
     The cta_clicked field can be used to track whether the user engaged with the call-to-action.
     """
     if announcement_id.strip() == free_history_notice.NOTICE_ID:
-        # The date first: hiding old notes waits for it, and without it the notice is shown again.
-        record_free_history_notice(uid, datetime.now(timezone.utc), channel='app')
-        success = dismiss_announcement(uid, announcement_id, data.cta_clicked)
-        return {"success": success, "message": "Announcement dismissed"}
+        # Hiding old notes waits for this date; when it cannot be stored, the notice is shown again.
+        return {"success": free_history_notice.record_shown(uid), "message": "Announcement dismissed"}
 
     # Verify announcement exists
     announcement = get_announcement_by_id(announcement_id)

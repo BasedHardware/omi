@@ -25,15 +25,24 @@ const (
 	// notice is how long before its first hidden note an account must have been told.
 	notice      = 7 * 24 * time.Hour
 	noticeField = "free_history_notice_at"
+	// startsField is the date the account was shown.
+	startsField = "free_history_starts_at"
 
 	audienceAllFree   = "all_free"
 	audienceLapsedPro = "lapsed_pro"
+
+	stageNotice = "notice"
+	stageHide   = "hide"
 )
 
 // Settings is the rule's payload.
 type Settings struct {
 	Days     int
 	Audience string
+	// Hide is false while the rule only tells accounts (Python's notice stage).
+	Hide bool
+	// Starts is the first instant at which the rule's date has begun in every time zone.
+	Starts time.Time
 	// MinVersion is, per app, the first version that can word a hidden note.
 	MinVersion map[string]Version
 }
@@ -55,8 +64,20 @@ func ParseSettings(payload string) (Settings, bool) {
 	if err != nil || days < 1 || days > maxDays {
 		return Settings{}, false
 	}
+	stage, _ := raw["stage"].(string)
+	if stage != stageNotice && stage != stageHide {
+		return Settings{}, false
+	}
+	day, _ := raw["starts_on"].(string)
+	starts, err := time.Parse(time.DateOnly, day)
+	if err != nil {
+		return Settings{}, false
+	}
 	floors, ok := minVersions(raw["min_version"])
-	return Settings{Days: int(days), Audience: audience, MinVersion: floors}, ok
+	return Settings{
+		Days: int(days), Audience: audience, Hide: stage == stageHide,
+		Starts: starts.Add(12 * time.Hour), MinVersion: floors,
+	}, ok
 }
 
 func minVersions(value any) (map[string]Version, bool) {
@@ -87,10 +108,12 @@ func Old(s Settings, conversation map[string]any, now time.Time) bool {
 }
 
 // Applies reports whether the rule reaches the account, its stored user document: on the
-// free plan it is for, and told long enough ago.
+// free plan it is for, told long enough ago, and past both the rule's date and the one it was shown.
 func Applies(s Settings, user map[string]any, now time.Time) bool {
-	told, ok := instant(user[noticeField])
-	return ok && !told.Add(notice).After(now) && inAudience(s, user, now)
+	told, wasTold := instant(user[noticeField])
+	starts, hasDate := instant(user[startsField])
+	return wasTold && hasDate && !told.Add(notice).After(now) && !starts.After(now) && !s.Starts.After(now) &&
+		inAudience(s, user, now)
 }
 
 // inAudience reports whether the account is on the free plan the rule is for.

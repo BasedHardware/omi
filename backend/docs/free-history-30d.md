@@ -1,7 +1,8 @@
 # Free accounts see their last 30 days (`free-history-30d`)
 
-**Status: built, not enabled.** The Omi flag store has no such rule, so every note is shown. Creating the rule
-waits for Nik's yes: omi.me tells free users they can search anything they said.
+**Status: built, not enabled.** The Omi flag store has no such rule, so every note is shown and nobody is told
+anything. Nik decided on 2026-12-25 to do it (all free accounts, 90%). The notices still wait for his approval of the
+account count and the texts, and hiding waits for the omi.me wording and seven days of notice.
 
 When the rule admits an account, its plan is free and a note was created more than `days` ago, every
 user-facing read answers with a copy of the note that is locked and empty. **The stored note is never
@@ -9,14 +10,17 @@ changed, locked or deleted.** The decision is `utils/conversations/history_gate.
 same one in `backend-go/internal/adapters/conversationviews/readmodel/historygate`. Both run
 `backend/tests/fixtures/history_gate_cases.json`: change the rule in both.
 
-Four things must all be true before one note is hidden: the rule admits the account, the account is free, it was
-told at least 7 days ago, and the reader is on an app that can word it.
+All of this must be true before one note is hidden: the rule is at stage `hide` and admits the account, the account is
+free, it was told at least 7 days ago, the date it was shown has come, and the reader is on an app that can word it.
 
 ## Who and what
 
-- Payload, all three parts required; anything else hides nothing:
-  `{"days": 30, "audience": "all_free", "min_version": {"ios": "1.0.700", "android": "1.0.700"}}`.
-  `audience` is `all_free` or `lapsed_pro` (free now, with a paid or trial subscription before).
+- Payload, every part required; anything else tells nobody and hides nothing:
+  `{"days": 30, "audience": "all_free", "stage": "notice", "starts_on": "2027-01-18", "min_version": {"ios": "1.0.700", "android": "1.0.700"}}`.
+- `audience` is `all_free` or `lapsed_pro` (free now, with a paid or trial subscription before).
+- `stage` is `notice` (only tells accounts) or `hide` (also hides, for the accounts already told).
+- `starts_on` is the one date in the app and in the email. A day begins at 12:00 UTC here, when it has begun in every
+  time zone. Moving it later makes everybody wait. Do not move it earlier once a notice was shown.
 - `min_version` names the first **store** build of each app that words a hidden note. `1.0.700+1234` also
   compares the build. A Shorebird patch does not change the version, so a patch cannot be named here. Leave out
   `macos` and `windows` until those apps have the wording.
@@ -65,32 +69,44 @@ list cache) or on reload.
 
 Without the rule: a dictionary lookup, no extra read. With it: one user-document read per request, only when a
 page holds an old note or when searching, and for web, MCP and API reads one more query of the owner's devices.
-While an account has not been told, each launch of a new enough app reads the user document once for the notice.
+While an account has not been told, each launch of a new enough app reads the user document once for the notice, and for
+a free account runs one query for an old note.
 
 ## The notice
 
-Creating the rule does not hide anything on that day. It starts the notices:
+`GET /v1/announcements/pending` carries it from stage `notice` on. An account gets it when the same rule reaches it as
+for hiding (free, in the 90%, not a reviewer, new enough iOS or Android app) **and** one of its notes will be older than
+`days` on the date it names. The control tenth, paid accounts, older apps and accounts without such a note get nothing.
 
-1. A free account in the 90% opens a new enough iOS or Android app. `GET /v1/announcements/pending` carries the
-   notice, and the app shows it as a dialog. The control tenth, paid accounts and older apps get nothing.
-2. Closing the dialog stores `free_history_notice_at` on the user document, once. Seen but not closed does not
-   count: it comes back on the next launch.
-3. 7 days after that date the rule starts for that account. No date, no hiding.
+1. The date is `starts_on`. An account told less than 7 days before it reads a later date: 8 days from that moment.
+2. The app shows the notice in the reader's language with one button, OK. OK stores `free_history_notice_at` and
+   `free_history_starts_at` (the date it read) on the user document, once. Closing the app without OK does not count: the
+   notice comes back on the next launch.
+3. No note is hidden before that date, nor before `starts_on`, nor within 7 days of OK. No stored date, no hiding.
 
-The email is a second channel, for people who do not open the app. **Nothing here sends it.** Support sends it from
-`help@omi.me` after the text is approved. Then record the accounts it was *delivered* to:
+A new account hears nothing at first. It is told once its first note is about 22 days old, or later, and always at
+least 7 days before that note is hidden.
+
+The email is a second channel, for people who do not open the app. **Nothing here sends it.** `select` cuts a list
+of accounts by the same rule (control tenth, paid, no old note and already told are left out) and selects nobody
+when `starts_on` is less than 7 days away. Support sends it from `help@omi.me` after the text is approved. Then record
+the accounts it was *delivered* to, with the date the email named:
 
 ```bash
-python scripts/record_free_history_notice.py --sent-at 2027-01-10T15:00:00Z --apply < delivered-uids.txt
+python scripts/free_history_notice.py select < accounts.txt > recipients.txt
+python scripts/free_history_notice.py record --sent-at 2027-01-10T15:00:00Z --starts-on 2027-01-18 --apply < delivered.txt
 ```
 
-In-app text (`utils/free_history_notice.py`; English only, the date is filled in):
+In-app text (app strings `freeHistoryNoticeTitle` and `freeHistoryNoticeBody`, 49 languages; `utils/free_history_notice.py`
+keeps the English):
 
 > **Older notes will need Pro**
 > Starting January 18, the free plan shows notes from the last 30 days. Older notes are hidden, not deleted. Pro
 > shows all of them again. You can export everything at any time in Settings, under Data & Privacy.
+>
+> [OK]
 
-Email text (draft, not approved; the date is at least 8 days after sending):
+Email text (draft, not approved; `{date}` is `starts_on`):
 
 > Subject: Your older Omi notes from {date}
 >
@@ -131,9 +147,10 @@ fallbacks pass 1% of the reads the rule decides. Success is more accounts paying
 
 ## Before switching on
 
-1. Nik's yes, and the omi.me wording.
+1. For stage `notice`: Nik has seen the exact count, the final texts and a test copy.
 2. The store release with the hidden-note wording is out on each platform that `min_version` names.
-3. The two texts above are approved. Support knows the tag and the answer to "where are my notes".
+3. For stage `hide`: the omi.me wording is live and the first notices are 7 days old. Support knows the tag and the
+   answer to "where are my notes".
 4. Pass the marketplace reviewer accounts with `--deny`: Go apid does not know that list.
 5. Keep the MCP and developer cards on Python. Go serves only the detail read of this rule.
 
@@ -142,11 +159,16 @@ fallbacks pass 1% of the reads the rule decides. Success is more accounts paying
 From `backend/`. Add `--dry-run` to see the write first. Put the real store versions into `min_version`.
 
 ```bash
-# On: starts the notices; the first notes are hidden 7 days after the first closed notice
+# 1. Notices only. Nothing is hidden at this stage.
 python scripts/omi_flags.py --project based-hardware --database omi-flags set free-history-30d \
   --active --rollout 90 --boolean \
-  --payload '{"days":30,"audience":"all_free","min_version":{"ios":"X.Y.Z","android":"X.Y.Z"}}' \
-  --deny REVIEWER_UID --reason "Nik: yes on DATE"
+  --payload '{"days":30,"audience":"all_free","stage":"notice","starts_on":"YYYY-MM-DD","min_version":{"ios":"X.Y.Z","android":"X.Y.Z"}}' \
+  --deny REVIEWER_UID --reason "Notices approved by Nik on DATE"
+
+# 2. Hiding, at least 7 days later: the same payload with "stage":"hide"
+python scripts/omi_flags.py --project based-hardware --database omi-flags set free-history-30d \
+  --payload '{"days":30,"audience":"all_free","stage":"hide","starts_on":"YYYY-MM-DD","min_version":{"ios":"X.Y.Z","android":"X.Y.Z"}}' \
+  --reason "Hiding starts"
 
 # Off: everything is shown again within about a minute, and no more notices
 python scripts/omi_flags.py --project based-hardware --database omi-flags set free-history-30d \

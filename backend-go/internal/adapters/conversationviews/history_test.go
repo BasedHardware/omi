@@ -3,6 +3,7 @@ package conversationviews
 import (
 	"context"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,17 +21,19 @@ func freeHistory(payload string, on bool) func(*ListConfig) {
 // detail shapes; the same row answers as before for everyone the rule does not reach.
 func TestDetailFreeHistory(t *testing.T) {
 	t.Parallel()
-	const all = `{"days":30,"audience":"all_free","min_version":{"ios":"1.0.700"}}`
+	const all = `{"days":30,"audience":"all_free","stage":"hide","starts_on":"2026-12-01","min_version":{"ios":"1.0.700"}}`
 	told := listNow.AddDate(0, 0, -7)
 	basic := map[string]any{
 		"subscription":           map[string]any{"plan": "basic", "status": "active"},
 		"free_history_notice_at": told,
+		"free_history_starts_at": told,
 	}
 	paid := map[string]any{
 		"subscription": map[string]any{
 			"plan": "unlimited", "status": "active", "current_period_end": listNow.Add(time.Hour).Unix(),
 		},
 		"free_history_notice_at": told,
+		"free_history_starts_at": told,
 	}
 	untold := map[string]any{"subscription": basic["subscription"]}
 	app := func(version string) http.Header {
@@ -51,11 +54,12 @@ func TestDetailFreeHistory(t *testing.T) {
 		{"free and recent", all, true, basic, recent, nil, "1.0.700+1", http.StatusOK},
 		{"paid and old", all, true, paid, old, nil, "1.0.700+1", http.StatusOK},
 		{"rule off or control", all, false, basic, old, nil, "1.0.700+1", http.StatusOK},
-		{"no minimum version", `{"days":30,"audience":"all_free"}`, true, basic, old, nil, "1.0.700+1", http.StatusOK},
-		{"lapsed only, never paid", `{"days":30,"audience":"lapsed_pro","min_version":{"ios":"1.0.700"}}`, true, basic, old, nil, "1.0.700+1", http.StatusOK},
+		{"no minimum version", `{"days":30,"audience":"all_free","stage":"hide","starts_on":"2026-12-01"}`, true, basic, old, nil, "1.0.700+1", http.StatusOK},
+		{"lapsed only, never paid", `{"days":30,"audience":"lapsed_pro","stage":"hide","starts_on":"2026-12-01","min_version":{"ios":"1.0.700"}}`, true, basic, old, nil, "1.0.700+1", http.StatusOK},
 		{"new enough app", all, true, basic, old, app("1.0.700+1"), "", http.StatusPaymentRequired},
 		{"older app", all, true, basic, old, app("1.0.699+9"), "", http.StatusOK},
 		{"app without a version", all, true, basic, old, app(""), "", http.StatusOK},
+		{"notice stage only", strings.Replace(all, "hide", "notice", 1), true, basic, old, app("1.0.700+1"), "", http.StatusOK},
 		{"not told yet", all, true, untold, old, app("1.0.700+1"), "", http.StatusOK},
 		{"web, owner's app is older", all, true, basic, old, nil, "1.0.699+9", http.StatusOK},
 		{"web, owner's app is unknown", all, true, basic, old, nil, "", http.StatusOK},

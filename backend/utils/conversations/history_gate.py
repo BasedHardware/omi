@@ -1,9 +1,9 @@
 """Free accounts see their last 30 days. Decided at read time, never stored.
 
-The Omi flag rule ``free-history-30d`` switches it on. It is served only to user-facing reads: a hidden
+The Omi flag rule ``free-history-30d`` switches it on, in two stages: ``notice``, then ``hide``. It is served only to user-facing reads: a hidden
 conversation is answered to its owner as a *copy* that says ``is_locked`` with ``lock_reason: history`` and
-carries no content. It starts for an account ``NOTICE_DAYS`` after that account was told
-(``utils/free_history_notice.py``), and only for an app that can word it (``min_version``). A shared link is the
+carries no content. It starts for an account on the date its notice named, at least
+``NOTICE_DAYS`` after it was told (``utils/free_history_notice.py``), and only for an app that can word it (``min_version``). A shared link is the
 visitor's read, not the owner's, and never asks this gate. The stored row, and every job that reads it, never
 sees that lock, so nothing can write it back. Paying again shows everything on the next read. Export and deletion read the stored rows and stay complete.
 
@@ -16,15 +16,17 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Literal
 
 from fastapi import HTTPException
 
 from config.app_version import APP_PLATFORMS, parse_app_version
 from config.subscription_promo import PROMO_FIELD, normalize_subscription_promo, promo_subscription_payload
+from database import free_history as free_history_db
 from database import users as users_db
 from models.users import PlanType
 from utils import omi_flags
@@ -44,9 +46,10 @@ MAX_FLAG_AGE_SECONDS = 180.0
 # A renewal can be recorded late. Until this long after the paid period ends, the plan is unclear.
 RENEWAL_GRACE_SECONDS = 7 * 86400
 AUDIENCES = ('all_free', 'lapsed_pro')
+# ``notice`` only tells accounts; ``hide`` also hides the notes of those told long enough ago.
+STAGES = ('notice', 'hide')
 # How long before its first hidden note an account must have been told.
 NOTICE_DAYS = 7
-_ACCOUNT_FIELDS = (PROMO_FIELD, 'byok', 'paid_since', users_db.FREE_HISTORY_NOTICE_FIELD)
 Plan = Literal['free', 'lapsed', 'not_free']
 
 # What a hidden row still says: identity, time, state and the owner's filing. An allow list, so a content
@@ -94,6 +97,8 @@ _KEPT_FIELDS = (
 class Settings:
     days: int
     audience: str
+    stage: str
+    starts_on: date
     min_version: Mapping[str, tuple[int, int, int, int]]
 
 
@@ -108,13 +113,36 @@ def parse_settings(payload: str | None) -> Settings | None:
     days, audience = data.get('days'), data.get('audience')
     if type(days) is not int or not 1 <= days <= 3650 or audience not in AUDIENCES:
         return None
+    stage = data.get('stage')
+    if stage not in STAGES:
+        return None
+    starts_on = parse_day(data.get('starts_on'))
+    if starts_on is None:
+        return None
     named = data.get('min_version')
     if not isinstance(named, dict) or not named or not set(named) <= set(APP_PLATFORMS):
         return None
-    floors = {platform: parse_app_version(text) for platform, text in named.items()}
-    if None in floors.values():
+    floors: dict[str, tuple[int, int, int, int]] = {}
+    for platform, text in named.items():
+        floor = parse_app_version(text)
+        if floor is None:
+            return None
+        floors[platform] = floor
+    return Settings(days, audience, stage, starts_on, floors)
+
+
+def parse_day(value: Any) -> date | None:
+    if not isinstance(value, str) or not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', value):
         return None
-    return Settings(days, audience, floors)
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+def start_of(day: date) -> datetime:
+    """The first instant at which ``day`` has begun in every time zone."""
+    return datetime.combine(day, time(12), timezone.utc)
 
 
 def client_applies(settings: Settings, platform: Any, version: Any) -> bool | None:
@@ -134,9 +162,12 @@ def owner_has_app(settings: Settings, devices: Iterable[tuple[Any, Any]]) -> boo
     return any(client_applies(settings, platform, version) for platform, version in devices)
 
 
-def told_long_enough(user: Mapping[str, Any], now: datetime) -> bool:
-    at = _utc(user.get(users_db.FREE_HISTORY_NOTICE_FIELD))
-    return at is not None and at + timedelta(days=NOTICE_DAYS) <= now
+def told_long_enough(settings: Settings, user: Mapping[str, Any], now: datetime) -> bool:
+    """Told at least ``NOTICE_DAYS`` ago, and both the rule's date and the date this account was shown have come."""
+    told, starts = _utc(user.get(free_history_db.NOTICE_FIELD)), _utc(user.get(free_history_db.STARTS_FIELD))
+    if told is None or starts is None:
+        return False
+    return max(told + timedelta(days=NOTICE_DAYS), starts, start_of(settings.starts_on)) <= now
 
 
 def _utc(value: Any) -> datetime | None:
@@ -182,7 +213,8 @@ def plan_of(user: Mapping[str, Any], now: datetime) -> Plan:
 
 def read_account(uid: str) -> dict[str, Any]:
     """The stored fields the rule needs, in one uncached read; empty when there is no user document."""
-    subscription, fields = users_db.get_existing_user_subscription_and_fields(uid, _ACCOUNT_FIELDS)
+    wanted = (PROMO_FIELD, 'byok', 'paid_since', free_history_db.NOTICE_FIELD, free_history_db.STARTS_FIELD)
+    subscription, fields = users_db.get_existing_user_subscription_and_fields(uid, wanted)
     return {**fields, 'subscription': subscription} if fields else {}
 
 
@@ -227,6 +259,8 @@ class HistoryGate:
                     elif omi_flags.snapshot_age_seconds() > MAX_FLAG_AGE_SECONDS:
                         self._settings = None
                         _shown('gate_unavailable')
+                    elif self._settings.stage != 'hide':
+                        self._settings = None
                     else:
                         self._reader = client_applies(self._settings, *request_client())
                         if self._reader is False:
@@ -246,8 +280,8 @@ class HistoryGate:
                 user = read_account(self.uid)
                 self._applies = (
                     in_audience(settings, user, self.now)
-                    and told_long_enough(user, self.now)
-                    and (self._reader is True or owner_has_app(settings, users_db.get_app_versions(self.uid)))
+                    and told_long_enough(settings, user, self.now)
+                    and (self._reader is True or owner_has_app(settings, free_history_db.get_app_versions(self.uid)))
                 )
             except Exception as error:
                 self._applies = False
