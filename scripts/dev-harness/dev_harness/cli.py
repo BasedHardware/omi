@@ -69,11 +69,6 @@ def _process_records(cfg: config.HarnessConfig) -> list[dict[str, object]]:
     return records if isinstance(records, list) else []
 
 
-def _port_records(cfg: config.HarnessConfig) -> list[dict[str, object]]:
-    records = _load_json(cfg.layout.port_manifest, {"ports": []}).get("ports", [])
-    return records if isinstance(records, list) else []
-
-
 def _save_manifests(cfg: config.HarnessConfig, records: list[dict[str, object]]) -> None:
     live = [record for record in records if safety.process_exists(int(record.get("pid", -1)))]
     _write_json(cfg.layout.process_manifest, {"schema_version": 1, "updated_at": _now(), "processes": live})

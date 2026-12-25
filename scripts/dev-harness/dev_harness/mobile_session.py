@@ -183,18 +183,6 @@ def held_session_message(session_id: str, existing: Mapping[str, Any]) -> str:
     return f"session {session_id} already exists (owner pid {pid} is dead); {HELD_SESSION_DEAD_REMEDY}"
 
 
-def refuse_live_foreign_session(session_id: str, lease: Mapping[str, Any]) -> None:
-    """Fail closed when another live process owns this session. Does not wait."""
-
-    owner = lease.get("owner") if isinstance(lease.get("owner"), Mapping) else {}
-    try:
-        pid = int(owner.get("pid", -1))
-    except (TypeError, ValueError):
-        pid = -1
-    if pid > 0 and pid != os.getpid() and safety.process_exists(pid):
-        raise SessionError(held_session_message(session_id, lease))
-
-
 def check_ownership(lease: Mapping[str, Any], *, allow_dead_owner: bool = True) -> None:
     """Refuse to act on a lease this caller does not own.
 

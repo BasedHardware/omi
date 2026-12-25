@@ -12,7 +12,6 @@ import ipaddress
 import json
 import os
 import re
-import signal
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -550,31 +549,6 @@ def listening_pids(port: int) -> tuple[int, ...]:
     return pids
 
 
-def is_descendant_of(pid: int, ancestor_pid: int) -> bool:
-    """Prove a live child belongs to a recorded supervisor without command matching."""
-
-    current = int(pid)
-    ancestor = int(ancestor_pid)
-    seen: set[int] = set()
-    while current > 1 and current not in seen:
-        if current == ancestor:
-            return True
-        seen.add(current)
-        try:
-            result = subprocess.run(
-                ["ps", "-p", str(current), "-o", "ppid="],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                text=True,
-                check=False,
-            )
-            parent = int(result.stdout.strip()) if result.returncode == 0 else -1
-        except (OSError, ValueError):
-            return False
-        current = parent
-    return current == ancestor
-
-
 def descendant_pids(ancestor_pid: int) -> tuple[int, ...]:
     """Snapshot the live descendants of a supervised PID before it is signalled.
 
@@ -638,13 +612,6 @@ def validate_owned_pid(pid: int, *, process_manifest: Path, service: str | None 
             raise SafetyError(f"PID {pid} command line does not contain harness ownership marker")
         return record
     raise SafetyError(f"Refusing foreign PID {pid}; not present in harness process manifest")
-
-
-def terminate_owned_pid(
-    pid: int, *, process_manifest: Path, service: str | None = None, sig: signal.Signals = signal.SIGTERM
-) -> None:
-    validate_owned_pid(pid, process_manifest=process_manifest, service=service)
-    os.kill(pid, sig)
 
 
 def validate_port_owner(

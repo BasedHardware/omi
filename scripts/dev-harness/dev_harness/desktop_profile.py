@@ -273,35 +273,6 @@ def validate_profile(profile: DesktopLocalProfile) -> list[str]:
     return errors
 
 
-def scan_text(name: str, text: str) -> list[str]:
-    errors: list[str] = []
-    for regex in (*PROHIBITED_ENDPOINT_PATTERNS, *PROHIBITED_PROJECT_PATTERNS, *PROVIDER_CREDENTIAL_PATTERNS):
-        if regex.search(text):
-            errors.append(f"{name}: prohibited pattern {regex.pattern}")
-    return errors
-
-
-def scan_paths(paths: Iterable[Path]) -> list[str]:
-    errors: list[str] = []
-    for path in paths:
-        if not path.exists():
-            continue
-        if path.is_dir():
-            candidates = [p for p in path.rglob("*") if p.is_file()]
-        else:
-            candidates = [path]
-        for candidate in candidates:
-            if candidate.suffix.lower() in {".png", ".jpg", ".jpeg", ".gif", ".icns", ".dylib"}:
-                continue
-            try:
-                text = candidate.read_text(encoding="utf-8", errors="ignore")
-            except OSError as exc:
-                errors.append(f"{candidate}: cannot read for scan: {exc}")
-                continue
-            errors.extend(scan_text(str(candidate), text))
-    return errors
-
-
 def write_resolved_profile(profile: DesktopLocalProfile, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(profile.to_json(), encoding="utf-8")
