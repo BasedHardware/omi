@@ -66,6 +66,7 @@ from database.redis_db import (
     set_user_preferred_app,
     clear_user_preferred_app,
     set_user_data_protection_level,
+    delete_generic_cache,
     get_generic_cache,
     set_generic_cache,
     get_daily_summary_uid,
@@ -2477,6 +2478,7 @@ def regenerate_daily_summary(
     if conversations_data:
         conversations_data = [c for c in conversations_data if recap_window.may_read(c)]
     if not conversations_data:
+        delete_generic_cache(cooldown_key)  # nothing was generated, so a retry need not wait
         raise HTTPException(status_code=400, detail=f'No conversations found for {date_str}')
 
     conversations = deserialize_conversations(conversations_data)
