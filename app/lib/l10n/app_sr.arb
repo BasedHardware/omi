@@ -3687,6 +3687,7 @@
     "@private": {
         "description": "Option for private memory visibility"
     },
+    "transcriptEditLimitReached": "Овај транскрипт је достигао ограничење измена. Ваша измена није сачувана.",
     "failedToSaveCheckConnection": "Неуспешно чување. Молимо проверите вашу везу.",
     "@failedToSaveCheckConnection": {
         "description": "Error message when saving memory fails"

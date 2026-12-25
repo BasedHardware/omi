@@ -91,6 +91,20 @@ _MOBILE_LATE_FIELDS = [
     'allowance_billed_seconds',
 ]
 
+# A card's delete reads only these fields of its recordings (recording_cuts.plan_cut).
+_CUT_FIELDS = [
+    'recording',
+    'status',
+    'claims',
+    'deleted_spans',
+    'send_blocked_spans',
+    'v3_pending',
+    'v3_backfill_run',
+    'v3_backfill_deleted_copies',
+    'v3_audio_purge_pending',
+    'v3_audio_erased',
+]
+
 _SUPPORTED_OPERATIONS = (
     'document get/create, transaction-bound document get, transaction create/set/update/delete, bounded equality id queries, '
     'app-review config merge writes, projected client folder-membership BatchGet, '
@@ -293,7 +307,13 @@ class StrictFirestoreDocument:
                     'sync_merged_into',
                     'status',
                     'sync_batch_session_id',
+                    'finished_at',
+                    'v3_derived',
+                    'v3_recording_ids',
+                    'recording_pieces',
+                    'v3_claims_transferred_to',
                 ],
+                _CUT_FIELDS[1:],  # 'recording' is filtered out above
                 ['sync_batch_session_id'],
                 [
                     'discarded',
@@ -792,6 +812,7 @@ class StrictFirestore:
             ['folder_id'],
             ['v3_pending'],
             ['v3_pending', 'v3_pending_since'],
+            _CUT_FIELDS,
         ):
             raise UnsupportedFirestoreOperationError('unsupported BatchGet field mask')
         snapshots = []
