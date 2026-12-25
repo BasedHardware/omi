@@ -1,7 +1,11 @@
 'use client';
 
 import { useCheckoutCode } from '@/components/settings/useCheckoutCode';
-import { CHECKOUT_POPUP_BLOCKED, openCheckoutWindow } from '@/lib/checkoutWindow';
+import {
+  BILLING_POPUP_BLOCKED,
+  CHECKOUT_POPUP_BLOCKED,
+  openCheckoutWindow,
+} from '@/lib/checkoutWindow';
 
 import { useState, useEffect, useRef } from 'react';
 import { useRouter, useSearchParams } from '@tschk/moonshine-next/navigation';
@@ -867,6 +871,35 @@ function UnknownPlanCard() {
   );
 }
 
+function LoadFailed({
+  message,
+  onRetry,
+}: {
+  message: string;
+  onRetry: () => void | Promise<void>;
+}) {
+  const [retrying, setRetrying] = useState(false);
+
+  const handleRetry = async () => {
+    setRetrying(true);
+    await onRetry();
+    setRetrying(false);
+  };
+
+  return (
+    <div className="flex flex-col items-center justify-center gap-3 py-8">
+      <p className="text-sm text-text-tertiary">{message}</p>
+      <button
+        onClick={handleRetry}
+        disabled={retrying}
+        className="rounded-xl border border-bg-quaternary px-4 py-2 text-sm font-medium text-text-secondary transition-colors hover:text-text-primary disabled:opacity-50"
+      >
+        {retrying ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Try again'}
+      </button>
+    </div>
+  );
+}
+
 export function UsageSectionContent({
   allUsage,
   subscription,
@@ -875,7 +908,7 @@ export function UsageSectionContent({
 }: {
   allUsage: AllUsageData | null;
   subscription: UserSubscription | null;
-  onSubscriptionUpdate: (cancellationConfirmed?: boolean) => void;
+  onSubscriptionUpdate: (cancellationConfirmed?: boolean) => void | Promise<void>;
   cachedPlans: PricingOption[] | null;
 }) {
   const [activeTab, setActiveTab] = useState<PlanUsageTab>('plan');
@@ -1048,10 +1081,14 @@ export function UsageSectionContent({
 
   const handleManagePayment = async () => {
     setIsLoading(true);
+    setError(null);
     try {
       const result = await getCustomerPortal();
       if (result?.url) {
-        window.open(result.url, '_blank');
+        if (!openCheckoutWindow(result.url)) {
+          setError(BILLING_POPUP_BLOCKED);
+          return;
+        }
         const handleFocus = () => {
           onSubscriptionUpdate();
           window.removeEventListener('focus', handleFocus);
@@ -1141,6 +1178,13 @@ export function UsageSectionContent({
                 onSubscriptionUpdate={onSubscriptionUpdate}
               />
             </>
+          ) : !subscription ? (
+            <Card>
+              <LoadFailed
+                message="Could not load your plan"
+                onRetry={() => onSubscriptionUpdate()}
+              />
+            </Card>
           ) : isUnknownPlan ? (
             <UnknownPlanCard />
           ) : !isPaid ? (
@@ -1265,9 +1309,10 @@ export function UsageSectionContent({
                       })}
                     </div>
                   ) : (
-                    <div className="flex items-center justify-center py-8">
-                      <Loader2 className="h-6 w-6 animate-spin text-text-primary" />
-                    </div>
+                    <LoadFailed
+                      message="Could not load the plans"
+                      onRetry={() => onSubscriptionUpdate()}
+                    />
                   )}
 
                   <div className="mb-4">{checkout.field}</div>
@@ -1432,9 +1477,10 @@ export function UsageSectionContent({
                   })}
                 </div>
               ) : (
-                <div className="flex items-center justify-center py-8">
-                  <Loader2 className="h-6 w-6 animate-spin text-text-primary" />
-                </div>
+                <LoadFailed
+                  message="Could not load the plans"
+                  onRetry={() => onSubscriptionUpdate()}
+                />
               )}
 
               {isCancelingSubscription &&
@@ -1632,7 +1678,7 @@ function AccountSection({
   allUsage: AllUsageData | null;
   subscription: UserSubscription | null;
   cachedPlans: PricingOption[] | null;
-  onSubscriptionUpdate: (cancellationConfirmed?: boolean) => void;
+  onSubscriptionUpdate: (cancellationConfirmed?: boolean) => void | Promise<void>;
   onSignOut: () => void;
   onDeleteAccount: () => void;
 }) {
@@ -1927,10 +1973,12 @@ export function SettingsPage() {
       setSubscription((current) => current && { ...current, cancel_at_period_end: true });
     }
     try {
-      const [usageData, sub] = await Promise.all([
+      const [usageData, sub, plansData] = await Promise.all([
         getAllUsageData().catch(() => null),
         getUserSubscription().catch(() => null),
+        cachedPlans?.length ? null : getAvailablePlans().catch(() => null),
       ]);
+      if (plansData?.plans) setCachedPlans(plansData.plans);
       if (read === subscriptionRead.current) {
         if (usageData) setAllUsage(usageData);
         if (sub) setSubscription(sub);

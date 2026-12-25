@@ -1,6 +1,8 @@
 /** Checkout must remain retryable when the browser refuses the new tab. */
 export const CHECKOUT_POPUP_BLOCKED =
   'Your browser blocked checkout. Allow pop-ups for Omi, then try again.';
+export const BILLING_POPUP_BLOCKED =
+  'Your browser blocked the billing page. Allow pop-ups for Omi, then try again.';
 
 export function openCheckoutWindow(url: string): boolean {
   let checkout: Window | null = null;

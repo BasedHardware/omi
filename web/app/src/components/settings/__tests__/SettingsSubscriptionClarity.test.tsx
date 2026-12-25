@@ -4,7 +4,9 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 const mocks = vi.hoisted(() => ({
   opened: vi.fn(),
   emptyPlans: false,
-
+  subscriptionFails: false,
+  plansFail: false,
+  portal: vi.fn(async () => ({ url: 'https://billing.stripe.test/portal' })),
   selected: vi.fn(),
   succeeded: vi.fn(),
   checkout: vi.fn(async () => ({ url: 'https://checkout.stripe.test/pro' })),
@@ -44,8 +46,13 @@ vi.mock('@/lib/api', () => ({
   getCustomVocabulary: vi.fn(async () => []),
   getDailySummarySettings: vi.fn(async () => null),
   getAllUsageData: vi.fn(async () => null),
-  getUserSubscription: vi.fn(async () => mocks.subscription),
+  getCustomerPortal: mocks.portal,
+  getUserSubscription: vi.fn(async () => {
+    if (mocks.subscriptionFails) throw new Error('offline');
+    return mocks.subscription;
+  }),
   getAvailablePlans: vi.fn(async () => {
+    if (mocks.plansFail) throw new Error('offline');
     return {
       plans: mocks.emptyPlans
         ? []
@@ -80,6 +87,8 @@ import { SettingsPage, UsageSectionContent } from '../SettingsPage';
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.emptyPlans = false;
+  mocks.subscriptionFails = false;
+  mocks.plansFail = false;
   mocks.subscription = {
     plan: 'plus',
     status: 'active',
@@ -89,6 +98,47 @@ beforeEach(() => {
     transcription_seconds_limit: 90000,
     transcription_seconds_used: 45000,
   };
+});
+
+describe('Account billing when something does not load or open', () => {
+  it('does not show a paid user the free plan when the plan fails to load', async () => {
+    mocks.subscriptionFails = true;
+    render(<SettingsPage />);
+    expect(await screen.findByText('Could not load your plan')).toBeTruthy();
+    expect(screen.queryByText('Free tier')).toBeNull();
+
+    mocks.subscriptionFails = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('heading', { name: 'Plus' })).toBeTruthy();
+  });
+
+  it('offers a retry when the plan list fails to load', async () => {
+    mocks.plansFail = true;
+    render(<SettingsPage />);
+    expect(await screen.findByText('Could not load the plans')).toBeTruthy();
+
+    mocks.plansFail = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('button', { name: /Unlimited Annual/ })).toBeTruthy();
+  });
+
+  it('says so when the browser blocks the billing page', async () => {
+    vi.stubGlobal(
+      'open',
+      vi.fn(() => null),
+    );
+    try {
+      render(<SettingsPage />);
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'Manage Billing & Invoices' }),
+      );
+      expect(
+        await screen.findByText(/Your browser blocked the billing page/),
+      ).toBeTruthy();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe('Account billing keeps paid identity separate from the allowance', () => {
