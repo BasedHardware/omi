@@ -49,7 +49,6 @@ def world(monkeypatch):
     monkeypatch.setattr(merge, '_delete_conversation_and_related_data', MagicMock())
     # The real summary run, up to its first look at the marker.
     monkeypatch.setattr(pc.funded_processing, 'enabled', lambda *a: False)
-    monkeypatch.setattr(pc, 'is_release_probe_uid', lambda _uid: False)
     monkeypatch.setattr(pc, '_enrich_meeting_context', lambda *a: None)
     monkeypatch.setattr(pc, 'resolve_speakers_for_processing', lambda *a, **k: False)
     monkeypatch.setattr(pc, 'deleted_ids', MagicMock(side_effect=ConversationMarkersUnavailable('down')))
