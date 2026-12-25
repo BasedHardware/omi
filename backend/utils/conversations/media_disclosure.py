@@ -197,13 +197,16 @@ def _nothing_removed(row: dict[str, Any], removed: list[_Window], others: dict[s
 
 
 def _merged_from(row: dict[str, Any]) -> list[str] | None:
-    """The conversations the owner merged into this one. None if it was merged and does not say from what."""
+    """The conversations the owner merged into this one, now or in an earlier merge. None if it does not say from what."""
     external = row.get('external_data')
     merge = external.get('merge_metadata') if isinstance(external, dict) else None
     if not merge:
         return []
     ids = merge.get('source_conversation_ids') if isinstance(merge, dict) else None
-    return ids if isinstance(ids, list) and ids and all(_valid_id(rid) for rid in ids) else None
+    earlier = merge.get('earlier_source_ids', []) if isinstance(merge, dict) else None
+    if not isinstance(ids, list) or not ids or not isinstance(earlier, list):
+        return None
+    return [*ids, *earlier] if all(map(_valid_id, [*ids, *earlier])) else None
 
 
 def _followed(sources: dict[str, _Source], rid: str) -> Iterator[dict[str, Any]]:
@@ -233,11 +236,13 @@ def _origins_kept(uid: str, row: dict[str, Any], page: _Page, client: Any, marke
         return False
     if any(deleted[markers.document(rid).path] for group in donors for rid in group):
         return False
+    # A source of an earlier merge moved into a card that is itself a source of this one.
+    kept_in = {row['id'], *merged}
     for rid in merged:
         source, marker = sources[rid]
-        if marker and marker != row['id'] or source and _withdrawn(uid, source, client, True):
+        if marker and marker not in kept_in or source and _withdrawn(uid, source, client, True):
             return False
-        moved = any(step.get('sync_merged_into') == row['id'] for step in _followed(sources, rid))
+        moved = any(step.get('sync_merged_into') in kept_in for step in _followed(sources, rid))
         if source and source.get('deleted') and not moved:
             return False
     return True
@@ -331,6 +336,16 @@ def _withdrawn(uid: str, source: dict[str, Any], client: Any, strict: bool) -> b
     )
 
 
+def _only_locked(uid: str, source: dict[str, Any], marker: Any, client: Any) -> bool:
+    """Withheld by the plan alone. Nobody deleted it."""
+    return bool(source.get('is_locked')) and not (
+        marker
+        or source.get('deleted')
+        or source.get('v3_claims_transferred_to')
+        or _withdrawn(uid, {**source, 'is_locked': False}, client, True)
+    )
+
+
 def _resolve_source(uid: str, rid: str, client: Any, user: Any, sources: dict[str, _Source], strict: bool) -> _Source:
     """Follow only same-owner merge donors with reciprocal live lineage."""
     seen: set[str] = set()
@@ -406,8 +421,8 @@ def project_card(
     """Verify live reciprocal sources with masked reads, then check each card segment.
 
     With ``page`` a failed read raises instead of hiding the card. An app then gets nothing of a card if one of its
-    recordings was deleted or is missing, the card as stored if no deleted time reaches it, and otherwise only the
-    lines the check leaves.
+    recordings was deleted or is missing, the card as stored if no deleted time and no locked recording reaches it, and
+    otherwise only the lines the check leaves.
     """
     ids = row.get('v3_recording_ids')
     if ids is None or ids == []:
@@ -426,7 +441,7 @@ def project_card(
         shared: list[_Window] = []
         elsewhere: list[dict[str, Any]] = []
         redirects: dict[str, str] = {}
-        withheld = uncertain = missing = False
+        withheld = uncertain = missing = gone = False
         for rid in dict.fromkeys(ids):
             source, blocked = _resolve_source(uid, rid, client, user, sources, page is not None)
             if source is None:
@@ -436,6 +451,8 @@ def project_card(
                 # An unavailable source can only be isolated with authoritative bounds.
                 removed.append(_interval(dict(start=source.get('started_at'), end=source.get('finished_at'))))
                 withheld = True
+                marker = sources.get(str(source.get('id')), (None, True))[1]
+                gone = gone or page is not None and not _only_locked(uid, source, marker, client)
             elif not _windows(source, cid, others, allowed, removed, reach):
                 uncertain = True
             elif _valid_id(target := source.get('id')) and target != rid:
@@ -456,9 +473,9 @@ def project_card(
                     else:
                         elsewhere.append(claim)
         if page and not owner:
-            if withheld or missing:
+            if gone or missing:
                 return None
-            if _nothing_removed(row, removed, others):
+            if not withheld and _nothing_removed(row, removed, others):
                 return row
         if uncertain:
             start, end = pairing.utc_datetime(row.get('started_at')), pairing.utc_datetime(row.get('finished_at'))

@@ -676,7 +676,11 @@ TOUCHED_BY_ORIGIN = {
     'recording_erased': lambda store: store._rows['source'].update(
         v3_audio_erased=True, started_at=_at(50), finished_at=_at(60)
     ),
-    'recording_locked': lambda store: store._rows['source'].update(is_locked=True),
+    'recording_locked_and_deleted': lambda store: (
+        store._rows['source'].update(is_locked=True),
+        store.tombstones.add('source'),
+    ),
+    'recording_locked_and_erased': lambda store: store._rows['source'].update(is_locked=True, v3_audio_erased=True),
 }
 
 
@@ -728,11 +732,32 @@ def test_an_app_gets_nothing_if_a_recording_of_the_card_was_merged_with_a_delete
     assert visible_cards(UID, [row]) == []
 
 
+@both
+def test_a_locked_recording_takes_only_its_own_words_from_an_app(store, app, endpoint):
+    """The plan withholds it. Nobody deleted it, so the app keeps the words of the other recording."""
+    row = _stored(store, claims=[('card', 0, 1.8)], other=[('card', 1.8, 10)])
+    store._rows['source'].update(started_at=_at(0), finished_at=_at(1.8), is_locked=True)
+    store._rows['second'].update(started_at=_at(1.8), finished_at=_at(10))
+    (card,) = visible_cards(UID, [row])
+    assert card == project_card(UID, 'card', row) and card['structured'] == {'title': '', 'overview': ''}
+    assert [line['text'] for line in card['transcript_segments']] == ['retained']
+    assert 'card' in _by_id(app(endpoint))
+    # Its own times can be wrong. Its words stay withheld.
+    store._rows['source'].update(started_at=_at(50), finished_at=_at(60))
+    (card,) = visible_cards(UID, [row])
+    assert [line['text'] for line in card['transcript_segments']] == ['retained']
+    store.tombstones.add('source')
+    assert visible_cards(UID, [row]) == [] and 'card' not in _by_id(app(endpoint))
+
+
 ORIGINS_UNKNOWN = {
     'merged_from_nothing': dict(external_data=_merge()),
     'merged_from_a_bad_id': dict(external_data=_merge('first', 'a/b')),
     'merged_without_a_list': dict(external_data=dict(merge_metadata=dict(merged_at='x'))),
     'merge_not_readable': dict(external_data=dict(merge_metadata='first')),
+    'earlier_merge_not_a_list': dict(
+        external_data=dict(merge_metadata=dict(source_conversation_ids=['first'], earlier_source_ids='last'))
+    ),
     'donors_not_a_list': dict(sync_merged_from='first'),
     'donor_with_a_bad_id': dict(sync_merged_from=['first', 'a/b']),
 }
@@ -770,6 +795,35 @@ def test_what_a_merge_leaves_behind_is_not_a_deletion(store, world, delete, left
     assert visible_cards(UID, [card]) == [card] * (left != 'marker')
     store.moved.clear()
     store.tombstones.add('last')
+    assert visible_cards(UID, [card]) == []
+
+
+@pytest.mark.parametrize('left', ['nothing', 'marker', 'redirect'])
+@pytest.mark.parametrize('deleted', ['source', 'last'])
+@pytest.mark.parametrize('before', [True, False])
+def test_a_card_merged_again_is_hidden_when_a_source_of_the_first_merge_is_deleted(store, world, left, deleted, before):
+    """Both merges are the real ones. The row of the first result is gone after the second."""
+    for i, (cid, rid) in enumerate([('source', 'rec'), ('last', 'rec2'), ('next', 'rec3')]):
+        world.v3(cid, rid, 200 * i, 10, 1)
+        world.rows[cid]['transcript_segments'] = [dict(SPEECH[2], id=cid, text=cid)]
+    world.merge('merged', 'source', 'last')
+    if before:
+        store.tombstones.add(deleted)
+    world.merge('twice', 'merged', 'next')
+    card = world.rows['twice']
+    assert [line['text'] for line in card['transcript_segments']] == ['source', 'last', 'next']
+    if left == 'marker':
+        store.tombstones.update(['source', 'last', 'merged', 'next'])
+        store.moved.update(source='merged', last='merged', merged='twice', next='twice')
+        if before:
+            del store.moved[deleted]
+    if left == 'redirect':
+        for cid in ('source', 'last'):
+            world.rows[cid] = _row(cid, deleted=True, sync_merged_into='merged')
+    store._rows.update(world.rows)
+    assert visible_cards(UID, [card]) == [card] * (not before)
+    store.tombstones.add(deleted)
+    store.moved.pop(deleted, None)
     assert visible_cards(UID, [card]) == []
 
 

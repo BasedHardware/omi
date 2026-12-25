@@ -223,6 +223,13 @@ def validate_merge_compatibility(
     return True, None, warning_msg
 
 
+def _earlier_sources(conversations: List[Dict]) -> List[str]:
+    """What the sources were themselves merged from. Their rows go, and a later deletion must still find the result."""
+    merges = [(conv.get('external_data') or {}).get('merge_metadata') or {} for conv in conversations]
+    keys = ('source_conversation_ids', 'earlier_source_ids')
+    return sorted({cid for merge in merges for key in keys for cid in merge.get(key) or []})
+
+
 def perform_merge_async(
     uid: str,
     conversation_ids: List[str],
@@ -397,6 +404,7 @@ def perform_merge_async(
         merge_metadata = {
             "merged_at": datetime.now(timezone.utc).isoformat(),
             "source_conversation_ids": conversation_ids,
+            "earlier_source_ids": _earlier_sources(sorted_convs),
             "source_details": [
                 {
                     "id": c["id"],
