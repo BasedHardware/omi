@@ -2883,11 +2883,6 @@ actor RewindDatabase {
     return try dbQueue.read { db in try Self.batterySkippedRequest(limit: limit).fetchAll(db) }
   }
 
-  /// A literal flag, so SQLite can match the partial index idx_screenshots_battery_skipped.
-  static func batterySkippedRequest(limit: Int) -> QueryInterfaceRequest<Screenshot> {
-    Screenshot.filter(sql: "skippedForBattery = 1").order(Column("timestamp").asc).limit(limit)
-  }
-
   /// Clear skippedForBattery flag for a screenshot that can't be processed (e.g. missing file)
   func clearSkippedForBattery(id: Int64) throws {
     guard let dbQueue = dbQueue else {

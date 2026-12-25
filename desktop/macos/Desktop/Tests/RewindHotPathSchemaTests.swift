@@ -12,6 +12,9 @@ final class RewindHotPathSchemaTests: XCTestCase {
   private func makeMigratedQueue() throws -> DatabaseQueue {
     let queue = try DatabaseQueue()
     try RewindDatabase.makeMigrator(contextBucketOwnerID: "test-owner", legacyOwnerFallback: nil).migrate(queue)
+    try queue.write { db in
+      for index in RewindHotPathSchema.frameIndexes { try RewindHotPathSchema.createFrameIndex(index, in: db) }
+    }
     return queue
   }
 
@@ -45,6 +48,31 @@ final class RewindHotPathSchemaTests: XCTestCase {
         Self.now.addingTimeInterval(-secondsAgo), title, ocr, embedded ? Data(repeating: 1, count: 8) : nil, state,
       ])
     return db.lastInsertedRowID
+  }
+
+  // MARK: - Background build
+
+  func testFrameIndexesAreBuiltAfterMigrationAndOnlyOnce() async throws {
+    let queue = try DatabaseQueue()
+    try RewindDatabase.makeMigrator(contextBucketOwnerID: "test-owner", legacyOwnerFallback: nil).migrate(queue)
+    let names = RewindHotPathSchema.frameIndexes.map(\.name)
+    func indexes() async throws -> Set<String> {
+      try await queue.read { db in
+        Set(try String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE type = 'index'"))
+      }
+    }
+    let migrated = try await indexes()
+    XCTAssertTrue(migrated.isDisjoint(with: names), "launch must not wait for a read of the whole frame table")
+
+    try await RewindHotPathSchema.buildFrameIndexes(in: queue)
+    let built = try await indexes()
+    XCTAssertTrue(built.isSuperset(of: names))
+    XCTAssertFalse(built.contains("idx_screenshots_screen_activity_sync"), "replaced by the delivery indexes")
+
+    let before = try await queue.read { try Int.fetchOne($0, sql: "PRAGMA schema_version") }
+    try await RewindHotPathSchema.buildFrameIndexes(in: queue)
+    let after = try await queue.read { try Int.fetchOne($0, sql: "PRAGMA schema_version") }
+    XCTAssertEqual(after, before, "later launches must not touch the schema")
   }
 
   // MARK: - Screen activity delivery sweep
