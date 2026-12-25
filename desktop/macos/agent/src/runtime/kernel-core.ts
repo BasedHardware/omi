@@ -72,7 +72,6 @@ import type {
 import type { QueueRunInput } from "./desktop-action-queue.js";
 import { buildDesktopActionQueue } from "./desktop-action-queue.js";
 import type { DesktopContextPacketBuildInput } from "./desktop-context-packet.js";
-import type { DesktopIntentSessionCandidate } from "./desktop-intent-router.js";
 import { OmiArtifactStorage } from "./artifact-storage.js";
 import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -113,7 +112,6 @@ import {
   memoryCandidateToQueueInput,
   taskCandidateToQueueInput,
   overrideToQueueInput,
-  intentCandidateStatus,
   updateByColumns,
   queueRunGoalText,
   stringValue,
@@ -297,18 +295,6 @@ export class KernelCore {
       }),
     });
     repairPersistedAgentSpawnJournals(this.store);
-  }
-
-  authorizeRunToolInvocation(input: {
-    capabilityRef: string;
-    invocationId: string;
-    runId: string;
-    attemptId: string;
-    toolName: string;
-    toolInput: Record<string, unknown>;
-    activeOwnerId: string;
-  }): AuthorizedRunToolInvocation {
-    return this.toolCapabilities.authorize(input);
   }
 
   authorizeRelayedRunToolInvocation(input: {
@@ -3376,45 +3362,6 @@ export class KernelCore {
         visibleUserGoal: true,
         reusable: stringValue(row.status) === "succeeded" || stringValue(row.status) === "cancelled",
       }));
-  }
-
-  protected desktopIntentSessionCandidates(ownerId: string, surfaceKind: string, taskId: string | null): DesktopIntentSessionCandidate[] {
-    const rows = this.store.allRows(
-      `SELECT s.*, r.run_id, r.status AS run_status, r.updated_at_ms AS run_updated_at_ms
-       FROM sessions s
-       LEFT JOIN runs r ON r.run_id = (
-         SELECT run_id FROM runs latest
-         WHERE latest.session_id = s.session_id
-         ORDER BY latest.updated_at_ms DESC
-         LIMIT 1
-       )
-       WHERE s.owner_id = ?
-       ORDER BY s.last_activity_at_ms DESC
-       LIMIT 50`,
-      [ownerId],
-    );
-    return rows.map((row) => {
-      const candidateTaskId = nullableString(row.external_ref_kind) === "task" ? nullableString(row.external_ref_id) : null;
-      const runStatus = nullableString(row.run_status);
-      const runUpdatedAtMs = numberValue(row.run_updated_at_ms);
-      const staleAfterMs = 30 * 60 * 1000;
-      const relevance =
-        taskId && candidateTaskId === taskId
-          ? 1
-          : stringValue(row.surface_kind) === surfaceKind
-            ? 0.7
-            : 0.2;
-      return {
-        sessionId: stringValue(row.session_id),
-        runId: nullableString(row.run_id),
-        surfaceKind: stringValue(row.surface_kind),
-        taskId: candidateTaskId,
-        title: nullableString(row.title),
-        status: intentCandidateStatus(runStatus, runUpdatedAtMs, Date.now(), staleAfterMs),
-        relevance,
-        lastActivityAtMs: numberValue(row.last_activity_at_ms),
-      };
-    });
   }
 
   protected delegationDepth(parentRunId: string): number {

@@ -1302,14 +1302,6 @@ async function acpRequest(
   return acpAdapterOwner.current.request(method, params);
 }
 
-/** Send a JSON-RPC notification (no response expected) to ACP */
-function acpNotify(
-  method: string,
-  params: Record<string, unknown> = {}
-): void {
-  acpAdapterOwner.current.notify(method, params);
-}
-
 /** Start the ACP subprocess */
 async function startAcpProcess(): Promise<void> {
   await acpAdapterOwner.current.start();

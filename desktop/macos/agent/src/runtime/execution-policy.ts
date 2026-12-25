@@ -53,10 +53,6 @@ export function providerBoundaryForAdapter(adapterId: string): ProviderBoundary 
   return `local_user:${adapterId}`;
 }
 
-export function credentialScopeForBoundary(boundary: ProviderBoundary): AdapterCredentialScope {
-  return boundary === "managed_cloud" ? "managed_cloud" : "local_user";
-}
-
 export function resolveAdapterWithinBoundary(input: {
   providerBoundary: ProviderBoundary;
   defaultAdapterId: string;

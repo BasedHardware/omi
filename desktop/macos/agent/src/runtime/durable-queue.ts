@@ -104,31 +104,6 @@ export function decideAttempt(input: {
   };
 }
 
-export function adoptOnIdentity(existingId: string | null | undefined, itemId: string): { adopted: boolean } {
-  if (!itemId) throw new Error("itemId is required");
-  if (existingId == null) return { adopted: false };
-  if (existingId !== itemId) throw new Error("enqueue identity mismatch");
-  return { adopted: true };
-}
-
-export function oldestReadyCreatedAtMs(createdAtMs: Array<number | null | undefined>): number | null {
-  let oldest: number | null = null;
-  for (const value of createdAtMs) {
-    if (typeof value !== "number" || !Number.isFinite(value)) continue;
-    if (oldest == null || value < oldest) oldest = value;
-  }
-  return oldest;
-}
-
-export function oldestReadyAgeMs(
-  createdAtMs: Array<number | null | undefined>,
-  nowMs: number,
-): number | null {
-  const oldest = oldestReadyCreatedAtMs(createdAtMs);
-  if (oldest == null) return null;
-  return Math.max(0, nowMs - oldest);
-}
-
 export function drainIsolated<T>(
   items: readonly T[],
   processOne: (item: T) => ProcessOutcome,

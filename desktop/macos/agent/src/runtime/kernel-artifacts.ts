@@ -76,7 +76,6 @@ import {
   memoryCandidateToQueueInput,
   taskCandidateToQueueInput,
   overrideToQueueInput,
-  intentCandidateStatus,
   updateByColumns,
   queueRunGoalText,
   stringValue,
@@ -108,8 +107,6 @@ import type {
   PersistArtifactInput,
   InvalidateBindingsInput,
   InvalidateBindingsResult,
-  StaleProcessLocalBindingsInput,
-  StaleProcessLocalBindingsResult,
   SendAgentMessageInput,
   SpawnBackgroundAgentInput,
   SpawnBackgroundAgentResult,
@@ -236,13 +233,6 @@ export class KernelArtifacts extends KernelRuns {
     return this.withTransaction(() => this.persistArtifactInTransaction(input));
   }
 
-  hasActiveExecutionForAdapter(adapterId: string): boolean {
-    for (const active of this.activeExecutions.values()) {
-      if (active.adapter.adapterId === adapterId) return true;
-    }
-    return false;
-  }
-
   hasActiveExecutionForSessionAdapter(sessionId: string, adapterId: string): boolean {
     for (const active of this.activeExecutions.values()) {
       if (active.sessionId === sessionId && active.adapter.adapterId === adapterId) return true;
@@ -261,10 +251,6 @@ export class KernelArtifacts extends KernelRuns {
 
   isAdapterRegistered(adapterId: string): boolean {
     return this.registry.has(adapterId);
-  }
-
-  defaultAdapterIdForSession(sessionId: string): string {
-    return this.readSession(sessionId).defaultAdapterId;
   }
 
   defaultAdapterIdForRun(runId: string): string {

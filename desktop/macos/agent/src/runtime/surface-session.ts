@@ -46,10 +46,6 @@ function sharesChatContinuity(surfaceRef: SurfaceRef): boolean {
   return surfaceRef.externalRefKind === "chat" && SHARED_CHAT_SURFACES.has(surfaceRef.surfaceKind);
 }
 
-export function surfaceRefKey(surfaceRef: SurfaceRef): string {
-  return `${surfaceRef.surfaceKind}|${surfaceRef.externalRefKind}|${surfaceRef.externalRefId}`;
-}
-
 function isSqliteUniqueConstraintError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   return (

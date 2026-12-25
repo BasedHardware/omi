@@ -2,14 +2,13 @@ import { PassThrough } from "node:stream";
 import { EventEmitter } from "node:events";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { spawn } from "child_process";
-import { AcpError, AcpRuntimeAdapter, isRecoverableAcpAuthError } from "../src/adapters/acp.js";
+import { AcpError, AcpRuntimeAdapter, isAcpProviderAuthFailure } from "../src/adapters/acp.js";
 import {
   PiMonoAdapter,
   PiMonoRuntimeAdapter,
 } from "../src/adapters/pi-mono.js";
 import {
   ADAPTER_CAPABILITY_MATRIX,
-  PLACEHOLDER_RUNTIME_ADAPTERS,
   PLACEHOLDER_ADAPTER_IDS,
   PRODUCTION_ADAPTER_IDS,
   adapterCapabilitiesFor,
@@ -103,7 +102,7 @@ function fakeAdapter(adapterId = "fake"): RuntimeAdapter {
 
 describe("ACP authentication recovery classification", () => {
   it("accepts the canonical ACP auth-required error", () => {
-    expect(isRecoverableAcpAuthError(new AcpError("Authentication required", -32000))).toBe(true);
+    expect(isAcpProviderAuthFailure(new AcpError("Authentication required", -32000))).toBe(true);
   });
 
   it("accepts the wrapped provider 401 returned during session/prompt", () => {
@@ -112,7 +111,7 @@ describe("ACP authentication recovery classification", () => {
       -32603,
     );
 
-    expect(isRecoverableAcpAuthError(error)).toBe(true);
+    expect(isAcpProviderAuthFailure(error)).toBe(true);
   });
 
   it("accepts structured auth failure data when the message is generic", () => {
@@ -120,12 +119,12 @@ describe("ACP authentication recovery classification", () => {
       error: { type: "authentication_error", message: "token rejected" },
     });
 
-    expect(isRecoverableAcpAuthError(error)).toBe(true);
+    expect(isAcpProviderAuthFailure(error)).toBe(true);
   });
 
   it("leaves unrelated internal and non-ACP errors terminal", () => {
-    expect(isRecoverableAcpAuthError(new AcpError("Internal error: database unavailable", -32603))).toBe(false);
-    expect(isRecoverableAcpAuthError(new Error("Invalid authentication credentials"))).toBe(false);
+    expect(isAcpProviderAuthFailure(new AcpError("Internal error: database unavailable", -32603))).toBe(false);
+    expect(isAcpProviderAuthFailure(new Error("Invalid authentication credentials"))).toBe(false);
   });
 });
 
@@ -792,11 +791,6 @@ describe("adapter capability matrix", () => {
 
     for (const adapterId of PLACEHOLDER_ADAPTER_IDS) {
       expect(ADAPTER_CAPABILITY_MATRIX[adapterId].productionAdapter).toBe(false);
-      expect(PLACEHOLDER_RUNTIME_ADAPTERS[adapterId]).toMatchObject({
-        adapterId,
-        productionAdapter: false,
-        implementationFactory: null,
-      });
       expect(Object.values(ADAPTER_CAPABILITY_MATRIX[adapterId].expectations).every(
         (expectation) => expectation.status === "known_limitation" && Boolean(expectation.followUpTicket),
       )).toBe(true);

@@ -59,17 +59,6 @@ export interface DesktopIntentRouteRequest {
   proposal?: DesktopIntentProposal;
 }
 
-export interface DesktopIntentSessionCandidate {
-  sessionId: string;
-  runId?: string | null;
-  surfaceKind: string;
-  taskId?: string | null;
-  title?: string | null;
-  status: "healthy" | "stale" | "failed" | "orphaned" | "closed";
-  relevance: number;
-  lastActivityAtMs: number;
-}
-
 /** Kernel-resolved continuation target. Surface-provided handles never set it. */
 export interface DesktopIntentTarget {
   sessionId: string;

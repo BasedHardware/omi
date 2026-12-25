@@ -97,14 +97,6 @@ const artifactManagePolicy = {
   allowedSurfaces: ["desktopChat", "realtimeHub"],
 } as const;
 
-const contextReadPolicy = {
-  riskTier: "low",
-  privacyTier: "local_private",
-  approvalPolicy: "allow",
-  bundles: ["desktop.context.local_read"],
-  allowedSurfaces: ["desktopChat", "realtimeHub"],
-} as const;
-
 const contextSensitivePolicy = {
   riskTier: "high",
   privacyTier: "sensitive",
@@ -838,8 +830,6 @@ Pill dismissal writes here; it never deletes canonical run state.`,
     required: ["subjectKind", "subjectId"],
   },
 ] as const satisfies AgentControlManifestTool[];
-
-export type AgentControlManifestToolName = (typeof agentControlCapabilityManifest)[number]["name"];
 
 export function agentControlInputSchema(tool: AgentControlManifestTool): Record<string, unknown> {
   const properties = Object.fromEntries(

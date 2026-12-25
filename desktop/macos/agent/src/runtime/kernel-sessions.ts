@@ -76,7 +76,6 @@ import {
   memoryCandidateToQueueInput,
   taskCandidateToQueueInput,
   overrideToQueueInput,
-  intentCandidateStatus,
   updateByColumns,
   queueRunGoalText,
   stringValue,
@@ -108,8 +107,6 @@ import type {
   PersistArtifactInput,
   InvalidateBindingsInput,
   InvalidateBindingsResult,
-  StaleProcessLocalBindingsInput,
-  StaleProcessLocalBindingsResult,
   SendAgentMessageInput,
   SpawnBackgroundAgentInput,
   SpawnBackgroundAgentResult,
@@ -383,15 +380,6 @@ export class KernelSessions extends KernelArtifacts {
     });
   }
 
-  executionPolicyForSession(sessionId: string): Pick<AgentSession, "executionRole" | "providerBoundary" | "defaultAdapterId"> {
-    const session = this.readSession(sessionId);
-    return {
-      executionRole: session.executionRole,
-      providerBoundary: session.providerBoundary,
-      defaultAdapterId: session.defaultAdapterId,
-    };
-  }
-
   executionPolicyForOwnedSession(
     sessionId: string,
     ownerId: string,
@@ -532,45 +520,5 @@ export class KernelSessions extends KernelArtifacts {
     });
 
     return { sessionId: session?.sessionId, invalidatedBindingIds };
-  }
-
-  staleProcessLocalBindings(input: StaleProcessLocalBindingsInput): StaleProcessLocalBindingsResult {
-    const rows = this.store.allRows(
-      `SELECT binding_id, session_id
-       FROM adapter_bindings
-       WHERE adapter_id = ?
-         AND resume_fidelity = ?
-         AND status = ?`,
-      [input.adapterId, "none", "active"],
-    );
-    const staleBindingIds = rows.map((row) => String(row.binding_id));
-    if (staleBindingIds.length === 0) {
-      return { staleBindingIds };
-    }
-
-    const now = Date.now();
-    this.withTransaction(() => {
-      for (const row of rows) {
-        const bindingId = String(row.binding_id);
-        this.updateBinding(bindingId, {
-          status: "stale",
-          invalidatedAtMs: now,
-          updatedAtMs: now,
-        });
-        this.appendEvent({
-          sessionId: String(row.session_id),
-          runId: null,
-          attemptId: null,
-          type: "binding.stale",
-          payload: {
-            bindingId,
-            adapterId: input.adapterId,
-            reason: input.reason,
-          },
-        });
-      }
-    });
-
-    return { staleBindingIds };
   }
 }

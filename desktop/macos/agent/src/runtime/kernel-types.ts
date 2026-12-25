@@ -346,15 +346,6 @@ export interface InvalidateBindingsResult {
   invalidatedBindingIds: string[];
 }
 
-export interface StaleProcessLocalBindingsInput {
-  adapterId: string;
-  reason: string;
-}
-
-export interface StaleProcessLocalBindingsResult {
-  staleBindingIds: string[];
-}
-
 export interface SendAgentMessageInput {
   sessionId: string;
   ownerId: string;

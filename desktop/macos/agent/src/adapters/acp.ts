@@ -152,9 +152,6 @@ export function isAcpProviderAuthFailure(error: unknown): boolean {
   return RECOVERABLE_AUTH_ERROR_MARKERS.some((marker) => searchable.includes(marker));
 }
 
-/** @deprecated Renamed to {@link isAcpProviderAuthFailure}; classify-only, no in-band recovery. */
-export const isRecoverableAcpAuthError = isAcpProviderAuthFailure;
-
 /** Seams for {@link beginProviderAuthWithoutBlocking}. */
 export type ProviderAuthKickoffDeps = {
   /** Tell the host provider auth is required, so a pending turn can terminalize now. */
