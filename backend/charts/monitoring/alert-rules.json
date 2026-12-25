@@ -41640,9 +41640,9 @@
       "group_by": [
         "alertname"
       ],
-      "group_wait": "5m",
-      "group_interval": "1h",
-      "repeat_interval": "24h",
+      "group_wait": "30s",
+      "group_interval": "5m",
+      "repeat_interval": "4h",
       "mute_time_intervals": [
         "omi-tier-silent"
       ]
