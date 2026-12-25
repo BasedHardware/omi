@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 SPEC = importlib.util.spec_from_file_location(
@@ -149,10 +150,36 @@ class ProductFileLineCountRatchetTests(unittest.TestCase):
             candidate_ref=candidate_tree,
         )
 
-        self.assertEqual(RATCHET.source_count_at_ref(self.root, base, relative), 1500)
-        self.assertEqual(RATCHET.source_count_at_ref(self.root, candidate_tree, relative), 1510)
+        absent = "backend/routers/absent.py"
+        wanted = [(base, relative), (base, absent), (candidate_tree, relative)]
+        self.assertEqual(
+            RATCHET.source_counts_at_refs(self.root, wanted),
+            {(base, relative): 1500, (base, absent): None, (candidate_tree, relative): 1510},
+        )
         self.assertEqual(len(failures), 1)
         self.assertIn("grew from 1500 to 1510", failures[0])
+
+    def test_counts_match_text_mode_and_use_one_git_process(self) -> None:
+        sources = {
+            "backend/a/empty.py": b"",
+            "backend/a/no_final_newline.py": b"x\ny",
+            "backend/a/crlf.py": b"x\r\ny\r\n",
+            "backend/a/lone_cr.py": b"x\ry\n",
+            "backend/a/with space.py": b"missing\n",
+        }
+        for relative, content in sources.items():
+            path = self.root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        base = self.commit_base()
+        with patch.object(RATCHET.subprocess, "run", wraps=subprocess.run) as run:
+            counts = RATCHET.source_counts_at_refs(self.root, [(base, relative) for relative in sources])
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(counts, {(base, relative): RATCHET.source_count(self.root, relative) for relative in sources})
+        (self.root / "backend/a/latin.py").write_bytes(b"\xe9\n")
+        base = self.commit_base()
+        with self.assertRaises(UnicodeDecodeError):
+            RATCHET.source_counts_at_refs(self.root, [(base, "backend/a/latin.py")])
 
     def test_rejects_malformed_and_duplicate_exceptions(self) -> None:
         growing = "backend/routers/growing.py"

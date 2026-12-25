@@ -120,9 +120,48 @@ def added_lines(base: str, path: str) -> list[tuple[int, str]]:
     )
     if result.returncode:
         raise RuntimeError(result.stderr.strip() or f"git diff failed for {path}")
+    return hunk_additions(result.stdout.splitlines())
+
+
+# Paths git prints as they are in a diff header; it quotes the rest, and those are diffed one at a time.
+PLAIN_PATH_RE = re.compile(r"[\w./@()\[\]+=,~-]+", re.ASCII)
+PATHS_PER_DIFF = 500
+
+
+def added_lines_by_path(base: str, paths: list[str]) -> dict[str, list[tuple[int, str]]]:
+    """added_lines() for many files. One git process per file costs seconds each on a loaded machine."""
+    tracked = set(
+        subprocess.run(
+            ["git", "ls-files", "-z"], check=True, stdout=subprocess.PIPE, encoding="utf-8", errors="surrogateescape"
+        ).stdout.split("\0")
+    )
+    batch = [path for path in paths if path in tracked and PLAIN_PATH_RE.fullmatch(path)]
+    additions = {path: added_lines(base, path) for path in set(paths) - set(batch)}
+    for start in range(0, len(batch), PATHS_PER_DIFF):
+        chunk = batch[start : start + PATHS_PER_DIFF]
+        additions.update((path, []) for path in chunk)
+        result = subprocess.run(
+            ["git", "--literal-pathspecs", "diff", "--unified=0", "--no-color", "--no-renames"]
+            + ["--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", base, "--", *chunk],
+            check=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            encoding="utf-8",
+        )
+        if result.returncode:
+            raise RuntimeError(result.stderr.strip() or "git diff failed for the changed files")
+        for section in re.split(r"^diff --git ", result.stdout, flags=re.MULTILINE)[1:]:
+            header, _, hunks = section.partition("\n@@")
+            target = re.search(r"^\+\+\+ b/(.*)$", header, flags=re.MULTILINE)
+            if target and hunks:
+                additions[target.group(1)] = hunk_additions(("@@" + hunks).splitlines())
+    return additions
+
+
+def hunk_additions(lines: list[str]) -> list[tuple[int, str]]:
     additions: list[tuple[int, str]] = []
     head_line = 0
-    for raw_line in result.stdout.splitlines():
+    for raw_line in lines:
         if raw_line.startswith("@@"):
             match = re.search(r"\+(\d+)(?:,(\d+))?", raw_line)
             head_line = int(match.group(1)) - 1 if match else 0
@@ -206,14 +245,18 @@ def new_marker_violations(additions: list[tuple[int, str]], existing_markers: Co
 
 def check_new_markers(base: str, changed_files_path: Path) -> int:
     violations: list[str] = []
-    for path in changed_files_path.read_text(encoding="utf-8").splitlines():
-        if not path or excluded_by_normalized_policy(path) or not Path(path).is_file():
-            continue
-        try:
-            additions = added_lines(base, path)
-        except RuntimeError as exc:
-            print(f"FAIL: {exc}", file=sys.stderr)
-            return 1
+    paths = [
+        path
+        for path in changed_files_path.read_text(encoding="utf-8").splitlines()
+        if path and not excluded_by_normalized_policy(path) and Path(path).is_file()
+    ]
+    try:
+        additions_by_path = added_lines_by_path(base, paths)
+    except (RuntimeError, subprocess.CalledProcessError) as exc:
+        print(f"FAIL: {exc}", file=sys.stderr)
+        return 1
+    for path in paths:
+        additions = additions_by_path[path]
         if not any(marker_signature(line) is not None for _, line in additions):
             continue
         existing_markers = marker_counts_at_base(base, path)
