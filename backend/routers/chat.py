@@ -1540,6 +1540,7 @@ def safe_upload_filename(filename: Optional[str]) -> str:
 @router.post('/v2/files', response_model=List[FileChat], tags=['chat'])
 @max_part_size(CHAT_FILE_MAX_PART_SIZE)
 def upload_file_chat(
+    request: Request,
     files: List[UploadFile] = File(...),
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "file:upload")),
 ):
@@ -1582,6 +1583,10 @@ def upload_file_chat(
                 thumb_name=thumb_name,
             )
             files_chat.append(filechat)
+            if (request.headers.get('x-app-platform') or '').strip().lower() == 'macos':
+                # The Mac answers from its own copy and links no upload to a chat here, so nothing
+                # would ever read this text or remove it with the chat.
+                result.pop('document_text', None)
             results_by_id[filechat.id] = result
         finally:
             if temp_file.exists():

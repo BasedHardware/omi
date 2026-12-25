@@ -1,11 +1,12 @@
 """Text of chat attachments the provider takes no file part for."""
 
+import traceback
 import zipfile
 
 import pytest
 
 from utils.media import document_text
-from utils.media.document_text import CUT_NOTE, UnreadableDocumentError, read_document_text
+from utils.media.document_text import CUT_NOTE, UnreadableDocumentError, read_document_text, share_question_text
 
 MAIN = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
 REL = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
@@ -95,3 +96,40 @@ def test_unreadable_files(tmp_path, monkeypatch):
     ):
         with pytest.raises(UnreadableDocumentError):
             read_document_text(path)
+
+
+def test_the_documents_of_one_question_share_one_total():
+    long = 'я' * 200_000  # 400,000 bytes
+    texts = {'long-1': long, 'short': 'the code word is tangerine', 'long-2': long, 'long-3': long}
+
+    shared = share_question_text(texts)
+
+    sizes = {key: len(text.removesuffix(CUT_NOTE).encode()) for key, text in shared.items()}
+    assert sum(sizes.values()) <= document_text.MAX_QUESTION_TEXT_BYTES
+    assert shared['short'] == texts['short']
+    # What the short one leaves over goes to the long ones, and each is told it was cut.
+    assert all(shared[key].endswith(CUT_NOTE) and sizes[key] > 199_000 for key in ('long-1', 'long-2', 'long-3'))
+    assert list(shared) == list(texts)
+
+
+def test_documents_within_the_total_are_left_whole():
+    texts = {'a': 'x' * 300_000, 'b': 'y' * 300_000}
+
+    assert share_question_text(texts) == texts
+
+
+def test_a_broken_sheet_does_not_put_its_cells_in_the_error(tmp_path):
+    book = f'<workbook {MAIN} {REL}><sheets><sheet name="S" r:id="r1"/></sheets></workbook>'
+    path = _office(
+        tmp_path / 'broken.xlsx',
+        {
+            'xl/workbook.xml': book,
+            'xl/_rels/workbook.xml.rels': '<Relationships><Relationship Id="r1" Target="worksheets/s.xml"/></Relationships>',
+            'xl/worksheets/s.xml': f'<worksheet {MAIN}><row><c r="A1" t="s"><v>tangerine</v></c></row></worksheet>',
+        },
+    )
+
+    with pytest.raises(UnreadableDocumentError) as error:
+        read_document_text(path)
+
+    assert 'tangerine' not in ''.join(traceback.format_exception(error.value))

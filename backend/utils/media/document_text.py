@@ -10,13 +10,17 @@ import zipfile
 import zlib
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Iterator, List, Optional
+from typing import Dict, Iterator, List, Optional
 from xml.etree import ElementTree
 
 from charset_normalizer import from_bytes
 
 # One attachment's share of the model context, and well under Firestore's 1 MiB row limit once encrypted.
 MAX_TEXT_BYTES = 300_000
+# All documents of one question together. The model refuses input over 922,000 tokens (measured on
+# gpt-6-luna, 2026-12-25) and a token covers at least one byte, so this much text always fits and
+# leaves over 300,000 tokens for the question, PDFs and images.
+MAX_QUESTION_TEXT_BYTES = 600_000
 MAX_OFFICE_XML_BYTES = 20_000_000
 CUT_NOTE = '\n[The rest of this file was left out because it is too long.]'
 
@@ -36,8 +40,19 @@ _BROKEN_OFFICE_FILE = (
 )
 
 
+# Old Office and OpenDocument formats the upload accepts but this module has no reader for.
+_NO_READER = frozenset('.doc .dot .odt .pot .ppa .pps .ppt .pwz .wiz .xla .xlb .xlc .xlm .xls .xlt .xlw'.split())
+
+
 class UnreadableDocumentError(ValueError):
     """The file holds no text this module can read."""
+
+
+def unreadable_reply(name: str) -> str:
+    """What to tell the user about a document that gave no text."""
+    if Path(name).suffix.lower() in _NO_READER:
+        return "I can't read this type of file yet. Try a PDF or a plain text file."
+    return "I couldn't find any text in this file. Try sending it as a PDF or a photo."
 
 
 def read_document_text(path: Path) -> str:
@@ -46,13 +61,27 @@ def read_document_text(path: Path) -> str:
         try:
             with zipfile.ZipFile(path) as archive:
                 text = _join(office(_Parts(archive)))
-        except _BROKEN_OFFICE_FILE as error:
-            raise UnreadableDocumentError('not a readable Office file') from error
+        except _BROKEN_OFFICE_FILE:
+            # Not chained: a parser error can quote a cell, and a traceback would log it.
+            raise UnreadableDocumentError('not a readable Office file') from None
     else:
         text = _plain_text(path)
     if not text.strip():
         raise UnreadableDocumentError('no text in the file')
     return text
+
+
+def share_question_text(texts: Dict[str, str]) -> Dict[str, str]:
+    """Cut the documents of one question to a shared total; short ones leave their share to long ones."""
+    encoded = {key: text.encode('utf-8', 'ignore') for key, text in texts.items()}
+    shared = dict(texts)
+    left = MAX_QUESTION_TEXT_BYTES
+    for position, key in enumerate(sorted(encoded, key=lambda key: len(encoded[key]))):
+        share = left // (len(encoded) - position)
+        if len(encoded[key]) > share:
+            shared[key] = encoded[key][:share].decode('utf-8', 'ignore') + CUT_NOTE
+        left -= min(len(encoded[key]), share)
+    return shared
 
 
 def _plain_text(path: Path) -> str:
@@ -64,10 +93,10 @@ def _plain_text(path: Path) -> str:
     try:
         # A cut can split the last character; only a whole file must end on one.
         text = codecs.getincrementaldecoder(encoding)().decode(raw, final=not cut)
-    except UnicodeDecodeError as error:
+    except UnicodeDecodeError:
         guess = None if b'\x00' in raw else from_bytes(raw).best()
         if guess is None:
-            raise UnreadableDocumentError('not a text file') from error
+            raise UnreadableDocumentError('not a text file') from None
         text = str(guess)
     if '\x00' in text:
         raise UnreadableDocumentError('not a text file')

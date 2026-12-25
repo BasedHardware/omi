@@ -223,6 +223,8 @@ if [[ "$FIRESTORE_EMULATOR_HOST" == 127.0.0.1:* || "$FIRESTORE_EMULATOR_HOST" ==
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_lease_deletion_fence_firestore.py
   run_proof "record retry write (concurrent deletion and privacy fences)" \
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_record_retry_write_firestore.py
+  run_proof "chat file text (chat clear, chat delete, account erasure, legal hold)" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_chat_file_text_removal_emulator.py
   run_proof "smart merge reads the deletion marker of both halves" \
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_smart_merge_deleted_marker_emulator.py
   run_proof "conversation purge (coalescing, pre-PR consumers, rollback and WAL)" \

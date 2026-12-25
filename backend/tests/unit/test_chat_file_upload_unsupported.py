@@ -193,16 +193,36 @@ def test_document_text_is_kept_at_upload_and_not_returned(chat_client, monkeypat
     ],
 )
 @pytest.mark.parametrize('route', ['/v2/files', '/v1/files'])
-def test_document_without_readable_text_is_rejected_at_attach(chat_client, monkeypatch, route, filename, payload):
+def test_document_without_readable_text_is_kept_so_the_chat_can_say_so(
+    chat_client, monkeypatch, route, filename, payload
+):
+    """Released apps show no reason for a refused upload; they do show the chat reply."""
     client, module = chat_client
     chat_file = sys.modules['utils.other.chat_file']
-    monkeypatch.setattr(chat_file.openai, 'files', SimpleNamespace(create=_unreachable))
+    provider = SimpleNamespace(create=lambda **_kwargs: SimpleNamespace(id='file-doc', filename=filename))
+    monkeypatch.setattr(chat_file.openai, 'files', provider)
 
     response = client.post(route, files={'files': (filename, payload, 'application/octet-stream')})
 
-    assert response.status_code == 400
-    assert 'no text could be read' in response.json()['detail']
-    module.chat_db.add_multi_files.assert_not_called()
+    assert response.status_code == 200
+    (_, rows), _ = module.chat_db.add_multi_files.call_args
+    assert rows[0]['document_text'] == ''
+
+
+def test_no_text_is_kept_for_the_mac_app(chat_client, monkeypatch):
+    """It answers from its own copy and links the upload to no chat, so nothing would remove the text."""
+    client, module = chat_client
+    chat_file = sys.modules['utils.other.chat_file']
+    provider = SimpleNamespace(create=lambda **_kwargs: SimpleNamespace(id='file-doc', filename='note.txt'))
+    monkeypatch.setattr(chat_file.openai, 'files', provider)
+
+    response = client.post(
+        '/v2/files', files={'files': ('note.txt', b'hello', 'text/plain')}, headers={'X-App-Platform': 'macos'}
+    )
+
+    assert response.status_code == 200
+    (_, rows), _ = module.chat_db.add_multi_files.call_args
+    assert 'document_text' not in rows[0]
 
 
 def _unreachable(**_kwargs):

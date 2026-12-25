@@ -19,6 +19,7 @@ from PIL import Image, UnidentifiedImageError
 from pydantic import ValidationError
 
 import database.chat as chat_db
+from database import legal_holds
 from models.chat import ChatFileVideo, ChatSession, FileChat, chat_file_is_document
 from utils import encryption
 from utils.executors import db_executor, run_blocking
@@ -32,7 +33,12 @@ from utils.llm.gateway_client import (
 )
 from utils.llm.model_config import LUNA_MODEL
 from utils.observability.fallback import record_fallback
-from utils.media.document_text import UnreadableDocumentError, read_document_text
+from utils.media.document_text import (
+    UnreadableDocumentError,
+    read_document_text,
+    share_question_text,
+    unreadable_reply,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -80,11 +86,13 @@ def stored_file_row(file: FileChat, upload_result: Dict[str, Any], uid: str) -> 
     """The Firestore row for an uploaded file, with a document's text encrypted like chat text.
 
     ``document_text`` is not a FileChat field on purpose: no client response can carry it.
+    Empty means the file gave no text; missing means it was never read (a PDF, an image, or
+    a file uploaded before the text was kept).
     """
     row = file.model_dump()
     text = upload_result.get('document_text')
-    if text:
-        row['document_text'] = encryption.encrypt(text, uid)
+    if text is not None:
+        row['document_text'] = encryption.encrypt(text, uid) if text else ''
     return row
 
 
@@ -298,11 +306,10 @@ class FileChatTool:
             if not _is_pdf(str(file_path), file.mime_type):
                 try:
                     result["document_text"] = read_document_text(Path(file_path))
-                except UnreadableDocumentError as error:
-                    suffix = Path(file_path).suffix.lstrip('.').lower()
-                    raise UnsupportedChatFileError(
-                        f"Unsupported attachment: no text could be read from this '{suffix}' file."
-                    ) from error
+                except UnreadableDocumentError:
+                    # Accepted all the same: released apps show no reason for a refused upload,
+                    # but they do show the chat reply that explains it (unreadable_reply).
+                    result["document_text"] = ''
         else:
             # Reject anything else at attach, never after the user sends the chat.
             raise _unsupported_chat_file_error(file_path)
@@ -428,6 +435,12 @@ class FileChatTool:
         callback: Optional[_StreamingCallbackProtocol] = None,
     ) -> str:
         """One Chat Completions stream: images as base64 image_url, documents as file parts."""
+        reply = self._reply_without_model(files)
+        if reply:
+            assert callback is not None
+            await callback.put_data(reply)
+            await callback.end()
+            return reply
         if generated_compute_configured():
             await run_blocking(db_executor, require_generated_compute, self.uid, 'file_chat_vision', allow_byok=False)
         assert callback is not None
@@ -490,6 +503,9 @@ class FileChatTool:
         self, question: str, files: List[FileChat], video_window: Optional[Tuple[float, float]] = None
     ) -> str:
         """Non-streaming Chat Completions path used by search_files_tool."""
+        reply = self._reply_without_model(files)
+        if reply:
+            return reply
         require_generated_compute(self.uid, 'file_chat_documents', allow_byok=False)
         gateway_fallback_used = False
         try:
@@ -537,21 +553,39 @@ class FileChatTool:
         return content
 
     def _load_document_texts(self, files_data: List[Dict[str, Any]]) -> None:
-        self._document_texts = {
-            row['id']: encryption.decrypt(row['document_text'], self.uid)
-            for row in files_data
-            if row.get('id') and row.get('document_text')
-        }
+        self._document_texts = share_question_text(
+            {
+                row['id']: encryption.decrypt(row['document_text'], self.uid) if row['document_text'] else ''
+                for row in files_data
+                if row.get('id') and row.get('document_text') is not None
+            }
+        )
+
+    def _unreadable_reply(self, file: FileChat) -> Optional[str]:
+        """Why this attachment cannot be read, or None when it can."""
+        if file.is_image() or not file.is_document() or _is_pdf(file.name, file.mime_type):
+            return None
+        text = self._document_texts.get(file.id)
+        if text is None:
+            return "I can't open this file any more. Please attach it again."  # uploaded before the text was kept
+        return None if text else unreadable_reply(file.name)
+
+    def _reply_without_model(self, files: List[FileChat]) -> Optional[str]:
+        """The whole answer when not one attachment can be read; None when the model has something to read."""
+        replies = [self._unreadable_reply(file) for file in files]
+        if not replies or None in replies:
+            return None
+        return ' '.join(dict.fromkeys(reply for reply in replies if reply))
 
     def _document_part(self, file: FileChat) -> ChatCompletionContentPartParam:
         if _is_pdf(file.name, file.mime_type):
             return cast(ChatCompletionContentPartParam, {"type": "file", "file": {"file_id": file.openai_file_id}})
-        text = self._document_texts.get(file.id)
-        if text is None:
-            # Uploaded before document_text existed. Say so instead of sending a part the
-            # provider refuses, which would also lose the answer about the other files.
-            return {"type": "text", "text": f"Attachment {file.name} cannot be read. It must be attached again."}
-        return {"type": "text", "text": f"Attachment {file.name}, its content:\n{text}"}
+        reply = self._unreadable_reply(file)
+        if reply:
+            # Say so instead of sending a part the provider refuses, which would also lose the
+            # answer about the other files.
+            return {"type": "text", "text": f"Attachment {file.name} cannot be read. Tell the user: {reply}"}
+        return {"type": "text", "text": f"Attachment {file.name}, its content:\n{self._document_texts[file.id]}"}
 
     async def _completion_messages(self, question: str, files: List[FileChat]) -> List[ChatCompletionMessageParam]:
         contents: List[ChatCompletionContentPartParam] = [{"type": "text", "text": question}]
@@ -658,6 +692,12 @@ class FileChatTool:
         file_ids = list(self.chat_session.file_ids or [])
         if not file_ids:
             return
+        try:
+            legal_holds.assert_account_deletion_permitted(self.uid)
+        except legal_holds.LegalHoldActive:
+            # The chat still disappears for the user; the files stay until the account is erased.
+            logger.info('chat files kept under a legal hold count=%d', len(file_ids))
+            return
         files = chat_db.get_chat_files(self.uid, file_ids)
         if files:
             # Delete OpenAI objects from raw docs first — do not gate on FileChat validation,
@@ -668,3 +708,12 @@ class FileChatTool:
                 except Exception as error:
                     logger.error('file chat file deletion failed error_type=%s', type(error).__name__)
             chat_db.delete_multi_files(self.uid, files)
+
+
+def delete_session_files(uid: str, chat_session_id: str) -> None:
+    """Remove a chat's stored files, and the document text kept with them, before the chat goes."""
+    try:
+        tool = FileChatTool(uid, chat_session_id)
+    except ValueError:
+        return  # no such session
+    tool.cleanup()

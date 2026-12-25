@@ -974,6 +974,13 @@ def get_chat_session_by_id(uid: str, chat_session_id: str) -> Optional[Dict[str,
     return None
 
 
+def get_session_ids_with_files(uid: str, app_id: Optional[str]) -> List[str]:
+    """Sessions of one app (None = main chat) that have attachments."""
+    sessions = db.collection('users').document(uid).collection('chat_sessions')
+    query = sessions.where(filter=FieldFilter('plugin_id', '==', app_id)).select(['file_ids'])
+    return [doc.id for doc in query.stream() if typed_message_document(doc).get('file_ids')]
+
+
 def delete_chat_session(uid: str, chat_session_id: str, cascade_messages: bool = False) -> Optional[bool]:
     user_ref = db.collection('users').document(uid)
     session_ref = user_ref.collection('chat_sessions').document(chat_session_id)

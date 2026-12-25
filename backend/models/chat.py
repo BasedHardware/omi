@@ -61,9 +61,9 @@ class MessageConversation(BaseModel):
 
 
 # Documents accepted at upload. Chat Completions takes only PDF as a `file` content part; the
-# text of the others is read at upload (utils.media.document_text), and a type it cannot read,
-# such as the old binary .doc, is refused there. Images stay on the separate vision / image_url
-# path and are not listed here.
+# text of the others is read at upload (utils.media.document_text). A type it cannot read, such
+# as the old binary .doc, is still accepted and explained in the chat reply. Images stay on the
+# separate vision / image_url path and are not listed here.
 # Source: https://platform.openai.com/docs/guides/pdf-files
 # (File inputs → "Accepted file types" and "Full list of accepted file types").
 # Read 2026-09-08 from a saved copy of that page. Non-PDF documents are
