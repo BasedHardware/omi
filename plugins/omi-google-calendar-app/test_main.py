@@ -304,6 +304,25 @@ class CreateEventInputTests(unittest.TestCase):
         self.assertIsNone(result.error)
         self.assertEqual(call_json(api)["start"], {"dateTime": "2028-01-15T15:00:00", "timeZone": "UTC"})
 
+    def start_said_on(self, today, start):
+        with patch.object(gcal, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = today
+            result, api = self.invoke(dict(self.BASE_BODY, start=start))
+        self.assertIsNone(result.error)
+        return call_json(api)["start"]
+
+    def test_date_without_a_year_is_the_coming_one(self):
+        for start, expected in (("Jan 15 3pm", "2027-01-15T15:00:00"), ("Dec 24 3pm", "2026-12-24T15:00:00")):
+            with self.subTest(start=start):
+                self.assertEqual(self.start_said_on(datetime(2026, 12, 24, 18), start)["dateTime"], expected)
+        self.assertEqual(self.start_said_on(datetime(2026, 12, 24, 18), "Jan 15"), {"date": "2027-01-15"})
+
+    def test_today_and_tomorrow_with_a_time(self):
+        for start, expected in (("tomorrow 2pm", "2027-01-01T14:00:00"), ("Tomorrow at 9:30 AM", "2027-01-01T09:30:00"),
+                                ("today 23:15", "2026-12-31T23:15:00"), ("2pm", "2026-12-31T14:00:00")):
+            with self.subTest(start=start):
+                self.assertEqual(self.start_said_on(datetime(2026, 12, 31, 8), start)["dateTime"], expected)
+
     def test_invalid_dates_do_not_create_events(self):
         for start in ("Feb 30 3pm", "2026-02-29T14:00:00.123Z"):
             with self.subTest(start=start):
