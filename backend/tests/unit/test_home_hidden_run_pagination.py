@@ -1255,12 +1255,41 @@ def test_empty_collection_check_is_not_reused_on_next_request(monkeypatch):
 
 
 @pytest.mark.parametrize('limit', [50, 51])
-def test_marker_probe_error_retries_then_refuses_page(monkeypatch, routes, caplog, limit):
+def test_marker_probe_error_retries_then_refuses_page(monkeypatch, routes, limit):
     from fastapi import HTTPException
     from types import SimpleNamespace
 
     monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '20')
     data, _ = owner(before=limit, hidden=0, after=0)
+    query = CountingQuery(data)
+    collection = query.collection
+    probes = []
+
+    def failed(**kwargs):
+        probes.append(kwargs['timeout'])
+        raise TimeoutError()
+
+    def collections(name):
+        ref = collection(name)
+        if name == 'deleted_conversations':
+            ref.select = lambda fields: SimpleNamespace(limit=lambda count: SimpleNamespace(stream=failed))
+        return ref
+
+    monkeypatch.setattr(query, 'collection', collections)
+    monkeypatch.setattr(db, 'db', query)
+    with pytest.raises(HTTPException) as error:
+        call_route(routes, limit=limit)
+    assert error.value.status_code == 503
+    assert error.value.__cause__.budget_or_timeout
+    assert probes == [4.0, 4.0]
+
+
+def test_slow_unavailable_page_reports_one_event_with_its_retry(monkeypatch, routes, caplog):
+    from fastapi import HTTPException
+    from types import SimpleNamespace
+
+    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '20')
+    data, _ = owner(before=PAGE, hidden=0, after=0)
     query = CountingQuery(data)
     collection = query.collection
     probes = []
@@ -1283,10 +1312,11 @@ def test_marker_probe_error_retries_then_refuses_page(monkeypatch, routes, caplo
     monkeypatch.setattr(routes, 'time', SimpleNamespace(monotonic=lambda: next(clock)))
     caplog.set_level('INFO', logger=list_telemetry.logger.name)
     with pytest.raises(HTTPException) as error:
-        call_route(routes, limit=limit)
+        call_route(routes, limit=PAGE)
     assert error.value.status_code == 503
     assert error.value.__cause__.budget_or_timeout
     assert probes == [4.0, 4.0]
+    assert caplog.text.count('event=slow_home_first_page') == 1
     assert 'status=503' in caplog.text and 'marker_retries=1' in caplog.text
 
 

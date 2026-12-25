@@ -117,9 +117,9 @@ def deleted_ids(
             try:
                 retry_batch = attempt and not probe
                 if probe:
+                    timeout = min(limit, _marker_timeout(budget))
                     if attempt:
                         marker_retry()
-                    timeout = min(limit, _marker_timeout(budget))
                     if not has_markers(uid, client=client, budget=budget, timeout_limit=timeout):
                         if budget is not None:
                             budget.visibility_pending = False
