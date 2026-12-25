@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
@@ -269,5 +270,80 @@ describe('Account billing keeps paid identity separate from the allowance', () =
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  describe('after a cancel-pending plan was resubscribed on this page', () => {
+    const plans = [
+      {
+        id: 'price_plus',
+        plan_id: 'plus',
+        title: 'Plus Monthly',
+        interval: 'month',
+        price_string: '$17.99/mo',
+      },
+    ] as Parameters<typeof UsageSectionContent>[0]['cachedPlans'];
+    const periodEnd = Math.floor(Date.UTC(2027, 3, 30, 12) / 1000);
+
+    // The page as SettingsPage drives it: a recorded cancel marks the plan as ending.
+    function Page() {
+      const [ending, setEnding] = useState(true);
+      return (
+        <UsageSectionContent
+          allUsage={null}
+          subscription={
+            {
+              plan: 'plus',
+              status: 'active',
+              is_unlimited: true,
+              cancel_at_period_end: ending,
+              current_period_end: periodEnd,
+              stripe_subscription_id: 'sub_plus',
+              current_price_id: 'price_plus',
+            } as Parameters<typeof UsageSectionContent>[0]['subscription']
+          }
+          onSubscriptionUpdate={(cancelled) => setEnding(cancelled === true)}
+          cachedPlans={plans}
+        />
+      );
+    }
+
+    async function resubscribe() {
+      mocks.checkout.mockResolvedValueOnce({ status: 'reactivated' } as never);
+      render(<Page />);
+      const button = await screen.findByRole('button', { name: 'Resubscribe' });
+      await waitFor(() => expect(button).toBeEnabled());
+      fireEvent.click(button);
+      await screen.findByText(/will renew/);
+    }
+
+    async function cancel() {
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel Subscription' }));
+      await screen.findByRole('heading', { name: 'Cancel Subscription?' });
+      fireEvent.click(
+        screen.getAllByRole('button', { name: 'Cancel Subscription' }).at(-1)!,
+      );
+    }
+
+    it('says when the plan ends once it is cancelled again', async () => {
+      await resubscribe();
+      await cancel();
+
+      expect(await screen.findByRole('button', { name: 'Resubscribe' })).toBeTruthy();
+      expect(screen.queryByText(/will renew/)).toBeNull();
+      expect(screen.getByText('Your Plus plan ends Apr 30, 2027.')).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'Cancel Subscription' })).toBeNull();
+    });
+
+    it('drops the failure of the first try once a cancel is recorded', async () => {
+      mocks.cancel.mockRejectedValueOnce(new Error('offline'));
+      await resubscribe();
+      await cancel();
+      expect(await screen.findByText('Failed to cancel subscription')).toBeTruthy();
+
+      const buttons = screen.getAllByRole('button', { name: 'Cancel Subscription' });
+      fireEvent.click(buttons.at(-1)!);
+      expect(await screen.findByRole('button', { name: 'Resubscribe' })).toBeTruthy();
+      expect(screen.queryByText('Failed to cancel subscription')).toBeNull();
+    });
   });
 });

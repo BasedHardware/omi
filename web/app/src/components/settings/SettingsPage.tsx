@@ -1039,6 +1039,8 @@ export function UsageSectionContent({
 
   const handleManagePayment = async () => {
     setIsLoading(true);
+    // The portal can cancel the plan too, so its page answers from here on.
+    setRenewalConfirmation(null);
     try {
       const result = await getCustomerPortal();
       if (result?.url) {
@@ -1060,10 +1062,12 @@ export function UsageSectionContent({
 
   const handleCancelSubscription = async () => {
     setIsCanceling(true);
+    setError(null);
     try {
       const result = await cancelSubscription();
       // The endpoint answers a recorded cancellation with status "ok".
       if (result?.status === 'ok') {
+        setRenewalConfirmation(null);
         onSubscriptionUpdate(true);
         setShowCancelConfirm(false);
       } else {
