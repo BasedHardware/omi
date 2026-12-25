@@ -73,6 +73,31 @@ final class LocalSkillsStoreTests: XCTestCase {
     XCTAssertFalse(content.contains("old-name"))
   }
 
+  func testSaveKeepsADescriptionWrittenOverSeveralLines() throws {
+    for marker in [">", "|", ">-", ""] {
+      let md = """
+        ---
+        name: x
+        description: \(marker)
+          Use when: the user asks
+          for a weekly report.
+        metadata:
+          author: me
+        ---
+        Body.
+        """
+      XCTAssertNil(LocalSkillsStore.validationError(forImportedMarkdown: md))
+      let slug = try LocalSkillsStore.saveSkill(title: "Weekly", markdown: md, replacingSlug: "weekly")
+      let content = try XCTUnwrap(LocalSkillsStore.loadMarkdown(slug: slug))
+      XCTAssertTrue(
+        content.contains("description: \"Use when: the user asks for a weekly report.\"\nmetadata:\n  author: me\n---"),
+        content)
+      XCTAssertEqual(
+        LocalSkillsStore.listSkills().first { $0.slug == slug }?.description,
+        "Use when: the user asks for a weekly report.")
+    }
+  }
+
   func testRenameRemovesOldFolderAndDeleteRemovesSkill() throws {
     let original = try LocalSkillsStore.saveSkill(title: "First Name", markdown: "does things")
     let renamed = try LocalSkillsStore.saveSkill(

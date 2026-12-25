@@ -266,13 +266,19 @@ enum LocalSkillsStore {
   static func normalize(markdown: String, slug: String) -> String {
     let (meta, body) = splitFrontmatter(of: markdown)
     var lines = ["name: \(slug)"]
-    let description =
+    var description =
       frontmatterValue(meta, key: "description")
       ?? firstProseLine(of: body) ?? "User-authored skill"
+    // Unquoted, either of these would end the value or break the header.
+    if description.contains(": ") || description.contains(" #") {
+      description = "\"" + description.replacingOccurrences(of: "\"", with: "'") + "\""
+    }
     lines.append("description: \(description)")
-    // Preserve author-written keys other than the two we own.
-    for line in meta where !line.hasPrefix("name:") && !line.hasPrefix("description:") {
-      lines.append(line)
+    // Preserve author-written keys other than the two we own, with their indented lines.
+    var isOwnKey = false
+    for line in meta {
+      if !line.hasPrefix(" ") { isOwnKey = line.hasPrefix("name:") || line.hasPrefix("description:") }
+      if !isOwnKey { lines.append(line) }
     }
     let bodyText = body.trimmingCharacters(in: .whitespacesAndNewlines)
     return "---\n\(lines.joined(separator: "\n"))\n---\n\n\(bodyText)\n"
@@ -283,26 +289,36 @@ enum LocalSkillsStore {
     guard lines.first?.trimmingCharacters(in: .whitespaces) == "---",
       let end = lines.dropFirst().firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == "---" })
     else { return ([], content) }
-    let meta = lines[1..<end].map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    let raw = lines[1..<end].map { $0.replacingOccurrences(of: "\t", with: "  ") }
+      .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    // Indentation says which key a line belongs to, so keep it relative to the first line.
+    let base = raw.first.map { $0.prefix { $0 == " " }.count } ?? 0
+    let meta = raw.map { line in
+      let indent = line.prefix { $0 == " " }.count
+      return String(repeating: " ", count: max(0, indent - base)) + line.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
     let body = lines[(end + 1)...].joined(separator: "\n")
     return (meta, body)
   }
 
   private static func frontmatter(of content: String) -> [String: String] {
     var result: [String: String] = [:]
-    for line in splitFrontmatter(of: content).meta {
+    let meta = splitFrontmatter(of: content).meta
+    for line in meta where !line.hasPrefix(" ") {
       guard let colon = line.firstIndex(of: ":") else { continue }
-      let key = String(line[..<colon]).trimmingCharacters(in: .whitespaces)
-      var value = String(line[line.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
-      value = value.trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
-      result[key] = value
+      let key = String(line[..<colon])
+      result[key] = frontmatterValue(meta, key: key) ?? ""
     }
     return result
   }
 
   private static func frontmatterValue(_ meta: [String], key: String) -> String? {
-    for line in meta where line.hasPrefix("\(key):") {
-      let value = String(line.dropFirst(key.count + 1)).trimmingCharacters(in: .whitespaces)
+    for (index, line) in meta.enumerated() where line.hasPrefix("\(key):") {
+      var parts = [String(line.dropFirst(key.count + 1)).trimmingCharacters(in: .whitespaces)]
+      // "description: >" or "|" puts the text on the indented lines below.
+      if parts[0].range(of: "^[>|][-+0-9]*$", options: .regularExpression) != nil { parts = [] }
+      parts += meta[(index + 1)...].prefix { $0.hasPrefix(" ") }.map { $0.trimmingCharacters(in: .whitespaces) }
+      let value = parts.filter { !$0.isEmpty }.joined(separator: " ")
         .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
       if !value.isEmpty { return value }
     }
