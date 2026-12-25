@@ -9,6 +9,8 @@ from database.account_deletion_operational_holds import PurgeSubmit
 from utils import omi_flags
 from utils.executors import account_purge_executor, submit_with_context
 
+ACCOUNT_PURGE_FLAG_KEY = 'account_purge_parallel'
+
 
 def account_purge_pool(uid: str | None) -> Callable[[], PurgeSubmit | None] | None:
     """How to run the next page. Asked before every page, so turning the flag off slows a running purge down."""
@@ -16,5 +18,5 @@ def account_purge_pool(uid: str | None) -> Callable[[], PurgeSubmit | None] | No
 
 
 def _submit(uid: str) -> PurgeSubmit | None:
-    flag = omi_flags.resolve('account_purge_parallel', uid)
+    flag = omi_flags.resolve(ACCOUNT_PURGE_FLAG_KEY, uid)
     return partial(submit_with_context, account_purge_executor) if flag is not None and flag.enabled else None
