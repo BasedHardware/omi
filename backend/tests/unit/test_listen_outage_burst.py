@@ -304,11 +304,11 @@ def test_a_burst_that_fits_marks_nothing_and_unstored_audio_owes_nothing(monkeyp
     assert skipped._value.get() > before
 
 
-def test_audio_cut_at_close_or_by_age_is_owed_by_the_recording_that_owns_it(monkeypatch):
+@pytest.mark.asyncio
+async def test_audio_cut_at_close_or_by_age_is_owed_by_the_recording_that_owns_it(monkeypatch):
     owed = []
-    monkeypatch.setattr(owed_words, 'start_background_task', lambda coro, name: coro.close() or owed.append(name))
-    monkeypatch.setattr(owed_words, '_claim', lambda uid, cid: SimpleNamespace(close=lambda: owed.append(cid)))
-    monkeypatch.setattr(owed_words, '_failed', lambda task: False)
+    monkeypatch.setenv('BATCH_PIPELINE_LIVE_ADMISSION_ENABLED', 'true')
+    monkeypatch.setattr(owed_words, 'claim_owed_words', lambda uid, conversation_id: owed.append(conversation_id))
     owners = {0: 'finished', 1: 'finished', 2: 'current', 3: 'current'}
     state = ListenSessionState()
     host = SimpleNamespace(
@@ -321,7 +321,8 @@ def test_audio_cut_at_close_or_by_age_is_owed_by_the_recording_that_owns_it(monk
     receiver.host, receiver._replay_ingesting = host, False
     receiver._owner_for_sample = lambda sample: owners[sample // RATE]
     assert receiver._note_expired(None, 2 * RATE) == 0
-    assert owed == ['finished', 'listen_owed_words']
+    await owed_words.settle_owed_words(receiver)
+    assert owed == ['finished']
     connection = SimpleNamespace(finish=lambda: None, is_connection_dead=False)
     tail = replay_delivery.ReplayTailSocket(
         connection,
@@ -333,7 +334,8 @@ def test_audio_cut_at_close_or_by_age_is_owed_by_the_recording_that_owns_it(monk
     )
     state.active = False
     tail.finish()
-    assert owed[2:] == ['current', 'listen_owed_words']
+    await owed_words.settle_owed_words(receiver)
+    assert owed == ['finished', 'current']
 
 
 def clock_only_epoch(sent):
