@@ -60,6 +60,9 @@ class _Phone {
 
   /// How long every native call takes.
   Duration latency = Duration.zero;
+
+  /// Set, the Watch's device info is not answered before this completes.
+  Completer<void>? infoHeld;
   final calls = <String>[];
 
   bool get records => calls.lastIndexOf('startRecording') > calls.lastIndexOf('stopRecording');
@@ -95,6 +98,7 @@ class _Phone {
         calls.add(method);
         final args = codec.decodeMessage(message) as List<Object?>? ?? const [];
         if (latency > Duration.zero) await Future<void>.delayed(latency);
+        if (method == 'getWatchInfo') await infoHeld?.future;
         return codec.encodeMessage(<Object?>[reply(args)]);
       });
       addTearDown(() => messenger.setMockMessageHandler(channel, null));
@@ -301,6 +305,26 @@ void main() {
     expect(capture.streamed, near ? [DeviceType.omi] : isEmpty);
   }
 
+  /// The app closes and is opened again: only what it wrote to storage is left.
+  Future<void> restart(WidgetTester tester) async {
+    await tester.pumpWidget(const SizedBox.shrink());
+    devices.dispose();
+    onboarding.dispose();
+    await tester.runAsync(() async {
+      await _service.stop();
+      _service
+        ..savedDeviceReleased = false
+        ..start();
+      await (await SharedPreferences.getInstance()).reload();
+      await SharedPreferencesUtil.init();
+    });
+    capture = _Capture();
+    devices = _Devices()..bindProviders(capture, _Recordings());
+    onboarding = OnboardingProvider()..setDeviceProvider(devices);
+    unawaited(devices.initiateConnection('HomePageWrapper'));
+    await settleRenderFrames(tester, frames: 25);
+  }
+
   Future<void> tapWatch(WidgetTester tester) async {
     await tester.ensureVisible(find.byKey(_row));
     await tester.tap(find.byKey(_row));
@@ -483,6 +507,76 @@ void main() {
       expect(phone.records, isFalse);
       expect(SharedPreferencesUtil().btDevice.id, _omiId);
     });
+
+    for (final near in [null, true, false]) {
+      final before = switch (near) { null => 'no Omi', true => 'an Omi connected', false => 'an Omi out of reach' };
+      for (final frames in [1, 25]) {
+        watchTest(
+            '$before, the app closed ${frames == 1 ? 'as the Watch links' : 'before the Watch says it records'}: '
+            'after a restart the app has the device saved before', (tester) async {
+          phone.answer = _Answer.nothing;
+          if (near != null) await haveOmi(tester, near: near);
+          final connected = await pumpConnectPage(tester);
+          await tapWatch(tester);
+          await settleRenderFrames(tester, frames: frames);
+          expect(phone.calls, contains('startRecording'));
+          if (frames > 1) expect(devices.capturedDeviceId, _watchId);
+          expect(connected, isEmpty);
+
+          phone.omiNear = near != null;
+          await restart(tester);
+          expect(SharedPreferencesUtil().btDevice.id, near == null ? isEmpty : _omiId);
+          expect(devices.connectedDevice?.id, near == null ? null : _omiId);
+          expect(capture.streamed, near == null ? isEmpty : [DeviceType.omi]);
+        });
+      }
+    }
+
+    watchTest('a Watch that records is still the saved device after a restart', (tester) async {
+      await haveOmi(tester, near: false);
+      final connected = await pumpConnectPage(tester);
+      await tapWatch(tester);
+      await settleRenderFrames(tester, frames: 25);
+      expectWatchStreamed(connected);
+      await restart(tester);
+      expect(SharedPreferencesUtil().btDevice.id, _watchId);
+      expect(devices.connectedDevice?.id, _watchId);
+    });
+
+    for (final near in [true, false]) {
+      for (final ms in [0, 100, 300, 480, 600, 2000]) {
+        watchTest(
+            'an Omi ${near ? 'connected' : 'out of reach'}, the Watch refuses and its device info arrives $ms ms '
+            'after that: the Omi stays the saved device and comes back', (tester) async {
+          phone
+            ..answer = _Answer.microphoneDenied
+            ..infoHeld = Completer<void>();
+          await haveOmi(tester, near: near);
+          final connected = await pumpConnectPage(tester);
+          await tapWatch(tester);
+          for (var i = 0; i < 100 && (i == 0 || onboarding.isClicked); i++) {
+            await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 2)));
+            await tester.pump(const Duration(milliseconds: 1));
+          }
+          expect(onboarding.isClicked, isFalse, reason: 'let go');
+          expect(phone.calls, contains('getWatchInfo'));
+          await tester.pump(Duration(milliseconds: ms));
+          phone.infoHeld!.complete();
+          await settleRenderFrames(tester);
+          expect(SharedPreferencesUtil().btDevice.id, _omiId);
+
+          phone.omiNear = true;
+          for (var i = 0; i < 4; i++) {
+            await tester.pump(const Duration(seconds: 5)); // the app looks for a saved Omi on a timer
+          }
+          await settleRenderFrames(tester, frames: 25);
+          expect(connected, isEmpty);
+          expect(devices.connectedDevice?.id, _omiId);
+          expect(devices.capturedDeviceId, _omiId);
+          expect(SharedPreferencesUtil().btDevice.id, _omiId);
+        });
+      }
+    }
 
     watchTest('a Watch that recorded before says nothing: its sound is the answer', (tester) async {
       phone.answer = _Answer.soundOnly;

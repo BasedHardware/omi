@@ -89,12 +89,15 @@ Future<bool> _connectWatch(BuildContext context, BtDevice device, OnboardingProv
     if (allowed != true) return false;
   }
 
-  final previous = SharedPreferencesUtil().btDevice;
+  devices.tryDevice(device.id);
   try {
     await _linkAndRecord(device, devices);
+    await devices.keepTriedDevice();
   } catch (_) {
-    await _letGo(device, devices, previous);
+    await _letGo(device, devices);
     rethrow;
+  } finally {
+    devices.endTry();
   }
   provider.deviceId = device.id;
   provider.deviceName = device.name;
@@ -104,8 +107,8 @@ Future<bool> _connectWatch(BuildContext context, BtDevice device, OnboardingProv
 
 /// Links [watch] and returns once it records and [devices] streams it.
 ///
-/// [devices] takes a linked Watch over by itself, saves it and streams it. Saving it here first would drop the
-/// Omi saved before in the middle of that, and the Omi's disconnect cancels it.
+/// [devices] takes a linked Watch over by itself, lets the Omi saved before go and streams the Watch. Doing that
+/// here first would drop the Omi in the middle of that, and the Omi's disconnect cancels it.
 Future<void> _linkAndRecord(BtDevice watch, DeviceProvider devices) async {
   final service = ServiceManager.instance().device;
   // On iOS 18+ no scan has listed the Watch, and the service connects only devices it knows.
@@ -144,16 +147,13 @@ void _requireFreeCapture(DeviceProvider devices) {
   }
 }
 
-/// Ends the link to [watch] and puts the device saved before back. Returns once the app no longer counts the
-/// Watch as connected, as onboarding goes on by itself with a connected device.
-Future<void> _letGo(BtDevice watch, DeviceProvider devices, BtDevice previous) async {
+/// Ends the link to [watch]. Returns once the app no longer counts the Watch as connected, as onboarding goes on
+/// by itself with a connected device.
+Future<void> _letGo(BtDevice watch, DeviceProvider devices) async {
   // The Watch itself saved before may still come back on its own.
-  final saved = previous.id == watch.id;
+  final saved = SharedPreferencesUtil().btDevice.id == watch.id;
   await ServiceManager.instance().device.disconnectDevice(watch.id, userInitiated: !saved);
   await _until(devices, _dropLimit, () => !devices.isConnected || devices.connectedDevice?.id != watch.id);
-  if (saved) return;
-  await SharedPreferencesUtil().btDeviceForget(watch.id);
-  if (previous.id.isNotEmpty) await SharedPreferencesUtil().btDeviceSet(previous);
 }
 
 /// Waits for [state], checked on each of the [changes]; false when it does not come within [limit]. What
