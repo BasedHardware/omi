@@ -170,7 +170,7 @@ void main() {
         expect(hold.isHeld(other), isTrue);
         expect(hold.isHeld(tail), isFalse);
         expect(hold.label(tail), header);
-        expect(refreshes, 1);
+        expect(refreshes, foreground ? 1 : 0);
         hold.dispose();
       });
     });
@@ -459,6 +459,28 @@ void main() {
     });
   }
 
+  test('in the background held files never fetch flags and still release at the cap', () {
+    fakeAsync((time) {
+      var wakes = 0;
+      var refreshes = 0;
+      final hold = MobileBatchUploadHold(
+        enabled: () => true,
+        wake: () => wakes++,
+        now: () => _start.add(time.elapsed),
+        refreshFlags: () async => refreshes++,
+      )..setPreview(true);
+      _publish(hold, _wal(1, 7));
+      expect(refreshes, 1);
+      hold.setForeground(false);
+      time.elapse(const Duration(seconds: 299));
+      _publish(hold, _wal(2, 7));
+      expect(refreshes, 1);
+      expect(wakes, 0);
+      time.elapse(const Duration(seconds: 1));
+      expect(wakes, 1);
+    });
+  });
+
   test('held files refresh the kill switch at most once a minute and release as soon as refresh completes', () {
     fakeAsync((time) {
       var enabled = true;
@@ -469,7 +491,6 @@ void main() {
         enabled: () => enabled,
         wake: () => wakes++,
         now: () => _start.add(time.elapsed),
-        foreground: false,
         refreshFlags: () async {
           refreshes.add(time.elapsed);
           if (refreshes.length == 2) {
@@ -477,7 +498,7 @@ void main() {
             enabled = false;
           }
         },
-      );
+      )..setPreview(true);
       final file = _wal(1, 7);
       _publish(hold, file);
       time.elapse(const Duration(seconds: 59));

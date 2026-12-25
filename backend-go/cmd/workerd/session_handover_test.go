@@ -24,11 +24,13 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/batch"
 	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 type handoverFixture struct {
+	db      docstoretest.Bench
 	t       *testing.T
 	gpu     sessionGPU
 	pool    *pgxpool.Pool
@@ -59,7 +61,7 @@ func newHandoverFixture(t *testing.T) *handoverFixture {
 	t.Helper()
 	store, privacy, pool, q := openSessionHTTPTestStores(t)
 	store.SecondTranscriber = true
-	f := &handoverFixture{t: t, pool: pool, privacy: privacy}
+	f := &handoverFixture{t: t, pool: pool, privacy: privacy, db: vendorDeletionDB(t, store)}
 	codec := crypt.New(strings.Repeat("a", 32))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodDelete {

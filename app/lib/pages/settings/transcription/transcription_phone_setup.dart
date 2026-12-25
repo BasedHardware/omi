@@ -9,16 +9,19 @@ import 'package:omi/utils/l10n_extensions.dart';
 /// Settings › Transcription's "This phone" pieces: what is still missing before the phone can
 /// transcribe, and the free plan's cloud minutes. Stateless; the page owns the choice and its effects.
 
-/// "258 of 300 min left · resets Dec 1" for a plan with a monthly cloud allowance, else null.
+/// "258 of 300 min left · resets Dec 1" for a plan with a monthly cloud allowance, or the date a new
+/// Omi's cloud week ends while it is open, else null.
 String? cloudUsageLine(BuildContext context, UserSubscriptionResponse? subscription,
     {required bool showSubscriptionUI}) {
   if (!showSubscriptionUI || subscription == null || subscription.subscription.plan.hasUnlimitedTranscription) {
     return null;
   }
+  final window = cloudWindowThroughLine(context, subscription);
+  if (window != null) return window;
   final balance = cloudBalanceOutsidePlan(context, subscription);
   if (balance != null) return balance;
   final limit = subscription.transcriptionSecondsLimit;
-  if (limit <= 0) return null;
+  if (limit <= 0 || !subscription.hasMonthlyCloudMinutes) return null;
   final left = ((limit - subscription.transcriptionSecondsUsed).clamp(0, limit) / 60).floor();
   return context.l10n.cloudMinutesLeft(
     left,

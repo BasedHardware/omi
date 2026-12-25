@@ -210,8 +210,27 @@ _INTERNAL = 'internal bookkeeping'
 _BILLING = 'internal usage metering and entitlement accounting'
 _OTHERS = 'voice biometrics, which can describe other people'
 _UNSURE = 'not yet cleared for export'
+_UNSOURCED = 'left out for now, not deleted: not yet checked against the conversations you deleted'
 # Screen data (captures, their text and window titles, and what is derived from them) is not in the export.
 _SCREEN = _UNSURE
+
+# Text that can come from conversations. A row does not name every conversation behind it: a detailed recap draws on
+# earlier recaps, an edit keeps the page it replaced, and a follow-up is reworded in place. These collections stay out
+# of the file until that can be checked. Each entry says how its rows are read.
+WITHHELD: dict[str, Export] = {
+    'knowledge_nodes': _OTHER,
+    'knowledge_edges': _OTHER,
+    'memory_graph_assertions': _OTHER,
+    'entity_pages': Export(decode=_review),
+    'daily_summaries': Export(decode=_daily_summary, speech='row'),
+    'wrapped': _OTHER,
+    'open_loops': Export(decode=_loop, speech='row'),
+    'dream_vocabulary': Export(decode=_review, speech='source'),
+    'review_proposals': _REVIEWED,
+    'review_answers': _REVIEWED,
+    'review_changes': _REVIEWED,
+    'proactivity_items': Export(decode=_proactivity, speech='row'),
+}
 
 # Order is the order of keys inside each section of the file.
 USER_COLLECTIONS: dict[str, Export | str] = {
@@ -268,26 +287,15 @@ USER_COLLECTIONS: dict[str, Export | str] = {
     # Everything else the user made, said, connected or can see.
     'folders': _OTHER,
     'meetings': _OTHER,
-    'knowledge_nodes': _OTHER,
-    'knowledge_edges': _OTHER,
-    'memory_graph_assertions': _OTHER,
-    'entity_pages': Export(decode=_review),
+    **dict.fromkeys(WITHHELD, _UNSOURCED),
     'short_term': _DERIVED,  # retired shadow of memory_items
     'files': Export(decode=_chat_file),
     'chat_sessions': Export(drop=('shaped_context',)),  # a model-context cache
-    'daily_summaries': Export(decode=_daily_summary, speech='row'),
-    'wrapped': _OTHER,
     'x_posts': _OTHER,
-    'open_loops': Export(decode=_loop, speech='row'),
     'open_loop_cards': _DERIVED,
     'open_loop_claims': _LEASE,
-    'dream_vocabulary': Export(decode=_review, speech='source'),
-    'review_proposals': _REVIEWED,
-    'review_answers': _REVIEWED,
-    'review_changes': _REVIEWED,
     'review_do_not_redo': _REVIEWED,
     'transcript_corrections': Export(decode=_review, speech='id'),
-    'proactivity_items': Export(decode=_proactivity, speech='row'),
     'proactivity_preferences': _OTHER,
     'budget_choice': _OTHER,
     'phone_numbers': Export(decode=_phone_number),
@@ -416,6 +424,16 @@ USER_COLLECTIONS: dict[str, Export | str] = {
     'workflow_mutation_receipts': _RECEIPT,
     'workstreams/artifact_heads': _DERIVED,
 }
+
+# Written into every file, because the person reading it has no other place to learn what is missing.
+ABOUT = (
+    'Not included for now: topics learned from your activity, connections between topics, relationships inferred from '
+    'memories, summary pages about people and topics, yearly recaps, daily summaries, unfinished follow-ups, learned '
+    'vocabulary, suggested edits, your answers to suggestions, edit history and proactive suggestions. Their text can '
+    'come from your conversations, and this export does not yet check it against the ones you deleted. They have not '
+    'been deleted from your account. left_out lists collections your account has that this file does not carry, by '
+    'internal name.'
+)
 
 # Subcollection names the backend only opens below documents outside users/{uid}.
 NOT_UNDER_USERS = frozenset(

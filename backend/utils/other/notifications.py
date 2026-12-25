@@ -246,7 +246,9 @@ def _generate_and_store_daily_summary(
                 uid, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
             )
         conversations_data = [
-            convo_data for convo_data in (conversations_data or []) if not is_pre_pairing_quarantined(convo_data)
+            convo_data
+            for convo_data in (conversations_data or [])
+            if not convo_data.get('v3_quiet_repair') and not is_pre_pairing_quarantined(convo_data)
         ]
         if not conversations_data or len(conversations_data) == 0:
             release_daily_summary_lock(uid, date_str)

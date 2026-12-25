@@ -413,7 +413,11 @@ only, not for transcription or publication; without the field its answer is unch
 cleanup rows by stage (`age_read` or `cleanup`) and cause. Correct waits are not failures.
 `omi_go_batch_publication_failures_total` counts deferred publication attempts
 by cause. Handoffs and erased or absent sessions are excluded. Neither counter
-measures distinct owners or proves that objects remain in storage.
+measures distinct owners or proves that objects remain in storage. `size` is a
+Firestore document or field size rejection. Each failed attempt also logs
+`go_batch_publication_failed` with its cause, the chunks and stored result bytes
+it read, and how many revisions the conversation lags, never an identifier or
+text (`TestPublicationFailureLogNamesCauseAndSizeOnly`, `TestFailedFlushReportsItsSize`).
 
 ## Compute route metrics
 
@@ -431,7 +435,9 @@ Use **max** across workerd replicas for the database-wide gauges under
 `omi_go_batch_route_`. Compare `pending` plus `reserved` with arrival and
 settlement rates. Pending includes parked work. `oldest_runnable_age_seconds`
 measures time since intake of the oldest eligible chunk. `active_leases`
-counts unexpired reservations, including external GPU leases.
+counts unexpired reservations, including external GPU leases. The elected
+replica samples these four gauges once a minute; the others export none, and a
+sample older than three minutes is withdrawn.
 
 Sum local Soniox and Modulate `slots_in_use`, and use the rate of
 `slot_seconds_total` for average busy slots over a window. Both include claim

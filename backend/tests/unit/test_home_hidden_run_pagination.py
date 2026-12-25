@@ -11,14 +11,18 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
+from threading import Event
+from types import SimpleNamespace
 
 import pytest
-from fastapi import Request, Response
+from fastapi import HTTPException, Request, Response
+from google.api_core.exceptions import DeadlineExceeded
 
 from database import conversations as db
 from database import home_visibility_index
 from tests.unit.test_fsr_wq4_cursor import CountingQuery, budget, rows
 from utils.home_feed import list_transcript
+from utils.other.list_budget import ListReadBudget
 
 PAGE = 50  # app/lib/providers/conversation_provider.dart _conversationPageSize
 
@@ -486,21 +490,7 @@ def test_hybrid_walk_serves_exactly_the_legacy_rows_in_order(monkeypatch, routes
     assert {response.headers['X-Omi-Home-Page-Mode'] for response in legacy_responses} == {'legacy'}
 
 
-@pytest.mark.parametrize('compact,certified', [(False, True), (True, False), (True, True)])
-def test_page_crossing_the_cutoff_fills_from_the_tail_and_keeps_the_boundary_row_once(
-    monkeypatch, routes, hybrid, compact, certified
-):
-    data, cutoff, legacy = recent_owner(recent_visible=20, recent_hidden=5, tail_visible=100, tail_hidden=0)
-    # Rows tied with the cutoff key stay entirely in the tail, whatever their document IDs.
-    for row in data[25:32]:
-        row['created_at'] = cutoff
-    # A stamped row exactly at the cutoff is still tail, so it is served once.
-    home_visibility_index.stamp(data[26])
-    legacy = [
-        row['id']
-        for row in sorted(data, key=lambda row: (row['created_at'], row['id']), reverse=True)
-        if db.is_visible_conversation(row, hide_home=True)
-    ]
+def stamp_compact_rows(monkeypatch, data, *, certified=True):
     monkeypatch.setenv('OMI_INDEXED_LIST_READS_ENABLED', 'true')
     owner = b'u' if certified else b'another-owner'
     monkeypatch.setenv(list_transcript.CERTIFIED_OWNERS_ENV, sha256(owner).hexdigest())
@@ -519,6 +509,24 @@ def test_page_crossing_the_cutoff_fills_from_the_tail_and_keeps_the_boundary_row
             home_source_version='revision',
             **{list_transcript.FIELD: evidence, list_transcript.SOURCE_VERSION: 'revision'},
         )
+
+
+@pytest.mark.parametrize('compact,certified', [(False, True), (True, False), (True, True)])
+def test_page_crossing_the_cutoff_fills_from_the_tail_and_keeps_the_boundary_row_once(
+    monkeypatch, routes, hybrid, compact, certified
+):
+    data, cutoff, legacy = recent_owner(recent_visible=20, recent_hidden=5, tail_visible=100, tail_hidden=0)
+    # Rows tied with the cutoff key stay entirely in the tail, whatever their document IDs.
+    for row in data[25:32]:
+        row['created_at'] = cutoff
+    # A stamped row exactly at the cutoff is still tail, so it is served once.
+    home_visibility_index.stamp(data[26])
+    legacy = [
+        row['id']
+        for row in sorted(data, key=lambda row: (row['created_at'], row['id']), reverse=True)
+        if db.is_visible_conversation(row, hide_home=True)
+    ]
+    stamp_compact_rows(monkeypatch, data, certified=certified)
     hybrid['cutoff'] = cutoff
     query = CountingQuery(data)
     monkeypatch.setattr(db, 'db', query)
@@ -1055,11 +1063,13 @@ def test_empty_collection_check_is_not_reused_on_next_request(monkeypatch):
     assert query.marker_batches[:2] == [visible[:30], visible[30:PAGE]]
 
 
-def test_marker_probe_error_retries_then_refuses_page(monkeypatch, routes):
+@pytest.mark.parametrize('limit', [50, 51])
+def test_marker_probe_error_retries_then_refuses_page(monkeypatch, routes, limit):
     from fastapi import HTTPException
     from types import SimpleNamespace
 
-    data, _ = owner(before=PAGE, hidden=0, after=0)
+    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '20')
+    data, _ = owner(before=limit, hidden=0, after=0)
     query = CountingQuery(data)
     collection = query.collection
     probes = []
@@ -1077,9 +1087,43 @@ def test_marker_probe_error_retries_then_refuses_page(monkeypatch, routes):
     monkeypatch.setattr(query, 'collection', collections)
     monkeypatch.setattr(db, 'db', query)
     with pytest.raises(HTTPException) as error:
-        call_route(routes)
+        call_route(routes, limit=limit)
     assert error.value.status_code == 503
-    assert len(probes) == 2
+    assert error.value.__cause__.budget_or_timeout
+    assert probes == [4.0, 4.0]
+
+
+@pytest.mark.parametrize('limit', [50, 51])
+def test_marker_refill_timeout_at_large_page_boundary(monkeypatch, routes, limit):
+    data, visible = owner(before=2 * limit, hidden=0, after=0)
+    query = CountingQuery(data)
+    query.markers = {visible[0]}
+    monkeypatch.setattr(db, 'db', query)
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"conversation_list_cursor":100}')
+    read = query.get_all
+    attempts = []
+
+    def timeout(refs, **kwargs):
+        if kwargs.get('field_paths') == ['id']:
+            attempts.append([ref.id for ref in refs])
+            raise DeadlineExceeded('marker refill')
+        return read(refs, **kwargs)
+
+    monkeypatch.setattr(query, 'get_all', timeout)
+    if limit == 51:
+        with pytest.raises(HTTPException) as error:
+            call_route(routes, limit=limit)
+        assert error.value.status_code == 503
+    else:
+        body, response = call_route(routes, limit=limit)
+        assert [row['id'] for row in body] == visible[1:limit]
+        assert response.headers['X-Omi-List-Truncated'] == 'true'
+        assert response.headers['X-Omi-Has-More'] == 'true'
+        assert response.headers['X-Omi-Conversation-Page-Size'] == str(limit)
+        monkeypatch.setattr(query, 'get_all', read)
+        resumed, _ = call_route(routes, limit=limit, cursor=response.headers['X-Omi-Next-Cursor'])
+        assert [row['id'] for row in resumed] == visible[limit:]
+    assert attempts == [[visible[limit]], [visible[limit]]]
 
 
 @pytest.mark.parametrize('mode', ['legacy', 'indexed'])
@@ -1121,6 +1165,266 @@ def test_later_marker_group_retries_before_any_page_is_returned(monkeypatch, rou
             call_route(routes, request=home_request(mode), limit=PAGE)
         assert error.value.status_code == 503
     assert len(attempts) == 2
+
+
+@pytest.mark.parametrize('mode', ['legacy', 'indexed'])
+@pytest.mark.parametrize('failure', ['retry', 'timeout', 'budget', 'wall'])
+@pytest.mark.parametrize('compact', [False, True])
+def test_marker_refill_resumes_after_last_verified_row(monkeypatch, routes, hybrid, mode, failure, compact):
+    data, cutoff, visible = recent_owner(recent_visible=12, recent_hidden=0, tail_visible=0, tail_hidden=0)
+    hybrid['cutoff'] = cutoff
+    if compact:
+        stamp_compact_rows(monkeypatch, data)
+        data[0]['user_title'] = 'Edited title'
+    query = CountingQuery(data)
+    # The last row of the first window is hidden. Legacy refills through the
+    # lean scout, indexed refills through the full query after a marker hit.
+    if mode == 'legacy':
+        data[3]['home_hidden'] = True
+    query.markers = {visible[3], visible[4]}
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"conversation_list_cursor":100}')
+    monkeypatch.setenv('OMI_LIST_PAGE_WALL_BUDGET_ENABLED', 'true')
+    monkeypatch.setattr(db, 'db', query)
+    entered, release, exited = Event(), Event(), Event()
+    attempts = []
+    read = query.get_all
+
+    def slow_refill(refs, **kwargs):
+        if kwargs.get('field_paths') == ['id'] and refs[0].id == visible[4]:
+            attempts.append(kwargs['timeout'])
+            if failure == 'wall':
+                entered.set()
+                release.wait(5)
+                exited.set()
+            elif failure == 'budget':
+                page_budget.mark_exhausted('deadline')
+            if failure != 'retry' or len(attempts) == 1:
+                raise DeadlineExceeded('marker read timed out')
+        return read(refs, **kwargs)
+
+    if failure == 'wall':
+        monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '1.0')
+    if failure == 'budget':
+        page_budget = budget()
+        monkeypatch.setattr(routes, 'list_read_budget_for_request', lambda *args, **kwargs: page_budget)
+    monkeypatch.setattr(query, 'get_all', slow_refill)
+    try:
+        body, response = call_route(routes, request=home_request(mode, compact=compact), limit=4)
+        if failure == 'wall':
+            assert entered.is_set() and not exited.is_set()
+    finally:
+        release.set()
+        if entered.is_set():
+            assert exited.wait(2)
+    if compact:
+        assert body[0]['structured']['title'] == 'Edited title'
+        assert all(row['home_list_transcript_evidence']['has_owner_speech'] for row in body)
+        assert all('transcript_segments' not in row for row in body)
+    if mode == 'legacy':
+        assert query.counts['hydrated'] > 0
+    if failure == 'retry':
+        assert len(attempts) == 2
+        assert [row['id'] for row in body] == visible[:3] + visible[5:6]
+        assert 'X-Omi-List-Truncated' not in response.headers
+        return
+    assert len(attempts) == (2 if failure == 'timeout' else 1)
+    assert [row['id'] for row in body] == visible[:3]
+    assert response.headers['X-Omi-Home-Page-Mode'] == mode
+    assert response.headers['X-Omi-List-Truncated'] == 'true'
+    assert response.headers['X-Omi-Has-More'] == 'true'
+    assert response.headers['X-Omi-Conversation-Page-Size'] == '3'
+    monkeypatch.setattr(query, 'get_all', read)
+    if failure == 'budget':
+        page_budget = budget()
+    reads = []
+    query.on_read = lambda row: reads.append(row['id'])
+    resumed, _ = call_route(
+        routes, request=home_request(mode, compact=compact), limit=4, cursor=response.headers['X-Omi-Next-Cursor']
+    )
+    assert reads[0] == visible[3]
+    assert [row['id'] for row in resumed] == visible[5:9]
+
+
+def test_incomplete_marker_response_in_indexed_tail_still_fails_closed(monkeypatch, routes, hybrid):
+    data, cutoff, visible = recent_owner(recent_visible=2, recent_hidden=0, tail_visible=4, tail_hidden=0)
+    hybrid['cutoff'] = cutoff
+    query = CountingQuery(data)
+    read = query.get_all
+
+    def incomplete_tail(refs, **kwargs):
+        return [] if refs[0].id == visible[2] else read(refs, **kwargs)
+
+    monkeypatch.setattr(query, 'get_all', incomplete_tail)
+    monkeypatch.setattr(db, 'db', query)
+    with pytest.raises(HTTPException) as error:
+        call_route(routes, request=home_request('indexed'), limit=4)
+    assert error.value.status_code == 503
+    assert query.marker_batches == [visible[:2]]
+
+
+def test_slow_first_window_checks_candidates_before_stream_stalls(monkeypatch, routes):
+    data, visible = owner(before=4, hidden=0, after=0)
+    query = CountingQuery(data)
+    now = [0.0]
+    page_budget = ListReadBudget(deadline_monotonic=24, clock=lambda: now[0])
+    monkeypatch.setattr(routes, 'list_read_budget_for_request', lambda *args, **kwargs: page_budget)
+    monkeypatch.setattr(db, 'db', query)
+
+    def slow_stream(row):
+        now[0] += 3 if row['id'] == visible[0] else 22
+
+    query.on_read = slow_stream
+    body, response = call_route(routes, limit=4)
+    assert query.marker_batches == [visible[:1]]
+    assert [row['id'] for row in body] == visible[:1]
+    assert response.headers['X-Omi-List-Truncated'] == 'true'
+    assert response.headers['X-Omi-Has-More'] == 'true'
+    assert response.headers['X-Omi-Conversation-Page-Size'] == '1'
+
+
+@pytest.mark.parametrize('transcript_seconds', [None, 1.5])
+def test_marker_timeout_recomputed_after_probe_and_retry(monkeypatch, transcript_seconds):
+    now = [0.0]
+    deadline = SimpleNamespace(remaining=lambda: transcript_seconds - now[0]) if transcript_seconds else None
+    page_budget = ListReadBudget(deadline_monotonic=6, clock=lambda: now[0])
+    query = CountingQuery([])
+    markers = query.collection('deleted_conversations')
+    collection = query.collection
+    monkeypatch.setattr(
+        query, 'collection', lambda name: markers if name == 'deleted_conversations' else collection(name)
+    )
+    timeouts = []
+
+    def probe(**kwargs):
+        timeouts.append(kwargs['timeout'])
+        now[0] += 1.0 if deadline else 2.5
+        return [object()]
+
+    def check(**kwargs):
+        timeouts.append(kwargs['timeout'])
+        if len(timeouts) == 2:
+            now[0] += 0.25 if deadline else kwargs['timeout']
+            raise DeadlineExceeded('first attempt')
+        return [SimpleNamespace(id='4')]
+
+    markers.select = lambda fields: SimpleNamespace(limit=lambda count: SimpleNamespace(stream=probe))
+    markers.where = lambda **kwargs: SimpleNamespace(select=lambda fields: SimpleNamespace(stream=check))
+    deleted = db.conversation_markers.deleted_ids(
+        'u', map(str, range(10)), client=query, budget=page_budget, read_deadline=deadline, timeout_limit=4.0
+    )
+    assert deleted == {'4'}
+    if deadline:
+        assert timeouts == [1.5, 0.5, 0.25]
+    else:
+        assert 2 < timeouts[0] < 6
+        assert 0 < timeouts[2] < timeouts[1] <= 3.5 / 2
+    assert not page_budget.visibility_pending
+
+
+@pytest.mark.parametrize('remaining', [0, 0.01])
+def test_no_marker_rpc_without_time_to_verify(monkeypatch, routes, remaining):
+    data, _ = owner(before=1, hidden=0, after=0)
+    query = CountingQuery(data)
+    now = [0.0]
+    page_budget = ListReadBudget(deadline_monotonic=24, clock=lambda: now[0])
+    monkeypatch.setattr(routes, 'list_read_budget_for_request', lambda *args, **kwargs: page_budget)
+    monkeypatch.setattr(db, 'db', query)
+    original = db.conversation_markers.deleted_ids
+
+    def late_check(*args, **kwargs):
+        now[0] = 24 - remaining
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(db.conversation_markers, 'deleted_ids', late_check)
+    with pytest.raises(HTTPException) as error:
+        call_route(routes, limit=1)
+    assert error.value.status_code == 503
+    assert not query.marker_batches
+
+
+@pytest.mark.parametrize('mode', ['legacy', 'indexed'])
+def test_compact_first_marker_timeout_is_unavailable(monkeypatch, routes, hybrid, mode):
+    data, hybrid['cutoff'], _ = recent_owner(recent_visible=6, recent_hidden=0, tail_visible=0, tail_hidden=0)
+    stamp_compact_rows(monkeypatch, data)
+    query = CountingQuery(data)
+    attempts = []
+
+    def timeout(refs, **kwargs):
+        attempts.append(kwargs['field_paths'])
+        raise DeadlineExceeded('marker read')
+
+    monkeypatch.setattr(query, 'get_all', timeout)
+    monkeypatch.setattr(db, 'db', query)
+    with pytest.raises(HTTPException) as error:
+        call_route(routes, request=home_request(mode, compact=True), limit=4)
+    assert error.value.status_code == 503
+    assert attempts == [['id'], ['id']]
+    assert query.counts['lean'] == 4
+
+
+@pytest.mark.parametrize('mode', ['legacy', 'indexed'])
+@pytest.mark.parametrize('failure', ['marker', 'hydration', 'replay', 'success'])
+def test_compact_prefix_stops_at_hydration_gap(monkeypatch, routes, hybrid, mode, failure):
+    data, hybrid['cutoff'], visible = recent_owner(recent_visible=8, recent_hidden=0, tail_visible=0, tail_hidden=0)
+    stamp_compact_rows(monkeypatch, data)
+    data[1].pop(list_transcript.FIELD)
+    data[1]['updated_at'] = data[1]['created_at']
+    query = CountingQuery(data)
+    query.markers = {visible[3]}
+    monkeypatch.setattr(db, 'db', query)
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"conversation_list_cursor":100}')
+    monkeypatch.setattr(query, 'document', lambda key: query if key == 'u' else key)
+    read = query.get_all
+
+    def read_or_fail(refs, **kwargs):
+        if kwargs.get('field_paths') == ['id']:
+            if failure == 'marker' and refs[0].id == visible[4]:
+                raise DeadlineExceeded('marker refill')
+        elif refs == [visible[1]]:
+            if failure == 'hydration':
+                raise DeadlineExceeded('hydration')
+            if failure == 'replay':
+                # Force a full replay with a different first row.
+                query.markers.add(visible[0])
+                return []
+        return read(refs, **kwargs)
+
+    monkeypatch.setattr(query, 'get_all', read_or_fail)
+    body, response = call_route(routes, request=home_request(mode, compact=True), limit=4)
+    if failure in {'success', 'replay'}:
+        assert [row['id'] for row in body] == [key for key in visible if key not in query.markers][:4]
+        assert 'X-Omi-List-Truncated' not in response.headers
+        assert ('home_list_transcript_evidence' in body[0]) == (failure == 'success')
+        return
+    assert [row['id'] for row in body] == visible[:1]
+    assert body[0]['home_list_transcript_evidence']['has_owner_speech']
+    assert response.headers['X-Omi-List-Truncated'] == 'true'
+    assert response.headers['X-Omi-Has-More'] == 'true'
+    assert response.headers['X-Omi-Conversation-Page-Size'] == '1'
+    monkeypatch.setattr(query, 'get_all', read)
+    resumed, _ = call_route(
+        routes, request=home_request(mode, compact=True), limit=4, cursor=response.headers['X-Omi-Next-Cursor']
+    )
+    assert [row['id'] for row in resumed] == [visible[1], visible[2], visible[4], visible[5]]
+
+
+def test_compact_tail_replay_preserves_indexed_prefix_once(monkeypatch, routes, hybrid):
+    data, hybrid['cutoff'], visible = recent_owner(recent_visible=2, recent_hidden=0, tail_visible=6, tail_hidden=0)
+    stamp_compact_rows(monkeypatch, data)
+    # The second tail row has neither evidence nor a revision for hydration.
+    data[3].pop(list_transcript.FIELD)
+    query = CountingQuery(data)
+    monkeypatch.setattr(db, 'db', query)
+    monkeypatch.setattr(query, 'document', lambda key: query if key == 'u' else key)
+    body, response = call_route(routes, request=home_request('indexed', compact=True), limit=4)
+    assert [row['id'] for row in body] == visible[:4]
+    assert ['home_list_transcript_evidence' in row for row in body] == [True, True, False, False]
+    assert response.headers['X-Omi-Conversation-Page-Size'] == '4'
+    assert 'X-Omi-List-Truncated' not in response.headers
+    resumed, _ = call_route(
+        routes, request=home_request('indexed', compact=True), limit=4, cursor=response.headers['X-Omi-Next-Cursor']
+    )
+    assert [row['id'] for row in resumed] == visible[4:]
 
 
 @pytest.mark.parametrize(

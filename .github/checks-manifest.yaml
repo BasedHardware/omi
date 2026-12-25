@@ -1575,12 +1575,12 @@ checks:
     lanes: ["local", "ci"]
     local: fast
     ci_p90_s: 2.8
-    reason: "the pipeline doc grew from 40 KB to 773 KB in three months with no budget; index and topic docs carry byte budgets that ratchet down, and every anchor into them must resolve. Fast tier since #29304 hit a 253-byte overage only in CI; ci_p90_s is the slower of two Hygiene runs (2.16 s, 2.76 s; 1.1 s local)"
+    reason: "the pipeline doc grew from 40 KB to 773 KB in three months with no budget; index and topic docs carry byte budgets that ratchet down, and every anchor into them must resolve. PRs and pre-push stop at 95 % of a budget to leave room for queued PRs on the same doc; every other event uses 100 %. Fast tier since #29304 hit a 253-byte overage only in CI; ci_p90_s is the slower of two Hygiene runs (2.16 s, 2.76 s; 1.1 s local)"
   - id: pipeline-docs-tests
     command: ["python3", ".github/scripts/test_check_pipeline_docs.py"]
     triggers: [".github/scripts/check_pipeline_docs.py", ".github/scripts/test_check_pipeline_docs.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "budget, index-completeness and anchor rules must keep failing on a fixture that violates each"
+    reason: "budget (95 % PR ceiling, 100 % merge-group cap), index-completeness and anchor rules must keep failing on a fixture that violates each"
   - id: version-prefixed-filename-tests
     command: ["python3", ".github/scripts/test_check_version_prefixed_filenames.py"]
     triggers: [".github/scripts/check_version_prefixed_filenames.py", ".github/scripts/test_check_version_prefixed_filenames.py", ".github/checks-manifest.yaml"]
@@ -1737,9 +1737,14 @@ checks:
     reason: "SCA-9202 (2026-12-18): Mobile App Checks no longer runs in the merge queue (no ruleset requires it) and supplies exact-SHA release evidence from a SHA-keyed, never-cancelled main push run, keeping workflow_dispatch for manual re-minting; desktop-swift-ci still keeps unfiltered per-SHA push evidence"
   - id: mobile-ci-infra-guards
     command: ["python3", ".github/scripts/test_mobile_ci_infra_guards.py"]
-    triggers: [".github/workflows/*.yml", ".github/workflows/*.yaml", ".github/actions/detect-changes/action.yml", ".github/scripts/install_android_ndk.py", ".github/scripts/test_mobile_ci_infra_guards.py", ".github/scripts/verify_mobile_release_admission.py", ".github/scripts/test_verify_mobile_release_admission.py", ".github/scripts/prepare_mobile_patch.py", ".github/scripts/test_install_android_ndk.py", ".github/scripts/install_gradle_wrapper_distribution.py", ".github/scripts/test_install_gradle_wrapper_distribution.py", "app/android/app/build.gradle", ".github/checks-manifest.yaml"]
+    triggers: [".github/workflows/*.yml", ".github/workflows/*.yaml", ".github/actions/*/action.yml", ".github/scripts/install_android_ndk.py", ".github/scripts/test_mobile_ci_infra_guards.py", ".github/scripts/verify_mobile_release_admission.py", ".github/scripts/test_verify_mobile_release_admission.py", ".github/scripts/prepare_mobile_patch.py", ".github/scripts/test_install_android_ndk.py", ".github/scripts/install_gradle_wrapper_distribution.py", ".github/scripts/test_install_gradle_wrapper_distribution.py", "app/android/app/build.gradle", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "2026-10-21 infra flakes: every Gradle-configuring mobile job auto-downloaded the pinned NDK inside Gradle configure with no retry (corrupt dl.google.com archive, runs 39506049904/39469917718/39626150998), and iOS Compile Check's 40-min ceiling sat below the measured cold path (39:25 real steps + ~1 min post-job cache save, run 39634604539 attempt 1); the NDK pin must stay equal to build.gradle's fallback, be preinstalled through install_android_ndk.py under one cache writer, and the iOS ceiling must stay above the cold path. 2026-12-13: the moving subosito/flutter-action v2 tag is briefly unresolved on each release (Repo Checks/Formatting and Mobile PR Checks failed in action setup, 49169047347/49169047549 attempt 1), so every use must name a full commit SHA"
+  - id: select-dart-tests
+    command: ["python3", ".github/scripts/test_select_dart_tests.py"]
+    triggers: [".github/scripts/select_dart_tests.py", ".github/scripts/test_select_dart_tests.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "SCA-9202: pull requests run only the Dart tests their diff can reach, so the selector must widen to the whole suite on packages, generated code, shared helpers, unknown paths, its kill switch or its own failure"
   - id: mobile-ci-ndk-installer
     command: ["python3", ".github/scripts/test_install_android_ndk.py"]
     triggers: [".github/scripts/install_android_ndk.py", ".github/scripts/test_install_android_ndk.py", ".github/workflows/mobile-app-checks.yml", ".github/checks-manifest.yaml"]
@@ -2113,6 +2118,11 @@ checks:
     triggers: [".github/workflows/backend-go-checks.yml", ".github/scripts/test_backend_go_gate.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "SCA-8664: 47 merge groups in a row failed make check on 2026-12-12 and merged anyway because Backend Go Checks was path-filtered and so could not be required; the Backend Go gate job must report on every pull request and merge group and pass only on a real make check pass or a decided out-of-scope change"
+  - id: backend-go-test-cache
+    command: ["python3", "backend-go/scripts/test_go_test_cache.py"]
+    triggers: ["backend-go/scripts/package_sets.py", "backend-go/scripts/content_mtimes.py", "backend-go/scripts/test_go_test_cache.py", "backend-go/Makefile", "backend-go/**/*.go", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "SCA-9202: go replays a cached test pass without seeing service state, child processes or files outside the module, so every package that uses one must stay in the set that always runs"
   - id: backend-go-dockerignore-sources
     command: ["python3", "backend-go/scripts/check-dockerignore.py"]
     triggers: ["backend-go/**", ".dockerignore", "backend/utils/stt/assets/**", ".github/checks-manifest.yaml"]

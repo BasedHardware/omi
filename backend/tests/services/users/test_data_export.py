@@ -96,7 +96,7 @@ def test_iter_user_data_export_streams_all_top_level_sections(monkeypatch):
             "transcript_corrections": [],  # its id names no exported conversation
         },
         "nested_records": [],
-        "export_manifest": {"left_out": {}, "undeclared": []},
+        "export_manifest": {"about": registry.ABOUT, "left_out": {}, "undeclared": []},
         "chat_messages": [{"id": "msg1", "created_at": "2026-01-02T03:04:05+00:00"}],
     }
     memory_service.iter_portability_export_memories.assert_called_once_with("uid1", include_archive=True)

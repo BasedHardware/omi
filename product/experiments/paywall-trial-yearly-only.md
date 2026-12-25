@@ -1,7 +1,7 @@
 # Pre-registration: free trial on yearly only (`paywall-trial-yearly-only`)
 
-**Status: built, not enrolling.** No rule exists. Prices, terms and the split are Nik's; the rule is
-created only after he approves the screens and the allocation below.
+**Status: ended 2026-12-23 22:38 UTC**, Omi rule v325 inactive, PostHog 708394 ended. Numbers are in
+the [registry](README.md#ended-tests). The pre-registration below is kept as written.
 
 **Question.** If the 7-day free trial comes only with the yearly plan, and monthly is charged at
 start, do we earn more paid subscribers and more revenue per paywall viewer than with the trial on
