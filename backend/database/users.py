@@ -22,6 +22,7 @@ from utils.speakers.person_pool import (
 from config.firestore_read_levers import lever_enabled
 import uuid
 from database.fsr_read_cache import cache_writer, cached_read, memo, plane_id, ttl, user_snapshot, writing
+from collections.abc import Collection
 from datetime import datetime, timedelta, timezone
 from itertools import islice, zip_longest
 from typing import Any, Literal, Mapping, NotRequired, Optional, TypedDict
@@ -1752,11 +1753,16 @@ def update_person_speech_samples_version(uid: str, person_id: str, version: int)
 
 @cache_writer('subscription_cache')
 @cache_writer('usage_month_cache')
-def delete_user_data(uid: str):
+def delete_user_data(uid: str, *, preserved_plugin_app_ids: Collection[str] | None = None):
     from database.user_data_deletion import purge_user_subtree
 
     client = get_data_plane_firestore_client() if account_authority_writer_enabled() else db
-    return purge_user_subtree(uid, client, delete_collection_recursive)
+    return purge_user_subtree(
+        uid,
+        client,
+        delete_collection_recursive,
+        preserved_plugin_app_ids=preserved_plugin_app_ids,
+    )
 
 
 # **************************************

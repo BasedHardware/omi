@@ -290,17 +290,19 @@ def app_shutdown_handler():
 
 
 def test_app_shutdown_stops_and_joins_metrics_worker(monkeypatch, app_shutdown_handler):
+    order = []
     namespace = {
         'app': SimpleNamespace(state=SimpleNamespace()),
         'batch_pressure': SimpleNamespace(stop=AsyncMock()),
         'drain_batch_realtime_webhooks': AsyncMock(),
         'flush_active': AsyncMock(),
-        'drain_background_tasks': AsyncMock(),
-        'drain_held_audio': AsyncMock(),
+        'drain_background_tasks': AsyncMock(side_effect=lambda **kw: order.append('cancel')),
+        'drain_held_audio': AsyncMock(side_effect=lambda: order.append('holds')),
+        'drain_writer_settlements': AsyncMock(side_effect=lambda: order.append('settlements')),
         'drain_local_byok_finalizations': AsyncMock(),
         'shutdown_managed_spend_ledger': AsyncMock(),
         'shutdown_sync_metrics': metrics.shutdown_sync_metrics,
-        'close_all_clients': AsyncMock(),
+        'close_all_clients': AsyncMock(side_effect=lambda: order.append('clients')),
         'close_posthog_control_plane': Mock(),
         'stop_metrics_sidecar_server': Mock(),
     }
@@ -315,6 +317,7 @@ def test_app_shutdown_stops_and_joins_metrics_worker(monkeypatch, app_shutdown_h
         namespace['flush_active'].assert_awaited_once_with(timeout=30.0)
         namespace['drain_background_tasks'].assert_awaited_once_with(timeout=10.0)
         namespace['close_all_clients'].assert_awaited_once()
+        assert order == ['holds', 'cancel', 'settlements', 'clients']
     finally:
         flush.stop()
         flush.worker.join(timeout=2)

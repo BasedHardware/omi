@@ -1279,17 +1279,14 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   void reportStaleMissingWals({required String trigger}) {
     final now = _now();
     final cutoff = now.subtract(const Duration(minutes: 15)).millisecondsSinceEpoch ~/ 1000;
-    final stale = _wals
-        .where(
-          (w) =>
-              !w.holdForUser &&
-              w.status == WalStatus.miss &&
-              w.storage == WalStorage.disk &&
-              walAudioSeconds(w) > 0 &&
-              w.timerStart > 0 &&
-              w.timerStart + w.seconds <= cutoff,
-        )
-        .toList();
+    final failures = LocalWalFailures();
+    final stale = <Wal>[];
+    for (final w in _wals) {
+      failures.consider(w);
+      if (w.holdForUser || w.status != WalStatus.miss || w.storage != WalStorage.disk) continue;
+      if (walAudioSeconds(w) > 0 && w.timerStart > 0 && w.timerStart + w.seconds <= cutoff) stale.add(w);
+    }
+    unawaited(_backlogTelemetry.localFailures(failures, now));
     if (stale.isEmpty) {
       _lastStaleWalReportAt = null;
       return;
@@ -2779,6 +2776,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final nowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
     final free = await _freeDiskBytes();
     if (!_isCurrent(generation)) return 0;
+    rows.removeWhere((wal) => LocalAudioRetention.keepsUploadWindow(wal, nowSeconds, free));
     final cutoff = nowSeconds - policy.days * Duration.secondsPerDay;
     final keptByAge = rows
         .where((wal) => wal.timerStart + wal.seconds > cutoff || LocalAudioRetention.ageProtected(wal, nowSeconds))
@@ -3250,8 +3248,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final generation = _sessionGeneration;
     final nowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
     final cutoff = nowSeconds - days * Duration.secondsPerDay;
+    int? free;
     bool pastAge(Wal wal) =>
         LocalAudioRetention.deletable(wal) &&
+        !LocalAudioRetention.keepsUploadWindow(wal, nowSeconds, free) &&
         !wal.audioReclaimed &&
         _audioExportHolds == 0 &&
         wal.syncedAt <= cutoff &&
@@ -3264,6 +3264,12 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     // (parked at load) records occupy the same device storage as the active
     // account's, so the retention preference applies to them too — matching
     // the device-wide scope of _enforceRetentionPolicy.
+    bool keptUnlessFull(Wal wal) =>
+        wal.syncedAt <= cutoff && LocalAudioRetention.keepsUploadWindow(wal, nowSeconds, null);
+    if (_coldBefore != null || [_retiredWals, _foreignWals, _wals].any((wals) => wals.any(keptUnlessFull))) {
+      free = await _freeDiskBytes();
+      if (!_isCurrent(generation)) return 0;
+    }
     if (_coldBefore != null) {
       await _hydrateRetentionCandidates(syncedAtMax: cutoff);
       if (!_isCurrent(generation)) return 0;

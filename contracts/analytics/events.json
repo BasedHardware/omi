@@ -646,6 +646,33 @@
       "correlation": null
     },
     {
+      "id": "onboardingWaitingRoom",
+      "wire_name": "Onboarding Waiting Room",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "action": {
+          "type": "enum",
+          "wire_name": "action",
+          "values": [
+            "shown",
+            "get_omi",
+            "ordered",
+            "not_ordered",
+            "track_order",
+            "have_omi",
+            "connected"
+          ]
+        }
+      },
+      "consumers": [
+        "onboarding-activation-funnel"
+      ],
+      "correlation": null
+    },
+    {
       "id": "devicePairingBlocked",
       "wire_name": "Device Pairing Blocked",
       "status": "active",
@@ -775,7 +802,8 @@
           "wire_name": "failure_reason",
           "values": [
             "bluetooth_permission_denied",
-            "nearby_devices_denied"
+            "nearby_devices_denied",
+            "location_permission_missing"
           ]
         },
         "platform": {
@@ -5610,6 +5638,57 @@
       "correlation": null
     },
     {
+      "id": "walLocalFailuresDaily",
+      "wire_name": "WAL Local Failures Daily",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "unsupportedAudioCount": {
+          "type": "int",
+          "wire_name": "unsupported_audio_count"
+        },
+        "retryExhaustedCount": {
+          "type": "int",
+          "wire_name": "retry_exhausted_count"
+        },
+        "audioMinutes": {
+          "type": "int",
+          "wire_name": "audio_minutes"
+        },
+        "oldestAgeDays": {
+          "type": "int",
+          "wire_name": "oldest_age_days",
+          "optional": true
+        },
+        "age0To7Count": {
+          "type": "int",
+          "wire_name": "age_0_7_count"
+        },
+        "age8To30Count": {
+          "type": "int",
+          "wire_name": "age_8_30_count"
+        },
+        "age31To45Count": {
+          "type": "int",
+          "wire_name": "age_31_45_count"
+        },
+        "age46To60Count": {
+          "type": "int",
+          "wire_name": "age_46_60_count"
+        },
+        "ageOver60Count": {
+          "type": "int",
+          "wire_name": "age_over_60_count"
+        }
+      },
+      "consumers": [
+        "wal-local-failures"
+      ],
+      "correlation": null
+    },
+    {
       "id": "walReconcilePollSummary",
       "wire_name": "WAL Reconcile Poll Summary",
       "status": "active",
@@ -6568,6 +6647,11 @@
         "unknownOwner": {
           "type": "int",
           "wire_name": "unknown_owner"
+        },
+        "sqliteRows": {
+          "type": "int",
+          "wire_name": "sqlite_rows",
+          "optional": true
         }
       },
       "consumers": [
@@ -7278,6 +7362,30 @@
       "correlation": null
     },
     {
+      "id": "accountCheckErrorShown",
+      "wire_name": "Account Check Error Shown",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "reason": {
+          "type": "enum",
+          "wire_name": "reason",
+          "values": [
+            "network",
+            "session",
+            "server",
+            "other"
+          ]
+        }
+      },
+      "consumers": [
+        "account-check-error"
+      ],
+      "correlation": null
+    },
+    {
       "id": "batteryReadingHidden",
       "wire_name": "Battery Reading Hidden",
       "status": "active",
@@ -7892,6 +8000,71 @@
       },
       "consumers": [
         "agent-connect"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "onboardingAboutYouAnswered",
+      "wire_name": "Onboarding About You Answered",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "work": {
+          "type": "enum",
+          "wire_name": "work",
+          "values": [
+            "founder",
+            "sales",
+            "manager",
+            "engineer",
+            "student",
+            "other",
+            "unanswered"
+          ]
+        },
+        "meetings": {
+          "type": "bool",
+          "wire_name": "meetings"
+        },
+        "memory": {
+          "type": "bool",
+          "wire_name": "memory"
+        },
+        "tasks": {
+          "type": "bool",
+          "wire_name": "tasks"
+        },
+        "studying": {
+          "type": "bool",
+          "wire_name": "studying"
+        }
+      },
+      "consumers": [
+        "onboarding-activation-funnel"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "onboardingOrderShown",
+      "wire_name": "Onboarding Order Shown",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "order": {
+          "type": "enum",
+          "wire_name": "order",
+          "values": [
+            "connect_first",
+            "previous"
+          ]
+        }
+      },
+      "consumers": [
+        "onboarding-activation-funnel"
       ],
       "correlation": null
     },

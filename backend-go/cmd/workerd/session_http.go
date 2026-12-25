@@ -118,6 +118,8 @@ func (s sessionHTTP) mount(mux *http.ServeMux) {
 	mux.Handle("POST "+sessionAudioPath, s.auth(s.audio))
 	mux.Handle("POST "+sessionAudioSavedPath, s.auth(s.audioSaved))
 	mux.Handle("POST "+sessionAudioOwnedPath, s.auth(s.audioOwned))
+	mux.Handle("POST "+sessionPiecesPath, s.auth(s.pieces))
+	mux.Handle("POST "+sessionEvidencePath, s.auth(s.evidence))
 	mux.Handle("GET "+sessionUsagePath, s.auth(s.usage))
 	mux.Handle("POST "+sessionRepeatsPath, s.auth(s.repeats))
 	// An ordinary session-ready response does not prove Record admission is enabled.

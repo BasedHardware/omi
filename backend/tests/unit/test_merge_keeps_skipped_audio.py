@@ -17,18 +17,20 @@ import pytest
 
 from models.audio_file import AudioFile
 from tests.unit.test_audio_custody_frames import frame
-from tests.unit.test_audio_durable_outbox import remote  # noqa: F401 (fixture)
+from tests.unit.test_audio_durable_outbox import host, remote  # noqa: F401 (fixture)
+from tests.unit.test_raw_live_gapped_packs import native_opus  # noqa: F401
 from utils.conversations import merge_conversations as merge
 from utils.conversations.merge_skipped_audio import SkippedAudioNotCovered, require_skipped_audio_covered
 from utils.other import audio_outbox, storage
 from utils.other.audio_framed_projection import upload_projection
+from utils.other.live_audio_archive import LiveAudioArchive
 
 UID, RATE, START = 'owner', 16000, 1000.0
 PCM = struct.pack('<h', 7) * RATE  # one second
 
 
 @pytest.fixture
-def world(remote, monkeypatch):  # noqa: F811
+def world(remote, monkeypatch, no_regional_merge_routes):  # noqa: F811
     monkeypatch.delenv('BUCKET_AUDIO_DERIVED', raising=False)
     monkeypatch.setattr(storage, 'uses_real_gcs_bucket', lambda bucket: False)
     monkeypatch.setattr(merge, '_get_storage_client', lambda: storage._get_storage_client())
@@ -126,13 +128,13 @@ def run_merge(world, caplog):
     return done, lines
 
 
-def assert_stopped(world, result, reason):
+def assert_stopped(world, result, reason, *, objects=1):
     done, (line,) = result
     assert done is False
     world.delete_source.assert_not_called()
     world.release.assert_called_once_with('job', owner_epoch=1)
     assert not world.list_blobs(f'chunks/{UID}/merged/'), 'stopped before copying anything'
-    assert 'outcome=stopped attempt=1 objects=1' in line and line.endswith(f'reasons={reason}')
+    assert f'outcome=stopped attempt=1 objects={objects} ' in line and line.endswith(f'reasons={reason}')
     assert UID not in line and 'raw-live' not in line
 
 
@@ -230,20 +232,106 @@ def test_a_chunk_whose_recorded_start_is_not_finite_counts_as_unmeasured(world, 
         assert_stopped(world, run_merge(world, caplog), 'unmeasured_chunk')
 
 
-@pytest.mark.parametrize('framed', [True, False])
-@pytest.mark.parametrize('held', [True, False])
-def test_a_readable_pack_with_a_gap_stops_beside_an_unmeasured_chunk(world, caplog, framed, held):
-    """Its digest spans both sides of the gap, so it can't prove one side even when the chunk has both."""
-    parts = [tone(1), tone(2)]
-    frames = [frame(parts[0], START), frame(parts[1], START + 5, 1, len(parts[0]), gap=True)]
+def tone(value, seconds=1.0):
+    return struct.pack('<h', value) * round(RATE * seconds)
+
+
+def gapped_capture(bucket, parts, *, framed=True, start=START):
+    frames = []
+    offset = 0
+    for i, part in enumerate(parts):
+        frames.append(frame(part, start + 5 * i, i, offset, gap=i > 0))
+        offset += len(part)
     receipt = audio_outbox.commit_pcm_window(
-        UID, b''.join(parts), 'a', START, RATE, 'root', 0, frames, data_protection_level='standard', framed=framed
+        UID,
+        b''.join(parts),
+        'a',
+        start,
+        RATE,
+        f'root-{start}',
+        0,
+        frames,
+        data_protection_level='standard',
+        framed=framed,
     )
+    media = bucket.blob(receipt.path)
     if not framed:
-        set_metadata(world.blob(receipt.path), gap_count='1')
-    chunk = store_chunk(world, START, 2, measured=False)
-    if held:
-        chunk.data = b''.join(parts)
+        set_metadata(media, gap_count=str(len(parts) - 1))
+    return media
+
+
+@pytest.mark.parametrize('framed', [True, False])
+@pytest.mark.parametrize('level', ['standard', 'enhanced'])
+def test_gapped_runs_can_cross_several_chunks_on_a_different_clock(world, caplog, framed, level):
+    first, second = tone(1), tone(2)
+    media = gapped_capture(world, [first, second], framed=framed)
+    media.download_as_bytes = MagicMock(wraps=media.download_as_bytes)
+    pieces = [tone(7) + first[:40], first[40:100], first[100:] + tone(8) + second[:100], second[100:]]
+    for i, piece in enumerate(pieces):
+        storage.upload_audio_chunks_batch(
+            [{'data': piece, 'timestamp': START + 0.6 + i}], UID, 'a', level, sample_rate=RATE
+        )
+    # The ordinary playback inventory still returns the second run.
+    assert any(c['path'] == media.name for c in storage.list_audio_chunks(UID, 'a'))
+    done, (line,) = run_merge(world, caplog)
+    assert done and 'outcome=covered' in line
+    assert len(world.list_blobs(f'chunks/{UID}/merged/')) == len(pieces)
+    media.download_as_bytes.assert_called_once()
+    assert media.download_as_bytes.call_args.kwargs['if_generation_match'] == media.generation
+
+
+@pytest.mark.parametrize(
+    'parts, projected',
+    [
+        ([tone(1), tone(2)], tone(2) + tone(1)),
+        ([tone(1), tone(1)], tone(1)),
+        ([tone(1), tone(1)], tone(1, 1.5)),
+        ([tone(1), tone(2)], tone(1) + tone(2)[:-2]),
+        ([tone(1), tone(2)], b'x' + tone(1) + tone(2) + b'x'),
+    ],
+)
+def test_capture_requires_distinct_ordered_sample_aligned_matches_in_its_own_source(world, caplog, parts, projected):
+    gapped_capture(world, parts)
+    store_chunk(world, START, 0, measured=False).data = projected
+    store_chunk(world, START + 50, 0, cid='b', measured=False).data = b''.join(parts)
+    assert_stopped(world, run_merge(world, caplog), 'unmeasured_chunk', objects=2)
+
+
+def test_capture_match_cannot_bridge_an_unreadable_chunk(world, caplog):
+    store_pack(world)
+    store_chunk(world, START, 0, measured=False).data = PCM[:100]
+    store_chunk(world, START + 1, 0, measured=False).data = b''
+    store_chunk(world, START + 2, 0, measured=False).data = PCM[100:]
+    assert_stopped(world, run_merge(world, caplog), 'unmeasured_chunk')
+
+
+def test_capture_proof_respects_archive_read_switch(world, caplog, monkeypatch):
+    store_pack(world)
+    monkeypatch.setenv('AUDIO_ARCHIVE_READ_ENABLED', 'false')
+    store_chunk(world, START, 0, measured=False).data = PCM
+    assert_stopped(world, run_merge(world, caplog), 'unmeasured_chunk')
+
+
+def test_one_match_cannot_cover_identical_runs_in_two_packs(world, caplog):
+    for start in (START, START + 20):
+        gapped_capture(world, [tone(1), tone(2)], start=start)
+    store_chunk(world, START, 0, measured=False).data = tone(1) + tone(2)
+    store_chunk(world, START + 20, 0, measured=False).data = tone(3) + tone(4)
+    assert_stopped(world, run_merge(world, caplog), 'unmeasured_chunk', objects=4)
+
+
+def test_short_capture_bounds_cannot_hide_a_final_sample(world, caplog):
+    media, _ = store_pack(world, framed=False)
+    set_metadata(media, capture_end=repr(START + 1 - 1 / RATE))
+    store_chunk(world, START, 0, measured=False).data = PCM[:-2]
+    assert_stopped(world, run_merge(world, caplog), 'unmeasured_chunk')
+
+
+def test_same_bytes_at_a_different_sample_rate_do_not_cover(world, caplog):
+    store_pack(world)
+    chunk = store_chunk(world, START, 0, measured=False)
+    chunk.data = PCM
+    set_metadata(chunk, record_sample_rate='8000')
     assert_stopped(world, run_merge(world, caplog), 'unmeasured_chunk')
 
 
@@ -363,10 +451,6 @@ def store_old_pusher_windows(bucket, windows, projected, *, level='standard'):
         )
 
 
-def tone(value, seconds=1.0):
-    return struct.pack('<h', value) * round(RATE * seconds)
-
-
 @pytest.mark.parametrize('level', ['standard', 'enhanced'])
 @pytest.mark.parametrize('windows', [[tone(1)], [tone(1), tone(2, 0.5), tone(3)]])
 def test_a_projection_with_the_same_audio_covers_its_estimated_clock_packs(world, caplog, windows, level):
@@ -473,3 +557,107 @@ def test_a_three_hour_recording_is_checked_one_chunk_at_a_time(same):
         tracemalloc.stop()
     assert reads == [chunk['first'] for chunk in chunks], 'each chunk is read once'
     assert peak < 4 * per_chunk * minute
+
+
+async def store_phone_hour(cid, start, shift, mismatch):
+    """Listen archives gapped minutes. Pusher joins pairs of 45 s arrival windows into 90 s chunks."""
+    phone = host()
+    phone.request.source = 'phone'
+    archive = LiveAudioArchive(phone)
+
+    def samples(at, seconds):
+        return b''.join(tone(i + 1) for i in range(at, at + seconds))
+
+    for at in range(0, 3600, 60):
+        timestamp = start + at + (at // 60) * 0.125
+        await archive.append(samples(at, 20), cid, timestamp, RATE * 20)
+        tail = samples(at + 20, 40)
+        if mismatch and at == 3540:
+            tail = tail[:-2] + b'\x00\x00'
+        await archive.append(tail, cid, timestamp + 20.125, RATE * 40)
+        # The synthetic clock skips the minute in which Listen would commit this pack.
+        await archive.ensure_durable()
+    await archive.close()
+    assert len(phone.events) == 60
+
+    batch = []
+    for index, at in enumerate(range(0, 3600, 45)):
+        pcm = samples(at, 45)
+        arrival = start + shift + at + index * 0.02
+        audio_outbox.commit_pcm_window(
+            UID,
+            pcm,
+            cid,
+            arrival,
+            RATE,
+            'pusher',
+            index,
+            [frame(pcm, arrival, index)],
+            data_protection_level='standard',
+            clock_source='arrival_estimate',
+        )
+        batch.append({'data': pcm, 'timestamp': arrival})
+        if len(batch) == 2:
+            storage.upload_audio_chunks_batch(batch, UID, cid, 'standard', sample_rate=RATE)
+            batch = []
+
+
+@pytest.mark.parametrize('mismatch', [False, True])
+async def test_two_hour_long_phone_recordings_merge_only_with_exact_copies(world, caplog, monkeypatch, mismatch):
+    monkeypatch.setenv('AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED', 'false')
+    monkeypatch.setenv('AUDIO_CUSTODY_FRAMED_PERCENT', '100')
+    await store_phone_hour('a', 3600, 53, False)
+    await store_phone_hour('b', 10800, -30, mismatch)
+    originals = world.list_blobs(f'chunks/{UID}/')
+    assert len(originals) == 80
+    result = run_merge(world, caplog)
+    if mismatch:
+        assert_stopped(world, result, 'arrival_clock,unmeasured_chunk', objects=400)
+        assert world.list_blobs(f'chunks/{UID}/') == originals
+        assert len(world.list_blobs(f'raw-live/{UID}/')) == 280
+    else:
+        done, (line,) = result
+        assert done and 'outcome=covered attempt=1 objects=400' in line
+        assert world.delete_source.call_count == 2
+        merged = world.list_blobs(f'chunks/{UID}/merged/')
+        assert len(merged) == len(originals)
+        for original in originals:
+            assert world.blob(f"chunks/{UID}/merged/{original.name.split('/')[-1]}").data == original.data
+
+
+@pytest.mark.parametrize('projection', ['streaming', 'changed', 'fresh'])
+async def test_live_opus_requires_streaming_samples_across_chunks(
+    world, caplog, monkeypatch, native_opus, projection  # noqa: F811
+):
+    monkeypatch.setenv('AUDIO_CUSTODY_FRAMED_PERCENT', '100')
+    phone = host()
+    phone.request.codec = 'opus'
+    archive = LiveAudioArchive(phone)
+    encoder = native_opus.Encoder(RATE, 1, native_opus.APPLICATION_VOIP)
+    decoder = native_opus.Decoder(RATE, 1)
+    fresh = native_opus.Decoder(RATE, 1)
+    # The socket decoder already has history when a new archive pack starts.
+    packets = [encoder.encode(struct.pack('<h', value) * 320, 320) for value in (12000, -6000, 3000)]
+    decoder.decode(packets[0], 1920)
+    streamed = replay = b''
+    for i, packet in enumerate(packets[1:]):
+        decoded = decoder.decode(packet, 1920)
+        streamed += decoded
+        replay += fresh.decode(packet, 1920)
+        await archive.append(packet, 'a', START + i * 0.2, 320, decoded=decoded)
+    await archive.close()
+    assert len(phone.events) == 1
+    assert streamed != replay
+    pcm = replay if projection == 'fresh' else streamed
+    if projection == 'changed':
+        pcm = pcm[:-1] + bytes([pcm[-1] ^ 1])
+    for i, piece in enumerate((pcm[:800], pcm[800:])):
+        storage.upload_audio_chunks_batch(
+            [{'data': piece, 'timestamp': START + 0.01 + i}], UID, 'a', 'standard', sample_rate=RATE
+        )
+    result = run_merge(world, caplog)
+    if projection == 'streaming':
+        assert result[0] and world.delete_source.call_count == 2
+        assert len(world.list_blobs(f'chunks/{UID}/merged/')) == 2
+    else:
+        assert_stopped(world, result, 'unmeasured_chunk', objects=2)

@@ -480,7 +480,7 @@ def _run_daily_summary_generation(monkeypatch: pytest.MonkeyPatch, capture: Help
 def _run_recap_window_read(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
     from utils.other import recap_window
 
-    trial(capture, recap_window._read_all, 'u1', FROZEN_NOW, FROZEN_LATER)
+    trial(capture, recap_window.read_started_between, 'u1', FROZEN_NOW, FROZEN_LATER)
 
 
 def _run_open_loops_daily_pass(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
@@ -660,7 +660,7 @@ WITNESSES: dict[str, CallerWitness] = {
             _run_main_count,
         ),
         CallerWitness(
-            'routers/conversations.py:_browse_speaker_conversations:database.conversation_scan.speaker_browse_scan',
+            'routers/conversations.py:_browse_speaker_conversations.verified_rows:database.conversation_scan.speaker_browse_scan',
             'database.conversation_scan.speaker_browse_scan',
             'database.conversation_scan.speaker_browse_scan',
             ('speaker-search-fallback-recipe',),
@@ -797,10 +797,10 @@ WITNESSES: dict[str, CallerWitness] = {
             _run_daily_summary_generation,
         ),
         CallerWitness(
-            'utils/other/recap_window.py:_read_all:database.conversations.get_conversations',
+            'utils/other/recap_window.py:read_started_between:database.conversations.get_conversations',
             'database.conversations.get_conversations',
             'database.conversations.get_conversations',
-            ('daily-summary-generation',),
+            ('daily-recap-inputs',),
             1,
             _run_recap_window_read,
         ),
