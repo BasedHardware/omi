@@ -174,7 +174,7 @@ def notion_crm(request: Request, conversation: Conversation, uid: str):
         raise HTTPException(status_code=422, detail='Notion refused the request')
     if outcome == SAVED:
         _saves_work(uid)
-    elif count_notion_refusal(uid, conversation_id) >= NOTION_REFUSALS_BEFORE_STOP:
+    elif (count_notion_refusal(uid, conversation_id) or 0) >= NOTION_REFUSALS_BEFORE_STOP:  # None: Redis is down
         print('notion_crm outcome: stopped')
         _saves_stopped(uid)
     # One person's lost database answers 200: any other status counts against the app for
@@ -196,35 +196,58 @@ def _saves_stopped(uid: str) -> None:
 
 def save_delivery(uid: str, delivery_key: str | None, notion_api_key: str, database_id: str, conversation) -> str:
     """Save a conversation once, even when Omi delivers it again after an answer that got lost."""
-    started = get_notion_delivery(uid, delivery_key) if delivery_key else None
-    if started == SAVED:
+    if delivery_key and is_notion_delivery_saved(uid, delivery_key):
         return SAVED
+    started = notion_delivery_started(uid, delivery_key) if delivery_key else None
     if started:
-        found = _find_page(notion_api_key, database_id, conversation, started)
+        found = _find_page(uid, notion_api_key, database_id, conversation, started)
         if found is None:
             return TRY_AGAIN
         if found:
-            set_notion_delivery(uid, delivery_key, SAVED)
+            mark_notion_delivery(uid, delivery_key, 'saved')
             return SAVED
     elif delivery_key:
-        set_notion_delivery(uid, delivery_key, datetime.now(timezone.utc).isoformat())
-    outcome = create_notion_row(notion_api_key, database_id, conversation)
-    if delivery_key and outcome != TRY_AGAIN:
-        set_notion_delivery(uid, delivery_key, SAVED if outcome == SAVED else None)
+        mark_notion_delivery(uid, delivery_key, 'started')
+    outcome = create_notion_row(notion_api_key, database_id, conversation, uid=uid)
+    if delivery_key and outcome == SAVED:
+        mark_notion_delivery(uid, delivery_key, 'saved')
+    elif delivery_key and outcome != TRY_AGAIN:
+        forget_notion_delivery(uid, delivery_key)
     return outcome
 
 
-def _find_page(notion_api_key: str, database_id: str, conversation, started: str) -> bool | None:
-    """Whether an earlier attempt that got no clear answer did save the page. None when Notion cannot say."""
+def _page_values(properties: dict) -> list:
+    """What a page shows, the same for properties we send and properties Notion returns."""
+
+    def text(objects: list) -> str:
+        return "".join(item["text"]["content"] for item in objects)
+
+    return [
+        text(properties["Title"]["title"]),
+        text(properties["Overview"]["rich_text"]),
+        properties["Category"]["select"]["name"],
+        properties["Speakers"]["number"],
+        properties["Duration (seconds)"]["number"],
+    ]
+
+
+def _find_page(uid: str, notion_api_key: str, database_id: str, conversation, started: datetime) -> bool | None:
+    """Whether an earlier attempt that got no clear answer did save the page. None when Notion cannot say.
+
+    A page counts only when every value in it is the one this conversation would write, whole summary
+    included, and no other conversation has claimed the page. In doubt the answer is no: a second page
+    is better than a lost conversation.
+    """
     properties = _build_notion_conversation_properties(conversation)[0]
+    properties["Overview"]["rich_text"] = properties["Overview"]["rich_text"][:TEXT_OBJECTS_PER_PROPERTY]
     title = properties["Title"]["title"][0]["text"]["content"]
     # Notion rounds created_time down to the minute.
-    since = datetime.fromisoformat(started) - timedelta(minutes=2)
+    since = started - timedelta(minutes=2)
     try:
         resp = requests.post(
             f'https://api.notion.com/v1/databases/{database_id}/query',
             json={
-                "page_size": 1,
+                "page_size": 100,
                 "filter": {
                     "and": [
                         {"timestamp": "created_time", "created_time": {"on_or_after": since.isoformat()}},
@@ -244,7 +267,14 @@ def _find_page(notion_api_key: str, database_id: str, conversation, started: str
     if resp.status_code != 200:
         # A refusal the save itself will meet again is left for the save to report.
         return None if _outcome(resp.status_code) == TRY_AGAIN else False
-    return bool(_safe_json(resp).get("results"))
+    for page in _safe_json(resp).get("results") or []:
+        try:
+            same = _page_values(page["properties"]) == _page_values(properties)
+        except (KeyError, TypeError):
+            continue
+        if same and claim_notion_page(uid, page["id"]):
+            return True
+    return False
 
 
 def _outcome(status_code: int) -> str:
@@ -386,8 +416,9 @@ def create_notion_row(
     database_id: str,
     conversation: Conversation,
     timeout: float = DEFAULT_TIMEOUT,
+    uid: str = "",
 ) -> str:
-    """Add the conversation to the database and say how it ended."""
+    """Add the conversation to the database, claim the page for it, and say how it ended."""
     try:
         validate_database(database_id, notion_api_key)
     except DatabaseUnusable as problem:
@@ -413,7 +444,11 @@ def create_notion_row(
             del data["icon"]
             resp = _post_page(data, notion_api_key, timeout)
         # TODO: after, write inside the page the transcript and everything else.
-        return _outcome(resp.status_code)
+        outcome = _outcome(resp.status_code)
+        page_id = _safe_json(resp).get("id") if outcome == SAVED else None
+        if uid and page_id:
+            claim_notion_page(uid, page_id)
+        return outcome
     except requests.RequestException:
         return TRY_AGAIN
 

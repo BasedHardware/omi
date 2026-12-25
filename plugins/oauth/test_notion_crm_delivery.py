@@ -46,7 +46,11 @@ class FakeNotion:
             return self.answer("search", {"results": [self.schema]})
         if url.endswith("/query"):
             return self.answer("query", lambda: {"results": self.matching(json["filter"]["and"])})
-        return self.answer("page", lambda: self.pages.append(json) or {})
+        return self.answer("page", lambda: self.save(json))
+
+    def save(self, page):
+        self.pages.append({**page, "id": f"page-{len(self.pages)}"})
+        return self.pages[-1]
 
     def matching(self, conditions):
         title, duration = conditions[1]["title"]["starts_with"], conditions[2]["number"]["equals"]
@@ -123,7 +127,7 @@ class DeliveryTestCase(unittest.TestCase):
             return "Connected"
         return "Needs attention" if stored.get("reauth_required") else "Not connected"
 
-    def deliver(self, conversation="c1", title="Weekly sync"):
+    def deliver(self, conversation="c1", title="Weekly sync", overview="Sample"):
         started = datetime(2026, 1, 1, tzinfo=timezone.utc)
         return self.http.post(
             "/notion-crm",
@@ -134,7 +138,7 @@ class DeliveryTestCase(unittest.TestCase):
                 "created_at": started.isoformat(),
                 "started_at": started.isoformat(),
                 "finished_at": (started + timedelta(minutes=5)).isoformat(),
-                "structured": {"title": title, "overview": "Sample", "category": "work"},
+                "structured": {"title": title, "overview": overview, "category": "work"},
             },
         )
 
@@ -196,8 +200,49 @@ class SavedOnceTests(DeliveryTestCase):
 
     def test_a_redis_outage_still_saves(self):
         broken = mock.Mock(side_effect=db.redis.exceptions.ConnectionError())
-        with mock.patch.object(self.redis, "setex", broken):
+        with mock.patch.object(self.redis, "execute_command", broken), mock.patch.object(
+            self.redis, "pipeline", broken
+        ), mock.patch.object(conversation_created, "get_notion_crm_api_key", return_value="key-1"), mock.patch.object(
+            conversation_created, "get_notion_database_id", return_value="db-1"
+        ):
             self.assertEqual(self.deliver().status_code, 200)
+            self.notion.fail = {"database": [404]}
+            self.assertEqual(self.deliver("c2").status_code, 200)
+        self.assertEqual(len(self.notion.pages), 1)
+
+    def lose_answer(self, conversation, saved, **words):
+        self.notion.fail = {"page": ["lost answer" if saved else 503]}
+        self.assertEqual(self.deliver(conversation, **words).status_code, 503)
+
+    def titles_and_summaries(self):
+        return [
+            (page["properties"]["Title"]["title"][0]["text"]["content"], page["properties"]["Overview"]["rich_text"][0]["text"]["content"])
+            for page in self.notion.pages
+        ]
+
+    def test_another_conversation_with_the_same_title_and_length_is_not_mistaken_for_this_one(self):
+        self.lose_answer("c1", saved=False, title="Standup", overview="Monday")
+        self.deliver("c2", title="Standup", overview="Tuesday")
+        self.assertEqual(self.deliver("c1", title="Standup", overview="Monday").status_code, 200)
+        self.assertEqual(self.titles_and_summaries(), [("Standup", "Tuesday"), ("Standup", "Monday")])
+
+    def test_two_conversations_that_read_the_same_are_two_pages(self):
+        for first_saved, second in ((False, "answered"), (False, "lost"), (True, "lost")):
+            with self.subTest(first_saved=first_saved, second=second):
+                self.redis.zremrangebyrank(f"notion_crm_deliveries:{UID}", 0, -1)
+                self.notion.pages.clear()
+                self.lose_answer("c1", saved=first_saved)
+                if second == "lost":
+                    self.lose_answer("c2", saved=True)
+                    self.notion.fail = {}
+                for conversation in ("c2", "c1", "c1", "c2"):
+                    self.assertEqual(self.deliver(conversation).status_code, 200)
+                self.assertEqual(len(self.notion.pages), 2)
+
+    def test_a_long_summary_is_recognised_again(self):
+        words = "word " * 60_000
+        self.lose_answer("c1", saved=True, overview=words)
+        self.assertEqual(self.deliver("c1", overview=words).status_code, 200)
         self.assertEqual(len(self.notion.pages), 1)
 
 
@@ -299,7 +344,14 @@ class ZapierHookRecordTests(DeliveryTestCase):
         self.assertTrue(db.is_zapier_hook_delivered(UID, "key-1", "https://hooks.zapier.com/a"))
         self.assertFalse(db.is_zapier_hook_delivered(UID, "key-1", "https://hooks.zapier.com/b"))
         self.assertFalse(db.is_zapier_hook_delivered(UID, "key-2", "https://hooks.zapier.com/a"))
-        self.assertNotIn(b"hooks.zapier.com", b"".join(self.redis.smembers(f"zapier_delivered:{UID}:key-1")))
+        self.assertNotIn(b"hooks.zapier.com", b"".join(self.redis.zrange(f"zapier_delivered:{UID}", 0, -1)))
+
+    def test_what_is_remembered_about_deliveries_ends_after_seven_days(self):
+        record = f"zapier_delivered:{UID}"
+        self.redis.zadd(record, {"old": 1})
+        db.mark_zapier_hook_delivered(UID, "key-1", "https://hooks.zapier.com/a")
+        self.assertEqual(self.redis.zcard(record), 1)
+        self.assertGreater(self.redis.ttl(record), 0)
 
 
 if __name__ == "__main__":

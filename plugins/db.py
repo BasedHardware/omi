@@ -574,22 +574,46 @@ def consume_notion_state_token(state: str) -> Optional[str]:
     return val.decode('utf-8') if val else None
 
 
-NOTION_DELIVERY_TTL = 7 * 24 * 60 * 60
+DELIVERY_RECORD_TTL = 7 * 24 * 60 * 60
+
+
+def _record(key: str, member: str) -> bool:
+    """Add to a person's record of the last seven days: one key, so an account wipe can name it. True if new."""
+    now = datetime.now(timezone.utc).timestamp()
+    with r.pipeline() as pipe:
+        pipe.zremrangebyscore(key, '-inf', now - DELIVERY_RECORD_TTL)
+        pipe.zadd(key, {member: now}, nx=True)
+        pipe.expire(key, DELIVERY_RECORD_TTL)
+        return pipe.execute()[1] == 1
 
 
 @try_catch_decorator
-def get_notion_delivery(uid: str, delivery_key: str) -> Optional[str]:
-    """What is known about saving this delivery: None, 'saved', or the time a save was started."""
-    return _text(r.get(f'notion_crm_delivery:{uid}:{delivery_key}'))
+def notion_delivery_started(uid: str, delivery_key: str) -> Optional[datetime]:
+    """When a save of this delivery was first tried, if it was."""
+    started = r.zscore(f'notion_crm_deliveries:{uid}', f'started:{delivery_key}')
+    return None if started is None else datetime.fromtimestamp(started, timezone.utc)
 
 
 @try_catch_decorator
-def set_notion_delivery(uid: str, delivery_key: str, value: Optional[str]) -> None:
-    key = f'notion_crm_delivery:{uid}:{delivery_key}'
-    if value is None:
-        r.delete(key)
-    else:
-        r.setex(key, NOTION_DELIVERY_TTL, value)
+def is_notion_delivery_saved(uid: str, delivery_key: str) -> bool:
+    return r.zscore(f'notion_crm_deliveries:{uid}', f'saved:{delivery_key}') is not None
+
+
+@try_catch_decorator
+def mark_notion_delivery(uid: str, delivery_key: str, state: str) -> None:
+    """`state` is 'started' or 'saved'."""
+    _record(f'notion_crm_deliveries:{uid}', f'{state}:{delivery_key}')
+
+
+@try_catch_decorator
+def forget_notion_delivery(uid: str, delivery_key: str) -> None:
+    r.zrem(f'notion_crm_deliveries:{uid}', f'started:{delivery_key}')
+
+
+@try_catch_decorator
+def claim_notion_page(uid: str, page_id: str) -> bool:
+    """Record that this page holds one conversation. False when it already holds another."""
+    return _record(f'notion_crm_deliveries:{uid}', f'page:{page_id}')
 
 
 # Different conversations refused in a row. One or two can be a short mistake (a page moved and
@@ -730,21 +754,15 @@ def remove_zapier_subscribes(uid: str, target_url: str):
     _write_state(uid, mutate, legacy)
 
 
-def _zapier_delivery(uid: str, delivery_key: str) -> str:
-    return f'zapier_delivered:{uid}:{delivery_key}'
-
-
 @try_catch_decorator
 def is_zapier_hook_delivered(uid: str, delivery_key: str, target_url: str) -> bool:
-    return bool(r.sismember(_zapier_delivery(uid, delivery_key), _field_digest(target_url)))
+    return r.zscore(f'zapier_delivered:{uid}', f'{delivery_key}:{_field_digest(target_url)}') is not None
 
 
 @try_catch_decorator
 def mark_zapier_hook_delivered(uid: str, delivery_key: str, target_url: str) -> None:
     """Hook URLs are secrets, so only their digest is kept."""
-    key = _zapier_delivery(uid, delivery_key)
-    r.sadd(key, _field_digest(target_url))
-    r.expire(key, 7 * 24 * 60 * 60)
+    _record(f'zapier_delivered:{uid}', f'{delivery_key}:{_field_digest(target_url)}')
 
 
 # **********************************************************
