@@ -144,7 +144,8 @@ def test_a_normal_delete_leaves_no_part_when_it_is_retried(plane, monkeypatch): 
     assert not ref.get().exists and parts_of(ref) == []
 
 
-def test_merge_cleanup_finishes_for_a_source_that_lost_its_parts(plane, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize('card', [False, True])
+def test_merge_cleanup_finishes_for_a_source_that_lost_its_parts(plane, monkeypatch, card):  # noqa: F811
     from utils import notification_dispatch
     from utils.conversations import merge_conversations, merge_conversations_job
 
@@ -155,6 +156,11 @@ def test_merge_cleanup_finishes_for_a_source_that_lost_its_parts(plane, monkeypa
     monkeypatch.setattr(notification_dispatch, 'dispatch_merge_completed', announced)
     store(plane, 'target', long=False)
     ref, _ = merge_source(plane, long=True)
+    recording = ref.parent.document('recording')
+    if card:  # Its recording passes to the merged conversation before the card goes.
+        claim = {'conversation_id': 'source', 'start': 0, 'end': 60}
+        recording.set({'recording': True, 'claims': [claim]})
+        ref.update({'v3_derived': True, 'v3_recording_ids': ['recording']})
     lose_parts(ref)
 
     assert merge_conversations_job.resume_source_cleanup(
@@ -163,6 +169,8 @@ def test_merge_cleanup_finishes_for_a_source_that_lost_its_parts(plane, monkeypa
 
     assert not ref.get().exists and parts_of(ref) == []
     announced.assert_called_once_with(plane.uid, 'target', ['source'])
+    if card:
+        assert [claim['conversation_id'] for claim in recording.get().get('claims')] == ['target']
 
 
 def test_one_unreadable_card_costs_lists_and_summaries_only_itself(plane):  # noqa: F811
