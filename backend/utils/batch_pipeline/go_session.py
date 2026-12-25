@@ -276,6 +276,8 @@ AUDIO_SAVED_PATH = '/internal/batch/session-audio-saved'
 AUDIO_OWNED_PATH = '/internal/batch/session-audio-owned'
 AUDIO_PIECES_PER_CALL = 5000
 PIECES_PATH = '/internal/batch/session-pieces'
+EVIDENCE_PATH = '/internal/batch/session-evidence'
+MAX_EVIDENCE_BYTES = 64 << 20  # workerd stops adding results at 4 MiB, but always sends the first one.
 PAID_RELEASE_PATH = '/internal/batch/session-paid-release'
 COVER_DUE_PATH = '/internal/batch/session-cover-due'
 USAGE_PATH = '/internal/batch/session-usage'
@@ -295,6 +297,7 @@ def _call(
     grant=None,
     capture=None,
     replay=False,
+    limit=65536,
 ):
     origin, audience = workerd_endpoint()
     secret = session_edge_key().encode()
@@ -367,7 +370,7 @@ def _call(
                     detail = response.headers.get('X-Omi-Session-Rejection-Detail')
                 raise ValueError
             reason = 'receipt'
-            reply = json.loads(read_workerd_receipt(response, 65536))
+            reply = json.loads(read_workerd_receipt(response, limit))
             if not isinstance(reply, dict):
                 raise ValueError
             return reply
@@ -556,6 +559,22 @@ def pieces(uid, conversation_id, source, device, start, end):
     reply = _call('POST', PIECES_PATH, uid, _json_bytes({**body, 'start': start, 'end': end}), timeout=15)
     found = reply.get('pieces') if reply is not None and reply.get('version') == 1 else None
     return found if isinstance(found, list) else None
+
+
+def unit_evidence(uid, keys, *, results=False, timeout):
+    """The owner's published pieces among ``keys``, with their words when ``results``.
+
+    None when workerd is too old to say; an erased owner has none.
+    """
+    body = {'keys': keys, 'results': True} if results else {'keys': keys}
+    reply = _call(
+        'POST', EVIDENCE_PATH, uid, _json_bytes(body), timeout=timeout, token_timeout=2, limit=MAX_EVIDENCE_BYTES
+    )
+    if reply is None:
+        return None
+    if reply.get('version') != 1 or not (reply.get('gone') is True or isinstance(reply.get('pieces'), list)):
+        raise GoAdmissionUnavailable('session evidence unavailable')
+    return reply.get('pieces') or []
 
 
 def settle_audio(uid, session, states, *, finished):
