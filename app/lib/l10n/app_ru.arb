@@ -1732,6 +1732,7 @@
     "noChatAppsEnabled": "Чат-приложения не включены.\nНажмите \"Включить приложения\", чтобы добавить.",
     "disable": "Отключить",
     "photoLibrary": "Фотогалерея",
+    "chooseAList": "Choose a list",
     "chooseFile": "Выбрать файл",
     "connectAiAssistantsToYourData": "Подключите ИИ-ассистентов к вашим данным",
     "oAuth": "OAuth",

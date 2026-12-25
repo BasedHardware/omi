@@ -5583,6 +5583,9 @@ class AppLocalizationsTh extends AppLocalizations {
   String get photoLibrary => 'คลังภาพ';
 
   @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'เลือกไฟล์';
 
   @override

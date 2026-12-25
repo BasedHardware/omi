@@ -1732,6 +1732,7 @@
     "noChatAppsEnabled": "활성화된 채팅 앱이 없습니다.\n\"앱 활성화\"를 탭하여 추가하세요.",
     "disable": "비활성화",
     "photoLibrary": "사진 라이브러리",
+    "chooseAList": "Choose a list",
     "chooseFile": "파일 선택",
     "connectAiAssistantsToYourData": "AI 어시스턴트를 데이터에 연결하기",
     "oAuth": "OAuth",

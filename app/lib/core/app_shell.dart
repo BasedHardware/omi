@@ -15,6 +15,7 @@ import 'package:omi/pages/action_items/widgets/accept_shared_tasks_sheet.dart';
 import 'package:omi/pages/apps/app_detail/app_detail.dart';
 import 'package:omi/pages/settings/asana_settings_page.dart';
 import 'package:omi/pages/settings/clickup_settings_page.dart';
+import 'package:omi/pages/settings/task_integrations_page.dart';
 import 'package:omi/pages/settings/usage_page.dart';
 import 'package:omi/pages/home/home_deep_links.dart';
 import 'package:omi/pages/home/home_navigation.dart';
@@ -339,13 +340,13 @@ class _AppShellState extends State<AppShell> {
       PlatformManager.instance.analytics.taskIntegrationEnabled(appName: 'asana', success: true);
       Logger.debug('✓ Asana authentication completed successfully');
       Logger.debug('✓ Task integration enabled: Asana - authentication complete');
-      AppSnackbar.showSnackbar(context.l10n.successfullyConnectedAsana);
-
-      // Notify task integration provider to refresh UI from Firebase
-      context.read<TaskIntegrationProvider>().refresh();
-
-      // Auto-open settings page for configuration
-      if (requiresSetup && mounted) {
+      // Signed in, but not connected until there is a place to send tasks.
+      final provider = context.read<TaskIntegrationProvider>();
+      await provider.refresh();
+      if (!mounted) return;
+      if (provider.isAppConnected(TaskIntegrationApp.asana)) {
+        AppSnackbar.showSnackbar(context.l10n.successfullyConnectedAsana);
+      } else if (requiresSetup) {
         routeToPage(context, const AsanaSettingsPage());
       }
     } else {
@@ -386,13 +387,13 @@ class _AppShellState extends State<AppShell> {
       PlatformManager.instance.analytics.taskIntegrationEnabled(appName: 'clickup', success: true);
       Logger.debug('✓ ClickUp authentication completed successfully');
       Logger.debug('✓ Task integration enabled: ClickUp - authentication complete');
-      AppSnackbar.showSnackbar(context.l10n.successfullyConnectedClickUp);
-
-      // Notify task integration provider to refresh UI from Firebase
-      context.read<TaskIntegrationProvider>().refresh();
-
-      // Auto-open settings page for configuration
-      if (requiresSetup && mounted) {
+      // Signed in, but not connected until there is a place to send tasks.
+      final provider = context.read<TaskIntegrationProvider>();
+      await provider.refresh();
+      if (!mounted) return;
+      if (provider.isAppConnected(TaskIntegrationApp.clickup)) {
+        AppSnackbar.showSnackbar(context.l10n.successfullyConnectedClickUp);
+      } else if (requiresSetup) {
         routeToPage(context, const ClickUpSettingsPage());
       }
     } else {
@@ -411,7 +412,7 @@ class _AppShellState extends State<AppShell> {
 
       // IntegrationProvider.loadFromBackend() fetches all connection statuses
       // and syncs SharedPreferences for backward compatibility
-      await integrationProvider.loadFromBackend();
+      await integrationProvider.loadFromBackend(forceRefresh: true);
 
       if (!mounted) return;
       Logger.debug('✓ Google authentication completed successfully');

@@ -5631,6 +5631,9 @@ class AppLocalizationsHr extends AppLocalizations {
   String get photoLibrary => 'Biblioteka fotografija';
 
   @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Odaberite datoteku';
 
   @override

@@ -5613,6 +5613,9 @@ class AppLocalizationsFi extends AppLocalizations {
   String get photoLibrary => 'Kuvakirjasto';
 
   @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Valitse tiedosto';
 
   @override

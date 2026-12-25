@@ -5619,6 +5619,9 @@ class AppLocalizationsUk extends AppLocalizations {
   String get photoLibrary => 'Бібліотека фото';
 
   @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Обрати файл';
 
   @override

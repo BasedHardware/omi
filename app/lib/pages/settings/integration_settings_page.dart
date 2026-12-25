@@ -4,12 +4,27 @@ import 'package:flutter/material.dart';
 
 import 'package:provider/provider.dart';
 
+import 'package:omi/pages/settings/connection_row.dart';
 import 'package:omi/pages/settings/task_integrations_page.dart';
 import 'package:omi/providers/task_integration_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_service.dart';
+
+/// Saves the list or workspace a person picked. The first pick finishes connecting the app.
+Future<bool> saveTaskDestination(BuildContext context, TaskIntegrationApp app, Map<String, dynamic> destination) async {
+  final provider = context.read<TaskIntegrationProvider>();
+  final finishing = !provider.isAppConnected(app);
+  final saved = await provider.saveDestination(app, destination);
+  if (!context.mounted) return saved;
+  if (!saved) {
+    OmiFeedback.error(context, context.l10n.connectionErrorDesc);
+  } else if (finishing) {
+    OmiFeedback.confirm(context, context.l10n.connectedToApp(app.displayName));
+  }
+  return saved;
+}
 
 class IntegrationSettingsPage extends StatefulWidget {
   final String appName;
@@ -83,6 +98,8 @@ class _IntegrationSettingsPageState extends State<IntegrationSettingsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final app = TaskIntegrationApp.values.firstWhere((app) => app.key == widget.appKey);
+    final status = context.watch<TaskIntegrationProvider>().statusOf(app);
     return Scaffold(
       appBar: AppBar(
         leading: const OmiBackButton(),
@@ -101,9 +118,11 @@ class _IntegrationSettingsPageState extends State<IntegrationSettingsPage> {
             OmiSettingsGroup(
               children: [
                 OmiSettingsRow(
-                  leading: Icon(Icons.check_circle, color: OmiColors.success),
-                  title: context.l10n.connectedToApp(widget.appName),
-                  subtitle: widget.infoText ?? context.l10n.actionItemsSyncedTo(widget.appName),
+                  title: widget.appName,
+                  status: ConnectionStatusLabel(status),
+                  subtitle: status == ConnectionStatus.connected
+                      ? widget.infoText ?? context.l10n.actionItemsSyncedTo(widget.appName)
+                      : null,
                 ),
               ],
             ),

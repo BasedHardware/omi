@@ -5643,6 +5643,9 @@ class AppLocalizationsHu extends AppLocalizations {
   String get photoLibrary => 'Fotótár';
 
   @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Fájl kiválasztása';
 
   @override

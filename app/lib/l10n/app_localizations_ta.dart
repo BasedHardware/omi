@@ -5658,6 +5658,9 @@ class AppLocalizationsTa extends AppLocalizations {
   String get photoLibrary => 'புகைப்பட நூலகம்';
 
   @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'கோப்பைத் தேர்ந்தெடுக்கவும்';
 
   @override

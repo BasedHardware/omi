@@ -5611,6 +5611,9 @@ class AppLocalizationsLt extends AppLocalizations {
   String get photoLibrary => 'Nuotraukų biblioteka';
 
   @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Pasirinkti failą';
 
   @override

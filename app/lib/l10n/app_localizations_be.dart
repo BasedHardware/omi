@@ -5626,6 +5626,9 @@ class AppLocalizationsBe extends AppLocalizations {
   String get photoLibrary => 'Бібліятэка фотаў';
 
   @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Абраць файл';
 
   @override

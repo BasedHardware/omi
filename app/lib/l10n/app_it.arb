@@ -1732,6 +1732,7 @@
     "noChatAppsEnabled": "Nessuna app di chat abilitata.\nTocca \"Abilita app\" per aggiungerne.",
     "disable": "Disabilita",
     "photoLibrary": "Libreria foto",
+    "chooseAList": "Choose a list",
     "chooseFile": "Scegli file",
     "connectAiAssistantsToYourData": "Collega assistenti AI ai tuoi dati",
     "oAuth": "OAuth",

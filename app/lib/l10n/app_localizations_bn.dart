@@ -5618,6 +5618,9 @@ class AppLocalizationsBn extends AppLocalizations {
   String get photoLibrary => 'ফটো লাইব্রেরি';
 
   @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'ফাইল নির্বাচন করুন';
 
   @override

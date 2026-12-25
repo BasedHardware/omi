@@ -5525,6 +5525,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get photoLibrary => 'フォトライブラリ';
 
   @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'ファイルを選択';
 
   @override

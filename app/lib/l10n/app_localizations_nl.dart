@@ -5625,6 +5625,9 @@ class AppLocalizationsNl extends AppLocalizations {
   String get photoLibrary => 'Fotobibliotheek';
 
   @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Bestand kiezen';
 
   @override

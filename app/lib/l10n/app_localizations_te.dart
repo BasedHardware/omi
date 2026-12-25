@@ -5644,6 +5644,9 @@ class AppLocalizationsTe extends AppLocalizations {
   String get photoLibrary => 'ఫోటో లైబ్రరీ';
 
   @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'ఫైల్ ఎంచుకోండి';
 
   @override

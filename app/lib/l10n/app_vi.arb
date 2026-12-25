@@ -1732,6 +1732,7 @@
     "noChatAppsEnabled": "Không có ứng dụng chat nào được bật.\nNhấn \"Bật ứng dụng\" để thêm.",
     "disable": "Vô hiệu hóa",
     "photoLibrary": "Thư viện ảnh",
+    "chooseAList": "Choose a list",
     "chooseFile": "Chọn tệp",
     "connectAiAssistantsToYourData": "Kết nối trợ lý AI với dữ liệu của bạn",
     "oAuth": "OAuth",

@@ -5570,6 +5570,9 @@ class AppLocalizationsAr extends AppLocalizations {
   String get photoLibrary => 'مكتبة الصور';
 
   @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'اختر ملف';
 
   @override
