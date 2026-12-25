@@ -20,7 +20,15 @@ from models.app import (
     redact_app_credentials,
     sent_app_fields,
 )
-from .app_subscription_stops import DELETED, REJECTED, new_order, offered_again, sold_subscriptions, stop_ref
+from .app_subscription_stops import (
+    DELETED,
+    REJECTED,
+    new_order,
+    offered_again,
+    order_offered_again,
+    sold_subscriptions,
+    stop_ref,
+)
 from .cache import get_memory_cache, get_pubsub_manager
 from .apps_catalog_cache import (
     delete_public_approved_apps_cache,
@@ -662,6 +670,12 @@ def _follow_review_decision(writer: Any, stop: Any, stop_snapshot: Any, app: Dic
             writer.set(stop, new_order(app, REJECTED))
     elif stop_snapshot.exists and not app.get('private'):
         writer.update(stop, offered_again())
+
+
+def order_subscriptions_back(app_id: str, app: Dict[str, Any]) -> None:
+    """After an owner shows an app again: open its order if that change really put the app back."""
+    if sold_subscriptions(app):
+        order_offered_again(app_id, get_app_by_id_db(app_id))
 
 
 def update_app_visibility_in_db(app_id: str, private: bool) -> None:

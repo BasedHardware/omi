@@ -178,6 +178,7 @@ def world(monkeypatch):
             if key[0] == stops_db.COLLECTION and d.get('next_try_at') and d['next_try_at'] <= now
         ],
     )
+    monkeypatch.setattr(apps_db, 'get_app_by_id_db', lambda app_id: store.docs.get(('plugins_data', app_id)))
     monkeypatch.setattr(stops, 'get_app_by_id_db', lambda app_id: store.docs.get(('plugins_data', app_id)))
     monkeypatch.setattr(app_subscriptions, 'get_app_by_id_db', lambda app_id: store.docs.get(('plugins_data', app_id)))
     monkeypatch.setattr(stripe_utils.stripe, 'api_key', 'sk_test_x')
@@ -439,10 +440,11 @@ def test_an_owner_who_shows_the_app_again_gets_the_subscriptions_back(world):
     stops_db.order_unpublished('app', world.app())
     world.app()['private'] = True
     stops.run_due(later(days=7))
-    stops_db.order_offered_again('app', world.app())  # still hidden: nothing is taken back
+    before = {**world.app(), 'private': True}
+    apps_db.order_subscriptions_back('app', before)  # still hidden: nothing is taken back
     assert not world.store.order()['reoffered_at']
     world.app()['private'] = False
-    stops_db.order_offered_again('app', world.app())
+    apps_db.order_subscriptions_back('app', before)
     stops.run_due(later())
     assert world.stripe.ending() == set()
 
