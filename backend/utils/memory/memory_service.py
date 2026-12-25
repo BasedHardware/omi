@@ -588,6 +588,7 @@ class CanonicalMemoryBackend:
         budget: Optional[ListReadBudget] = None,
         view: str = 'released',
         as_of: Optional[datetime] = None,
+        include_own_sensitive: bool = False,
     ) -> List[MemoryDB]:
         # Offset and other list reads walk the same indexed keyset as the first
         # page. They must not stream ``users/{uid}/memory_items`` through
@@ -602,6 +603,7 @@ class CanonicalMemoryBackend:
             now=now,
             budget=budget,
             as_of=as_of,
+            include_own_sensitive=include_own_sensitive,
         )
 
     def read_authoritative(
@@ -649,6 +651,7 @@ class CanonicalMemoryBackend:
         now: Optional[datetime],
         budget: Optional[ListReadBudget],
         as_of: Optional[datetime],
+        include_own_sensitive: bool = False,
     ) -> List[MemoryDB]:
         """Fill one offset window from bounded canonical keyset pages.
 
@@ -685,6 +688,8 @@ class CanonicalMemoryBackend:
                 }
                 if as_of is not None:
                     scan_kwargs["as_of"] = as_of
+                if include_own_sensitive:
+                    scan_kwargs["include_own_sensitive"] = True
                 try:
                     slots, exhausted = memory_store_read(read_canonical_scan_page, uid, **scan_kwargs)
                 except ListReadBudgetExhausted:
@@ -1910,6 +1915,7 @@ class _CanonicalCursorStream:
         as_of: Optional[datetime] = None,
         budget: Optional[_ScanRowBudget] = None,
         rpc_budget: Optional[ListReadBudget] = None,
+        include_own_sensitive: bool = False,
     ) -> None:
         self._service = service
         self._uid = uid
@@ -1924,6 +1930,7 @@ class _CanonicalCursorStream:
         self._now = now
         self._view = view
         self._as_of = as_of
+        self._include_own_sensitive = include_own_sensitive
         self._page_limit = max(1, int(page_limit or 100))
         self._consumed_count = 0
         self._filtered_slots = False
@@ -1964,6 +1971,8 @@ class _CanonicalCursorStream:
                 scan_kwargs["view"] = self._view
             if self._as_of is not None:
                 scan_kwargs["as_of"] = self._as_of
+            if self._include_own_sensitive:
+                scan_kwargs["include_own_sensitive"] = True
             raw_slots, stream_exhausted = memory_store_read(read_canonical_scan_page, self._uid, **scan_kwargs)
         except (HTTPException, ListReadBudgetExhausted):
             raise
@@ -2267,6 +2276,7 @@ class MemoryService:
                 subject_entity_id=prior.subject_entity_id,
                 curation_weight=prior.curation_weight,
                 visibility=cast(Literal["private", "public", "shared"], prior.visibility),
+                sensitivity_labels=prior.sensitivity_labels,
                 db_client=self.db_client,
             )
         except (RuntimeError, ValueError) as exc:
@@ -2884,6 +2894,7 @@ class MemoryService:
         view: str = 'released',
         as_of: Optional[datetime] = None,
         authoritative: bool = False,
+        include_own_sensitive: bool = False,
     ) -> List[MemoryDB]:
         try:
             window = limit + offset
@@ -2900,6 +2911,8 @@ class MemoryService:
             }
             if as_of is not None:
                 read_kwargs["as_of"] = as_of
+            if include_own_sensitive:
+                read_kwargs["include_own_sensitive"] = True
             reader = self._canonical.read_authoritative if authoritative else self._canonical.read
             return reader(uid, **read_kwargs)
         except (HTTPException, ListReadBudgetExhausted):
@@ -2939,6 +2952,7 @@ class MemoryService:
         authoritative: bool = False,
         category_filter: Optional[Set[str]] = None,
         reuse_compatibility_reads: bool = False,
+        include_own_sensitive: bool = False,
     ) -> List[MemoryDB]:
         kwargs: Dict[str, Any] = dict(
             device_scope_request=device_scope_request,
@@ -2950,6 +2964,8 @@ class MemoryService:
             as_of=as_of,
             authoritative=authoritative,
         )
+        if include_own_sensitive:
+            kwargs["include_own_sensitive"] = True
         if budget is not None and max_scan_rows is not None:
             budget.enable_scan_cap(max_scan_rows)
         if reuse_compatibility_reads:
@@ -3015,6 +3031,7 @@ class MemoryService:
         as_of: Optional[datetime] = None,
         authoritative: bool = False,
         read_state: Optional[CompatibilityReadState] = None,
+        include_own_sensitive: bool = False,
     ) -> List[MemoryDB]:
         bounded_limit = max(1, min(int(limit or 100), HistoricalMemoryAdapter.MAX_COMPATIBILITY_WINDOW))
         bounded_offset = max(0, int(offset or 0))
@@ -3038,6 +3055,8 @@ class MemoryService:
             }
             if as_of is not None:
                 canonical_kwargs["as_of"] = as_of
+            if include_own_sensitive:
+                canonical_kwargs["include_own_sensitive"] = True
             if authoritative and budget is not None and budget.scan_cap_enabled:
                 # The collection scan can otherwise spend all rows before
                 # visibility checks. Keep one per candidate plus probe room.
@@ -3388,6 +3407,7 @@ class MemoryService:
         request_budget: Optional[ListReadBudget] = None,
         view: str = 'released',
         as_of: Optional[datetime] = None,
+        include_own_sensitive: bool = False,
     ) -> UniversalMemoryListPage:
         """Merge bounded canonical/historical keysets under signed scope/archive claims.
         Suppressed rows advance without emission; legacy offset paging stays on read.
@@ -3429,6 +3449,7 @@ class MemoryService:
                     secret=secret,
                     view=temporal_view,
                     as_of=temporal_as_of_iso,
+                    include_own_sensitive=include_own_sensitive,
                 )
             except UniversalListCursorError as exc:
                 raise HTTPException(status_code=400, detail=f"invalid_or_stale_cursor:{exc.reason}") from exc
@@ -3462,6 +3483,7 @@ class MemoryService:
                 historical_created_exhausted=False,
                 view=temporal_view,
                 as_of=temporal_as_of_iso,
+                include_own_sensitive=include_own_sensitive,
             )
         # One budget per request, shared by both streams: the cost that has to
         # stay bounded is the total skipped-row walk behind a single page. When
@@ -3481,6 +3503,7 @@ class MemoryService:
             now=temporal_clock,
             view=temporal_view,
             as_of=temporal_as_of,
+            include_own_sensitive=include_own_sensitive,
             page_limit=bounded_limit,
             budget=budget,
             rpc_budget=request_budget,
@@ -3623,6 +3646,7 @@ class MemoryService:
                         historical_created_exhausted=historical.created_exhausted,
                         view=temporal_view,
                         as_of=temporal_as_of_iso,
+                        include_own_sensitive=include_own_sensitive,
                     )
                     next_cursor = encode_universal_list_cursor(next_state, secret=secret)
             except ListReadBudgetExhausted:

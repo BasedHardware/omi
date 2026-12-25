@@ -320,6 +320,7 @@ def test_preference_correction_supersedes_ledger_fact(preference_tools_module, m
         subject_entity_id=None,
         curation_weight=0,
         visibility='private',
+        sensitivity_labels=['health'],
     )
     amended = MagicMock(return_value='mem-corrected')
     monkeypatch.setattr(module, 'get_data_plane_firestore_client', lambda: object())
@@ -343,6 +344,7 @@ def test_preference_correction_supersedes_ledger_fact(preference_tools_module, m
     assert result == 'Preference updated (memory_id=mem-corrected): Likes Szechuan Mala'
     assert amended.call_args.args[:3] == ('user-1', 'mem-original', 'Likes Szechuan Mala')
     assert amended.call_args.kwargs['provenance'].source_type == 'agent_chat_correction'
+    assert amended.call_args.kwargs['sensitivity_labels'] == ['health']
 
 
 def test_preference_correction_updates_preledger_canonical_item(preference_tools_module, monkeypatch):

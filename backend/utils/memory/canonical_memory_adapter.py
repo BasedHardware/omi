@@ -94,6 +94,7 @@ from models.memory_evidence import (
 from models.knowledge_ledger_policy import is_prompt_memory_visible
 from types import SimpleNamespace
 from models.memories import Evidence, MemoryDB, MemoryCategory, SubjectAttribution, decide_initial_memory_tier
+from models.owner_only_memory import OwnerOnlyMemoryDB
 from models.memory_apply import (
     ApplyResult,
     ApplyStatus,
@@ -123,7 +124,9 @@ from models.product_memory import (
     MemorySubjectScope,
     ProcessingState,
     MemoryItem,
+    has_restricted_sensitivity,
     is_archive_access_eligible,
+    sensitivity_allows,
 )
 from utils.memory.short_term_lifecycle import default_short_term_expiry
 from utils.memory.required_promotion import (
@@ -448,8 +451,9 @@ def search_result_to_memorydb(uid: str, item: Dict[str, Any], *, owner_summary: 
     )
 
 
-def memory_item_to_memorydb(item: MemoryItem) -> MemoryDB:
+def memory_item_to_memorydb(item: MemoryItem, *, owner_only: bool = False) -> MemoryDB:
     """Map the released chat view. Owner-summary search preserves attribution separately.
+    ``owner_only`` marks a restricted row and withholds source quotes and arguments, whose text nothing checked.
     Owner ruling 2026-11-15 permits account-owned background without changing self-profile slot admission.
     """
     conversation_id = None
@@ -479,7 +483,7 @@ def memory_item_to_memorydb(item: MemoryItem) -> MemoryDB:
                 "source_version": evidence.source_version,
                 "lineage_id": evidence.lineage_id,
                 "attribution": evidence.attribution,
-                "quote_refs": evidence.quote_refs,
+                "quote_refs": [] if owner_only else evidence.quote_refs,
             }
         )
         if evidence.source_type == "conversation" and evidence.source_id:
@@ -504,7 +508,8 @@ def memory_item_to_memorydb(item: MemoryItem) -> MemoryDB:
     except (TypeError, ValueError):
         subject_attribution = SubjectAttribution.unknown
 
-    return MemoryDB(
+    model = OwnerOnlyMemoryDB if owner_only else MemoryDB
+    return model(
         id=item.memory_id,
         uid=item.uid,
         content=item.content or "",
@@ -521,7 +526,7 @@ def memory_item_to_memorydb(item: MemoryItem) -> MemoryDB:
         is_dismissed=is_dismissed,
         user_review=user_review,
         visibility=item.visibility,
-        evidence=evidence_payload,
+        evidence=cast(List[Evidence], evidence_payload),
         memory_tier=visible_memory_tier(item),
         primary_capture_device=item.primary_capture_device,
         capture_device_ids=item.capture_device_ids or [],
@@ -542,7 +547,7 @@ def memory_item_to_memorydb(item: MemoryItem) -> MemoryDB:
         # MemoryItem validates this as a JSON object; preserve the canonical
         # proposition arguments for ledger mirrors instead of silently
         # degrading entity/alias context to content-only text.
-        arguments=_bounded_memory_arguments(item.arguments),
+        arguments={} if owner_only else _bounded_memory_arguments(item.arguments),
         intent_backed=item.intent_backed,
         write_reason=item.write_reason,
     )
@@ -737,6 +742,7 @@ def _canonical_scan_item_visible(
             and item.source_state == SourceState.active
             and promotion.get("required") is True
             and promotion.get("user_review") is not False
+            and sensitivity_allows(item, policy)
         ):
             visible = True
     elif item.processing_state != ProcessingState.processed:
@@ -987,6 +993,7 @@ def read_canonical_scan_page(
     as_of: Optional[datetime] = None,
     item_filter: Optional[Callable[[MemoryItem], bool]] = None,
     candidate_snapshots: Optional[List[Any]] = None,
+    include_own_sensitive: bool = False,
 ) -> Tuple[List[CanonicalScanSlot], bool]:
     """Read a bounded canonical keyset, or apply its policy to supplied candidates.
 
@@ -994,6 +1001,7 @@ def read_canonical_scan_page(
     None slots so callers advance the scan; payload/document ID mismatches fail
     closed. Supplied candidate snapshots retain all access/device/archive/lineage
     checks. Callers refill filtered pages; the canonical set is never reloaded.
+    ``include_own_sensitive`` is only for the signed-in owner's own list.
     """
     client = db_client if db_client is not None else default_db_client
     bounded_limit = max(1, min(int(limit or 100), _CANONICAL_SCAN_PAGE_MAX))
@@ -1001,7 +1009,7 @@ def read_canonical_scan_page(
     client_device_id = device_scope_request.client_device_id if device_scope_request else None
     current_time = as_of or now or datetime.now(timezone.utc)
     archive_explicit = bool(include_archive)
-    policy = MemoryAccessPolicy.for_omi_chat(archive_capability=archive_explicit)
+    policy = MemoryAccessPolicy.for_omi_chat(archive_capability=archive_explicit, own_sensitive=include_own_sensitive)
 
     items_ref = client.collection(MemoryCollections(uid=uid).memory_items)
     queries = []
@@ -1146,7 +1154,8 @@ def read_canonical_scan_page(
         if suppressed:
             slots.append((None, scan_cursor))
             continue
-        slots.append((memory_item_to_memorydb(item), scan_cursor))
+        owner_only = include_own_sensitive and has_restricted_sensitivity(item)
+        slots.append((memory_item_to_memorydb(item, owner_only=owner_only), scan_cursor))
     exhausted = not interrupted and len(snapshots) < bounded_limit
     return slots, exhausted
 
