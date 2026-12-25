@@ -11,6 +11,35 @@ struct CalendarEvent: Identifiable {
   let location: String
   let description: String
   let isAllDay: Bool
+  /// The start as the calendar holds it, with its own UTC offset. Nil for all-day events and
+  /// from a server that sends UTC only. Saved memories keep using `startTime`: the server
+  /// recognises an event it already imported by that text.
+  var localStartTime: String? = nil
+
+  /// Nil for an all-day event, whose midnight is not an instant.
+  var startDate: Date? {
+    guard !isAllDay else { return nil }
+    let fractional = ISO8601DateFormatter()
+    fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    return ISO8601DateFormatter().date(from: startTime) ?? fractional.date(from: startTime)
+  }
+
+  /// The start for a reader, in this Mac's time zone. An all-day event keeps its calendar day.
+  func startLabel(
+    now: Date = Date(), calendar: Calendar = .autoupdatingCurrent, locale: Locale = .autoupdatingCurrent
+  ) -> String {
+    if let startDate {
+      return OmiDateFormat.timestamp(startDate, now: now, calendar: calendar, locale: locale)
+    }
+    let day = startTime.prefix(10).split(separator: "-").compactMap { Int($0) }
+    guard isAllDay, day.count == 3 else { return startTime }
+    var gregorian = Calendar(identifier: .gregorian)
+    gregorian.timeZone = calendar.timeZone
+    guard let date = gregorian.date(from: DateComponents(year: day[0], month: day[1], day: day[2])) else {
+      return startTime
+    }
+    return OmiDateFormat.dayHeader(date, now: now, calendar: calendar, locale: locale)
+  }
 }
 
 /// Result of a functional connection probe (philosophy §3/§4). Distinct from a
@@ -357,7 +386,7 @@ actor CalendarReaderService {
     // Format events compactly for the backend
     var eventLines: [String] = []
     for event in events {
-      var parts = ["[\(event.startTime)] \(event.summary)"]
+      var parts = ["[\(event.localStartTime ?? event.startTime)] \(event.summary)"]
       if !event.attendees.isEmpty {
         parts.append("With: \(event.attendees.prefix(5).joined(separator: ", "))")
       }
