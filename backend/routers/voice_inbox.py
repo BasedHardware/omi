@@ -216,6 +216,11 @@ async def set_lead_agent(
     return LeadAgentResponse(lead_agent_key_id=body.key_id)
 
 
+def _lead_agent_inbox_status(uid: str, key_id: str) -> Optional[Dict[str, Any]]:
+    key = lead_agent_db.get_owned_key(uid, key_id)
+    return lead_agent_db.voice_inbox_summary(key or {})
+
+
 @router.post('/v1/users/lead-agent/test', response_model=LeadAgentTestResponse, tags=['users'])
 async def test_lead_agent(
     request: Request,
@@ -231,8 +236,7 @@ async def test_lead_agent(
         sent = await _send_test_prompt(uid, agent)
         await run_blocking(db_executor, lead_agent_db.record_delivery_error, agent.key_id, sent.error)
         return LeadAgentTestResponse(mode='webhook', agent_name=agent.name, **asdict(sent))
-    key = await run_blocking(db_executor, lead_agent_db.get_owned_key, uid, agent.key_id)
-    status = lead_agent_db.voice_inbox_summary(key or {})
+    status = await run_blocking(db_executor, _lead_agent_inbox_status, uid, agent.key_id)
     if status is None or status['mode'] is None:
         return LeadAgentTestResponse(ok=False, error='not_configured', agent_name=agent.name)
     sent = await _send_test_prompt(uid, agent)

@@ -3,11 +3,22 @@
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
-from google.api_core.exceptions import FailedPrecondition, NotFound
+try:
+    from google.api_core.exceptions import FailedPrecondition, NotFound  # type: ignore[reportAssignmentType]
+except Exception:  # pragma: no cover - lightweight unit tests stub google.api_core.exceptions
+
+    class FailedPrecondition(Exception):
+        pass
+
+    class NotFound(Exception):
+        pass
+
+
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
 import database.chat as chat_db
+import database.lead_agent as lead_agent_db
 from database._client import get_firestore_client
 
 # Routed rows share the collection with regular chat, so a page is a bounded newest-first scan
@@ -79,6 +90,8 @@ def reassign_recent_pending(
     )
     moved: List[Dict[str, Any]] = []
     for snapshot in query.stream():
+        if lead_agent_db.read_stored_lead_agent(uid, firestore_client=client)[0] != new_key_id:
+            break
         message = snapshot.to_dict() or {}
         if message.get('routed_to_agent_key_id') != old_key_id or message.get('delivery_status') != 'pending':
             continue

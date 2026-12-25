@@ -725,6 +725,7 @@ def test_switching_from_a_working_agent_or_to_none_moves_nothing(client, db, han
 
 
 def test_hand_over_skips_a_prompt_delivered_after_the_read(db):
+    _set_lead(db, KEY)
     _add_prompt(db, 'm1', key_id=OTHER_KEY)
     _add_prompt(db, 'm2', key_id=OTHER_KEY)
     _add_prompt(db, 'm3', key_id=OTHER_KEY)
@@ -740,6 +741,7 @@ def test_hand_over_skips_a_prompt_delivered_after_the_read(db):
 
 
 def test_hand_over_reads_a_bounded_number_of_rows(db, monkeypatch):
+    _set_lead(db, KEY)
     monkeypatch.setattr(voice_inbox_db, 'REASSIGN_SCAN_LIMIT', 3)
     for index in range(5):
         _add_prompt(db, f'm{index}', key_id=OTHER_KEY, age_seconds=10 + index)
@@ -860,3 +862,25 @@ def test_app_test_reports_an_offline_or_missing_listener(db, app_test, monkeypat
     db.docs[f'mcp_api_keys/{KEY}']['voice_inbox']['last_seen_at'] -= timedelta(seconds=120)
     assert result() == (False, 'not_listening')
     assert not [path for path in db.docs if '/messages/' in path]
+
+
+@pytest.mark.parametrize('next_lead', ['key-3', None])
+def test_hand_over_stops_when_lead_agent_changes_mid_switch(client, db, monkeypatch, next_lead):
+    """If the user selects another key or clears Lead Agent before hand-over finishes, the superseded key gets nothing."""
+    _set_lead(db, OTHER_KEY)
+    db.docs['mcp_api_keys/key-3'] = _key_doc('key-3', name='OpenClaw (Omi app)')
+    _add_prompt(db, 'm-race', key_id=OTHER_KEY)
+
+    handed_off = AsyncMock()
+    monkeypatch.setattr(voice_inbox, 'hand_off_voice_prompt', handed_off)
+
+    def change_lead_mid_scan():
+        db.docs[f'users/{UID}']['lead_agent_key_id'] = next_lead
+
+    db.after_read = change_lead_mid_scan
+
+    response = client.put('/v1/mcp/voice-inbox/config', json={'mode': 'long_poll'})
+    assert response.status_code == 200
+    assert response.json()['is_lead_agent'] is False
+    assert db.docs[f'users/{UID}/messages/m-race']['routed_to_agent_key_id'] == OTHER_KEY
+    handed_off.assert_not_awaited()
