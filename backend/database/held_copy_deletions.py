@@ -507,7 +507,7 @@ def release_transcribed(
     deleted part still owes to a living conversation is also written on the upload, which may have no hold yet.
     """
     holds = _waiting(client, uid, intake_ref.id)
-    if not holds and lane != HELD_LANE:
+    if not holds and not (lane == HELD_LANE and owns_copies(client, uid)):
         return
 
     def body(tx: Any) -> list[tuple[Kept | None, Kept | None]]:

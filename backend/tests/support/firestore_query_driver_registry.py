@@ -220,7 +220,7 @@ BODY_DIGEST = {
     'database.conversations_v3.commit_projection': '028c2117018a0a65d744be549eb8c79a85a9dd09eef21d9880fa21ab502b3ee5',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.held_copy_deletions.erase_intake': '46877f84e6ebc96e255149b9a7fc9a2e566a3939d6cd23652a0f4acace8c990c',
-    'database.held_copy_deletions.release_transcribed': '36146bf1b1c127e208075a996eecd691069e9b2820a99b7a4e098a44409adee6',
+    'database.held_copy_deletions.release_transcribed': 'c15ccf9314076dde4e98bff713d22aaee62a311ae0d8909101fb56b49b24b8ef',
     'database.batch_pipeline_conversation_purge_scans._claim': 'fa8b615ce3c7e54c72b26017c4f9bf4b2e83b7a227a554dc03f8ad3b70d4ca7d',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
     # Re-reviewed (SCA-7909): the execution pass takes rows from _execution_candidates, which pages
@@ -565,13 +565,13 @@ _add(
         },
     )
 )
-for _name in ('erase_intake', 'release_transcribed'):
+for _name, _queries in {'erase_intake': ('_waiting',), 'release_transcribed': ('_waiting', 'owns_copies')}.items():
     _function = f'database.held_copy_deletions.{_name}'
     _add(
         CoveredByEntry(
             _function,
-            ('database.held_copy_deletions._waiting',),
-            'Its only query is _waiting. The transaction reads documents by id.',
+            tuple(f'database.held_copy_deletions.{_query}' for _query in _queries),
+            'Its only queries are these helpers. The transaction reads documents by id.',
             expect_observed=False,
             body_digest=BODY_DIGEST[_function],
         )
