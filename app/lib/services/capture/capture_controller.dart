@@ -6,6 +6,7 @@
 // device/account switches were the recurring capture-corruption incidents. The
 // ownership reducer lives in capture_coordinator.dart; this controller executes
 // (OWNERSHIP.md).
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:omi/services/experiments/locked_park_v2.dart';
 import 'package:omi/services/telemetry/capture_intervals.dart';
 import 'package:omi/services/telemetry/phone_resource_observations.dart';
@@ -156,6 +157,7 @@ part 'capture_phone_discard.dart';
 part 'capture_voice_questions.dart';
 part 'capture_conversation_custody.dart';
 part 'capture_microphone.dart';
+part 'capture_undelivered_pause.dart';
 part 'capture_frame_routing.dart';
 part 'capture_transcription_route.dart';
 part 'capture_in_progress_poll.dart';
@@ -206,6 +208,7 @@ class CaptureController extends ChangeNotifier
   final RecordingLifecycleTelemetry _recordingTelemetry;
   final Future<bool?> Function(String deviceId)? _deviceMuteReader;
   final Future<void> Function(String deviceId, bool muted)? _deviceMuteWriter;
+  final Future<bool> Function(String deviceId)? _pendantReadElsewhere;
   int _captureExplanationGeneration = 0;
   int? _deliveredExplanationGeneration;
   int? _announcedNoConversationGeneration;
@@ -389,6 +392,7 @@ class CaptureController extends ChangeNotifier
   TranscriptSegmentSocketService? _socket;
   int _socketEventGeneration = 0;
   static const _silencePausedKey = 'uplinkSilencePaused';
+  late final _undeliveredPause = _UndeliveredPause(_preferences);
   bool get silencePaused => _preferences.getBool(_silencePausedKey);
   late final _uplinkSilence = UplinkSilenceTimer(
     scheduling: lifetime,
@@ -650,6 +654,7 @@ class CaptureController extends ChangeNotifier
     Future<CreateConversationResponse?> Function()? processInProgressConversation,
     Future<bool?> Function(String deviceId)? deviceMuteReader,
     Future<void> Function(String deviceId, bool muted)? deviceMuteWriter,
+    Future<bool> Function(String deviceId)? pendantReadElsewhere,
     Future<InProgressProcessOutcome> Function()? processInProgressOutcome,
     @visibleForTesting InProgressConversationRequestSender? processRequestSender,
     Future<bool> Function(String conversationId)? deleteDiscardedConversation,
@@ -697,7 +702,8 @@ class CaptureController extends ChangeNotifier
         _calendarGapMonitor = calendarGapMonitor,
         _preferences = preferences ?? SharedPreferencesUtil(),
         _deviceMuteReader = deviceMuteReader,
-        _deviceMuteWriter = deviceMuteWriter {
+        _deviceMuteWriter = deviceMuteWriter,
+        _pendantReadElsewhere = pendantReadElsewhere {
     final seal = _sealSttRoute;
     SharedPreferencesUtil.beforeSttRouteChange = seal;
     lifetime.own(() {
@@ -1033,6 +1039,13 @@ class CaptureController extends ChangeNotifier
   /// Wall-clock seconds when the current recording was muted, or null when not
   /// muted — the "captured so far" timer freezes at this point.
   int? _offlineMuteStartedAt;
+
+  /// The user paused, but the pendant has not confirmed it and may still record.
+  bool get pausePending {
+    if (!isPaused || _capture.readModel.phoneOwnsCapture) return false;
+    final waiting = _undeliveredPause.waiting;
+    return waiting != null && waiting.own && (_recordingDevice?.id ?? waiting.deviceId) == waiting.deviceId;
+  }
 
   bool get offlineMuted => _preferences.batchMuted;
 
@@ -3578,6 +3591,9 @@ class CaptureController extends ChangeNotifier
       return;
     }
     if (wasPaused) {
+      // The pause may be from the call, when the pendant was away.
+      final device = _recordingDevice!;
+      if (_undeliveredPause.waitsFor(device.id)) await _deliverPause(device);
       updateRecordingState(RecordingState.pause);
       notifyListeners();
       return;
@@ -4936,40 +4952,6 @@ class CaptureController extends ChangeNotifier
     notifyListeners();
   }
 
-  Future<DeviceMuteResolved> _resolveDeviceMute() async =>
-      DeviceMuteResolved(await applyReconnectMute(deviceMuted: await _readDeviceMute()));
-
-  Future<bool?> _readDeviceMute() async {
-    final device = _recordingDevice;
-    if (device == null) return null;
-    try {
-      if (_deviceMuteReader != null) {
-        return await _deviceMuteReader!(device.id);
-      }
-      final connection = await _ensureDeviceConnection(device.id);
-      if (connection is OmiDeviceConnection) {
-        return await connection.getCaptureMuted();
-      }
-    } catch (e) {
-      Logger.debug('Failed to read device mute: $e');
-    }
-    return null;
-  }
-
-  Future<void> _writeDeviceMute(bool muted) async {
-    final device = _recordingDevice;
-    if (device == null) return;
-    if (_deviceMuteWriter != null) {
-      await _deviceMuteWriter!(device.id, muted);
-      return;
-    }
-    final connection = await _ensureDeviceConnection(device.id);
-    if (connection == null) throw StateError('Capture connection unavailable');
-    if (connection is OmiDeviceConnection) {
-      await connection.setCaptureMuted(muted);
-    }
-  }
-
   /// Apply the device-reported mute (or local fallback) as the reconnect
   /// pause bit. Device state wins when present (issue #5054).
   @visibleForTesting
@@ -5097,6 +5079,7 @@ class CaptureController extends ChangeNotifier
           StopDeviceSessionStage() => _stopDeviceSessionBody(cleanDevice: stage.cleanDevice),
           SilencePauseMarkerStage() => _preferences.saveBool(_silencePausedKey, stage.paused),
           PersistDeviceMuteStage() => _writeDeviceMute(stage.muted),
+          UndeliveredPauseStage() => _setUndeliveredPause(stage.paused),
           PauseDeviceTailStage() => _pauseDeviceTailBody(),
           ResumeDeviceTailStage() => _resumeDeviceTailBody(),
           SuspendPendantStage() => _suspendPendantBody(reason: stage.reason, wasPaused: stage.wasPaused),

@@ -873,7 +873,9 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
         // Named from the transcript's own speaker resolution, so the header and the lines agree.
         final participants = _participantsMemo(provider, people);
         final state = context.select<CaptureProvider, CaptureDisplayState>(EpisodePresentation.displayState);
-        final fallback = state == CaptureDisplayState.paused ? l10n.conversationTab : l10n.episodeListeningNow;
+        final fallback = state == CaptureDisplayState.paused || state == CaptureDisplayState.pausePending
+            ? l10n.conversationTab
+            : l10n.episodeListeningNow;
         final title = (episode?.title ?? '').trim().isEmpty ? fallback : episode!.title;
         final namesOthers = participants.length > (provider.segments.any((s) => s.isUser) ? 1 : 0);
         final meta = OmiType.subhead.copyWith(color: OmiColors.textSecondary);

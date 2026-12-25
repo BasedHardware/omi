@@ -2,6 +2,7 @@ import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:omi/utils/debug_log_manager.dart';
@@ -12,9 +13,14 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/services.dart';
+import 'package:omi/services/wals/storage_download_checkpoint.dart';
+import 'package:omi/services/wals/storage_packet_spool.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/sync/offline_sync_amounts.dart' show walMinPlausibleTimerStartSeconds;
+
+/// A whole packet of a read: [frames] is how many the read had with it.
+typedef _PacketEnd = ({int frames, StorageDownloadPosition position});
 
 class SDCardWalSyncImpl implements SDCardWalSync {
   List<Wal> _wals = [];
@@ -163,7 +169,7 @@ class SDCardWalSyncImpl implements SDCardWalSync {
   }
 
   Future<BleAudioCodec> _getAudioCodec(String deviceId) async {
-    var connection = await ServiceManager.instance().device.ensureConnection(deviceId);
+    var connection = _testConnection ?? await ServiceManager.instance().device.ensureConnection(deviceId);
     if (connection == null) {
       return BleAudioCodec.pcm8;
     }
@@ -214,8 +220,9 @@ class SDCardWalSyncImpl implements SDCardWalSync {
     if (!ok || generation != _attachmentGeneration) return false;
     final storageFiles = await _getStorageList(wal.device);
     if (generation != _attachmentGeneration) return false;
-    if (storageFiles.isEmpty) return false;
-    return storageFiles[0] < wal.storageTotalBytes;
+    if (storageFiles.isEmpty || storageFiles[0] >= wal.storageTotalBytes) return false;
+    await _forgetPosition(wal.device);
+    return true;
   }
 
   Future<List<Wal>> _getMissingWals() async {
@@ -232,11 +239,13 @@ class SDCardWalSyncImpl implements SDCardWalSync {
     if (totalBytes <= 0) {
       return [];
     }
-    var storageOffset = storageFiles.length < 2 ? 0 : storageFiles[1];
-    if (storageOffset > totalBytes) {
-      Logger.debug("SDCard bad state, offset > total");
-      storageOffset = 0;
-    }
+    if (_readWithGap == (device: deviceId, totalBytes: totalBytes)) return [];
+    // The card reports how far it has sent. That can lie past audio no phone
+    // saved, and the read ends by clearing the card, so only this phone's own
+    // record of what it saved lets a read start later.
+    final saved = _supportsTimestampMarkers() ? null : await _savedPosition(deviceId, totalBytes);
+    if (generation != _attachmentGeneration) return [];
+    final storageOffset = saved?.offset ?? 0;
 
     final BleAudioCodec codec;
     try {
@@ -265,7 +274,7 @@ class SDCardWalSyncImpl implements SDCardWalSync {
         'SDCardWalSync: totalBytes=$totalBytes storageOffset=$storageOffset frameLengthInBytes=${codec.getFramesLengthInBytes()} fps=${codec.getFramesPerSecond()} calculatedSeconds=$seconds timerStart=$timerStart now=${DateTime.now().millisecondsSinceEpoch ~/ 1000}',
       );
 
-      var connection = await ServiceManager.instance().device.ensureConnection(deviceId);
+      var connection = _testConnection ?? await ServiceManager.instance().device.ensureConnection(deviceId);
       if (connection == null) {
         Logger.debug("SDCard: Failed to establish connection for device info");
         return wals;
@@ -381,6 +390,77 @@ class SDCardWalSyncImpl implements SDCardWalSync {
     return _readStorageBytesToFileLegacy(wal, callback);
   }
 
+  int _legacyReads = 0;
+
+  /// The card as it was when a read reached its end past a packet that does not
+  /// decode. All it gave is saved, but it is not cleared; reading it again before
+  /// it grows would only save the same audio twice.
+  ({String device, int totalBytes})? _readWithGap;
+
+  Future<StorageDownloadPosition?> _savedPosition(String deviceId, int totalBytes) async =>
+      StorageDownloadCheckpoint.read(await StorageDownloadCheckpoint.forCard(deviceId), totalBytes);
+
+  /// The card is empty now. A position left behind is caught by its digest.
+  Future<void> _forgetPosition(String deviceId) async {
+    try {
+      await StorageDownloadCheckpoint.remove(await StorageDownloadCheckpoint.forCard(deviceId));
+    } catch (e) {
+      Logger.debug('SDCardWalSync: could not remove the read position: $e');
+    }
+  }
+
+  void _setListedOffset(Wal wal, int offset) {
+    final from = wal.storageOffset;
+    // A reconnect during the read lists the card again from the old offset.
+    for (final listed in {wal, ..._wals}) {
+      if (listed.device == wal.device && listed.storageOffset == from) listed.storageOffset = offset;
+    }
+  }
+
+  /// Saves [frames] in chunks that end where a packet does. After each one the
+  /// phone can prove that it holds the card up to there. [ends] stops at the
+  /// first packet that did not arrive whole; frames after it move nothing.
+  Future<void> _saveLegacyFrames(Wal wal, List<List<int>> frames, List<_PacketEnd> ends, File position, int timerStart,
+      {Function(File f, int offset, int timerStart, int chunkFrames)? onChunk}) async {
+    final framesPerSecond = wal.codec.getFramesPerSecond();
+    var saved = 0;
+    Future<void> save(int end, [StorageDownloadPosition? proven]) async {
+      final chunk = frames.sublist(saved, end), start = timerStart + saved ~/ framesPerSecond;
+      final file = await _flushToDisk(wal, chunk, start);
+      if (proven != null) await StorageDownloadCheckpoint.commit(position, proven);
+      saved = end;
+      final offset = wal.storageOffset + end * wal.codec.getFramesLengthInBytes();
+      await onChunk?.call(file, math.min(wal.storageTotalBytes, offset), start, chunk.length);
+    }
+
+    for (final end in ends) {
+      await save(end.frames, end.position);
+    }
+    while (saved < frames.length) {
+      await save(math.min(saved + _legacyChunkFrames, frames.length));
+    }
+  }
+
+  static const _legacyChunkFrames = sdcardChunkSizeSecs * 100;
+
+  /// Saves what arrived whole before a read broke off, so the next read continues
+  /// from there. If that fails, the next read starts from the last chunk saved.
+  Future<void> _keepPartialRead(Wal wal, List<List<int>> received, List<_PacketEnd> ends, File position) async {
+    if (ends.isEmpty) return;
+    final remaining = wal.storageTotalBytes - wal.storageOffset;
+    // Like the listing: the end of the card is about now, the start is this far back.
+    final timerStart = DateTime.now().millisecondsSinceEpoch ~/ 1000 -
+        remaining ~/ wal.codec.getFramesLengthInBytes() ~/ wal.codec.getFramesPerSecond();
+    _activeClockRun = wal.clockRun ?? Wal.newClockRun();
+    try {
+      await _saveLegacyFrames(wal, received.sublist(0, ends.last.frames), ends, position, timerStart);
+    } catch (e) {
+      Logger.debug('SDCardWalSync: could not save the partial read: $e');
+    }
+    final saved = await StorageDownloadCheckpoint.read(position, wal.storageTotalBytes);
+    if (saved != null) _setListedOffset(wal, saved.offset);
+  }
+
   Future<bool> _readStorageBytesToFileLegacy(
     Wal wal,
     Function(File f, int offset, int timerStart, int chunkFrames) callback,
@@ -388,12 +468,18 @@ class SDCardWalSyncImpl implements SDCardWalSync {
     final generation = _attachmentGeneration;
     var deviceId = wal.device;
     int fileNum = wal.fileNum;
+    final position = await StorageDownloadCheckpoint.forCard(deviceId);
+    final resume = await StorageDownloadCheckpoint.read(position, wal.storageTotalBytes);
+    _setListedOffset(wal, resume?.offset ?? 0);
     int offset = wal.storageOffset;
 
     Logger.debug("_readStorageBytesToFileLegacy $offset");
 
     List<List<int>> bytesData = [];
-    var chunkSize = sdcardChunkSizeSecs * 100;
+    final ends = <_PacketEnd>[];
+    _PacketEnd? lastPacket;
+    bool resumeMismatch = false;
+    final read = ++_legacyReads;
     await _storageStream?.cancel();
     final completer = Completer<bool>();
     String? readRejection;
@@ -440,6 +526,16 @@ class SDCardWalSyncImpl implements SDCardWalSync {
           return;
         }
 
+        final packetOffset = offset, framesBefore = bytesData.length;
+        // The first three bytes of a short packet only count packets.
+        final payload = value.length == 83 ? value.sublist(3) : value;
+        final atResumeBoundary = resume != null && packetOffset == resume.offset;
+        if (atResumeBoundary && StoragePacketSpool.digestPacket(payload) != resume.packetDigest) {
+          // Cleared, replaced or read by another phone: this is not the card we know.
+          resumeMismatch = true;
+          completer.complete(false);
+          return;
+        }
         if (value.length == 83) {
           final frame = parseLegacyPacketFrame(value);
           if (frame != null) {
@@ -468,6 +564,22 @@ class SDCardWalSyncImpl implements SDCardWalSync {
         } else {
           parseGap = true;
         }
+        final packetFrames = bytesData.length - framesBefore;
+        if (parseGap || packetFrames == 0) return;
+        if (atResumeBoundary) {
+          bytesData.length = framesBefore; // Saved by an earlier read.
+          return;
+        }
+        lastPacket = (
+          frames: bytesData.length,
+          position: (
+            offset: packetOffset,
+            skipFrames: packetFrames,
+            frames: (resume?.frames ?? 0) + bytesData.length,
+            packetDigest: StoragePacketSpool.digestPacket(payload),
+          ),
+        );
+        if (bytesData.length - (ends.lastOrNull?.frames ?? 0) >= _legacyChunkFrames) ends.add(lastPacket!);
       },
     );
 
@@ -483,13 +595,27 @@ class SDCardWalSyncImpl implements SDCardWalSync {
       }
     });
 
+    Future<void> keepPartialRead() async {
+      if (read != _legacyReads || resumeMismatch) return;
+      final last = lastPacket;
+      if (last != null && last != ends.lastOrNull) ends.add(last);
+      await _keepPartialRead(wal, bytesData, ends, position);
+    }
+
     bool sawEnd = false;
     try {
       sawEnd = await completer.future;
+      if (resumeMismatch) {
+        await StorageDownloadCheckpoint.remove(position);
+        _setListedOffset(wal, 0);
+        throw StateError('SD card changed since the last read; reading it from its start next');
+      }
       // Keep this attempt's rejection even if disconnect resets the connection
       // latch while stream cancellation is awaiting native cleanup.
       if (readRejection != null) throw StateError(readRejection!);
+      if (!sawEnd) await keepPartialRead();
     } catch (e) {
+      await keepPartialRead();
       rethrow;
     } finally {
       await _storageStream?.cancel();
@@ -497,33 +623,22 @@ class SDCardWalSyncImpl implements SDCardWalSync {
     }
 
     // After download: compute accurate duration from actual frame count
-    if (!hasError && bytesData.isNotEmpty) {
+    if (sawEnd && !hasError && bytesData.isNotEmpty) {
       int totalFrames = bytesData.length;
       int accurateDuration = totalFrames ~/ wal.codec.getFramesPerSecond();
       // This firmware stores no recording time: every chunk's start is an estimate.
       int timerStart = DateTime.now().millisecondsSinceEpoch ~/ 1000 - accurateDuration;
       _activeClockRun = wal.clockRun ?? Wal.newClockRun();
 
-      int bytesLeft = 0;
-      int chunkOffset = wal.storageOffset;
-      while (bytesData.length - bytesLeft >= chunkSize) {
-        var chunk = bytesData.sublist(bytesLeft, bytesLeft + chunkSize);
-        bytesLeft += chunkSize;
-        chunkOffset += chunkSize * wal.codec.getFramesLengthInBytes();
-        try {
-          var file = await _flushToDisk(wal, chunk, timerStart);
-          await callback(file, chunkOffset, timerStart, chunk.length);
-        } catch (e) {
-          Logger.debug('Error in callback during chunking: $e');
-          rethrow;
-        }
-        timerStart += chunk.length ~/ wal.codec.getFramesPerSecond();
-      }
-      if (!hasError && bytesLeft < bytesData.length) {
-        var chunk = bytesData.sublist(bytesLeft);
-        chunkOffset += chunk.length * wal.codec.getFramesLengthInBytes();
-        var file = await _flushToDisk(wal, chunk, timerStart);
-        await callback(file, chunkOffset, timerStart, chunk.length);
+      final last = lastPacket;
+      if (last != null && last != ends.lastOrNull) ends.add(last);
+      await _saveLegacyFrames(wal, bytesData, ends, position, timerStart, onChunk: callback);
+      if (parseGap) {
+        _readWithGap = (device: deviceId, totalBytes: wal.storageTotalBytes);
+      } else if (offset < wal.storageTotalBytes) {
+        // Packets are missing somewhere in between, so no saved position is proven.
+        await _forgetPosition(deviceId);
+        _setListedOffset(wal, 0);
       }
     }
 
@@ -847,7 +962,8 @@ class SDCardWalSyncImpl implements SDCardWalSync {
     if (generation != _attachmentGeneration) throw StateError('Legacy SD device changed during read');
     if (_readRejectedStatus != null) throw StateError(_readRejection);
 
-    if (chunksDownloaded == 0) {
+    // A read that continued at the last packet can end without anything new.
+    if (chunksDownloaded == 0 && !(readComplete && wal.storageOffset > 0)) {
       Logger.debug("SDCard: No chunks downloaded");
       DebugLogManager.logWarning('SD card BLE download: no chunks received', {'walId': wal.id});
       return SyncLocalFilesResponse(newConversationIds: [], updatedConversationIds: []);
@@ -860,12 +976,18 @@ class SDCardWalSyncImpl implements SDCardWalSync {
       Logger.debug('SDCard: read incomplete — leaving card contents intact');
       throw StateError('SD card read incomplete; refusing to clear');
     }
+    // The pendant adds to this file whenever the link is down.
+    final card = await _getStorageList(wal.device);
+    if (generation != _attachmentGeneration || card.isEmpty || card[0] > wal.storageTotalBytes) {
+      throw StateError('SD card holds more than was read; refusing to clear');
+    }
     Logger.debug("SDCard Phase 3: Clearing SD card storage");
     final cleared = await _writeToStorage(wal.device, wal.fileNum, 1, 0, generation);
     if (!cleared) {
       Logger.debug('SDCard: CLEAR not acknowledged — leaving wal as miss');
       throw StateError('SD card clear not acknowledged');
     }
+    await _forgetPosition(wal.device);
 
     return SyncLocalFilesResponse(newConversationIds: [], updatedConversationIds: []);
   }

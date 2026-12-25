@@ -80,7 +80,9 @@ class _MuteTransport extends DeviceTransport {
   Future<void> writeCharacteristic(String serviceUuid, String characteristicUuid, List<int> data) async {
     if (writeError != null) throw writeError!;
     writes.add((serviceUuid, characteristicUuid, List<int>.from(data)));
-    if (acceptWrite) muteValue = List<int>.from(data);
+    if (acceptWrite && characteristicUuid == OmiDeviceConnection.settingsMuteCharacteristicUuid) {
+      muteValue = List<int>.from(data);
+    }
   }
 
   @override

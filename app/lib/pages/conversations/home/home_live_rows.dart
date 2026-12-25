@@ -187,6 +187,7 @@ class _CaptureRow extends StatelessWidget {
 
     final Widget dot = switch (state) {
       CaptureDisplayState.reconnecting ||
+      CaptureDisplayState.pausePending ||
       CaptureDisplayState.connecting =>
         const QuietSpinner(size: OmiSpinnerSize.small),
       // Only lost audio is a warning. Offline or not transcribing still records: the live dot.
