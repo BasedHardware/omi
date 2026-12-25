@@ -36,6 +36,10 @@ rollout watch can run directly on GitHub Actions or dispatch to Codemagic.
    with the usual source pin and `OMI_ANDROID_BUILD_ONLY=true`. It retains
    the AAB without uploading or issuing a distribution receipt. Verify its
    public certificate fingerprint before restoring the previous variable state.
+   Both Codemagic store lanes run `app/scripts/setup_android_upload_key.sh` before
+   they compile and stop unless the key signs with the certificate Google Play
+   expects. Update the fingerprint there together with the upload key.
+   `android-prod-patch` keeps its own keystore: Play never sees a patch.
 2. **iOS review and release** (`mobile_daily_train.yml`, mode `ios-cycle`).
    At :17 and :47 UTC the train checks for the newest processed build and
    submits it for `MANUAL` release on the first eligible run. It promotes the
