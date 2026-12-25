@@ -100,7 +100,15 @@ function tableExists(d: WipeableDb, table: (typeof USER_DATA_TABLES)[number]): b
 
 /** Clear every user-data table in one transaction. Rolls back on any failure so a
  *  partial wipe can't leave one account's data behind while dropping another's. */
+let wipes = 0
+
+/** Changes on every wipe. Work that read or collected data before one drops its result. */
+export function getWipeCount(): number {
+  return wipes
+}
+
 export function wipeUserDataOn(d: WipeableDb): void {
+  wipes++
   d.exec('BEGIN')
   try {
     for (const table of USER_DATA_TABLES) {

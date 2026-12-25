@@ -109,9 +109,10 @@ const SCAN_WAIT_MAX_MS = 3 * 60_000
  * process drops re-entrant scans — and we'd report "0 files indexed").
  */
 async function ensureIndexed(): Promise<FileIndexStatus> {
-  const status = await window.omi.indexFilesStatus()
-  if (status.running) return waitForRunningScan()
-  if (status.filesIndexed > 0) return status
+  let status = await window.omi.indexFilesStatus()
+  // A scan that began before local data was cleared leaves nothing: run our own then.
+  if (status.running) status = await waitForRunningScan()
+  if (status.running || status.filesIndexed > 0) return status
   return window.omi.indexFilesScan()
 }
 

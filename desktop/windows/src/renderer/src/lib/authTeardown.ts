@@ -28,6 +28,8 @@ const USER_SCOPED_LOCALSTORAGE_KEYS = [
  *  still cleared. */
 export async function teardownUserData(): Promise<boolean> {
   let wiped = true
+  // The next account's first requests can start while we wait below.
+  resetByokKeys()
   // 1. Local SQLite: every table holds user data (conversations + outbox,
   //    captions, local KG, rewind frames, app usage, insights, indexed files).
   try {

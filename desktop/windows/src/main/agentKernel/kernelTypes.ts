@@ -365,6 +365,12 @@ export interface AgentRuntimeKernelOptions {
    * when absent, models simply get no control tools.
    */
   controlMcpServers?: (sessionId: string, adapterId: string) => Record<string, unknown>[]
+  /**
+   * Whether this owner is the account signed in now. A run can outlive its account's
+   * session: it then starts no attempt and its tools are refused, because both would use
+   * the session of whoever is signed in. Always true when absent.
+   */
+  isCurrentOwner?: (ownerId: string) => boolean
 }
 
 /** Attention-override upsert input (kernel-owned; the store persists the row). */

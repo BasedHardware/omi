@@ -322,6 +322,33 @@ describe('ensureFreshPiMonoSession (renderer pull, in-place, no restart)', () =>
     }
   })
 
+  it.each([
+    ['a', 'a2'],
+    ['b', null]
+  ])(
+    'hands a spawn a session that arrived meanwhile only for the same account (%s)',
+    async (sub, got) => {
+      const { setTokenRefresher } = await import('../assistants/core/session')
+      const jwt = (uid: string, v: string): string =>
+        `h.${Buffer.from(JSON.stringify({ sub: uid, v })).toString('base64url')}.s`
+      const next = jwt(sub, 'second')
+      configurePiMonoSession({
+        token: jwt('a', 'first'),
+        desktopApiBase: 'https://desktop.example'
+      })
+      setTokenRefresher(async () => {
+        configurePiMonoSession({ token: next, desktopApiBase: 'https://desktop.example' })
+        return null
+      })
+      try {
+        expect((await ensureFreshPiMonoSession())?.token ?? null).toBe(got && next)
+        expect(getPiMonoSession()?.token).toBe(next)
+      } finally {
+        setTokenRefresher(null)
+      }
+    }
+  )
+
   it('does not resurrect a session that was cleared during the pull', async () => {
     const { setTokenRefresher } = await import('../assistants/core/session')
     configurePiMonoSession({ token: 'stale', desktopApiBase: 'https://desktop.example' })

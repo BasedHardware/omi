@@ -227,11 +227,17 @@ function newStore(): SqliteAgentStore {
 
 function newKernel(
   adapter: FakeAdapter,
-  store: SqliteAgentStore = newStore()
+  store: SqliteAgentStore = newStore(),
+  isCurrentOwner?: (ownerId: string) => boolean
 ): { kernel: AgentRuntimeKernel; store: SqliteAgentStore; adapter: FakeAdapter } {
   const registry = new AdapterRegistry()
   registry.register(adapter.adapterId, () => adapter, 2)
-  const kernel = new AgentRuntimeKernel({ store, registry, runtimeNodeId: 'node-a' })
+  const kernel = new AgentRuntimeKernel({
+    store,
+    registry,
+    runtimeNodeId: 'node-a',
+    isCurrentOwner
+  })
   return { kernel, store, adapter }
 }
 
@@ -301,6 +307,23 @@ describe('AgentRuntimeKernel — executeRun', () => {
     expect(types).toContain('message.delta')
     expect(types).toContain('message.completed')
     expect(types).toContain('run.succeeded')
+  })
+
+  it('starts nothing for an owner who is no longer signed in', async () => {
+    const adapter = fakeAdapter()
+    const { kernel } = newKernel(adapter, undefined, (ownerId) => ownerId !== OWNER)
+    const result = await kernel.executeRun(runInput())
+    expect(result.terminalStatus).toBe('failed')
+    expect(adapter.calls.executeAttempt).toHaveLength(0)
+  })
+
+  it('does not dispatch when the owner signs out while the binding opens', async () => {
+    const adapter = fakeAdapter()
+    const answers = [true, false]
+    const { kernel } = newKernel(adapter, undefined, () => answers.shift() ?? false)
+    const result = await kernel.executeRun(runInput({ maxAttempts: 1 }))
+    expect(result.terminalStatus).toBe('failed')
+    expect(adapter.calls.executeAttempt).toHaveLength(0)
   })
 
   it('fails the run and records the failure when the adapter throws', async () => {

@@ -1,6 +1,6 @@
 import { omiApi } from './apiClient'
 import type { Memory } from '../hooks/useMemories'
-import { captureOwner } from './ownerGuard'
+import { captureOwner, mountedOwner } from './ownerGuard'
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
@@ -77,11 +77,15 @@ export async function fetchAllMemoriesPaged(
   let offset = 0
   let cursor: string | undefined
   let pageCount = 0
+  const sameOwner = mountedOwner()
+  sameOwner()
   while (pageCount < MAX_MEMORY_PAGES) {
     const params: Record<string, string | number> = { limit: MEMORIES_PAGE_LIMIT }
     if (cursor) params.cursor = cursor
     else params.offset = offset
     const r = await omiApi.get(path, { params })
+    // Pages of two accounts must not end up in one list.
+    if (!sameOwner()) throw new Error('Request owner changed')
     onResponse?.(r)
     const nextCursor = nextMemoryCursor(r)
     const lastTruncated = listTruncatedFromResponse(r)

@@ -14,7 +14,8 @@ vi.mock('./authSession', () => ({ refreshIdToken: h.refresh, forceReauth: h.reau
 vi.mock('./clientDevice', () => ({ getWindowsDeviceIdHash: async () => 'test-device' }))
 vi.mock('./byokKeys', () => ({ withByokHeadersIfActive: () => ({}) }))
 
-import { omiApi } from './apiClient'
+import { callAgentLLM } from './agentLLM'
+import { desktopApi, omiApi } from './apiClient'
 
 const user = (uid: string): FakeUser => ({ uid, getIdToken: async () => `token-${uid}` })
 const originalAdapter = omiApi.defaults.adapter
@@ -44,7 +45,7 @@ afterEach(() => {
 it.each([429, 503])('does not retry a %i for another account', async (status) => {
   statuses = [status]
   const request = omiApi.post('/v3/memories', {})
-  const outcome = expect(request).rejects.toMatchObject({ response: { status } })
+  const outcome = expect(request).rejects.toThrow('Request owner changed')
   await vi.waitFor(() => expect(sent).toEqual(['Bearer token-a']))
   h.auth.currentUser = user('b')
   await vi.runAllTimersAsync()
@@ -66,7 +67,7 @@ it('does not retry a 401 for another account, and does not sign that account out
     h.auth.currentUser = user('b')
     return { status: 'ok', token: 'token-b' }
   })
-  await expect(omiApi.post('/v3/memories', {})).rejects.toMatchObject({ response: { status: 401 } })
+  await expect(omiApi.post('/v3/memories', {})).rejects.toThrow('Request owner changed')
   expect(sent).toEqual(['Bearer token-a'])
   expect(h.reauth).not.toHaveBeenCalled()
 })
@@ -104,3 +105,23 @@ it('waits for the saved session at launch', async () => {
   await omiApi.get('/v3/memories')
   expect(sent).toEqual(['Bearer token-a'])
 })
+
+it.each([429, undefined])(
+  'does not take the planner’s other route for another account (%s)',
+  async (status) => {
+    const adapter = desktopApi.defaults.adapter
+    desktopApi.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
+      sent.push(String(config.headers.Authorization))
+      if (status === undefined) h.auth.currentUser = user('b')
+      const response = status && { data: '', status, statusText: '', headers: {}, config }
+      throw new AxiosError('failed', undefined, config, undefined, response || undefined)
+    }
+    const outcome = expect(callAgentLLM('plan')).rejects.toThrow('Request owner changed')
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    h.auth.currentUser = user('b')
+    await vi.runAllTimersAsync()
+    await outcome
+    expect(sent).toEqual(['Bearer token-a'])
+    desktopApi.defaults.adapter = adapter
+  }
+)

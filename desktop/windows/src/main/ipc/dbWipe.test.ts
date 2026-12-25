@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it } from 'vitest'
-import { USER_DATA_TABLES, wipeUserDataOn } from './dbWipe'
+import { USER_DATA_TABLES, getWipeCount, wipeUserDataOn } from './dbWipe'
 
 // Minimal one-column stand-ins for each user table — enough to insert + count.
 function makeSeededDb(): DatabaseSync {
@@ -30,6 +30,12 @@ describe('wipeUserDataOn (sign-out teardown)', () => {
     wipeUserDataOn(db)
 
     for (const t of USER_DATA_TABLES) expect(count(db, t)).toBe(0)
+  })
+
+  it('is counted, so work that began before it can tell', () => {
+    const before = getWipeCount()
+    wipeUserDataOn(makeSeededDb())
+    expect(getWipeCount()).not.toBe(before)
   })
 
   it('rolls back and leaves data intact if a delete fails mid-wipe', () => {

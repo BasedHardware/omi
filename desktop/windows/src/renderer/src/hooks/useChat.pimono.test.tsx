@@ -238,6 +238,19 @@ describe('useChat — pi_mono engine', () => {
     expect(speakSpy).not.toHaveBeenCalled()
   })
 
+  it('sends nothing when the account changes before the message goes out', async () => {
+    const result = await mountPiMono()
+    await act(async () => {
+      const p = result.current.send('question')
+      fb.auth.currentUser.uid = 'b' // while the quota is checked
+      await p
+    })
+    expect(sendArgs).toBeNull()
+    expect(saveSpy).not.toHaveBeenCalled()
+    expect(persisted).toHaveLength(0)
+    expect(result.current.history).toHaveLength(0)
+  })
+
   it('saves and sends nothing from a turn that ends after the account changed', async () => {
     const result = await mountPiMono()
     let p: Promise<void>

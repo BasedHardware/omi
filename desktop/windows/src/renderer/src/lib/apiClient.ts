@@ -32,6 +32,15 @@ type RetryConfig = InternalAxiosRequestConfig & {
   __sessionPreserving?: boolean
 }
 
+/** The request's account is no longer signed in. Not an axios error on purpose: a caller
+ *  that reads a status off the failure, such as "429, use the other endpoint", would go on
+ *  as the next account. */
+export class RequestOwnerChangedError extends Error {
+  constructor() {
+    super('Request owner changed')
+  }
+}
+
 function ownerChanged(config: RetryConfig): boolean {
   return config.__ownerUid !== undefined && (auth.currentUser?.uid ?? null) !== config.__ownerUid
 }
@@ -55,7 +64,9 @@ export async function responseErrorHandler(
 ): Promise<AxiosResponse> {
   const config = error.config
   const status = error.response?.status
-  if (config && !(await maySend(config))) return Promise.reject(error)
+  const refuse = (): Promise<never> =>
+    Promise.reject(config && ownerChanged(config) ? new RequestOwnerChangedError() : error)
+  if (config && !(await maySend(config))) return refuse()
 
   // 401: the backend rejected our Firebase token. Force-refresh once and retry.
   // Mirrors macOS refresh→retry→classify: a DEFINITIVE death (no user, permanent
@@ -68,7 +79,7 @@ export async function responseErrorHandler(
     const preserving = config.__sessionPreserving === true
     if (!config.__reauthTried) {
       const outcome = await refreshIdToken()
-      if (!(await maySend(config))) return Promise.reject(error)
+      if (!(await maySend(config))) return refuse()
       if (outcome.status === 'ok') {
         config.__reauthTried = true // consumed our one retry
         config.headers.Authorization = `Bearer ${outcome.token}`
@@ -98,7 +109,7 @@ export async function responseErrorHandler(
       ? retryAfter * 1000
       : Math.min(1000 * 2 ** (config.__retryCount - 1), 16_000) + Math.random() * 400
   await new Promise((resolve) => setTimeout(resolve, waitMs))
-  if (!(await maySend(config))) return Promise.reject(error)
+  if (!(await maySend(config))) return refuse()
   return client(config)
 }
 

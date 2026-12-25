@@ -433,7 +433,7 @@ export function useChat(): UseChat {
     const transcript = toStore
       .map((m) => `${m.role === 'user' ? 'You' : 'Omi'}: ${m.content}`)
       .join('\n\n')
-    if (stillValid && !stillValid()) return
+    if (!sameOwner() || (stillValid && !stillValid())) return
     try {
       await window.omi.insertLocalConversation({
         id: chatIdRef.current,
@@ -1043,6 +1043,7 @@ export function useChat(): UseChat {
       }
       mainChatQuotaGate.recordQuery()
     }
+    if (!sameOwner()) return
     const fromVoice = !!opts?.fromVoice
     setBusy(true)
     // Per-launch reset defers minting the next visible conversation until the

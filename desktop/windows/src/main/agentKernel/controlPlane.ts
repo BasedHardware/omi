@@ -83,7 +83,8 @@ export function getAgentRuntimeKernel(): AgentRuntimeKernel {
       store: new SqliteAgentStore(),
       registry,
       controlMcpServers: (sessionId, adapterId) =>
-        mcpBridge ? controlMcpServers(mcpBridge, sessionId, adapterId) : []
+        mcpBridge ? controlMcpServers(mcpBridge, sessionId, adapterId) : [],
+      isCurrentOwner: (ownerId) => ownerId === activeOwnerId
     })
     mcpBridge = new AgentControlMcpBridge({
       kernel,

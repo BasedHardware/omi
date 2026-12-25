@@ -5,7 +5,10 @@ const omiApiGet = vi.fn()
 const omiApiDelete = vi.fn()
 const omiApiPost = vi.fn()
 const owner = vi.hoisted(() => ({ same: true }))
-vi.mock('./ownerGuard', () => ({ captureOwner: () => () => owner.same }))
+vi.mock('./ownerGuard', () => ({
+  captureOwner: () => () => owner.same,
+  mountedOwner: () => () => owner.same
+}))
 vi.mock('./apiClient', () => ({
   omiApi: {
     get: (...args: unknown[]) => omiApiGet(...args),
@@ -48,6 +51,16 @@ function fakeBackend(
 }
 
 describe('fetchAllMemories', () => {
+  it('does not mix pages of two accounts', async () => {
+    omiApiGet.mockImplementation(async (...args: Parameters<ReturnType<typeof fakeBackend>>) => {
+      if (args[1].params.offset > 0) owner.same = false
+      return fakeBackend(1200)(...args)
+    })
+    await expect(fetchAllMemories()).rejects.toThrow('Request owner changed')
+    expect(omiApiGet).toHaveBeenCalledTimes(2)
+    owner.same = true
+  })
+
   it('fetches all 1200 memories in 500-row strides', async () => {
     omiApiGet.mockImplementation(fakeBackend(1200))
 

@@ -5,7 +5,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 // runs against the mocked backend connector-synthesis call, and the real
 // tagged-write loop runs against the same mocked omi client.
 const { omiPost } = vi.hoisted(() => ({ omiPost: vi.fn() }))
-vi.mock('./ownerGuard', () => ({ captureOwner: () => () => true }))
+vi.mock('./ownerGuard', () => ({
+  captureOwner: () => () => true,
+  mountedOwner: () => () => true
+}))
 vi.mock('./apiClient', () => ({
   omiApi: { post: omiPost }
 }))

@@ -4,6 +4,7 @@ import { AxiosError, AxiosHeaders } from 'axios'
 const h = vi.hoisted(() => ({
   post: vi.fn(),
   getIdToken: vi.fn(async (_force?: boolean) => 'test-token'),
+  uid: 'a',
   // Mutable so feed-forward tests can vary voiceLanguages between turns.
   prefs: { language: 'en' } as { language: string; voiceLanguages?: string[] },
   listen: {
@@ -16,7 +17,13 @@ const h = vi.hoisted(() => ({
 }))
 
 vi.mock('../apiClient', () => ({ omiApi: { post: h.post } }))
-vi.mock('../firebase', () => ({ auth: { currentUser: { getIdToken: h.getIdToken } } }))
+vi.mock('../firebase', () => ({
+  auth: {
+    get currentUser() {
+      return { uid: h.uid, getIdToken: h.getIdToken }
+    }
+  }
+}))
 vi.mock('../preferences', () => ({ getPreferences: () => h.prefs }))
 // Node test env has no window.localStorage / WebCrypto subtle for the real hash.
 vi.mock('../clientDevice', () => ({ getWindowsDeviceIdHash: vi.fn(async () => 'abcd1234') }))
@@ -200,6 +207,19 @@ describe('batchTranscribe', () => {
     expect(await batchTranscribe(new Int16Array(4), new AbortController().signal)).toBe('ok')
     expect(h.getIdToken).toHaveBeenCalledWith(true)
     expect(h.post).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not send the recording again as another account', async () => {
+    h.post.mockRejectedValueOnce(axiosErrorWithStatus(401))
+    h.getIdToken.mockImplementationOnce(async () => {
+      h.uid = 'b'
+      return 'token-b'
+    })
+    await expect(
+      batchTranscribe(new Int16Array(4), new AbortController().signal)
+    ).rejects.toBeDefined()
+    expect(h.post).toHaveBeenCalledTimes(1)
+    h.uid = 'a'
   })
 
   it('does not retry on non-401 failures', async () => {

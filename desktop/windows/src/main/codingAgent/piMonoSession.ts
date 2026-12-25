@@ -151,6 +151,16 @@ export async function resolvePiMonoSpawnCredentials(): Promise<{
   }
 }
 
+/** The account a token names, unverified: only for telling two relayed tokens apart. */
+function tokenUser(token: string): string {
+  try {
+    const { sub } = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString())
+    return typeof sub === 'string' ? sub : token
+  } catch {
+    return token
+  }
+}
+
 /**
  * Force-refresh the cached pi-mono Firebase token from the renderer, IN PLACE.
  * Does not restart the adapter — `PiMonoAdapter.start()` applies the new token
@@ -159,13 +169,16 @@ export async function resolvePiMonoSpawnCredentials(): Promise<{
  * Identity: `configurePiMonoSession` owns sign-out / account switch. A pull that
  * started under user A must not resurrect A's token after a sign-out, or clobber
  * user B's just-pushed session. Object identity is the seam — every configure
- * assigns a new `session` value.
+ * assigns a new `session` value. The spawn that asked gets that new value only when it is
+ * for the same account: work that A started never runs on B's session.
  */
 export async function ensureFreshPiMonoSession(): Promise<PiMonoSession | null> {
   const previous = session
   if (!previous) return null
   const pulled = await requestFreshSession()
-  if (session !== previous) return session
+  if (session !== previous) {
+    return session && tokenUser(session.token) === tokenUser(previous.token) ? session : null
+  }
   if (!pulled?.token) return previous
   session = {
     token: pulled.token,

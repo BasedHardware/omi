@@ -1006,15 +1006,9 @@ export function setAppMeta(key: string, value: string): void {
 // Clear every user-scoped table on sign-out (see dbWipe.ts for scope + rationale).
 // wipeUserDataOn lives in the better-sqlite3-free dbWipe.ts so it is unit-testable
 // under plain-node vitest, which can't load this module's Electron-ABI native dep.
-let wipes = 0
-
-/** Changes on every wipe. Work that read or collected data before one drops its result. */
-export function getWipeCount(): number {
-  return wipes
-}
+export { getWipeCount } from './dbWipe'
 
 export async function wipeUserData(): Promise<void> {
-  wipes++
   wipeUserDataOn(get())
   // BYOK provider keys live in a separate encrypted file (not SQLite), but they
   // are user-scoped too: drop them on an account wipe so a different account on

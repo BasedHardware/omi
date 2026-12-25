@@ -59,7 +59,10 @@ afterEach(async () => {
   }
 })
 
-function newKernel(): { kernel: AgentRuntimeKernel; store: SqliteAgentStore } {
+function newKernel(isCurrentOwner?: (ownerId: string) => boolean): {
+  kernel: AgentRuntimeKernel
+  store: SqliteAgentStore
+} {
   const dir = mkdtempSync(join(tmpdir(), 'omi-tool-relay-'))
   createdDirs.push(dir)
   const store = new SqliteAgentStore({
@@ -67,7 +70,11 @@ function newKernel(): { kernel: AgentRuntimeKernel; store: SqliteAgentStore } {
     databasePath: join(dir, 'omi-agentd.sqlite3')
   })
   openStores.push(store)
-  const kernel = new AgentRuntimeKernel({ store, registry: new AdapterRegistry() })
+  const kernel = new AgentRuntimeKernel({
+    store,
+    registry: new AdapterRegistry(),
+    isCurrentOwner
+  })
   return { kernel, store }
 }
 
@@ -612,6 +619,23 @@ describe('hostile input is handled without crashing the bridge', () => {
 // posture as the relay — control tools through handleAgentControlToolCall with
 // role/owner resolved fresh from the session, product tools through the registry,
 // and errors returned as strings, never thrown.
+
+describe('a run whose account is no longer signed in', () => {
+  it('gets no tool, over the relay or in-process', async () => {
+    const { kernel, store } = newKernel((ownerId) => ownerId !== OWNER)
+    const executor = vi.fn(async () => 'rows')
+    const productExecutors = new Map([['get_memories', executor]])
+    const bridge = await startBridge(kernel, { productExecutors })
+    const { sessionId, token, pipePath } = bindSession(bridge, store, 'coordinator')
+    const client = await connect(pipePath, token)
+    const host = { kernel, sessionId, adapterId: 'acp', productExecutors }
+    for (const tool of ['get_memories', 'list_agent_sessions']) {
+      expect(await client.call(tool, {})).toMatch(/no longer signed in/)
+      expect(await executeHostTool(tool, {}, host)).toMatch(/no longer signed in/)
+    }
+    expect(executor).not.toHaveBeenCalled()
+  })
+})
 
 describe('executeHostTool (in-process dispatch)', () => {
   it('dispatches a control tool in-process with host-derived authority', async () => {

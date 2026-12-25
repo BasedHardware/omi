@@ -62,6 +62,17 @@ function newKernel(): AgentRuntimeKernel {
   return new AgentRuntimeKernel({ store, registry: new AdapterRegistry(), runtimeNodeId: 'node-a' })
 }
 
+/** A kernel with a main-chat session of its own, as the voice hub has. */
+function session(): { kernel: AgentRuntimeKernel; sessionId: string } {
+  const kernel = newKernel()
+  const { agentSessionId } = kernel.resolveSurfaceSession({
+    ownerId: OWNER,
+    surfaceRef: { surfaceKind: 'main_chat', externalRefKind: 'chat', externalRefId: 'default' },
+    defaultAdapterId: 'pi-mono'
+  })
+  return { kernel, sessionId: agentSessionId }
+}
+
 function ready(kernel: AgentRuntimeKernel): VoiceToolDeps {
   return { kernel, ownerId: OWNER, ownerReady: true }
 }
@@ -228,8 +239,7 @@ describe('advertised voice schema ↔ executor param contract (regression)', () 
       'update_action_item',
       { [required[0]]: 'b1', description: 'new' },
       {
-        kernel: newKernel(),
-        sessionId: 'sess-1',
+        ...session(),
         adapterId: 'pi-mono',
         productExecutors: new Map([['update_action_item', executor]])
       }
@@ -294,8 +304,7 @@ describe('search_tasks id ↔ mutation contract (end-to-end via the host-tool do
       ]
     ])
     const bridgeCtx = {
-      kernel: newKernel(),
-      sessionId: 'sess-1',
+      ...session(),
       adapterId: 'pi-mono',
       productExecutors
     }
