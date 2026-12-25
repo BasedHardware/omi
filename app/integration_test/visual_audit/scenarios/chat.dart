@@ -174,7 +174,7 @@ final chatScenarios = <AuditScenario>[
                         margin: const EdgeInsets.only(bottom: 12),
                         padding: const EdgeInsets.all(16),
                         decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(22)),
-                        child: Text(title, style: const TextStyle(fontSize: 17)),
+                        child: Text(title, style: const TextStyle(fontSize: 17), textScaler: TextScaler.noScaling),
                       ),
                   ],
                 ),
