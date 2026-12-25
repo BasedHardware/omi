@@ -1,0 +1,3 @@
+{
+  "change": "Fixed the Local VAD Gate setting, which now skips silent audio before it reaches the transcription provider"
+}

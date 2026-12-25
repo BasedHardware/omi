@@ -121,6 +121,9 @@ class TranscriptionService: @unchecked Sendable {
   private let contextKeywords: [String]
   private let clientConversationId: String?
   private let conversationRole: MeetingConversationBoundaryPolicy.Role
+  /// The Local VAD Gate setting, captured when the session starts. Changing the setting restarts
+  /// transcription, so reconnects within one session keep the value it began with.
+  private let vadGateEnabled: Bool
 
   /// Python backend base URL for transcription endpoints.
   /// Resolution order: explicit OMI_PYTHON_API_URL → production https://api.omi.me/
@@ -245,7 +248,8 @@ class TranscriptionService: @unchecked Sendable {
     mode: StreamingMode = .conversation,
     contextKeywords: [String] = [],
     clientConversationId: String? = nil,
-    conversationRole: MeetingConversationBoundaryPolicy.Role = .ambient
+    conversationRole: MeetingConversationBoundaryPolicy.Role = .ambient,
+    vadGateEnabled: Bool = false
   ) throws {
     self.apiKey = ""  // Not needed — Python backend uses Firebase auth
     self.language = language
@@ -253,6 +257,7 @@ class TranscriptionService: @unchecked Sendable {
     self.contextKeywords = Self.sanitizedContextKeywords(contextKeywords)
     self.clientConversationId = clientConversationId?.trimmingCharacters(in: .whitespacesAndNewlines)
     self.conversationRole = conversationRole
+    self.vadGateEnabled = vadGateEnabled
     log(
       "TranscriptionService: Initialized for \(mode == .conversation ? "/v4/listen" : "/v2/voice-message/transcribe-stream"), language=\(language), contextKeywords=\(self.contextKeywords.count)"
     )
@@ -274,6 +279,7 @@ class TranscriptionService: @unchecked Sendable {
     self.contextKeywords = []
     self.clientConversationId = nil
     self.conversationRole = .ambient
+    self.vadGateEnabled = false
     log("TranscriptionService: Initialized for batch (PTT) mode via Python backend")
   }
 
@@ -732,6 +738,37 @@ class TranscriptionService: @unchecked Sendable {
       : []
   }
 
+  /// Settings > Transcription > Local VAD Gate. `/v4/listen` runs Silero VAD in front of the
+  /// speech-to-text provider; `vad_gate=enabled` turns it to active for this session, so silence is
+  /// not forwarded to the provider (it holds the provider socket with keepalives and keeps segment
+  /// timestamps on the capture clock). Off sends nothing and the server default applies, matching
+  /// the mobile app. The gate runs server-side because the bytes this client streams are the
+  /// transcript clock: dropping silence here would shift every later timestamp.
+  static func vadGateQueryItems(enabled: Bool) -> [URLQueryItem] {
+    enabled ? [URLQueryItem(name: "vad_gate", value: "enabled")] : []
+  }
+
+  /// Query items for the conversation stream (`/v4/listen`).
+  func conversationQueryItems(screenshotsEnabled: Bool) -> [URLQueryItem] {
+    var items = [
+      URLQueryItem(name: "language", value: language),
+      URLQueryItem(name: "sample_rate", value: String(sampleRate)),
+      URLQueryItem(name: "codec", value: encoding),
+      URLQueryItem(name: "channels", value: String(channels)),
+      URLQueryItem(name: "include_speech_profile", value: "true"),
+      URLQueryItem(name: "source", value: "desktop"),
+      URLQueryItem(name: "speaker_auto_assign", value: "enabled"),
+    ]
+    if let clientConversationId, !clientConversationId.isEmpty {
+      items.append(URLQueryItem(name: "client_conversation_id", value: clientConversationId))
+    }
+    items.append(URLQueryItem(name: "conversation_role", value: conversationRole.rawValue))
+    items += Self.conversationLifetimeQueryItems(role: conversationRole)
+    items += Self.screenEvidenceQueryItems(role: conversationRole, screenshotsEnabled: screenshotsEnabled)
+    items += Self.vadGateQueryItems(enabled: vadGateEnabled)
+    return items
+  }
+
   private func connectToBackend(authHeader: String) {
     let base = Self.pythonBackendBaseURL
       .replacingOccurrences(of: "https://", with: "wss://")
@@ -746,23 +783,7 @@ class TranscriptionService: @unchecked Sendable {
     case .conversation:
       // Full conversation pipeline with speech profiles, speaker assignment, memory events
       path = "/v4/listen"
-      var items = [
-        URLQueryItem(name: "language", value: language),
-        URLQueryItem(name: "sample_rate", value: String(sampleRate)),
-        URLQueryItem(name: "codec", value: encoding),
-        URLQueryItem(name: "channels", value: String(channels)),
-        URLQueryItem(name: "include_speech_profile", value: "true"),
-        URLQueryItem(name: "source", value: "desktop"),
-        URLQueryItem(name: "speaker_auto_assign", value: "enabled"),
-      ]
-      if let clientConversationId, !clientConversationId.isEmpty {
-        items.append(URLQueryItem(name: "client_conversation_id", value: clientConversationId))
-      }
-      items.append(URLQueryItem(name: "conversation_role", value: conversationRole.rawValue))
-      items += Self.conversationLifetimeQueryItems(role: conversationRole)
-      items += Self.screenEvidenceQueryItems(
-        role: conversationRole, screenshotsEnabled: MeetingNoteScreenshotsFeature.isEnabled)
-      queryItems = items
+      queryItems = conversationQueryItems(screenshotsEnabled: MeetingNoteScreenshotsFeature.isEnabled)
     case .ptt:
       // PTT-only transcription — no conversation lifecycle
       path = "/v2/voice-message/transcribe-stream"

@@ -161,7 +161,8 @@ extension AppState {
         transcriptionService = try TranscriptionService(
           language: languageSelection.effective,
           clientConversationId: clientConversationId,
-          conversationRole: currentConversationRole
+          conversationRole: currentConversationRole,
+          vadGateEnabled: AssistantSettings.shared.vadGateEnabled
         )
         // PCM the previous session could not send (WS-1) goes out first on open.
         transcriptionService?.enqueueReplayPrefix(replayPCM)
@@ -186,8 +187,6 @@ extension AppState {
 
         // Initialize audio mixer for combining mic and system audio
         audioMixer = AudioMixer()
-
-        // VAD gate not used for Python backend streaming (backend handles its own VAD)
         vadGateService = nil
 
         // Initialize system audio capture if supported (macOS 14.4+). The user's one Audio
@@ -1440,7 +1439,8 @@ extension AppState {
         transcriptionService = try TranscriptionService(
           language: languageSelection.effective,
           clientConversationId: nextClientConversationId,
-          conversationRole: nextConversationRole ?? currentConversationRole
+          conversationRole: nextConversationRole ?? currentConversationRole,
+          vadGateEnabled: AssistantSettings.shared.vadGateEnabled
         )
         transcriptionService?.enqueueReplayPrefix(cloudReplay)
         transcriptionService?.start(
