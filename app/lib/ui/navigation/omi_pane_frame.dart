@@ -14,6 +14,33 @@ MediaQueryData _mediaIn(MediaQueryData media, Rect rect) {
   );
 }
 
+/// [rect] without the window's side safe areas ([padding], on a window of [size]).
+Rect _clearOfSides(Rect rect, Size size, EdgeInsets padding) => Rect.fromLTRB(
+      math.max(rect.left, padding.left),
+      rect.top,
+      math.min(rect.right, size.width - padding.right),
+      rect.bottom,
+    );
+
+/// Lays [child] out in [rect] of the space its [MediaQuery] describes, with the [MediaQuery] of a
+/// window that size: a safe area outside [rect] is gone from it.
+class _Inside extends StatelessWidget {
+  const _Inside({required this.rect, required this.child});
+
+  final Rect rect;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    final size = media.size;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(rect.left, rect.top, size.width - rect.right, size.height - rect.bottom),
+      child: MediaQuery(data: rect == Offset.zero & size ? media : _mediaIn(media, rect), child: child),
+    );
+  }
+}
+
 /// Puts one route in its pane and slides it when the pane changes. A resize never slides: folding
 /// only changes rectangles.
 class _PaneFrame extends StatefulWidget {
@@ -217,10 +244,14 @@ class _WindowEdgeSwipeState extends State<_WindowEdgeSwipe> {
   }
 }
 
-/// Keeps a lone page's content in a readable column when the window is wider than one pane needs
-/// and too narrow for two. The page's own background carries on to both edges.
-class _ReadableColumn extends StatelessWidget {
-  const _ReadableColumn({required this.route, this.host = false, required this.child});
+/// Where a page's content goes. Pages run to the sides of their [MediaQuery], so this takes the side
+/// safe areas (iPhone Duo's clock and Control Center, a sideways phone's island) out of it, and puts
+/// a lone page in a readable column when the window is wider than one pane needs and too narrow for
+/// two. The page's own background carries on to both edges.
+///
+/// It moves with the page: a pane swiped away takes the background beside its content along.
+class _PageColumn extends StatelessWidget {
+  const _PageColumn({required this.route, this.host = false, required this.child});
 
   final Route<dynamic> route;
   final bool host;
@@ -229,22 +260,55 @@ class _ReadableColumn extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scope = OmiPanes._watch(context);
-    final readable = scope?.geometry.readable;
-    if (scope == null || readable == null) return child;
     final route = this.route;
+    // Home's route holds both panes; [OmiPaneHost] does this for each.
+    if (scope == null || (scope.controller.isHome(route) && !host)) return child;
     final slot = route is OmiPaneRoute ? route.paneSlot : scope.controller.slotOf(route);
-    // A sheet keeps the whole window: its blurred page must not show as strips beside it.
-    if (slot != OmiPaneSlot.single || (route is OmiPaneRoute && route.floats)) return child;
-    if (scope.controller.isHome(route) && !host) return child;
-    return ColoredBox(
-      color: OmiColors.surface0,
-      child: Align(
-        alignment: Alignment.topCenter,
-        child: SizedBox(
-          width: readable.width,
-          child: MediaQuery(data: _mediaIn(MediaQuery.of(context), readable), child: child),
-        ),
-      ),
+    // A sheet's blurred page must not show as strips beside a column, so it keeps the window's width.
+    final sheet = route is OmiPaneRoute && route.floats && !route.docked;
+    final readable = slot == OmiPaneSlot.single && !sheet ? scope.geometry.readable : null;
+    final size = MediaQuery.sizeOf(context);
+    final rect = readable ?? _clearOfSides(Offset.zero & size, size, MediaQuery.paddingOf(context));
+    if (rect.width == size.width) return child;
+    final column = _SideSpace(
+      left: rect.left,
+      right: size.width - rect.right,
+      child: _Inside(rect: rect, child: child),
+    );
+    return sheet ? column : ColoredBox(color: OmiColors.surface0, child: column);
+  }
+}
+
+/// The space [_PageColumn] left beside the page it holds.
+class _SideSpace extends InheritedWidget {
+  const _SideSpace({required this.left, required this.right, required super.child});
+
+  final double left;
+  final double right;
+
+  @override
+  bool updateShouldNotify(_SideSpace oldWidget) => left != oldWidget.left || right != oldWidget.right;
+}
+
+/// Runs [background] behind [child] and on to the window's side edges, under iPhone Duo's clock. For
+/// a page that spans the screen and is not on [OmiColors.surface0] (artwork, a paywall's own paper):
+/// the space beside every other page is [OmiColors.surface0] already.
+class OmiEdgeToEdge extends StatelessWidget {
+  const OmiEdgeToEdge({super.key, required this.background, required this.child});
+
+  final Widget background;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final space = context.dependOnInheritedWidgetOfExactType<_SideSpace>();
+    return Stack(
+      clipBehavior: Clip.none,
+      fit: StackFit.passthrough,
+      children: [
+        Positioned(left: -(space?.left ?? 0), right: -(space?.right ?? 0), top: 0, bottom: 0, child: background),
+        child,
+      ],
     );
   }
 }
@@ -295,11 +359,15 @@ class _OmiPaneHostState extends State<OmiPaneHost> {
     final panes = _panes;
     final route = _route;
     final primary = KeyedSubtree(key: _primary, child: widget.primary);
-    if (panes == null || route == null || !geometry.enabled) return primary;
+    if (panes == null || route == null) return primary;
+    final page = _PageColumn(route: route, host: true, child: primary);
+    if (!geometry.enabled) return page;
 
     final slot = panes.slotOf(route) ?? OmiPaneSlot.single;
     final showsCompanion = geometry.twoPane && slot.docked && !panes._chatOpen;
     final covered = slot != OmiPaneSlot.leading || panes.besideOf(route) != null;
+    final media = MediaQuery.of(context);
+    final beside = showsCompanion ? geometry.trailing(Directionality.of(context)) : Rect.zero;
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -307,9 +375,9 @@ class _OmiPaneHostState extends State<OmiPaneHost> {
         if (showsCompanion)
           Positioned.fromRect(
             key: const ValueKey('omi_pane_companion'),
-            rect: geometry.trailing(Directionality.of(context)),
+            rect: beside,
             child: MediaQuery(
-              data: _mediaIn(MediaQuery.of(context), geometry.trailing(Directionality.of(context))),
+              data: _mediaIn(media, beside),
               // Covered, it keeps its scroll and draft but is not there for touch, focus or a
               // screen reader. It has its own toasts so Home's do not show twice.
               child: Offstage(
@@ -324,7 +392,10 @@ class _OmiPaneHostState extends State<OmiPaneHost> {
                         ignoring: covered,
                         child: _PaneAnchorScope(
                           anchor: const OmiPaneAnchor._companion(),
-                          child: ScaffoldMessenger(child: ClipRect(child: Builder(builder: widget.companion))),
+                          child: _Inside(
+                            rect: _clearOfSides(beside, media.size, media.padding).shift(-beside.topLeft),
+                            child: ScaffoldMessenger(child: ClipRect(child: Builder(builder: widget.companion))),
+                          ),
                         ),
                       ),
                     ),
@@ -333,14 +404,14 @@ class _OmiPaneHostState extends State<OmiPaneHost> {
               ),
             ),
           ),
-        if (showsCompanion) _PaneDivider(rect: geometry.trailing(Directionality.of(context))),
+        if (showsCompanion) _PaneDivider(rect: beside),
         Positioned.fill(
           key: const ValueKey('omi_pane_primary'),
           child: _PaneFrame(
             panes: panes,
             route: route,
             host: true,
-            child: _ReadableColumn(route: route, host: true, child: primary),
+            child: page,
           ),
         ),
       ],

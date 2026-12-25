@@ -89,6 +89,13 @@ navigator and one path; a phone shows the last step of it and two panes show the
 - Pages that share state (two conversations, two chats) name the same `OmiPanePage.paneGroup` and
   never stand side by side; the later one covers both panes.
 - A page sizes itself from `MediaQuery.sizeOf`, which is its pane, never from `View.of`.
+- iPhone Duo keeps its island, clock and Control Center in a column down one side, reported as a side
+  safe area. The panes take side safe areas out of every page and sheet and run the background under
+  them, so a page never pads for `MediaQuery.padding.left` or `right`: both are 0. A pane counts only
+  its width beside the column towards the 340 pt. `ios/Runner/OmiFlutterViewController.m` makes sure
+  the safe area covers the column. Open every page through `omiPageRoute`; a bare route runs under it.
+- The space beside a page is `OmiColors.surface0`. A page over the whole window on anything else (a
+  paywall's paper, artwork) puts that in `OmiEdgeToEdge(background:, child:)`, so it reaches the edge.
 - A sheet stays in the pane it was opened from, and is at most 600 pt wide over a single pane. That
   comes with `showOmiSheet`, `showOmiSurfaceSheet` and `showOmiEditSheet`; do not size one by hand.
 - A page that covers the window keeps its text and buttons in `OmiReadableWidth`, inside the

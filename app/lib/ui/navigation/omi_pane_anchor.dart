@@ -35,8 +35,9 @@ class OmiPaneAnchor {
   }
 }
 
-/// Lays [builder]'s widget out in [anchor]'s pane, with the [MediaQuery] of a window that size. For
-/// the page of a route on the root navigator, whose barrier still covers the whole window.
+/// Lays [builder]'s widget out in [anchor]'s pane, clear of the window's side safe areas, with the
+/// [MediaQuery] of a window that size. For the page of a route on the root navigator, whose barrier
+/// still covers the whole window.
 class OmiPaneAnchored extends StatelessWidget {
   const OmiPaneAnchored({super.key, required this.anchor, required this.builder});
 
@@ -45,20 +46,15 @@ class OmiPaneAnchored extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final media = MediaQuery.of(context);
+    final size = MediaQuery.sizeOf(context);
     final scope = OmiPanes._watch(context);
     // A nested navigator does not start at the window's corner; its sheets keep its own box.
     final onRoot = scope != null && identical(Navigator.of(context), scope.controller.navigator);
-    final rect = onRoot ? anchor._rect(scope, Directionality.of(context)) : null;
+    final pane = (onRoot ? anchor._rect(scope, Directionality.of(context)) : null) ?? Offset.zero & size;
     // One shape either way, so what is open survives folding and unfolding.
-    return Padding(
-      padding: rect == null
-          ? EdgeInsets.zero
-          : EdgeInsets.fromLTRB(rect.left, rect.top, media.size.width - rect.right, media.size.height - rect.bottom),
-      child: MediaQuery(
-        data: rect == null ? media : _mediaIn(media, rect),
-        child: _PaneAnchorScope(anchor: anchor, child: Builder(builder: builder)),
-      ),
+    return _Inside(
+      rect: _clearOfSides(pane, size, MediaQuery.paddingOf(context)),
+      child: _PaneAnchorScope(anchor: anchor, child: Builder(builder: builder)),
     );
   }
 }

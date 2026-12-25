@@ -616,7 +616,10 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      OmiEdgeToEdge(background: const ColoredBox(color: _Paper.background), child: _page(context));
+
+  Widget _page(BuildContext context) {
     final l10n = context.l10n;
     final top = MediaQuery.paddingOf(context).top;
     final bottom = MediaQuery.paddingOf(context).bottom;

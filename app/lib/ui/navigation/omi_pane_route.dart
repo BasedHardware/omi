@@ -117,7 +117,7 @@ mixin OmiPaneRoute<T> on PageRoute<T> {
           context,
           still ? kAlwaysCompleteAnimation : animation,
           secondaryAnimation,
-          _ReadableColumn(route: this, child: child),
+          _PageColumn(route: this, child: child),
         ),
       ),
     );

@@ -120,7 +120,7 @@ Future<void> openOmiShop(BuildContext context, {required String source}) async {
   final hardwareOnly = omiShopRestrictedToHardware(context);
   // Presented as a sheet that slides up, with Close rather than Back: it is a detour, not a step.
   final outcome = await Navigator.of(context).push<WebNavigationKind>(
-    MaterialPageRoute<WebNavigationKind>(
+    omiPageRoute<WebNavigationKind>(
       fullscreenDialog: true,
       builder: (_) => OmiWebPage(
         title: title,

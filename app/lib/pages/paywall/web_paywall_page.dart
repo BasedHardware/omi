@@ -267,7 +267,10 @@ class _WebPaywallPageState extends State<WebPaywallPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      OmiEdgeToEdge(background: const ColoredBox(color: Colors.black), child: _page(context));
+
+  Widget _page(BuildContext context) {
     // Play became known (or the reader cannot buy on Stripe here): never leave a payment page open.
     if (context.select<UsageProvider, bool>((usage) => usage.buysThroughPlay) && !_closed) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _closeForPlay());

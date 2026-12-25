@@ -584,7 +584,10 @@ class _Wrapped2025PageState extends State<Wrapped2025Page> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      OmiEdgeToEdge(background: const ColoredBox(color: Colors.black), child: _page(context));
+
+  Widget _page(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.black,
       body: Stack(

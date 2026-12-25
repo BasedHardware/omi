@@ -135,7 +135,10 @@ class _OutlinePaywallPageState extends State<OutlinePaywallPage> with TickerProv
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      OmiEdgeToEdge(background: const ColoredBox(color: _Graphite.background), child: _page(context));
+
+  Widget _page(BuildContext context) {
     final l10n = context.l10n;
     // Paid outside Play on a Play build (the plan or Play setup arrived while open): close, nothing bought.
     // Only while this page is the top route: a code-success sheet above it stays until Done (ModalRoute.of
@@ -176,6 +179,8 @@ class _OutlinePaywallPageState extends State<OutlinePaywallPage> with TickerProv
             final monthly = offer?.monthly;
             final saving = offer?.yearlySavingPercent;
             return CustomScrollView(
+              // The glow at the top runs on under iPhone Duo's clock.
+              clipBehavior: Clip.none,
               slivers: [
                 SliverToBoxAdapter(
                   child: GraphiteHero(

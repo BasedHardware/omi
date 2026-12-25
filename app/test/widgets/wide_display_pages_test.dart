@@ -15,6 +15,8 @@ import 'package:omi/models/announcement.dart';
 import 'package:omi/models/audio_route.dart';
 import 'package:omi/pages/announcements/feature_screen.dart';
 import 'package:omi/pages/onboarding/interactive_device_onboarding/interactive_device_onboarding_wrapper.dart';
+import 'package:omi/pages/onboarding/widgets/onboarding_card.dart';
+import 'package:omi/pages/onboarding/widgets/onboarding_step_layout.dart';
 import 'package:omi/pages/paywall/outline_paywall_page.dart';
 import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/pages/paywall/trial_paywall_page.dart';
@@ -30,8 +32,8 @@ import 'package:omi/utils/platform/platform_manager.dart';
 
 import '../helpers/real_fonts.dart';
 
-// Pages that cover the whole window, on an unfolded phone (iPhone Duo: 890 by 626 sideways, with the
-// status area on top). With `--dart-define=WIDE_PAGES_OUTPUT=<dir>` each is written there as a PNG.
+// Pages that cover the whole window, on iPhone Duo (951 by 669 unfolded, 466 by 678 closed, with the
+// clock in a column on the right) and on a small phone. With `--dart-define=WIDE_PAGES_OUTPUT=<dir>` each is written there as a PNG.
 
 const _output = String.fromEnvironment('WIDE_PAGES_OUTPUT');
 
@@ -128,9 +130,21 @@ class _Device extends ChangeNotifier implements DeviceProvider {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+Future<List<int>> _pixels(WidgetTester tester, GlobalKey boundary, List<Offset> at) async =>
+    (await tester.runAsync(() async {
+      final render = boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+      final image = await render.toImage();
+      final bytes = (await image.toByteData())!;
+      return [for (final p in at) bytes.getUint32((p.dy.toInt() * image.width + p.dx.toInt()) * 4)];
+    }))!;
+
 Future<void> _write(WidgetTester tester, GlobalKey boundary, String name) async {
   for (final image in find.byType(Image).evaluate()) {
     await tester.runAsync(() => precacheImage((image.widget as Image).image, image));
+  }
+  for (final artwork in find.byType(OnboardingBackground).evaluate()) {
+    final path = (artwork.widget as OnboardingBackground).assetPath;
+    await tester.runAsync(() => precacheImage(AssetImage(path), artwork));
   }
   await tester.pump(const Duration(milliseconds: 100));
   await tester.runAsync(() async {
@@ -172,13 +186,31 @@ void main() {
       '',
     ),
     'active call': (const ActiveCallPage(), ''),
+    'first run': (
+      OnboardingStepShell(
+        child: OnboardingStep(
+          card: OnboardingCard(
+            content: [
+              Builder(builder: (_) => Text('An invented question that takes up a line or two?', style: OmiType.title1)),
+            ],
+            footer: [OmiButton(label: 'Continue', expand: true, onPressed: () {})],
+          ),
+        ),
+      ),
+      'Continue',
+    ),
     'tutorial': (const InteractiveDeviceOnboardingWrapper(allowExit: true), 'Get Started'),
   };
 
   setUpAll(loadFonts);
 
   for (final MapEntry(key: name, value: (page, action)) in pages.entries) {
-    for (final size in const [Size(890, 626), Size(466, 678), Size(626, 890), Size(375, 667)]) {
+    for (final (size, safe) in const [
+      (Size(951, 669), EdgeInsets.fromLTRB(0, 20, 84, 20)),
+      (Size(466, 678), EdgeInsets.fromLTRB(0, 0, 84, 34)),
+      (Size(669, 951), EdgeInsets.fromLTRB(0, 20, 84, 20)),
+      (Size(375, 667), EdgeInsets.only(top: 20)),
+    ]) {
       testWidgets('$name fits ${size.width.toInt()} by ${size.height.toInt()}', (tester) async {
         SharedPreferences.setMockInitialValues({});
         OmiColors.active = OmiColors.forBrightness(Brightness.dark);
@@ -186,11 +218,11 @@ void main() {
         PlatformManager.initializeForLocalHarness();
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = size;
-        final top = size.width > 400 ? 82.0 : 20.0;
-        tester.view.padding = FakeViewPadding(top: top, bottom: 20);
-        tester.view.viewPadding = FakeViewPadding(top: top, bottom: 20);
+        tester.view.padding =
+            tester.view.viewPadding = FakeViewPadding(top: safe.top, right: safe.right, bottom: safe.bottom);
         addTearDown(tester.view.reset);
         final boundary = GlobalKey();
+        final panes = OmiPanesController();
         await tester.pumpWidget(MultiProvider(
           providers: [
             ChangeNotifierProvider(create: (_) => UsageProvider()),
@@ -206,7 +238,9 @@ void main() {
               theme: buildOmiTheme(brightness: Brightness.dark),
               localizationsDelegates: AppLocalizations.localizationsDelegates,
               supportedLocales: AppLocalizations.supportedLocales,
-              home: page,
+              navigatorObservers: [panes],
+              builder: (_, child) => OmiPanes(controller: panes, child: child!),
+              onGenerateRoute: (_) => omiPageRoute<void>(fullWindow: true, builder: (_) => page),
             ),
           ),
         ));
@@ -220,6 +254,19 @@ void main() {
           expect(tester.takeException(), isNull, reason: 'no overflow');
           for (final button in find.bySubtype<ButtonStyleButton>().evaluate()) {
             expect((button.renderObject! as RenderBox).size.width, lessThanOrEqualTo(OmiReadableWidth.page));
+          }
+          for (final text in find.byType(RichText).hitTestable().evaluate()) {
+            final box = text.renderObject! as RenderBox;
+            expect(box.localToGlobal(Offset(box.size.width, 0)).dx, lessThanOrEqualTo(size.width - safe.right));
+          }
+          // The page's own background carries on under the clock.
+          if (safe.right > 0) {
+            final y = size.height.toInt() - 2;
+            final [page, column] = await _pixels(tester, boundary, [
+              Offset(size.width - safe.right - 2, y.toDouble()),
+              Offset(size.width - 2, y.toDouble()),
+            ]);
+            expect(column, page);
           }
         }
 

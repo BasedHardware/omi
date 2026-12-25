@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui' show DisplayFeature, DisplayFeatureState, DisplayFeatureType, FlutterView;
 
 import 'package:flutter/cupertino.dart' show CupertinoRouteTransitionMixin;
@@ -48,7 +49,15 @@ enum OmiPaneSlot {
 /// How a window is divided. Recomputed from [MediaQuery]; holds no state.
 @immutable
 class OmiPaneGeometry {
-  const OmiPaneGeometry._({required this.window, required this.enabled, this.left, this.right, this.tabletopFold});
+  const OmiPaneGeometry._({
+    required this.window,
+    required this.enabled,
+    this.leftInset = 0,
+    this.rightInset = 0,
+    this.left,
+    this.right,
+    this.tabletopFold,
+  });
 
   static const OmiPaneGeometry off = OmiPaneGeometry._(window: Size.zero, enabled: false);
 
@@ -81,13 +90,22 @@ class OmiPaneGeometry {
     if (size.height >= minPaneHeight) {
       final splits = [if (upright != null) (upright.left, upright.right), (size.width / 2, size.width / 2)];
       for (final (end, start) in splits) {
-        if (end < minimum || size.width - start < minimum) continue;
+        // What a page can use: iPhone Duo's clock and Control Center stand in one side safe area.
+        if (end - media.padding.left < minimum || size.width - start - media.padding.right < minimum) continue;
         left = Rect.fromLTRB(0, 0, end, size.height);
         right = Rect.fromLTRB(start, 0, size.width, size.height);
         break;
       }
     }
-    return OmiPaneGeometry._(window: size, enabled: true, left: left, right: right, tabletopFold: tabletop);
+    return OmiPaneGeometry._(
+      window: size,
+      enabled: true,
+      leftInset: media.padding.left,
+      rightInset: media.padding.right,
+      left: left,
+      right: right,
+      tabletopFold: tabletop,
+    );
   }
 
   /// Larger text needs wider panes; smaller text does not make a narrower pane useful.
@@ -98,7 +116,11 @@ class OmiPaneGeometry {
   /// False when the kill switch is on: every route is a [OmiPaneSlot.window].
   final bool enabled;
 
-  /// The panes by position on the screen; null when only one fits.
+  /// The window's side safe areas. Backgrounds run under them; pages, sheets and [readable] do not.
+  final double leftInset;
+  final double rightInset;
+
+  /// The panes by position on the screen, side safe areas included; null when only one fits.
   final Rect? left;
   final Rect? right;
 
@@ -114,8 +136,9 @@ class OmiPaneGeometry {
   /// The centred column a lone page gets on a window as large as an unfolded phone; null when the
   /// page fills the window.
   Rect? get readable {
-    if (!enabled || window.shortestSide < readableWidth || window.width <= readableWidth) return null;
-    return Rect.fromLTWH((window.width - readableWidth) / 2, 0, readableWidth, window.height);
+    final usable = window.width - leftInset - rightInset;
+    if (!enabled || window.shortestSide < readableWidth || usable <= readableWidth) return null;
+    return Rect.fromLTWH(leftInset + (usable - readableWidth) / 2, 0, readableWidth, window.height);
   }
 
   @override
@@ -123,12 +146,14 @@ class OmiPaneGeometry {
       other is OmiPaneGeometry &&
       other.window == window &&
       other.enabled == enabled &&
+      other.leftInset == leftInset &&
+      other.rightInset == rightInset &&
       other.left == left &&
       other.right == right &&
       other.tabletopFold == tabletopFold;
 
   @override
-  int get hashCode => Object.hash(window, enabled, left, right, tabletopFold);
+  int get hashCode => Object.hash(window, enabled, leftInset, rightInset, left, right, tabletopFold);
 }
 
 /// Follows the root navigator and places its routes. Pass it to `MaterialApp.navigatorObservers`

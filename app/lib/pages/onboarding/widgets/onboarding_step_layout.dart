@@ -26,16 +26,18 @@ class OnboardingBackground extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      height: MediaQuery.sizeOf(context).height,
-      decoration: BoxDecoration(
-        image: DecorationImage(
-          image: AssetImage(assetPath),
-          fit: BoxFit.cover,
-          // The subject is in the upper part of the photo; a wide window crops the rest.
-          alignment: const Alignment(0, -0.35),
+    return OmiEdgeToEdge(
+      background: DecoratedBox(
+        decoration: BoxDecoration(
+          image: DecorationImage(
+            image: AssetImage(assetPath),
+            fit: BoxFit.cover,
+            // The subject is in the upper part of the photo; a wide window crops the rest.
+            alignment: const Alignment(0, -0.35),
+          ),
         ),
       ),
+      child: SizedBox(width: double.infinity, height: MediaQuery.sizeOf(context).height),
     );
   }
 }

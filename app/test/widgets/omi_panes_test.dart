@@ -12,6 +12,10 @@ const _duoClosed = Size(466, 678);
 const _duoOpen = Size(890, 626);
 const _duoOpenUpright = Size(626, 890);
 
+/// The whole unfolded screen, and the column iOS keeps its clock in at one side of it.
+const _duoFull = Size(951, 669);
+const _column = 84.0;
+
 /// A page that shows what a real one would lose: a tap count, a draft and a scroll offset.
 class _Step extends StatefulWidget {
   const _Step(this.name, {this.dirty = false});
@@ -232,9 +236,15 @@ void main() {
   const names = ['Home', 'Rest', 'Detail', 'Chat', 'Cited', 'Other', 'Call'];
 
   group('geometry', () {
-    OmiPaneGeometry of(Size size, {double text = 1, List<DisplayFeature> features = const [], bool enabled = true}) =>
+    OmiPaneGeometry of(
+      Size size, {
+      double text = 1,
+      List<DisplayFeature> features = const [],
+      EdgeInsets padding = EdgeInsets.zero,
+      bool enabled = true,
+    }) =>
         OmiPaneGeometry.of(
-          MediaQueryData(size: size, textScaler: TextScaler.linear(text), displayFeatures: features),
+          MediaQueryData(size: size, textScaler: TextScaler.linear(text), displayFeatures: features, padding: padding),
           enabled: enabled,
         );
     DisplayFeature fold(Rect bounds, [DisplayFeatureState state = DisplayFeatureState.postureFlat]) =>
@@ -273,6 +283,24 @@ void main() {
       expect(of(_duoOpenUpright).readable, const Rect.fromLTWH(13, 0, 600, 890));
       expect(of(_duoClosed).readable, isNull);
       expect(of(const Size(956, 440)).readable, isNull);
+    });
+
+    test('a side safe area counts against its pane, and does not move the split', () {
+      const right = EdgeInsets.only(right: _column);
+      const left = EdgeInsets.only(left: _column);
+      for (final padding in [right, left]) {
+        final duo = of(_duoFull, padding: padding);
+        expect(duo.left, const Rect.fromLTRB(0, 0, 475.5, 669));
+        expect(duo.right, const Rect.fromLTRB(475.5, 0, 951, 669));
+        // 380 a side, 296 of it usable beside the column.
+        expect(of(const Size(760, 600), padding: padding).twoPane, isFalse);
+        expect(of(const Size(848, 600), padding: padding).twoPane, isTrue);
+        expect(of(const Size(847, 600), padding: padding).twoPane, isFalse);
+      }
+      expect(of(const Size(760, 600), padding: right).readable, const Rect.fromLTWH(38, 0, 600, 600));
+      expect(of(const Size(760, 600), padding: left).readable, const Rect.fromLTWH(122, 0, 600, 600));
+      expect(of(const Size(669, 951), padding: right).readable, isNull, reason: '585 left');
+      expect(of(_duoFull, padding: right) == of(_duoFull, padding: left), isFalse);
     });
   });
 
@@ -593,6 +621,83 @@ void main() {
       await tester.pumpAndSettle();
       expect(_shown(tester, names), ['Detail', 'Home']);
     }, variant: both);
+  });
+
+  group('side safe areas', () {
+    void inset(WidgetTester tester, {double left = 0, double right = 0}) {
+      tester.view.padding = tester.view.viewPadding = FakeViewPadding(left: left, right: right, top: 20, bottom: 20);
+    }
+
+    testWidgets('two panes keep clear of the column on either side, and turning the phone loses nothing',
+        (tester) async {
+      final app = _Harness();
+      inset(tester, right: _column);
+      await app.pump(tester, size: _duoFull);
+      expect(_rect(tester, 'Home'), const Rect.fromLTRB(0, 0, 475.5, 669));
+      expect(_rect(tester, 'Rest'), const Rect.fromLTRB(475.5, 0, 951 - _column, 669));
+      expect(find.text('Rest width 392'), findsOneWidget);
+      await tester.enterText(find.byKey(const ValueKey('Rest field')), 'draft');
+      await tester.tap(find.text('Home taps 0'));
+
+      inset(tester, left: _column);
+      await tester.pumpAndSettle();
+      expect(_rect(tester, 'Home'), const Rect.fromLTRB(_column, 0, 475.5, 669));
+      expect(_rect(tester, 'Rest'), const Rect.fromLTRB(475.5, 0, 951, 669));
+      expect(find.text('draft'), findsOneWidget);
+      expect(find.text('Home taps 1'), findsOneWidget);
+      app.push('Detail');
+      await tester.pumpAndSettle();
+      expect(_rect(tester, 'Detail'), const Rect.fromLTRB(475.5, 0, 951, 669));
+      inset(tester, right: _column);
+      await tester.pumpAndSettle();
+      expect(_rect(tester, 'Detail'), const Rect.fromLTRB(475.5, 0, 951 - _column, 669));
+      expect(tester.takeException(), isNull);
+    }, variant: both);
+
+    testWidgets('a page alone, one over the whole window and one without panes keep clear too', (tester) async {
+      for (final (size, enabled) in [(_duoClosed, true), (_duoFull, true), (_duoFull, false)]) {
+        final app = _Harness(enabled: enabled);
+        inset(tester, right: _column);
+        await app.pump(tester, size: size);
+        final clear = Rect.fromLTRB(0, 0, size.width - _column, size.height);
+        app.push('Call', fullWindow: true);
+        await tester.pumpAndSettle();
+        expect(_rect(tester, 'Call'), clear);
+        expect(find.text('Call width ${clear.width.round()}'), findsOneWidget);
+        app.navigator.currentState!.pop();
+        await tester.pumpAndSettle();
+        if (!enabled || size == _duoClosed) expect(_rect(tester, 'Home'), clear);
+        await tester.pumpWidget(const SizedBox());
+      }
+    }, variant: both);
+
+    testWidgets('a page swiped away uncovers the one behind it', (tester) async {
+      final app = _Harness();
+      inset(tester, right: _column);
+      await app.pump(tester, size: _duoFull);
+      app.push('Detail');
+      await tester.pumpAndSettle();
+      final gesture = await tester.startGesture(const Offset(480, 300));
+      await gesture.moveBy(const Offset(30, 0));
+      await gesture.moveBy(const Offset(300, 0));
+      await tester.pump();
+      expect(_rect(tester, 'Detail').left, greaterThan(600));
+      expect(find.text('Rest row 0'), findsOneWidget);
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(_shown(tester, names), ['Home', 'Rest']);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+    testWidgets('the screen edge still goes back when the column is on that side', (tester) async {
+      final app = _Harness();
+      inset(tester, left: _column);
+      await app.pump(tester, size: _duoFull);
+      app.push('Detail');
+      await tester.pumpAndSettle();
+      await tester.dragFrom(const Offset(5, 300), const Offset(300, 0));
+      await tester.pumpAndSettle();
+      expect(_shown(tester, names), ['Home', 'Rest']);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
   });
 
   group('kill switch', () {

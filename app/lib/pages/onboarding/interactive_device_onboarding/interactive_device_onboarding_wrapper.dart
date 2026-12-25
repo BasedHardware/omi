@@ -276,12 +276,14 @@ class _InteractiveDeviceOnboardingWrapperState extends State<InteractiveDeviceOn
         },
         child: Scaffold(
           backgroundColor: Colors.transparent,
-          body: Container(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [OmiColors.surface1, OmiColors.surface0],
+          body: OmiEdgeToEdge(
+            background: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [OmiColors.surface1, OmiColors.surface0],
+                ),
               ),
             ),
             child: SafeArea(
