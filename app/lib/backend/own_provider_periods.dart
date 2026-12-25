@@ -19,7 +19,8 @@ abstract final class OwnProviderPeriods {
 
   static const phoneKey = 'phoneSttEnded';
 
-  /// On-device transcription: null when it was never the choice, 0 while it is, else when it ended.
+  /// On-device transcription: null when it was never the choice, 0 while it is, else when the same
+  /// account ended it.
   static int? _phoneEnded;
   static bool get onPhone => _phoneEnded == 0;
 
@@ -125,19 +126,23 @@ abstract final class OwnProviderPeriods {
 
   /// Brings the periods in line with the saved choice. Signed out, nobody has chosen Omi yet: a
   /// period runs until the next account signs in.
-  static Future<void> _follow(SharedPreferencesUtil prefs, {int? start}) async {
+  static Future<void> _follow(SharedPreferencesUtil prefs, {int? start, bool sameAccount = false}) async {
     final config = prefs.customSttConfig, now = _nowSeconds();
     final begun = _begin(config, start ?? now);
-    if (prefs.uid.isNotEmpty) await _endUnless(config, now);
+    if (prefs.uid.isNotEmpty) await _endUnless(config, now, sameAccount: sameAccount);
     await begun;
   }
 
-  static Future<void> _endUnless(CustomSttConfig config, int now) async {
+  static Future<void> _endUnless(CustomSttConfig config, int now, {required bool sameAccount}) async {
     // With a clock known to run behind, sound on the pendant can have a later date than this end.
     final end = now + 1 + ClockSkewDetector.instance.secondsBehind;
     if (onPhone && config.provider != SttProvider.onDeviceWhisper) {
       _endNoticed = now + 1;
-      await _storePhone(end);
+      // After a sign-in it is not clear whose sound the pendant still has. Transcribed here, its text
+      // would go to this account, so it waits like sound from an own provider's period.
+      final ended = sameAccount ? null : _store([..._periods, (end, end)]);
+      await _storePhone(sameAccount ? end : null);
+      await ended;
     }
     if (!isOpen || _isOwn(config)) return;
     _endNoticed = now + 1;
@@ -146,11 +151,12 @@ abstract final class OwnProviderPeriods {
     await _store([..._periods.take(_periods.length - 1), (start < end ? start : 0, end)]);
   }
 
-  static Future<void> _storePhone(int ended) async {
+  static Future<void> _storePhone(int? ended) async {
     if (_phoneEnded == ended) return;
     _phoneEnded = ended;
     try {
-      await SharedPreferencesUtil._preferences?.setInt(phoneKey, ended);
+      final prefs = SharedPreferencesUtil._preferences;
+      await (ended == null ? prefs?.remove(phoneKey) : prefs?.setInt(phoneKey, ended));
     } catch (e) {
       Logger.debug('End of on-device transcription not saved: $e');
     }

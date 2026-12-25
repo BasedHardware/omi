@@ -1046,10 +1046,12 @@ later mode switch never rewrites custody.
   (`Wal.syncApproval`) that is still waiting (no on-device conversation, no prepared upload, not
   claimed by the runner) to the ordinary upload path, and for 15 minutes chunks drained by that Sync are persisted
   uploadable for the same account and provider revision if they were recorded before the
-  confirmation. A cancelled warning releases nothing. After a sign-out or a switch away from
-  on-device STT, pendant sound that may be from that time is still persisted phone-only
+  confirmation. A cancelled warning releases nothing. After the same
+  account switches away from on-device STT, pendant sound that may be from that time is still persisted
+  phone-only
   (`OwnProviderPeriods.keepsOnPhone`), in `persistDeviceChunk` for every storage lane, unless a
-  confirmed Sync named it. Phone-captured on-device
+  confirmed Sync named it. After a sign-in that does not have that choice it is not clear whose sound
+  it is, so it waits for a Sync like an own provider's (`OwnProviderHold`) and is not transcribed. Phone-captured on-device
   audio is never released there.
 - The runner claims the WALs it is transcribing (`claimForOnDevice`), and re-checks custody before
   posting, so a manual Sync and the runner never both process the same audio.

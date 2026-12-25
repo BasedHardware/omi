@@ -32,6 +32,7 @@ import 'package:omi/services/capture/capture_policy.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart' show DeviceConnectionFactory;
 import 'package:omi/services/devices/discovery/device_locator.dart' show TransportKind;
 import 'package:omi/services/experiments/pendant_absence.dart';
+import 'package:omi/services/wals/deleted_account_uids.dart' show deletedAccountUidsKey;
 import 'package:omi/services/wals/legacy_pause_filter.dart';
 import 'package:omi/services/wals/wal_coverage_waits.dart' show WalCoverageFileStore;
 import 'package:omi/utils/logger.dart';

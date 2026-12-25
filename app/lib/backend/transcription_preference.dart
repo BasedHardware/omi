@@ -62,7 +62,7 @@ class _TranscriptionPreference {
       } finally {
         _leavingPhone = null;
         await periodBegun;
-        await OwnProviderPeriods._follow(_prefs);
+        await OwnProviderPeriods._follow(_prefs, sameAccount: true);
       }
     } finally {
       if (identical(_sttWrites, done.future)) _sttWrites = null;
@@ -83,10 +83,12 @@ extension RawAudioChoice on SharedPreferencesUtil {
     final configs = [customSttConfig, for (final p in SttProvider.values) getConfigForProvider(p)]
         .nonNulls
         .where(OwnProviderPeriods._isOwn);
-    if (uid.isEmpty || configs.isEmpty) return;
+    // Nothing about a deleted account stays.
+    final deleted = getStringList(deletedAccountUidsKey).contains(uid);
+    if (uid.isEmpty || configs.isEmpty && !deleted) return;
     await saveStringList(offUidsKey, [
       ...getStringList(offUidsKey).where((u) => u != uid),
-      if (configs.any((c) => !c.sendRawAudioToOmi)) uid,
+      if (!deleted && configs.any((c) => !c.sendRawAudioToOmi)) uid,
     ]);
   }
 }

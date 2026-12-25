@@ -16,6 +16,7 @@ import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/models/stt_provider.dart';
 import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/providers/sync_provider.dart';
+import 'package:omi/services/wals/deleted_account_uids.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/own_provider_hold.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
@@ -210,8 +211,8 @@ void main() {
     await SharedPreferencesUtil().saveCustomSttConfig(CustomSttConfig.defaultConfig);
     await SharedPreferencesUtil().saveCustomSttConfig(_onPhone);
     await signOutAndIn('owner');
-    expect(OwnProviderPeriods.isEmpty, isTrue);
-    expect(prefs.containsKey(OwnProviderPeriods.key), isFalse);
+    expect(OwnProviderPeriods.covers(_now() - 60, 30), isFalse, reason: 'its recordings carry onDeviceOnly');
+    expect(prefs.containsKey(OwnProviderPeriods.phoneKey), isFalse);
 
     SharedPreferences.setMockInitialValues({'uid': 'owner', OwnProviderPeriods.key: 'broken'});
     await SharedPreferencesUtil.init();
@@ -235,6 +236,15 @@ void main() {
     await SharedPreferencesUtil().saveCustomSttConfig(_own);
     await signOutAndIn('owner');
     expect(SharedPreferencesUtil().sendRawAudioToOmiByDefault, isTrue);
+  });
+
+  test('nothing about the raw audio choice of a deleted account stays', () async {
+    await SharedPreferencesUtil().saveCustomSttConfig(_own.copyWith(sendRawAudioToOmi: false));
+    await signOutAndIn('owner');
+    expect(SharedPreferencesUtil().getStringList(RawAudioChoice.offUidsKey), ['owner']);
+    await SharedPreferencesUtil().saveStringList(deletedAccountUidsKey, ['owner']);
+    await SharedPreferencesUtil().clear();
+    expect(SharedPreferencesUtil().getStringList(RawAudioChoice.offUidsKey), isEmpty);
   });
 
   group('the mark is set when the audio is saved', () {
@@ -331,28 +341,41 @@ void main() {
       expect(uploads, isEmpty);
     });
 
-    for (final MapEntry(key: name, value: leave) in {
-      'a sign-out': () => signOutAndIn('owner'),
-      'a second account': () => signOutAndIn('second'),
-      '"Use a Different Account"': () async {
-        await SharedPreferencesUtil().clear();
-        SharedPreferencesUtil().uid = 'second';
-      },
-      'a switch to Omi': () => SharedPreferencesUtil().saveCustomSttConfig(CustomSttConfig.defaultConfig),
-    }.entries) {
-      test('"This phone", then $name: sound still on the pendant stays on the phone', () async {
+    for (final (name, leave, waits) in [
+      ('a sign-out', () => signOutAndIn('owner'), WalProcessing.cloud),
+      ('a second account', () => signOutAndIn('second'), WalProcessing.cloud),
+      (
+        '"Use a Different Account"',
+        () async {
+          await SharedPreferencesUtil().clear();
+          SharedPreferencesUtil().uid = 'second';
+        },
+        WalProcessing.cloud
+      ),
+      (
+        'a switch to Omi',
+        () => SharedPreferencesUtil().saveCustomSttConfig(CustomSttConfig.defaultConfig),
+        WalProcessing.phoneDrain
+      ),
+    ]) {
+      final sameAccount = waits == WalProcessing.phoneDrain;
+      test('"This phone", then $name: sound still on the pendant does not go to Omi', () async {
         await SharedPreferencesUtil().saveCustomSttConfig(_onPhone);
         final at = _now();
         await leave();
-        await SharedPreferencesUtil().saveCustomSttConfig(CustomSttConfig.defaultConfig);
         await SharedPreferencesUtil.init();
         final kept = [await fromPendant(at), await fromPendant(0), await fromPendant(_now() + day)];
         await automaticPass(kept);
         expect(uploads, isEmpty);
-        expect(kept.map((w) => w.processing).toSet(), {WalProcessing.phoneDrain});
+        expect(kept.map((w) => w.processing).toSet(), {waits},
+            reason: 'only the account that chose it gets it transcribed on the phone');
+        expect(kept.every(OwnProviderHold.holds), !sameAccount);
 
         // Omi's own sound afterwards must upload.
-        await SharedPreferencesUtil().saveInt(OwnProviderPeriods.phoneKey, _now() - 3600);
+        final hourAgo = _now() - 3600;
+        await (sameAccount
+            ? SharedPreferencesUtil().saveInt(OwnProviderPeriods.phoneKey, hourAgo)
+            : SharedPreferencesUtil().saveString(OwnProviderPeriods.key, '[[$hourAgo,$hourAgo]]'));
         await SharedPreferencesUtil.init();
         final dated = await fromPendant(_now() - 600);
         OwnProviderPeriods.pendantEmpty('pendant');
@@ -371,7 +394,7 @@ void main() {
       await SharedPreferencesUtil.init();
       final at = _now() - day;
       await signOutAndIn('owner');
-      expect((await fromPendant(at)).onDeviceOnly, isTrue);
+      expect(OwnProviderHold.holds(await fromPendant(at)), isTrue);
     });
 
     test('a Sync confirmed on Omi takes the "This phone" sound still on the pendant', () async {
