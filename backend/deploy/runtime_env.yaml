@@ -1007,6 +1007,7 @@ environments:
           - BASIC_TIER_INSIGHTS_GAINED_LIMIT_PER_MONTH
           - BASIC_TIER_MEMORIES_CREATED_LIMIT_PER_MONTH
           - REPEAT_WORK_REVISION_ENABLED
+          - FIREBASE_SIGNER_SERVICE_ACCOUNT
           capabilities:
           - conversation.finalize.persisted
           - memory.canonical.mutate
@@ -1423,8 +1424,6 @@ environments:
             OMI_SHAPED_AGENT_MODE: {value: 'on', category: rollout}
             OMI_CUSTOMER_DATA_PROJECT:
               value: based-hardware
-            FIREBASE_SIGNER_SERVICE_ACCOUNT:
-              value: dev-auth-token-signer@based-hardware.iam.gserviceaccount.com
             GOOGLE_CLOUD_PROJECT:
               value: based-hardware
             OMI_PARITY_PACK_CAPTURE:
