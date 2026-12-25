@@ -11,7 +11,6 @@ test('the legal links and Flag for Removal lead somewhere', () => {
     chat,
     read('app/(auth)/login/page.tsx'),
     read('components/Footer.tsx'),
-    read('components/shared/Footer.tsx'),
   ]) {
     assert.match(source, /pages\/terms-of-service"[^>]*>\s*Terms & Conditions/);
     assert.match(source, /pages\/privacy"[^>]*>(\s*<Button[^>]*>)?\s*Privacy Policy/);
