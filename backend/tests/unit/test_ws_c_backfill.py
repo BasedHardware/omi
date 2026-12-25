@@ -1378,7 +1378,8 @@ def test_archive_hidden_long_term_visible_in_canonical_read(monkeypatch, _truste
 def test_pagination_fetches_active_rows_across_sparse_pages(_trusted_account, monkeypatch):
     """Regression: must not stop after page 1 when few active rows survive post-filter."""
     page_size = 10
-    monkeypatch.setattr("utils.memory.legacy_backfill.LEGACY_SCAN_PAGE_SIZE", page_size)
+    # The page size is a default argument, so changing the module constant has no effect here.
+    monkeypatch.setitem(_fetch_active_legacy_memories.__kwdefaults__, "scan_page_size", page_size)
     page1: list[dict] = []
     page1.append(_legacy_row(legacy_id="active-p1", content="Active page one", conversation_id="conv-p1"))
     for index in range(1, page_size):
