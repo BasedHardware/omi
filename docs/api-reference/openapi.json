@@ -4787,7 +4787,7 @@
     },
     "/v1/dev/user/conversations/{conversation_id}": {
       "delete": {
-        "description": "Delete a conversation by ID.\n\nThis also deletes any associated photos in the conversation's subcollection.\n\n- **conversation_id**: The ID of the conversation to delete",
+        "description": "Delete a conversation by ID.\n\nThis also deletes any associated photos in the conversation's subcollection.\n\n- **conversation_id**: The ID of the conversation to delete\n- **cascade**: If True, also retract memories extracted from this conversation (defaults to False)",
         "operationId": "deleteConversation",
         "parameters": [
           {
@@ -4797,6 +4797,16 @@
             "schema": {
               "title": "Conversation Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cascade",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Cascade",
+              "type": "boolean"
             }
           }
         ],

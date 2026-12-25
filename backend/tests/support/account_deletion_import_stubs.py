@@ -11,6 +11,8 @@ purpose:
   ``isinstance`` against a mock raises ``TypeError``.
 """
 
+from unittest.mock import MagicMock
+
 from testing.import_isolation import AutoMockModule
 
 
@@ -29,4 +31,18 @@ def account_deletion_holds_stub() -> AutoMockModule:
 
     module = AutoMockModule("database.account_deletion_operational_holds")
     module.OperationalStorageHoldBlocked = _OperationalStorageHoldBlocked
+    return module
+
+
+def account_deletion_plugin_holdback_stub() -> AutoMockModule:
+    class _PluginHoldbackReadError(RuntimeError):
+        pass
+
+    class _PluginHoldbackMarkerMissingError(_PluginHoldbackReadError):
+        pass
+
+    module = AutoMockModule("database.account_deletion_plugin_holdback")
+    module.PluginHoldbackReadError = _PluginHoldbackReadError
+    module.PluginHoldbackMarkerMissingError = _PluginHoldbackMarkerMissingError
+    module.read_preserved_plugin_app_ids = MagicMock(return_value=frozenset())
     return module
