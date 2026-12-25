@@ -1,5 +1,5 @@
 // Derived by python3 tool/perf_shell.py from main.dart. Do not hand edit.
-// Extracted shell SHA256 (imports, telemetry field, builder chain): 4217868fa75f194ff92cb6aaef54ddc878d75331a9787f710605389497e3d0a7
+// Extracted shell SHA256 (imports, telemetry field, builder chain): f383a35dc914de76a3f2c823893233b70c89aabbfee4e1ebb8018eac86288422
 // ignore_for_file: unused_import, unnecessary_import
 import 'package:omi/services/experiments/server_experiments.dart';
 import 'package:omi/services/live_preview/live_preview_setup.dart';
@@ -64,6 +64,7 @@ import 'package:omi/startup/boot_journal.dart';
 import 'package:omi/startup/boot_recovery.dart';
 import 'package:omi/startup/boot_recovery_app.dart';
 import 'package:omi/startup/local_dev_reachability.dart';
+import 'package:omi/startup/single_start.dart';
 import 'package:omi/startup/startup_error_router.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/apps/providers/add_app_provider.dart';

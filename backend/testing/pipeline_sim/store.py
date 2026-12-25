@@ -42,6 +42,7 @@ from database.batch_pipeline_projection_followup_backfill import (
 )
 
 from database.batch_pipeline_privacy import (
+    STRUCTURAL_REASONS,
     PRIVACY_COLLECTION,
     BatchPrivacyBlocked,
     assert_batch_write_allowed,
@@ -505,7 +506,11 @@ class SimStore:
         if binding.target_conversation_id:
             ids.append(binding.target_conversation_id)
         ids.extend(job.get('conversation_ids') or [])
-        if self.customer.blocked(binding.owner_id, ids, binding.privacy_generation):
+        try:
+            self.customer.check(binding.owner_id, ids, binding.privacy_generation)
+        except BatchPrivacyBlocked as error:
+            if error.reason in STRUCTURAL_REASONS:
+                return False
             self.apply(
                 ('jobs', segment_id),
                 {**job, 'recovery_state': 'cancelled'},

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -184,5 +185,44 @@ func TestWhisperRefusesAudioAfterStop(t *testing.T) {
 	}
 	if calls != 1 || len(got) != 1 {
 		t.Fatalf("after Stop: runner calls = %d, transcripts = %v, want only the audio accepted before Stop", calls, got)
+	}
+}
+
+func TestWhisperStopRetriesOnlyThePendingTail(t *testing.T) {
+	failure := errors.New("runner temporarily unavailable")
+	var batches, transcripts []string
+	tr, err := NewWhisper(func(pcm []byte) (string, error) {
+		batches = append(batches, string(pcm))
+		if len(batches) <= 2 {
+			return "", failure
+		}
+		return "final words", nil
+	}, func(text string) { transcripts = append(transcripts, text) })
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := tr.AppendPCM([]byte("tail")); err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 1; attempt <= 2; attempt++ {
+		if err := tr.Stop(); !errors.Is(err, failure) {
+			t.Fatalf("Stop attempt %d = %v, want runner failure", attempt, err)
+		}
+		if err := tr.AppendPCM([]byte("late")); err == nil {
+			t.Fatal("accepted new audio after Stop")
+		}
+	}
+	if err := tr.Stop(); err != nil {
+		t.Fatalf("retry after recovery: %v", err)
+	}
+	if err := tr.Stop(); err != nil {
+		t.Fatalf("Stop after successful retry: %v", err)
+	}
+	if !slices.Equal(batches, []string{"tail", "tail", "tail"}) {
+		t.Fatalf("runner received %q, want the same tail three times", batches)
+	}
+	if !slices.Equal(transcripts, []string{"final words"}) {
+		t.Fatalf("transcripts = %q, want one final result", transcripts)
 	}
 }

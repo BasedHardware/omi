@@ -14,7 +14,7 @@ import json
 import os
 import time
 from concurrent.futures import Future, wait
-from contextlib import ExitStack, contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from threading import Lock
 
 from cachetools import TTLCache
@@ -35,7 +35,7 @@ import database.redis_db as redis_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
 import database.users as users_db
 from utils.agent_capabilities.errors import TRANSCRIPT_EDIT_HTTP_ERRORS
-from database import conversation_tombstones, home_visibility_index
+from database import conversation_tombstones, home_visibility_index, speaker_assignment_access
 from database.conversation_markers import ConversationMarkersUnavailable
 from database.conversation_disclosure import disclose
 from database.conversation_markers import deleted_ids
@@ -173,6 +173,8 @@ from utils.llm.conversation_processing import SummaryProviderError, generate_sum
 from utils.llm.gateway_error_contract import (
     BYOK_INVALID_KEY_ERROR_DETAIL,
     BYOK_QUOTA_ERROR_DETAIL,
+    RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL,
+    RETRYABLE_CONVERSATION_PROCESSING_RETRY_AFTER_SECONDS,
     reprocess_not_completed_http_exception,
     reprocess_request_budget_http_exception,
 )
@@ -830,11 +832,19 @@ def process_in_progress_conversation(
     else:
         cut_id = v3_manual_cuts.record_end(uid, ended_at=end_time, live_tail=live_tail)
     owner = (checkpoint or {}).get('conversation_id')
-    conversation = (
-        _get_valid_conversation_by_id(uid, owner, allow_recording=True)
-        if owner
-        else retrieve_in_progress_conversation(uid)
-    )
+    try:
+        conversation = (
+            _get_valid_conversation_by_id(uid, owner, allow_recording=True)
+            if owner
+            else retrieve_in_progress_conversation(uid)
+        )
+    except ConversationMarkersUnavailable as exc:
+        # The cut above is stored; the app sends the same End again on this answer.
+        raise HTTPException(
+            status_code=503,
+            detail=RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL,
+            headers={'Retry-After': RETRYABLE_CONVERSATION_PROCESSING_RETRY_AFTER_SECONDS},
+        ) from exc
     # Experiment end_open_conversation: with the End's live words go the recording attributes a conversation is
     # built with, so the builder can write the ended conversation before any stored text lands
     # (utils/conversations/v3/end_record.py). Off, or with no live words, nothing is written.
@@ -2434,7 +2444,8 @@ def delete_conversation(
         if accepting and _same_account_delete_running(uid, db_client):
             # Lock-free: no transaction on the gate the holder must release.
             return _accept_conversation_delete(uid, conversation_id, http_request, expected_exists=expected_exists)
-        with ExitStack() as held:
+        cut_owed = suppress(conversation_tombstones.RecordingCutOwed) if accepting else nullcontext()
+        with cut_owed, ExitStack() as held:
             try:
                 held.enter_context(gate)
             except Exception as error:
@@ -2456,6 +2467,8 @@ def delete_conversation(
                 # Only now is it physically gone: until here the marker keeps it on release follow-up.
                 conversation_tombstones.clear_legal_hold_deferral(uid, conversation_id)
             return Response(status_code=204, headers={'X-Omi-Delete-Outcome': 'tombstoned'})
+        # A retry would fail the same way until the recording has room. The runner comes back for the cut.
+        return _accept_conversation_delete(uid, conversation_id, http_request, expected_exists=expected_exists)
     except conversation_tombstones.ConversationDeleteTargetChanged as error:
         raise HTTPException(
             status_code=409, detail='Conversation changed during deletion; refresh and retry'
@@ -3011,6 +3024,7 @@ def _assign_manual_speaker(
     segment_index=None,
     use_for_speech_training=True,
     time_range=None,
+    live_capture=False,
 ):
     if assign_type not in {'is_user', 'person_id', 'not_a_person'}:
         raise HTTPException(status_code=400, detail='Invalid assign type')
@@ -3035,6 +3049,7 @@ def _assign_manual_speaker(
             ),
             background_tasks=background_tasks,
             **({"time_range": time_range} if time_range is not None else {}),
+            live_capture=live_capture,
         )
     except LookupError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
@@ -3042,7 +3057,7 @@ def _assign_manual_speaker(
         raise HTTPException(status_code=402, detail='A paid plan is required to access this conversation.') from error
     except ValueError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
-    conversation = deserialize_conversation(raw)
+    conversation = deserialize_conversation(speaker_assignment_access.response_row(raw))
     resolved_conversation_id = raw.get('id') or conversation_id
     if excluded:
         # Live-sheet exclusions write the same ignored-voice marker the reject
@@ -3128,6 +3143,7 @@ def set_assignee_conversation_speaker(
         segment_ids=data.segment_ids if data else None,
         use_for_speech_training=use_for_speech_training,
         time_range=(start, end) if start is not None else None,
+        live_capture=True,
     )
 
 
@@ -3147,6 +3163,7 @@ def assign_segments_bulk(
         uid,
         background_tasks,
         segment_ids=data.segment_ids,
+        live_capture=True,
     )
 
 
@@ -3485,6 +3502,9 @@ class _SearchRead:
         self.has_candidates = False
         self.timings_ms: dict[str, float] = {}
 
+    def mark_candidate(self) -> None:
+        self.has_candidates = True
+
     @contextmanager
     def time_step(self, name: str):
         started = time.monotonic()
@@ -3591,13 +3611,14 @@ async def _browse_speaker_conversations(
                 include_discarded=include_discarded,
                 budget=budget,
                 can_recover_locked=recovery.can_recover,
+                # A verified match on a skipped page still counts for the endpoint's timeout handling.
+                on_first_match=read.mark_candidate,
             ),
         )
         if not browse_results['items'] and scan_error is not None:
             raise scan_error
         if not browse_results['items'] and budget.exhaustion_reason == 'deadline':
             raise ListReadBudgetExhausted('deadline')
-        read.has_candidates = bool(browse_results['items'])
         browse_results['items'] = await _recover_search_hits(browse_results['items'], budget, read, recovery.heal)
         if budget.truncated and not browse_results['items']:
             browse_results['total_pages'] = browse_page
