@@ -101,7 +101,9 @@
 			{% if error_message %}
 			<p>{{ error_message }}</p>
 			{% endif %}
+			{% if oauth_url %}
 			<a href="{{ oauth_url }}">Connect with Notion</a>
+			{% endif %}
 		</div>
 	</div>
 </body>

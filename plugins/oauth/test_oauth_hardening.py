@@ -214,6 +214,8 @@ from oauth.client import (
     NotionDatabasePropertyModel,
     NotionOAuthModel,
 )
+# The setup check needs PyJWT; test_notion_setup_auth.py covers it with the real dependencies.
+sys.modules["oauth.notion_setup_auth"] = MagicMock()
 from oauth import conversation_created
 from oauth.conversation_created import (
     _build_notion_conversation_properties,

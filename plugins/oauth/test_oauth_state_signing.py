@@ -11,9 +11,9 @@ from the uid alone.
   the bound uid; every later call — and any state never issued here (forged,
   tampered, foreign-secret, or the retired deterministic `uid:HMAC(uid)`
   construction) — returns None.
-- `/setup-notion-crm` renders a Connect URL whose state consumes to the uid;
-  forged or replayed states fail the callback with 400 before any token
-  exchange.
+- a state consumes only with the secret of the browser it was issued to.
+
+`test_notion_setup_auth.py` drives the setup, callback and status routes.
 
 The `db` module is stubbed with a dict-backed fake mirroring the Redis
 setex/getdel semantics of the real state store.
@@ -147,8 +147,9 @@ import hashlib
 import hmac
 
 from oauth.client import STATE_TOKEN_TTL_SECONDS, NotionClient
-from oauth import conversation_created
-from oauth.client import client as notion_client
+
+BROWSER = "browser-secret"
+GRANT = {"nonce": "setup-link", "exp": 0}
 
 
 def make_client(secret="test-secret-123"):
@@ -178,39 +179,39 @@ class StateIssuanceTests(unittest.TestCase):
 
     def test_issued_state_is_random_per_issue(self):
         """Two issues for the same uid must never produce the same state."""
-        first = self.client.issue_state_token("uid-abc")
-        second = self.client.issue_state_token("uid-abc")
+        first = self.client.issue_state_token("uid-abc", BROWSER, GRANT)
+        second = self.client.issue_state_token("uid-abc", BROWSER, GRANT)
         self.assertNotEqual(first, second)
 
     def test_state_token_carries_no_uid(self):
         """The state is an opaque token; the uid lives only in the server-side record."""
         uid = "uid-abc-sensitive"
-        token = self.client.issue_state_token(uid)
+        token = self.client.issue_state_token(uid, BROWSER, GRANT)
         self.assertNotIn(uid, token)
         self.assertNotIn(":", token)
 
     def test_issued_state_is_expiry_bound(self):
         """Issued records must carry a TTL so unused states age out of the store."""
-        token = self.client.issue_state_token("uid-abc")
+        token = self.client.issue_state_token("uid-abc", BROWSER, GRANT)
         self.assertEqual(self.store.recorded_ttl(token), STATE_TOKEN_TTL_SECONDS)
         self.assertGreater(STATE_TOKEN_TTL_SECONDS, 0)
 
     def test_record_tampering_is_rejected(self):
         """A record whose payload was altered in the store must not validate."""
         uid = "victim-uid"
-        token = self.client.issue_state_token(uid)
+        token = self.client.issue_state_token(uid, BROWSER, GRANT)
         record = self.store.records[token]["value"]
         payload, _, mac = record.rpartition(".")
         forged_payload = payload.replace("victim-uid", "attacker-uid")
         self.store.records[token]["value"] = f"{forged_payload}.{mac}"
-        self.assertIsNone(self.client.consume_state_token(token))
+        self.assertIsNone(self.client.consume_state_token(token, BROWSER))
 
     def test_foreign_secret_record_is_rejected(self):
         """A record MAC'd under a different secret must not validate."""
         attacker = make_client(secret="attacker-known-secret")
-        token = attacker.issue_state_token("victim-uid")
+        token = attacker.issue_state_token("victim-uid", BROWSER, GRANT)
         self.store.records[token] = self.store.records.pop(token)
-        self.assertIsNone(self.client.consume_state_token(token))
+        self.assertIsNone(self.client.consume_state_token(token, BROWSER))
 
 
 class StateConsumptionTests(unittest.TestCase):
@@ -221,95 +222,34 @@ class StateConsumptionTests(unittest.TestCase):
 
     def test_consume_roundtrip_then_single_use(self):
         """First consume returns the bound uid; the state is then spent."""
-        token = self.client.issue_state_token("uid-abc")
-        self.assertEqual(self.client.consume_state_token(token), "uid-abc")
-        self.assertIsNone(self.client.consume_state_token(token))
+        token = self.client.issue_state_token("uid-abc", BROWSER, GRANT)
+        record = self.client.consume_state_token(token, BROWSER)
+        self.assertEqual((record["uid"], record["grant"]), ("uid-abc", GRANT))
+        self.assertIsNone(self.client.consume_state_token(token, BROWSER))
+
+    def test_state_of_another_browser_is_rejected(self):
+        for other in ("other-browser", "", None):
+            token = self.client.issue_state_token("uid-abc", BROWSER, GRANT)
+            self.assertIsNone(self.client.consume_state_token(token, other))
 
     def test_legacy_deterministic_state_is_rejected(self):
         """The retired `uid:HMAC(uid)` state must no longer validate, even with the right secret."""
         state = legacy_signed_state(self.client, "victim-uid")
-        self.assertIsNone(self.client.consume_state_token(state))
+        self.assertIsNone(self.client.consume_state_token(state, BROWSER))
 
     def test_unknown_state_is_rejected(self):
         import secrets
 
-        self.assertIsNone(self.client.consume_state_token(secrets.token_urlsafe(32)))
+        self.assertIsNone(self.client.consume_state_token(secrets.token_urlsafe(32), BROWSER))
 
     def test_empty_and_missing_state_rejected(self):
-        self.assertIsNone(self.client.consume_state_token(""))
-        self.assertIsNone(self.client.consume_state_token(None))
+        self.assertIsNone(self.client.consume_state_token("", BROWSER))
+        self.assertIsNone(self.client.consume_state_token(None, BROWSER))
 
     def test_roundtrip_supports_colon_in_uid(self):
         uid = "ns:uid-abc"
-        token = self.client.issue_state_token(uid)
-        self.assertEqual(self.client.consume_state_token(token), uid)
-
-
-class RouterFlowTests(unittest.IsolatedAsyncioTestCase):
-    def setUp(self):
-        self.store = sys.modules["db"]
-        self.store.records.clear()
-
-    async def test_setup_page_issues_consumable_state(self):
-        """The setup page renders a Connect URL whose state consumes to the uid."""
-        response = await conversation_created.setup_notion_crm(MagicMock(), "uid-abc")
-        oauth_url = response["context"]["oauth_url"]
-        self.assertIn("state=", oauth_url)
-        state = oauth_url.split("state=")[1]
-        self.assertEqual(notion_client.consume_state_token(state), "uid-abc")
-
-    async def test_callback_rejects_forged_state_before_token_exchange(self):
-        """A state never issued here -> 400, no code exchange."""
-        import secrets
-
-        from fastapi import HTTPException
-
-        with unittest.mock.patch.object(notion_client, "get_access_token") as exchange:
-            with self.assertRaises(HTTPException) as ctx:
-                await conversation_created.callback_auth_notion_crm(
-                    MagicMock(), secrets.token_urlsafe(32), "attacker-code"
-                )
-        self.assertEqual(ctx.exception.status_code, 400)
-        exchange.assert_not_called()
-
-    async def test_callback_rejects_replayed_state(self):
-        """The second callback carrying the same state -> 400, no second exchange."""
-        from fastapi import HTTPException
-
-        state = notion_client.issue_state_token("uid-abc")
-        with unittest.mock.patch.object(
-            notion_client, "get_access_token", return_value={"error": {"status": 400}}
-        ) as exchange:
-            first = await conversation_created.callback_auth_notion_crm(MagicMock(), state, "code-1")
-            self.assertIsNotNone(first)
-            with self.assertRaises(HTTPException) as ctx:
-                await conversation_created.callback_auth_notion_crm(MagicMock(), state, "code-2")
-        self.assertEqual(ctx.exception.status_code, 400)
-        self.assertEqual(exchange.call_count, 1)
-
-    async def test_callback_accepts_server_issued_state(self):
-        """A freshly issued state passes the gate and reaches the token exchange."""
-        state = notion_client.issue_state_token("uid-abc")
-        with unittest.mock.patch.object(
-            notion_client, "get_access_token", return_value={"error": {"status": 400}}
-        ) as exchange:
-            result = await conversation_created.callback_auth_notion_crm(MagicMock(), state, "some-code")
-        self.assertIsNotNone(result)
-        exchange.assert_called_once()
-
-    async def test_error_page_reissues_a_fresh_state(self):
-        """After a failed exchange the retry page must carry a new, unspent state."""
-        from fastapi import HTTPException
-
-        state = notion_client.issue_state_token("uid-abc")
-        with unittest.mock.patch.object(
-            notion_client, "get_access_token", return_value={"error": {"status": 400}}
-        ):
-            page = await conversation_created.callback_auth_notion_crm(MagicMock(), state, "some-code")
-        retry_state = page["context"]["oauth_url"].split("state=")[1]
-        self.assertNotEqual(retry_state, state)
-        self.assertEqual(notion_client.consume_state_token(retry_state), "uid-abc")
-        self.assertIsNotNone(page["context"].get("error_message"))
+        token = self.client.issue_state_token(uid, BROWSER, GRANT)
+        self.assertEqual(self.client.consume_state_token(token, BROWSER)["uid"], uid)
 
 
 if __name__ == "__main__":

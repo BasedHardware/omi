@@ -133,6 +133,17 @@ UID hint. Replacement or disconnect revokes the previous token. A failed
 exchange preserves the prior slot. The backend accepts only signed grants on
 its plugin endpoints.
 
+The Notion CRM setup page and status route on the same service take only links
+signed for `OMI_NOTION_CRM_APP_ID`; there is no unsigned mode. The page ties its
+OAuth state to a host-only cookie, so the redirect URI configured in Notion must
+use the host of the registered setup link. A setup grant is spent when the
+connection is saved. An unproven status request always gets
+`{"is_setup_completed": true}`, whatever the account, because installed apps show
+any other answer as a broken connection. Register the app in
+`OMI_PLUGIN_TRANSPORT_JSON`, roll the issuing backend and confirm signed links
+arrive before deploying this check. To undo, restore the previous plugins
+revision before removing the registration.
+
 `OMI_ZAPIER_AUTH_MODE=transition` preserves the legacy Zapier API path for enabled
 accounts without a v2 connection record and counts each fallback with
 `zapier_unsigned_request_count=1`. A supplied malformed, mismatched or revoked

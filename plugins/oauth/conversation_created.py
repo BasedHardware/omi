@@ -8,38 +8,58 @@ from models import Conversation, EndpointResponse
 
 try:
     from .client import get_notion, DEFAULT_TIMEOUT
+    from .notion_setup_auth import (
+        BROWSER_COOKIE, browser_secret, grant_of, launch_claims, remember_browser, spend_grant,
+    )
 except (ImportError, ValueError):
     from oauth.client import get_notion, DEFAULT_TIMEOUT
+    from oauth.notion_setup_auth import (
+        BROWSER_COOKIE, browser_secret, grant_of, launch_claims, remember_browser, spend_grant,
+    )
 
 router = APIRouter()
 # noinspection PyRedeclaration
 templates = Jinja2Templates(directory="templates")
 
 
-@router.get('/setup-notion-crm', response_class=HTMLResponse, tags=['notion'])
-async def setup_notion_crm(request: Request, uid: str):
-    """
-    Simple setup page Form page for Notion CRM plugin.
-    """
-    if not uid:
-        raise HTTPException(status_code=400, detail='UID is required')
-    oauth_url = get_notion().get_oauth_url(uid)
-    return templates.TemplateResponse("setup_notion_crm.html", {"request": request, "uid": uid, "oauth_url": oauth_url})
+PRIVATE_PAGE = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+UPDATE_APP = 'Please update the Omi app, then open Notion setup from Omi again.'
+LINK_EXPIRED = 'This setup link expired. Open Notion setup from the Omi app again.'
 
 
-def response_setup_notion_crm_page(request: Request, uid: str, err: str):
-    if not uid:
-        raise HTTPException(status_code=400, detail='UID is required')
-    oauth_url = get_notion().get_oauth_url(uid)
+def _setup_link_error(request: Request, message: str):
     return templates.TemplateResponse(
-        "setup_notion_crm.html",
-        {
-            "request": request,
-            "uid": uid,
-            "oauth_url": oauth_url,
-            "error_message": err if err != "" else None,
-        },
+        request=request,
+        name="setup_notion_crm.html",
+        context={"error_message": message},
+        status_code=401,
+        headers=PRIVATE_PAGE,
     )
+
+
+def _setup_page(request: Request, uid: str, grant: dict, error_message: str | None = None):
+    browser = browser_secret(request)
+    response = templates.TemplateResponse(
+        request=request,
+        name="setup_notion_crm.html",
+        context={"oauth_url": get_notion().get_oauth_url(uid, browser, grant), "error_message": error_message},
+        headers=PRIVATE_PAGE,
+    )
+    remember_browser(response, browser)
+    return response
+
+
+@router.get('/setup-notion-crm', response_class=HTMLResponse, tags=['notion'])
+async def setup_notion_crm(request: Request, uid: str = '', omi_token: str = ''):
+    """
+    Simple setup page Form page for Notion CRM plugin. Opens only from a link the backend signed.
+    """
+    claims = launch_claims(request, uid, omi_token, 'setup')
+    if claims is None:
+        # Phone builds before Sep 20 2026 append "?uid=" to a link that already has a query.
+        unsigned = not omi_token or '?' in omi_token
+        return _setup_link_error(request, UPDATE_APP if unsigned else LINK_EXPIRED)
+    return _setup_page(request, claims['sub'], grant_of(claims))
 
 
 @router.get('/auth/notion/callback', response_class=HTMLResponse, tags=['notion'])
@@ -48,74 +68,72 @@ async def callback_auth_notion_crm(request: Request, state: str, code: str):
     Callback from Notion Oauth.
     """
 
-    # Consume the state atomically: it is single-use, so a replayed callback
-    # finds no record and is rejected here, before any token exchange.
-    uid = get_notion().consume_state_token(state)
-    if not uid:
-        raise HTTPException(status_code=400, detail='Invalid OAuth state')
+    # Consume the state atomically: it is single-use and tied to the browser that
+    # opened setup, so a replayed or forwarded callback is rejected here, before
+    # any token exchange.
+    started = get_notion().consume_state_token(state, request.cookies.get(BROWSER_COOKIE, ''))
+    if not started:
+        return _setup_link_error(request, LINK_EXPIRED)
+    uid, grant = started["uid"], started["grant"]
 
     # Get access token
     oauth_ok = get_notion().get_access_token(code)
     if not isinstance(oauth_ok, dict) or "error" in oauth_ok:
         err = oauth_ok.get("error", {}) if isinstance(oauth_ok, dict) else {}
         print(f"Error: HTTP_{err.get('status')}")
-        return response_setup_notion_crm_page(
-            request, uid, f"Something went wrong. Please try again! \n (code: 400001)"
-        )
+        return _setup_page(request, uid, grant, "Something went wrong. Please try again! \n (code: 400001)")
 
     oauth = oauth_ok.get("result")
     if not oauth or not hasattr(oauth, "access_token"):
-        return response_setup_notion_crm_page(
-            request, uid, f"Something went wrong. Please try again! \n (code: 400001)"
-        )
+        return _setup_page(request, uid, grant, "Something went wrong. Please try again! \n (code: 400001)")
 
     # Validate access token
     access_token = oauth.access_token
     if oauth.access_token == "":
-        return response_setup_notion_crm_page(
-            request, uid, f"Something went wrong. Please try again! \n (code: 400002)"
-        )
+        return _setup_page(request, uid, grant, "Something went wrong. Please try again! \n (code: 400002)")
 
     # Get database to create creds_notion_crm
     databases_ok = get_notion().get_databases_edited_time_desc(access_token)
     if not isinstance(databases_ok, dict) or "error" in databases_ok:
         err = databases_ok.get("error", {}) if isinstance(databases_ok, dict) else {}
         print(f"Error: HTTP_{err.get('status')}")
-        return response_setup_notion_crm_page(
-            request, uid, f"Something went wrong. Please try again! \n (code: 400003)"
-        )
+        return _setup_page(request, uid, grant, "Something went wrong. Please try again! \n (code: 400003)")
 
     # Pick top
     databases = databases_ok.get("result", [])
     if not isinstance(databases, list) or len(databases) == 0 or getattr(databases[0], "id", "") == "":
-        return response_setup_notion_crm_page(
-            request, uid, f"There is no database. Please try again!  \n (code: 400004)"
-        )
+        return _setup_page(request, uid, grant, "There is no database. Please try again!  \n (code: 400004)")
     database_id = databases[0].id
 
     # Validate the database
     try:
         ok = validate_database(database_id, access_token)
         if not ok:
-            return response_setup_notion_crm_page(
-                request, uid, "Something went wrong. Please try again! \n (code: 400005)"
-            )
+            return _setup_page(request, uid, grant, "Something went wrong. Please try again! \n (code: 400005)")
     except HTTPException:
-        return response_setup_notion_crm_page(
-            request, uid, "Something went wrong. Please try again! \n (code: 400005)"
-        )
+        return _setup_page(request, uid, grant, "Something went wrong. Please try again! \n (code: 400005)")
 
     # Save
+    if not spend_grant(grant):
+        return _setup_link_error(request, LINK_EXPIRED)
     store_notion_crm_api_key(uid, access_token)
     store_notion_database_id(uid, database_id)
-    return templates.TemplateResponse("okpage.html", {"request": request, "uid": uid})
+    return templates.TemplateResponse(request=request, name="okpage.html", headers=PRIVATE_PAGE)
 
 
 @router.get('/setup/notion-crm', tags=['notion'])
-def is_setup_completed(uid: str):
+def is_setup_completed(request: Request, uid: str = '', omi_token: str = ''):
     """
     Check if the user has setup the Notion CRM plugin.
+
+    Without the backend's proof the answer is always the same, so it says nothing about the
+    account. It is "completed" because installed apps show a refusal or a "no" as a broken
+    connection: phone builds before Oct 23 2026 ask without the proof when the page opens, and
+    later ones ask with an expired one when it is resumed. Enabling the app is decided by the
+    backend's own signed check, never by this answer.
     """
+    if launch_claims(request, uid, omi_token, 'status') is None:
+        return {'is_setup_completed': True}
     notion_api_key = get_notion_crm_api_key(uid)
     notion_database_id = get_notion_database_id(uid)
     return {'is_setup_completed': notion_api_key is not None and notion_database_id is not None}
