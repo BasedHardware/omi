@@ -22,7 +22,7 @@ final class AudioMixerTests: XCTestCase {
 
   func testDualSourceMonoMixing() {
     var output = [Data]()
-    let mixer = AudioMixer(outputMode: .mono, clock: fakeClock)
+    let mixer = AudioMixer(clock: fakeClock)
     mixer.start { output.append($0) }
 
     // Both sources deliver enough data
@@ -37,26 +37,11 @@ final class AudioMixerTests: XCTestCase {
     XCTAssertEqual(samples[0], 300)
   }
 
-  func testDualSourceStereoInterleaving() {
-    var output = [Data]()
-    let mixer = AudioMixer(outputMode: .stereo, clock: fakeClock)
-    mixer.start { output.append($0) }
-
-    mixer.setMicAudio(audioChunk(value: 100))
-    mixer.setSystemAudio(audioChunk(value: 200))
-    XCTAssertEqual(output.count, 1)
-
-    // Stereo: [mic0, sys0, mic1, sys1, ...]
-    let samples = output[0].withUnsafeBytes { $0.bindMemory(to: Int16.self) }
-    XCTAssertEqual(samples[0], 100, "Left channel = mic")
-    XCTAssertEqual(samples[1], 200, "Right channel = system")
-  }
-
   // MARK: - System source stall (mic-only mode)
 
   func testSystemNeverStartsMicBlockedBeforeTimeout() {
     var output = [Data]()
-    let mixer = AudioMixer(outputMode: .mono, clock: fakeClock)
+    let mixer = AudioMixer(clock: fakeClock)
     mixer.start { output.append($0) }
 
     // Advance 1.9s (below timeout)
@@ -67,7 +52,7 @@ final class AudioMixerTests: XCTestCase {
 
   func testMicAudioHeldWhileWaitingForSystemStallIsForwardedWhole() {
     var output = [Data]()
-    let mixer = AudioMixer(outputMode: .mono, clock: fakeClock)
+    let mixer = AudioMixer(clock: fakeClock)
     mixer.start { output.append($0) }
 
     // The system tap never delivers. The mic sends 100 ms chunks until the
@@ -87,7 +72,7 @@ final class AudioMixerTests: XCTestCase {
 
   func testSystemNeverStartsMicEmitsAfterTimeout() {
     var output = [Data]()
-    let mixer = AudioMixer(outputMode: .mono, clock: fakeClock)
+    let mixer = AudioMixer(clock: fakeClock)
     mixer.start { output.append($0) }
 
     // Advance past timeout
@@ -104,7 +89,7 @@ final class AudioMixerTests: XCTestCase {
 
   func testMicNeverStartsSystemEmitsAfterTimeout() {
     var output = [Data]()
-    let mixer = AudioMixer(outputMode: .mono, clock: fakeClock)
+    let mixer = AudioMixer(clock: fakeClock)
     mixer.start { output.append($0) }
 
     now += 2.1
@@ -119,7 +104,7 @@ final class AudioMixerTests: XCTestCase {
 
   func testSystemStopsAfterBeingActive() {
     var output = [Data]()
-    let mixer = AudioMixer(outputMode: .mono, clock: fakeClock)
+    let mixer = AudioMixer(clock: fakeClock)
     mixer.start { output.append($0) }
 
     // Both sources active
@@ -140,7 +125,7 @@ final class AudioMixerTests: XCTestCase {
 
   func testEmptyDataDoesNotRefreshLiveness() {
     var output = [Data]()
-    let mixer = AudioMixer(outputMode: .mono, clock: fakeClock)
+    let mixer = AudioMixer(clock: fakeClock)
     mixer.start { output.append($0) }
 
     // System sends empty data — should not count as alive
@@ -157,7 +142,7 @@ final class AudioMixerTests: XCTestCase {
 
   func testStalledSourceRecovery() {
     var output = [Data]()
-    let mixer = AudioMixer(outputMode: .mono, clock: fakeClock)
+    let mixer = AudioMixer(clock: fakeClock)
     mixer.start { output.append($0) }
 
     // System stalls, mic emits solo
@@ -184,7 +169,7 @@ final class AudioMixerTests: XCTestCase {
 
   func testStartResetsLivenessState() {
     var output = [Data]()
-    let mixer = AudioMixer(outputMode: .mono, clock: fakeClock)
+    let mixer = AudioMixer(clock: fakeClock)
     mixer.start { output.append($0) }
 
     // Make system stall
@@ -210,7 +195,7 @@ final class AudioMixerTests: XCTestCase {
 
   func testExactlyAtTimeoutStillWaits() {
     var output = [Data]()
-    let mixer = AudioMixer(outputMode: .mono, clock: fakeClock)
+    let mixer = AudioMixer(clock: fakeClock)
     mixer.start { output.append($0) }
 
     // Advance exactly 2.0s (timeout uses strict >)
@@ -221,7 +206,7 @@ final class AudioMixerTests: XCTestCase {
 
   func testJustOverTimeoutSwitchesToSingleSource() {
     var output = [Data]()
-    let mixer = AudioMixer(outputMode: .mono, clock: fakeClock)
+    let mixer = AudioMixer(clock: fakeClock)
     mixer.start { output.append($0) }
 
     // Advance 2.001s (just over)
@@ -234,7 +219,7 @@ final class AudioMixerTests: XCTestCase {
 
   func testStopFlushesBothBuffers() {
     var output = [Data]()
-    let mixer = AudioMixer(outputMode: .mono, clock: fakeClock)
+    let mixer = AudioMixer(clock: fakeClock)
     mixer.start { output.append($0) }
 
     // Add sub-threshold data to both

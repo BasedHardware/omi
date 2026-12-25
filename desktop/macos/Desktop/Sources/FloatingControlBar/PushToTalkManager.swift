@@ -576,7 +576,7 @@ class PushToTalkManager: ObservableObject {
     switch route {
     case .hub, .hubWarmWait:
       return true
-    case .undecided, .omniSTT, .deepgramBatch, .deepgramLive, .onDeviceASR:
+    case .undecided, .omniSTT, .deepgramBatch, .onDeviceASR:
       return false
     }
   }

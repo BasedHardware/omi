@@ -111,7 +111,6 @@ package struct VoiceScreenEvidenceProtocolToken: Equatable, Sendable {
 /// turn. The provider must not hold that answer open for an additional text or
 /// audio continuation.
 package enum VoiceAuthoritativeLocalResultKind: Equatable, Sendable {
-  case spawnReceipt
   case screenEvidenceFailure
 }
 
@@ -129,7 +128,6 @@ package enum VoiceTurnRoute: Equatable, Sendable {
   case hub(sessionID: VoiceSessionID?)
   case omniSTT
   case deepgramBatch
-  case deepgramLive
   /// Transcribed entirely on-device. Chosen when there is no network path at
   /// all, so a dictation still types instead of waiting out a hub warm deadline
   /// it can never satisfy.
@@ -1744,8 +1742,6 @@ struct VoiceTurnReducer {
         return VoiceTurnReduction(model: model, effects: effects)
       }
       switch kind {
-      case .spawnReceipt:
-        break
       case .screenEvidenceFailure:
         guard let token = turn.screenEvidenceProtocol,
           token.screenshotCallID == callID,

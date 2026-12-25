@@ -31,12 +31,11 @@ final class AgentRuntimeBridgeLifecycleTests: XCTestCase {
     XCTAssertEqual(
       lifecycle.reduce(.walFrame(turnID: "turn-settled")),
       [.rejectWALFrame(turnID: "turn-settled")])
-    XCTAssertEqual(lifecycle.reduce(.walStopFrame), [.closeWAL])
+    XCTAssertEqual(lifecycle.reduce(.crash), [.closeWAL])
     XCTAssertEqual(
       lifecycle.reduce(.walFrame(turnID: "turn-open")),
       [.rejectWALFrame(turnID: "turn-open")])
 
-    _ = lifecycle.reduce(.crash)
     _ = lifecycle.reduce(.restart)
     _ = lifecycle.reduce(.spawn)
     _ = lifecycle.reduce(.handshakeSucceeded)
@@ -85,7 +84,7 @@ private struct LifecycleSequenceGenerator {
   mutating func nextEvent() -> AgentRuntimeBridgeLifecycle.Event {
     state = state &* 6_364_136_223_846_793_005 &+ 1
     let turnID = "turn-\(state % 7)"
-    switch state % 13 {
+    switch state % 12 {
     case 0: return .spawn
     case 1: return .spawnFailure(.launchFailed)
     case 2: return .spawnFailure(.exitedDuringStartup)
@@ -95,9 +94,8 @@ private struct LifecycleSequenceGenerator {
     case 6: return .modeSwitchRequested
     case 7: return .drainRequested
     case 8: return .walFrame(turnID: turnID)
-    case 9: return .walStopFrame
-    case 10: return .timeout
-    case 11: return .kill
+    case 9: return .timeout
+    case 10: return .kill
     default: return .kernelJournalWrite(turnID: turnID, terminal: state & 1 == 0)
     }
   }

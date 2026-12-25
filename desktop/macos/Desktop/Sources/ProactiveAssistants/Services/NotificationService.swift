@@ -53,18 +53,6 @@ enum NotificationSound {
 
 }
 
-/// Named delivery intent for notifications that must not become Chat rows.
-/// The default preserves the existing floating-bar presentation and journaling
-/// path; system-banner-only callers still pass every owner, toggle, and
-/// frequency gate in `NotificationService` before reaching UserNotifications.
-enum NotificationDeliveryMode: Equatable {
-  case standard
-  case systemBannerOnly
-
-  var presentsInFloatingBar: Bool { self == .standard }
-  var requiresSystemBanner: Bool { self == .systemBannerOnly }
-}
-
 @MainActor
 class NotificationService: NSObject, UNUserNotificationCenterDelegate {
   /// Retain the existing preference for goals and reminders when Advice is retired.
@@ -613,7 +601,6 @@ class NotificationService: NSObject, UNUserNotificationCenterDelegate {
     suggestionTelemetryIdentity: SuggestionAssistantTelemetry.NotificationIdentity? = nil,
     screenshotData: Data? = nil,
     deliverSystemBanner: Bool = false,
-    deliveryMode: NotificationDeliveryMode = .standard,
     respectFrequency: Bool = true,
     isPersistent: Bool = false,
     authorizationSnapshot suppliedAuthorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil,
@@ -772,8 +759,7 @@ class NotificationService: NSObject, UNUserNotificationCenterDelegate {
     let previewsEnabled = ShortcutSettings.shared.floatingBarNotificationPreviewsEnabled
     let floatingBarEnabled = FloatingControlBarManager.shared.isEnabled
     let floatingBarPreviewEnabled =
-      deliveryMode.presentsInFloatingBar
-      && FloatingBarNotificationPreviewPolicy.shouldShowInBarPreview(
+      FloatingBarNotificationPreviewPolicy.shouldShowInBarPreview(
         previewsEnabled: previewsEnabled, floatingBarEnabled: floatingBarEnabled,
         deliverSystemBanner: deliverSystemBanner
       )
@@ -832,8 +818,7 @@ class NotificationService: NSObject, UNUserNotificationCenterDelegate {
     // doc above). When the user explicitly muted in-bar previews (bar still enabled),
     // fall back to the system banner so the notification is never fully silenced.
     let shouldDeliverSystemBanner =
-      deliveryMode.requiresSystemBanner
-      || FloatingBarNotificationPreviewPolicy.shouldDeliverSystemBannerAfterFloatingBar(
+      FloatingBarNotificationPreviewPolicy.shouldDeliverSystemBannerAfterFloatingBar(
         previewsEnabled: previewsEnabled, floatingBarEnabled: floatingBarEnabled,
         deliverSystemBanner: deliverSystemBanner,
         floatingBarAccepted: floatingBarMayDeliver || floatingBarQueued

@@ -506,7 +506,6 @@ import XCTest
         (.hub(sessionID: VoiceSessionID()), "hub"),
         (.omniSTT, "omni_stt"),
         (.deepgramBatch, "deepgram_batch"),
-        (.deepgramLive, "deepgram_live"),
       ]
       for (route, expected) in routes {
         XCTAssertEqual(VoiceTurnCoordinator.routeLabel(route), expected, "turn=\(turnID)")

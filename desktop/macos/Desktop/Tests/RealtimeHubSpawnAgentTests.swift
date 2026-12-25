@@ -351,7 +351,6 @@ import XCTest
       // native provider continuation may answer the same PTT turn aloud.
       XCTAssertTrue(source.contains("preserving native provider continuation"))
       XCTAssertFalse(source.contains("playCanonicalSpawnAcknowledgement"))
-      XCTAssertFalse(source.contains("kind: .spawnReceipt"))
       XCTAssertTrue(source.contains("RealtimeHeadlessPTTSessionSwapPolicy.shouldRedrive("))
       XCTAssertTrue(source.contains("postToolContinuationRequired"))
     }

@@ -607,7 +607,7 @@ private struct FuzzFailure: Error, CustomStringConvertible {
       let turnID = harness.pickTurnID(&rng, preferCurrent: true)
       let route: VoiceTurnRoute = rng.pick([
         .undecided, .hubWarmWait, .hub(sessionID: FuzzIDs.sessionID(&rng)),
-        .omniSTT, .deepgramBatch, .deepgramLive,
+        .omniSTT, .deepgramBatch,
       ])
       return .selectRoute(turnID: turnID, route: route)
     },
