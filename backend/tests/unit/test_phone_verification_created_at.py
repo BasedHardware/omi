@@ -121,3 +121,11 @@ def test_naive_old_created_at_treated_expired_not_500():
     with patch.object(phone_db, 'db', _db_returning(_doc({'created_at': naive_old, 'uid': 'u1'}))):
         result = phone_db.get_pending_verification_uid('+15551234567')
     assert result is None
+
+
+def test_who_asked_is_remembered_for_a_day_and_no_longer():
+    now = datetime.now(timezone.utc)
+    for age, expected in ((timedelta(hours=1), 'u1'), (timedelta(days=1, minutes=1), None)):
+        record = _doc({'created_at': (now - age).isoformat(), 'uid': 'u1'})
+        with patch.object(phone_db, 'db', _db_returning(record)):
+            assert phone_db.get_pending_verification_uid('+15551234567') == expected
