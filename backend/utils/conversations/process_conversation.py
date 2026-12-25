@@ -64,7 +64,9 @@ import database.notifications as notification_db
 import database.users as users_db
 import database.goals as goals_db
 import database.action_items as action_items_db
+import database.action_item_refresh as action_item_refresh_db
 from database import finalization_tasks
+from database.action_item_refresh import Rewrite
 import database.folders as folders_db
 import database.calendar_meetings as calendar_db
 import database.screen_activity as screen_activity_db
@@ -278,7 +280,11 @@ from utils.conversations.task_export_age import conversation_ended_at, skip_old_
 from utils.task_intelligence import conversation_capture
 from utils.conversations.action_item_refresh import count_left_alone, preserve as preserve_refresh_tasks
 from utils.conversations.action_item_extraction import action_items_for_write, filter_extracted_items
-from utils.conversations.action_item_identity import LINK_FIELDS, ReplacementPlan, plan_replacement
+from utils.conversations.action_item_identity import (
+    cancel_replaced_reminders,
+    follow_notes,
+    report as report_task_rewrite,
+)
 from utils.conversations.calendar_linking import get_overlapping_calendar_event
 from utils.conversations.meeting_treatment import (
     MIN_MEETING_DURATION_SECONDS,
@@ -2313,63 +2319,45 @@ def _write_action_items(
         action_items_data = []
 
     if finalization_job_id is not None:
-        # A retry must never enter the delete-and-replace path. The transaction
-        # consumes the marker even when policy filtered every item.
-        ids = finalization_tasks.commit_capture(uid, conversation.id, finalization_job_id, action_items_data)
-        if ids:
-            identity = plan_replacement(conversation.id, action_items_data, [], trigger)
-            _deliver_written_action_items(uid, conversation, identity, ids)
+        # The transaction consumes the marker even when policy filtered every item.
+        result = finalization_tasks.commit_capture(uid, conversation.id, finalization_job_id, action_items_data)
+    elif preserve_refresh_tasks(uid, conversation, action_items_data, trigger, upsert_action_item_vectors_batch):
         return
-
-    if preserve_refresh_tasks(uid, conversation, action_items_data, trigger, upsert_action_item_vectors_batch):
+    elif not action_items_data:
         return
-    if not action_items_data:
-        return
+    else:
+        result = action_item_refresh_db.replace(uid, conversation.id, action_items_data)
 
-    old_items = action_items_db.get_action_items_by_conversation(uid, conversation.id, extra_fields=LINK_FIELDS)
-    # A task that survives re-extraction keeps its id and export marker (no re-send).
-    identity = plan_replacement(conversation.id, action_items_data, old_items, trigger)
-    old_ids = [item['id'] for item in old_items]
-    if old_ids:
-        delete_action_item_vectors_batch(uid, old_ids)
-    action_items_db.delete_action_items_for_conversation(uid, conversation.id)
-    try:
-        for item in old_items:
-            # Replaced rows may own client reminders, cancelled only by the deletion data
-            # message (#5085); a kept id is rescheduled in one message after the create.
-            if item.get('due_at') and not item.get('completed') and item['id'] not in identity.reused_ids:
-                sync_action_item_reminder(
-                    user_id=uid,
-                    action_item_id=item['id'],
-                    description='',
-                    completed=True,
-                    due_at=None,
-                )
-    except Exception as e:
-        # The old rows are already gone; a failed reminder send must never cost the
-        # conversation its new extraction.
-        logger.error(f"Error cancelling replaced task reminders for {conversation.id}: {e}")
-
-    action_item_ids = action_items_db.create_action_items_batch(uid, identity.items, **identity.create_kwargs())
-    _deliver_written_action_items(uid, conversation, identity, action_item_ids)
+    report_task_rewrite(result, trigger)
+    follow_notes(uid, conversation, result.notes)
+    if result.removed:
+        cancel_replaced_reminders(uid, result.removed, sync_action_item_reminder)
+        delete_action_item_vectors_batch(uid, [row['id'] for row in result.removed])
+    if result.live:
+        # A retry of a rewrite delivers again what an interrupted attempt committed, so an attempt that
+        # fails at the vectors queues nothing. A retry of a capture finds its marker consumed.
+        rewritten = bool(result.removed or result.kept or len(result.live) > len(result.created))
+        _deliver_written_action_items(uid, conversation, result, after_vectors=rewritten and not finalization_job_id)
 
 
 def _deliver_written_action_items(
-    uid: str, conversation: Conversation, identity: ReplacementPlan, action_item_ids: list[str]
+    uid: str, conversation: Conversation, result: Rewrite, *, after_vectors: bool
 ) -> None:
-    logger.info(f"Saved {len(action_item_ids)} action items for conversation {conversation.id}")
+    action_item_ids = [row['id'] for row in result.live]
+    logger.info(f"Saved {len(result.created)} action items for conversation {conversation.id}")
 
-    emit_product_event(
-        uid=uid,
-        event='Task Extracted',
-        properties={
-            'task_count': len(action_item_ids),
-            'conversation_id': conversation.id,
-            'task_source': 'transcript',
-            'source_platform': getattr(conversation, 'client_platform', None) or 'unknown',
-            'persistence_path': 'action_items',
-        },
-    )
+    if result.created:
+        emit_product_event(
+            uid=uid,
+            event='Task Extracted',
+            properties={
+                'task_count': len(result.created),
+                'conversation_id': conversation.id,
+                'task_source': 'transcript',
+                'source_platform': getattr(conversation, 'client_platform', None) or 'unknown',
+                'persistence_path': 'action_items',
+            },
+        )
 
     try:
         saved_items = action_items_db.get_action_items_by_ids(uid, action_item_ids)
@@ -2386,8 +2374,6 @@ def _deliver_written_action_items(
         )
         saved_items = []
     for action_item in saved_items:
-        if identity.reconcile_kept_reminder(uid, action_item['id'], action_item, sync_action_item_reminder):
-            continue
         if action_item.get('due_at') and not late_reminder_passed(conversation.id, action_item['due_at']):
             send_action_item_data_message(
                 user_id=uid,
@@ -2399,20 +2385,19 @@ def _deliver_written_action_items(
                 deleted=bool(action_item.get('deleted')),
             )
 
-    created_items = [{"id": aid, **data} for aid, data in zip(action_item_ids, identity.items)]
-
     @no_provider_call  # a task-integration export: never holds the summary permit's drain (SCA-3508)
     def _run_auto_sync():
-        items = identity.deliverable(created_items)  # an old conversation keeps its tasks in Omi only
-        if not skip_old_export('process_conversation', conversation.id, conversation_ended_at(conversation), items):
-            asyncio.run(auto_sync_action_items_batch(uid, items))
+        # An old conversation keeps its tasks in Omi only.
+        ended_at = conversation_ended_at(conversation)
+        if not skip_old_export('process_conversation', conversation.id, ended_at, result.live):
+            asyncio.run(auto_sync_action_items_batch(uid, result.live))
 
-    if not identity.deliver_after_persist:
+    if not after_vectors:
         submit_with_context(postprocess_executor, _run_auto_sync)
     upsert_action_item_vectors_batch(
-        uid, [{'action_item_id': item['id'], 'description': item['description']} for item in created_items]
+        uid, [{'action_item_id': item['id'], 'description': item['description']} for item in result.live]
     )
-    if identity.deliver_after_persist:  # a failed attempt above queues nothing for its retry to repeat
+    if after_vectors:
         submit_with_context(postprocess_executor, _run_auto_sync)
 
 

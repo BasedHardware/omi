@@ -451,6 +451,7 @@ def _add(entry: DriverEntry | CoveredByEntry | SkipEntry) -> None:
     if isinstance(entry, DriverEntry) and entry.function in set(_PORT_MOVED) | {
         'database.action_items.unlock_all_action_items',
         'database.action_item_refresh.reconcile',
+        'database.action_item_refresh.replace',
     }:
         entry = replace(entry, patchers=entry.patchers + (_task_ticket_redis,))
     old_key = entry.function
@@ -4359,6 +4360,21 @@ def _refresh_seed(client, combo, trial):
     client.documents[f'users/{UID}/conversations/donor-1'] = {'deleted': True, 'smart_merge': {'survivor_id': 'conv-1'}}
 
 
+_add(
+    DriverEntry(
+        'database.action_item_refresh.replace',
+        base={'uid': UID, 'conversation_id': 'conv-1', 'items': [{'description': 'Buy paint', 'completed': False}]},
+        setup=_refresh_seed,
+        patchers=(_redis_noop('database.action_items.bump_action_items_list_version'),),
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.action_item_refresh.stage_rewrite',
+        covered_by=('database.action_item_refresh.replace',),
+        reason='transaction body shared with the first capture; needs an open store transaction',
+    )
+)
 _add(
     DriverEntry(
         'database.action_item_refresh.reconcile',

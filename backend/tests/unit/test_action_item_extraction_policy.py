@@ -25,6 +25,7 @@ from utils.llm.conversation_notes_prompts import ACTION_ITEM_EXTRACTION_RULES, c
 from utils.llm import conversation_processing
 from utils.llm.conversation_prompt_context import build_conversation_prompt_prefix
 from utils.llm.known_spellings import render_known_spellings
+from tests.unit.fixtures.task_rewrite import stub_rewrite
 
 
 @pytest.mark.parametrize(
@@ -147,10 +148,8 @@ def test_writer_filters_owner_and_status_before_refresh(world, monkeypatch, trig
 def test_first_processing_writer_uses_the_same_guards(monkeypatch):
     monkeypatch.setattr(pc.conversation_capture, 'canonical_conversation_fields', lambda *a: {})
     monkeypatch.setattr(pc, 'preserve_refresh_tasks', lambda *a: False)
-    monkeypatch.setattr(pc.action_items_db, 'get_action_items_by_conversation', lambda *a, **k: [])
-    monkeypatch.setattr(pc.action_items_db, 'delete_action_items_for_conversation', lambda *a: None)
     create = MagicMock(return_value=[])
-    monkeypatch.setattr(pc.action_items_db, 'create_action_items_batch', create)
+    stub_rewrite(monkeypatch, pc, create)
     monkeypatch.setattr(pc.action_items_db, 'get_action_items_by_ids', lambda *a: [])
     monkeypatch.setattr(pc, 'emit_product_event', lambda **k: None)
     monkeypatch.setattr(pc, 'upsert_action_item_vectors_batch', lambda *a: None)

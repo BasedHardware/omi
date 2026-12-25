@@ -16,6 +16,7 @@ from config.action_item_identity import action_item_refresh_preserve_enabled
 from config.action_item_reminder_policy import action_item_reminder_lifecycle_allows_delivery
 from database import action_item_refresh as refresh_db
 from utils.conversations.action_item_extraction import filter_extracted_items
+from utils.conversations.action_item_identity import follow_notes
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.summary_delivery import late_reminder_passed
 from utils.executors import postprocess_executor, submit_with_context
@@ -66,6 +67,7 @@ def preserve(uid: str, conversation: Any, items: list[dict], trigger: Any, vecto
     if result is None:
         return False
     _emit(result['counts'])
+    follow_notes(uid, conversation, result.get('notes'))
     # Read persisted rows at claim, after vectors. Never enqueue before durable task creation.
     # Vector payload uses current state on retry, not a possibly edited extraction.
     pending = result['pending']

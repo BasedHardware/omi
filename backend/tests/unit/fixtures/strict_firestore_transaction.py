@@ -202,6 +202,7 @@ class StrictFirestoreDocument:
                 ['processing_tier'],
                 ['cloud_admission_grace', 'first_device_paired_at'],
                 ['deleted'],
+                ['action_item_refresh', 'structured.action_items', 'deleted', 'discarded', 'sync_relevance_user_kept'],
                 ['sync_merged_into'],
                 [
                     'deleted',
@@ -399,7 +400,9 @@ class StrictFirestoreDocument:
                     "are supported"
                 )
             data = _field_mask(data, field_paths)
-        return StrictFirestoreSnapshot(data)
+        snapshot = StrictFirestoreSnapshot(data)
+        snapshot.reference = self
+        return snapshot
 
     def create(self, data: dict[str, Any]) -> None:
         _assert_storable(data)
@@ -562,7 +565,9 @@ class StrictFirestoreIdQuery:
         return result
 
     def stream(self, *, transaction: StrictFirestoreTransaction | None = None):
-        if not self._filters or self._projection is None or self._limit is None:
+        # A rewrite of a conversation's tasks reads them whole, in its transaction.
+        whole = transaction is not None and self._path[-1] == 'action_items' and self._projection is None
+        if not self._filters or (self._projection is None and not whole) or self._limit is None:
             raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
         if transaction is not None:
             if transaction._database is not self._database:
@@ -577,9 +582,12 @@ class StrictFirestoreIdQuery:
                 for field, op, expected in self._filters
             ):
                 snapshot = StrictFirestoreSnapshot(
-                    {field: value[field] for field in self._projection if field in value}
+                    value if whole else {field: value[field] for field in self._projection if field in value}
                 )
                 snapshot.reference = StrictFirestoreDocument(self._database, path)
+                if whole:
+                    # Only "written again since its creation" is modelled, for transactional updates.
+                    snapshot.create_time, snapshot.update_time = 0, int(path in self._database.rewritten)
                 rows.append(snapshot)
         return iter(rows[: self._limit])
 
@@ -702,6 +710,7 @@ class StrictFirestoreTransaction:
         if (patch.get('stripe_checkout_intent') or {}).get('published_at') is SERVER_TIMESTAMP:
             payload['stripe_checkout_intent']['published_at'] = datetime.now(timezone.utc)
         self.updates.append((ref.path, payload))
+        self._database.rewritten.add(ref.path)
         # Emulator proof: test_conversation_terminal_family_firestore.py covers
         # nested updates, quoted keys, and replacement of non-map ancestors.
         for key, value in payload.items():
@@ -744,6 +753,7 @@ class StrictFirestore:
         require_begun: bool = False,
     ):
         self.rows = deepcopy(rows or {})
+        self.rewritten: set[tuple[str, ...]] = set()
         self._require_begun = require_begun
         self.lock = RLock()
         self._allow_reads_after_writes = allow_reads_after_writes
