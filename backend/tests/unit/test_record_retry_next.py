@@ -315,7 +315,7 @@ async def test_interrupted_storage_blocks_hourly_or_aged_poll_until_commit(store
     monkeypatch.setattr(live.time, 'time', lambda: now)
     monkeypatch.setattr(live, 'create_storage_client', lambda: None)
     monkeypatch.setattr(live, 'create_artifact_store', lambda *a: None)
-    monkeypatch.setattr(store, 'due', lambda *args: [job['segment_id']])
+    monkeypatch.setattr(store, 'due_records', lambda *args, **kwargs: [(job['segment_id'], now)])
     assert not await live.drain_recordings(store)
     assert settled[first.JOB]['available_at'] == now + 3600
     assert settled[first.JOB]['partial_run'] == before[first.JOB]['partial_run']

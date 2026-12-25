@@ -372,6 +372,21 @@ class PostgresStore:
             ).fetchall()
         return [row[0] for row in rows]
 
+    def due_records(self, now: float, limit: int = 100, *, above: float | None = None) -> list[tuple[str, float]]:
+        with self._read_conn() as conn:
+            rows = conn.execute(
+                'SELECT key, available_at FROM jobs WHERE namespace = %s AND state = %s AND available_at <= %s '
+                'AND available_at > %s ORDER BY available_at, key COLLATE "C" LIMIT %s',
+                (
+                    self.namespace,
+                    'record_pending',
+                    now,
+                    float('-inf') if above is None else above,
+                    max(1, min(limit, 500)),
+                ),
+            ).fetchall()
+        return [(row[0], float(row[1])) for row in rows]
+
     def due_page(self, state: str, now: float, limit: int = 100, after=None) -> list[tuple[str, Any]]:
         """``due`` with a cursor: ``(key, due value)`` oldest first, after ``after`` (SCA-7909)."""
         if state not in _DUE_FIELDS:

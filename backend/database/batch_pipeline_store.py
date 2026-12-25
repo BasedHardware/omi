@@ -115,6 +115,7 @@ class Store(Protocol):
         self, now: float, limit: int, *, due_after: float | None = None
     ) -> list[outbox.DueObligation]: ...
     def due(self, state: str, now: float, limit: int) -> list[str]: ...
+    def due_records(self, now: float, limit: int = 100, *, above: float | None = None) -> list[tuple[str, float]]: ...
     def protected_retries(self, now: float, limit: int, *, after=None) -> list[dict]: ...
     def oldest(self, priority: int, *, ready_only: bool) -> float | None: ...
     def oldest_retry(self, priority: int) -> float | None: ...
@@ -544,6 +545,11 @@ class FirestoreStore:
 
     def due(self, state: str, now: float, limit: int = 100) -> list[str]:
         return due(self.client, self.namespace, state, now, limit)
+
+    def due_records(self, now: float, limit: int = 100, *, above: float | None = None) -> list[tuple[str, float]]:
+        if above is None:
+            promote_record_recoveries(self.client, self.namespace, now, limit)
+        return due_records(self.client, self.namespace, now, limit, above=above)
 
     def due_page(self, state: str, now: float, limit: int = 100, after=None) -> list[tuple[str, Any]]:
         return due_page(self.client, self.namespace, state, now, limit, after)
@@ -1123,6 +1129,20 @@ def due(
         .stream()
     )
     return [doc.id for doc in docs]
+
+
+def due_records(
+    client: Any, namespace: str, now: float, limit: int = 100, *, above: float | None = None
+) -> list[tuple[str, float]]:
+    """The ``record_pending`` page of ``due`` with each row's ``available_at``, so a drain can see seal wakes (0).
+
+    ``above`` skips rows at or below that clock: a second read past the wakes.
+    """
+    query = client.collection(f'{namespace}_jobs').where('state', '==', 'record_pending')
+    if above is not None:
+        query = query.where('available_at', '>', above)
+    docs = query.where('available_at', '<=', now).order_by('available_at').limit(max(1, min(limit, 500))).stream()
+    return [(doc.id, float((doc.to_dict() or {})['available_at'])) for doc in docs]
 
 
 def due_page(
