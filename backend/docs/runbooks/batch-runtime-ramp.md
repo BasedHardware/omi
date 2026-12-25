@@ -329,6 +329,10 @@ is their queue and their daily budget. `workerd` must already run a version with
    be running. A save that does not finish gives its mark back after 15 minutes, close to its old place: every try costs
    it under three hours of erase time. `renewed` in `check` are recordings that were published again after their mark.
    They owe that save like any new one, and `undo` leaves them.
+7. If `workerd` goes back to a version without `024_audio_mark.sql` while marks are open, leave the database as it is.
+   That version saves the marked recordings too, but one whose save did not finish waits behind the rest. It does not
+   empty marks, so from then on `undo` can also take back a save that a recording owes by itself, because that version
+   published it again. After such an `undo` make another list: it has those recordings, and `mark` makes them owe again.
 
 How fast it goes is the saver's budget. Files saved an hour:
 `sum(increase(omi_go_session_audio_chunks_total{outcome="stored"}[1h]))`. Files a dollar, which the trial already shows:
