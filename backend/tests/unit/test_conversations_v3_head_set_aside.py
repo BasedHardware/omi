@@ -487,22 +487,30 @@ async def test_a_window_closed_since_the_last_commit_does_not_hide_the_head(monk
     heavy_head(rows)
     open_window(rows, heavy=heavy)
     rows[C + 'do']['status'] = 'completed'
+    rows[LEASE]['v3_blocked_count'] = 1
     error = await overflow(monkeypatch, rows, minute)
     assert error.head == 'a'
 
 
-@pytest.mark.parametrize('owed', [False, True])
-def test_a_closed_window_is_loaded_only_for_a_recording_that_still_owes_it(monkeypatch, owed):
+@pytest.mark.parametrize(
+    'parked, owed, loaded',
+    [(1, False, {'dc'}), (1, True, {'dc', 'do'}), (0, False, {'dc', 'do'})],
+)
+def test_a_parked_owners_closed_window_is_loaded_only_for_a_recording_that_still_owes_it(
+    monkeypatch, parked, owed, loaded
+):
     rows = {}
     healthy(rows)
     open_window(rows, heavy=False)
     rows[C + 'do']['status'] = 'completed'
     rows[C + 'o'].update(v3_pending=owed, v3_pending_since=AT)
+    rows[LEASE]['v3_blocked_count'] = parked
     monkeypatch.setattr(store, 'account_deletion_blocks_user_work', lambda *a: False)
     page = UnlockedPage()
     _, existing, _ = store.load('u', firestore_client=MemoryQuery(rows), unlocked_page=page)
-    assert set(existing) == ({'dc', 'do'} if owed else {'dc'})
-    assert page.independent == frozenset()
+    assert set(existing) == loaded
+    assert page.closed_window == ('do' if parked else None)
+    assert page.independent == (frozenset() if parked else {'do', 'o'})
 
 
 @pytest.mark.parametrize(
@@ -514,11 +522,11 @@ def test_a_closed_window_is_loaded_only_for_a_recording_that_still_owes_it(monke
     ],
 )
 def test_an_unreadable_window_stops_the_pass_only_while_it_can_change(monkeypatch, window, read):
-    """The pointer outlives a closed window, so reading its transcript would fail every pass from then on."""
     rows = {}
     healthy(rows)
     open_window(rows, heavy=False)
     rows[C + 'do'].update(window)
+    rows[LEASE]['v3_blocked_count'] = 1
     decode = store.decode_row
 
     def unreadable(uid, snapshot, **options):
@@ -649,6 +657,39 @@ def frozen(owner, monkeypatch):
 
     owner.run = passes
     return owner
+
+
+@pytest.mark.asyncio
+async def test_the_first_commit_of_a_parked_owner_drops_the_pointer_to_a_closed_window(
+    frozen, switched_on, monkeypatch
+):
+    """Kept, it would be loaded again once that commit ends the park, and park the owner after every commit."""
+    rows = frozen.rows
+    for key in [key for key in rows if key.startswith(C + 'a')]:
+        del rows[key]
+    open_window(rows, heavy=True)  # Its own closure is over the limit: loaded, it parks the owner.
+    rows[C + 'do']['status'] = 'completed'
+    rows[LEASE]['v3_blocked_count'] = 1
+    healthy(rows, 'e', hours=20)
+    del rows[C + 'de']
+    rows[C + 'e']['claims'] = []
+    monkeypatch.setattr(store, 'encrypt', lambda value, uid: value)
+    monkeypatch.setattr(store, 'decrypt', lambda value, uid: value)
+    monkeypatch.setattr(store.conversations, '_prepare_conversation_for_write', lambda row, *a, **kw: deepcopy(row))
+    monkeypatch.setattr(
+        store,
+        'decode_row',
+        lambda uid, snap: {**snap.to_dict(), '_v3_revision': snap.update_time} if snap.exists else None,
+    )
+
+    def commit(uid, token, recordings, existing, planned, cache, **kw):
+        return store.commit_projection(
+            uid, token, recordings, existing, planned, cache, firestore_client=frozen.strict, **kw
+        )
+
+    monkeypatch.setattr(service, '_commit', commit)
+    assert await service.reconcile('u') == 'committed'
+    assert rows[LEASE]['v3_blocked_count'] == 0 and rows[LEASE]['open_id'] is None
 
 
 @pytest.mark.asyncio

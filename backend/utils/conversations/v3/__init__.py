@@ -52,6 +52,7 @@ class UnlockedPage:
     # Documents this load pulled in on their own, not through a pending seed: the lease's open window and
     # its direct sources. A size rejection of one of them is not the seed's to answer for.
     independent: frozenset[str] = frozenset()
+    closed_window: str | None = None  # the lease's window, closed since and left out: the commit drops the pointer
     # The derived rows each recording's time-neighbour query loaded: an independent document's neighbours
     # load on every pass too, so the attribution veto follows these edges as well as claims and sources.
     neighbours: dict[str, frozenset[str]] = field(default_factory=dict)

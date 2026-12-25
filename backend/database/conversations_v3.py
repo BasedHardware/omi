@@ -1574,7 +1574,7 @@ def load(
     if unlocked_page is not None:
         unlocked_page.remaining, unlocked_page.cursor = frozenset(), None
         unlocked_page.independent, unlocked_page.neighbours = frozenset(), {}
-        unlocked_page.fenced = frozenset()
+        unlocked_page.fenced, unlocked_page.closed_window = frozenset(), None
         seeded = tuple(doc.id for doc in pending if doc.id in recordings or doc.id in unreadable)
         unlocked_page.seeds, unlocked_page.pending_ids = (len(seeded), 0), seeded
         unlocked_page.quarantined = quarantined
@@ -1586,11 +1586,14 @@ def load(
         existing[opened['id']] = opened
     elif state.get('open_id') and not conversation_id:
         # Only a commit moves the pointer, so a parked owner's can outlive its window. A window closed since is no
-        # root of the pass: its closure would count against every seed, and no head is ever named beside a root.
-        # A recording it still owes brings it in through its own claims and time. It is not decoded either: the
-        # pointer stays, so a transcript that cannot be read would fail every pass.
+        # root of a parked owner's pass: its closure would count against every seed, and no head is ever named
+        # beside a root. A recording it still owes brings it in through its own claims and time. An owner who is not
+        # parked loads it once more, which settles its Home fields.
         snapshot = coll.document(state['open_id']).get()
-        if not locked_claimant(snapshot.to_dict() or {}):
+        if state.get('v3_blocked_count') and locked_claimant(snapshot.to_dict() or {}):
+            if unlocked_page is not None:
+                unlocked_page.closed_window = snapshot.id
+        else:
             opened = _decode_builder_candidate(uid, snapshot, defer_multipart=defer_multipart)
         if opened:
             existing[opened['id']] = opened
@@ -2407,6 +2410,7 @@ def commit_projection(
     open_ids = [r['id'] for r in rows if r['status'] == 'in_progress' and not r.get('deleted')]
     if len(open_ids) > 1:
         raise Conflict('multiple_open_conversations')
+    dropped = {*existing, *([unlocked_page.closed_window] if unlocked_page is not None else ())}
     planned_unlocked = {r['id'] for r in rows if r.get('v3_unlocked') and not r.get('deleted')}
     deferred_wakes = preview_wakes(rows, recordings, now=datetime.now(timezone.utc)) if key == 'builder' else {}
     # One merge per pass, with all donor redirects in the survivor's batch.
@@ -2933,7 +2937,7 @@ def commit_projection(
             **({'v3_blocked_count': 0, 'v3_backoff_until': None, 'v3_blocked_reason': None} if final else {}),
             'outline_cache': encrypted_cache,
             'open_id': (
-                open_ids[0] if open_ids else (lease.get('open_id') if lease.get('open_id') not in existing else None)
+                open_ids[0] if open_ids else (lease.get('open_id') if lease.get('open_id') not in dropped else None)
             ),
         }
         if final and bounded_pending_limit is not None:
