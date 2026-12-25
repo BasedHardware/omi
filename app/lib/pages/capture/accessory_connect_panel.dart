@@ -213,8 +213,8 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    // Also a connect of the Watch, or of a page that was left: one connect at a time.
-    final held = context.select<OnboardingProvider?, bool>((pairing) => pairing?.isClicked ?? false);
+    // One connect at a time, also when the Watch's page was left. An Omi's own connect keeps the rows live.
+    final held = context.select<OnboardingProvider?, bool>((pairing) => pairing?.isConnectingWatch ?? false);
     final phase = _flow.phase;
     final connected = phase == AccessoryPairingPhase.connected;
     final listing = _flow.choices.isNotEmpty && !connected;
