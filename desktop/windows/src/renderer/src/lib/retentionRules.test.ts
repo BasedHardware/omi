@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { it, expect } from 'vitest'
 import {
+  spokenWordCount,
   transcriptWordCount,
   isEmptyConversation,
   isMetaJunkMemory,
@@ -116,7 +117,7 @@ const languageTexts: { id: string; lang: string; text: string; words: number; co
   ).texts
 
 it('counts every language as the server does', () => {
-  const wrong = languageTexts.filter((row) => transcriptWordCount(row.text) !== row.count)
+  const wrong = languageTexts.filter((row) => spokenWordCount(row.text) !== row.count)
   expect(wrong.map((row) => row.id)).toEqual([])
 })
 
@@ -127,5 +128,10 @@ it('never calls a sentence of five heard words empty', () => {
 
 it('keeps the whitespace count for English', () => {
   for (const row of languageTexts.filter((row) => row.lang === 'en'))
+    expect(spokenWordCount(row.text)).toBe(row.text.split(/\s+/).length)
+})
+
+it('the live split keeps the whitespace count in every language', () => {
+  for (const row of languageTexts)
     expect(transcriptWordCount(row.text)).toBe(row.text.split(/\s+/).length)
 })

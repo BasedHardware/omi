@@ -22,21 +22,31 @@ function wordsInToken(token: string): number {
   return parts.length - 1 + parts.filter((part) => /[\p{L}\p{N}]/u.test(part)).length
 }
 
-// Count real words in a transcript, dropping the section/speaker scaffolding the
-// recorder adds ("Microphone:", "System audio:", "You:", "Speaker 1:").
-export function transcriptWordCount(transcript: string): number {
+// Drop the section/speaker scaffolding the recorder adds ("Microphone:",
+// "System audio:", "You:", "Speaker 1:") and split on whitespace.
+function transcriptTokens(transcript: string): string[] {
   const cleaned = (transcript ?? '')
     .replace(/^(microphone|system audio):/gim, ' ')
     .replace(/^[A-Za-z ]{1,20}:/gm, ' ') // leading "You:" / "Speaker 1:" labels
     .replace(/\s+/g, ' ')
     .trim()
-  if (!cleaned) return 0
-  return cleaned.split(' ').reduce((total, token) => total + wordsInToken(token), 0)
+  return cleaned ? cleaned.split(' ') : []
+}
+
+// Count whitespace-separated words in a transcript. The live split uses this one.
+export function transcriptWordCount(transcript: string): number {
+  return transcriptTokens(transcript).length
+}
+
+// Count speech in any language: decides only whether a recording is kept, so a
+// sentence written without spaces must not look empty.
+export function spokenWordCount(transcript: string): number {
+  return transcriptTokens(transcript).reduce((total, token) => total + wordsInToken(token), 0)
 }
 
 // A conversation is "empty" (not worth keeping) under 5 real words.
 export function isEmptyConversation(transcript: string): boolean {
-  return transcriptWordCount(transcript) < 5
+  return spokenWordCount(transcript) < 5
 }
 
 // Self-referential meta memories the synthesis sometimes writes
