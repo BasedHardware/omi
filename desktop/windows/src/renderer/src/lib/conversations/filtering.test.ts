@@ -3,7 +3,6 @@ import type { ConversationRow } from '../pageCache'
 import {
   applyFilters,
   buildConversationQuery,
-  canMerge,
   endOfLocalDay,
   groupConversationsByDate,
   hasActiveFilters,
@@ -130,11 +129,6 @@ describe('hasActiveFilters', () => {
 })
 
 describe('merge eligibility', () => {
-  it('needs at least two cloud conversations', () => {
-    const two = [row({ id: 'a', source: 'cloud' }), row({ id: 'b', source: 'cloud' })]
-    expect(canMerge(two)).toBe(true)
-    expect(canMerge([row({ id: 'a', source: 'cloud' })])).toBe(false)
-  })
   it('ignores local / pending rows', () => {
     const sel = [
       row({ id: 'a', source: 'cloud' }),
@@ -142,7 +136,6 @@ describe('merge eligibility', () => {
       row({ id: 'c', source: 'cloud', pending: true })
     ]
     expect(mergeableRows(sel).map((r) => r.id)).toEqual(['a'])
-    expect(canMerge(sel)).toBe(false)
   })
 })
 

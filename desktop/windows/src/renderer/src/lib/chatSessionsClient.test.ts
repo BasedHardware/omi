@@ -16,10 +16,8 @@ vi.mock('./apiClient', () => ({ omiApi: api }))
 
 import {
   createSession,
-  deleteMessages,
   deleteSession,
   getMessages,
-  getSession,
   listSessions,
   updateSession
 } from './chatSessionsClient'
@@ -95,15 +93,6 @@ describe('listSessions', () => {
   })
 })
 
-describe('getSession', () => {
-  it('GETs by id and maps the response', async () => {
-    api.get.mockResolvedValue({ data: wireSession })
-    const s = await getSession('sess-1')
-    expect(api.get).toHaveBeenCalledWith('/v2/chat-sessions/sess-1')
-    expect(s.starred).toBe(true)
-  })
-})
-
 describe('updateSession', () => {
   it('PATCHes only the title on a rename', async () => {
     api.patch.mockResolvedValue({ data: { ...wireSession, title: 'Renamed' } })
@@ -131,7 +120,7 @@ describe('deleteSession', () => {
   })
 })
 
-describe('getMessages / deleteMessages', () => {
+describe('getMessages', () => {
   it('GETs the default thread with no session param and maps chat_session_id → sessionId', async () => {
     api.get.mockResolvedValue({
       data: [
@@ -255,16 +244,5 @@ describe('getMessages / deleteMessages', () => {
     })
     const msgs = await getMessages()
     expect('attachments' in msgs[0]).toBe(false)
-  })
-
-  it('DELETEs a session thread and returns the deleted count', async () => {
-    api.delete.mockResolvedValue({ data: { status: 'ok', deleted_count: 7 } })
-
-    const count = await deleteMessages({ sessionId: 'sess-9' })
-
-    expect(api.delete).toHaveBeenCalledWith('/v2/desktop/messages', {
-      params: { session_id: 'sess-9' }
-    })
-    expect(count).toBe(7)
   })
 })

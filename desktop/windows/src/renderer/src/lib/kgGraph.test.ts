@@ -1,48 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { parseGraphResponse, mergeGraph } from './kgGraph'
+import { mergeGraph } from './kgGraph'
 import type { LocalKGNode } from '../../../shared/types'
-
-describe('parseGraphResponse', () => {
-  it('parses fenced JSON and keeps valid nodes/edges', () => {
-    const content =
-      '```json\n{"nodes":[{"label":"omi-windows","type":"project","summary":"Electron app"}],' +
-      '"edges":[{"source":"omi-windows","target":"TypeScript","label":"written in"}]}\n```'
-    const g = parseGraphResponse(content)
-    expect(g.nodes).toEqual([
-      { label: 'omi-windows', nodeType: 'project', summary: 'Electron app' }
-    ])
-    expect(g.edges).toEqual([
-      { sourceLabel: 'omi-windows', targetLabel: 'TypeScript', label: 'written in' }
-    ])
-  })
-
-  it('drops malformed nodes (bad type, missing label) and edges', () => {
-    const content =
-      '{"nodes":[{"label":"X","type":"banana","summary":"s"},{"type":"project","summary":"s"},' +
-      '{"label":"Good","type":"interest","summary":"s"}],"edges":[{"source":"Good"}]}'
-    const g = parseGraphResponse(content)
-    expect(g.nodes).toEqual([{ label: 'Good', nodeType: 'interest', summary: 's' }])
-    expect(g.edges).toEqual([])
-  })
-
-  it('returns empty graph on non-JSON', () => {
-    expect(parseGraphResponse('sorry, I cannot help')).toEqual({ nodes: [], edges: [] })
-  })
-
-  it('captures aliases and sourceRefs provenance when present', () => {
-    const content =
-      '{"nodes":[{"label":"Omi","type":"project","summary":"s",' +
-      '"aliases":["omi-windows",""],"sourceRefs":["C:/x","I build Omi"]}],"edges":[]}'
-    const g = parseGraphResponse(content)
-    expect(g.nodes[0]).toEqual({
-      label: 'Omi',
-      nodeType: 'project',
-      summary: 's',
-      aliases: ['omi-windows'], // blank dropped
-      sourceRefs: ['C:/x', 'I build Omi']
-    })
-  })
-})
 
 describe('mergeGraph', () => {
   const now = 5

@@ -132,21 +132,6 @@ export function isFinished(display: AgentPillDisplayStatus): boolean {
   return FINISHED_DISPLAY.has(display)
 }
 
-const TERMINAL_WIRE = new Set<AgentPillWireStatus>([
-  'succeeded',
-  'completed',
-  'cancelled',
-  'failed',
-  'timed_out',
-  'orphaned'
-])
-
-/** True when a wire status is terminal. Note `cancelling` is NOT terminal
- *  (the run is still winding down → maps to display 'running'). */
-export function isTerminalWire(wire: AgentPillWireStatus): boolean {
-  return TERMINAL_WIRE.has(wire)
-}
-
 const DISPLAY_LABEL: Record<AgentPillDisplayStatus, string> = {
   queued: 'Queued',
   starting: 'Starting',

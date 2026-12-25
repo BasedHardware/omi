@@ -83,20 +83,6 @@ export function queueForSync(base: LocalConversation, segments: SyncSegment[]): 
   }
 }
 
-/** Legal outbox transitions (see the state chart on ConversationSyncState). */
-const TRANSITIONS: Record<ConversationSyncState, ConversationSyncState[]> = {
-  local_only: ['pending'],
-  pending: ['posting'],
-  posting: ['done', 'failed', 'unconfirmed'],
-  failed: ['posting'],
-  unconfirmed: ['posting', 'done'],
-  done: []
-}
-
-export function canTransition(from: ConversationSyncState, to: ConversationSyncState): boolean {
-  return TRANSITIONS[from]?.includes(to) ?? false
-}
-
 export type SyncableConversation = {
   id: string
   startedAt: number // epoch ms

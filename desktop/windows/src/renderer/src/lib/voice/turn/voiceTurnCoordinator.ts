@@ -121,12 +121,6 @@ export type VoiceTurnDiagnostics = {
   recordVoiceTurnAnomaly(entry: { kind: string; phase: string; route: string }): void
 }
 
-/** macOS's `PTTBarPresenter` expand rule (`VoiceTurnCoordinator.swift:58`): the
- *  pill stays expanded while listening AND while a terminal hint is visible. */
-export function expandsBarForVoice(projection: VoiceTurnUIProjection): boolean {
-  return projection.isListening || projection.hint !== ''
-}
-
 // MARK: - Timeline
 
 export type VoiceTurnTimelineEntry = {
@@ -238,11 +232,6 @@ export class VoiceTurnCoordinator {
     return turn !== null && !isTerminal(turn.phase) ? turn.id : null
   }
 
-  get activeTurn(): VoiceTurnModel['turn'] {
-    const turn = this.model.turn
-    return turn !== null && !isTerminal(turn.phase) ? turn : null
-  }
-
   get projection(): VoiceTurnUIProjection {
     return projectionOf(this.model)
   }
@@ -296,21 +285,6 @@ export class VoiceTurnCoordinator {
 
   timelineSnapshot(): VoiceTurnTimelineEntry[] {
     return [...this.timeline]
-  }
-
-  refreshPresentation(): void {
-    this.presenter?.apply(this.projection)
-  }
-
-  /** Non-PTT chat playback shares the pill but must not bypass the presentation
-   *  owner: a late chat callback cannot clear an active turn's glow. */
-  setUnscopedResponseActive(active: boolean): void {
-    if (this.activeTurnID !== null) return
-    this.presenter?.apply({
-      ...this.projection,
-      isResponseWaiting: false,
-      isResponseActive: active
-    })
   }
 
   reset(): void {

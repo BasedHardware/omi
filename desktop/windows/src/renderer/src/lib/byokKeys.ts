@@ -15,7 +15,6 @@
 // This cache is never persisted and never logged.
 
 import {
-  BYOK_LLM_PROVIDERS,
   isByokActive,
   withByokHeaders,
   type ByokKeys,
@@ -61,11 +60,6 @@ export function isByokActiveCached(): boolean {
  */
 export function hasTranscriptionByokCached(): boolean {
   return cachedValidated.includes('deepgram')
-}
-
-/** True when any LLM provider holds validated enrollment evidence. */
-export function llmByokValidatedCached(): boolean {
-  return cachedValidated.some((p) => (BYOK_LLM_PROVIDERS as readonly string[]).includes(p))
 }
 
 /**

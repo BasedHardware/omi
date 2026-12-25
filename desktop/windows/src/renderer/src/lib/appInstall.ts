@@ -123,29 +123,3 @@ export function startSetupPolling(opts: SetupPollOptions): () => void {
     clearInterval(timer)
   }
 }
-
-export interface ResumeSetupOptions {
-  enabled: boolean
-  worksExternally: boolean
-  setupCompletedUrl: string | null | undefined
-  uid: string
-  check: SetupCheck
-  onComplete: () => void
-  startPoll: () => void
-}
-
-// Port of macOS resumeSetupPollingIfNeeded, the "user finished in the browser and
-// came back" fast path. Already enabled → nothing to do. Otherwise run one
-// immediate completion check: done → enable now; not done → start a background
-// poll. Returns whether a background poll was started.
-export async function resumeSetupIfNeeded(opts: ResumeSetupOptions): Promise<boolean> {
-  if (opts.enabled) return false
-  if (!opts.worksExternally || !opts.setupCompletedUrl) return false
-  const done = await opts.check(opts.setupCompletedUrl, opts.uid).catch(() => false)
-  if (done) {
-    opts.onComplete()
-    return false
-  }
-  opts.startPoll()
-  return true
-}

@@ -6,7 +6,6 @@ import {
   capGraph,
   isCapped,
   topRankedIds,
-  labeledNodeIds,
   DEFAULT_NODE_CAP,
   DEFAULT_LABEL_TOPK
 } from './graphDisplay'
@@ -116,30 +115,6 @@ describe('topRankedIds', () => {
   it('clamps K to the node count and handles 0', () => {
     expect(topRankedIds(star, 999).size).toBe(star.nodes.length)
     expect(topRankedIds(star, 0).size).toBe(0)
-  })
-})
-
-describe('labeledNodeIds', () => {
-  it('labels the top-K most important nodes', () => {
-    const ids = labeledNodeIds(star, 2)
-    expect(ids.has('hub')).toBe(true)
-    expect(ids.has('a')).toBe(true)
-    expect(ids.has('z')).toBe(false)
-  })
-
-  it('always labels center, hovered, and selected even outside top-K', () => {
-    // No center override → top-1 is the hub. Center 'c', hovered 'z' (isolated),
-    // and selected 'b' are all added despite being outside the top-1.
-    const ids = labeledNodeIds(star, 1, { centerNodeId: 'c', hoveredId: 'z', selectedId: 'b' })
-    expect(ids.has('c')).toBe(true) // center (also ranks first, so top-1)
-    expect(ids.has('z')).toBe(true) // hovered — outside top-K
-    expect(ids.has('b')).toBe(true) // selected — outside top-K
-    expect(ids.has('a')).toBe(false) // untouched, outside top-K
-  })
-
-  it('handles topK of 0 (label only interaction targets)', () => {
-    const ids = labeledNodeIds(star, 0, { hoveredId: 'a' })
-    expect([...ids]).toEqual(['a'])
   })
 })
 

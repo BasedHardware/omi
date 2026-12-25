@@ -3,7 +3,6 @@ import {
   mapWireStatusToDisplay,
   normalizeWireStatus,
   isFinished,
-  isTerminalWire,
   displayLabel,
   displayTintToken,
   deriveTitle,
@@ -84,7 +83,7 @@ describe('normalizeWireStatus', () => {
   })
 })
 
-describe('isFinished / isTerminalWire', () => {
+describe('isFinished', () => {
   it('isFinished is true only for done/stopped/failed', () => {
     expect(isFinished('done')).toBe(true)
     expect(isFinished('stopped')).toBe(true)
@@ -92,29 +91,6 @@ describe('isFinished / isTerminalWire', () => {
     expect(isFinished('running')).toBe(false)
     expect(isFinished('queued')).toBe(false)
     expect(isFinished('starting')).toBe(false)
-  })
-  it('isTerminalWire covers the terminal wire set but not cancelling/waiting', () => {
-    for (const w of [
-      'succeeded',
-      'completed',
-      'cancelled',
-      'failed',
-      'timed_out',
-      'orphaned'
-    ] as const) {
-      expect(isTerminalWire(w)).toBe(true)
-    }
-    for (const w of [
-      'idle',
-      'queued',
-      'starting',
-      'running',
-      'waiting_input',
-      'waiting_approval',
-      'cancelling'
-    ] as const) {
-      expect(isTerminalWire(w)).toBe(false)
-    }
   })
 })
 
