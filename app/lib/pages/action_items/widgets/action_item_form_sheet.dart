@@ -718,10 +718,18 @@ class _DateTimePickerSheetState extends State<DateTimePickerSheet> {
                             children: [
                               Icon(Icons.access_time, color: OmiColors.textSecondary, size: 20),
                               const SizedBox(width: OmiSpacing.sm),
-                              Expanded(child: Text(context.l10n.time, style: OmiType.callout)),
-                              Text(
-                                dates.time(_selectedDateTime),
-                                style: OmiType.callout.copyWith(fontWeight: FontWeight.w600),
+                              // The time goes under its label when both do not fit a line.
+                              Expanded(
+                                child: Wrap(
+                                  alignment: WrapAlignment.spaceBetween,
+                                  children: [
+                                    Text(context.l10n.time, style: OmiType.callout),
+                                    Text(
+                                      dates.time(_selectedDateTime),
+                                      style: OmiType.callout.copyWith(fontWeight: FontWeight.w600),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ],
                           ),

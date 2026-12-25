@@ -224,13 +224,17 @@ class OmiSettingsRow extends StatelessWidget {
 
   bool get _isToggle => toggleValue != null;
 
-  /// Whether the longest word of [title] still fits a line with [value] beside it, on a row [width] wide.
-  bool _fitsBeside(BuildContext context, double width, bool chevron) {
+  /// The width left for [value] beside [title] on a row [width] wide, with no word of the title broken;
+  /// null when the value belongs under the title instead.
+  double? _valueWidth(BuildContext context, double width, bool chevron) {
+    if (isLargeText(context)) return null;
     final word = _measure(context, title, OmiType.body, (painter) => painter.minIntrinsicWidth);
     final shown = _measure(context, value!, OmiType.subhead, (painter) => painter.width);
     final icon = leading == null ? 0 : 24 + OmiSpacing.md;
     final end = OmiSpacing.xs + (chevron ? OmiSpacing.xxs + 20 : 0);
-    return icon + word + math.min(shown, width * 0.6) + end <= width;
+    final free = math.min(width * 0.6, width - icon - word - end);
+    // A value too long for any row is shortened here; one that would fit alone is never cut for the title.
+    return shown <= free || (shown > width * 0.6 && free >= 64) ? free : null;
   }
 
   @override
@@ -253,8 +257,8 @@ class OmiSettingsRow extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md, vertical: OmiSpacing.md),
         child: LayoutBuilder(
           builder: (context, constraints) {
-            final stackValue =
-                showValue && (isLargeText(context) || !_fitsBeside(context, constraints.maxWidth, chevron));
+            final valueWidth = showValue ? _valueWidth(context, constraints.maxWidth, chevron) : null;
+            final stackValue = showValue && valueWidth == null;
             return Row(
               children: [
                 if (leading != null) ...[
@@ -289,10 +293,10 @@ class OmiSettingsRow extends StatelessWidget {
                     ],
                   ),
                 ),
-                if (showValue && !stackValue) ...[
+                if (valueWidth != null) ...[
                   const SizedBox(width: OmiSpacing.xs),
                   ConstrainedBox(
-                    constraints: BoxConstraints(maxWidth: constraints.maxWidth * 0.6),
+                    constraints: BoxConstraints(maxWidth: valueWidth),
                     child: Text(
                       value!,
                       maxLines: 1,
