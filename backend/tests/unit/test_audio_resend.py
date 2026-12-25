@@ -48,11 +48,11 @@ FILES = ((0, 10, 1), (10, 8, 2), (20, 6, 3))
 
 
 def _opus_file(folder, at, seconds, seed):
-    """The same file as a pendant that records Opus leaves it on the phone."""
-    from opuslib import APPLICATION_VOIP, Encoder
+    """The same file as a pendant that records Opus leaves it on the phone, in the mode its firmware uses."""
+    from opuslib import APPLICATION_RESTRICTED_LOWDELAY, Encoder
 
     path = folder / f'audio_omi_opus_16000_1_fs320_{int(START) + at}.bin'
-    pcm, encoder = _sound(seconds, seed), Encoder(16000, 1, APPLICATION_VOIP)
+    pcm, encoder = _sound(seconds, seed), Encoder(16000, 1, APPLICATION_RESTRICTED_LOWDELAY)
     packets = [encoder.encode(pcm[i : i + 640], 320) for i in range(0, len(pcm), 640)]
     path.write_bytes(b''.join(struct.pack('<I', len(packet)) + packet for packet in packets))
     return str(path)
@@ -89,7 +89,7 @@ class Phone:
         ]
         world.chunks = [
             {'key': p['key'], 'capture_start': p['start'], 'capture_end': p['end'], 'segments': 1, 'audio_uri': 'gone'}
-            for p in self.pieces
+            for p in sorted(self.pieces, key=lambda piece: piece['key'])  # workerd's order.
         ]
         self.pages, self.others, self.day, self.listings, self.reads = {}, {}, '2026-12-28', [], []
         monkeypatch.setattr(audio_resend, 'account_deletion_firestore_client', lambda: world.client)
