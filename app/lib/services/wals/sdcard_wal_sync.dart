@@ -431,6 +431,14 @@ class SDCardWalSyncImpl implements SDCardWalSync {
     return _readStorageBytesToFileLegacy(wal, callback);
   }
 
+  /// Whether a read that got to [offset] can be the card. More than the card holds means that
+  /// late packets of an earlier read came along, and those would hide a missing one.
+  static bool _isWhole(Wal wal, int offset) =>
+      wal.storageTotalBytes <= 0 ||
+      (offset >= wal.storageTotalBytes && offset - wal.storageTotalBytes < _shortPacketAudioBytes);
+
+  static const _shortPacketAudioBytes = 80;
+
   int _legacyReads = 0;
 
   /// The card as it was when a read reached its end past a packet that does not
@@ -679,16 +687,14 @@ class SDCardWalSyncImpl implements SDCardWalSync {
       await _saveLegacyFrames(wal, bytesData, ends, position, timerStart, onChunk: callback);
       if (parseGap) {
         _readWithGap = _cardOf(wal);
-      } else if (offset < wal.storageTotalBytes) {
-        // Packets are missing somewhere in between, so no saved position is proven.
+      } else if (!_isWhole(wal, offset)) {
+        // Packets are missing or from an earlier read, so no saved position is proven.
         await _forgetPosition(deviceId);
         _setListedOffset(wal, 0);
       }
     }
 
-    final expectedEnd = wal.storageTotalBytes;
-    final offsetReached = expectedEnd <= 0 || offset >= expectedEnd;
-    return sawEnd && sawEndSignal && offsetReached && !hasError && !parseGap && !_isCancelled;
+    return sawEnd && sawEndSignal && _isWhole(wal, offset) && !hasError && !parseGap && !_isCancelled;
   }
 
   Future<bool> _readStorageBytesToFileWithMarkers(
@@ -931,9 +937,7 @@ class SDCardWalSyncImpl implements SDCardWalSync {
       }
     }
 
-    final expectedEnd = wal.storageTotalBytes;
-    final offsetReached = expectedEnd <= 0 || offset >= expectedEnd;
-    return sawEnd && sawEndSignal && offsetReached && !hasError && !parseGap && !_isCancelled;
+    return sawEnd && sawEndSignal && _isWhole(wal, offset) && !hasError && !parseGap && !_isCancelled;
   }
 
   Future<SyncLocalFilesResponse> _syncWal(final Wal wal, Function(int offset, double speedKBps)? updates) async {

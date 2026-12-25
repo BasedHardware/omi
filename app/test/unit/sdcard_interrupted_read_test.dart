@@ -33,6 +33,7 @@ class _Pendant implements OmiDeviceConnection {
   int? dropAfter; // packets sent before the link drops
   int inFlight = 0; // of those, how many never reach the phone
   int recordsWhileAway = 0;
+  final late = <int>[]; // packets of the read before that arrive during the next one
   bool refusesClear = false; // the card's file system fails
   final cutShort = <int>{}; // packets that arrive incomplete, once
   final missed = <int>{}; // packets that never arrive, once
@@ -86,6 +87,10 @@ class _Pendant implements OmiDeviceConnection {
       return true;
     }
     // The firmware waits before it sends, so the write returns first.
+    for (final packet in late) {
+      _onBytes?.call(_packet(packet));
+    }
+    late.clear();
     _sending++;
     Timer(const Duration(milliseconds: 5), () => _send(++_reads, from ~/ 440).whenComplete(() => _sending--));
     return true;
@@ -396,6 +401,20 @@ void main() {
     expect(pendant.card, isEmpty);
   });
 
+  test('late packets of the read before do not make up for a missing one', () async {
+    final sync = launchApp()..setDevice(device);
+    await sync.getMissingWals();
+    pendant
+      ..late.addAll([598, 599])
+      ..missed.add(100);
+    await fastStall(() => expectLater(sync.syncAll(), throwsA(anything)));
+    expect(pendant.card, hasLength(600), reason: 'packet 100 is nowhere else');
+
+    await reconnectAndSync(sync);
+    expect(phone.saved.toSet(), {for (var i = 0; i < 600; i++) i});
+    expect(pendant.card, isEmpty);
+  });
+
   test('a card cleared and filled again since is read from its start', () async {
     final sync = launchApp()..setDevice(device);
     await sync.getMissingWals();
@@ -405,6 +424,9 @@ void main() {
     phone.saved.clear();
     pendant.card = List.generate(600, (i) => 1000 + i);
     await expectLater(reconnectAndSync(sync), throwsA(anything));
+    while (!pendant.idle) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
     await reconnectAndSync(sync);
     expect(phone.saved.toSet(), {for (var i = 0; i < 600; i++) 1000 + i});
     expect(pendant.card, isEmpty);
