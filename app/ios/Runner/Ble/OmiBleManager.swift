@@ -196,10 +196,14 @@ final class OmiBleManager: NSObject {
     private var diagnosticScanTasks: [String: DispatchWorkItem] = [:]
     private var diagnosticScanStarted: Set<String> = []
     private var savedScanTasks: [String: DispatchWorkItem] = [:]
+    private var knownPendantScanIsUnfiltered = false
     private var pausedSavedScanTargets: Set<String> = []
     // Cache misses scan for five seconds per minute; known targets keep an OS connect.
     private static let reconnectServices = ["19B10000-E8F2-537E-4F6C-D104768A1214", "632DE001-604C-446B-A80F-7963E950F3FB", "00001910-0000-1000-8000-00805F9B34FB", "03D5D5C4-A86C-11EE-9D89-8F2089A49E7E", "D5C4", "4FAFC201-1FB5-459E-8FCC-C5C9C331914B", "1A3FD0E7-B1F3-AC9E-2E49-B647B2C4F8DA"]
     private var savedRetryAttempts: [String: Int] = [:]
+    /// Links in a row that dropped before they settled. Unlike `savedRetryAttempts`, becoming ready
+    /// does not clear it: a pendant at the edge of range becomes ready on every blip.
+    private var unsettledDrops: [String: Int] = [:]
     /// Peripherals that advertised or exposed the Bee service (never inferred from a name). Kept across
     /// launches so a saved Bee takes the Bee connect path on its first reconnect after a relaunch.
     private static let beeLinksKey = "omi_ble_bee_links"
@@ -237,6 +241,7 @@ final class OmiBleManager: NSObject {
             savedRetryTasks.removeValue(forKey: uuid)?.cancel()
             savedRetryTelemetry.removeValue(forKey: uuid)
             savedRetryAttempts.removeValue(forKey: uuid)
+            unsettledDrops.removeValue(forKey: uuid)
             savedSetupRetryAfter.removeValue(forKey: uuid)
             savedConnectRetryAfter.removeValue(forKey: uuid)
             savedOutageStarted.removeValue(forKey: uuid)
@@ -293,6 +298,23 @@ final class OmiBleManager: NSObject {
 
     private func setupRetryRemaining(_ uuid: String) -> TimeInterval {
         max(0, (savedSetupRetryAfter[uuid] ?? 0) - ProcessInfo.processInfo.systemUptime)
+    }
+
+    /// The first drop reconnects at once. A link that keeps dropping before it settles waits longer
+    /// each time, so the recording is not cut into pieces. Bee has its own flat pause.
+    private func pauseIfDropping(_ uuid: String, connectedSince: Int64?) {
+        guard !isBeeLink(uuid) else { return }
+        let lasted = connectedSince.map { TimeInterval(CheckedIntegerConversion.epochMs() - $0) / 1000 }
+        guard let lasted, lasted < OmiBleConnectionPolicy.settledLink else {
+            unsettledDrops.removeValue(forKey: uuid)
+            return
+        }
+        let earlier = unsettledDrops[uuid] ?? 0
+        unsettledDrops[uuid] = earlier + 1
+        guard earlier > 0 else { return }
+        // The setup cooldown, because a scan result skips the radio one.
+        savedSetupRetryAfter[uuid] = max(savedSetupRetryAfter[uuid] ?? 0,
+            ProcessInfo.processInfo.systemUptime + OmiBleConnectionPolicy.unsettledDropDelay(earlier: earlier))
     }
 
     private func canConnect(_ uuid: String) -> Bool {
@@ -409,9 +431,32 @@ final class OmiBleManager: NSObject {
         if savedScanTargets.subtracting(pausedSavedScanTargets).isEmpty && diagnosticScanTargets.isEmpty {
             centralManager?.stopScan()
         } else {
-            centralManager?.scanForPeripherals(withServices: Self.reconnectServices.map { CBUUID(string: $0) },
-                options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+            scanForKnownPendants()
         }
+    }
+
+    /// Starts the scan that looks for pendants this phone already knows. Some Limitless Pendants
+    /// advertise their name and no service, so a service filter never returns them: a window that looks
+    /// for one asks for everything, and `isStranger` drops what nobody here is waiting for.
+    private func scanForKnownPendants() {
+        let targets = savedScanTargets.subtracting(pausedSavedScanTargets).union(presenceProbe?.ids ?? [])
+        knownPendantScanIsUnfiltered = targets.contains(where: needsUnfilteredScan)
+        centralManager?.scanForPeripherals(
+            withServices: knownPendantScanIsUnfiltered ? nil : Self.reconnectServices.map { CBUUID(string: $0) },
+            options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+    }
+
+    /// iOS returns nothing for an unfiltered scan in the background, so that keeps the filter.
+    private func needsUnfilteredScan(_ uuid: String) -> Bool {
+        OmiAccessoryMigrationStore.classification(for: uuid)?.deviceType == "limitless"
+            && UIApplication.shared.applicationState != .background
+    }
+
+    /// True for a device only an unfiltered known-pendant scan brings in and nobody is waiting for.
+    private func isStranger(_ uuid: String, advertising services: [CBUUID]) -> Bool {
+        knownPendantScanIsUnfiltered && !isScanning && !savedReconnect.contains(uuid)
+            && presenceProbe?.ids.contains(uuid) != true
+            && !services.contains { service in Self.reconnectServices.contains { CBUUID(string: $0) == service } }
     }
 
     /// Characteristic discovery callbacks arrive once per service and may overlap.
@@ -791,15 +836,16 @@ final class OmiBleManager: NSObject {
             probe.ids.formUnion(wanted)
             probe.seen.merge(seen) { max($0, $1) }
             presenceProbe = probe
+            if !isScanning, !knownPendantScanIsUnfiltered, wanted.contains(where: needsUnfilteredScan) {
+                scanForKnownPendants()
+            }
             presenceProbeWaiters.append { all in completion(all.filter { wanted.contains($0.key) }) }
             return
         }
         presenceProbe = (wanted, seen)
         presenceProbeWaiters = [{ all in completion(all.filter { wanted.contains($0.key) }) }]
         NSLog("[OmiBle] presence probe start: ids=\(wanted.count) connected=\(seen.count) duration=\(duration)")
-        if !isScanning {
-            central.scanForPeripherals(withServices: services, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
-        }
+        if !isScanning { scanForKnownPendants() }
         DispatchQueue.main.asyncAfter(deadline: .now() + duration) { [weak self] in
             guard let self, let probe = self.presenceProbe else { return }
             self.presenceProbe = nil
@@ -821,9 +867,8 @@ final class OmiBleManager: NSObject {
         scanTimer?.invalidate()
         scanTimer = nil
         if presenceProbe != nil {
-            // A presence probe is still listening; keep its scan (same services) running.
-            centralManager?.scanForPeripherals(withServices: Self.reconnectServices.map { CBUUID(string: $0) },
-                options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+            // A presence probe is still listening; keep its scan running.
+            scanForKnownPendants()
             return
         }
         centralManager?.stopScan()
@@ -2312,6 +2357,8 @@ extension OmiBleManager: CBCentralManagerDelegate {
 
     func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral, advertisementData: [String: Any], rssi RSSI: NSNumber) {
         let uuid = peripheralUuidString(peripheral)
+        let advertisedServices = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? []
+        guard !isStranger(uuid, advertising: advertisedServices) else { return }
         peripheral.delegate = self
         peripherals[uuid] = peripheral
         if var probe = presenceProbe, probe.ids.contains(uuid) {
@@ -2325,7 +2372,6 @@ extension OmiBleManager: CBCentralManagerDelegate {
             }
         }
 
-        let advertisedServices = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? []
         markBeeLink(uuid, services: advertisedServices)
         let serviceUuids = advertisedServices.map { $0.uuidString }
 
@@ -2501,7 +2547,7 @@ extension OmiBleManager: CBCentralManagerDelegate {
         }
         captureSessions[uuid]?.disconnected(recovering: false)
 
-        connectionStartTimes.removeValue(forKey: uuid)
+        let connectedSince = connectionStartTimes.removeValue(forKey: uuid)
 
         // Capture policy must not classify localized OS error prose. Manual
         // cancellation wins even if CoreBluetooth also reports a timeout.
@@ -2510,6 +2556,7 @@ extension OmiBleManager: CBCentralManagerDelegate {
         if savedReconnect.contains(uuid) {
             reportSavedReconnect(uuid, result: pairingLost ? "failed:pairing_lost" : "failed:disconnected")
             if shouldAutoReconnect(uuid: uuid, pairingLost: pairingLost), central.state == .poweredOn {
+                pauseIfDropping(uuid, connectedSince: connectedSince)
                 // Establish the OS request in this callback, before iOS can suspend us.
                 issueConnect(peripheral, uuid: uuid, source: "unexpected_disconnect")
             }
