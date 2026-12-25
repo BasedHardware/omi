@@ -122,7 +122,8 @@ vi.mock('../lib/apiClient', () => ({
     })
   }
 }))
-vi.mock('../lib/sync/conversationSync', () => ({
+vi.mock('../lib/sync/conversationSync', async (original) => ({
+  ...(await original<typeof import('../lib/sync/conversationSync')>()),
   resyncConversation: vi.fn(),
   retryUnsyncedConversations: vi.fn(async () => false)
 }))

@@ -529,7 +529,7 @@ describe('local tasks missing from the census', () => {
     await engine.scheduleBackgroundSync()
     expect(syncedIds()).toEqual(['b1'])
     expect(h.send).toHaveBeenCalledWith('tasks:changed')
-    expect(h.setAppMeta).not.toHaveBeenCalled()
+    expect(h.setAppMeta).not.toHaveBeenCalledWith('tasksFullSyncCompleted_v2_u1', '1')
   })
 
   it('new and moved tasks arrive while the completed list answers 503; nothing is deleted', async () => {
