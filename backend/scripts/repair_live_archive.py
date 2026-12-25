@@ -52,6 +52,8 @@ from database.owner_edit_fields import OWNER_EDIT_FIELDS
 MARK = 'live_archive_repair'
 NOTES_RESERVE = 64 * 1024
 RATE = 16000
+RETENTION = timedelta(days=30)  # Of the private log, after the repair.
+UNDO_WINDOW = timedelta(days=7)  # Then it can be purged in any state, or at once after a deletion.
 JOBS = 'conversation_finalization_jobs'
 WINDOWS = [('terminal_at', 'dead_letter'), ('live_archive_wait_started_at', 'completed')]
 
@@ -486,12 +488,36 @@ class Recording:
         self.db, self.jid, self.totals, self.report = db, jid, totals, report
         self.job_ref = db.collection(JOBS).document(jid)
 
+    def get(self, ref, tx):
+        self.report['reads'] += 1
+        return ref.get(transaction=tx)
+
+    def open_ledger(self, get, job_snap, recording, uid):
+        from utils.encryption import decrypt_audio_chunk
+
+        self.ledger = recording.collection('pipeline_ledger').document(MARK)
+        snap = get(self.ledger)
+        self.expiry = snap.to_dict()['expires_at'] if snap.exists else None
+        self.version = (revision(job_snap), revision(snap) if snap.exists else '')
+        self.history = (
+            unpack(zlib.decompress(decrypt_audio_chunk(snap.to_dict()['payload'], uid)[0]), self.db)
+            if snap.exists
+            else {}
+        )
+        # Firestore gives all documents changed in one commit the same update_time.
+        for k in self.history.pop('committed', []):
+            self.history['versions'][k] = revision(snap)
+
+    def written(self):
+        return self.history.get('write_intent', {}).get('rows', [])
+
+    def no_legal_hold(self, get, uid):
+        hold = get(self.db.collection(quiet.legal_holds.LEGAL_HOLDS_COLLECTION).document(uid))
+        require(not (quiet.legal_holds.validate_legal_hold_snapshot(hold) or {}).get('active'), 'legal_hold')
+
     def read(self, tx):
         def get(ref):
-            self.report['reads'] += 1
-            return ref.get(transaction=tx)
-
-        from utils.encryption import decrypt_audio_chunk
+            return self.get(ref, tx)
 
         job_snap = get(self.job_ref)
         job = job_snap.to_dict()
@@ -510,19 +536,8 @@ class Recording:
             require_visible_plain(row)
         protected(uid, row)
         docs, self.actions = {rid: source}, {}
-        self.ledger = source.reference.collection('pipeline_ledger').document(MARK)
-        snap = get(self.ledger)
-        self.expiry = snap.to_dict()['expires_at'] if snap.exists else None
-        self.version = (revision(job_snap), revision(snap) if snap.exists else '')
-        self.history = (
-            unpack(zlib.decompress(decrypt_audio_chunk(snap.to_dict()['payload'], uid)[0]), self.db)
-            if snap.exists
-            else {}
-        )
-        # Firestore gives all documents changed in one commit the same update_time.
-        for k in self.history.pop('committed', []):
-            self.history['versions'][k] = revision(snap)
-        written = self.history.get('write_intent', {}).get('rows', [])
+        self.open_ledger(get, job_snap, source.reference, uid)
+        written = self.written()
 
         @cache
         def blocked(other):
@@ -545,11 +560,10 @@ class Recording:
             # previously written cards (including a release now in progress).
             if cid in written or not self.actions[cid].startswith('left_'):
                 docs[cid] = snap
-        # Settle, undo and purge must still work after a later delete.
+        # Settle must still work after a later delete.
         if 'write' not in self.history:
             nothing_deleted(row, self.actions)
-        hold = get(self.db.collection(quiet.legal_holds.LEGAL_HOLDS_COLLECTION).document(uid))
-        require(not (quiet.legal_holds.validate_legal_hold_snapshot(hold) or {}).get('active'), 'legal_hold')
+        self.no_legal_hold(get, uid)
         masked = MaskedClient(self.db, self.report, 'reads')
         require(not quiet.privacy_refusal(tx, masked, uid, list(docs)), 'privacy')
         require(masked.snapshots[f'users/{uid}'].to_dict().get('private_cloud_sync_enabled') is True, 'account_sync')
@@ -581,7 +595,7 @@ class Recording:
                     after[k].pop(LIST_TRANSCRIPT, None)
         require(all(len(wire(data)) < 1_040_000 for data in after.values()), 'document_size')
         now = datetime.now(timezone.utc)
-        expiry = now + timedelta(days=30) if step in ('claim', 'write') else self.expiry
+        expiry = now + RETENTION if step in ('claim', 'write') else self.expiry
         history = dict(self.history)
         history.setdefault(step, True)
         if step == 'claim':
@@ -619,14 +633,11 @@ class Recording:
         def write(tx):
             self.read(tx)
             require(self.versions() == expected and self.version == version and self.actions == actions, 'changed')
-            if self.expiry and step != 'purge':
+            if self.expiry:
                 require(self.expiry > datetime.now(timezone.utc), 'expired')
             for k, data in after.items():
                 tx.set(self.docs[k].reference, data)
-            if step == 'purge':
-                tx.delete(self.ledger)
-            else:
-                tx.set(self.ledger, {'payload': payload, 'expires_at': expiry})
+            tx.set(self.ledger, {'payload': payload, 'expires_at': expiry})
 
         with (
             quiet.bump_conversation_epochs(self.uid, list(patches), writer=quiet.EpochWriter.TERMINAL_REPAIR)
@@ -802,13 +813,8 @@ class Recording:
             self.totals['words_only'] += 1
         return outcome
 
-    def finish(self, undo, apply, purge=False):
+    def finish(self, undo, apply):
         row = self.current()
-        if purge:
-            require('settled' in self.history or 'undo' in self.history, 'not_settled')
-            if apply:
-                self.commit('purge', {})
-            return 'purged' if apply else 'would_purge'
         require('write' in self.history and 'undo' not in self.history, 'no_write')
         require(self.expiry > datetime.now(timezone.utc), 'expired')
         intent = self.history['write_intent']
@@ -865,6 +871,58 @@ class Recording:
         return 'notes_landed' if notes == len(written) - 1 else 'settled_without_full_notes'
 
 
+class Purge(Recording):
+    """Removes the private log, which holds the new words and the rows from before.
+
+    The owner may have deleted, edited or locked anything since. Only a legal hold keeps the log.
+    """
+
+    docs, actions, notes_to_write = {}, {}, False
+
+    def read(self, tx):
+        def get(ref):
+            return self.get(ref, tx)
+
+        job_snap = get(self.job_ref)
+        job = job_snap.to_dict()
+        require(job, 'other_job')
+        uid, rid = job['uid'], job['conversation_id']
+        self.no_legal_hold(get, uid)
+        rows = quiet.user_conversations(self.db, uid)
+        tombstones = self.db.collection('users').document(uid).collection('deleted_conversations')
+        self.open_ledger(get, job_snap, rows.document(rid), uid)
+
+        def deleted(cid):
+            row = get(rows.document(cid)).to_dict()
+            return not row or row.get('deleted') or row.get('is_deleted') or get(tombstones.document(cid)).exists
+
+        row = get(rows.document(rid)).to_dict() or {}
+        cards = {c['conversation_id'] for c in row.get('claims') or []}
+        self.over = bool(
+            {'settled', 'undo'} & self.history.keys()
+            or self.expiry
+            and self.expiry - RETENTION + UNDO_WINDOW <= datetime.now(timezone.utc)
+            or row.get('deleted_spans')
+            or any(map(deleted, sorted({rid, *cards, *self.written()})))
+        )
+
+    def finish(self, undo, apply):
+        self.current()
+        if not self.expiry:
+            return 'already_gone'  # Deleting the recording removes its log too.
+        require(self.over, 'not_settled')
+        version = self.version
+
+        def erase(tx):
+            self.read(tx)
+            require(self.over and self.version == version, 'changed')
+            tx.delete(self.ledger)
+
+        if apply:
+            core.firestore.transactional(erase)(self.db.transaction(max_attempts=1))
+        return 'purged' if apply else 'would_purge'
+
+
 def resolve(db, pick, totals):
     require(re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\dZ:[0-9a-f]{16}', pick), 'pick_format')
     minute, suffix = pick.rsplit(':', 1)
@@ -905,7 +963,7 @@ def run(args, totals, details):
     generations = []
     for pick in args.pick:
         snap = resolve(db, pick, totals)
-        item = Recording(
+        item = (Purge if action == 'purge' else Recording)(
             db,
             snap.id,
             totals,
@@ -933,7 +991,7 @@ def run(args, totals, details):
             if action == 'apply':
                 outcome = item.repair(mod, storage, args.execute)
             else:
-                outcome = item.finish(action == 'undo', args.execute, action == 'purge')
+                outcome = item.finish(action == 'undo', args.execute)
         except Refused as error:
             ready = False
             outcome = str(error)

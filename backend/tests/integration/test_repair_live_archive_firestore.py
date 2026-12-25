@@ -40,6 +40,7 @@ def repair(monkeypatch):
         get=lambda path: client.document(path).get().to_dict(),
         put=lambda path, data: client.document(path).set(data),
         run=lambda: item().repair(mod, storage, True),
+        purge=lambda: tool.Purge(client, 'job', Counter(), Counter()).finish(False, True),
     )
 
 
@@ -69,8 +70,23 @@ def test_plain_recording(repair, settle):
         assert repair.item().finish(False, True) == 'notes_landed'
     assert repair.item().finish(True, True) == 'undone'
     assert content(repair.get(ROW)) == content(before)
-    assert repair.item().finish(False, True, purge=True) == 'purged'
+    assert repair.purge() == 'purged'
     assert repair.get(LEDGER) is None
+
+
+def test_purge_after_the_owner_deletes(repair):
+    rows = DB().rows
+    rows[ROW]['claims'] = [dict(conversation_id='card', start=START, end=rows[ROW]['finished_at'])]
+    rows[CARD] = failed_card('card')
+    for path, data in rows.items():
+        repair.put(path, data)
+    assert repair.run() == 'words'
+    with pytest.raises(tool.Refused, match='not_settled'):
+        repair.purge()
+    assert repair.get(LEDGER)
+    repair.put(CARD, {**repair.get(CARD), 'deleted': True})
+    assert repair.purge() == 'purged'
+    assert repair.get(LEDGER) is None and repair.get(CARD)['deleted']
 
 
 def test_failed_conversation(repair):

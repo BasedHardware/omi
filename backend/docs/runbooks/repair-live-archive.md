@@ -43,7 +43,7 @@ repair settle "${picks[@]}" --execute --approve "$SETTLE_DIGEST"
 # Only if reverting
 repair undo "${picks[@]}"
 repair undo "${picks[@]}" --execute --approve "$UNDO_DIGEST"
-# After accepting the settled result or verifying undo, when rollback is no longer needed
+# 7 days after apply, or at once when the owner deletes the recording or one of its conversations
 repair purge "${picks[@]}"
 repair purge "${picks[@]}" --execute --approve "$PURGE_DIGEST"
 # Remove the job after the operation, including on abandonment. Recreate via repair if needed.
@@ -97,9 +97,18 @@ The encrypted ledger is the recording child
 `pipeline_ledger/live_archive_repair`. Its only clear field is `expires_at`.
 The existing collection-group TTL deletes it asynchronously. Expiry is
 30 days after repair and blocks undo immediately. Provisional claims expire
-after 30 days too. Settle and undo never extend retention. Purge removes
-the ledger early and permanently ends undo. The row marker survives purge,
-expiry and undo. Undo restores changed fields at verified versions, retaining
+after 30 days too. Settle and undo never extend retention.
+
+**Purge every repaired recording 7 days after its `apply`**, and at once when
+we learn that its owner deleted it or one of its conversations. The ledger
+holds the new words and the rows from before, so a deletion must reach it. The
+30-day expiry is only the backstop. Purge removes the ledger and permanently
+ends undo. It runs after settle or undo, after any such deletion, and in any
+state once 7 days have passed. An owner's edit or privacy change doesn't stop
+it. Only a legal hold does. `already_gone` means there is nothing left:
+deleting the recording also removes its ledger.
+
+The row marker survives purge, expiry and undo. Undo restores changed fields at verified versions, retaining
 whole before-images only for cards the quiet worker can replace. It cannot
 reverse spend or search indexing.
 

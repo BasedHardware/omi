@@ -83,7 +83,7 @@ def test_resume(setup, monkeypatch):
     assert setup.paid.call_count == 1
 
 
-@pytest.mark.parametrize('phase', ['claim', 'staged', 'write', 'settled', 'undo', 'purge'])
+@pytest.mark.parametrize('phase', ['claim', 'staged', 'write', 'settled', 'undo'])
 @pytest.mark.parametrize(
     'path,change',
     [
@@ -637,6 +637,54 @@ def test_a_later_delete_blocks_undo(setup):
     setup.db.times[ROW] = datetime.now(timezone.utc)
     with pytest.raises(tool.Refused, match='changed'):
         setup.item().finish(True, True)
+
+
+@pytest.mark.parametrize(
+    'deletion',
+    ['recording', 'recording_flag', 'recording_tombstone', 'span', 'card', 'card_flag', 'card_tombstone', 'moved_card'],
+)
+def test_purge_runs_as_soon_as_the_owner_deletes(setup, cli, deletion):
+    """The log holds the new words, so an owner's delete must not leave them there for 30 days."""
+    rows = setup.db.rows
+    approval = cli('apply')['approval']
+    cli('apply', '--execute', '--approve', approval)
+    assert cli('purge', code=0)['rows'][0]['outcome'] == 'not_settled' and LEDGER in rows
+    target = ROW if deletion.startswith('recording') else CARD
+    if deletion.endswith('_tombstone'):
+        rows[f"{USER}/deleted_conversations/{target.split('/')[-1]}"] = {}
+    elif deletion.endswith('_flag'):
+        rows[target]['deleted'] = True
+    elif deletion == 'span':
+        rows[ROW]['deleted_spans'] = [dict(conversation_id='gone', start=START, end=START + timedelta(seconds=5))]
+    else:
+        rows.pop(target)
+    if deletion == 'moved_card':
+        rows[ROW]['claims'] = []
+    before = {k: v for k, v in deepcopy(rows).items() if k != LEDGER}
+    dry = cli('purge')
+    assert dry['rows'][0]['outcome'] == 'would_purge' and LEDGER in rows
+    assert cli('purge', '--execute', '--approve', dry['approval'])['rows'][0]['outcome'] == 'purged'
+    assert rows == before
+    assert cli('purge')['rows'][0]['outcome'] == 'already_gone'
+
+
+@pytest.mark.parametrize('days, outcome', [(6.9, 'not_settled'), (7.1, 'would_purge')])
+def test_purge_after_seven_days_in_any_state(setup, cli, days, outcome):
+    """An edit by the owner stops settle for good. Those words must not stay either."""
+    setup.run()
+    setup.db.rows[ROW]['user_title'] = 'edit'
+    setup.db.rows[LEDGER]['expires_at'] -= timedelta(days=days)
+    assert cli('purge')['rows'][0]['outcome'] == outcome
+
+
+def test_purge_stops_for_a_legal_hold(setup, monkeypatch):
+    setup.run()
+    setup.db.rows.pop(ROW)
+    monkeypatch.setattr(quiet.legal_holds, 'validate_legal_hold_snapshot', lambda s: s.to_dict())
+    setup.db.rows['legal_holds/secret'] = {'active': True}
+    with pytest.raises(tool.Refused, match='legal_hold'):
+        tool.Purge(setup.db, 'job', Counter(), Counter()).finish(False, True)
+    assert LEDGER in setup.db.rows
 
 
 @pytest.mark.parametrize('limit, fits', [(100_000, True), (100, False)])
