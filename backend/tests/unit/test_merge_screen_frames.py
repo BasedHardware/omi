@@ -150,7 +150,7 @@ class _World:
         self.gated, self.retained, self.fail_copy_at, self.refused_buckets = 0, False, None, set()
         self.copy_error = RuntimeError('gcs unavailable')
         # Runs once, right after the first file is copied: what somebody else does while a move is under way.
-        self.meanwhile, self.copies_vanish = None, False
+        self.meanwhile, self.copies_vanish, self.gate_busy = None, False, False
         # The same, right before a file of the merged conversation is deleted.
         self.before_delete = None
 
@@ -260,6 +260,8 @@ def world(monkeypatch):
     @contextlib.contextmanager
     def gate(uid, **_):
         world.gated += 1
+        if world.gate_busy:
+            raise legal_holds.DestructiveOperationInProgress('busy')
         legal_holds.assert_account_deletion_permitted(uid)
         yield
 
@@ -386,6 +388,20 @@ def test_a_retry_after_the_move_does_not_bring_back_a_picture_the_owner_deleted(
     _merge()
     assert world.names('merged') == {'b'}
     assert world.files_are_those_named('merged') and world.files_of('donor') == []
+
+
+def test_a_retry_does_not_fill_the_place_of_a_deleted_picture_with_one_the_cap_left_out(world):
+    for index in range(7):
+        world.frame('merged', f'm{index}', 10 + index)
+    world.frame('donor', 'too_old')
+    world.gate_busy = True
+    with pytest.raises(legal_holds.DestructiveOperationInProgress):
+        _merge()
+    world.gate_busy = False
+    assert frame_store.delete_screen_frame(UID, 'merged', 'm3')
+    _merge()
+    world.undamaged('merged', [f'm{index}' for index in range(7) if index != 3])
+    assert world.files_of('donor') == []
 
 
 def test_a_source_stays_while_the_note_names_a_copy_that_is_not_there(world):
