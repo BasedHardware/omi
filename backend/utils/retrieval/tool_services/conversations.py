@@ -35,11 +35,13 @@ from utils.model_text import (
     DisplayClock,
     UNTRUSTED_LEGEND,
     format_date,
+    lookup_failed,
     none_found,
     truncation_note,
     untrusted_block,
     withheld_note,
 )
+from utils.observability.fallback import record_fallback
 from utils.user_clock import clock_for_uid
 from utils.retrieval.lexical_recall import conversation_missing_words, keyword_result_header
 from utils.retrieval.tool_services.transcript_search import search_saved_transcripts_text
@@ -322,14 +324,22 @@ def search_conversations_text(
 
     transcript_search = ChatTranscriptSearch([], False)
     keyword_only = False
+    keyword_failed = False
     try:
         if exact_conversation_id:
             conversation_ids = [exact_conversation_id]
         else:
             # Share the query embedding between summary and transcript vector namespaces.
-            keyword_ids = keyword_search_conversation_ids(
-                uid=uid, query=query, limit=limit, start_date=starts_at, end_date=ends_at
-            )
+            try:
+                keyword_ids = keyword_search_conversation_ids(
+                    uid=uid, query=query, limit=limit, start_date=starts_at, end_date=ends_at, raise_on_error=True
+                )
+            except Exception as e:  # The other indexes may still answer.
+                logger.warning("search_conversations_text keyword search failed error_type=%s", type(e).__name__)
+                keyword_ids, keyword_failed = [], True
+                record_fallback(
+                    component='other', from_mode='none', to_mode='none', reason='other', outcome='degraded', log=logger
+                )
             index_available = getattr(vector_db, 'index', None) is not None and pinecone_enabled()
             keyword_only = not index_available and lexical_recall_enabled()
             query_vector = vector_db.embeddings.embed_query(query) if index_available else None
@@ -355,6 +365,8 @@ def search_conversations_text(
                 keyword_ids, transcript_search.conversation_ids, vector_ids, limit
             )
 
+        if not conversation_ids and keyword_failed:
+            return lookup_failed('conversations')
         if not conversation_ids:
             scope = f" {_date_scope(start_dt, end_dt, display_clock)}" if start_dt or end_dt else ''
             return none_found('conversations', f"matching query {query!r}{scope}") + (
@@ -489,6 +501,8 @@ def search_conversations_text(
             result = f"{UNTRUSTED_LEGEND}\n{result}"
         if not exact_conversation_id:
             result += '\n\n' + chat_transcript_coverage_note(transcript_search.searched)
+        if keyword_failed:
+            result += '\n\nThe keyword index could not be searched, so other matching conversations may be missing.'
         return result
 
     except Exception as e:
