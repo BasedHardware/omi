@@ -309,8 +309,15 @@ func (e *edit) summary(m row) error {
 	if e.AppID == nil {
 		e.patch["structured.overview"] = e.Text
 		e.patch["structured.sections"] = docstore.DeleteField
+		// Later processing keeps the user's own words; clearing the text hands it back to Omi.
+		if strings.TrimSpace(e.Text) != "" {
+			e.patch["user_overview"] = e.Text
+			e.patch["summary_due_at"] = nil
+			return nil
+		}
+		e.patch["user_overview"] = nil
 		const native = "v3_native_manual_notes_visibility"
-		if strings.TrimSpace(e.Text) == "" && m[native] != nil && m[native] != false {
+		if m[native] != nil && m[native] != false {
 			e.patch[native] = nil
 			e.patch["v3_notes_written"] = false
 			e.patch["summary_covers_through"] = nil
