@@ -3039,6 +3039,10 @@ class TasksStore: ObservableObject {
             guard isCurrent(lease) else { return false }
             incompleteTasks.insert(spawned, at: 0)
             log("TasksStore: Spawned recurring task \(spawned.id) due \(nextDue)")
+          } else {
+            guard isCurrent(lease) else { return false }
+            await keepNextOccurrenceLocally(of: task, due: nextDue, rule: rule, lease: lease)
+            guard isCurrent(lease) else { return false }
           }
         }
       }
@@ -3622,6 +3626,8 @@ class TasksStore: ObservableObject {
         }
         self.error = error.localizedDescription
         logError("TasksStore: Failed to update task on backend (local update preserved)", error: error)
+        OmiToastCenter.shared.notice(
+          "Couldn't save the task change. Try again.", systemImage: "exclamationmark.triangle")
         return .preservedLocalAfterRemoteFailure
       }
       let rolledBack = await rollbackTaskUpdateAfterBackendFailure(
@@ -3633,6 +3639,39 @@ class TasksStore: ObservableObject {
       )
       if rolledBack { return .rolledBackAfterRemoteFailure }
       return isCurrent(lease) ? .rollbackFailed : .ownerChanged
+    }
+  }
+
+  /// The next occurrence of a repeating task as an unsynced local row, for when the server
+  /// could not create it. `retryUnsyncedItems` sends it later; without it the repeat ends here.
+  static func nextOccurrenceRecord(of task: TaskActionItem, due: Date, rule: String) -> ActionItemRecord {
+    ActionItemRecord(
+      description: task.description,
+      source: "recurring",
+      priority: task.priority,
+      category: task.category,
+      dueAt: due,
+      recurrenceRule: rule,
+      recurrenceParentId: task.recurrenceParentId ?? task.id
+    )
+  }
+
+  private func keepNextOccurrenceLocally(
+    of task: TaskActionItem, due: Date, rule: String, lease: OwnerOperationLease
+  ) async {
+    do {
+      let inserted = try await ActionItemStorage.shared.insertLocalActionItem(
+        Self.nextOccurrenceRecord(of: task, due: due, rule: rule),
+        authorization: Self.localMutationAuthorization(snapshot: lease.authorizationSnapshot)
+      )
+      guard isCurrent(lease) else { return }
+      incompleteTasks.insert(inserted.toTaskActionItem(), at: 0)
+      log("TasksStore: Next recurring task kept locally until it can be sent")
+    } catch {
+      guard isCurrent(lease) else { return }
+      logError("TasksStore: Failed to keep the next recurring task", error: error)
+      OmiToastCenter.shared.notice(
+        "Couldn't schedule the next repeat of this task.", systemImage: "exclamationmark.triangle")
     }
   }
 
@@ -3754,6 +3793,7 @@ class TasksStore: ObservableObject {
       guard isCurrent(lease) else { return }
       self.error = error.localizedDescription
       logError("TasksStore: Failed to update task tags on backend (local update preserved)", error: error)
+      OmiToastCenter.shared.notice("Couldn't save the task change. Try again.", systemImage: "exclamationmark.triangle")
     }
   }
 }
