@@ -7,11 +7,10 @@ from datetime import datetime, timedelta, timezone
 from google.api_core.exceptions import FailedPrecondition, NotFound
 from google.cloud import firestore
 
-from config.go_batch import workerd_url
+from config.go_batch import go_refuses_id, workerd_url
 
 GO_SESSION_BINDING = 'sync_batch_session_id'
 MAX_MERGE_HOPS = 16
-MAX_ID_BYTES = 256
 # Identity, policy and the merge job's own markers. Never words, titles or times.
 REDIRECT_FIELDS = (
     'uid',
@@ -47,15 +46,6 @@ def merged_cloud_sync(rows) -> bool:
     if any(flag is False for flag, _ in flags):
         return any(flag and not made_by_go(row) for flag, row in flags)
     return any(flag or (flag is None and row.get(GO_SESSION_BINDING)) for flag, row in flags)
-
-
-def go_refuses_id(conversation_id) -> bool:
-    """Go holds nothing under such an ID and never answers for it."""
-    return (
-        conversation_id != conversation_id.strip()
-        or len(conversation_id.encode()) > MAX_ID_BYTES
-        or any(character in conversation_id for character in '/\x00\r\n')
-    )
 
 
 def arm(writer, client, uid, conversation_id, row, *, owner_deleted=False):

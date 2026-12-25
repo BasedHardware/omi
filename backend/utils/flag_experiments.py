@@ -8,7 +8,8 @@ with one ``omi_flags.py`` write and no app build:
         "arms": {"control": 50, "test": 50},
         "payloads": {"test": {"title": "Wear Omi today"}},
         "audience": {"owner": true, "wore_within_days": 7, "first_connection_within_days": 7,
-                     "plans": ["free", "trial", "paying"], "min_build": {"ios": 1800, "android": 1801}},
+                     "plans": ["free", "trial", "paying"], "min_build": {"ios": 1800, "android": 1801},
+                     "outside_paywall_tests": {"hard_position": "2027-01-08T00:00:00Z"}},
         "start": "2026-12-22T00:00:00Z",
         "overrides": {"<uid>": "test"}
     }}
@@ -27,6 +28,11 @@ The arm is ``sha256("<key>:<uid>")`` over the arm weights (``utils.experiments.a
 a separate draw per key, so one account is in every experiment at once. It is stored on
 ``users/{uid}.flag_experiments.<key>`` the first time, so a later change of weights moves only
 accounts not assigned yet.
+
+``outside_paywall_tests`` keeps accounts of an onboarding paywall test (``users/{uid}.paywall_tests``,
+``utils/onboarding_paywall_tests.py``) out until its paid read: until the time given, an account with
+a stored arm in that test is not assigned, nor one that has not finished onboarding, because that
+test can still draw it. Both can be assigned after that time.
 
 Exposure. The server records ``$feature_flag_called`` once per account and experiment, at the
 first resolve, with the arm, platform and build (the event PostHog experiments read, kept in full
@@ -63,6 +69,8 @@ CONFIG_FIELD = 'experiment'
 EXPOSURE_EVENT = '$feature_flag_called'
 DEFAULT_ARMS: tuple[ArmSpec, ...] = (('control', 1.0), ('test', 1.0))
 PLANS = ('free', 'trial', 'paying')
+# Tests stored under ``users/{uid}.paywall_tests`` (``utils/onboarding_paywall_tests.py`` field names).
+PAYWALL_TESTS = ('trial_terms', 'placement', 'hard_position')
 # Keys one request may name; a build shows a handful of experiments.
 MAX_KEYS = 20
 # Newest pendant rows read to tell an owner and their last recording (wear_reactivation reads the same).
@@ -82,6 +90,8 @@ class Audience:
     first_connection_within_days: Optional[int] = None
     plans: frozenset[str] = frozenset()
     min_build: Mapping[str, int] = field(default_factory=dict)
+    # Onboarding paywall test -> the time until which its accounts are left out.
+    outside_paywall_tests: Mapping[str, datetime] = field(default_factory=dict)
 
     @property
     def needs_pendant(self) -> bool:
@@ -116,12 +126,29 @@ def _days(raw: Any, name: str) -> Optional[int]:
     return raw
 
 
+def _time(raw: Any, name: str) -> datetime:
+    try:
+        parsed = datetime.fromisoformat(raw.replace('Z', '+00:00')) if isinstance(raw, str) else None
+    except ValueError:
+        parsed = None
+    if parsed is None or parsed.tzinfo is None:
+        raise InvalidExperimentConfig(f'{name} must be an ISO 8601 time with a zone, such as 2026-12-22T00:00:00Z')
+    return parsed.astimezone(timezone.utc)
+
+
 def _audience(raw: Any) -> Audience:
     if raw is None:
         return Audience()
     if not isinstance(raw, dict):
         raise InvalidExperimentConfig('audience must be an object')
-    unknown = set(raw) - {'owner', 'wore_within_days', 'first_connection_within_days', 'plans', 'min_build'}
+    unknown = set(raw) - {
+        'owner',
+        'wore_within_days',
+        'first_connection_within_days',
+        'plans',
+        'min_build',
+        'outside_paywall_tests',
+    }
     if unknown:
         # A misspelled condition would silently widen the audience.
         raise InvalidExperimentConfig(f'audience has unknown conditions: {sorted(unknown)}')
@@ -137,12 +164,20 @@ def _audience(raw: Any) -> Audience:
         for platform, build in builds.items()
     ):
         raise InvalidExperimentConfig('audience.min_build must map ios or android to a build number')
+    tests = raw.get('outside_paywall_tests') or {}
+    if not isinstance(tests, dict) or set(tests) - set(PAYWALL_TESTS):
+        raise InvalidExperimentConfig(
+            f'audience.outside_paywall_tests must map {", ".join(PAYWALL_TESTS)} to the time it is left out until'
+        )
     return Audience(
         owner=owner,
         wore_within_days=_days(raw.get('wore_within_days'), 'wore_within_days'),
         first_connection_within_days=_days(raw.get('first_connection_within_days'), 'first_connection_within_days'),
         plans=frozenset(plans),
         min_build=dict(builds),
+        outside_paywall_tests={
+            test: _time(until, f'audience.outside_paywall_tests.{test}') for test, until in tests.items()
+        },
     )
 
 
@@ -176,15 +211,7 @@ def config_from(value: Any) -> Config:
     overrides = value.get('overrides') or {}
     if not isinstance(overrides, dict) or any(arm not in names for arm in overrides.values()):
         raise InvalidExperimentConfig('overrides must map account ids to arm names')
-    start = value.get('start')
-    if start is not None:
-        try:
-            parsed = datetime.fromisoformat(start.replace('Z', '+00:00')) if isinstance(start, str) else None
-        except ValueError:
-            parsed = None
-        if parsed is None or parsed.tzinfo is None:
-            raise InvalidExperimentConfig('start must be an ISO 8601 time with a zone, such as 2026-12-22T00:00:00Z')
-        start = parsed.astimezone(timezone.utc)
+    start = _time(value['start'], 'start') if value.get('start') is not None else None
     return Config(
         arms=arms,
         payloads={arm: json.dumps(payload, separators=(',', ':'), sort_keys=True) for arm, payload in payloads.items()},
@@ -285,6 +312,16 @@ class Facts:
             return 'paying'
         return 'trial' if trial_end > self._now.timestamp() else 'paying'
 
+    def in_paywall_test(self, test: str) -> bool:
+        """Has an arm in that onboarding paywall test, or can still get one: it is drawn before onboarding ends."""
+        tests = self._user.get('paywall_tests')
+        if isinstance(tests, dict) and tests.get(test):
+            return True
+        onboarding = self._user.get('onboarding')
+        return not isinstance(onboarding, dict) or not (
+            onboarding.get('completed') is True or onboarding.get('device_onboarding_completed') is True
+        )
+
     @cached_property
     def _paired_at(self) -> Optional[datetime]:
         stamps = [utc_datetime(self._user.get('first_device_paired_at'))]
@@ -324,9 +361,18 @@ class Facts:
         return min(found) if found else None
 
 
-def admits(audience: Audience, facts: Facts, now: datetime) -> bool:
-    """Cheapest condition first: the plan is on the account document already read."""
+def admits_account(audience: Audience, facts: Facts, now: datetime) -> bool:
+    """The conditions the account document already read answers."""
     if audience.plans and facts.plan not in audience.plans:
+        return False
+    return not any(
+        now < until and facts.in_paywall_test(test) for test, until in audience.outside_paywall_tests.items()
+    )
+
+
+def admits(audience: Audience, facts: Facts, now: datetime) -> bool:
+    """Cheapest condition first: the pendant ones read more than the account document."""
+    if not admits_account(audience, facts, now):
         return False
     if audience.needs_pendant and not facts.owner:
         return False
