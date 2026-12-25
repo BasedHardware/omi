@@ -244,6 +244,7 @@ export class GeminiLiveClient {
       onMicLevel: this.callbacks.onLevel,
       onSystemLevel: () => undefined,
       onError: this.callbacks.onError,
+      onMicrophoneLost: () => this.fail('Microphone disconnected'),
     });
     this.capture = capture;
     try {

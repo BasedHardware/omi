@@ -304,6 +304,52 @@ describe('recording startup ownership', () => {
     expect.soft(fakes.sockets[0].sendAudio).not.toHaveBeenCalled();
   });
 
+  it('stops, saves and says why when the microphone disconnects', async () => {
+    const tracks = fakeAudioDevices();
+    mount();
+    await act(async () => {
+      await context.startRecording();
+    });
+    expect(context.state).toBe('recording');
+    await act(async () => {
+      tracks[0].dispatchEvent(new Event('ended'));
+    });
+    expect(context.state).toBe('idle');
+    expect(fakes.finalize).toHaveBeenCalledWith(
+      fakes.socketOptions[0].clientConversationId,
+    );
+    expect(screen.getByText(/microphone was disconnected/)).toBeInTheDocument();
+  });
+
+  it('keeps recording the microphone and says so when computer audio stops', async () => {
+    const tracks = fakeAudioDevices();
+    mount();
+    await act(async () => {
+      await context.startRecording('mic-and-system');
+    });
+    await act(async () => {
+      tracks[1].dispatchEvent(new Event('ended'));
+    });
+    expect(context.state).toBe('recording');
+    expect(screen.getByText(/Computer audio stopped/)).toBeInTheDocument();
+  });
+
+  it('does not count paused time in the duration', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    mount();
+    await act(async () => {
+      await context.startRecording();
+    });
+    act(() => void vi.advanceTimersByTime(10_000));
+    expect(context.duration).toBe(10);
+    act(() => context.pauseRecording());
+    act(() => void vi.advanceTimersByTime(300_000));
+    expect(context.duration).toBe(10);
+    act(() => context.resumeRecording());
+    act(() => void vi.advanceTimersByTime(5_000));
+    expect(context.duration).toBe(15);
+  });
+
   it('Stop before preferences resolve acquires no recording resources', async () => {
     const gate = deferred();
     fakes.getPreferences.mockReturnValue(gate.promise.then(() => ({ language: 'en' })));
@@ -382,7 +428,7 @@ describe('recording startup ownership', () => {
 function fakeAudioDevices() {
   fakes.realCapture = true;
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-  const tracks: Array<{ stop: ReturnType<typeof vi.fn> }> = [];
+  const tracks: Array<EventTarget & { stop: ReturnType<typeof vi.fn> }> = [];
   const node = () => ({
     connect: vi.fn(),
     disconnect: vi.fn(),
@@ -393,6 +439,7 @@ function fakeAudioDevices() {
   class FakeAudioContext {
     sampleRate = 48000;
     destination = node();
+    audioWorklet = { addModule: vi.fn().mockResolvedValue(undefined) };
     createMediaStreamSource = node;
     createAnalyser = node;
     createGain = node;
@@ -409,10 +456,27 @@ function fakeAudioDevices() {
     close = vi.fn().mockResolvedValue(undefined);
   }
   vi.stubGlobal('AudioContext', FakeAudioContext);
+  vi.stubGlobal(
+    'AudioWorkletNode',
+    class {
+      connect = vi.fn();
+      disconnect = vi.fn();
+      port = { onmessage: null };
+    },
+  );
   vi.stubGlobal('navigator', {
     mediaDevices: {
+      getDisplayMedia: vi.fn(async () => {
+        const track = Object.assign(new EventTarget(), { stop: vi.fn() });
+        tracks.push(track);
+        return {
+          getTracks: () => [track],
+          getAudioTracks: () => [track],
+          getVideoTracks: () => [],
+        };
+      }),
       getUserMedia: vi.fn(async () => {
-        const track = { stop: vi.fn() };
+        const track = Object.assign(new EventTarget(), { stop: vi.fn() });
         tracks.push(track);
         return { getTracks: () => [track] };
       }),

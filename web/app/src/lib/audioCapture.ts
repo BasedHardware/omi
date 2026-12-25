@@ -11,6 +11,8 @@ export interface AudioCaptureOptions {
   onMicLevel: (level: number) => void;
   onSystemLevel: (level: number) => void;
   onError: (error: string) => void;
+  /** The microphone was unplugged, disconnected or revoked; nothing more will be captured. */
+  onMicrophoneLost: () => void;
 }
 
 export interface AudioCapture {
@@ -147,7 +149,7 @@ function resample(
  * Create audio capture instance
  */
 export function createAudioCapture(options: AudioCaptureOptions): AudioCapture {
-  const { mode, onAudioData, onMicLevel, onSystemLevel, onError } = options;
+  const { mode, onAudioData, onMicLevel, onSystemLevel, onError, onMicrophoneLost } = options;
 
   let audioContext: AudioContext | null = null;
   let micStream: MediaStream | null = null;
@@ -167,6 +169,8 @@ export function createAudioCapture(options: AudioCaptureOptions): AudioCapture {
 
       // Get microphone stream
       micStream = await getMicrophoneStream();
+      // 'ended' fires only when the device or browser ends the track, never for our own stop().
+      micStream.getTracks().forEach((track) => track.addEventListener('ended', onMicrophoneLost));
       micSource = audioContext.createMediaStreamSource(micStream);
 
       // Create mic analyser for level metering
@@ -178,6 +182,13 @@ export function createAudioCapture(options: AudioCaptureOptions): AudioCapture {
       if (mode === 'mic-and-system') {
         try {
           systemStream = await getSystemAudioStream();
+          systemStream
+            .getAudioTracks()
+            .forEach((track) =>
+              track.addEventListener('ended', () =>
+                onError('Computer audio stopped. Continuing with microphone only.'),
+              ),
+            );
           systemSource = audioContext.createMediaStreamSource(systemStream);
 
           // Create system analyser for level metering
