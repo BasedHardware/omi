@@ -604,7 +604,7 @@ async def test_live_drainer_never_overwrites_hourly_inventory_schedule(source, a
     assert finish(source) == 'partial_finished'
     await audio.drain()
     monkeypatch.setattr(live.time, 'time', lambda: NOW + 3600)
-    monkeypatch.setattr(source[0], 'due', lambda *args: [pending(source)['segment_id']])
+    monkeypatch.setattr(source[0], 'due_records', lambda *args, **kwargs: [(pending(source)['segment_id'], 1.0)])
     if listing_error:
 
         def unavailable(*args, **kwargs):

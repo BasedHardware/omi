@@ -305,11 +305,12 @@ jobs:
           project_id: ${{ vars.GCP_PROJECT_ID }}
           firebase_auth_project_id: based-hardware
           # Development deploys into a different project than the Firebase auth
-          # project, so the probe's custom token is signed through IAM signJwt as
-          # the no-role signer named by the development variable; no signer key
-          # is passed. Production already deploys into based-hardware and keeps
-          # signing with its active identity, so this stays empty there.
-          firebase_signer_service_account: ${{ github.event.inputs.environment == 'prod' && '' || vars.FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT }}
+          # project, so sign in directly as the one fixed synthetic
+          # omi-release-probe user using password credentials in dev Secret
+          # Manager (no IAM signJwt on production Firebase, no signer key).
+          # Production deploys into based-hardware and keeps signing with its
+          # own active identity, so this stays empty there.
+          firebase_probe_password_secret: ${{ github.event.inputs.environment != 'prod' && 'FIREBASE_RELEASE_PROBE_PASSWORD_CREDENTIALS' || '' }}
           evidence_path: ${{ runner.temp }}/transcription-capability-probe.json
 
       - name: Record protected full-route probe proof
