@@ -20,7 +20,7 @@ describe('readCurrentScreen', () => {
   it('prepends the ambient screen-context preamble and includes the OCR text', async () => {
     mockScreenReadText('Inbox — 3 unread messages')
     const out = await readCurrentScreen()
-    expect(out).toContain('[Screen context')
+    expect(out).toMatch(/^\[Screen shared in chat — OCR of what is on the user's screen/)
     expect(out).toContain('ignore this completely')
     expect(out).toContain('Inbox — 3 unread messages')
   })
