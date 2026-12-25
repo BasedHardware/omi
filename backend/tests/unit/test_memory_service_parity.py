@@ -200,7 +200,7 @@ def test_canonical_failure_does_not_fall_back_to_historical_writer(monkeypatch, 
     service = service_mod.MemoryService(db_client=_FirestoreFake())
     service._canonical.write = MagicMock(side_effect=RuntimeError("canonical unavailable"))
     legacy_create = MagicMock()
-    monkeypatch.setattr(service_mod.memories_db, "create_memory", legacy_create)
+    monkeypatch.setattr(service_mod.memories_db, "save_memories", legacy_create)
     memory_db = service_mod.MemoryDB.model_validate(_sample_memory_dict())
 
     with pytest.raises(RuntimeError, match="canonical unavailable"):

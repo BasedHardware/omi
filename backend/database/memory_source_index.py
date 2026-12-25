@@ -8,7 +8,7 @@ when the donor is absent.
 
 Every write that could add a reference, or move a live row in the scan's keyset
 order, holds ``fence``: it bumps ``epoch`` and holds ``writers`` above zero for its
-duration (``database/memories.py`` decorators, ``entities.reassign_fact_subject``).
+duration (``database/memories.py`` decorators).
 An index is trusted only when ``indexed_epoch == epoch`` and no writer is in flight,
 and is stored only under a last-update-time precondition from before its scan. A
 writer that dies or fails to release leaves ``writers`` raised; that owner then keeps
