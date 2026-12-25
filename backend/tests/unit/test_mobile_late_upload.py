@@ -1,6 +1,7 @@
 """Replay a late mobile journal through the normal recording coordinator."""
 
 from datetime import timedelta
+from functools import partial
 
 import pytest
 from tests.unit.test_record_retry_audio import bucket as bucket
@@ -224,9 +225,10 @@ async def test_late_upload_pipeline(closed, bucket, tmp_path, monkeypatch, mode,
                 yield blob
 
     monkeypatch.setattr(bucket, 'list_blobs', versions, raising=False)
-    delete_linked_originals(bucket, UID, ['different'], holder=lambda cid: cid, real_gcs=False)
+    erase = partial(delete_linked_originals, bucket, UID, upload_users=lambda _path: set(), real_gcs=False)
+    erase(['different'], holder=lambda _cid: None)
     assert any(name.startswith('raw-mobile-batch/') for name in bucket.objects)
-    delete_linked_originals(bucket, UID, [CID], holder=lambda cid: cid, real_gcs=False)
+    erase([CID], holder=lambda _cid: None)
     assert not any(name.startswith('raw-mobile-batch/') for name in bucket.objects)
 
 

@@ -933,7 +933,14 @@ FIELD_SITES = {
             'ProjectionStore.settle_deleted_output.commit',
             'state',
             "'ready'",
-            ('audio_required', 'conversation_id', 'disposition', 'enrichment_required', 'state'),
+            (
+                'audio_required',
+                'conversation_id',
+                'deleted_conversation_id',
+                'disposition',
+                'enrichment_required',
+                'state',
+            ),
         ),
         (
             'ProjectionStore.status.read',

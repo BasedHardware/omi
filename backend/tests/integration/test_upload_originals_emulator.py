@@ -33,6 +33,7 @@ def phone(lane, bucket, monkeypatch, tmp_path):  # noqa: F811
     lane.user.set({'data_protection_level': 'standard', 'private_cloud_sync_enabled': True})
     for module in (conversation_purge, batch_pipeline_purge):
         monkeypatch.setattr(module, 'NAMESPACES', (lane.store.namespace,))
+    monkeypatch.setattr(batch_pipeline_purge, 'get_data_plane_firestore_client', lambda: lane.client)
     audio = tmp_path / 'audio_omimobilebatch001_opus_16000_1_fs160_1000.bin'
     audio.write_bytes(b'recording')
 

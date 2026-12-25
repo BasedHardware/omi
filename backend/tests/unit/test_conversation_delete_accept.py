@@ -865,6 +865,7 @@ def test_delete_holds_one_audio_gate_through_every_blob_delete(
     monkeypatch.setattr(storage, '_get_storage_client', lambda: _Client({'private': private}))
     monkeypatch.setattr(storage, 'get_canonical_audio_bucket', lambda: 'canonical')
     monkeypatch.setattr(_Blob, 'metadata', {'conversation_id': 'c1'}, raising=False)
+    monkeypatch.setattr(storage.conversation_merge_jobs, 'merge_target', lambda _uid, _cid: None)
     monkeypatch.setattr('database.batch_pipeline_purge.upload_users', lambda _path: set())
     monkeypatch.setattr(conversations, 'delete_privacy_conversation_audio', storage.delete_privacy_conversation_audio)
     place_transaction = legal_holds._place_legal_hold_transaction.to_wrap

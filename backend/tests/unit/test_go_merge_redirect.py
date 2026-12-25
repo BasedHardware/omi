@@ -204,7 +204,7 @@ def test_only_a_deletion_tombstones_a_go_bound_donor(monkeypatch, merged_into, b
         'u', 'survivor', merged_into=merged_into, conversation_row={'sync_merged_from': ['donor']}
     )
 
-    marked = [call('u', 'donor', voice_samples_too=None if merged_into else True)]
+    marked = [call('u', 'donor', merged_into=merged_into, voice_samples_too=None if merged_into else True)]
     assert record.call_args_list == (marked if tombstoned else [])
     cleanup.assert_called_once_with('u', 'donor', purge_sync_sources=False, merged_into=merged_into)
     delete_row.assert_called_once_with('u', 'survivor', **({'merged_into': merged_into} if merged_into else {}))

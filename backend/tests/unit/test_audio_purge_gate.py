@@ -9,7 +9,7 @@ import pytest
 from google.api_core.exceptions import Forbidden, NotFound, PreconditionFailed, ServiceUnavailable
 from prometheus_client import REGISTRY
 
-from database import audio_purge, batch_pipeline_purge, legal_holds as holds, raw_live_route_writes as routes
+from database import audio_purge, legal_holds as holds, raw_live_route_writes as routes
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.other import storage
 
@@ -164,7 +164,8 @@ def test_live_sweep_renews_across_every_prefix(db, monkeypatch):
         pending.remove(path)
 
     bucket.list_blobs.side_effect = listing
-    monkeypatch.setattr(batch_pipeline_purge, 'upload_users', lambda _path: set())
+    monkeypatch.setattr(storage.conversation_merge_jobs, 'merge_target', lambda _uid, _cid: None)
+    monkeypatch.setattr('database.batch_pipeline_purge.upload_users', lambda _path: set())
     monkeypatch.setattr(storage, 'uses_real_gcs_bucket', lambda _: True)
     db.gcs.bucket.return_value = bucket
     storage.delete_privacy_conversation_audio(UID, 'c')

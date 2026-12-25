@@ -63,6 +63,8 @@ def endpoint(request, db, monkeypatch):
     bucket.name = 'private'
     monkeypatch.setattr(storage, 'uses_real_gcs_bucket', lambda _: True)
     monkeypatch.setattr(storage, '_get_storage_client', lambda: Mock(bucket=lambda _: bucket))
+    monkeypatch.setattr(storage.conversation_merge_jobs, 'merge_target', lambda _uid, _cid: None)
+    monkeypatch.setattr('database.batch_pipeline_purge.upload_users', lambda _path: set())
     with TestClient(app) as client:
         yield lambda: client.delete(path), bucket, frames, outer
 
