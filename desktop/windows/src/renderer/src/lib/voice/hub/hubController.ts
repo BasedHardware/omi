@@ -351,6 +351,8 @@ export class HubController {
   }
 
   private async createAndWarm(provider: VoiceProvider): Promise<VoiceSessionID> {
+    // The late close event of the session this warm replaces must not touch the new one.
+    if (this.session) this.warmGeneration += 1
     // Capture the generation this warm belongs to. A teardownSession() that runs at
     // any await point below bumps it, and the commit-point checks then discard this
     // warm instead of installing an orphaned socket (M1).
@@ -381,6 +383,7 @@ export class HubController {
           token = await this.mintToken(activeProvider)
           break
         } catch (e) {
+          if (this.warmGeneration !== gen) throw new HubWarmAbortedError()
           const alternate = this.failoverOnMintFailure(e, activeProvider)
           if (alternate === null) throw e // not provider-scoped, or already failed over
           activeProvider = alternate
@@ -437,7 +440,8 @@ export class HubController {
       if (this.sessionID === null) throw new Error('hub session connected without a session id')
       return this.sessionID
     } finally {
-      this.warming = null
+      // After a teardownSession() this belongs to a newer warm.
+      if (this.warmGeneration === gen) this.warming = null
     }
   }
 
@@ -501,6 +505,7 @@ export class HubController {
     // rather than install an orphaned socket on the now-torn-down hub (M1). Every
     // explicit drop is a new generation; bumping when no warm is in flight is harmless.
     this.warmGeneration += 1
+    this.warming = null
     // An explicit drop (kill-switch off / sign-out) must NOT auto-re-warm, and it is a
     // clean reset — cancel any pending backoff and clear the strike budget.
     this.cancelReconnect()

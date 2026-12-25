@@ -25,9 +25,10 @@ const prefMocks = vi.hoisted(() => ({
   automationConsentedAt: '2026-07-15T00:00:00Z' as string | null
 }))
 
-vi.mock('../lib/firebase', () => ({
-  auth: { currentUser: { getIdToken: async () => 'test-token' } }
+const fb = vi.hoisted(() => ({
+  auth: { currentUser: { uid: 'a', getIdToken: async () => 'test-token' } }
 }))
+vi.mock('../lib/firebase', () => fb)
 vi.mock('../lib/pageCache', () => ({ invalidateConversationsCache: vi.fn() }))
 vi.mock('../lib/localAgent', () => ({ gatherLocalContext: async () => '' }))
 vi.mock('../lib/screenContext', () => ({ readCurrentScreen: async () => '' }))
@@ -54,6 +55,7 @@ vi.mock('../lib/desktopChatMessages', () => ({
 }))
 
 import { useChat } from './useChat'
+import { speakText } from '../lib/voice/voiceController'
 import { addAttachments, awaitUploadsSettled, clearAttachments } from '../lib/chatAttachments'
 
 // pi_mono kernel harness.
@@ -71,6 +73,7 @@ let fetchUrls: string[] = []
 
 beforeEach(() => {
   vi.clearAllMocks()
+  fb.auth.currentUser.uid = 'a'
   sendArgs = null
   eventCb = null
   sendResolve = null
@@ -143,6 +146,31 @@ describe('useChat — send() dispatch order (pi_mono default)', () => {
     expect(mainChatSend).not.toHaveBeenCalled()
     expect(fetchUrls).toEqual([]) // nor the legacy path
   })
+
+  it.each([
+    ['a', 1],
+    ['b', 0]
+  ])(
+    'the outcome of a spoken action, with %s signed in by then, is spoken %i times',
+    async (uid, times) => {
+      planMocks.looksLikeAction.mockReturnValue(true)
+      planMocks.planActions.mockResolvedValue({ ok: true, plan: { steps: [] } })
+      automationConfirmRun.mockImplementationOnce(async () => {
+        fb.auth.currentUser.uid = uid
+        return { ok: true, canceled: false }
+      })
+
+      const { result } = renderHook(() => useChat())
+      await act(async () => {
+        await flush()
+        await result.current.send('turn on dark mode', { fromVoice: true })
+        for (let k = 0; k < 20; k++) await flush()
+      })
+
+      expect(automationConfirmRun).toHaveBeenCalledTimes(1)
+      expect(speakText).toHaveBeenCalledTimes(times)
+    }
+  )
 
   it('a plain message falls through tryPlan to the pi_mono kernel', async () => {
     planMocks.looksLikeAction.mockReturnValue(false)
