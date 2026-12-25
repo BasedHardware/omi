@@ -308,13 +308,13 @@ async def test_a_recording_that_arrives_undecoded_stops_nothing(world, how, raw)
 
 @pytest.mark.parametrize('how', ['undecoded', 'gone'])
 def test_a_recording_that_cannot_be_read_answers_for_nothing(how):
-    """Its last sentence is on the card. The next recording begins with the same one, and its phone missed that. Nobody
-    can say that the stored line was replaced, so both stay."""
+    """Its last sentence is on the card. The next recording begins with the same one at once, and its phone missed that.
+    Nobody can say that the stored line was replaced, so both stay."""
     said, more = ' '.join(speech(8)), ' '.join(speech(12, seed=2))
-    card = card_of([segment('x0', 0, 3.2, said), segment('y0', 12, 16.8, more)])
-    x = {**recording_of('x', [segment('x0', 0, 3.2, said)]), 'transcript_segments': 'not decoded'}
-    y = recording_of('y', [segment('new0', 8.8, 12, said), segment('new1', 12, 16.8, more)])
-    y['claims'][0]['start'] += timedelta(seconds=8.8)
+    card = card_of([segment('x0', 0, 2.4, said), segment('y0', 12, 16.8, more)])
+    x = {**recording_of('x', [segment('x0', 0, 2.4, said)]), 'transcript_segments': 'not decoded'}
+    y = recording_of('y', [segment('new0', 2.6, 5, said), segment('new1', 12, 16.8, more)])
+    y['claims'][0]['start'] += timedelta(seconds=2.6)
     found = replaced_text.repeats([card], {'x': x, 'y': y} if how == 'undecoded' else {'y': y})
     assert found['card'].words == {('y', 'new1'): [False] * 12} and found['card'].answered == {'y0'}
 
