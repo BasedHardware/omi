@@ -61,6 +61,65 @@ def test_silent_partial_unit_keeps_text_in_its_own_stretch(silent):
     assert [segment['text'] for segment in _projected_segments(silent)] == [TEXT['text']]
 
 
+def test_silent_partial_unit_leaves_a_finished_conversation_alone(silent):
+    """A new revision would redo the notes, or drop the ones that are being written for the current one."""
+    silent.client.rows[silent.target_key].update(
+        structured={'title': 'Synthetic title', 'overview': 'Synthetic.', 'action_items': [{'description': 'Do it'}]},
+        summary_completed_at=5,
+        sync_content_revision=4,
+    )
+    before = owner_conversations(silent)
+    silent.assign()
+    receipt = result(silent)['projection']
+    assert receipt['state'] == 'persisted' and receipt['conversation_id'] == 'target'
+    assert receipt['enrichment_required'] is False
+    assert owner_conversations(silent) == before
+
+
+@pytest.mark.parametrize('missing', ['transcript_segments', 'record_projection_revision'])
+def test_silent_partial_unit_still_records_itself_before_the_transcript_landed(silent, missing):
+    row = silent.client.rows[silent.target_key]
+    row[missing] = [] if missing == 'transcript_segments' else 0
+    before = row.get('record_projection_revision')
+    silent.assign()
+    assert silent.client.rows[silent.target_key]['record_projection_revision'] == before + 1
+    assert result(silent)['projection']['enrichment_required'] is True
+
+
+def test_spoken_partial_unit_beside_a_full_conversation_gets_its_own(silent, monkeypatch):
+    fill(monkeypatch, silent, 'refused_commit')
+    for table in ('jobs', 'results'):
+        silent.client.rows[(silent.namespace + '_' + table, 'unit')]['result'] = {
+            'outcome': 'success',
+            'result_uri': 'gs://synthetic/result',
+        }
+    silent.client.rows[silent.target_key]['transcript_segments'][0].update(start=8, end=9.5)
+    before = owner_conversations(silent)
+    silent.assign()
+    after = owner_conversations(silent)
+    receipt = result(silent)['projection']
+    assert receipt['state'] == 'persisted' and receipt['enrichment_required'] is True
+    (created,) = set(after) - set(before)
+    assert receipt['conversation_id'] == created[-1] and receipt['incoming_segment_count'] == 1
+    assert after[silent.target_key]['transcript_segments'] == before[silent.target_key]['transcript_segments']
+
+
+@pytest.mark.parametrize('full', [False, True])
+@pytest.mark.parametrize('revision', [None, 4])
+def test_silent_repair_of_a_repeated_unit_leaves_no_mark(silent, monkeypatch, full, revision):
+    if full:
+        fill(monkeypatch, silent, 'estimate')
+    row = silent.client.rows[silent.target_key]
+    row.pop('sync_content_revision', None)
+    if revision:
+        row['sync_content_revision'] = revision
+    silent.client.rows[(silent.namespace + '_jobs', 'unit')]['speech_redrive'] = {'silent': True, 'state': 'completed'}
+    before = owner_conversations(silent)
+    silent.assign()
+    assert result(silent)['projection']['state'] == 'persisted'
+    assert owner_conversations(silent) == before
+
+
 @pytest.mark.parametrize('second_full', [False, True])
 @pytest.mark.parametrize('proof', ['estimate', 'refused_commit'])
 def test_silent_partial_unit_settles_beside_full_conversations(silent, monkeypatch, proof, second_full):

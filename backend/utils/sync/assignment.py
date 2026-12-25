@@ -416,14 +416,13 @@ def assign_in_transaction(
         encoded = encode(result)
         estimated = _stored_document_bytes(collection.document(target_id), encoded, target, invalidate)
         remember_size_payload(target_id, result)
-        if (
-            record_span.get('preserve_existing')
-            and not incoming['transcript_segments']
-            and (target_id in full_ids or estimated > SYNC_CONVERSATION_BYTE_BUDGET)
-        ):
-            # A silent part of a partial record adds and removes no text, so a full conversation
-            # keeps its content and nothing is left that would need another one. Readers wait for
-            # the first projection receipt: write only that, unless a commit was already refused.
+        full = target_id in full_ids or estimated > SYNC_CONVERSATION_BYTE_BUDGET
+        has_transcript = current.get('transcript_segments') and current.get('record_projection_revision')
+        if record_span.get('preserve_existing') and not incoming['transcript_segments'] and (full or has_transcript):
+            # A silent part of a partial record adds and removes no text. A conversation that has its
+            # transcript stays as it is: a new revision would redo its notes or drop the ones being
+            # written. A full one needs no second one beside it. Readers wait for the first
+            # projection receipt: write only that, unless a commit was already refused.
             if target_id not in full_ids and not current.get('record_projection_revision'):
                 receipt = {
                     key: result[key] for key in ('record_projection_revision', EMPTY_RECEIPT_FIELD) if key in result
