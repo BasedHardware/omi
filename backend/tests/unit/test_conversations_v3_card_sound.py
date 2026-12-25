@@ -596,6 +596,74 @@ async def test_a_deleted_instant_does_not_come_back_in_a_neighbour(project):
     assert LIVE_WORDS in text and COPY_WORDS in text and 'zebra' not in text
 
 
+@pytest.mark.parametrize('mark', [(29.999, 30), (30, 30.001), (30, 30)], ids=['ends there', 'starts there', 'is it'])
+async def test_a_deleted_instant_at_the_edge_of_its_mark_does_not_come_back(project, mark):
+    """A claim of the living one that starts or ends at the instant cuts the mark there."""
+    marks = [{'conversation_id': 'gone', 'start': at(mark[0]), 'end': at(mark[1])}]
+    words = ((20, 24, LIVE_WORDS), (30, 30, 'zebra'), (31, 60, COPY_WORDS))
+    [built] = await project(live(words=words, deleted_spans=marks))
+    text = ' '.join(line['text'] for line in built['transcript_segments'])
+    assert LIVE_WORDS in text and COPY_WORDS in text and 'zebra' not in text
+
+
+def released(monkeypatch, held, *, plays=(), neighbours=None):
+    """The marks on ``phone`` after ``gone`` (0 to 60) went. ``held`` is who claims what there."""
+    path = lambda *steps: ('users', 'u', *steps)
+    client = StrictFirestore()
+    pieces = [{'recording_id': 'phone', 'audio_file_id': 'file', 'start': a, 'end': b} for a, b in plays]
+    gone = card('gone', ['phone'], {'phone': []}, pieces, started_at=AT, finished_at=at(60), v3_derived=True)
+    claims = [{'conversation_id': cid, 'start': at(a), 'end': at(b)} for cid, a, b in held]
+    client.rows[path('conversations', 'phone')] = phone([saved((0, 99))], recording=True, v3_pending=False) | {
+        'claims': claims
+    }
+    client.rows[path('conversations', 'gone')] = gone
+    client.rows.update({path('conversations', cid): row for cid, row in (neighbours or {}).items()})
+    client.rows[path('deleted_conversations', 'gone')] = {'conversation_id': 'gone'}
+    monkeypatch.setattr(store.firestore, 'transactional', lambda body: body)
+    store.release_claims('u', gone, firestore_client=client)
+    after = client.rows[path('conversations', 'phone')]['deleted_spans']
+    return [((s['start'] - AT).total_seconds(), (s['end'] - AT).total_seconds()) for s in after]
+
+
+@pytest.mark.parametrize(
+    'held, marked',
+    [
+        ([('kept', 20, 30), ('kept', 30, 40)], [(30, 30)]),
+        ([('kept', 20, 30), ('third', 30, 40)], [(30, 30)]),
+        ([('kept', 30, 40)], [(29.999, 30)]),
+        ([('kept', 20, 30)], [(30, 30.001)]),
+        ([('kept', 20, 40)], []),
+    ],
+    ids=['between its claims', 'between two others', 'where a claim starts', 'where a claim ends', 'inside a claim'],
+)
+async def test_an_instant_that_living_claims_touch_is_still_marked(monkeypatch, held, marked):
+    """The builder splits a claim around a taken instant. Unmarked, a later line across it shows the deleted word."""
+    assert released(monkeypatch, [('gone', 30, 30), *held]) == marked
+
+
+@pytest.mark.parametrize('times', [{'started_at': at(45), 'finished_at': at(95)}, {'finished_at': at(95)}])
+async def test_sound_it_is_known_to_play_goes_where_it_claims_nothing(monkeypatch, times):
+    """Late words of that sound would otherwise land in a living conversation of the same time."""
+    neighbours = {'kept': {'id': 'kept', **times}}
+    marks = released(monkeypatch, [('kept', 50, 54)], plays=[(0, 60)], neighbours=neighbours)
+    assert marks == [(0, 50), (54, 60)]
+
+
+async def test_pieces_inside_each_other_are_one_time(monkeypatch):
+    neighbours = {'kept': {'id': 'kept', 'started_at': at(28), 'finished_at': at(99)}}
+    marks = released(monkeypatch, [('kept', 70, 74)], plays=[(0, 50), (10, 20)], neighbours=neighbours)
+    assert marks == [(0, 50)]
+
+
+@pytest.mark.parametrize(
+    'deleted, marks', [(True, [(20, 24), (0, 20), (24, 60)]), (False, [(20, 24), (0, 20), (24, 28)])]
+)
+async def test_only_a_living_neighbour_keeps_its_whole_time(monkeypatch, deleted, marks):
+    neighbours = {'kept': {'id': 'kept', 'started_at': at(28), 'finished_at': at(99), 'deleted': deleted}}
+    held = [('gone', 20, 24), ('kept', 90, 94)]
+    assert released(monkeypatch, held, plays=[(0, 60)], neighbours=neighbours) == marks
+
+
 async def test_nothing_is_lent_while_a_named_recording_is_not_loaded():
     row = card(rids=['phone', 'live', 'unread'])
     [settled] = settle([row], phone(), live())

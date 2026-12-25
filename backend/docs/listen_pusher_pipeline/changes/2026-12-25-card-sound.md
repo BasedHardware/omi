@@ -35,8 +35,13 @@ replaced since, or that names no time, that is the time the conversation claims 
 conversation claims stays, as before. A conversation shows no title and no line across a deletion on a recording it
 names, so lent sound is not marked inside the whole time of another living conversation that claims part of the same
 recording. The recording still holds that sound, and the neighbour can play it if it later gets live words around it,
-as before. On a recording that another living conversation claims, a mark needs a start before its end: one on a single
-instant or without a time would hide all of that conversation, so such a claim marks nothing there.
+as before. Only where the deleted conversation claims nothing on the recording but is known to play it, all of that
+sound outside the claims of others is marked, also as before.
+On a recording that another living conversation claims, a mark needs a start before its end: any other mark hides all
+of that conversation. A claim on a single instant is marked a millisecond around it, cut where another claim starts or
+ends. When claims touch the instant from both sides nothing is left, so the bare instant is marked and hides them:
+without it the next line across that instant would show the deleted word. The builder drops a line of one instant also
+at the edge of a mark (`outline._deleted`). A claim without a start or an end marks only time outside the living ones.
 The deletion now reads those neighbours in its transaction, so it retries when a builder writes one at the same moment.
 
 **Not covered.** Sound under a recording the conversation does not name; sound that was never saved; the clock of a

@@ -3175,7 +3175,7 @@ def _merged(spans):
 
 def _surviving(intervals, protected):
     """What of ``intervals`` may be erased. Unknown surviving coverage is not permission to erase."""
-    return [] if any(edge is None for span in protected for edge in span) else _outside(intervals, _merged(protected))
+    return [] if any(edge is None for span in protected for edge in span) else _outside(intervals, protected)
 
 
 def _lasting(spans):
@@ -3191,12 +3191,8 @@ def _widened(span):
     return start - timedelta(milliseconds=1), end + timedelta(milliseconds=1)
 
 
-def _played(row, rid, recording, own, claimed):
-    """When the conversation plays this recording. A piece that says no time, or whose file was replaced since, may be
-    all the time it ``claimed``. A recording that does not say when it was claimed, or no longer does because the
-    deletion runs again, may be all the time of the conversation."""
-    if not own or any(None in span for span in own):
-        yield row['started_at'], row['finished_at']
+def _played(row, rid, recording):
+    """When the conversation plays this recording: ``None`` for a piece that says no time, or whose file was replaced."""
     for piece in row.get('recording_pieces') or []:
         if piece.get('recording_id') != rid:
             continue
@@ -3205,7 +3201,17 @@ def _played(row, rid, recording, own, claimed):
             origin = playback_origin(file, recording)
             yield tuple(origin + timedelta(seconds=piece[edge]) for edge in ('start', 'end'))
         except (ArithmeticError, AttributeError, KeyError, StopIteration, TypeError, ValueError):
-            yield from claimed or [(row['started_at'], row['finished_at'])]
+            yield None
+
+
+def _maybe_played(row, own, plays, claimed):
+    """What it may have played too. A piece without a time may be all it ``claimed`` anywhere. A recording that does not
+    say when it was claimed, or no longer does because the deletion runs again, may be all the conversation's time."""
+    whole = (row['started_at'], row['finished_at'])
+    if not own or any(None in span for span in own):
+        yield whole
+    if None in plays:
+        yield from claimed or [whole]
 
 
 def _windows(client, coll, ids, tx):
@@ -3260,9 +3266,11 @@ def release_claims(uid, row, *, firestore_client=None):
         }
         claimed = _lasting(span for own in removed.values() for span in own)
         # The sound a conversation plays goes with it, also where it owns no words of this recording.
+        plays = {rid: list(_played(current, rid, snapshot.to_dict() or {})) for rid, snapshot in snapshots}
+        known = {rid: _merged(_lasting(filter(None, spans))) for rid, spans in plays.items()}
         lent = {
-            rid: _merged(_lasting(_played(current, rid, snapshot.to_dict() or {}, removed[rid], claimed)))
-            for rid, snapshot in snapshots
+            rid: _merged([*known[rid], *_lasting(_maybe_played(current, removed[rid], plays[rid], claimed))])
+            for rid in known
         }
         sharers = {
             rid: {c['conversation_id'] for c in (snapshot.to_dict() or {}).get('claims') or []} - {row['id']}
@@ -3278,9 +3286,18 @@ def release_claims(uid, row, *, firestore_client=None):
             spans = list(recording.get('deleted_spans') or [])
             if not any(s.get('conversation_id') == row['id'] for s in spans):
                 protected = [(claim.get('start'), claim.get('end')) for claim in claims]
-                # Beside a living conversation only a time that lasts is marked: any other mark would hide all of it.
-                own = removed[rid] if claims else removed[rid] or [(row['started_at'], row['finished_at'])]
-                intervals = _surviving(_lasting(map(_widened, own)) if claims else own, protected)
+                own = removed[rid] or known[rid]
+                if claims:
+                    # Beside a living conversation only a time that lasts is marked: any other mark would hide all of it.
+                    intervals = _surviving(_lasting(map(_widened, own)), protected)
+                    # A claim that touches an instant leaves no room there for a mark that lasts. A bare mark hides
+                    # that conversation, and without one its next line across the instant would show the deleted word.
+                    instants = [span for span in own if None not in span and span[0] == span[1]]
+                    intervals += _surviving(
+                        [span for span in instants if not _surviving([_widened(span)], protected)], protected
+                    )
+                else:
+                    intervals = removed[rid] or [(row['started_at'], row['finished_at'])]
                 # A conversation shows nothing across a deletion on a recording it names, so what was not claimed goes
                 # only outside the whole time of the others here.
                 others = [windows[cid] for cid in sharers.get(rid, ()) if cid in windows]

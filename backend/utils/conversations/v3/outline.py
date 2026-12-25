@@ -450,6 +450,11 @@ def _held_cuts(members, lines, now, silence_gap, continuity):
     return held
 
 
+def _deleted(start, end, left, right):
+    """A mark covers what overlaps it. A line of one instant overlaps nothing, so it goes also at the edge of a mark."""
+    return left <= start <= right if start == end else start < right and end > left
+
+
 def _timed_lines(members):
     """Recorded-time lines of every member, before duplicate and deletion rules, for receipt matching."""
     lines = []
@@ -557,7 +562,9 @@ def stretches(
             # not also hide the sync line that kept its speech. A deleted live line still covers its copy.
             if dedupe_sync_repeats and not independent_copy and sync_repeats.covers(segment, row):
                 covering.append((start, end, text))
-            if any(start < utc(span['end']) and end > utc(span['start']) for span in row.get('deleted_spans') or []):
+            if any(
+                _deleted(start, end, utc(span['start']), utc(span['end'])) for span in row.get('deleted_spans') or []
+            ):
                 if dedupe_sync_repeats and sync_repeats.is_sync(segment, row):
                     spent.append(
                         {'start': start, 'end': end, 'text': text, 'segment': segment, 'conversation_id': row['id']}
