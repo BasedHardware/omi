@@ -673,6 +673,8 @@ overlay:
             value: ''
           BUCKET_BATCH_PIPELINE:
             value: ''
+          BUCKET_SCREEN_FRAMES:
+            value: based-hardware-prod-screen-frames
           AUDIO_ARCHIVE_PERCENT:
             value: '0'
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:

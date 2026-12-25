@@ -87,14 +87,18 @@ def _apply_cap_and_roles(
     existing: List[Dict[str, Any]], new_docs: List[Dict[str, Any]], max_persisted: int
 ) -> tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     """Merge existing + new by id, cap to max_persisted (oldest evicted
-    first), pick the banner among survivors, assign role/rank.
+    first), pick the banner among survivors, assign role/rank. A new frame
+    with the same bytes as an existing one is evicted: a merge widens the
+    content window, so the Mac offers pictures that already moved here again.
 
     Returns (survivors, evicted); each survivor dict has 'role'/'rank' set
     in place.
     """
-    by_id: Dict[str, Dict[str, Any]] = {}
-    for doc in [*existing, *new_docs]:
-        by_id[doc['id']] = doc
+    by_id: Dict[str, Dict[str, Any]] = {doc['id']: doc for doc in existing}
+    stored = {doc.get('canonical_sha256') for doc in existing} - {None}
+    repeated = [doc for doc in new_docs if doc['id'] not in by_id and doc.get('canonical_sha256') in stored]
+    repeated_ids = {doc['id'] for doc in repeated}
+    by_id.update({doc['id']: doc for doc in new_docs if doc['id'] not in repeated_ids})
     pool = sorted(by_id.values(), key=lambda d: d['captured_at'])
 
     if len(pool) > max_persisted:
@@ -131,7 +135,7 @@ def _apply_cap_and_roles(
             doc['role'] = 'strip'
             doc['rank'] = STRIP_MAX
 
-    return survivors, evicted
+    return survivors, [*repeated, *evicted]
 
 
 def _to_api_frame(uid: str, conversation_id: str, doc: Dict[str, Any]) -> ConversationScreenFrame:

@@ -23,7 +23,7 @@ import copy
 import logging
 import re
 from datetime import datetime, timezone
-from typing import Any, Dict, Iterable, List, Mapping, Optional
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from google.cloud import firestore
 from prometheus_client import Counter
@@ -90,11 +90,12 @@ def _prepare_screen_frame_for_read(frame_data: Dict[str, Any], uid: str) -> Dict
 
 
 @prepare_for_read(decrypt_func=_prepare_screen_frame_for_read)
-def get_conversation_screen_frames(uid: str, conversation_id: str) -> List[Dict[str, Any]]:
+def get_conversation_screen_frames(uid: str, conversation_id: str, *, transaction: Any = None) -> List[Dict[str, Any]]:
     user_ref = db.collection('users').document(uid)
     conversation_ref = user_ref.collection(conversations_collection).document(conversation_id)
     frames_ref = conversation_ref.collection(screen_frames_subcollection)
-    return [doc.to_dict() for doc in frames_ref.stream()]
+    frames = frames_ref.stream() if transaction is None else frames_ref.stream(transaction=transaction)
+    return [doc.to_dict() for doc in frames]
 
 
 @set_data_protection_level(data_arg_name='frames')
@@ -136,54 +137,59 @@ def store_conversation_screen_frames(
     return _store(transaction)
 
 
-@set_data_protection_level(data_arg_name='frames')
-@prepare_for_write(data_arg_name='frames', prepare_func=_prepare_screen_frame_for_write, preserve_result=True)
 def move_conversation_screen_frames(
     uid: str,
     survivor_id: str,
-    frames: List[Dict[str, Any]],
     *,
     donor_id: str,
-    donor_frame_ids: List[str],
+    frame_ids: Iterable[str],
     bucket: str,
-    firestore_client: Any = None,
-) -> bool:
-    """Commit a merge's frame move: ``frames`` is the survivor's whole new set, bytes already copied.
+    choose: Callable[[List[Dict[str, Any]], List[Dict[str, Any]]], Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]],
+) -> Optional[List[str]]:
+    """Commit a merge's frame move. ``frame_ids``: the donor's frames whose files are already copied.
 
-    One transaction, so the owner never sees half a move and no picture is shared before the switch
-    is settled. Each donor frame is marked ``moved_to``: a retry then only deletes it, and cannot
-    bring back a picture the owner has since removed from the survivor.
-    Returns False, writing nothing, when either conversation is gone or was deleted by its owner.
+    ``choose(present, arriving)`` returns the survivor's new set and what is left out of it. Both sides are
+    read in the same transaction as the writes, so two donors at once keep the cap, two workers on one donor
+    move a frame once, and a frame its owner deleted meanwhile does not come back. A moved frame is marked
+    ``moved_to`` on the donor, so a retry cannot bring back what the owner has since removed from the survivor.
+    Returns the survivor's own frames that are left out, for the caller to delete. None, writing nothing, when
+    either conversation is gone or was deleted by its owner.
     """
-    client = firestore_client if firestore_client is not None else get_firestore_client()
-    user_ref = client.collection('users').document(uid)
-    survivor_ref = user_ref.collection(conversations_collection).document(survivor_id)
-    donor_ref = user_ref.collection(conversations_collection).document(donor_id)
+    user_ref = db.collection('users').document(uid)
+    survivor_ref = _conversation_ref(uid, survivor_id)
+    donor_ref = _conversation_ref(uid, donor_id)
+    survivor_frames = survivor_ref.collection(screen_frames_subcollection)
+    donor_frames = donor_ref.collection(screen_frames_subcollection)
 
     @firestore.transactional
-    def _move(transaction) -> bool:
+    def _move(transaction) -> Optional[List[str]]:
         survivor = survivor_ref.get(transaction=transaction).to_dict()
         donor = donor_ref.get(transaction=transaction).to_dict()
         if not survivor or is_soft_deleted(survivor) or not donor:
-            return False
+            return None
         for conversation_id in (survivor_id, donor_id):
             tombstone = user_ref.collection('deleted_conversations').document(conversation_id)
             if tombstone.get(transaction=transaction).exists:
-                return False
+                return None
+        # Raw rows: an encrypted caption is keyed by the owner, so it moves as it is.
+        rows = [donor_frames.document(frame_id).get(transaction=transaction).to_dict() for frame_id in frame_ids]
+        arriving = {row['id']: row for row in rows if row and not row.get('moved_to')}
+        present = own_frames(get_conversation_screen_frames(uid, survivor_id, transaction=transaction), bucket)
+        kept, left_out = choose(present, list(arriving.values()))
+        evicted = [frame['id'] for frame in left_out if frame['id'] not in arriving]
+        if not any(frame['id'] in arriving for frame in kept):
+            return evicted
+        for frame in kept:
+            if frame['id'] in arriving:
+                transaction.set(survivor_frames.document(frame['id']), frame)
+                transaction.update(donor_frames.document(frame['id']), {'moved_to': survivor_id})
+            else:
+                transaction.update(
+                    survivor_frames.document(frame['id']), {'role': frame['role'], 'rank': frame['rank']}
+                )
         stays_private = not get_conversation_screenshot_sharing_enabled(donor) or (
             _is_private(donor) and not _is_private(survivor)
         )
-        # An update fails the commit when the owner deleted that frame meanwhile, so none comes back.
-        for frame in frames:
-            frame_ref = survivor_ref.collection(screen_frames_subcollection).document(frame['id'])
-            if frame['id'] in donor_frame_ids:
-                transaction.set(frame_ref, frame)
-            else:
-                transaction.update(frame_ref, {'role': frame['role'], 'rank': frame['rank']})
-        for frame_id in donor_frame_ids:
-            transaction.update(
-                donor_ref.collection(screen_frames_subcollection).document(frame_id), {'moved_to': survivor_id}
-            )
         transaction.set(
             survivor_ref,
             {
@@ -193,9 +199,9 @@ def move_conversation_screen_frames(
             },
             merge=True,
         )
-        return True
+        return evicted
 
-    return _move(client.transaction())
+    return _move(db.transaction())
 
 
 def _is_private(conversation: Mapping[str, Any]) -> bool:

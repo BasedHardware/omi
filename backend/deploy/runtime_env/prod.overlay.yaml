@@ -2767,6 +2767,8 @@ overlay:
             category: service_discovery
           BUCKET_BATCH_PIPELINE:
             value: based-hardware-batch-pipeline-staging
+          BUCKET_SCREEN_FRAMES:
+            value: based-hardware-prod-screen-frames
           AUDIO_ARCHIVE_PERCENT:
             value: '100'
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:

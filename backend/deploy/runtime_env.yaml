@@ -2453,6 +2453,9 @@ environments:
             BUCKET_BATCH_PIPELINE:
               category: service_discovery
               value: ''
+            BUCKET_SCREEN_FRAMES:
+              category: storage_retention
+              value: based-hardware-prod-screen-frames
             BATCH_PIPELINE_UNIT_SECONDS:
               value: '3600'
               category: reliability
@@ -6693,6 +6696,9 @@ environments:
             BUCKET_BATCH_PIPELINE:
               category: service_discovery
               value: based-hardware-batch-pipeline-staging
+            BUCKET_SCREEN_FRAMES:
+              category: storage_retention
+              value: based-hardware-prod-screen-frames
             BATCH_PIPELINE_UNIT_SECONDS:
               value: '3600'
               category: reliability

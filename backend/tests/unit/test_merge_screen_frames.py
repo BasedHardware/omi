@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
 
 import pytest
-from google.api_core.exceptions import NotFound, PreconditionFailed
+from google.api_core.exceptions import Forbidden, NotFound, PreconditionFailed
 
 from database import _client, action_items, legal_holds
 from database import screen_frames as frames_db
@@ -28,7 +28,9 @@ class _Collection(StrictFirestoreCollection):
     def document(self, name):
         return _Document(self._database, (*self._path, name))
 
-    def stream(self):
+    def stream(self, transaction=None):
+        if transaction:
+            transaction._assert_read_allowed()
         size = len(self._path) + 1
         for path in [p for p in self._database.rows if len(p) == size and p[: size - 1] == self._path]:
             snapshot = _Document(self._database, path).get()
@@ -96,18 +98,24 @@ class _Bucket:
         assert if_generation_match == 0
         self.world.copies.append(path)
         if len(self.world.copies) == self.world.fail_copy_at:
-            raise RuntimeError('gcs unavailable')
+            raise self.world.copy_error
         if (target.name, path) in self.world.files:
             raise PreconditionFailed('exists')
         if (self.name, blob.path) not in self.world.files:
             raise NotFound('gone')
         self.world.files[target.name, path] = self.world.files[self.name, blob.path]
+        meanwhile, self.world.meanwhile = self.world.meanwhile, None
+        if meanwhile:
+            meanwhile()
 
 
 class _World:
     def __init__(self):
         self.store, self.files, self.copies = _Store(), {}, []
         self.gated, self.retained, self.fail_copy_at, self.refused_buckets = 0, False, None, set()
+        self.copy_error = RuntimeError('gcs unavailable')
+        # Runs once, right after the first file is copied: what somebody else does while a move is under way.
+        self.meanwhile = None
 
     def hold(self):
         self.store.rows['legal_holds', UID] = {
@@ -240,9 +248,36 @@ def test_an_interrupted_copy_loses_nothing_and_a_retry_finishes(world, fail_copy
     with pytest.raises(RuntimeError, match='gcs unavailable'):
         _merge()
     assert world.get('donor') and world.files_of('donor') == _pair('a', 'b') and world.frames('merged') == {}
+    # Nothing names the copies, so none may stay behind.
+    assert world.files_of('merged') == []
     _merge()
     assert set(world.frames('merged')) == {'a', 'b'}
     assert world.files_of('merged') == _pair('a', 'b') and world.files_of('donor') == []
+
+
+def test_copies_a_killed_worker_left_go_when_the_note_no_longer_shows_pictures(world):
+    world.frame('donor', 'a')
+    world.files.update({(BUCKET, path): 'a' for path in storage.screen_frame_object_paths(UID, 'merged', 'a')})
+    world.switch_pictures_off()
+    _merge()
+    assert world.files == {} and world.get('donor') is None
+
+
+def test_a_picture_the_owner_deletes_during_the_copy_does_not_come_back(world):
+    world.frame('donor', 'a', 1)
+    world.frame('donor', 'b', 2)
+    world.meanwhile = lambda: frames_merge.screen_frame_store.delete_screen_frame(UID, 'donor', 'a')
+    _merge()
+    assert set(world.frames('merged')) == {'b'}
+    assert world.files_of('merged') == _pair('b') and world.files_of('donor') == []
+
+
+def test_a_picture_the_merged_note_already_has_is_not_added_again(world):
+    world.frame('merged', 'a', canonical_sha256='same')
+    world.frame('donor', 'again', 1, canonical_sha256='same')
+    world.frame('donor', 'other', 2, canonical_sha256='other')
+    _merge()
+    assert set(world.frames('merged')) == {'a', 'other'} and world.files_of('merged') == _pair('a', 'other')
 
 
 def test_a_retry_after_the_move_does_not_bring_back_a_picture_the_owner_deleted(world, monkeypatch):
@@ -353,6 +388,61 @@ def test_a_sync_bridge_moves_pictures_to_the_live_end_of_the_redirects(world):
     assert world.get('donor') and world.files_of('donor') == []
     # A bridge runs beside live capture, so it never takes the exclusive account gate.
     assert world.gated == 0
+
+
+@pytest.mark.parametrize('no_bucket', [False, True])
+def test_a_host_that_cannot_move_pictures_still_finishes_the_bridge(world, monkeypatch, no_bucket):
+    _redirect(world)
+    world.frame('donor', 'a')
+    counted = MagicMock()
+    monkeypatch.setattr(frames_merge, 'record_fallback', counted)
+    if no_bucket:
+        monkeypatch.delenv('BUCKET_SCREEN_FRAMES')
+    else:
+        world.fail_copy_at, world.copy_error = 1, Forbidden('storage.objects.create')
+    merge.retract_sync_bridge_source(UID, 'donor')
+    assert set(world.frames('donor')) == {'a'} and world.files_of('donor') == _pair('a')
+    assert world.files_of('merged') == [] and world.frames('merged') == {}
+    counted.assert_called_once()
+
+
+def test_pictures_the_note_does_not_show_need_no_bucket_on_this_host(world, monkeypatch):
+    _redirect(world)
+    world.switch_pictures_off()
+    world.frame('donor', 'a')
+    monkeypatch.delenv('BUCKET_SCREEN_FRAMES')
+    merge.retract_sync_bridge_source(UID, 'donor')
+    assert world.files == {} and world.frames('donor') == {}
+
+
+def test_two_workers_on_one_donor_keep_the_picture(world):
+    _redirect(world)
+    world.frame('donor', 'a')
+    world.meanwhile = lambda: merge.retract_sync_bridge_source(UID, 'donor')
+    merge.retract_sync_bridge_source(UID, 'donor')
+    assert set(world.frames('merged')) == {'a'} and world.files_of('merged') == _pair('a')
+    assert world.files_of('donor') == []
+
+
+def test_two_donors_at_once_keep_the_cap_and_one_banner(world):
+    for donor, minute in (('donor', 0), ('second', 20)):
+        world.row(donor, deleted=True, sync_merged_into='merged')
+        for index in range(7):
+            world.frame(donor, f'{donor}{index}', minute + index, banner_suitability=0.9)
+    world.meanwhile = lambda: merge.retract_sync_bridge_source(UID, 'second')
+    merge.retract_sync_bridge_source(UID, 'donor')
+    kept = [f'second{index}' for index in range(7)]
+    assert set(world.frames('merged')) == set(kept) and world.files_of('merged') == _pair(*kept)
+    assert [frame['role'] for frame in world.frames('merged').values()].count('banner') == 1
+
+
+def test_an_earlier_donor_of_a_merged_conversation_gives_its_pictures_too(world):
+    world.row('donor', sync_merged_from=['earlier'])
+    world.row('earlier', deleted=True, sync_merged_into='donor')
+    world.frame('earlier', 'a')
+    _merge()
+    assert set(world.frames('merged')) == {'a'} and world.files_of('merged') == _pair('a')
+    assert world.files_of('earlier') == [] and world.get('earlier') is None
 
 
 def test_a_sync_bridge_under_a_hold_finishes_and_leaves_the_pictures_with_the_redirect(world):

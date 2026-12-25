@@ -1138,6 +1138,9 @@ def delete_conversation_with_sync_sources(
             # prefix is removed. Leave the cascade retryable on write failure.
             # A merge keeps a Go-bound donor's words, and a tombstone would purge them.
             if not (merged_into and _go_bound(uid, source_id)):
+                if merged_into:
+                    # A tombstoned donor gives no picture away, so its pictures go first.
+                    settle_merged_screen_frames(uid, source_id, merged_into)
                 conversation_tombstones.record_deletion(uid, source_id)
             _delete_conversation_and_related_data(
                 uid,
