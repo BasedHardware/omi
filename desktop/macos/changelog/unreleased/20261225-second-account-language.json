@@ -1,0 +1,3 @@
+{
+  "change": "Fixed a second account on the same Mac being transcribed in the previous account's language until Settings was opened"
+}

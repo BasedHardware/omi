@@ -34,8 +34,10 @@ extension APIClient {
   }
 
   /// Fetches transcription preferences
-  func getTranscriptionPreferences() async throws -> TranscriptionPreferences {
-    return try await get("v1/users/transcription-preferences")
+  func getTranscriptionPreferences(
+    authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil
+  ) async throws -> TranscriptionPreferences {
+    return try await get("v1/users/transcription-preferences", authorizationSnapshot: authorizationSnapshot)
   }
 
   /// Updates transcription preferences
@@ -351,15 +353,19 @@ struct DailySummarySettings: Decodable {
 struct TranscriptionPreferences: Codable {
   let singleLanguageMode: Bool
   let vocabulary: [String]
+  /// The account's chosen language, empty when it never chose one.
+  let language: String
 
   enum CodingKeys: String, CodingKey {
     case singleLanguageMode = "single_language_mode"
     case vocabulary
+    case language
   }
 
-  init(singleLanguageMode: Bool, vocabulary: [String]) {
+  init(singleLanguageMode: Bool, vocabulary: [String], language: String = "") {
     self.singleLanguageMode = singleLanguageMode
     self.vocabulary = vocabulary
+    self.language = language
   }
 
   init(from decoder: Decoder) throws {
@@ -367,6 +373,7 @@ struct TranscriptionPreferences: Codable {
     singleLanguageMode =
       try container.decodeIfPresent(Bool.self, forKey: .singleLanguageMode) ?? false
     vocabulary = try container.decodeIfPresent([String].self, forKey: .vocabulary) ?? []
+    language = try container.decodeIfPresent(String.self, forKey: .language) ?? ""
   }
 }
 

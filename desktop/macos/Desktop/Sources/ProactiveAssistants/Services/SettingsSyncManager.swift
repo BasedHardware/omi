@@ -11,6 +11,7 @@ class SettingsSyncManager {
   private let writeSettings:
     (AssistantSettingsResponse, RuntimeOwnerAuthorizationSnapshot) async throws -> AssistantSettingsResponse
   private let refreshVoice: () async -> Void
+  private let adoptAccountLanguage: () async -> Void
   private var captureIntentRevision: UInt64 = 0
   private var pendingCaptureWrite: (revision: UInt64, owner: RuntimeOwnerAuthorizationSnapshot)?
   private var captureWriteTask: Task<Void, Never>?
@@ -21,7 +22,8 @@ class SettingsSyncManager {
       authorizationIsCurrent: { RuntimeOwnerIdentity.isAuthorizationCurrent($0) },
       readSettings: { try await APIClient.shared.getAssistantSettings(authorizationSnapshot: $0) },
       writeSettings: { try await APIClient.shared.updateAssistantSettings($0, authorizationSnapshot: $1) },
-      refreshVoice: { await AssistantVoiceStore.shared.refresh() })
+      refreshVoice: { await AssistantVoiceStore.shared.refresh() },
+      adoptAccountLanguage: { await AccountTranscriptionLanguage.adoptIfOwnerChanged() })
   }
 
   init(
@@ -30,18 +32,22 @@ class SettingsSyncManager {
     readSettings: @escaping (RuntimeOwnerAuthorizationSnapshot) async throws -> AssistantSettingsResponse,
     writeSettings:
       @escaping (AssistantSettingsResponse, RuntimeOwnerAuthorizationSnapshot) async throws -> AssistantSettingsResponse,
-    refreshVoice: @escaping () async -> Void
+    refreshVoice: @escaping () async -> Void,
+    adoptAccountLanguage: @escaping () async -> Void = {}
   ) {
     self.captureAuthorization = captureAuthorization
     self.authorizationIsCurrent = authorizationIsCurrent
     self.readSettings = readSettings
     self.writeSettings = writeSettings
     self.refreshVoice = refreshVoice
+    self.adoptAccountLanguage = adoptAccountLanguage
   }
 
   /// Pull settings from server and apply non-nil values to local singletons.
   func syncFromServer() async {
     guard let authorization = captureAuthorization() else { return }
+    // Its own request: a failed settings read below must not leave the previous account's language.
+    Task { await adoptAccountLanguage() }
     let revision = captureIntentRevision
     let readDuringCaptureWrite = pendingCaptureWrite?.owner == authorization
     do {
