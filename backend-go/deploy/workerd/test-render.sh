@@ -109,8 +109,11 @@ if render "${intake[@]}" --set-string intake.gpuSecondTranscriber=false >/dev/nu
 fi
 
 # SCA-7612: keeping settled audio is on in the binary; the chart renders only an explicit choice.
-[[ "$intake_render" == *'{name: GO_BATCH_CHUNK_RECOVERY, value: "off"}'* ]] || { echo 'recovery must default off' >&2; exit 1; }
-[[ "$(render "${intake[@]}" --set-string intake.chunkRecovery=count)" == *'{name: GO_BATCH_CHUNK_RECOVERY, value: "count"}'* ]] || exit 1
+# SCA-10393: recovery is off in the chart's own values; only values-prod.yaml selects the count, which sends nothing.
+chart_default="$(helm template prod-omi-workerd "$chart" --namespace prod-omi-backend --set-string "image.digest=$digest" \
+  --set-string environment=prod --set-string firestoreDatabaseId=omi-uc1 "${intake[@]}")"
+[[ "$chart_default" == *'{name: GO_BATCH_CHUNK_RECOVERY, value: "off"}'* ]] || { echo 'recovery must default off' >&2; exit 1; }
+[[ "$intake_render" == *'{name: GO_BATCH_CHUNK_RECOVERY, value: "count"}'* ]] || { echo 'prod recovery must only count' >&2; exit 1; }
 [[ "$(render "${intake[@]}" --set intake.chunkRecovery=50)" == *'{name: GO_BATCH_CHUNK_RECOVERY, value: "50"}'* ]] || { echo 'recovery refused a limit' >&2; exit 1; }
 ! render "${intake[@]}" --set-string intake.chunkRecovery=on >/dev/null 2>&1 || { echo 'recovery accepted a value without a limit' >&2; exit 1; }
 [[ "$intake_render" != *GO_BATCH_KEEP_STAGED_AUDIO* ]] || { echo 'default intake pinned the staged audio switch' >&2; exit 1; }
@@ -119,7 +122,8 @@ fi
 if render "${intake[@]}" --set-string intake.keepStagedAudio=false >/dev/null 2>&1; then
   echo 'intake accepted a staged audio value the binary would not read' >&2; exit 1
 fi
-[[ "$intake_render" != *GO_BATCH_SAVE_SESSION_AUDIO* ]] || { echo 'default intake pinned the audio save switch' >&2; exit 1; }
+[[ "$chart_default" != *GO_BATCH_SAVE_SESSION_AUDIO* ]] || { echo 'default intake pinned the audio save switch' >&2; exit 1; }
+[[ "$intake_render" == *'{name: GO_BATCH_SAVE_SESSION_AUDIO, value: "off"}'* ]] || { echo 'prod must keep audio saving off' >&2; exit 1; }
 [[ "$(render "${intake[@]}" --set-string intake.saveSessionAudio=off)" == *'{name: GO_BATCH_SAVE_SESSION_AUDIO, value: "off"}'* ]] ||
   { echo 'audio save kill switch did not render' >&2; exit 1; }
 

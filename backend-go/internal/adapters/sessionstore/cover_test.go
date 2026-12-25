@@ -24,6 +24,7 @@ type coverFixture struct {
 	*Store
 	t      *testing.T
 	bucket *stagingBucket
+	docs   docstoretest.Bench
 }
 
 // stagingBucket has every copy at the generation its row names, unless a test
@@ -74,7 +75,7 @@ func newCoverFixture(t *testing.T) coverFixture {
 	s.Plans = &PlanReader{Docs: b.Store, Clock: clock.Fixed{T: time.Date(2026, 12, 22, 15, 0, 0, 0, time.UTC)}}
 	bucket := &stagingBucket{changed: map[session.IdempotencyKey]int64{}}
 	s.Copies = bucket
-	return coverFixture{Store: s, t: t, bucket: bucket}
+	return coverFixture{Store: s, t: t, bucket: bucket, docs: b}
 }
 
 func (f coverFixture) exec(query string, args ...any) {

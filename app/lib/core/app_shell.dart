@@ -60,6 +60,12 @@ class _AppShellState extends State<AppShell> {
   StreamSubscription<Uri>? _linkSubscription;
   Future<void>? _subscriptionReady;
   final Completer<void> _disposed = Completer<void>();
+  bool _deepLinksStarted = false;
+
+  /// The account this shell already loaded. Someone can sign in after the shell opened, so the account
+  /// gate asks for the setup again when it lets them in.
+  String? _setUpOwner;
+
   Future<void> initDeepLinks() async {
     _appLinks = AppLinks();
 
@@ -429,14 +435,17 @@ class _AppShellState extends State<AppShell> {
     super.initState();
     // Not a frame callback: a background relaunch draws no frame to run one on.
     unawaited(_connectSavedPendantAtLaunch());
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      final ready = await _initializeProviders();
-      // Start deep link handling AFTER providers are ready,
-      // so getInitialLink() doesn't race against cache loading (#4763)
-      if (mounted && ready) {
-        initDeepLinks();
-      }
-    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _start());
+  }
+
+  Future<void> _start({bool admitted = false}) async {
+    final ready = await _initializeProviders(admitted: admitted);
+    // Start deep link handling AFTER providers are ready,
+    // so getInitialLink() doesn't race against cache loading (#4763)
+    if (mounted && ready && !_deepLinksStarted) {
+      _deepLinksStarted = true;
+      initDeepLinks();
+    }
   }
 
   Future<void> _connectSavedPendantAtLaunch() async {
@@ -459,15 +468,18 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
-  Future<bool> _initializeProviders() async {
+  Future<bool> _initializeProviders({required bool admitted}) async {
     if (!mounted) return false;
     final isSignedIn = context.read<AuthenticationProvider>().isSignedIn();
     if (isSignedIn) {
-      final auth = context.read<AuthenticationProvider>();
       final owner = SharedPreferencesUtil().uid;
-      final deletion = await auth.checkAccountDeletion();
-      if (!mounted || SharedPreferencesUtil().uid != owner) return false;
-      if (deletion is! ApiSuccess<AccountDeletionStatus> || deletion.data.pendingDeletion) return false;
+      if (!admitted) {
+        final deletion = await context.read<AuthenticationProvider>().checkAccountDeletion();
+        if (!mounted || SharedPreferencesUtil().uid != owner) return false;
+        if (deletion is! ApiSuccess<AccountDeletionStatus> || deletion.data.pendingDeletion) return false;
+      }
+      if (_setUpOwner == owner) return false;
+      _setUpOwner = owner;
       final homeProvider = context.read<HomeProvider>();
       homeProvider.setupHasSpeakerProfile();
       // Not awaited: the picker must not open on the bundled list while the
@@ -512,6 +524,6 @@ class _AppShellState extends State<AppShell> {
 
   @override
   Widget build(BuildContext context) {
-    return const MobileApp();
+    return MobileApp(onAdmitted: () => _start(admitted: true));
   }
 }

@@ -82,7 +82,7 @@ def marketplace(monkeypatch, app_doc):
     monkeypatch.setattr(apps_utils, 'get_private_apps', lambda uid: [])
     monkeypatch.setattr(apps_utils, 'get_public_unapproved_apps', lambda uid: [])
     monkeypatch.setattr(apps_utils, 'is_tester', lambda uid: False)
-    monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda uid: False)
+    monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda uid, **_kw: False)
     for module in (apps_utils, apps_router):
         monkeypatch.setattr(module, 'get_enabled_apps', lambda uid: {'app-1'})
         monkeypatch.setattr(module, 'get_apps_installs_count', lambda ids: {})
@@ -842,7 +842,7 @@ def test_webhook_auto_disable_invalidates_catalog_caches(monkeypatch):
     from database import webhook_health
 
     updated = Mock()
-    doc_ref = SimpleNamespace(update=updated)
+    doc_ref = SimpleNamespace(get=lambda: SimpleNamespace(exists=False), update=updated)
     monkeypatch.setattr(
         webhook_health, 'db', SimpleNamespace(collection=lambda name: SimpleNamespace(document=lambda aid: doc_ref))
     )

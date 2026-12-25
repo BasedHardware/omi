@@ -1066,3 +1066,19 @@ def test_reset_unlock_conversations_is_bounded_and_repairs_cache_on_empty_retry(
     invalidated.clear()
     assert conversations_db.unlock_all_conversations('u1', limit=100) == 0
     assert invalidated == ['u1']
+
+
+def test_delete_conversation_erases_live_archive_ledger(writer_env, monkeypatch):
+    store, _ = writer_env
+    store.seed_conv('u1', 'c1', status='completed')
+    child = (*store.conv_path('u1', 'c1'), 'pipeline_ledger', 'live_archive_repair')
+    store.rows[child] = {'payload': b'private'}
+
+    def erase(collection, *, client):
+        for key in list(client.rows):
+            if key[:-1] == collection._path:
+                del client.rows[key]
+
+    monkeypatch.setattr(conversations_db, 'delete_collection_recursive', erase)
+    conversations_db.delete_conversation('u1', 'c1')
+    assert child not in store.rows
