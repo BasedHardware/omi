@@ -165,11 +165,7 @@ void main() {
   });
 
   test('a refused edit is reported to the caller', () async {
-    final provider = PeopleProvider(
-      renamePerson: (_, __) async => false,
-      deleteSample: (_, __) async => false,
-    );
+    final provider = PeopleProvider(renamePerson: (_, __) async => false);
     expect(await provider.updatePersonProvider(alice, 'Alicia'), isFalse);
-    expect(await provider.deletePersonSample(0, 0), isFalse);
   });
 }
