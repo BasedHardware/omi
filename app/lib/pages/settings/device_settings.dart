@@ -228,7 +228,7 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     if (action == null || !mounted) return;
     final prefs = SharedPreferencesUtil();
     if (prefs.doubleTapAsks != (action == 3)) {
-      context.read<CaptureProvider?>()?.cancelActiveVoiceSession();
+      _maybeProvider<CaptureProvider>(context, listen: false)?.cancelActiveVoiceSession();
     }
     setState(() => prefs.doubleTapAction = action);
   }

@@ -1,5 +1,4 @@
 {"strings": [
-  {"key": "doubleTapAskOmi", "en": "Ask Omi (single tap off)", "description": "Double tap action in device settings and setup summary. Double tapping starts or stops a voice question and single taps are disabled.", "placeholders": {}},
   {"key": "personaSourcesTitle", "en": "Let Your Persona Use Private Data?", "description": "Title of a sheet asking the owner of a public AI persona (a chat version of themselves) whether it may use their private memories and recent conversations. Title Case."},
   {"key": "personaSourcesPublishTitle", "en": "Make Your Persona Public?", "description": "Title of the same sheet when the owner is about to make their AI persona public. Title Case."},
   {"key": "personaSourcesPublicBody", "en": "“{name}” is public. People who chat with it can learn from anything it uses.", "description": "First sentences of the sheet for a persona that is already public. {name} is the persona's name.", "placeholders": {"name": {"type": "String"}}},
