@@ -13,7 +13,16 @@ from ._client import db
 # When the account was first told, and from when its older notes may be hidden: the date it was shown.
 NOTICE_FIELD = 'free_history_notice_at'
 STARTS_FIELD = 'free_history_starts_at'
-_NOTE_FIELDS = ('is_locked', 'discarded', 'deleted', 'status', 'sync_merged_into')
+# Any of these on a row means its owner does not see it as a note today.
+_UNSEEN_FIELDS = (
+    'recording',
+    'is_locked',
+    'discarded',
+    'deleted',
+    'sync_merged_into',
+    'home_hidden_reason',
+    'pre_pairing_quarantined',
+)
 
 
 def get_app_versions(uid: str, *, firestore_client: Any | None = None) -> list[tuple[Any, Any]]:
@@ -29,12 +38,12 @@ def has_note_before(uid: str, before: datetime, *, firestore_client: Any | None 
     older = (
         notes.where(filter=FieldFilter('created_at', '<', before))
         .order_by('created_at', direction=firestore.Query.DESCENDING)
-        .select(list(_NOTE_FIELDS))
+        .select(['status', *_UNSEEN_FIELDS])
         .limit(50)
     )
     for doc in older.stream():
         row = doc.to_dict() or {}
-        if row.get('status') != 'in_progress' and not any(row.get(name) for name in _NOTE_FIELDS if name != 'status'):
+        if row.get('status') != 'in_progress' and not any(row.get(name) for name in _UNSEEN_FIELDS):
             return True
     return False
 

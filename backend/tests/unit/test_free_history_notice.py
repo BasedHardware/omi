@@ -251,7 +251,13 @@ def test_only_a_note_its_owner_sees_today_counts_as_an_old_note():
         stream.return_value = [SimpleNamespace(to_dict=lambda row=row: row) for row in rows]
         return free_history_db.has_note_before(UID, STARTS, firestore_client=client)
 
-    unseen = ({'discarded': True}, {'deleted': True}, {'is_locked': True}, {'sync_merged_into': 'x'})
+    unseen = (
+        {'discarded': True},
+        {'deleted': True},
+        {'is_locked': True},
+        {'sync_merged_into': 'x'},
+        {'recording': True},
+    )
     assert not asked() and not asked(*unseen, {'status': 'in_progress'})
     assert asked(*unseen, {'status': 'completed', 'discarded': False})
 

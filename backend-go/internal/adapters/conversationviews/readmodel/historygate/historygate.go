@@ -64,11 +64,11 @@ func ParseSettings(payload string) (Settings, bool) {
 	if err != nil || days < 1 || days > maxDays {
 		return Settings{}, false
 	}
-	stage, _ := raw["stage"].(string)
-	if stage != stageNotice && stage != stageHide {
+	stage, hasStage := raw["stage"].(string)
+	day, hasDay := raw["starts_on"].(string)
+	if !hasStage || !hasDay || (stage != stageNotice && stage != stageHide) {
 		return Settings{}, false
 	}
-	day, _ := raw["starts_on"].(string)
 	starts, err := time.Parse(time.DateOnly, day)
 	if err != nil {
 		return Settings{}, false
