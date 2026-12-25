@@ -39,10 +39,15 @@ func parseReconnect(headers http.Header) *reconnectReport {
 			return nil
 		}
 	}
-	failures, _ := strconv.Atoi(m[8])
-	wait, _ := strconv.Atoi(m[9])
-	setup, _ := strconv.Atoi(m[10])
-	dial, _ := strconv.Atoi(m[11])
+	var counts [4]int
+	for i, v := range m[8:12] {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return nil
+		}
+		counts[i] = n
+	}
+	failures, wait, setup, dial := counts[0], counts[1], counts[2], counts[3]
 	if dial > wait || (failures == 0 && dial != 0) {
 		return nil
 	}
