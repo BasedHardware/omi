@@ -48,6 +48,11 @@ enum SubscriptionPlanPresentation {
     "Your \(plan) plan will renew on \(date)."
   }
 
+  /// "Will renew" stops being true as soon as a refresh says the plan ends or is gone.
+  static func confirmation(_ current: String?, cancelAtPeriodEnd: Bool, hasPaidPlan: Bool) -> String? {
+    cancelAtPeriodEnd || !hasPaidPlan ? nil : current
+  }
+
   static func selectionLabel(planTitle: String, startingPrice: String?) -> String {
     guard let startingPrice, !startingPrice.isEmpty else {
       return "Select \(planTitle)"
@@ -1008,6 +1013,9 @@ extension SettingsContentView {
         await MainActor.run {
           userSubscription = subscription
           subscriptionError = nil
+          subscriptionConfirmation = SubscriptionPlanPresentation.confirmation(
+            subscriptionConfirmation, cancelAtPeriodEnd: subscription.subscription.cancelAtPeriodEnd,
+            hasPaidPlan: subscription.subscription.plan.hasPaidCapability)
           fallbackPlanCatalog = availablePlans.map { planCatalog(from: $0.plans) } ?? []
           if let selectedPlanIdForCheckout,
             subscription.subscription.plan.rawValue == selectedPlanIdForCheckout
@@ -1262,6 +1270,7 @@ extension SettingsContentView {
         if let url = URL(string: response.url) {
           await MainActor.run {
             openURLInDefaultBrowser(url)
+            viewModel.openedCustomerPortal = true
             subscriptionError = "Billing portal opened in your browser."
           }
         } else {
