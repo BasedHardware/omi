@@ -8,6 +8,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 import 'package:provider/single_child_widget.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -61,6 +62,10 @@ class _Phone {
   /// How long every native call takes.
   Duration latency = Duration.zero;
 
+  /// The person said no to the microphone before: iOS does not ask again.
+  bool micRefused = false;
+  int settingsOpened = 0;
+
   /// Set, the Watch's device info is not answered before this completes.
   Completer<void>? infoHeld;
   final calls = <String>[];
@@ -75,6 +80,14 @@ class _Phone {
       (_) {},
     ));
   }
+
+  /// The iPhone has the Omi's link; the app hears of it only when it asked for that Omi.
+  void omiReady() => BleBridge.instance.onDeviceReady(_omiId, [
+        BleService(
+          uuid: '19b10000-e8f2-537e-4f6c-d104768a1214',
+          characteristicUuids: ['19b10001-e8f2-537e-4f6c-d104768a1214'],
+        ),
+      ]);
 
   void _answerStart(WidgetTester tester) {
     switch (answer) {
@@ -92,6 +105,15 @@ class _Phone {
 
   void install(WidgetTester tester) {
     final messenger = tester.binding.defaultBinaryMessenger;
+    const permissions = MethodChannel('flutter.baseflow.com/permissions/methods');
+    messenger.setMockMethodCallHandler(permissions, (call) async {
+      if (call.method == 'openAppSettings') settingsOpened++;
+      if (call.method == 'checkPermissionStatus') {
+        return (micRefused ? PermissionStatus.permanentlyDenied : PermissionStatus.denied).index;
+      }
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(permissions, null));
     void answer(String api, MessageCodec<Object?> codec, String method, Object? Function(List<Object?> args) reply) {
       final channel = 'dev.flutter.pigeon.omi_pigeon.$api.$method';
       messenger.setMockMessageHandler(channel, (message) async {
@@ -125,12 +147,7 @@ class _Phone {
       'stopScan': (_) => null,
       'configureSavedReconnect': (_) => null,
       'manageDevice': (args) {
-        const audio = '19b10000-e8f2-537e-4f6c-d104768a1214';
-        if (omiNear) {
-          scheduleMicrotask(() => BleBridge.instance.onDeviceReady(args.first! as String, [
-                BleService(uuid: audio, characteristicUuids: ['19b10001-e8f2-537e-4f6c-d104768a1214']),
-              ]));
-        }
+        if (omiNear) scheduleMicrotask(omiReady);
         return null;
       },
       'unmanageDevice': (_) => null,
@@ -546,29 +563,40 @@ void main() {
     for (final near in [true, false]) {
       for (final ms in [0, 100, 300, 480, 600, 2000]) {
         watchTest(
-            'an Omi ${near ? 'connected' : 'out of reach'}, the Watch refuses and its device info arrives $ms ms '
-            'after that: the Omi stays the saved device and comes back', (tester) async {
-          phone
-            ..answer = _Answer.microphoneDenied
-            ..infoHeld = Completer<void>();
+            'an Omi ${near ? 'connected' : 'out of reach'}, the Watch refuses and a device info read ends $ms ms after '
+            'that: the Omi stays the saved device and comes back', (tester) async {
+          phone.answer = _Answer.nothing;
           await haveOmi(tester, near: near);
           final connected = await pumpConnectPage(tester);
           await tapWatch(tester);
-          for (var i = 0; i < 100 && (i == 0 || onboarding.isClicked); i++) {
-            await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 2)));
+          int reads() => phone.calls.where((call) => call == 'getWatchInfo').length;
+          for (var i = 0; i < 100 && !phone.calls.contains('startRecording'); i++) {
             await tester.pump(const Duration(milliseconds: 1));
           }
+          phone.infoHeld = Completer<void>();
+          for (var i = 0; i < 100 && reads() < 2; i++) {
+            await tester.pump(const Duration(milliseconds: 5));
+          }
+          expect(reads(), 2, reason: 'the app reads the linked Watch');
+          phone.watchSays(tester, 'onRecordingError', ['Microphone permission denied']);
+
+          final held = ms ~/ 20;
+          for (var i = 0; i < 200 && (i <= held || onboarding.isClicked); i++) {
+            if (i == held) phone.infoHeld!.complete();
+            await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 2)));
+            await tester.pump(const Duration(milliseconds: 20));
+          }
           expect(onboarding.isClicked, isFalse, reason: 'let go');
-          expect(phone.calls, contains('getWatchInfo'));
-          await tester.pump(Duration(milliseconds: ms));
-          phone.infoHeld!.complete();
+          expect(find.text(_l10n.permissionNotGrantedYet), findsOneWidget);
           await settleRenderFrames(tester);
           expect(SharedPreferencesUtil().btDevice.id, _omiId);
 
-          phone.omiNear = true;
-          for (var i = 0; i < 4; i++) {
-            await tester.pump(const Duration(seconds: 5)); // the app looks for a saved Omi on a timer
+          if (!near) {
+            phone
+              ..omiNear = true
+              ..omiReady();
           }
+          await tester.pump(const Duration(seconds: 5));
           await settleRenderFrames(tester, frames: 25);
           expect(connected, isEmpty);
           expect(devices.connectedDevice?.id, _omiId);
@@ -577,6 +605,41 @@ void main() {
         });
       }
     }
+
+    watchTest('after a restart the saved Watch is asked to record, unless it was stopped on the Watch', (tester) async {
+      for (final byHand in [false, true]) {
+        final connected = await pumpConnectPage(tester);
+        await tapWatch(tester);
+        await settleRenderFrames(tester, frames: 45);
+        expectWatchStreamed(connected);
+        if (byHand) phone.watchSays(tester, 'onRecordingStopped');
+        await tester.pump();
+        phone.calls.clear();
+        await restart(tester);
+        expect(devices.connectedDevice?.id, _watchId);
+        expect(phone.records, !byHand);
+      }
+    });
+
+    watchTest('the microphone already refused: Grant and Continue lead to Settings', (tester) async {
+      phone
+        ..mic = false
+        ..micRefused = true;
+      await pumpConnectPage(tester);
+      await tapWatch(tester);
+      await settleRenderFrames(tester, frames: 10);
+      await tester.tap(find.text(_l10n.grantPermissionButton));
+      await settleRenderFrames(tester);
+      expect(phone.settingsOpened, 1);
+      expect(phone.calls, isNot(contains('requestMainAppMicrophonePermission')));
+      await tester.tap(find.text(_l10n.continueButton));
+      await settleRenderFrames(tester);
+      await tester.tap(find.text(_l10n.openSettings));
+      await settleRenderFrames(tester);
+      expect(phone.settingsOpened, 2);
+      await tester.tap(find.byType(OmiBackButton).last);
+      await settleRenderFrames(tester, frames: 10);
+    });
 
     watchTest('a Watch that recorded before says nothing: its sound is the answer', (tester) async {
       phone.answer = _Answer.soundOnly;

@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
 
 /// What the Watch says about the recording the app asked it for.
@@ -10,6 +13,14 @@ class AppleWatchFlutterBridge implements WatchRecorderFlutterAPI {
   /// The Watch's answer since the app last asked it to record, which sets this to unknown. A Watch that recorded
   /// before sends no message, only sound.
   static final recording = ValueNotifier(WatchRecording.unknown);
+
+  static const _stoppedByHandKey = 'apple_watch_stopped_by_hand';
+
+  /// The last recording was stopped on the Watch, not by the app.
+  static bool get stoppedByHand => SharedPreferencesUtil().getBool(_stoppedByHandKey);
+
+  /// The app asked the Watch to stop, until the Watch records again.
+  static bool stopAsked = false;
 
   final void Function(Uint8List bytes, int chunkIndex, bool isLast, double sampleRate)? onChunk;
   final void Function()? onRecordingStartedCb;
@@ -41,12 +52,15 @@ class AppleWatchFlutterBridge implements WatchRecorderFlutterAPI {
   @override
   void onRecordingStarted() {
     recording.value = WatchRecording.started;
+    stopAsked = false;
+    if (stoppedByHand) unawaited(SharedPreferencesUtil().saveBool(_stoppedByHandKey, false));
     onRecordingStartedCb?.call();
   }
 
   @override
   void onRecordingStopped() {
     recording.value = WatchRecording.unknown;
+    if (!stopAsked) unawaited(SharedPreferencesUtil().saveBool(_stoppedByHandKey, true));
     onRecordingStoppedCb?.call();
   }
 

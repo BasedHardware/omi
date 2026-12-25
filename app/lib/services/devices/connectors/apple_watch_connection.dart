@@ -30,6 +30,8 @@ class AppleWatchDeviceConnection extends DeviceConnection {
         Logger.debug('Apple Watch: Microphone permission status: $hasPermission');
 
         if (hasPermission) {
+          // One that already records would not answer. It keeps what it recorded and sends it as a file.
+          await watchTransport.stopRecording();
           AppleWatchFlutterBridge.recording.value = WatchRecording.unknown;
           await watchTransport.startRecording();
           return true;
