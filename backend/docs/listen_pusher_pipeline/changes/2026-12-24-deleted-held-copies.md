@@ -21,7 +21,9 @@ record shows that every remaining part is published with its words, or silent, a
 conversation's row is gone before its purge runs, so every tombstone, in Python and in Go, now names the conversation
 that took it in (`merged_into`, null for none) and the cards that claimed it (`claimed_by`). A tombstone without
 `merged_into` proves nothing, so that copy stays: an older worker wrote it, or the row was already gone, as when a
-second phone deletes a card that a manual merge removed. A merge is not a deletion: the end of the merge chain gives
+second phone deletes a card that a manual merge removed. A manual merge writes no `sync_merged_into`: it moves the
+words, names its target in `transcript_corrections_moved_to` and removes the source's row a moment later. A deletion
+in between reads the target from that field. A merge is not a deletion: the end of the merge chain gives
 the date. A manual merge purges the rows merged earlier into its source at once through `purge_batch_owner`, which
 marks the copy before it erases a part that a living conversation still needs. If another purge took the job of a
 part, and with it the names, the copy stays, as `unknown` or `shared`.
@@ -61,14 +63,15 @@ those with no readable deletion date, stay and are counted, as `shared_before_cu
 needs the audio too. The limit looks at the conversations that the upload still names when its copy is released. A
 part that an earlier deletion took out of the upload no longer counts, whatever its date. The value `all` removes the
 limit. A copy without words stays even then if an older worker wrote the tombstone, or if Go does not name the
-conversations that asked: nothing says that no living conversation needs it. The same holds for every copy that was
-already `retained` before this code settled it (`no_date`). A copy that this code settles, and that only an outdated
-Go worker keeps (`go_outdated`), needs no date: the updated worker clears it when all its parts are published or
-silent, as the slow rotation does for any finished upload.
+conversations that asked (`no_date`): nothing says that no living conversation needs it. Go counts speech without words
+as published, so a part that an older Go worker erased names nobody, and its copy stays too. A Go copy goes without
+the date limit in one case only: every part is published or silent, and Go names the conversation of every part that
+it erased. The slow rotation always erased such a copy, and now the deletion does it at once.
 
 An owner with no held audio pays for one query per purge run. The transaction reads each part's job and result once.
 
-Deploy order is free. An older Go worker sends no `released`, and the copy waits as `go_outdated`. An older Python
+Deploy order is free. An older Go worker sends no `released`, and the copy waits as `go_outdated` until the updated
+worker names the conversations. An older Python
 worker can erase a released copy and leave its reservation, which the next allowance read drops as `abandoned`.
 Covered by `scripts/deleted_held_copy_emulator_test.py`, `tests/unit/test_held_copy_deletions.py` and, with the real
 projector, `tests/integration/test_held_copy_shared_upload_firestore.py`.

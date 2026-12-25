@@ -18,6 +18,7 @@ from google.cloud import firestore
 
 from config.conversation_purge_switches import held_copies_deleted_since
 from database.conversation_batch_purge_jobs import COLLECTION, TOMBSTONES
+from database.conversation_tombstones import TAKEN_IN_FIELDS, taken_in_by
 from database.go_conversation_purge import MAX_MERGE_HOPS
 from database.held_copy_waits import HOLDS
 from database.sync_ledger import is_valid_completed_sync_content_result, sync_content_reference
@@ -264,22 +265,16 @@ def _too_early(client: Any, uid: str, conversations: Iterable[str], tx: Any = No
     return Kept.BEFORE_CUTOFF if min(dates) < since else None
 
 
-def go_copy_kept(client: Any, uid: str, receipt: dict[str, Any], *, settled_here: bool) -> Kept | None:
-    """Why a copy stays that Go kept for parts without words, or None when their owner has deleted them all.
-
-    ``settled_here``: this code settled the copy, and only an outdated Go worker made it stay. The slow rotation would
-    have erased it with no date. Any other retained copy was kept earlier, for a reason that nobody wrote down.
-    """
+def go_copy_kept(client: Any, uid: str, receipt: dict[str, Any]) -> Kept | None:
+    """Why a copy stays that Go kept for parts without words, or None when their owner has deleted them all."""
     if 'released' not in receipt:
-        return Kept.GO_OUTDATED if settled_here else Kept.NO_DATE
+        return Kept.GO_OUTDATED
     if receipt['released'] is not True:
         return Kept.SHARED
     names = set(receipt.get('released_by') or [])
-    if not names:
-        # Go erased some parts before it recorded who asked. Nothing proves that no living conversation needs them,
-        # so a copy without words stays even when the date limit is lifted.
-        return None if settled_here and receipt.get('projected') is True else Kept.NO_DATE
-    return _why_kept(None, client, uid, names)
+    # Go erased some parts before it recorded who asked. Nothing proves that they had words, or that no living
+    # conversation needs them, so the copy stays even when the date limit is lifted.
+    return _why_kept(None, client, uid, names) if names else Kept.NO_DATE
 
 
 def reason_gone(client: Any, namespace: str, row: dict[str, Any]) -> bool:
@@ -329,7 +324,7 @@ def _fate(tx: Any, client: Any, uid: str, conversation_id: Any, *, claims: bool 
         snapshot = (
             user.collection('conversations')
             .document(conversation_id)
-            .get(field_paths=['deleted', 'sync_merged_into', 'claims'], transaction=tx)
+            .get(field_paths=['deleted', *TAKEN_IN_FIELDS, 'claims'], transaction=tx)
         )
         row = snapshot.to_dict() or {}
         tombstone = user.collection(TOMBSTONES).document(conversation_id).get(transaction=tx)
@@ -342,7 +337,7 @@ def _fate(tx: Any, client: Any, uid: str, conversation_id: Any, *, claims: bool 
         if claims and any(_fate(tx, client, uid, card, claims=False)[0] for card in cards):
             return Kept.CLAIMED, conversation_id
         # The Go merge worker names the field as the row does.
-        merged_into = row.get('sync_merged_into') or marker.get('merged_into') or marker.get('sync_merged_into')
+        merged_into = taken_in_by(row) or marker.get('merged_into') or marker.get('sync_merged_into')
         living = snapshot.exists and not row.get('deleted')
         if not tombstone.exists and (living or not merged_into):
             # The chain must end at something its owner deleted. A break proves nothing.

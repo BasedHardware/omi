@@ -27,7 +27,7 @@ from utils.batch_pipeline import cap_hold_admission, go_backfill
 from utils.sync import cap_hold, cap_hold_reservations, cap_recovery_plan, cap_work_budget
 from utils.sync.cap_hold_erasure import cleanup_due, erase as _erase
 from utils.observability.held_content import record_copy_kept, record_deferred_erasure, record_pacing, record_recovery
-from utils.observability.reasons import HeldCopyKeptReason, HeldRecoverySkipOutcome
+from utils.observability.reasons import HeldRecoverySkipOutcome
 from utils.observability.stt_cap_dispatch import record_reconciliation
 from utils.sync.cap_recovery_audio import prepare as prepare_audio
 from utils.sync.held_coverage import piece_state, covered_receipt
@@ -544,17 +544,17 @@ def _release_deleted(
     uid: str, snapshot: Any, row: dict[str, Any], receipt: dict[str, Any] | None = None
 ) -> dict[str, Any]:
     """The hold's row, after releasing a copy that was kept for audio which its owner has since deleted."""
+    if row.get('state') != 'retained' and not row.get(held_copy_deletions.KEPT):
+        return row
     client = cap_hold.get_firestore_client()
     job_id = str(row.get('batch_job_id') or '')
     if row.get('state') == 'retained' and job_id.startswith('bp_go_'):
-        # Only a copy that this code settled can have waited for nothing but a newer Go worker.
-        settled_here = receipt is not None or row.get(held_copy_deletions.KEPT) == HeldCopyKeptReason.GO_OUTDATED
         if receipt is None:
             content = cap_hold_admission.held_content_id(uid, snapshot.id)
             receipt = go_backfill.terminal_hold(uid, content, job_id) or {}
         if receipt.get('cancelled') is not True:
             return row
-        why = held_copy_deletions.go_copy_kept(client, uid, receipt, settled_here=settled_here)
+        why = held_copy_deletions.go_copy_kept(client, uid, receipt)
     elif job_id and row.get(held_copy_deletions.KEPT) and _reason_gone(row):
         why = None
     else:
@@ -609,9 +609,11 @@ async def finish_handoff(
                     return False
             if not receipt:
                 return False
-            if receipt.get('cancelled') is True and receipt.get('released') is not True:
-                # A living part may have speech and no words, which Go counts as projected. An older worker cannot
-                # tell. Settle, and keep the copy.
+            if receipt.get('cancelled') is True and not (
+                receipt.get('released') is True and receipt.get('released_by')
+            ):
+                # Speech without words can count as projected: in a living part, or in one that an older worker
+                # erased, which names nobody. Settle, and keep the copy.
                 receipt = {**receipt, 'projected': False}
             settled = await run_blocking(db_executor, cap_hold_reservations.settle_go, uid, snapshot, job_id, receipt)
             if receipt.get('cancelled') is True and receipt['projected'] is False:

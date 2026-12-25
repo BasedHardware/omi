@@ -33,6 +33,10 @@ func TestConversationTombstoneNamesWhoCanStillNeedTheAudio(t *testing.T) {
 	if marker["merged_into"] != "joined" || !ok || !slices.Equal(cards, []string{"", "card-a", "card-b"}) {
 		t.Fatalf("marker %v", marker)
 	}
+	moved := ConversationTombstone("id", map[string]any{"transcript_corrections_moved_to": "manual"}, time.Now())
+	if moved["merged_into"] != "manual" {
+		t.Fatalf("marker %v", moved)
+	}
 	plain := ConversationTombstone("id", map[string]any{"id": "id"}, time.Now())
 	if merged, said := plain["merged_into"]; !said || merged != nil || plain["claimed_by"] != nil {
 		t.Fatalf("marker %v", plain)

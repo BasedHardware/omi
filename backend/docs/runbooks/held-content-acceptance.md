@@ -129,7 +129,7 @@ other part is published with its words, or silent. `before_cutoff`, `shared_befo
 `HELD_COPY_DELETIONS_SINCE`; a `no_date` copy of a Go upload stays even then, until Go names the conversations that
 asked. `unknown` stays for good: the deletion does not say whether the recording was merged, because an older worker
 wrote it or the row was already gone, or the upload lost a part that no purge of this version checked. `go_outdated`
-waits for a Go worker that sends `released`; it must fall to 0 after that worker is live.
+waits for a Go worker that sends `released`; one slow rotation after that worker is live it must be 0.
 
 `omi_processing_backlog_choice_total{source,outcome}` counts owner choices:
 `source="manual"` is each `POST /v1/users/processing-backlog/process` (including

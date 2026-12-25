@@ -64,7 +64,7 @@ def deleted(date, **fields):
 @pytest.mark.parametrize(
     ('receipt', 'lifted', 'why'),
     [
-        ({}, True, 'no_date'),
+        ({}, True, 'go_outdated'),
         ({'released': False}, True, 'shared'),
         ({'released': True}, False, 'no_date'),
         ({'released': True}, True, 'no_date'),
@@ -107,18 +107,7 @@ def test_a_go_copy_goes_only_when_no_living_conversation_needs_it(monkeypatch, r
             'broken-merge': deleted(LIMIT, merged_into=7),
         },
     )
-    assert held_copy_deletions.go_copy_kept(owner, 'u', receipt, settled_here=False) == why
-    if receipt.get('released_by') or receipt.get('released') is False:
-        assert held_copy_deletions.go_copy_kept(owner, 'u', receipt, settled_here=True) == why
-
-
-@pytest.mark.parametrize(
-    ('receipt', 'why'),
-    [({}, 'go_outdated'), ({'released': True}, 'no_date'), ({'released': True, 'projected': True}, None)],
-)
-def test_only_a_copy_that_this_code_settled_goes_without_a_date(monkeypatch, receipt, why):
-    monkeypatch.setenv(switches.HELD_COPIES_SINCE, LIMIT.isoformat())
-    assert held_copy_deletions.go_copy_kept(Owner(), 'u', receipt, settled_here=True) == why
+    assert held_copy_deletions.go_copy_kept(owner, 'u', receipt) == why
 
 
 @pytest.mark.parametrize(
@@ -214,6 +203,8 @@ def test_a_tombstone_names_who_can_still_need_the_audio():
     row = {'sync_merged_into': 'joined', 'claims': [*claims, 'odd']}
     marker = conversation_tombstones.deletion_metadata('recording', row, LIMIT)
     assert (marker['merged_into'], marker['claimed_by']) == ('joined', ['', 'card-a', 'card-b'])
+    moved = {'sync_merged_into': None, 'transcript_corrections_moved_to': 'manual'}
+    assert conversation_tombstones.deletion_metadata('source', moved, LIMIT)['merged_into'] == 'manual'
     plain = conversation_tombstones._tombstone_payload('plain', {'id': 'plain'})
     assert plain['merged_into'] is None and not {'claimed_by', 'claims'} & set(plain)
     assert 'merged_into' not in conversation_tombstones._tombstone_payload('no-row', {})
@@ -226,7 +217,8 @@ def go_receipt(**fields):
 @pytest.mark.parametrize(
     ('receipt', 'projected', 'erased'),
     [
-        (go_receipt(projected=True, released=True), True, True),
+        (go_receipt(projected=True, released=True, released_by=['gone']), True, True),
+        (go_receipt(projected=True, released=True), False, False),
         (go_receipt(projected=True, released=False), False, False),
         (go_receipt(projected=True), False, False),
     ],

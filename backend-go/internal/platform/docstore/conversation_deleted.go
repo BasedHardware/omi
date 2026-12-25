@@ -13,8 +13,11 @@ func ConversationTombstone(id string, row map[string]any, now time.Time) map[str
 	if len(row) > 0 {
 		// The row goes first. A held source copy may still owe words to the conversation that took
 		// it in, or to a card (held_copy_deletions.py). Nil says that nothing took it in, and
-		// without a row nobody can say.
+		// without a row nobody can say. A manual merge uses the second field.
 		marker["merged_into"] = row["sync_merged_into"]
+		if target, _ := row["sync_merged_into"].(string); target == "" {
+			marker["merged_into"] = row["transcript_corrections_moved_to"]
+		}
 	}
 	if claims, ok := row["claims"].([]any); ok && len(claims) > 0 {
 		cards := []string{}

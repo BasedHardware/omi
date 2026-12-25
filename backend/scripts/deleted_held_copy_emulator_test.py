@@ -1463,6 +1463,21 @@ def source_deleted_while_its_manual_merge_runs(owner):
     owner.assert_erased(path)
 
 
+def source_deleted_after_its_words_moved(owner):
+    """The joined conversation already holds the words when the owner deletes the source, and then the row goes."""
+    owner.conversation('gone', status='merging', transcript_corrections_moved_to='joined')
+    owner.conversation('joined', external_data={'merge_metadata': {'source_conversation_ids': ['gone', 'two']}})
+    owner.python_upload('bp_one', ['gone'])
+    path = owner.held('h', job='bp_one')
+    conversation_tombstones.accept_deletion(owner.uid, 'gone', firestore_client=owner.client)
+    source = owner.user.collection('conversations').document('gone')
+    go_conversation_purge.delete_document(owner.client, source, owner.uid, 'gone', 'joined')
+    owner.delete('gone')
+    owner.sweep(slow_pass_arrived=True)
+    owner.assert_kept(path)
+    assert owner.kept_reason() == 'merged', owner.kept_reason()
+
+
 def broken_merge_data_does_not_stop_the_purge(owner):
     for index, row in enumerate(({'claims': True}, {'claims': [{'conversation_id': 'a/b'}]}, {'sync_merged_into': 7})):
         name = f'gone-{index}'
@@ -1680,12 +1695,13 @@ def cancelled_upload_with_a_failed_erase(owner):
     assert result.erasure == 'pending'
     expire_erase_gate(owner)
     owner.later()
-    with patch.object(held_copy_deletion, 'account_deletion_blocks_user_work', return_value=True):
+    with patch.object(storage, 'delete_unlinked_upload_archives', lambda *_a, **_k: 0):
+        with patch.object(held_copy_deletion, 'account_deletion_blocks_user_work', return_value=True):
+            owner.sweep()
+        assert owner.owed(), 'a restored account would keep the copy'
+        owner.later()
+        before = copies_erased()
         owner.sweep()
-    assert owner.owed(), 'a restored account would keep the copy'
-    owner.later()
-    before = copies_erased()
-    owner.sweep()
     owner.assert_erased(path)
     assert copies_erased() - before == 1, copies_erased() - before
 
@@ -1870,10 +1886,28 @@ def go_worker_that_cannot_name_a_part_without_words(owner):
     owner.sweep()
     owner.assert_kept(path)
     assert owner.kept_reason() == 'go_outdated', owner.kept_reason()
-    owner.receipts[held_content_id(owner.uid, 'h')].update(released=True)
+    receipt = owner.receipts[held_content_id(owner.uid, 'h')]
+    receipt.update(released=True, released_by=None)  # The mark that the older worker left names nobody.
     owner.later()
-    owner.sweep()
+    with patch.dict(os.environ, {HELD_COPIES_SINCE: 'all'}):
+        owner.sweep(slow_pass_arrived=True)
+    owner.assert_kept(path)
+    assert owner.kept_reason() == 'no_date', owner.kept_reason()
+    receipt.update(released_by=['gone'])
+    owner.sweep(slow_pass_arrived=True)
     owner.assert_erased(path)
+
+
+def go_mark_of_an_older_worker(owner):
+    """An older worker erased a part whose speech had no words. It counts as published, and names nobody."""
+    owner.conversation('gone', sync_batch_session_id='session')
+    path = owner.held('h', job=owner.go_upload('h', **{**DELETED_AFTER_WORDS, 'released_by': None}))
+    owner.delete('gone')
+    with patch.dict(os.environ, {HELD_COPIES_SINCE: 'all'}):
+        for _ in range(2):
+            owner.sweep(slow_pass_arrived=True)
+            owner.assert_kept(path)
+    assert owner.kept_reason() == 'no_date' and not owner.reserved(), owner.kept_reason()
 
 
 def go_copy_retained_before_this_code(owner):
@@ -2018,6 +2052,7 @@ CASES = (
     source_of_a_manual_merge_deleted_on_a_second_phone,
     card_deleted_while_a_manual_merge_takes_its_recording,
     source_deleted_while_its_manual_merge_runs,
+    source_deleted_after_its_words_moved,
     broken_merge_data_does_not_stop_the_purge,
     source_of_a_deleted_conversation,
     unreadable_receipt_stays_owed_after_the_last_pass,
@@ -2045,6 +2080,7 @@ CASES = (
     go_copy_whose_deletions_are_unknown,
     go_worker_that_cannot_name_deletions,
     go_worker_that_cannot_name_a_part_without_words,
+    go_mark_of_an_older_worker,
     go_copy_retained_before_this_code,
 )
 
