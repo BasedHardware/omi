@@ -1,0 +1,68 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-desktop-macos-typed-notes.png",
+      "platform": "desktop-macos",
+      "description": "Conversation page with notes typed while recording: before, after, and the new part in light and dark. Synthetic data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-desktop-macos-transcription-settings.png",
+      "platform": "desktop-macos",
+      "description": "Settings, Transcription: the Local VAD Gate card is gone. Synthetic data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-desktop-macos-transcript-not-loaded.png",
+      "platform": "desktop-macos",
+      "description": "Transcript that could not be loaded: before and after, in light and dark. Synthetic data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-desktop-macos-notices-light.png",
+      "platform": "desktop-macos",
+      "description": "New notices when a change is refused, light. Synthetic data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-desktop-macos-notices-dark.png",
+      "platform": "desktop-macos",
+      "description": "New notices when a change is refused, dark. Synthetic data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "006-desktop-macos-folder-refused.png",
+      "platform": "desktop-macos",
+      "description": "Conversations when the server refuses a new folder: before nothing was said, after a notice appears. Synthetic data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "007-desktop-macos-skill-and-server-errors.png",
+      "platform": "desktop-macos",
+      "description": "Skill editor with a name that is taken, and an MCP server whose settings file has a mistake, in light and dark. Synthetic data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "008-desktop-macos-offline-finish.png",
+      "platform": "desktop-macos",
+      "description": "Tasks after Order new cables is finished without a network: before it came back, after it stays finished. Synthetic data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "009-desktop-macos-network-returns.png",
+      "platform": "desktop-macos",
+      "description": "Omi opened without a network, minutes after the network is back: before it kept waiting, after it opens by itself. Synthetic data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}
