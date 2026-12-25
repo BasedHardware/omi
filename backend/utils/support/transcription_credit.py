@@ -28,6 +28,7 @@ from google.cloud import firestore
 from google.cloud.firestore_v1.field_path import FieldPath
 
 from config.support_credit import DEFAULT_EXPIRES_DAYS, FIELD, MAX_EXPIRES_DAYS, enabled
+from database import go_paid_release
 from database.account_deletion_marker import account_deletion_document, account_deletion_firestore_client
 from database.support_actions import ActionContext, ActionRecord, digest
 from utils import support_credit
@@ -264,6 +265,7 @@ def grant(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) ->
         stored = {item.action_id: support_credit.serialize(item) for item in kept}
         stored[entry.action_id] = support_credit.serialize(entry)
         tx.update(user_ref, {FIELD: stored})
+        go_paid_release.owe(tx, client, args.uid)
         return stored
 
     stored = _transact(client, write)

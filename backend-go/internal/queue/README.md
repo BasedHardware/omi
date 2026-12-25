@@ -9,7 +9,7 @@ own causes, and the queue supplies everything about when and whether work runs.
 | --- | --- |
 | Declare the kind: name, formats, steps, causes | `Kind`, passed to `Open` |
 | Enqueue once per key | `Store.Enqueue`, or `Scope.Enqueue` inside `Store.Tenant` when admission must do more under the erasure barrier |
-| Bind a job to its subject before it can run | `NewJob.Initializing`, then `Scope.Activate` or `Scope.CancelInitialization`; `Scope.Subject` serializes admissions for one subject |
+| Bind a job to its subject before it can run | `NewJob.Initializing`, then `Scope.Activate` or `Scope.CancelInitialization`; `Scope.Subject` serializes admissions for one subject, and `Scope.TrySubject` returns `ErrDeferred` instead of waiting |
 | Run work with bounded concurrency | `Start` with a `Handler` per kind; `Workers.Drain` for bounded shutdown, `Workers.Stop` for immediate cancellation |
 | Lease and settle work held by an external process | `Store.LeaseExternal`, `Store.RenewExternal`, `Store.SettleExternal` |
 | Limit an external pull to jobs within an audio duration ceiling | `Store.LeaseExternalWithOptions` |

@@ -176,7 +176,9 @@ def _allowed_user(client, tx, uid, *, live=False) -> dict:
     return user
 
 
-def begin_go_handoff(store, uid: str, *, content_id: str | None = None) -> EnginePin:
+def begin_go_handoff(
+    store, uid: str, *, content_id: str | None = None, mobile_wal_ids: tuple[str, ...] = ()
+) -> EnginePin:
     """Start the first leg of the seal after checking current owner eligibility."""
     from google.cloud import firestore
 
@@ -198,6 +200,11 @@ def begin_go_handoff(store, uid: str, *, content_id: str | None = None) -> Engin
         owner = owner_ref.get(transaction=tx).to_dict() or {}
         pin = read_pin(owner)
         if content_id is not None:
+            if mobile_wal_ids:
+                from database.batch_pipeline_store import FirestoreTransaction
+                from database.mobile_late_identity import require_unclaimed
+
+                require_unclaimed(FirestoreTransaction(client, store.namespace, tx), uid, content_id, mobile_wal_ids)
             if sync_content_document(client, uid, content_id).get(transaction=tx).exists:
                 raise GoCohortRefused('upload already has durable custody', cause=RefusalCause.PRIOR_CUSTODY)
             if pin.admits_go:

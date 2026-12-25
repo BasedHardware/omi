@@ -354,7 +354,7 @@ def test_both_upload_routes_use_the_wrapper():
     assert all(isinstance(route, MultipartMaxPartSizeRoute) for route in routes)
 
 
-@pytest.mark.parametrize('ticketed', [False, True])
+@pytest.mark.parametrize('wait', ['reservation_pending', 'record_jobs_missing', 'coverage'])
 @pytest.mark.parametrize(
     'name,switch,status',
     [
@@ -368,25 +368,26 @@ def test_both_upload_routes_use_the_wrapper():
     ],
 )
 def test_probe_never_holds_a_file_the_phone_would_stop(  # noqa: F811
-    poll_client, monkeypatch, name, switch, status, ticketed
+    poll_client, monkeypatch, name, switch, status, wait
 ):
     monkeypatch.setenv(mark.SWITCH, switch)
     monkeypatch.setenv('SYNC_CONTENT_ID_SECRET', 'synthetic-test-key')
     now = int(time.time())
     claims = [{'name': name(now), 'sha256': 'a' * 64}]
     headers = {'X-App-Platform': 'android', 'X-Device-Id-Hash': 'abcdef01'}
-    if ticketed:
+    if wait == 'coverage':
         monkeypatch.setattr(sync, 'coverage_precheck_enabled', lambda _: True)
         monkeypatch.setattr(sync, 'coverage_wait_memo_enabled', lambda: True)
         monkeypatch.setattr(sync, 'verify_coverage_ticket', lambda *_: ('key', 1, now + 900))
         monkeypatch.setattr(sync, 'cached_coverage_wait', lambda _: True)
         headers['X-Omi-Wal-Coverage'] = 'ticket'
     else:
-        monkeypatch.setattr(live_upload, 'cached_record_wait', lambda *_: 'record_jobs_missing')
+        monkeypatch.setattr(live_upload, 'cached_record_wait', lambda *_: wait)
         monkeypatch.setattr(live_upload.record_wal_handoff, 'handoff_enabled', lambda: False)
         monkeypatch.setattr(live_upload.record_wal_handoff.receipts, 'has_receipts', lambda *_: False)
         headers['X-Omi-Wal-Retry'] = capture_manifest.issue_retry_handle('owner', DEVICE, 'target', claims)
     before = _marks('PUT', 'probe_to_upload')
     response = poll_client.put(SYNC, json={'conversation_id': 'target', 'files': claims}, headers=headers)
-    assert response.status_code == status, response.text
+    # A stale missing-job hint also allows upload, independently of the age override.
+    assert response.status_code == (204 if wait == 'record_jobs_missing' else status), response.text
     assert _marks('PUT', 'probe_to_upload') == before + (status == 204)

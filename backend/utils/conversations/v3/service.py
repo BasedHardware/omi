@@ -59,7 +59,7 @@ from config.conversations_v3 import (
     stretch_cohesion_enabled,
     transcript_size_cap_enabled,
 )
-from utils.conversations.v3.triggers import enqueue, changed
+from utils.conversations.v3.triggers import enqueue, changed, enqueue_memory
 from utils.conversations.v3.renewal import renew_until_done, leased_work
 from database import conversations as conversations_db, conversations_v3 as store, conversations_v3_fence as fence
 from database.account_deletion_marker import get_user_deletion_wipe_status
@@ -2921,6 +2921,11 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
         **memory_args,
         **end_request,
     )
+    if notes and row.get('v3_quiet_repair'):  # The settle above armed its memories. A lost wake is redriven.
+        try:
+            enqueue_memory(uid)
+        except Exception as error:
+            logger.warning('event=v3_quiet_memory outcome=wake_error exception_type=%s', type(error).__name__)
     # Experiment fast_end_feedback: a client waiting on this row (GET .../summary/wait) is woken again at
     # the end of the pass, for the passes that had no early summary write. Off, nothing is published.
     summary_wake.publish(uid, row['id'])
@@ -2951,10 +2956,30 @@ def _sweep_summary_task(uid, cid, row):
     return True
 
 
-async def sweep():
-    client = await run_blocking(db_executor, store.get_firestore_client)
-    now = datetime.now(timezone.utc)
-    users = set()
+# A phase that only creates Cloud Tasks stops after this many owners in a row fail, so that an outage
+# cannot spend the sweep's deadline before the phases that do not need the queue.
+SWEEP_WAKE_FAILURE_LIMIT = 3
+
+
+class SweepIncomplete(RuntimeError):
+    """Every phase had its turn, but some of the sweep's work failed. It stays owed for the next sweep."""
+
+
+def _sweep_failure(phase, error):
+    """Count one failed owner, row or phase; returns 1 for the caller's total."""
+    metrics.safe_metric(lambda: metrics.SWEEP_STEPS.labels(phase, 'failed').inc())
+    logger.warning('event=v3_sweep phase=%s outcome=failed exception_type=%s', phase, type(error).__name__)
+    return 1
+
+
+def _sweep_stopped(phase):
+    metrics.safe_metric(lambda: metrics.SWEEP_STEPS.labels(phase, 'stopped').inc())
+    logger.error('event=v3_sweep phase=%s outcome=stopped', phase)
+
+
+async def _sweep_stale_owners(client, now, users):
+    """Wake every owner with stale pending recordings; returns the number of failed wakes."""
+    failures = consecutive = 0
     stale: dict[str, set[str]] = {}
     cursor = None
     while True:
@@ -3001,8 +3026,24 @@ async def sweep():
                 metrics.safe_metric(lambda: metrics.QUARANTINED_PENDING.inc(skipped))
             if ids <= held:
                 continue
+        try:
+            await run_blocking(db_executor, enqueue, uid, source='sweep')
+        except Exception as error:
+            failures += _sweep_failure('stale_owners', error)
+            consecutive += 1
+            if consecutive >= SWEEP_WAKE_FAILURE_LIMIT:
+                _sweep_stopped('stale_owners')
+                break
+            continue
+        consecutive = 0
         users.add(uid)
-        await run_blocking(db_executor, enqueue, uid, source='sweep')
+    return failures
+
+
+async def _sweep_processing(client, now, users):
+    """Hand off or wake for every owed summary; returns the number of failures."""
+    failures = consecutive = 0
+    refused = set()  # Owners whose wake already failed in this phase.
     cursor = None
     while True:
         query = (
@@ -3021,25 +3062,45 @@ async def sweep():
             parts = doc.reference.path.split('/')
             if len(parts) != 4 or parts[0] != 'users':
                 continue
-            if (
-                row.get(policy.END_RECORD)
-                and await run_blocking(db_executor, conversations_db.end_record_repair, parts[1], row) is None
-            ):
+            uid = parts[1]
+            if uid in refused:
                 continue
-            if await run_blocking(db_executor, _sweep_summary_task, parts[1], parts[3], row):
-                # The owner's stages are split: the owed summary has its own task (this re-creates a
-                # lost one; a waiting one refuses the duplicate), so no builder pass is spent on it.
-                users.add(parts[1])
+            try:
+                if (
+                    row.get(policy.END_RECORD)
+                    and await run_blocking(db_executor, conversations_db.end_record_repair, uid, row) is None
+                ):
+                    continue
+                handed_off = await run_blocking(db_executor, _sweep_summary_task, uid, parts[3], row)
+            except Exception as error:
+                # One unreadable row must not hide the rows after it.
+                failures += _sweep_failure('processing', error)
                 continue
-            if parts[1] not in users:
-                users.add(parts[1])
+            # With split stages the owed summary has its own task (this re-creates a lost one; a waiting
+            # one refuses the duplicate), so no builder pass is spent on it.
+            if not handed_off:
+                if uid in users:
+                    continue
                 try:
-                    await run_blocking(db_executor, enqueue, parts[1], source='sweep')
-                except Exception as exc:
-                    logger.warning('event=v3_process_dispatch outcome=retry exception_type=%s', type(exc).__name__)
+                    await run_blocking(db_executor, enqueue, uid, source='sweep')
+                except Exception as error:
+                    failures += _sweep_failure('processing', error)
+                    refused.add(uid)
+                    consecutive += 1
+                    if consecutive >= SWEEP_WAKE_FAILURE_LIMIT:
+                        _sweep_stopped('processing')
+                        return failures
+                    continue
+            consecutive = 0
+            users.add(uid)
         if len(processing) < 1000:
             break
         cursor = processing[-1]
+    return failures
+
+
+async def _sweep_audio_purges(client, now):
+    """Run due audio purges. A failed one keeps its own durable retry, so it is not a sweep failure."""
     cursor = None
     while True:
         query = (
@@ -3083,14 +3144,43 @@ async def sweep():
         if len(purges) < 1000:
             break
         cursor = purges[-1]
+    return 0
+
+
+async def _sweep_transcript_parts(now):
     if multipart_transcript_reclamation_enabled():
         try:
             await run_blocking(db_executor, transcript_part_retirement.sweep_due_parts, now)
         except Exception as error:
             logger.warning('event=v3_transcript_retirement outcome=retry exception_type=%s', type(error).__name__)
+
+
+async def sweep():
+    """Recover owed work, one phase after another. A failure never keeps a later owner or phase from running.
+
+    Returns the number of owners that had work started; raises ``SweepIncomplete`` at the end if anything failed.
+    """
     from utils.conversations.v3 import memory
 
-    await memory.redrive_pending(client, now)
+    client = await run_blocking(db_executor, store.get_firestore_client)
+    now = datetime.now(timezone.utc)
+    users = set()
+    failures = 0
+    for phase, run in (
+        ('stale_owners', partial(_sweep_stale_owners, client, now, users)),
+        ('processing', partial(_sweep_processing, client, now, users)),
+        ('audio_purges', partial(_sweep_audio_purges, client, now)),
+        ('transcript_parts', partial(_sweep_transcript_parts, now)),
+        ('memory', partial(memory.redrive_pending, client, now)),
+    ):
+        try:
+            failures += await run() or 0
+        except Exception as error:
+            failures += _sweep_failure(phase, error)
+            continue
+        metrics.safe_metric(lambda: metrics.SWEEP_STEPS.labels(phase, 'finished').inc())
+    if failures:
+        raise SweepIncomplete(f'v3 sweep finished with {failures} failures')
     return len(users)
 
 

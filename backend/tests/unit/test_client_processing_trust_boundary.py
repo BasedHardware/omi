@@ -211,7 +211,9 @@ _ALLOWED_SCOPES: FrozenSet[tuple[str, str]] = frozenset(
         ('routers/developer_segments_models.py', 'CreateConversationFromTranscriptRequest'),
         ('routers/developer.py', '_accepted_client_projection'),
         ('routers/developer.py', '_ingest_conversation_from_segments'),
-        ('routers/developer.py', '_process_validated_from_segments'),
+        # The validated upload carries the projection to the store or to the inline run.
+        ('routers/developer.py', '_FromSegmentsUpload'),
+        ('routers/developer.py', '_process_from_segments_inline'),
         # Admission clears the display projection when the underlying transcript is filtered.
         ('routers/developer_segments.py', 'admit_segments'),
         ('utils/conversations/process_conversation.py', '<module>'),
@@ -284,8 +286,9 @@ PINNED_REFERENCES: FrozenSet[Reference] = frozenset(
         Reference('routers/developer.py', '_bind_projection_to_segments', 'ClientProcessing'),
         Reference('routers/developer.py', '_bind_late_client_projection', 'client_processing'),
         Reference('routers/developer.py', '_ingest_conversation_from_segments', 'client_projection'),
-        Reference('routers/developer.py', '_process_validated_from_segments', 'ClientProcessing'),
-        Reference('routers/developer.py', '_process_validated_from_segments', 'client_projection'),
+        Reference('routers/developer.py', '_FromSegmentsUpload', 'ClientProcessing'),
+        Reference('routers/developer.py', '_FromSegmentsUpload', 'client_projection'),
+        Reference('routers/developer.py', '_process_from_segments_inline', 'client_projection'),
         Reference('routers/developer_segments.py', 'admit_segments', 'client_processing'),
         Reference('routers/conversations.py', '<module>', 'ClientProcessing'),
         Reference('models/conversation.py', 'ProcessConversationRequest', 'client_processing'),
@@ -503,7 +506,7 @@ PINNED_CONVERSATION_DUMPS: FrozenSet[DumpSite] = frozenset(
         # field allowlist and feeds a hash, never a client or intelligence view.
         DumpSite('routers/developer.py', '_derived_client_session_id', 'model_dump'),
         DumpSite('routers/developer.py', '_ingest_conversation_from_segments', 'model_dump'),
-        DumpSite('routers/developer.py', '_process_validated_from_segments', 'model_dump'),
+        DumpSite('routers/developer.py', '_process_from_segments_inline', 'model_dump'),
         # Blank-session retry identity hashes only fixed recording facts;
         # client_processing and other display projections are excluded. This
         # serialization derives the digest only; it is not persisted or sent
@@ -799,6 +802,7 @@ PINNED_CONVERSATION_FIELDS: FrozenSet[str] = frozenset(
         'v3_manual_cut_at',
         'v3_pending',
         'v3_process_pending',
+        'v3_quiet_repair',
         'v3_recording_ids',
         'v3_rewrites',
         # Server-computed v3 planner metadata. NOT projection-family.

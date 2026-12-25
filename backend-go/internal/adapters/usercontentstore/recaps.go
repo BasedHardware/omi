@@ -13,7 +13,6 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/usercontent"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
-	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 const recaps = "daily_summaries"
@@ -148,7 +147,7 @@ type publicOwner struct {
 func (p publicOwner) Tenant() string { return p.owner }
 func (p publicOwner) Err() error     { return p.canceled() }
 
-// Shared rechecks visibility and the deletion marker against the share index candidate.
+// Shared rechecks visibility and the deletion markers against the share index candidate.
 func (s *Store) Shared(ctx context.Context, c apix.Call, id string) (usercontent.Record, error) {
 	if err := c.Err(); err != nil {
 		return nil, err
@@ -166,17 +165,12 @@ func (s *Store) Shared(ctx context.Context, c apix.Call, id string) (usercontent
 	if !found {
 		return nil, usercontent.ErrMissing
 	}
-	row, err := s.readChild(ctx, publicOwner{owner: owner, canceled: ctx.Err}, recaps, id)
+	row, err := s.sharedRecap(ctx, publicOwner{owner: owner, canceled: ctx.Err}, id)
 	if errors.Is(err, docstore.ErrOwnerDeleting) || errors.Is(err, usercontent.ErrMissing) {
 		return nil, usercontent.ErrMissing
 	}
 	if err != nil {
 		return nil, usercontent.ErrUnavailable
-	}
-	// _is_hidden_daily_summary (backend/database/daily_summaries.py:49-50): a hidden recap is
-	// answered as one that does not exist.
-	if row["visibility"] != "shared" || playback.Quarantined(row) || row["hidden"] == true {
-		return nil, usercontent.ErrMissing
 	}
 	result, ok := recapProjection(row, true)
 	if !ok {

@@ -16896,7 +16896,7 @@ abstract class AppLocalizations {
   /// No description provided for @syncStatusFailed.
   ///
   /// In en, this message translates to:
-  /// **'Failed — tap Retry'**
+  /// **'Upload failed'**
   String get syncStatusFailed;
 
   /// No description provided for @syncStatusFileUnavailable.
@@ -16962,7 +16962,7 @@ abstract class AppLocalizations {
   /// Status card: items that need user attention
   ///
   /// In en, this message translates to:
-  /// **'{count} recording{count, plural, =1{} other{s}} need attention'**
+  /// **'{count, plural, =1{1 recording needs attention} other{{count} recordings need attention}}'**
   String syncCardNeedsAttention(int count);
 
   /// No description provided for @syncFlowIntro.
@@ -17378,6 +17378,48 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Turning off…'**
   String get deviceOnboardingStatusTurningOff;
+
+  /// Manual recording summary. The physical button works after leaving the tutorial.
+  ///
+  /// In en, this message translates to:
+  /// **'After setup, double tap Omi to start recording.'**
+  String get deviceRecordingAfterSetup;
+
+  /// Omi pendant tutorial, recording choice. Double tap means two presses of the physical button.
+  ///
+  /// In en, this message translates to:
+  /// **'Always on'**
+  String get deviceRecordingAutomatic;
+
+  /// Omi pendant tutorial, recording choice. Double tap means two presses of the physical button.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi records automatically.'**
+  String get deviceRecordingAutomaticHint;
+
+  /// Omi pendant tutorial, recording choice. Double tap means two presses of the physical button.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t confirm the recording state. Check your connection and try again.'**
+  String get deviceRecordingChoiceFailed;
+
+  /// Omi pendant tutorial, recording choice. Double tap means two presses of the physical button.
+  ///
+  /// In en, this message translates to:
+  /// **'When should Omi record?'**
+  String get deviceRecordingChoiceTitle;
+
+  /// Omi pendant tutorial, recording choice. Double tap means two presses of the physical button.
+  ///
+  /// In en, this message translates to:
+  /// **'On demand'**
+  String get deviceRecordingOnDemand;
+
+  /// Omi pendant tutorial, recording choice. Double tap means two presses of the physical button.
+  ///
+  /// In en, this message translates to:
+  /// **'With your phone connected, double tap Omi to start or pause.'**
+  String get deviceRecordingOnDemandHint;
 
   /// Tutorial step 4 title — configure the device double-tap action
   ///
@@ -25650,7 +25692,7 @@ abstract class AppLocalizations {
   /// Upload cooldown copy for a per-account dispatch hold, not server capacity
   ///
   /// In en, this message translates to:
-  /// **'Uploads paused for a moment — they\'ll resume automatically'**
+  /// **'Uploads paused for a moment. They will resume automatically.'**
   String get syncCardUploadsPaused;
 
   /// Pill under the live duration: this capture continues the previous episode.
@@ -26979,10 +27021,10 @@ abstract class AppLocalizations {
   /// **'Resets {date}'**
   String freeMinutesResets(String date);
 
-  /// Body of the free-plan cap sheet
+  /// Explain that free cloud transcription has paused. Do not imply recording is active.
   ///
   /// In en, this message translates to:
-  /// **'Omi is still recording.'**
+  /// **'Your free cloud transcription has paused.'**
   String get freeCapBody;
 
   /// Product name of the paid plan; keep the brand name
@@ -27009,16 +27051,16 @@ abstract class AppLocalizations {
   /// **'Transcribes your waiting recordings'**
   String get freeCapProWaiting;
 
-  /// Title of the Home row and sheet shown when cloud transcription is not available on the account and the owner has not chosen Omi Pro or this phone. No full stop.
-  ///
-  /// In en, this message translates to:
-  /// **'Omi is still recording'**
-  String get planChoiceRowTitle;
-
-  /// Second line of Home's row for a free account that used up its monthly cloud minutes and has not chosen Omi Pro or transcribing on this phone. No full stop.
+  /// Home row and sheet title asking how to continue transcribing after the free cloud allowance runs out. No full stop.
   ///
   /// In en, this message translates to:
   /// **'Choose how to keep transcribing'**
+  String get planChoiceRowTitle;
+
+  /// Home row subtitle naming the two choices: Omi Pro or transcription on this phone. No full stop.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi Pro or on this phone'**
   String get planChoiceRowSubtitle;
 
   /// Subtitle of the 'Transcribe on this phone' option at the cap; the choice is permanent until switched back
@@ -28251,10 +28293,10 @@ abstract class AppLocalizations {
   /// **'Kept safe · unlock to read'**
   String get homeLockedSubtitle;
 
-  /// Subtitle on the Home row for recordings held over the plan limit, in builds that sell no plan in the app. The recordings are kept (never deleted) and are processed only after the owner upgrades their plan; they are not released when the monthly allowance resets. Keep it short: it shares a 2-line row with the title. The middle dot separates two short phrases, as in 'Kept safe · unlock to read'.
+  /// Read-only Home row in builds without billing. Recordings are kept safe and processing is paused. Separate the phrases with a middle dot. Do not suggest upgrading.
   ///
   /// In en, this message translates to:
-  /// **'Kept safe · upgrade to process'**
+  /// **'Kept safe · processing paused'**
   String get homeLockedSubtitleNoPlans;
 
   /// Status line on a Home row whose transcription or summary has been running much longer than normal. Shown instead of 'Transcribing…' or 'Writing summary…'.
@@ -28893,10 +28935,10 @@ abstract class AppLocalizations {
   /// **'{duration} on your phone'**
   String phoneKeptAudioTitle(String duration);
 
-  /// Body of the 'on your phone' card: why the audio stayed on the phone and that the phone transcribes it automatically while charging, at no cost.
+  /// Body of the 'on your phone' card: the audio stayed on the phone (cloud would not take it) and the phone transcribes it automatically while charging, at no cost. True for every plan.
   ///
   /// In en, this message translates to:
-  /// **'Over this month\'s cloud minutes. Your phone transcribes it for free while it charges.'**
+  /// **'Omi kept this on your phone. Your phone transcribes it for free while it charges.'**
   String get phoneKeptAudioSubtitle;
 
   /// Body of the 'on your phone' card while the phone is transcribing the recordings right now.
@@ -28917,16 +28959,16 @@ abstract class AppLocalizations {
   /// **'Connect to Wi-Fi to set up on-phone transcription'**
   String get phoneKeptAudioWaitingForWifi;
 
-  /// Body of the 'on your phone' card when this phone cannot run on-device transcription.
+  /// Said wherever audio waits on a phone that cannot run on-device transcription and the free plan has no cloud transcription: the 'on your phone' card, the paused-uploads card, Offline Sync, and Home's cloud-window card. 'Omi Pro' is a product name.
   ///
   /// In en, this message translates to:
-  /// **'This phone can\'t transcribe it. Use this month\'s minutes or upgrade.'**
+  /// **'This phone can\'t transcribe on-device. Upgrade to Omi Pro for cloud transcription.'**
   String get phoneKeptAudioUnsupported;
 
   /// Button on the 'on your phone' card: transcribe the waiting recordings on this phone right away instead of waiting for the charger.
   ///
   /// In en, this message translates to:
-  /// **'Process on Phone Now'**
+  /// **'Transcribe on This Phone'**
   String get processOnPhoneNow;
 
   /// Button: send recordings to the cloud for processing, spending this month's remaining cloud transcription minutes.
@@ -30981,6 +31023,138 @@ abstract class AppLocalizations {
   /// **'Restore didn’t finish'**
   String get playRestoreUnavailableTitle;
 
+  /// Paywall body for a free-plan user who has no monthly cloud minutes. Replaces 'Your plan includes N free minutes per month'.
+  ///
+  /// In en, this message translates to:
+  /// **'Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.'**
+  String get freePlanPhoneOnlyDesc;
+
+  /// Body of the 'waiting in the cloud' card for a free-plan user: Process Now makes a transcript of one conversation per press and no summary. Paid plans keep cloudHeldAudioBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Each press turns one recording into a transcript, with no summary, using this month\'s minutes.'**
+  String get cloudHeldAudioBodyFree;
+
+  /// Body of the 'on your phone' card when all of the audio belongs to conversations already saved in Omi. Transcribing it on the phone would create duplicate conversations, so only the cloud can. 'Omi Pro' is a product name.
+  ///
+  /// In en, this message translates to:
+  /// **'This audio belongs to saved conversations, so your phone can\'t transcribe it. Upgrade to Omi Pro for cloud transcription.'**
+  String get phoneKeptAudioLinkedSubtitle;
+
+  /// Body of the 'on your phone' card when the phone can transcribe only part of the audio. The card title shows the total. {freeAmount} and {linkedAmount} are compact lengths like '50m' or '1h 20m' that add up to it. 'Omi Pro' is a product name.
+  ///
+  /// In en, this message translates to:
+  /// **'Your phone transcribes {freeAmount} for free while it charges. The other {linkedAmount} belongs to saved conversations and needs Omi Pro.'**
+  String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount);
+
+  /// Second button on the full-screen page 'Cloud transcription ends Dec 30': keep the free plan, with transcription on this phone. It closes the page.
+  ///
+  /// In en, this message translates to:
+  /// **'Continue on This Phone'**
+  String get continueOnThisPhone;
+
+  /// Home row, and the headline of the full-screen page it opens, on the last day of the 7 days of cloud transcription that come with a new Omi. {date} is a short date like 'Dec 30'.
+  ///
+  /// In en, this message translates to:
+  /// **'Cloud transcription ends {date}'**
+  String cloudTranscriptionEndsOn(String date);
+
+  /// Quiet status line under the plan name (Plan & Usage) and under 'Omi cloud' (Settings, Transcription) while the 7 days of cloud transcription that come with a new Omi are running. It works up to and including {date}, a short date like 'Dec 30'.
+  ///
+  /// In en, this message translates to:
+  /// **'Cloud transcription through {date}'**
+  String cloudTranscriptionThrough(String date);
+
+  /// Body of the full-screen page 'Cloud transcription ends Dec 30', for a phone that can transcribe by itself: what the paid plan keeps, and what the free plan does afterwards.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep instant cloud transcripts with Omi Pro. Otherwise Omi switches to unlimited free on-device transcription—automatically overnight while your phone charges, or on demand anytime (uses battery).'**
+  String get cloudWindowPaywallBody;
+
+  /// Body of the full-screen page 'Cloud transcription ends Dec 30', for a phone that cannot transcribe by itself. {date} is the same short date.
+  ///
+  /// In en, this message translates to:
+  /// **'This phone can\'t transcribe on-device. Upgrade to Omi Pro to keep transcribing after {date}.'**
+  String cloudWindowPaywallUnsupportedBody(String date);
+
+  /// Title of the sheet opened by 'Why?' next to 'This phone can't transcribe on-device'.
+  ///
+  /// In en, this message translates to:
+  /// **'Why this phone can\'t transcribe'**
+  String get phoneHelpUnsupportedTitle;
+
+  /// Sheet opened by 'Why?' next to 'This phone can't transcribe on-device', on a phone running Android 17.
+  ///
+  /// In en, this message translates to:
+  /// **'Offline transcription is temporarily paused on Android 17 to prevent crashes. Your recordings stay safely on your phone—or upgrade to Omi Pro for instant cloud transcription.'**
+  String get phoneHelpAndroid17Body;
+
+  /// Sheet opened by 'Why?' next to 'This phone can't transcribe on-device', on a phone whose processor cannot run it.
+  ///
+  /// In en, this message translates to:
+  /// **'On-device transcription requires a supported 64-bit phone processor. Your recordings stay safely on your phone—or upgrade to Omi Pro for instant cloud transcription.'**
+  String get phoneHelpProcessorBody;
+
+  /// Sheet opened by 'Why?' next to 'This phone can't transcribe on-device', for any other reason.
+  ///
+  /// In en, this message translates to:
+  /// **'On-device transcription isn\'t available for this phone or language yet. Your recordings stay safely on your phone—or upgrade to Omi Pro for instant cloud transcription.'**
+  String get phoneHelpUnavailableBody;
+
+  /// Title of the sheet opened by 'Why?' on kept recordings that belong to saved conversations.
+  ///
+  /// In en, this message translates to:
+  /// **'Why your phone can\'t transcribe this'**
+  String get phoneHelpLinkedTitle;
+
+  /// Body of the sheet 'Why your phone can't transcribe this'.
+  ///
+  /// In en, this message translates to:
+  /// **'This audio is extra speech for conversations already saved in the cloud. Transcribing it on your phone would create duplicate conversations. Upgrade to Omi Pro to merge it into your saved conversations automatically.'**
+  String get phoneHelpLinkedBody;
+
+  /// Title of the sheet opened by the (i) on the '1h 35m on your phone' card, and that button's screen-reader label.
+  ///
+  /// In en, this message translates to:
+  /// **'How phone transcription works'**
+  String get phoneHelpHowTitle;
+
+  /// First point of the 'How phone transcription works' sheet, in bold.
+  ///
+  /// In en, this message translates to:
+  /// **'Free overnight while charging'**
+  String get phoneHelpChargingTitle;
+
+  /// Text under 'Free overnight while charging'.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi transcribes kept recordings automatically while plugged in (needs Wi-Fi once to download the speech model).'**
+  String get phoneHelpChargingBody;
+
+  /// Second point of the 'How phone transcription works' sheet, in bold.
+  ///
+  /// In en, this message translates to:
+  /// **'On demand anytime'**
+  String get phoneHelpOnDemandTitle;
+
+  /// Text under 'On demand anytime'. {button} is the label of the button on the card, 'Transcribe on This Phone'.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap {button} to process immediately (uses battery).'**
+  String phoneHelpOnDemandBody(String button);
+
+  /// Third point of the 'How phone transcription works' sheet, in bold. Omi Pro is the paid plan's name.
+  ///
+  /// In en, this message translates to:
+  /// **'Instant with Omi Pro'**
+  String get phoneHelpProTitle;
+
+  /// Text under 'Instant with Omi Pro'.
+  ///
+  /// In en, this message translates to:
+  /// **'Upgrade for real-time cloud transcripts and speaker labels with no waiting for a charger.'**
+  String get phoneHelpProBody;
+
   /// Switch in a connected agent's sheet. On means the agent receives what the person says to their Omi pendant. Title Case feature name.
   ///
   /// In en, this message translates to:
@@ -31046,6 +31220,114 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Sent to {name} · Queued'**
   String leadAgentSentQueued(String name);
+
+  /// Title of a sheet asking the owner of a public AI persona (a chat version of themselves) whether it may use their private memories and recent conversations. Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Let Your Persona Use Private Data?'**
+  String get personaSourcesTitle;
+
+  /// Title of the same sheet when the owner is about to make their AI persona public. Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Make Your Persona Public?'**
+  String get personaSourcesPublishTitle;
+
+  /// First sentences of the sheet for a persona that is already public. {name} is the persona's name.
+  ///
+  /// In en, this message translates to:
+  /// **'“{name}” is public. People who chat with it can learn from anything it uses.'**
+  String personaSourcesPublicBody(String name);
+
+  /// Follows personaSourcesPublicBody. 'That' is anything the persona uses.
+  ///
+  /// In en, this message translates to:
+  /// **'Right now that can include your private memories and recent conversations.'**
+  String get personaSourcesNow;
+
+  /// Body of the sheet shown before a persona is made public. {name} is the persona's name.
+  ///
+  /// In en, this message translates to:
+  /// **'Once “{name}” is public, people who chat with it can learn from anything it uses. Choose what that is.'**
+  String personaSourcesPublishBody(String name);
+
+  /// Button: the persona may use only public data. Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Use Public Data Only'**
+  String get personaSourcesPublicOnly;
+
+  /// Explains the Use Public Data Only choice. X is the social network.
+  ///
+  /// In en, this message translates to:
+  /// **'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.'**
+  String get personaSourcesPublicOnlyDetail;
+
+  /// Button: the persona may also use private memories and conversations. Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow Private Data'**
+  String get personaSourcesAllow;
+
+  /// Explains the Allow Private Data choice.
+  ///
+  /// In en, this message translates to:
+  /// **'Also your private memories and recent conversations. Other people may find out what\'s in them.'**
+  String get personaSourcesAllowDetail;
+
+  /// Small text under the choices for a persona that is already public. Data & Privacy is a Settings page; use that page's translated name.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.'**
+  String get personaSourcesLater;
+
+  /// Small text under the choices when publishing a persona or changing the setting. Data & Privacy is a Settings page; use that page's translated name.
+  ///
+  /// In en, this message translates to:
+  /// **'You can change this later in Settings, under Data & Privacy.'**
+  String get personaSourcesChangeLater;
+
+  /// Short message after choosing public data only.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved. Omi is rewriting your persona.'**
+  String get personaSourcesSavedPublicOnly;
+
+  /// Short message after allowing private data.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved. Your persona can use private data.'**
+  String get personaSourcesSavedAllowed;
+
+  /// Section title in Settings, Data & Privacy, above the owner's public AI personas. Title Case.
+  ///
+  /// In en, this message translates to:
+  /// **'Public Persona'**
+  String get personaSourcesSetting;
+
+  /// Line under the Public Persona section title. No full stop.
+  ///
+  /// In en, this message translates to:
+  /// **'What people can learn from your persona'**
+  String get personaSourcesSettingDetail;
+
+  /// State of one persona in the settings list.
+  ///
+  /// In en, this message translates to:
+  /// **'Uses public memories and X posts only'**
+  String get personaSourcesStatePublicOnly;
+
+  /// State of one persona in the settings list.
+  ///
+  /// In en, this message translates to:
+  /// **'Can use private memories and conversations'**
+  String get personaSourcesStateAllowed;
+
+  /// State of one persona in the settings list when its owner has not answered.
+  ///
+  /// In en, this message translates to:
+  /// **'Not chosen yet. Can use recent conversations'**
+  String get personaSourcesStateUnanswered;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

@@ -711,6 +711,12 @@ export type OmiBridgeApi = {
   insertLocalConversation: (c: LocalConversation) => Promise<void>
   getLocalConversation: (id: string) => Promise<LocalConversation | null>
   listLocalConversations: () => Promise<LocalConversation[]>
+  pruneSyncedRecording: (
+    id: string,
+    cloudId: string,
+    endedAt: number,
+    transcript: string
+  ) => Promise<boolean>
   deleteLocalConversation: (id: string) => Promise<void>
   updateLocalConversationTitle: (id: string, title: string) => Promise<void>
   /** Persist an outbox transition for a local conversation (cloud sync). */

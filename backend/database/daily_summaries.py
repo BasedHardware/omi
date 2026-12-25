@@ -37,6 +37,7 @@ from google.api_core.exceptions import FailedPrecondition
 from utils.observability.fallback import record_fallback
 from utils.other.list_budget import ListReadBudget, budgeted_stream_iter
 from database.firestore_index_registry import MCP_DAILY_RECORDINGS_QUERY
+from database.conversation_sources import visible_records
 from models.pre_pairing_quarantine import QUARANTINE_FIELD, is_pre_pairing_quarantined, utc_datetime
 import logging
 from ._client import db, get_firestore_client
@@ -137,7 +138,7 @@ def create_daily_summary(uid: str, summary_data: Dict[str, Any]) -> str:
     return summary_data['id']
 
 
-def get_daily_summary(uid: str, summary_id: str) -> Optional[Dict[str, Any]]:
+def get_daily_summary(uid: str, summary_id: str, *, for_delete: bool = False) -> Optional[Dict[str, Any]]:
     """
     Get a single daily summary by ID.
 
@@ -155,7 +156,8 @@ def get_daily_summary(uid: str, summary_id: str) -> Optional[Dict[str, Any]]:
     if getattr(doc, "exists", False):
         raw: object = doc.to_dict()
         if isinstance(raw, dict) and not _is_hidden_daily_summary(raw):
-            return cast(Dict[str, Any], raw)
+            if for_delete or visible_records(uid, [raw], client=db, summaries=True):
+                return cast(Dict[str, Any], raw)
     return None
 
 
@@ -176,7 +178,8 @@ def get_daily_summary_by_date(uid: str, date: str) -> Optional[Dict[str, Any]]:
     for doc in query.stream():
         raw: object = doc.to_dict()
         if isinstance(raw, dict) and not _is_hidden_daily_summary(raw):
-            return cast(Dict[str, Any], raw)
+            if visible_records(uid, [raw], client=db, summaries=True):
+                return cast(Dict[str, Any], raw)
     return None
 
 
@@ -221,6 +224,17 @@ def get_daily_summaries(
     summaries: List[Dict[str, Any]] = []
     stream = budgeted_stream_iter(query, read_budget)
     skipped = 0
+    pending: List[Dict[str, Any]] = []
+
+    def append_visible() -> None:
+        nonlocal skipped
+        for item in visible_records(uid, pending, client=db, budget=read_budget, summaries=True):
+            if skipped < offset:
+                skipped += 1
+            else:
+                summaries.append(item)
+        pending.clear()
+
     try:
         for doc in stream:
             raw: object = doc.to_dict()
@@ -231,12 +245,13 @@ def get_daily_summaries(
                 continue
             if record_filter is not None and not record_filter(row):
                 continue
-            if skipped < offset:
-                skipped += 1
-                continue
-            summaries.append(row)
-            if len(summaries) >= limit:
-                break
+            pending.append(row)
+            if len(pending) >= min(25, offset - skipped + limit - len(summaries)):
+                append_visible()
+                if len(summaries) >= limit:
+                    break
+        if pending:
+            append_visible()
     finally:
         # Stop the ordered stream as soon as the requested visible page is full;
         # it does not reissue growing offset queries or retain skipped documents in memory.

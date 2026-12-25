@@ -178,5 +178,6 @@ func assignRepointAncestor(row AssignmentRow, canonical string) AssignmentRow {
 }
 
 func assignRetainedWAL(row AssignmentRow) bool {
-	return assignAny(row, "wal_duplicate_settled_v1", "wal_duplicate_retained_donors_v1", "wal_duplicate_merge_target_v1")
+	return assignAny(row, "wal_duplicate_settled_v1", "wal_duplicate_retained_donors_v1", "wal_duplicate_merge_target_v1",
+		"record_wal_original_v1", "record_wal_projected_original_ids_v1")
 }

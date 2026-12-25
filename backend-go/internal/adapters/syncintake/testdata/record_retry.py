@@ -56,7 +56,7 @@ with (
     ),
     patch.object(time, 'time', return_value=now + 0.25),
     patch.object(sync, 'cached_coverage_wait', side_effect=lambda key: key == 'b' * 64),
-    patch.object(live_upload, 'cached_record_wait', return_value='record_jobs_missing'),
+    patch.object(live_upload, 'cached_record_wait', return_value='reservation_pending'),
     patch.object(live_upload.record_wal_handoff.receipts, 'has_receipts', return_value=False),
     patch.object(recovery, 'first_recovery_wait', return_value=now - 100000),
 ):

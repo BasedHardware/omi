@@ -41482,6 +41482,22 @@
             "title": "Mode",
             "type": "string"
           },
+          "monthly_cloud_minutes": {
+            "default": true,
+            "title": "Monthly Cloud Minutes",
+            "type": "boolean"
+          },
+          "pairing_cloud_window_ends_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pairing Cloud Window Ends At"
+          },
           "reason": {
             "default": "",
             "title": "Reason",
@@ -41497,6 +41513,11 @@
               }
             ],
             "title": "Remaining Seconds"
+          },
+          "uploads_use_cloud_minutes": {
+            "default": true,
+            "title": "Uploads Use Cloud Minutes",
+            "type": "boolean"
           }
         },
         "required": [
@@ -55361,7 +55382,7 @@
     },
     "/v1/conversations/from-segments": {
       "post": {
-        "description": "Create a conversation from already-transcribed segments (Firebase-authed).\n\nUsed by clients that transcribe ON-DEVICE (e.g. the macOS desktop app with Parakeet) and need\nthe conversation persisted, processed (memories/summaries), and synced across devices — exactly\nlike a cloud-transcribed conversation, but without the live `/v4/listen` websocket.",
+        "description": "Create a conversation from already-transcribed segments (Firebase-authed).\n\nUsed by clients that transcribe ON-DEVICE (e.g. the macOS desktop app with Parakeet). The\ntranscript is stored and handed to the durable finalization job, which writes the notes like\nfor a cloud-transcribed conversation. A 503 means stored or retryable: send it again.",
         "operationId": "create_conversation_from_segments_user_v1_conversations_from_segments_post",
         "parameters": [
           {
@@ -61817,7 +61838,7 @@
     },
     "/v1/dev/user/conversations/{conversation_id}": {
       "delete": {
-        "description": "Delete a conversation by ID.\n\nThis also deletes any associated photos in the conversation's subcollection.\n\n- **conversation_id**: The ID of the conversation to delete",
+        "description": "Delete a conversation by ID.\n\nThis also deletes any associated photos in the conversation's subcollection.\n\n- **conversation_id**: The ID of the conversation to delete\n- **cascade**: If True, also retract memories extracted from this conversation (defaults to False)",
         "operationId": "deleteConversation",
         "parameters": [
           {
@@ -61827,6 +61848,16 @@
             "schema": {
               "title": "Conversation Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cascade",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Cascade",
+              "type": "boolean"
             }
           }
         ],

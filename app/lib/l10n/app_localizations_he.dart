@@ -8999,7 +8999,7 @@ class AppLocalizationsHe extends AppLocalizations {
   String get syncStatusRetrying => 'העיבוד נכשל — מנסה שוב';
 
   @override
-  String get syncStatusFailed => 'נכשל — הקש על נסה שוב';
+  String get syncStatusFailed => 'ההעלאה נכשלה';
 
   @override
   String get syncStatusFileUnavailable => 'הקובץ אינו זמין';
@@ -9282,6 +9282,28 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get deviceOnboardingStatusTurningOff => 'מכבה…';
+
+  @override
+  String get deviceRecordingAfterSetup => 'בסיום ההגדרה, לחצו פעמיים על כפתור Omi כדי להתחיל להקליט.';
+
+  @override
+  String get deviceRecordingAutomatic => 'תמיד פעיל';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi מקליט אוטומטית.';
+
+  @override
+  String get deviceRecordingChoiceFailed => 'לא ניתן לאמת את מצב ההקלטה. בדקו את החיבור ונסו שוב.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'מתי Omi יקליט?';
+
+  @override
+  String get deviceRecordingOnDemand => 'לפי הצורך';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'כשהטלפון מחובר, לחצו פעמיים על הכפתור של Omi כדי להתחיל או להשהות את ההקלטה.';
 
   @override
   String get deviceOnboardingDoubleTapTitle => 'התאמת הקשה כפולה';
@@ -14310,7 +14332,7 @@ class AppLocalizationsHe extends AppLocalizations {
   String get syncRejectionTooLarge => 'גדול מדי';
 
   @override
-  String get syncCardUploadsPaused => 'ההעלאות הושהו לרגע — הן יימשכו אוטומטית';
+  String get syncCardUploadsPaused => 'ההעלאות הושהו לרגע. הן יימשכו אוטומטית.';
 
   @override
   String episodeContinues(Object title) {
@@ -15208,7 +15230,7 @@ class AppLocalizationsHe extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'Omi ממשיך להקליט.';
+  String get freeCapBody => 'התמלול החינמי שלך בענן הושהה.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15223,10 +15245,10 @@ class AppLocalizationsHe extends AppLocalizations {
   String get freeCapProWaiting => 'מתמלל את ההקלטות הממתינות שלך';
 
   @override
-  String get planChoiceRowTitle => 'Omi ממשיך להקליט';
+  String get planChoiceRowTitle => 'בחרו איך להמשיך בתמלול';
 
   @override
-  String get planChoiceRowSubtitle => 'בחרו איך להמשיך בתמלול';
+  String get planChoiceRowSubtitle => 'Omi Pro או בטלפון הזה';
 
   @override
   String get freeCapPhoneSubtitle => 'חינם. נשאר פעיל עד שתחזרו.';
@@ -15932,7 +15954,7 @@ class AppLocalizationsHe extends AppLocalizations {
   String get homeLockedSubtitle => 'נשמרה בבטחה · בטל נעילה כדי לקרוא';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'נשמרות בבטחה · שדרג לעיבוד';
+  String get homeLockedSubtitleNoPlans => 'שמורות בבטחה · העיבוד הושהה';
 
   @override
   String get homeTakingLonger => 'לוקח יותר זמן מהרגיל';
@@ -16307,7 +16329,7 @@ class AppLocalizationsHe extends AppLocalizations {
   }
 
   @override
-  String get phoneKeptAudioSubtitle => 'מעבר למכסת הדקות בענן החודש. הטלפון שלך מתמלל את ההקלטה בחינם בזמן הטעינה.';
+  String get phoneKeptAudioSubtitle => 'Omi שמר את זה בטלפון שלך. הטלפון שלך מתמלל אותו בחינם בזמן שהוא נטען.';
 
   @override
   String get phoneKeptAudioTranscribing => 'מתמלל בטלפון הזה…';
@@ -16319,10 +16341,10 @@ class AppLocalizationsHe extends AppLocalizations {
   String get phoneKeptAudioWaitingForWifi => 'התחבר ל-Wi-Fi כדי להגדיר תמלול בטלפון';
 
   @override
-  String get phoneKeptAudioUnsupported => 'אי אפשר לתמלל את ההקלטה בטלפון הזה. השתמש בדקות של החודש או שדרג.';
+  String get phoneKeptAudioUnsupported => 'הטלפון הזה לא יכול לתמלל במכשיר. שדרג ל-Omi Pro לתמלול בענן.';
 
   @override
-  String get processOnPhoneNow => 'תמלל עכשיו בטלפון';
+  String get processOnPhoneNow => 'תמלול בטלפון הזה';
 
   @override
   String get useThisMonthsMinutes => 'השתמש בדקות של החודש';
@@ -17614,6 +17636,89 @@ class AppLocalizationsHe extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'השחזור לא הושלם';
 
   @override
+  String get freePlanPhoneOnlyDesc => 'התוכנית החינמית שלך מתמללת בטלפון שלך. שדרג לתמלול בענן.';
+
+  @override
+  String get cloudHeldAudioBodyFree => 'כל לחיצה הופכת הקלטה אחת לתמלול, ללא סיכום, תוך שימוש בדקות החודש.';
+
+  @override
+  String get phoneKeptAudioLinkedSubtitle =>
+      'האודיו הזה שייך לשיחות שנשמרו, ולכן הטלפון שלך לא יכול לתמלל אותו. שדרג ל-Omi Pro לתמלול בענן.';
+
+  @override
+  String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount) {
+    return 'הטלפון שלך מתמלל את $freeAmount בחינם בזמן שהוא נטען. ה-$linkedAmount הנוסף שייך לשיחות שנשמרו ודורש Omi Pro.';
+  }
+
+  @override
+  String get continueOnThisPhone => 'המשך בטלפון הזה';
+
+  @override
+  String cloudTranscriptionEndsOn(String date) {
+    return 'תמלול בענן מסתיים בתאריך $date';
+  }
+
+  @override
+  String cloudTranscriptionThrough(String date) {
+    return 'תמלול בענן עד $date';
+  }
+
+  @override
+  String get cloudWindowPaywallBody =>
+      'שמור על תמלולי ענן מיידיים עם Omi Pro. אחרת Omi עובר לתמלול חינמי ובלתי מוגבל במכשיר — באופן אוטומטי בלילה בזמן שהטלפון נטען, או לפי דרישה בכל עת (צורך סוללה).';
+
+  @override
+  String cloudWindowPaywallUnsupportedBody(String date) {
+    return 'הטלפון הזה לא יכול לתמלל במכשיר. שדרג ל-Omi Pro כדי להמשיך לתמלל אחרי $date.';
+  }
+
+  @override
+  String get phoneHelpUnsupportedTitle => 'מדוע הטלפון הזה לא יכול לתמלל';
+
+  @override
+  String get phoneHelpAndroid17Body =>
+      'תמלול אופליין מושהה זמנית ב-Android 17 כדי למנוע קריסות. ההקלטות שלך נשמרות בבטחה בטלפון שלך — או שדרג ל-Omi Pro לתמלול ענן מיידי.';
+
+  @override
+  String get phoneHelpProcessorBody =>
+      'תמלול במכשיר דורש מעבד טלפון נתמך בן 64 סיביות. ההקלטות שלך נשמרות בבטחה בטלפון שלך — או שדרג ל-Omi Pro לתמלול ענן מיידי.';
+
+  @override
+  String get phoneHelpUnavailableBody =>
+      'תמלול במכשיר עדיין לא זמין לטלפון או לשפה הזו. ההקלטות שלך נשמרות בבטחה בטלפון שלך — או שדרג ל-Omi Pro לתמלול ענן מיידי.';
+
+  @override
+  String get phoneHelpLinkedTitle => 'מדוע הטלפון שלך לא יכול לתמלל את זה';
+
+  @override
+  String get phoneHelpLinkedBody =>
+      'האודיו הזה הוא דיבור נוסף לשיחות שכבר נשמרו בענן. תמלול שלו בטלפון שלך ייצור שיחות כפולות. שדרג ל-Omi Pro כדי למזג אותו אוטומטית לשיחות השמורות שלך.';
+
+  @override
+  String get phoneHelpHowTitle => 'כיצד פועל תמלול בטלפון';
+
+  @override
+  String get phoneHelpChargingTitle => 'בחינם בלילה בזמן טעינה';
+
+  @override
+  String get phoneHelpChargingBody =>
+      'Omi מתמלל הקלטות שנשמרו באופן אוטומטי בזמן שהטלפון מחובר לחשמל (נדרשת רשת Wi-Fi פעם אחת להורדת מודל הדיבור).';
+
+  @override
+  String get phoneHelpOnDemandTitle => 'לפי דרישה, בכל עת';
+
+  @override
+  String phoneHelpOnDemandBody(String button) {
+    return 'הקש על $button לעיבוד מיידי (צורך סוללה).';
+  }
+
+  @override
+  String get phoneHelpProTitle => 'מיידי עם Omi Pro';
+
+  @override
+  String get phoneHelpProBody => 'שדרג לקבלת תמלולי ענן בזמן אמת ותוויות דובר, בלי לחכות למטען.';
+
+  @override
   String get leadAgentTitle => 'סוכן ראשי';
 
   @override
@@ -17655,4 +17760,65 @@ class AppLocalizationsHe extends AppLocalizations {
   String leadAgentSentQueued(String name) {
     return 'נשלח אל $name · בתור';
   }
+
+  @override
+  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+
+  @override
+  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+
+  @override
+  String personaSourcesPublicBody(String name) {
+    return '“$name” is public. People who chat with it can learn from anything it uses.';
+  }
+
+  @override
+  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+
+  @override
+  String personaSourcesPublishBody(String name) {
+    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+  }
+
+  @override
+  String get personaSourcesPublicOnly => 'Use Public Data Only';
+
+  @override
+  String get personaSourcesPublicOnlyDetail =>
+      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+
+  @override
+  String get personaSourcesAllow => 'Allow Private Data';
+
+  @override
+  String get personaSourcesAllowDetail =>
+      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+
+  @override
+  String get personaSourcesLater =>
+      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+
+  @override
+  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+
+  @override
+  String get personaSourcesSetting => 'Public Persona';
+
+  @override
+  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+
+  @override
+  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+
+  @override
+  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+
+  @override
+  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
 }

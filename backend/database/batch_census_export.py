@@ -52,9 +52,7 @@ PARTITIONED_COUNT_STOCKS = frozenset({'batch:ready_runnable', 'batch:committed',
 # committed/completed, and old ranges 2, 3, and 4 for ready_runnable. Split only
 # those observed intervals. Every range remains disjoint and exhaustive, and
 # all ranges for one stock use one Firestore read time.
-# Explain (Dec 21) measured ~7M index entries per hex-eighth for the two
-# terminal stocks below at ~1.5 us/entry, about 11 s and at most 16.6 s, so each
-# range stays under the 20 s per-range deadline.
+# Explain measured ~7M index entries per hex-eighth for both terminal stocks.
 _EIGHTHS = ((None, '2'), ('2', '4'), ('4', '6'), ('6', '8'), ('8', 'a'), ('a', 'c'), ('c', 'e'), ('e', None))
 COUNT_PARTITION_RANGES_BY_KEY = {
     'batch:committed': _EIGHTHS,
@@ -73,6 +71,9 @@ HOURLY_COUNT_STOCKS = frozenset({'batch:committed', 'batch_projection:completed'
 COUNT_EXPLAIN_STOCKS = frozenset({'batch:committed', 'batch_projection:completed'})
 MAX_EXPLAIN_COUNTER_DECIMAL_DIGITS = 20
 PARTITIONED_COUNT_TIMEOUT_SECONDS = 20.0
+# Dec 23 deadlines hit different eighths at ~18s, even on recovery. Allow a
+# slow eighth to use slack within the original 8 x 20s terminal count budget.
+TERMINAL_RANGE_TIMEOUT_SECONDS = 30.0
 PARTITIONED_TRANSACTION_TIMEOUT_SECONDS = 5.0
 _NO_COUNT_RETRY = Retry(predicate=lambda _error: False)
 COUNT_AGGREGATION = 'count_aggregation'
@@ -232,10 +233,14 @@ def _log_partition(
     elapsed_ms: int,
     attempted: bool,
     status: str,
+    timeout_seconds: float | None = None,
     prior_explain_summary: PriorExplainSummary | None = None,
 ) -> None:
     message = 'event=batch_census_range outcome=%s key=%s range_ordinal=%d elapsed_ms=%d attempted=%s status=%s'
     values: tuple[object, ...] = (outcome, key, ordinal, elapsed_ms, str(attempted).lower(), status)
+    if timeout_seconds is not None:
+        message += ' timeout_ms=%d'
+        values += (int(timeout_seconds * 1000),)
     if prior_explain_summary is not None:
         counters = prior_explain_summary.counters or ExplainCounters(-1, -1, -1, -1, -1)
         message += (
@@ -472,6 +477,9 @@ def _partitioned_count(client: Any, collection: Any, query: Any, *, key: str, ti
     prior_explain_ranges = 0
     prior_explain_counters: ExplainCounters | None = None
     partition_timeout = min(timeout, PARTITIONED_COUNT_TIMEOUT_SECONDS)
+    deadline = None
+    if key in HOURLY_COUNT_STOCKS:
+        deadline = time.monotonic() + partition_cap * partition_timeout
     for ordinal, (lower, upper) in enumerate(ranges, start=1):
         partition = query
         if lower is not None:
@@ -479,7 +487,11 @@ def _partitioned_count(client: Any, collection: Any, query: Any, *, key: str, ti
         if upper is not None:
             partition = partition.where(filter=FieldFilter('__name__', '<', collection.document(upper)))
         range_started = time.monotonic()
+        if deadline is not None:
+            partition_timeout = max(0.0, min(timeout, TERMINAL_RANGE_TIMEOUT_SECONDS, deadline - range_started))
         try:
+            if partition_timeout <= 0:
+                raise TimeoutError('census count budget exhausted')
             aggregation = partition.count()
             count, response_read_time, explain_metrics = _run_count_request(
                 api,
@@ -501,8 +513,11 @@ def _partitioned_count(client: Any, collection: Any, query: Any, *, key: str, ti
             explain_counters = None
             if key in COUNT_EXPLAIN_STOCKS:
                 explain_counters = _log_query_explain(key=key, ordinal=ordinal, explain=explain_metrics)
+            range_finished = time.monotonic()
+            if deadline is not None and range_finished >= deadline:
+                raise TimeoutError('census count budget exhausted')
             units += count
-            range_elapsed_seconds = time.monotonic() - range_started
+            range_elapsed_seconds = range_finished - range_started
         except BaseException as error:
             prior_explain_summary = None
             if key in COUNT_EXPLAIN_STOCKS:
@@ -516,8 +531,9 @@ def _partitioned_count(client: Any, collection: Any, query: Any, *, key: str, ti
                 ordinal=ordinal,
                 outcome='error',
                 elapsed_ms=int((time.monotonic() - range_started) * 1000),
-                attempted=True,
+                attempted=partition_timeout > 0,
                 status=_safe_partition_status(error),
+                timeout_seconds=partition_timeout,
                 prior_explain_summary=prior_explain_summary,
             )
             for skipped_ordinal in range(ordinal + 1, partition_cap + 1):
@@ -539,6 +555,7 @@ def _partitioned_count(client: Any, collection: Any, query: Any, *, key: str, ti
             elapsed_ms=int((time.monotonic() - range_started) * 1000),
             attempted=True,
             status='OK',
+            timeout_seconds=partition_timeout,
         )
         prior_success_elapsed_seconds += range_elapsed_seconds
         if explain_counters is not None:

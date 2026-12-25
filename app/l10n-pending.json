@@ -1,0 +1,20 @@
+{"strings": [
+  {"key": "personaSourcesTitle", "en": "Let Your Persona Use Private Data?", "description": "Title of a sheet asking the owner of a public AI persona (a chat version of themselves) whether it may use their private memories and recent conversations. Title Case."},
+  {"key": "personaSourcesPublishTitle", "en": "Make Your Persona Public?", "description": "Title of the same sheet when the owner is about to make their AI persona public. Title Case."},
+  {"key": "personaSourcesPublicBody", "en": "“{name}” is public. People who chat with it can learn from anything it uses.", "description": "First sentences of the sheet for a persona that is already public. {name} is the persona's name.", "placeholders": {"name": {"type": "String"}}},
+  {"key": "personaSourcesNow", "en": "Right now that can include your private memories and recent conversations.", "description": "Follows personaSourcesPublicBody. 'That' is anything the persona uses."},
+  {"key": "personaSourcesPublishBody", "en": "Once “{name}” is public, people who chat with it can learn from anything it uses. Choose what that is.", "description": "Body of the sheet shown before a persona is made public. {name} is the persona's name.", "placeholders": {"name": {"type": "String"}}},
+  {"key": "personaSourcesPublicOnly", "en": "Use Public Data Only", "description": "Button: the persona may use only public data. Title Case."},
+  {"key": "personaSourcesPublicOnlyDetail", "en": "Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.", "description": "Explains the Use Public Data Only choice. X is the social network."},
+  {"key": "personaSourcesAllow", "en": "Allow Private Data", "description": "Button: the persona may also use private memories and conversations. Title Case."},
+  {"key": "personaSourcesAllowDetail", "en": "Also your private memories and recent conversations. Other people may find out what's in them.", "description": "Explains the Allow Private Data choice."},
+  {"key": "personaSourcesLater", "en": "Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.", "description": "Small text under the choices for a persona that is already public. Data & Privacy is a Settings page; use that page's translated name."},
+  {"key": "personaSourcesChangeLater", "en": "You can change this later in Settings, under Data & Privacy.", "description": "Small text under the choices when publishing a persona or changing the setting. Data & Privacy is a Settings page; use that page's translated name."},
+  {"key": "personaSourcesSavedPublicOnly", "en": "Saved. Omi is rewriting your persona.", "description": "Short message after choosing public data only."},
+  {"key": "personaSourcesSavedAllowed", "en": "Saved. Your persona can use private data.", "description": "Short message after allowing private data."},
+  {"key": "personaSourcesSetting", "en": "Public Persona", "description": "Section title in Settings, Data & Privacy, above the owner's public AI personas. Title Case."},
+  {"key": "personaSourcesSettingDetail", "en": "What people can learn from your persona", "description": "Line under the Public Persona section title. No full stop."},
+  {"key": "personaSourcesStatePublicOnly", "en": "Uses public memories and X posts only", "description": "State of one persona in the settings list."},
+  {"key": "personaSourcesStateAllowed", "en": "Can use private memories and conversations", "description": "State of one persona in the settings list."},
+  {"key": "personaSourcesStateUnanswered", "en": "Not chosen yet. Can use recent conversations", "description": "State of one persona in the settings list when its owner has not answered."}
+]}

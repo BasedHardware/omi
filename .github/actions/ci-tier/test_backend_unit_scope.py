@@ -233,6 +233,15 @@ class Workflow(unittest.TestCase):
         self.assertIn('scripts/changed-files "$base" "$head"', planner)
         self.assertIn('git rev-parse HEAD', planner)
 
+    def test_a_main_push_plans_its_shards_over_the_rotation_each_shard_runs(self):
+        planner = SHARD_PLANNER.read_text(encoding="utf-8")
+        main = planner[planner.index("\n  main)"):planner.index("\n  all)")]
+        self.assertIn('--rotation "${UNIT_ROTATION:?', main)
+        self.assertIn('plan_shards "$selected_tests" true', main)
+        self.assertIn("UNIT_ROTATION: ${{ steps.unit-plan.outputs.rotation }}", TEXT)
+        self.assertIn('BACKEND_UNIT_FORCE_TYPECHECK=1 bash scripts/run-unit-ci.sh '
+                      '--changed-files "$UNIT_CHANGED_FILES" --rotation "$UNIT_ROTATION"', TEXT)
+
     def test_the_scope_step_may_read_pull_request_files(self):
         permissions = TEXT[TEXT.index("\npermissions:"):TEXT.index("\nconcurrency:")]
         self.assertIn("  pull-requests: read\n", permissions)
@@ -403,7 +412,10 @@ class EmulatorWorkflow(unittest.TestCase):
                 self.assertEqual(emulator_condition(proofs["if"], event, applies), runs, (event, applies))
             for job in ("scope", "emulator-proofs-gate"):
                 self.assertTrue(emulator_condition(self.JOBS[job]["if"], event))
-        self.assertIn("--paths-preset emulator-proofs", EMULATOR)
+        self.assertIn("ubuntu-slim", self.JOBS["scope"]["runs-on"])
+        self.assertIn("vars.EMULATOR_AFFECTED_ONLY || 'on'", EMULATOR)
+        self.assertIn("steps.proofs.outputs.selection", EMULATOR)
+        self.assertLess(EMULATOR.index("if ! run_deal timing"), EMULATOR.index("for deal in 1 2 3"))
         self.assertIn("steps.merge-group-diff.outputs.changed_files_file", EMULATOR)
 
     def test_the_gate_fails_closed(self):
@@ -420,28 +432,35 @@ class EmulatorWorkflow(unittest.TestCase):
         self.assertNotIn("pull_request_target", EMULATOR)
         self.assertNotIn("workflow_dispatch", EMULATOR[EMULATOR.index("\non:"):EMULATOR.index("\nconcurrency:")])
 
-    def test_the_scope_step_argv_runs_the_cli(self):
-        # Run the step's exact argument list: argparse must accept it on every
-        # merge_group run (a missing required flag exits 2 and fails the
-        # required check).
-        self.assertIn("--workflow .github/workflows/backend-emulator-proofs.yml", EMULATOR)
-        for files, expected in ((["backend/database/users.py"], "true"), (["README.md"], "false")):
-            with tempfile.TemporaryDirectory() as temp:
-                changed = Path(temp) / "changed.nul"
-                changed.write_bytes(b"".join(name.encode() + b"\0" for name in files))
-                output = Path(temp) / "output"
-                done = subprocess.run(
-                    [os.sys.executable, str(HERE / "backend_unit_scope.py"),
-                     "--event", "merge_group",
-                     "--workflow", str(WORKFLOW.with_name("backend-emulator-proofs.yml")),
-                     "--paths-preset", "emulator-proofs",
-                     "--merge-group-filter", "pull_request",
-                     "--changed-files-file", str(changed)],
-                    env=dict(os.environ, GITHUB_OUTPUT=str(output)),
-                    capture_output=True, text=True,
-                )
-                self.assertEqual(done.returncode, 0, done.stderr)
-                self.assertIn(f"applies={expected}\n", output.read_text(), files)
+    def test_group_selection_includes_protected_proofs_and_off_runs_all(self):
+        script = self.steps("merge_group")[-1]["run"]
+        select = next(step["run"] for step in self.JOBS["emulator-proofs"]["steps"] if step.get("id") == "proofs")
+        with tempfile.TemporaryDirectory() as temp:
+            changed = Path(temp) / "changed.nul"
+            changed.write_bytes(b"README.md\0")
+            for switch in ("on", "off"):
+                output = Path(temp) / switch
+                subprocess.run(["bash", "-ec", script], cwd=WORKFLOW.parents[2], check=True,
+                               env=dict(os.environ, GITHUB_OUTPUT=str(output), CHANGED_FILES_FILE=str(changed),
+                                        EMULATOR_AFFECTED_ONLY=switch))
+                result = output.read_text()
+                self.assertIn("applies=true", result)
+                if switch == "off":
+                    self.assertNotIn("paths=", result)
+                    continue
+                subprocess.run(["bash", "-ec", select], cwd=WORKFLOW.parents[2], check=True,
+                               env=dict(os.environ, GITHUB_OUTPUT=str(output), RUNNER_TEMP=temp,
+                                        GROUP_PATHS=result.split("paths=")[1].strip()))
+                selection = output.read_text().split("selection=")[1].strip().split(",")
+                inventory = subprocess.check_output(
+                    ["bash", "backend/scripts/run-emulator-proofs.sh", "--inventory"],
+                    cwd=WORKFLOW.parents[2], text=True).splitlines()
+                self.assertLess(len(selection), len(inventory))
+                for index, line in enumerate(inventory):
+                    if line.startswith(("allowance-held recording release", "allowance parking", "v3 builder pass")):
+                        self.assertNotIn(str(index), selection, line)
+                    if re.search(r"privacy|custod|deletion|erasur|purge|wipe|memory visibility", line, re.I):
+                        self.assertIn(str(index), selection, line)
 
     def test_superseded_pull_request_run_leaves_the_gate_skipped(self):
         document = yaml.safe_load(EMULATOR)

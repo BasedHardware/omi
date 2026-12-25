@@ -16,7 +16,7 @@ from google.cloud.firestore_v1 import FieldFilter, transactional
 
 from config import shopify_prepaid_grant as grant_config
 from config.subscription_promo import PROMO_FIELD
-from database import redis_db
+from database import go_paid_release, redis_db
 from database._client import get_firestore_client, run_transactional
 from database.fsr_read_cache import writing
 
@@ -235,6 +235,7 @@ def claim_grant(
             transaction.update(user_ref, {PROMO_FIELD: promo})
         else:
             transaction.set(user_ref, {PROMO_FIELD: promo}, merge=True)
+        go_paid_release.owe(transaction, client, uid)
         return CLAIMED, int(ends_at.timestamp())
 
     with writing('subscription_cache', uid):

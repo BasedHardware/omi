@@ -82,6 +82,8 @@ const omi: OmiBridgeApi = {
     ipcRenderer.invoke('db:insertLocalConversation', c),
   getLocalConversation: (id: string) => ipcRenderer.invoke('db:getLocalConversation', id),
   listLocalConversations: () => ipcRenderer.invoke('db:listLocalConversations'),
+  pruneSyncedRecording: (id, cloudId, endedAt, transcript) =>
+    ipcRenderer.invoke('db:pruneSyncedRecording', id, cloudId, endedAt, transcript),
   deleteLocalConversation: (id: string) => ipcRenderer.invoke('db:deleteLocalConversation', id),
   updateLocalConversationTitle: (id: string, title: string) =>
     ipcRenderer.invoke('db:updateLocalConversationTitle', id, title),

@@ -15,6 +15,7 @@ from itertools import islice
 from typing import Any
 
 from google.api_core.exceptions import DeadlineExceeded, InvalidArgument
+from database.conversation_tombstones import deletion_metadata
 from database.conversation_queue_flow import stage_conversation_flow
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
@@ -81,12 +82,15 @@ from config.record_wal_duplicate import (
     MERGE_TARGET_FIELD,
     RETAINED_DONORS_FIELD,
     AUDIO_PURGE_CUSTODY_FIELDS,
+    DEVICE_ORIGINAL_IDS_FIELD,
+    DEVICE_ORIGINAL_FIELD,
     ORIGINAL_FIELD,
     ORIGINAL_IDS_FIELD,
     PROJECTED_ORIGINAL_IDS_FIELD,
     SETTLED_FIELD,
+    has_device_original,
     has_retained_custody,
-    has_separate_original,
+    holds_original,
 )
 from config.refactor_modes import pipeline_ledger_enabled
 from config.reliability_experiments import TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY, enabled as experiment
@@ -3635,6 +3639,8 @@ def _custody_clear(row):
         ORIGINAL_FIELD: firestore.DELETE_FIELD,
         ORIGINAL_IDS_FIELD: firestore.DELETE_FIELD,
         PROJECTED_ORIGINAL_IDS_FIELD: firestore.DELETE_FIELD,
+        DEVICE_ORIGINAL_FIELD: firestore.DELETE_FIELD,
+        DEVICE_ORIGINAL_IDS_FIELD: firestore.DELETE_FIELD,
         SETTLED_FIELD: firestore.DELETE_FIELD,
         RETAINED_DONORS_FIELD: firestore.DELETE_FIELD,
         MERGE_TARGET_FIELD: firestore.DELETE_FIELD,
@@ -3772,7 +3778,7 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
         go_sources, proven = _go_sources(rid, row, read)
         if not go_sources.keys() <= go_closed:
             raise Conflict('go_speech_unfinished')
-        custody = has_retained_custody(row) or bool(row.get(MERGE_PLAN_FIELD))
+        custody = has_retained_custody(row) or has_device_original(row) or bool(row.get(MERGE_PLAN_FIELD))
         owed = row.get(AUDIO_PURGE_INTAKES_FIELD)
         if custody and owed is None:
             owed = 'inline'
@@ -3807,20 +3813,14 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
                 cards = session_audio_purge_jobs.replaceable_cards(tx, client, uid, deleted_cards, rid)
         now = datetime.now(timezone.utc)
         if not intent.exists:
-            tx.set(
-                tombstones.document(rid),
-                {'conversation_id': rid, 'deleted_at': now, 'created_at': row.get('created_at')},
-            )
+            tx.set(tombstones.document(rid), deletion_metadata(rid, row, now))
         for donor in donors:
             snapshot = donor_rows[donor]
             donor_row = (snapshot.to_dict() or {}) if snapshot.exists else {}
             if not donor_intents[donor]:
                 # The donor's own deletion intent: its batch purge requires it, and handoff,
                 # live upload and merge publication refuse a tombstoned donor.
-                tx.set(
-                    tombstones.document(donor),
-                    {'conversation_id': donor, 'deleted_at': now, 'created_at': donor_row.get('created_at')},
-                )
+                tx.set(tombstones.document(donor), deletion_metadata(donor, donor_row, now))
             stale = _custody_clear(donor_row)
             if snapshot.exists and (stale or not donor_row.get('v3_audio_erased')):
                 tx.update(conversations_ref.document(donor), {**stale, 'v3_audio_erased': True})
@@ -3897,7 +3897,7 @@ def transfer_claims(uid, sources, target, *, firestore_client=None):
         records = [(rid, coll.document(rid).get(transaction=tx)) for rid in ids]
         if not target_row or target_row.get('deleted'):
             raise Conflict('merge_target_unavailable')
-        if any(has_separate_original(snap.to_dict()) for _, snap in source_rows):
+        if any(holds_original(snap.to_dict()) for _, snap in source_rows):
             raise Conflict('merge_original_unavailable')
         for rid, snapshot in records:
             row = snapshot.to_dict() or {}

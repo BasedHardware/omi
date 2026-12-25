@@ -1,0 +1,140 @@
+package main
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
+)
+
+// expireHolds makes every held session due, as if its wait had passed.
+func expireHolds(p *recordPublisher) {
+	for target, hold := range p.parked {
+		hold.until = time.Now().Add(-time.Second)
+		p.parked[target] = hold
+	}
+}
+
+func TestPublicationDelayDoublesPerFailure(t *testing.T) {
+	for _, tc := range []struct {
+		err          error
+		waited, want time.Duration
+		failures     int
+	}{
+		{session.ErrInitializeAbsent, time.Second, 30 * time.Second, 5},
+		{session.ErrMissingBinding, 2 * time.Minute, 2 * time.Minute, 1},
+		{session.ErrInitializeAbsent, 48 * time.Hour, 15 * time.Minute, 1},
+		{context.DeadlineExceeded, 48 * time.Hour, 30 * time.Second, 1},
+		{context.DeadlineExceeded, 48 * time.Hour, time.Minute, 2},
+		{context.DeadlineExceeded, 48 * time.Hour, 8 * time.Minute, 5},
+		{context.DeadlineExceeded, 48 * time.Hour, 15 * time.Minute, 6},
+		{context.DeadlineExceeded, 48 * time.Hour, 15 * time.Minute, 5000},
+	} {
+		if got := publicationDelay(tc.err, tc.waited, tc.failures); got != tc.want {
+			t.Errorf("%v after %v and %d failures: %v, want %v", tc.err, tc.waited, tc.failures, got, tc.want)
+		}
+	}
+}
+
+func TestPublicationHoldEndsWithNewText(t *testing.T) {
+	now := time.Now()
+	p := recordPublisher{}
+	row := sessionprivacy.PublicationCandidate{UID: "a", ID: "s", Since: now, Revision: 1}
+	wait := func(want time.Duration) {
+		t.Helper()
+		p.failed(row, context.DeadlineExceeded, now)
+		if got := p.parked[row.PublicationTarget].until.Sub(now); got != want {
+			t.Fatalf("wait = %v, want %v", got, want)
+		}
+	}
+	page := []sessionprivacy.PublicationCandidate{row}
+	wait(30 * time.Second)
+	if len(p.selectPage(page, now.Add(29*time.Second))) != 0 || len(p.selectPage(page, now.Add(30*time.Second))) != 1 {
+		t.Fatal("first retry was not due at 30 seconds")
+	}
+	// Waiting for a turn after the hold must not lose the count.
+	p.sweep(now.Add(time.Minute))
+	wait(time.Minute)
+	page[0].Revision = 2
+	if len(p.selectPage(page, now)) != 1 {
+		t.Fatal("new text waited for the old revision's hold")
+	}
+	row = page[0]
+	wait(30 * time.Second)
+	p.park(row, now)
+	page[0].Revision = 3
+	if len(p.selectPage(page, now)) != 0 {
+		t.Fatal("new text ended a rollover's park")
+	}
+}
+
+func TestFiftyFailingSessionsDoNotDelayAFreshOne(t *testing.T) {
+	b := openRecordBench(t, true)
+	ctx := t.Context()
+	// Every session looks fresh and has its own owner, so neither the lanes nor the
+	// owner turns tell the failing ones apart.
+	if _, err := b.pool.Exec(ctx, `
+		INSERT INTO queue_tenants(uid) SELECT 'bad-'||i FROM generate_series(1,50) i;
+		INSERT INTO queue_tenants(uid) VALUES ('fresh');
+		INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s)
+			SELECT 'bad-'||i,'s',EXTRACT(EPOCH FROM now())-5,EXTRACT(EPOCH FROM now())-1 FROM generate_series(1,50) i;
+		CREATE FUNCTION fail_bad() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			IF NEW.uid LIKE 'bad-%' THEN RAISE EXCEPTION 'unavailable'; END IF;
+			RETURN NEW;
+		END $$;
+		CREATE TRIGGER fail_bad BEFORE UPDATE OF empty_at ON sessions
+			FOR EACH ROW EXECUTE FUNCTION fail_bad();
+	`); err != nil {
+		t.Fatal(err)
+	}
+	s := sessionRuntime{privacy: b.privacy, store: b.store, gpu: sessionGPU{queue: b.queue}, records: &recordPublisher{publicationSchedule: newPublicationSchedule(prometheus.NewRegistry())}}
+	failures := s.records.failures.WithLabelValues("rejected")
+	for len(s.records.parked) < 50 {
+		if err := s.publish(ctx); err == nil {
+			t.Fatal("a pass learned of no failing session")
+		}
+	}
+	checkSessionFailures(t, failures, 50)
+	if err := s.publish(ctx); err != nil {
+		t.Fatalf("held sessions were tried early: %v", err)
+	}
+	// The worst moment: all fifty come due together. A pass gives each worker one
+	// of them, so a session finishing during that pass waits for one attempt.
+	expireHolds(s.records)
+	if err := s.publish(ctx); err == nil {
+		t.Fatal("no retry ran")
+	}
+	checkSessionFailures(t, failures, 50+publicationWorkers)
+	if _, err := b.pool.Exec(ctx, `INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s)
+		VALUES ('fresh','s',EXTRACT(EPOCH FROM now())-5,EXTRACT(EPOCH FROM now())-1)`); err != nil {
+		t.Fatal(err)
+	}
+	page, _, err := b.privacy.PublicationPage(ctx, time.Now(), s.records.cursor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first := s.records.selectPage(page, time.Now()); len(first) != 1+publicationWorkers || first[0].UID != "fresh" {
+		t.Fatalf("fresh session was not first of %d", len(first))
+	}
+	if err := s.publish(ctx); err == nil || b.count("SELECT count(*) FROM sessions WHERE uid='fresh' AND empty_at IS NOT NULL") != 1 {
+		t.Fatalf("fresh session did not publish in the next pass: %v", err)
+	}
+	// Nothing is dropped: once the cause is gone, every one of them publishes.
+	if _, err := b.pool.Exec(ctx, "DROP TRIGGER fail_bad ON sessions"); err != nil {
+		t.Fatal(err)
+	}
+	for range 50/publicationWorkers + 1 {
+		expireHolds(s.records)
+		if err := s.publish(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := b.count("SELECT count(*) FROM sessions WHERE empty_at IS NULL"); got != 0 || len(s.records.parked) != 0 {
+		t.Fatalf("%d sessions never published, %d still held", got, len(s.records.parked))
+	}
+}

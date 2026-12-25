@@ -39,14 +39,14 @@ jobs:
         timeout-minutes: 10
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 0
+          fetch-depth: 2
           # History without file contents, then the checked-out tree in one batch.
           # The unfiltered fetch was about 2.5 of this job's 2.8 minutes (SCA-9202).
           # A read of an older revision fetches just that file.
           filter: blob:none
 
       - name: Recover checkout after a truncated fetch
-        # A full-history checkout has no recovery inside actions/checkout, so a
+        # A shallow checkout has no recovery inside actions/checkout, so a
         # runner egress outage that outlasts its ~40s built-in retry reds a
         # clean commit unless this step waits it out
         # (FC-checkout-retry-window-shorter-than-outage).
@@ -67,8 +67,7 @@ jobs:
             # holds it once the checkout step has ended.
             rm -f "$(git rev-parse --absolute-git-dir)/index.lock"
             if git -c protocol.version=2 fetch --no-tags --prune \
-                 --no-recurse-submodules --filter=blob:none origin \
-                 '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*' \
+                 --no-recurse-submodules --filter=blob:none --depth=2 origin \
                  "$TARGET_SHA" \
                && git checkout --progress --force "$TARGET_SHA" \
                && git diff --quiet HEAD --; then
@@ -97,6 +96,25 @@ jobs:
           echo "::error::checkout still fails after ${attempt} attempts in $(( SECONDS ))s; see the git error above"
           exit 1
 
+      - name: Resolve live base for the metadata diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          # Keep the three-dot preflight intact. A shallow git merge-base
+          # needs a reachable ancestor, so deepen on stale merge refs.
+          if base=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BASE_REF" --jq .object.sha) &&
+             [[ "$base" =~ ^[a-f0-9]{40}$ ]] &&
+             git merge-base --is-ancestor "$base" HEAD; then
+            git update-ref "refs/remotes/origin/$BASE_REF" "$base"
+          else
+            args=()
+            if [[ $(git rev-parse --is-shallow-repository) == true ]]; then args+=(--unshallow); fi
+            git fetch --no-tags --filter=blob:none "${args[@]}" origin \
+              "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF" "$GITHUB_SHA"
+          fi
+
       - name: Set up Python
         uses: actions/setup-python@v6
         with:
@@ -109,7 +127,6 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           # The event payload's base SHA can be stale after a long-lived PR.
-          # Checkout fetched the live base branch with fetch-depth 0.
           scripts/pr-preflight --metadata-only \
             --base "origin/${{ github.base_ref }}" \
             --repository "${{ github.repository }}" \

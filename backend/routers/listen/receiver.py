@@ -185,6 +185,7 @@ from utils.log_sanitizer import sanitize
 from utils.listen_audio import ChannelConfig, mix_n_channel_buffers, resample_pcm
 from utils.observability.background_transport import observe_client_report as observe_background_transport
 from utils.observability.fallback import record_fallback
+from utils.observability.held_content import record_idle_heartbeat
 from utils.observability.listen_close import note_ws_close
 from utils.observability.listen_loop import FrameTimer
 from utils.observability.transcription import (
@@ -915,7 +916,7 @@ class ListenReceiver(ReplayFilterMixin):
         return getattr(getattr(self.host, 'client_device_context', None), 'platform', None)
 
     def _note_audio_activity(self) -> None:
-        """Renew the recovery fence from the accepted-frame path."""
+        """Renew the recording lease for accepted audio or a negotiated idle heartbeat."""
 
         conversations = getattr(self.host, 'conversations', None)
         note_audio_activity = getattr(conversations, 'note_audio_activity', None)
@@ -2447,7 +2448,12 @@ class ListenReceiver(ReplayFilterMixin):
 
         payload = cast(Dict[str, Any], loaded) if isinstance(loaded, dict) else {}
         kind = payload.get('type')
-        if kind == 'end_checkpoint' and payload.get('version') == 1 and buffer is not None:
+        if kind == 'listen_idle_v1':
+            # Share the audio lease throttle without touching capture clocks or pending claims.
+            if len(payload) == 1 and self.host.state.idle_heartbeat_mode == 'text':
+                self._note_audio_activity()
+                record_idle_heartbeat()
+        elif kind == 'end_checkpoint' and payload.get('version') == 1 and buffer is not None:
             from routers.listen.end_checkpoint import drain
 
             await drain(self, payload, buffer)

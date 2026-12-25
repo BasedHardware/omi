@@ -7,6 +7,7 @@ from unittest.mock import Mock
 
 import pytest
 from google.api_core.exceptions import Forbidden, NotFound, PreconditionFailed, ServiceUnavailable
+from prometheus_client import REGISTRY
 
 from database import audio_purge, legal_holds as holds, raw_live_route_writes as routes
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
@@ -38,8 +39,9 @@ def db(monkeypatch):
     monkeypatch.delenv('BUCKET_CANONICAL_AUDIO', raising=False)
     monkeypatch.setattr(routes, 'get_firestore_client', lambda: client)
     monkeypatch.delenv('BUCKET_AUDIO_DERIVED', raising=False)
-    client.gcs = Mock()
-    monkeypatch.setattr(storage, '_get_storage_client', lambda: client.gcs)
+    gcs = Mock()
+    monkeypatch.setattr(client, 'gcs', gcs, raising=False)
+    monkeypatch.setattr(storage, '_get_storage_client', lambda: gcs)
     monkeypatch.setattr('time.sleep', Mock())
     monkeypatch.setattr(storage, 'private_cloud_sync_bucket', 'private')
     monkeypatch.setattr(storage, 'canonical_regional_bucket', lambda: '')
@@ -210,7 +212,8 @@ def test_outstanding_delete_blocks_until_generation_proof_even_if_worker_resumes
     assert db.rows[GATE]['token'] == 'successor' and db.rows[GATE]['state'] == 'running'
 
 
-def test_cancel_during_unknown_delete_keeps_hold_and_write_out(db):
+def test_cancel_during_unknown_delete_keeps_hold_and_write_out(db, caplog):
+    caplog.set_level('INFO', logger=audio_purge.__name__)
     item = blob()
     item.delete.side_effect = asyncio.CancelledError
     with pytest.raises(asyncio.CancelledError):
@@ -219,7 +222,13 @@ def test_cancel_during_unknown_delete_keeps_hold_and_write_out(db):
     excluded(db)
     Clock.advance(90)
     storage.reconcile_audio_purges()
-    db.gcs.bucket.return_value.blob.return_value.delete.assert_called_once()
+    replay = db.gcs.bucket.return_value.blob.return_value
+    replay.delete.assert_called_once()
+    replay.reload.assert_not_called()
+    assert [record.message for record in caplog.records if record.name == audio_purge.__name__] == [
+        'event=audio_purge_gcs_delete reason=conversation_purge outcome=unknown objects=1 bytes=unknown',
+        'event=audio_purge_gcs_delete reason=recovery outcome=deleted objects=1 bytes=unknown',
+    ]
     assert write(db) == 'admitted'
 
 
@@ -275,12 +284,14 @@ def test_worker_loss_with_outstanding_delete_needs_no_original_process(db):
     assert write(db) == 'admitted'
 
 
-def test_definitive_rejection_releases_failed_gate(db):
+def test_definitive_rejection_releases_failed_gate(db, caplog):
+    caplog.set_level('INFO', logger=audio_purge.__name__)
     item = blob()
     item.delete.side_effect = Forbidden('protected', response=Mock())
     with pytest.raises(Forbidden):
         with storage.audio_purge_gate(UID):
             audio_purge.delete_generation(item)
+    assert 'outcome=rejected objects=1 bytes=unknown' in caplog.text
     assert db.rows[GATE]['state'] == 'failed'
     assert not db.rows[GATE]['remote_inflight']
     assert write(db) == 'admitted'
@@ -322,12 +333,14 @@ def test_missing_version_after_unanswered_delete_counts_as_deleted(db):
     assert write(db) == 'admitted'
 
 
-def test_changed_version_after_unanswered_delete_is_never_deleted(db):
+def test_changed_version_after_unanswered_delete_is_never_deleted(db, caplog):
+    caplog.set_level('INFO', logger=audio_purge.__name__)
     item = blob()
     item.delete.side_effect = [busy(), PreconditionFailed('newer version', response=Mock())]
     with pytest.raises(PreconditionFailed):
         with storage.audio_purge_gate(UID):
             audio_purge.delete_generation(item)
+    assert 'outcome=precondition_failed objects=1 bytes=unknown' in caplog.text
     assert item.delete.call_count == 2
     assert all(call.kwargs['if_generation_match'] == 17 for call in item.delete.call_args_list)
     assert write(db) == 'admitted'
@@ -412,3 +425,47 @@ def test_delegated_cancellation_preserves_only_unresolved_work(db, inflight):
         storage.reconcile_audio_purges()
         db.gcs.bucket.return_value.blob.assert_called_once_with(item.name, generation=17)
     assert db.rows[GATE]['state'] == 'failed' and write(db) == 'admitted'
+
+
+def test_observe_each_attempt_without_attributing_a_lost_response(db, caplog):
+    caplog.set_level('INFO', logger=audio_purge.__name__)
+    item = blob()
+    item.size = 1234
+    item.delete.side_effect = [busy(), NotFound('private path', response=Mock())]
+    following = blob('raw-live/owner/c/next')
+    following.size = 0
+
+    def counts():
+        return [
+            REGISTRY.get_sample_value(
+                'omi_audio_purge_gcs_delete_attempts_total', {'reason': 'conversation_purge', 'outcome': outcome}
+            )
+            or 0
+            for outcome in ('unknown', 'not_found', 'deleted')
+        ]
+
+    before = counts()
+    with storage.audio_purge_gate(UID):
+        audio_purge.delete_generation(item)
+        audio_purge.delete_generation(following)
+    assert counts() == [value + 1 for value in before]
+    assert [record.message for record in caplog.records if record.name == audio_purge.__name__] == [
+        'event=audio_purge_gcs_delete reason=conversation_purge outcome=unknown objects=1 bytes=1234',
+        'event=audio_purge_gcs_delete reason=conversation_purge outcome=not_found objects=1 bytes=1234',
+        'event=audio_purge_gcs_delete reason=conversation_purge outcome=deleted objects=1 bytes=0',
+    ]
+
+
+def test_telemetry_failure_neither_retries_nor_masks_delete(db, monkeypatch):
+    monkeypatch.setattr(audio_purge.GCS_DELETES, 'labels', Mock(side_effect=RuntimeError))
+    monkeypatch.setattr(audio_purge.logger, 'info', Mock(side_effect=RuntimeError))
+    first, second = blob(), blob()
+    refused = Forbidden('protected', response=Mock())
+    second.delete.side_effect = refused
+    with pytest.raises(Forbidden) as failure:
+        with storage.audio_purge_gate(UID):
+            audio_purge.delete_generation(first)
+            audio_purge.delete_generation(second)
+    assert failure.value is refused
+    first.delete.assert_called_once()
+    second.delete.assert_called_once()

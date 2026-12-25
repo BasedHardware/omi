@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -10,18 +11,26 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
+// routeCollector serves the leader's last depth sample. The count reads every outstanding chunk,
+// so it runs once a minute for the fleet and never on a scrape.
 type routeCollector struct {
 	store                          *sessionstore.Store
+	leader                         *leader
+	now                            func() time.Time
 	attempts                       int
 	pending, reserved, age, leases *prometheus.Desc
+
+	mu       sync.Mutex
+	last     []sessionstore.RouteDepth
+	observed time.Time
 }
 
-func registerRoutes(reg *prometheus.Registry, s *sessionGPU) map[session.Route]func() {
+func registerRoutes(reg *prometheus.Registry, s *sessionGPU, l *leader) map[session.Route]func() {
 	s.store.RegisterRouteEvents(reg)
 	desc := func(name, help string) *prometheus.Desc {
 		return prometheus.NewDesc("omi_go_batch_route_"+name, help, []string{"route"}, nil)
 	}
-	c := &routeCollector{store: s.store, attempts: s.attemptCap(),
+	c := &routeCollector{store: s.store, leader: l, now: time.Now, attempts: s.attemptCap(),
 		pending:  desc("pending", "Pending chunks including held work across the fleet."),
 		reserved: desc("reserved", "Reserved chunks across the fleet including expired leases."),
 		age:      desc("oldest_runnable_age_seconds", "Age since intake of the oldest claimable chunk across the fleet, zero if empty."),
@@ -43,6 +52,7 @@ func registerRoutes(reg *prometheus.Registry, s *sessionGPU) map[session.Route]f
 		s.slotSeconds.WithLabelValues(string(route))
 	}
 	reg.MustRegister(c, s.vendorSlots, s.slotSeconds, limited)
+	s.routes = c
 	return count429
 }
 
@@ -53,12 +63,27 @@ func (c *routeCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- c.leases
 }
 
-func (c *routeCollector) Collect(ch chan<- prometheus.Metric) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+func (c *routeCollector) refresh(ctx context.Context) error {
+	if !c.leader.Acquire(ctx) {
+		return nil
+	}
+	pass, cancel := context.WithTimeout(ctx, 14*time.Second)
 	defer cancel()
-	rows, err := c.store.RouteDepths(ctx, c.attempts)
+	rows, err := c.store.RouteDepths(pass, c.attempts)
 	if err != nil {
-		ch <- prometheus.NewInvalidMetric(c.pending, err)
+		return err
+	}
+	c.mu.Lock()
+	c.last, c.observed = rows, c.now()
+	c.mu.Unlock()
+	return nil
+}
+
+func (c *routeCollector) Collect(ch chan<- prometheus.Metric) {
+	c.mu.Lock()
+	rows, observed := c.last, c.observed
+	c.mu.Unlock()
+	if !c.leader.Leading() || observed.IsZero() || c.now().Sub(observed) > ageFresh {
 		return
 	}
 	depth := make(map[session.Route]sessionstore.RouteDepth, len(rows))

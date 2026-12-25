@@ -440,6 +440,10 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         "(2) deleted patch (:88) only applies to merge sources fenced status=='merging' (review_overlay_merge.py:73); without a merge job, expected={} (:44); donors fenced deleted (:80)",
     ),
+    'backend/database/mobile_late_marker.py::mark_pending': _writer(
+        NOT_LIVE,
+        'Updates only recording_sessions/{sid}.mobile_late_upload after an expired lease. No conversation write.',
+    ),
     'backend/database/recording_sessions.py::tombstone_and_delete_empty_conversation': _writer(
         BUMP,
         'Deletes an empty in_progress row (fenced status in_progress/processing :313; transaction.delete :375)',
@@ -463,6 +467,10 @@ INVENTORY: dict[str, Writer] = {
     'backend/database/review_memory_hygiene.py::set_undone': _writer(
         NOT_LIVE,
         '(1) memory_items/review_changes docs (review_memory_hygiene.py:335,361,401,408)',
+    ),
+    'backend/database/server_batch_audio.py::close_missing_window': _writer(
+        BUMP,
+        'Sets the watched closed flag server_batch_audio_closed when finalization stops waiting for the first live window; the producer socket can still hold the row',
     ),
     'backend/database/server_batch_audio.py::close_server_batch_audio': _writer(
         BUMP,
@@ -850,7 +858,7 @@ def candidates(source: str, relative_path: str) -> dict[str, ast.AST]:
 
 def _tree_candidates(tree: ast.Module, source: str, relative_path: str) -> dict[str, ast.AST]:
     lines = source.splitlines()
-    helpers = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
+    helpers: dict[str, ast.AST] = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     found = {}
     for name, unit in _units(tree):
         start = min([unit.lineno, *(decorator.lineno for decorator in unit.decorator_list)])

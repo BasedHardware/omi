@@ -52,6 +52,8 @@ def test_decline_cannot_rearm_extend_or_recreate_a_user():
     for invoice, started in [('in_first', START), ('in_first', START + 1), ('in_second', GRACE.expires_at + 1)]:
         store.stamp('owner', invoice, started, firestore_client=client)
     store.stamp('erased', 'in_other', START, firestore_client=client)
+    [owed] = [client.rows.pop(key) for key in list(client.rows) if key[0] == 'go_paid_releases']
+    assert owed['uid'] == 'owner'  # only the grant that was stored asks for held audio
     assert client.rows == {('users', 'owner'): {'keep': 1, store.FIELD: vars(GRACE)}}
 
 

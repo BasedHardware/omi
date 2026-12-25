@@ -206,7 +206,7 @@ means batch reads no longer follow completed work: the rolling hourly ratio exce
 completed in that hour. First query: compare
 `sum by (caller) (increase(omi_firestore_billed_reads_by_caller_total{caller=~"(database|utils)\\\\.batch.*|database\\\\.record_partial:(commit|read)|database\\\\.record_wal_duplicate:(_read|_file_receipts|_completed_status|read)|routers\\\\.batch_pipeline:read_recovery_job|utils\\\\.conversations\\\\.lifecycle:register|utils\\\\.sync\\\\.cap_hold_reservations:read"}[1h]))`
 with the same expression using `[1h] offset 1d`, then inspect
-`sum(increase(omi_batch_pipeline_completed_audio_seconds_total[1h])) / 3600`.
+`sum(increase(omi_batch_pipeline_completed_audio_seconds_total{job="prod-omi-batch-pipeline-worker"}[1h])) / 3600`. The job selector keeps Go Batch audio (job `prod-omi-workerd`, same metric name) out of the denominator until Go's Firestore reads are in the numerator (SCA-10339).
 Owner: Firestore cost owner, SCA-2173. A firing ticket on introduction is expected;
 keep agent routing (no human page) until the ratio has been below 45,000 once.
 Promotion is a separate reviewed change, not an automatic severity transition.

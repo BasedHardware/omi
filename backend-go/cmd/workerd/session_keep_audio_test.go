@@ -32,6 +32,7 @@ import (
 type keptBucket struct {
 	mu      sync.Mutex
 	objects map[string]string
+	down    bool
 }
 
 func (b *keptBucket) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -39,6 +40,8 @@ func (b *keptBucket) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer b.mu.Unlock()
 	_, name, one := strings.Cut(r.URL.Path, "/o/")
 	switch {
+	case b.down:
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
 	case !one:
 		var items []map[string]string
 		for object := range b.objects {
@@ -55,6 +58,11 @@ func (b *keptBucket) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodDelete:
 		delete(b.objects, name)
 		w.WriteHeader(http.StatusNoContent)
+	case r.Method == http.MethodGet && r.URL.Query().Get("alt") != "media":
+		w.Header().Set("Content-Type", "application/json")
+		if _, err := io.WriteString(w, `{"generation":"7"}`); err != nil {
+			panic(err)
+		}
 	case r.Method == http.MethodGet:
 		if _, err := io.WriteString(w, b.objects[name]); err != nil {
 			panic(err)

@@ -653,7 +653,11 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     // From launch on, before any listen socket opens: Home may never mount on a background launch.
     ListenClientState.instance.onLifecycle(WidgetsBinding.instance.lifecycleState);
     if (!PhysicalQualification.enabled) {
-      _appSessionTelemetry.recordColdStart();
+      _appSessionTelemetry.recordColdStart(
+        firstFrameMs: !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS && AnalyticsManager.trackingEnabled
+            ? AppSessionTelemetry.iosFirstFrameMs()
+            : null,
+      );
       if (_patchesEnabled) {
         WidgetsBinding.instance.addPostFrameCallback((_) async {
           final updates = await _preparedUpdates;
@@ -904,7 +908,11 @@ List<SingleChildWidget> appProviders() => [
             (previous?..setDeviceProvider(value)) ?? OnboardingProvider(),
       ),
       ChangeNotifierProvider(lazy: true, create: (context) => createProductionActionItemsProvider()),
-      ChangeNotifierProvider(create: (context) => SyncProvider()),
+      ChangeNotifierProvider(create: (context) {
+        final sync = SyncProvider();
+        context.read<UsageProvider>().onUpgradeMinutes = sync.uploadLinkedAudioAfterUpgrade;
+        return sync;
+      }),
       ChangeNotifierProvider(lazy: true, create: (context) => TaskIntegrationProvider()),
       ChangeNotifierProvider(lazy: true, create: (context) => IntegrationProvider()),
       ChangeNotifierProvider(create: (context) => VoiceRecorderProvider()..checkPendingRecording()),

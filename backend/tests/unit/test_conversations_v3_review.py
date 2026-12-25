@@ -630,6 +630,8 @@ async def test_sweeper_filters_age_in_query_and_cursors_past_1000(monkeypatch):
 
 @pytest.mark.parametrize('surface', ['mcp_list', 'developer_list', 'mcp_by_id', 'entity_page'])
 def test_projected_product_surfaces_exclude_recordings(monkeypatch, surface):
+    monkeypatch.setattr(conversations_db.conversation_markers, 'deleted_ids', lambda uid, ids, **kwargs: set())
+    monkeypatch.setattr(mcp_conversation_pages, 'deleted_ids', lambda uid, ids, **kwargs: set())
     rows = {
         '/users/u/conversations/'
         + cid: dict(

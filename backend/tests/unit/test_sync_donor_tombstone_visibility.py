@@ -75,7 +75,7 @@ class _ListingQuery:
 
     def count(self) -> SimpleNamespace:
         n = len(self._matching())
-        return SimpleNamespace(get=lambda: [[SimpleNamespace(value=n)]])
+        return SimpleNamespace(get=lambda **kwargs: [[SimpleNamespace(value=n)]])
 
     def stream(self, **_kwargs: Any):
         docs = self._matching()

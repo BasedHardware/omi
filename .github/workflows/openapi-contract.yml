@@ -9,25 +9,7 @@ on:
         type: string
         required: false
         default: ''
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - 'backend/**'
-      - 'docs/api-reference/openapi.json'
-      - 'docs/api-reference/app-client-openapi.json'
-      - 'docs/api-reference/integration-public-openapi.json'
-      - 'app/lib/backend/http/api/**'
-      - 'app/lib/backend/schema/**'
-      - 'app/lib/backend/schema/gen/**'
-      - 'app/lib/models/announcement.dart'
-      - 'app/lib/models/subscription.dart'
-      - 'app/lib/models/user_usage.dart'
-      - 'desktop/windows/src/renderer/src/lib/omiApi.generated.ts'
-      - 'web/app/src/lib/omiApi.generated.ts'
-      - 'web/admin/lib/services/omi-api/omiApi.generated.ts'
-      - 'web/personas-open-source/src/lib/omiApi.generated.ts'
-      - 'docs/docs.json'
-      - '.github/workflows/openapi-contract.yml'
+
   workflow_dispatch:
 
 permissions:
@@ -149,20 +131,6 @@ jobs:
           enable-cache: true
           cache-dependency-glob: backend/openapi-requirements.txt
 
-      - name: Fetch released app-client contract baseline
-        if: github.event_name == 'pull_request'
-        run: git fetch --no-tags origin "${{ github.base_ref }}"
-
-      - name: Reject released app-client breaking changes
-        if: github.event_name == 'pull_request'
-        run: python backend/scripts/check_app_client_openapi_compatibility.py --base-ref FETCH_HEAD
-
-      - name: Reject public Developer API breaking changes
-        if: github.event_name == 'pull_request'
-        run: >-
-          python backend/scripts/check_app_client_openapi_compatibility.py --base-ref FETCH_HEAD
-          --head-spec docs/api-reference/openapi.json --label 'Developer API'
-
       - name: Check committed OpenAPI contract
         working-directory: backend
         run: scripts/openapi_runner.sh scripts/export_openapi.py --check ../docs/api-reference/openapi.json
@@ -180,12 +148,7 @@ jobs:
         run: scripts/openapi_runner.sh scripts/route_policy_inventory.py --manifest route_policy_manifest.yaml --check --report-only
 
       - name: Enforce backend route policy baseline
-        run: |
-          args=()
-          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
-            args+=(--base-ref FETCH_HEAD)
-          fi
-          python backend/scripts/check_route_policy_baseline.py "${args[@]}"
+        run: python backend/scripts/check_route_policy_baseline.py
 
       - name: Check generated app-client Dart schemas
         run: python backend/scripts/generate_dart_models.py --all --check

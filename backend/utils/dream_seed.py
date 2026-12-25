@@ -20,7 +20,7 @@ def byte_ceiling(limits):
     return 8000 if limits.bucket in {'empty', 'light'} else 24000
 
 
-def load(uid, caps):
+def load(uid, caps, *, shadow=None):
     size = sum(dream_history.history_count(uid, collection) for collection in dream_history.COLLECTIONS)
     limits = SessionLimits.for_size(size, token_ceiling=caps.tokens, edit_ceiling=caps.edits)
     profile = users.get_user_profile(uid)
@@ -101,6 +101,8 @@ def load(uid, caps):
             )
     for _, raw in dream_store.own_runs(uid, limit=1):
         source = (review_store.decode_doc(uid, raw) or {}).get('source') or {}
+        if shadow is not None:
+            shadow.prior(raw, source)
         notes = source.get('notes')
         # Older notes may quote voice text the model could then read; a model can carry them forward.
         if source.get('notes_voice_free') and isinstance(notes, str) and len(notes) <= 2000:

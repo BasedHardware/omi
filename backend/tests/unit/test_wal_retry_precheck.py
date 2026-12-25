@@ -65,7 +65,7 @@ def test_live_manifest_and_probe_recheck_state_independently(poll_client, monkey
     monkeypatch.setattr(sync, '_capture_matches_server_conversation', lambda *args: True)
     monkeypatch.setattr(sync, 'claim_conversation_manifest', lambda *args: True)
     monkeypatch.setattr(sync, 'record_product_event', lambda *args, **kwargs: None)
-    monkeypatch.setattr(live_upload, 'cached_record_wait', lambda *args: 'record_jobs_missing')
+    monkeypatch.setattr(live_upload, 'cached_record_wait', lambda *args: 'reservation_pending')
     monkeypatch.setattr(live_upload.record_wal_handoff, 'handoff_enabled', lambda: False)
     has_receipts = False
     monkeypatch.setattr(live_upload.record_wal_handoff.receipts, 'has_receipts', lambda *args: has_receipts)

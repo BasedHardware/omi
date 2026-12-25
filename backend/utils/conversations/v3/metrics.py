@@ -107,6 +107,12 @@ QUARANTINED_PENDING = Counter(
     'omi_conversations_v3_quarantined_pending_total',
     'Stale pending recordings set aside at each sweep, including owners with other runnable work',
 )
+SWEEP_STEPS = Counter(
+    'omi_conversations_v3_sweep_steps_total',
+    'Recovery sweep phases: finished when a phase returned, failed per owner, row or phase that raised, '
+    'stopped when consecutive failed wakes ended a phase early',
+    ['phase', 'outcome'],
+)
 PENDING_AGE = Histogram(
     'omi_conversations_v3_pending_age_seconds', 'Pending recording age', buckets=(60, 300, 600, 1800, 3600, 86400)
 )

@@ -12,6 +12,7 @@ from models.conversation import Conversation
 from utils.conversations.process_conversation import _normal_persist_payload
 from utils.conversations.v3 import end_record, silent_finish
 
+NAMED = {'sync_batch_session_id': 'other'}  # Go names a row it creates after its session.
 PERSIST = db.persist_processing_result_with_lifecycle
 
 
@@ -64,7 +65,8 @@ def test_a_summary_and_a_save_in_any_order_leave_a_player(listed, monkeypatch, s
 
 
 @pytest.mark.parametrize(
-    'other, corrected', [(GO, True), (ON, True), (GO | OFF, False), ({}, False), (None, False), ('merge', False)]
+    'other, corrected',
+    [(GO, False), (NAMED, True), (ON, True), (GO | OFF, False), ({}, False), (None, False), ('merge', False)],
 )
 def test_a_v3_card_is_corrected_only_if_every_recording_allows_it(world, other, corrected):
     row = world.row

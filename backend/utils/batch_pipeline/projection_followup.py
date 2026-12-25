@@ -19,6 +19,7 @@ import socket
 import time
 from typing import TYPE_CHECKING, Any
 
+from cachetools import TTLCache
 from prometheus_client import Counter, Histogram
 
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason, matches_live_privacy_version
@@ -233,6 +234,7 @@ class ProjectionFollowups:
         # head, so offset, backoff and pass bounds stay off (the legacy path).
         self.desync = self.backoff_ceiling > 0 and projection_pagination_enabled()
         self.backoff: dict[str, tuple[float, float]] = {}
+        self.candidate_cooldown = TTLCache(maxsize=MAX_BACKOFF_ROWS, ttl=BACKOFF_BASE_SECONDS, timer=_monotonic)
         self.seeded = not self.desync
         # The current pass's mark (projector clock when it began); see begin_pass.
         self.wrap_at: float | None = None
@@ -384,54 +386,65 @@ class ProjectionFollowups:
             and lever_percent('projection_attempt_hint_reuse') > 0
             else None
         )
-        if projection_followup_page_enabled():
-            # The query is already the durable receipt hint. Do not refetch
-            # each result twice just to choose work. Filter pinned sync policy
-            # before queueing so it cannot delay async recovery/owed rows.
-            # Keep retrying unchanged receipts: a sibling or destination can
-            # unblock them without changing this result's version.
-            self.discovery.states = PROJECTION_FINISH_STATES
-            candidates = []
-            for sid in self.discovered(snapshots=snapshots):
-                job = self.projector.store.ref('jobs', sid).get().to_dict() or {}
-                raw = (job.get('policy_parts') or {}).get('projection')
-                if raw is None:
-                    # Legacy unpinned policy follows the same privacy-aware
-                    # resolution as before. The common pinned path is one read.
-                    raw = self.projector.store.read(sid)[0]['policy_parts']['projection']
-                if ProjectionPolicy.from_dict(raw).async_projection:
-                    candidates.append(sid)
-                    if (
-                        hints is not None
-                        and snapshots is not None
-                        and sid in snapshots
-                        and lever_enabled('projection_attempt_hint_reuse', job.get('owner_id'))
-                    ):
-                        policy = pinned_projection_policy(job)
-                        if policy is not None:
-                            hints[sid] = DiscoveryHint(job, snapshots[sid].to_dict() or {}, policy)
-            return candidates
-        self.discovery.states = None
-        store = self.projector.store
-        # Assignment failures/partial multipart output must not consume the
-        # follow-up slots ahead of rows that have actually persisted.
+        paged = projection_followup_page_enabled()
+        self.discovery.states = PROJECTION_FINISH_STATES if paged else None
+        previous = self.discovery.after
+        page = self.discovered(snapshots=snapshots)
+        # Publish the next cursor only once every row has had its turn.
+        next_after, self.discovery.after = self.discovery.after, previous
         candidates = []
-        for sid in self.discovered(snapshots=snapshots):
-            if not (store.ref('results', sid).get().to_dict() or {}).get('projection'):
+        failed = []
+        for sid in page:
+            if sid in self.candidate_cooldown:
+                OUTCOMES.labels('candidate_cooldown').inc()
                 continue
-            job, _, _ = store.read(sid)
-            policy = ProjectionPolicy.from_dict(job['policy_parts']['projection'])
-            if policy.async_projection:
-                candidates.append(sid)
-                if (
-                    hints is not None
-                    and snapshots is not None
-                    and sid in snapshots
-                    and lever_enabled('projection_attempt_hint_reuse', job.get('owner_id'))
-                ):
-                    # Legacy discovery's read may synthesize policy. Retain only its binding hint.
-                    hints[sid] = DiscoveryHint(job, snapshots[sid].to_dict() or {})
+            try:
+                if self._candidate(sid, paged, snapshots, hints):
+                    candidates.append(sid)
+            except Exception:
+                failed.append(sid)
+
+        # One retry after the healthy rows. Never reuse a snapshot from the failed attempt.
+        for sid in failed:
+            OUTCOMES.labels('candidate_retried').inc()
+            try:
+                if self._candidate(sid, paged, None, None, retry=True):
+                    candidates.append(sid)
+            except Exception:
+                self.candidate_cooldown[sid] = True
+                OUTCOMES.labels('candidate_skipped').inc()
+        if self.discovery.after == previous:
+            self.discovery.after = next_after
         return candidates
+
+    def _candidate(self, sid, paged, snapshots, hints, *, retry=False):
+        store = self.projector.store
+        if retry or not paged:
+            entry = store.ref('results', sid).get().to_dict() or {}
+            if not entry.get('projection') or (retry and entry.get('projection_state') not in PROJECTION_FINISH_STATES):
+                return False
+        if paged:
+            # A pinned job needs only one read. Resolve unpinned policy with the usual privacy checks.
+            job = store.ref('jobs', sid).get().to_dict() or {}
+            raw = (job.get('policy_parts') or {}).get('projection')
+            if raw is None:
+                raw = store.read(sid)[0]['policy_parts']['projection']
+        else:
+            job, _, _ = store.read(sid)
+            raw = job['policy_parts']['projection']
+        if not ProjectionPolicy.from_dict(raw).async_projection:
+            return False
+        if (
+            hints is not None
+            and snapshots is not None
+            and sid in snapshots
+            and lever_enabled('projection_attempt_hint_reuse', job.get('owner_id'))
+        ):
+            # Legacy reads may synthesize policy. Only reuse a raw pinned policy.
+            policy = pinned_projection_policy(job) if paged else None
+            if not paged or policy is not None:
+                hints[sid] = DiscoveryHint(job, snapshots[sid].to_dict() or {}, policy)
+        return True
 
     async def schedule(self, priority=(), *, tail=(), discover=True, recent=False):
         # ``recent``: this is the serving process's periodic pass, the only caller that may make the

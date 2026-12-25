@@ -9067,7 +9067,7 @@ class AppLocalizationsCs extends AppLocalizations {
   String get syncStatusRetrying => 'Zpracování selhalo — opakuji';
 
   @override
-  String get syncStatusFailed => 'Selhalo — klepněte na Opakovat';
+  String get syncStatusFailed => 'Odeslání se nezdařilo';
 
   @override
   String get syncStatusFileUnavailable => 'Soubor není k dispozici';
@@ -9353,6 +9353,29 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get deviceOnboardingStatusTurningOff => 'Vypínám…';
+
+  @override
+  String get deviceRecordingAfterSetup => 'Po nastavení spustíte nahrávání dvojím stisknutím tlačítka Omi.';
+
+  @override
+  String get deviceRecordingAutomatic => 'Vždy';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi nahrává automaticky.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'Stav nahrávání se nepodařilo potvrdit. Zkontrolujte připojení a zkuste to znovu.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Kdy má Omi nahrávat?';
+
+  @override
+  String get deviceRecordingOnDemand => 'Na vyžádání';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Když je telefon připojený, dvojím stisknutím tlačítka na Omi spustíte nebo pozastavíte nahrávání.';
 
   @override
   String get deviceOnboardingDoubleTapTitle => 'Nastavení dvojitého klepnutí';
@@ -14413,7 +14436,7 @@ class AppLocalizationsCs extends AppLocalizations {
   String get syncRejectionTooLarge => 'Příliš velké';
 
   @override
-  String get syncCardUploadsPaused => 'Nahrávání bylo na chvíli pozastaveno — bude automaticky pokračovat';
+  String get syncCardUploadsPaused => 'Nahrávání bylo na chvíli pozastaveno. Bude automaticky pokračovat.';
 
   @override
   String episodeContinues(Object title) {
@@ -15318,7 +15341,7 @@ class AppLocalizationsCs extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'Omi stále nahrává.';
+  String get freeCapBody => 'Bezplatný přepis v cloudu je pozastaven.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15333,10 +15356,10 @@ class AppLocalizationsCs extends AppLocalizations {
   String get freeCapProWaiting => 'Přepíše vaše čekající nahrávky';
 
   @override
-  String get planChoiceRowTitle => 'Omi stále nahrává';
+  String get planChoiceRowTitle => 'Vyberte, jak pokračovat v přepisu';
 
   @override
-  String get planChoiceRowSubtitle => 'Vyberte, jak pokračovat v přepisu';
+  String get planChoiceRowSubtitle => 'Omi Pro nebo na tomto telefonu';
 
   @override
   String get freeCapPhoneSubtitle => 'Zdarma. Zůstane zapnuté, dokud se nepřepnete zpět.';
@@ -16051,7 +16074,7 @@ class AppLocalizationsCs extends AppLocalizations {
   String get homeLockedSubtitle => 'Bezpečně uloženo · odemkněte pro čtení';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Bezpečně uloženy · upgradujte ke zpracování';
+  String get homeLockedSubtitleNoPlans => 'Bezpečně uloženo · zpracování pozastaveno';
 
   @override
   String get homeTakingLonger => 'Trvá to déle než obvykle';
@@ -16429,7 +16452,7 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'Tato nahrávka překračuje váš měsíční limit cloudových minut. Telefon ji zdarma přepíše, když se nabíjí.';
+      'Omi to ponechal na vašem telefonu. Váš telefon ho přepisuje zdarma, když se nabíjí.';
 
   @override
   String get phoneKeptAudioTranscribing => 'Probíhá přepis v tomto telefonu…';
@@ -16442,10 +16465,10 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get phoneKeptAudioUnsupported =>
-      'Tento telefon ji nedokáže přepsat. Použijte minuty na tento měsíc nebo přejděte na vyšší tarif.';
+      'Tento telefon neumí přepisovat na zařízení. Upgradujte na Omi Pro pro přepis v cloudu.';
 
   @override
-  String get processOnPhoneNow => 'Zpracovat hned na telefonu';
+  String get processOnPhoneNow => 'Přepsat na tomto telefonu';
 
   @override
   String get useThisMonthsMinutes => 'Použít minuty na tento měsíc';
@@ -17748,6 +17771,91 @@ class AppLocalizationsCs extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Obnovení nebylo dokončeno';
 
   @override
+  String get freePlanPhoneOnlyDesc => 'Váš bezplatný plán přepisuje na vašem telefonu. Upgradujte pro přepis v cloudu.';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'Každé stisknutí převede jednu nahrávku na přepis, bez shrnutí, a použije minuty z tohoto měsíce.';
+
+  @override
+  String get phoneKeptAudioLinkedSubtitle =>
+      'Tento zvuk patří k uloženým konverzacím, takže jej váš telefon neumí přepsat. Upgradujte na Omi Pro pro přepis v cloudu.';
+
+  @override
+  String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount) {
+    return 'Váš telefon zdarma přepisuje $freeAmount, když se nabíjí. Zbývajících $linkedAmount patří k uloženým konverzacím a vyžaduje Omi Pro.';
+  }
+
+  @override
+  String get continueOnThisPhone => 'Pokračovat na tomto telefonu';
+
+  @override
+  String cloudTranscriptionEndsOn(String date) {
+    return 'Přepis v cloudu končí $date';
+  }
+
+  @override
+  String cloudTranscriptionThrough(String date) {
+    return 'Přepis v cloudu do $date';
+  }
+
+  @override
+  String get cloudWindowPaywallBody =>
+      'S Omi Pro si ponecháte okamžité přepisy v cloudu. Jinak Omi přejde na neomezený bezplatný přepis na zařízení — automaticky přes noc, když se váš telefon nabíjí, nebo na vyžádání kdykoli (spotřebovává baterii).';
+
+  @override
+  String cloudWindowPaywallUnsupportedBody(String date) {
+    return 'Tento telefon neumí přepisovat na zařízení. Upgradujte na Omi Pro, abyste mohli přepisovat i po $date.';
+  }
+
+  @override
+  String get phoneHelpUnsupportedTitle => 'Proč tento telefon neumí přepisovat';
+
+  @override
+  String get phoneHelpAndroid17Body =>
+      'Offline přepis je na Androidu 17 dočasně pozastaven, aby se předešlo pádům. Vaše nahrávky zůstávají v bezpečí ve vašem telefonu — nebo upgradujte na Omi Pro pro okamžitý přepis v cloudu.';
+
+  @override
+  String get phoneHelpProcessorBody =>
+      'Přepis na zařízení vyžaduje podporovaný 64bitový procesor telefonu. Vaše nahrávky zůstávají v bezpečí ve vašem telefonu — nebo upgradujte na Omi Pro pro okamžitý přepis v cloudu.';
+
+  @override
+  String get phoneHelpUnavailableBody =>
+      'Přepis na zařízení zatím není pro tento telefon ani jazyk k dispozici. Vaše nahrávky zůstávají v bezpečí ve vašem telefonu — nebo upgradujte na Omi Pro pro okamžitý přepis v cloudu.';
+
+  @override
+  String get phoneHelpLinkedTitle => 'Proč to váš telefon neumí přepsat';
+
+  @override
+  String get phoneHelpLinkedBody =>
+      'Tento zvuk je doplňková řeč ke konverzacím, které jsou již uloženy v cloudu. Jeho přepsání v telefonu by vytvořilo duplicitní konverzace. Upgradujte na Omi Pro pro automatické sloučení do vašich uložených konverzací.';
+
+  @override
+  String get phoneHelpHowTitle => 'Jak funguje přepis na telefonu';
+
+  @override
+  String get phoneHelpChargingTitle => 'Zdarma přes noc při nabíjení';
+
+  @override
+  String get phoneHelpChargingBody =>
+      'Omi automaticky přepisuje uložené nahrávky, když je telefon připojen k nabíječce (jednou je potřeba Wi-Fi ke stažení řečového modelu).';
+
+  @override
+  String get phoneHelpOnDemandTitle => 'Na vyžádání kdykoli';
+
+  @override
+  String phoneHelpOnDemandBody(String button) {
+    return 'Klepnutím na $button spustíte okamžité zpracování (spotřebovává baterii).';
+  }
+
+  @override
+  String get phoneHelpProTitle => 'Okamžitě s Omi Pro';
+
+  @override
+  String get phoneHelpProBody =>
+      'Upgradujte pro přepisy v cloudu v reálném čase a štítky mluvčích bez čekání na nabíječku.';
+
+  @override
   String get leadAgentTitle => 'Hlavní agent';
 
   @override
@@ -17789,4 +17897,65 @@ class AppLocalizationsCs extends AppLocalizations {
   String leadAgentSentQueued(String name) {
     return 'Odesláno agentovi $name · Ve frontě';
   }
+
+  @override
+  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+
+  @override
+  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+
+  @override
+  String personaSourcesPublicBody(String name) {
+    return '“$name” is public. People who chat with it can learn from anything it uses.';
+  }
+
+  @override
+  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+
+  @override
+  String personaSourcesPublishBody(String name) {
+    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+  }
+
+  @override
+  String get personaSourcesPublicOnly => 'Use Public Data Only';
+
+  @override
+  String get personaSourcesPublicOnlyDetail =>
+      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+
+  @override
+  String get personaSourcesAllow => 'Allow Private Data';
+
+  @override
+  String get personaSourcesAllowDetail =>
+      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+
+  @override
+  String get personaSourcesLater =>
+      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+
+  @override
+  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+
+  @override
+  String get personaSourcesSetting => 'Public Persona';
+
+  @override
+  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+
+  @override
+  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+
+  @override
+  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+
+  @override
+  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
 }

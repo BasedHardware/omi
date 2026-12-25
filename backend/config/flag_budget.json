@@ -1461,6 +1461,11 @@
       "review_by": "2026-12-17",
       "registry": "config/feature-flags.yaml"
     },
+    "RECORD_REFUSED_SPEECH_MEASURE_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2026-12-31",
+      "reason": "SCA-9435 ship-on kill switch for the temporary count of speech in refused late uploads; delete after one full weekday"
+    },
     "RECORD_WAL_HANDOFF_SETTLE_ENABLED": {
       "owner": "quality WAL custody",
       "review_by": "2026-12-15"

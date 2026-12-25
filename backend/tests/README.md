@@ -84,7 +84,7 @@ component coverage.
 `BACKEND_PYTEST_TIMING_SUMMARY=1` is enabled by default and prints the slowest unit tests and files.
 `test.sh` partitions selected files using `scripts/check_module_stub_pollution.py --print-isolate-set`:
 files with import-time or direct `sys.modules` mutations (or outside `tests/`) run in isolated pytest
-processes, while the clean complement runs in bounded chunks (`BACKEND_PYTEST_BATCH_CHUNK`, default and maximum `20`)
+processes, while the clean complement runs in bounded chunks (`BACKEND_PYTEST_BATCH_CHUNK`, default and maximum `60`)
 through the same `BACKEND_PYTEST_WORKERS` pool. Set `BACKEND_PYTEST_PARALLEL_SESSION=0` to fall back to
 one pytest process per file, or `BACKEND_PYTEST_FILE_ISOLATION=0` to try one pytest session with xdist.
 
@@ -117,7 +117,7 @@ credential, emulator or Parakeet model settings at import time (including transi
 `sys.modules` writers, clean-slate `sys.modules` probes, top-level `import main` files, and non-`tests/` files keep
 per-file isolation. Process profilers and the order-sensitive fixtures listed in `PROCESS_ISOLATED_TESTS` also
 run separately. The runner deals the remaining files round-robin across chunks so the heaviest files can run
-concurrently. The clean complement runs in bounded chunks of `BACKEND_PYTEST_BATCH_CHUNK` (default and maximum `20`, no
+concurrently. The clean complement runs in bounded chunks of `BACKEND_PYTEST_BATCH_CHUNK` (default and maximum `60`, no
 xdist `-n`) through the same worker pool so memory stays bounded while amortizing Python/pytest startup across
 chunks. `tests/unit/conftest.py` snapshots and restores function-scope `sys.modules` / `sys.meta_path` / root
 logging mutations per test and guards `google.cloud.firestore_v1` / `google._upb._message` identity across

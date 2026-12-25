@@ -257,11 +257,12 @@ def test_missing_conversation_summary_edit_does_not_write(monkeypatch):
 
 
 @pytest.fixture
-def summary_client():
+def summary_client(monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from routers import conversations as routes
 
+    monkeypatch.setattr(routes, 'deleted_ids', lambda uid, ids: set())
     app = FastAPI()
     app.include_router(routes.router)
     app.dependency_overrides[routes.auth.get_current_user_uid] = lambda: UID

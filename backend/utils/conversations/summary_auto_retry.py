@@ -62,7 +62,7 @@ SUMMARY_AUTO_RETRY_LLM_TOKENS_TOTAL = Counter(
     ['model', 'kind'],
 )
 
-# run_claimed_retry(uid, attention_item_id, operation, background_tasks, *, first_party_only) -> None
+# run_claimed_retry(uid, attention_item_id, operation, background_tasks, *, first_party_only, automatic) -> None
 Runner = Callable[..., None]
 
 
@@ -120,7 +120,7 @@ def _run_one(
     try:
         with meter_tokens() as meter, speaker_budget.path('auto_retry'):
             try:
-                runner(uid, item_id, operation, tasks, first_party_only=True)
+                runner(uid, item_id, operation, tasks, first_party_only=True, automatic=True)
             except Exception as error:  # The runner already finished the claim as failed.
                 logger.warning('event=summary_auto_retry_run outcome=failed exception_type=%s', type(error).__name__)
                 return 'failed', tasks, list(meter)

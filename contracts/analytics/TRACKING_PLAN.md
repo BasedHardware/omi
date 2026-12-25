@@ -20,6 +20,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | signInStarted | Sign In Started | provider | active | onboarding-activation-funnel |
 | signInFailed | Sign In Failed | provider, error_class | active | onboarding-activation-funnel |
 | signInFailureDetail | Sign In Failure Detail | provider, error_code | active | onboarding-activation-funnel |
+| onboardingNotificationRequest | Onboarding Notification Request | stage | active | onboarding-activation-funnel |
 | onboardingPermissionResult | Onboarding Permission Result | permission, granted, permanently_denied, services_disabled | active | onboarding-activation-funnel |
 | devicePairingBlocked | Device Pairing Blocked | reason, android_sdk, ios_version | active | onboarding-activation-funnel |
 | deviceScanEmpty | Device Scan Empty | after_seconds | active | onboarding-activation-funnel |
@@ -225,6 +226,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | captureRecoveryObserved | Capture Recovery Observed | kind, trigger | active | capture-recovery |
 | pendantFramesDropped | Pendant Frames Dropped | count, reason | active | wal-backlog-health |
 | mobileHeldWalBacklog | Mobile Held WAL Backlog | trigger, held_wal_count, oldest_held_age_s, hold_flag_on, hold_state, cohort | active | mobile-held-wal-backlog |
+| walLocalFailuresDaily | WAL Local Failures Daily | unsupported_audio_count, retry_exhausted_count, audio_minutes, oldest_age_days, age_0_7_count, age_8_30_count, age_31_45_count, age_46_60_count, age_over_60_count | active | wal-local-failures |
 | walReconcilePollSummary | WAL Reconcile Poll Summary | backlog_jobs, polled_jobs, transient_jobs, throttled_jobs, missing_confirmation_jobs, locally_deferred_jobs | active | wal-backlog-health |
 | nativeCustodyObserved | Native Custody Observed | outcome | active | native-custody-health |
 | livePreviewEngineSelected | Live Preview Engine | engine, reason, platform, os_major, bundled_installed | active | live-preview |
@@ -247,7 +249,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | planMinutesWarningShown | Plan Minutes Warning Shown | threshold | active | plan-minutes-warning |
 | planMinutesWarningTapped | Plan Minutes Warning Tapped | threshold | active | plan-minutes-warning |
 | planMinutesWarningDismissed | Plan Minutes Warning Dismissed | threshold | active | plan-minutes-warning |
-| mobileDeviceHealthDailyRingRead | Mobile Device Health Daily | disconnects_during_ring_read, disconnects_with_ring_read_state, ring_read_disconnect_rssi_below_minus90, ring_read_disconnect_rssi_minus90_to_minus80, ring_read_disconnect_rssi_minus80_to_minus60, ring_read_disconnect_rssi_at_least_minus60, ring_read_disconnect_rssi_unknown | active | pendant-ring-read-disconnects, device-link-build-health |
+| mobileDeviceHealthDailyRingRead | Mobile Device Health Daily | disconnects_during_ring_read, disconnects_with_ring_read_state, ring_read_disconnect_rssi_below_minus90, ring_read_disconnect_rssi_minus90_to_minus80, ring_read_disconnect_rssi_minus80_to_minus60, ring_read_disconnect_rssi_at_least_minus60, ring_read_disconnect_rssi_unknown | active | pendant-ring-read-disconnects, device-link-build-health, device-link-readiness |
 | walStopDrain | WAL Stop Drain | late_frames_indexed, result | active | wal-stop-drain |
 | orphanAudioRecovery | Orphan Audio Recovery | class_working_count, class_working_bytes, class_unparseable_count, class_unparseable_bytes, class_recoverable_count, class_recoverable_bytes, class_expired_count, class_expired_bytes, class_owner_unknown_count, class_owner_unknown_bytes, age_0_7_count, age_0_7_bytes, age_8_14_count, age_8_14_bytes, age_15_28_count, age_15_28_bytes, age_29_45_count, age_29_45_bytes, age_over_45_count, age_over_45_bytes, age_unknown_count, age_unknown_bytes, adopted, changed, referenced, passCap, dailyCap, pressureCap, result, census_complete, expired_since_census, outside_documents | active | orphan-audio-recovery |
 | orphanAudioReclaim | Orphan Audio Reclaim | deleted_files, deleted_bytes, working, unknown_capture_time, capture_too_young, mtime_too_young, outside_documents, pass_cap, sources_changed, referenced, file_changed, sidecar_type, duration_ms, result, census_complete | active | orphan-audio-reclaim |
@@ -300,6 +302,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | onboardingSecondPaywallShown | Onboarding Second Paywall Shown | none | active | onboarding-trial-paywall-placement |
 | onboardingSecondPaywallAnswered | Onboarding Second Paywall Answered | outcome | active | onboarding-trial-paywall-placement |
 | lockedUplinkParkInterval | Locked Uplink Park Interval | duration_s, unpark_reason, park_kind, bursts, entry_wait_s, native_attempts, held_dispatches | active | locked-uplink-park |
+| onDeviceCapabilityObserved | On Device Capability Observed | capable, monthly_cloud_minutes, engine, blocked_reason, model_state, speech_permission, os_version | active | on-device-capability |
 
 ## App Review Opportunity decisions
 

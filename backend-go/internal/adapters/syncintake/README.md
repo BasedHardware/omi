@@ -107,8 +107,10 @@ Regenerate the synthetic captures from backend/ with
 ## Registered Record uploads
 
 A named POST looks up its existing dispatcher before ordinary session
-enrollment. A conversation memo is advisory and can repeat only the two
-conversation-wide waits when handoff is disabled and no handoff is present.
+enrollment. Only a pending reservation can repeat a conversation wait when
+handoff is disabled and no handoff is present. Missing jobs return a 503
+without caching it. A retry checks the current jobs even when a previous
+server cached a missing job for another file in the same conversation.
 Coverage memos bind every job field, filename and byte. A hit never renews
 its TTL. Record waits pace just one upload through the response body. A
 Retry-After header would pause unrelated uploads on shipped clients.

@@ -38,7 +38,6 @@ import openai
 from prometheus_client import Counter
 from pydantic import BaseModel, ValidationError
 from models.structured import Structured
-from utils.other.request_deadline import call_from_segments_enrichment
 from utils.conversations.processing_steps import blocking_step, run_inline
 from utils.summary_quality import clean_structured, capture_availability
 
@@ -331,7 +330,7 @@ def _notes_steps(uid: str, conversation: Any, prefix: Any, generate, hashes: dic
             return (yield from generate(prefix, uid=uid, open_loop_out=open_loop_out, **kwargs))
     inputs = _notes_inputs(uid, prefix, kwargs)
     digest = fingerprint('notes', inputs)
-    row = call_from_segments_enrichment(_stored, uid, conversation) if getattr(conversation, 'id', None) else {}
+    row = _stored(uid, conversation) if getattr(conversation, 'id', None) else {}
     saved = None
     repair_inputs = deepcopy(inputs)
     scaled_repair = repair_inputs.get('scaled_detail')

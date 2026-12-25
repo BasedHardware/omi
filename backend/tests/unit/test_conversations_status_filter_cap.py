@@ -432,3 +432,73 @@ def test_negotiated_wire_preserves_missing_older_transcript(
     assert ('transcript_segments' not in wire) is expect_omitted
     assert 'omit_unloaded_transcript' not in wire
     assert 'home_list_transcript_evidence' not in wire
+
+
+_WIN_SWEEP = "limit=200&offset=0"
+_WIN_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.1 omi-windows/1.0.0 Electron/33.2.0"
+
+
+@pytest.mark.parametrize("version", ["1.0.0", "1.0.1", "1.0.33", "1.0.35"])
+@pytest.mark.parametrize("query", [_WIN_SWEEP, "offset=0&limit=200"])
+def test_windows_cleanup_cannot_receive_cloud_delete_candidates(client, db, version, query):
+    from utils.home_feed.windows_retention import OMI_WINDOWS_RETENTION_GUARD_TOTAL
+
+    before = OMI_WINDOWS_RETENTION_GUARD_TOTAL._value.get()
+    headers = {"User-Agent": _WIN_UA.replace("1.0.0 ", version + " "), "X-App-Platform": "windows"}
+    if version == "1.0.0":
+        headers.pop("X-App-Platform")
+    response = client.get("/v1/conversations?" + query, headers=headers)
+    assert response.status_code == 200
+    assert response.json() == []
+    assert response.headers["X-Omi-List-Truncated"] == "true"
+    assert db.last_statuses is None
+    assert OMI_WINDOWS_RETENTION_GUARD_TOTAL._value.get() == before + 1
+
+
+@pytest.mark.parametrize(
+    "query,agent,platform",
+    [
+        (_WIN_SWEEP + "&statuses=completed,processing", _WIN_UA, "windows"),
+        (_WIN_SWEEP + "&statuses=", _WIN_UA, "windows"),
+        (_WIN_SWEEP + "&other=1", _WIN_UA, "windows"),
+        (_WIN_SWEEP + "&offset=0", _WIN_UA, "windows"),
+        ("limit=200", _WIN_UA, "windows"),
+        ("limit=200&offset=1", _WIN_UA, "windows"),
+        ("limit=100&offset=0", _WIN_UA, "windows"),
+        ("limit=50&offset=0", _WIN_UA, "windows"),
+        (_WIN_SWEEP, _WIN_UA.replace("1.0.0 ", "1.0.100 "), "windows"),
+        (_WIN_SWEEP, _WIN_UA.replace("1.0.0 ", "1.0.37 "), "windows"),
+        (_WIN_SWEEP, _WIN_UA.replace("Windows NT", "Linux"), "windows"),
+        (_WIN_SWEEP, _WIN_UA.replace("Electron/33.2.0", "Electron/"), "windows"),
+        (_WIN_SWEEP, _WIN_UA.replace("1.0.0 ", "1.0.0-dev "), "windows"),
+        (_WIN_SWEEP, _WIN_UA.replace("omi-windows", "other-omi-windows"), "windows"),
+        (_WIN_SWEEP, _WIN_UA.split(" Electron")[0], "windows"),
+        (_WIN_SWEEP, "Electron/33.2.0", "windows"),
+        (_WIN_SWEEP, _WIN_UA, "macos"),
+        (_WIN_SWEEP, "Omi/0.12.592", "macos"),
+        (_WIN_SWEEP, "Dart/3.11", "ios"),
+        (_WIN_SWEEP, "Dart/3.11", "android"),
+        (_WIN_SWEEP, "curl/8.7", None),
+    ],
+)
+def test_other_conversation_readers_still_reach_storage(client, db, query, agent, platform):
+    headers = {"User-Agent": agent}
+    if platform:
+        headers["X-App-Platform"] = platform
+    response = client.get("/v1/conversations?" + query, headers=headers)
+    assert response.status_code == 200
+    assert db.last_statuses is not None
+    assert "X-Omi-List-Truncated" not in response.headers
+
+
+@pytest.mark.parametrize("code", [401, 429])
+def test_windows_cleanup_still_requires_admission(client, db, code):
+    def deny():
+        raise HTTPException(status_code=code)
+
+    client.app.dependency_overrides[conv.auth.get_current_user_uid] = deny
+    response = client.get(
+        "/v1/conversations?" + _WIN_SWEEP, headers={"User-Agent": _WIN_UA, "X-App-Platform": "windows"}
+    )
+    assert response.status_code == code
+    assert db.last_statuses is None

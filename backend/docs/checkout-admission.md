@@ -64,3 +64,49 @@ for entitlement healing.
 
 Regression contract: `backend/tests/unit/test_checkout_first_subscription.py`.
 Read-only drift reporting: [billing reconciliation](runbooks/billing-reconciliation.md).
+
+## Checkout before webhook delivery
+
+The data-plane document `ops_kill_switches/stripe_checkout_guard` is read
+once at each new subscription checkout. Absent, unreadable or disabled rules
+select the existing checkout behavior. There is no checkout rule cache.
+Set `disabled: true` to stop new guarded admissions, including QA. Requests
+already in progress may finish. No customer links or subscriptions are
+reverted.
+
+The rollout requires release-owner approval at each step. With `enabled: true`,
+`disabled: false`, and integer `percent: 0`, only the UID digests in the
+`qa_uid_sha256s` array qualify. The next steps are a stable `percent: 10`
+cohort and `percent: 100`. Do not put raw IDs or links in telemetry.
+
+Existing clients send no presentation ID. A POST following a published
+receipt counts as a new presentation, including a transport retry after a
+lost HTTP response. It closes the previous open subscription checkout for
+that account before issuing a fresh URL with current attribution. Requests
+reading the same predecessor use one Stripe key. If a receipt was written
+after the handler began, use that attempt too. The latter check relies on
+wall-clock synchronisation between the handler and Firestore. A provider timeout after
+Stripe created a session but before the server published it can recover that
+same attempt. An expiry race requires a fresh lookup. Completed subscriptions
+block another checkout. If closure remains unconfirmed, checkout continues
+and the risk counter increases. Two forms could then both complete.
+
+Compare the same UTC intervals a week apart. Use full request counts and HTTP
+latency for the endpoint before these metrics existed. Do not substitute a
+zero baseline for absent data. Compare completed purchases with the billing
+ledger for the same cohort and observation age. Stop expansion on a refusal
+increase above 0.5 percentage points or a p95 increase above one second.
+
+* `omi_subscription_checkout_total` counts handler outcomes. Count `created`
+  and `recovered` separately. Divide `guard_400`, `guard_409` and `refused`
+  combined by total attempts for the refusal rate. The `admission` lane
+  includes validation and reactivation before cohort selection.
+* `histogram_quantile(0.95, sum by (le, lane) (rate(omi_subscription_checkout_seconds_bucket[30m])))`
+  measures handler seconds, including pre-checks. Use the same series with
+  `offset 7d` once a full week exists. Transport and middleware are excluded.
+* `omi_checkout_expiry_unconfirmed_total` counts links whose closure could
+  not be verified, including previously issued links that cannot be read.
+* `omi_checkout_completion_total` separates positive `paid` from `no_charge`
+  webhooks. Use `receipt="ledger"` for deduplicated events. With the event
+  ledger off, `receipt="delivery"` includes retries and cannot prove unique
+  purchases. These counts exclude renewals and creator-app payments.

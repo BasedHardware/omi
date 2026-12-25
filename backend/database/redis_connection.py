@@ -13,8 +13,6 @@ from typing import Any, cast
 import redis
 import redis.asyncio
 
-from config.backend_sync_workers import worker_budget
-
 _MAXCLIENTS_REFUSAL = 'max number of clients reached'
 _PRIMARY_CONNECTIONS = 32
 _AUXILIARY_CONNECTIONS = 4
@@ -40,8 +38,8 @@ def _pool_limits(socket_timeout: float | None) -> tuple[int, float]:
     # redis-py 5.0.8 annotates pool timeouts as integers. Both checkout
     # implementations pass them to wait functions that accept fractions.
     if socket_timeout is None:
-        return worker_budget(_PRIMARY_CONNECTIONS), 0.1
-    return worker_budget(_AUXILIARY_CONNECTIONS), min(socket_timeout / 5, 0.1)
+        return _PRIMARY_CONNECTIONS, 0.1
+    return _AUXILIARY_CONNECTIONS, min(socket_timeout / 5, 0.1)
 
 
 def _connect_retry_delays(socket_timeout: float | None) -> tuple[float, ...]:

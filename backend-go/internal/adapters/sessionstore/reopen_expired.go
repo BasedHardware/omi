@@ -31,8 +31,9 @@ const replaceCopySQL = `SELECT COALESCE(` + expiredHold + ` AND to_timestamp(c.o
 
 // Replaced records an expired chunk's new copy before its upload is admitted. The
 // row then names the audio in the bucket even if that admission fails, so a
-// deletion or a lost privacy notice still finds it. It runs even if the phone has
-// hung up, because the bucket has already changed.
+// deletion or a lost privacy notice still finds it. A release may have reopened the
+// chunk meanwhile: it too must read the new copy, because the old one is gone. It
+// runs even if the phone has hung up, because the bucket has already changed.
 func (s *Store) Replaced(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, old, now session.ObjectRef) error {
 	if err := a.Err(); err != nil {
 		return err
@@ -40,13 +41,9 @@ func (s *Store) Replaced(ctx context.Context, a queue.Admitting, key session.Ide
 	ctx, cancel := pg.Cleanup(ctx, 5*time.Second)
 	defer cancel()
 	_, err := s.pool.Exec(ctx, `UPDATE session_chunks c SET object_uri=$4,object_generation=$5
-		WHERE c.uid=$1 AND c.chunk_key=$2 AND c.object_generation=$3 AND `+expiredHold, a.Tenant(), key, old.Generation, now.URI, now.Generation)
+		WHERE c.uid=$1 AND c.chunk_key=$2 AND c.object_generation=$3`, a.Tenant(), key, old.Generation, now.URI, now.Generation)
 	return err
 }
-
-// bindingKeys tie a chunk to its recording. A second attempt keeps them: a saved
-// match is what stops a deleted recording from coming back.
-const bindingKeys = "ARRAY['conversation_id','untrusted_capture','client_device_id','device_target','device_unsaved_since']"
 
 // reopenExpiredSQL starts an expired chunk again as its new upload describes it:
 // that upload's audio, route and metadata, and no trace of the earlier hold.

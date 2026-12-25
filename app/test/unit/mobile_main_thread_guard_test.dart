@@ -15,13 +15,11 @@ String _block(String source, Pattern signature) {
 }
 
 void main() {
-  test('disk_space_2 imports cannot spread beyond existing callers', () {
+  test('free space is read only through the cached helper', () {
     const allowed = {
+      'lib/utils/free_disk_space.dart',
+      // Read once, when the user taps to download a model.
       'lib/pages/settings/transcription_settings_page.dart',
-      'lib/utils/audio_player_utils.dart',
-      'lib/services/capture/capture_composition.dart',
-      'lib/services/wals/ring_custody_export.dart',
-      'lib/services/wals/local_wal_sync.dart',
     };
     final imports = RegExp(r'''\bimport\s+['"]package:disk_space_2/''');
     final added = Directory('lib')
@@ -32,8 +30,8 @@ void main() {
     expect(added, isEmpty);
     final policy = File('lib/services/wals/wal_policy.dart').readAsStringSync();
     final probe = _block(policy, 'extension _FreeDiskBytes');
-    expect(probe, contains('freeDiskBytesForPath('));
-    expect(probe, isNot(contains('DiskSpace.')));
+    expect(probe, contains('FreeDiskSpace.instance.bytes('));
+    expect(probe, isNot(contains(RegExp(r'(?<!Free)DiskSpace\.'))));
   });
 
   test('BLE notifications and battery samples keep persistence on batteryHistoryQueue', () {

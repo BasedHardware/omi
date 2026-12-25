@@ -9090,7 +9090,7 @@ class AppLocalizationsMs extends AppLocalizations {
   String get syncStatusRetrying => 'Gagal diproses — mencuba semula';
 
   @override
-  String get syncStatusFailed => 'Gagal — ketik Cuba Lagi';
+  String get syncStatusFailed => 'Muat naik gagal';
 
   @override
   String get syncStatusFileUnavailable => 'Fail tidak tersedia';
@@ -9371,6 +9371,28 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get deviceOnboardingStatusTurningOff => 'Sedang dimatikan…';
+
+  @override
+  String get deviceRecordingAfterSetup => 'Selepas persediaan, tekan butang Omi dua kali untuk mula merakam.';
+
+  @override
+  String get deviceRecordingAutomatic => 'Sentiasa aktif';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi merakam secara automatik.';
+
+  @override
+  String get deviceRecordingChoiceFailed => 'Status rakaman tidak dapat disahkan. Semak sambungan dan cuba lagi.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Bila Omi patut merakam?';
+
+  @override
+  String get deviceRecordingOnDemand => 'Apabila perlu';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Apabila telefon disambungkan, tekan butang Omi dua kali untuk memulakan atau menjeda rakaman.';
 
   @override
   String get deviceOnboardingDoubleTapTitle => 'Sesuaikan Ketuk Dua Kali';
@@ -14447,7 +14469,7 @@ class AppLocalizationsMs extends AppLocalizations {
   String get syncRejectionTooLarge => 'Terlalu besar';
 
   @override
-  String get syncCardUploadsPaused => 'Muat naik dijeda seketika — ia akan disambung semula secara automatik';
+  String get syncCardUploadsPaused => 'Muat naik dijeda seketika. Ia akan disambung semula secara automatik.';
 
   @override
   String episodeContinues(Object title) {
@@ -15355,7 +15377,7 @@ class AppLocalizationsMs extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'Omi masih merakam.';
+  String get freeCapBody => 'Transkripsi awan percuma anda dijeda.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15370,10 +15392,10 @@ class AppLocalizationsMs extends AppLocalizations {
   String get freeCapProWaiting => 'Mentranskripsi rakaman anda yang menunggu';
 
   @override
-  String get planChoiceRowTitle => 'Omi masih merakam';
+  String get planChoiceRowTitle => 'Pilih cara untuk terus mentranskripsi';
 
   @override
-  String get planChoiceRowSubtitle => 'Pilih cara untuk terus mentranskripsi';
+  String get planChoiceRowSubtitle => 'Omi Pro atau pada telefon ini';
 
   @override
   String get freeCapPhoneSubtitle => 'Percuma. Kekal aktif sehingga anda bertukar semula.';
@@ -16093,7 +16115,7 @@ class AppLocalizationsMs extends AppLocalizations {
   String get homeLockedSubtitle => 'Disimpan dengan selamat · buka kunci untuk baca';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Disimpan dengan selamat · naik taraf untuk diproses';
+  String get homeLockedSubtitleNoPlans => 'Disimpan dengan selamat · pemprosesan dijeda';
 
   @override
   String get homeTakingLonger => 'Mengambil masa lebih lama daripada biasa';
@@ -16472,7 +16494,7 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'Melebihi minit awan bulan ini. Telefon anda akan mentranskripsikannya secara percuma semasa dicas.';
+      'Omi menyimpan ini pada telefon anda. Telefon anda mentranskripnya secara percuma semasa mengecas.';
 
   @override
   String get phoneKeptAudioTranscribing => 'Sedang mentranskripsikan pada telefon ini…';
@@ -16485,10 +16507,10 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get phoneKeptAudioUnsupported =>
-      'Telefon ini tidak dapat mentranskripsikannya. Gunakan minit bulan ini atau naik taraf.';
+      'Telefon ini tidak boleh mentranskrip pada peranti. Naik taraf ke Omi Pro untuk transkripsi awan.';
 
   @override
-  String get processOnPhoneNow => 'Transkripsikan pada Telefon Sekarang';
+  String get processOnPhoneNow => 'Transkrip pada Telefon Ini';
 
   @override
   String get useThisMonthsMinutes => 'Gunakan Minit Bulan Ini';
@@ -17799,6 +17821,92 @@ class AppLocalizationsMs extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Pemulihan tidak selesai';
 
   @override
+  String get freePlanPhoneOnlyDesc =>
+      'Pelan percuma anda membuat transkripsi pada telefon anda. Naik taraf untuk mentranskrip dalam awan.';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'Setiap tekanan menukar satu rakaman kepada transkrip, tanpa ringkasan, menggunakan minit bulan ini.';
+
+  @override
+  String get phoneKeptAudioLinkedSubtitle =>
+      'Audio ini tergolong dalam perbualan yang disimpan, jadi telefon anda tidak boleh mentranskripnya. Naik taraf ke Omi Pro untuk transkripsi awan.';
+
+  @override
+  String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount) {
+    return 'Telefon anda mentranskrip $freeAmount secara percuma semasa mengecas. $linkedAmount yang lain tergolong dalam perbualan yang disimpan dan memerlukan Omi Pro.';
+  }
+
+  @override
+  String get continueOnThisPhone => 'Teruskan pada Telefon Ini';
+
+  @override
+  String cloudTranscriptionEndsOn(String date) {
+    return 'Transkripsi awan tamat pada $date';
+  }
+
+  @override
+  String cloudTranscriptionThrough(String date) {
+    return 'Transkripsi awan sehingga $date';
+  }
+
+  @override
+  String get cloudWindowPaywallBody =>
+      'Kekalkan transkrip awan segera dengan Omi Pro. Jika tidak, Omi beralih kepada transkripsi pada peranti yang percuma tanpa had — secara automatik semalaman semasa telefon anda mengecas, atau atas permintaan pada bila-bila masa (menggunakan bateri).';
+
+  @override
+  String cloudWindowPaywallUnsupportedBody(String date) {
+    return 'Telefon ini tidak boleh mentranskrip pada peranti. Naik taraf ke Omi Pro untuk terus mentranskrip selepas $date.';
+  }
+
+  @override
+  String get phoneHelpUnsupportedTitle => 'Mengapa telefon ini tidak boleh mentranskrip';
+
+  @override
+  String get phoneHelpAndroid17Body =>
+      'Transkripsi luar talian digantung sementara pada Android 17 untuk mengelakkan ranap. Rakaman anda kekal selamat pada telefon anda — atau naik taraf ke Omi Pro untuk transkripsi awan segera.';
+
+  @override
+  String get phoneHelpProcessorBody =>
+      'Transkripsi pada peranti memerlukan pemproses telefon 64-bit yang disokong. Rakaman anda kekal selamat pada telefon anda — atau naik taraf ke Omi Pro untuk transkripsi awan segera.';
+
+  @override
+  String get phoneHelpUnavailableBody =>
+      'Transkripsi pada peranti belum tersedia untuk telefon atau bahasa ini. Rakaman anda kekal selamat pada telefon anda — atau naik taraf ke Omi Pro untuk transkripsi awan segera.';
+
+  @override
+  String get phoneHelpLinkedTitle => 'Mengapa telefon anda tidak boleh mentranskrip audio ini';
+
+  @override
+  String get phoneHelpLinkedBody =>
+      'Audio ini adalah pertuturan tambahan bagi perbualan yang telah disimpan dalam awan. Mentranskripnya pada telefon anda akan menghasilkan perbualan pendua. Naik taraf ke Omi Pro untuk menggabungkannya secara automatik ke dalam perbualan tersimpan anda.';
+
+  @override
+  String get phoneHelpHowTitle => 'Cara transkripsi pada telefon berfungsi';
+
+  @override
+  String get phoneHelpChargingTitle => 'Percuma semalaman semasa mengecas';
+
+  @override
+  String get phoneHelpChargingBody =>
+      'Omi mentranskrip rakaman yang disimpan secara automatik semasa telefon disambungkan (memerlukan Wi-Fi sekali untuk memuat turun model pertuturan).';
+
+  @override
+  String get phoneHelpOnDemandTitle => 'Atas permintaan pada bila-bila masa';
+
+  @override
+  String phoneHelpOnDemandBody(String button) {
+    return 'Ketuk $button untuk memproses serta-merta (menggunakan bateri).';
+  }
+
+  @override
+  String get phoneHelpProTitle => 'Segera dengan Omi Pro';
+
+  @override
+  String get phoneHelpProBody =>
+      'Naik taraf untuk transkrip awan masa nyata dan label pembicara tanpa perlu menunggu pengecasan.';
+
+  @override
   String get leadAgentTitle => 'Ejen Utama';
 
   @override
@@ -17840,4 +17948,65 @@ class AppLocalizationsMs extends AppLocalizations {
   String leadAgentSentQueued(String name) {
     return 'Dihantar kepada $name · Dalam baris gilir';
   }
+
+  @override
+  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+
+  @override
+  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+
+  @override
+  String personaSourcesPublicBody(String name) {
+    return '“$name” is public. People who chat with it can learn from anything it uses.';
+  }
+
+  @override
+  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+
+  @override
+  String personaSourcesPublishBody(String name) {
+    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+  }
+
+  @override
+  String get personaSourcesPublicOnly => 'Use Public Data Only';
+
+  @override
+  String get personaSourcesPublicOnlyDetail =>
+      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+
+  @override
+  String get personaSourcesAllow => 'Allow Private Data';
+
+  @override
+  String get personaSourcesAllowDetail =>
+      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+
+  @override
+  String get personaSourcesLater =>
+      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+
+  @override
+  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+
+  @override
+  String get personaSourcesSetting => 'Public Persona';
+
+  @override
+  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+
+  @override
+  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+
+  @override
+  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+
+  @override
+  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
 }

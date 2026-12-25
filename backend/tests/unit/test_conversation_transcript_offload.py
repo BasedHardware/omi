@@ -493,6 +493,7 @@ class _ReadSurface:
 
 @pytest.mark.parametrize('surface', ['detail', 'list', 'mcp', 'export', 'search', 'notifications'])
 def test_reader_surfaces_resolve_pointers(lake_world, monkeypatch, surface):
+    monkeypatch.setattr(db.conversation_markers, 'deleted_ids', lambda uid, ids, **kwargs: set())
 
     doc = pointer_doc(lake_world)
     doc.update(

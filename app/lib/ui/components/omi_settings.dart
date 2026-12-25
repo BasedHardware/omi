@@ -198,6 +198,8 @@ class OmiSettingsRow extends StatelessWidget {
       trailingWidget = trailing;
     }
 
+    final showValue = value != null && trailingWidget == null;
+    final stackValue = showValue && MediaQuery.textScalerOf(context).scale(1) >= 1.6;
     final row = ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 48),
       child: Padding(
@@ -230,10 +232,14 @@ class OmiSettingsRow extends StatelessWidget {
                         const SizedBox(height: 2),
                         Text(subtitle!, style: OmiType.footnote.copyWith(color: OmiColors.textTertiary)),
                       ],
+                      if (stackValue) ...[
+                        const SizedBox(height: OmiSpacing.xxs),
+                        Text(value!, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
+                      ],
                     ],
                   ),
                 ),
-                if (value != null && trailingWidget == null) ...[
+                if (showValue && !stackValue) ...[
                   const SizedBox(width: OmiSpacing.xs),
                   ConstrainedBox(
                     constraints: BoxConstraints(maxWidth: constraints.maxWidth * 0.6),

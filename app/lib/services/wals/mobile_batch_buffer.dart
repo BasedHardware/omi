@@ -232,6 +232,10 @@ class MobileBatchBuffer {
   int _rescanGeneration = 0;
   DateTime? _lastRescanCompletedAt;
   DateTime? _lastRefusalRefreshAt;
+  static const _maxRefusalBackoff = Duration(minutes: 30);
+  // The usage the last refusal scan was started for, and how long the same usage waits before the next.
+  (({int files, int bytes}), int, int)? _refusedCounts;
+  Duration _refusalBackoff = Duration.zero;
   Future<void>? _activeRescan;
   Future<void>? _queuedRescan;
   DateTime? _queuedRescanTimestamp;
@@ -311,6 +315,11 @@ class MobileBatchBuffer {
   /// scan/refresh may come from counts external deletions have since shrunk:
   /// start one worker re-scan (at most once per interval), never an inline one.
   /// This frame is refused; later frames see the corrected counts.
+  ///
+  /// With the index's usage a scan can only lower the unpublished counts. It starts none while that usage
+  /// alone fills the budget (an upload or deletion shows there within [_pendingPublishedTtl]) or while every
+  /// unpublished file is this buffer's own, and waits twice as long after each scan that found the same counts. A locked phone at budget read tens of
+  /// thousands of directory entries every two minutes all night for an answer that could not change.
   void _refreshIfRefused(bool Function() refused) {
     if (!_scanned || _pendingRescans > 0) return;
     // Cheap (cached usage) and false for an admitted frame, which so reads no clock.
@@ -318,6 +327,20 @@ class MobileBatchBuffer {
     final timestamp = _now();
     final elapsed = _lastRefusalRefreshAt == null ? null : timestamp.difference(_lastRefusalRefreshAt!);
     if (elapsed != null && !elapsed.isNegative && elapsed < rescanMinInterval) return;
+    final indexed = pendingPublishedUsage == null ? null : _pendingPublished;
+    if (indexed != null) {
+      // Nobody else deletes the file being written or the sealed ones still being published.
+      final own = _pendingSeals.length + (_wal == null ? 0 : 1);
+      if (_files <= own || indexed.files >= _fileLimit || indexed.bytes >= maxBytes) return;
+      final counts = (indexed, _files, _bytes);
+      if (counts != _refusedCounts) {
+        _refusedCounts = counts;
+        _refusalBackoff = rescanMinInterval;
+      } else if (elapsed != null && !elapsed.isNegative && elapsed < _refusalBackoff) {
+        return;
+      }
+      _refusalBackoff = _refusalBackoff * 2 > _maxRefusalBackoff ? _maxRefusalBackoff : _refusalBackoff * 2;
+    }
     _lastRefusalRefreshAt = timestamp;
     _pendingPublishedAt = null;
     unawaited(_runCoalescedRescan(timestamp).catchError((Object _) {

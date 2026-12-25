@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from config import audio_archive, dream_agent, live_demand, messaging, speaker_grouping, sync_lineage
+from config import audio_archive, dream_agent, live_demand, messaging, sync_lineage
 from scripts.rollout_cohort_migration import KEYS
 from utils import rollout_cohorts as runtime
 
@@ -49,10 +49,6 @@ def test_chart_deploy_never_flips_any_listed_gate(monkeypatch, stage, component,
         assert sync_lineage.sync_lineage_resolve_uid_allowed(uid) == (
             not members(env, 'SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST')
             or uid in members(env, 'SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST')
-        )
-        assert speaker_grouping.configuration(uid).detailed == (
-            env.get('SPEAKER_GROUPING_SHADOW', 'off') in ('owner', 'cohort')
-            and uid in members(env, 'SPEAKER_GROUPING_SHADOW_UID_ALLOWLIST')
         )
         assert audio_archive.admitted(uid, 'COALESCE')
 

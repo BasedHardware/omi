@@ -157,6 +157,11 @@ def observe_session_audio_overdue(collection, now) -> None:
     SESSION_AUDIO_PURGE_PASSES.labels(result).inc()
 
 
+def observe_session_audio_scan_failure() -> None:
+    """Count a due-job scan that failed before the overdue check could run."""
+    SESSION_AUDIO_PURGE_PASSES.labels('error').inc()
+
+
 def observe_post_window_pending(collection, schedule_field: str, phase: str) -> None:
     try:
         result = collection.order_by(schedule_field).count().get(timeout=5, retry=None)

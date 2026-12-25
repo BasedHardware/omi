@@ -3,6 +3,12 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/services/onboarding_sync_runtime.dart';
+import 'package:omi/services/services.dart';
+import 'package:omi/services/devices/connectors/omi_connection.dart';
+import 'package:omi/services/capture/capture_controller.dart' show PendantControlRecovery;
+import 'package:omi/services/capture/pendant_recording_choice.dart';
+import 'package:omi/utils/device.dart';
+import 'package:omi/pages/onboarding/interactive_device_onboarding/steps/recording_choice_step.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/providers/capture_provider.dart';
@@ -45,6 +51,8 @@ class _InteractiveDeviceOnboardingWrapperState extends State<InteractiveDeviceOn
   void initState() {
     super.initState();
     _onboardingProvider = DeviceOnboardingProvider();
+    PendantRecordingChoice.access.listenable.addListener(_onChoiceAccessChanged);
+    PendantRecordingChoice.access.refreshIfDue();
 
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
@@ -76,6 +84,7 @@ class _InteractiveDeviceOnboardingWrapperState extends State<InteractiveDeviceOn
     }
     _captureProvider?.restoreBatchModeAfterOnboarding();
     _captureProvider?.deviceOnboardingProvider = null;
+    PendantRecordingChoice.access.listenable.removeListener(_onChoiceAccessChanged);
     _onboardingProvider.dispose();
     super.dispose();
   }
@@ -91,6 +100,92 @@ class _InteractiveDeviceOnboardingWrapperState extends State<InteractiveDeviceOn
       _onboardingProvider.advanceStep();
     } else {
       _completeOnboarding();
+    }
+  }
+
+  void _onChoiceAccessChanged() {
+    if (PendantRecordingChoice.access.enabled || _onboardingProvider.recordingChoiceDeviceId == null) return;
+    setState(() {
+      _onboardingProvider.recordingChoiceDeviceId = null;
+      _onboardingProvider.choosingRecording = false;
+    });
+  }
+
+  bool _checkingDevice = false;
+  bool _applyingChoice = false;
+  OmiDeviceConnection? _failedChoiceLink;
+
+  OmiDeviceConnection? _activePendant(String id) {
+    final devices = context.read<DeviceProvider>();
+    final capture = _captureProvider;
+    if (capture == null ||
+        !devices.isConnected ||
+        devices.connectedDevice?.id != id ||
+        capture.recordingDevice?.id != id ||
+        !SharedPreferencesUtil().omiButtonActionsEnabled) {
+      return null;
+    }
+    final connection = ServiceManager.instance().device.connectionFor(id);
+    if (connection is! OmiDeviceConnection) return null;
+    if (capture.liveCaptureSource == 'omi') return connection;
+    return identical(connection, _failedChoiceLink) && capture.canRetryPendantControl(id) ? connection : null;
+  }
+
+  Future<void> _afterPowerCycle() async {
+    final tour = _onboardingProvider;
+    if (_checkingDevice || _saving || tour.currentStep != DeviceOnboardingProvider.powerCycleStep) return;
+    _checkingDevice = true;
+    final device = context.read<DeviceProvider>().connectedDevice;
+    if (!tour.reviewingFromSummary &&
+        device != null &&
+        PendantRecordingChoice.access.enabled &&
+        DeviceUtils.isOmiCv1(modelNumber: device.modelNumber, deviceName: device.name)) {
+      // Old firmware can pause only on the phone. Require a readable hardware mute.
+      final link = _activePendant(device.id);
+      final muted = await link?.getCaptureMuted().timeout(const Duration(seconds: 2), onTimeout: () => null);
+      if (!mounted) return;
+      if (PendantRecordingChoice.access.enabled &&
+          muted != null &&
+          muted == _captureProvider?.isPaused &&
+          link == _activePendant(device.id)) {
+        tour.recordingChoiceDeviceId = device.id;
+        tour.choosingRecording = true;
+      }
+    }
+    _checkingDevice = false;
+    if (!_saving) _onStepComplete('power_cycle');
+  }
+
+  Future<bool> _applyRecordingChoice(bool manual, {required bool wasPaused}) async {
+    final tour = _onboardingProvider;
+    final id = tour.recordingChoiceDeviceId;
+    final capture = _captureProvider;
+    if (id == null || capture == null || _saving || _applyingChoice || !tour.choosingRecording) return false;
+    final link = _activePendant(id);
+    if (link == null || capture.isPaused != wasPaused) return false;
+    _applyingChoice = true;
+    try {
+      final saved = await PendantRecordingChoice.apply(
+        prefs: SharedPreferencesUtil(),
+        capture: capture,
+        deviceId: id,
+        manual: manual,
+        wasPaused: wasPaused,
+        isCurrent: () => mounted && link == _activePendant(id),
+        readMuted: link.getCaptureMuted,
+        retry: identical(link, _failedChoiceLink),
+      );
+      if (!mounted) return false;
+      if (!saved) {
+        _failedChoiceLink = link;
+        return false;
+      }
+      tour.recordingChoiceConfirmed(manual: manual);
+      AnalyticsManager().deviceOnboardingStepCompleted(manual ? 'recording_on_demand' : 'recording_always_on');
+      if (manual) AnalyticsManager().deviceOnboardingStepCompleted('double_press_config');
+      return true;
+    } finally {
+      _applyingChoice = false;
     }
   }
 
@@ -111,9 +206,19 @@ class _InteractiveDeviceOnboardingWrapperState extends State<InteractiveDeviceOn
       case DeviceOnboardingProvider.powerCycleStep:
         return PowerCycleStep(
           key: const ValueKey(DeviceOnboardingProvider.powerCycleStep),
-          onComplete: () => _onStepComplete('power_cycle'),
+          onComplete: _afterPowerCycle,
         );
       case DeviceOnboardingProvider.doublePressStep:
+        if (_onboardingProvider.choosingRecording) {
+          return Selector<CaptureProvider, bool>(
+            selector: (_, capture) => capture.isPaused,
+            builder: (_, paused, __) => RecordingChoiceStep(
+              key: const ValueKey('recording_choice'),
+              paused: paused,
+              onConfirm: (manual) => _applyRecordingChoice(manual, wasPaused: paused),
+            ),
+          );
+        }
         return DoublePressConfigStep(
           key: const ValueKey(DeviceOnboardingProvider.doublePressStep),
           onComplete: () => _onStepComplete('double_press_config'),
@@ -127,7 +232,7 @@ class _InteractiveDeviceOnboardingWrapperState extends State<InteractiveDeviceOn
   }
 
   Future<bool> _saveCompletion() async {
-    if (_saving) return false;
+    if (_saving || _applyingChoice) return false;
     _saving = true;
     final saved = await OnboardingSyncRuntime.enqueue(deviceOnboardingCompleted: true);
     _saving = false;

@@ -22,6 +22,7 @@ from utils.speakers.person_pool import (
 from config.firestore_read_levers import lever_enabled
 import uuid
 from database.fsr_read_cache import cache_writer, cached_read, memo, plane_id, ttl, user_snapshot, writing
+from collections.abc import Collection
 from datetime import datetime, timedelta, timezone
 from itertools import islice, zip_longest
 from typing import Any, Literal, Mapping, NotRequired, Optional, TypedDict
@@ -38,7 +39,7 @@ from database.account_deletion_marker import (
     get_user_deletion_wipe_status as get_user_deletion_wipe_status,
 )
 import database.account_deletion_grace as account_deletion_grace_db
-from database import guarded_scan, stripe_checkout
+from database import go_paid_release, guarded_scan, stripe_checkout
 from utils.observability.fallback import record_fallback
 from database.batch_account_authority import (
     account_authority_writer_enabled,
@@ -93,6 +94,7 @@ from database.redis_db import (
 )
 from utils.other.request_deadline import request_deadline_remaining_seconds
 from utils.other.list_budget import ListReadBudget, budgeted_document_get, budgeted_get_all
+from models.stripe_subscription_write import StripeSubscriptionWrite
 from models.users import (
     LOCATION_CONTEXT_DISCLOSED_PROVIDERS,
     LOCATION_CONTEXT_PURPOSE,
@@ -341,11 +343,26 @@ def get_user_private_cloud_sync_enabled(uid: str) -> bool:
     return account_cloud_sync_setting(user_data) is True
 
 
-def set_user_private_cloud_sync_enabled(uid: str, value: bool, *, operation_id: str | None = None):
+def set_user_private_cloud_sync_enabled(
+    uid: str,
+    value: bool,
+    *,
+    operation_id: str | None = None,
+    request_deadline: float | None = None,
+    trace_id: str = '-',
+):
     """Enable or disable private cloud sync for a user."""
-    client = get_data_plane_firestore_client() if account_authority_writer_enabled() else db
+    # Let update_privacy pin and time the HTTP write on the scrub worker's data plane.
+    client = None
+    if request_deadline is None:
+        client = get_data_plane_firestore_client() if account_authority_writer_enabled() else db
     auto_enroll_db.update_privacy(
-        uid, {'private_cloud_sync_enabled': value}, firestore_client=client, operation_id=operation_id
+        uid,
+        {'private_cloud_sync_enabled': value},
+        firestore_client=client,
+        operation_id=operation_id,
+        request_deadline=request_deadline,
+        trace_id=trace_id,
     )
 
 
@@ -1736,11 +1753,16 @@ def update_person_speech_samples_version(uid: str, person_id: str, version: int)
 
 @cache_writer('subscription_cache')
 @cache_writer('usage_month_cache')
-def delete_user_data(uid: str):
+def delete_user_data(uid: str, *, preserved_plugin_app_ids: Collection[str] | None = None):
     from database.user_data_deletion import purge_user_subtree
 
     client = get_data_plane_firestore_client() if account_authority_writer_enabled() else db
-    return purge_user_subtree(uid, client, delete_collection_recursive)
+    return purge_user_subtree(
+        uid,
+        client,
+        delete_collection_recursive,
+        preserved_plugin_app_ids=preserved_plugin_app_ids,
+    )
 
 
 # **************************************
@@ -2167,17 +2189,17 @@ def update_user_subscription(
     subscription_data: dict,
     *,
     expected_stripe_grace: Subscription | None = None,
+    stripe_write: StripeSubscriptionWrite | None = None,
     checkout_token: str | None = None,
     checkout_customer: str | None = None,
 ) -> StripeGraceWriteOutcome | None:
     """Store commercial fields, optionally fencing an invoice-grace downgrade at commit."""
     subscription_data_to_store = subscription_data.copy()
-    subscription_data_to_store.pop('features', None)
-    subscription_data_to_store.pop('limits', None)
+    for field in ('features', 'limits', '_first_week_trialing'):
+        subscription_data_to_store.pop(field, None)
     payment_status = subscription_data_to_store.pop('_first_week_payment_status', None)
     trial_conversion = subscription_data_to_store.pop('_first_week_trial_conversion', None)
     paid_since_at = subscription_data_to_store.pop('_first_week_paid_since', None)
-    subscription_data_to_store.pop('_first_week_trialing', None)
     feature_enabled = first_week_enabled()
     paid_since_input = {
         **subscription_data_to_store,
@@ -2187,20 +2209,31 @@ def update_user_subscription(
     }
 
     client = db
-    if expected_stripe_grace is not None:
+    if expected_stripe_grace is not None or stripe_write is not None:
         authority = get_data_plane_firestore_client()
         if (client.project, client._database) != (authority.project, authority._database):
-            raise RuntimeError('Stripe grace write requires the account deletion authority in the same database')
+            raise RuntimeError('Stripe write requires the account deletion authority in the same database')
     user_ref = client.collection('users').document(uid)
 
-    def check_stripe_grace(transaction, raw: Any) -> StripeGraceWriteOutcome | None:
-        if expected_stripe_grace is None:
-            return None
+    def check_stripe_write(transaction, data: dict) -> StripeGraceWriteOutcome | None:
+        raw = data.get('subscription')
         try:
             require_active_account(transaction, client, uid)
         except ConversationEffectFenced:
             return 'deleting'
-        if raw is None or (isinstance(raw, dict) and raw.get('plan') == 'free'):
+        if stripe_write is not None:
+            # A checkout or another event may have committed during provider reads.
+            if data.get('stripe_customer_id') != stripe_write.previous_customer:
+                return 'changed'
+            current = None
+            if raw is not None:
+                payload = dict(raw)
+                _apply_stripe_renewal_projection(payload, data)
+                if payload.get('plan') == 'free':
+                    payload['plan'] = PlanType.basic.value
+                current = parse_payload_strict(Subscription, payload, document_path=f'users/{uid}')
+            return None if current == stripe_write.previous else 'changed'
+        if expected_stripe_grace is None or raw is None or (isinstance(raw, dict) and raw.get('plan') == 'free'):
             return 'obsolete'
         current = parse_payload_strict(Subscription, raw, document_path=f'users/{uid}')
         if (
@@ -2216,16 +2249,18 @@ def update_user_subscription(
             return 'changed'
         return None
 
-    guard = check_stripe_grace if expected_stripe_grace is not None else None
+    guard = check_stripe_write if expected_stripe_grace is not None or stripe_write is not None else None
     invalidate_subscription(uid)
     try:
-        if not feature_enabled and guard is None and checkout_token is None:
+        if not (feature_enabled or guard or checkout_token or go_paid_release.above_free(subscription_data_to_store)):
             user_ref.update({'subscription': subscription_data_to_store})
             return None
 
         @transactional
         def apply_paid_subscription(transaction):
             fields = ['subscription']
+            if stripe_write is not None:
+                fields.extend([STRIPE_RENEWAL_FIELD, 'stripe_customer_id'])
             if checkout_token:
                 fields.append(stripe_checkout.FIELD)
             if feature_enabled:
@@ -2237,8 +2272,10 @@ def update_user_subscription(
                 if checkout_customer:
                     checkout_patch['stripe_customer_id'] = checkout_customer
             stored = data.get('subscription')
-            if guard is not None and (refusal := guard(transaction, stored)) is not None:
+            if guard is not None and (refusal := guard(transaction, data)) is not None:
                 return refusal
+            if stripe_write is not None and stripe_write.customer:
+                checkout_patch['stripe_customer_id'] = stripe_write.customer
             paid_patch = {}
             pending_patch = {}
             trialing_patch = {}
@@ -2260,6 +2297,7 @@ def update_user_subscription(
                     stored_user_pending_paid_start=stored_pending,
                 )
                 trialing_patch = first_week_trialing_patch(stored_trialing, payment_status)
+            go_paid_release.owe_if_plan_changed(transaction, client, uid, stored, subscription_data_to_store)
             transaction.update(
                 user_ref,
                 {

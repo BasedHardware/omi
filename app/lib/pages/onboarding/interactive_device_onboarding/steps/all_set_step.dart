@@ -24,54 +24,60 @@ class AllSetStep extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.lg),
       child: Column(
         children: [
-          const SizedBox(height: OmiSpacing.lg),
-          Text(context.l10n.deviceOnboardingAllSetTitle, style: OmiType.title1, textAlign: TextAlign.center),
-          const SizedBox(height: OmiSpacing.xs),
-          Text(
-            context.l10n.deviceOnboardingAllSetSubtitle,
-            style: OmiType.callout.copyWith(color: OmiColors.textSecondary, height: 1.35),
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: OmiSpacing.xl),
-          DecoratedBox(
-            decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.lgAll),
-            child: Column(
-              children: [
-                _SummaryRow(
-                  key: const Key('all_set_press_once'),
-                  badge: context.l10n.deviceOnboardingAllSetSinglePressBadge,
-                  title: context.l10n.deviceOnboardingAskQuestionTitle,
-                  subtitle: context.l10n.deviceOnboardingAskQuestionSubtitle,
-                  onTap: () => provider.goToStep(DeviceOnboardingProvider.askQuestionStep),
-                ),
-                Divider(height: 1, color: OmiColors.border),
-                _SummaryRow(
-                  key: const Key('all_set_voice_reply'),
-                  icon: Icons.headphones,
-                  title: context.l10n.voiceResponseMode,
-                  subtitle: _voiceModeLabel(context, voiceMode),
-                  onTap: () => provider.goToStep(DeviceOnboardingProvider.voiceReplyStep),
-                ),
-                Divider(height: 1, color: OmiColors.border),
-                _SummaryRow(
-                  key: const Key('all_set_double_tap'),
-                  badge: context.l10n.deviceOnboardingAllSetDoublePressBadge,
-                  title: context.l10n.doubleTap,
-                  subtitle: _doubleTapLabel(context, doubleTapAction),
-                  onTap: () => provider.goToStep(DeviceOnboardingProvider.doublePressStep),
-                ),
-                Divider(height: 1, color: OmiColors.border),
-                _SummaryRow(
-                  key: const Key('all_set_hold'),
-                  icon: Icons.power_settings_new,
-                  title: context.l10n.deviceOnboardingTurnOffTitle,
-                  subtitle: context.l10n.deviceOnboardingTurnOffSubtitle,
-                  onTap: () => provider.goToStep(DeviceOnboardingProvider.powerCycleStep),
-                ),
-              ],
+          Expanded(
+              child: SingleChildScrollView(
+                  child: Column(children: [
+            const SizedBox(height: OmiSpacing.lg),
+            Text(context.l10n.deviceOnboardingAllSetTitle, style: OmiType.title1, textAlign: TextAlign.center),
+            const SizedBox(height: OmiSpacing.xs),
+            Text(
+              context.l10n.deviceOnboardingAllSetSubtitle,
+              style: OmiType.callout.copyWith(color: OmiColors.textSecondary, height: 1.35),
+              textAlign: TextAlign.center,
             ),
-          ),
-          const Spacer(),
+            const SizedBox(height: OmiSpacing.xl),
+            DecoratedBox(
+              decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.lgAll),
+              child: Column(
+                children: [
+                  _SummaryRow(
+                    key: const Key('all_set_press_once'),
+                    badge: context.l10n.deviceOnboardingAllSetSinglePressBadge,
+                    title: context.l10n.deviceOnboardingAskQuestionTitle,
+                    subtitle: context.l10n.deviceOnboardingAskQuestionSubtitle,
+                    onTap: () => provider.goToStep(DeviceOnboardingProvider.askQuestionStep),
+                  ),
+                  Divider(height: 1, color: OmiColors.border),
+                  _SummaryRow(
+                    key: const Key('all_set_voice_reply'),
+                    icon: Icons.headphones,
+                    title: context.l10n.voiceResponseMode,
+                    subtitle: _voiceModeLabel(context, voiceMode),
+                    onTap: () => provider.goToStep(DeviceOnboardingProvider.voiceReplyStep),
+                  ),
+                  Divider(height: 1, color: OmiColors.border),
+                  _SummaryRow(
+                    key: const Key('all_set_double_tap'),
+                    badge: context.l10n.deviceOnboardingAllSetDoublePressBadge,
+                    title: provider.onDemand ? context.l10n.phoneOnlyRecordingPaused : context.l10n.doubleTap,
+                    subtitle: provider.onDemand
+                        ? context.l10n.deviceRecordingAfterSetup
+                        : _doubleTapLabel(context, doubleTapAction),
+                    onTap: () => provider.goToStep(DeviceOnboardingProvider.doublePressStep),
+                  ),
+                  Divider(height: 1, color: OmiColors.border),
+                  _SummaryRow(
+                    key: const Key('all_set_hold'),
+                    icon: Icons.power_settings_new,
+                    title: context.l10n.deviceOnboardingTurnOffTitle,
+                    subtitle: context.l10n.deviceOnboardingTurnOffSubtitle,
+                    onTap: () => provider.goToStep(DeviceOnboardingProvider.powerCycleStep),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: OmiSpacing.sm),
+          ]))),
           Text(
             context.l10n.deviceOnboardingAllSetReplayHint(
               context.l10n.settings,

@@ -187,7 +187,8 @@ def test_conditional_list_fetch_keeps_transcribing_presentation(api):
 
 
 @pytest.mark.parametrize('include_transcript', [False, True])
-def test_developer_detail_projects_before_transcript_omission(include_transcript):
+def test_developer_detail_projects_before_transcript_omission(include_transcript, monkeypatch):
+    monkeypatch.setattr('utils.developer_item_reads.deleted_ids', lambda uid, ids: set())
     row = capture()
     wire = read_conversation_item(
         'capture',

@@ -1188,3 +1188,13 @@ def test_the_env_var_off_is_off_whatever_the_rule_says(world: World, monkeypatch
     # The job's entry does not even ask the rule.
     asyncio.run(push.run_summary_ready_pass(True))
     assert world.reads == []
+
+
+def test_quiet_repair_at_final_read_blocks_summary_push(world):
+    fields = dict(world.rows[UID][0]._asdict(), v3_quiet_repair=True)
+    row = push.summary_db._early_conversation('c1', fields)
+    assert row is not None and not row.summary_stored
+    assert push.first_slots([row, _conv('c2'), _conv('c3'), _conv('c4')])[-1].id == 'c3'
+    world.fresh_rows[f'{UID}:c1'] = row
+    world.run()
+    assert not world.sent

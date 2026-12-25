@@ -9006,7 +9006,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get syncStatusRetrying => 'تعذّرت المعالجة — جارٍ إعادة المحاولة';
 
   @override
-  String get syncStatusFailed => 'فشل — اضغط إعادة المحاولة';
+  String get syncStatusFailed => 'فشل الرفع';
 
   @override
   String get syncStatusFileUnavailable => 'الملف غير متوفر';
@@ -9293,6 +9293,27 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get deviceOnboardingStatusTurningOff => 'جارٍ الإيقاف…';
+
+  @override
+  String get deviceRecordingAfterSetup => 'بعد إكمال الإعداد، اضغط مرتين على زر Omi لبدء التسجيل.';
+
+  @override
+  String get deviceRecordingAutomatic => 'دائمًا';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'يسجّل Omi تلقائيًا.';
+
+  @override
+  String get deviceRecordingChoiceFailed => 'تعذّر تأكيد حالة التسجيل. تحقّق من الاتصال وحاول مجددًا.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'متى تريد أن يسجّل Omi؟';
+
+  @override
+  String get deviceRecordingOnDemand => 'عند الطلب';
+
+  @override
+  String get deviceRecordingOnDemandHint => 'عند الاتصال بالهاتف، اضغط على زر Omi مرتين لبدء التسجيل أو إيقافه مؤقتًا.';
 
   @override
   String get deviceOnboardingDoubleTapTitle => 'تخصيص النقر المزدوج';
@@ -14331,7 +14352,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get syncRejectionTooLarge => 'كبير جدًا';
 
   @override
-  String get syncCardUploadsPaused => 'تم إيقاف الرفع مؤقتًا — سيستأنف تلقائيًا';
+  String get syncCardUploadsPaused => 'تم إيقاف الرفع مؤقتًا. سيستأنف تلقائيًا.';
 
   @override
   String episodeContinues(Object title) {
@@ -15232,7 +15253,7 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'لا يزال Omi يسجّل.';
+  String get freeCapBody => 'توقف النسخ السحابي المجاني مؤقتًا.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15247,10 +15268,10 @@ class AppLocalizationsAr extends AppLocalizations {
   String get freeCapProWaiting => 'يفرّغ تسجيلاتك المنتظرة';
 
   @override
-  String get planChoiceRowTitle => 'لا يزال Omi يسجّل';
+  String get planChoiceRowTitle => 'اختر كيف تواصل التفريغ';
 
   @override
-  String get planChoiceRowSubtitle => 'اختر كيف تواصل التفريغ';
+  String get planChoiceRowSubtitle => 'Omi Pro أو على هذا الهاتف';
 
   @override
   String get freeCapPhoneSubtitle => 'مجاني. يبقى مفعّلًا حتى تعود.';
@@ -15959,7 +15980,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get homeLockedSubtitle => 'محفوظة بأمان · افتح القفل للقراءة';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'محفوظة بأمان · قم بالترقية للمعالجة';
+  String get homeLockedSubtitleNoPlans => 'محفوظة بأمان · المعالجة متوقفة مؤقتًا';
 
   @override
   String get homeTakingLonger => 'يستغرق وقتًا أطول من المعتاد';
@@ -16334,8 +16355,7 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
-  String get phoneKeptAudioSubtitle =>
-      'يتجاوز هذا التسجيل دقائقك السحابية لهذا الشهر. يحوّله هاتفك إلى نص مجانًا أثناء الشحن.';
+  String get phoneKeptAudioSubtitle => 'احتفظ Omi بهذا على هاتفك. يقوم هاتفك بتفريغه نصيًا مجانًا أثناء شحنه.';
 
   @override
   String get phoneKeptAudioTranscribing => 'جارٍ تحويل التسجيل إلى نص على هذا الهاتف…';
@@ -16347,10 +16367,11 @@ class AppLocalizationsAr extends AppLocalizations {
   String get phoneKeptAudioWaitingForWifi => 'اتصل بشبكة Wi-Fi لإعداد تحويل الصوت إلى نص على الهاتف';
 
   @override
-  String get phoneKeptAudioUnsupported => 'لا يستطيع هذا الهاتف تحويله إلى نص. استخدم دقائق هذا الشهر أو رقِّ خطتك.';
+  String get phoneKeptAudioUnsupported =>
+      'هذا الهاتف لا يستطيع التفريغ النصي على الجهاز. قم بالترقية إلى Omi Pro للتفريغ النصي السحابي.';
 
   @override
-  String get processOnPhoneNow => 'عالج على الهاتف الآن';
+  String get processOnPhoneNow => 'التفريغ النصي على هذا الهاتف';
 
   @override
   String get useThisMonthsMinutes => 'استخدم دقائق هذا الشهر';
@@ -17645,6 +17666,91 @@ class AppLocalizationsAr extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'لم تكتمل عملية الاستعادة';
 
   @override
+  String get freePlanPhoneOnlyDesc =>
+      'خطتك المجانية تُجري التفريغ النصي على هاتفك. قم بالترقية للتفريغ النصي في السحابة.';
+
+  @override
+  String get cloudHeldAudioBodyFree => 'كل ضغطة تحوّل تسجيلًا واحدًا إلى نص مكتوب، دون ملخص، باستخدام دقائق هذا الشهر.';
+
+  @override
+  String get phoneKeptAudioLinkedSubtitle =>
+      'هذا الصوت ينتمي إلى محادثات محفوظة، لذا لا يستطيع هاتفك تفريغه نصيًا. قم بالترقية إلى Omi Pro للتفريغ النصي السحابي.';
+
+  @override
+  String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount) {
+    return 'يفرّغ هاتفك $freeAmount نصيًا مجانًا أثناء شحنه. أما $linkedAmount الآخر فينتمي إلى محادثات محفوظة ويحتاج إلى Omi Pro.';
+  }
+
+  @override
+  String get continueOnThisPhone => 'المتابعة على هذا الهاتف';
+
+  @override
+  String cloudTranscriptionEndsOn(String date) {
+    return 'ينتهي التفريغ النصي السحابي في $date';
+  }
+
+  @override
+  String cloudTranscriptionThrough(String date) {
+    return 'التفريغ النصي السحابي حتى $date';
+  }
+
+  @override
+  String get cloudWindowPaywallBody =>
+      'احتفظ بالنصوص السحابية الفورية مع Omi Pro. وإلا، سيتحول Omi إلى التفريغ النصي المجاني غير المحدود على الجهاز — تلقائيًا ليلًا أثناء شحن هاتفك، أو عند الطلب في أي وقت (يستهلك البطارية).';
+
+  @override
+  String cloudWindowPaywallUnsupportedBody(String date) {
+    return 'هذا الهاتف لا يستطيع التفريغ النصي على الجهاز. قم بالترقية إلى Omi Pro لمواصلة التفريغ النصي بعد $date.';
+  }
+
+  @override
+  String get phoneHelpUnsupportedTitle => 'لماذا لا يستطيع هذا الهاتف التفريغ النصي';
+
+  @override
+  String get phoneHelpAndroid17Body =>
+      'تم إيقاف التفريغ النصي دون اتصال مؤقتًا على Android 17 لمنع الأعطال. تظل تسجيلاتك بأمان على هاتفك — أو قم بالترقية إلى Omi Pro للتفريغ النصي السحابي الفوري.';
+
+  @override
+  String get phoneHelpProcessorBody =>
+      'يتطلب التفريغ النصي على الجهاز معالج هاتف 64 بت مدعومًا. تظل تسجيلاتك بأمان على هاتفك — أو قم بالترقية إلى Omi Pro للتفريغ النصي السحابي الفوري.';
+
+  @override
+  String get phoneHelpUnavailableBody =>
+      'التفريغ النصي على الجهاز غير متوفر بعد لهذا الهاتف أو هذه اللغة. تظل تسجيلاتك بأمان على هاتفك — أو قم بالترقية إلى Omi Pro للتفريغ النصي السحابي الفوري.';
+
+  @override
+  String get phoneHelpLinkedTitle => 'لماذا لا يستطيع هاتفك تفريغ هذا الصوت نصيًا';
+
+  @override
+  String get phoneHelpLinkedBody =>
+      'هذا الصوت هو كلام إضافي لمحادثات محفوظة مسبقًا في السحابة. تفريغه نصيًا على هاتفك سينشئ محادثات مكررة. قم بالترقية إلى Omi Pro لدمجه تلقائيًا في محادثاتك المحفوظة.';
+
+  @override
+  String get phoneHelpHowTitle => 'كيف يعمل التفريغ النصي على الهاتف';
+
+  @override
+  String get phoneHelpChargingTitle => 'مجانًا طوال الليل أثناء الشحن';
+
+  @override
+  String get phoneHelpChargingBody =>
+      'يفرّغ Omi التسجيلات المحفوظة تلقائيًا أثناء التوصيل بالشاحن (يحتاج إلى Wi-Fi مرة واحدة لتنزيل نموذج الكلام).';
+
+  @override
+  String get phoneHelpOnDemandTitle => 'عند الطلب في أي وقت';
+
+  @override
+  String phoneHelpOnDemandBody(String button) {
+    return 'اضغط $button للمعالجة فورًا (يستهلك البطارية).';
+  }
+
+  @override
+  String get phoneHelpProTitle => 'فوري مع Omi Pro';
+
+  @override
+  String get phoneHelpProBody =>
+      'قم بالترقية للحصول على نصوص سحابية في الوقت الفعلي وتسميات للمتحدثين دون انتظار الشاحن.';
+
+  @override
   String get leadAgentTitle => 'الوكيل الرئيسي';
 
   @override
@@ -17686,4 +17792,65 @@ class AppLocalizationsAr extends AppLocalizations {
   String leadAgentSentQueued(String name) {
     return 'أُرسل إلى $name · في قائمة الانتظار';
   }
+
+  @override
+  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+
+  @override
+  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+
+  @override
+  String personaSourcesPublicBody(String name) {
+    return '“$name” is public. People who chat with it can learn from anything it uses.';
+  }
+
+  @override
+  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+
+  @override
+  String personaSourcesPublishBody(String name) {
+    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+  }
+
+  @override
+  String get personaSourcesPublicOnly => 'Use Public Data Only';
+
+  @override
+  String get personaSourcesPublicOnlyDetail =>
+      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+
+  @override
+  String get personaSourcesAllow => 'Allow Private Data';
+
+  @override
+  String get personaSourcesAllowDetail =>
+      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+
+  @override
+  String get personaSourcesLater =>
+      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+
+  @override
+  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+
+  @override
+  String get personaSourcesSetting => 'Public Persona';
+
+  @override
+  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+
+  @override
+  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+
+  @override
+  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+
+  @override
+  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
 }

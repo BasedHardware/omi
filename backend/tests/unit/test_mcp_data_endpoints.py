@@ -172,6 +172,7 @@ _existing_fp = getattr(_api_core_exc, 'FailedPrecondition', None)
 if not (isinstance(_existing_fp, type) and issubclass(_existing_fp, BaseException)):
     _api_core_exc.FailedPrecondition = type('FailedPrecondition', (Exception,), {})
 
+from database import conversation_markers  # noqa: E402
 from routers import mcp as rest  # noqa: E402
 from routers import mcp_sse as sse  # noqa: E402
 from utils.mcp_server import registry  # noqa: E402
@@ -837,6 +838,10 @@ def _action_item(item_id='a1', desc='Email Bob', completed=False, deleted=False,
 
 
 class TestActionItems:
+    @pytest.fixture(autouse=True)
+    def _live_sources(self, monkeypatch):
+        monkeypatch.setattr(conversation_markers, 'deleted_ids', lambda uid, ids, **kw: set())
+
     @patch('utils.mcp_server.handlers.action_items.action_items_db')
     def test_rest_returns_items_and_drops_deleted(self, mock_db):
         mock_db.get_action_items.return_value = [_action_item('a1'), _action_item('a2', deleted=True)]

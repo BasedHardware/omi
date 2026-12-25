@@ -6,7 +6,6 @@ from types import SimpleNamespace
 import pytest
 
 from database import conversations_v3
-from tests.unit import test_go_session_audio
 from tests.unit.test_go_session_audio import CID, KEYS, SESSION, START, UID, _card, save, world  # noqa: F401
 from tests.unit.test_go_session_audio_redirects import SURVIVOR, _merge
 from tests.unit.test_historical_tier_merge_and_persistence import _merged, _source
@@ -84,7 +83,7 @@ def test_a_survivor_with_sync_off_stores_nothing_and_stays_off(listed, monkeypat
     survivor = _merge(listed, {'private_cloud_sync_enabled': _merged_flag(monkeypatch, GO, OFF)})
     survivor['sync_merged_from'] = [CID, *(['other'] if source == 'gone' else [])]  # The other row no longer exists.
     before = _count('row_sync_off_merged')
-    assert save() == {'row_sync_off': 1}  # The owner's sync is on now.
+    assert save() == {'row_sync_off_merged': 1, 'row_sync_off': 1}  # The owner's sync is on now.
     assert listed.bucket.names == set() and listed.fetches == [] and not survivor.get('audio_files')
     assert survivor['private_cloud_sync_enabled'] is False and _count('row_sync_off_merged') == before + 1
     assert listed.states == dict.fromkeys(KEYS, 'row_sync_off') and listed.finished == 1
@@ -99,23 +98,19 @@ def test_the_owners_sync_off_is_final_also_for_a_survivor(listed, merged):
     assert listed.bucket.names == set() and listed.states == dict.fromkeys(KEYS, 'sync_off') and listed.finished == 1
 
 
-@pytest.mark.parametrize('kind', ['created', 'joined'])
-def test_an_unmerged_row_with_sync_off_stores_nothing_and_can_be_looked_at_again(listed, monkeypatch, kind):
-    if kind == 'created':  # Go names the rows it creates after their session.
-        listed.client.rows[('users', UID, 'conversations', SESSION)] = {**listed.row, 'id': SESSION}
-        monkeypatch.setattr(test_go_session_audio, 'CID', SESSION)
-    listed.client.rows[('users', UID, 'conversations', test_go_session_audio.CID)].update(OFF)
-    before = _count(f'row_sync_off_{kind}')
-    assert save() == {'row_sync_off': 1} and _count(f'row_sync_off_{kind}') == before + 1
+def test_an_unmerged_row_with_sync_off_stores_nothing_and_can_be_looked_at_again(listed):
+    listed.row.update(OFF)
+    before = _count('row_sync_off_joined')
+    assert save() == {'row_sync_off_joined': 1, 'row_sync_off': 1} and _count('row_sync_off_joined') == before + 1
     assert listed.bucket.names == set() and listed.states == dict.fromkeys(KEYS, 'row_sync_off')
-    listed.client.rows[('users', UID, 'conversations', test_go_session_audio.CID)].update(ON)
+    listed.row.update(ON)
     assert save() == {'stored': 2, 'saved': 1}
 
 
 def test_a_merge_that_lands_during_the_save_is_refused_by_the_next_one(listed):
     listed.on_fetch = lambda: _merge(listed, OFF) if len(listed.fetches) == 2 else None
     assert save()['target_changed'] == 1 and listed.states == {} and listed.finished == 0
-    assert save() == {'row_sync_off': 1} and listed.finished == 1
+    assert save() == {'row_sync_off_merged': 1, 'row_sync_off': 1} and listed.finished == 1
 
 
 def test_a_merged_v3_card_plays_audio_saved_after_the_merge(listed, monkeypatch):

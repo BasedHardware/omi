@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -64,7 +65,10 @@ func check(t *testing.T, err error) {
 func TestLifecycle(t *testing.T) {
 	b, s, c, now, f := setup(t)
 	ctx := t.Context()
-	paths := []string{"users/owner", "users/owner/new/a", "users/owner/conversations/missing/speaker_evidence/a", "rollout_cohorts/owner/children/a", "plugin_user_state/owner", "plugins_data/app", "plugins_data/app/reviews/a", "conversation_finalization_jobs/job", "sync_reprocess_outbox/a", "llm_gateway_attempts/a"}
+	// Transcript parts as the Go session writer leaves them: live, retired and the marker.
+	paths := []string{"users/owner", "users/owner/new/a", "users/owner/conversations/missing/speaker_evidence/a",
+		"users/owner/conversations/long", "users/owner/conversations/long/transcript_parts/" + strings.Repeat("a", 64),
+		"users/owner/conversations/long/transcript_parts/" + strings.Repeat("b", 64), "users/owner/conversations/long/transcript_parts/_retirement", "rollout_cohorts/owner/children/a", "plugin_user_state/owner", "plugins_data/app", "plugins_data/app/reviews/a", "conversation_finalization_jobs/job", "sync_reprocess_outbox/a", "llm_gateway_attempts/a"}
 	for _, p := range paths {
 		put(t, b, p, api.Record{"uid": "owner", "keyed_notes_owner": "owner"})
 	}

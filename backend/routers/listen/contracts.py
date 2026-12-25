@@ -175,6 +175,7 @@ class ListenSessionState:
     realtime_demand: RealtimeDemandTracker = field(default_factory=RealtimeDemandTracker)
     listen_policy: ListenSessionPolicy | None = None
     policy_source: str | None = None
+    idle_heartbeat_mode: str = 'other'
 
 
 @dataclass(frozen=True)

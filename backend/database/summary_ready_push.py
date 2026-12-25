@@ -73,7 +73,9 @@ def _early_conversation(doc_id: str, fields: Dict[str, Any]) -> Optional[EarlyCo
         source=source if isinstance(source, str) else None,
         status=status if isinstance(status, str) else None,
         summary_completed_at=completed_at,
-        summary_stored=completed_at is not None or bool(fields.get('v3_first_summary_stored')),
+        # Keep its slot so an unrelated fourth conversation never becomes push-eligible.
+        summary_stored=not fields.get('v3_quiet_repair')
+        and (completed_at is not None or bool(fields.get('v3_first_summary_stored'))),
         title=title.strip() if isinstance(title, str) else '',
         topics=len(sections) if isinstance(sections, list) else 0,
         tasks=len(action_items) if isinstance(action_items, list) else 0,

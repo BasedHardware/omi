@@ -895,6 +895,29 @@ class RunIOSTests(unittest.TestCase):
             )
         )
 
+    def test_pending_hold_matches_only_the_approved_pair_and_keeps_android_running(self):
+        pending = train.IOSVersion("pend", "1.0.621", train.PENDING_STATE)
+        state = train.IOSState("1.0.619", (), (pending,), train.IOSCandidate("new", "1.0.622", 1936), None)
+        for hold in ("1.0.621/1926", "", "1.0.621/1928", "1.0.622/1926", "1.0.622/1936"):
+            with self.subTest(hold=hold), patch.dict(os.environ, {"IOS_PENDING_RELEASE_HOLD": hold}), patch.object(
+                train, "fetch_ios_state", return_value=state
+            ), patch.object(train, "_live_version_id", return_value="live"), patch.object(
+                train, "ios_version_build", return_value=build("approved", "1926")
+            ), patch.object(train, "ios_phased_release", return_value=None), patch.object(
+                train, "_attach_phased_release"
+            ) as attach, patch.object(train, "_release_approved_version") as release, patch.object(
+                train, "run_android", return_value="android=ok"
+            ) as android, redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(train.main(["--date", "2026-12-24"]), 0)
+                android.assert_called_once_with(dry_run=False, release_date="2026-12-24", advance_only=False, scoped_daily=False)
+                if hold == "1.0.621/1926":
+                    self.assertIn("ios=hold (operator hold on approved 1.0.621/1926)", output.getvalue())
+                    attach.assert_not_called()
+                    release.assert_not_called()
+                else:
+                    attach.assert_called_once_with("pend")
+                    release.assert_called_once_with("pend", "1.0.621")
+
     def test_approved_visibility_before_attach_and_again_before_release(self):
         for answers, dry in [([False, True], False), ([False, None], True), ([False, False, True], False)]:
             with self.subTest(answers=answers), _APPROVED_BUILD, patch.object(
@@ -2944,6 +2967,52 @@ class CaptureHealthWiringTests(unittest.TestCase):
         written = client.edits().tracks().update.call_args.kwargs["body"]["releases"][0]
         self.assertEqual(written["status"], "halted")
         self.assertEqual(written["versionCodes"], ["1698"])
+
+    def test_parked_train_halts_for_real_under_both_play_review_modes(self):
+        """Build 1927, 2026-12-24: the park sent the emergency halt held and Play refused it."""
+        base = {"name": "1.0.618", "versionCodes": ["1877"], "status": "completed"}
+        staged = {
+            "name": "1.0.621 (daily rollout)", "versionCodes": ["1927"], "status": "inProgress", "userFraction": 0.10,
+        }
+        tracks = {
+            "internal": {"track": "internal", "releases": []},
+            "alpha": {"track": "alpha", "releases": []},
+            "production": {"track": "production", "releases": [staged, base]},
+        }
+        verdict = train.release_health.HealthVerdict("android", "1927", "hop", "halt", "anr_installs=1/28", ())
+        refusals = {
+            False: "Changes are sent for review automatically. The query parameter changesNotSentForReview "
+            "must not be set.",
+            True: "Changes cannot be sent for review automatically. Please set the query parameter "
+            "changesNotSentForReview to true.",
+        }
+        for play_requires_held, outcome, commits in ((False, "^AUTO_HALTED:", 1), (True, "^AUTO_HALT_QUEUED:", 2)):
+
+            def commit(**kwargs):
+                request = Mock()
+                if kwargs.get("changesNotSentForReview", False) is not play_requires_held:
+                    error = RuntimeError(refusals[play_requires_held])
+                    error.resp = Mock(status=400)
+                    request.execute.side_effect = error
+                return request
+
+            client = Mock()
+            client.edits.return_value.commit.side_effect = commit
+            with self.subTest(play_requires_held=play_requires_held), patch.dict(
+                train.os.environ, {"TRAIN_ANDROID_AUTO_SUBMIT": "false"}
+            ), patch.object(promote, "play_edit", return_value=(client, "edit")) as play_edit, patch.object(
+                promote, "play_track", side_effect=lambda c, e, name: tracks[name]
+            ), patch.object(train, "evaluate_rollout_health", return_value=verdict):
+                with self.assertRaisesRegex(train.TrainError, outcome):
+                    train.run_android(dry_run=False, release_date="2026-12-24", advance_only=True)
+                play_edit.assert_called_once_with(release_lifecycle=True)
+                self.assertEqual(client.edits().commit.call_count, commits)
+                client.edits().tracks().update.assert_called_once()
+                halted, retained = client.edits().tracks().update.call_args.kwargs["body"]["releases"]
+                self.assertEqual((halted["status"], halted["versionCodes"]), ("halted", ["1927"]))
+                self.assertEqual(halted["userFraction"], 0.10)
+                self.assertEqual(retained, base)
+
 
 class AscKeyNormalizationTest(unittest.TestCase):
     """The REST signer must read the integration key in every shape CI stores it in.

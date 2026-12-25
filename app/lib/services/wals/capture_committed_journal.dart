@@ -327,7 +327,8 @@ _WalIdentity? _identity(String owner, Wal wal) {
       owner == 'legacy' ||
       owner != wal.ownerUid ||
       wal.holdForUser ||
-      wal.onDeviceOnly ||
+      // A linked copy the allowance kept here is still worth proving: proof keeps it from uploading.
+      wal.onDeviceOnly && !wal.isLinkedAudioKept ||
       wal.isSyncing ||
       (wal.status != WalStatus.miss &&
           (wal.status != WalStatus.synced || wal.syncedAt != 0 && !wal.releasedByTranscriptOnly)) ||

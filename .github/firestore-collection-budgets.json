@@ -374,6 +374,19 @@
   ],
   "dynamic": [
     {
+      "site": "backend/database/stuck_people.py",
+      "expression": "COLLECTIONS['jobs'][0]",
+      "collection_pattern": "batch_pipeline_*_jobs",
+      "owner": "SCA-6004",
+      "unit": "one hourly stuck-people measurement pass",
+      "reads_per_unit_budget": 20000,
+      "reads_per_day_budget": 480000,
+      "basis": "planning-bound",
+      "source": "SCA-6004. One job read per person and held state, plus one where the state has no capture time, on the existing hourly census request. About 11,500 reads a pass at the 2026-12-22 stock (276,000 a day). MAX_READS_PER_PASS caps a pass at 20,000; an over-budget pass publishes nothing. BATCH_CENSUS_EXPORT_ENABLED=false stops it.",
+      "retention": "Read-only: the pass writes and deletes no job row. Rows keep the batch pipeline's existing lifecycle.",
+      "reviewed": "2026-12-23"
+    },
+    {
       "site": "backend/utils/batch_pipeline/retention.py",
       "expression": "f'{store.namespace}_artifacts'",
       "collection_pattern": "batch_pipeline_*_artifacts",
@@ -1066,6 +1079,19 @@
       "source": "detach_job moved unchanged from backend/database/batch_pipeline_purge.py (_detach_job) to this leaf module (SCA-9622) so the batch worker can reuse the unlink without importing the purge. One point read per unlink. Callers: the batch purge (bounded by its batch_pipeline_*_jobs purge budget, 57,600 reads/day) and the deleted-conversation head retirement (≤300,000 attempts/day: ro-prod increase(omi_batch_pipeline_head_parked_total{reason=\"privacy\"}[24h]) = 274,740 at 2026-12-17T23:20Z, and an unlink runs only after a successful retirement precheck). Total ≤ 360,000/day.",
       "reviewed": "2026-12-18",
       "retention": "Read-only here on existing per-owner documents; no new documents. The unlink deletes an emptied queue document and rewrites the shard control document, as batch_pipeline_purge did before this move."
+    },
+    {
+      "site": "backend/scripts/go_handback_release_hold.py",
+      "expression": "f'{NAMESPACE}_{name}'",
+      "collection_pattern": "batch_pipeline_prod_*",
+      "owner": "Goal: Margin",
+      "unit": "one operator run on one named upload",
+      "reads_per_unit_budget": 8,
+      "reads_per_day_budget": 100,
+      "basis": "planning-bound",
+      "source": "Manual one-time operator script. Each custody check makes four point reads through this site (owners, intakes, coalesce_groups, artifacts). A dry run checks once and an apply or undo twice. No queries, no schedule.",
+      "reviewed": "2026-12-22",
+      "retention": "Read-only here on existing documents. The script writes only the named sync_content_ledger row."
     }
   ],
   "exempt": [

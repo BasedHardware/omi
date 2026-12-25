@@ -187,15 +187,14 @@ class MobileBatchUploadHold {
       if (entry.published) groups.putIfAbsent((entry.wal.recordingSessionId!, entry.arm), () => []).add(entry);
     }
     final shorten = silenceEnabled?.call() == true;
-    // In the background wake at an actual release or flag refresh deadline.
-    // More seals and silence changes call tick themselves.
-    final refreshFlags = _refreshFlags;
+    // In the background wake only at an actual release, and never fetch flags: the hold cap bounds the
+    // wait, and the return to the foreground releases every file. More seals and silence changes call
+    // tick themselves.
+    final refreshFlags = _foreground ? _refreshFlags : null;
     final last = _lastFlagRefresh;
     final due = last == null ? Duration.zero : _flagRefreshInterval - now.difference(last);
     var nextTick = _flagTick;
-    if (!_foreground && LockedParkV2.enabled) {
-      nextTick = refreshFlags == null ? state.limit : (due > Duration.zero ? due : _flagRefreshInterval);
-    }
+    if (!_foreground && LockedParkV2.enabled) nextTick = state.limit;
     for (final group in groups.values) {
       var remaining = state.limit;
       var audioMicros = 0;

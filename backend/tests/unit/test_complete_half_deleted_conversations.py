@@ -1,5 +1,6 @@
-"""The half-deleted cleanup tool only mutates the exact runtime plane it scanned."""
+"""The half-deleted tool only counts."""
 
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -16,26 +17,18 @@ def runtime(monkeypatch):
     client.collection.return_value.select.return_value.stream.return_value = []
     monkeypatch.setenv('PINECONE_INDEX_NAME', 'index-a')
     monkeypatch.setattr(cleanup, 'runtime_client', lambda: client)
-    monkeypatch.setattr(cleanup, 'route_client_project', lambda: 'plane-a')
     monkeypatch.setattr(
         cleanup, 'scan', lambda *a: iter([('u1', 'live-1', 'live'), ('u1', 'gone-1', 'gone'), ('u2', 'live-2', 'live')])
     )
-    deleted = []
-    monkeypatch.setattr(cleanup, 'complete_with_route', lambda uid, cid: deleted.append((uid, cid)))
-    monkeypatch.setattr(cleanup, 'tombstone_exists', lambda _client, uid, cid: cid != 'live-2')
-    monkeypatch.setattr(cleanup.time, 'sleep', lambda seconds: None)
-    return SimpleNamespace(
-        client=client, deleted=deleted, digest=cleanup.runtime_digest(cleanup.runtime_bindings(client))
-    )
+    return SimpleNamespace(client=client, digest=cleanup.runtime_digest(cleanup.runtime_bindings(client)))
 
 
-def test_dry_run_reports_counts_and_the_runtime_digest(runtime, capsys):
+def test_reports_counts_and_the_runtime_digest(runtime, capsys):
     assert cleanup.main([]) == 0
     out = capsys.readouterr().out
     assert f'runtime_digest={runtime.digest}' in out
     assert '"firestore_project": "plane-a"' in out and '"pinecone_index": "index-a"' in out
     assert 'conversation_live=2' in out and 'accounts_with_live_leftovers=2' in out
-    assert runtime.deleted == []
 
 
 def test_pending_count_excludes_readiness_control_metadata(runtime, capsys):
@@ -47,15 +40,6 @@ def test_pending_count_excludes_readiness_control_metadata(runtime, capsys):
     ]
     assert cleanup.main([]) == 0
     assert 'batch_purge_obligations_pending=2' in capsys.readouterr().out
-    assert runtime.deleted == []
-
-
-def test_execute_refuses_a_standalone_project_scan(runtime, monkeypatch):
-    standalone = MagicMock()
-    monkeypatch.setattr(cleanup.firestore, 'Client', standalone)
-    assert cleanup.main(['--project', 'plane-a', '--execute', '--confirm-runtime', runtime.digest]) == 2
-    standalone.assert_not_called()
-    assert runtime.deleted == []
 
 
 def test_standalone_production_scan_reports_the_named_database(runtime, monkeypatch, capsys):
@@ -71,32 +55,57 @@ def test_standalone_production_scan_reports_the_named_database(runtime, monkeypa
     )
 
 
-@pytest.mark.parametrize('confirm', [None, 'deadbeefdeadbeef'])
-def test_execute_refuses_without_the_matching_runtime_digest(runtime, confirm):
-    argv = ['--execute'] + (['--confirm-runtime', confirm] if confirm else [])
-    assert cleanup.main(argv) == 2
-    assert runtime.deleted == []
+class ReadOnlyRef:
+    """Offers only the reads the count needs, so any write or delete raises."""
+
+    def __init__(self, rows, path=''):
+        self.rows, self.path = rows, path
+        self.id = path.rsplit('/', 1)[-1]
+
+    @property
+    def parent(self):
+        return ReadOnlyRef(self.rows, self.path.rsplit('/', 1)[0])
+
+    def document(self, name):
+        return ReadOnlyRef(self.rows, f'{self.path}/{name}'.lstrip('/'))
+
+    collection = document
+
+    def collection_group(self, name):
+        found = [path for path in self.rows if path.split('/')[-2] == name]
+        return SimpleNamespace(select=lambda fields: SimpleNamespace(stream=lambda: map(self.snapshot, found)))
+
+    def select(self, fields):
+        return SimpleNamespace(stream=lambda: iter(()))
+
+    def snapshot(self, path):
+        return SimpleNamespace(
+            id=path.rsplit('/', 1)[-1],
+            reference=ReadOnlyRef(self.rows, path),
+            exists=path in self.rows,
+            to_dict=lambda: dict(self.rows[path]),
+        )
+
+    def get_all(self, refs, field_paths):
+        assert field_paths == ['deleted']
+        return [self.snapshot(ref.path) for ref in refs]
 
 
-def test_execute_refuses_when_a_binding_changed_since_the_dry_run(runtime, monkeypatch):
-    monkeypatch.setenv('PINECONE_INDEX_NAME', 'index-b')  # vector plane moved after the reviewed dry run
-    assert cleanup.main(['--execute', '--confirm-runtime', runtime.digest]) == 2
-    assert runtime.deleted == []
-
-
-def test_execute_refuses_when_the_route_resolves_another_project(runtime, monkeypatch):
-    monkeypatch.setattr(cleanup, 'route_client_project', lambda: 'plane-b')
-    assert cleanup.main(['--execute', '--confirm-runtime', runtime.digest]) == 2
-    assert runtime.deleted == []
-
-
-def test_execute_completes_live_leftovers_after_re_reading_their_tombstones(runtime, capsys):
-    assert cleanup.main(['--execute', '--confirm-runtime', runtime.digest]) == 0
-    assert runtime.deleted == [('u1', 'live-1')]
+def test_the_whole_run_only_reads(monkeypatch, capsys):
+    marker = {'deleted_at': datetime(2026, 12, 1, tzinfo=timezone.utc)}
+    rows = {f'users/u1/deleted_conversations/{name}': marker for name in ('live', 'hidden', 'gone')}
+    rows |= {'users/u1/conversations/live': {}, 'users/u1/conversations/hidden': {'deleted': True}}
+    before = {path: dict(row) for path, row in rows.items()}
+    monkeypatch.setattr(cleanup, 'runtime_client', lambda: ReadOnlyRef(rows))
+    assert cleanup.main([]) == 0
     out = capsys.readouterr().out
-    assert 'completed_via_route=1' in out and 'skipped_tombstone_missing=1' in out
+    for state in ('live', 'soft_deleted', 'gone'):
+        assert f'conversation_{state}=1' in out
+    assert rows == before
 
 
-def test_execute_exits_nonzero_when_a_completion_fails(runtime, monkeypatch):
-    monkeypatch.setattr(cleanup, 'complete_with_route', MagicMock(side_effect=RuntimeError('busy')))
-    assert cleanup.main(['--execute', '--confirm-runtime', runtime.digest]) == 1
+@pytest.mark.parametrize('extra', [['--execute'], ['--execute', '--confirm-runtime', 'digest'], ['--limit', '1']])
+def test_the_erase_options_are_refused(runtime, extra):
+    with pytest.raises(SystemExit) as refused:
+        cleanup.main(extra)
+    assert refused.value.code == 2

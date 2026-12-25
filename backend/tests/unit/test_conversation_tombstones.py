@@ -176,6 +176,7 @@ def store(monkeypatch):
     monkeypatch.setattr('database.batch_pipeline_purge.purge_batch_owner', MagicMock())
     store.rows['users/u/conversations/c'] = {
         'created_at': 'original-time',
+        'started_at': 'original-start',
         'external_data': {'from_segments_client_session_id': 'session', 'calendar_event': 'private'},
         'transcript_segments': [{'text': 'private'}],
         'structured': {'title': 'private'},
@@ -188,7 +189,8 @@ def store(monkeypatch):
 def test_tombstone_contains_only_identity_and_point_lookup_is_owner_scoped(store):
     tombstones.record_deletion('u', 'c')
     row = store.rows['users/u/deleted_conversations/c']
-    assert set(row) == {'conversation_id', 'deleted_at', 'client_session_id', 'created_at'}
+    assert set(row) == {'conversation_id', 'deleted_at', 'client_session_id', 'created_at', 'started_at'}
+    assert row['started_at'] == 'original-start'
     assert row['client_session_id'] == 'session'
     assert tombstones.is_deleted('u', 'c')
     assert not tombstones.is_deleted('other-user', 'c')
@@ -436,7 +438,7 @@ def test_account_wipe_enumerates_tombstones_even_without_root(store, monkeypatch
     tombstones.record_deletion('u', 'c')
     data_plane = Store()
     data_plane.rows['rollout_cohorts/u'] = {'cohorts': {'dev': {'batch-pipeline': True}}}
-    monkeypatch.setattr(user_data_deletion, 'search_apps_db', lambda _uid, my_apps: [])
+    monkeypatch.setattr(user_data_deletion, '_creator_owned_apps', lambda _uid, _client: [])
     monkeypatch.setattr(user_data_deletion, 'get_data_plane_firestore_client', lambda: data_plane)
     monkeypatch.setattr(user_data_deletion, 'purge_plugin_user_state', lambda *_a: None)
     monkeypatch.setattr(owner_data_registry, 'owner_stores', lambda: ())  # this fake selects ids only
@@ -587,7 +589,7 @@ def test_developer_delete_purges_prompt_evidence_audio_screen_frames_and_vectors
             'services.conversation_frame_evidence': frame_evidence,
         }
     ):
-        result = delete('c', 'u')
+        result = delete('c', False, 'u')
 
     assert result == {"success": True}
     assert calls == ['prompt', 'audio', 'frames', 'parent']
@@ -639,7 +641,7 @@ def test_developer_delete_commits_tombstone_before_cleanup_failure(store, monkey
         }
     ):
         with pytest.raises(RuntimeError, match='cleanup failed'):
-            delete('c', 'u')
+            delete('c', False, 'u')
     assert tombstones.is_deleted('u', 'c')
 
 
