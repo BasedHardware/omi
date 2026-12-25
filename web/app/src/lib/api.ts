@@ -1,6 +1,6 @@
 import type { AudioUrlsResponse } from './omiApi.generated';
 import { playbackFiles, type PlaybackFile } from './conversationPlayback';
-import { auth, getIdToken } from './firebase';
+import { getIdToken } from './firebase';
 import { version as webAppVersion } from '../../package.json';
 import { getWebDeviceIdHash } from './clientDevice';
 import {
@@ -98,26 +98,6 @@ interface AuthenticatedResponse<T> {
   response: Response;
 }
 
-let sessionCheck: Promise<void> | null = null;
-
-/**
- * The server refused the token. Ask Firebase for a new one: when the session is over it
- * signs the person out itself, and `ProtectedRoute` leads to sign-in. A session that
- * Firebase still accepts stays, because `/login` would send it straight back here.
- */
-function confirmSession(): Promise<void> {
-  sessionCheck ??= (async () => {
-    try {
-      await auth.currentUser?.getIdToken(true);
-    } catch {
-      // Refused, and then the session is over, or out of reach. The caller reports the 401.
-    } finally {
-      sessionCheck = null;
-    }
-  })();
-  return sessionCheck;
-}
-
 /** The token of the current sign-in, or null if that sign-in ends while it loads. */
 async function getSessionToken(): Promise<string | null> {
   const isCurrent = cacheSession();
@@ -186,7 +166,6 @@ async function fetchWithAuthResponse<T>(
       }
 
       if (response.status === 401) {
-        await confirmSession();
         throw new ApiHttpError(401, 'Unauthorized - please sign in again');
       }
       let state: string | undefined;
