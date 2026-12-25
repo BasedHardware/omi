@@ -220,10 +220,12 @@ def admit(
             return {'outcome': 'busy', 'job_id': existing.get('job_id')}
         if RETAINED_AT in row:
             raise ValueError('registered record target unavailable')
-        if binding.partial_record and binding.target_conversation_id and repair_hold.is_held(
-            binding.owner_id, binding.target_conversation_id
+        if (
+            (binding.native_record or binding.partial_record)
+            and binding.target_conversation_id
+            and repair_hold.is_held(binding.owner_id, binding.target_conversation_id)
         ):
-            raise AdmissionDisabled('record continuation held')
+            raise AdmissionDisabled('record admission held')
         if wal_overlap_commit is not None:
             wal_overlap_commit(tx)
         pending = tx.get('jobs', binding.segment_ids[0])

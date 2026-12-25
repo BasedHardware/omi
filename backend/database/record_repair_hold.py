@@ -59,3 +59,11 @@ def is_held(uid: str, cid: str) -> bool:
     if paths is None:
         return False
     return f'users/{uid}/conversations/{cid}' in paths
+
+
+def suppress_transition(uid: str, cid: str) -> bool:
+    """Keep accepting producer custody even when a broken pin prevents sealing or reopening."""
+    try:
+        return is_held(uid, cid)
+    except InvalidRepairHoldConfiguration:
+        return True
