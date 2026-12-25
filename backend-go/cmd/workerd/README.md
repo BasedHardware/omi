@@ -393,12 +393,39 @@ besides those of all expired audio:
   not. The chunk stays as it is, counted as `unsealed`, and every such call compares it again: once that recording is
   sealed with its words, it is set aside. `already_recorded` = `0` releases it.
 - If it names no single iPhone: no recording was deleted since it was recorded whose time Go does not know.
+A chunk that fails the first, second or last rule stays closed and is counted as `unproven`. The bucket is not asked about
+it, so its copy may be gone, and an old one can be in `not_considered` too.
 A chunk reopened in a finished epoch is marked `epoch_over`, so that waiting there it does not open the rest of its epoch.
 
 To roll workerd back, first stop sending `older`, then wait until no chunk with `epoch_over` is `pending` or `reserved`:
 a version that does not know the mark takes such an epoch for unfinished and releases more of it at the next review. If
-that cannot wait, turn `BATCH_GO_COVER_RELEASE_ENABLED` off first. For the same reason send `older` only once every
-workerd pod runs this version. There is no migration to undo.
+that cannot wait, turn `BATCH_GO_COVER_RELEASE_ENABLED` off first. It is an environment setting: set it to `false` on every
+backend service that has `GO_BATCH_WORKERD_URL`, and leave it off until no such chunk waits. For the same reason send
+`older` only once every workerd pod runs this version. There is no migration to undo.
+
+To ask for one owner's older audio, in a Python shell of a backend pod:
+
+```python
+import time
+from utils.batch_pipeline import go_paid_release as release, go_session as go
+
+uid = '<uid>'
+claim = release.cover(uid)  # None: not covered, stop here
+def ask(n, **more):
+    body = go._json_bytes({'key': f'older-{n}', 'older': True, **more})
+    return go._call('POST', go.PAID_RELEASE_PATH, uid, body, timeout=5, token_timeout=2, grant=claim)
+ask(1, dry_run=True)  # writes nothing
+release._booked(time.time(), lambda: ask(1))  # counts towards the day's 100 h, but does not stop at it
+```
+
+While the reply has `over_limit` or `not_considered` above zero, ask again with the next number: a repeated key releases
+nothing more. A dry run marks nothing, so repeating it does not go on. Stop when two real calls in a row give the same counts:
+the rest stays closed for a reason that another call does not change. Start with an iPhone owner who deleted no recording
+since their oldest file: only there does every rule above have what it compares.
+
+Known gap: the scheduled review also opens audio of an epoch that still has work, up to the age limit, without the
+`unsealed` and receipt rules. A recording that was never sealed can then show twice and be charged twice. No hold keeps
+that audio, so closing it would lose it.
 
 An expired chunk stays closed when a deleted recording's time meets it, or when the owner's other audio from the same
 source and device covers more than a tenth of it or more than two seconds: it was cut differently and sent again, counted as

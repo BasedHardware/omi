@@ -162,7 +162,7 @@ func TestPaidReleaseReopensOnlyAudioTheBucketStillHas(t *testing.T) {
 			delete(k.bucket.objects, k.prefix+"audio")
 			state, answer = session.Failed, `"state":"none"`
 		}
-		if code, body := release(); code != http.StatusOK || !strings.Contains(body, answer) {
+		if code, body := release(); code != http.StatusOK || !strings.Contains(body, answer) || !strings.Contains(body, `"not_considered":0`) || !strings.Contains(body, `"unproven":0`) {
 			t.Fatalf("%s: %d %s", name, code, body)
 		}
 		k.want(state, session.GPU)

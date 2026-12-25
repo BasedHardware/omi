@@ -138,7 +138,9 @@ type PaidRelease struct {
 	// this call did not look at them, nor does it ask for another. These are
 	// counted only for a release under the edge's allowance decision. Unsealed more, of
 	// older audio, stay closed: a conversation stores them without proof of its words.
-	Reopened, OverLimit, Gone, SentAgain, NotConsidered, Unsealed int64
+	// Unproven more, of older audio, stay closed because their time is a guess, a receipt
+	// is missing or a deletion has no time; their copy may be gone.
+	Reopened, OverLimit, Gone, SentAgain, NotConsidered, Unsealed, Unproven int64
 	// Recorded more were set aside: the owner's conversations already have
 	// RecordedSeconds of them. LeftSeconds of them were in no conversation.
 	Recorded                     int64

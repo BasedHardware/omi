@@ -55,23 +55,30 @@ const sameOwnerPrivacy = `(c.kind='external_upload' AND NOT EXISTS (SELECT FROM 
 // reads the query's own seal (sealFrom).
 //
 // Older audio, of a finished epoch or with an old copy, needs a call that asks for it ($3)
-// and Go's receipts whatever else the epoch has left to do.
-const expiredFence = `(` + sameOwnerPrivacy + ` AND NOT ` + erasedTime + ` AND (NOT ` + olderAudio + ` OR $3::bool
- AND NOT ` + guessedTime + ` AND NOT ` + erasedSince + `
- AND NOT EXISTS (SELECT FROM seal e,generate_series(COALESCE((c.metadata->>'engine_epoch')::bigint,1)+1,e.sealed_through+1) AS later(epoch)
-  WHERE e.uid=c.uid AND NOT EXISTS (SELECT FROM session_external_receipts r WHERE r.uid=e.uid AND r.committed AND r.epoch=later.epoch))))`
+// and proof that nobody else had it.
+const expiredFence = `(` + sameOwnerPrivacy + ` AND NOT ` + erasedTime + ` AND (NOT ` + olderAudio + ` OR $3::bool AND NOT ` + unproven + `))`
+
+// unproven says that older audio may be somewhere else already: its time is a guess, a recording
+// was deleted that could be it, or an epoch since has no receipt of Go's, whatever else its own
+// epoch has left to do.
+const unproven = `(` + guessedTime + ` OR ` + erasedSince + `
+ OR EXISTS (SELECT FROM seal e,generate_series(COALESCE((c.metadata->>'engine_epoch')::bigint,1)+1,e.sealed_through+1) AS later(epoch)
+  WHERE e.uid=c.uid AND NOT EXISTS (SELECT FROM session_external_receipts r WHERE r.uid=e.uid AND r.committed AND r.epoch=later.epoch)))`
 
 const olderAudio = `(` + oldCopy + ` OR EXISTS (SELECT FROM seal e WHERE e.uid=c.uid AND NOT e.open
  AND e.sealed_through>=COALESCE((c.metadata->>'engine_epoch')::bigint,1)))`
 
 // coverable is a held or expired chunk a covered owner may have transcribed. A
 // deleted, refused or retained recording is never one.
-const coverable = `NOT ` + byokChunk + ` AND ((c.state='pending' AND ` + parkedChunk + `) OR (` + expiredHold + ` AND ` + expiredFence + `))
- AND ` + visibleSession + ` AND NOT EXISTS (SELECT FROM session_record_retention r WHERE r.uid=c.uid AND r.blocked
+const coverable = `((c.state='pending' AND ` + parkedChunk + `) OR (` + expiredHold + ` AND ` + expiredFence + `)) AND ` + openable
+
+const openable = `NOT ` + byokChunk + ` AND ` + visibleSession + ` AND NOT EXISTS (SELECT FROM session_record_retention r WHERE r.uid=c.uid AND r.blocked
   AND r.conversation_id IN (s.session_id,s.conversation_id,NULLIF(s.target_conversation_id,'')))`
 
-const ownerCoverable = ` FROM session_chunks c JOIN sessions s USING(uid,session_id) JOIN queue_tenants t ON t.uid=$1
- WHERE c.uid=$1 AND t.entitlement_check_at IS NULL AND ` + coverable
+const ownerChunks = ` FROM session_chunks c JOIN sessions s USING(uid,session_id) JOIN queue_tenants t ON t.uid=$1
+ WHERE c.uid=$1 AND t.entitlement_check_at IS NULL AND `
+
+const ownerCoverable = ownerChunks + coverable
 
 // Oldest first, so a finite allowance pays for the audio closest to deletion.
 const oldestFirst = ` ORDER BY c.capture_start_s,c.chunk_key`
@@ -127,7 +134,7 @@ type coverPick struct {
 // next call.
 func pickCovered(ctx context.Context, tx pgx.Tx, uid string, limit float64, copies expiredCopies, recorded map[session.IdempotencyKey]float64) (coverPick, PaidRelease, error) {
 	var pick coverPick
-	out := PaidRelease{Gone: int64(len(copies.gone)), NotConsidered: copies.unread}
+	out := PaidRelease{Gone: int64(len(copies.gone)), NotConsidered: copies.unread, Unproven: copies.unproven}
 	done, err := otherAudio(ctx, tx, uid)
 	if err != nil {
 		return pick, out, err

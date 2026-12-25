@@ -118,14 +118,14 @@ func TestUnfinishedWorkDoesNotOpenAnOldCopyWithoutReceipts(t *testing.T) {
 			f.exec(`INSERT INTO session_engine_seals(uid,sealed_through) VALUES ('owner',3);` + goReceipt(4, true))
 			f.exec(`INSERT INTO session_chunks(uid,chunk_key,session_id,kind,state,capture_start_s,capture_end_s,metadata)
 				SELECT uid,'working',session_id,'external_upload','pending',5000,5040,metadata||'{"engine_epoch":3}' FROM session_chunks`)
-			if got := f.release("without", fullCover, false); got.Reopened == 0 != old {
+			if got := f.release("without", fullCover, false); got.Reopened == 0 != old || got.Unproven == 1 != old {
 				t.Fatalf("without receipts = %+v", got)
 			}
 			if !old {
 				return
 			}
 			f.exec(goReceipt(2, true) + ";" + goReceipt(3, true))
-			if got := f.release("with", fullCover, false); got.Reopened != 1 {
+			if got := f.release("with", fullCover, false); got.Reopened != 1 || got.Unproven != 0 {
 				t.Fatalf("with receipts = %+v", got)
 			}
 		})
@@ -153,7 +153,7 @@ func TestOlderAudioStaysClosedAfterADeletionOfUnknownTime(t *testing.T) {
 			f.exec(`UPDATE session_chunks SET metadata=metadata||jsonb_build_object('client_device_id',$1::text)`, tc.device)
 			reopenCases["an epoch Go continued"](f)
 			f.exec(deleted, tc.conversation, tc.at)
-			if got := f.release("one", fullCover, false); got.Reopened == 1 != tc.open {
+			if got := f.release("one", fullCover, false); got.Reopened == 1 != tc.open || got.Unproven == 0 != tc.open {
 				t.Fatalf("release = %+v", got)
 			}
 		})

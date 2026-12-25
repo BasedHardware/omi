@@ -107,13 +107,14 @@ func (s sessionHTTP) paidRelease(w http.ResponseWriter, r *http.Request, proof s
 		slog.InfoContext(ctx, "go_session_paid_release", "tenant", s.tenantHash(uid), "state", release.State,
 			"chunks", release.Chunks, "seconds", release.Seconds, "reopened", release.Reopened, "over_limit", release.OverLimit,
 			"gone", release.Gone, "sent_again", release.SentAgain, "not_considered", release.NotConsidered,
-			"unsealed", release.Unsealed, "older", request.Older,
+			"unsealed", release.Unsealed, "unproven", release.Unproven, "older", request.Older,
 			"already_recorded", release.Recorded, "already_recorded_seconds", release.RecordedSeconds,
 			"left_seconds", release.LeftSeconds, "dry_run", request.DryRun)
 		writeBatchCompute(w, http.StatusOK, map[string]any{
 			"version": 1, "state": release.State, "chunks": release.Chunks, "seconds": release.Seconds,
 			"reopened": release.Reopened, "over_limit": release.OverLimit, "already_recorded": release.Recorded,
-			"unsealed": release.Unsealed,
+			"unsealed": release.Unsealed, "unproven": release.Unproven,
+			"not_considered": release.NotConsidered,
 		})
 	}
 }
