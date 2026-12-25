@@ -2338,6 +2338,9 @@ def _write_action_items(
     identity = plan_replacement(conversation.id, action_items_data, old_items, trigger)
     old_ids = [item['id'] for item in old_items]
     if old_ids:
+        # An unreadable marker raises here, before the old tasks go: the write below could not replace them.
+        if deleted_after_wait(uid, conversation.id):
+            return
         delete_action_item_vectors_batch(uid, old_ids)
     action_items_db.delete_action_items_for_conversation(uid, conversation.id)
     try:

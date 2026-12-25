@@ -809,7 +809,8 @@ def test_client_session_id_claim_is_released_when_processing_fails(monkeypatch):
     delete.assert_called_once_with('uid1', expected_id)
 
 
-def test_an_unreadable_deletion_marker_keeps_the_upload_for_its_retry(monkeypatch, segment_api_client):
+@pytest.mark.parametrize('path', ['/v1/conversations/from-segments', '/v1/dev/user/conversations/from-segments'])
+def test_an_unreadable_deletion_marker_keeps_the_upload_for_its_retry(monkeypatch, segment_api_client, path):
     delete, rollback = MagicMock(), MagicMock(return_value=True)
     monkeypatch.setattr(conversations_db, 'get_conversation', MagicMock(return_value=None))
     monkeypatch.setattr(conversations_db, 'delete_conversation', delete)
@@ -819,10 +820,7 @@ def test_an_unreadable_deletion_marker_keeps_the_upload_for_its_retry(monkeypatc
         developer, 'process_conversation', MagicMock(side_effect=ConversationMarkersUnavailable('synthetic'))
     )
 
-    response = segment_api_client.post(
-        '/v1/conversations/from-segments',
-        json=_request(client_session_id='marker-outage').model_dump(mode='json'),
-    )
+    response = segment_api_client.post(path, json=_request(client_session_id='marker-outage').model_dump(mode='json'))
 
     assert response.status_code == 503 and response.headers['Retry-After'] == '2'
     rollback.assert_called_once_with('uid1', developer._from_segments_conversation_id('uid1', 'marker-outage'))
