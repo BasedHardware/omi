@@ -3111,6 +3111,11 @@ class TasksStore: ObservableObject {
       guard isCurrent(lease) else { return false }
     } catch {
       guard isCurrent(lease) else { return false }
+      if operationOverrides == nil {
+        return await settleFailedToggle(
+          task: task, attemptedCompleted: newCompleted, error: error, expectedOwnerID: ownerID,
+          authorizationSnapshot: lease.authorizationSnapshot)
+      }
       logError("TasksStore: Failed to toggle task on backend, reverting", error: error)
       await rollbackToggleAfterBackendFailure(
         task: task,
@@ -3129,6 +3134,31 @@ class TasksStore: ObservableObject {
   /// current. The post-await guard is the authority boundary: storage may
   /// reject after an account transition, and that stale operation must not
   /// rewrite the replacement owner's published arrays or error state.
+  /// An outage leaves the change pending in SQLite, and `flushPendingEdits` sends it once the
+  /// server answers. Only a refusal puts the task back. Returns whether the change stands.
+  func settleFailedToggle(
+    task: TaskActionItem,
+    attemptedCompleted: Bool,
+    error: Error,
+    expectedOwnerID: String,
+    authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot
+  ) async -> Bool {
+    guard Self.isPermanentRejection(error) else {
+      logError("TasksStore: Failed to toggle task on backend (kept to send later)", error: error)
+      return true
+    }
+    logError("TasksStore: Server refused a task toggle, reverting", error: error)
+    await rollbackToggleAfterBackendFailure(
+      task: task,
+      attemptedCompleted: attemptedCompleted,
+      backendError: error,
+      expectedOwnerID: expectedOwnerID,
+      authorizationSnapshot: authorizationSnapshot
+    )
+    OmiToastCenter.shared.notice("Couldn't save the task change. Try again.", systemImage: "exclamationmark.triangle")
+    return false
+  }
+
   func rollbackToggleAfterBackendFailure(
     task: TaskActionItem,
     attemptedCompleted: Bool,
