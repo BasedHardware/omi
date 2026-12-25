@@ -190,9 +190,6 @@ export function resetPendingDeletes(): void {
   lastReconcileAt = 0
   lastCompletedReconcileAt = 0
 }
-export function __resetTombstonesForTest(): void {
-  resetPendingDeletes()
-}
 /** Test-only: inspect whether a backend_id is currently tombstoned. */
 export function __isTombstonedForTest(backendId: string): boolean {
   return isTombstoned(backendId)

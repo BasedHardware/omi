@@ -1018,10 +1018,6 @@ async function registerOmiTools(pi: ExtensionAPI): Promise<void> {
   )
 }
 
-export async function __registerOmiToolsForTest(pi: ExtensionAPI): Promise<void> {
-  await registerOmiTools(pi)
-}
-
 // ---------------------------------------------------------------------------
 // Extension entry point
 // ---------------------------------------------------------------------------
@@ -1141,9 +1137,6 @@ export default function omiProvider(pi: ExtensionAPI): void {
  *  sites that set it in env; pass an explicit token to exercise a remint. */
 export const __connectOmiPipeForTest = (pipePath: string, token?: string): Promise<void> =>
   connectOmiPipe(pipePath, token ?? process.env.OMI_BRIDGE_TOKEN ?? '')
-
-/** Test-only: the lazy connect-or-reuse path callSwiftTool uses in production. */
-export const __ensureOmiConnectionForTest = ensureOmiConnection
 
 /** Test-only: call a host tool through the pipe relay. */
 export const __callSwiftToolForTest = callSwiftTool

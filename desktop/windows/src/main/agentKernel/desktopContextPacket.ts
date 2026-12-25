@@ -215,7 +215,3 @@ export function buildDesktopContextPacket(
     accessLogs
   }
 }
-
-export const desktopContextPacketInternals = {
-  stableJson
-}

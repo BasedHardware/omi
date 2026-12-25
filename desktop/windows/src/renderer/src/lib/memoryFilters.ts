@@ -38,13 +38,6 @@ export function categoryOf(m: Memory): MemoryCategory {
 // memories carry no `layer`, so this filter only ever runs against tiered data.
 export type MemoryLayerFilter = 'default' | 'short_term' | 'long_term' | 'archive'
 
-export const LAYER_FILTERS: readonly MemoryLayerFilter[] = [
-  'default',
-  'short_term',
-  'long_term',
-  'archive'
-]
-
 export const LAYER_FILTER_LABEL: Record<MemoryLayerFilter, string> = {
   default: 'Default',
   short_term: 'Short-term',

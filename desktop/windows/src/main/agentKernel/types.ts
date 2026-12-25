@@ -206,48 +206,6 @@ export type NewConversationTurn = Pick<
 > &
   Partial<Pick<ConversationTurn, 'turnId' | 'metadataJson'>>
 
-/** Per-surface high-water mark used to compute completion deltas. */
-export interface CompletionDeltaCheckpoint {
-  ownerId: string
-  surfaceKey: string
-  seenIdsJson: string
-  highWaterMs: number
-  updatedAtMs: number
-}
-
-/** A versioned workstream artifact (append-only version history per logical key). */
-export interface WorkstreamArtifactVersion {
-  sessionId: string
-  logicalKey: string
-  version: number
-  artifactId: string
-  supersedesArtifactId: string | null
-  evidenceRefsJson: string
-  createdAtMs: number
-}
-
-/** The current head version for a workstream logical key. */
-export interface WorkstreamArtifactHead {
-  sessionId: string
-  logicalKey: string
-  artifactId: string
-  version: number
-  updatedAtMs: number
-}
-
-/** A cross-runtime continuation checkpoint used to resume a workstream. */
-export interface WorkstreamContinuationCheckpoint {
-  ownerId: string
-  workstreamId: string
-  sourceRuntimeId: string
-  checkpointId: string
-  checkpointJson: string
-  lastEventSequence: number
-  expiresAtMs: number
-  createdAtMs: number
-  updatedAtMs: number
-}
-
 /** An agent session — the root grouping for runs, bindings, and events. */
 export interface AgentSession {
   sessionId: string

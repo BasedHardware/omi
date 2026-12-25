@@ -15,7 +15,6 @@ import { trackEvent } from '../analytics'
 
 // ── Contract shared with the capture hosts ────────────────────────────────────────
 export type PcmPipeline = PipelineHandle
-export type VadMode = 'gated' | 'fallback'
 export type VadGateConfig = {
   /** Audio that passed the gate (or ALL audio while falling open) — forward to WS. */
   onVoiced: (pcm: Int16Array) => void

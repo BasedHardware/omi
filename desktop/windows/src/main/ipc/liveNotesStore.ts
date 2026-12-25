@@ -113,12 +113,6 @@ export function createTranscriptionSessionOn(
   ).run(session.id, session.startedAt, session.createdAt)
 }
 
-/** Stamp a session's end time (best-effort; the row is created lazily so this is
- *  a no-op if the session was never persisted). */
-export function endTranscriptionSessionOn(d: LiveNotesDb, id: string, endedAt: number): void {
-  d.prepare('UPDATE transcription_sessions SET ended_at = ? WHERE id = ?').run(endedAt, id)
-}
-
 /** Insert one note (AI or manual). Always an INSERT — auto-generation never
  *  updates an existing row, so it can't clobber a user-typed note. */
 export function createLiveNoteOn(d: LiveNotesDb, note: LiveNoteInput): void {

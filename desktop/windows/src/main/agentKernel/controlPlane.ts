@@ -140,11 +140,6 @@ function controlMcpServers(
   ]
 }
 
-/** The model-facing tool server. Present once the kernel has been constructed. */
-export function getAgentControlMcpBridge(): AgentControlMcpBridge | null {
-  return mcpBridge
-}
-
 /** The pi-mono product/control tool relay. Present once the kernel is constructed. */
 export function getAgentToolRelayBridge(): AgentToolRelayBridge | null {
   return toolRelayBridge

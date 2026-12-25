@@ -139,20 +139,6 @@ export type VoiceTurnDeadline =
   | 'playbackDrain'
   | 'hintVisibility'
 
-/** Swift raw values — these are the telemetry strings. */
-export const VOICE_TURN_DEADLINE_RAW: Record<VoiceTurnDeadline, string> = {
-  lockDecision: 'lock_decision',
-  captureStart: 'capture_start',
-  hubWarm: 'hub_warm',
-  transcription: 'transcription',
-  providerResponse: 'provider_response',
-  pendingTools: 'pending_tools',
-  deferredCommit: 'deferred_commit',
-  bargeInReplacement: 'barge_in_replacement',
-  playbackDrain: 'playback_drain',
-  hintVisibility: 'hint_visibility'
-}
-
 /** The ONLY thing the UI may read. */
 export type VoiceTurnUIProjection = {
   readonly isListening: boolean
@@ -422,19 +408,6 @@ export function projectionOf(model: VoiceTurnModel): VoiceTurnUIProjection {
 }
 
 // MARK: - Internal equality (Swift value semantics)
-
-function phasesEqual(a: VoiceTurnPhase, b: VoiceTurnPhase): boolean {
-  if (a.kind !== b.kind) return false
-  if (a.kind === 'playing' && b.kind === 'playing') return a.lane === b.lane
-  if (a.kind === 'terminal' && b.kind === 'terminal') return a.reason === b.reason
-  return true
-}
-
-function routesEqual(a: VoiceTurnRoute, b: VoiceTurnRoute): boolean {
-  if (a.kind !== b.kind) return false
-  if (a.kind === 'hub' && b.kind === 'hub') return a.sessionID === b.sessionID
-  return true
-}
 
 function leasesEqual(a: VoiceOutputLease, b: VoiceOutputLease): boolean {
   return a.id === b.id && a.turnID === b.turnID && a.lane === b.lane
@@ -1144,4 +1117,4 @@ export function reduceVoiceTurn(
 }
 
 // Re-exported for callers that need structural equality on the sum types.
-export { phasesEqual, routesEqual, leasesEqual }
+export { leasesEqual }

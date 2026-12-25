@@ -45,10 +45,6 @@ let abortController: AbortController | null = null
 // token refresh (main can't distinguish that from a user switch, and sign-out is
 // always wipe-then-signout, so null is the safe, sufficient reset trigger).
 type SessionResetListener = () => void
-const sessionChangeListeners = new Set<() => void>()
-export function onSessionChange(fn: () => void): void {
-  sessionChangeListeners.add(fn)
-}
 
 const sessionResetListeners = new Set<SessionResetListener>()
 
@@ -69,13 +65,6 @@ export function setBackendSession(session: BackendSession | null): void {
   abortController?.abort()
   abortController = session ? new AbortController() : null
 
-  for (const fn of sessionChangeListeners) {
-    try {
-      fn()
-    } catch {
-      console.warn('[session] change listener failed')
-    }
-  }
   if (!session) {
     for (const fn of sessionResetListeners) {
       try {

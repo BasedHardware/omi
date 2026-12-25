@@ -305,10 +305,6 @@ export function setBarEnabled(enabled: boolean): void {
   ensureBarWindow()
 }
 
-export function isBarEnabled(): boolean {
-  return barEnabled
-}
-
 /**
  * Reveal the bar on the display under the cursor (or an explicit display).
  * Defers until the renderer has mounted (bar:ready) so the first summon never

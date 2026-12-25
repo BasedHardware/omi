@@ -118,8 +118,3 @@ export async function loadFocusContext(now: Date = new Date()): Promise<FocusCon
     now
   }
 }
-
-/** Test/teardown: drop the cache. */
-export function _resetFocusContextCache(): void {
-  cache = null
-}

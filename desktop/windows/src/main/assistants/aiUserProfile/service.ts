@@ -462,14 +462,3 @@ function dropLegacy(): void {
     console.warn('[ai-profile] legacy table drop failed:', describeError(e))
   }
 }
-
-/** Test seam: drop the cache and any in-flight bookkeeping. */
-export function _resetAiProfileCache(): void {
-  cache = null
-  readInFlight = null
-  refreshInFlight = null
-  mutationRevision = 0
-  legacyOwnerUid = null
-  legacySettled = false
-  legacyRunning = false
-}

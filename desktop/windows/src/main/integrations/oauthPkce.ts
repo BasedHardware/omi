@@ -22,10 +22,6 @@ export function challengeFromVerifier(verifier: string): string {
   return base64url(createHash('sha256').update(verifier).digest())
 }
 
-export function generateState(): string {
-  return base64url(randomBytes(16))
-}
-
 export function buildAuthUrl(params: {
   clientId: string
   redirectUri: string

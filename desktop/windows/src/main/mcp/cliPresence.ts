@@ -41,12 +41,3 @@ export function fileExists(path: string): boolean {
     return false
   }
 }
-
-/** True when a path exists and is a directory. */
-export function dirExists(path: string): boolean {
-  try {
-    return existsSync(path) && statSync(path).isDirectory()
-  } catch {
-    return false
-  }
-}
