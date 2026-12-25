@@ -6,7 +6,6 @@ real. Objects live in the local storage adapter; vectors, search and push delive
 
 import asyncio
 import os
-from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
@@ -164,16 +163,25 @@ def test_a_merge_keeps_every_task_as_the_person_left_it(world, monkeypatch, repr
     assert {snapshot.id: snapshot.to_dict() for snapshot in tasks.stream()} == expected
 
 
-@pytest.mark.parametrize('card', [False, True])
-def test_a_merge_whose_notes_failed_owes_them(world, monkeypatch, card):
+@pytest.mark.parametrize('kind', ['ordinary', 'v3 pass never began', 'v3 pass failed'])
+def test_a_merge_whose_notes_failed_owes_them(world, monkeypatch, kind):
     world.ordinary('a', (0, 10, 1))
-    world.v3('b', 'rec', 100, 10, 1) if card else world.ordinary('b', (100, 10, 1))
+    world.ordinary('b', (100, 10, 1)) if kind == 'ordinary' else world.v3('b', 'rec', 100, 10, 1)
     world.seed()
-    monkeypatch.setattr(processing, 'process_conversation', MagicMock(side_effect=RuntimeError('provider down')))
+
+    def fail(uid, _language, conversation, **_kw):
+        if kind == 'v3 pass failed':  # utils.conversations.v3.processing settles its own failures
+            world.documents.document(conversation.id).update({'tile_state': 'failed', 'v3_process_pending': False})
+        raise RuntimeError('no notes')
+
+    monkeypatch.setattr(processing, 'process_conversation', fail)
     row = world.documents.document(world.merge('a', 'b', reprocess=True)).get().to_dict()
-    if card:  # The v3 sweep queries this field. Without it the card says "writing" for ever.
-        assert row['tile_state'] == 'writing' and row['v3_process_pending'] is True
-        return
-    # The list shows its first words instead of nothing, and the summary repair will find it.
-    assert (row['status'], row['structured']['title']) == ('completed', 'Synthetic line a.')
-    assert row['summary_due_at'] and summary_delivery.refusal(row) is None
+    if kind == 'ordinary':
+        # The list shows its first words instead of nothing, and the summary repair will find it.
+        assert (row['status'], row['structured']['title']) == ('completed', 'Synthetic line a.')
+        assert row['summary_due_at'] and summary_delivery.refusal(row) is None
+    else:  # The v3 sweep queries the second field. Without it the card says "writing" for ever.
+        never_began = kind == 'v3 pass never began'
+        assert (row['tile_state'], bool(row.get('v3_process_pending'))) == (
+            ('writing', True) if never_began else ('failed', False)
+        )

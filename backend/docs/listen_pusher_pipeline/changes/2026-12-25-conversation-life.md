@@ -28,4 +28,4 @@ Found by checking every order of events in a conversation's life. See the
   writes now read the deletion mark in their own transaction. Tasks the person typed are not affected.
 - A manual merge whose notes could not be written shows its first words as a title and owes its notes, so the ordinary
   summary repair writes them. It used to end without a title or notes, and nothing looked for it again. A merged v3 card
-  goes back to the v3 sweep, where it used to say "writing" for ever.
+  whose notes pass could not begin goes back to the v3 sweep. It used to say "writing" for ever.

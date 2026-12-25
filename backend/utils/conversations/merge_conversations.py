@@ -497,7 +497,17 @@ def perform_merge_async(
                 # Even if processing fails, continue with cleanup
                 # Mark conversation as completed
                 lifecycle_service.complete(uid, new_conversation_id)
-                if v3_merge:  # The v3 sweep retries owed notes, or says that they failed.
+                if (
+                    v3_merge
+                    and (
+                        conversations_db.get_conversation_raw_snapshot(
+                            uid, new_conversation_id, field_paths=['tile_state']
+                        )
+                        or {}
+                    ).get('tile_state')
+                    == 'writing'
+                ):
+                    # The v3 pass could not begin, so it recorded no failure. Its sweep takes the card from here.
                     conversations_db.update_conversation(uid, new_conversation_id, {'v3_process_pending': True})
         else:
             # If not reprocessing, just mark as completed
