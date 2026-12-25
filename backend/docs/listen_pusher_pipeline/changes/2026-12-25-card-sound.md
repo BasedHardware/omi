@@ -4,8 +4,8 @@ One pendant often has two recordings of the same minutes: the live stream, and t
 later. A conversation took its sound only from the recordings that own its words. That failed in two ways:
 
 - **Missing.** The copy owned the words and had no saved sound, while the live recording had the sound and few words of
-  its own. The conversation showed its text and played a few seconds. From 18 to 24 December this hid saved sound in
-  about 12,000 conversations (2.6 %) of about 1,600 people.
+  its own. The conversation showed its text and played a few seconds. This hid saved sound in part of the
+  conversations.
 - **Doubled.** When both recordings owned words and both had sound, the builder joined both, so the same minutes
   played twice.
 
