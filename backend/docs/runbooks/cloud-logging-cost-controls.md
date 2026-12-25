@@ -64,7 +64,7 @@ From 10:36Z Dec 18 to 10:36Z Dec 19, `byte_count` put four such sources at 17.2 
 | backend-listen `stderr` | 1.62 GiB | `mcp_daily_rollup.sweep_forever` stands down without `POSTHOG_EVENTS_API_KEY`. Listen has no MCP capture key, so its sweep only re-queued the shared dirty set and logged two warnings per entry. | Set the key on listen |
 
 Consumers checked: all 63 log-based metrics, 46 alert policies, the one Cloud
-Monitoring dashboard, the `_Default` exclusions and sinks, errclassmaint's
+Monitoring dashboard, the `_Default` exclusions and sinks, the error-class sweep's
 `severity>=ERROR` reads and `^WARNING` pass, and the repo and workspace log readers.
 None reads an apid success line, a gateway 2xx line, a worker httpx line or a
 listen rollup retry line.

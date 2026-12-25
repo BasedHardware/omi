@@ -341,11 +341,6 @@ batch:
   - backend/utils/sync/record_token_lease.py
   - backend/utils/sync/recovery_source.py
   - backend/utils/sync/source_reuse_decode.py
-error-class:
-  - backend/database/error_class_baseline.py
-  - backend/routers/error_class_sweep.py
-  - backend/services/error_class_sentinel.py
-  - backend/utils/error_class_fingerprint.py
 gateway-policy:
   - backend/config/rate_card.py
   - backend/config/rate_card_versions.py
