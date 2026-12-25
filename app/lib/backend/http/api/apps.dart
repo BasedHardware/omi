@@ -164,11 +164,11 @@ Future<({List<App> apps, Map<String, dynamic> pagination, Map<String, dynamic>? 
 
   final url = '${Env.apiBaseUrl}v2/apps/search?${params.join('&')}';
   final response = await makeApiCall(url: url, headers: {}, body: '', method: 'GET');
+  if (response == null || response.statusCode != 200 || response.body.isEmpty) {
+    throw Exception('Failed to search apps');
+  }
 
   try {
-    if (response == null || response.statusCode != 200 || response.body.isEmpty) {
-      return (apps: <App>[], pagination: {'total': 0, 'count': 0, 'offset': offset, 'limit': limit}, filters: null);
-    }
     final data = wire.GeneratedAppSearchResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
     final apps = (data.data ?? const <wire.GeneratedAppCatalogItem>[])
         .map(App.fromGeneratedCatalogItem)
@@ -213,16 +213,13 @@ Future<List<App>> retrievePopularApps() async {
       var apps = (jsonDecode(response.body) as List<dynamic>)
           .map((item) => App.fromGenerated(wire.GeneratedAppBaseModel.fromJson(item as Map<String, dynamic>)))
           .toList();
-      apps = apps.where((p) => !p.deleted).toList();
-      SharedPreferencesUtil().appsList = apps;
-      return apps;
+      return apps.where((p) => !p.deleted).toList();
     } catch (e, stackTrace) {
       Logger.debug(e.toString());
       PlatformManager.instance.crashReporter.reportCrash(e, stackTrace);
-      return SharedPreferencesUtil().appsList;
     }
   }
-  return SharedPreferencesUtil().appsList;
+  return [];
 }
 
 Future<List<String>> getEnabledAppsServer() async {
