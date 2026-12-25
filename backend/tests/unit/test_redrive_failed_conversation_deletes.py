@@ -7,8 +7,10 @@ import hashlib
 import json
 import logging
 import os
+import re
 import zlib
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -24,7 +26,7 @@ from scripts import redrive_failed_conversation_deletes as tool
 READ_CANONICAL = 'utils.memory.product_memory_read_service.fetch_authoritative_product_memory_items_for_source'
 UID, CID, SECOND = 'synthetic-owner-000000000001', 'synthetic-conversation-1', 'synthetic-conversation-2'
 OTHER, NOBODY = 'synthetic-owner-000000000002', 'synthetic-owner-000000000009'
-OTHER_KEY = hashlib.sha256(OTHER.encode()).hexdigest()
+OWN_KEY, OTHER_KEY = (hashlib.sha256(one.encode()).hexdigest() for one in (UID, OTHER))
 MARKED = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
 REVIEWED = MARKED + timedelta(days=2)
 KNOWN_SINCE = MARKED - timedelta(days=30)
@@ -119,6 +121,90 @@ class FakeRef:
         ][: self.count]
 
 
+INDEXES = json.loads((Path(__file__).parents[3] / 'firestore.indexes.json').read_text())
+
+
+def indexed(group, field):
+    """Whether Firestore keeps the index that a query on this one field needs. The closest exemption counts."""
+    exempt = {
+        one['fieldPath']: not one['indexes'] for one in INDEXES['fieldOverrides'] if one['collectionGroup'] == group
+    }
+    names = field.split('.')
+    paths = ['.'.join(names[:end]) for end in range(len(names), 0, -1)]
+    return not next((exempt[path] for path in paths if path in exempt), False)
+
+
+def value_at(row, path):
+    for name in path.split('.'):
+        row = row.get(name) if isinstance(row, dict) else None
+    return row
+
+
+class FakeTable:
+    """One batch table. It answers only queries that production has an index for."""
+
+    MATCH = {
+        '==': lambda value, wanted: value == wanted,
+        'in': lambda value, wanted: value in wanted,
+        'array_contains_any': lambda value, wanted: isinstance(value, list) and any(one in wanted for one in value),
+        '>=': lambda value, wanted: value is not None and value >= wanted,
+        '<=': lambda value, wanted: value is not None and value <= wanted,
+    }
+
+    def __init__(self, group, rows, seen, filters=(), order=()):
+        self.group, self.rows, self.seen, self.filters, self.order = group, rows, seen, filters, order
+
+    def where(self, *, filter):
+        assert filter.op_string not in ('in', 'array_contains_any') or 0 < len(filter.value) <= 30
+        return FakeTable(self.group, self.rows, self.seen, (*self.filters, filter), self.order)
+
+    def order_by(self, field):
+        return FakeTable(self.group, self.rows, self.seen, self.filters, (*self.order, field))
+
+    def document(self, name):
+        return SimpleNamespace(table=self, id=name)
+
+    def snapshot(self, name):
+        row = self.rows.get(name)
+        # A real row has these. Here a case leaves out what it is not about.
+        plain = {'owner_key': OWN_KEY, 'merge_pending': False, 'capture_at': SPOKEN['created_at'].timestamp()}
+        shown = None if row is None else {'owner_key': OWN_KEY, **row}
+        return SimpleNamespace(id=name, to_dict=lambda: shown, searched={**plain, **(row or {})})
+
+    def stream(self):
+        fields = list(dict.fromkeys([*(one.field_path for one in self.filters), *self.order]))
+        if len(fields) == 1:
+            assert indexed(self.group, fields[0]), f'no index for {fields[0]} of {self.group}'
+        else:
+            composites = [one for one in INDEXES['indexes'] if one['collectionGroup'] == self.group]
+            wanted = [*fields, '__name__']
+            assert wanted in [[field['fieldPath'] for field in one['fields']] for one in composites]
+        found = [
+            one
+            for one in map(self.snapshot, sorted(self.rows))
+            if all(
+                self.MATCH[rule.op_string](value_at(one.searched, rule.field_path), rule.value) for rule in self.filters
+            )
+        ]
+        self.seen.update(one.id for one in found)
+        return found
+
+
+class FakeDataPlane:
+    project = 'demo-batch'
+
+    def __init__(self, batch):
+        self.batch, self.seen = batch, set()
+
+    def collection(self, group):
+        namespace, table = re.fullmatch('(batch_pipeline_(?:prod|dev))_(.+)', group).groups()
+        return FakeTable(group, self.batch.get((namespace, table), {}), self.seen)
+
+    def get_all(self, documents):
+        self.seen.update(one.id for one in documents)
+        return [one.table.snapshot(one.id) for one in documents]
+
+
 class FakeBucket:
     """The stored files of all accounts: name, metadata, and whether a newer version replaced it."""
 
@@ -151,21 +237,18 @@ def world(monkeypatch, tmp_path):
         lambda uid, cid, *, db_client: list(canonical),
     )
     monkeypatch.setattr('database.account_deletion_marker.account_deletion_firestore_client', lambda: store)
-    batch, bucket, data_plane = {}, FakeBucket(), SimpleNamespace(project='demo-batch')
+    batch, bucket = {}, FakeBucket()
+    data_plane = FakeDataPlane(batch)
 
     def rows(client, namespace, table, key, *, after=None):
         """Two rows a page, as the batch purge reads them."""
-        assert client is data_plane and key in (hashlib.sha256(UID.encode()).hexdigest(), OTHER_KEY)
+        assert client is data_plane and key in (OWN_KEY, OTHER_KEY) and table not in tool.LARGE_TABLES
         found = sorted(batch.get((namespace, table), {}).items()) if key != OTHER_KEY else []
         found = [(name, row) for name, row in found if after is None or name > after.id]
         return [SimpleNamespace(id=name, to_dict=lambda row=row: row) for name, row in found[:2]]
 
     monkeypatch.setattr('database._client.get_data_plane_firestore_client', lambda: data_plane)
     monkeypatch.setattr('database.batch_pipeline_privacy_queries.owner_documents', rows)
-    monkeypatch.setattr(
-        'database.batch_pipeline_privacy_queries.owner_artifacts',
-        lambda client, namespace, key, uid, *, after=None: rows(client, namespace, 'artifacts', key, after=after),
-    )
     monkeypatch.setattr('utils.other.storage.get_private_cloud_sync_bucket', lambda: bucket)
     monkeypatch.setattr('utils.other.storage.private_cloud_sync_bucket', 'demo-originals')
     monkeypatch.setenv('OMI_FIRESTORE_DATA_PLANE_PROJECT', 'demo-batch')
@@ -217,6 +300,7 @@ def world(monkeypatch, tmp_path):
         canonical=canonical,
         history=history,
         batch=batch,
+        seen=data_plane.seen,
         bucket=bucket,
     )
 
@@ -938,7 +1022,10 @@ DEPENDENT = [
         ({'jobs': {'s1': {'conversation_id': CID, 'source_conversation_id': None, 'other': SECOND}}}, 'ready'),
         ({'artifacts': {'a1': {'conversation_id': CID}, 'a2': {'conversation_id': SECOND}}}, 'ready'),
         *[
-            ({table: {'x': {'segment_id': 'x', 'conversation_ids': [CID, SECOND]}}}, 'shares_batch_rows')
+            (
+                {'jobs': {'x': {}}, table: {'x': {'segment_id': 'x', 'conversation_ids': [CID, SECOND]}}},
+                'shares_batch_rows',
+            )
             for table in ('jobs', 'results', *DEPENDENT)
         ],
         *[({table: {'x': CLAIM, 'y': FOREIGN}}, 'ready') for table in ('jobs', 'results', *DEPENDENT)],
@@ -1024,7 +1111,8 @@ def test_an_upload_row_that_another_conversation_needs_is_never_erased(world, ca
 def test_a_batch_row_found_only_by_its_capture_time_counts(world, capsys, monkeypatch, table):
     monkeypatch.setattr('utils.sync.capture.chunk_identity', lambda owner, *rest: CID if owner == UID else 'third')
     world.store.docs[ROW] = {**SPOKEN, 'recording_pieces': [{}]}  # a piece without a recording matches nothing
-    row = {'projection_binding': {'owner_id': UID}, 'capture_at': 1.0}
+    row = {'projection_binding': {'owner_id': UID}, 'capture_at': MARKED.timestamp(), 'segment_ids': ['s1']}
+    world.batch['batch_pipeline_prod', 'jobs'] = {'s1': {}}
     world.batch['batch_pipeline_prod', table] = {'s1': row}
     world.run()
     assert states(capsys) == {'ready': 1}
@@ -1034,6 +1122,116 @@ def test_a_batch_row_found_only_by_its_capture_time_counts(world, capsys, monkey
     row['projection_binding']['owner_id'] = OTHER
     world.run()
     assert states(capsys) == {'ready': 1}
+
+
+def spoken_at(**distance):
+    return {'capture_at': (SPOKEN['created_at'] + timedelta(**distance)).timestamp()}
+
+
+@pytest.mark.parametrize(
+    'row, found',
+    [
+        ({**spoken_at(hours=-5), 'source_conversation_ids': [CID, SECOND]}, True),
+        ({**spoken_at(hours=5), 'source_conversation_ids': [CID, SECOND]}, True),
+        ({**spoken_at(hours=-7), 'source_conversation_ids': [CID, SECOND]}, False),
+        ({**spoken_at(hours=7), 'source_conversation_ids': [CID, SECOND]}, False),
+        ({**spoken_at(hours=5), 'merge_pending': True, 'source_conversation_ids': [CID, SECOND]}, True),
+        # Named in a field with an index, it is found at any time.
+        *[
+            ({**spoken_at(days=-90), 'client_result': {'new_memories': [SECOND]}, **named}, True)
+            for named in (
+                {'conversation_id': CID},
+                {'item': {'conversation_id': CID}},
+                {'source_conversation_id': CID},
+                {'projection_binding': {'target_conversation_id': CID, 'owner_id': UID}},
+                {'projection': {'conversation_id': CID}},
+                {'conversation_ids': [CID]},
+                {'source_alias_fallback': {'prior_dependencies': [CID]}},
+            )
+        ],
+        ({'owner_key': OTHER_KEY, 'conversation_ids': [CID, SECOND]}, False),
+    ],
+)
+def test_only_the_rows_that_lead_to_the_conversation_are_read(world, capsys, row, found):
+    world.batch['batch_pipeline_prod', 'jobs'] = {'s1': row, 'far': {**spoken_at(days=-3), **FOREIGN}}
+    world.batch['batch_pipeline_prod', 'results'] = {'far': FOREIGN}
+    world.run()
+    assert states(capsys) == {'shares_batch_rows' if found else 'ready': 1}
+    assert 'far' not in world.seen
+
+
+def test_the_tables_that_are_searched_have_the_indexes(world):
+    for namespace in ('batch_pipeline_prod', 'batch_pipeline_dev'):
+        fields = [(table, field) for table in tool.LARGE_TABLES for field in (*tool.NAME_FIELDS, *tool.NAME_LISTS)]
+        missing = {(table, field) for table, field in fields if not indexed(f'{namespace}_{table}', field)}
+        assert missing <= tool.NOT_INDEXED
+        assert namespace == 'batch_pipeline_dev' or missing == tool.NOT_INDEXED
+
+
+@pytest.mark.parametrize(
+    'rows, expected',
+    [
+        # A small table names the conversation, and the job of that unit is far away in time.
+        ({'projections': {'p': {'segment_id': 's1', 'entries': [CLAIM]}}}, 'shares_batch_rows'),
+        ({'projections': {'p': {'segment_id': 's1', 'entries': [{'conversation_id': 'third'}]}}}, 'ready'),
+        # The purge finds an artifact by the id of the owner too.
+        (
+            {'artifacts': {'a': {'owner_key': 'damaged', 'owner_id': UID, **CLAIM, 'segment_id': 's1'}}},
+            'shares_batch_rows',
+        ),
+        ({'results': {'s1': {'owner_key': 'damaged', 'owner_id': UID, **CLAIM}}}, 'ready'),
+        # The upload of a file with its label went elsewhere, long before.
+        ({'intakes': {'u': {'raw_capture_paths': [original({})[0]], 'segment_ids': ['s1']}}}, 'shares_original_upload'),
+    ],
+)
+def test_a_unit_far_away_in_time_is_read_if_something_leads_to_it(world, capsys, rows, expected):
+    world.batch['batch_pipeline_prod', 'jobs'] = {'s1': {**spoken_at(days=-9), **FOREIGN}}
+    for table, found in rows.items():
+        world.batch['batch_pipeline_prod', table] = found
+    world.bucket.files[:] = [original(links(one=CID))]
+    world.targets({'cleared': ['original_unproven']})
+    world.run()
+    assert states(capsys) == {expected: 1}
+
+
+@pytest.mark.parametrize(
+    'times, hours, found',
+    [
+        ({'created_at': MARKED - timedelta(hours=20)}, -19, True),  # nothing says when it started
+        ({'started_at': MARKED - timedelta(hours=20)}, -19, True),  # it was stored much later
+        ({'started_at': MARKED - timedelta(hours=1), 'created_at': MARKED - timedelta(hours=20)}, -19, False),
+        ({'started_at': MARKED - timedelta(hours=20), 'finished_at': None}, -19, True),
+    ],
+)
+def test_the_time_of_the_speech_says_where_to_look(world, capsys, times, hours, found):
+    world.store.docs[ROW] = {**SPOKEN, **times}
+    row = {'capture_at': (MARKED + timedelta(hours=hours)).timestamp(), 'source_conversation_ids': [CID, SECOND]}
+    world.batch['batch_pipeline_prod', 'jobs'] = {'s1': row}
+    world.run()
+    assert ('shares_batch_rows' in states(capsys)) is found
+
+
+def test_every_unit_of_a_large_upload_is_read(world, capsys):
+    parts = [f's{number:02}' for number in range(70)]
+    world.batch['batch_pipeline_prod', 'jobs'] = {'s00': CLAIM, **{part: spoken_at(days=9) for part in parts[1:]}}
+    world.batch['batch_pipeline_prod', 'intakes'] = {'a': {**CLAIM, 'segment_ids': parts}}
+    world.run()
+    assert states(capsys) == {'ready': 1}
+    world.batch['batch_pipeline_prod', 'jobs'][parts[-1]] = {**spoken_at(days=9), **FOREIGN}
+    world.run()
+    assert states(capsys) == {'shares_batch_rows': 1}
+
+
+def test_a_recording_that_changes_during_the_reads_stops_the_card(world, monkeypatch, capsys):
+    world.store.docs.update({ROW: {**SPOKEN, 'v3_recording_ids': [REC]}, RECORDING: DONE})
+
+    def slow(*args):
+        world.store.docs[RECORDING] = {**DONE, 'claims': [CLAIM, FOREIGN]}
+        return NO_ROWS
+
+    monkeypatch.setattr(tool, 'batch_rows', slow)
+    world.run()
+    assert states(capsys) == {'changed_since_review': 1}
 
 
 def test_the_originals_of_an_erased_conversation_are_counted(world, capsys):

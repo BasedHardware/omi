@@ -301,11 +301,11 @@ def test_a_memory_corrected_during_the_last_reads_is_kept(plane, route, monkeypa
     digest = check(['syn-late'])[2]
     real, reads = getattr(tool, read), []
 
-    def slow(uid):
-        reads.append(uid)
+    def slow(*args):
+        reads.append(args)
         if len(reads) == 2:  # the check inside this run comes first
-            memories.edit_memory(uid, 'm-late', 'Likes invented milk.')
-        return real(uid)
+            memories.edit_memory(plane.uid, 'm-late', 'Likes invented milk.')
+        return real(*args)
 
     monkeypatch.setattr(tool, read, slow)
     assert check(['syn-late'], '--execute', '--confirm', digest)[:2] == (2, {'ready': 1})
@@ -441,6 +441,9 @@ def test_an_original_or_a_batch_row_that_another_conversation_needs_is_kept(
     _batch_row(plane, 'intakes', 'up-1', segment_ids=['part-1', 'part-2'], raw_capture_paths=[single.name])
     _batch_row(plane, 'intakes', 'up-2', segment_ids=['part-3'], raw_capture_paths=[own.name, unnamed[0].name])
     _batch_row(plane, 'intakes', 'up-3', segment_ids=[], conversation_ids=['syn-intake', 'syn-kept'])
+    row = plane.client.collection('users').document(plane.uid).collection('conversations').document('syn-batch').get()
+    spoken = {'capture_at': row.get('created_at').timestamp(), 'merge_pending': False}
+    _batch_row(plane, 'jobs', 'part-4', segment_id='part-4', **spoken)
     _batch_row(plane, 'artifacts', 'both', segment_id='part-4', conversation_ids=['syn-batch', 'syn-kept'])
 
     found, digest = check(cids)[1:]

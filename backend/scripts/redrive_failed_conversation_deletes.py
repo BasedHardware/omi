@@ -52,6 +52,11 @@ It reads what is stored, so it cannot see that the person only opened the conver
 the marker. Everything else is read again right before it. After the commit only a legal hold or an account deletion
 stops the erasure, not the account files.
 
+An account can have hundreds of thousands of batch rows. The check reads only the jobs, results, artifacts and intakes
+that name the conversation or one of its recordings, those of speech up to six hours before or after it, and the rest
+of their units and uploads. A row that names it only in a field without an index (``NOT_INDEXED``) and is further away
+in time is not seen.
+
 ``accepted`` means that the runner still owes it. ``accepted_not_finished`` means that the row is gone, but a purge of
 its batch rows (the last one runs up to a day later) or of a recording that it gave up is still owed. ``erased`` means
 that the row is gone and none of these is owed. ``originals_without_conversation_id`` and ``of_ready`` are informational
@@ -133,6 +138,22 @@ COUNTED = ('ready', 'accepted', 'accepted_without_job', 'accepted_not_finished',
 NOT_ITS_OWN = ('v3_pending', 'v3_backfill_run', 'sync_merged_into', MERGE_TARGET_FIELD)
 # The runner looks for the originals of a conversation in these places.
 ORIGINALS = ('raw-sync', 'raw-mobile-batch')
+# These batch tables hold nearly every row of an account, so of them only the rows that lead to a conversation are read.
+LARGE_TABLES = ('jobs', 'results', 'artifacts', 'intakes')
+# Where the purge looks for the id of a conversation in a row.
+NAME_FIELDS = (
+    *('conversation_id', 'item.conversation_id', 'source_conversation_id'),
+    *('projection_binding.target_conversation_id', 'projection.conversation_id'),
+)
+NAME_LISTS = ('conversation_ids', 'source_conversation_ids', 'source_alias_fallback.prior_dependencies')
+# Firestore has no index for these. Such a row, or one with an id made from its time, is found by the time of the speech.
+NOT_INDEXED = {
+    ('jobs', 'source_conversation_ids'),
+    ('results', 'projection.conversation_id'),
+    ('artifacts', 'conversation_ids'),
+}
+AROUND_THE_SPEECH = timedelta(hours=6)
+VALUES_PER_QUERY = 30
 
 
 class Refused(Exception):
@@ -187,6 +208,16 @@ class Original(NamedTuple):
     links: set[str] | None  # None if they cannot be read
 
 
+class Reach(NamedTuple):
+    """The ids the check looks at, those only this conversation uses, and the listed donors."""
+
+    names: set[str]
+    own: set[str]
+    donors: set[str]  # the finished recordings count too
+    in_go: bool  # whether Go Batch has a session for any of the names
+    spoken: tuple[datetime, datetime] | None
+
+
 class Account:
     """What a check reads once per account, because each of these names many conversations."""
 
@@ -198,8 +229,8 @@ class Account:
         return live_history(self.client, self.uid)
 
     @functools.cached_property
-    def batch(self) -> Batch:
-        return batch_rows(self.uid)
+    def small_tables(self) -> list[tuple]:
+        return small_batch_tables(self.uid)
 
     @functools.cached_property
     def originals(self) -> list[Original]:
@@ -324,16 +355,13 @@ def _merged(user, marker: dict, row: dict, conversation_id: str) -> bool:
     return bool(list(donors.select(['sync_merged_into']).limit(1).stream()))
 
 
-def _reach(user, row: dict, conversation_id: str) -> tuple[set[str], set[str], set[str], bool]:
-    """The ids the check looks at, those only this conversation uses, and the listed donors.
-
-    The finished recordings count as donors too. The last value: whether Go Batch has a session for any of the ids.
-    """
+def _reach(user, row: dict, conversation_id: str) -> Reach:
     from database.conversations_v3 import AUDIO_PURGE_DONORS_FIELD, AUDIO_PURGE_GO_SOURCES_FIELD
 
     donor_lists = (RETAINED_DONORS_FIELD, AUDIO_PURGE_DONORS_FIELD)
     lists = ('sync_merged_from', AUDIO_PURGE_GO_SOURCES_FIELD, *donor_lists)
-    fields = ['recording', 'status', 'claims', 'deleted', GO_SESSION_BINDING, *NOT_ITS_OWN, *lists]
+    times = ('started_at', 'created_at', 'finished_at')
+    fields = ['recording', 'status', 'claims', 'deleted', GO_SESSION_BINDING, *NOT_ITS_OWN, *lists, *times]
 
     @functools.cache
     def read(name: str) -> dict:
@@ -353,7 +381,11 @@ def _reach(user, row: dict, conversation_id: str) -> tuple[set[str], set[str], s
             donors.add(recording_id)
         if finished and not any(recording.get(field) for field in NOT_ITS_OWN):
             own |= {recording_id, *(name for name in listed if _leads_to(name, recording_id, read))}
-    return reached, own, donors, any(read(name).get(GO_SESSION_BINDING) for name in reached)
+    rows = [read(name) for name in reached]
+    ends = [value for one in rows for value in (one.get('started_at') or one.get('created_at'), one.get('finished_at'))]
+    ends = [value for value in ends if isinstance(value, datetime)]
+    spoken = (min(ends), max(ends)) if ends else None
+    return Reach(reached, own, donors, any(one.get(GO_SESSION_BINDING) for one in rows), spoken)
 
 
 def _leads_to(name: str, recording_id: str, read) -> bool:
@@ -439,9 +471,12 @@ def state(
     if _merged(user, marker.to_dict() or {}, data, conversation_id):
         return Found('has_merged_sources')
     # The slow reads come first, so a memory, a task or a new summary that arrives during them is still seen.
-    batch, originals = account.batch, account.originals
+    originals = account.originals
+    reach = _reach(user, data, conversation_id)
+    reached, own = reach.names, reach.own
+    taken = [one for one in originals if one.links is None or one.links & reached]
+    batch = batch_rows(account, reach, {one.name for one in taken})
     learned = memories(client, target, account.history)
-    reached, own, donors, in_go = _reach(user, data, conversation_id)
     tasks = _tasks(user, conversation_id)
     if tasks is None:
         return Found('too_many_tasks')
@@ -456,13 +491,14 @@ def state(
     }
     if any(value and value > target['reviewed_at'] for values in written.values() for value in values):
         return Found('changed_since_review')
-    if not donors <= own:
+    if _reach(user, data, conversation_id) != reach:
+        return Found('changed_since_review')
+    if not reach.donors <= own:
         return Found('feeds_other_conversations')
     if any(memory.shared for memory in learned):
         return Found('shared_memories')
     if any(_task_names_others(task, conversation_id) for task in tasks):
         return Found('shared_tasks')
-    taken = [one for one in originals if one.links is None or one.links & reached]
     if any(one.links is None or not (one.links | batch.files.get(one.name, set())) - {None} <= own for one in taken):
         return Found('shares_original_upload')
     if _shares_rows(batch, reached, own):
@@ -470,7 +506,7 @@ def state(
     signs = {name for name, values in written.items() if any(value is None or value > marked_at for value in values)}
     if marked_at < known_since and _write_unknown(row, known_since):
         signs.add('history_unknown')
-    if in_go or any(None in (batch.files.get(one.name) or {None}) for one in taken):
+    if reach.in_go or any(None in (batch.files.get(one.name) or {None}) for one in taken):
         signs.add('original_unproven')
     if row.update_time > marked_at or 'history_unknown' in signs:
         signs.update(name for name in UNSTAMPED if data.get(name))
@@ -536,48 +572,119 @@ def _named(value) -> set[str]:
     return found - {None, ''}
 
 
-def batch_rows(uid: str) -> Batch:
-    """Every row of the account that a purge by conversation looks at.
+def _segment(table: str, name: str, row: dict) -> str | None:
+    """The unit of a row. A purge that finds the job or the result of one also takes its artifacts and projections."""
+    if table in ('jobs', 'results'):
+        return name
+    return row.get('segment_id') if table in ('artifacts', 'projections') else None
 
-    A purge that finds the job or the result of a unit also takes its artifacts and projections.
-    """
+
+def small_batch_tables(uid: str) -> list[tuple]:
+    """Every row of the account in the other tables that a purge by conversation looks at: (namespace, table, id, row)."""
     from database import batch_pipeline_privacy_queries as queries
     from database._client import get_data_plane_firestore_client
     from database.batch_pipeline_conversation_purge import DEPENDENT_TABLES, DISCOVER_TABLES
     from database.batch_pipeline_privacy import privacy_owner_key
-    from database.batch_pipeline_purge import INTAKE_RECORD_WAL_KINDS, NAMESPACES
+    from database.batch_pipeline_purge import NAMESPACES
 
-    client, key = get_data_plane_firestore_client(), privacy_owner_key(uid)
-    units: dict[tuple, Unit] = defaultdict(lambda: Unit(set(), []))
-    intakes = []
+    client, key, rows = get_data_plane_firestore_client(), privacy_owner_key(uid), []
     for namespace in NAMESPACES:
         for table in (*DISCOVER_TABLES, *DEPENDENT_TABLES):
             after = None
-            while page := (
-                queries.owner_artifacts(client, namespace, key, uid, after=after)
-                if table == 'artifacts'
-                else queries.owner_documents(client, namespace, table, key, after=after)
+            while table not in LARGE_TABLES and (
+                page := queries.owner_documents(client, namespace, table, key, after=after)
             ):
                 after = page[-1]
-                for snapshot in page:
-                    row = snapshot.to_dict() or {}
-                    if table == 'intakes':
-                        intakes.append((namespace, row))
-                        continue
-                    segment = snapshot.id if table in DISCOVER_TABLES else None
-                    if table in ('artifacts', 'projections'):
-                        segment = row.get('segment_id')
-                    units[(namespace, segment) if segment else (namespace, table, snapshot.id)].add(row)
-    uploads, files = [], defaultdict(set)
-    for namespace, row in intakes:
+                rows += [(namespace, table, snapshot.id, snapshot.to_dict() or {}) for snapshot in page]
+    return rows
+
+
+def _large_batch_tables(
+    client, namespace: str, uid: str, reach: Reach, files: set[str], known: set[str]
+) -> list[tuple]:
+    """The rows of the large tables that lead to these conversations or files, and every row of their units.
+
+    ``known`` are the units that the small tables tie to the conversations.
+    """
+    from database.batch_pipeline_privacy import privacy_owner_key
+
+    key, rows = privacy_owner_key(uid), {}
+
+    def keep(table: str, found) -> None:
+        for snapshot in found:
+            row = snapshot.to_dict() or {}
+            if row.get('owner_key') == key or table == 'artifacts' and row.get('owner_id') == uid:
+                rows[(table, snapshot.id)] = row
+
+    def groups(values) -> list[list]:
+        ordered = sorted(values)
+        return [ordered[start : start + VALUES_PER_QUERY] for start in range(0, len(ordered), VALUES_PER_QUERY)]
+
+    def find(table: str, field: str, op: str, values) -> None:
+        for some in groups(values):
+            keep(table, client.collection(f'{namespace}_{table}').where(filter=FieldFilter(field, op, some)).stream())
+
+    def uploads() -> list[dict]:
+        return [row for (table, _), row in rows.items() if table == 'intakes']
+
+    def whole(segments: set[str]) -> None:
+        for table in ('jobs', 'results'):
+            for some in groups(segments):
+                keep(table, client.get_all([client.collection(f'{namespace}_{table}').document(one) for one in some]))
+        find('artifacts', 'segment_id', 'in', segments)
+
+    if reach.spoken:
+        since, until = reach.spoken[0] - AROUND_THE_SPEECH, reach.spoken[1] + AROUND_THE_SPEECH
+        jobs = client.collection(f'{namespace}_jobs').where(filter=FieldFilter('owner_key', '==', key))
+        jobs = jobs.where(filter=FieldFilter('merge_pending', 'in', [False, True]))
+        jobs = jobs.where(filter=FieldFilter('capture_at', '>=', since.timestamp()))
+        jobs = jobs.where(filter=FieldFilter('capture_at', '<=', until.timestamp()))
+        keep('jobs', jobs.order_by('capture_at').order_by('segment_id').stream())
+    for table in LARGE_TABLES:
+        for fields, op in ((NAME_FIELDS, 'in'), (NAME_LISTS, 'array_contains_any')):
+            for field in fields:
+                if (table, field) not in NOT_INDEXED:
+                    find(table, field, op, reach.names)
+    units = known | {_segment(table, name, row) for (table, name), row in rows.items()} - {None}
+    whole(units)
+    find('intakes', 'segment_ids', 'array_contains_any', units)
+    find('intakes', 'raw_capture_paths', 'array_contains_any', files)
+    find('intakes', 'raw_capture_paths', 'array_contains_any', {path for row in uploads() for path in _files(row)})
+    whole({segment for row in uploads() for segment in row.get('segment_ids') or []} - units)
+    return [(namespace, table, name, row) for (table, name), row in rows.items()]
+
+
+def _files(upload: dict) -> list[str]:
+    return upload.get('raw_capture_paths') or []
+
+
+def batch_rows(account: Account, reach: Reach, files: set[str]) -> Batch:
+    """The rows that a purge of these conversations would take, and those that say where these files went."""
+    from database._client import get_data_plane_firestore_client
+    from database.batch_pipeline_purge import INTAKE_RECORD_WAL_KINDS, NAMESPACES
+
+    client, rows = get_data_plane_firestore_client(), list(account.small_tables)
+    for namespace in NAMESPACES:
+        named = [(table, name, row) for at, table, name, row in rows if at == namespace and _named(row) & reach.names]
+        known = {_segment(*one) for one in named} - {None}
+        rows += _large_batch_tables(client, namespace, account.uid, reach, files, known)
+    units: dict[tuple, Unit] = defaultdict(lambda: Unit(set(), []))
+    for namespace, table, name, row in rows:
+        if table != 'intakes':
+            segment = _segment(table, name, row)
+            units[(namespace, segment) if segment else (namespace, table, name)].add(row)
+    uploads, went = [], defaultdict(set)
+    for namespace, table, _, row in rows:
+        if table != 'intakes':
+            continue
         parts = [(namespace, segment) for segment in row.get('segment_ids') or []]
         upload = Upload(Unit(set(), []), parts, row.get('kind') in INTAKE_RECORD_WAL_KINDS)
         upload.row.add(row)
         uploads.append(upload)
-        went = [units[part].names if part in units else set() for part in parts]
-        for path in row.get('raw_capture_paths') or []:
-            files[path] |= upload.row.names.union(*(names or {None} for names in went))
-    return Batch(dict(units), uploads, dict(files))
+        for path in _files(row):
+            named = [units[part].names if part in units else set() for part in parts]
+            went[path] |= upload.row.names.union(*(names or {None} for names in named))
+    return Batch(dict(units), uploads, dict(went))
 
 
 def original_uploads(uid: str) -> list[Original]:
