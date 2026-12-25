@@ -37,7 +37,7 @@ class LogPrivacyTest(unittest.TestCase):
         self.check_methods(
             api + 'conversations.dart',
             'processInProgressConversationOutcome linkCalendarEvent autoLinkCalendarEvent '
-            'listGoogleCalendarEvents getConversationTranscripts',
+            'listGoogleCalendarEvents',
             status,
         )
         self.check_methods(

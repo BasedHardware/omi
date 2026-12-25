@@ -51,29 +51,6 @@ Future<ActionItemsResponse> parseLegacyActionItemsPage(String body) {
   );
 }
 
-Future<ActionItemsResponse> getActionItems({
-  int limit = 50,
-  int offset = 0,
-  bool? completed,
-  String? conversationId,
-  DateTime? startDate,
-  DateTime? endDate,
-  DateTime? dueStartDate,
-  DateTime? dueEndDate,
-}) async {
-  return await tryGetActionItems(
-        limit: limit,
-        offset: offset,
-        completed: completed,
-        conversationId: conversationId,
-        startDate: startDate,
-        endDate: endDate,
-        dueStartDate: dueStartDate,
-        dueEndDate: dueEndDate,
-      ) ??
-      const ActionItemsResponse(actionItems: [], hasMore: false);
-}
-
 /// Returns null when the action-items request fails instead of conflating a failure with an empty list.
 Future<ActionItemsResponse?> tryGetActionItems({
   int limit = 50,

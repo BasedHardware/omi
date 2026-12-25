@@ -19,7 +19,6 @@ import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_v3.dart';
-import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/services/capture/empty_recording_notice.dart';
 import 'package:omi/services/capture/optimistic_processing.dart';
 import 'package:omi/services/auth_service.dart';
@@ -103,9 +102,6 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
 
   HomeEmptyExplanation homeEmptyExplanation = HomeEmptyExplanation.none;
   bool showStarredOnly = false; // filter to show only starred conversations
-  /// Daily Recaps is its own pushed page (`DailyRecapsPage`); the list never enters a recap mode.
-  /// Kept (always false) only for home/page.dart's tab-tap reset until that call site is removed.
-  bool get showDailySummaries => false;
   bool hasDailySummaries = false; // whether user has any daily summaries
   bool get hasActiveHomeFilter => showStarredOnly || selectedFolderId != null || selectedStartDate != null;
 
@@ -410,10 +406,6 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     });
   }
 
-  void resetGroupedConvos() {
-    groupConversationsByDate();
-  }
-
   void clearUserData() {
     for (final watcher in _mergeWatchers.values) {
       watcher.cancel();
@@ -573,11 +565,6 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     return result;
   }
 
-  Future<void> setSpeakerFilter(String? speakerId) async {
-    selectedSpeakerId = speakerId;
-    await searchConversations(previousQuery, showShimmer: true);
-  }
-
   Future<void> searchMoreConversations() async {
     if (!_isSignedIn()) return;
     if (totalSearchPages < currentSearchPage + 1) {
@@ -615,15 +602,6 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     groupSearchConvosByDate();
     _setLoadingConversationSearch(false);
     notifyListeners();
-  }
-
-  int groupedSearchConvoIndex(ServerConversation convo) {
-    var convoDate = convo.startedAt ?? convo.createdAt;
-    var date = conversationLocalDayKey(convoDate);
-    if (groupedConversations.containsKey(date)) {
-      return groupedConversations[date]!.indexWhere((element) => element.id == convo.id);
-    }
-    return -1;
   }
 
   void addProcessingConversation(ServerConversation conversation, {bool freshProcessingAttempt = false}) =>
@@ -747,9 +725,6 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
     fetchConversations();
   }
-
-  /// No-op: see [showDailySummaries].
-  void toggleDailySummaries() {}
 
   /// Check if user has any daily summaries
   Future<bool> checkHasDailySummaries() async {
@@ -1557,13 +1532,6 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     );
   }
 
-  void updateActionItemState(String convoId, bool state, int i, DateTime date) {
-    conversations.firstWhere((element) => element.id == convoId).structured.actionItems[i].completed = state;
-    groupedConversations[date]!.firstWhere((element) => element.id == convoId).structured.actionItems[i].completed =
-        state;
-    notifyListeners();
-  }
-
   Future<bool> getMoreConversationsFromServer() {
     final flight = _loadMorePage();
     final settled = flight.then<void>((_) {}, onError: (Object _) {});
@@ -2167,21 +2135,6 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
-  // New Getter for Action Items Page
-  Map<ServerConversation, List<ActionItem>> get conversationsWithActiveActionItems {
-    final Map<ServerConversation, List<ActionItem>> result = {};
-    final List<ServerConversation> sourceList = conversations;
-    for (final convo in sourceList) {
-      if (convo.discarded && !showDiscardedConversations) continue;
-
-      final activeItems = convo.structured.actionItems.where((item) => !item.deleted).toList();
-      if (activeItems.isNotEmpty) {
-        result[convo] = activeItems;
-      }
-    }
-    return result;
-  }
-
   Future<void> updateGlobalActionItemState(
     ServerConversation conversation,
     String actionItemDescription,
@@ -2229,48 +2182,6 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  void updateActionItemDescriptionInConversation(String conversationId, int itemIndex, String newDescription) {
-    final convoIndex = conversations.indexWhere((c) => c.id == conversationId);
-    if (convoIndex != -1) {
-      if (conversations[convoIndex].structured.actionItems.length > itemIndex) {
-        conversations[convoIndex].structured.actionItems[itemIndex].description = newDescription;
-      }
-    }
-
-    groupedConversations.forEach((date, convoList) {
-      final groupIndex = convoList.indexWhere((c) => c.id == conversationId);
-      if (groupIndex != -1) {
-        if (convoList[groupIndex].structured.actionItems.length > itemIndex) {
-          convoList[groupIndex].structured.actionItems[itemIndex].description = newDescription;
-        }
-      }
-    });
-
-    notifyListeners();
-  }
-
-  Future<void> deleteActionItemAndUpdateLocally(String conversationId, int itemIndex, ActionItem actionItem) async {
-    deleteConversationActionItem(conversationId, actionItem);
-
-    final convoIndex = conversations.indexWhere((c) => c.id == conversationId);
-    if (convoIndex != -1) {
-      if (conversations[convoIndex].structured.actionItems.length > itemIndex) {
-        conversations[convoIndex].structured.actionItems.removeAt(itemIndex);
-      }
-    }
-
-    groupedConversations.forEach((date, convoList) {
-      final groupConvoIndex = convoList.indexWhere((c) => c.id == conversationId);
-      if (groupConvoIndex != -1) {
-        if (convoList[groupConvoIndex].structured.actionItems.length > itemIndex) {
-          convoList[groupConvoIndex].structured.actionItems.removeAt(itemIndex);
-        }
-      }
-    });
-
-    notifyListeners();
-  }
-
   (DateTime, int)? getConversationDateAndIndex(ServerConversation conversation) {
     final effectiveDate = conversation.startedAt ?? conversation.createdAt;
     final date = conversationLocalDayKey(effectiveDate);
@@ -2304,72 +2215,6 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       group.insert(0, conversation);
     }
     return date;
-  }
-
-  int getConversationIndexById(String id, DateTime date) {
-    final normalizedDate = DateTime(date.year, date.month, date.day);
-    final list = groupedConversations[normalizedDate] ?? [];
-    return list.indexWhere((c) => c.id == id);
-  }
-
-  /// Get adjacent conversation in display order (across date groups).
-  /// [direction]: 1 for older (next in list), -1 for newer (previous in list).
-  /// Returns null if at the boundary (no more conversations in that direction).
-  ({ServerConversation conversation, DateTime date})? getAdjacentConversation(
-    String currentConversationId,
-    DateTime currentDate,
-    int direction,
-  ) {
-    if (groupedConversations.isEmpty) return null;
-
-    // Get sorted date keys (newest first, matching display order)
-    final sortedDates = groupedConversations.keys.toList()..sort((a, b) => b.compareTo(a));
-    if (sortedDates.isEmpty) return null;
-
-    // Normalize current date
-    final normalizedDate = DateTime(currentDate.year, currentDate.month, currentDate.day);
-    final dateIndex = sortedDates.indexWhere(
-      (d) => d.year == normalizedDate.year && d.month == normalizedDate.month && d.day == normalizedDate.day,
-    );
-    if (dateIndex == -1) return null;
-
-    final currentDayList = groupedConversations[sortedDates[dateIndex]] ?? [];
-    final convoIndexInDay = currentDayList.indexWhere((c) => c.id == currentConversationId);
-    if (convoIndexInDay == -1) return null;
-
-    if (direction == 1) {
-      // Moving to older conversation (next in list)
-      if (convoIndexInDay < currentDayList.length - 1) {
-        // There's a next item in the same day
-        return (conversation: currentDayList[convoIndexInDay + 1], date: sortedDates[dateIndex]);
-      } else {
-        // Need to move to the next older day (next date index since dates are sorted newest first)
-        if (dateIndex < sortedDates.length - 1) {
-          final nextDate = sortedDates[dateIndex + 1];
-          final nextDayList = groupedConversations[nextDate] ?? [];
-          if (nextDayList.isNotEmpty) {
-            return (conversation: nextDayList.first, date: nextDate);
-          }
-        }
-      }
-    } else if (direction == -1) {
-      // Moving to newer conversation (previous in list)
-      if (convoIndexInDay > 0) {
-        // There's a previous item in the same day
-        return (conversation: currentDayList[convoIndexInDay - 1], date: sortedDates[dateIndex]);
-      } else {
-        // Need to move to the next newer day (previous date index since dates are sorted newest first)
-        if (dateIndex > 0) {
-          final prevDate = sortedDates[dateIndex - 1];
-          final prevDayList = groupedConversations[prevDate] ?? [];
-          if (prevDayList.isNotEmpty) {
-            return (conversation: prevDayList.last, date: prevDate);
-          }
-        }
-      }
-    }
-
-    return null; // At the boundary
   }
 
   void updateSyncedConversation(ServerConversation conversation) {
