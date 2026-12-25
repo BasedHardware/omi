@@ -13,7 +13,7 @@ import pytest
 from google.cloud.firestore_v1 import DELETE_FIELD
 from google.cloud.firestore_v1.base_query import FieldFilter
 
-from database import conversation_merge_jobs, conversation_tombstones, conversations
+from database import conversation_merge_jobs, conversation_tombstones, conversations, merge_trail
 from database._client import get_firestore_client
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
 from tests.unit.test_merge_own_audio import AT, RATE, CaptureSegment, Storage, World
@@ -129,11 +129,16 @@ class LateUpload:
         assert_batch_write_allowed(get_firestore_client(), None, self.world.uid, conversation_ids=[self.x])
         return self.upload(cid, start, 'What the phone still had.', target_id=self.x)
 
+    def counted(self):
+        return sum(merge_trail.REFUSED.labels(reason)._value.get() for reason in ('mark_without_target', 'trail_ends'))
+
     def refused(self):
         with pytest.raises(BatchPrivacyBlocked) as blocked:
             assert_batch_write_allowed(get_firestore_client(), None, self.world.uid, conversation_ids=[self.x])
+        before = self.counted()
         with pytest.raises(SyncAssignmentSuperseded):
             self.upload('late', 40, 'What the phone still had.', target_id=self.x)
+        assert self.counted() == before + 1
         return (
             blocked.value.reason.value == 'conversation_deleted'
             and not self.world.documents.document('late').get().exists

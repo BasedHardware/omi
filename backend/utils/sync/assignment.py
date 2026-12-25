@@ -168,6 +168,7 @@ def _merged_into(
         if left is not None:
             by_mark, cid = True, merge_trail.marked_target(left)
             if cid is None:
+                merge_trail.refused('mark_without_target')
                 raise SyncAssignmentSuperseded('sync target survivor was deleted')
         elif row and row.get('sync_merged_into'):
             cid = row['sync_merged_into']
