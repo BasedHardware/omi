@@ -1,4 +1,4 @@
 {
   "kind": "none",
-  "reason": "Keeps the stored analytics choice when the app's preferences are cleared. Nothing on screen changes."
+  "reason": "Keeps the stored analytics choice, including one from an earlier version, and reads it before analytics starts. Nothing on screen changes."
 }

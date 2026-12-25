@@ -5,6 +5,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/utils/analytics/analytics_adapter.dart';
+import 'package:omi/utils/analytics/analytics_choice.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/analytics/firmware_update_telemetry.dart';
 import 'package:omi/utils/analytics/product_telemetry.dart';
@@ -215,10 +216,11 @@ void main() {
       expect(AnalyticsManager.trackingEnabled, isFalse);
 
       AnalyticsManager().optInTracking();
+      await pumpEventQueue();
       expect(await sent('turned on'), ['turned on']);
       await leave();
       await restart();
-      expect(SharedPreferencesUtil().getBool(SharedPreferencesUtil.productAnalyticsEnabledKey), isTrue);
+      expect(SharedPreferencesUtil().getBool(AnalyticsChoice.key), isTrue);
     });
   }
 

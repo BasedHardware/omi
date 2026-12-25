@@ -32,6 +32,7 @@ import 'package:omi/services/devices/discovery/device_locator.dart' show Transpo
 import 'package:omi/services/experiments/pendant_absence.dart';
 import 'package:omi/services/wals/legacy_pause_filter.dart';
 import 'package:omi/services/wals/wal_coverage_waits.dart' show WalCoverageFileStore;
+import 'package:omi/utils/analytics/analytics_choice.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
 import 'package:omi/utils/conversation_cache_decode.dart';
@@ -149,6 +150,7 @@ class SharedPreferencesUtil {
     if (!PhysicalQualification.enabled) await PreferenceQuarantine.restoreThenPrune(_preferences!);
     _appsListRevision++;
     if (!PhysicalQualification.enabled) await _quarantineBootSettings();
+    await AnalyticsChoice.load(_preferences!);
     await _migrateAppearanceDefault();
     await _migratePendantReconnectNudgeCap(_preferences!);
     _mirrorNativeAuthToken = mirrorNativeAuthToken ?? Platform.isAndroid;
@@ -1189,10 +1191,6 @@ class SharedPreferencesUtil {
 
   setGptCompletionCache(String key, String value) => saveString('gptCompletionCache:$key', value);
 
-  bool get optInAnalytics => getBool('optInAnalytics');
-
-  set optInAnalytics(bool value) => saveBool('optInAnalytics', value);
-
   bool get optInEmotionalFeedback => getBool('optInEmotionalFeedback');
 
   set optInEmotionalFeedback(bool value) => saveBool('optInEmotionalFeedback', value);
@@ -2108,9 +2106,6 @@ class SharedPreferencesUtil {
 
   static const ownerStampPendingKey = 'wal_owner_stamp_pending_uid';
 
-  /// The analytics choice made on this phone. No value means on, so [clear] never removes it.
-  static const productAnalyticsEnabledKey = 'product_analytics_enabled';
-
   /// [keep] (sign-out): those keys stay. The rest go one at a time, never a wipe and rewrite, so a
   /// process death part-way through never loses a kept key.
   Future<bool> clear({Set<String> keep = const {}}) async {
@@ -2135,7 +2130,7 @@ class SharedPreferencesUtil {
       deviceIdHashKey,
       deviceIdHashPinnedKey,
       _pendantReconnectNudgeLastShownKey,
-      productAnalyticsEnabledKey,
+      AnalyticsChoice.key,
     };
     for (final key in prefs.getKeys().difference(kept)) {
       if (isRecordingWaitsKey(key)) continue;
