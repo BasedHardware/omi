@@ -201,7 +201,9 @@ def member(
         return None
     if start < EDU_CUTOVER:
         return Morning(MORNING_FLAG_KEY, arm_for(member_key), start, end, lessons.window_days, lessons.send_hour_local)
-    return Morning(EDU_FLAG_KEY, edu_arm_for(uid), start, end, lessons.window_days, lessons.send_hour_local)
+    # A closed test's rule names the winner in ``variant``, which every trial then gets.
+    arm = flag.variant if flag.variant in (CONTROL, TEST) else edu_arm_for(uid)
+    return Morning(EDU_FLAG_KEY, arm, start, end, lessons.window_days, lessons.send_hour_local)
 
 
 def trial_day(start: int, at: datetime, zone: tzinfo, send_hour: int = config.BUILT_IN_LESSONS.send_hour_local) -> int:

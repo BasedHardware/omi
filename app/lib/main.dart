@@ -790,10 +790,11 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     return MultiProvider(
       providers: appProviders(),
       builder: (context, child) {
-        final mode = context.watch<AppearanceProvider>().mode;
+        final appearance = context.watch<AppearanceProvider>();
+        final mode = appearance.shown;
         final platformBrightness = WidgetsBinding.instance.platformDispatcher.platformBrightness;
         final brightness = resolveAppearanceBrightness(mode, platformBrightness);
-        OmiColors.active = OmiColors.forBrightness(brightness);
+        OmiColors.active = OmiColors.forBrightness(brightness, fresh: appearance.fresh);
         return WithForegroundTask(
           child: MaterialApp(
             debugShowCheckedModeBanner: F.env == Environment.dev,
@@ -808,7 +809,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
               GlobalCupertinoLocalizations.delegate,
             ],
             supportedLocales: AppLocalizations.supportedLocales,
-            theme: buildOmiTheme(brightness: Brightness.light),
+            theme: buildOmiTheme(brightness: Brightness.light, fresh: appearance.fresh),
             darkTheme: buildOmiTheme(brightness: Brightness.dark),
             themeMode: mode,
             builder: (context, child) {
@@ -817,11 +818,15 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
                 return CustomErrorWidget(errorMessage: errorDetails.exceptionAsString());
               };
               final content = AnnotatedRegion<SystemUiOverlayStyle>(
-                value: brightness == Brightness.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
+                value: brightness == Brightness.dark
+                    ? SystemUiOverlayStyle.light
+                    : appearance.fresh
+                        ? OmiFresh.systemBars
+                        : SystemUiOverlayStyle.dark,
                 child: OmiPanes(
                   controller: _panes,
                   enabled: AdaptivePanesGate.enabled,
-                  child: KeyedSubtree(key: ValueKey(brightness), child: child!),
+                  child: KeyedSubtree(key: ValueKey(OmiColors.active), child: child!),
                 ),
               );
               final guidedContent = BluetoothGuidanceListener(child: content);

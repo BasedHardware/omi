@@ -75,59 +75,64 @@ class _TaskSelectionActionBarState extends State<TaskSelectionActionBar> with Si
           onPressed: canExport ? () => _handleExport(context, provider) : null,
         );
 
-        return IgnorePointer(
-          ignoring: !isActive,
-          child: SlideTransition(
-            position: _slideAnimation,
-            child: Container(
-              decoration: BoxDecoration(
-                color: OmiColors.surface1,
-                borderRadius: const BorderRadius.vertical(top: Radius.circular(OmiRadius.lg)),
-                boxShadow: [
-                  BoxShadow(color: Colors.black.withValues(alpha: 0.5), blurRadius: 20, offset: const Offset(0, -4)),
-                ],
-              ),
-              child: SafeArea(
-                top: false,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 16, 20, 16),
-                  child: Row(
-                    children: [
-                      Flexible(
-                        child: OmiButton.tertiary(
-                          label: context.l10n.cancel,
-                          size: narrow ? OmiButtonSize.compact : OmiButtonSize.regular,
-                          onPressed: _writing
-                              ? null
-                              : () {
-                                  if (_writing) return;
-                                  OmiHaptics.light();
-                                  // A late lookup must not export a new selection, even of the same tasks.
-                                  _destinationRead = null;
-                                  provider.endSelection();
-                                },
+        // Off-screen the bar's shadow would still show along the bottom edge, so it is not painted there.
+        return AnimatedBuilder(
+          animation: _animationController,
+          builder: (context, child) => !isActive && _animationController.isDismissed ? const SizedBox.shrink() : child!,
+          child: IgnorePointer(
+            ignoring: !isActive,
+            child: SlideTransition(
+              position: _slideAnimation,
+              child: Container(
+                decoration: BoxDecoration(
+                  color: OmiColors.surface1,
+                  borderRadius: const BorderRadius.vertical(top: Radius.circular(OmiRadius.lg)),
+                  boxShadow: [
+                    BoxShadow(color: Colors.black.withValues(alpha: 0.5), blurRadius: 20, offset: const Offset(0, -4)),
+                  ],
+                ),
+                child: SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 16, 20, 16),
+                    child: Row(
+                      children: [
+                        Flexible(
+                          child: OmiButton.tertiary(
+                            label: context.l10n.cancel,
+                            size: narrow ? OmiButtonSize.compact : OmiButtonSize.regular,
+                            onPressed: _writing
+                                ? null
+                                : () {
+                                    if (_writing) return;
+                                    OmiHaptics.light();
+                                    // A late lookup must not export a new selection, even of the same tasks.
+                                    _destinationRead = null;
+                                    provider.endSelection();
+                                  },
+                          ),
                         ),
-                      ),
-                      const Spacer(),
-                      OmiIconButton(
-                          icon: const Icon(Icons.drive_file_move_outline),
-                          label: context.l10n.taskProjectMove,
-                          onPressed: canExport ? () => _move(provider) : null),
-                      // Destructive secondary: bulk delete. Icon-only on purpose so Export stays
-                      // the visual primary; the count lives on that button.
-                      OmiIconButton(
-                        icon: const Icon(Icons.delete_outline_rounded),
-                        label: context.l10n.deleteSelected,
-                        isDestructive: true,
-                        onPressed: canExport ? () => _handleDelete(context, provider, taskCount) : null,
-                      ),
-                      const SizedBox(width: 8),
-                      // A long translation ellipsizes on narrow screens instead of pushing Cancel out.
-                      if (width < 460)
-                        ConstrainedBox(constraints: BoxConstraints(maxWidth: width * 0.45), child: exportButton)
-                      else
-                        exportButton,
-                    ],
+                        const Spacer(),
+                        OmiIconButton(
+                            icon: const Icon(Icons.drive_file_move_outline),
+                            label: context.l10n.taskProjectMove,
+                            onPressed: canExport ? () => _move(provider) : null),
+                        // Destructive secondary: bulk delete. Icon-only on purpose so Export stays
+                        // the visual primary; the count lives on that button.
+                        OmiIconButton(
+                          icon: const Icon(Icons.delete_outline_rounded),
+                          label: context.l10n.deleteSelected,
+                          isDestructive: true,
+                          onPressed: canExport ? () => _handleDelete(context, provider, taskCount) : null,
+                        ),
+                        const SizedBox(width: 8),
+                        // A long translation ellipsizes on narrow screens instead of pushing Cancel out.
+                        if (width < 460)
+                          ConstrainedBox(constraints: BoxConstraints(maxWidth: width * 0.45), child: exportButton)
+                        else
+                          exportButton,
+                      ],
+                    ),
                   ),
                 ),
               ),

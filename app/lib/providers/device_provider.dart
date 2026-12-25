@@ -393,6 +393,21 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     captureProvider?.updateRecordingDevice(null);
   }
 
+  /// The live link was made for the account signed in now. [clearUserData] leaves a link up, and one from
+  /// before records for nobody.
+  bool get isConnectedForAccount =>
+      isConnected &&
+      connectedDevice != null &&
+      _admittedConnectGeneration == _sessionGeneration &&
+      _connectedFor?.uid == SharedPreferencesUtil().uid;
+
+  /// Drops a link that is not [isConnectedForAccount], so the device can be found and connected again.
+  Future<void> dropLinkOfPreviousAccount() async {
+    final device = connectedDevice;
+    if (device == null || isConnectedForAccount) return;
+    await ServiceManager.instance().device.disconnectDevice(device.id);
+  }
+
   /// Invalidates in-flight connect, firmware, and auto-sync work. The BLE link
   /// is hardware and is not torn down; WAL attach, coordinator wake, and other
   /// account publication from the retired generation must not land.
