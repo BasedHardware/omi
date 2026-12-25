@@ -61,12 +61,14 @@ def writers():
     for path in sorted(GO.rglob('*.go')):
         if path.name.endswith('_test.go') or any(part in str(path) for part in SERVED):
             continue
+        if '"started_at"' not in path.read_text():
+            continue
         for name, body in go_functions(path):
             found[f'{path.relative_to(GO)}:{name}'] = go_fields(body)
     for folder in ('database', 'routers', 'services', 'utils'):
         for path in sorted((BACKEND / folder).rglob('*.py')):
             source = path.read_text()
-            if path.name in SERVED or "'started_at'" not in source:
+            if path.name in SERVED or not all(f"'{key}':" in source for key in ROW):  # parsing every file is slow
                 continue
             for node in ast.walk(ast.parse(source)):
                 if isinstance(node, ast.Dict):
