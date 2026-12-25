@@ -1169,14 +1169,19 @@ def test_later_marker_group_retries_before_any_page_is_returned(monkeypatch, rou
 
 @pytest.mark.parametrize('mode', ['legacy', 'indexed'])
 @pytest.mark.parametrize('failure', ['retry', 'timeout', 'budget', 'wall'])
-@pytest.mark.parametrize('compact', [False, True])
-def test_marker_refill_resumes_after_last_verified_row(monkeypatch, routes, hybrid, mode, failure, compact):
+@pytest.mark.parametrize('projection', ['full', 'compact', 'leading_gap'])
+def test_marker_refill_resumes_after_last_verified_row(monkeypatch, routes, hybrid, mode, failure, projection):
+    compact = projection != 'full'
     data, cutoff, visible = recent_owner(recent_visible=12, recent_hidden=0, tail_visible=0, tail_hidden=0)
     hybrid['cutoff'] = cutoff
     if compact:
         stamp_compact_rows(monkeypatch, data)
         data[0]['user_title'] = 'Edited title'
+        if projection == 'leading_gap':
+            data[0].pop(list_transcript.FIELD)
+            data[0]['updated_at'] = data[0]['created_at']
     query = CountingQuery(data)
+    monkeypatch.setattr(query, 'document', lambda key: query if key == 'u' else key)
     # The last row of the first window is hidden. Legacy refills through the
     # lean scout, indexed refills through the full query after a marker hit.
     if mode == 'legacy':
@@ -1218,8 +1223,11 @@ def test_marker_refill_resumes_after_last_verified_row(monkeypatch, routes, hybr
             assert exited.wait(2)
     if compact:
         assert body[0]['structured']['title'] == 'Edited title'
-        assert all(row['home_list_transcript_evidence']['has_owner_speech'] for row in body)
-        assert all('transcript_segments' not in row for row in body)
+        if projection == 'leading_gap':
+            assert 'home_list_transcript_evidence' not in body[0]
+        projected = body[1:] if projection == 'leading_gap' else body
+        assert all(row['home_list_transcript_evidence']['has_owner_speech'] for row in projected)
+        assert all('transcript_segments' not in row for row in projected)
     if mode == 'legacy':
         assert query.counts['hydrated'] > 0
     if failure == 'retry':
@@ -1243,6 +1251,59 @@ def test_marker_refill_resumes_after_last_verified_row(monkeypatch, routes, hybr
     )
     assert reads[0] == visible[3]
     assert [row['id'] for row in resumed] == visible[5:9]
+
+
+@pytest.mark.parametrize('mode', ['legacy', 'indexed'])
+@pytest.mark.parametrize('compact', [True, False])
+def test_standard_home_marker_deadline_after_leading_gap(monkeypatch, routes, hybrid, mode, compact):
+    data, hybrid['cutoff'], visible = recent_owner(recent_visible=60, recent_hidden=0, tail_visible=0, tail_hidden=0)
+    stamp_compact_rows(monkeypatch, data)
+    data[0].pop(list_transcript.FIELD)
+    data[0]['updated_at'] = data[0]['created_at']
+    query = CountingQuery(data)
+    query.markers = {visible[1], visible[50]}
+    monkeypatch.setattr(query, 'document', lambda key: query if key == 'u' else key)
+    monkeypatch.setattr(db, 'db', query)
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"conversation_list_cursor":100}')
+    monkeypatch.setenv('OMI_LIST_PAGE_WALL_BUDGET_ENABLED', 'true')
+    meter = ListReadBudget(deadline_monotonic=24, started_monotonic=0, clock=lambda: 22.5)
+    monkeypatch.setattr(routes, 'list_read_budget_for_request', lambda *a, **k: meter)
+    collection = query.collection
+    attempts = []
+
+    def collections(name):
+        ref = collection(name)
+        if name == 'deleted_conversations':
+            where = ref.where
+
+            def interrupted(*, filter):
+                if filter.value[0].id == visible[50]:
+                    attempts.append(1)
+                    raise DeadlineExceeded('marker refill')
+                return where(filter=filter)
+
+            ref.where = interrupted
+        return ref
+
+    monkeypatch.setattr(query, 'collection', collections)
+    request = home_request(mode, compact=compact)
+    if not compact:
+        with pytest.raises(HTTPException) as error:
+            call_route(routes, request=request, limit=50)
+        assert error.value.status_code == 503
+    else:
+        body, response = call_route(routes, request=request, limit=50)
+        assert [row['id'] for row in body] == visible[:1] + visible[2:50]
+        assert 'home_list_transcript_evidence' not in body[0]
+        assert response.headers['X-Omi-List-Truncated'] == 'true'
+        assert response.headers['X-Omi-Has-More'] == 'true'
+        assert response.headers['X-Omi-Conversation-Page-Size'] == '50'
+        monkeypatch.setattr(query, 'collection', collection)
+        monkeypatch.setattr(routes, 'list_read_budget_for_request', lambda *a, **k: budget())
+        resumed, _ = call_route(routes, request=request, limit=50, cursor=response.headers['X-Omi-Next-Cursor'])
+        assert [row['id'] for row in resumed] == visible[51:]
+    assert len(attempts) == 2
+    assert meter.used_deadline_queries and meter.truncated
 
 
 def test_incomplete_marker_response_in_indexed_tail_still_fails_closed(monkeypatch, routes, hybrid):
@@ -1363,12 +1424,13 @@ def test_compact_first_marker_timeout_is_unavailable(monkeypatch, routes, hybrid
 
 
 @pytest.mark.parametrize('mode', ['legacy', 'indexed'])
-@pytest.mark.parametrize('failure', ['marker', 'hydration', 'replay', 'success'])
+@pytest.mark.parametrize('failure', ['marker', 'hydration', 'replay', 'leading_replay', 'success'])
 def test_compact_prefix_stops_at_hydration_gap(monkeypatch, routes, hybrid, mode, failure):
     data, hybrid['cutoff'], visible = recent_owner(recent_visible=8, recent_hidden=0, tail_visible=0, tail_hidden=0)
     stamp_compact_rows(monkeypatch, data)
-    data[1].pop(list_transcript.FIELD)
-    data[1]['updated_at'] = data[1]['created_at']
+    gap = 0 if failure == 'leading_replay' else 1
+    data[gap].pop(list_transcript.FIELD)
+    data[gap]['updated_at'] = data[gap]['created_at']
     query = CountingQuery(data)
     query.markers = {visible[3]}
     monkeypatch.setattr(db, 'db', query)
@@ -1380,10 +1442,10 @@ def test_compact_prefix_stops_at_hydration_gap(monkeypatch, routes, hybrid, mode
         if kwargs.get('field_paths') == ['id']:
             if failure == 'marker' and refs[0].id == visible[4]:
                 raise DeadlineExceeded('marker refill')
-        elif refs == [visible[1]]:
+        elif refs == [visible[gap]]:
             if failure == 'hydration':
                 raise DeadlineExceeded('hydration')
-            if failure == 'replay':
+            if failure in {'replay', 'leading_replay'}:
                 # Force a full replay with a different first row.
                 query.markers.add(visible[0])
                 return []
@@ -1391,7 +1453,7 @@ def test_compact_prefix_stops_at_hydration_gap(monkeypatch, routes, hybrid, mode
 
     monkeypatch.setattr(query, 'get_all', read_or_fail)
     body, response = call_route(routes, request=home_request(mode, compact=True), limit=4)
-    if failure in {'success', 'replay'}:
+    if failure in {'success', 'replay', 'leading_replay'}:
         assert [row['id'] for row in body] == [key for key in visible if key not in query.markers][:4]
         assert 'X-Omi-List-Truncated' not in response.headers
         assert ('home_list_transcript_evidence' in body[0]) == (failure == 'success')
@@ -1406,6 +1468,31 @@ def test_compact_prefix_stops_at_hydration_gap(monkeypatch, routes, hybrid, mode
         routes, request=home_request(mode, compact=True), limit=4, cursor=response.headers['X-Omi-Next-Cursor']
     )
     assert [row['id'] for row in resumed] == [visible[1], visible[2], visible[4], visible[5]]
+
+
+@pytest.mark.parametrize('limit', [50, 51])
+def test_compact_leading_gap_keeps_later_hydration_batched(monkeypatch, routes, hybrid, limit):
+    data, hybrid['cutoff'], visible = recent_owner(recent_visible=limit, recent_hidden=0, tail_visible=0, tail_hidden=0)
+    stamp_compact_rows(monkeypatch, data)
+    for row in data[:3]:
+        row.pop(list_transcript.FIELD)
+        row['updated_at'] = row['created_at']
+    query = CountingQuery(data)
+    monkeypatch.setattr(db, 'db', query)
+    monkeypatch.setattr(query, 'document', lambda key: query if key == 'u' else key)
+    batches = []
+    read = query.get_all
+
+    def track_hydration(refs, **kwargs):
+        if not kwargs.get('field_paths'):
+            batches.append(list(refs))
+        return read(refs, **kwargs)
+
+    monkeypatch.setattr(query, 'get_all', track_hydration)
+    body, response = call_route(routes, request=home_request('legacy', compact=True), limit=limit)
+    assert [row['id'] for row in body] == visible
+    assert 'X-Omi-List-Truncated' not in response.headers
+    assert batches == ([visible[:1], visible[1:3]] if limit == 50 else [visible[:3]])
 
 
 def test_compact_tail_replay_preserves_indexed_prefix_once(monkeypatch, routes, hybrid):

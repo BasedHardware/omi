@@ -953,6 +953,8 @@ class TestMcpSseLockRedaction:
             result = mcp_sse.execute_tool('test-uid', 'get_conversations', {})
         convs = result['conversations']
 
+        budget = fetch.call_args.kwargs['budget']
+        assert isinstance(budget, _conv_handler.ListReadBudget)
         fetch.assert_called_once_with(
             'test-uid',
             20,
@@ -962,6 +964,7 @@ class TestMcpSseLockRedaction:
             categories=[],
             extra_field_paths=None,
             hide_home=True,
+            budget=budget,
         )
         assert 'action_items' not in convs[0]['structured']
         assert 'events' not in convs[0]['structured']
