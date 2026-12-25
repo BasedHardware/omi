@@ -30,6 +30,7 @@ from database.legal_holds import (
     LEGAL_HOLDS_COLLECTION,
 )
 from routers import sync as router
+from tests.support import late_rollover_borders as borders
 from tests.support.late_rollover_borders import PHONE, SWITCH, answers, connect
 from tests.unit.test_record_wal_handoff import NS, UID, world  # noqa: F401
 from tests.unit.test_record_wal_packet_diff import _stage_record_job
@@ -1204,9 +1205,14 @@ def test_a_stop_stays_until_a_person_clears_it(late, stop):
 
 
 def test_nothing_runs_while_the_stop_cannot_be_read(late, monkeypatch):
-    monkeypatch.setattr(
-        _client, '_data_plane_firestore_client', MagicMock(collection=MagicMock(side_effect=TimeoutError))
-    )
+    get = borders.Document.get
+
+    def failing(self, *args, **options):
+        if self.path == STOP:
+            raise TimeoutError
+        return get(self, *args, **options)
+
+    monkeypatch.setattr(borders.Document, 'get', failing)
     refused(late, 'failed')
     assert not late.go.asked and not late.originals() and not late.claims
 
@@ -1255,6 +1261,34 @@ def test_what_go_only_marks_as_deleted_erases_no_original(late, named, by_the_st
         deleted(late, neighbour, 10)
         refused(late, 'stopped' if by_the_stop else 'go_deletions')
     stored(late)
+
+
+@pytest.mark.parametrize('named', [False, True])
+def test_right_after_the_stop_a_repeat_erases_nothing_either(late, named):
+    late.place(7200, unit=(-5.0, 90.0))
+    neighbour = made_by_go(late, 10, 60)
+    assert late.send() == 'covered'
+    late.claims.clear()
+    halt(late, by_the_stop=True)
+    late.clock.skip(10)  # this process still has its "go on" from the last minute
+    if named:
+        named_conversation_goes(late)
+        assert late.post().status_code == 409
+    else:
+        deleted(late, neighbour, 10)
+        refused(late, 'deleted')
+    stored(late)
+
+
+def test_the_stop_is_read_without_the_retries_of_the_library(late, monkeypatch):
+    reads, get = [], borders.Document.get
+    monkeypatch.setattr(
+        borders.Document,
+        'get',
+        lambda self, *args, **options: (self.path == STOP and reads.append(options)) or get(self, *args, **options),
+    )
+    assert late.send() == 'sent'
+    assert reads == [{'retry': None, 'timeout': 3}]
 
 
 @pytest.mark.parametrize(

@@ -106,7 +106,8 @@ func (t *GlobalTx) Delete(ref Ref) error {
 
 func (t *GlobalTx) doc(ref Ref) (*firestore.DocumentRef, error) {
 	collection, id, ok := strings.Cut(ref.path, "/")
-	if !ok || id == "" || strings.Contains(id, "/") || !globalTransactional(collection) {
+	if !ok || id == "" || strings.Contains(id, "/") || !globalTransactional(collection) ||
+		collection == "ops_kill_switches" && id != "late_rollover_upload" {
 		return nil, fmt.Errorf("%w: not a document of a collection open to a global transaction", ErrPath)
 	}
 	return t.store.client.Doc(ref.path), nil
@@ -128,8 +129,8 @@ func (t *GlobalTx) doc(ref Ref) (*firestore.DocumentRef, error) {
 //     backend/utils/support_api_auth.py. The operator audit belongs to the pinned plane.
 //   - llm_gateway_attempts: backend/database/llm_gateway_accounting.py. Only an attempt with
 //     no account is created here; an attempt for an account is written through Fenced.
-//   - ops_kill_switches: read by backend/database/late_rollover_reads.py and
-//     backend/database/privacy_ttl_cache.py. Operators write it; workerd writes one stop of its own.
+//   - ops_kill_switches: only late_rollover_upload, which backend/database/late_rollover_reads.py
+//     reads. Operators write the others, which switch checkout and privacy caches.
 //
 // users and account_deletions can never be added: an account's data is written through
 // Fenced, which reads the owner's deletion marker in the same transaction.

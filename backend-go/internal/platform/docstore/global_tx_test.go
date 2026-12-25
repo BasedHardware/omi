@@ -153,6 +153,7 @@ func TestGlobalReachesOnlyDocumentsOfItsListedRootCollections(t *testing.T) {
 		"users/uid-test-1/conversations/c1",
 		"catalog/app-1",
 		"desktop_update_policy/current",
+		"ops_kill_switches/checkout",
 		"desktop_update_channels/macos-stable/history/h1",
 	} {
 		if _, err := b.Raw.Doc(path).Set(t.Context(), map[string]any{"name": "kept"}); err != nil {
@@ -166,6 +167,7 @@ func TestGlobalReachesOnlyDocumentsOfItsListedRootCollections(t *testing.T) {
 		"a deletion marker":             ref(t, docstore.MarkerCollection, "uid-test-1"),
 		"an unlisted root collection":   ref(t, "catalog", "app-1"),
 		"a root collection only read":   ref(t, "desktop_update_policy", "current"),
+		"another stop of the operators": ref(t, "ops_kill_switches", "checkout"),
 		"a document under a listed one": ref(t, "desktop_update_channels", "macos-stable", "history", "h1"),
 		"the zero reference":            {},
 	} {
@@ -193,6 +195,7 @@ func TestGlobalReachesOnlyDocumentsOfItsListedRootCollections(t *testing.T) {
 		"users/uid-test-1/conversations/c1",
 		"catalog/app-1",
 		"desktop_update_policy/current",
+		"ops_kill_switches/checkout",
 		"desktop_update_channels/macos-stable/history/h1",
 	} {
 		snapshot, err := b.Raw.Doc(path).Get(t.Context())

@@ -17,7 +17,7 @@ def stopped() -> bool:
     audio (backend-go/cmd/workerd/finalization_runtime.go stopLateUploads). No code clears it.
     """
     stop = get_data_plane_firestore_client().collection('ops_kill_switches').document('late_rollover_upload')
-    row = stop.get(timeout=3)
+    row = stop.get(retry=None, timeout=3)
     return row.exists and (row.to_dict() or {}).get('disabled') is not False
 
 

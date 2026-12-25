@@ -96,7 +96,7 @@ from utils.other.audio_chunk_replay import (
 from utils.other import temporary_files
 from utils.other.deferred_delete import DeferredDeleter
 from utils.other.local_storage import create_storage_client, iam_signing_kwargs, local_public_url
-from database import users as users_db, conversation_tombstones
+from database import users as users_db, conversation_tombstones, late_rollover_reads
 import logging
 
 logger = logging.getLogger(__name__)
@@ -2994,7 +2994,8 @@ def erase_deleted_originals(uid: str, paths: List[str]) -> None:
             for conversation_id in json.loads((blob.metadata or {}).get('conversation_ids', '[]'))
         )
     ]
-    if left:
+    # Go writes its stop before it marks anything by itself, so whoever has read such a mark also sees the stop.
+    if left and not late_rollover_reads.stopped():
         legal_holds.assert_account_deletion_permitted(uid)  # under a legal hold a deletion only hides
         erase_created_originals(uid, left)
 

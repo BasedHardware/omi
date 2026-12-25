@@ -110,8 +110,12 @@ func TestDeletionsThatLeaveAudioStopLateUploadsUntilAPersonClearsIt(t *testing.T
 		t.Fatalf("stopped again without a reason: %v", row)
 	}
 	_ = start(t.Context(), true)
-	if row := stop(); row["disabled"] != true || row["disabled_at"] == first["disabled_at"] {
+	row := stop()
+	if row["disabled"] != true || row["disabled_at"] == first["disabled_at"] {
 		t.Fatalf("no new stop: %v", row)
+	}
+	if before, _ := row["before"].(map[string]any); before["cleared_by"] != "a person" {
+		t.Fatalf("the note of the person is gone: %v", row)
 	}
 }
 

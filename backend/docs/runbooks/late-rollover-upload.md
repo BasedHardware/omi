@@ -25,8 +25,19 @@ and the phones keep their files.
 | `go_deletions` | workerd says that one of the settings is on, or does not say at all (it does not answer, or is too old to know the question) | Goes on by itself, unless `stopped` is set too |
 
 If the stop cannot be written, workerd does not start. If the backend cannot read it, the upload is refused (`failed`).
-Each backend process reads both again every minute, so an upload may still run for up to two minutes after the stop. A
+Each backend process reads both again every minute, so an upload may still run for up to two minutes after the stop.
+Right before it would erase a stored original it reads the stop once more, so nothing is erased in that time either. A
 workerd from before this change writes no stop: never roll back to one with a setting on.
+
+If workerd does not start and its log says `could not stop late uploads`, it could not write to Firestore. Its other
+work stands still too, transcription included. Repair the access to Firestore, or take the setting off again.
+
+## Where things are
+
+- The switch `late_rollover_upload`: a rule in PostHog, project 302298, key `late_rollover_upload`. It says which accounts are in.
+- workerd: Deployment `prod-omi-workerd`, namespace `prod-omi-backend`, cluster `prod-omi-gke`. Its two settings come from
+  `backend-go/deploy/workerd`.
+- The stop: Firestore project `based-hardware`, database `omi-uc1`, document `ops_kill_switches/late_rollover_upload`.
 
 ## To switch on one of the two settings of Go
 
@@ -44,11 +55,15 @@ in the meantime still has its audio, and a repeated upload would erase the origi
 1. Both settings are off, and every running copy of workerd was started without them (`kubectl get pods`, then the
    environment of each).
 2. Deactivate `late_rollover_upload`.
-3. For each account the switch admits, list `users/{uid}/deleted_conversations` with `deleted_at` at or after
-   `disabled_at` of the stop. Go's marks look like a person's, so check each one against the person's own deletions.
-4. A conversation that the person did not delete: take the account out of the switch until its mark is repaired.
+3. For **every account the switch has ever admitted**, also those that are out now (the history of the PostHog rule), list
+   `users/{uid}/deleted_conversations` with `deleted_at` at or after `disabled_at` of the stop. A stop that a person wrote
+   may have no `disabled_at`: then start from the day the switch first went on. Go's marks can be told apart:
+   - a merge: the marker carries `sync_merged_into`;
+   - a quiet recording: the recording session has `lifecycle_phase: discarded`, and its `updated_at` equals `deleted_at`.
+   What is neither is a deletion of the person.
+4. Go marked a conversation that the person did not delete: take the account out of the switch until its mark is repaired.
 5. In `ops_kill_switches/late_rollover_upload` set `disabled` to `false`, and add who and when (`cleared_by`,
-   `cleared_at`).
+   `cleared_at`) and the accounts left out in step 4 (`left_out`). A later stop keeps this under `before`.
 6. Activate `late_rollover_upload` for the test account first and send one file twice. The second answer must be
    `repeated`, and the stored original must still be there.
 

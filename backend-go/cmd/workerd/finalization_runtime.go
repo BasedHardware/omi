@@ -135,7 +135,12 @@ func stopLateUploads(ctx context.Context, docs *docstore.Store, now time.Time) e
 		if _, readErr := tx.Get(ref, &stop); readErr != nil || stop["disabled"] == true {
 			return readErr
 		}
-		return tx.Set(ref, map[string]any{"disabled": true, "disabled_at": now, "disabled_by": "workerd"})
+		// What a person wrote when clearing an earlier stop stays readable.
+		next := map[string]any{"disabled": true, "disabled_at": now, "disabled_by": "workerd"}
+		if len(stop) > 0 {
+			next["before"] = stop
+		}
+		return tx.Set(ref, next)
 	})
 }
 
