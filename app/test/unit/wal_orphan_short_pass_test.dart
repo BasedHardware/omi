@@ -447,7 +447,8 @@ void main() {
         return false;
       });
       await sync.recoverOrphanAudio(short: true);
-      expect((events.single['result'], returned(sync)), ('generation_changed', isEmpty));
+      expect(events.single['result'], 'generation_changed');
+      expect(returned(sync), isEmpty);
       expect(await savedStop(), isNull);
     });
 
@@ -469,7 +470,9 @@ void main() {
       }
       expect([for (final e in events) (e['short_pass'], e['result'])], [(true, 'failed'), (false, 'completed')]);
       expect((events.last['counts'] as Map)['passCap'], 1);
-      expect((saves, returned(sync)), (1, isEmpty));
+      expect(saves, 1);
+      expect(returned(sync), isEmpty);
+      full = false;
     });
 
     test('a damaged limits file costs one day, not every day', () async {
@@ -562,12 +565,13 @@ void main() {
         );
         sync.testLastOrphanRecoveryWake = DateTime.fromMillisecondsSinceEpoch((now - day) * 1000);
       });
+      // Done, and still done after what it set off.
       Future<void> settle(bool Function() done) async {
-        await pumpEventQueue(times: 50);
-        for (var i = 0; i < 1000 && !done(); i++) {
+        for (var i = 0, quiet = 0; i < 1000 && quiet < 5; i++) {
+          await pumpEventQueue(times: 20);
           await Future<void>.delayed(const Duration(milliseconds: 10));
+          quiet = done() ? quiet + 1 : 0;
         }
-        await pumpEventQueue(times: 50);
       }
 
       void resume({int after = 0}) {
