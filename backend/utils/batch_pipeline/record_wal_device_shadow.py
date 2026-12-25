@@ -22,7 +22,7 @@ from config.batch_pipeline_record_wal_handoff import device_shadow_enabled
 from config.record_audio import record_identity
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, read_batch_owner_snapshot
 from database.sync_record_wait_cache import cached_coverage_wait, remember_coverage_wait
-from utils.audio_timeline import covered_window, spans_known
+from utils.audio_timeline import windows_covered
 from utils.batch_pipeline import record_wal_packet_diff as packets
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadLimit
 from utils.batch_pipeline.record_wal_alignment import CLOCK_RATE
@@ -115,10 +115,9 @@ def _authorize(view, uid, cid, source, device, session_id):
 
 def _playback(uid, cid, files, windows, budget) -> str:
     """Can the person hear every one of these seconds? A listed piece whose object is gone plays as silence."""
-    if not spans_known(files):
-        return 'unknown'
-    if not all(covered_window(files, start, end) for start, end in windows):
-        return 'missing'
+    known = windows_covered(files, windows)
+    if not known:
+        return 'unknown' if known is None else 'missing'
     named = {round(float(stamp), 3) for file in files for stamp in file.get('chunk_timestamps') or ()}
     stored = [
         {'start': span['start'], 'end': span['start'] + span['samples'] / span['sample_rate']}
@@ -133,8 +132,7 @@ def _playback(uid, cid, files, windows, budget) -> str:
         )
         if round(chunk['timestamp'], 3) in named and (span := chunk.get('span'))
     ]
-    pieces = [{'chunk_spans': stored}]
-    return 'listed' if all(covered_window(pieces, start, end) for start, end in windows) else 'gone'
+    return 'listed' if windows_covered([{'chunk_spans': stored}], windows) else 'gone'
 
 
 def _sequence(evidence, budget):

@@ -55,7 +55,11 @@ Recordings held by Go never reach this path. `omi_record_wal_handoff_go_mismatch
 
 One comparison per process with its own slot, so it cannot make a real upload's packet proof busy. At most
 5 seconds, 48 MiB and 600 objects, plus about 25 Firestore reads and two per unit. The refusal waits for it, and
-the 5 seconds include time queued for a worker or on Redis. A full match adds one listing of the recording's `chunks/`
-and `raw-live/` files.
+the 5 seconds include time queued for a worker or on Redis. A file whose packets all match adds one listing of the
+recording's `chunks/` and `raw-live/` files. That listing reads one manifest at a time, stops at the same 5 seconds and
+4096 entries, and isn't charged to the 48 MiB and 600 objects.
+
+An answer is remembered for 6 hours, so a file offered every day counts once a day. Failed checks count on every offer.
+Read `paused` only where `overlap` isn't `audio`: there it can mean shifted packet times.
 
 Set the switch to `false` to stop it. Tests: `tests/unit/test_record_wal_device_shadow.py`.

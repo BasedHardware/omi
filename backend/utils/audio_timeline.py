@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import math
 import uuid
+from bisect import bisect_right
 from dataclasses import dataclass, field
 from collections import deque
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, cast
@@ -144,9 +145,17 @@ def _validated_chunk_spans(audio_files: Optional[Sequence]) -> Optional[List[Tup
     return merged
 
 
-def spans_known(audio_files: Optional[Sequence]) -> bool:
-    """Whether these files carry valid ``chunk_spans``, so ``covered_window`` can answer at all."""
-    return _validated_chunk_spans(audio_files) is not None
+def windows_covered(audio_files: Optional[Sequence], windows: Sequence[Tuple[float, float]]) -> Optional[bool]:
+    """``covered_window`` for every window, validating the spans once. None: no valid spans, so nothing is known."""
+    spans = _validated_chunk_spans(audio_files)
+    if spans is None:
+        return None
+    starts = [start for start, _ in spans]
+    for start, end in windows:
+        at = bisect_right(starts, start) - 1
+        if end <= start or at < 0 or spans[at][1] < end - COVERAGE_TOLERANCE_SECONDS:
+            return False
+    return True
 
 
 def covered_window(
