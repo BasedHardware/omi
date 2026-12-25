@@ -130,10 +130,12 @@ vi.mock('@/components/layout/PageToolbar', () => ({
 vi.mock('@/components/conversations/ConversationGallery', () => ({
   ConversationGallery: ({
     groups,
+    onConversationClick,
     onConversationUpdate,
   }: {
     onConversationUpdate: (row: Conversation) => void;
-    groups: Array<{ items: Array<{ id: string }> }>;
+    onConversationClick: (row: Conversation) => void;
+    groups: Array<{ items: Array<{ id: string; conversation?: Conversation }> }>;
   }) => {
     harness.captureUpdate(onConversationUpdate);
     return (
@@ -141,7 +143,16 @@ vi.mock('@/components/conversations/ConversationGallery', () => ({
         {groups
           .flatMap((group) => group.items)
           .map((item) => (
-            <span key={item.id}>{item.id}</span>
+            <span key={item.id}>
+              {item.id}
+              {item.conversation && (
+                <button
+                  type="button"
+                  aria-label={`open ${item.id}`}
+                  onClick={() => onConversationClick(item.conversation!)}
+                />
+              )}
+            </span>
           ))}
       </div>
     );
@@ -336,6 +347,39 @@ describe('ConversationSplitView review regressions', () => {
         title: 'Remote recap detail',
         summary: 'remote-recap overview',
       }),
+    );
+  });
+
+  it('stays on the conversation opened after a recap link when more recaps load', async () => {
+    const linked = recap('recap-a', '2026-08-11');
+    harness.query = 'recap=recap-a';
+    harness.recaps = [linked];
+    harness.conversations = [conversation('conversation-b', '2026-08-11T12:00:00Z')];
+    harness.getRecapDetail.mockResolvedValue(linked);
+    const { rerender } = render(<ConversationSplitView />);
+    await act(async () => {});
+    expect(screen.getByTestId('recap-detail')).toHaveTextContent('recap-a');
+
+    fireEvent.click(screen.getByRole('button', { name: 'open conversation-b' }));
+    expect(screen.getByTestId('conversation-detail')).toHaveTextContent('conversation-b');
+
+    harness.recaps = [linked, recap('recap-older', '2026-08-10')];
+    rerender(<ConversationSplitView />);
+    await act(async () => {});
+    expect(screen.queryByTestId('recap-detail')).not.toBeInTheDocument();
+    expect(screen.getByTestId('conversation-detail')).toHaveTextContent('conversation-b');
+  });
+
+  it('shows a linked recap from the list when its full copy cannot be read', async () => {
+    harness.query = 'recap=recap-a';
+    const { rerender } = render(<ConversationSplitView />);
+    await act(async () => {});
+    expect(screen.getByTestId('recap-detail')).toHaveTextContent('Loading recap-a');
+
+    harness.recaps = [recap('recap-a', '2026-08-11', 'A full day')];
+    rerender(<ConversationSplitView />);
+    await waitFor(() =>
+      expect(screen.getByTestId('recap-detail')).toHaveTextContent('A full day'),
     );
   });
 

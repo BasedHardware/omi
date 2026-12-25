@@ -62,6 +62,7 @@ import type {
   NoteInsight,
   StructuredActionItem,
 } from '@/types/conversation';
+import { mergeChanges, type ConversationChanges } from '@/lib/conversationChanges';
 import { isFirstPartyNoteSelection, meetingTypeLabel } from '@/lib/meetingNotes';
 import { conversationDisplayTitle } from '@/lib/conversationTitle';
 import {
@@ -85,7 +86,11 @@ interface ConversationDetailPanelProps {
   loading: boolean;
   userName?: string;
   onBack?: () => void;
-  onConversationUpdate?: (conversation: Conversation) => void;
+  /** `changes` names what was edited. Without it the whole answer of a reprocess is new. */
+  onConversationUpdate?: (
+    conversation: Conversation,
+    changes?: ConversationChanges,
+  ) => void;
   onDelete?: () => void;
 }
 
@@ -678,10 +683,8 @@ export function ConversationDetailPanel({
         return seg;
       });
 
-      onConversationUpdate({
-        ...conversation,
-        transcript_segments: updatedSegments,
-      });
+      const changes = { transcript_segments: updatedSegments };
+      onConversationUpdate({ ...conversation, ...changes }, changes);
     },
     [conversation, onConversationUpdate],
   );
@@ -692,12 +695,12 @@ export function ConversationDetailPanel({
     (segmentId: string, text: string) => {
       const latest = conversationRef.current;
       if (!latest || !onConversationUpdate) return;
-      onConversationUpdate({
-        ...latest,
+      const changes = {
         transcript_segments: (latest.transcript_segments ?? []).map((seg) =>
           seg.id === segmentId ? { ...seg, text } : seg,
         ),
-      });
+      };
+      onConversationUpdate({ ...latest, ...changes }, changes);
     },
     [onConversationUpdate],
   );
@@ -812,13 +815,8 @@ export function ConversationDetailPanel({
   const handleTitleChange = useCallback(
     (newTitle: string) => {
       if (conversation && onConversationUpdate) {
-        onConversationUpdate({
-          ...conversation,
-          structured: {
-            ...conversation.structured,
-            title: newTitle,
-          },
-        });
+        const changes = { structured: { title: newTitle } };
+        onConversationUpdate(mergeChanges(conversation, changes), changes);
       }
     },
     [conversation, onConversationUpdate],

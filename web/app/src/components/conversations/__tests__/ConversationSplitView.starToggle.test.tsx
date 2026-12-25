@@ -194,7 +194,7 @@ describe('ConversationSplitView star toggle', () => {
       'Failed to update starred status. Please try again.',
       'error',
     );
-    expect(harness.refresh).not.toHaveBeenCalled();
+    expect(harness.updateConversation).not.toHaveBeenCalled();
   });
 
   it('keeps the star once the server has saved it', async () => {
@@ -203,7 +203,11 @@ describe('ConversationSplitView star toggle', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Star conversation' }));
 
-    await waitFor(() => expect(harness.refresh).toHaveBeenCalledOnce());
+    await waitFor(() =>
+      expect(harness.updateConversation).toHaveBeenCalledExactlyOnceWith('team-sync', {
+        starred: true,
+      }),
+    );
     expect(
       screen.getByRole('button', { name: 'Unstar conversation' }),
     ).toBeInTheDocument();
@@ -235,7 +239,11 @@ describe('ConversationSplitView star toggle', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Star conversation' }));
     expect(harness.toggleStarred).toHaveBeenCalledTimes(2);
     expect(harness.toggleStarred).toHaveBeenLastCalledWith('team-sync', true);
-    await waitFor(() => expect(harness.refresh).toHaveBeenCalledOnce());
+    await waitFor(() =>
+      expect(harness.updateConversation).toHaveBeenCalledExactlyOnceWith('team-sync', {
+        starred: true,
+      }),
+    );
     expect(
       screen.getByRole('button', { name: 'Unstar conversation' }),
     ).toBeInTheDocument();

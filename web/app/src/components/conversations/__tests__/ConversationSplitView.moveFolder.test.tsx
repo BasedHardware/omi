@@ -336,11 +336,11 @@ it('ignores an earlier detail editor completing after navigation', async () => {
   const finishEditingA = result.current.update;
   rerender('B');
   await waitFor(() => expect(result.current.conversation?.id).toBe('B'));
-  act(() => finishEditingA(row('A')));
+  act(() => finishEditingA('A', row('A')));
   expect(result.current.conversation?.id).toBe('B');
   const edit = row('B');
-  act(() => result.current.update(edit));
-  expect(result.current.conversation).toBe(edit);
+  act(() => result.current.update('B', edit));
+  expect(result.current.conversation).toEqual(edit);
 });
 
 it('distinguishes failed search from no hits and retries the same query', async () => {

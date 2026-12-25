@@ -5,7 +5,11 @@ import { useSearchParams } from '@tschk/moonshine-next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
 import { CalendarDays, CheckSquare, Search as SearchIcon, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { reprocessChanges, tileChanges } from '@/lib/conversationChanges';
+import {
+  reprocessChanges,
+  tileChanges,
+  type ConversationChanges,
+} from '@/lib/conversationChanges';
 import { conversationsForSurface, isFailedConversation } from '@/lib/conversationHome';
 import { useConversations } from '@/hooks/useConversations';
 import { useActivityFailures } from '@/hooks/useActivityFailures';
@@ -271,7 +275,7 @@ export function ConversationSplitView() {
     }
   }, [urlConversationId]);
 
-  // A recap deep link resolves to the full recap once the list has loaded.
+  // A recap deep link opens its recap once, not again each time the list changes.
   useEffect(() => {
     const prevUrlRecapId = prevUrlRecapIdRef.current;
     prevUrlRecapIdRef.current = urlRecapId;
@@ -289,8 +293,7 @@ export function ConversationSplitView() {
 
     setSelection({ kind: 'recap', id: urlRecapId });
     preventAutoSelect.current = false;
-    const known = recaps.find((r) => r.id === urlRecapId);
-    setSelectedRecap(known ?? null);
+    setSelectedRecap(recaps.find((r) => r.id === urlRecapId) ?? null);
     void getRecapDetail(urlRecapId).then((fullRecap) => {
       const activeSelection = selectionRef.current;
       if (
@@ -301,7 +304,14 @@ export function ConversationSplitView() {
         setSelectedRecap(fullRecap);
       }
     });
-  }, [urlConversationId, urlRecapId, recaps, getRecapDetail]);
+  }, [urlConversationId, urlRecapId, getRecapDetail]);
+
+  // Until its full recap arrives, a deep link shows what the list knows of it.
+  useEffect(() => {
+    if (selection?.kind !== 'recap' || selectedRecap) return;
+    const known = recaps.find((r) => r.id === selection.id);
+    if (known) setSelectedRecap(known);
+  }, [selection, selectedRecap, recaps]);
 
   // Determine if we're showing search results or regular list
   const isSearching = submittedSearchQuery.length > 0;
@@ -464,29 +474,34 @@ export function ConversationSplitView() {
     if (recapsHasMore) void loadMoreRecaps();
   }, [isSearching, loadMoreSearch, hasMore, loadMore, recapsHasMore, loadMoreRecaps]);
 
-  // Reprocess returns the authoritative new attempt/result. Update an open
-  // detail only if it still belongs to this conversation, then reload the feed.
+  // A recorded change shows in the open conversation and on its tile alike.
+  const applyChanges = useCallback(
+    (id: string, changes: ConversationChanges) => {
+      updateSelectedConversation(id, changes);
+      const shown = tileChanges(changes);
+      if (!Object.keys(shown).length) return;
+      updateConversation(id, shown);
+      updateSearchResult(id, shown);
+    },
+    [updateSelectedConversation, updateConversation, updateSearchResult],
+  );
+
+  const handleDetailUpdate = useCallback(
+    (updated: Conversation, changes = reprocessChanges(updated)) =>
+      applyChanges(updated.id, changes),
+    [applyChanges],
+  );
+
+  // Reprocess returns the authoritative new attempt/result. Show it, then reload the
+  // feed.
   const handleRetryUpdate = useCallback(
     (updated: Conversation) => {
       if (!isFailedConversation(updated)) resolveRetry(updated.id);
-      const changes = tileChanges(reprocessChanges(updated));
-      updateConversation(updated.id, changes);
-      updateSearchResult(updated.id, changes);
-      const activeSelection = selectionRef.current;
-      if (activeSelection?.kind === 'conversation' && activeSelection.id === updated.id) {
-        updateSelectedConversation(updated);
-      }
+      applyChanges(updated.id, reprocessChanges(updated));
       void refresh();
       if (submittedQueryRef.current) void performSearch(submittedQueryRef.current);
     },
-    [
-      updateSelectedConversation,
-      refresh,
-      performSearch,
-      updateConversation,
-      updateSearchResult,
-      resolveRetry,
-    ],
+    [applyChanges, refresh, performSearch, resolveRetry],
   );
 
   // Handle star toggle
@@ -500,10 +515,10 @@ export function ConversationSplitView() {
         // The tile already shows the change; rethrow so it takes it back
         throw error;
       }
-      // Refresh the list to update starred status
-      await refresh();
+      // Saving it already reloads the list; the open conversation and results do not.
+      applyChanges(id, { starred });
     },
-    [refresh, showToast],
+    [applyChanges, showToast],
   );
 
   // Handle folder selection with loading state
@@ -1129,7 +1144,7 @@ export function ConversationSplitView() {
                     loading={detailLoading}
                     userName={user?.displayName || undefined}
                     onBack={exitDetail}
-                    onConversationUpdate={updateSelectedConversation}
+                    onConversationUpdate={handleDetailUpdate}
                     onDelete={() => {
                       setSelection(null);
                       refresh();
