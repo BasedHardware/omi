@@ -736,17 +736,3 @@ class TranslationCoordinator:
         self._segment_states.clear()
         self._flushing = False
         self._active = False
-
-    def handle_segment_merge(self, merge_map: Dict[str, str]):
-        """Update tracking when segments are merged.
-
-        merge_map: {removed_id -> surviving_id} — text from removed segments
-        was merged into the surviving segment.
-        """
-        for removed_id, surviving_id in merge_map.items():
-            removed_state = self._segment_states.pop(removed_id, None)
-            if removed_state and surviving_id in self._segment_states:
-                # The surviving segment's text changed — reset its committed state
-                # so the full text gets re-evaluated
-                self._segment_states[surviving_id].committed_text = ''
-                self._segment_states[surviving_id].assembled_translation = None

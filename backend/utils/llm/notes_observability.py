@@ -88,15 +88,6 @@ class NotesRun:
             self.usage['reasoning_tokens'] += reasoning
         return response
 
-    def instrument(self, model):
-        run = self
-
-        class ObservedModel:
-            def invoke(self, messages):
-                return run.invoke(model, messages)
-
-        return ObservedModel()
-
     def emit(self):
         logger.info(
             'conversation_notes_receipt arm=%s input_tokens=%s output_tokens=%s cached_tokens=%s reasoning_tokens=%s '
