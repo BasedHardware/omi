@@ -730,6 +730,15 @@ def test_two_devices_share_a_stored_line_only_where_both_heard_it():
     assert told(card, one, two) == {'a0': None, 'a1': None, 'b0': said, 'b1': None}
 
 
+def test_a_second_device_beside_a_reconnected_one_shares_the_stored_line():
+    """The first device reconnects between the two sentences; the second device hears only the last one."""
+    said, other = ' '.join(speech(8)), ' '.join(speech(12, seed=2))
+    card = [segment('old0', 0, 3.2, said), segment('old1', 10, 14.8, other)]
+    second = [segment('b0', 10.4, 15.2, other)]
+    added = told(card, [segment('a0', 0, 3.2, said)], [segment('a1', 10, 14.8, other)], second)
+    assert added == {'a0': None, 'a1': None, 'b0': None}
+
+
 @pytest.mark.parametrize('heard_by_the_phone', [0, 1])
 def test_a_passage_repeated_two_minutes_later_is_new(heard_by_the_phone):
     """The phone missed one copy and the server misheard the other, so the wrong copy is the better match. Time
