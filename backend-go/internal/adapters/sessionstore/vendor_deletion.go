@@ -5,6 +5,8 @@ import (
 	"errors"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
@@ -22,6 +24,14 @@ const chunkBindingSQL = vendorBinding + ` FROM session_chunks c JOIN sessions s 
 const uploadBindingSQL = `WITH c AS MATERIALIZED (SELECT uid,session_id,capture_start_s,capture_end_s,metadata
  FROM session_chunks WHERE upload_ids @> ARRAY[$2::text])` + vendorBinding + ` FROM c JOIN sessions s USING(uid,session_id) WHERE c.uid=$1`
 
+// A check includes the wait for a free database connection. A piece whose check
+// runs out of time is set aside for seconds or minutes, so waiting out a short
+// stall is cheaper. A phone asking for its receipt still gets a quick answer.
+const (
+	pieceCheckLimit   = time.Second
+	receiptCheckLimit = 350 * time.Millisecond
+)
+
 // CheckVendorDeletion resolves current bindings, including a card created after
 // the lease was granted. No SQL connection is held during the document read.
 // A handle asks only whether its whole upload is deleted, so a cut inside one
@@ -30,34 +40,28 @@ func (s *Store) CheckVendorDeletion(ctx context.Context, a queue.Admitting, key 
 	if err := a.Err(); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 350*time.Millisecond)
-	defer cancel()
-	query, arg := chunkBindingSQL, string(key)
+	limit, observe := pieceCheckLimit, s.ObserveDeletionStep
 	if handle != "" {
-		query, arg = uploadBindingSQL, handle
+		limit, observe = receiptCheckLimit, nil
 	}
-	rows, err := s.pool.Query(ctx, query, a.Tenant(), arg)
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	began := time.Now()
+	step := func(name string) {
+		if observe != nil {
+			observe(name, ctx.Err() != nil, time.Since(began))
+		}
+		began = time.Now()
+	}
+	conn, err := s.pool.Acquire(ctx)
+	step("connection")
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-	var ids []docstore.DeletionBinding
-	var fenced bool
-	for rows.Next() {
-		var sid, cid, target string
-		var deleted bool
-		var binding docstore.DeletionBinding
-		if err = rows.Scan(&sid, &cid, &target, &binding.Start, &binding.End, &binding.Untrusted, &deleted); err != nil {
-			return err
-		}
-		if deleted {
-			fenced = true
-			continue
-		}
-		binding.IDs = []string{sid, cid, target}
-		ids = append(ids, binding)
-	}
-	if err = rows.Err(); err != nil {
+	ids, fenced, err := deletionBindings(ctx, conn, a.Tenant(), key, handle)
+	conn.Release()
+	step("query")
+	if err != nil {
 		return err
 	}
 	if len(ids) == 0 {
@@ -75,6 +79,7 @@ func (s *Store) CheckVendorDeletion(ctx context.Context, a queue.Admitting, key 
 		return session.ErrPrivacyPending
 	}
 	gone, err := s.ReadDeletion(ctx, a, ids)
+	step("documents")
 	if handle != "" && (errors.Is(err, docstore.ErrSpanOverlap) || errors.Is(err, docstore.ErrSpanUnknown)) {
 		return nil
 	}
@@ -85,6 +90,33 @@ func (s *Store) CheckVendorDeletion(ctx context.Context, a queue.Admitting, key 
 		return session.ErrDeleted
 	}
 	return nil
+}
+
+func deletionBindings(ctx context.Context, conn *pgxpool.Conn, uid string, key session.IdempotencyKey, handle string) (ids []docstore.DeletionBinding, fenced bool, err error) {
+	query, arg := chunkBindingSQL, string(key)
+	if handle != "" {
+		query, arg = uploadBindingSQL, handle
+	}
+	rows, err := conn.Query(ctx, query, uid, arg)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var sid, cid, target string
+		var deleted bool
+		var binding docstore.DeletionBinding
+		if err = rows.Scan(&sid, &cid, &target, &binding.Start, &binding.End, &binding.Untrusted, &deleted); err != nil {
+			return nil, false, err
+		}
+		if deleted {
+			fenced = true
+			continue
+		}
+		binding.IDs = []string{sid, cid, target}
+		ids = append(ids, binding)
+	}
+	return ids, fenced, rows.Err()
 }
 
 // VendorStage identifies the grant and payment state at a deletion check.

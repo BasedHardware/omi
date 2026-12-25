@@ -503,6 +503,15 @@ compute reports. Expiry and privacy fences can also reduce depth.
 without a transcript and grants whose worker was lost. `outcome="failed"` is a
 chunk with no attempt or resend left; its row keeps the cause as `failure_reason`.
 
+Before a chunk goes to a vendor, and before its reply is stored, workerd checks
+that nobody deleted its card. The check has one second.
+`omi_session_vendor_deletion_checks_total{stage,outcome="unavailable"}` counts
+checks without an answer: the chunk is tried again and no reply is lost.
+`omi_session_vendor_deletion_step_seconds{step,outcome}` shows where the time
+goes: `connection` (waiting for a free Postgres connection of this replica),
+`query` or `documents` (Firestore). `outcome="timeout"` is the step in which the
+second ran out.
+
 Use **max** across workerd replicas for the database-wide gauges under
 `omi_go_batch_route_`. Compare `pending` plus `reserved` with arrival and
 settlement rates. Pending includes parked work. `oldest_runnable_age_seconds`

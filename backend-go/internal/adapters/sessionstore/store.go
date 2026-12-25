@@ -39,6 +39,8 @@ type Store struct {
 	pool            *pgxpool.Pool
 	queue           *queue.Store
 	Plans           *PlanReader
+	// ObserveDeletionStep gets each step of a piece's check, and whether time ran out in it.
+	ObserveDeletionStep func(step string, timeout bool, took time.Duration)
 	// Copies answers ReleasePaid whether expired chunks still have their audio.
 	Copies CopyLookup
 	// DisableAmbientIdleOnly restores the legacy lane-only claim order.
