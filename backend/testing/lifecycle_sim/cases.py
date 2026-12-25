@@ -13,4 +13,17 @@ CASES: list[dict] = [
         'known': True,
         'open': 'said twice',
     },
+    {
+        # The person deletes a live recording. The phone was killed before it stamped the conversation on a file it
+        # still holds, and later brings that file without a name. Nothing compares its time with the deletion.
+        'name': 'a deleted recording is brought back by a file without its name',
+        'seed': 324,
+        'engine': 'python',
+        'kinds': ('live',),
+        'trouble': 0.0,
+        'extras': ('late', 'delete', 'unnamed'),
+        'known': False,
+        'late_piece': 0,
+        'open': 'deleted words came back',
+    },
 ]

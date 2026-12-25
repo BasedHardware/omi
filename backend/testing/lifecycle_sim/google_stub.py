@@ -74,7 +74,11 @@ class TaskQueue:
 
 
 class FaultPlan:
-    """At most one fault: ``{'at': n, 'mode': 'before' | 'after' | 'error', 'pid': worker}``."""
+    """At most one fault, at the nth request or Firestore commit: ``{'at': n, 'mode': mode, 'pid': worker}``.
+
+    ``before`` and ``after`` kill the worker around it, ``error`` refuses it, and ``lost`` loses its answer. A refused
+    commit is refused until ``disarm``, because the Firestore client tries it again at once.
+    """
 
     def __init__(self, path: Path):
         self.path, self.lock = path, threading.Lock()
@@ -86,7 +90,7 @@ class FaultPlan:
     def disarm(self) -> None:
         self.path.unlink(missing_ok=True)
 
-    def next(self) -> dict | None:
+    def next(self, commit: bool = False) -> dict | None:
         with self.lock:
             try:
                 plan = json.loads(self.path.read_text())
@@ -96,7 +100,8 @@ class FaultPlan:
             if plan['at'] > 0:
                 self.arm(plan['at'], plan['mode'], plan['pid'])
                 return None
-            self.disarm()
+            if not commit or plan['mode'] != 'error':
+                self.disarm()
             return plan
 
 
@@ -129,6 +134,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _serve(self) -> None:
         body = self._body()
+        if self.path == '/__bench/commit':  # the worker asks before each Firestore commit and breaks itself
+            return self._reply(200, ((self.faults.next(commit=True) or {}).get('mode') or '').encode())
         fault = self.faults.next()
         if fault and fault['mode'] == 'before':
             os.kill(fault['pid'], signal.SIGKILL)
@@ -136,8 +143,11 @@ class Handler(BaseHTTPRequestHandler):
         if fault and fault['mode'] == 'error':
             return self._reply(503, {'error': {'code': 503, 'message': 'injected'}})
         status, answer = self._answer(body)
-        if fault:
+        if fault and fault['mode'] == 'after':
             os.kill(fault['pid'], signal.SIGKILL)
+            return
+        if fault:  # the answer is lost
+            self.close_connection = True
             return
         self._reply(status, answer)
 

@@ -20,7 +20,7 @@ PIECE = 30  # seconds of audio the pusher stores at once
 GO_PASSES = ('publish', 'summary', 'session_audio', 'promote', 'compute_expiry', 'reopen_hidden')
 WAITS = (61, 61, 130, 310, 310, 610, 1300, 1900, 3700, 3700, 7300)  # what the calm after the faults is made of
 MOST_TURNS = 600  # then the faults end, whatever a device still has to do
-GO_TROUBLE = ('before', 'after', 'error')
+GO_TROUBLE = ('before', 'after', 'error', 'lost')
 PYTHON_TROUBLE = ('kill_before', 'kill_after', 'refused', 'lost')
 
 
@@ -33,7 +33,7 @@ class Plan:
     engine: str | None = None  # 'go' or 'python'
     kinds: tuple[str, ...] | None = None  # 'live', 'batch' or 'upload', one per recording
     trouble: float | None = None  # how often a step is broken
-    # 'delete', 'storage_off', 'garbage', 'bad', 'big', 'late', 'copy', 'switch', 'named', or 'misheard' (never drawn)
+    # 'delete', 'storage_off', 'garbage', 'bad', 'big', 'late', 'copy', 'switch', 'named', 'offline', and never drawn: 'misheard', 'unnamed', 'overlap'
     extras: tuple[str, ...] | None = None
     known: bool | None = None  # whether Go Batch already serves this person
     late_piece: int | None = None  # which half minute the phone brings late: 0 is the first
@@ -79,6 +79,7 @@ class Journey:
                     'copy': 0.25,
                     'switch': 0.15,
                     'named': 0.2,
+                    'offline': 0.1,
                 }.items()
                 if rng.random() < odds
             )
@@ -140,13 +141,17 @@ class Journey:
         part.todo = [(self.start,)]
         pieces = [(at, min(at + PIECE, length)) for at in range(0, length, PIECE)]
         missing = None
-        if 'late' in self.extras and len(pieces) > 1:
+        if 'offline' in self.extras:  # the socket delivers nothing, and the phone brings the whole recording
+            pieces, missing = [], (0, length)
+        elif 'late' in self.extras and len(pieces) > 1:
             index = self.rng.randrange(len(pieces)) if self.plan.late_piece is None else self.plan.late_piece
             missing = pieces.pop(index)
         for start, end in pieces:
             part.todo += [(self.save, start, end)] + ([(self.caption, end, missing)] if kind == 'live' else [])
         part.todo += [(self.end,), (self.close,)]
         if missing:
+            if 'overlap' in self.extras:  # the phone's file also holds seconds the socket delivered
+                missing = max(0, missing[0] - 5), min(length, missing[1] + 5)
             part.todo += [(self.quiet,)] * self.plan.quiet_last + [(self.upload, *missing)]
         elif 'copy' in self.extras:
             part.todo.append((self.upload, 0, length))
@@ -183,7 +188,7 @@ class Journey:
         trouble = None
         if not calm and (not self.plan.only or name in self.plan.only) and self.rng.random() < self.trouble:
             trouble = self.rng.choice(GO_TROUBLE)
-            self.w.go_faults.arm(self.rng.randint(1, 3), trouble, self.w.go.pid)
+            self.w.go_faults.arm(self.rng.randint(1, 4), trouble, self.w.go.pid)
         ok = True
         try:
             self.w.go_pass(name)
@@ -232,7 +237,7 @@ class Journey:
         return True
 
     def upload(self, part: Part, start: int, end: int) -> bool:
-        ok, answer = self.step('intake', 'upload', self.uid, asdict(part.said), start, end)
+        ok, answer = self.step('intake', 'upload', self.uid, asdict(part.said), start, end, self._name(part))
         if not ok:
             return False
         status, body = answer
@@ -246,6 +251,13 @@ class Journey:
         if status == 409:
             part.refused |= set(range(start, end))
         return status < 500 and status != 429
+
+    def _name(self, part: Part) -> str:
+        """The phone stamps a live recording's files with its conversation, which is how the server knows them after a
+        deletion. A name also needs the phone's capture manifest while the recording exists (see phone_upload_stack),
+        so until then the bench sends the file without one, as a phone killed before the stamp does."""
+        gone = part.kind != 'upload' and any(recording == part.said.number for recording, _ in self.deleted)
+        return part.conversation if gone and 'unnamed' not in self.extras else ''
 
     def poll(self, part: Part, start: int, end: int) -> bool:
         """The phone forgets its file only when the job says the words are kept."""
@@ -384,7 +396,7 @@ class Journey:
                     self.go(name, calm=True)
                 for task in self._due():
                     self.deliver(task, calm=True)
-            if check and turn:
+            if check and turn >= (4 if self.deleted else 1):  # what comes back after a deletion may take a while
                 problems = check()
                 if not problems:
                     break

@@ -379,12 +379,15 @@ def end_live(uid: str, conversation_id: str) -> tuple:
     return _request('POST', f'/v1/conversations/{conversation_id}/finalize', uid)
 
 
-def upload(uid: str, recording: dict, start: int, end: int) -> tuple:
-    """The phone's offline upload: one recording, uncompressed, named by its first second."""
+def upload(uid: str, recording: dict, start: int, end: int, conversation_id: str = '') -> tuple:
+    """The phone's offline upload: uncompressed, named by its first second and, after a live one, by its recording."""
     said = recordings.Recording(**{**recording, 'voices': tuple(recording['voices'])})
     pcm = said.pcm(start, end)
     return _send_file(
-        uid, said.start + start, b''.join(struct.pack('<I', 320) + pcm[at : at + 320] for at in range(0, len(pcm), 320))
+        uid,
+        said.start + start,
+        b''.join(struct.pack('<I', 320) + pcm[at : at + 320] for at in range(0, len(pcm), 320)),
+        {'conversation_id': conversation_id} if conversation_id else {},
     )
 
 
@@ -393,12 +396,13 @@ def upload_garbage(uid: str, start: int) -> tuple:
     return _send_file(uid, start, bytes(range(1, 256)) * 400)
 
 
-def _send_file(uid: str, start: int, framed: bytes) -> tuple:
+def _send_file(uid: str, start: int, framed: bytes, query: dict | None = None) -> tuple:
     return _request(
         'POST',
         '/v2/sync-local-files',
         uid,
         headers={'X-App-Platform': 'ios', 'X-Device-Id-Hash': DEVICE},
+        params=query,
         files=[('files', (f'audio_omi_pcm16_16000_1_fs160_{start}.bin', framed, 'application/octet-stream'))],
     )
 

@@ -17,7 +17,7 @@ from testing.lifecycle_sim.world import World
 
 
 def travel(world: World, plan: Plan, keep: Path) -> dict:
-    """Run one journey and say what broke. The logs of a broken one stay in ``keep``."""
+    """Run one journey and say what broke. Every story stays in ``stories``, the logs of a broken one in ``keep``."""
     started = time.monotonic()
     story: list[str] = []
     problems, surprises, facts = [], [], ''
@@ -29,9 +29,13 @@ def travel(world: World, plan: Plan, keep: Path) -> dict:
     except Exception as error:
         traceback.print_exc()
         problems = [f'the bench itself failed: {type(error).__name__}: {str(error)[:300]}']
+    text = '\n'.join([facts, *story, *problems, *surprises]) + '\n'
+    told = world.root / 'stories'
+    told.mkdir(exist_ok=True)
+    (told / f'{keep.name}.txt').write_text(text)
     if problems or surprises:
         keep.mkdir(parents=True, exist_ok=True)
-        (keep / 'story.txt').write_text('\n'.join([facts, *story, *problems, *surprises]) + '\n')
+        (keep / 'story.txt').write_text(text)
         with suppress(Exception):  # the state helps a reader; losing it must not hide the finding
             state = {'documents': world.step('home', 'rows', journey.uid), 'session log': world.go_rows(journey.uid)}
             state |= {'tasks': world.tasks.rows(), 'home': getattr(journey, 'seen', None)}

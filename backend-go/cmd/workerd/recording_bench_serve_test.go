@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/pem"
 	"errors"
+	"io"
+	"log"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
 	"net/url"
 	"os"
 	"os/signal"
@@ -60,7 +63,7 @@ func TestServeRecordingBench(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.firestoreEmulator = os.Getenv("FIRESTORE_EMULATOR_HOST")
+	cfg.firestoreEmulator = serveFaultyFirestore(t, os.Getenv("FIRESTORE_EMULATOR_HOST"), os.Getenv("OMI_RECORDING_BENCH_GOOGLE_URL"))
 	q, err := queue.Open(ctx, cfg.databaseURL, cfg.policy, cfg.session.profile.kinds(), nil, clock.System{})
 	if err != nil {
 		t.Fatal(err)
@@ -110,6 +113,63 @@ func TestServeRecordingBench(t *testing.T) {
 		t.Fatal(err)
 	}
 	<-ctx.Done()
+}
+
+// serveFaultyFirestore stands between workerd and the emulator. Each commit asks the bench whether
+// this is the one to break: the process dies just before or just after it, its reply is lost, or
+// every commit fails until the pass that asked for it is over.
+func serveFaultyFirestore(t *testing.T, emulator, bench string) string {
+	t.Helper()
+	var protocols http.Protocols
+	protocols.SetUnencryptedHTTP2(true)
+	proxy := httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: emulator})
+	proxy.Transport, proxy.FlushInterval = &http.Transport{Protocols: &protocols}, -1
+	proxy.ErrorLog = log.New(io.Discard, "", 0)
+	unavailable := func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "application/grpc")
+		w.Header().Set("Grpc-Status", "14")
+		w.Header().Set("Grpc-Message", "injected")
+	}
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/Commit") {
+			proxy.ServeHTTP(w, r)
+			return
+		}
+		switch commitFault(r.Context(), bench) {
+		case "before":
+			os.Exit(1)
+		case "after":
+			proxy.ServeHTTP(httptest.NewRecorder(), r)
+			os.Exit(1)
+		case "lost":
+			proxy.ServeHTTP(httptest.NewRecorder(), r)
+			unavailable(w)
+		case "error":
+			unavailable(w)
+		default:
+			proxy.ServeHTTP(w, r)
+		}
+	}))
+	server.Config.Protocols = &protocols
+	server.Start()
+	t.Cleanup(server.Close)
+	return server.Listener.Addr().String()
+}
+
+func commitFault(ctx context.Context, bench string) string {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, bench+benchPath+"commit", http.NoBody)
+	if err != nil {
+		return ""
+	}
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		return ""
+	}
+	mode, err := io.ReadAll(response.Body)
+	if err := errors.Join(err, response.Body.Close()); err != nil {
+		return ""
+	}
+	return string(mode)
 }
 
 func createBenchDatabase(t *testing.T, target string) {
