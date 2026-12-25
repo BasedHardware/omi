@@ -259,7 +259,7 @@ def test_exact_diagnostics_split_distinct_recordings_without_changing_plan(pendi
     assert 'plan_sha256' not in report
     assert len(db.transactions) == 2 * reads
     assert report['diagnostics'].pop('exact_recordings') == {
-        'status': 'complete',
+        'scan_outcome': 'complete',
         'scanned': {'inside': 1, 'outside': 3},
         'affected': {'inside': 1, 'outside': 3},
         'failures': [
@@ -270,7 +270,7 @@ def test_exact_diagnostics_split_distinct_recordings_without_changing_plan(pendi
     }
     assert report == baseline
     ids.write_text(json.dumps(jobs + ['missing']))
-    assert run(['--cohort-file', str(cohort)])['diagnostics']['exact_recordings'] == {'status': 'incomplete'}
+    assert run(['--cohort-file', str(cohort)])['diagnostics']['exact_recordings'] == {'scan_outcome': 'incomplete'}
     cli.apply_seals.assert_not_called()
     assert all(not tx.updates and not tx.sets for tx in db.transactions)
 

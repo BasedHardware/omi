@@ -86,10 +86,10 @@ class RecordingPass:
             job = entry.get('job', {})
             owner, conversation = job.get('owner_id'), job.get('conversation_id')
             if not isinstance(owner, str) or not isinstance(conversation, str):
-                return {'status': 'incomplete'}
+                return {'scan_outcome': 'incomplete'}
             path = f'users/{owner}/conversations/{conversation}'
             if not _canonical(path):
-                return {'status': 'incomplete'}
+                return {'scan_outcome': 'incomplete'}
             self.select(path, 0)
             result = failures_by_entry.get(index, {'proof_reason': entry.get('proof_reason')})
             self.observe(path, 0, entry['disposition'], result)
@@ -98,16 +98,16 @@ class RecordingPass:
 
     def summary(self):
         if self._members is None:
-            return {'status': 'membership_unavailable'}
+            return {'scan_outcome': 'membership_unavailable'}
         if self.overlap:
-            return {'status': 'shard_overlap'}
+            return {'scan_outcome': 'shard_overlap'}
         if (
             self.incomplete
             or not self._shards
             or self._finished != set(range(self._shards))
             or not self._selected.issubset(self._observed)
         ):
-            return {'status': 'incomplete'}
+            return {'scan_outcome': 'incomplete'}
 
         def split(paths):
             inside = len(paths & self._members)
@@ -120,7 +120,7 @@ class RecordingPass:
                 affected.update(matched)
                 failures.append({'operation': operation, 'category': kind, **split(matched)})
         return {
-            'status': 'complete',
+            'scan_outcome': 'complete',
             'scanned': split(self._selected),
             'affected': split(affected),
             'failures': failures,

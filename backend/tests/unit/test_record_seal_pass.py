@@ -43,10 +43,13 @@ def sweep(monkeypatch):
     monkeypatch.setattr(cluster.config, 'require_runtime', lambda: None)
     monkeypatch.setattr(cluster.config, 'server_flags', dict)
     monkeypatch.setattr(cluster.config, 'cursor_secret', lambda: b'x' * 32)
-    monkeypatch.setattr(cluster.config, 'settings', lambda: (4, 10, 140, 'plan'))
-    monkeypatch.setattr(cluster.config, 'enabled', lambda: True)
-    monkeypatch.setattr(cluster.config, 'jobs_enabled', lambda: True)
-    monkeypatch.setattr(cluster.config, 'fresh_enabled', lambda: True)
+    monkeypatch.setenv('RECORD_SEAL_REPAIR_MODE', 'plan')
+    monkeypatch.setenv('RECORD_SEAL_REPAIR_WORKERS', '4')
+    monkeypatch.setenv('RECORD_SEAL_REPAIR_ROW_SECONDS', '10')
+    monkeypatch.setenv('RECORD_SEAL_REPAIR_RUN_SECONDS', '140')
+    monkeypatch.setenv('RECORD_SEAL_REPAIR_ENABLED', 'true')
+    monkeypatch.setenv('RECORD_SEAL_REPAIR_JOBS', 'on')
+    monkeypatch.setenv('RECORD_SEAL_REPAIR_FRESH_ENABLED', 'true')
     monkeypatch.setattr(cluster.refactor_modes, 'record_seal_repair_age_order', lambda: False)
     coordinate = cluster.coordinate
     launches, replies, events = Counter(), {}, []
@@ -106,7 +109,7 @@ def test_retries_duplicate_documents_and_lanes_count_once_per_cause(sweep):
     assert sweep.launches[path(0)] >= 2 and sweep.launches[path(1)] >= 2
     assert sweep.launches[path(121)] > 0
     assert counts.summary() == {
-        'status': 'complete',
+        'scan_outcome': 'complete',
         'scanned': {'inside': 2, 'outside': 1},
         'affected': {'inside': 2, 'outside': 1},
         'failures': [
@@ -125,16 +128,16 @@ def test_real_zero_requires_all_pages_and_all_shards(sweep):
     sweep.jobs.documents = [pending_job(i, 1000 + i) for i in range(260)]
     counts = RecordingPass(MEMBERS)
     sweep.run(counts, shard=0, shards=2)
-    assert counts.summary() == {'status': 'incomplete'}
+    assert counts.summary() == {'scan_outcome': 'incomplete'}
     sweep.run(counts, shard=1, shards=2)
     assert counts.summary() == {
-        'status': 'complete',
+        'scan_outcome': 'complete',
         'scanned': {'inside': 118, 'outside': 142},
         'affected': {'inside': 0, 'outside': 0},
         'failures': [],
     }
     sweep.run(counts, shard=0, shards=2)
-    assert counts.summary() == {'status': 'shard_overlap'}
+    assert counts.summary() == {'scan_outcome': 'shard_overlap'}
 
 
 def test_overlapping_ownership_cannot_be_summed(sweep, monkeypatch):
@@ -143,14 +146,14 @@ def test_overlapping_ownership_cannot_be_summed(sweep, monkeypatch):
     counts = RecordingPass(MEMBERS)
     for shard in range(2):
         sweep.run(counts, shard=shard, shards=2)
-    assert counts.summary() == {'status': 'shard_overlap'}
+    assert counts.summary() == {'scan_outcome': 'shard_overlap'}
 
 
 @pytest.mark.parametrize('members', [None, [], MEMBERS[:-1], MEMBERS[:-1] + [MEMBERS[0]], MEMBERS[:-1] + ['bad/path']])
 def test_membership_unavailable_is_not_an_empty_outside_cohort(sweep, members):
     counts = RecordingPass(members)
     sweep.run(counts)
-    assert counts.summary() == {'status': 'membership_unavailable'}
+    assert counts.summary() == {'scan_outcome': 'membership_unavailable'}
 
 
 @pytest.mark.parametrize('cause', ['timeout', 'launch', 'malformed', 'resumed', 'disabled', 'deferred', 'refill'])
@@ -184,12 +187,13 @@ def test_partial_scans_never_report_zero(sweep, monkeypatch, cause):
 
         monkeypatch.setattr(cluster, 'discover_jobs', fail_once)
     elif cause == 'disabled':
-        monkeypatch.setattr(cluster.config, 'jobs_enabled', lambda: False)
+        monkeypatch.setenv('RECORD_SEAL_REPAIR_JOBS', 'off')
     else:
-        monkeypatch.setattr(cluster.config, 'settings', lambda: (1, 10, 1, 'plan'))
+        monkeypatch.setenv('RECORD_SEAL_REPAIR_WORKERS', '1')
+        monkeypatch.setenv('RECORD_SEAL_REPAIR_RUN_SECONDS', '1')
         sweep.jobs.documents = [pending_job(i) for i in range(150)]
     sweep.run(counts)
-    assert counts.summary() == {'status': 'incomplete'}
+    assert counts.summary() == {'scan_outcome': 'incomplete'}
 
 
 def test_recording_identity_includes_owner_and_ignores_job_identity():
@@ -211,7 +215,7 @@ def test_exhausted_scan_still_needs_a_terminal_result_for_every_selected_path():
     counts.begin(0, 1)
     counts.select(path(1), 0)
     counts.finish(0)
-    assert counts.summary() == {'status': 'incomplete'}
+    assert counts.summary() == {'scan_outcome': 'incomplete'}
 
 
 def test_untrusted_child_labels_never_leave_the_coordinator(sweep):

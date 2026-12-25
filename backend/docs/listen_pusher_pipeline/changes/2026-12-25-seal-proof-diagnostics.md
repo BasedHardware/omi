@@ -93,7 +93,8 @@ file is a membership check only and never expands the set of jobs read.
 Missing or invalid membership input stops the comparison before cloud access.
 
 Use `diagnostics.exact_recordings` for distinct totals inside and outside
-that cohort. Its scope is just this invocation. Several jobs for one recording
+that cohort. Check its `scan_outcome` before reading totals. Its scope
+is just this invocation. Several jobs for one recording
 count once per failure pair and once in the affected union. Job counts remain
 in the other diagnostic fields. If any job lacks a usable identity the split
 is `incomplete` and has no totals. The comparison omits the approval digest
@@ -141,6 +142,8 @@ fresh retries. Fresh-only arrivals and conversation-only rows outside this
 backlog are out of scope. This is a traversal of changing data, not an atomic
 snapshot or proof that all 118 reached the decoder.
 
+Read `scan_outcome` in the summary before using any counts.
+
 - `complete` reports inside/outside counts for `scanned`, the union
   `affected`, and each observed operation/category pair. A recording counts
   once per pair across jobs and retries, even if it later succeeds. It can
@@ -154,7 +157,7 @@ snapshot or proof that all 118 reached the decoder.
   Saturation of the initial discovery sample says nothing about exhaustion
   of the refillable backlog. `shard_overlap` covers a duplicate partition,
   changed partition count, a conflicting owner or lease refusal.
-  `membership_unavailable` covers absent or invalid input. These statuses
+  `membership_unavailable` covers absent or invalid input. These outcomes
   suppress every total. Do not substitute a time window or a job count.
 
 The synthetic coordinator tests in `tests/unit/test_record_seal_pass.py`
