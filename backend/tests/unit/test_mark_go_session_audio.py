@@ -1,13 +1,17 @@
 """Marking older Go Batch recordings for workerd to save. The SQL itself runs in workerd's session_audio_marks_test.go."""
 
+import base64
 from collections import Counter, deque
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 import fcntl
+import io
 from itertools import chain, repeat
 import hashlib
 import json
 from pathlib import Path
 import subprocess
+import sys
 import threading
 import time
 from types import SimpleNamespace
@@ -325,6 +329,11 @@ def test_no_answer_is_not_good_news(values):
         marker.trouble(lambda: True, {**NORMAL, **values}.get)
 
 
+def test_a_cpu_sample_older_than_three_minutes_is_no_answer():
+    sample = marker.CPU_SAMPLE
+    assert marker.CPU == f'max({sample} and timestamp({sample}) > time() - 180)'
+
+
 def _rules(node):
     if isinstance(node, list):
         return [rule for item in node for rule in _rules(item)]
@@ -350,7 +359,7 @@ def test_saving_is_read_from_the_deployment(settings, on):
     assert ledger.saving_on() is on
 
 
-def test_the_ledger_is_read_only_unless_it_marks_and_errors_name_nobody():
+def test_the_ledger_is_read_only_unless_it_marks_and_errors_name_nobody(monkeypatch):
     sent = []
 
     def call(command, *, input, **_options):
@@ -362,6 +371,27 @@ def test_the_ledger_is_read_only_unless_it_marks_and_errors_name_nobody():
             error = b'QueryCanceled\ncommand terminated: owner@example.com\n'
             return SimpleNamespace(returncode=1, stdout=b'', stderr=error)
         return SimpleNamespace(returncode=0, stdout=zlib.compress(b'[[1]]'))
+
+    # What the pod does with it: one question at a time on the whole server, bounded and without helpers.
+    done, dsn = [], base64.b64encode(b'dsn')
+    db = SimpleNamespace(execute=lambda sql: done.append(sql), transaction=lambda: nullcontext(done.append('begin')))
+    asks = SimpleNamespace(
+        execute=lambda sql, args: done.append((sql, args)) or SimpleNamespace(fetchall=lambda: [[1]])
+    )
+    fake = SimpleNamespace(connect=lambda **given: nullcontext(done.append(given) or db), RawCursor=lambda _db: asks)
+    fake.conninfo = SimpleNamespace(conninfo_to_dict=lambda text: {'text': text})
+    stdin = io.BytesIO(dsn + b'\n' + json.dumps({'sql': 'S', 'args': ['1'], 'read_only': 'on'}).encode())
+    with monkeypatch.context() as pod:
+        pod.setitem(sys.modules, 'psycopg', fake)
+        pod.setitem(sys.modules, 'psycopg.conninfo', fake.conninfo)
+        pod.setattr('sys.stdin', SimpleNamespace(buffer=stdin))
+        pod.setattr('sys.stdout', SimpleNamespace(buffer=(out := io.BytesIO())))
+        exec(marker.REMOTE, {})
+    assert json.loads(zlib.decompress(out.getvalue())) == [[1]]
+    assert {'text': 'dsn', 'autocommit': True}.items() <= done[0].items()
+    for option in ('max_parallel_workers_per_gather=0', 'statement_timeout=25000', 'default_transaction_read_only=on'):
+        assert f'-c {option}' in done[0]['options']
+    assert done[1] == 'begin' and 'pg_advisory_xact_lock' in done[2] and done[3:] == [('S', ['1'])]
 
     ledger = marker.Ledger(call)
     assert ledger.run('others') == [[1]] and ledger.run('mark', [], write=True) == [[1]]
@@ -597,6 +627,56 @@ def test_it_rests_as_long_as_the_answer_took(monkeypatch):
     assert slept == [7]
 
 
+def _simulated(monkeypatch, cpu, run):
+    """A ledger with this CPU value, on a clock that only moves when somebody sleeps or asks."""
+    now, said = [0.0], []
+    monkeypatch.setattr(marker, 'time', SimpleNamespace(monotonic=lambda: now[0]))
+    sleep = lambda seconds: now.__setitem__(0, now[0] + seconds)  # noqa: E731
+    ledger = SimpleNamespace(run=lambda *args: run(sleep, *args))
+    return (
+        marker.Gently(ledger, lambda _query: cpu, sleep, lambda line, flush: said.append(json.loads(line))),
+        now,
+        said,
+    )
+
+
+@pytest.mark.parametrize('cpu', [0.65, 0.74])
+def test_a_ledger_that_stays_busy_is_reported_and_ends_the_command_after_an_hour(monkeypatch, cpu):
+    gently, now, said = _simulated(monkeypatch, cpu, None)
+    with pytest.raises(marker.Ended, match='^ledger_busy$'):
+        gently.run('owners')
+    assert now[0] == marker.MOST_WAIT and len(said) == 13 and said[-1]['state'] == 'ending_ledger_busy'
+    assert {(line['state'], line['ledger_cpu']) for line in said[:-1]} == {('waiting_for_the_ledger', cpu)}
+
+
+def test_connections_that_keep_getting_lost_are_reported_and_end_the_command(monkeypatch):
+    tries = []
+
+    def run(sleep, *_args):
+        sleep(20)
+        tries.append(1)
+        if len(tries) % 3:
+            raise marker.Unreadable('kubectl failed')
+        return []
+
+    gently, now, said = _simulated(monkeypatch, 0.5, run)
+    with pytest.raises(marker.Ended, match='^ledger_unreadable$'):
+        for _ in range(400):
+            gently.run('list', ['a', 'b'])
+    assert gently.counts == {'connections_lost': marker.MOST_LOST, 'answers': 9, 'owners_read': 18}
+    assert now[0] < 1800 and {'reading', 'ending_ledger_unreadable'} == {line['state'] for line in said}
+    assert said[0]['ledger_cpu'] == 0.5 and 0 < said[0]['owners_read'] < 18
+
+
+def test_the_end_cuts_a_rest_short():
+    gently = marker.Gently(SimpleNamespace(run=lambda _name: None), lambda _query: 0.7, say=lambda *_a, **_o: None)
+    waiting = threading.Thread(target=lambda: pytest.raises(marker.Ended, gently.run, 'owners'))
+    waiting.start()
+    gently.end('interrupted')
+    waiting.join(5)
+    assert not waiting.is_alive()
+
+
 def test_a_lost_connection_is_waited_out_and_only_a_statement_that_was_too_long_is_split():
     slept, lost = [], [marker.Unreadable('kubectl failed'), marker.Unreadable(marker.TOO_LONG)]
     *world, asked = _asks((), slept.append, lambda _uids: lost.pop(0) if lost else None)
@@ -615,7 +695,7 @@ def test_after_the_last_failure_or_ctrl_c_no_thread_asks_again(error, end, tries
     *world, asked = _asks((), slept.append, lambda _uids: error)
     with pytest.raises((marker.Ended, KeyboardInterrupt)):
         marker.build(*world, 5.0)
-    assert len(asked) == tries and world[0].ended == end and slept.count(marker.STATEMENT_SECONDS) == tries
+    assert len(asked) == tries and world[0].ended == end and slept.count(marker.STATEMENT_SECONDS) == tries - 1
 
 
 def test_ctrl_c_while_the_threads_work_ends_their_questions():
@@ -667,8 +747,19 @@ def test_parts_depend_on_the_buckets_the_people_left_out_and_the_code(monkeypatc
     assert one != marker.rules('s2', 'c', {'a', 'b'}) and one != marker.rules('s', 'c2', {'a', 'b'})
     assert one != marker.rules('s', 'c', {'a'})
     (tmp_path / 'sql').write_text(marker.SQL_FILE.read_text() + ' ')
-    monkeypatch.setattr(marker, 'SQL_FILE', tmp_path / 'sql')
-    assert one != marker.rules('s', 'c', {'a', 'b'})
+    (tmp_path / 'script').write_text(Path(marker.__file__).read_text() + ' ')
+    for change in (
+        lambda now: now.setattr(marker, 'SQL_FILE', tmp_path / 'sql'),
+        lambda now: now.setattr(marker, '__file__', str(tmp_path / 'script')),
+        lambda now: now.setenv('GOOGLE_CLOUD_PROJECT', 'other'),
+        lambda now: now.setenv('FIRESTORE_DATABASE_ID', 'other'),
+    ):
+        with monkeypatch.context() as now:
+            change(now)
+            assert one != marker.rules('s', 'c', {'a', 'b'})
+    (tmp_path / 'part').write_text('{"at": 5.0, "owners": [], "rows": [], "counts": {}}')  # Of the first version.
+    with pytest.raises(SystemExit, match='another staging, copies, database, leave_out, code'):
+        marker.parts_read(tmp_path / 'part', 5.0, one)
 
 
 @pytest.fixture
@@ -697,6 +788,17 @@ def command(tmp_path, monkeypatch, capsys):
     return run
 
 
+def test_a_list_with_a_gap_is_not_written_and_goes_on_later(tmp_path, command, monkeypatch):
+    output = tmp_path / 'list'
+    arguments = 'list', '--leave-out', tmp_path / 'names', '--copies-bucket', 'copies', '--output', output
+    slow = _asks(fail=lambda uids: marker.Unreadable(marker.TOO_LONG) if 'owner-03' in uids else None)[0].ledger
+    good, *_, asked = _asks()
+    want = {'mode': 'list', 'ended': 'owners_unread', 'owners_unread': 1}
+    assert command((), slow, *arguments) == (1, want) and not output.exists()
+    code, said = command((), good.ledger, *arguments)
+    assert (code, said['recordings'], len(_owners(asked))) == (0, 60, 25)  # Only the part with the gap again.
+
+
 def test_the_list_command_keeps_its_parts_until_the_list_is_written(tmp_path, command):
     output, part = tmp_path / 'list', tmp_path / 'list.part'
     arguments = 'list', '--leave-out', tmp_path / 'names', '--copies-bucket', 'copies', '--output', output
@@ -716,10 +818,11 @@ def test_the_list_command_keeps_its_parts_until_the_list_is_written(tmp_path, co
 
 
 @pytest.mark.parametrize('cpu, end', [((0.75,), 'ledger_cpu'), ((NO_ANSWER,) * 10, 'blind')])
-@pytest.mark.parametrize('what', ['check', 'mark', 'mark --apply', 'restart'])
-def test_check_and_the_start_of_mark_ask_nothing_of_a_busy_ledger(tmp_path, command, cpu, end, what):
+@pytest.mark.parametrize('what', ['check', 'mark', 'mark --apply', 'restart', 'dry run'])
+def test_check_and_the_start_of_mark_ask_nothing_of_a_busy_ledger(tmp_path, command, monkeypatch, cpu, end, what):
     asked = []
-    ledger = SimpleNamespace(run=lambda name, *_args, **_options: asked.append(name) or [])
+    monkeypatch.setattr(marker, 'trouble', lambda *_views: (None, None))
+    ledger = SimpleNamespace(saving_on=None, run=lambda name, *_args, **_options: asked.append(name) or [])
     journal, listed = tmp_path / 'journal', tmp_path / 'listed'
     row = {'uid': 'u', 'session': 's', 'at': DAY.isoformat(), 'listed_at': time.time(), 'files': 1, 'missing': 0}
     journal.write_text(json.dumps(row) + '\n')
@@ -727,13 +830,14 @@ def test_check_and_the_start_of_mark_ask_nothing_of_a_busy_ledger(tmp_path, comm
     arguments = ['check', '--journal', journal]
     if what != 'check':
         arguments = ['mark', '--leave-out', tmp_path / 'names', '--input', listed, '--journal', journal]
-        arguments += ['--stop-file', tmp_path / 'STOP', *(['--apply'] if what != 'mark' else [])]
-    if what == 'restart':  # Busy only once the list is polled and the owners are read: the journal's marks come next.
+        arguments += ['--stop-file', tmp_path / 'STOP', *(['--apply'] if what in ('mark --apply', 'restart') else [])]
+    # Busy only once the list is polled and the owners are read: the journal's marks or the others come next.
+    if what in ('restart', 'dry run'):
         cpu = 0.5, 0.5, *cpu
         states = [['u', 's', 'unmarked', {}]]
         ledger.run = lambda name, *_args, **_options: asked.append(name) or (states if name == 'poll' else [['u']])
     assert command(cpu, ledger, *arguments)[0] == end
-    assert asked == (['poll', 'owners'] if what == 'restart' else [])
+    assert asked == (['poll', 'owners'] if what in ('restart', 'dry run') else [])
 
 
 @pytest.mark.parametrize('apply', [False, True])

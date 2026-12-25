@@ -166,7 +166,8 @@ Before it:
 Then, each step only if the one before is clean:
 
 1. `list`, then `mark` without `--apply`. `list` asks the ledger one question at a time, waits while its CPU is at
-   65% or above and ends at 75%; run it again with the same `--output` to go on. Read the `left_out_*` counts.
+   65% or above and ends at 75% or after an hour of waiting; run it again with the same `--output` to go on. It
+   writes no list while an owner could not be read (`owners_unread`). Read the `left_out_*` counts.
    `copy_elsewhere` are recordings with a file that is gone from staging while the copies bucket still has it. A save
    would settle that file as `staged_missing`, which is final, so they wait until a save can read that bucket.
    `erasure` are recordings with a file that is due for erasure or erased. Usually storage was off once. A result
