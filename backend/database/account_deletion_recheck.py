@@ -72,7 +72,8 @@ def _handed_back_at(data: dict[str, Any]) -> datetime | None:
     completed_at = data.get('wipe_completed_at')
     if not is_aware_datetime(completed_at):
         return None
-    checked_at = (data.get('post_delete_t7_check') or {}).get('checked_at')
+    check = data.get('post_delete_t7_check')
+    checked_at = check.get('checked_at') if isinstance(check, dict) else None
     return max(completed_at, checked_at) if is_aware_datetime(checked_at) else completed_at
 
 
