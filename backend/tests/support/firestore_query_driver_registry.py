@@ -1583,20 +1583,6 @@ _add(
 )
 _add(
     DriverEntry(
-        'database.conversation_finalization_jobs.get_meeting_receipt_backfill_candidates',
-        domains={'resume_after_path': [None, 'users/shape-user/receipts/r-1']},
-        neutrals={'limit': _LIMIT, 'max_scan': (200, 'scan bound; fixed, not filter-affecting')},
-    )
-)
-_add(
-    DriverEntry(
-        'database.conversation_finalization_jobs.get_meeting_receipt_reconcile_candidates',
-        domains={'now': [None, T0]},
-        neutrals={'limit': _LIMIT},
-    )
-)
-_add(
-    DriverEntry(
         'database.conversation_finalization_jobs.get_stale_processing_orphan_candidates',
         base={'stale_after': timedelta(minutes=10)},
         domains={'resume_after_path': [None, 'users/shape-user/jobs/job-1']},

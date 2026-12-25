@@ -448,9 +448,7 @@ def test_real_from_segments_shape_records_audit_without_posting_to_chat(monkeypa
             'meeting_treatment_reason': 'eligible',
         }
     )
-    mark = MagicMock(return_value=True)
     monkeypatch.setattr(meeting_receipt.jobs_db, 'record_meeting_receipt', record)
-    monkeypatch.setattr(meeting_receipt.jobs_db, 'mark_meeting_receipt_intent_persisted', mark)
     monkeypatch.setattr(
         developer,
         'record_finalized_meeting_receipt',
@@ -476,7 +474,6 @@ def test_real_from_segments_shape_records_audit_without_posting_to_chat(monkeypa
     assert response.id == expected_id
     assert response.meeting_treatment_eligible is True
     record.assert_called_once()
-    mark.assert_not_called()
 
 
 def test_postprocess_arrival_adapter_failure_does_not_fail_creation(monkeypatch):

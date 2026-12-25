@@ -524,11 +524,6 @@ async def test_finalizer_minimum_desktop_meeting_still_persists_receipt_and_chat
         },
     )
     monkeypatch.setattr(
-        meeting_receipt_mod.jobs_db,
-        'mark_meeting_receipt_intent_persisted',
-        MagicMock(side_effect=AssertionError('automatic Chat intents are retired')),
-    )
-    monkeypatch.setattr(
         persisted_finalizer,
         'record_finalized_meeting_receipt',
         meeting_receipt_mod.record_finalized_meeting_receipt,

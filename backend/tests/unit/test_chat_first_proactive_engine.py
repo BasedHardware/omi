@@ -59,11 +59,6 @@ def test_finalized_meeting_records_audit_receipt_without_a_chat_intent(monkeypat
         'record_meeting_receipt',
         lambda *args, **kwargs: calls.append(kwargs) or {'status': 'recorded'},
     )
-    monkeypatch.setattr(
-        meeting_receipt.jobs_db,
-        'mark_meeting_receipt_intent_persisted',
-        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError('must not post to Chat')),
-    )
     conversation = {
         'id': 'meeting',
         'status': 'completed',
