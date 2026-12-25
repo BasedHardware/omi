@@ -23,7 +23,7 @@ REDIRECT_FIELDS = (
 
 
 def stored_cloud_sync(row) -> dict:
-    """The row's flag for a copy of it. A missing one stays missing: a Go upload has none until its audio is saved."""
+    """The row's flag for a copy of it. A missing one stays missing: older Go uploads have none until their audio is saved."""
     flag = row.get('private_cloud_sync_enabled')
     return {} if flag is None else {'private_cloud_sync_enabled': bool(flag)}
 
@@ -31,8 +31,8 @@ def stored_cloud_sync(row) -> dict:
 def merged_cloud_sync(rows) -> bool:
     """Whether the row that rows are merged into has cloud sync. It permits playback and voice learning.
 
-    Go admits an upload only while its owner's sync is on or never set, and leaves the flag off the row it creates.
-    Such a row counts as on, unless a source says it was recorded with sync off.
+    Go admits an upload only while its owner's sync is on or never set. The rows it created before Dec 25, 2026 lack
+    the flag. Such a row counts as on, unless a source says it was recorded with sync off.
     """
     flags = [row.get('private_cloud_sync_enabled') for row in rows]
     unset = any(flag is None and row.get(GO_SESSION_BINDING) for flag, row in zip(flags, rows))
