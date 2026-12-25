@@ -1,6 +1,6 @@
 import { app } from 'electron'
 import { createHash } from 'crypto'
-import { join } from 'path'
+import { join, resolve, sep } from 'path'
 import { mkdirSync } from 'fs'
 
 /** Root dir for rewind JPEGs: <userData>/rewind. Day dirs directly under it were
@@ -11,6 +11,18 @@ export function rewindRoot(): string {
 
 /** Matches the per-account dirs under the root. */
 export const ACCOUNT_DIR_RE = /^account-[0-9a-f]{32}$/
+
+/** What every per-account dir path starts with. */
+export function rewindAccountsPrefix(): string {
+  return join(rewindRoot(), 'account-')
+}
+
+/** False for a path inside a dir that is not `uid`'s. */
+export function mayReadRewindPath(uid: string | null, imagePath: string): boolean {
+  const path = resolve(imagePath).toLowerCase()
+  if (!path.startsWith(rewindAccountsPrefix().toLowerCase())) return true
+  return uid !== null && path.startsWith((rewindAccountDir(uid) + sep).toLowerCase())
+}
 
 /** One account's dir. The name is a hash, so the uid is not written to disk. */
 export function rewindAccountDir(uid: string): string {

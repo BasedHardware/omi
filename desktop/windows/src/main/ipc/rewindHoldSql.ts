@@ -4,7 +4,7 @@
 
 export interface HoldDb {
   exec(sql: string): unknown
-  prepare(sql: string): { run(...params: unknown[]): unknown; all(): unknown[] }
+  prepare(sql: string): { run(...params: unknown[]): unknown; all(...params: unknown[]): unknown[] }
 }
 
 /** Derived text and vectors go with the frames. The FTS index follows by trigger. */
@@ -23,26 +23,69 @@ function sharedColumns(d: HoldDb, table: Table): string[] {
   return columns(d, 'main', table).filter((c) => held.has(c))
 }
 
+function inTransaction<T>(d: HoldDb, fn: () => T): T {
+  d.exec('BEGIN')
+  try {
+    const out = fn()
+    d.exec('COMMIT')
+    return out
+  } catch (e) {
+    d.exec('ROLLBACK')
+    throw e
+  }
+}
+
 function withHeld<T>(d: HoldDb, file: string, fn: () => T): T {
   d.prepare('ATTACH DATABASE ? AS held').run(file)
   try {
-    d.exec('BEGIN')
-    try {
-      const out = fn()
-      d.exec('COMMIT')
-      return out
-    } catch (e) {
-      d.exec('ROLLBACK')
-      throw e
-    }
+    return inTransaction(d, fn)
   } finally {
     d.exec('DETACH DATABASE held')
   }
 }
 
-/** Copy every Rewind row into `file`. The caller clears the main tables afterwards.
- *  Repeating it is safe. */
-export function holdRewindRowsOn(d: HoldDb, file: string): void {
+/** Copy the frames `f` that match `where`, with their text and vectors. A frame is the
+ *  same one when its time and file match; ids are assigned anew. Repeating it is safe. */
+function copy(d: HoldDb, from: Schema, to: Schema, where: string, params: unknown[]): void {
+  const cols = sharedColumns(d, 'rewind_frames').filter((c) => c !== 'id')
+  d.prepare(
+    `INSERT INTO ${to}.rewind_frames (${cols.join(', ')})
+     SELECT ${cols.map((c) => `f.${c}`).join(', ')} FROM ${from}.rewind_frames f
+      WHERE ${where} AND NOT EXISTS (
+        SELECT 1 FROM ${to}.rewind_frames t WHERE t.ts = f.ts AND t.image_path = f.image_path
+      )
+      ORDER BY f.id`
+  ).run(...params)
+  d.prepare(
+    `INSERT OR IGNORE INTO ${to}.rewind_embeddings (frame_id, hash)
+     SELECT t.id, e.hash FROM ${from}.rewind_frames f
+       JOIN ${from}.rewind_embeddings e ON e.frame_id = f.id
+       JOIN ${to}.rewind_frames t ON t.ts = f.ts AND t.image_path = f.image_path
+      WHERE ${where}`
+  ).run(...params)
+  const vec = sharedColumns(d, 'rewind_embedding_vectors').join(', ')
+  d.prepare(
+    `INSERT OR IGNORE INTO ${to}.rewind_embedding_vectors (${vec})
+     SELECT ${vec} FROM ${from}.rewind_embedding_vectors
+      WHERE hash IN (
+        SELECT e.hash FROM ${from}.rewind_frames f
+          JOIN ${from}.rewind_embeddings e ON e.frame_id = f.id
+         WHERE ${where}
+      )`
+  ).run(...params)
+}
+
+/**
+ * Copy the Rewind rows into `file`. The caller clears the main tables afterwards.
+ * Files live either in one account's dir (`<accountsPrefix>…`) or in the older shared
+ * layout. A row that points into another account's dir is not this owner's: it stays out.
+ */
+export function holdRewindRowsOn(
+  d: HoldDb,
+  file: string,
+  ownerDir: string,
+  accountsPrefix: string
+): void {
   withHeld(d, file, () => {
     for (const table of TABLES) {
       const [{ sql }] = d
@@ -51,49 +94,53 @@ export function holdRewindRowsOn(d: HoldDb, file: string): void {
       if (columns(d, 'held', table).length === 0) {
         d.exec(sql.replace(/^CREATE TABLE\s+["'`[]?\w+["'`\]]?/i, `CREATE TABLE held.${table}`))
       }
-      const cols = sharedColumns(d, table).join(', ')
-      d.exec(`INSERT OR IGNORE INTO held.${table} (${cols}) SELECT ${cols} FROM main.${table}`)
     }
-  })
-}
-
-/** Copy the rows in `file` back. The caller deletes the file once this returns. */
-export function restoreRewindRowsOn(d: HoldDb, file: string): void {
-  withHeld(d, file, () => {
-    const frame = sharedColumns(d, 'rewind_frames')
-    const cols = frame.join(', ')
-    d.exec(
-      `INSERT OR IGNORE INTO main.rewind_frames (${cols}) SELECT ${cols} FROM held.rewind_frames`
-    )
-    // An id already in use here belongs to a different frame, so that row gets a new id.
-    // Its text is embedded again later.
-    const rest = frame.filter((c) => c !== 'id')
-    d.exec(`
-      INSERT INTO main.rewind_frames (${rest.join(', ')})
-      SELECT ${rest.map((c) => `h.${c}`).join(', ')} FROM held.rewind_frames h
-       WHERE NOT EXISTS (
-         SELECT 1 FROM main.rewind_frames m WHERE m.ts = h.ts AND m.image_path = h.image_path
-       )`)
-    d.exec(`
-      INSERT OR IGNORE INTO main.rewind_embeddings (frame_id, hash)
-      SELECT e.frame_id, e.hash FROM held.rewind_embeddings e
-        JOIN held.rewind_frames h ON h.id = e.frame_id
-        JOIN main.rewind_frames m ON m.id = h.id AND m.image_path = h.image_path`)
-    const vec = sharedColumns(d, 'rewind_embedding_vectors').join(', ')
-    d.exec(
-      `INSERT OR IGNORE INTO main.rewind_embedding_vectors (${vec}) SELECT ${vec} FROM held.rewind_embedding_vectors`
+    d.exec('CREATE INDEX IF NOT EXISTS held.idx_held_frames_ts ON rewind_frames(ts)')
+    copy(
+      d,
+      'main',
+      'held',
+      '(substr(f.image_path, 1, length(?)) <> ? OR substr(f.image_path, 1, length(?)) = ?)',
+      [accountsPrefix, accountsPrefix, ownerDir, ownerDir]
     )
   })
 }
 
-/** Delete held rows older than `cutoffTs`, with their derived text and vectors. */
-export function pruneHeldRewindRowsOn(d: HoldDb, file: string, cutoffTs: number): void {
-  withHeld(d, file, () => {
-    d.exec(`
-      DELETE FROM held.rewind_frames WHERE ts < ${Math.floor(cutoffTs)};
-      DELETE FROM held.rewind_embeddings
-       WHERE frame_id NOT IN (SELECT id FROM held.rewind_frames);
-      DELETE FROM held.rewind_embedding_vectors
-       WHERE hash NOT IN (SELECT hash FROM held.rewind_embeddings WHERE hash IS NOT NULL)`)
+/** Copy the next `limit` rows after `afterId` back. Returns the last id it handled, or
+ *  null when none were left: only then may the caller delete the file. */
+export function restoreRewindRowsOn(
+  d: HoldDb,
+  file: string,
+  afterId: number,
+  limit: number
+): number | null {
+  return withHeld(d, file, () => {
+    if (columns(d, 'held', 'rewind_frames').length === 0) return null
+    const ids = d
+      .prepare('SELECT id FROM held.rewind_frames WHERE id > ? ORDER BY id LIMIT ?')
+      .all(afterId, limit) as { id: number }[]
+    if (ids.length === 0) return null
+    const last = ids[ids.length - 1].id
+    copy(d, 'held', 'main', 'f.id > ? AND f.id <= ?', [afterId, last])
+    return last
+  })
+}
+
+/** Delete rows older than `cutoffTs`, with their derived text and vectors. `held` is a
+ *  connection to the held file itself. */
+export function pruneHeldRewindRowsOn(held: HoldDb, cutoffTs: number): void {
+  inTransaction(held, () => {
+    held.prepare('DELETE FROM rewind_frames WHERE ts < ?').run(cutoffTs)
+    held.exec(`
+      DELETE FROM rewind_embeddings WHERE frame_id NOT IN (SELECT id FROM rewind_frames);
+      DELETE FROM rewind_embedding_vectors
+       WHERE hash NOT IN (SELECT hash FROM rewind_embeddings WHERE hash IS NOT NULL)`)
+  })
+}
+
+/** Remove every Rewind row from the main tables. */
+export function deleteRewindRowsOn(d: HoldDb): void {
+  inTransaction(d, () => {
+    for (const table of TABLES) d.exec(`DELETE FROM ${table}`)
   })
 }

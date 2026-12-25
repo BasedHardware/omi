@@ -5,7 +5,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { REWIND_EMBEDDING_DDL } from './rewindEmbeddingSchema'
-import { holdRewindRowsOn, pruneHeldRewindRowsOn, restoreRewindRowsOn } from './rewindHoldSql'
+import {
+  deleteRewindRowsOn,
+  holdRewindRowsOn,
+  pruneHeldRewindRowsOn,
+  restoreRewindRowsOn
+} from './rewindHoldSql'
 
 const DDL = `
   CREATE TABLE IF NOT EXISTS rewind_frames (
@@ -27,10 +32,17 @@ let dir: string
 let file: string
 let db: DatabaseSync
 
-function add(ts: number, text: string): number {
+const hold = (target = file): void =>
+  holdRewindRowsOn(db, target, '/rewind/account-a/', '/rewind/account-')
+function restore(limit = 200): void {
+  let last: number | null = 0
+  while (last !== null) last = restoreRewindRowsOn(db, file, last, limit)
+}
+
+function add(ts: number, text: string, path = `/rewind/${ts}.jpg`): number {
   const { lastInsertRowid } = db
     .prepare('INSERT INTO rewind_frames (ts, ocr_text, image_path) VALUES (?, ?, ?)')
-    .run(ts, text, `/rewind/${ts}.jpg`)
+    .run(ts, text, path)
   db.prepare('INSERT INTO rewind_embeddings VALUES (?, ?)').run(lastInsertRowid, `hash-${ts}`)
   db.prepare('INSERT INTO rewind_embedding_vectors VALUES (?, 1, ?, ?, 0)').run(
     `hash-${ts}`,
@@ -68,78 +80,112 @@ afterEach(() => {
 })
 
 describe('holding Rewind rows', () => {
-  it('brings frames, search and vectors back exactly as they were', () => {
+  it('brings frames, search and vectors back', () => {
+    const content = (): unknown[] => [
+      all(`SELECT f.ts, f.ocr_text, f.image_path, e.hash FROM rewind_frames f
+             JOIN rewind_embeddings e ON e.frame_id = f.id ORDER BY f.ts`),
+      all('SELECT * FROM rewind_embedding_vectors ORDER BY hash')
+    ]
     add(1000, 'alpha')
     add(2000, 'beta')
-    const before = [
-      frames(),
-      all('SELECT * FROM rewind_embeddings'),
-      all('SELECT * FROM rewind_embedding_vectors')
-    ]
+    const before = content()
 
-    holdRewindRowsOn(db, file)
+    hold()
     wipe()
     add(3000, 'gamma') // the next account
     wipe()
     expect(search('alpha')).toEqual([])
 
-    restoreRewindRowsOn(db, file)
-    expect([
-      frames(),
-      all('SELECT * FROM rewind_embeddings'),
-      all('SELECT * FROM rewind_embedding_vectors')
-    ]).toEqual(before)
+    restore()
+    expect(content()).toEqual(before)
     expect(search('alpha')).toHaveLength(1)
   })
 
   it('can be repeated after an interruption without duplicates', () => {
     add(1000, 'alpha')
-    holdRewindRowsOn(db, file)
-    holdRewindRowsOn(db, file)
-    restoreRewindRowsOn(db, file)
-    restoreRewindRowsOn(db, file)
+    hold()
+    hold()
+    restore()
+    restore()
     expect(frames()).toHaveLength(1)
   })
 
-  it('gives a frame a new id when its id is taken, and keeps the other vector', () => {
+  it('keeps text and vector with their frame when its id is taken', () => {
     const id = add(1000, 'alpha')
-    holdRewindRowsOn(db, file)
+    hold()
     wipe()
     db.exec("DELETE FROM sqlite_sequence WHERE name = 'rewind_frames'")
     expect(add(5000, 'other')).toBe(id)
 
-    restoreRewindRowsOn(db, file)
+    restore()
     expect(frames()).toEqual([
       { id: id + 1, ts: 1000, ocr_text: 'alpha', image_path: '/rewind/1000.jpg' },
       { id, ts: 5000, ocr_text: 'other', image_path: '/rewind/5000.jpg' }
     ])
-    expect(all('SELECT * FROM rewind_embeddings')).toEqual([{ frame_id: id, hash: 'hash-5000' }])
+    expect(all('SELECT * FROM rewind_embeddings ORDER BY frame_id')).toEqual([
+      { frame_id: id, hash: 'hash-5000' },
+      { frame_id: id + 1, hash: 'hash-1000' }
+    ])
+  })
+
+  it('comes back complete when a restore stops halfway and the account changes again', () => {
+    for (let ts = 1; ts <= 5; ts++) add(ts, `text${ts}`)
+    hold()
+    wipe()
+    expect(restoreRewindRowsOn(db, file, 0, 2)).not.toBeNull()
+    add(6, 'text6')
+    hold()
+    wipe()
+    restore(2)
+    expect((frames() as { ts: number }[]).map((f) => f.ts)).toEqual([1, 2, 3, 4, 5, 6])
+    expect(all('SELECT * FROM rewind_embeddings')).toHaveLength(6)
+  })
+
+  it("leaves out rows that point into another account's folder", () => {
+    add(1000, 'mine', '/rewind/account-a/1000.jpg')
+    add(2000, 'older layout')
+    add(3000, 'other', '/rewind/account-b/3000.jpg')
+    hold()
+    wipe()
+    restore()
+    expect((frames() as { ts: number }[]).map((f) => f.ts)).toEqual([1000, 2000])
+    expect(all('SELECT hash FROM rewind_embedding_vectors')).toHaveLength(2)
+  })
+
+  it('deletes every Rewind row with its search text and vectors', () => {
+    add(1000, 'alpha')
+    deleteRewindRowsOn(db)
+    expect(frames()).toEqual([])
+    expect(search('alpha')).toEqual([])
+    expect(all('SELECT * FROM rewind_embedding_vectors')).toEqual([])
   })
 
   it('restores rows held before a column was added', () => {
     add(1000, 'alpha')
-    holdRewindRowsOn(db, file)
+    hold()
     wipe()
     db.exec("ALTER TABLE rewind_frames ADD COLUMN extra TEXT NOT NULL DEFAULT 'x'")
-    restoreRewindRowsOn(db, file)
+    restore()
     expect(all('SELECT ts, extra FROM rewind_frames')).toEqual([{ ts: 1000, extra: 'x' }])
   })
 
   it('prunes old held rows with their text and vectors', () => {
     add(1000, 'alpha')
     add(2000, 'beta')
-    holdRewindRowsOn(db, file)
+    hold()
     wipe()
-    pruneHeldRewindRowsOn(db, file, 1500)
-    restoreRewindRowsOn(db, file)
+    const held = new DatabaseSync(file)
+    pruneHeldRewindRowsOn(held, 1500)
+    held.close()
+    restore()
     expect(frames()).toHaveLength(1)
     expect(all('SELECT hash FROM rewind_embedding_vectors')).toEqual([{ hash: 'hash-2000' }])
   })
 
   it('leaves the main rows alone and detaches when the file cannot be used', () => {
     add(1000, 'alpha')
-    expect(() => holdRewindRowsOn(db, join(dir, 'missing', 'held.db'))).toThrow()
+    expect(() => hold(join(dir, 'missing', 'held.db'))).toThrow()
     expect(frames()).toHaveLength(1)
-    holdRewindRowsOn(db, file)
+    hold()
   })
 })

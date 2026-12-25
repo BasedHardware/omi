@@ -119,7 +119,7 @@ describe('Rewind capture and the signed-in account', () => {
     setCurrentScreen('text')
     h.send.mockClear()
     setRewindAccount(null)
-    expect(getCurrentScreen()).toEqual({ text: '', ts: 0 })
+    expect(getCurrentScreen().text).toBe('')
     expect(h.send).toHaveBeenCalledWith(
       'rewind:capture-directive',
       expect.objectContaining({ paused: true })

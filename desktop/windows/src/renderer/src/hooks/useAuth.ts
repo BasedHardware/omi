@@ -40,7 +40,9 @@ export function useAuth(): { user: User | null; loading: boolean } {
               body: 'Restart Omi, then sign in again.',
               tone: 'error'
             })
-            await signOut(auth)
+            await signOut(auth).catch(() => {})
+            setUser(null)
+            setLoading(false)
             return
           }
           if (superseded()) return

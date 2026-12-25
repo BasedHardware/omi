@@ -26,9 +26,9 @@ import {
 import { getCaptureDirective } from '../rewind/captureDirective'
 import { pruneRewindOnce } from '../rewind/retentionRunner'
 import { rebuildRewindIndexFromDisk } from '../rewind/rebuildIndex'
-import { rewindRoot } from '../rewind/paths'
+import { mayReadRewindPath, rewindRoot } from '../rewind/paths'
 import { readRewindFrame } from '../rewind/frameFile'
-import { getRewindAccountEpoch } from '../rewind/rewindAccount'
+import { getRewindAccount, getRewindAccountEpoch } from '../rewind/rewindAccount'
 import type { RewindSettings } from '../../shared/types'
 
 /** How many semantic neighbours to pull before the similarity floor + the
@@ -125,6 +125,7 @@ export function registerRewindHandlers(): void {
     getRewindFrameOcrLines(frameId)
   )
   ipcMain.handle('rewind:frameImage', async (_e, imagePath: string) => {
+    if (!mayReadRewindPath(getRewindAccount(), imagePath)) throw new Error('invalid frame path')
     const buf = await readRewindFrame(rewindRoot(), imagePath)
     return `data:image/jpeg;base64,${buf.toString('base64')}`
   })
