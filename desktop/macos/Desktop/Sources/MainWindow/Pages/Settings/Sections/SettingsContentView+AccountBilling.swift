@@ -662,6 +662,8 @@ extension SettingsContentView {
   }
 
   func chatUsageQuotaResetText(_ q: APIClient.ChatUsageQuota) -> String? {
+    // The pause text names its own return, and the day count here can contradict it.
+    if !q.allowed, q.topPlanPause() != nil { return nil }
     guard let resetAt = q.resetAt else { return nil }
     let resetDate = Date(timeIntervalSince1970: TimeInterval(resetAt))
     let now = Date()
