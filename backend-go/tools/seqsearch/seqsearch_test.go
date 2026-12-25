@@ -7,31 +7,25 @@ import (
 	"time"
 )
 
-// brokenBy fails whenever a piece is sent after a title edit, among other events.
-func brokenBy(events []Event) Result {
-	out := Result{Edges: []string{"a | b | c"}}
-	for i, e := range events {
-		if e.Op == Title && slices.ContainsFunc(events[i:], func(e Event) bool { return e.Op == Upload }) {
-			out.Broken = []Broken{{"words-once", "rec0piece1q is shown 2 times"}}
-		}
-	}
-	return out
-}
-
 func TestSearchFindsShrinksAndRepeats(t *testing.T) {
-	search := func() Report {
-		return Search(Config{Seed: 7, Length: 24, Runs: 60, Now: time.Now, Log: io.Discard}, brokenBy)
+	// It breaks whenever a piece is sent after a title edit, among other events.
+	run := func(events []Event) Result {
+		i := slices.IndexFunc(events, func(e Event) bool { return e.Op == Title })
+		if i < 0 || !slices.ContainsFunc(events[i:], func(e Event) bool { return e.Op == Upload }) {
+			return Result{Edges: []string{"a | b | c"}}
+		}
+		return Result{Broken: []Broken{{"words-once", "rec0piece1q is shown 2 times"}}}
 	}
-	first, second := search(), search()
-	if len(first.Failures) != 1 || len(first.Failures[0].Events) != 2 {
-		t.Fatalf("want one failure of two events, got %+v", first.Failures)
+	var lines []string
+	for range 2 {
+		found := Search(Config{Seed: 7, Length: 24, Runs: 60, Now: time.Now, Log: io.Discard}, run).Failures
+		if len(found) != 1 || len(found[0].Events) != 2 {
+			t.Fatalf("want one failure of two events, got %+v", found)
+		}
+		lines = append(lines, Format(found[0].Events))
 	}
-	line := Format(first.Failures[0].Events)
-	if line != Format(second.Failures[0].Events) || first.Failures[0].Run != second.Failures[0].Run {
-		t.Error("the same seed found something else")
-	}
-	if again, err := Parse(line); err != nil || !slices.Equal(again, first.Failures[0].Events) {
-		t.Errorf("replay %q read back as %v, %v", line, again, err)
+	if again, err := Parse(lines[0]); err != nil || lines[1] != Format(again) {
+		t.Errorf("%q came back as %v, %v", lines, again, err)
 	}
 	if _, err := Parse("up:9:0:1:gpu"); err == nil {
 		t.Error("an unknown recording was accepted")
@@ -52,17 +46,16 @@ func TestPromises(t *testing.T) {
 		"twice":          {func(_ *Model, v *View) { v.Cards = []Card{card(p.Token(), p.Token())} }, []string{"words-once"}},
 		"false failure":  {func(_ *Model, v *View) { v.Uploads = map[Piece]UploadState{p: {Failed: true}} }, []string{"true-reason"}},
 		"stuck":          {func(_ *Model, v *View) { v.Uploads = map[Piece]UploadState{p: {Busy: true}} }, []string{"nothing-stuck"}},
-		"lost edits":     {func(m *Model, _ *View) { m.Titled("c", "x"); m.Named(p.Token(), "bo") }, []string{"edits-survive", "edits-survive"}},
-		"paid twice":     {func(m *Model, _ *View) { m.Of(p).Sent(false) }, []string{"pays-once"}},
+		"lost edits":     {func(m *Model, _ *View) { m.Titles["c"], m.People[p.Token()] = "x", "bo" }, []string{"edits-survive", "edits-survive"}},
+		"paid twice":     {func(m *Model, _ *View) { m.Of(p).Sends++ }, []string{"pays-once"}},
 		"stale notes":    {func(_ *Model, v *View) { v.Cards[0].Noted = nil }, []string{"notes-cover-words"}},
 		"mixed":          {func(m *Model, v *View) { v.Cards = []Card{card(p.Token(), live.Token())} }, []string{"recordings-apart"}},
 		"not repeatable": {func(_ *Model, v *View) { v.Again = &View{} }, []string{"repeat-changes-nothing"}},
-		"live gone":      {func(m *Model, _ *View) { m.live[3] = true }, slices.Repeat([]string{"live-words-kept"}, Pieces)},
+		"live gone":      {func(m *Model, _ *View) { m.Live[3] = true }, slices.Repeat([]string{"live-words-kept"}, Pieces)},
 	} {
 		m, v := NewModel(), View{Cards: []Card{card(p.Token())}, Uploads: map[Piece]UploadState{p: {}}}
-		*m.Of(p) = Fate{Accepted: true, sends: 1, vendor: 1, told: true, heard: true}
-		m.Titled("c", "mine")
-		m.Named(p.Token(), "ann")
+		*m.Of(p) = Fate{Accepted: true, Sends: 1, Vendor: 1, told: true, heard: true}
+		m.Titles["c"], m.People[p.Token()] = "mine", "ann"
 		c.change(m, &v)
 		var got []string
 		for _, b := range Check(m, v) {

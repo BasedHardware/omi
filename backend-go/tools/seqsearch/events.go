@@ -9,7 +9,6 @@ import (
 	"math/rand/v2"
 	"slices"
 	"strings"
-	"time"
 )
 
 // Lane is how a recording's audio reaches the service.
@@ -76,6 +75,12 @@ func (p Piece) Token() string { return fmt.Sprintf("rec%dpiece%dq", p.Rec, p.N) 
 // LiveToken is the unique provisional word the live transcriber wrote for a piece.
 func (p Piece) LiveToken() string { return fmt.Sprintf("live%dpiece%dq", p.Rec, p.N) }
 
+// Say puts a token into a sentence. The live and the final transcriber hear nearly the same
+// words, and the card builder recognizes a repeated line by that.
+func Say(token string) string {
+	return "we agreed to meet at the harbor before the second ferry leaves with " + token
+}
+
 // Op names an event.
 type Op string
 
@@ -136,6 +141,14 @@ var ops = []opSpec{
 	{Lose, 5, commits, false, 5},
 }
 
+// deck holds every event as often as it weighs.
+var deck = func() (out []opSpec) {
+	for _, s := range ops {
+		out = append(out, slices.Repeat([]opSpec{s}, s.weight)...)
+	}
+	return out
+}()
+
 // PassNames are the worker's periodic passes. The driver maps each to the real function.
 var PassNames = []string{"publish", "publish", "publish", "summary", "summary", "promote", "expire", "reopen"}
 
@@ -179,10 +192,6 @@ func (e Event) valid() bool {
 	if i < 0 || e.N < 0 || !slices.Contains(All, Piece{e.Rec, e.Piece}) {
 		return false
 	}
-	if e.Op == Tick || e.Op == Idle {
-		_, err := time.ParseDuration(e.Arg)
-		return err == nil
-	}
 	return len(ops[i].args) == 0 || slices.Contains(ops[i].args, e.Arg)
 }
 
@@ -190,17 +199,7 @@ func (e Event) valid() bool {
 type generator struct{ rng *rand.Rand }
 
 func (g generator) event(recs []int) Event {
-	total := 0
-	for _, s := range ops {
-		total += s.weight
-	}
-	var s opSpec
-	pick := g.rng.IntN(total)
-	for _, s = range ops {
-		if pick -= s.weight; pick < 0 {
-			break
-		}
-	}
+	s := deck[g.rng.IntN(len(deck))]
 	e := Event{Op: s.op}
 	if s.ranged {
 		e.Rec = recs[g.rng.IntN(len(recs))]

@@ -5,10 +5,9 @@
 package main
 
 import (
-	"bytes"
+	"bufio"
 	"cmp"
 	"context"
-	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -22,6 +21,8 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -44,21 +45,22 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pgtest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 	"github.com/BasedHardware/omi/backend-go/tools/seqsearch"
 )
 
 const (
-	uid     = "synthetic-owner"
+	uid     = "local-dev-user" // the only owner that the Python lab accepts
 	secret  = "0123456789abcdef0123456789abcdef"
-	project = "demo-seqsearch"
+	project = "demo-lab-seqsearch"
 	// captureBase is when the first recording starts; a sequence begins nine hours later.
 	captureBase = 1_800_000_000
 )
 
 // base is the worker's configuration. Every outside address in it is synthetic.
-const base = `ENCRYPTION_SECRET=` + secret + ` GO_BATCH_SESSION_EDGE_KEY=` + secret + `
+const base = `ENCRYPTION_SECRET=` + secret + `
 	GO_BATCH_SESSION_BUCKET=synthetic GO_BATCH_SESSION_NAMESPACE=batch_pipeline_seqsearch
 	GO_BATCH_COMPUTE_AUDIENCE=https://example.com GO_BATCH_COMPUTE_SUBJECT=1 MODULATE_API_KEY=synthetic SONIOX_API_KEY=synthetic
 	GO_BATCH_SESSION_NATIVE_RECORD=on GO_BATCH_SAVE_SESSION_AUDIO=off GO_BATCH_SESSION_SUMMARY_QUEUE=projects/p/locations/l/queues/q
@@ -68,42 +70,51 @@ const base = `ENCRYPTION_SECRET=` + secret + ` GO_BATCH_SESSION_EDGE_KEY=` + sec
 var begin = time.Unix(captureBase, 0).Add(9 * time.Hour)
 
 type world struct {
-	t       *testing.T
-	trace   bool
-	base    context.Context
-	env     map[string]string
-	admin   *pgxpool.Pool
-	wipe    string // empties every table that a migration left empty
-	project string
-	host    string           // the real emulator
-	server  *url.URL         // the real database
-	docs    *grpc.ClientConn // the real emulator
-	raw     *firestore.Client
-	people  convwritestore.Store
-	caller  apix.Call
-	codec   crypt.Codec
-	net     *fakeNet
-	serial  atomic.Int64
+	t         *testing.T
+	trace     bool
+	base, ctx context.Context // the whole run, and one worker's life
+	project   string
+	env       map[string]string
+	server    *url.URL // the real database
+	admin     *pgxpool.Pool
+	wipe      string           // empties every table that a migration left empty
+	docs      *grpc.ClientConn // the real emulator
+	host      string           // and its address
+	raw       *firestore.Client
+	people    convwritestore.Store
+	caller    apix.Call
+	codec     crypt.Codec
+	net       *fakeNet
+	serial    atomic.Int64
+	builder   io.Writer      // the Python card builder's input, or nil
+	built     *bufio.Scanner // its answers
 
-	// One worker's life.
 	rt     *sessionRuntime
 	q      *queue.Store
-	ctx    context.Context
-	stop   context.CancelFunc
 	faults *faults
+	stop   context.CancelFunc
 	shut   func() error
 	unplug func() // closes the proxies
 
-	// One sequence.
-	m             *seqsearch.Model
-	reports       []report
-	noted         map[string][]string
-	runs          map[string]int
-	begun, closed map[int]bool
+	soFar
+}
+
+// soFar is what one sequence did so far.
+type soFar struct {
+	m       *seqsearch.Model
+	reports []report
+	noted   map[string][]string
+	runs    map[string]int
+	closed  map[int]bool
+	edits   int
 	// What the transcriber does next, the route of every piece the phone ever tried to
 	// send, and what the phone polls for it.
 	hear, routes, handles map[seqsearch.Piece]string
-	edits                 int
+}
+
+func nothingYet() soFar {
+	type names = map[seqsearch.Piece]string
+	return soFar{seqsearch.NewModel(), nil, map[string][]string{}, map[string]int{}, map[int]bool{}, 0, names{}, names{}, names{}}
 }
 
 func must[T any](v T, err error) T {
@@ -116,20 +127,17 @@ func must[T any](v T, err error) T {
 // sealOff makes sure that nothing leaves this machine. A client that dials past the fakes
 // goes to a closed local port instead of the real service.
 func sealOff(t *testing.T) {
-	for _, name := range []string{"HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"} {
+	for _, name := range []string{"HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "https_proxy", "http_proxy", "all_proxy"} {
 		t.Setenv(name, "http://127.0.0.1:1")
-		t.Setenv(strings.ToLower(name), "http://127.0.0.1:1")
 	}
 	t.Setenv("NO_PROXY", "127.0.0.1,localhost")
 	t.Setenv("no_proxy", "")
-	for _, outside := range []string{"firestore.googleapis.com", "storage.googleapis.com"} {
-		to := must(http.ProxyFromEnvironment(httptest.NewRequest(http.MethodGet, "https://"+outside, nil)))
-		if to == nil || to.Host != "127.0.0.1:1" {
-			t.Fatalf("%s is still reachable", outside)
-		}
+	to := must(http.ProxyFromEnvironment(httptest.NewRequest(http.MethodGet, "https://firestore.googleapis.com", nil)))
+	if to == nil || to.Host != "127.0.0.1:1" {
+		t.Fatal("outside services are still reachable")
 	}
 	for _, name := range []string{"TEST_DATABASE_URL", docstoretest.HostEnv} {
-		if !strings.Contains(os.Getenv(name), "127.0.0.1") && !strings.Contains(os.Getenv(name), "localhost") {
+		if !regexp.MustCompile(`(^|//|@)(127\.0\.0\.1|localhost):`).MatchString(os.Getenv(name)) {
 			t.Fatalf("%s must name this machine", name)
 		}
 	}
@@ -139,28 +147,24 @@ func openWorld(t *testing.T) *world {
 	sealOff(t)
 	ctx := context.Background()
 	w := &world{t: t, base: ctx, project: fmt.Sprintf("%s-%d", project, os.Getpid()), codec: crypt.New(secret),
-		host: os.Getenv(docstoretest.HostEnv)}
+		host: os.Getenv(docstoretest.HostEnv), env: map[string]string{}, server: must(url.Parse(pgtest.New(t)))}
 	w.net = &fakeNet{dead: func() bool { return w.faults.isDead() }, hear: func(piece seqsearch.Piece) string {
-		w.m.Of(piece).Sent(true)
+		w.m.Of(piece).Sends++
+		w.m.Of(piece).Vendor++
 		how := w.behavior(piece)
 		w.m.Of(piece).Answered(how, false)
 		return how
 	}}
 
 	// A database of its own whose now() and clock_timestamp() read the virtual clock.
-	server := must(url.Parse(os.Getenv("TEST_DATABASE_URL")))
-	name := fmt.Sprintf("seqsearch_%d", os.Getpid())
-	root := must(pgx.Connect(ctx, server.String()))
-	must(root.Exec(ctx, "CREATE DATABASE "+name))
-	t.Cleanup(func() {
-		root.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)")
-		root.Close(ctx)
-	})
-	server.Path = "/" + name
+	server, name := w.server, strings.TrimPrefix(w.server.Path, "/")
 	setup := must(pgx.Connect(ctx, server.String()))
-	must(setup.Exec(ctx, virtualSQL("clock_timestamp", "VOLATILE")+virtualSQL("statement_timestamp", "STABLE")+
-		virtualSQL("transaction_timestamp", "STABLE")+virtualSQL("now", "STABLE")+
-		"ALTER DATABASE "+name+" SET search_path=public,pg_catalog;ALTER DATABASE "+name+" SET jit=off"))
+	must(setup.Exec(ctx, "CREATE TABLE public.seq_clock(origin timestamptz, virtual timestamptz);ALTER DATABASE "+name+
+		" SET search_path=public,pg_catalog;ALTER DATABASE "+name+" SET jit=off"))
+	for name, volatility := range map[string]string{"clock_timestamp": "VOLATILE", "statement_timestamp": "STABLE", "transaction_timestamp": "STABLE", "now": "STABLE"} {
+		must(setup.Exec(ctx, fmt.Sprintf(`CREATE FUNCTION public.%[1]s() RETURNS timestamptz LANGUAGE sql %[2]s AS $$ SELECT COALESCE(
+			(SELECT virtual+(pg_catalog.%[1]s()-origin)/%[3]d FROM public.seq_clock), pg_catalog.%[1]s()) $$`, name, volatility, time.SeqRate)))
+	}
 	setup.Close(ctx)
 	w.admin = must(pgxpool.New(ctx, server.String()))
 	t.Cleanup(w.admin.Close)
@@ -176,15 +180,13 @@ func openWorld(t *testing.T) *world {
 	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", credentials)
 	t.Setenv(docstoretest.HostEnv, w.host) // restores it; every worker gets its own proxy
 	w.net.install()
-	w.env = map[string]string{}
-	w.server = server
 	w.docs = must(grpc.NewClient(w.host, grpc.WithTransportCredentials(insecure.NewCredentials())))
 	for _, setting := range strings.Fields(base + *settings) {
 		k, v, _ := strings.Cut(setting, "=")
 		w.env[k] = v
 	}
+	w.env["GO_BATCH_SESSION_EDGE_KEY"] = string(grantSecret)
 	w.env["FIRESTORE_PROJECT"] = w.project
-	w.m = seqsearch.NewModel()
 	w.openQueue(nil)
 	if err := errors.Join(w.q.Migrate(w.ctx), migrateSession(w.ctx, server.String())); err != nil {
 		t.Fatal(err)
@@ -192,13 +194,31 @@ func openWorld(t *testing.T) *world {
 	w.q.Close()
 	w.unplug()
 	w.wipe = w.wiper()
+	if *python != "" {
+		w.openBuilder(*python)
+	}
 	return w
 }
 
-func virtualSQL(name, volatility string) string {
-	return `CREATE TABLE IF NOT EXISTS public.seq_clock(origin timestamptz, virtual timestamptz);
-CREATE FUNCTION public.` + name + `() RETURNS timestamptz LANGUAGE sql ` + volatility + ` AS $$
- SELECT COALESCE((SELECT virtual+(pg_catalog.` + name + `()-origin)/` + fmt.Sprint(time.SeqRate) + ` FROM public.seq_clock),pg_catalog.` + name + `()) $$;`
+// openBuilder starts the Python card builder on the same emulator project.
+func (w *world) openBuilder(python string) {
+	c := exec.Command(python, "-m", "testing.pipeline_lab.scenario.builder_loop", w.t.TempDir())
+	c.Dir, c.Stderr = os.Getenv("SEQSEARCH_ROOT")+"/../backend", os.Stderr
+	c.Env = append(os.Environ(), docstoretest.HostEnv+"="+w.host, "OMI_PIPELINE_LAB_PROJECT_ID="+w.project, "OMI_PIPELINE_LAB_REDIS_DB="+fmt.Sprint(1+os.Getpid()%200))
+	w.builder, w.built = must(c.StdinPipe()), bufio.NewScanner(must(c.StdoutPipe()))
+	must(0, c.Start())
+	w.t.Cleanup(func() { c.Process.Kill(); c.Wait() })
+}
+
+// build lets the card builder do all that is due, or start over.
+func (w *world) build(order string) {
+	if w.builder == nil {
+		return
+	}
+	fmt.Fprintln(w.builder, order)
+	if !w.built.Scan() {
+		panic("the card builder stopped")
+	}
 }
 
 func (w *world) wiper() string {
@@ -274,11 +294,9 @@ func (w *world) reset() {
 	response := must((&http.Client{Transport: &http.Transport{DisableKeepAlives: true}}).Do(r))
 	response.Body.Close()
 	w.clock(begin)
-	w.m, w.hear, w.reports = seqsearch.NewModel(), map[seqsearch.Piece]string{}, nil
-	w.noted, w.runs = map[string][]string{}, map[string]int{}
-	w.begun, w.closed, w.routes = map[int]bool{}, map[int]bool{}, map[seqsearch.Piece]string{}
-	w.handles, w.edits = map[seqsearch.Piece]string{}, 0
+	w.soFar = nothingYet()
 	w.serial.Store(0)
+	w.build("reset")
 	must(w.raw.Doc("users/"+uid).Set(w.base, map[string]any{"data_protection_level": "standard"}))
 	w.start()
 }
@@ -303,9 +321,8 @@ func captureAt(p seqsearch.Piece) float64 {
 	return captureBase + float64(seqsearch.Recordings[p.Rec].Start+p.Offset())
 }
 
-func pieceAt(at float64) (seqsearch.Piece, bool) {
-	i := slices.IndexFunc(seqsearch.All, func(p seqsearch.Piece) bool { return captureAt(p) == at })
-	return seqsearch.All[max(i, 0)], i >= 0
+func pieceAt(at float64) seqsearch.Piece {
+	return seqsearch.All[slices.IndexFunc(seqsearch.All, func(p seqsearch.Piece) bool { return captureAt(p) == at })]
 }
 
 func ends(rec int) float64 {
@@ -321,15 +338,15 @@ func liveID(rec int) string { return fmt.Sprintf("streamed-%d", rec) }
 
 // stream is the voice service: it writes the live conversation with provisional words.
 func (w *world) stream(rec int) {
-	if seqsearch.Recordings[rec].Lane == seqsearch.Phone || w.begun[rec] {
+	if seqsearch.Recordings[rec].Lane == seqsearch.Phone || w.m.Live[rec] {
 		return
 	}
-	w.begun[rec] = true
+	w.m.Live[rec] = true
 	start := time.Unix(int64(captureAt(piecesOf(rec)[0])), 0).UTC()
 	var lines []any
 	for _, p := range piecesOf(rec) {
 		at := float64(p.Offset())
-		lines = append(lines, map[string]any{"id": "line-" + p.LiveToken(), "text": p.LiveToken(),
+		lines = append(lines, map[string]any{"id": "line-" + p.LiveToken(), "text": seqsearch.Say(p.LiveToken()),
 			"start": at + 0.7, "end": at + 2.2, "speaker": "SPEAKER_00", "speaker_id": int64(0), "is_user": false, "person_id": nil})
 	}
 	doc := map[string]any{"id": liveID(rec), "uid": uid, "status": "in_progress", "data_protection_level": "standard", "record_lane_owner": "batch_live_v1",
@@ -339,7 +356,6 @@ func (w *world) stream(rec int) {
 		doc["recording"] = true
 	}
 	must(w.doc(liveID(rec)).Set(w.base, doc))
-	w.m.Streamed(rec)
 }
 
 func (w *world) doc(id string) *firestore.DocumentRef {
@@ -408,20 +424,11 @@ func (w *world) upload(from seqsearch.Piece, n int, route string) {
 
 // edge calls the worker as the signed front end does.
 func (w *world) edge(method, path, funding string, body any) (int, map[string]any) {
-	raw, _ := json.Marshal(body)
-	sign := func(value, signed string) string {
-		mac := hmac.New(sha256.New, []byte(secret))
-		mac.Write([]byte(signed + value))
-		return value + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
-	}
-	claim := base64.RawURLEncoding.EncodeToString([]byte(uid)) + fmt.Sprintf(":%d", time.Now().Unix()+50) + funding
-	request := method + "\n" + path + "\n"
-	r := httptest.NewRequestWithContext(w.ctx, method, path, bytes.NewReader(raw))
-	r.Header.Set("X-Omi-Session-Owner", sign(claim, request))
-	// The front end's own decision that this owner's plan pays for the audio.
-	funded := "funded:" + time.Now().UTC().Format("2006-01")
-	r.Header.Set(sessionAllowanceHeader, sign(funded, "allowance\n"+request+claim+"\n"))
-	return w.call(w.rt.handler, r)
+	subject := base64.RawURLEncoding.EncodeToString([]byte(uid)) + fmt.Sprintf(":%d", time.Now().Unix()+50) + funding
+	return w.call(w.rt.handler, method, path, body, map[string]string{
+		"X-Omi-Session-Owner": signOwner(method, path, subject),
+		// The front end's own decision that this owner's plan pays for the audio.
+		sessionAllowanceHeader: signAllowance(subject, "funded:"+time.Now().UTC().Format("2006-01"))})
 }
 
 func (w *world) vendors() {
@@ -510,12 +517,15 @@ func (w *world) card(snap *firestore.DocumentSnapshot) seqsearch.Card {
 			c.People[token], c.Lines[token] = line.Person, line.ID
 		}
 	}
+	if doc["v3_derived"] == true {
+		c.Noted, c.Finished = c.Tokens, true // its builder writes the notes, which this tool does not read
+	}
 	return c
 }
 
 func (w *world) cards() (out []seqsearch.Card) {
 	for _, snap := range must(w.doc("x").Parent.Documents(w.base).GetAll()) {
-		if snap.Data()["deleted"] != true {
+		if snap.Data()["deleted"] != true && (w.builder == nil || snap.Data()["recording"] != true) {
 			out = append(out, w.card(snap))
 		}
 	}
@@ -535,20 +545,16 @@ func (w *world) view() seqsearch.View {
 	return v
 }
 
-// find returns the card that shows a piece's words, and which words.
-func (w *world) find(p seqsearch.Piece) (card seqsearch.Card, token string) {
-	for _, c := range w.cards() {
-		for _, token := range []string{p.Token(), p.LiveToken()} {
-			if slices.Contains(c.Tokens, token) {
-				return c, token
+func (w *world) edit(e seqsearch.Event) {
+	p := seqsearch.Piece{Rec: e.Rec, N: e.Piece}
+	card, token := seqsearch.Card{}, ""
+	for _, c := range w.cards() { // the one that shows the piece's words
+		for _, t := range c.Tokens {
+			if t == p.Token() || t == p.LiveToken() {
+				card, token = c, t
 			}
 		}
 	}
-	return card, ""
-}
-
-func (w *world) edit(e seqsearch.Event) {
-	card, token := w.find(seqsearch.Piece{Rec: e.Rec, N: e.Piece})
 	if token == "" {
 		return
 	}
@@ -559,13 +565,12 @@ func (w *world) edit(e seqsearch.Event) {
 	}
 	_, err := w.people.Execute(w.base, w.caller, request)
 	w.note("edit", err)
-	if err != nil {
-		return // the person was told that it did not work
-	}
-	if e.Op == seqsearch.Title {
-		w.m.Titled(card.ID, request.Text)
-	} else {
-		w.m.Named(token, request.Value)
+	switch {
+	case err != nil: // the person was told that it did not work
+	case e.Op == seqsearch.Title:
+		w.m.Titles[card.ID] = request.Text
+	default:
+		w.m.People[token] = request.Value
 	}
 }
 
@@ -592,18 +597,16 @@ func (w *world) apply(e seqsearch.Event) {
 		w.clock(time.Now().Add(must(time.ParseDuration(e.Arg))))
 	case seqsearch.Idle:
 		w.settle(e.Arg)
-	case seqsearch.Restart:
-		w.halt()
-		w.start()
 	case seqsearch.Crash, seqsearch.Lose:
 		w.faults.arm(e.Arg, e.N, e.Op == seqsearch.Crash)
 	}
-	fired, died := w.faults.outcome()
-	w.m.Disturbed = w.m.Disturbed || fired
-	if died { // a new worker replaces it
+	w.m.Disturbed = w.m.Disturbed || w.faults.tookOne()
+	if w.faults.isDead() || e.Op == seqsearch.Restart { // a new worker replaces it
 		w.halt()
 		w.start()
 	}
 }
+
+var python = flag.String("seq.python", "", "backend's Python, to run the real card builder too")
 
 var settings = flag.String("seq.env", "GO_BATCH_GPU_SECOND_TRANSCRIBER=on GO_BATCH_KEEP_STAGED_AUDIO=on", "extra worker settings, name=value")

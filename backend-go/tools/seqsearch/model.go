@@ -11,9 +11,9 @@ import (
 // the transcribers and the notes model were asked and answered, what the person typed.
 type Model struct {
 	pieces map[Piece]*Fate
-	titles map[string]string // conversation -> title
-	people map[string]string // token -> person
-	live   map[int]bool      // recordings with provisional words
+	Titles map[string]string // conversation -> the person's title
+	People map[string]string // token -> who the person said spoke it
+	Live   map[int]bool      // recordings with provisional words
 	// Disturbed: some worker died or lost a write, which excuses a repeated send.
 	Disturbed bool
 }
@@ -21,7 +21,7 @@ type Model struct {
 // Fate is what happened to one piece.
 type Fate struct {
 	Accepted      bool // the sender was told that it is safe
-	sends, vendor int  // transcribers that took it for money; vendor counts the outside ones
+	Sends, Vendor int  // transcribers that took it for money; Vendor counts the outside ones
 	excuses       int  // answers that allow one more send
 	told          bool // a transcriber said the words
 	heard         bool // and the service confirmed that it has them
@@ -30,7 +30,7 @@ type Fate struct {
 
 // NewModel is a world where nothing happened yet.
 func NewModel() *Model {
-	return &Model{pieces: map[Piece]*Fate{}, titles: map[string]string{}, people: map[string]string{}, live: map[int]bool{}}
+	return &Model{pieces: map[Piece]*Fate{}, Titles: map[string]string{}, People: map[string]string{}, Live: map[int]bool{}}
 }
 
 // Of returns a piece's fate so far.
@@ -39,23 +39,6 @@ func (m *Model) Of(p Piece) *Fate {
 		m.pieces[p] = &Fate{}
 	}
 	return m.pieces[p]
-}
-
-// Streamed records that a live recording wrote its provisional words.
-func (m *Model) Streamed(rec int) { m.live[rec] = true }
-
-// Titled records the person's title.
-func (m *Model) Titled(conversation, title string) { m.titles[conversation] = title }
-
-// Named records who the person said spoke a word.
-func (m *Model) Named(token, person string) { m.people[token] = person }
-
-// Sent records that a transcriber took the piece for money.
-func (f *Fate) Sent(vendor bool) {
-	f.sends++
-	if vendor {
-		f.vendor++
-	}
 }
 
 // Answered records what the transcriber did with a piece it took. Confirmed means that the
@@ -82,6 +65,7 @@ type Card struct {
 	Lines     map[string]string // token -> line, which an edit names
 	Noted     []string          // tokens the last notes were made from
 	NoteRuns  int               // how often notes were made
+	Finished  bool              // built once and closed: late words join it, and its lines stay
 }
 
 var tokens = regexp.MustCompile(`(rec|live)\d+piece\d+q`)
@@ -149,11 +133,11 @@ func Check(m *Model, v View) []Broken {
 }
 
 // shown counts where a person can read a piece. Once they have named a speaker of a
-// recording, its provisional lines may stay as they are instead of the final words.
+// recording, or its card is finished, provisional lines may stay instead of the final words.
 func (m *Model) shown(v View, p Piece) int {
 	count := v.count(p.Token())
-	annotated := count > 0
-	for token := range m.people {
+	annotated := count > 0 || slices.ContainsFunc(v.Cards, func(c Card) bool { return c.Finished })
+	for token := range m.People {
 		annotated = annotated || recordingOf(token) == p.Rec
 	}
 	if annotated {
@@ -213,14 +197,14 @@ func nothingStuck(_ *Model, v View) (out []string) {
 }
 
 func editsSurvive(m *Model, v View) (out []string) {
-	for id, title := range m.titles {
+	for id, title := range m.Titles {
 		if i := slices.IndexFunc(v.Cards, func(c Card) bool { return c.ID == id }); i < 0 {
 			out = append(out, "a renamed card is gone")
 		} else if v.Cards[i].Title != title {
 			out = append(out, fmt.Sprintf("a title %q became %q", title, v.Cards[i].Title))
 		}
 	}
-	for token, person := range m.people {
+	for token, person := range m.People {
 		for _, c := range v.Cards {
 			if slices.Contains(c.Tokens, token) && c.People[token] != person {
 				out = append(out, fmt.Sprintf("the speaker of %s became %q", token, c.People[token]))
@@ -235,11 +219,11 @@ func editsSurvive(m *Model, v View) (out []string) {
 func paysOnce(m *Model, _ View) (out []string) {
 	for _, p := range All {
 		f := m.Of(p)
-		if f.sends > 1+f.excuses && !m.Disturbed {
-			out = append(out, fmt.Sprintf("%s was sent %d times after %d failures", p.Token(), f.sends, f.excuses))
+		if f.Sends > 1+f.excuses && !m.Disturbed {
+			out = append(out, fmt.Sprintf("%s was sent %d times after %d failures", p.Token(), f.Sends, f.excuses))
 		}
-		if f.vendor > 2 {
-			out = append(out, fmt.Sprintf("%s was sold to vendors %d times", p.Token(), f.vendor))
+		if f.Vendor > 2 {
+			out = append(out, fmt.Sprintf("%s was sold to vendors %d times", p.Token(), f.Vendor))
 		}
 	}
 	return out
@@ -264,13 +248,11 @@ func recordingOf(token string) (rec int) {
 
 func recordingsApart(_ *Model, v View) (out []string) {
 	for _, c := range v.Cards {
-		var recs []int
 		for _, token := range c.Tokens {
-			recs = append(recs, recordingOf(token))
-		}
-		slices.Sort(recs)
-		if recs = slices.Compact(recs); len(recs) > 1 {
-			out = append(out, fmt.Sprintf("one card holds recordings %v", recs))
+			if a, b := recordingOf(c.Tokens[0]), recordingOf(token); a != b {
+				out = append(out, fmt.Sprintf("one card holds recordings %d and %d", a, b))
+				break
+			}
 		}
 	}
 	return out
@@ -279,7 +261,7 @@ func recordingsApart(_ *Model, v View) (out []string) {
 // A streamed stretch that no transcriber was asked about keeps its provisional words.
 func liveWordsKept(m *Model, v View) (out []string) {
 	for _, p := range All {
-		if f := m.Of(p); m.live[p.Rec] && !f.Accepted && f.sends == 0 && v.count(p.LiveToken()) != 1 {
+		if f := m.Of(p); m.Live[p.Rec] && !f.Accepted && f.Sends == 0 && v.count(p.LiveToken()) != 1 {
 			out = append(out, fmt.Sprintf("%s is shown %d times", p.LiveToken(), v.count(p.LiveToken())))
 		}
 	}

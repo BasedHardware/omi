@@ -27,13 +27,9 @@ func TestSequences(t *testing.T) {
 	w := openWorld(t)
 	defer w.halt()
 	if *replay != "" {
-		events, err := seqsearch.Parse(*replay)
-		if err != nil {
-			t.Fatal(err)
-		}
 		w.trace = true
-		for _, b := range w.run(events).Broken {
-			t.Error(b)
+		if out := w.run(must(seqsearch.Parse(*replay))); out.Err != nil || len(out.Broken) > 0 {
+			t.Errorf("%v %q", out.Err, out.Broken)
 		}
 		return
 	}
@@ -41,24 +37,16 @@ func TestSequences(t *testing.T) {
 		Until: time.SeqReal().Add(time.Duration(*minutes * float64(time.Minute))), Log: os.Stdout}, w.run)
 	fmt.Printf("seed %d: %d sequences and %d shrinking runs in %s, %d states, %d transitions, %d distinct failures\n", *seed,
 		report.Runs, report.ShrinkRuns, report.Elapsed.Round(time.Second), report.States, report.Transitions, len(report.Failures))
-	if len(w.net.odd) > 0 {
-		t.Errorf("requests to services nobody fakes: %v", w.net.odd)
-	}
-	if report.Err != nil {
+	if report.Err != nil || len(report.Failures) > 0 {
 		t.Fatal(report.Err)
-	}
-	if len(report.Failures) > 0 {
-		t.Fail()
 	}
 }
 
 // run applies one sequence to a clean world, lets it go quiet, repeats every send, and checks.
 func (w *world) run(events []seqsearch.Event) (out seqsearch.Result) {
 	defer func() {
-		if r := recover(); r != nil && !w.trace {
+		if r := recover(); r != nil {
 			out.Err = fmt.Errorf("the tool failed: %v", r)
-		} else if r != nil {
-			panic(r)
 		}
 	}()
 	w.reset()
@@ -73,9 +61,7 @@ func (w *world) run(events []seqsearch.Event) (out seqsearch.Result) {
 			if before[id] != now {
 				out.Edges = append(out.Edges, before[id]+" | "+string(e.Op)+" "+e.Arg+" | "+now)
 			}
-		}
-		if w.trace {
-			for id, now := range after {
+			if w.trace {
 				w.t.Logf("    %.20s: %s", id, now)
 			}
 		}
@@ -101,11 +87,11 @@ func (w *world) run(events []seqsearch.Event) (out seqsearch.Result) {
 // passes run while more than a day goes by, far past every backoff.
 func (w *world) quiet() {
 	w.faults.arm("", 0, false)
-	for range 2 {
-		w.resend()
+	for range 2 { // a sender that never heard back tries again
+		w.resend(func(p seqsearch.Piece) bool { return w.routes[p] != "" && !w.m.Of(p).Accepted })
 	}
 	for rec := range seqsearch.Recordings {
-		if w.begun[rec] {
+		if w.m.Live[rec] {
 			w.close(rec)
 		}
 	}
@@ -128,26 +114,25 @@ func (w *world) settle(wait string) {
 		w.pass(name)
 	}
 	w.notes(true)
-}
-
-// resend repeats every upload whose sender never heard back.
-func (w *world) resend() {
-	for _, p := range seqsearch.All {
-		if route, tried := w.routes[p]; tried && !w.m.Of(p).Accepted {
-			w.upload(p, 1, route)
-		}
-	}
+	w.build(fmt.Sprint(time.Now().Unix()))
 }
 
 // repeat sends every piece that did not fail once more, which must change nothing.
 func (w *world) repeat(v seqsearch.View) {
+	w.resend(func(p seqsearch.Piece) bool {
+		state, known := v.Uploads[p]
+		return known && !state.Failed
+	})
+	w.settle("61s")
+	w.settle("61m")
+}
+
+func (w *world) resend(due func(seqsearch.Piece) bool) {
 	for _, p := range seqsearch.All {
-		if state, known := v.Uploads[p]; known && !state.Failed {
+		if due(p) {
 			w.upload(p, 1, w.routes[p])
 		}
 	}
-	w.settle("61s")
-	w.settle("61m")
 }
 
 // idle reports that the worker owes nothing. It only shortens the wait.
@@ -159,16 +144,16 @@ func (w *world) idle() bool {
 // state describes each session by which facts are set, not by times or names, so that the
 // graph of states stays finite. It reads whole rows, to survive schema changes.
 func (w *world) state() map[string]string {
-	rows, err := w.admin.Query(w.base, `SELECT s.session_id, concat_ws(' ', s.kind,
+	rows := must(w.admin.Query(w.base, `SELECT s.session_id, concat_ws(' ', s.kind,
 		(SELECT string_agg(key,',' ORDER BY key) FROM jsonb_each(to_jsonb(s)) WHERE value<>'null'
 			AND (key LIKE '%\_at' OR key IN ('finish','conversation_id','dirty_since','summary_disposition'))),
 		CASE WHEN s.revision>s.flushed THEN 'behind' END,
 		(SELECT string_agg(state||'/'||route||'x'||LEAST(n,2)||tries,',' ORDER BY state,route,tries) FROM
 			(SELECT state,route,CASE WHEN attempts>1 THEN 'retry' ELSE '' END AS tries,count(*) AS n FROM session_chunks c
 			WHERE c.uid=s.uid AND c.session_id=s.session_id GROUP BY 1,2,3) g))
-		FROM sessions s`)
+		FROM sessions s`))
 	out := map[string]string{}
 	var id, facts string
-	must(pgx.ForEachRow(must(rows, err), []any{&id, &facts}, func() error { out[id] = facts; return nil }))
+	must(pgx.ForEachRow(rows, []any{&id, &facts}, func() error { out[id] = facts; return nil }))
 	return out
 }

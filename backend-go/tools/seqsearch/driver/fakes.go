@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
-	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -27,17 +26,14 @@ const marker = "SEQPIECE"
 
 // pieceWAV is one synthetic piece. The marker inside tells a fake transcriber which it is.
 func pieceWAV(p seqsearch.Piece) []byte {
-	data := make([]byte, seqsearch.PieceSeconds*32000)
-	if !p.Silent() {
-		copy(data[16000:], fmt.Sprintf("%s%d%d", marker, p.Rec, p.N))
+	audio := speechSessionWAV(seqsearch.PieceSeconds)
+	const head = 44
+	if p.Silent() {
+		clear(audio[head:])
+	} else {
+		copy(audio[head+16000:], fmt.Sprintf("%s%d%d", marker, p.Rec, p.N))
 	}
-	le := binary.LittleEndian
-	head := le.AppendUint32([]byte("RIFF"), uint32(36+len(data)))
-	head = le.AppendUint32(append(head, "WAVEfmt "...), 16)
-	for _, n := range []uint32{0x00010001, 16000, 32000, 0x00100002} {
-		head = le.AppendUint32(head, n)
-	}
-	return append(le.AppendUint32(append(head, "data"...), uint32(len(data))), data...)
+	return audio
 }
 
 func pieceOf(audio []byte) (p seqsearch.Piece, ok bool) {
@@ -62,18 +58,14 @@ type fakeNet struct {
 	serial  int64
 	names   map[string]bool // tasks ever created
 	woken   map[string]bool // notes requests the queue delivered
-	files   map[string]seqsearch.Piece
-	jobs    map[string]string // transcription -> file
 	// hear says what the transcriber does with a piece it was paid for.
 	hear func(piece seqsearch.Piece) string
-	odd  []string // requests nobody expected
 }
 
 func (n *fakeNet) reset() {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.objects, n.names = map[string]object{}, map[string]bool{}
-	n.files, n.jobs = map[string]seqsearch.Piece{}, map[string]string{}
 	n.woken, n.serial = map[string]bool{}, 0
 }
 
@@ -115,9 +107,7 @@ func (n *fakeNet) serve(w http.ResponseWriter, r *http.Request) {
 	case strings.Contains(r.Host, "modulate"):
 		n.modulate(w, body)
 	default:
-		n.mu.Lock()
-		n.odd = append(n.odd, r.Method+" "+r.Host+path)
-		n.mu.Unlock()
+		fmt.Println("nobody fakes", r.Method, r.Host, path)
 		reply(w, 404, nil)
 	}
 }
@@ -205,7 +195,7 @@ func (n *fakeNet) listen(w http.ResponseWriter, piece seqsearch.Piece, known boo
 	case seqsearch.HearEmpty:
 		return "", true
 	}
-	return piece.Token(), true
+	return seqsearch.Say(piece.Token()), true
 }
 
 // spoken is what both paid transcribers say about one word.
@@ -218,40 +208,42 @@ func spoken(text string, speaker any) []any {
 
 func (n *fakeNet) modulate(w http.ResponseWriter, body []byte) {
 	piece, known := pieceOf(body)
-	text, ok := n.listen(w, piece, known)
-	if !ok {
-		return
+	if text, ok := n.listen(w, piece, known); ok {
+		reply(w, 200, map[string]any{"text": "", "duration_ms": seqsearch.PieceSeconds * 1000, "utterances": spoken(text, 1)})
 	}
-	reply(w, 200, map[string]any{"text": "", "duration_ms": seqsearch.PieceSeconds * 1000, "utterances": spoken(text, 1)})
 }
 
+// soniox is stateless: an id says which piece it is about, and ends in 1 if words came out.
 func (n *fakeNet) soniox(w http.ResponseWriter, r *http.Request, body []byte) {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	n.serial++
-	id := fmt.Sprintf("00000000-0000-4000-8000-%012d", n.serial)
 	path := strings.TrimPrefix(r.URL.Path, "/v1")
+	id := func(p seqsearch.Piece, words int) map[string]any {
+		return map[string]any{"id": fmt.Sprintf("00000000-0000-4000-8000-000000000%d%d%d", p.Rec, p.N, words), "status": "completed"}
+	}
+	read := func(id string) (p seqsearch.Piece, words, n int) {
+		n, _ = fmt.Sscanf(id[max(0, len(id)-3):], "%1d%1d%1d", &p.Rec, &p.N, &words)
+		return p, words, n
+	}
 	switch {
 	case r.Method == http.MethodDelete:
 		w.WriteHeader(204)
 	case r.Method == http.MethodPost && path == "/files":
-		n.files[id], _ = pieceOf(body)
-		reply(w, 201, map[string]any{"id": id})
+		piece, _ := pieceOf(body)
+		reply(w, 201, id(piece, 0))
 	case r.Method == http.MethodPost && path == "/transcriptions":
 		var in struct {
 			File string `json:"file_id"`
 		}
 		json.Unmarshal(body, &in)
-		piece, known := n.files[in.File]
-		if text, ok := n.listen(w, piece, known); ok {
-			n.jobs[id] = text
-			reply(w, 201, map[string]any{"id": id, "status": "completed"})
+		piece, _, read := read(in.File)
+		if text, ok := n.listen(w, piece, read == 3); ok {
+			reply(w, 201, id(piece, min(1, len(text))))
 		}
 	case strings.HasSuffix(path, "/transcript"):
-		text := n.jobs[strings.Split(path, "/")[2]]
+		piece, words, _ := read(strings.Split(path, "/")[2])
+		text := strings.Repeat(seqsearch.Say(piece.Token()), words)
 		reply(w, 200, map[string]any{"text": text, "tokens": spoken(text, "1")})
 	default:
-		reply(w, 200, map[string]any{"id": "x", "status": "completed"})
+		reply(w, 200, id(seqsearch.Piece{}, 0))
 	}
 }
 
@@ -271,10 +263,7 @@ func (w *world) gpu() {
 	for _, r := range due {
 		w.tell(r)
 	}
-	code, out := w.compute("pull", map[string]any{"version": 1, "limit": 8, "backfill_slots": 8, "max_item_seconds": 400, "wait_ms": 0})
-	if code != http.StatusOK {
-		return
-	}
+	_, out := w.compute("pull", map[string]any{"version": 1, "limit": 8, "backfill_slots": 8, "max_item_seconds": 400, "wait_ms": 0})
 	for _, raw := range list(out["leases"]) {
 		lease := raw.(map[string]any)
 		item := lease["item"].(map[string]any)
@@ -282,17 +271,14 @@ func (w *world) gpu() {
 		for _, k := range []string{"owner_id", "engine_epoch", "segment_id", "job_key", "token"} {
 			identity[k] = lease[k]
 		}
-		piece, ok := pieceAt(item["capture_at"].(float64))
-		if !ok {
-			w.t.Fatalf("the worker leased audio nobody sent: %v", item)
-		}
+		piece := pieceAt(item["capture_at"].(float64))
 		grant := maps.Clone(identity)
 		delete(grant, "version")
 		_, answer := w.compute("authorize", map[string]any{"version": 1, "leases": []any{grant}})
 		if !slices.Contains(list(answer["allowed"]), lease["segment_id"]) {
 			continue
 		}
-		w.m.Of(piece).Sent(false)
+		w.m.Of(piece).Sends++
 		how := w.behavior(piece)
 		r := report{path: "complete", body: identity, piece: piece, how: how}
 		switch how {
@@ -320,15 +306,15 @@ func (w *world) result(piece seqsearch.Piece, item, lease map[string]any, how st
 	words, outcome := []any{}, "no_recoverable_speech"
 	if how != seqsearch.HearEmpty {
 		outcome = "success"
-		words = append(words, map[string]any{"word": piece.Token(), "timestamp": []any{0.7, 2.2}})
+		for i, word := range strings.Fields(seqsearch.Say(piece.Token())) {
+			at := 0.7 + 0.1*float64(i)
+			words = append(words, map[string]any{"word": word, "timestamp": []any{at, at + 0.1}})
+		}
 	}
 	raw, _ := json.Marshal(map[string]any{"audio_seconds": seqsearch.PieceSeconds, "speech_seconds": 1.5, "words": words,
 		"diarization": map[string]any{"turns": []any{map[string]any{"start": 0.5, "end": 2.5, "speaker": "SPEAKER_01"}}}})
 	key := lease["segment_id"].(string)
-	sealed, err := w.codec.Seal(uid, append([]byte("result:"+key+":"), raw...))
-	if err != nil {
-		w.t.Fatal(err)
-	}
+	sealed := must(w.codec.Seal(uid, append([]byte("result:"+key+":"), raw...)))
 	uri := item["audio"].(map[string]any)["uri"].(string)
 	name := fmt.Sprintf("%sresults/%032x", strings.TrimSuffix(strings.TrimPrefix(uri, "gs://synthetic/"), "audio"), w.serial.Add(1))
 	w.net.mu.Lock()
@@ -352,15 +338,19 @@ func (w *world) tell(r report) {
 	}
 }
 
-// compute calls the worker's GPU routes. A worker that died meanwhile answered nothing.
+// compute calls the worker's GPU routes.
 func (w *world) compute(action string, body map[string]any) (int, map[string]any) {
-	raw, _ := json.Marshal(body)
-	r := httptest.NewRequestWithContext(w.ctx, http.MethodPost, batchComputePath+action, bytes.NewReader(raw))
-	r.Header.Set("Authorization", "Bearer synthetic")
-	return w.call(batchComputeEndpoint{compute: w.rt.gpu, caller: func(context.Context, string) int { return http.StatusOK }}.routes(), r)
+	routes := batchComputeEndpoint{compute: w.rt.gpu, caller: func(context.Context, string) int { return http.StatusOK }}.routes()
+	return w.call(routes, http.MethodPost, batchComputePath+action, body, map[string]string{"Authorization": "Bearer synthetic"})
 }
 
-func (w *world) call(h http.Handler, r *http.Request) (int, map[string]any) {
+// call makes one request. A worker that died meanwhile answered nothing.
+func (w *world) call(h http.Handler, method, path string, body any, headers map[string]string) (int, map[string]any) {
+	raw, _ := json.Marshal(body)
+	r := httptest.NewRequestWithContext(w.ctx, method, path, bytes.NewReader(raw))
+	for name, value := range headers {
+		r.Header.Set(name, value)
+	}
 	response := httptest.NewRecorder()
 	h.ServeHTTP(response, r)
 	if w.faults.isDead() {

@@ -38,15 +38,10 @@ fi
 (cd "$root" && go test -c -vet=off -tags seqsearch -overlay "$work/overlay.json" -o "$work/seqsearch" ./cmd/workerd)
 
 cd "$work"
-status=0
+export SEQSEARCH_ROOT=$root
 if [[ -n $replay ]]; then
-    ./seqsearch -test.v -test.run '^TestSequences$' -test.timeout 0 -seq.replay "$replay" "$@" || status=$?
-    exit "$status"
+    ./seqsearch -test.v -test.run '^TestSequences$' -test.timeout 0 -seq.replay "$replay" "$@"
+    exit
 fi
-pids=()
-for ((i = 0; i < jobs; i++)); do
-    ./seqsearch -test.run '^TestSequences$' -test.timeout 0 -seq.seed $((seed + i)) -seq.minutes "$minutes" "$@" &
-    pids+=($!)
-done
-for pid in "${pids[@]}"; do wait "$pid" || status=1; done
-exit "$status"
+seq "$seed" $((seed + jobs - 1)) |
+    xargs -P "$jobs" -I{} ./seqsearch -test.run '^TestSequences$' -test.timeout 0 -seq.minutes "$minutes" "$@" -seq.seed {}

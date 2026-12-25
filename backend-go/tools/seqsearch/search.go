@@ -112,7 +112,7 @@ func Kind(b Broken) string {
 // Shrink removes events in halving blocks while the failure stays.
 func Shrink(events []Event, fails func([]Event) bool) []Event {
 	best := slices.Clone(events)
-	for size := max(1, len(best)/2); ; {
+	for size := len(best); size > 0; {
 		removed := false
 		for at := 0; at < len(best); {
 			try := slices.Delete(slices.Clone(best), at, min(at+size, len(best)))
@@ -122,11 +122,8 @@ func Shrink(events []Event, fails func([]Event) bool) []Event {
 				at += size
 			}
 		}
-		if size == 1 && !removed {
-			break
-		}
-		if !removed || size > len(best) {
-			size = max(1, size/2)
+		if !removed {
+			size /= 2
 		}
 	}
 	return best

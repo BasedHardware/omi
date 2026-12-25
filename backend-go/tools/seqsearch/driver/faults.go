@@ -28,11 +28,10 @@ type faults struct {
 	mu     sync.Mutex
 	armed  string // "pg-before" and so on, or empty
 	left   int
-	kill   bool
-	fired  bool
-	dead   bool
 	onKill func()
-	conns  []net.Conn
+
+	kill, fired, dead bool
+	conns             []net.Conn
 
 	database string
 	busy     chan struct{} // held by the open document transaction
@@ -47,12 +46,13 @@ func (f *faults) arm(what string, n int, kill bool) {
 	f.armed, f.left, f.kill = what, max(n, 1), kill
 }
 
-// outcome reports whether a fault fired since the last call and whether the worker died.
-func (f *faults) outcome() (fired, died bool) {
+// tookOne reports whether a fault fired since the last call.
+func (f *faults) tookOne() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	fired, f.fired = f.fired, false
-	return fired, f.dead
+	fired := f.fired
+	f.fired = false
+	return fired
 }
 
 // plugIn opens both proxies and returns their addresses and what closes them.
@@ -244,18 +244,17 @@ func (f *faults) ended(method string) {
 
 // began remembers a transaction that this answer opens.
 func (f *faults) began(method string, answer []byte) {
-	var opened interface {
-		proto.Message
-		GetTransaction() []byte
-	} = &firestorepb.BatchGetDocumentsResponse{}
-	if strings.HasSuffix(method, "/BeginTransaction") {
-		opened = &firestorepb.BeginTransactionResponse{}
-	} else if !strings.HasSuffix(method, "/BatchGetDocuments") {
-		return
+	var opened firestorepb.BeginTransactionResponse
+	var read firestorepb.BatchGetDocumentsResponse
+	switch {
+	case strings.HasSuffix(method, "/BeginTransaction"):
+		proto.Unmarshal(answer, &opened)
+	case strings.HasSuffix(method, "/BatchGetDocuments"):
+		proto.Unmarshal(answer, &read)
 	}
-	if proto.Unmarshal(answer, opened) == nil && len(opened.GetTransaction()) > 0 {
+	if id := append(opened.GetTransaction(), read.GetTransaction()...); len(id) > 0 {
 		f.mu.Lock()
-		f.open = append(f.open, opened.GetTransaction())
+		f.open = append(f.open, id)
 		f.mu.Unlock()
 	}
 }
