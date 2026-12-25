@@ -27,7 +27,7 @@ has a delete mark. User exports leave the field out.
 
 A delete that keeps losing to other writers stops after about 5 seconds, writes nothing and answers
 409 `account_gate_busy`, which released apps retry. `omi_conversation_delete_commits_total{path,outcome}` and
-`omi_conversation_delete_conflicts_total{path}` count this. The erasure runner is on `backend-sync`, so the Cloud Run
-scrape lists keep both.
+`omi_conversation_delete_conflicts_total{path}` count this. The `backend` service is scraped for both. The
+erasure runner is on `backend-sync`, whose scrape list gets them in a separate change.
 
 Not covered: a held delete without cascade has no runner, so its block stays until Support finishes the erasure.
