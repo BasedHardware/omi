@@ -5,7 +5,7 @@ import re
 from collections.abc import Mapping
 from typing import TypeVar
 
-from database.conversation_markers import deleted_ids
+from database.conversation_markers import BATCH_READ_SECONDS, deleted_ids
 
 T = TypeVar('T')
 
@@ -73,6 +73,11 @@ def _public_sources(row):
             yield _field(entry, 'conversationId')
             if _field(entry, 'referenceKind') == 'conversation':
                 yield _field(entry, 'sourceID')
+
+
+def _names_a_document(key: str) -> bool:
+    """Firestore refuses to look up any other id, so it names no conversation."""
+    return 0 < len(key.encode()) <= 1500 and not re.fullmatch(r'\.\.?|__.*__|.*/.*', key, re.S)
 
 
 def _tool_call_ids(row):
@@ -167,7 +172,7 @@ def _source_removed(uid: str, named: set[str], mentioned: set[str], *, client) -
         seen |= ids
         merged_into = set()
         refs = [conversations.document(key) for key in ids]
-        for doc in client.get_all(refs, field_paths=['deleted', 'sync_merged_into']):
+        for doc in client.get_all(refs, field_paths=['deleted', 'sync_merged_into'], timeout=BATCH_READ_SECONDS):
             row = (doc.to_dict() if doc.exists else None) or {}
             if row.get('sync_merged_into'):
                 merged_into.add(row['sync_merged_into'])
@@ -183,10 +188,10 @@ def filter_chat_sources(uid: str, messages: list[dict], *, client, public: bool 
     ids = {key for msg in messages for key in memory_conversation_ids(msg) if isinstance(key, str) and key}
     removed: set[str] = set()
     if public:
-        ids.update(key for msg in messages for key in _public_sources(msg) if isinstance(key, str) and key)
-        # A document id has no slash, so this names no conversation. Asking for its marker would always fail.
-        named = {key for key in ids if '/' not in key}
-        if _source_removed(uid, named, {key for msg in messages for key in _tool_call_ids(msg)}, client=client):
+        ids.update(key for msg in messages for key in _public_sources(msg) if isinstance(key, str))
+        named = {key for key in ids if _names_a_document(key)}
+        mentioned = {key for msg in messages for key in _tool_call_ids(msg) if _names_a_document(key)}
+        if _source_removed(uid, named, mentioned, client=client):
             # The text can quote the source, so removing the reference is not enough for a stranger.
             raise SourceRemoved()
     elif ids:

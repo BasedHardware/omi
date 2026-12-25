@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from google.api_core.exceptions import ServiceUnavailable
+from google.api_core.exceptions import InvalidArgument, ServiceUnavailable
 
 from database.conversation_sources import filter_chat_sources
 from routers import chat
@@ -58,6 +58,7 @@ TOOL_CALLS = {
     'nested-tool-output': {**TOOL_CALL, 'output': json.dumps({'text': FOUND})},
     'tool-input': {**TOOL_CALL, 'inputSummary': 'A talk', 'inputDetails': '{"conversation_id": "deleted"}'},
 }
+REFUSED_IDS = ('.', '..', '__default__', 'x' * 1501)  # Firestore answers InvalidArgument for each
 # Windows: useChat.ts stores the parsed evidence of knowledgeLedger.ts.
 WINDOWS_EVIDENCE = {
     'schemaVersion': 1,
@@ -93,6 +94,8 @@ class Store(FakeFirestore):
     def get_all(self, references, **_options):
         if not self.markers_readable:
             raise ServiceUnavailable('synthetic marker outage')
+        if any(reference.path.rsplit('/', 1)[1] in REFUSED_IDS for reference in references):
+            raise InvalidArgument('synthetic refused id')
         return [reference.get() for reference in references]
 
     def message(self, message_id, sender='ai', **references):
@@ -195,8 +198,9 @@ def test_the_owner_keeps_the_cards_that_hide_the_link(store, references):
         {'content_blocks': [{**MAC_BLOCKS['citation'], 'sourceId': 'not/a-document-id'}]},
         {'metadata': json.dumps({'resources': None, 'evidence': None})},
         {'metadata': '{not json'},
+        *({'memories_id': [key]} for key in REFUSED_IDS),
+        *({'content_blocks': [{**TOOL_CALL, 'output': json.dumps({'resource_id': key})}]} for key in REFUSED_IDS),
     ],
-    ids=['null', 'slash', 'slash-in-block', 'null-metadata', 'broken-metadata'],
 )
 def test_a_malformed_reference_does_not_close_the_link(store, open_link, references):
     store.message('answer', **references)
