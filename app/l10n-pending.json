@@ -16,5 +16,10 @@
   {"key": "personaSourcesSettingDetail", "en": "What people can learn from your persona", "description": "Line under the Public Persona section title. No full stop."},
   {"key": "personaSourcesStatePublicOnly", "en": "Uses public memories and X posts only", "description": "State of one persona in the settings list."},
   {"key": "personaSourcesStateAllowed", "en": "Can use private memories and conversations", "description": "State of one persona in the settings list."},
-  {"key": "personaSourcesStateUnanswered", "en": "Not chosen yet. Can use recent conversations", "description": "State of one persona in the settings list when its owner has not answered."}
+  {"key": "personaSourcesStateUnanswered", "en": "Not chosen yet. Can use recent conversations", "description": "State of one persona in the settings list when its owner has not answered."},
+  {"key": "phoneCallNumberInvalid", "en": "This phone number doesn’t look right. Check it, or add the country code.", "description": "Error on the phone calls page when the number the person picked or typed cannot be a real phone number, so no call is placed."},
+  {"key": "planChangedNowMessage", "en": "Your new plan is active now.", "description": "Success message after a plan change that took effect and was charged immediately."},
+  {"key": "planChangedAfterTrialMessage", "en": "Your free trial continues. Your new plan starts when it ends.", "description": "Success message after changing the plan during a free trial: the trial keeps its end date."},
+  {"key": "planChangeScheduledMonthlyMessage", "en": "Change scheduled! Your annual plan continues until the end of your billing period, then automatically switches to monthly.", "description": "Success message when a change from the annual to the monthly price is scheduled for the end of the billing period. Sibling of planUpgradeScheduledMessage."},
+  {"key": "transcriptLineChanged", "en": "This line changed while you were editing. Open it again to correct it.", "description": "Error when saving a corrected transcript line that no longer exists because the transcript was updated while the edit sheet was open."}
 ]}
