@@ -131,13 +131,19 @@ def test_real_stale_budget_never_guessed_or_reset(deadline, reserve, expected):
     assert config.hold_seconds(now=300, batch_pre_unit=True) == 60
 
 
-def test_reordered_duplicate_uploads_seal_one_fixed_deadline():
+def test_reordered_duplicate_uploads_seal_one_fixed_deadline(monkeypatch):
+    from tests.support.firestore_read_pair import paired
+
     s = store()
-    assert rows.enqueue(s, member('later', 120), 'record-key', 10) == 'bp_later'
+    with paired(monkeypatch, 'owner') as state:
+        assert rows.enqueue(s, member('later', 120), 'record-key', 10) == 'bp_later'
+        assert state.outcome == 'batch'
     rows.note_scan(s, producer_enabled=True, scan=scanner(s, now=30).guard())
     assert rows.enqueue(s, member('earlier', 100), 'record-key', 30) == 'bp_earlier'
     before = deepcopy(s.rows)
-    assert rows.enqueue(s, member('later', 120), 'record-key', 50) == 'bp_later'
+    with paired(monkeypatch, 'owner') as state:
+        assert rows.enqueue(s, member('later', 120), 'record-key', 50) == 'bp_later'
+        assert state.outcome == 'retry'
     assert s.rows == before
     assert group(s)['release_by'] == 70
     assert rows.claim(s, group(s)['id'], 69.9, producer_enabled=True) is None

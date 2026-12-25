@@ -60,6 +60,8 @@ from threading import Lock
 
 from prometheus_client import Counter
 
+from config import firestore_read_pair as read_pair
+
 from database.firestore_document_probe import call_site, collection_pattern
 from database.firestore_read_origin import current_read_origin
 from database.firestore_workload import Workload, current_workload
@@ -344,18 +346,41 @@ def _timestamp(value: Any) -> tuple[int, int]:
     return value.seconds, value.nanos
 
 
+def _pair_unclassified(writes, caller, *, acknowledged=False):
+    """BatchWrite lacks a commit time. Successful deletes are still identifiable."""
+    if not read_pair.CONTROL_PERCENT:
+        return
+    try:
+        paths = set()
+        deletes = set()
+        for write in writes:
+            op, database, parts = write_op(write)
+            if len(parts) == 4 and parts[0] == 'users' and parts[2] == 'conversations':
+                target = deletes if acknowledged and op == 'delete' else paths
+                target.add((database, *parts))
+        origin = current_read_origin()
+        read_pair.rows(deletes, caller, 'delete', origin)
+        read_pair.rows(paths, caller, 'unclassified' if acknowledged else 'ambiguous', origin)
+    except Exception:
+        pass
+
+
 def _record_commit_changes(writes: list, response: Any, caller: str) -> None:
     """Use Firestore's result revision to count no-ops and changed conversation rows."""
     try:
         pb = type(response).pb(response)
         results = list(pb.write_results)
         if len(results) != len(writes) or not pb.HasField('commit_time'):
+            _pair_unclassified(writes, caller, acknowledged=True)
             return
         committed = _timestamp(pb.commit_time)
         tally: dict[str, int] = {}
         changed = set()
+        without_revision = []
         for write, result in zip(writes, results):
             if not result.HasField('update_time'):
+                if read_pair.CONTROL_PERCENT:
+                    without_revision.append(write)
                 continue  # Hard deletes do not reveal whether a row previously existed.
             revision = _timestamp(result.update_time)
             _, database, parts = write_op(write)
@@ -368,6 +393,9 @@ def _record_commit_changes(writes: list, response: Any, caller: str) -> None:
         if changed:
             source = 'reconcile' if current_read_origin() == 'http:/v1/conversations-v3/reconcile' else 'other'
             CONVERSATION_ROWS_CHANGED.labels(source).inc(len(changed))
+        if read_pair.CONTROL_PERCENT:
+            read_pair.rows(changed, caller, 'changed', current_read_origin())
+            _pair_unclassified(without_revision, caller, acknowledged=True)
         for collection, amount in tally.items():
             FIRESTORE_NOOP_WRITES_BY_CALLER.labels(collection=collection, caller=caller).inc(amount)
     except Exception:
@@ -515,6 +543,8 @@ def _after(writes: list, response: Any, partial: bool) -> None:
     _record(writes, caller)
     if not partial:
         _record_commit_changes(writes, response, caller)
+    else:
+        _pair_unclassified(writes, caller, acknowledged=True)
 
 
 def _record_ambiguous(writes: list, error: BaseException) -> None:
@@ -524,6 +554,8 @@ def _record_ambiguous(writes: list, error: BaseException) -> None:
 
         if writes and isinstance(error, (exceptions.DeadlineExceeded, exceptions.ServiceUnavailable)):
             FIRESTORE_AMBIGUOUS_COMMIT_WRITES.inc(len(writes))
+            if read_pair.CONTROL_PERCENT:
+                _pair_unclassified(writes, write_caller())
     except Exception:
         pass
 

@@ -32,6 +32,7 @@ from enum import StrEnum
 from typing import Any, Mapping, Optional
 
 from fastapi.responses import JSONResponse
+from config import firestore_read_pair as read_pair
 from prometheus_client import Counter, Gauge
 
 logger = logging.getLogger(__name__)
@@ -219,6 +220,7 @@ def record_legacy_admission(reason: LegacyAdmissionReason | str, mode: Optional[
     """Count one new legacy job. A count in ``draining``/``dark`` is a bug (h, invariant 1)."""
     label = _label(reason, LegacyAdmissionReason)
     try:
+        read_pair.receipt('python', 'legacy')
         OMI_LEGACY_SYNC_ADMISSIONS_TOTAL.labels(reason=label).inc()
     except Exception:
         pass

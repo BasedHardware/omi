@@ -7,6 +7,7 @@ job polling is window-admitted because an unbounded reconciler drain produced th
 2026-10 edge 429 storm (app/docs/sync-poll-storm.md documents the mechanism).
 """
 
+from config import firestore_read_pair as read_pair
 from database.sync_snapshot_resolve_cache import sync_snapshot_resolve_job
 from utils.conversations.media_disclosure import audio_allowed
 from utils import backfill_hours_cap
@@ -922,6 +923,8 @@ async def sync_local_files_v2(
                 },
             )
         return JSONResponse(status_code=200, content={'new_memories': [], 'updated_memories': []})
+    if read_pair.CONTROL_PERCENT:
+        read_pair.recovery(x_omi_upload_journal_recovery, x_omi_upload_recovered)
     compare_recovery_label(
         x_omi_upload_journal_recovery if isinstance(x_omi_upload_journal_recovery, str) else None,
         x_omi_upload_recovered,
@@ -1080,6 +1083,7 @@ async def sync_local_files_v2(
         ).inc()
     except Exception:
         pass
+    read_pair.lane(lane_decision.lane.value)
     if lane_decision.lane is SyncLane.BACKFILL:
         try:
             await run_blocking(sync_executor, validate_backfill_uploads, files)
@@ -1304,6 +1308,7 @@ async def sync_local_files_v2(
                 reason='retained_capture_recovery',
                 maximum_age_seconds=None,
             )
+            read_pair.lane(lane_decision.lane.value)
         early_capture_received_at = (
             capture_received_at if any(is_early_capture_time(get_timestamp_from_path(path)) for path in paths) else None
         )
@@ -1448,6 +1453,7 @@ async def sync_local_files_v2(
         except go_session_intake.GoAdmissionUnavailable as error:
             return go_session_intake.pin_unavailable_response(error)
         session_pin = routing_pin if routing_pin.admits_go else None
+        read_pair.receipt('go' if session_pin else 'python', 'unresolved')
         if session_pin is not None and (byok_held_on_python(uid, byok_enabled) or not session_log_configured()):
             return sync_unavailable_response('go_router_ineligible')
         ledger = None if session_pin else await run_blocking(db_executor, legacy_dark.read_ledger_row, uid, content_id)
@@ -1712,6 +1718,8 @@ async def sync_local_files_v2(
                     )
                 if routing_pin.engine != 'python' and not isinstance(record_response, JSONResponse):
                     return go_session_intake.record_refusal(owner, 'go_record_snapshot')
+        if intake_evidence.final_pass_owner_followed:
+            read_pair.receipt('python', 'follow_on')
         if isinstance(record_response, JSONResponse):
             await annotate_coverage_wait(record_response)
             # Only this branch has both checked the signed manifest against
@@ -1928,6 +1936,8 @@ async def sync_local_files_v2(
             )
         await run_blocking(sync_executor, _cleanup_files, paths)
         await run_blocking(sync_executor, shutil.rmtree, job_dir, True)
+        if decision.action is legacy_dark.FenceAction.ACK:
+            read_pair.receipt('python', 'retry')
         if decision.ownership is legacy_dark.LegacyOwnership.OWNER_CANCELLED:
             await erase_rejected_archives()
         return (
@@ -2016,6 +2026,8 @@ def get_sync_job_status(
 ):
     """Poll for the status of an async sync job."""
     start = time.monotonic()
+    if read_pair.CONTROL_PERCENT and (state := read_pair.current()):
+        state.engine = 'go' if job_id.startswith(GO_BATCH_STATUS_PREFIX) else 'python'
     OMI_SYNC_JOB_POLL_REQUESTS_TOTAL.inc()
     if not admit_sync_job_poll(uid):
         OMI_SYNC_JOB_POLL_THROTTLED_TOTAL.inc()

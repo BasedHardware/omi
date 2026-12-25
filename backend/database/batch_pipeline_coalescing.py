@@ -8,6 +8,7 @@ Group/member/source writes recheck live authority in their own transaction.
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
+from config import firestore_read_pair as read_pair
 from config import batch_pipeline_coalescing as config
 from database.batch_engine_pin import read_pin
 from database.batch_coalescing_capabilities import extended_ready
@@ -28,8 +29,11 @@ def enqueue(store, member, key, now):
     """
 
     observation = [None, 'within_group']
+    created = False
 
     def commit(tx):
+        nonlocal created
+        created = False
         observation[0] = None  # Firestore may retry; emit only after the winning commit.
         candidate = dict(member)
         authorize(tx, member)
@@ -135,9 +139,12 @@ def enqueue(store, member, key, now):
                 'batch_pipeline': {'namespace': store.namespace},
             },
         )
+        created = True
         return member['job_id']
 
     result = store.run(commit)
+    if result and result != 'wait':
+        read_pair.receipt('python', 'batch' if created else 'retry')
     upload_metrics.observe_gap(member, *observation)
     return result
 

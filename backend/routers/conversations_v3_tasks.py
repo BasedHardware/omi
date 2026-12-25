@@ -7,6 +7,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import AwareDatetime, BaseModel, Field, ValidationInfo, ValidatorFunctionWrapHandler, field_validator
 
+from config import firestore_read_pair as read_pair
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from database.firestore_write_probe import count_delivery_writes
 from utils.cloud_tasks import verify_cloud_tasks_oidc
@@ -101,6 +102,7 @@ async def _builder_task(body: ReconcileRequest, seen: dict | None = None):
 
 @router.post('/v1/conversations-v3/reconcile', include_in_schema=False)
 async def reconcile(body: ReconcileRequest, request: Request, _retry: int = Depends(verify_cloud_tasks_oidc)):
+    read_pair.bind(body.uid)
     # SCA-6050 Phase 0: count each delivery by its class, how it was answered, and whether it
     # committed no write, only lease bookkeeping, or work. Observation only; the answer is unchanged.
     seen = {'outcome': 'error'}

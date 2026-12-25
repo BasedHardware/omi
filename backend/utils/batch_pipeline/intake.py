@@ -15,6 +15,7 @@ import wave
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 
+from config import firestore_read_pair as read_pair
 from config import mobile_late_upload
 from config.account_cloud_sync import account_cloud_sync_setting
 from config.batch_pipeline import Priority, known_unsupported_batch_language, language_inheritance_enabled, priority_for
@@ -836,6 +837,7 @@ async def _enroll_backfill(uid, store, content_id, pin, previous, mode, policy, 
         return pin, None
     prior = await run_blocking(sync_executor, go_backfill.receipt, uid, content_id)
     if prior['found']:
+        read_pair.receipt('go', 'retry')
         return pin, go_session_intake.queued_response(prior['job_id'], lane, 1, prior['segments'])
     from utils import backfill_hours_cap
 
@@ -1856,6 +1858,7 @@ async def _existing_upload_response(
         future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
         return owner_cancelled_response(previous.get('job_id'), total_files=len(paths), lane=lane)
     if previous.get('dispatch_protocol') == 'batch_v1':
+        read_pair.receipt('python', 'retry')
         status = await run_blocking(db_executor, durable_status, store, uid, previous['job_id'])
         future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
         return await batch_receipt_response(store, uid, content_id, previous['job_id'], status)
@@ -1870,6 +1873,7 @@ async def _existing_upload_response(
             lane=lane,
         )
         if completed is not None:
+            read_pair.receipt('python', 'retry')
             future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
             return completed
     return None

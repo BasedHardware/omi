@@ -6,6 +6,7 @@ from pathlib import Path
 
 import logging
 
+from config import firestore_read_pair as read_pair
 from config.batch_pipeline_record_wal_handoff import handoff_enabled
 from config.record_wal_identity import MAX_FILES
 from database import record_wal_handoff as receipts
@@ -133,6 +134,7 @@ async def handoff(*, store, uid, cid, paths, source, device, admit_recovery=Fals
     job_id = await run_blocking(sync_executor, receipts.bundle_id, uid, cid, files)
     old = await run_blocking(db_executor, receipts.read_status, store.client, store.namespace, uid, job_id)
     if old is not None:
+        read_pair.receipt('python', 'retry')
         metrics.answers.labels('replayed').inc()
         return old
     if replay_only:
@@ -150,6 +152,7 @@ async def handoff(*, store, uid, cid, paths, source, device, admit_recovery=Fals
         metrics.capacity_refusals.labels(error.scope).inc()
         raise
     if fence['state'] == 'accepted':
+        read_pair.receipt('python', 'retry')
         metrics.answers.labels('replayed').inc()
         return await run_blocking(db_executor, receipts.status, fence)
     by_name = {Path(path).name: path for path in paths}

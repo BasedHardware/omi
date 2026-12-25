@@ -11,6 +11,7 @@ import time
 from datetime import datetime
 from uuid import uuid4
 
+from config import firestore_read_pair as read_pair
 from utils.conversations.fragment_visibility import is_completed_rule_discard
 from utils.request_validation import parse_sync_filename_timestamp
 from utils.sync.recording_session_target import TRAILING_AUDIO_SECONDS
@@ -380,6 +381,7 @@ def commit(client, namespace, fence, receipts, content_id=None):
         return accepted, True
 
     accepted, first_accept = run_transactional(client, finish, transient=True)
+    read_pair.receipt('python', 'wal' if first_accept else 'retry')
     if first_accept:
         FIRST_ACCEPTS.inc()
     return accepted
@@ -426,7 +428,7 @@ def settle(client, namespace, uid, job_id, method):
         if bundle.get('schema') != SCHEMA or bundle.get('version') != VERSION:
             raise HandoffConflict('unsupported custody receipt schema')
         if bundle.get('settled_at'):
-            return bundle
+            return bundle, False
         _, protection, row = check_owner_authority(
             client,
             tx,
@@ -462,9 +464,12 @@ def settle(client, namespace, uid, job_id, method):
             capacity.write_release(tx, *ledgers, charges)
         settled = {**bundle, 'settled_at': now, 'settlement': method}
         tx.set(ref, settled)
-        return settled
+        return settled, True
 
-    return run_transactional(client, run, transient=True)
+    bundle, first = run_transactional(client, run, transient=True)
+    if first:
+        read_pair.terminal(uid, bundle, 'wal', bundle['settled_at'])
+    return bundle
 
 
 def abandon(client, namespace, fence):

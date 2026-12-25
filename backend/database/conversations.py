@@ -8,6 +8,7 @@ external artifact cleanup belongs to orchestrators (backend/database/ARCHITECTUR
 backend/docs/storing-conversations.md).
 """
 
+from config import firestore_read_pair as read_pair
 from utils.conversations import phase_shadow
 
 from database import conversation_visibility_counts, processing_backlog, speaker_auto_enroll, capture_group_notes
@@ -1822,6 +1823,8 @@ def _collect_visible_conversation_page(
                 consume=consume_row,
                 include_snapshot_id=hydrate_fields is not None,
             )
+            if read_pair.CONTROL_PERCENT and list_route == 'conversations' and (state := read_pair.current()):
+                state.cursor_used = True
             return finish(rows, last_doc, **report)
 
     if include_discarded:

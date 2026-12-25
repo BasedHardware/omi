@@ -110,6 +110,16 @@ def test_retained_desktop_record_origin_admission(cohort, marked):
         assert submit(store, works, binding)['outcome'] == 'batch'
 
 
+def test_pair_counts_winning_commit_once_even_when_the_job_id_is_reused(cohort, monkeypatch):
+    from tests.support.firestore_read_pair import paired
+
+    store = MemoryStore()
+    for expected in ('batch', 'retry'):
+        with paired(monkeypatch, 'synthetic-owner') as state:
+            assert submit(store, *proposal())['outcome'] == 'batch'
+            assert state.outcome == expected
+
+
 def test_competing_uploads_seal_one_protocol_and_one_public_job(cohort):
     store = MemoryStore()
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -1344,7 +1354,11 @@ async def test_expired_receipt_and_reopen_never_both_answer(monkeypatch, pin, re
     receipt = {'engine': 'go', 'status': 'go_session_receipt', 'job_id': handle, 'engine_epoch': 2}
     answer = _go_status(handle, **({'reopenable': True} if reopenable else {}))
     monkeypatch.setattr(go_session, 'status', Mock(return_value=answer))
-    response = await go_session_intake.prior_go_response('uid', receipt, None, pin=pin, readmit_expired=True)
+    from tests.support.firestore_read_pair import paired
+
+    with paired(monkeypatch, 'uid') as state:
+        response = await go_session_intake.prior_go_response('uid', receipt, None, pin=pin, readmit_expired=True)
+        assert state.outcome == ('unresolved' if readmitted else 'retry')
     if readmitted:
         assert response is None
     else:

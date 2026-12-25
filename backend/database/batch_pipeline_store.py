@@ -17,6 +17,7 @@ from typing import Any, Callable, Protocol, TypeVar
 from google.cloud import firestore
 from google.api_core.exceptions import AlreadyExists, FailedPrecondition, Aborted
 
+from config import firestore_read_pair as read_pair
 from config.firestore_read_levers import lever_enabled, lever_percent
 from database.batch_account_authority_schema import PRIVACY_COLLECTION
 from config.batch_ready_count_cap import effective as ready_count_cap
@@ -466,7 +467,12 @@ class FirestoreStore:
         last_view: list[FirestoreTransaction] = []
         lever = _SYNC_READ_LEVERS.get(current_read_origin())
         # The shadow comparison measures independent authority reads.
-        reuse_reads = bool(lever and lever_enabled(lever) and lever_percent('privacy_checks_shadow') == 0)
+        reuse_reads = bool(
+            lever
+            and lever_enabled(lever)
+            and lever_percent('privacy_checks_shadow') == 0
+            and not (read_pair.CONTROL_PERCENT and read_pair.control(current_read_origin()))
+        )
 
         budget = status_read_budget.get()
 

@@ -73,6 +73,7 @@ from typing import Any, Callable
 
 from prometheus_client import Counter
 
+from config import firestore_read_pair as read_pair
 from database.batch_custody_lane import observe as observe_batch_custody_read
 from database.firestore_tier_context import current_tier
 from database.firestore_read_origin import current_read_origin
@@ -678,6 +679,8 @@ def _record(
     origin = current_read_origin()
     if _LEDGER_ENABLED:
         _ledger_record(amount, kind, _sdk_project(sdk_object), tier, origin)
+    if read_pair.CONTROL_PERCENT:
+        read_pair.read(origin, amount)
     pattern = collection_pattern(path_parts)
     try:
         FIRESTORE_DOCUMENT_READS.labels(collection=pattern, outcome=outcome, tier=tier).inc(amount)
