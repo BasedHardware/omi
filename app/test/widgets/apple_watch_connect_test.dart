@@ -601,7 +601,9 @@ void main() {
       await settleRenderFrames(tester, frames: 25);
       expect(devices.connectedDevice?.id, _watchId);
       expect(SharedPreferencesUtil().btDevice.id, _omiId, reason: 'the Watch does not record yet');
-      phone.watchSays(tester, 'onRecordingStarted');
+      phone
+        ..watchSays(tester, 'onRecordingStarted')
+        ..watchSays(tester, 'onAudioChunk', [Uint8List(8), 0, false, 16000.0]);
       await settleRenderFrames(tester, frames: 5);
       expectWatchStreamed(connected);
     });
