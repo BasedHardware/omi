@@ -8921,6 +8921,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get autoUploadOffCustomStt => '由于您使用的是自己的转录服务，自动上传已关闭。点按“同步”可将这些录音发送到 Omi。';
 
   @override
+  String get autoUploadOffOwnProviderRecordings => '部分录音是在您使用自己的转录服务时录制的。点按“同步”可将这些录音发送到 Omi。';
+
+  @override
   String get autoUploadOffAutoSync => '由于“自动同步”已关闭，自动上传已关闭。点按“同步”可将这些录音发送到 Omi。';
 
   @override
@@ -9102,6 +9105,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get syncCustomSttWarningTitle => '同步会使用 Omi 转录';
+
+  @override
+  String get syncOwnProviderRecordingsMessage => '部分录音是在您使用自己的转录服务时录制的。同步这些录音会改为在 Omi 的服务器上转录，并计入您套餐的转录额度。';
 
   @override
   String get syncCustomSttWarningMessage => '您使用的是自己的转录服务。同步这些录音会改为在 Omi 的服务器上转录，并计入您套餐的转录额度。';

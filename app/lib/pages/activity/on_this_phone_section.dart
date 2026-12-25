@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:clock/clock.dart';
 import 'package:provider/provider.dart';
 
+import 'package:omi/utils/sync_confirmation.dart';
 import 'package:omi/models/local_recording.dart';
 import 'package:omi/pages/activity/save_phone_audio.dart';
 import 'package:omi/pages/conversations/home/home_row_shell.dart';
@@ -77,7 +78,7 @@ class _OnThisPhoneSectionState extends State<OnThisPhoneSection> {
   }
 
   Future<void> _transcribeAll(LocalRecordingsProvider provider, List<LocalRecording> recordings) async {
-    if (_sending) return;
+    if (_sending || !await confirmTranscribeForCustomStt(context, recordings) || !mounted) return;
     setState(() => _sending = true);
     final outcomes = <LocalUploadOutcome>[];
     for (final r in recordings) {

@@ -9079,6 +9079,10 @@ class AppLocalizationsUr extends AppLocalizations {
       'خودکار اپ لوڈ بند ہے کیونکہ آپ اپنا ذاتی ٹرانسکرپشن فراہم کنندہ استعمال کرتے ہیں۔ ”ہم وقت“ ان ریکارڈنگز کو Omi پر بھیجتا ہے۔';
 
   @override
+  String get autoUploadOffOwnProviderRecordings =>
+      'کچھ ریکارڈنگز آپ کے اپنے ٹرانسکرپشن فراہم کنندہ کے ساتھ کی گئی تھیں۔ ”ہم وقت“ ان ریکارڈنگز کو Omi پر بھیجتا ہے۔';
+
+  @override
   String get autoUploadOffAutoSync =>
       'خودکار اپ لوڈ بند ہے کیونکہ ”خودکار مطابقت“ بند ہے۔ ”ہم وقت“ ان ریکارڈنگز کو Omi پر بھیجتا ہے۔';
 
@@ -9267,6 +9271,10 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get syncCustomSttWarningTitle => 'سنک Omi کی ٹرانسکرپشن استعمال کرتا ہے';
+
+  @override
+  String get syncOwnProviderRecordingsMessage =>
+      'کچھ ریکارڈنگز آپ کے اپنے ٹرانسکرپشن فراہم کنندہ کے ساتھ کی گئی تھیں۔ ان ریکارڈنگز کو سنک کرنے پر یہ Omi کے سرورز پر ٹرانسکرائب ہوں گی اور آپ کے پلان کی ٹرانسکرپشن حد میں شمار ہوں گی۔';
 
   @override
   String get syncCustomSttWarningMessage =>

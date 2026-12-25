@@ -23,6 +23,7 @@ import 'package:flutter/material.dart';
 import 'package:clock/clock.dart';
 import 'package:provider/provider.dart';
 
+import 'package:omi/utils/sync_confirmation.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/models/local_recording.dart';
 import 'package:omi/pages/activity/on_this_phone_section.dart' show sendableFromPhone;
@@ -383,7 +384,7 @@ class _PhoneOnlySheetBodyState extends State<_PhoneOnlySheetBody> {
   /// One at a time, as the Activity log's Transcribe All does: out of allowance or a busy server
   /// stops the rest, which would only fail the same way.
   Future<void> _transcribeAll(LocalRecordingsProvider provider, List<LocalRecording> recordings) async {
-    if (_sending) return;
+    if (_sending || !await confirmTranscribeForCustomStt(context, recordings) || !mounted) return;
     setState(() => _sending = true);
     final outcomes = <LocalUploadOutcome>[];
     for (final r in recordings) {

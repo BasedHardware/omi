@@ -9068,6 +9068,10 @@ class AppLocalizationsSv extends AppLocalizations {
       'Automatisk uppladdning är av eftersom du använder din egen transkriberingsleverantör. ”Synkronisera” skickar dessa inspelningar till Omi.';
 
   @override
+  String get autoUploadOffOwnProviderRecordings =>
+      'Vissa inspelningar gjordes med din egen transkriberingsleverantör. ”Synkronisera” skickar dessa inspelningar till Omi.';
+
+  @override
   String get autoUploadOffAutoSync =>
       'Automatisk uppladdning är av eftersom ”Automatisk synkronisering” är avstängd. ”Synkronisera” skickar dessa inspelningar till Omi.';
 
@@ -9256,6 +9260,10 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get syncCustomSttWarningTitle => 'Synkronisering använder Omi-transkription';
+
+  @override
+  String get syncOwnProviderRecordingsMessage =>
+      'Vissa inspelningar gjordes med din egen transkriberingsleverantör. Att synkronisera dessa inspelningar transkriberar dem på Omis servrar i stället, och de räknas mot din plans transkriberingsgräns.';
 
   @override
   String get syncCustomSttWarningMessage =>

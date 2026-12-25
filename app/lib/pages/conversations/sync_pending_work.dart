@@ -50,8 +50,10 @@ String walWaitingLabel(Iterable<Wal> wals, AppLocalizations l, AutoUploadOff? of
 
 /// Why automatic upload is off and what sends the recordings, in one line.
 String autoUploadOffLine(AutoUploadOff off, AppLocalizations l) => switch (off) {
-      AutoUploadOff.customStt => l.autoUploadOffCustomStt,
+      AutoUploadOff.customStt =>
+        SharedPreferencesUtil().onDeviceSttSelected ? l.syncStatusAutoUploadOff : l.autoUploadOffCustomStt,
       AutoUploadOff.autoSyncOff => l.autoUploadOffAutoSync,
+      AutoUploadOff.ownProviderRecordings => l.autoUploadOffOwnProviderRecordings,
     };
 
 /// That line under the Offline Sync card, only while a recording on the phone waits for a manual

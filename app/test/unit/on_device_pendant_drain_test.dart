@@ -19,6 +19,7 @@ import 'package:omi/services/on_device/on_device_runner.dart';
 import 'package:omi/services/on_device/on_device_schedule_policy.dart';
 import 'package:omi/services/on_device/on_device_settings.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
+import 'package:omi/services/wals/own_provider_hold.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/sync_job_poller.dart';
 import 'package:omi/services/wals/wal.dart';
@@ -294,6 +295,8 @@ void main() {
         onDeviceOnly: true,
         capturedOnDeviceOnly: true);
     final sync = LocalWalSyncImpl(_Listener(), persistWals: (_) async {})..testWals = [waiting, transcribed, overflow];
+    expect(await sync.releaseDrainedDeviceAudioForUpload(), 0, reason: 'not confirmed');
+    OwnProviderHold.approve([waiting, transcribed, overflow]);
     expect(await sync.releaseDrainedDeviceAudioForUpload(), 1);
     expect(waiting.onDeviceOnly, isFalse);
     expect(isAutoUploadEligible(waiting), isTrue);
@@ -414,6 +417,7 @@ void main() {
     final claimed = drained('a.bin', 1700000000);
     final free = drained('b.bin', 1700000100);
     final sync = LocalWalSyncImpl(_Listener(), persistWals: (_) async {})..testWals = [claimed, free];
+    OwnProviderHold.approve([claimed, free]);
     sync.claimForOnDevice([claimed]);
     expect(await sync.releaseDrainedDeviceAudioForUpload(), 1);
     expect(claimed.onDeviceOnly, isTrue);
@@ -429,6 +433,9 @@ void main() {
     expect(DrainedAudioCustody.phoneOnlyAtPersist(), isTrue);
     DrainedAudioCustody.confirmCloudSync();
     expect(DrainedAudioCustody.phoneOnlyAtPersist(), isFalse);
+    final tapped = clock.millisecondsSinceEpoch ~/ 1000;
+    expect(DrainedAudioCustody.phoneOnlyAtPersist(recordedAt: tapped), isFalse);
+    expect(DrainedAudioCustody.phoneOnlyAtPersist(recordedAt: tapped + 1), isTrue, reason: 'recorded later');
     clock = clock.add(DrainedAudioCustody.cloudSyncWindow);
     expect(DrainedAudioCustody.phoneOnlyAtPersist(), isTrue);
   });

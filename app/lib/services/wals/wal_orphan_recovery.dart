@@ -430,6 +430,7 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
               // Read preferences and memory again after budget I/O, with no
               // await before publication. Held rows keep explicit user actions.
               holdForUser: holdForUser,
+              ownProviderAt: OwnProviderPeriods.stamp(info.timerStart, info.secondsFromFrameCount(candidate.frames)),
               recoveredOrphan: true,
               filePath: path.basename(candidate.filePath),
               device: info.marker,
@@ -537,9 +538,11 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
   /// server, which owes only a verdict; corrupted and terminal rows never upload again.
   /// Counting them let a server-side processing backlog stop adoption for weeks.
   /// Phone-only and user-held rows never upload on their own either: thousands of
-  /// on-device backups held the count at the cap and starved adoption.
+  /// on-device backups held the count at the cap and starved adoption. The same goes for audio
+  /// recorded with the user's own provider that waits for a Sync.
   int _orphanPendingCount() => [..._wals, ..._foreignWals, ..._retiredWals]
-      .where((w) => _orphanPressureStatuses.contains(w.status) && !w.onDeviceOnly && !w.holdForUser)
+      .where((w) =>
+          _orphanPressureStatuses.contains(w.status) && !w.onDeviceOnly && !w.holdForUser && !OwnProviderHold.holds(w))
       .length;
 
   void _emitOrphanRecovery(RecordingOrphanCensus? census, Map<String, int> skips, String result) {

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import 'package:provider/provider.dart';
 
+import 'package:omi/utils/sync_confirmation.dart';
 import 'package:omi/pages/conversation_detail/widgets/conversation_scrolling_header.dart';
 import 'package:omi/backend/http/api/speaker_labels.dart';
 import 'package:omi/backend/http/api_result.dart';
@@ -1003,7 +1004,13 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
           liveRegion: true,
           button: retryable,
           child: retryable
-              ? GestureDetector(onTap: () => provider.retryFailedSessionWalUploads(), child: indicator)
+              ? GestureDetector(
+                  onTap: () async {
+                    if (await confirmSyncForCustomStt(context, only: provider.unsyncedSessionWals)) {
+                      await provider.retryFailedSessionWalUploads();
+                    }
+                  },
+                  child: indicator)
               : indicator,
         ),
       ),

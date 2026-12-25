@@ -9106,6 +9106,10 @@ class AppLocalizationsMk extends AppLocalizations {
       'Автоматското прикачување е исклучено бидејќи користите сопствен провајдер за транскрипција. „Синхронизирај“ ги испраќа овие снимки до Omi.';
 
   @override
+  String get autoUploadOffOwnProviderRecordings =>
+      'Некои снимки се направени со вашиот сопствен провајдер за транскрипција. „Синхронизирај“ ги испраќа овие снимки до Omi.';
+
+  @override
   String get autoUploadOffAutoSync =>
       'Автоматското прикачување е исклучено бидејќи „Автоматска синхронизација“ е исклучена. „Синхронизирај“ ги испраќа овие снимки до Omi.';
 
@@ -9294,6 +9298,10 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get syncCustomSttWarningTitle => 'Синхронизацијата користи транскрипција од Omi';
+
+  @override
+  String get syncOwnProviderRecordingsMessage =>
+      'Некои снимки се направени со вашиот сопствен провајдер за транскрипција. Синхронизирањето на овие снимки ги транскрибира на серверите на Omi и се сметаат во лимитот за транскрипција на вашиот план.';
 
   @override
   String get syncCustomSttWarningMessage =>

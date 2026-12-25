@@ -472,7 +472,7 @@ class UsageProvider with ChangeNotifier {
 
   bool get _isPaidPlan => _subscription?.subscription.plan.isPaid ?? false;
 
-  /// Called when the persisted phone choice changed outside Settings (a paid plan or sign-out
+  /// Called when the persisted phone choice changed outside Settings (a paid plan
   /// released it, or "On Wi-Fi later" finished), so capture reconnects with the new source. Wired
   /// by the home page to the capture provider.
   VoidCallback? _onPhoneChoiceChanged;
@@ -552,7 +552,8 @@ class UsageProvider with ChangeNotifier {
     final allowance = _subscription?.transcriptionAllowance;
     final paidManaged = _isPaidPlan && (allowance == null || allowance.isManaged);
     if (pending == 'pin' && !paidManaged) {
-      await PhoneTranscriptionChoice.adopt(onPhone, prefs);
+      // Only the transcription settings offer "On Wi-Fi later".
+      await PhoneTranscriptionChoice.adopt(onPhone, prefs, byHand: true);
     } else {
       await prefs.saveCustomSttConfig(onPhone);
     }
@@ -656,8 +657,7 @@ class UsageProvider with ChangeNotifier {
   /// Wipes user-scoped state on logout so the next account doesn't inherit
   /// the previous account's subscription/usage (e.g. a stale Pro badge).
   void clearUserData() {
-    // The phone choice belongs to the account that made it; the next account starts on Omi.
-    unawaited(PhoneTranscriptionChoice.release(SharedPreferencesUtil()));
+    // The phone choice stays (PhoneSttChoice): only a paid plan or the reader sends new sound to Omi.
     SharedPreferencesUtil().phoneModelOnWifiPending = '';
     unawaited(_wifiWait?.cancel());
     _wifiWait = null;
@@ -886,7 +886,8 @@ class UsageProvider with ChangeNotifier {
   /// The free plan's phone choice ([PhoneTranscriptionChoice]: the cap switch, the at-cap sheet,
   /// Settings, or the paywall's "switch to free") is permanent: the monthly reset keeps it, and the
   /// reader switches back in Settings. Only a paid plan releases it, so capture returns to Omi (and
-  /// audio reaches Omi again, e.g. for audio-bytes webhooks) without the reader asking.
+  /// audio reaches Omi again, e.g. for audio-bytes webhooks) without the reader asking; one the
+  /// reader picked in Settings stays.
   Future<void> _releasePaywallOnDevicePin() async {
     final prefs = SharedPreferencesUtil();
     // A paid plan that is itself out of cloud minutes (a finite plan at its cap) stays on the phone.

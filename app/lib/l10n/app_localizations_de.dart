@@ -9138,6 +9138,10 @@ class AppLocalizationsDe extends AppLocalizations {
       'Der automatische Upload ist aus, weil du einen eigenen Transkriptionsanbieter verwendest. „Synchronisieren“ sendet diese Aufnahmen an Omi.';
 
   @override
+  String get autoUploadOffOwnProviderRecordings =>
+      'Einige Aufnahmen wurden mit deinem eigenen Transkriptionsanbieter gemacht. „Synchronisieren“ sendet diese Aufnahmen an Omi.';
+
+  @override
   String get autoUploadOffAutoSync =>
       'Der automatische Upload ist aus, weil „Automatische Synchronisierung“ ausgeschaltet ist. „Synchronisieren“ sendet diese Aufnahmen an Omi.';
 
@@ -9328,6 +9332,10 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get syncCustomSttWarningTitle => 'Synchronisierung nutzt Omi-Transkription';
+
+  @override
+  String get syncOwnProviderRecordingsMessage =>
+      'Einige Aufnahmen wurden mit deinem eigenen Transkriptionsanbieter gemacht. Beim Synchronisieren werden diese Aufnahmen stattdessen auf den Servern von Omi transkribiert und auf das Transkriptionslimit deines Tarifs angerechnet.';
 
   @override
   String get syncCustomSttWarningMessage =>

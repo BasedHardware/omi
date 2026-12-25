@@ -1,5 +1,6 @@
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/geolocation.dart';
+import 'package:omi/services/wals/own_provider_hold.dart';
 import 'package:omi/services/wals/recording_inventory.dart' show serverSyncLookbackSeconds;
 import 'package:omi/services/wals/wal.dart';
 
@@ -69,6 +70,9 @@ class LocalRecording {
   /// age limit does not apply to it.
   final bool onDeviceOnly;
 
+  /// Recorded with the user's own transcription provider: sending it to Omi asks first.
+  final bool ownProvider;
+
   const LocalRecording({
     required this.fileName,
     required this.filePath,
@@ -83,6 +87,7 @@ class LocalRecording {
     this.uploadedAt,
     this.retryCanHelp = true,
     this.onDeviceOnly = false,
+    this.ownProvider = false,
   });
 
   factory LocalRecording.fromWal(Wal wal, {required String filePath, required int sizeBytes}) => LocalRecording(
@@ -97,6 +102,7 @@ class LocalRecording {
         jobId: wal.jobId,
         retryCanHelp: walRetryCanHelp(wal),
         onDeviceOnly: wal.onDeviceOnly,
+        ownProvider: OwnProviderHold.holds(wal),
         uploadedAt: wal.status == WalStatus.uploaded && wal.uploadedAt > 0
             ? DateTime.fromMillisecondsSinceEpoch(wal.uploadedAt * 1000)
             : null,

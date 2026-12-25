@@ -16881,6 +16881,12 @@ abstract class AppLocalizations {
   /// **'Automatic upload is off because you use your own transcription provider. Sync sends these recordings to Omi.'**
   String get autoUploadOffCustomStt;
 
+  /// One line on Offline Sync when Omi transcription is selected now but some recordings on the phone were made with the user's own provider. Sync is the existing Sync button.
+  ///
+  /// In en, this message translates to:
+  /// **'Some recordings were made with your own transcription provider. Sync sends these recordings to Omi.'**
+  String get autoUploadOffOwnProviderRecordings;
+
   /// One line on Offline Sync and On the Way when recordings stay on the phone because the Auto-Sync switch in device settings is off. Sync is the existing Sync button.
   ///
   /// In en, this message translates to:
@@ -17186,6 +17192,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Sync uses Omi transcription'**
   String get syncCustomSttWarningTitle;
+
+  /// Body warning before Sync when Omi transcription is selected now but some waiting recordings were made with the user's own provider. Cancel keeps those on the phone.
+  ///
+  /// In en, this message translates to:
+  /// **'Some recordings were made with your own transcription provider. Syncing these recordings transcribes them on Omi\'s servers instead, and they count toward your plan\'s transcription limit.'**
+  String get syncOwnProviderRecordingsMessage;
 
   /// Body warning that syncing transcribes on Omi servers and counts toward the plan limit
   ///

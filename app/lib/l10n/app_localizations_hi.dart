@@ -9043,6 +9043,10 @@ class AppLocalizationsHi extends AppLocalizations {
       'स्वचालित अपलोड बंद है क्योंकि आप अपना स्वयं का ट्रांसक्रिप्शन प्रदाता उपयोग करते हैं। “सिंक” इन रिकॉर्डिंग को Omi पर भेजता है।';
 
   @override
+  String get autoUploadOffOwnProviderRecordings =>
+      'कुछ रिकॉर्डिंग आपके अपने ट्रांसक्रिप्शन प्रदाता के साथ की गई थीं। “सिंक” इन रिकॉर्डिंग को Omi पर भेजता है।';
+
+  @override
   String get autoUploadOffAutoSync =>
       'स्वचालित अपलोड बंद है क्योंकि “स्वतः सिंक” बंद है। “सिंक” इन रिकॉर्डिंग को Omi पर भेजता है।';
 
@@ -9231,6 +9235,10 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get syncCustomSttWarningTitle => 'सिंक Omi ट्रांसक्रिप्शन का उपयोग करता है';
+
+  @override
+  String get syncOwnProviderRecordingsMessage =>
+      'कुछ रिकॉर्डिंग आपके अपने ट्रांसक्रिप्शन प्रदाता के साथ की गई थीं। इन रिकॉर्डिंग को सिंक करने पर ये Omi के सर्वर पर ट्रांसक्राइब होंगी और आपकी योजना की ट्रांसक्रिप्शन सीमा में गिनी जाएंगी।';
 
   @override
   String get syncCustomSttWarningMessage =>

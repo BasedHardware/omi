@@ -9095,6 +9095,10 @@ class AppLocalizationsBg extends AppLocalizations {
       'Автоматичното качване е изключено, защото използвате собствен доставчик за транскрипция. „Синхронизирай“ изпраща тези записи към Omi.';
 
   @override
+  String get autoUploadOffOwnProviderRecordings =>
+      'Някои записи са направени със собствения ви доставчик за транскрипция. „Синхронизирай“ изпраща тези записи към Omi.';
+
+  @override
   String get autoUploadOffAutoSync =>
       'Автоматичното качване е изключено, защото „Автоматична синхронизация“ е изключена. „Синхронизирай“ изпраща тези записи към Omi.';
 
@@ -9284,6 +9288,10 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get syncCustomSttWarningTitle => 'Синхронизирането използва транскрипция на Omi';
+
+  @override
+  String get syncOwnProviderRecordingsMessage =>
+      'Някои записи са направени със собствения ви доставчик за транскрипция. Синхронизирането на тези записи ги транскрибира на сървърите на Omi и те се отчитат към лимита за транскрипция на вашия план.';
 
   @override
   String get syncCustomSttWarningMessage =>

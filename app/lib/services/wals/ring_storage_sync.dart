@@ -601,6 +601,7 @@ class RingStorageSyncImpl implements RingStorageSync {
         }
         unread = _packetsOutsideLiveTail(connection, device.id, info);
         if (unread == 0) {
+          if (info.unreadPackets == 0) OwnProviderPeriods.pendantEmpty(device.id);
           await _markPairedIfNewEmptyRing(connection, info: info, stillValid: current);
           if (!current()) return;
           final hadInventory = _wals.isNotEmpty;
@@ -612,6 +613,7 @@ class RingStorageSyncImpl implements RingStorageSync {
         final status = await connection.getRingStatus();
         if (!current()) return;
         unread = status?.unreadPackets ?? 0;
+        if (status?.unreadPackets == 0) OwnProviderPeriods.pendantEmpty(device.id);
         if (unread == 0 || await _unreadIsLiveTail(connection)) {
           if (!current()) return;
           await _ringCustodyReadyOf(connection);
@@ -1509,7 +1511,7 @@ class RingStorageSyncImpl implements RingStorageSync {
                         : _custody
                             .sourceMarks(custodyDeviceId, epoch, indexedRing)
                             ?.recordingForDrain(chunkSeqs.first, counts, SharedPreferencesUtil().uid),
-                    phoneOnly: DrainedAudioCustody.phoneOnlyAtPersist(),
+                    phoneOnly: DrainedAudioCustody.phoneOnlyAtPersist(recordedAt: chunkTimerStart),
                     stampFileDigest: legacyRead != null,
                     nextCollisionSequence: () => _storageFileSeq++);
             if (ringDrainRecoveryEnabled && ringId != null) {

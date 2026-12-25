@@ -362,6 +362,30 @@ void main() {
     expect(await sync.getMissingWals(), isEmpty);
   });
 
+  for (final independent in [true, false]) {
+    test('an empty pendant is noted once the own-provider period is over (independent: $independent)', () async {
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      SharedPreferences.setMockInitialValues({OwnProviderPeriods.key: '[[0,${now - 3600}]]', 'uid': 'owner'});
+      await SharedPreferencesUtil.init();
+      Future<void> look(int unread) async {
+        final ring = _RingModel(readSeq: 8, writeSeq: 8 + unread);
+        final custody = newCustody(trustAll: true);
+        await custody.beginConnection('pendant-1', ring.epoch, ring.info, effectiveCaps: 0x0F);
+        final sync = syncFor(ring, _FakeLocalSync(), ringWal(ring), custody: custody)
+          ..testWals = []
+          ..independentDiscovery = independent;
+        await sync.refreshWalsFromDevice();
+      }
+
+      await look(2);
+      expect(OwnProviderPeriods.stamp(now - 7200, 60, pendant: 'pendant-1'), greaterThan(0));
+      await look(0);
+      expect(OwnProviderPeriods.stamp(now - 7200, 60, pendant: 'pendant-1'), 0);
+      SharedPreferences.setMockInitialValues({});
+      await SharedPreferencesUtil.init();
+    });
+  }
+
   test('a read of the hole before proven audio stops where the proof begins', () async {
     final ring = _RingModel(readSeq: 0, writeSeq: 70);
     final custody = await liveRun(ring, 5, 65, durable: true);

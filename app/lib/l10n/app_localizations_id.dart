@@ -9066,6 +9066,10 @@ class AppLocalizationsId extends AppLocalizations {
       'Unggah otomatis nonaktif karena Anda memakai penyedia transkripsi sendiri. “Sinkronkan” mengirim rekaman ini ke Omi.';
 
   @override
+  String get autoUploadOffOwnProviderRecordings =>
+      'Beberapa rekaman dibuat dengan penyedia transkripsi Anda sendiri. “Sinkronkan” mengirim rekaman ini ke Omi.';
+
+  @override
   String get autoUploadOffAutoSync =>
       'Unggah otomatis nonaktif karena “Sinkronisasi otomatis” dimatikan. “Sinkronkan” mengirim rekaman ini ke Omi.';
 
@@ -9252,6 +9256,10 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get syncCustomSttWarningTitle => 'Sinkronisasi memakai transkripsi Omi';
+
+  @override
+  String get syncOwnProviderRecordingsMessage =>
+      'Beberapa rekaman dibuat dengan penyedia transkripsi Anda sendiri. Menyinkronkan rekaman ini akan mentranskripsikannya di server Omi dan dihitung dalam batas transkripsi paket Anda.';
 
   @override
   String get syncCustomSttWarningMessage =>

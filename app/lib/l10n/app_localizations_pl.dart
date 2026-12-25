@@ -9085,6 +9085,10 @@ class AppLocalizationsPl extends AppLocalizations {
       'Automatyczne przesyłanie jest wyłączone, ponieważ używasz własnego dostawcy transkrypcji. „Synchronizuj” wysyła te nagrania do Omi.';
 
   @override
+  String get autoUploadOffOwnProviderRecordings =>
+      'Niektóre nagrania powstały, gdy używano Twojego własnego dostawcy transkrypcji. „Synchronizuj” wysyła te nagrania do Omi.';
+
+  @override
   String get autoUploadOffAutoSync =>
       'Automatyczne przesyłanie jest wyłączone, ponieważ opcja „Automatyczna synchronizacja” jest wyłączona. „Synchronizuj” wysyła te nagrania do Omi.';
 
@@ -9278,6 +9282,10 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get syncCustomSttWarningTitle => 'Synchronizacja korzysta z transkrypcji Omi';
+
+  @override
+  String get syncOwnProviderRecordingsMessage =>
+      'Niektóre nagrania powstały, gdy używano Twojego własnego dostawcy transkrypcji. Synchronizacja tych nagrań transkrybuje je na serwerach Omi i są wliczane do limitu transkrypcji w Twoim planie.';
 
   @override
   String get syncCustomSttWarningMessage =>

@@ -1,3 +1,5 @@
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/wals/own_provider_hold.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/sync/auto_upload_gate.dart';
 import 'package:omi/utils/sync/offline_sync_amounts.dart';
@@ -65,7 +67,9 @@ class AudioPipelineStatus {
   /// [rows] are the collapsed pending-work rows (`derivedWals.pendingWork`). [transferActive] is
   /// true only while a pendant download (ring, SD card, flash pages) is running; [ringSeconds] is
   /// ring audio announced by the pendant and not yet indexed as rows. [manualSyncOnly] is
-  /// `autoUploadOffShown() != null`: phone audio then waits for the user's Sync.
+  /// `autoUploadOffShown() != null`: phone audio then waits for the user's Sync. Otherwise audio
+  /// held for its provider ([OwnProviderHold]) is reported only when nothing else is pending; with
+  /// that provider still selected, a Sync takes all of it.
   static AudioPipelineStatus of(
     Iterable<Wal> rows, {
     required bool transferActive,
@@ -85,7 +89,9 @@ class AudioPipelineStatus {
       uploadsFailing,
       online,
       manualSyncOnly,
-      ringSeconds
+      ringSeconds,
+      OwnProviderHold.revision,
+      SharedPreferencesUtil().useCustomStt
     );
     if (rows is List<Wal>) {
       final memo = _memo[rows];
@@ -113,12 +119,16 @@ class AudioPipelineStatus {
     required int ringSeconds,
     required int now,
   }) {
-    var device = 0, phone = 0, recordings = 0, waitsForSync = false;
+    final holdApart = !manualSyncOnly && !SharedPreferencesUtil().useCustomStt;
+    var device = 0, phone = 0, recordings = 0, held = 0, heldRecordings = 0, waitsForSync = false;
     for (final wal in rows) {
       if (!walCountsTowardPipeline(wal, nowSeconds: now)) continue;
       final seconds = wal.seconds > 0 ? wal.seconds : 0;
       if (walIsOnDevice(wal)) {
         device += seconds;
+      } else if (holdApart && OwnProviderHold.holds(wal)) {
+        held += seconds;
+        heldRecordings++;
       } else {
         phone += seconds;
         recordings++;
@@ -141,6 +151,10 @@ class AudioPipelineStatus {
       state = AudioPipelineState.uploading;
     } else if (device > 0) {
       state = AudioPipelineState.onDevice;
+    } else if (held > 0) {
+      state = AudioPipelineState.autoUploadOff;
+      phone = held;
+      recordings = heldRecordings;
     } else {
       state = AudioPipelineState.calm;
     }

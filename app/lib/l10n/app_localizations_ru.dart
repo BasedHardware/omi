@@ -9092,6 +9092,10 @@ class AppLocalizationsRu extends AppLocalizations {
       'Автозагрузка выключена, потому что вы используете собственный сервис транскрипции. Кнопка «Синхронизация» отправляет эти записи в Omi.';
 
   @override
+  String get autoUploadOffOwnProviderRecordings =>
+      'Некоторые записи сделаны с вашим собственным сервисом транскрипции. Кнопка «Синхронизация» отправляет эти записи в Omi.';
+
+  @override
   String get autoUploadOffAutoSync =>
       'Автозагрузка выключена, потому что «Автосинхронизация» выключена. Кнопка «Синхронизация» отправляет эти записи в Omi.';
 
@@ -9284,6 +9288,10 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get syncCustomSttWarningTitle => 'Синхронизация использует транскрипцию Omi';
+
+  @override
+  String get syncOwnProviderRecordingsMessage =>
+      'Некоторые записи сделаны с вашим собственным сервисом транскрипции. Синхронизация этих записей расшифрует их на серверах Omi, и они будут засчитаны в лимит транскрипции вашего тарифа.';
 
   @override
   String get syncCustomSttWarningMessage =>

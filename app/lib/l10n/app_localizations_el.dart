@@ -9127,6 +9127,10 @@ class AppLocalizationsEl extends AppLocalizations {
       'Η αυτόματη μεταφόρτωση είναι ανενεργή επειδή χρησιμοποιείτε δικό σας πάροχο μεταγραφής. Το «Συγχρονισμός» στέλνει αυτές τις ηχογραφήσεις στο Omi.';
 
   @override
+  String get autoUploadOffOwnProviderRecordings =>
+      'Ορισμένες ηχογραφήσεις έγιναν με τον δικό σας πάροχο μεταγραφής. Το «Συγχρονισμός» στέλνει αυτές τις ηχογραφήσεις στο Omi.';
+
+  @override
   String get autoUploadOffAutoSync =>
       'Η αυτόματη μεταφόρτωση είναι ανενεργή επειδή η επιλογή «Αυτόματος συγχρονισμός» είναι απενεργοποιημένη. Το «Συγχρονισμός» στέλνει αυτές τις ηχογραφήσεις στο Omi.';
 
@@ -9317,6 +9321,10 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get syncCustomSttWarningTitle => 'Ο συγχρονισμός χρησιμοποιεί τη μεταγραφή του Omi';
+
+  @override
+  String get syncOwnProviderRecordingsMessage =>
+      'Ορισμένες ηχογραφήσεις έγιναν με τον δικό σας πάροχο μεταγραφής. Ο συγχρονισμός αυτών των ηχογραφήσεων τις μεταγράφει στους διακομιστές του Omi και προσμετρώνται στο όριο μεταγραφής του προγράμματός σας.';
 
   @override
   String get syncCustomSttWarningMessage =>

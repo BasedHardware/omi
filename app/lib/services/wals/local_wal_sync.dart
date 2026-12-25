@@ -76,6 +76,7 @@ import 'package:omi/services/wals/pendant_ring_custody.dart';
 import 'package:omi/services/wals/batch_ring_proof.dart';
 import 'package:omi/services/wals/mobile_batch_upload_hold.dart';
 import 'package:omi/services/wals/mobile_held_wal_signal.dart';
+import 'package:omi/services/wals/own_provider_hold.dart';
 import 'package:omi/services/experiments/mobile_batch_upload_hold_gate.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/cv1_wal_repair.dart';
@@ -1066,6 +1067,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     // is owned by the signed-in account. Stamp only when unstamped so a
     // record surfaced by native recovery keeps its original owner.
     wal.ownerUid ??= _currentWalOwnerUid();
+    wal.ownProviderAt ??= OwnProviderPeriods.stamp(wal.timerStart, wal.seconds);
     wal.repairLegacyImportedCustody();
     // Native-storage recovery can surface old WALs while a new recording is
     // active. Only inherit the current session's location for WALs that began
@@ -2149,6 +2151,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       final wal = wals[i];
 
       if (wal.storage == WalStorage.mem) {
+        if ((wal.ownProviderAt ?? 0) == 0) {
+          wal.ownProviderAt = OwnProviderPeriods.stamp(wal.timerStart, wal.seconds);
+        }
         if (!_pendingRetiredMicrophone.contains(wal) &&
             wal.status == WalStatus.miss &&
             !wal.holdForUser &&
@@ -3937,9 +3942,13 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   /// transcription returns to the ordinary upload path, whatever mode is selected now (so audio
   /// drained under on-device STT is never stranded after a mode change). Only that explicit
   /// action calls this; a mode switch never rewrites custody. Phone-captured on-device audio
-  /// (overflow, live capture) and WALs the runner is transcribing are never released here.
-  Future<int> releaseDrainedDeviceAudioForUpload() =>
-      _releasePhoneRows(_wals.where((w) => w.processing == WalProcessing.phoneDrain), _sessionGeneration);
+  /// (overflow, live capture) and WALs the runner is transcribing are never released here, nor is
+  /// a recording the confirmation did not name.
+  Future<int> releaseDrainedDeviceAudioForUpload() => _releasePhoneRows(
+      _wals.where((w) => w.processing == WalProcessing.phoneDrain && OwnProviderHold.approved(w)), _sessionGeneration);
+
+  /// The user confirmed sending recordings ([OwnProviderHold.approve]): keep that over a restart.
+  Future<bool> saveSyncApprovals() => _saveWalsToFile(_sessionGeneration);
 
   List<Wal>? _publishedWals;
   WalTrackedList? _publishedSource;

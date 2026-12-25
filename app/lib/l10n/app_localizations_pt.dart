@@ -9071,6 +9071,10 @@ class AppLocalizationsPt extends AppLocalizations {
       'O envio automático está desativado porque você usa seu próprio provedor de transcrição. “Sincronizar” envia estas gravações para a Omi.';
 
   @override
+  String get autoUploadOffOwnProviderRecordings =>
+      'Algumas gravações foram feitas com seu próprio provedor de transcrição. “Sincronizar” envia estas gravações para a Omi.';
+
+  @override
   String get autoUploadOffAutoSync =>
       'O envio automático está desativado porque “Sincronização automática” está desativada. “Sincronizar” envia estas gravações para a Omi.';
 
@@ -9259,6 +9263,10 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get syncCustomSttWarningTitle => 'A sincronização usa a transcrição da Omi';
+
+  @override
+  String get syncOwnProviderRecordingsMessage =>
+      'Algumas gravações foram feitas com seu próprio provedor de transcrição. Sincronizar estas gravações as transcreve nos servidores da Omi e elas contam para o limite de transcrição do seu plano.';
 
   @override
   String get syncCustomSttWarningMessage =>
