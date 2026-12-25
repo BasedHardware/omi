@@ -253,6 +253,17 @@ def _quarter(at: datetime) -> datetime:
     return at.replace(minute=at.minute // 15 * 15, second=0, microsecond=0)
 
 
+def _hours_jumped_over(prior: Dict[int, List[str]], groups: Dict[int, List[str]]) -> Dict[int, List[str]]:
+    """Zones by the local hour their clocks skipped in this quarter (01:59 to 03:00 skips 2): its owners are due now."""
+    hour_before = {zone: hour for hour, zones in prior.items() for zone in zones}
+    jumped: Dict[int, List[str]] = {}
+    for hour, zones in groups.items():
+        for zone in zones:
+            if (hour - hour_before.get(zone, hour)) % 24 == 2:
+                jumped.setdefault((hour - 1) % 24, []).append(zone)
+    return jumped
+
+
 def admit_cohorts(
     now: datetime, cursor: Optional[dict], grouped_hours: Callable[[datetime], Dict[int, List[str]]]
 ) -> tuple[List[DueCohort], float]:
@@ -295,10 +306,11 @@ def admit_cohorts(
     prior = grouped_hours(previous) if previous else {}
     while _quarter(at) <= _quarter(now):
         groups = grouped_hours(at)
+        jumped = _hours_jumped_over(prior, groups)
         parts = []
-        for hour in rotate_to(sorted(groups), cursor_hour(legacy)):
+        for hour in rotate_to(sorted({*groups, *jumped}), cursor_hour(legacy)):
             unchanged = set(prior.get(hour, []))
-            zones = [zone for zone in groups[hour] if zone not in unchanged]
+            zones = [zone for zone in groups.get(hour, []) if zone not in unchanged] + jumped.get(hour, [])
             for offset in range(0, len(zones), 30):
                 parts.append(
                     RecipientPartition(hour, zones[offset : offset + 30], retry_only=cursor_retry_only(legacy))
