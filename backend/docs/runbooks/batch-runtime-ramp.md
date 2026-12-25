@@ -147,6 +147,52 @@ line). The label says why an off stayed:
 `unlisted_card` counts saves whose target is a manually merged v3 card. It lists no audio saved under itself, so
 nothing is stored there.
 
+### Saving older recordings
+
+[`mark_go_session_audio.py`](../../scripts/mark_go_session_audio.py) marks recordings that were published before
+saving existed as owing a save. `workerd` then saves them like new ones. The script's header explains its commands,
+its private files and every reason it ends by itself. Merging it runs nothing. Marking writes to the production
+ledger and needs its owner's approval each time.
+
+Before it:
+
+- Saving is on, and the recordings that already wait for it are nearly done: the script marks nothing while more
+  than 500 others owe a save (`others_open`). Raise `--others` only if the rest is known to be stuck.
+- `omi-go-session-audio-purge-overdue` is live and quiet. Keep it on.
+- Tell the on-call that `omi-go-session-audio-overdue` will fire, because every older recording was published over a
+  day ago, and silence that one alert for the run.
+- Nobody runs `backfill_go_session_audio.py` meanwhile.
+
+Then, each step only if the one before is clean:
+
+1. `list`, then `mark` without `--apply`. Read the `left_out_*` counts. `copy_elsewhere` are recordings with a file
+   that is gone from staging while the copies bucket still has it. A save would settle that file as `staged_missing`,
+   which is final, so they wait until a save can read that bucket.
+2. `mark --apply --limit 10`, then `check`. Compare the stored files with the ledger and play one in the app. Repeat
+   `check` 24 hours later: `files_after_delete` must be 0.
+3. `--limit 100`, then `--limit 1000`, then no limit. Rebuild the list every day; the script refuses an older one.
+   `--limit` counts the recordings of one run, so the next run goes on with the rest of the list.
+
+**How long.** At 25,000 files an hour, 64,000 recordings (about 984,000 files) take about 39 hours, after the wait for
+the recordings that go first. It is a measured average for new recordings, not a promise. Files leave staging 14 days
+after they arrived, so start early enough for the first `erase_at` of the list. A recording whose first file goes within
+2 hours is not marked.
+
+**New recordings.** Theirs is asked for when they are published, not through the retry list. At most 299 older ones are
+open at once, about 11 minutes of work at that speed, which is the most a new one can wait behind them.
+
+**Stopping.** Create the stop file: within a minute nothing more is marked, and up to 299 open recordings finish. `undo
+--apply` takes back those `workerd` has not asked for yet. If that is not enough, turn saving off as below; that also
+stops new recordings. Stopping halfway loses nothing by itself: a saved recording is complete, one in progress stays
+owed, and the rest is unchanged, but keeps its erase date. To go on, run `check`, rebuild the list and run `mark` again
+with the same journal.
+
+**After `after_delete`:** do not go on. The save owes the erasure of such a file 1 hour and 24 hours after it was
+written. Run `check` after each. The check covers the conversation and the ones it had been merged into when it was
+marked, not a merge after that.
+
+### Stopping and the accepted risk
+
 To stop saving, install `workerd` with `intake.saveSessionAudio: "off"`
 (`GO_BATCH_SAVE_SESSION_AUDIO`). No new save starts, running ones finish, and
 recordings stay owed with their staged copies until it is on again. Keep the new
