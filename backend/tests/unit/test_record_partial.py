@@ -1430,3 +1430,33 @@ async def test_drainer_defers_an_expired_page_receipt_for_a_day(source, audio, m
     assert pending(source)['state'] == 'record_pending'
     assert pending(source)['available_at'] == now + 86400
     assert record_partial.RERUNS.labels(phase='initial', outcome='receipt_expired')._value.get() == before + 1
+
+
+@pytest.mark.parametrize('days_left,renewed', [(20, False), (13, True)])
+async def test_waiting_page_keeps_its_receipt_until_it_settles(source, audio, days_left, renewed):
+    audio.add(100)
+    assert finish(source) == 'partial_finished'
+    await audio.drain()
+    await audio.drain()
+    content = record_partial.page_content(pending(source)['partial_run'])
+    expires = datetime.fromtimestamp(NOW + days_left * 86400, timezone.utc)
+
+    def settle(status):
+        def commit(tx):
+            row = tx.get('content', 'synthetic/' + content)
+            row.update(status=status, expires_at=expires, usage_steps=['kept'])
+            tx.put('content', 'synthetic/' + content, row)
+
+        source[0].run(commit)
+
+    settle('partial')
+    before = source[0].run(lambda tx: tx.get('content', 'synthetic/' + content))
+    objects = set(audio.artifacts.client.objects)
+    await audio.drain()
+    after = source[0].run(lambda tx: tx.get('content', 'synthetic/' + content))
+    assert after.pop('expires_at') == (datetime.fromtimestamp(NOW + 45 * 86400, timezone.utc) if renewed else expires)
+    before.pop('expires_at')
+    assert after == before and set(audio.artifacts.client.objects) == objects
+    settle('completed')
+    await audio.drain()
+    assert source[0].run(lambda tx: tx.get('content', 'synthetic/' + content))['expires_at'] == expires
