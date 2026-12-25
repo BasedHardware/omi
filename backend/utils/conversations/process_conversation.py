@@ -292,6 +292,7 @@ from utils.conversations.meeting_context import (
     select_overlapping_meeting,
 )
 from utils.conversations.meeting_context import (
+    drop_refused_stamp as _drop_refused_stamp,
     meeting_context_from_redis_mapping as _meeting_context_from_redis_mapping,
     meeting_context_from_time_overlap as _meeting_context_from_time_overlap,
     stored_meeting_context as _stored_meeting_context,
@@ -2807,6 +2808,7 @@ def _enrich_meeting_context(uid: str, conversation: Any) -> Optional[CalendarMee
     started_at = getattr(conversation, 'started_at', None)
     finished_at = getattr(conversation, 'finished_at', None)
     has_window = bool(started_at and finished_at)
+    _drop_refused_stamp(conversation)
 
     # This is a pre-finalization cost gate, not a treatment verdict: discard is
     # not known until summarization completes. Keep expensive provider reads off
@@ -2873,6 +2875,10 @@ def _enrich_meeting_context(uid: str, conversation: Any) -> Optional[CalendarMee
     stored_supplier = once('stored', _stored) if _stored_meeting_lookup_enabled() else None
     calendar_supplier = once('calendar', _calendar) if has_window else None
     screen_supplier = once('screen', _screen) if has_window else None
+
+    if stored_supplier is not None:
+        # Before the direct context is read: this read also clears a stamp the conversation is not specific to.
+        stored_supplier()
 
     def resolve_context():
         direct_context = _stored_meeting_context(conversation)

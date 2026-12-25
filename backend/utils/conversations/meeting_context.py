@@ -860,6 +860,54 @@ def stored_meeting_window(record: dict[str, Any]) -> Optional[tuple[datetime, da
     return start, end
 
 
+def _link_rejection(
+    record: dict[str, Any], conversation: Any, window: tuple[datetime, datetime], overlap_seconds: float
+) -> Optional[str]:
+    participants = [p for p in record.get('participants') or () if isinstance(p, dict)]
+    return calendar_specificity.rejection(
+        conversation,
+        overlap_seconds=overlap_seconds,
+        event_start=window[0],
+        event_end=window[1],
+        remote=bool(record.get('meeting_link') or record.get('platform'))
+        or calendar_specificity.is_remote_text(record.get('meeting_link')),
+        keywords=calendar_specificity.event_keywords(
+            record.get('title'), [p.get('name') or p.get('email') for p in participants]
+        ),
+    )
+
+
+def _refused_at_start(source: str, record: dict[str, Any], conversation: Any) -> bool:
+    """Whether overlap linking would refuse the meeting that was active when this recording started."""
+    window = stored_meeting_window(record)
+    started_at = _as_utc(getattr(conversation, 'started_at', None))
+    finished_at = _as_utc(getattr(conversation, 'finished_at', None))
+    if window is None or started_at is None or finished_at is None or not calendar_specificity.enabled():
+        return False
+    overlap = max(0.0, (min(window[1], finished_at) - max(window[0], started_at)).total_seconds())
+    reason = _link_rejection(record, conversation, window, overlap)
+    if reason is not None:
+        calendar_specificity.reject(source, reason, conversation)
+    return reason is not None
+
+
+def drop_refused_stamp(conversation: Any, records: Iterable[dict[str, Any]] = ()) -> None:
+    """Clear listen's meeting-at-start stamp when the finished conversation is not specific to that meeting.
+
+    Listen stamps identity before any speech, without participants or meeting link; ``records`` are stored
+    meetings already read, used for the full event. A context a client sent or a run resolved always carries
+    participants and is never touched. The key is set to None because the persist write merges maps.
+    """
+    external_data = getattr(conversation, 'external_data', None)
+    stamp = external_data.get('calendar_meeting_context') if isinstance(external_data, dict) else None
+    if not isinstance(stamp, dict) or not stamp or 'participants' in stamp:
+        return
+    identity = (stamp.get('calendar_event_id'), stamp.get('calendar_source'))
+    record = next((r for r in records if (r.get('calendar_event_id'), r.get('calendar_source')) == identity), stamp)
+    if _refused_at_start('stamp', record, conversation):
+        conversation.external_data = {**external_data, 'calendar_meeting_context': None}
+
+
 def select_overlapping_meeting(
     records: list[dict[str, Any]],
     *,
@@ -906,18 +954,7 @@ def select_overlapping_meeting(
         source_priority = 0 if record.get('calendar_source') == 'screen_activity' else 1
         score = (source_priority, overlap)
         if specific:
-            participants = [p for p in record.get('participants') or () if isinstance(p, dict)]
-            reason = calendar_specificity.rejection(
-                conversation,
-                overlap_seconds=overlap,
-                event_start=meeting_start,
-                event_end=meeting_end,
-                remote=bool(record.get('meeting_link') or record.get('platform'))
-                or calendar_specificity.is_remote_text(record.get('meeting_link')),
-                keywords=calendar_specificity.event_keywords(
-                    record.get('title'), [p.get('name') or p.get('email') for p in participants]
-                ),
-            )
+            reason = _link_rejection(record, conversation, window, overlap)
             if reason is not None:
                 calendar_specificity.reject('stored', reason, conversation)
                 continue
@@ -1045,7 +1082,7 @@ def meeting_context_from_redis_mapping(uid: str, conversation: Any) -> Optional[
         if not meeting_id:
             return None
         meeting_data = calendar_db.get_meeting(uid, meeting_id)
-        if not meeting_data:
+        if not meeting_data or _refused_at_start('mapped', meeting_data, conversation):
             return None
         parsed = CalendarMeetingContext.from_records([meeting_data])
         return parsed[0] if parsed else None
@@ -1061,12 +1098,14 @@ def meeting_context_from_time_overlap(
 
     Independent of the Redis mapping and of any OAuth grant: it reads the same
     `users/{uid}/meetings` collection that `POST /v1/calendar/meetings` writes.
+    The same records decide whether listen's meeting-at-start stamp stays.
     """
     if started_at is None or finished_at is None:
         return None
     try:
         tolerance = timedelta(minutes=MEETING_SEARCH_TOLERANCE_MINUTES)
         records = calendar_db.get_meetings_in_time_range(uid, started_at - tolerance, finished_at + tolerance)
+        drop_refused_stamp(conversation, records)
         return select_overlapping_meeting(
             records, started_at=started_at, finished_at=finished_at, conversation=conversation
         )
