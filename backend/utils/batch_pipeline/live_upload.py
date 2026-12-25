@@ -46,7 +46,7 @@ from config.batch_pipeline_coverage_wait import (
 )
 from config.batch_pipeline_language import admission_language_exclusion_enabled, batch_admission_language
 from database import record_wal_duplicate as duplicate_ledger
-from database import recording_sessions
+from database import archive_links, recording_sessions
 from database._client import is_retryable_firestore_transaction_error
 from database.conversations import claim_record_lane_owner
 from database.batch_engine_pin import EXTERNAL_PIN, read_pin, requires_python_byok
@@ -1641,8 +1641,6 @@ async def _answer_registered_upload(
                 store=store,
             )
             if acked:
-                from database import archive_links
-
                 if before_coverage is not None and archive_links.enabled():
                     await run_blocking(
                         db_executor, store.run, lambda tx: archive_links.covered(tx, uid, content_id, [conversation_id])

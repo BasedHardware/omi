@@ -12,7 +12,7 @@ from prometheus_client import Counter, Gauge
 
 from config.record_audio import record_identity
 from database import archive_links as links
-from database._client import db
+from database._client import get_firestore_client
 from database.sync_content_documents import sync_content_document
 from utils.executors import run_blocking, storage_executor
 from utils.other import storage
@@ -224,7 +224,8 @@ def deliver(client, bucket, snapshot):
 
 
 @object_get_reader(Reader.ARCHIVE_RECONCILE)
-def reconcile(snapshot):
+def reconcile(snapshot, *, firestore_client=None):
+    db = firestore_client if firestore_client is not None else get_firestore_client()
     row = snapshot.to_dict()
     bucket = storage.get_private_cloud_sync_bucket()
     try:
@@ -279,16 +280,17 @@ def due(work, now):
     return list(work.where(filter=FieldFilter('due', '<=', now)).order_by('due').limit(64).stream(timeout=5))
 
 
-async def sweep(lease=None):
+async def sweep(lease=None, *, firestore_client=None):
     global _next_counts
     if not links.enabled():
         return False
+    db = firestore_client if firestore_client is not None else get_firestore_client()
     work = links.collection(db)
     deadline = time.monotonic() + 4
     page = await run_blocking(storage_executor, due, work, time.time())
     for index in range(0, len(page), 12):
         results = await asyncio.gather(
-            *(run_blocking(storage_executor, reconcile, row) for row in page[index : index + 12]),
+            *(run_blocking(storage_executor, reconcile, row, firestore_client=db) for row in page[index : index + 12]),
             return_exceptions=True,
         )
         for error in results:

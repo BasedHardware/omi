@@ -6,7 +6,7 @@ import pytest
 from google.api_core.exceptions import NotFound, PreconditionFailed
 from google.cloud import firestore
 
-from database import archive_links as links, audio_purge, owner_data_registry
+from database import archive_links as links, audio_purge, batch_pipeline_coalescing_completion, owner_data_registry
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreSnapshot
 from utils.batch_pipeline import archive_followup as follow, serving
 
@@ -240,18 +240,18 @@ def test_suppressed_without_ids_still_records_generation(store):
 async def test_switch_pauses_all_writers_and_resumes_queue(store, monkeypatch):
     ref = waiting(store, state='ready', ids=['source'])
     monkeypatch.setenv('SYNC_ARCHIVE_FOLLOWUP_ENABLED', 'false')
-    monkeypatch.setattr(links, 'db', None)
     links.register('owner', 'bundle', PATH, 'hint')
     assert links.prepare(None, None, None, None) == []
     assert not await follow.sweep()
     assert ref.path in store.rows
     monkeypatch.setenv('SYNC_ARCHIVE_FOLLOWUP_ENABLED', 'true')
-    monkeypatch.setattr(follow, 'db', store)
     monkeypatch.setattr(follow, '_next_counts', float('inf'))
     monkeypatch.setattr(follow, 'due', lambda *_: [snapshot(ref)])
     b, blob = bucket()
-    monkeypatch.setattr(follow, 'reconcile', lambda snap: follow.deliver(store, b, snap))
-    assert await follow.sweep()
+    monkeypatch.setattr(
+        follow, 'reconcile', lambda snap, *, firestore_client: follow.deliver(firestore_client, b, snap)
+    )
+    assert await follow.sweep(firestore_client=store)
     assert ref.path not in store.rows
     assert links.final_ids(blob.metadata) == {'source'}
 
@@ -261,7 +261,6 @@ def test_archive_metadata_leaves_existing_routes_unchanged(monkeypatch):
     b, blob = bucket()
     blob.metadata = {links.FINAL: 'invalid'}
     b.list_blobs.side_effect = [[blob], []]
-    monkeypatch.setattr(links, 'db', None)
     audio_purge.delete_linked_originals(b, 'owner', 'source', real_gcs=True)
     blob.delete.assert_not_called()
 
@@ -293,7 +292,7 @@ def test_registration_reuses_content_without_replacing_result(monkeypatch):
     ref.create.side_effect = links.AlreadyExists('exists')
     monkeypatch.setattr(links, 'pending', lambda *_: ref)
     monkeypatch.setenv('SYNC_ARCHIVE_FOLLOWUP_ENABLED', 'true')
-    links.register('owner', 'bundle', PATH, 'hint')
+    links.register('owner', 'bundle', PATH, 'hint', firestore_client=Mock())
     patch = ref.update.call_args.args[0]
     assert 'state' not in patch and 'ids' not in patch and 'since' not in patch
     assert list(patch['paths'].values) == [PATH]
@@ -326,12 +325,12 @@ async def test_losing_lease_or_disabling_revokes_published_counts(monkeypatch, e
 def test_provisional_expiry_replaced_at_completion(store, monkeypatch):
     ref = Mock()
     monkeypatch.setattr(links, 'pending', lambda *a: ref)
-    links.register('owner', 'bundle', PATH, None)
+    links.register('owner', 'bundle', PATH, None, firestore_client=store)
     initial = ref.create.call_args.args[0]
     duration = links.LEDGER_RETENTION_DAYS * 86400
     assert initial['expiry'] == initial['waiting_expiry'] == initial['since'] + duration
     ref.create.side_effect = links.AlreadyExists('exists')
-    links.register('owner', 'bundle', PATH, None)
+    links.register('owner', 'bundle', PATH, None, firestore_client=store)
     assert not {'waiting_expiry', 'expiry'}.intersection(ref.update.call_args.args[0])
     tx = Mock()
     links.publish(tx, [(ref, False, initial)], EMPTY, completed_at=initial['since'] + 300)
@@ -380,10 +379,9 @@ def test_redirect_cycle_is_counted_daily(store, monkeypatch):
     b, blob = bucket()
     snap = snapshot(ref)
     snap.reference = Mock()
-    monkeypatch.setattr(follow, 'db', store)
     monkeypatch.setattr(follow.storage, 'get_private_cloud_sync_bucket', lambda: b)
     start = follow.time.time()
-    follow.reconcile(snap)
+    follow.reconcile(snap, firestore_client=store)
     change = snap.reference.update.call_args.args[0]
     assert change['state'] == 'unresolved' and change['due'] >= start + 86400
     blob.patch.assert_not_called()
@@ -419,11 +417,10 @@ def test_registration_grace_uses_latest_attempt(store):
 
 @pytest.mark.asyncio
 async def test_lost_lease_during_counts_clears_gauges(monkeypatch, store):
-    monkeypatch.setattr(follow, 'db', store)
     monkeypatch.setattr(follow, '_next_counts', 0)
     monkeypatch.setattr(follow, 'due', lambda *_: [])
     monkeypatch.setattr(follow, 'report', lambda *_: [('waiting', 4, 7, 1)])
-    await follow.sweep(SimpleNamespace(seconds_left=lambda: 0))
+    await follow.sweep(SimpleNamespace(seconds_left=lambda: 0), firestore_client=store)
     assert not next(iter(follow.WAITING.collect())).samples
 
 
@@ -512,3 +509,15 @@ def test_old_admission_checks_server_intake(store, repair):
     follow.deliver(store, b, snapshot(ref))
     assert blob.metadata.get(links.FINAL) != '[]'
     assert blob.metadata[links.UNCERTAIN] == (links.INCOMPLETE if repair else links.LEGACY)
+
+
+def test_joined_silence_uses_job_counts_for_member_replay():
+    tx = Mock()
+    result = {**VALID, 'total_segments': 2, 'silent_segments': 1, 'no_recoverable_speech_segments': 1}
+    prepared = [(Mock(), Mock(), {'original_units': 1}, 'target') for _ in range(2)]
+    batch_pipeline_coalescing_completion.write(tx, prepared, result, 1)
+    for call in tx.update.call_args_list[1::2]:
+        receipt = call.args[1]['result']
+        assert receipt['total_segments'] == 1
+        assert links.evidence(receipt) == 'empty'
+        assert links.evidence({**receipt, 'silent_segments': 0}) == 'unknown'

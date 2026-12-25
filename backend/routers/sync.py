@@ -1747,7 +1747,7 @@ async def sync_local_files_v2(
             return record_response
 
         if session_pin is None:
-            await archive_originals()
+            await archive_originals(hint_cid=supplied_conversation_id)
 
         batch_attempted = False
         if record_response is RecordUploadRoute.BATCH:

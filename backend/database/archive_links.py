@@ -9,8 +9,9 @@ from google.api_core.exceptions import AlreadyExists, NotFound
 from google.api_core.retry import Retry
 
 from config.policy import kill_switch
-from database._client import db
+from database._client import get_firestore_client
 from database.sync_content_documents import LEDGER_RETENTION_DAYS
+from database.sync_ledger import is_valid_completed_sync_content_result
 from utils.sync.stage import collection_name, current_stage
 
 FINAL = 'final_conversation_ids'
@@ -36,7 +37,7 @@ def pending(client, uid, content):
     return collection(client).document(key('upload', uid, content))
 
 
-def register(uid, content, path, hint):
+def register(uid, content, path, hint, *, firestore_client=None):
     if not enabled():
         return
     # Before create-only GCS upload, inside its owner fence. Even an interrupted
@@ -51,7 +52,8 @@ def register(uid, content, path, hint):
     }
     if hint:
         fields['hint'] = hint
-    ref = pending(db, uid, content)
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    ref = pending(client, uid, content)
     now = time.time()
     expiry = now + LEDGER_RETENTION_DAYS * 86400
     initial = {**fields, 'since': now, 'waiting_since': now, 'expiry': expiry, 'waiting_expiry': expiry}
@@ -83,8 +85,6 @@ def suppressed(result):
 
 def evidence(result, *, partial=False):
     # Use the same proof for publication, cached completions and inventory.
-    from database.sync_ledger import is_valid_completed_sync_content_result
-
     if not partial and not is_valid_completed_sync_content_result(result):
         return 'unknown'
     if suppressed(result):
@@ -100,7 +100,7 @@ def evidence(result, *, partial=False):
             or (
                 result.get('total_segments', 0) > 0
                 and result.get('no_recoverable_speech_segments', 0) + result.get('silent_segments', 0)
-                == result['total_segments']
+                == result.get('archive_total_segments', result['total_segments'])
             )
         )
     ):
