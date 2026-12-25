@@ -434,6 +434,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
 
   /// Experimental design: the header scrolls away with the open tab's content.
   final _headerScroll = ConversationScrollingHeaderController(2);
+  final _tabsKey = GlobalKey(debugLabel: 'conversation tabs');
 
   late final AnimationController _tabsReveal = AnimationController(
     vsync: this,
@@ -2008,8 +2009,12 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                 // conversation (D2), and the iOS edge swipe always goes back.
                 onTap: _closeSearchIfEmpty,
                 child: Builder(builder: (context) {
-                  final scrolls = ExperimentalDesign.of(context);
-                  final summaryHidden = scrolls && !_endKeepsPage && _hidesSummaryTab(conversation);
+                  final experimental = ExperimentalDesign.of(context);
+                  // On a short window (an unfolded phone held sideways) a fixed title and tab row
+                  // leave the text too little room. The height is the window's, not what the
+                  // keyboard leaves: moving the title while it is being edited would drop the edit.
+                  final scrolls = experimental || MediaQuery.sizeOf(context).height < 640;
+                  final summaryHidden = experimental && !_endKeepsPage && _hidesSummaryTab(conversation);
                   _followSummaryTab(summaryHidden);
                   final header = <Widget>[
                     // Title and facts, shared by both tabs (#17297), then the tab row (v3).
@@ -2054,6 +2059,8 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                   // Each tab owns the page's side margin, so a section can scroll edge to edge
                   // (the Summary tab's screenshot strip) instead of clipping at the margin.
                   final Widget tabs = NotificationListener<ScrollNotification>(
+                    // Folding and rotating move the pages between the two layouts below.
+                    key: _tabsKey,
                     onNotification: _onDetailTabScroll,
                     child: TabBarView(
                       controller: _controller,

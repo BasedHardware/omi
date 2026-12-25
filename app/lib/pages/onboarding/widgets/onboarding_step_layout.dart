@@ -18,7 +18,7 @@ enum OnboardingBackdrop {
       };
 }
 
-/// Full-bleed onboarding background image sized to the current viewport's physical pixels.
+/// Full-bleed onboarding background image, cropped (never squeezed) to the window's shape.
 class OnboardingBackground extends StatelessWidget {
   const OnboardingBackground({super.key, required this.assetPath});
 
@@ -26,17 +26,14 @@ class OnboardingBackground extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final media = MediaQuery.of(context);
     return Container(
-      height: media.size.height,
+      height: MediaQuery.sizeOf(context).height,
       decoration: BoxDecoration(
         image: DecorationImage(
-          image: ResizeImage(
-            AssetImage(assetPath),
-            width: (media.size.width * media.devicePixelRatio).round(),
-            height: (media.size.height * media.devicePixelRatio).round(),
-          ),
+          image: AssetImage(assetPath),
           fit: BoxFit.cover,
+          // The subject is in the upper part of the photo; a wide window crops the rest.
+          alignment: const Alignment(0, -0.35),
         ),
       ),
     );

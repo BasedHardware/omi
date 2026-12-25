@@ -687,7 +687,8 @@ class _AwayFromEdgesDragRecognizer extends HorizontalDragGestureRecognizer {
 
   @override
   bool isPointerAllowed(PointerEvent event) {
-    final x = event.position.dx;
+    // [width] is the pane's, so measure from the pane's own edge.
+    final x = event.localPosition.dx;
     if (x < edge || x > width - edge) return false;
     return super.isPointerAllowed(event);
   }
