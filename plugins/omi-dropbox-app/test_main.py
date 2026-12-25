@@ -9,15 +9,17 @@ Covers:
 5. Timezone-aware datetime (no deprecated utcnow)
 6. JSON payload type guards present on /tools/* endpoints
 """
+import asyncio
 import importlib.util
 import io
+import json
 import sys
 import types
 import unittest
 import wave
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -134,6 +136,88 @@ try:
 except Exception:
     # Fallback: exec directly
     spec.loader.exec_module(dropbox_main)
+
+
+class Refused(Exception):
+    def __init__(self, status_code, detail=None):
+        super().__init__(detail)
+        self.status_code = status_code
+
+
+class SavedConversationTests(unittest.TestCase):
+    """A conversation Dropbox could not take is delivered again; anything else is not."""
+
+    def setUp(self):
+        self.calls = []
+        self.failing = {}
+        for store in (dropbox_main.audio_buffers, dropbox_main.audio_sample_rates, dropbox_main.audio_buffer_created):
+            store.clear()
+            self.addCleanup(store.clear)
+        segment = types.SimpleNamespace(text="hello", speaker="A", start=0, end=1)
+        self.conversation = types.SimpleNamespace(
+            structured=types.SimpleNamespace(title="Sample", overview="Words", action_items=[]),
+            discarded=False,
+            transcript_segments=[segment],
+            plugins_results=[],
+            created_at=datetime(2030, 1, 2, tzinfo=timezone.utc),
+            finished_at=None,
+        )
+
+    def post(self, url, headers=None, **kwargs):
+        body = kwargs.get("json") or json.loads(headers["Dropbox-API-Arg"])
+        name = body["path"].rsplit("/", 1)[-1]
+        self.calls.append(name)
+        answer = self.failing.get(name, 200)
+        if isinstance(answer, Exception):
+            raise answer
+        response = ResponseStandIn()
+        response.status_code = answer
+        return response
+
+    def deliver(self):
+        requests_in_client = dropbox_main.DropboxClient.upload_file.__globals__["requests"]
+        with patch.object(requests_in_client, "post", self.post), patch.object(
+            dropbox_main, "get_valid_access_token", return_value="sample"
+        ), patch.object(dropbox_main, "get_user_settings", return_value={}), patch.object(
+            dropbox_main, "HTTPException", Refused, create=True
+        ), patch.object(
+            dropbox_main, "generate_summary_markdown", return_value="summary"
+        ), patch.object(
+            dropbox_main, "generate_transcript_markdown", return_value="transcript"
+        ), patch.object(
+            dropbox_main.DropboxClient, "folder_exists", return_value=True
+        ):
+            return asyncio.run(dropbox_main.on_conversation_created(self.conversation, uid="u1"))
+
+    def test_an_outage_asks_for_another_delivery(self):
+        for answer in (429, 503, OSError("sample")):
+            with self.subTest(answer=answer):
+                self.failing = {"transcript.md": answer}
+                with self.assertRaises(Refused) as refused:
+                    self.deliver()
+                self.assertEqual(refused.exception.status_code, 503)
+        self.failing = {}
+        self.deliver()
+
+    def test_a_lasting_refusal_is_not_repeated(self):
+        for answer in (400, 401, 409):
+            with self.subTest(answer=answer):
+                self.failing = {"summary.md": answer, "transcript.md": answer}
+                self.deliver()
+
+    def test_audio_that_was_not_taken_is_kept_for_the_next_delivery(self):
+        dropbox_main.audio_buffers["u1"] = b"\x01\x02" * 100
+        dropbox_main.audio_sample_rates["u1"] = 8000
+        dropbox_main.audio_buffer_created["u1"] = datetime.now(timezone.utc)
+        self.failing = {"audio.wav": 503}
+        with self.assertRaises(Refused):
+            self.deliver()
+        self.assertEqual(dropbox_main.audio_buffers["u1"], b"\x01\x02" * 100)
+        self.assertEqual(dropbox_main.audio_sample_rates["u1"], 8000)
+        self.failing = {}
+        self.deliver()
+        self.assertEqual(self.calls.count("audio.wav"), 2)
+        self.assertNotIn("u1", dropbox_main.audio_buffers)
 
 
 class TestAudioBufferBounding(unittest.TestCase):

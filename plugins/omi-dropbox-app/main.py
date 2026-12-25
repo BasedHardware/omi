@@ -25,7 +25,7 @@ import requests
 from dotenv import load_dotenv
 import asyncio
 
-from fastapi import Depends, FastAPI, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 
 from db import (
@@ -597,6 +597,13 @@ async def update_settings(request: Request, uid: str = Query(...)):
 # ============== Webhook Endpoint ==============
 
 
+def unsaved(client: DropboxClient) -> EndpointResponse:
+    """Have Omi deliver the conversation again when Dropbox may take it then. Files are overwritten, not doubled."""
+    if client.unavailable:
+        raise HTTPException(status_code=503, detail="Dropbox is unavailable")
+    return EndpointResponse(message="")
+
+
 @app.post("/conversation", response_model=EndpointResponse, dependencies=[Depends(require_query_delivery)])
 async def on_conversation_created(
     conversation: Conversation,
@@ -658,14 +665,14 @@ async def on_conversation_created(
     success, error = client.ensure_folder_exists(root_path)
     if not success:
         print(f"[WEBHOOK] ERROR: Failed to create root folder: {error}")
-        return EndpointResponse(message="")
+        return unsaved(client)
     print(f"[WEBHOOK] Root folder OK")
 
     # Create conversation folder
     result, error = client.create_folder(conv_path)
     if error and "already_exists" not in str(result):
         print(f"[WEBHOOK] ERROR: Failed to create conversation folder: {error}")
-        return EndpointResponse(message="")
+        return unsaved(client)
     print(f"[WEBHOOK] Conversation folder created")
 
     files_saved = []
@@ -702,6 +709,7 @@ async def on_conversation_created(
     if save_audio:
         # Evict stale buffers before reading
         _evict_stale_audio_buffers()
+        held = (audio_buffers.get(uid), audio_sample_rates.get(uid), audio_buffer_created.get(uid))
         audio_wav = get_and_clear_audio(uid)
         if audio_wav:
             print(f"[WEBHOOK] Uploading audio.wav ({len(audio_wav)} bytes)")
@@ -711,11 +719,19 @@ async def on_conversation_created(
             )
             if error:
                 print(f"[WEBHOOK] ERROR uploading audio: {error}")
+                if client.unavailable:
+                    # Keep the only copy for the next delivery.
+                    for store, value in zip((audio_buffers, audio_sample_rates, audio_buffer_created), held):
+                        if value is not None:
+                            store[uid] = value
             else:
                 print(f"[WEBHOOK] Audio uploaded successfully")
                 files_saved.append("audio")
         else:
             print(f"[WEBHOOK] No audio available for this conversation")
+
+    if client.unavailable:
+        return unsaved(client)
 
     # Return notification message
     if files_saved:

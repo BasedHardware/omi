@@ -19,6 +19,8 @@ class DropboxClient:
 
     def __init__(self, access_token: str):
         self.access_token = access_token
+        # A folder or upload call failed in a way that a later attempt can cure.
+        self.unavailable = False
 
     def _headers(self, content_type: str = "application/json") -> dict:
         """Get standard headers for API requests."""
@@ -26,6 +28,12 @@ class DropboxClient:
             "Authorization": f"Bearer {self.access_token}",
             "Content-Type": content_type,
         }
+
+    def _note_status(self, status_code: int) -> None:
+        self.unavailable = self.unavailable or status_code == 429 or status_code >= 500
+
+    def _note_exception(self, error: Exception) -> None:
+        self.unavailable = self.unavailable or isinstance(error, requests.exceptions.RequestException)
 
     @staticmethod
     def sanitize_path(name: str) -> str:
@@ -93,9 +101,11 @@ class DropboxClient:
                     return {"path": path, "already_exists": True}, None
                 return None, f"Conflict: {response.text}"
             else:
+                self._note_status(response.status_code)
                 return None, f"Failed to create folder: {response.text}"
 
         except Exception as e:
+            self._note_exception(e)
             return None, f"Error creating folder: {str(e)}"
 
     @retry(
@@ -139,9 +149,11 @@ class DropboxClient:
             if response.status_code == 200:
                 return response.json(), None
             else:
+                self._note_status(response.status_code)
                 return None, f"Failed to upload file: {response.text}"
 
         except Exception as e:
+            self._note_exception(e)
             return None, f"Error uploading file: {str(e)}"
 
     def folder_exists(self, path: str) -> bool:
