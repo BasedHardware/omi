@@ -47,10 +47,7 @@ def session(monkeypatch):
             return function(*args, **kwargs)
 
     monkeypatch.setattr(listen_runtime, 'record_usage', record_usage)
-    monkeypatch.setattr(listen_runtime, 'FAIR_USE_ENABLED', False)
     monkeypatch.setattr(listen_runtime, 'managed_chain_enabled', lambda _runtime: False)
-    monkeypatch.setattr(listen_runtime, 'live_usage_metadata', lambda _runtime: {'source': 'listen'})
-    monkeypatch.setattr(listen_runtime, 'send_silent_user_notification', AsyncMock())
     monkeypatch.setattr(listen_runtime.time, 'time', lambda: world.now)
     runtime = object.__new__(listen_runtime.ListenSessionRuntime)
     runtime.request = SimpleNamespace(uid='synthetic', source='omi')
