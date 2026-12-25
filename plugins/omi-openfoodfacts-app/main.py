@@ -181,8 +181,37 @@ def _summarize_product(product: Dict[str, Any]) -> Dict[str, Any]:
             "salt_g": _nutrient(product, "salt"),
         },
         "image_url": str(product.get("image_front_small_url") or ""),
-        "data_note": "Open Food Facts data is community contributed and can be incomplete.",
+        "data_note": _DATA_NOTE,
     }
+
+
+_DATA_NOTE = "Open Food Facts data is community contributed and can be incomplete."
+
+
+def _describe_product(product: Dict[str, Any]) -> str:
+    """One product as text: chat only reads the message, never `data`."""
+    title = " ".join(str(product[key]) for key in ("brands", "name", "quantity") if product.get(key))
+    nutrition = ", ".join(
+        f"{key.replace('_', ' ')} {value}"
+        for key, value in (product.get("nutrition_per_100g") or {}).items()
+        if value is not None
+    )
+    facts = (
+        ("Barcode", product.get("barcode")),
+        ("Nutri-Score", product.get("nutri_score")),
+        ("NOVA group", product.get("nova_group")),
+        ("Eco-Score", product.get("eco_score")),
+        ("Per 100 g", nutrition),
+        ("Allergens", ", ".join(product.get("allergens") or []) or "none recorded"),
+        ("Traces", ", ".join(product.get("traces") or []) or "none recorded"),
+        ("Labels", ", ".join(product.get("labels") or [])),
+        ("Ingredients", product.get("ingredients")),
+    )
+    return f"- {title}. " + "; ".join(f"{name}: {value}" for name, value in facts if value)
+
+
+def _product_message(heading: str, products: List[Dict[str, Any]]) -> str:
+    return "\n".join([heading, *(_describe_product(product) for product in products), _DATA_NOTE])
 
 
 _URL_BARCODE_PATTERN = re.compile(
@@ -491,7 +520,7 @@ async def tool_search_foods(request: Request):
         )
     return ChatToolResponse(
         success=True,
-        message=f"Found {len(products)} product(s) for '{result['query']}'.",
+        message=_product_message(f"Found {len(products)} product(s) for '{result['query']}'.", products),
         data=result,
     )
 
@@ -509,7 +538,7 @@ async def tool_lookup_barcode(request: Request):
     product = result["product"]
     return ChatToolResponse(
         success=True,
-        message=f"{product['name']} found in Open Food Facts.",
+        message=_product_message(f"{product['name']} found in Open Food Facts.", [product]),
         data=result,
     )
 
@@ -525,9 +554,12 @@ async def tool_compare_foods(request: Request):
         return ChatToolResponse(success=False, message=result["error"], data=result)
 
     products = result["products"]
+    message = _product_message(f"Compared {len(products)} product(s).", products)
+    for failed in result["errors"]:
+        message += f"\nBarcode {failed['barcode']}: {failed['error']}"
     return ChatToolResponse(
         success=True,
-        message=f"Compared {len(products)} product(s).",
+        message=message,
         data=result,
     )
 

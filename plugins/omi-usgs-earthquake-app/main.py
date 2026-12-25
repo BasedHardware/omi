@@ -249,6 +249,36 @@ def _summarize_feature(feature: Any) -> Dict[str, Any]:
     }
 
 
+def _describe_event(event: Dict[str, Any]) -> str:
+    """One event as text: chat only reads the message, never `data`."""
+    where = event["coordinates"]
+    magnitude = event["magnitude"]
+    facts = [
+        f"magnitude {magnitude if magnitude is not None else 'unknown'}, {event['place']}",
+        f"time {event['time_utc'] or 'unknown'}",
+    ]
+    if where["latitude"] is not None and where["longitude"] is not None:
+        facts.append(f"at {where['latitude']}, {where['longitude']}")
+    if where["depth_km"] is not None:
+        facts.append(f"depth {where['depth_km']} km")
+    if event["alert"]:
+        facts.append(f"alert {event['alert']}")
+    if event["status"]:
+        facts.append(f"status {event['status']}")
+    if event["tsunami"]:
+        facts.append("tsunami flag set")
+    if event["felt_reports"]:
+        facts.append(f"{event['felt_reports']} felt reports")
+    facts.append(f"event ID {event['event_id']}")
+    if event["event_url"]:
+        facts.append(event["event_url"])
+    return "- " + "; ".join(facts)
+
+
+def _event_message(heading: str, events: list) -> str:
+    return "\n".join([heading, *(_describe_event(event) for event in events), DATA_NOTE])
+
+
 async def _usgs_get(params: Dict[str, Any]) -> Dict[str, Any]:
     client, should_close = _get_http_client()
     try:
@@ -420,7 +450,7 @@ async def tool_recent_earthquakes(request: Request):
 
     count = result["count"]
     message = (
-        f"Found {count} earthquake event(s)."
+        _event_message(f"Found {count} earthquake event(s).", result["earthquakes"])
         if count
         else "No USGS earthquake events found for the requested filters."
     )
@@ -463,7 +493,7 @@ async def tool_nearby_earthquakes(request: Request):
 
     count = result["count"]
     message = (
-        f"Found {count} nearby earthquake event(s)."
+        _event_message(f"Found {count} nearby earthquake event(s).", result["earthquakes"])
         if count
         else "No nearby USGS earthquake events found for the requested filters."
     )
@@ -496,6 +526,6 @@ async def tool_earthquake_details(request: Request):
     event = _summarize_feature(payload)
     return ChatToolResponse(
         success=True,
-        message=f"Earthquake event {event['event_id'] or event_id} found.",
+        message=_event_message(f"Earthquake event {event['event_id'] or event_id} found.", [event]),
         data={"earthquake": event, "data_note": DATA_NOTE},
     )

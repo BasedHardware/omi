@@ -286,6 +286,36 @@ class TestOpenFoodFacts(unittest.TestCase):
             self.assertFalse(resp_404.success)
             self.assertIn("no product found", resp_404.message)
 
+    def test_answers_carry_the_facts_in_the_message(self):
+        """Chat reads only `message`, so a bare count leaves it nothing to report."""
+        raw = {
+            "code": "3017620422003",
+            "product_name": "Nutella",
+            "brands": "Ferrero",
+            "nutriscore_grade": "e",
+            "allergens_tags": ["en:milk", "en:nuts"],
+            "ingredients_text": "Sugar, palm oil, hazelnuts",
+            "nutriments": {"sugars_100g": 56.3},
+        }
+
+        def answer(path, params=None):
+            if path == "/cgi/search.pl":
+                return {"count": 1, "products": [raw]}
+            return {"product": raw} if "3017620422003" in path else {"not_found": True}
+
+        with patch.object(main, "_openfoodfacts_get_async", AsyncMock(side_effect=answer)):
+            for tool, body in (
+                (main.tool_search_foods, {"query": "nutella"}),
+                (main.tool_lookup_barcode, {"barcode": "3017620422003"}),
+                (main.tool_compare_foods, {"barcodes": ["3017620422003", "99999999"]}),
+            ):
+                with self.subTest(tool=tool.__name__):
+                    message = asyncio.run(tool(main.Request(body))).message
+                    for fact in ("Ferrero Nutella", "Nutri-Score: E", "sugars g 56.3", "milk, nuts", "hazelnuts",
+                                 "Traces: none recorded", "can be incomplete"):
+                        self.assertIn(fact, message)
+            self.assertIn("Barcode 99999999: no product found", message)
+
     def test_health_and_manifest(self):
         h = asyncio.run(main.health())
         self.assertEqual(h["status"], "ok")

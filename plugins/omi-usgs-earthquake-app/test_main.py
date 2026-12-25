@@ -217,7 +217,14 @@ class UsgsEarthquakeAppTest(unittest.TestCase):
             main._usgs_get = original_usgs_get
 
         self.assertTrue(result.success)
-        self.assertEqual(result.message, "Found 1 earthquake event(s).")
+        self.assertEqual(
+            result.message,
+            "Found 1 earthquake event(s).\n"
+            "- magnitude 4.6, 12 km S of Test City; time 2024-05-20T10:13:20Z; at 37.7, -122.4; depth 8.2 km; "
+            "alert green; status reviewed; 12 felt reports; event ID us7000test; "
+            "https://earthquake.usgs.gov/earthquakes/eventpage/us7000test\n"
+            "USGS earthquake data can be preliminary and may change after review.",
+        )
         self.assertEqual(captured_params["minmagnitude"], 4.0)
         self.assertEqual(captured_params["limit"], 3)
         self.assertEqual(captured_params["orderby"], "time")
@@ -390,7 +397,7 @@ class UsgsEarthquakeAppTest(unittest.TestCase):
                 )
             )
             self.assertTrue(result.success)
-            self.assertEqual(result.message, "Found 1 nearby earthquake event(s).")
+            self.assertIn("Found 1 nearby earthquake event(s).\n- magnitude 3.2, Near Coast;", result.message)
             self.assertEqual(captured["latitude"], 37.0)
             self.assertEqual(captured["longitude"], -122.0)
             self.assertEqual(captured["maxradiuskm"], 100.0)
@@ -436,7 +443,7 @@ class UsgsEarthquakeAppTest(unittest.TestCase):
                 )
             )
             self.assertTrue(result.success)
-            self.assertIn("Earthquake event us7000test found", result.message)
+            self.assertIn("Earthquake event us7000test found.\n- magnitude", result.message)
             self.assertEqual(result.data["earthquake"]["magnitude"], 5.5)
             self.assertEqual(result.data["earthquake"]["place"], "Central Italy")
         finally:
