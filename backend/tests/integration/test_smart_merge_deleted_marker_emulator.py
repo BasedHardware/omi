@@ -154,3 +154,16 @@ def test_an_unreadable_marker_means_no_merge_now_and_a_retry_merges(pair, reader
     assert_apart(pair, speech)
     with pytest.raises(ConversationAbsorbed):
         pair.finish()
+
+
+def test_a_replayed_merge_still_finishes_after_the_joined_conversation_is_deleted(pair, monkeypatch):
+    # The speech moved before the delete. "Rejected" here would send the donor, now a redirect, to write notes.
+    absorb = Mock(side_effect=merge_db.absorb_conversation)
+    monkeypatch.setattr(merge_db, 'absorb_conversation', absorb)
+    with pytest.raises(ConversationAbsorbed):
+        pair.finish()
+    pair.mark_deleted(EARLIER)
+    merged = pair.stored()
+    again = merge_db.absorb_conversation(*absorb.call_args.args, **absorb.call_args.kwargs)
+    assert again.outcome == 'already_absorbed'
+    assert pair.stored() == merged
