@@ -376,11 +376,12 @@ def ineligible(pending, current, units, *, untrusted_pin=False) -> str | None:
     if untrusted_pin:
         return 'profile_distrust'
     snapshot = pending.get('record_snapshot') or {}
-    language = snapshot.get('language') if snapshot else current.get('language')
-    if normalized_stt_language(language if isinstance(language, str) else '') in AUTO_LANGUAGES:
-        return 'server_batch_only_auto'
-    if _server_batch_marked(pending, current) and not _declared_server_batch_eligible(pending, current):
-        return 'server_batch_only_declared'
+    if _server_batch_marked(pending, current):
+        language = snapshot.get('language') if snapshot else current.get('language')
+        if normalized_stt_language(language if isinstance(language, str) else '') in AUTO_LANGUAGES:
+            return 'server_batch_only_auto'
+        if not _declared_server_batch_eligible(pending, current):
+            return 'server_batch_only_declared'
     if normalized_stt_language(current.get('language')) in UNSUPPORTED:
         return 'language'
     if not units:

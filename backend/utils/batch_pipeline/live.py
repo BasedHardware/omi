@@ -93,7 +93,7 @@ from utils.batch_pipeline.source_audio import (
 from utils.batch_pipeline.record_drain_page import select_records
 from utils.batch_pipeline.record_barrier import precheck_fragment_tail, validate_record_tail
 from utils.batch_pipeline.record_wal_source import attest
-from utils.batch_pipeline.record_language import authorize_record_language, auto_language, prove_manifest
+from utils.batch_pipeline.record_language import authorize_record_language, prove_manifest
 from utils.batch_pipeline.language_receipt import admission as language_admission_receipt
 from utils.batch_pipeline.record_partial import drain_partial, record_failure as record_partial_failure
 from config.record_seal_rules import overlap_trim_enabled
@@ -1098,7 +1098,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
             'references': refs,
             'context': context,
         }
-        if untrusted_pin or row.get('server_batch_only') is True or auto_language(row.get('language')):
+        if untrusted_pin or row.get('server_batch_only') is True:
             _admission_stage.set('language')
             manifest = await prove_manifest(store, artifacts, item, manifest)
         if item.language_receipt_enabled:

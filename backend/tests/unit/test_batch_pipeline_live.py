@@ -1224,8 +1224,7 @@ async def test_native_admission_stages_references_and_drains_after_rollback(
         assert provider.run(segment).outcome == 'done'
         assert vendor.calls == 1
     assert manifests[0]['references'][0]['generation'] == 1
-    # Without proof an auto recording would reach a recognizer that may not speak its language.
-    assert bool(proofs) == (server_only or bool(profile_proof) or language == 'multi')
+    assert bool(proofs) == (server_only or bool(profile_proof))
     assert manifests[0]['context']['stt_language'] == (proof_language if proofs and language != 'ca' else language)
     assert store.rows['jobs', segment]['projection_binding']['native_record']
     assert store.rows['jobs', segment]['projection_binding']['language'] == language

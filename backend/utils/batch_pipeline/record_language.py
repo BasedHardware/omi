@@ -26,10 +26,6 @@ from utils.stt import batch_language, language_gate
 from utils.executors import db_executor, storage_executor, sync_executor, record_language_executor, run_blocking
 
 
-def auto_language(language) -> bool:
-    return normalized_stt_language(language if isinstance(language, str) else '') in AUTO_LANGUAGES
-
-
 async def authorize_record_language(store, artifacts, item, language):
     """Use the profile from the admission's existing privacy authorization."""
     if (
