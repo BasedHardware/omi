@@ -19,7 +19,7 @@ import pytest
 
 import utils.speaker_sample as speaker_sample
 from tests.unit import test_speaker_learning_pool as pool
-from utils import speaker_identification as teaching
+from utils import speaker_audio, speaker_identification as teaching
 from utils.conversations import teaching_placement
 from utils.other.audio_chunks import AudioChunkReadSession
 from utils.speaker_learning_policy import PooledClipPlan
@@ -85,7 +85,7 @@ def test_disabled_flag_does_no_io(monkeypatch):
     def banned(*args, **kwargs):
         raise AssertionError('disabled placement must not touch storage or STT')
 
-    monkeypatch.setattr(teaching_placement, 'legacy_speaker_clip_pcm', banned)
+    monkeypatch.setattr(speaker_audio, 'legacy_speaker_clip_pcm', banned)
     monkeypatch.setattr(teaching_placement, 'AudioChunkReadSession', banned)
     monkeypatch.setattr(speaker_sample, 'deepgram_prerecorded_from_bytes', banned)
     fallbacks = []
@@ -107,7 +107,7 @@ def _wav_pcm(audio_bytes, rate):
 
 def test_recovers_exact_words_window_with_one_search_and_one_verify(enabled):
     read, calls = _fake_reader()
-    enabled.setattr(teaching_placement, 'legacy_speaker_clip_pcm', read)
+    enabled.setattr(speaker_audio, 'legacy_speaker_clip_pcm', read)
     stt_calls = []
     deadlines = []
     words = _prefix_words(first=5.0)
@@ -161,7 +161,7 @@ def test_modulate_retry_suppressed_under_shared_deadline(monkeypatch):
 
 def test_sequential_pieces_under_piece_cap(enabled):
     read, calls = _fake_reader()
-    enabled.setattr(teaching_placement, 'legacy_speaker_clip_pcm', read)
+    enabled.setattr(speaker_audio, 'legacy_speaker_clip_pcm', read)
     words = _prefix_words(first=5.0)
     enabled.setattr(speaker_sample, 'deepgram_prerecorded_from_bytes', lambda *a, **k: list(words))
 
@@ -182,7 +182,7 @@ def test_ambiguous_or_unsupported_words_skip_final_verification(enabled):
         ([{'text': 'whole segment text here', 'timestamp': [5.0, 7.0]}] * 7, 'unsupported_word_times'),
     ):
         read, _calls = _fake_reader()
-        enabled.setattr(teaching_placement, 'legacy_speaker_clip_pcm', read)
+        enabled.setattr(speaker_audio, 'legacy_speaker_clip_pcm', read)
         enabled.setattr(speaker_sample, 'deepgram_prerecorded_from_bytes', lambda *a, **k: list(outcome_words))
         verify_calls = []
 
@@ -204,7 +204,7 @@ def test_unreadable_or_short_piece_aborts_without_stt(enabled):
     def missing(*args, **kwargs):
         return None
 
-    enabled.setattr(teaching_placement, 'legacy_speaker_clip_pcm', missing)
+    enabled.setattr(speaker_audio, 'legacy_speaker_clip_pcm', missing)
     conv = _conversation([pool.seg('a', 0.0, 10.0, scope='sync:1', text=EXPECTED)])
     assert asyncio.run(teaching_placement.recover_teaching_clip(UID, conv, 0.0, 10.0, EXPECTED, 'en')) is None
     assert stt_calls == []
@@ -212,14 +212,14 @@ def test_unreadable_or_short_piece_aborts_without_stt(enabled):
     def short(uid, conversation_id, start, end, sample_rate, **kwargs):
         return b'\x00' * 10
 
-    enabled.setattr(teaching_placement, 'legacy_speaker_clip_pcm', short)
+    enabled.setattr(speaker_audio, 'legacy_speaker_clip_pcm', short)
     assert asyncio.run(teaching_placement.recover_teaching_clip(UID, conv, 0.0, 10.0, EXPECTED, 'en')) is None
     assert stt_calls == []
 
 
 def test_anchor_outside_audio_does_not_fabricate(enabled):
     read, _calls = _fake_reader()
-    enabled.setattr(teaching_placement, 'legacy_speaker_clip_pcm', read)
+    enabled.setattr(speaker_audio, 'legacy_speaker_clip_pcm', read)
     enabled.setattr(speaker_sample, 'deepgram_prerecorded_from_bytes', lambda *a, **k: _prefix_words(first=25.0))
     conv = _conversation([pool.seg('a', 0.0, 10.0, scope='sync:1', text=EXPECTED)])
     assert asyncio.run(teaching_placement.recover_teaching_clip(UID, conv, 0.0, 10.0, EXPECTED, 'en')) is None
@@ -232,7 +232,7 @@ def test_unplaced_overlap_is_not_eligible(enabled):
     ]
     conv = _conversation(segments)
     read, calls = _fake_reader()
-    enabled.setattr(teaching_placement, 'legacy_speaker_clip_pcm', read)
+    enabled.setattr(speaker_audio, 'legacy_speaker_clip_pcm', read)
     assert asyncio.run(teaching_placement.recover_teaching_clip(UID, conv, 0.0, 10.0, EXPECTED, 'en')) is None
     assert calls == []
 
@@ -301,7 +301,7 @@ def test_person_mismatch_without_flag_does_no_search_io(world, monkeypatch):
     def banned(*args, **kwargs):
         raise AssertionError('flag-off recovery must not read more audio')
 
-    monkeypatch.setattr(teaching_placement, 'legacy_speaker_clip_pcm', banned)
+    monkeypatch.setattr(teaching_placement, 'read_speaker_clip', banned)
     assert pool.teach(('a',)) == 'text_mismatch'
 
 
@@ -353,7 +353,7 @@ def test_partial_extra_interval_never_recovers(world, monkeypatch):
     def partial_clip(uid, conversation_id, start, end, sample_rate, **kwargs):
         return pool.pcm_for(end - start) if start - pool.STARTED_AT < 15.0 else pool.pcm_for(2.0)
 
-    monkeypatch.setattr(teaching, 'legacy_speaker_clip_pcm', partial_clip)
+    monkeypatch.setattr(speaker_audio, 'legacy_speaker_clip_pcm', partial_clip)
     world.transcripts['text'] = 'entirely different unrelated audio content right here'
     calls = []
 

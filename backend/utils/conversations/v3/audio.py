@@ -12,10 +12,14 @@ from utils.conversations.media_disclosure import audio_allowed
 from utils.conversations.v3.outline import utc, playback_origin
 from models.pre_pairing_quarantine import utc_datetime
 from utils.other.gcs_read_reuse import ReadMemo
+from utils.speaker_audio import SpeakerClipSource
 
 # The merge joins two chunks up to 1 ms apart without that gap, so a file can come out this much shorter per join
 # than the length its pieces were cut from.
 JOIN_SAMPLES = 16
+
+# Piece bounds and transcript offsets are separate float sums of the same instants.
+CLIP_EDGE_SECONDS = 0.002
 
 
 class V3PieceNotReady(RuntimeError):
@@ -63,59 +67,70 @@ def _resolve(uid, conversation, audio_file, *, trim_source=False):
     return rid, original, recording
 
 
+def _playable_owner(uid, conversation):
+    owner = conversations_db.get_conversation(uid, conversation['id'])
+    if not owner or owner.get('is_locked') or not audio_allowed(uid, conversation['id'], owner):
+        raise HTTPException(404, 'Conversation not found')
+    return owner
+
+
+def _piece_alias(owner, piece):
+    return next(
+        (
+            af
+            for af in owner.get('audio_files') or []
+            # Audio a merge copied from a legacy conversation has no recording alias: it belongs to
+            # this conversation under its own file id.
+            if (af.get('recording_id') or owner['id']) == piece['recording_id']
+            and (af.get('recording_file_id') or af['id']) == piece['audio_file_id']
+        ),
+        None,
+    )
+
+
+def _piece_part(uid, owner, piece) -> dict[str, Any]:
+    alias = _piece_alias(owner, piece)
+    part = {'piece': piece}
+    try:
+        if alias is None:
+            raise HTTPException(404)
+        rid, original, recording = _resolve(uid, owner, alias, trim_source=True)
+        stamps = original.get('chunk_timestamps') or []
+        origin = playback_origin(original, recording)
+        if origin is not None and stamps:
+            deleted = []
+            spans = recording.get('deleted_spans', [])
+            if not isinstance(spans, list):
+                raise HTTPException(404)
+            for span in spans:
+                if not isinstance(span, dict):
+                    raise HTTPException(404)
+                start, end = utc_datetime(span.get('start')), utc_datetime(span.get('end'))
+                if start is None or end is None or end <= start:
+                    raise HTTPException(404)
+                deleted.append(((start - origin).total_seconds(), (end - origin).total_seconds()))
+            part.update(
+                recording_id=rid,
+                source=original,
+                origin=origin,
+                intervals=subtract_spans(piece['start'], piece['end'], deleted),
+            )
+        else:
+            part['pending'] = True
+    except HTTPException as exc:
+        if exc.status_code != 404:
+            raise
+    return part
+
+
 def playback_snapshot(uid, conversation) -> dict[str, Any]:
     """Resolve current owner-scoped pieces, including deletion/source revisions.
 
     Missing pieces do not authorize playing their covering file. They contribute
     an absent marker to the fingerprint, so their arrival self-heals the cache.
     """
-    owner = conversations_db.get_conversation(uid, conversation['id'])
-    if not owner or owner.get('is_locked') or not audio_allowed(uid, conversation['id'], owner):
-        raise HTTPException(404, 'Conversation not found')
-    parts = []
-    for piece in owner.get('recording_pieces') or []:
-        alias = next(
-            (
-                af
-                for af in owner.get('audio_files') or []
-                # Audio a merge copied from a legacy conversation has no recording alias: it belongs to
-                # this conversation under its own file id.
-                if (af.get('recording_id') or owner['id']) == piece['recording_id']
-                and (af.get('recording_file_id') or af['id']) == piece['audio_file_id']
-            ),
-            None,
-        )
-        part = {'piece': piece}
-        try:
-            if alias is None:
-                raise HTTPException(404)
-            rid, original, recording = _resolve(uid, owner, alias, trim_source=True)
-            stamps = original.get('chunk_timestamps') or []
-            origin = playback_origin(original, recording)
-            if origin is not None and stamps:
-                deleted = []
-                spans = recording.get('deleted_spans', [])
-                if not isinstance(spans, list):
-                    raise HTTPException(404)
-                for span in spans:
-                    if not isinstance(span, dict):
-                        raise HTTPException(404)
-                    start, end = utc_datetime(span.get('start')), utc_datetime(span.get('end'))
-                    if start is None or end is None or end <= start:
-                        raise HTTPException(404)
-                    deleted.append(((start - origin).total_seconds(), (end - origin).total_seconds()))
-                part.update(
-                    recording_id=rid,
-                    source=original,
-                    origin=origin,
-                    intervals=subtract_spans(piece['start'], piece['end'], deleted),
-                )
-            else:
-                part['pending'] = True
-        except HTTPException as exc:
-            if exc.status_code != 404:
-                raise
-        parts.append(part)
+    owner = _playable_owner(uid, conversation)
+    parts = [_piece_part(uid, owner, piece) for piece in owner.get('recording_pieces') or []]
     fingerprint = hashlib.sha256(
         json.dumps(
             {'format': 'v3-window-pcm-v2', 'origin': owner.get('started_at'), 'parts': parts},
@@ -124,6 +139,53 @@ def playback_snapshot(uid, conversation) -> dict[str, Any]:
         ).encode()
     ).hexdigest()
     return {**owner, '_v3_playback_parts': parts, '_v3_playback_fingerprint': fingerprint}
+
+
+def clip_source(uid: str, conversation: dict[str, Any], start: float, end: float) -> SpeakerClipSource | None:
+    """The one recording file playback would read ``[start, end)`` (epoch seconds) of this conversation from.
+
+    One recording can hold several conversations, so the window must sit inside pieces this conversation owns,
+    after deletions. Two recordings of the same moment are not told apart here: that window has no source.
+    """
+    try:
+        owner = _playable_owner(uid, conversation)
+    except HTTPException:
+        return None
+    found: dict[tuple[str, str], tuple[dict[str, Any], list[tuple[float, float]]]] = {}
+    for piece in owner.get('recording_pieces') or []:
+        alias = _piece_alias(owner, piece)
+        placed = playback_origin(alias, owner) if alias is not None else None
+        # Cheap skip of far pieces before their recording is read; the source row decides below.
+        if placed is None or not (
+            placed.timestamp() + piece['start'] < end and placed.timestamp() + piece['end'] > start
+        ):
+            continue
+        part = _piece_part(uid, owner, piece)
+        if not part.get('intervals'):
+            continue
+        origin = part['origin'].timestamp()
+        _, intervals = found.setdefault((part['recording_id'], part['source']['id']), (part, []))
+        intervals.extend((origin + a, origin + b) for a, b in part['intervals'])
+    sources = []
+    for (recording_id, _), (part, intervals) in found.items():
+        for left, right in _joined(intervals):
+            if left - CLIP_EDGE_SECONDS <= start and end <= right + CLIP_EDGE_SECONDS:
+                stamps = sorted(part['source']['chunk_timestamps'])
+                shift = round(stamps[0] - part['origin'].timestamp(), 3)
+                sources.append(SpeakerClipSource(recording_id, stamps, shift, left, right))
+    if len({source.conversation_id for source in sources}) != 1:
+        return None
+    return sources[0]
+
+
+def _joined(intervals):
+    joined: list[tuple[float, float]] = []
+    for left, right in sorted(intervals):
+        if joined and left <= joined[-1][1] + CLIP_EDGE_SECONDS:
+            joined[-1] = (joined[-1][0], max(right, joined[-1][1]))
+        else:
+            joined.append((left, right))
+    return joined
 
 
 def build_artifact(uid, conversation):

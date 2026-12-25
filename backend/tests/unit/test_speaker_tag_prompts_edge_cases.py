@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
 
 from database import voice_profiles as voice_profiles_db
+from utils import speaker_audio
 from utils.speaker_tag_prompts import clips, selection, service
 
 
@@ -62,7 +63,7 @@ def test_conversation_clip_pcm_falls_back_to_created_at_and_normalizes_naive_utc
         assert end == expected_epoch + 6.0
         return b'\x01\x00' * round((end - start) * sample_rate)
 
-    monkeypatch.setattr(clips, 'legacy_speaker_clip_pcm', positioned_clip)
+    monkeypatch.setattr(speaker_audio, 'legacy_speaker_clip_pcm', positioned_clip)
     pcm = clips.conversation_clip_pcm('uid-1', conv, 1.0, 6.0)
     assert pcm is not None
     assert len(pcm) == 5 * 16000 * 2

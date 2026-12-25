@@ -19,6 +19,7 @@ from utils.conversations.audio_placement import (
     prepare_audio_coverage,
     provisional_window,
 )
+from utils import speaker_audio
 from utils.speaker_tag_prompts import clips
 
 T = 1_700_000_000.0
@@ -633,7 +634,7 @@ def test_clips_never_reads_a_known_unplaced_window(monkeypatch):
         raise AssertionError('reader must not run for an unplaced window')
 
     conv = _conv([_seg('a', 2.0, 8.0, unplaced=True)])
-    monkeypatch.setattr(clips, 'legacy_speaker_clip_pcm', banned)
+    monkeypatch.setattr(speaker_audio, 'legacy_speaker_clip_pcm', banned)
     assert clips.conversation_clip_pcm('u', conv, 1.0, 5.0) is None
     v2 = _v2_conv([{'start': T, 'end': T + 60}], segments=[_seg('a', 2.0, 8.0, unplaced=True)])
     monkeypatch.setattr(clips, 'download_audio_chunks_and_merge', banned)
