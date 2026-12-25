@@ -1187,7 +1187,7 @@ class AuthService {
 
   // MARK: - OAuth URL Building
 
-  private func buildAuthorizationURL(provider: String, state: String, codeChallenge: String, redirectURI: String)
+  func buildAuthorizationURL(provider: String, state: String, codeChallenge: String, redirectURI: String)
     -> String
   {
     var components = URLComponents(string: "\(apiBaseURL)v1/auth/authorize")
@@ -1198,6 +1198,10 @@ class AuthService {
       URLQueryItem(name: "code_challenge", value: codeChallenge),
       URLQueryItem(name: "code_challenge_method", value: "S256"),
     ]
+    // Signing out leaves the browser's Google session, which would pick the same account again.
+    if provider == "google" {
+      components?.queryItems?.append(URLQueryItem(name: "select_account", value: "true"))
+    }
     return components?.url?.absoluteString ?? ""
   }
 
