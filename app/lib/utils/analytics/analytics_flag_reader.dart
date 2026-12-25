@@ -11,6 +11,12 @@ extension AnalyticsFlagReader on AnalyticsManager {
     return refreshed;
   }
 
+  Future<bool> _reloadEmergencySwitches() async {
+    final refreshed = await EmergencySwitches.refresh();
+    if (refreshed && !AnalyticsManager._trackingEnabled) _refreshRevision.value++;
+    return refreshed;
+  }
+
   /// One fenced read per flag value: no adapter/identity, tracking off or an identity switch mid-read → null.
   Future<T?> _readFlag<T>(Future<T> Function(AnalyticsFeatureFlagAdapter adapter) read,
       {Duration timeout = AnalyticsManager._initTimeout}) async {

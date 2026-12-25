@@ -39,6 +39,39 @@ MOBILE_BATCH_UPLOAD_HOLD = 'mobile-batch-upload-hold'
 # Only a wire alias for released phones, never an independently selectable experiment.
 LEGACY_RECEIPT_FINISHED_NOTE_FLAG_KEY = 'receipt_finished_note'
 
+# The mobile switches Omi flips when a feature must stop: every `ops_kill` row with role `kill` in
+# config/feature-flags.yaml. A phone with analytics off reads only these, without an account.
+MOBILE_EMERGENCY_SWITCHES = frozenset(
+    {
+        'listen_foreground_legacy',
+        'mobile-battery-display-guard-off',
+        'mobile-cv1-wal-repair-off',
+        'mobile-free-tier-on-device-stt-disabled',
+        'mobile-held-replay-backoff-disabled',
+        'mobile-legacy-pause-ring-drop-off',
+        'mobile-local-preview-disabled',
+        'mobile-on-device-queue-isolation-disabled',
+        'mobile-on-device-runner-disabled',
+        'mobile-parked-recording-recheck-off',
+        'mobile-phone-first-disabled',
+        'mobile-phone-mic-disabled',
+        'mobile-ring-legacy-backoff-off',
+        'mobile-ring-legacy-dedup-off',
+        'mobile-ring-legacy-resync-off',
+        'mobile-ring-legacy-windows-off',
+        'mobile-ring-raw-record-off',
+        'mobile-speaker-whole-voice-default-off',
+        'mobile-speech-analyzer-disabled',
+        'mobile-wal-delta-index-off',
+        'mobile-wal-source-positions-off',
+        'mobile-wal-temporary-503-retry-off',
+        'pendant_stop_question_off',
+        'task_presence_identity_key',
+        'wal_sqlite_store_off',
+        'wal_worker_mutations_off',
+    }
+)
+
 
 @dataclass(frozen=True)
 class FlagRule:
@@ -295,6 +328,26 @@ def resolve_surface(
         # Released phones read both names from this snapshot, including at fractional rollouts.
         resolved[LEGACY_RECEIPT_FINISHED_NOTE_FLAG_KEY] = resolved[RECEIPT_LONG_POLL_FLAG_KEY]
     return snap.version, resolved
+
+
+def emergency_switches(platform: str) -> tuple[int | None, dict[str, bool]]:
+    """The mobile emergency switches whose answer is the same for every person on ``platform``.
+
+    Names no one, so a rule for only some people (a percentage, an allow or a deny list) is left out.
+    """
+    snap = snapshot()
+    answers = {}
+    for key in sorted(MOBILE_EMERGENCY_SWITCHES):
+        rule = snap.rules.get(key)
+        if rule is None or 'mobile' not in rule.surfaces:
+            continue
+        if not rule.active or (rule.platforms and platform not in rule.platforms):
+            answers[key] = False
+        elif rule.rollout_percentage >= 100 and not rule.deny_uids:
+            answers[key] = True
+        elif rule.rollout_percentage <= 0 and not rule.allow_uids:
+            answers[key] = False
+    return snap.version, answers
 
 
 def superwall_reserves(uid: str, platform: str | None) -> bool:

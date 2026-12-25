@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "With usage analytics off, the app also learns when Omi has stopped a feature for everyone. Nothing on screen changes."
+}

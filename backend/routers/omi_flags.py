@@ -44,3 +44,15 @@ def client_flags(
             for key, r in resolved.items()
         ],
     )
+
+
+class EmergencySwitchesResponse(BaseModel):
+    version: int | None = Field(description='Store version; null when the store is unconfigured or unreadable')
+    switches: dict[str, bool] = Field(description='Emergency switches with one answer for everyone on the platform')
+
+
+@router.get('/v1/flags/emergency', response_model=EmergencySwitchesResponse, include_in_schema=False)
+def emergency_switches(platform: Literal['android', 'ios'] = Query(...)) -> EmergencySwitchesResponse:
+    """For phones with analytics off. No account on purpose: the caller stays unknown, and nothing is recorded."""
+    version, switches = omi_flags.emergency_switches(platform)
+    return EmergencySwitchesResponse(version=version, switches=switches)
