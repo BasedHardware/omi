@@ -39,11 +39,13 @@ DAILY = timedelta(days=1)  # The retry of an erasure that failed for a day. It s
 # What ``cap_hold_erasure.cleanup_due`` accepts: nothing will read this copy again, so any sweep may erase it.
 RELEASED = {'state': 'completed', 'finalized': True, 'settled': True, 'cleanup_pending': True}
 KEPT = 'held_copy_kept'  # Why a copy stays after a deletion.
+CHECKED = 'held_copy_checked_parts'  # On the upload: the parts that a purge asked about before the upload lost them.
 UNDATED = (Kept.BEFORE_CUTOFF, Kept.NO_DATE)
 # A deleted part can still give its words to a living conversation, or nothing says that it cannot.
 OWED_WORDS = (Kept.MERGED, Kept.CLAIMED, Kept.UNKNOWN)
 HELD_LANE = 'backfill'  # How held audio is admitted. Its hold names the upload only after that.
 GO_HANDLES = ('bp_go_', 'bp_go`')  # Every handle Go issued: the prefix, and the string right after it.
+Rows = dict[str, dict[str, Any]]  # By part.
 Place = list[str]  # Where a pass stopped: the kind of copies it was reading, and the key of the last one.
 RELEASED_COPIES, GO_COPIES = 'released', 'go'
 
@@ -72,11 +74,13 @@ def upload_fields(uid: str, upload_job: str) -> dict[str, Any]:
     return {OWNER: uid, UPLOAD: upload_job, ASKED: now, DUE: now + RETRY}
 
 
-def owe(client: Any, uid: str) -> None:
-    """Owe the copies of the conversations that a purge is about to erase."""
-    if owns_copies(client, uid):
+def owe(client: Any, uid: str) -> bool:
+    """Owe the copies of the conversations that a purge is about to erase. Returns whether the owner has any copy."""
+    owns = owns_copies(client, uid)
+    if owns:
         now = _now()
         reference(client, uid).set({OWNER: uid, ASKED: now, DUE: now, AFTER: firestore.DELETE_FIELD}, merge=True)
+    return owns
 
 
 def due(client: Any, limit: int) -> list[Any]:
@@ -186,13 +190,21 @@ def _owed(*rows: dict[str, Any]) -> Kept | None:
     return next((why for why in OWED_WORDS if any(row.get(KEPT) == why for row in rows)), None)
 
 
-def _remember(tx: Any, intake_ref: Any, intake: dict[str, Any], why: Kept | None) -> None:
-    """Write the claim on the upload too, in the commit that finds it and before the upload loses the part.
+def _remember(tx: Any, intake_ref: Any, intake: dict[str, Any], why: Kept | None, lost: Iterable[str]) -> None:
+    """Write on the upload what this purge found about the parts it is about to lose, in the commit that finds it.
 
-    Between the admission of held audio and the write that names the upload on its hold, no hold can carry it.
+    The claim goes there too, because between the admission of held audio and the write that names the upload on its
+    hold, no hold can carry it.
     """
+    update: dict[str, Any] = {}
     if why and why in OWED_WORDS and intake.get(KEPT) != why:
-        tx.update(intake_ref, {KEPT: why.value})
+        update[KEPT] = why.value
+    checked = set(intake.get(CHECKED) or [])
+    # A copy retained on purpose is kept without asking about its parts.
+    if why != Kept.RETAINED and not checked.issuperset(lost):
+        update[CHECKED] = sorted(checked.union(lost))
+    if update:
+        tx.update(intake_ref, update)
 
 
 def _write(tx: Any, holds: dict[Any, dict[str, Any]], why: Kept | None) -> list[tuple[Kept | None, Kept | None]]:
@@ -252,17 +264,21 @@ def _too_early(client: Any, uid: str, conversations: Iterable[str], tx: Any = No
     return Kept.BEFORE_CUTOFF if min(dates) < since else None
 
 
-def go_copy_kept(client: Any, uid: str, receipt: dict[str, Any]) -> Kept | None:
-    """Why a copy stays that Go kept for parts without words, or None when their owner has deleted them all."""
+def go_copy_kept(client: Any, uid: str, receipt: dict[str, Any], *, settled_here: bool) -> Kept | None:
+    """Why a copy stays that Go kept for parts without words, or None when their owner has deleted them all.
+
+    ``settled_here``: this code settled the copy, and only an outdated Go worker made it stay. The slow rotation would
+    have erased it with no date. Any other retained copy was kept earlier, for a reason that nobody wrote down.
+    """
     if 'released' not in receipt:
-        return Kept.GO_OUTDATED
+        return Kept.GO_OUTDATED if settled_here else Kept.NO_DATE
     if receipt['released'] is not True:
         return Kept.SHARED
     names = set(receipt.get('released_by') or [])
     if not names:
         # Go erased some parts before it recorded who asked. Nothing proves that no living conversation needs them,
         # so a copy without words stays even when the date limit is lifted.
-        return None if receipt.get('projected') is True else Kept.NO_DATE
+        return None if settled_here and receipt.get('projected') is True else Kept.NO_DATE
     return _why_kept(None, client, uid, names)
 
 
@@ -280,9 +296,9 @@ def reason_gone(client: Any, namespace: str, row: dict[str, Any]) -> bool:
     intake = client.collection(f'{namespace}_intakes').document(row['batch_job_id']).get().to_dict() or {}
     if _owed(intake):
         return False
-    parts = intake.get('segment_ids') or []
     # A record that has expired proves nothing about the parts it named.
-    return bool(parts) and _have_words(None, client, namespace, parts)
+    jobs, results = _read(None, client, namespace, intake)
+    return not _lost_unchecked(intake, jobs) and _have_words(jobs, results, jobs)
 
 
 def _named(job: dict[str, Any], result: dict[str, Any]) -> set[str]:
@@ -359,22 +375,40 @@ def _owed_words(tx: Any, client: Any, uid: str, parts: list[set[str]], gone: Abs
     return next((why for name in sorted(names & gone) if (why := _fate(tx, client, uid, name)[0])), None)
 
 
-def _rows(tx: Any, client: Any, namespace: str, table: str, parts: Iterable[str]) -> dict[str, dict[str, Any]]:
+def _rows(tx: Any, client: Any, namespace: str, table: str, parts: Iterable[str]) -> Rows:
     references = [client.collection(f'{namespace}_{table}').document(part) for part in parts]
     found = client.get_all(references, transaction=tx) if references else []
     return {row.id: row.to_dict() or {} for row in found}
 
 
-def _parts(tx: Any, client: Any, namespace: str, parts: Iterable[str]) -> list[set[str]]:
+def _read(tx: Any, client: Any, namespace: str, intake: dict[str, Any]) -> tuple[Rows, Rows]:
+    """The jobs and the results of the parts that an upload still lists."""
+    parts = intake.get('segment_ids') or []
+    return _rows(tx, client, namespace, 'jobs', parts), _rows(tx, client, namespace, 'results', parts)
+
+
+def _names(jobs: Rows, results: Rows, parts: Iterable[str]) -> list[set[str]]:
     """The conversations that each part of an upload names. Without its job a part names none."""
-    jobs, results = (_rows(tx, client, namespace, table, parts) for table in ('jobs', 'results'))
-    return [_named(job, results[part]) if job else set() for part, job in jobs.items()]
+    return [_named(jobs[part], results[part]) if jobs[part] else set() for part in parts]
 
 
-def _have_words(tx: Any, client: Any, namespace: str, parts: list[str]) -> bool:
+def _lost_unchecked(intake: dict[str, Any], jobs: Rows) -> bool:
+    """Whether the upload may have lost a part that no purge asked about, so a living conversation can still need it.
+
+    A worker from before this code trims a part and leaves no mark. The binding of every other part is written once
+    and names all the parts of the upload. A job without one proves nothing.
+    """
+    known = [*(intake.get('segment_ids') or []), *(intake.get(CHECKED) or [])]
+    bound = {part: (job.get('projection_binding') or {}).get('segment_ids') for part, job in jobs.items() if job}
+    return not bound or not all(
+        isinstance(named, list) and part in named and all(name in known for name in named)
+        for part, named in bound.items()
+    )
+
+
+def _have_words(jobs: Rows, results: Rows, parts: Iterable[str]) -> bool:
     """Every part is published, or silent. Speech without words, and a part under recovery, need the original, and so
     does a part whose words were dropped. ``recovered`` marks a recovery that gave the part its words."""
-    results, jobs = (_rows(tx, client, namespace, table, parts) for table in ('results', 'jobs'))
     return all(
         (results[part].get('projection') or {}).get('state') == 'ready'
         and not _dropped(results[part])
@@ -389,11 +423,20 @@ def _dropped(result: dict[str, Any]) -> bool:
     return bool((result.get('projection') or {}).get('privacy_reason'))
 
 
-def dropped_words(client: Any, namespace: str, uid: str, intake: dict[str, Any], tx: Any = None) -> set[Kept]:
+def _dropped_parts(results: Rows) -> list[str]:
+    return [part for part, result in results.items() if _dropped(result)]
+
+
+def dropped_words(client: Any, namespace: str, uid: str, intake: dict[str, Any]) -> set[Kept]:
     """Why a finished upload's copy must stay: who can still need the parts whose words were dropped."""
-    results = _rows(tx, client, namespace, 'results', intake.get('segment_ids') or [])
+    results = _rows(None, client, namespace, 'results', intake.get('segment_ids') or [])
+    dropped = _dropped_parts(results)
+    return _dropped_fates(None, client, uid, _names(_rows(None, client, namespace, 'jobs', dropped), results, dropped))
+
+
+def _dropped_fates(tx: Any, client: Any, uid: str, dropped: list[set[str]]) -> set[Kept]:
     reasons: set[Kept] = set()
-    for names in _parts(tx, client, namespace, [part for part, result in results.items() if _dropped(result)]):
+    for names in dropped:
         fates = {_fate(tx, client, uid, name)[0] for name in sorted(names)}
         # A part also names the conversations that took its other words, and those owe nothing. But some deleted
         # conversation is behind every drop. If the part does not name it, nothing says that it was not merged.
@@ -417,21 +460,22 @@ def _needed(
     """Why this upload's copy must stay, or None when no living conversation can still need it. Reads only."""
     if owed := _owed(intake):
         return owed
-    parts = _parts(tx, client, namespace, intake.get('segment_ids') or [])
-    named: set[str] = set().union(*parts)
+    jobs, results = _read(tx, client, namespace, intake)
+    if _lost_unchecked(intake, jobs):
+        return Kept.UNKNOWN
+    names = _names(jobs, results, jobs)
+    named: set[str] = set().union(*names)
     content_ref = sync_content_reference(client, uid, str(intake.get('content_id') or '-'))
     ledger = content_ref.get(transaction=tx).to_dict() or {}
     result: Any = ledger.get('result') if ledger.get('status') == 'completed' else None
     if is_valid_completed_sync_content_result(result) and not result.get('no_recoverable_speech_segments'):
         # Transcribed: the words no longer depend on the copy, unless projection dropped some of them.
-        dropped = dropped_words(client, namespace, uid, intake, tx)
+        dropped = _dropped_fates(tx, client, uid, _names(jobs, results, _dropped_parts(results)))
         needed = next((why for why in OWED_WORDS if why in dropped), None)
         return needed or _too_early(client, uid, _deleted(tx, client, uid, named) or gone, tx)
     if intake.get('coalesce_group') or intake.get('coalesce_target'):
         return Kept.COALESCED
-    if not parts:
-        return Kept.UNKNOWN
-    return _why_kept(tx, client, uid, named) if all(parts) else Kept.SHARED
+    return _why_kept(tx, client, uid, named) if all(names) else Kept.SHARED
 
 
 def _waiting(client: Any, uid: str, intake_id: str) -> list[Any]:
@@ -507,7 +551,7 @@ def release_transcribed(
     deleted part still owes to a living conversation is also written on the upload, which may have no hold yet.
     """
     holds = _waiting(client, uid, intake_ref.id)
-    if not holds and not (lane == HELD_LANE and owns_copies(client, uid)):
+    if not holds and lane != HELD_LANE:
         return
 
     def body(tx: Any) -> list[tuple[Kept | None, Kept | None]]:
@@ -516,25 +560,27 @@ def release_transcribed(
         parts = intake.get('segment_ids') or []
         if not parts:
             return []  # Another purge has erased the record, and settled the copy.
+        lost = [part for part in parts if part in purged]
 
         def needed() -> Kept | None:
             if owed := _owed(intake):
                 return owed
-            others = [part for part in parts if part not in purged]
-            lost = [part for part in parts if part in purged]
-            names = _parts(tx, client, namespace, lost)
-            if not _have_words(tx, client, namespace, lost):
+            jobs, results = _read(tx, client, namespace, intake)
+            names = _names(jobs, results, lost)
+            if not _have_words(jobs, results, lost):
                 if used := _owed_words(tx, client, uid, names, set(gone)):
                     return used
+            if _lost_unchecked(intake, jobs):
+                return Kept.UNKNOWN
             if intake.get('coalesce_group') or intake.get('coalesce_target'):
                 return Kept.COALESCED
             early = _too_early(client, uid, _deleted(tx, client, uid, set().union(*names)) or gone, tx)
-            if not _have_words(tx, client, namespace, others):
+            if not _have_words(jobs, results, [part for part in parts if part not in purged]):
                 return Kept.SHARED_BEFORE_CUTOFF if early else Kept.SHARED
             return early
 
         why, rows = _settle_holds(tx, holds, intake_ref.id, needed)
-        _remember(tx, intake_ref, intake, why if rows else needed())
+        _remember(tx, intake_ref, intake, why if rows else needed(), lost)
         return _write(tx, rows, why)
 
     _count(in_transaction(body))
@@ -554,12 +600,13 @@ def keep_owed_words(client: Any, namespace: str, uid: str, part: Any, conversati
             return []  # Another purge has erased the record, and settled the copy.
 
         def needed() -> Kept | None:
-            if _have_words(tx, client, namespace, [part.id]):
+            jobs, results = _read(tx, client, namespace, {'segment_ids': [part.id]})
+            if _have_words(jobs, results, jobs):
                 return None
-            return _owed_words(tx, client, uid, _parts(tx, client, namespace, [part.id]), {conversation_id})
+            return _owed_words(tx, client, uid, _names(jobs, results, jobs), {conversation_id})
 
         why, rows = _settle_holds(tx, holds, upload.id, needed)
-        _remember(tx, upload, intake, why if rows else needed())
+        _remember(tx, upload, intake, why if rows else needed(), [part.id])
         return _write(tx, rows, why) if why in OWED_WORDS else []
 
     uploads = client.collection(f'{namespace}_intakes').where(

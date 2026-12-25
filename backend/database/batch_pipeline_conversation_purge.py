@@ -230,7 +230,8 @@ def purge_conversations(
         )
         if not tombstone.get().exists:
             raise PurgeIntentMissing('conversation deletion intent required before batch purge')
-    held_copy_deletions.owe(client, uid)
+    # An owner with no held audio at the start of the run pays for this one query and no more.
+    owns_copies = held_copy_deletions.owe(client, uid)
     default_storage_cleanup = delete_uri is None
     if delete_uri is None:
         from utils.batch_pipeline.retention import delete_batch_object
@@ -303,17 +304,18 @@ def purge_conversations(
             ):
                 # A shared capture_span intake reached through only some of its units: erase
                 # those units from it in one fenced transaction; other conversations keep it.
-                held_copy_deletions.release_transcribed(
-                    client,
-                    namespace,
-                    uid,
-                    snapshot.reference,
-                    segments,
-                    members,
-                    lane=data.get('lane'),
-                    fence=authority.fence,
-                    in_transaction=lambda body: _in_transaction(client, body),
-                )
+                if owns_copies:
+                    held_copy_deletions.release_transcribed(
+                        client,
+                        namespace,
+                        uid,
+                        snapshot.reference,
+                        segments,
+                        members,
+                        lane=data.get('lane'),
+                        fence=authority.fence,
+                        in_transaction=lambda body: _in_transaction(client, body),
+                    )
                 _erase_intake_segments(
                     client,
                     namespace,
@@ -340,7 +342,7 @@ def purge_conversations(
                 remote_delete(authority)(uid, uri)
             if table == 'intakes' and data.get('kind') in INTAKE_RECORD_WAL_KINDS:
                 record_wal_capacity.erase_file(client, snapshot.reference, uid, fence=authority.fence)
-            elif table == 'intakes':
+            elif table == 'intakes' and owns_copies:
                 held_copy_deletions.erase_intake(
                     client,
                     namespace,

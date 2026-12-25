@@ -18,7 +18,7 @@ from utils.sync import cap_hold, cap_hold_recovery, owner_cancel_legacy
 
 logger = logging.getLogger(__name__)
 
-# The busiest hour had 1,641 deletes, about 55 a sweep. Most of their owners hold no copy and owe no row.
+# Most people who delete something hold no copy, and owe no row.
 ROWS_PER_SWEEP = 100
 COPIES_PER_PASS = 100
 SWEEP_BUDGET_SECONDS = 60.0
@@ -36,12 +36,13 @@ class ResumedEraser(owner_cancel_legacy.FirestoreLegacyEraser):
         storage.delete_unlinked_upload_archives(uid, job_id, paths, erase=erase)
 
 
-def _resume_cancel(uid: str, job_id: str) -> bool:
+def _resume_cancel(uid: str, job_id: str) -> str | None:
+    """What this pass did. None when the cancelling request had already erased the upload."""
     store = owner_cancel_legacy.FirestoreLegacyStore()
     if not owner_cancel_legacy.erasure_unfinished(uid, job_id, store=store):
-        return True
+        return None
     result = owner_cancel_legacy.cancel_legacy_upload(uid, job_id, store=store, eraser=ResumedEraser(), now=time.time())
-    return result.erasure == 'complete'
+    return 'erased' if result.erasure == 'complete' else 'failed'
 
 
 def _unfinished(client: Any, uid: str, upload_job: str | None) -> bool:
@@ -82,9 +83,10 @@ async def _run(row: dict[str, Any], deadline: float) -> dict[str, Any]:
             )
         await run_blocking(db_executor, legal_holds.assert_account_deletion_permitted, uid)
         if upload_job:
-            done = await run_blocking(storage_executor, _resume_cancel, uid, upload_job)
-            record_copy_deletion('erased' if done else 'failed')
-            return {'overdue': not done}
+            outcome = await run_blocking(storage_executor, _resume_cancel, uid, upload_job)
+            if outcome:
+                record_copy_deletion(outcome)
+            return {'overdue': outcome == 'failed'}
         more, failed = await _erase_copies(uid, row.get(owed.AFTER), deadline)
         if not failed and not more and await run_blocking(db_executor, owed.undone, client, uid):
             failed = True

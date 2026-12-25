@@ -1099,10 +1099,10 @@
       "collection_pattern": "batch_pipeline_*",
       "owner": "backend/listen",
       "unit": "upload whose held copy a purge or the slow rotation is about to release",
-      "reads_per_unit_budget": 512,
+      "reads_per_unit_budget": 256,
       "reads_per_day_budget": 300000,
       "basis": "planning-bound",
-      "source": "Bounded by the parts of one upload, at most 128, in jobs and results, each read twice in the worst case. A purge reads them only for an upload with a waiting hold, or of the backfill lane when the owner has a hold that may not name it yet: the busiest hour had 1,641 deletes, and most of their owners hold no copy. The slow rotation reads the results once per finished hand-off, about 6,600 a day, right before it erases the copy.",
+      "source": "Bounded by the parts of one upload, at most 128, in jobs and results, each read once per release. A purge reads them only for an upload with a waiting hold, or of the backfill lane when the owner has a hold that may not name it yet. Most owners who delete something hold no copy, and a purge run asks that once. The slow rotation reads the results once per finished hand-off, right before it erases the copy.",
       "retention": "Adds no rows. The namespace store and its purge own these collections.",
       "reviewed": "2026-12-25"
     },
@@ -1115,7 +1115,7 @@
       "reads_per_unit_budget": 5,
       "reads_per_day_budget": 50000,
       "basis": "planning-bound",
-      "source": "One array_contains query with limit 5 and no fields per erased part, only for an owner who has a hold row. A part belongs to one upload. The slow rotation adds one point read per finished hand-off, about 6,600 a day. It also reads the upload of a copy marked as shared, once per round.",
+      "source": "One array_contains query with limit 5 and no fields per erased part, only for an owner who has a hold row. A part belongs to one upload. The slow rotation adds one point read per finished hand-off. It also reads the upload of a copy marked as shared, once per round.",
       "retention": "Adds no rows. The namespace store and its purge own this collection.",
       "reviewed": "2026-12-25"
     }

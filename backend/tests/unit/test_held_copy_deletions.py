@@ -15,6 +15,7 @@ from utils.observability import held_content
 from utils.sync import cap_hold_recovery
 
 LIMIT = datetime(2026, 12, 30, tzinfo=timezone.utc)
+BOUND = {'projection_binding': {'segment_ids': ['p']}}
 
 
 @pytest.mark.parametrize(
@@ -63,11 +64,12 @@ def deleted(date, **fields):
 @pytest.mark.parametrize(
     ('receipt', 'lifted', 'why'),
     [
-        ({}, True, 'go_outdated'),
+        ({}, True, 'no_date'),
         ({'released': False}, True, 'shared'),
         ({'released': True}, False, 'no_date'),
         ({'released': True}, True, 'no_date'),
-        ({'released': True, 'projected': True}, False, None),
+        ({'released': True, 'projected': True}, False, 'no_date'),
+        ({'released': True, 'projected': True}, True, 'no_date'),
         ({'released': True, 'released_by': ['new', 'text']}, False, 'no_date'),
         ({'released': True, 'released_by': ['new', 'old']}, False, 'before_cutoff'),
         ({'released': True, 'released_by': ['new']}, False, None),
@@ -105,7 +107,18 @@ def test_a_go_copy_goes_only_when_no_living_conversation_needs_it(monkeypatch, r
             'broken-merge': deleted(LIMIT, merged_into=7),
         },
     )
-    assert held_copy_deletions.go_copy_kept(owner, 'u', receipt) == why
+    assert held_copy_deletions.go_copy_kept(owner, 'u', receipt, settled_here=False) == why
+    if receipt.get('released_by') or receipt.get('released') is False:
+        assert held_copy_deletions.go_copy_kept(owner, 'u', receipt, settled_here=True) == why
+
+
+@pytest.mark.parametrize(
+    ('receipt', 'why'),
+    [({}, 'go_outdated'), ({'released': True}, 'no_date'), ({'released': True, 'projected': True}, None)],
+)
+def test_only_a_copy_that_this_code_settled_goes_without_a_date(monkeypatch, receipt, why):
+    monkeypatch.setenv(switches.HELD_COPIES_SINCE, LIMIT.isoformat())
+    assert held_copy_deletions.go_copy_kept(Owner(), 'u', receipt, settled_here=True) == why
 
 
 @pytest.mark.parametrize(
@@ -163,7 +176,7 @@ def test_a_shared_copy_waits_for_the_words_of_the_other_part(monkeypatch, kept, 
     """``words`` is the result of the part that the upload still lists; None when the upload's record is gone too."""
     monkeypatch.setenv(switches.HELD_COPIES_SINCE, 'all' if lifted else LIMIT.isoformat())
     upload = {'ns_intakes': {'bp_x': {'segment_ids': ['p']}} if words is not None else {}}
-    owner = Owner({}, {**upload, 'ns_results': {'p': words or {}}, 'ns_jobs': {'p': {}}})
+    owner = Owner({}, {**upload, 'ns_results': {'p': words or {}}, 'ns_jobs': {'p': BOUND}})
     row = {'batch_job_id': 'bp_x', 'held_copy_kept': kept}
     assert held_copy_deletions.reason_gone(owner, 'ns', row) is gone
 
@@ -178,9 +191,17 @@ def test_a_shared_copy_waits_for_the_words_of_the_other_part(monkeypatch, kept, 
         ({}, {'held_copy_kept': 'merged'}, False),
         ({}, {'held_copy_kept': 'claimed'}, False),
         ({}, {'held_copy_kept': 'unknown'}, False),
+        # An older worker trimmed ``q``, or this one did and asked about it first.
+        ({'projection_binding': {'segment_ids': ['p', 'q']}}, {}, False),
+        ({'projection_binding': {'segment_ids': ['p', 'q']}}, {'held_copy_checked_parts': ['q']}, True),
+        ({'projection_binding': {'segment_ids': ['p', 'q', 'r']}}, {'held_copy_checked_parts': ['q']}, False),
+        ({'projection_binding': None}, {}, False),
+        ({'projection_binding': {'segment_ids': 'p'}}, {}, False),
+        ({'projection_binding': {'segment_ids': ['q']}}, {'held_copy_checked_parts': ['q']}, False),
     ],
 )
 def test_a_shared_copy_waits_for_a_recovery_and_for_what_the_upload_remembers(job, upload, gone):
+    job = {**BOUND, **job}
     intakes = {'bp_x': {'segment_ids': ['p'], **upload}}
     words = {'projection': {'state': 'ready'}}
     owner = Owner({}, {'ns_intakes': intakes, 'ns_results': {'p': words}, 'ns_jobs': {'p': job}})

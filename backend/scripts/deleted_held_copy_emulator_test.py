@@ -43,7 +43,7 @@ from config.conversation_purge_switches import HELD_COPIES_SINCE
 from database.batch_pipeline_privacy import privacy_owner_key
 from utils.batch_pipeline import cap_hold_admission, go_session, owner_cancel
 from utils.batch_pipeline.cap_hold_admission import HeldAdmission, held_content_id
-from utils.observability.held_content import COPY_KEPT
+from utils.observability.held_content import COPY_DELETION, COPY_KEPT
 from utils.other import storage
 from utils.sync import cap_hold, cap_hold_recovery, cap_hold_redrive, held_copy_deletion, owner_cancel_legacy
 
@@ -108,16 +108,16 @@ class Owner:
 
     def python_upload(self, job, units, *, projected=False, **intake):
         """An upload admitted by the Python pipeline: one unit per conversation id."""
-        segments = []
-        for index, conversation_id in enumerate(units):
-            segment = f'{job}-{index}'
-            segments.append(segment)
+        segments = [f'{job}-{index}' for index in range(len(units))]
+        binding = {'owner_id': self.uid, 'job_id': job, 'content_id': f'{job}-content', 'segment_ids': segments}
+        for segment, conversation_id in zip(segments, units):
             self.client.collection(f'{NS}_jobs').document(segment).set(
                 {
                     'owner_id': self.uid,
                     'owner_key': privacy_owner_key(self.uid),
                     'segment_id': segment,
                     'conversation_id': conversation_id,
+                    'projection_binding': binding,
                     'state': 'ready',
                     'priority': 1,
                     'duration_seconds': 30.0,
@@ -929,15 +929,15 @@ def slow_pass_with_an_old_row(owner):
                 purge(owner, donor)
                 asyncio.run(cap_hold_recovery.finish_handoff(owner.uid, row))
             else:
-                parts_have_words = held_copy_deletions._have_words
+                read = held_copy_deletions._read
 
-                def purged_meanwhile(tx, client, namespace, parts):
-                    if tx is None and len(parts) > 1:  # The rotation asks outside a transaction.
+                def purged_meanwhile(tx, client, namespace, intake):
+                    if tx is None:  # The rotation asks outside a transaction.
                         purge(owner, donor)  # noqa: B023
-                        return parts_have_words(tx, client, namespace, [f'bp_{name}-2'])  # noqa: B023
-                    return parts_have_words(tx, client, namespace, parts)  # noqa: B023
+                        intake = {'segment_ids': [f'bp_{name}-2']}  # noqa: B023
+                    return read(tx, client, namespace, intake)  # noqa: B023
 
-                with patch.object(held_copy_deletions, '_have_words', purged_meanwhile):
+                with patch.object(held_copy_deletions, '_read', purged_meanwhile):
                     asyncio.run(cap_hold_recovery.finish_handoff(owner.uid, row))
             owner.assert_kept(path)
             assert owner.kept_reason(name) == 'merged', (name, owner.kept_reason(name))
@@ -1084,6 +1084,169 @@ def upload_purged_together_with_a_merged_conversation(owner):
     )
     owner.sweep()
     owner.assert_erased(path)
+
+
+def older_worker():
+    """A purge by a server from before this change: it trims the part, or erases the upload, and says nothing."""
+    stack = ExitStack()
+    stack.enter_context(patch.object(held_copy_deletions, 'owe', lambda *_a: False))
+    stack.enter_context(patch.object(held_copy_deletions, 'owns_copies', lambda *_a: False))
+    return stack
+
+
+def upload_fields(owner, job):
+    return owner.client.collection(f'{NS}_intakes').document(job).get().to_dict() or {}
+
+
+def part_trimmed_by_an_older_worker(owner):
+    """The upload forgot the merged part, but the binding of every other part still names it."""
+    for purge in (Owner.delete, manual_merge):
+        for rest in ('deleted', 'transcribed', 'transcribed-later'):
+            name = f'{purge.__name__}-{rest}'
+            donor, gone = merged_and_deleted(owner, name)
+            owner.conversation('live')
+            owner.python_upload(f'bp_{name}', [donor, gone] if rest == 'deleted' else [donor, gone, 'live'])
+            path = owner.held(name, job=f'bp_{name}')
+            if rest == 'transcribed':
+                owner.transcribed(f'bp_{name}-2')
+            if rest == 'transcribed-later':
+                owner.delete(gone)
+                assert owner.kept_reason(name) == 'shared', owner.kept_reason(name)
+            with older_worker():
+                purge(owner, donor)
+            upload = upload_fields(owner, f'bp_{name}')
+            assert f'bp_{name}-0' not in upload['segment_ids'], upload
+            if rest == 'transcribed-later':
+                owner.transcribed(f'bp_{name}-2')
+            else:
+                assert 'held_copy_kept' not in upload, upload
+                owner.delete(gone)
+            for _ in range(2):
+                owner.later()
+                owner.sweep(slow_pass_arrived=True)
+            owner.assert_kept(path)
+            why = 'shared' if rest == 'transcribed-later' else 'unknown'
+            assert owner.kept_reason(name) == why, (name, owner.kept_reason(name))
+
+
+def part_trimmed_by_an_older_worker_before_the_date(owner):
+    """The date counts only the conversations that the upload still names, so it does not save this copy."""
+    donor, gone = merged_and_deleted(owner, 'x')
+    owner.python_upload('bp_h', [donor, gone])
+    path = owner.held('h', job='bp_h')
+    with older_worker():
+        owner.delete(donor, deleted_at=long_ago())
+    owner.delete(gone)
+    with patch.dict(os.environ, {HELD_COPIES_SINCE: 'all'}):
+        owner.sweep(slow_pass_arrived=True)
+    owner.assert_kept(path)
+    assert owner.kept_reason() == 'unknown', owner.kept_reason()
+
+
+def upload_whose_jobs_do_not_name_its_parts(owner):
+    """Without a usable binding nothing says that the upload has not lost a part."""
+    owner.conversation('live')
+    bindings = {'none': None, 'empty': {}, 'no-parts': {'segment_ids': []}, 'text': {'segment_ids': 'bp'}}
+    bindings['other-upload'] = {'segment_ids': ['bp_other-0']}
+    for kind, binding in bindings.items():
+        for units in (1, 2):
+            name = f'{kind}-{units}'
+            owner.conversation(f'gone-{name}')
+            owner.python_upload(f'bp_{name}', [f'gone-{name}', 'live'][:units])
+            owner.transcribed(f'bp_{name}-1')
+            # One bad binding is enough, also when the job of the other part has a good one.
+            owner.client.collection(f'{NS}_jobs').document(f'bp_{name}-0').update({'projection_binding': binding})
+            path = owner.held(name, job=f'bp_{name}')
+            owner.delete(f'gone-{name}')
+            owner.sweep(slow_pass_arrived=True)
+            owner.assert_kept(path)
+            assert owner.kept_reason(name) == 'unknown', (name, owner.kept_reason(name))
+
+
+def upload_whose_other_part_lost_its_job(owner):
+    """The whole record goes, and one of its parts has no job. Nothing says whose words that part owes."""
+    owner.conversation('gone')
+    owner.conversation('live')
+    owner.python_upload('bp_two', ['gone', 'live'], conversation_id='gone')
+    owner.client.collection(f'{NS}_jobs').document('bp_two-1').delete()
+    path = owner.held('h', job='bp_two')
+    owner.delete('gone')
+    owner.sweep(slow_pass_arrived=True)
+    owner.assert_kept(path)
+    assert owner.kept_reason() == 'shared', owner.kept_reason()
+
+
+def finished_upload_with_speech_it_could_not_read(owner):
+    """The upload is complete, but recognition found speech without words in the part that was merged."""
+    owner.conversation('gone')
+    owner.conversation('joined')
+    owner.tombstone('source', merged_into='joined')
+    ledger = owner.user.collection('sync_content_ledger')
+    for name, unread, why in (('read', 0, None), ('unread', 1, 'merged')):
+        owner.conversation(f'gone-{name}')
+        units = [f'gone-{name}', 'source']
+        owner.python_upload(f'bp_{name}', units, projected=True, conversation_id=f'gone-{name}')
+        ledger.document(f'bp_{name}-content').update({'result.no_recoverable_speech_segments': unread})
+        path = owner.held(name, job=f'bp_{name}')
+        owner.delete(f'gone-{name}')
+        owner.sweep(slow_pass_arrived=True)
+        assert owner.kept_reason(name) == why, (name, owner.kept_reason(name))
+        (owner.assert_kept if why else owner.assert_erased)(path)
+
+
+def hold_that_moved_on_before_its_release(owner):
+    """The rotation decides on the row that it read. By then the hold can wait on another upload, or be retained."""
+    owner.conversation('live')
+    for name, moved in (('job', {'batch_job_id': 'bp_new'}), ('state', {'state': 'retained'})):
+        owner.conversation(f'gone-{name}')
+        owner.python_upload(f'bp_{name}', [f'gone-{name}', 'live'])
+        path = owner.held(name, job=f'bp_{name}')
+        owner.delete(f'gone-{name}')
+        owner.transcribed(f'bp_{name}-1')
+        row = owner.user.collection('stt_cap_holds').document(name).get()
+        assert row.to_dict()['held_copy_kept'] == 'shared', row.to_dict()
+        row.reference.update(moved)
+        asyncio.run(cap_hold_recovery.finish_handoff(owner.uid, row))
+        owner.assert_kept(path)
+        after = row.reference.get().to_dict()
+        assert after == {**row.to_dict(), **moved}, after
+
+
+def owner_without_held_audio(owner):
+    """The purge asks once whether the person has any copy, not once per upload."""
+    owner.conversation('gone')
+    owner.conversation('live')
+    for index in range(3):
+        owner.python_upload(f'bp_{index}', ['gone', 'live'] if index else ['gone'])
+    asked = []
+    waiting_holds = held_copy_deletions._waiting
+    with patch.object(held_copy_deletions, '_waiting', lambda *a: asked.append(a[-1]) or waiting_holds(*a)):
+        owner.delete('gone')
+    assert not asked and not owner.owed(), asked
+    assert [upload_fields(owner, f'bp_{index}').get('segment_ids') for index in range(3)] == [
+        None,
+        ['bp_1-1'],
+        ['bp_2-1'],
+    ]
+
+
+def purge_reads_each_part_once(owner):
+    owner.conversation('gone')
+    owner.conversation('live')
+    owner.python_upload('bp_two', ['gone', 'live'])
+    path = owner.held('h', job='bp_two')
+    reads = []
+    rows = held_copy_deletions._rows
+
+    def counted(tx, client, namespace, table, parts):
+        parts = list(parts)
+        reads.extend((table, part) for part in parts)
+        return rows(tx, client, namespace, table, parts)
+
+    with patch.object(held_copy_deletions, '_rows', counted):
+        owner.delete('gone')
+    assert sorted(reads) == [(table, f'bp_two-{part}') for table in ('jobs', 'results') for part in (0, 1)], reads
+    owner.assert_kept(path)
 
 
 def shared_upload_joined_with_others(owner):
@@ -1521,8 +1684,32 @@ def cancelled_upload_with_a_failed_erase(owner):
         owner.sweep()
     assert owner.owed(), 'a restored account would keep the copy'
     owner.later()
+    before = copies_erased()
     owner.sweep()
     owner.assert_erased(path)
+    assert copies_erased() - before == 1, copies_erased() - before
+
+
+def cancelled_upload_that_its_request_erased(owner):
+    """The request finished. The owed row finds nothing to do, and the counter must not claim an erasure."""
+    path = owner.held('h', state='held')
+    ledger = owner.user.collection('sync_content_ledger').document('content')
+    ledger.set({'job_id': 'legacy-1', 'status': 'held', 'dispatch_protocol': 'stt_cap_hold_v1', 'cap_hold_ids': ['h']})
+    before = copies_erased()
+    with patch.object(storage, 'delete_unlinked_upload_archives', lambda *_a, **_k: 0):
+        result = owner_cancel.cancel_owner_upload(
+            owner.uid,
+            'legacy-1',
+            store=None,
+            eraser=held_copy_deletion.ResumedEraser(),
+            legacy=owner_cancel_legacy.FirestoreLegacyStore(owner.client),
+            now=time.time(),
+        )
+        assert result.erasure == 'complete' and owner.owed()
+        owner.assert_erased(path)
+        owner.later()
+        owner.sweep()
+    assert not owner.owed() and copies_erased() == before, copies_erased() - before
 
 
 def legal_hold_stops_the_archives_of_a_cancelled_upload(owner):
@@ -1560,6 +1747,10 @@ def legal_hold_stops_the_archives_of_a_cancelled_upload(owner):
         owner.later()
         owner.sweep()
     assert not stored
+
+
+def copies_erased():
+    return COPY_DELETION.labels(outcome='erased')._value.get()
 
 
 def waiting(reason):
@@ -1685,6 +1876,33 @@ def go_worker_that_cannot_name_a_part_without_words(owner):
     owner.assert_erased(path)
 
 
+def go_copy_retained_before_this_code(owner):
+    """An older sweep retained the copy, and an older Go purge did not write down who asked. No date says when the
+    owner deleted the parts, so the copy stays: with an updated Go worker, or one that is updated later."""
+    for name in ('updated', 'updated-later'):
+        receipt = {**DELETED_AFTER_WORDS, 'released_by': None}
+        path = owner.held(name, job=owner.go_upload(name, **receipt), state='retained')
+        content = owner.receipts[held_content_id(owner.uid, name)]
+        if name == 'updated-later':
+            del content['released']
+            owner.sweep(slow_pass_arrived=True)
+            content['released'] = True
+        for limit in (os.environ[HELD_COPIES_SINCE], 'all'):
+            with patch.dict(os.environ, {HELD_COPIES_SINCE: limit}):
+                owner.sweep(slow_pass_arrived=True)
+            owner.assert_kept(path)
+            assert owner.kept_reason(name) == 'no_date', (name, limit, owner.kept_reason(name))
+    # A receipt that names the deleted conversation gives the date.
+    owner.tombstone('gone', deleted_at=long_ago())
+    content['released_by'] = ['gone']
+    owner.sweep(slow_pass_arrived=True)
+    owner.assert_kept(path)
+    assert owner.kept_reason(name) == 'before_cutoff', owner.kept_reason(name)
+    with patch.dict(os.environ, {HELD_COPIES_SINCE: 'all'}):
+        owner.sweep(slow_pass_arrived=True)
+    owner.assert_erased(path)
+
+
 def go_copy_without_words(owner, **receipt):
     owner.conversation('gone', sync_batch_session_id='session')
     terminal = {'cancelled': True, 'purge_terminal': True, 'projected': False, 'failed': False}
@@ -1735,6 +1953,7 @@ CASES = (
     python_only_conversation,
     python_projected_before_deletion,
     cancelled_upload_with_a_failed_erase,
+    cancelled_upload_that_its_request_erased,
     python_copy_of_two_deleted_conversations,
     python_copy_whose_live_part_is_transcribed,
     recording_that_feeds_another_card,
@@ -1757,6 +1976,14 @@ CASES = (
     source_of_a_manual_merge_whose_words_were_dropped,
     joined_upload_that_lost_a_merged_part_first,
     shared_upload_whose_deleted_part_lost_its_job,
+    part_trimmed_by_an_older_worker,
+    part_trimmed_by_an_older_worker_before_the_date,
+    upload_whose_jobs_do_not_name_its_parts,
+    upload_whose_other_part_lost_its_job,
+    finished_upload_with_speech_it_could_not_read,
+    hold_that_moved_on_before_its_release,
+    owner_without_held_audio,
+    purge_reads_each_part_once,
     transcribed_part_that_also_names_an_earlier_deletion,
     merged_part_of_an_upload_that_completes_later,
     upload_purged_before_its_hold_names_it,
@@ -1818,6 +2045,7 @@ CASES = (
     go_copy_whose_deletions_are_unknown,
     go_worker_that_cannot_name_deletions,
     go_worker_that_cannot_name_a_part_without_words,
+    go_copy_retained_before_this_code,
 )
 
 
