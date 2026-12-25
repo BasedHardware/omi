@@ -156,7 +156,7 @@ Future<String> getAuthHeader({
   if (!service.isSignedIn()) {
     throw AuthTokenUnavailableException(const AuthTokenMissingUser());
   }
-  final account = service.signedInUid;
+  final account = service.signingUid;
 
   final savedToken = SharedPreferencesUtil().authToken;
   // During an account switch the saved token can still be the previous account's. It counts as missing.
@@ -175,7 +175,7 @@ Future<String> getAuthHeader({
     final refreshResult = await service.refreshIdToken();
     ensureCurrentOwner();
     // The request belongs to the account that started it, whoever is signed in after the refresh.
-    if (service.signedInUid != account) throw AuthTokenUnavailableException(const AuthTokenMissingUser());
+    if (service.signingUid != account) throw AuthTokenUnavailableException(const AuthTokenMissingUser());
     switch (refreshResult) {
       case AuthTokenSuccess(:final token):
         SharedPreferencesUtil().authToken = token;
@@ -566,7 +566,7 @@ Future<void> _handleAuthUnavailable(
 bool _signedForAnother(AuthService service, String? token) {
   final account = idTokenAccount((token ?? '').replaceFirst('Bearer ', ''));
   if (account == null) return false;
-  final signedIn = service.signedInUid;
+  final signedIn = service.signingUid;
   return signedIn != null && signedIn != account;
 }
 
