@@ -31,6 +31,8 @@ MAX_POOL = 100
 # Typesense works on a search for 30 s by default, long after the caller has gone, and index
 # writes wait behind it. The node is shared, so every search says when to stop.
 SEARCH_CUTOFF_MS = 2000
+# For a plain, unranked search: just under the client's read timeout.
+PLAIN_SEARCH_CUTOFF_MS = 4000
 
 # How strongly each kind of match counts as evidence for a query word.
 _EXACT, _PREFIX, _RELATED, _TYPO, _BROAD = 1.0, 0.8, 0.7, 0.6, 0.5
@@ -60,7 +62,7 @@ class LexicalRecallError(Exception):
 
 
 class LexicalRecallTimeout(LexicalRecallError):
-    """The index stopped at ``SEARCH_CUTOFF_MS``; what it found so far says nothing about the rest."""
+    """The index stopped at the search's time limit; what it found so far says nothing about the rest."""
 
 
 def fold(text: str) -> str:

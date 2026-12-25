@@ -305,8 +305,27 @@ def test_a_search_the_index_cut_short_is_an_outage_not_an_answer(monkeypatch):
     assert is_typesense_transient_error(LexicalRecallTimeout('search timed out in the index'))
 
 
+@pytest.mark.parametrize('read', ['switch_off', 'no_searchable_word', 'ledger'])
+def test_a_plain_memory_search_the_index_cut_short_is_an_outage(monkeypatch, caplog, read):
+    client = MagicMock()
+    documents = client.collections.__getitem__.return_value.documents
+    documents.search.return_value = {'search_cutoff': True, 'hits': [{'document': {'memory_id': 'partial'}}]}
+    _serve(monkeypatch, client)
+    monkeypatch.setattr(atom_keyword_index, 'user_allows_atom_keyword_index', lambda *a, **k: True)
+    monkeypatch.setattr(atom_keyword_index, 'ensure_ledger_keyword_schema', lambda client: None)
+    monkeypatch.setenv('OMI_LEXICAL_RECALL_ENABLED', 'false' if read == 'switch_off' else 'true')
+    if read == 'ledger':
+        assert atom_keyword_index.keyword_search_ledger_memory_ids('owner', 'Acme') == []
+    else:
+        query = 'Acme' if read == 'switch_off' else 'what did we do about it'
+        assert atom_keyword_index.keyword_search_memory_ids('owner', query) == []
+    [call] = documents.search.call_args_list
+    assert call.args[0]['search_cutoff_ms'] == lexical_recall.PLAIN_SEARCH_CUTOFF_MS
+    assert 'failed' in caplog.text
+
+
 @pytest.mark.parametrize('switch', ['true', 'false'])
-@pytest.mark.parametrize('read', ['conversations', 'memories'])
+@pytest.mark.parametrize('read', ['conversations', 'memories', 'ledger'])
 def test_a_stalled_index_gets_one_attempt_from_every_keyword_reader(monkeypatch, switch, read):
     for name, value in (('HOST', 'localhost'), ('HOST_PORT', '8108'), ('API_KEY', 'test-key')):
         monkeypatch.setenv(f'TYPESENSE_{name}', value)
@@ -321,8 +340,10 @@ def test_a_stalled_index_gets_one_attempt_from_every_keyword_reader(monkeypatch,
     monkeypatch.setattr(session, 'request', stall)
     if read == 'conversations':
         assert search.keyword_search_conversation_ids('owner', 'Acme contract') == []
-    else:
+    elif read == 'memories':
         assert atom_keyword_index.keyword_search_memory_ids('owner', 'Acme contract') == []
+    else:
+        assert atom_keyword_index.keyword_search_ledger_memory_ids('owner', 'Acme contract') == []
     assert len(attempts) == 1 and 0 < attempts[0] <= search.KEYWORD_READ_SECONDS
 
 

@@ -256,7 +256,7 @@ def test_keyword_search_requires_versioned_open_ledger_filter_and_bound(monkeypa
     collection.documents = documents
     client = MagicMock()
     client.collections.__getitem__.return_value = collection
-    monkeypatch.setattr("utils.memory.atom_keyword_index._typesense_client", lambda: client)
+    monkeypatch.setattr("utils.memory.atom_keyword_index._typesense_search_client", lambda: client)
     monkeypatch.setattr("utils.memory.atom_keyword_index.user_allows_atom_keyword_index", lambda *args, **kwargs: True)
 
     assert keyword_search_ledger_memory_ids("u1", "release", kinds={"fact", "trigger"}, limit=10_000) == ["mem-open"]
@@ -272,7 +272,7 @@ def test_keyword_search_returns_no_rows_when_ledger_schema_is_not_adopted(monkey
     collection = MagicMock()
     collection.retrieve.return_value = {"fields": [{"name": "userId"}]}
     client.collections.__getitem__.return_value = collection
-    monkeypatch.setattr("utils.memory.atom_keyword_index._typesense_client", lambda: client)
+    monkeypatch.setattr("utils.memory.atom_keyword_index._typesense_search_client", lambda: client)
     monkeypatch.setattr("utils.memory.atom_keyword_index.user_allows_atom_keyword_index", lambda *args, **kwargs: True)
 
     assert keyword_search_ledger_memory_ids("u1", "release") == []

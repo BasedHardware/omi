@@ -15,7 +15,14 @@ from database.conversation_scan import SPEAKER_BROWSE_BATCH, SPEAKER_BROWSE_SCAN
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.observability.fallback import record_fallback
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
-from utils.retrieval.lexical_recall import Document, QueryPlan, plan_query, rank_documents, recall_documents
+from utils.retrieval.lexical_recall import (
+    PLAIN_SEARCH_CUTOFF_MS,
+    Document,
+    QueryPlan,
+    plan_query,
+    rank_documents,
+    recall_documents,
+)
 from utils.share_links import accepted_share_hosts, share_base_url
 
 logger = logging.getLogger(__name__)
@@ -350,11 +357,6 @@ def browse_conversations_by_speaker(
     }
 
 
-# Just under the client's read timeout. Without it Typesense keeps working for 30 s on a search
-# whose caller has gone, and index writes wait behind it.
-_PLAIN_SEARCH_CUTOFF_MS = 4000
-
-
 def search_conversations(
     uid: str,
     query: str,
@@ -410,7 +412,7 @@ def search_conversations(
             'sort_by': 'created_at:desc',
             'per_page': per_page,
             'page': page,
-            'search_cutoff_ms': _PLAIN_SEARCH_CUTOFF_MS,
+            'search_cutoff_ms': PLAIN_SEARCH_CUTOFF_MS,
         }
 
         search_client = _get_typesense_search_client(read_budget) if read_budget is not None else client
