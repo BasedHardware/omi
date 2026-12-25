@@ -159,8 +159,8 @@ final class TasksStoreUnsyncedSyncTests: XCTestCase {
           XCTAssertEqual(projection.metadataBox?.value?["note"] as? String, "fresh metadata")
           return self.remoteTask(id: "remote-1", description: projection.description, completed: projection.completed)
         },
-        markSynced: { id, remoteID, authorization in
-          XCTAssertEqual(remoteID, "remote-1")
+        markSynced: { id, created, authorization in
+          XCTAssertEqual(created.id, "remote-1")
           try authorization.require()
           probe.markedIDs.append(id)
         },
@@ -200,8 +200,8 @@ final class TasksStoreUnsyncedSyncTests: XCTestCase {
           probe.creates += 1
           return self.remoteTask(id: "remote-5")
         },
-        markSynced: { id, remoteID, _ in
-          XCTAssertEqual(remoteID, "remote-5")
+        markSynced: { id, created, _ in
+          XCTAssertEqual(created.id, "remote-5")
           probe.markedIDs.append(id)
         },
         flushDeletions: { probe.flushes += 1 }
@@ -278,9 +278,9 @@ final class TasksStoreUnsyncedSyncTests: XCTestCase {
         await gate.pause()
         return self.remoteTask(id: "remote-1")
       },
-      markSynced: { id, remoteID, _ in
+      markSynced: { id, created, _ in
         probe.markedIDs.append(id)
-        current.backendId = remoteID
+        current.backendId = created.id
         current.backendSynced = true
       },
       flushDeletions: { probe.flushes += 1 }

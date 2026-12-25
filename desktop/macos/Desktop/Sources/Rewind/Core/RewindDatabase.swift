@@ -2463,6 +2463,9 @@ actor RewindDatabase {
     Self.registerConversationSummarySectionsMigration(on: &migrator)
     Self.registerConversationLocalSummaryMigration(on: &migrator)
     Self.registerConversationCaptureGroupMigration(on: &migrator)
+    migrator.registerMigration("addActionItemPendingEditFields") { db in
+      try db.alter(table: "action_items") { t in t.add(column: "pendingEditFields", .text) }
+    }
     SiriMemoryExpirySchema.registerMigration(on: &migrator)
     LocalEmbeddingStore.registerMigration(on: &migrator)
     ProactivityRetirementMigration.registerMigration(on: &migrator)

@@ -154,6 +154,7 @@ extension APIClient {
     indentLevel: Int? = nil,
     conversationId: String? = nil,
     isLocked: Bool? = nil,
+    idempotencyKey: String? = nil,
     expectedOwnerId: String? = nil,
     authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil
   ) async throws -> TaskActionItem {
@@ -203,7 +204,8 @@ extension APIClient {
       "v1/action-items",
       body: request,
       expectedOwnerId: expectedOwnerId,
-      authorizationSnapshot: authorizationSnapshot)
+      authorizationSnapshot: authorizationSnapshot,
+      idempotencyKey: idempotencyKey)
   }
 
   private func taskMutationBody<Wire: Encodable>(

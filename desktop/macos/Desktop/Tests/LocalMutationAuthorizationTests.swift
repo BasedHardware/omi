@@ -118,7 +118,8 @@ final class LocalMutationAuthorizationTests: XCTestCase {
     await assertRevoked {
       try await ActionItemStorage.shared.markSynced(
         id: localID,
-        backendId: "replacement-id",
+        created: TaskActionItem(
+          id: "replacement-id", description: "must remain unchanged", completed: false, createdAt: Date()),
         authorization: MutationAuthorizationGate().authorization())
     }
     var storedValue = try await ActionItemStorage.shared.getActionItem(id: localID)
