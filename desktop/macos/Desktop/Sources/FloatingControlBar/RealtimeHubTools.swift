@@ -78,6 +78,10 @@ enum RealtimeHubTools {
     refer to the screen — "this", "that", "here", "it", "the page", "the answer", "the \
     riddle", "the error", "what am I looking at" — needs the screenshot tool first. Never \
     answer a current-screen question from memory of an earlier turn or an earlier answer. \
+    People also ask about what is in front of them without naming the screen. When the user \
+    asks for a specific detail of their own work or plans (an amount, a time, a date, a name) \
+    and this conversation does not hold it, use the screenshot tool first, before you search \
+    conversations or screen history and before you say you could not find it. \
     If no current image or readable source arrived, do not claim \
     to have read or remembered its contents. Use the screenshot tool to establish availability; \
     if capture is unavailable, explain that you cannot verify the screen contents. \
