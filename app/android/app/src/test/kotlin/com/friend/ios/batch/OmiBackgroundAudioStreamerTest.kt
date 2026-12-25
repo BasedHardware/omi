@@ -216,6 +216,54 @@ class OmiBackgroundAudioStreamerTest {
         assertEquals(listOf(1, 2), h.sockets.last().values())
     }
 
+    /** The state a link drop leaves behind when the engine dies before the pendant is back. */
+    private fun droppedLink() = Harness().apply {
+        prefs.values["nativeBleStreamingEnabled"] = false
+        prefs.values["backgroundModeEnabled"] = true
+    }
+
+    @Test fun `a pendant that returns after the engine died is heard in Background Mode`() {
+        val h = droppedLink()
+        assertEquals("service" to "audio", h.streamer.configuredAudioTargetFor("device"))
+        h.frame(7)
+        h.sockets.single().open()
+        assertEquals(listOf(7), h.sockets.single().values())
+    }
+
+    @Test fun `a living engine keeps the reconnect to itself`() {
+        val h = droppedLink()
+        h.foreground = true
+        assertNull(h.streamer.configuredAudioTargetFor("device"))
+        h.frame()
+        assertTrue(h.sockets.isEmpty())
+    }
+
+    @Test fun `native steps back when the engine returns`() {
+        val h = droppedLink()
+        h.frame()
+        h.foreground = true
+        h.frame()
+        assertTrue(h.sockets.single().closed)
+    }
+
+    @Test fun `Background Mode never overrides another capture choice`() {
+        val muted = "{\"version\":1,\"revision\":1,\"muted\":true}"
+        val local = "{\"provider\":\"onDeviceWhisper\",\"send_raw_audio_to_omi\":false}"
+        val limitless = "{\"deviceId\":\"device\",\"serviceUuid\":\"service\",\"characteristicUuid\":\"audio\",\"deviceType\":\"limitless\"}"
+        for ((key, value) in listOf<Pair<String, Any>>(
+            "backgroundModeEnabled" to false, "batchModeEnabled" to true, "onDeviceOverflowActive" to true,
+            "capturePolicy" to muted, "customSttConfig" to local, "nativeBleStreamConfig" to limitless,
+            "uid" to "",
+        )) {
+            CaptureAdmissionLatch.resetForTest()
+            val h = droppedLink()
+            h.prefs.values[key] = value
+            assertNull(key, h.streamer.configuredAudioTargetFor("device"))
+            h.frame()
+            assertTrue(key, h.sockets.isEmpty())
+        }
+    }
+
     @Test fun `policy revoked before onOpen cannot drain queued audio`() {
         val h = Harness()
         h.frame()

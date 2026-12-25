@@ -37,15 +37,31 @@ internal data class NativeBleStreamSettings(
 
 /** Read security gates synchronously: SharedPreferences listeners can lag BLE callbacks.
  * Only JSON decoding is cached; every use observes the current preference values. */
-internal class NativeBleStreamSettingsReader(private val prefs: NativeBlePreferences) {
+internal class NativeBleStreamSettingsReader(
+    private val prefs: NativeBlePreferences,
+    private val flutterAlive: () -> Boolean,
+) {
     private var configRaw: String? = null
     private var config: NativeBleStreamConfig? = null
     private var policyRaw: String? = null
     private var allowsForwarding = false
 
+    /**
+     * Whether native may stream. Dart clears `nativeBleStreamingEnabled` when the pendant link
+     * drops and sets it again when it restarts capture. If the engine dies in between, nobody
+     * sets it, and the reconnected pendant stays silent until the app is opened. So without an
+     * engine the user's own Background Mode choice decides. A muted pendant and a signed-out
+     * phone stay unsubscribed: nobody would send that audio, and the pendant can store it itself.
+     */
+    fun enabled(): Boolean =
+        prefs.boolean("nativeBleStreamingEnabled") ||
+            (!flutterAlive() && prefs.boolean("backgroundModeEnabled") && prefs.string("uid").isNotEmpty() &&
+                !prefs.boolean("batchModeEnabled") && !prefs.boolean("onDeviceOverflowActive") &&
+                !CaptureAdmissionPolicy.load(prefs).muted)
+
     @Synchronized
     fun config(): NativeBleStreamConfig? {
-        if (!prefs.boolean("nativeBleStreamingEnabled")) return null
+        if (!enabled()) return null
         val policy = prefs.string("customSttConfig")
         if (policyRaw != policy) {
             allowsForwarding = CustomSttRawAudioPolicy.allowsForwarding(policy)
@@ -57,7 +73,8 @@ internal class NativeBleStreamSettingsReader(private val prefs: NativeBlePrefere
             config = parseConfig(raw)
             configRaw = raw
         }
-        return config
+        // LimitlessFlashDrainEngine owns that device; it has no background stream.
+        return config?.takeIf { it.deviceType != "limitless" }
     }
 
     fun settings(): NativeBleStreamSettings? {
