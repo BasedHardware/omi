@@ -140,6 +140,7 @@ class _HomePageProductState extends State<_HomePageProduct> {
   void initState() {
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (mounted) {
+        unawaited(NotificationUtil.clearLaunchBadge());
         context.read<DeviceProvider>().initiateConnection('HomePageWrapper', boundDeviceOnly: true);
       }
       unawaited(TimeZoneSync.instance.syncIfChanged());

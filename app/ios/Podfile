@@ -69,6 +69,13 @@ else
 end
 
 post_install do |installer|
+  # IosAwnCore reads the icon badge synchronously during plugin registration, before Dart.
+  core = installer.pod_targets.find { |target| target.pod_name == 'IosAwnCore' }
+  patch = File.expand_path('../scripts/patch_ios_launch_badge.py', __dir__)
+  unless core && system('python3', patch, installer.sandbox.root.to_s, core.root_spec.version.to_s)
+    raise 'IosAwnCore launch badge patch failed'
+  end
+
   # SuperwallKit 4.19.0 fixes custom store attribution. Revisit when the Flutter plugin upgrades.
   superwall = installer.pod_targets.find { |target| target.pod_name == 'SuperwallKit' }
   raise 'Missing SuperwallKit pod' unless superwall

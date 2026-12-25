@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:isolate';
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 
 import 'package:awesome_notifications/awesome_notifications.dart';
 
@@ -21,6 +23,19 @@ export 'package:omi/services/notifications/notification_service.dart';
 
 class NotificationUtil {
   static ReceivePort? receivePort;
+  static bool _clearedLaunchBadge = false;
+
+  /// Called from the first post-frame callback of onboarding or Home, after startup gates.
+  static Future<void> clearLaunchBadge() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS || _clearedLaunchBadge) return;
+    _clearedLaunchBadge = true;
+    await WidgetsBinding.instance.waitUntilFirstFrameRasterized;
+    try {
+      await const MethodChannel('com.omi/launch').invokeMethod<void>('clearLaunchBadge');
+    } on Exception catch (error) {
+      Logger.warning('Could not clear iOS notification badge: ${error.runtimeType}');
+    }
+  }
 
   static Future<void> initializeNotificationsEventListeners() =>
       NotificationService.instance.setActionListener(onActionReceivedMethod);
