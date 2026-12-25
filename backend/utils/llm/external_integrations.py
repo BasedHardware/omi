@@ -28,6 +28,8 @@ from utils.conversations.duration import conversation_duration_seconds
 from utils.conversations.location import get_google_maps_location
 from utils.conversations.render import conversations_to_string
 from utils.conversations.owner_attribution import speaker_role_projection
+from utils.conversations.spoken_due import SpokenClock
+from utils.llm.action_item_normalization import normalize_action_item_due_dates
 from utils.llm.clients import get_llm, parser
 from utils.llm.usage_tracker import track_usage, Features
 from utils.llm.output_language import normalize_language
@@ -172,6 +174,15 @@ def _coerce_structured(response: Any) -> Structured:
     return response
 
 
+def _finish_action_items(response: Structured, clock: SpokenClock) -> Structured:
+    now = datetime.now(timezone.utc)
+    for action_item in response.action_items:
+        if action_item.created_at is None:
+            action_item.created_at = now
+    normalize_action_item_due_dates(response.action_items, clock=clock, now=now)
+    return response
+
+
 def _basic_daily_summary(
     date_str: str,
     total_conversations: int,
@@ -248,12 +259,7 @@ def get_message_structure(
             event.duration = 180
         event.created = False
 
-    # Set created_at for action items if not already set
-    for action_item in response.action_items or []:
-        if action_item.created_at is None:
-            action_item.created_at = datetime.now(timezone.utc)
-
-    return response
+    return _finish_action_items(response, SpokenClock.build(transcript=text, started_at=started_at, timezone_name=tz))
 
 
 def summarize_experience_text(
@@ -280,12 +286,9 @@ def summarize_experience_text(
         get_llm('external_structure').with_structured_output(StructuredExtraction).invoke(prompt)
     )
 
-    # Set created_at for action items if not already set
-    for action_item in response.action_items or []:
-        if action_item.created_at is None:
-            action_item.created_at = datetime.now(timezone.utc)
-
-    return response
+    return _finish_action_items(
+        response, SpokenClock.build(transcript=text, started_at=datetime.now(timezone.utc), timezone_name=tz)
+    )
 
 
 def _total_duration_minutes(conversations: List[Any]) -> float:

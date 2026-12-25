@@ -85,6 +85,7 @@ from models.client_processing import ClientProcessing
 from models.finalization_owner import FinalizationOwnedElsewhere
 from models.conversation import AppResult, Conversation, CreateConversation, ExternalIntegrationCreateConversation
 from models.conversation_enums import ConversationSource, ConversationStatus, ExternalIntegrationConversationSource
+from config.action_item_counts import TaskDropReason, count_dropped
 from config.llm_spend import pinecone_enabled
 from config.parked_conversations import parked_terminal_status_enabled
 from config.refactor_modes import serving_for
@@ -276,6 +277,7 @@ from utils.conversations.task_export_age import conversation_ended_at, skip_old_
 from utils.task_intelligence import conversation_capture
 from utils.conversations.action_item_refresh import preserve as preserve_refresh_tasks
 from utils.conversations.action_item_extraction import action_items_for_write, filter_extracted_items
+from utils.conversations.existing_tasks import apply_to_existing, with_targets
 from utils.conversations.action_item_identity import ReplacementPlan, plan_replacement
 from utils.conversations.calendar_linking import get_overlapping_calendar_event
 from utils.conversations.meeting_treatment import (
@@ -2286,7 +2288,10 @@ def _write_action_items(
         uid, conversation, now, conversation_capture.canonical_conversation_fields
     )
     if v3_policy.flag(conversation, 'v3_quiet_repair'):
-        return  # A quiet repair makes no tasks, and leaves the ones a conversation has as they are.
+        # A quiet repair makes no tasks, and leaves the ones a conversation has as they are.
+        count_dropped(TaskDropReason.QUIET_REPAIR, len(action_items_data))
+        return
+    apply_to_existing(uid, conversation, conversation.structured.action_items, now, sync_action_item_reminder)
     # Before any write or delete: an old conversation's existing tasks stay exactly as they were.
     if skip_old_creation(conversation, trigger, action_items_data, automatic_retry=automatic_retry):
         if finalization_job_id is None:
@@ -2307,7 +2312,7 @@ def _write_action_items(
     if not action_items_data:
         return
 
-    old_items = action_items_db.get_action_items_by_conversation(uid, conversation.id)
+    old_items = action_items_db.get_action_items_by_conversation(uid, conversation.id, extra_fields=('due',))
     # A task that survives re-extraction keeps its id and export marker (no re-send).
     identity = plan_replacement(conversation.id, action_items_data, old_items, trigger)
     old_ids = [item['id'] for item in old_items]
@@ -2459,7 +2464,10 @@ def _save_action_items(
     # the same conditional transaction, even if this snapshot is now stale.
     if finalization_job_id is None:
         finalization_job_id = getattr(conversation, '_pending_task_capture', None)
-    if conversation.structured and not exclude_from_derived(uid, conversation, consumer='action_items'):
+    excluded = exclude_from_derived(uid, conversation, consumer='action_items') if conversation.structured else True
+    if conversation.structured and excluded:
+        count_dropped(TaskDropReason.MEDIA, len(conversation.structured.action_items))
+    if not excluded:
         if not _proposes_task_candidates(conversation):
             _write_action_items(
                 uid, conversation, trigger, finalization_job_id=finalization_job_id, automatic_retry=automatic_retry
@@ -2472,7 +2480,12 @@ def _save_action_items(
 
 
 def _propose_action_items(uid: str, conversation: Conversation, people: Sequence[Person], *, retryable: bool) -> None:
-    conversation.structured.action_items = filter_extracted_items(uid, conversation.structured.action_items)
+    conversation.structured.action_items = with_targets(
+        uid,
+        conversation,
+        filter_extracted_items(uid, conversation.structured.action_items),
+        datetime.now(timezone.utc),
+    )
 
     try:
         wake_word_gate = conversation_capture.prepare_wake_word_capture_gate(uid, conversation, people)

@@ -249,14 +249,6 @@
       "why": "batch FP32 flight parity gate (2026-10-25); outcome validated against the UNIT_OUTCOMES frozenset before the call"
     },
     {
-      "path": "utils/conversations/action_item_extraction.py",
-      "function": "filter_extracted_items",
-      "label": "reason",
-      "shape": "name",
-      "count": 1,
-      "why": "pre-existing; unreviewed"
-    },
-    {
       "path": "utils/conversations/action_item_identity.py",
       "function": "_emit",
       "label": "outcome",

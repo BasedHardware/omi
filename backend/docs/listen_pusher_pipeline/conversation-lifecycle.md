@@ -503,8 +503,10 @@ possessives and punctuation stripped). User/me aliases remain admitted. Surname
 differences and surname initials stay kept because STT can mangle them. Empty or
 unknown ownership, including an unavailable profile name, stays compatible.
 A conservative English post-filter drops clear third-person ongoing-status
-sentences. Both rejection reasons increment `omi_action_item_extraction_dropped_total`
-and emit bounded count logs without names or task text. The notes task-specific user
+sentences. Every reason a task is dropped or changed between the model's answer and
+the saved row is in `config/action_item_counts.py`, with a counter and a count log without
+names or task text. Spoken dates are resolved in `utils/conversations/spoken_due.py`, and
+"complete"/"update" act on a certain match only (`utils/conversations/existing_tasks.py`). The notes task-specific user
 suffix receives the account profile identity. Universal ownership/status instructions
 live in the notes-only mount after the shared baseline, independent of episode/title flags;
 shared conversation context and baseline static/volatile prompt bytes stay unchanged.

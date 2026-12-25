@@ -11,6 +11,7 @@ from models.action_item import TaskCreatePayload
 from models.structured import ActionItem
 from models.structured_extraction import ActionItemsExtraction
 from models.task_due import TaskDue
+from utils.conversations.spoken_due import DAY_ONLY
 from utils.task_intelligence import reminder_policy as policy
 from utils.task_intelligence.conversation_capture_policy import evaluate_action_item_capture_policy
 
@@ -55,15 +56,20 @@ def prepare(item=None, conv=None):
     return policy.prepare_reminder(item or extraction(), conversation=conv or conversation(), extracted_at=SOURCE)
 
 
+def assert_ordinary(item):
+    """The words the model heard stay a task; only the reminder claim is gone."""
+    assert item.description == 'Renew the library card'
+    assert item.reminder_intent is None and item.reminder_origin is None
+
+
 def test_extractor_date_only_round_trip_and_capture_policy():
     item = prepare()
-    assert item.due.kind == 'date'
-    assert item.due.date == '2027-01-15'
+    # A day without an hour reminds at 09:00 where the person is (Ho Chi Minh City here).
+    assert item.due_at == item.due.instant == datetime(2027, 1, 15, 2, tzinfo=timezone.utc)
+    assert item.due.reason == DAY_ONLY
     assert item.due.year_basis == 'next_future_occurrence'
-    assert item.due_at is None
-    assert '2027-01-15' in item.context
     payload = TaskCreatePayload(description=item.description, due=item.due.model_dump(), due_at=item.due_at)
-    assert payload.model_dump(mode='json')['due']['date'] == '2027-01-15'
+    assert payload.model_dump(mode='json')['due']['instant'] == '2027-01-15T02:00:00Z'
     assert evaluate_action_item_capture_policy(item).policy.outcome == 'pending_candidate'
 
 
@@ -95,8 +101,8 @@ def test_non_commitments_never_enter_reminder_path(kind):
         'I am renewing the library card now.',
     ],
 )
-def test_deterministic_admission_vetoes_misclassified_extraction(text):
-    assert prepare(conv=conversation(text)) is None
+def test_deterministic_admission_turns_a_misclassified_claim_into_an_ordinary_task(text):
+    assert_ordinary(prepare(conv=conversation(text)))
 
 
 def test_explicit_errand_survives_without_a_wake_word():
@@ -106,9 +112,10 @@ def test_explicit_errand_survives_without_a_wake_word():
 
 
 def test_missing_or_fabricated_source_cannot_admit():
-    assert prepare(extraction(source_segment_ids=[])) is None
-    assert prepare(extraction(source_segment_ids=['invented'])) is None
-    assert prepare(extraction(expression='March first')) is None
+    assert_ordinary(prepare(extraction(source_segment_ids=[])))
+    assert_ordinary(prepare(extraction(source_segment_ids=['invented'])))
+    unsaid = prepare(extraction(expression='March first'))
+    assert unsaid.reminder_origin is not None and unsaid.due.kind == 'none' and unsaid.due_at is None
 
 
 def test_legacy_boolean_does_not_resolve_owner():
@@ -180,8 +187,9 @@ def test_timezone_change_missing_clock_and_delayed_extraction():
     second = policy.prepare_reminder(
         extraction(expression='tomorrow'), conversation=conv, extracted_at=datetime(2027, 5, 1, tzinfo=timezone.utc)
     )
-    assert first.due == second.due
-    assert first.due.date == '2026-11-03'
+    # Same day however late the notes run; the late one is over and must not remind.
+    assert first.due_at == datetime(2026, 11, 3, 2, tzinfo=timezone.utc)
+    assert second.due.kind == 'date' and second.due.date == '2026-11-03' and second.due_at is None
     assert first.reminder_origin.source_at == second.reminder_origin.source_at
     conv.capture_timezone = None
     assert prepare(extraction(expression='tomorrow'), conv).due.reason == 'missing_capture_timezone'
@@ -192,9 +200,9 @@ def test_timezone_change_missing_clock_and_delayed_extraction():
 def test_kill_switch_inert_and_read_contract_survives(monkeypatch):
     item = prepare()
     monkeypatch.setenv(policy.FLAG, 'false')
-    assert prepare() is None
+    assert_ordinary(prepare())
     assert policy.instructions('baseline') == 'baseline'
-    assert ActionItem.model_validate(item.model_dump()).due.date == '2027-01-15'
+    assert ActionItem.model_validate(item.model_dump()).due == item.due
 
 
 def test_date_only_cannot_become_invented_due_at():
@@ -217,8 +225,8 @@ def test_owner_ambiguity_elsewhere_in_source_keeps_review_pending():
     assert prepare(conv=conv).capture_owner == 'unknown'
 
 
-def test_new_reminder_path_never_mutates_an_existing_task():
-    assert prepare(extraction(candidate_action='complete', target_task_id='synthetic-existing-task')) is None
+def test_reminder_path_leaves_an_existing_task_to_the_save_step():
+    assert_ordinary(prepare(extraction(candidate_action='complete', target_task_id='synthetic-existing-task')))
 
 
 def test_ingress_revalidation_preserves_extraction_time_until_evidence_changes():

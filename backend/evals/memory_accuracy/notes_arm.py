@@ -22,6 +22,7 @@ from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Any, AsyncIterator, Iterator, Sequence
+from zoneinfo import ZoneInfo
 
 from evals.memory_accuracy.adapter import Invoker, production_people, transcript_segments
 from evals.memory_accuracy.contracts import Conversation, Day
@@ -197,5 +198,5 @@ def due_date(item: Any) -> str | None:
     if due is not None and due.kind == 'date':
         return due.date
     if due is not None and due.kind == 'instant' and due.instant is not None:
-        return due.instant.date().isoformat()
+        return due.instant.astimezone(ZoneInfo(due.timezone)).date().isoformat()
     return item.due_at.date().isoformat() if item.due_at else None

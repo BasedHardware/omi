@@ -504,7 +504,7 @@ def test_prefetched_calendar_and_screen_answer_at_zero_budget(monkeypatch):
 def test_efficiency_switch_restores_prompt_tools_packet_and_charging(monkeypatch):
     monkeypatch.delenv(policy.LOOKUP_EFFICIENCY)
     assert policy.lookup_efficiency_enabled()
-    assert prompt.version_for_run() == 'notes-agent-v11'
+    assert prompt.version_for_run() == 'notes-agent-v12'
     assert 'five to eight' not in prompt.instructions_for_run()
     assert prompt.INSTRUCTIONS.count('then confirm with search_people,') == 1
     assert (
@@ -520,7 +520,7 @@ def test_efficiency_switch_restores_prompt_tools_packet_and_charging(monkeypatch
     monkeypatch.setenv('ACTION_ITEM_OWNERSHIP_RULES_ENABLED', 'off')
     assert prompt.instructions_for_run() == prompt.INSTRUCTIONS
     assert prompt.tools_for_run() == prompt.TOOL_SCHEMAS
-    assert prompt.version_for_run() == 'notes-agent-v11-legacy'
+    assert prompt.version_for_run() == 'notes-agent-v12-legacy'
     box = CountingToolbox()
     result = run_agent(
         ScriptedModel(lookups_per_turn=4),
@@ -706,7 +706,7 @@ def test_repair_drops_owner_and_unnamed_participants():
     assert repairs == ['participant_dropped']
 
 
-def test_repair_keeps_only_new_commitments():
+def test_repair_keeps_new_commitments_and_leaves_existing_tasks_to_the_save_step():
     payload = submission(
         action_items=[
             {'description': 'Follow up on Quorbi pilot pricing'},
@@ -716,10 +716,12 @@ def test_repair_keeps_only_new_commitments():
         ]
     )
     repaired, repairs = repair_notes(payload, open_tasks=[{'description': 'Follow up on the Quorbi pilot pricing'}])
-    assert [item['description'] for item in repaired['action_items']] == ['Email Maya the deck']
+    assert [item['description'] for item in repaired['action_items']] == [
+        'Close the old task',
+        'Email Maya the deck',
+    ]
     assert set(repairs) == {
         'duplicate_open_task_dropped',
-        'task_reconciliation_dropped',
         'duplicate_action_item_dropped',
     }
 

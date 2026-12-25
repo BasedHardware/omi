@@ -36,37 +36,9 @@ def isolated_processing():
         from utils.llm import conversation_processing, usage_tracker
 
         conv_proc = conversation_processing
-        with patch.object(conv_proc, 'ZoneInfo', _test_zone_info), patch.object(
-            usage_tracker, 'track_usage', MagicMock()
-        ):
+        with patch.object(usage_tracker, 'track_usage', MagicMock()):
             yield
     conv_proc = None
-
-
-# Keep timezone assertions independent of host OS tzdata, which is often absent on Windows test environments.
-
-
-class _JulyOnlyNewYorkTestZone(tzinfo):
-    """Minimal test zone: only the current July DST case needs EDT behavior."""
-
-    def utcoffset(self, dt):
-        return timedelta(hours=-4 if dt is not None and dt.month == 7 else -5)
-
-    def dst(self, dt):
-        return timedelta(hours=1 if dt is not None and dt.month == 7 else 0)
-
-    def tzname(self, dt):
-        return "EDT" if dt is not None and dt.month == 7 else "EST"
-
-
-def _test_zone_info(name):
-    if name == "Pacific/Honolulu":
-        return timezone(timedelta(hours=-10), name)
-    if name == "America/New_York":
-        return _JulyOnlyNewYorkTestZone()
-    if name == "UTC":
-        return timezone.utc
-    raise KeyError(name)
 
 
 # ===========================================================================

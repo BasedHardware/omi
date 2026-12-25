@@ -89,9 +89,9 @@ tests hold fixed are swapped: the model, the profile-name lookup, and the clock,
 so "by Thursday" resolves against the day it was said. The agentic writer is off for the run.
 
 Scores: recall of gold action items, precision, owner accuracy (the agent's `owner_name`, or the owner when it names
-no one, against gold), and due accuracy. The notes prompt leaves `due_at` empty unless a specific date was
-committed, so an item found with no date is counted separately ("date left empty"), not as a wrong date. Due
-accuracy covers only the dates the agent did set.
+no one, against gold), and due accuracy. The agent names the spoken day and quotes the words
+(`utils/conversations/spoken_due.py` does the calendar work), so "date left empty" on an item whose gold has a date is
+a spoken date that was lost. Due accuracy covers only the dates that were set.
 
 ```sh
 # Needs the runtime env backend/test.sh exports (ENCRYPTION_SECRET and fake provider keys); no provider is called

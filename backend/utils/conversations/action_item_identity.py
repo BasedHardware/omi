@@ -47,8 +47,10 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
 
+from config.action_item_counts import TaskChangeReason, count_changed
 from config.action_item_identity_key import identity_key
 from utils.conversations.processing_trigger import ProcessingTrigger
+from utils.conversations.task_export_age import USER_TRIGGERS
 from utils.metrics import OMI_ACTION_ITEM_IDENTITY_TOTAL
 from utils.observability.fallback import record_fallback
 
@@ -56,6 +58,7 @@ logger = logging.getLogger(__name__)
 
 # The cloud export marker written by task delivery (utils/task_sync.py). Nothing else
 # on the prior row is carried forward; Apple-linked rows are never matched (_apple_linked).
+DUE_FIELDS = ('due_at', 'due', 'due_confidence')
 CARRIED_FIELDS = ('exported', 'export_platform', 'export_date')
 
 REUSED = 'reused_identity'
@@ -216,6 +219,7 @@ def _plan(
                     matches[index] = pool.pop(position)
                     break
 
+    new_items = _keep_owned_dates(new_items, matches, prior_rows, trigger)
     planned: List[Dict[str, Any]] = []
     document_ids: List[Optional[str]] = []
     outcomes: List[str] = []
@@ -233,6 +237,27 @@ def _plan(
         outcomes.append(SKIPPED_EXPORTED if row.get('exported') else REUSED)
     plan = ReplacementPlan(planned, document_ids if kept else None, outcomes, kept, bool(prior_rows))
     return _emit(plan, len(prior_rows), trigger)
+
+
+def _keep_owned_dates(
+    items: List[Dict[str, Any]],
+    matches: Sequence[Optional[Mapping[str, Any]]],
+    prior_rows: Sequence[Mapping[str, Any]],
+    trigger: object,
+) -> List[Dict[str, Any]]:
+    """A date the to-do app may own always wins over a re-extraction, and an automatic re-run moves no date at all."""
+    apple = {identity_key(row.get('description')): row for row in prior_rows if _apple_linked(row)}
+    kept: List[Dict[str, Any]] = []
+    for item, match in zip(items, matches):
+        row = match if match is not None else apple.pop(identity_key(item.get('description')), None)
+        linked = row is not None and (bool(row.get('exported')) or _apple_linked(row))
+        if row is None or not (linked or (trigger is not None and trigger not in USER_TRIGGERS)):
+            kept.append(item)
+            continue
+        if linked and _instant(row.get('due_at')) != _instant(item.get('due_at')):
+            count_changed(TaskChangeReason.LINKED_DATE_KEPT)
+        kept.append({**item, **{name: row.get(name) for name in DUE_FIELDS if name in row or name in item}})
+    return kept
 
 
 def _emit(plan: ReplacementPlan, prior_rows: int, trigger: object) -> ReplacementPlan:

@@ -834,8 +834,13 @@ def normalize_action_item_description(description: str) -> str:
 
 
 def get_active_action_item_by_description(uid: str, description: str) -> Optional[Dict[str, Any]]:
-    """Find an active (not completed, not deleted) action_item with a matching
-    description for the given user, or return None.
+    """The first of ``get_active_action_items_by_description``, or None."""
+    return next(iter(get_active_action_items_by_description(uid, description, limit=1)), None)
+
+
+def get_active_action_items_by_description(uid: str, description: str, *, limit: int) -> List[Dict[str, Any]]:
+    """Find up to ``limit`` active (not completed, not deleted) action_items with a
+    matching description for the given user.
 
     Match is case-insensitive and ignores ``[screen]`` markers and surrounding
     whitespace, mirroring ``database.staged_tasks.create_staged_task``'s
@@ -848,8 +853,9 @@ def get_active_action_item_by_description(uid: str, description: str) -> Optiona
     """
     target = _normalize_description(description)
     if not target:
-        return None
+        return []
 
+    matches: List[Dict[str, Any]] = []
     user_ref = db.collection('users').document(uid)
     query = ACTION_ITEMS_COMPLETION_ID_SCAN_QUERY.build(
         user_ref.collection(action_items_collection),
@@ -863,9 +869,11 @@ def get_active_action_item_by_description(uid: str, description: str) -> Optiona
             continue
         if _normalize_description(data.get('description')) == target:
             data['id'] = doc.id
-            return prepare_action_item_for_read(data)
+            matches.append(prepare_action_item_for_read(data))
+            if len(matches) >= limit:
+                break
 
-    return None
+    return matches
 
 
 def get_action_items_by_conversation(

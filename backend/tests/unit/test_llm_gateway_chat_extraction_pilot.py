@@ -228,6 +228,7 @@ def test_strict_schema_normalizes_action_item_extraction_for_openai():
         'reminder_intent',
         'description',
         'due_at',
+        'due_words',
         'capture_kind',
         'capture_confidence',
         'ownership_confidence',
@@ -237,7 +238,6 @@ def test_strict_schema_normalizes_action_item_extraction_for_openai():
         'due_certainty',
         'concrete_deliverable',
         'candidate_action',
-        'target_task_id',
         'source_segment_ids',
     ]
     assert {'type': 'null'} in action_item_schema['properties']['reminder_intent']['anyOf']

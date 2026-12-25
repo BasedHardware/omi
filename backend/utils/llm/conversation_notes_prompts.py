@@ -18,10 +18,10 @@ ACTION_ITEM_EXTRACTION_RULES = '''ACTION ITEM EXTRACTION RULES
   not Riley's. If Riley (the account owner) agreed to deliver it, extract "Send the download link to Morgan"
   with Riley as owner_name instead. Do not extract other attendees' tasks toward the owner.
 - An explicit "remind me to ..." or "don't let me forget ..." from the owner is a
-  direct task request, including ordinary errands. Extract the requested action,
-  preserve any explicit date/time and timezone, and keep its exact supporting IDs.
-  A reminder request is not merely a durable memory. Never invent a time for a date-only request;
-  preserve the date in context when due_at cannot represent it without guessing an hour.
+  direct task request, including ordinary errands. Extract the requested action and
+  keep its exact supporting IDs. A reminder request is not merely a durable memory.
+- If the source says when a task is due, set due_at and quote those words in due_words; a day alone is enough.
+  A date only floated, or said about something else, is not a due date.
 - Instructions to an AI assistant to inspect, implement, or report something in the
   current session are not personal follow-up tasks unless the owner explicitly asks
   for a reminder or commits to later follow-up. Do not turn incidental narration
@@ -150,15 +150,8 @@ GIST
 
 ACTION ITEMS
 - Keep description timeless, specific, verb-led, and at most 15 words. Keep timing out of description.
-- Put explicit date-and-time deadlines in due_at; retain an explicit date-only request in context
-  without inventing an hour.
 - Set owner_name to the actual name when known and context to one line explaining why/detail.
-- LEAVE due_at EMPTY BY DEFAULT. Only set it when the speakers explicitly committed to a specific
-  calendar date for completing the item. A date that was merely discussed, proposed, or floated is
-  NOT a due date; put it in context instead.
-- Never invent or approximate an hour. If a committed date has no stated time, omit due_at.
-- Set due_certainty only when due_at is set: confirmed for a firm commitment, tentative otherwise.
-- candidate_action update/complete may only target an exact supplied task ID; otherwise use create.
+- Set due_certainty only with due_at: confirmed for a firm commitment, tentative otherwise.
 
 EVENTS AND CONSISTENCY
 - Emit calendar events only for confirmed user commitments with concrete date and time.

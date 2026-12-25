@@ -708,6 +708,7 @@ def test_apple_linked_rows_never_lend_identity_while_cloud_exports_do(apple_mark
 
 
 def test_a_kept_task_reschedules_its_reminder_in_one_message_and_dropped_ones_cancel(world):
+    world.default_app = None  # a task held by a to-do app would keep its own date
     world.process('conv-1', [_item(BUDGET, DUE), _item(VENUE, DUE)])
     ids = world.ids()
     world.reminders.clear()
@@ -820,11 +821,32 @@ def test_duplicates_with_different_due_dates_keep_their_own_rows():
     assert plan.document_ids == ['fri', 'mon']
 
 
-def test_a_changed_due_date_is_still_the_same_task():
-    prior = [_row('t', 'Call mom', due_at=DUE, exported=True, export_platform='todoist')]
-    plan = plan_replacement('c', [{'description': 'Call mom', 'due_at': DUE + timedelta(days=1)}], prior)
-    assert plan.document_ids == ['t'] and plan.outcomes == ['skipped_already_exported']
-    assert plan.items[0]['due_at'] == DUE + timedelta(days=1)
+LATER = DUE + timedelta(days=1)
+
+
+@pytest.mark.parametrize(
+    'link, trigger, expected',
+    [
+        ({}, ProcessingTrigger.USER_REPROCESS, LATER),  # nobody else owns the date and the person asked
+        ({}, ProcessingTrigger.SERVER_RECOVERY, DUE),  # an automatic re-run moves no date
+        ({'exported': True, 'export_platform': 'todoist'}, ProcessingTrigger.USER_REPROCESS, DUE),
+        ({'exported': True, 'export_platform': 'todoist'}, ProcessingTrigger.SERVER_RECOVERY, DUE),
+    ],
+)
+def test_the_date_of_a_task_a_todo_app_holds_always_wins(link, trigger, expected):
+    prior = [_row('t', 'Call mom', due_at=DUE, due=None, **link)]
+    plan = plan_replacement('c', [{'description': 'Call mom', 'due_at': LATER, 'due': None}], prior, trigger)
+    assert plan.document_ids == ['t']
+    assert plan.items[0]['due_at'] == expected
+
+
+@pytest.mark.parametrize('marker', [{'apple_reminder_id': 'ek-1'}, {'sync_requested': True}])
+def test_an_apple_linked_task_gets_a_fresh_id_and_keeps_the_date_from_reminders(marker):
+    prior = [_row('t', 'Call mom', due_at=DUE, **marker)]
+    plan = plan_replacement(
+        'c', [{'description': 'Call mom', 'due_at': LATER}], prior, ProcessingTrigger.USER_REPROCESS
+    )
+    assert plan.outcomes == ['new'] and plan.items[0]['due_at'] == DUE
 
 
 def test_rows_from_another_conversation_are_never_matched():

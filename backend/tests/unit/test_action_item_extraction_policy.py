@@ -10,6 +10,7 @@ from unittest.mock import MagicMock
 import pytest
 from prometheus_client import CollectorRegistry, Counter
 
+from config import action_item_counts
 from config.action_item_extraction_policy import clearly_other_owner, clearly_status
 from config.action_item_similarity import near_duplicate
 from database.action_item_refresh_policy import RECEIPT, key
@@ -60,7 +61,7 @@ def test_drop_metrics_and_logs_separate_reasons_without_content(monkeypatch, cap
     metric = Counter(
         'synthetic_action_item_drop_total', 'Synthetic extraction drops', ['reason'], registry=CollectorRegistry()
     )
-    monkeypatch.setattr(extraction, 'OMI_ACTION_ITEM_EXTRACTION_DROPPED_TOTAL', metric)
+    monkeypatch.setattr(action_item_counts, 'OMI_ACTION_ITEM_EXTRACTION_DROPPED_TOTAL', metric)
     monkeypatch.setattr(extraction, 'get_user_full_name', lambda uid: 'Dana Lee')
     own = SimpleNamespace(description='Send the download link', owner_name='Dana Leigh')
     items = [
@@ -69,7 +70,7 @@ def test_drop_metrics_and_logs_separate_reasons_without_content(monkeypatch, cap
         SimpleNamespace(description='Email Dana the proposal', owner_name='Casey Chen'),
         SimpleNamespace(description='User is testing the memory feature', owner_name='User'),
     ]
-    with caplog.at_level('INFO', logger=extraction.__name__):
+    with caplog.at_level('INFO', logger=action_item_counts.__name__):
         assert extraction.filter_extracted_items(UID, items) == [own]
     counts = {
         sample.labels['reason']: sample.value
@@ -114,7 +115,7 @@ def test_conservative_status_filter_keeps_requests_and_ambiguous_fragments(descr
 def _write(monkeypatch, trigger):
     monkeypatch.setattr(extraction, 'get_user_full_name', lambda uid: 'Riley Chen')
     metrics = MagicMock()
-    monkeypatch.setattr(extraction, 'OMI_ACTION_ITEM_EXTRACTION_DROPPED_TOTAL', metrics)
+    monkeypatch.setattr(action_item_counts, 'OMI_ACTION_ITEM_EXTRACTION_DROPPED_TOTAL', metrics)
     candidates = [
         SimpleNamespace(**item('Review the budget'), owner_name='Riley Chen'),  # own commitment
         SimpleNamespace(**item('Ask Riley for the download link'), owner_name='Morgan Vale'),
@@ -127,8 +128,8 @@ def _write(monkeypatch, trigger):
         id='survivor', is_locked=False, sync_content_revision=1, structured=SimpleNamespace(action_items=candidates)
     )
     pc._write_action_items(UID, conv, trigger)
-    metrics.labels.assert_any_call(reason='other_owner')
-    metrics.labels.assert_any_call(reason='status_statement')
+    metrics.labels.assert_any_call('other_owner')
+    metrics.labels.assert_any_call('status_statement')
     assert metrics.labels.return_value.inc.call_args_list[0].args == (2,)
 
 

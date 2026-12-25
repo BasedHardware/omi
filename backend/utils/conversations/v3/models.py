@@ -31,6 +31,7 @@ from utils.conversations.v3.outline import OUTLINE_CACHE_PREFIX, OUTLINE_CACHE_P
 from utils.llm.prompt_cache import EXPLICIT_CACHE_BREAKPOINT, EXPLICIT_CACHE_OPTIONS, prefix_cache_key
 from utils.summary_quality import valid_title
 from utils.conversations.admission import blocks_personal_extraction
+from utils.conversations.spoken_due import SpokenClock
 from utils.llm.action_item_normalization import normalize_action_item_due_dates
 
 OUTLINE_DEADLINE_SECONDS = 60
@@ -465,12 +466,12 @@ def _local_start(conversation, zone):
 def short_tasks(uid, conversation, tz=None):
     """Keep the existing task extraction rules without buying a short summary.
 
-    The transcript carries only offsets, so the model gets the capture's local start time and timezone to turn
-    "tomorrow at 9" into ``due_at``; the reply's due times are normalized to UTC as the full notes path does.
+    The model gets the capture's local start time so it can put a year on a spoken calendar date; relative dates are
+    worked out here, as on the full notes path.
     """
     from utils.llm.conversation_notes_prompts import VOICE_WORK_ACTION_ITEM_RULE, action_item_extraction_rules
     from utils.llm.notes_observability import mark_notes_stage
-    from models.structured_extraction import ExtractedActionItem
+    from models.structured_extraction import ExtractedActionItem, usable_elements
 
     if foreground():
         return conversation.structured
@@ -489,7 +490,6 @@ def short_tasks(uid, conversation, tz=None):
         f'{s.start:.1f} {participants.for_segment(s).label}: {s.text}' for s in conversation.transcript_segments
     )
     if started := _local_start(conversation, zone):
-        # Segment times are seconds from this local start; due_at is local wall time in this timezone.
         transcript = f'Conversation started at {started} local time ({getattr(zone, "key", "UTC")}).\n' + transcript
     messages = [
         (
@@ -527,10 +527,13 @@ def short_tasks(uid, conversation, tz=None):
         raise ValueError('short_tasks_non_text_response')
     structured = conversation.structured.model_copy(deep=True)
     structured.action_items = [
-        ExtractedActionItem.model_validate(item).to_action_item() for item in _action_items(response.content)
+        item.to_action_item()
+        for item in usable_elements(_action_items(response.content), ExtractedActionItem, 'action_items')
     ]
     normalize_action_item_due_dates(
-        structured.action_items, user_tz=zone, now=datetime.now(timezone.utc), log_past_due_clears=False
+        structured.action_items,
+        clock=SpokenClock.of(conversation, tz, ' '.join(s.text for s in conversation.transcript_segments)),
+        now=datetime.now(timezone.utc),
     )
     return structured
 

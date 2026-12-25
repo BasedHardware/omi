@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Literal, Optional, cast
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
+from config.action_item_counts import TaskDropReason, count_dropped
 from models.conversation_emoji import CATEGORY_EMOJI, DEFAULT_EMOJI, NEUTRAL_EMOJI, fallback_emoji
 from models.conversation_enums import CategoryEnum
 from models.structured import Structured
@@ -96,6 +97,8 @@ class NotesOutput(BaseModel):
                     kept.append(model.model_validate(value))
                 except ValidationError:
                     # No source text, names or IDs enter diagnostic logs.
+                    if model is ExtractedActionItem:
+                        count_dropped(TaskDropReason.MALFORMED)
                     continue
             data[field] = kept
         return data

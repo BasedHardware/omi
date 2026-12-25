@@ -8,7 +8,6 @@ import math
 import os
 from datetime import datetime, timezone
 from importlib import import_module
-from zoneinfo import ZoneInfo
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple, cast
 
 from google.api_core.exceptions import DeadlineExceeded
@@ -55,6 +54,7 @@ from utils.conversations.wake_word import (
 )
 from utils.conversations.relevance_rules import KEEP_WORD_COUNT, transcript_word_count
 from utils.conversations.summary_selection import render_sections_markdown
+from utils.conversations.spoken_due import SpokenClock
 from utils.llm.action_item_normalization import normalize_action_item_due_dates as _normalize_action_item_due_dates
 from utils.llm.meeting_notes_rich_prompts import NotesFrameImage, rich_static_instructions, screen_frames_message
 from utils.llm.conversation_title_people import general_title_static_instructions, title_people_block
@@ -768,13 +768,18 @@ def _finish_shaped_notes(
         structured, prefix=prefix, uid=uid, words=words, rich_mode=rich_mode, inputs=inputs or {}
     )
     now = datetime.now(timezone.utc)
-    try:
-        user_tz = ZoneInfo(tz) if tz else timezone.utc
-    except Exception:
-        user_tz = timezone.utc
+    # Dates first: a validated reminder keeps the resolved one.
+    spoken = (inputs or {}).get('spoken_clock') or SpokenClock.build(
+        transcript=None,
+        started_at=(inputs or {}).get('started_at'),
+        ended_at=(inputs or {}).get('finished_at'),
+        timezone_name=tz,
+    )
+    heard = spoken.heard(prefix.transcript_body or prefix.context)
+    _normalize_action_item_due_dates(structured.action_items, clock=heard, now=now)
     source = (inputs or {}).get('reminder_source')
     if source is not None:
-        clock = SimpleNamespace(**source)
+        clock = SimpleNamespace(**source, finished_at=spoken.ended_at, person_timezone=tz)
         clock.transcript_segments = [SimpleNamespace(**row) for row in source.get('transcript_segments', ())]
         structured.action_items = [
             prepared
@@ -784,7 +789,6 @@ def _finish_shaped_notes(
     for item in structured.action_items:
         if item.created_at is None:
             item.created_at = now
-    _normalize_action_item_due_dates(structured.action_items, user_tz=user_tz, now=now, log_past_due_clears=True)
     for event in structured.events:
         event.duration = min(event.duration, 180)
         event.created = False

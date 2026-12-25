@@ -3,7 +3,9 @@ from datetime import datetime
 from typing import Any, ClassVar, Dict, List, Literal, Optional, Tuple, Type
 
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
+from pydantic.json_schema import SkipJsonSchema
 
+from config.action_item_counts import TaskDropReason, count_dropped
 from models.task_due import ReminderIntent
 from models.conversation_emoji import fallback_emoji
 from models.conversation_enums import CategoryEnum
@@ -50,7 +52,7 @@ def clip_gist(value: Any) -> str:
     return ' '.join(text.split(' ')[:GIST_MAX_WORDS])
 
 
-def _usable_elements(values: Any, element_model: Type[BaseModel], field: str) -> Any:
+def usable_elements(values: Any, element_model: Type[BaseModel], field: str) -> Any:
     if not isinstance(values, list):
         return values
 
@@ -72,6 +74,8 @@ def _usable_elements(values: Any, element_model: Type[BaseModel], field: str) ->
                     for item in error.errors(include_input=False)
                 ],
             )
+            if element_model is ExtractedActionItem:
+                count_dropped(TaskDropReason.MALFORMED)
     return usable
 
 
@@ -89,14 +93,23 @@ def _keep_usable_content(data: Any, element_models: Dict[str, Type[BaseModel]]) 
         if coerced[field] is None:
             del coerced[field]
             continue
-        coerced[field] = _usable_elements(coerced[field], element_model, field)
+        coerced[field] = usable_elements(coerced[field], element_model, field)
     return coerced
+
+
+# The model translates the phrase and never calculates; ``utils.conversations.spoken_due`` holds the rules.
+DUE_AT_DESCRIPTION = (
+    'When it is due, translated and never calculated: today, tomorrow, friday, next week friday, next week, '
+    'end of week, end of month, next month, in 2 hours, in 3 days or YYYY-MM-DD; add HH:MM only if an hour was said'
+)
+DUE_WORDS_DESCRIPTION = 'Exact source words for due_at'
 
 
 class ExtractedActionItem(BaseModel):
     reminder_intent: Optional[ReminderIntent] = None
     description: str = Field(description="The action item to be completed")
-    due_at: Optional[datetime] = Field(default=None, description="When the action item is due")
+    due_at: Optional[str] = Field(default=None, description=DUE_AT_DESCRIPTION)
+    due_words: Optional[str] = Field(default=None, description=DUE_WORDS_DESCRIPTION)
     capture_kind: Optional[Literal['explicit_command', 'clear_commitment', 'direct_request', 'inferred_next_step']] = (
         None
     )
@@ -110,8 +123,11 @@ class ExtractedActionItem(BaseModel):
         default=None,
         description='True only when the commitment names a concrete deliverable or outcome',
     )
-    candidate_action: Optional[Literal['create', 'update', 'complete']] = None
-    target_task_id: Optional[str] = None
+    candidate_action: Optional[Literal['create', 'update', 'complete']] = Field(
+        default=None, description='update/complete: only a task in open_tasks, copying its description'
+    )
+    # Not asked for: the server finds the task itself. Kept parseable for answers that still carry it.
+    target_task_id: SkipJsonSchema[Optional[str]] = None
     source_segment_ids: List[str] = Field(
         default_factory=list,
         description='Transcript segment IDs that directly support this action item',
@@ -124,6 +140,11 @@ class ExtractedActionItem(BaseModel):
             return data
 
         coerced = dict(data)
+        for field in ('due_at', 'due_words'):  # an odd date must cost the date at most, never the task
+            if isinstance(coerced.get(field), datetime):
+                coerced[field] = coerced[field].isoformat()
+            elif not isinstance(coerced.get(field), str):
+                coerced[field] = None
         for field, vocabulary in _OPTIONAL_LITERAL_VOCABULARIES.items():
             value = coerced.get(field)
             if value is None or value in vocabulary:
@@ -142,11 +163,18 @@ class ExtractedActionItem(BaseModel):
             coerced[field] = None
         return coerced
 
+    def _said(self) -> Optional[Dict[str, Any]]:
+        """The unresolved answer, carried in ``due`` until the notes finisher reads it against the transcript."""
+        token = (self.due_at or '').strip()
+        if not token:
+            return None
+        return {'kind': 'unresolved', 'expression': (self.due_words or '')[:512], 'reason': f'said:{token[:100]}'}
+
     def to_action_item(self) -> ActionItem:
         return ActionItem(
             description=self.description,
             reminder_intent=self.reminder_intent.model_dump(mode='python') if self.reminder_intent else None,
-            due_at=self.due_at,
+            due=self._said(),
             capture_kind=self.capture_kind,
             capture_confidence=self.capture_confidence,
             ownership_confidence=self.ownership_confidence,

@@ -942,6 +942,7 @@ def test_conversation_action_items_never_fall_back_to_a_task_writer(monkeypatch)
     action_item.updated_at = None
     action_item.due_at = None
     action_item.completed_at = None
+    action_item.reminder_intent = None
 
     conversation = MagicMock()
     conversation.id = 'conversation-1'

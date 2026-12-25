@@ -239,6 +239,7 @@
       "policy_class": "shared_capture_policy",
       "owner_paths": [
         "backend/utils/conversations/process_conversation.py",
+        "backend/utils/conversations/existing_tasks.py",
         "backend/utils/conversations/merge_conversations.py",
         "backend/utils/task_intelligence/conversation_capture.py",
         "backend/utils/task_intelligence/reminder_policy.py",
@@ -246,6 +247,16 @@
       ],
       "test_adapter": "transcript_capture_v2",
       "writer_anchors": [
+        {
+          "path": "backend/utils/conversations/existing_tasks.py",
+          "symbol": "action_items_db.mark_action_item_completed",
+          "discover": true
+        },
+        {
+          "path": "backend/utils/conversations/existing_tasks.py",
+          "symbol": "action_items_db.update_action_item",
+          "discover": true
+        },
         {
           "path": "backend/utils/conversations/merge_conversations.py",
           "symbol": "action_items_db.delete_action_items_for_conversation",

@@ -92,7 +92,7 @@ def test_short_tasks_adds_the_voice_work_rule_only_on_voice_work_and_keeps_self_
     assert VOICE_WORK_ACTION_ITEM_RULE not in seen['system']
 
 
-def test_short_tasks_anchors_relative_times_and_stores_due_at_in_utc(monkeypatch):
+def test_short_tasks_dates_from_the_recording_and_stores_due_at_in_utc(monkeypatch):
     from utils.conversations.v3 import models as v3_models
     from models.conversation import Conversation
 
@@ -104,14 +104,15 @@ def test_short_tasks_anchors_relative_times_and_stores_due_at_in_utc(monkeypatch
 
         def invoke(self, messages):
             seen['human'] = messages[1][1]
-            # The model answers in the supplied local wall time, as the prompt asks.
-            reply = [{'description': 'Call the exterminator', 'due_at': '2030-01-06T09:00:00'}]
+            reply = [
+                {'description': 'Call the exterminator', 'due_at': 'tomorrow 09:00', 'due_words': 'tomorrow at nine'}
+            ]
             return SimpleNamespace(content=json.dumps({'action_items': reply}))
 
     monkeypatch.setattr(v3_models, 'require_current_generated_compute', lambda *a, **kw: None)
     monkeypatch.setattr(v3_models, 'get_or_create_omi_gateway_llm', lambda *a, **kw: Model())
     monkeypatch.setattr(v3_models, 'blocks_personal_extraction', lambda *a, **kw: False)
-    start = datetime(2030, 1, 5, 9, 0, tzinfo=timezone.utc)  # in the future, so the due time is not cleared as past
+    start = datetime(2030, 1, 5, 9, 0, tzinfo=timezone.utc)  # 01:00 local: "tomorrow" is the coming morning
     short = Conversation(
         id='c',
         created_at=start,
@@ -125,7 +126,7 @@ def test_short_tasks_anchors_relative_times_and_stores_due_at_in_utc(monkeypatch
     )
     structured = v3_models.short_tasks('u', short, tz='America/Los_Angeles')
     assert seen['human'].startswith('Conversation started at 2030-01-05T01:00 local time (America/Los_Angeles).\n')
-    assert structured.action_items[0].due_at == datetime(2030, 1, 6, 17, 0, tzinfo=timezone.utc)
+    assert structured.action_items[0].due_at == datetime(2030, 1, 5, 17, 0, tzinfo=timezone.utc)
 
 
 # --- H19 Arm A: follow-ups section --------------------------------------------------------------------------------

@@ -22,7 +22,7 @@ from typing import Any, Mapping, Optional
 
 from models.conversation_enums import CategoryEnum
 from utils.llm.notes_agent_policy import lookup_efficiency_enabled
-from models.structured_extraction import SALIENCE_DESCRIPTION
+from models.structured_extraction import DUE_AT_DESCRIPTION, DUE_WORDS_DESCRIPTION, SALIENCE_DESCRIPTION
 from utils.llm.conversation_notes_prompts import (
     ACTION_ITEM_EXTRACTION_RULES,
     NOTE_OUTPUT_LANGUAGE_RULES,
@@ -33,8 +33,8 @@ from utils.llm.shaped_agent import model_json
 
 from utils.summary_quality import NOTE_QUALITY_RULES
 
-PROMPT_VERSION = 'notes-agent-v11'
-LEGACY_PROMPT_VERSION = 'notes-agent-v11-legacy'
+PROMPT_VERSION = 'notes-agent-v12'
+LEGACY_PROMPT_VERSION = 'notes-agent-v12-legacy'
 SUBMIT = 'submit_notes'
 VIEW_SCREENSHOT = 'view_screenshot'
 OWNER_PROFILE_CHARACTERS = 1500
@@ -121,7 +121,7 @@ ACTION ITEMS
   conservative filter and emit only explicit commitments the owner made, or nothing.
 - An item already covered by an entry in open_tasks is not new: leave it out. Do not update or complete existing
   tasks; another process reconciles them.
-- Verb-led, at most 15 words, owner_name set. Leave due_at empty unless an explicit completion date was committed.
+- Verb-led, at most 15 words, owner_name set.
 """
     + "\n\n"
     + NOTE_OUTPUT_LANGUAGE_RULES
@@ -207,7 +207,8 @@ SUBMIT_SCHEMA = _fn(
                     },
                     'concrete_deliverable': {'type': 'boolean'},
                     'context': _STR,
-                    'due_at': _WHEN,
+                    'due_at': {'type': 'string', 'description': DUE_AT_DESCRIPTION},
+                    'due_words': {'type': 'string', 'description': DUE_WORDS_DESCRIPTION},
                     'due_certainty': {'type': 'string', 'enum': ['confirmed', 'tentative']},
                     'source_segment_ids': _IDS,
                 },

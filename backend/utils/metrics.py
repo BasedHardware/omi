@@ -1530,12 +1530,6 @@ OMI_ACTION_ITEM_REFRESH_TOTAL = Counter(
     ['outcome'],
 )
 
-OMI_ACTION_ITEM_EXTRACTION_DROPPED_TOTAL = Counter(
-    'omi_action_item_extraction_dropped_total',
-    'Model-extracted tasks rejected by conservative guards: other_owner|status_statement',
-    ['reason'],
-)
-
 # Shape at first durable completed persist; omi_conversation_shape logs cover unscraped backend-sync hosts.
 CONVERSATION_SHAPE_SOURCES = (
     'live',

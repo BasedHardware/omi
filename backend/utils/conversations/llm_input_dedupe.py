@@ -41,6 +41,7 @@ from models.structured import Structured
 from utils.conversations.processing_steps import blocking_step, run_inline
 from utils.summary_quality import clean_structured, capture_availability
 
+from utils.conversations.spoken_due import SpokenClock
 from utils.conversations.summary_delivery import present as summary_present
 from utils.llm import margin_attribution
 from config.sync_reprocess import dedupe_enabled
@@ -320,14 +321,16 @@ def notes_steps(uid: str, conversation: Any, prefix: Any, generate, hashes: dict
 
 def _notes_steps(uid: str, conversation: Any, prefix: Any, generate, hashes: dict[str, str] | None, **kwargs):
     open_loop_out = kwargs.pop('open_loop_out', None)
+    # Not part of the hashed inputs: it only dates the answer, it never reaches the model.
+    clock = SpokenClock.of(conversation, kwargs.get('tz'))
     if kwargs.get('task_intelligence_capture') and reminder_policy.enabled():
         kwargs['reminder_source'] = reminder_policy.source_input(conversation)
     if not dedupe_enabled() or hashes is None:
         completion_row = _foreground_completion_row.get()
         if completion_row is None:
-            return (yield from generate(prefix, uid=uid, open_loop_out=open_loop_out, **kwargs))
+            return (yield from generate(prefix, uid=uid, open_loop_out=open_loop_out, spoken_clock=clock, **kwargs))
         with margin_attribution.observe(revision=_loaded_completion_cohort(uid, completion_row, prefix, kwargs)):
-            return (yield from generate(prefix, uid=uid, open_loop_out=open_loop_out, **kwargs))
+            return (yield from generate(prefix, uid=uid, open_loop_out=open_loop_out, spoken_clock=clock, **kwargs))
     inputs = _notes_inputs(uid, prefix, kwargs)
     digest = fingerprint('notes', inputs)
     row = _stored(uid, conversation) if getattr(conversation, 'id', None) else {}
@@ -368,7 +371,7 @@ def _notes_steps(uid: str, conversation: Any, prefix: Any, generate, hashes: dic
         MISSES.labels(feature='notes').inc()
         record_feature(uid, conversation, 'notes', 'invoked')
         with margin_attribution.observe(revision=_completion_cohort(row, matched_input)):
-            output = yield from generate(prefix, uid=uid, open_loop_out=open_loop_out, **kwargs)
+            output = yield from generate(prefix, uid=uid, open_loop_out=open_loop_out, spoken_clock=clock, **kwargs)
     if saved is not None and not summary_present(output):
         hashes[QUALITY_FILTER_HASH] = repair_key
     hashes[NOTES_HASH] = digest

@@ -707,6 +707,7 @@ def test_chat_completions_forwards_action_item_extraction_strict_schema(monkeypa
         'reminder_intent',
         'description',
         'due_at',
+        'due_words',
         'capture_kind',
         'capture_confidence',
         'ownership_confidence',
@@ -716,7 +717,6 @@ def test_chat_completions_forwards_action_item_extraction_strict_schema(monkeypa
         'due_certainty',
         'concrete_deliverable',
         'candidate_action',
-        'target_task_id',
         'source_segment_ids',
     ]
     assert {'type': 'null'} in action_item_schema['properties']['reminder_intent']['anyOf']

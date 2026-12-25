@@ -13,6 +13,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping, Sequence
 
+from config.action_item_counts import TaskDropReason, count_dropped
 from models.structured import Structured
 from utils.llm.meeting_notes_presentation import enforce_static_conversation_note_presentation
 from utils.llm.notes_refactor_metrics import result
@@ -183,16 +184,18 @@ def repair_notes(
     items = [item for item in repaired.get('action_items') or [] if isinstance(item, Mapping)]
     fresh = []
     for item in items:
-        # Notes only propose new tasks: reconciliation belongs to Dream.
-        if item.get('candidate_action') in ('update', 'complete') or item.get('target_task_id'):
-            repairs.append('task_reconciliation_dropped')
+        # About a task the person already has: the save step acts on a certain match or does nothing.
+        if item.get('candidate_action') in ('update', 'complete'):
+            fresh.append(item)
             continue
         if duplicates_open_task(str(item.get('description') or ''), open_tasks):
             repairs.append('duplicate_open_task_dropped')
+            count_dropped(TaskDropReason.DUPLICATE)
             continue
         seen = {str(other.get('description') or '').casefold() for other in fresh}
         if str(item.get('description') or '').casefold() in seen:
             repairs.append('duplicate_action_item_dropped')
+            count_dropped(TaskDropReason.DUPLICATE)
             continue
         fresh.append(item)
     if len(fresh) != len(items) or 'action_items' in repaired:

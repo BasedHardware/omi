@@ -13,27 +13,22 @@ import re
 from typing import Any, Callable, Sequence
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from config.action_item_counts import TaskChangeReason, TaskDropReason, count_changed, count_dropped
 from config.explicit_reminders import FLAG as FLAG, POLICY_REVISION as POLICY_REVISION, enabled as enabled
 from models.task_due import ReminderOrigin, TaskDue
 from utils.conversations.owner_attribution import speaker_role_map
+from utils.conversations.spoken_due import day_only, is_old, settle
 
 REMINDER_RULES = '''EXPLICIT REMINDER CLAIMS (explicit-reminders-v1)
-- Use this schema in the SAME notes extraction; never add an extraction call.
 - For a direct future "remind me" or "don't let me forget" request, including errands,
   emit reminder_intent.kind=explicit_reminder and exact source_segment_ids. This does
   not require a wake word. Keep unknown speakers as review candidates; never guess
   the owner from a name, cluster number, calendar, or legacy is_user label.
-- Copy the exact spoken date/time substring into reminder_intent.due_expression;
-  do not supply a guessed year, timezone or hour. Leave due_at empty for reminders:
-  the server resolves precision from the source clock, never processing time.
 - Quoted/reported, hypothetical, current-session AI commands, ongoing/completed
   narration and other people's promises are not explicit owner reminders. Label
   them quoted/hypothetical/current_session/status/waiting_on, respectively.
 - "Investigate this now" is a current-session command; "remind me tomorrow to
-  review the investigation" is a future reminder. Explicit "remind me to get fuel"
-  survives; "getting fuel now" alone is status. Never rewrite manual tasks.
-- Other people's promises stay waiting-on follow-ups, never the owner's commitments.
-  Broad call/waiting-on inference is deferred; do not admit it via this reminder path.
+  review the investigation" is a future reminder.
 '''
 
 
@@ -215,6 +210,13 @@ def resolve_due(expression: str | None, *, source_at: datetime | None, capture_t
         return _unresolved(expression, 'invalid_date')
 
 
+def _ordinary_task(item: Any) -> Any:
+    count_changed(TaskChangeReason.REMINDER_AS_TASK)
+    return type(item).model_validate(
+        {**item.model_dump(mode='python'), 'reminder_intent': None, 'reminder_origin': None}
+    )
+
+
 _DIRECT = re.compile(r"^(?:please\s+)?(?:hey\s+omi[,!]?\s+)?(?:remind me\b|don['’]?t let me forget\b)", re.I)
 # This conservative grammar deliberately abstains on narration before a reminder.
 
@@ -226,36 +228,48 @@ def prepare_reminder(
     extracted_at: datetime,
     evidence: Callable[[Sequence[Any]], SpeakerEvidence] | None = None,
 ) -> Any | None:
-    """Validate an extracted claim and return a precision-safe copy, or decline it."""
+    """Validate an extracted reminder claim.
+
+    A claim that does not validate is still a task the model heard, so it goes on as an ordinary one. Only a claim
+    the model itself says is no reminder, or one the speaker evidence gives to somebody else, is dropped.
+    """
     intent = getattr(item, 'reminder_intent', None)
     if intent is None:
         return item
-    if (
-        not enabled()
-        or intent.kind != 'explicit_reminder'
-        or getattr(item, 'candidate_action', None) in {'update', 'complete'}
-    ):
+    if intent.kind != 'explicit_reminder':
+        count_dropped(TaskDropReason.NOT_A_REMINDER)
         return None
+    if not enabled() or getattr(item, 'candidate_action', None) in {'update', 'complete'}:
+        return _ordinary_task(item)
     ids: set[str] = set(getattr(item, 'source_segment_ids', ()) or ())
     all_segments = getattr(conversation, 'transcript_segments', ()) or ()
     cited = [row for row in all_segments if getattr(row, 'id', None) in ids]
-    if not ids or ids != {row.id for row in cited}:
-        return None
-    if not all(_DIRECT.match(row.text.strip()) for row in cited):
+    if not ids or ids != {row.id for row in cited} or not all(_DIRECT.match(row.text.strip()) for row in cited):
+        return _ordinary_task(item)
+    speaker = evidence(cited) if evidence else speaker_evidence(all_segments, cited_ids=ids)
+    if speaker.owner == 'other':
+        # "Remind me" said by somebody else is their reminder.
+        count_dropped(TaskDropReason.OTHER_OWNER)
         return None
     expression = intent.due_expression
     if expression and not any(expression.casefold() in row.text.casefold() for row in cited):
-        return None
-    speaker = evidence(cited) if evidence else speaker_evidence(all_segments, cited_ids=ids)
-    if speaker.owner == 'other':
-        # Other people's promises/follow-ups need their own labeled consumer.
-        return None
+        expression = None
     start = getattr(conversation, 'recorded_start', None) or getattr(conversation, 'started_at', None)
     source_at = start + timedelta(seconds=max(0, min(row.start for row in cited))) if start else None
     if source_at is not None and source_at.utcoffset() is None:
         source_at = None
     capture_timezone = getattr(conversation, 'capture_timezone', None)
-    due = resolve_due(expression, source_at=source_at, capture_timezone=capture_timezone)
+    due = getattr(item, 'due', None)
+    if due is None:
+        due = resolve_due(expression, source_at=source_at, capture_timezone=capture_timezone)
+        if due.kind == 'date':
+            zone = getattr(conversation, 'person_timezone', None) or due.timezone
+            due = day_only(due.date, zone, now=extracted_at, expression=expression, basis=due.year_basis)
+        due, change = settle(
+            due, now=extracted_at, old=is_old(getattr(conversation, 'finished_at', None), extracted_at)
+        )
+        if change is not None:
+            count_changed(change)
     # Revision contains evidence hashes only, never text in diagnostics or ids.
     revision = hashlib.sha256(
         json.dumps(

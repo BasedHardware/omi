@@ -53,7 +53,7 @@ def test_notes_arm_runs_production_notes_and_scores_action_items():
     model = FakeNotesModel(
         [
             {'description': 'Send Dan the launch notes', 'owner_name': 'Maya Lindqvist'},
-            {'description': 'Ask Tomasz to review the schema change', 'due_at': '2026-11-05T17:00:00Z'},
+            {'description': 'Ask Tomasz to review the schema change', 'due_at': 'thursday', 'due_words': 'Thursday'},
         ]
     )
 
@@ -69,7 +69,7 @@ def test_notes_arm_runs_production_notes_and_scores_action_items():
         ('action_items', 'Ask Tomasz to review the schema change'),
         ('commitments_by_others', 'Read the launch notes before Lisbon'),
     ]
-    # A due date after the conversation started survives past-due clearing because the clock is the conversation's.
+    # The spoken weekday resolves against the day it was said, because the clock is the conversation's.
     assert items[1]['due'] == '2026-11-05'
 
     row = score_conversation(day, conversation, {'memories': [], 'action_items': items})

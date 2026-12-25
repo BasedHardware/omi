@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import ANY, Mock
 
 import pytest
 
@@ -88,7 +88,7 @@ def test_on_open_observes_loaded_checkpoint_without_reusing_it(enabled, monkeypa
     model = Mock(side_effect=generate)
     with dedupe.observe_foreground_completion(row):
         assert dedupe.notes('u', enabled, prefix, model, None) is result
-    model.assert_called_once_with(prefix, uid='u', open_loop_out=None)
+    model.assert_called_once_with(prefix, uid='u', open_loop_out=None, spoken_clock=ANY)
     assert row == before
     assert margin_attribution.header_for('conversation_v3_summary_open') is None
 
@@ -118,7 +118,7 @@ def test_background_notes_requires_current_output_checkpoint(
 
     model = Mock(side_effect=generate)
     assert dedupe.notes('u', enabled, prefix, model, {}) is result
-    model.assert_called_once_with(prefix, uid='u', open_loop_out=None)
+    model.assert_called_once_with(prefix, uid='u', open_loop_out=None, spoken_clock=ANY)
     assert margin_attribution.header_for('conversation_v3_summary') is None
 
 
@@ -190,7 +190,7 @@ def test_disabled_dedupe_preserves_calls_and_invalidates_only_metadata(monkeypat
     generate = Mock(return_value='same')
     conversation = SimpleNamespace(id='c')
     assert dedupe.notes('u', conversation, 'prefix', generate, {}) == 'same'
-    generate.assert_called_once_with('prefix', uid='u', open_loop_out=None)
+    generate.assert_called_once_with('prefix', uid='u', open_loop_out=None, spoken_clock=ANY)
     assert dedupe.l1_input('u', conversation, object()) == (None, False)
     invalidation = Mock(return_value=False)
     monkeypatch.setattr(dedupe, 'invalidate_l1', invalidation)
@@ -406,7 +406,7 @@ def test_route_module_changes_invalidate_feature_fingerprints(monkeypatch, route
 
 def test_empty_notes_checkpoint_is_not_first_summary_success(monkeypatch):
     from types import SimpleNamespace
-    from unittest.mock import Mock
+    from unittest.mock import ANY, Mock
     from models.structured import Structured
     from utils.conversations import llm_input_dedupe as target
 

@@ -11,9 +11,11 @@ import logging
 import hashlib
 import os
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import database.action_items as action_items_db
 import database.task_intelligence_control as task_control_db
+from config.action_item_counts import TaskDropReason, count_changed, count_dropped
 from models.action_item import EvidenceKind, EvidenceRef, EvidenceScope, TaskCreatePayload, TaskOwner
 from models.candidate import CandidateAction
 from utils.conversations.transcript_for_llm import (
@@ -22,6 +24,8 @@ from utils.conversations.transcript_for_llm import (
 )
 from utils.conversations.wake_word import find_wake_word_segment_ids
 from utils.conversations.action_item_extraction import filter_extracted_items
+from utils.conversations.spoken_due import DAY_ONLY, is_old, settle
+from utils.conversations.task_export_age import conversation_ended_at
 from utils.llm.usage_tracker import Features, track_usage
 from utils.llm.wake_word_adjudication import (
     WakeWordAdjudication,
@@ -253,11 +257,10 @@ def process_before_legacy(
         if proposal is None:
             # The policy ignored this item, or named an update target that no
             # longer resolves. Drop this item alone and keep proposing the rest.
+            count_dropped(TaskDropReason.CAPTURE_POLICY)
             continue
         origin = getattr(action_item, 'reminder_origin', None)
         if origin is not None:
-            if not reminder_policy.enabled():
-                continue
             proposal = type(proposal).model_validate(
                 {**proposal.model_dump(mode='python'), 'reminder_origin': origin.model_dump(mode='python')}
             )
@@ -289,12 +292,18 @@ def process_conversation_before_legacy(
         raise ValueError('extracted action items require conversation provenance')
     # Revalidate exact source/identity at ingress, including cached notes and retries.
     items = []
+    now = datetime.now().astimezone()
+    old = is_old(conversation_ended_at(conversation), now)
     for item in filter_extracted_items(uid, conversation.structured.action_items):
-        prepared = reminder_policy.prepare_reminder(
-            item, conversation=conversation, extracted_at=datetime.now().astimezone()
-        )
-        if prepared is not None:
-            items.append(prepared)
+        prepared = reminder_policy.prepare_reminder(item, conversation=conversation, extracted_at=now)
+        if prepared is None:
+            continue
+        if getattr(prepared, 'due', None) is not None:
+            prepared.due, change = settle(prepared.due, now=now, old=old)
+            prepared.due_at = prepared.due.instant
+            if change is not None:
+                count_changed(change)
+        items.append(prepared)
     return process_before_legacy(
         uid,
         conversation.id,
@@ -351,7 +360,12 @@ def _semantic_key(action_item: Any) -> str:
     due_at = getattr(action_item, 'due_at', None)
     due_value = due_at.isoformat() if isinstance(due_at, datetime) else ''
     due = getattr(action_item, 'due', None)
-    if due is not None:
+    if due is not None and due.kind == 'instant' and due.reason == DAY_ONLY:
+        # The hour is ours and moves from 09:00 to 18:00 on the day itself; a retry must keep its key.
+        due_value = '|'.join(
+            ('date', due.instant.astimezone(ZoneInfo(due.timezone)).date().isoformat(), due.timezone, '')
+        )
+    elif due is not None:
         due_value = '|'.join((due.kind, due.date or '', due.timezone or '', due_value))
     owner = getattr(action_item, 'capture_owner', None) or TaskOwner.unknown
     owner_value = owner.value if isinstance(owner, TaskOwner) else str(owner)
