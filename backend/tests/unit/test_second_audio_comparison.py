@@ -403,3 +403,158 @@ def test_alert():
     assert alert == read(root / 'alerts/backend-sync.json')
     assert not alert['isPaused']
     assert 'disagreements' in str(alert) and 'stop_failed' in str(alert)
+
+
+def test_stop_is_idempotent_and_bounded():
+    tx, ref = Mock(), Mock()
+    ref.get.return_value.to_dict.return_value = dict(stop_nonces=[str(i) for i in range(100)])
+    check._record_stop(tx, ref, 'new')
+    update = tx.set.call_args.args[1]
+    assert update['stopped'] and update['stop_nonces'] == [str(i) for i in range(1, 100)] + ['new']
+    ref.get.return_value.to_dict.return_value = update
+    check._record_stop(tx, ref, 'new')
+    assert tx.set.call_count == 1
+
+
+def test_stop_falls_back_to_latch(monkeypatch):
+    db = Mock()
+    monkeypatch.setattr(check, '_config', (0, None))
+    db.transaction.side_effect = RuntimeError('private')
+    before = check._WRITE_FAILED._value.get()
+    check._stop(db)
+    assert db.transaction.call_count == 3
+    assert db.document.return_value.set.call_args.args == ({'stopped': True},)
+    assert check._WRITE_FAILED._value.get() == before + 1
+
+
+def test_object_limit(source):
+    bucket, client, db = source
+    for i in range(65):
+        add(bucket, P, start=100 + i)
+    with pytest.raises(check._Incomplete, match='too_large'):
+        check._compare(job(P), client, db)
+    assert bucket.reads == 128
+
+
+def test_invalid_clock_and_overlap(source):
+    bucket, client, db = source
+    add(bucket, P[:2], pause=4)
+    add(bucket, P[2:], start=101, pause=4, session='other')
+    with pytest.raises(check._Incomplete, match='ambiguous'):
+        check._compare(job(P), client, db)
+
+
+@pytest.mark.parametrize(
+    'field,value',
+    [('source_layout', 'stereo'), ('clock_source', 'arrival_estimate'), ('codec', 'pcm'), ('format', 'other')],
+)
+def test_unusable(source, field, value):
+    bucket, client, db = source
+    media, _ = add(bucket, P)
+    media.metadata[field] = value
+    assert check._compare(job(P), client, db)[0] == 'not_same'
+    assert not bucket.reads
+
+
+def test_watchdog_releases_bytes_during_blocked_read(monkeypatch, source):
+    bucket, client, db = source
+    media, _ = add(bucket, P)
+    db.document.return_value.get.return_value.to_dict.return_value = dict(mode='on')
+    monkeypatch.setattr(check, 'get_firestore_client', lambda: db)
+    monkeypatch.setattr(check.storage, 'Client', lambda: client)
+    monkeypatch.setattr(check, '_reserve', lambda *_: (1, None, None))
+    monkeypatch.setattr(check, 'request_deadline_redis_client', lambda: None)
+    monkeypatch.setattr(check, '_slot', threading.Lock())
+    check._slot.acquire()
+    j = job(P)
+    monkeypatch.setattr(check, '_active', j)
+    fired = threading.Event()
+    report = check._report
+
+    def observe(*args):
+        report(*args)
+        fired.set()
+
+    monkeypatch.setattr(check, '_report', observe)
+
+    def blocked(**kwargs):
+        fired.wait(2)
+        return media.body
+
+    media.download_as_bytes = blocked
+    j.deadline = time.monotonic() + 0.1
+    sample = check._ATTEMPTS.labels('same', 'no_answer', 'timeout', 'size', 'short')._value
+    before = sample.get()
+    check._run(j, 400)
+    assert not j.upload and fired.is_set() and sample.get() == before + 1
+    assert not check._slot.locked()
+
+
+def test_disabled_and_sampled_out_never_start_thread(monkeypatch):
+    start = Mock()
+    monkeypatch.setattr(check.threading.Thread, 'start', start)
+    for control in (None, dict(not_same=0, same=20, cap=400)):
+        monkeypatch.setattr(check, '_control', lambda: control)
+        check.offer_second_comparison(pack(P), 'a', 'r', 100, 'not_same', 'android')
+    start.assert_not_called()
+
+
+@pytest.mark.parametrize('zero', [0, 1, 3, None])
+def test_zero_sample_rows_have_bytes_but_no_clock(source, zero):
+    bucket, client, db = source
+    media, manifest = add(bucket, P)
+    del media.metadata['source_layout']
+    media.metadata['channels'] = '1'
+    doc = json.loads(manifest.body)
+    doc['capture']['sample_rate'] = '16000'
+    for i, row in enumerate(doc['frames']):
+        if zero is None or i == zero:
+            row.update(samples=0, start=140.0)
+    manifest.body = json.dumps(doc).encode()
+    manifest.size = len(manifest.body)
+    manifest.metadata['sha256'] = hashlib.sha256(manifest.body).hexdigest()
+    add(bucket, [b'e', b'f'], start=101, session='other', pause=4)
+    j = job(P)
+    if zero is None:
+        with pytest.raises(check._Incomplete, match='timing_missing'):
+            check._compare(j, client, db)
+    else:
+        assert check._compare(j, client, db)[0] == 'same'
+        assert j.pause == 'none'
+        changed = P.copy()
+        changed[zero] = b'wrong'
+        assert check._compare(job(changed), client, db)[0] == 'not_same'
+
+
+def test_multi_channel_skipped(source):
+    bucket, client, db = source
+    media, _ = add(bucket, P)
+    media.metadata['channels'] = '2'
+    assert check._compare(job(P), client, db)[0] == 'not_same'
+
+
+@pytest.mark.parametrize('watchdog_won', [True, False])
+def test_disagreement_at_deadline_always_stops(monkeypatch, watchdog_won):
+    j = job(P)
+    db = Mock()
+    db.document.return_value.get.return_value.to_dict.return_value = dict(mode='on')
+    monkeypatch.setattr(check, 'get_firestore_client', lambda: db)
+    monkeypatch.setattr(check.storage, 'Client', Mock())
+    monkeypatch.setattr(check, '_reserve', lambda *_: (1, None, None))
+    monkeypatch.setattr(check, 'request_deadline_redis_client', lambda: None)
+    monkeypatch.setattr(check, '_active', j)
+    monkeypatch.setattr(check, '_slot', threading.Lock())
+    check._slot.acquire()
+
+    def late(*args):
+        j.deadline = 0
+        if watchdog_won:
+            check._finish(j, 'no_answer', 'timeout')
+        return 'not_same', 'phone_extra'
+
+    monkeypatch.setattr(check, '_compare', late)
+    stop = Mock()
+    monkeypatch.setattr(check, '_stop', stop)
+    check._run(j, 400)
+    stop.assert_called_once_with(db)
+    assert not j.upload

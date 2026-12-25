@@ -7,17 +7,19 @@ import json
 import math
 import os
 import secrets
+import struct
 import threading
+import time
+from array import array
 from dataclasses import dataclass
+
 from google.cloud import firestore, storage
 from google.cloud.firestore_v1.base_query import FieldFilter
 from prometheus_client import Counter
+
 from database._client import get_firestore_client
 from database.redis_db import request_deadline_redis_client
 from utils.encryption import decrypt_audio_file
-import struct
-import time
-from array import array
 
 
 class _Incomplete(Exception):
@@ -106,7 +108,7 @@ def _download(job, blob, encrypted, manifest=False):
     size = int(blob.size)
     if manifest and size > 4 * _MIB:
         raise _Incomplete('too_large')
-    job.budget(6 * size)
+    job.budget((6 if encrypted else 3) * size)
     # Address the live name with a precondition, never the archived version.
     body = blob.bucket.blob(blob.name).download_as_bytes(
         if_generation_match=int(blob.generation),
@@ -158,14 +160,17 @@ def _times(job, media, body, offsets, receipt):
         job.budget(8 * len(raw) + 96 * (raw.count(b',') + raw.count(b'{') + raw.count(b'[')))
         doc = json.loads(raw)
         if any(str(doc['media'][key]) != value for key, value in expected.items()):
+            del doc, raw
             continue
         capture, rows = doc['capture'], doc['frames']
-        rate = capture['sample_rate']
+        rate = float(capture['sample_rate'])
         if (
             doc['schema'] != 'audio_custody_v1'
             or not rate > 0
             or not math.isfinite(rate)
+            or not capture['capture_session_id']
             or capture['capture_session_id'] != media.metadata['capture_session_id']
+            or capture['capture_session_id'] != parts[5]
             or len(rows) != len(offsets) - 1
         ):
             raise _Incomplete(_TIMING)
@@ -174,11 +179,15 @@ def _times(job, media, body, offsets, receipt):
             if i % 512 == 0:
                 _remaining(job.deadline)
             lo, hi = offsets[i], offsets[i + 1]
-            start, samples = row['start'], row['samples']
+            # Pre-Dec 18 zero-sample packets may have arrival timestamps.
+            # Preserve their byte positions but never use those clocks.
+            samples = int(row['samples'])
+            start = float(row['start']) if samples else math.nan
             end = start + samples / rate
             if (
-                not math.isfinite(start)
-                or not math.isfinite(end)
+                'sequence' not in row
+                or 'gap_before' not in row
+                or (samples and not math.isfinite(end))
                 or samples < 0
                 or row['byte_offset'] != lo
                 or row['bytes'] != hi - lo
@@ -187,6 +196,8 @@ def _times(job, media, body, offsets, receipt):
                 raise _Incomplete(_TIMING)
             starts.append(start)
             ends.append(end)
+        if not any(map(math.isfinite, starts)):
+            raise _Incomplete(_TIMING)
         signature = hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).digest()
         if result and result[2] != signature:
             raise _Incomplete(_TIMING)
@@ -224,6 +235,8 @@ def _routes(job, db, bucket, prefix):
 def _originals(job, client, db):
     prefix = f'raw-live/{job.account}/{job.recording}/'
     main = os.environ['BUCKET_PRIVATE_CLOUD_SYNC']
+    if not main:
+        raise _Incomplete('read_error')
     regional = os.getenv('BUCKET_AUDIO_CANONICAL_REGIONAL')
     pieces = []
     for bucket in dict.fromkeys([main, regional]):
@@ -236,14 +249,15 @@ def _originals(job, client, db):
             if not blob.name.startswith(prefix) or not blob.name.endswith(('.bin', '.bin.enc')):
                 continue
             meta = blob.metadata or {}
+            receipt = routes.pop(blob.name, None)
             if (
                 meta.get('codec') != 'opus'
                 or meta.get('format') != 'omi-wal-uint32le-opus-v1'
                 or meta.get('clock_source') == 'arrival_estimate'
-                or meta.get('source_layout') != 'mono'
+                or meta.get('source_layout', 'mono') != 'mono'
+                or str(meta.get('channels', '1')) != '1'
             ):
                 continue
-            receipt = routes.pop(blob.name, None)
             if bucket != main:
                 if receipt is None:
                     continue
@@ -272,11 +286,11 @@ def _originals(job, client, db):
         job.regional = 'no'
     if job.encrypted == 'unknown':
         job.encrypted = 'no'
-    pieces.sort(key=lambda p: p[0][0])
+    pieces.sort(key=lambda p: next(filter(math.isfinite, p[0])))
     starts, ends = array('d'), array('d')
     intervals = []
     for times, finish, _, session in pieces:
-        left, right = times[0], max(finish)
+        left, right = next(filter(math.isfinite, times)), max(filter(math.isfinite, finish))
         if any(other != session and min(right, last) - max(left, first) > 2 for first, last, other in intervals):
             raise _Incomplete('ambiguous')
         intervals.append((left, right, session))
@@ -316,7 +330,7 @@ def _compare(job, client, db):
     job.retained = 3 * len(job.upload)
     job.budget(0)
     po = _index(job.upload, job.deadline, 'damaged_upload')
-    if job.upload.count(job.upload[: po[1]]) == len(po) - 1 and po[1] * (len(po) - 1) == len(job.upload):
+    if po[1] * (len(po) - 1) == len(job.upload) and job.upload.count(job.upload[: po[1]]) == len(po) - 1:
         # count alone need not start on boundaries. Equal total length forces it.
         raise _Incomplete('ambiguous')
     stored, starts, ends = _originals(job, client, db)
@@ -326,9 +340,17 @@ def _compare(job, client, db):
     pos = _locate(job.upload, stored, so, job.deadline)
     if pos is None:
         return 'not_same', _difference(job.upload, po, stored, so, job.deadline)
-    jump = max(starts[i] - ends[i - 1] for i in range(pos + 1, pos + len(po) - 1))
+    timed = (i for i in range(pos, pos + len(po) - 1) if math.isfinite(starts[i]))
+    first = next(timed, None)
+    if first is None:
+        raise _Incomplete(_TIMING)
+    previous = first
+    jump = 0.0
+    for i in timed:
+        jump = max(jump, starts[i] - ends[previous])
+        previous = i
     job.pause = 'over10' if jump > 10 else '1to10' if jump >= 1 else 'short' if jump > 0.1 else 'none'
-    if not math.isfinite(job.start) or abs(starts[pos] - job.start) > 2:
+    if not math.isfinite(job.start) or abs(starts[first] - job.start) > 2:
         raise _Incomplete('clock')
     return 'same', 'equal'
 
@@ -337,14 +359,16 @@ _CONTROL = 'second_audio_comparison_control/state'
 _KEY = '{second_audio_comparison}:'
 _TTL = 90 * 86400
 _ATTEMPTS = Counter(
-    'omi_sync_second_audio_attempts',
+    'omi_sync_second_audio_attempts_total',
     'Selected offers by outcome and group',
     ['first', 'second', 'reason', 'dimension', 'group'],
 )
-_NOT_READY = Counter('omi_sync_second_audio_not_ready', 'Offers without a fresh control read')
-_DISAGREEMENTS = Counter('omi_sync_second_audio_disagreements', 'Unsafe answers observed')
-_WRITE_FAILED = Counter('omi_sync_second_audio_stop_failed', 'Failed to latch confirmation off')
-_COUNT_FAILED = Counter('omi_sync_second_audio_count_failed', 'Failed distinct count writes')
+_NOT_READY = Counter('omi_sync_second_audio_not_ready_total', 'Offers without a fresh control read')
+_DISAGREEMENTS = Counter('omi_sync_second_audio_disagreements_total', 'Unsafe answers observed')
+_WRITE_FAILED = Counter(
+    'omi_sync_second_audio_stop_failed_total', 'Failed to durably record disagreement and stop together'
+)
+_COUNT_FAILED = Counter('omi_sync_second_audio_count_failed_total', 'Failed distinct count writes')
 
 
 def _groups(job):
@@ -369,7 +393,10 @@ def _record_stop(transaction, ref, nonce):
 
 def _stop(db):
     global _config
-    _DISAGREEMENTS.inc()
+    try:
+        _DISAGREEMENTS.inc()
+    except Exception:
+        pass
     _config = (time.monotonic() + 60, None)
     nonce = secrets.token_hex(16)
     for _ in range(3):
@@ -484,7 +511,11 @@ def _finish(job, answer, reason):
         _active = None
         job.upload = b''
         if reason != 'duplicate':
-            _report(job, answer, reason)
+            try:
+                _report(job, answer, reason)
+            except Exception:
+                # A broken metrics sink cannot veto a safety stop.
+                pass
         return True
 
 
@@ -500,6 +531,7 @@ atexit.register(_shutdown)
 def _run(job, cap):
     timer = threading.Timer(max(0.0, job.deadline - time.monotonic()), _finish, (job, 'no_answer', 'timeout'))
     secret = None
+    disagreement = False
     answer, reason = 'no_answer', 'read_error'
     try:
         timer.start()
@@ -516,6 +548,7 @@ def _run(job, cap):
             reason = 'stopped'
             return
         answer, reason = _compare(job, storage.Client(), db)
+        disagreement = job.first == 'same' and answer == 'not_same'
         if time.monotonic() >= job.deadline:
             answer, reason = 'no_answer', 'timeout'
     except _Incomplete as exc:
@@ -525,11 +558,13 @@ def _run(job, cap):
     finally:
         timer.cancel()
         try:
-            if _finish(job, answer, reason):
-                if job.first == 'same' and answer == 'not_same':
-                    _stop(db)
-                if secret:
-                    _count(redis, job, secret, token, answer, reason)
+            completed = _finish(job, answer, reason)
+            # Even if the watchdog already reported a drop, a known unsafe
+            # result must always trip the latch independently of Redis.
+            if disagreement:
+                _stop(db)
+            if completed and secret:
+                _count(redis, job, secret, token, answer, reason)
         except Exception:
             _COUNT_FAILED.inc()
         finally:
