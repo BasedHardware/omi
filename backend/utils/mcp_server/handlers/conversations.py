@@ -1151,6 +1151,7 @@ def search_conversation_hits(
         except Exception:
             logger.warning("MCP summary vector search unavailable")
             vector_ids, vectors_ok = [], False
+    keyword_budget: Dict[str, Any] = {'read_budget': budget} if budget is not None else {}
     try:
         keyword_ids = keyword_search_conversation_ids(
             uid,
@@ -1159,7 +1160,7 @@ def search_conversation_hits(
             start_date=starts_at,
             end_date=ends_at,
             raise_on_error=True,
-            **({'read_budget': budget} if budget is not None else {}),
+            **keyword_budget,
         )
     except Exception:
         logger.warning("MCP keyword conversation search unavailable")

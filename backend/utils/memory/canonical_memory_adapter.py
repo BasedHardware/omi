@@ -1219,6 +1219,7 @@ def search_canonical_memories(
 
     if budget is not None:
         budget.check()
+    keyword_budget: Dict[str, Any] = {'read_budget': budget} if budget is not None else {}
     # Pinecone Exit: a vector-only caller gets the keyword index instead of an empty answer.
     if vector_only and pinecone_enabled():
         keyword_ids = []
@@ -1228,7 +1229,7 @@ def search_canonical_memories(
             normalized_query,
             limit=fetch_limit,
             db_client=client,
-            **({'read_budget': budget} if budget is not None else {}),
+            **keyword_budget,
         )
     else:
         require_typesense_projection_ready(uid)

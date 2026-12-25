@@ -575,6 +575,7 @@ def keyword_search_conversation_ids(
                 component='other', from_mode='none', to_mode='none', reason='other', outcome='degraded', log=logger
             )
 
+    budget_option: Dict[str, Any] = {'read_budget': read_budget} if read_budget is not None else {}
     try:
         results = search_conversations(
             uid=uid,
@@ -584,7 +585,7 @@ def keyword_search_conversation_ids(
             include_discarded=False,
             start_date=start_date,
             end_date=end_date,
-            **({'read_budget': read_budget} if read_budget is not None else {}),
+            **budget_option,
         )
         items: List[Dict[str, Any]] = results.get('items', [])
         return [str(item['id']) for item in items if item.get('id')]
