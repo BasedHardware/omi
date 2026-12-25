@@ -216,6 +216,7 @@ def test_early_upload_job_and_context_documents_equal_main(
         receipt.update(
             upload_arrived_at=NOW, upload_entitlement='unknown', upload_app_platform='ios', raw_capture_paths=[]
         )
+        receipt['total_units'] = len(receipt['segment_ids'])
     for ledger in expected['ledgers'].values():
         ledger.update(upload_arrived_at=NOW, upload_entitlement='unknown', upload_app_platform='ios')
     if expected_hold is not None:
