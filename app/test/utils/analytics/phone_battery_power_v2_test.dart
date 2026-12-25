@@ -20,6 +20,7 @@ void main() {
   late PhoneBatterySampleTelemetry sampler;
   String? identity;
   bool? v2Enabled;
+  var fleetEnabled = true;
   var charging = false;
   var metricKitTakes = 0;
   Future<List<Object?>?> Function()? metricKit;
@@ -38,6 +39,7 @@ void main() {
         readBuild: () async => '100',
         identity: () => identity,
         identityChanges: identityChanges,
+        fleetEnabled: () => fleetEnabled,
         trackingConsent: consent,
         emit: (name, properties) => events.add((name: name, properties: properties)),
         now: () => now,
@@ -78,6 +80,7 @@ void main() {
     events = [];
     identity = 'user-a';
     v2Enabled = null;
+    fleetEnabled = true;
     charging = false;
     metricKitTakes = 0;
     metricKit = null;
@@ -366,6 +369,45 @@ void main() {
       sampler.didChangeAppLifecycleState(AppLifecycleState.paused);
       sampler.didChangeAppLifecycleState(AppLifecycleState.resumed);
       await settle(tester);
+    }
+
+    final exits = {
+      for (final key in PhoneBatterySampleTelemetry.exitFields) key: 0,
+      'fg_watchdog': 1,
+      'bg_cpu_limit': 2
+    };
+
+    testWidgets('only the newest exit counts reach fleet once, never analytics', (tester) async {
+      await foreground(tester);
+      deliver({
+        ...payload(),
+        'ios_exits': {...exits, 'fg_watchdog': 7}
+      });
+      deliver({...payload(start: 1764892800000), 'ios_exits': exits});
+      await resume(tester);
+      expect(metricKitEvents().single.containsKey('ios_exits'), isFalse);
+      expect(PhoneBatterySampleTelemetry.takeFleetExits(), exits);
+      expect(PhoneBatterySampleTelemetry.takeFleetExits(), isNull);
+      sampler.dispose();
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+    for (final mode in ['identity', 'opt-out', 'fleet disabled', 'bad field', 'invalid count', 'missing count']) {
+      testWidgets('drops pending exit counters on $mode', (tester) async {
+        await foreground(tester);
+        final counts = Map.of(exits);
+        if (mode == 'bad field') counts['port_space'] = 4;
+        if (mode == 'invalid count') counts['bg_cpu_limit'] = 10001;
+        if (mode == 'missing count') counts.remove('fg_normal');
+        deliver({...payload(), 'ios_exits': counts});
+        await resume(tester);
+        expect(metricKitEvents(), hasLength(1));
+        if (mode == 'identity') identityChanges.value++;
+        if (mode == 'opt-out') consent.value = false;
+        if (mode == 'fleet disabled') fleetEnabled = false;
+        expect(PhoneBatterySampleTelemetry.takeFleetExits(), isNull);
+        await settle(tester);
+        sampler.dispose();
+      }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
     }
 
     testWidgets('emits only the newest valid, allow-listed payload per drain', (tester) async {

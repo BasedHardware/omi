@@ -85,6 +85,16 @@ RING = FleetHistograms(
 )
 for collector in (HISTOGRAMS, BACKLOG, RING):
     REGISTRY.register(collector)
+DAILY_WAITS = Counter(
+    'omi_client_daily_recording_waits_total',
+    'Daily installations reporting each recording wait state and reason (may overlap).',
+    (*BACKLOG_DIMENSIONS, 'kind'),
+)
+IOS_EXITS = Counter(
+    'omi_client_ios_exits_total',
+    'Accepted MetricKit reports and their foreground and background app exits.',
+    (*BACKLOG_DIMENSIONS, 'kind'),
+)
 BACKLOG_SNAPSHOTS = Counter(
     'omi_client_sync_backlog_snapshots_total',
     'Accepted client sync backlog snapshots.',
@@ -119,6 +129,11 @@ def record_sync_backlog(snapshot: dict[str, Any], platform: str, channel: str, h
     backlog_labels = (platform, channel, build)
     for key in spec['amounts'].keys() & snapshot.keys():
         BACKLOG.observe('sync_backlog_' + key, backlog_labels, snapshot[key])
+    for key, metric in (('daily_waits', DAILY_WAITS), ('ios_exits', IOS_EXITS)):
+        if key in snapshot:
+            metric.labels(*backlog_labels, 'samples').inc()
+            for kind in spec[key]:
+                metric.labels(*backlog_labels, kind).inc(snapshot[key][kind])
     ring = snapshot.get('ring')
     if ring is not None:
         labels = (platform, channel, ring['drain_cohort'], ring['fw_band'])

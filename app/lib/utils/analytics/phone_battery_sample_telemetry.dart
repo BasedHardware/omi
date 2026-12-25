@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:omi/services/experiments/sync_backlog_fleet_gate.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -44,6 +45,7 @@ class PhoneBatterySampleTelemetry with WidgetsBindingObserver {
     int Function()? monotonicMs,
     bool? supported,
     bool Function()? powerTelemetryV2Enabled,
+    bool Function()? fleetEnabled,
     Future<List<Object?>?> Function()? readMetricKitPayloads,
     Future<void> Function(String method, [Object? argument])? metricKitControl,
   })  : _readBattery = readBattery ?? (() => _channel.invokeMapMethod<String, Object?>('read')),
@@ -58,6 +60,7 @@ class PhoneBatterySampleTelemetry with WidgetsBindingObserver {
         _monotonicMs = monotonicMs ?? _elapsedClock(),
         _supported = supported ?? (Platform.isAndroid || Platform.isIOS),
         _powerTelemetryV2Override = powerTelemetryV2Enabled,
+        _fleetEnabled = fleetEnabled ?? (() => SyncBacklogFleetGate.cached),
         _readMetricKitPayloads =
             readMetricKitPayloads ?? (() => _channel.invokeListMethod<Object?>('takeMetricKitPayloads')),
         _metricKitControl = metricKitControl ?? ((method, [argument]) => _channel.invokeMethod<void>(method, argument));
@@ -124,6 +127,52 @@ class PhoneBatterySampleTelemetry with WidgetsBindingObserver {
   final Future<void> Function(String method, [Object? argument]) _metricKitControl;
   Future<void> _metricKitSync = Future.value();
   bool _metricKitInFlight = false;
+  final bool Function() _fleetEnabled;
+  static const exitFields = [
+    'fg_normal',
+    'fg_memory_limit',
+    'fg_bad_access',
+    'fg_abnormal',
+    'fg_illegal_instruction',
+    'fg_watchdog',
+    'bg_normal',
+    'bg_memory_limit',
+    'bg_bad_access',
+    'bg_abnormal',
+    'bg_illegal_instruction',
+    'bg_watchdog',
+    'bg_cpu_limit',
+    'bg_memory_pressure',
+    'bg_suspended_locked_file',
+    'bg_assertion_timeout',
+  ];
+
+  // Only the newest already-admitted daily report can accompany an existing
+  // fleet POST. Drop it on process exit, identity change or loss of consent.
+  static Map<String, int>? Function()? _pendingExits;
+  static Map<String, int>? takeFleetExits() {
+    final take = _pendingExits;
+    _pendingExits = null;
+    try {
+      return take?.call();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _stageExits(Object? raw, int generation, String? identity) {
+    _pendingExits = null;
+    if (raw is! Map || raw.length != exitFields.length || !_fleetEnabled()) return;
+    final counts = <String, int>{};
+    for (final key in exitFields) {
+      final count = raw[key];
+      if (count is! int || count < 0 || count > 10000) return;
+      counts[key] = count;
+    }
+    _pendingExits = () =>
+        generation == _generation && identity == _identityFence && _metricKitAllowed && _fleetEnabled() ? counts : null;
+  }
+
   SharedPreferences? _prefs;
   Map<String, dynamic>? _previous;
   Future<void>? _writes;
@@ -380,11 +429,13 @@ class PhoneBatterySampleTelemetry with WidgetsBindingObserver {
       if (!_enabled || !_metricKitAllowed || generation != _generation || identity != _identityFence) return;
       if (_prefs!.getString(metricKitOwnerKey) != identity) return;
       Map<String, Object?>? newest;
+      Object? exits;
       for (final raw in payloads.take(metricKitMaxPayloads)) {
         final properties = metricKitProperties(raw);
         if (properties == null) continue;
         if (newest == null || (properties['window_end_ms'] as int) > (newest['window_end_ms'] as int)) {
           newest = properties;
+          exits = raw is Map ? raw['ios_exits'] : null;
         }
       }
       if (newest == null) return;
@@ -401,6 +452,7 @@ class PhoneBatterySampleTelemetry with WidgetsBindingObserver {
       }
       if (!_enabled || !_metricKitAllowed || generation != _generation || identity != _identityFence) return;
       _emit(metricKitEventName, newest);
+      _stageExits(exits, generation, identity);
     } on MissingPluginException {
       // A host without the MetricKit bridge has nothing to drain.
     } catch (_) {
@@ -425,6 +477,7 @@ class PhoneBatterySampleTelemetry with WidgetsBindingObserver {
 
   void _invalidateBaseline({required bool identityChanged}) {
     _generation++;
+    _pendingExits = null;
     _previous = null;
     _identityChanged = identityChanged;
     _foregroundCoverage = false;
@@ -697,6 +750,7 @@ class PhoneBatterySampleTelemetry with WidgetsBindingObserver {
 
   void dispose() {
     _disposed = true;
+    _pendingExits = null;
     _timer?.cancel();
     _timer = null;
     if (_started) {

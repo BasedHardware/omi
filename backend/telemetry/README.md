@@ -220,7 +220,7 @@ observed seconds histogram. Battery needs at least one hour of eligible
 intervals. Valid coverage is best effort; the phone keeps up to 128 intervals
 from the last day. Labels follow the existing platform/channel/build bands.
 The eight optional amounts add up to 1,248 possible bucket/count series per
-instance, bringing the fleet ceiling to 8,906. The daily logical file-size
+instance. The daily logical file-size
 snapshot covers the application's documents, application support and cache
 roots. Files outside these roots and the installed binary are outside its scope.
 
@@ -257,3 +257,33 @@ as a whole. Use the existing
 app-attributed measurements. Keep native BLE/sync changes common to both arms
 and exclude MetricKit days spanning a journal switch. Older builds cannot supply
 these release events.
+
+
+### Recording waits and app exits
+
+Deploy the schema before clients send these optional groups. Both use the
+existing sync backlog pilot, consent checks and upload. Neither group adds
+identifiers, filenames, timestamps, free text, another request or a retry.
+The additional counters bring the fleet ceiling to 9,698 series per instance.
+Keep the four explicit build bands and rotate entries only after rollout builds
+are known. Builds outside the bands cannot be split by exact release.
+
+For each UTC day sum the increases in
+`omi_client_daily_recording_waits_total` by kind within each existing build
+band. The denominator `samples` counts accepted installation snapshots.
+The first eligible profile on an installation contributes a single set of
+presence bits per day. Other profiles are unmeasured. A phone can have both
+a parked file (deadline -1) and a daily retry. Multiple park reasons can also
+overlap. A persisted account hold with a validated proof counts as
+`account_disabled`. Other reasons rely on direct observations in the same
+process and consent epoch, bounded to 256 file keys. A repeated refusal cannot
+change the reason for an existing park. After restart or eviction
+unexplained parks count as `unknown`. Never infer a privacy reason from -1.
+These are observations of persisted wait state, not an inventory of audio.
+
+For `omi_client_ios_exits_total`, `samples` counts delivered single-build
+MetricKit reports. The other kinds count app exits by foreground (fg) and
+background (bg) reason. Use only the newest eligible daily report under the
+power telemetry gate. Any report still waiting for a fleet send when the
+process ends is lost. A missing group supplies no sample. Neither an absent
+report nor an abnormal exit establishes a Mach port limit event.

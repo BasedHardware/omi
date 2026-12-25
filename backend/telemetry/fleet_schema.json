@@ -3172,6 +3172,160 @@
           "type": "number",
           "minimum": 0
         },
+        "daily_waits": {
+          "type": "object",
+          "properties": {
+            "parked": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "daily": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "account_disabled": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "privacy": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "own_key": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "temporary_503": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "unknown": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1
+            }
+          },
+          "required": [
+            "parked",
+            "daily",
+            "account_disabled",
+            "privacy",
+            "own_key",
+            "temporary_503",
+            "unknown"
+          ],
+          "additionalProperties": false
+        },
+        "ios_exits": {
+          "type": "object",
+          "properties": {
+            "fg_normal": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000
+            },
+            "fg_memory_limit": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000
+            },
+            "fg_bad_access": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000
+            },
+            "fg_abnormal": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000
+            },
+            "fg_illegal_instruction": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000
+            },
+            "fg_watchdog": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000
+            },
+            "bg_normal": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000
+            },
+            "bg_memory_limit": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000
+            },
+            "bg_bad_access": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000
+            },
+            "bg_abnormal": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000
+            },
+            "bg_illegal_instruction": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000
+            },
+            "bg_watchdog": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000
+            },
+            "bg_cpu_limit": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000
+            },
+            "bg_memory_pressure": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000
+            },
+            "bg_suspended_locked_file": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000
+            },
+            "bg_assertion_timeout": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000
+            }
+          },
+          "required": [
+            "fg_normal",
+            "fg_memory_limit",
+            "fg_bad_access",
+            "fg_abnormal",
+            "fg_illegal_instruction",
+            "fg_watchdog",
+            "bg_normal",
+            "bg_memory_limit",
+            "bg_bad_access",
+            "bg_abnormal",
+            "bg_illegal_instruction",
+            "bg_watchdog",
+            "bg_cpu_limit",
+            "bg_memory_pressure",
+            "bg_suspended_locked_file",
+            "bg_assertion_timeout"
+          ],
+          "additionalProperties": false
+        },
         "ring": {
           "type": "object",
           "properties": {

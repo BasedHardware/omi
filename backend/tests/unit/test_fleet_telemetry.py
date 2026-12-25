@@ -52,7 +52,7 @@ def client(monkeypatch):
 def test_cardinality_and_generated_contract():
     assert json.loads((ROOT / 'fleet_schema.json').read_text()) == schema(registry())
     assert len(registry()['sync_backlog']['builds']) <= 6
-    assert max_series() == 8906
+    assert max_series() == 9698
     assert max_series() < 10_000
     assert not set(registry()['server_observed_events']) & set(registry()['events'])
 
@@ -319,3 +319,51 @@ def test_maximum_registered_summary_is_accepted(client):
     response = client.post('/v1/telemetry/fleet', json=payload)
     assert response.status_code == 200
     assert response.json()['clamped'] is False
+
+
+def fleet_daily_summary():
+    payload = backlog_summary()
+    spec = registry()['sync_backlog']
+    payload['sync_backlog'] = {group: dict.fromkeys(spec[group], 0) for group in ('daily_waits', 'ios_exits')}
+    payload['sync_backlog']['daily_waits'].update(parked=1, daily=1, privacy=1, unknown=1)
+    payload['sync_backlog']['ios_exits'].update(fg_watchdog=2, bg_cpu_limit=1, bg_memory_pressure=3)
+    return payload
+
+
+def test_fleet_installation_sample_and_ios_exit_counts(client):
+    payload = fleet_daily_summary()
+    assert client.post('/v1/telemetry/fleet', json=payload, headers={'X-App-Build': '1597'}).status_code == 200
+    raw = generate_latest().decode()
+    band = 'build_band="1597",build_channel="stable"'
+    for metric, group in [('daily_recording_waits', 'daily_waits'), ('ios_exits', 'ios_exits')]:
+        for kind, count in {'samples': 1, **payload['sync_backlog'][group]}.items():
+            assert f'omi_client_{metric}_total{{{band},kind="{kind}",platform="ios"}} {count}.0' in raw
+    del payload['sync_backlog']['ios_exits']
+    payload['platform'] = 'android'
+    assert client.post('/v1/telemetry/fleet', json=payload, headers={'X-App-Build': '1597'}).status_code == 200
+    assert (
+        f'omi_client_daily_recording_waits_total{{{band},kind="samples",platform="android"}} 1.0'
+        in generate_latest().decode()
+    )
+
+
+@pytest.mark.parametrize(
+    'change',
+    [
+        lambda p: p.update(platform='android'),
+        lambda p: p['sync_backlog']['daily_waits'].update(unknown=2),
+        lambda p: p['sync_backlog']['daily_waits'].update(parked=0),
+        lambda p: p['sync_backlog']['daily_waits'].update(privacy=0, unknown=0),
+        lambda p: p['sync_backlog']['daily_waits'].update(filename='test'),
+        lambda p: p['sync_backlog']['ios_exits'].update(bg_cpu_limit=10_001),
+        lambda p: p['sync_backlog']['ios_exits'].update(fg_watchdog=True),
+        lambda p: p['sync_backlog']['ios_exits'].update(fg_watchdog=2.0),
+        lambda p: p['sync_backlog']['ios_exits'].pop('bg_memory_pressure'),
+        lambda p: p['sync_backlog']['ios_exits'].update(port_space=1),
+    ],
+)
+def test_daily_aggregates_reject_mislabeled_or_partial_samples(change):
+    payload = fleet_daily_summary()
+    change(payload)
+    with pytest.raises(FleetValidationError, match='invalid_schema'):
+        validate_summary(payload)

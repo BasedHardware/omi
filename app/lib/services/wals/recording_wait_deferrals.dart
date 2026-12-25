@@ -46,6 +46,31 @@ class RecordingWaitDeferrals {
   final Map<String, ({int deadlineMs, int baseSeconds, int firstMs})> _waits = {};
   // Keep the persisted wait tuples readable by clients that predate daily probes.
   final Set<String> _daily = {};
+  // Keep only bounded, in-process explanations. No new fields in the upload ledger.
+  final _reportedParks = <String, String>{};
+
+  int? Function()? observationEpoch;
+  int? _reasonEpoch;
+
+  void _noteReason(String id, String? reason) {
+    final epoch = observationEpoch?.call();
+    if (_reasonEpoch != epoch) _reportedParks.clear();
+    _reasonEpoch = epoch;
+    if (epoch == null) return;
+    if (_reportedParks.length >= 256) _reportedParks.clear();
+    _reportedParks.remove(id);
+    if (reason == 'own_key' || reason == 'privacy' || reason == 'account_disabled' || reason == 'temporary_503') {
+      _reportedParks[id] = reason!;
+    }
+  }
+
+  Map<String, String> parkReasons(String owner) => _owner == owner &&
+          _ownerSession == _prefs?.accountSession &&
+          _reasonEpoch != null &&
+          _reasonEpoch == observationEpoch?.call()
+      ? Map.of(_reportedParks)
+      : const {};
+
   // Files the server held for the monthly allowance and then failed. An accepted resend clears the
   // wait but not this, so a second failure waits a day too.
   final Set<String> _failedHolds = {};
@@ -262,7 +287,8 @@ class RecordingWaitDeferrals {
   /// Persist a refusal and any available proof in one write. Never reopen the
   /// file here. A missed digest or a prior permanent refusal keeps the park.
   /// Returns the keys this call parked with no proof, for [attachProof].
-  Future<Set<String>> parkRefusal(String owner, Set<String> keys, {Map<String, String>? fingerprints}) async {
+  Future<Set<String>> parkRefusal(String owner, Set<String> keys,
+      {Map<String, String>? fingerprints, String? reason}) async {
     final unproven = <String>{};
     if (keys.isEmpty) return unproven;
     final target = _forOwner(owner);
@@ -279,6 +305,8 @@ class RecordingWaitDeferrals {
         }
         continue;
       }
+      // Only the refusal creating this park can explain it. Late replies may describe a different attempt.
+      target._noteReason(id, reason);
       changed = true;
       target._daily.remove(id);
       target._waits[id] = (deadlineMs: _parked, baseSeconds: defaultWaitSeconds, firstMs: now);
@@ -367,6 +395,7 @@ class RecordingWaitDeferrals {
         continue;
       }
       if (_daily.remove(id) || terminal) transientOnly = false;
+      if (terminal && !park) _noteReason(id, 'temporary_503');
       final base = min(_maxBaseSeconds, max(hint, (previous?.baseSeconds ?? 0) * 2));
       final jitter = base >= maxServerWaitSeconds ? 0 : min(_maxBaseSeconds - base, base ~/ 4);
       _waits[id] = (
@@ -406,6 +435,7 @@ class RecordingWaitDeferrals {
     var changed = false, transientOnly = true;
     for (final key in keys) {
       final id = _storageKey(key);
+      _reportedParks.remove(id);
       if (isWaiting(key)) releases++;
       final daily = _daily.remove(id), hold = _accountHolds.remove(id);
       if (daily || hold != null) transientOnly = false;
@@ -450,6 +480,7 @@ class RecordingWaitDeferrals {
     _nextParkCheckMs = 0;
     _accountHolds.clear();
     _waits.clear();
+    _reportedParks.clear();
     _daily.clear();
     _failedHolds.clear();
     _maxDeadlineMs = 0;

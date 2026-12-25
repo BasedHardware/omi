@@ -107,6 +107,32 @@ final class OmiMetricKitSubscriber: NSObject, MXMetricManagerSubscriber {
       out["bg_location_time_ms"] = milliseconds(time.cumulativeBackgroundLocationTime)
     }
     out["disk_write_bytes"] = bytes(payload.diskIOMetrics?.cumulativeLogicalWrites)
+    // Only attach single-build reports attributable to this fleet build.
+    if #available(iOS 14.0, *), !payload.includesMultipleApplicationVersions,
+       let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String,
+       payload.metaData?.applicationBuildVersion == build,
+       let exits = payload.applicationExitMetrics {
+      let fg = exits.foregroundExitData
+      let bg = exits.backgroundExitData
+      out["ios_exits"] = [
+        "fg_normal": fg.cumulativeNormalAppExitCount,
+        "fg_memory_limit": fg.cumulativeMemoryResourceLimitExitCount,
+        "fg_bad_access": fg.cumulativeBadAccessExitCount,
+        "fg_abnormal": fg.cumulativeAbnormalExitCount,
+        "fg_illegal_instruction": fg.cumulativeIllegalInstructionExitCount,
+        "fg_watchdog": fg.cumulativeAppWatchdogExitCount,
+        "bg_normal": bg.cumulativeNormalAppExitCount,
+        "bg_memory_limit": bg.cumulativeMemoryResourceLimitExitCount,
+        "bg_bad_access": bg.cumulativeBadAccessExitCount,
+        "bg_abnormal": bg.cumulativeAbnormalExitCount,
+        "bg_illegal_instruction": bg.cumulativeIllegalInstructionExitCount,
+        "bg_watchdog": bg.cumulativeAppWatchdogExitCount,
+        "bg_cpu_limit": bg.cumulativeCPUResourceLimitExitCount,
+        "bg_memory_pressure": bg.cumulativeMemoryPressureExitCount,
+        "bg_suspended_locked_file": bg.cumulativeSuspendedWithLockedFileExitCount,
+        "bg_assertion_timeout": bg.cumulativeBackgroundTaskAssertionTimeoutExitCount,
+      ]
+    }
     return out
   }
 
