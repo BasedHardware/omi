@@ -73,10 +73,9 @@ class Saved:
 class _Recorded:
     """The one-shot chat model the notes and memory code call."""
 
-    model_name = 'notes-quality'
-
     def __init__(self, feature: str):
         self.feature = feature
+        self.model_name = 'notes-quality'
 
     def bind(self, **_kwargs: Any) -> '_Recorded':
         return self
