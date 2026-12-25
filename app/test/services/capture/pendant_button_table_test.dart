@@ -292,4 +292,32 @@ void main() {
     expect(await press(_Press.double, pauseShortcut: true), 'buzz 1, mute, mute');
     expect(world.controller.isPaused, isTrue);
   });
+
+  test('a double tap just after a finished recording gets no accepted tick', () async {
+    expect(await press(_Press.double), 'buzz 1, process_conversation');
+    expect(await press(_Press.double), 'buzz , process_conversation', reason: 'nothing new was ended');
+  });
+
+  test('a refused Finish does not cancel the feedback a question still owes', () async {
+    await press(_Press.double);
+    await asking();
+    final reply = asked.pending = Completer<VoiceQuestionResult>();
+    await press(_Press.single);
+    await press(_Press.double);
+    pendant.pulses.clear();
+    reply.complete(const VoiceQuestionResult.failed(VoiceQuestionFailure.unavailable));
+    await world.settle();
+    expect(pendant.pulses, [3]);
+  });
+
+  test('a press refused while paused does not cancel the feedback a question still owes', () async {
+    await asking();
+    final reply = asked.pending = Completer<VoiceQuestionResult>();
+    await press(_Press.single);
+    await paused();
+    expect(await press(_Press.single), startsWith('buzz 3'));
+    reply.complete(const VoiceQuestionResult.failed(VoiceQuestionFailure.unavailable));
+    await world.settle();
+    expect(pendant.pulses, [3, 3]);
+  });
 }

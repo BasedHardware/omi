@@ -2501,10 +2501,10 @@ class CaptureController extends ChangeNotifier
       }
 
       final doubleTapAction = SharedPreferencesUtil().doubleTapAction;
-      // Acknowledge the gesture immediately even if Finish is still cooling down.
+      // Just finished: nothing more to end, so no accepted tick.
+      if (doubleTapAction != 1 && doubleTapAction != 2 && !_finalizeGate.allowsDoubleTap) return;
       _buttonPress++;
       unawaited(_acknowledgeButton(deviceId, link));
-      if (doubleTapAction != 1 && doubleTapAction != 2 && !_finalizeGate.allowsDoubleTap) return;
 
       if (doubleTapAction == 1) {
         _togglePauseByDoubleTap(deviceId, link);

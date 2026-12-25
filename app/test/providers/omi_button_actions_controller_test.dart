@@ -341,7 +341,7 @@ void main() {
     provider.dispose();
   });
 
-  test('each double tap pulses immediately while a repeated Finish stays suppressed', () async {
+  test('a double tap pulses immediately, and a repeated Finish stays suppressed without a pulse', () async {
     final link = _ButtonLink();
     addTearDown(link.events.close);
     final actions = _RecordingCaptureExternalActions();
@@ -358,8 +358,8 @@ void main() {
     expect(link.pulses, [1]);
     await Future<void>.delayed(Duration.zero);
     link.events.add([2, 0, 0, 0]);
-    expect(link.pulses, [1, 1]);
     await Future<void>.delayed(Duration.zero);
+    expect(link.pulses, [1]);
     expect(actions.finishes, 1);
   });
 
