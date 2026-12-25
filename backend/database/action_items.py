@@ -226,14 +226,14 @@ def iter_all_action_items(uid: str, *, firestore_client: Any = None) -> Iterable
         yield prepare_action_item_for_read(data)
 
 
-def get_visible_action_item_ids(
+def get_visible_action_item_refs(
     uid: str,
     *,
     completed: bool,
     firestore_client: Any = None,
     budget: Optional[ListReadBudget] = None,
-) -> List[str]:
-    """Return IDs in one visible Tasks status bucket.
+) -> List[Dict[str, Any]]:
+    """Return task and source conversation IDs for one bucket. Callers must drop deleted sources.
 
     The account-wide ID census intentionally includes every document for reconciliation
     and account deletion. UI Select All needs a narrower contract: exclude soft-deleted
@@ -254,24 +254,24 @@ def get_visible_action_item_ids(
     client = firestore_client or get_firestore_client()
     coll = client.collection('users').document(uid).collection(action_items_collection)
     query = ACTION_ITEMS_COMPLETION_ID_SCAN_QUERY.build(
-        coll.select(['completed', 'deleted']),
+        coll.select(['completed', 'deleted', 'conversation_id']),
         {'completed': completed},
         field_filter_factory=FieldFilter,
     ).order_by('__name__')
-    visible_ids: List[str] = []
+    refs: List[Dict[str, Any]] = []
     doc_count = 0
     for doc in _iter_query_pages(query, budget=budget):
         doc_count += 1
         data = typed_doc(doc)
         if data.get('deleted'):
             continue
-        visible_ids.append(doc.id)
+        refs.append({'id': doc.id, 'conversation_id': data.get('conversation_id')})
     record_firestore_read(
         FirestoreReadFamily.ACTION_ITEMS_VISIBLE_IDS,
         FirestoreReadMode.BOUNDED,
         doc_count,
     )
-    return visible_ids
+    return refs
 
 
 # *****************************
