@@ -69,6 +69,51 @@ final class RecurringTaskSpawnTests: XCTestCase {
   }
 
   @MainActor
+  func testAnEarlierFinishedOccurrenceIsNotTakenForTheUnsentNextOne() async throws {
+    _ = try await prepare()
+    let storage = ActionItemStorage.shared
+    let waiting = try await storage.insertLocalActionItem(next, authorization: .unrestricted)
+    func onServer(_ id: String, due: Date, completed: Bool) -> TaskActionItem {
+      TaskActionItem(
+        id: id, description: "Water the plants", completed: completed, createdAt: due.addingTimeInterval(-86_400),
+        updatedAt: Date(timeIntervalSinceNow: 300), dueAt: due, recurrenceRule: "weekly")
+    }
+
+    try await storage.syncTaskActionItems(
+      [onServer("last-week", due: due.addingTimeInterval(-7 * 86_400), completed: true)],
+      authorization: .unrestricted)
+    let untouched = try await storage.getActionItem(id: XCTUnwrap(waiting.id))
+    XCTAssertNil(untouched?.backendId)
+    XCTAssertEqual(untouched?.completed, false)
+
+    // The same occurrence, created by a send whose reply was lost, is still recognised.
+    try await storage.syncTaskActionItems(
+      [onServer("this-week", due: due, completed: false)], authorization: .unrestricted)
+    let adopted = try await storage.getActionItem(id: XCTUnwrap(waiting.id))
+    XCTAssertEqual(adopted?.backendId, "this-week")
+  }
+
+  @MainActor
+  func testARefusedCompletionLeavesNothingToSendLater() async throws {
+    _ = try await prepare()
+    let storage = ActionItemStorage.shared
+    let task = TaskActionItem(id: "open-task", description: "Call home", completed: false, createdAt: Date())
+    try await storage.syncTaskActionItems([task], authorization: .unrestricted)
+    try await storage.updateCompletionStatus(
+      backendId: task.id, completed: true, keepsPendingUntilSent: true, authorization: .unrestricted)
+    let sending = try await storage.getPendingEdits()
+    XCTAssertEqual(sending.map(\.completed), [true])
+
+    await TasksStore.shared.rollbackToggleAfterBackendFailure(
+      task: task, attemptedCompleted: true, backendError: Offline(), expectedOwnerID: ownerID)
+
+    let left = try await storage.getPendingEdits()
+    XCTAssertTrue(left.isEmpty)
+    let stored = try await storage.getActionItemByBackendId(task.id)
+    XCTAssertEqual(stored?.completed, false)
+  }
+
+  @MainActor
   func testFinishingARepeatingTaskTheServerHasNotSeenKeepsItRepeating() async throws {
     _ = try await prepare()
     let first = try await ActionItemStorage.shared.insertLocalActionItem(

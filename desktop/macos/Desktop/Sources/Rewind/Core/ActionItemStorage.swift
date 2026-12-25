@@ -641,7 +641,8 @@ actor ActionItemStorage {
             .filter(Column("backendSynced") == false)
             .filter(Column("backendId") == nil || Column("backendId") == "")
             .filter(Column("description") == item.description)
-            .fetchOne(database)
+            .fetchAll(database)
+            .first(where: { $0.canBeServerCopy(item) })
           {
             // Adopt orphaned local record: link it to the backend ID.
             // This heals records where saveTaskToSQLite succeeded but
@@ -1084,7 +1085,11 @@ actor ActionItemStorage {
           throw ActionItemStorageError.recordNotFound
         }
         record.completed = completed
-        if keepsPendingUntilSent, !(record.backendId ?? "").isEmpty { record.pendingEdits.insert(.completed) }
+        if keepsPendingUntilSent, !(record.backendId ?? "").isEmpty {
+          record.pendingEdits.insert(.completed)
+        } else {
+          record.pendingEdits.remove(.completed)
+        }
         record.updatedAt = Date()
         try record.update(database)
         try authorization.require()

@@ -387,6 +387,8 @@ class TasksStore: ObservableObject {
   private var cancellables = Set<AnyCancellable>()
   private var ownerOperationGeneration: UInt64 = 0
   private var startupMaintenanceTasks: [Task<Void, Never>] = []
+  /// Tasks whose completion is being sent by `toggleTask`, so a reconnect does not send it as well.
+  private var completionsInFlight: Set<String> = []
   private var activeRetryLease: OwnerOperationLease?
 
   /// Timestamp of last full reconciliation (paginated API check for absent tasks)
@@ -2559,6 +2561,7 @@ class TasksStore: ObservableObject {
     do {
       for record in try await ActionItemStorage.shared.getPendingEdits() {
         guard isCurrent(lease), let backendID = record.backendId else { return }
+        guard !completionsInFlight.contains(backendID) else { continue }
         let edits = record.pendingEdits
         do {
           let saved = try await APIClient.shared.updateActionItem(
@@ -2575,6 +2578,10 @@ class TasksStore: ObservableObject {
           )
           try await ActionItemStorage.shared.settlePendingEdits(record, authorization: authorization)
           try await ActionItemStorage.shared.syncTaskActionItems([saved], authorization: authorization)
+          if edits.contains(.completed), record.completed {
+            await keepRepeating(
+              record.toTaskActionItem(), seriesID: record.recurrenceParentId ?? backendID, lease: lease)
+          }
         } catch  where Self.isPermanentRejection(error) {
           logError("TasksStore: Server refused a saved task edit", error: error)
           try await ActionItemStorage.shared.settlePendingEdits(record, authorization: authorization)
@@ -2947,6 +2954,9 @@ class TasksStore: ObservableObject {
     if let beforeLocalMutation { await beforeLocalMutation() }
     guard isCurrent(lease) else { return false }
     let newCompleted = !task.completed
+    var inFlight: Set<String> = [task.id]
+    completionsInFlight.formUnion(inFlight)
+    defer { completionsInFlight.subtract(inFlight) }
 
     // 1. Local-first: update SQLite immediately so auto-refresh reads correct state
     let updatedTask: TaskActionItem
@@ -2957,6 +2967,8 @@ class TasksStore: ObservableObject {
         try await ActionItemStorage.shared.updateCompletionStatus(
           backendId: task.id,
           completed: newCompleted,
+          // Omi can quit before the server answers; the next launch then sends it.
+          keepsPendingUntilSent: true,
           authorization: Self.localMutationAuthorization(
             snapshot: lease.authorizationSnapshot
           )
@@ -3047,6 +3059,11 @@ class TasksStore: ObservableObject {
       }
       backendID = createdID
     }
+    inFlight.insert(backendID)
+    completionsInFlight.insert(backendID)
+    let toggled =
+      operationOverrides == nil ? try? await ActionItemStorage.shared.getActionItemByBackendId(backendID) : nil
+    guard isCurrent(lease) else { return false }
     do {
       let apiResult: TaskActionItem
       if let operationOverrides {
@@ -3064,6 +3081,10 @@ class TasksStore: ObservableObject {
       if let operationOverrides {
         try await operationOverrides.syncRemote(apiResult, ownerID)
       } else {
+        if let toggled {
+          try await ActionItemStorage.shared.settlePendingEdits(
+            toggled, authorization: Self.localMutationAuthorization(snapshot: lease.authorizationSnapshot))
+        }
         try await ActionItemStorage.shared.syncTaskActionItems(
           [apiResult],
           authorization: Self.localMutationAuthorization(

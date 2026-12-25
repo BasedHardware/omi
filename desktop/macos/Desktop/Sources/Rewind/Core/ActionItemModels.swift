@@ -230,6 +230,15 @@ struct ActionItemRecord: Codable, FetchableRecord, PersistableRecord, Identifiab
     id.map { "mac-task-\($0)-\(Int64((createdAt.timeIntervalSince1970 * 1000).rounded()))" }
   }
 
+  /// Whether this unsent row may be the task the server lists as `item`, given equal text. Every
+  /// occurrence of a repeating task has the same text, so there the due date must match as well:
+  /// taking an earlier, finished occurrence for the next one would end the series.
+  func canBeServerCopy(_ item: TaskActionItem) -> Bool {
+    guard !(recurrenceRule ?? "").isEmpty else { return true }
+    guard let dueAt, let remote = item.dueAt else { return dueAt == item.dueAt }
+    return abs(dueAt.timeIntervalSince(remote)) < 1
+  }
+
   // MARK: - Pending Edits
 
   var pendingEdits: Set<TaskEditField> {
