@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
+	"github.com/BasedHardware/omi/backend-go/internal/api/entitlements/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
@@ -219,7 +220,8 @@ func (s store) Photos(id string) ([]any, error) {
 // Subscription is database/users.py:get_user_valid_subscription(provision=False) as the
 // paid-lock check reads it: status and plan from the owner's document as Python's
 // Subscription model parses them, then a paid plan whose current_period_end is missing, 0
-// or before now reads as the default active basic plan. An absent document or field is the
+// or before now reads as the default active basic plan. Without paid access a current
+// subscription_promo grant (a prepaid plan) is the plan. An absent document or field is the
 // default active basic plan, 'free' is basic, 'pro' is architect
 // (LADDER_V1_RETIRE_PRO_ALIAS_ENABLED unset), and any other value fails the parse. It
 // charges the page budget nothing: on the list path Python reads it in finish_page's lock heal
@@ -232,11 +234,11 @@ func (s store) Subscription(now time.Time) (active, isPaid bool, err error) {
 		return false, false, err
 	}
 	raw, ok := user["subscription"]
-	if !found || !ok {
+	if !found {
 		return true, false, nil
 	}
-	sub, ok := raw.(map[string]any)
-	if !ok {
+	sub, isRow := raw.(map[string]any)
+	if ok && !isRow {
 		return false, false, ErrSubscription
 	}
 	plan, status := "basic", "active"
@@ -254,17 +256,30 @@ func (s store) Subscription(now time.Time) (active, isPaid bool, err error) {
 	if !ok || (status != "active" && status != "inactive") {
 		return false, false, ErrSubscription
 	}
+	known := rules.Subscription{Plan: plan, Active: status == "active"}
 	switch plan {
 	case "basic", "free":
-		return status == "active", false, nil
-	case "unlimited", "architect", "operator", "plus", "unlimited_v2", "pro":
-		// PAID_PLAN_TYPES; 'pro' is the architect alias.
+		known.Plan = rules.Basic
+	case "unlimited", "architect", "operator", "plus", "unlimited_v2", "pro": // 'pro' is the architect alias.
+	default:
+		return false, false, ErrSubscription
+	}
+	if sub["current_period_end"] != nil {
+		known.End = &end
+	}
+	floor, err := rules.PromoFloor(known, user["subscription_promo"], now)
+	switch {
+	case err != nil:
+		return false, false, ErrSubscription
+	case floor != known: // A current grant: active and paid until it ends.
+		return true, true, nil
+	case known.Plan == rules.Basic:
+		return known.Active, false, nil
+	default:
 		if end == 0 || time.Unix(end, 0).Before(now) {
 			return true, false, nil
 		}
-		return status == "active", true, nil
-	default:
-		return false, false, ErrSubscription
+		return known.Active, true, nil
 	}
 }
 

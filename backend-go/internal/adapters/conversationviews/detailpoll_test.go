@@ -236,14 +236,18 @@ func TestDetailLockedSubscription(t *testing.T) {
 		sub    map[string]any
 		status int
 		reason string
+		promo  map[string]any
 	}{
-		{"numeric-string", map[string]any{"plan": "unlimited", "status": "active", "current_period_end": fmt.Sprint(future)}, 503, reasonSubscription},
-		{"bool", map[string]any{"plan": "unlimited", "status": "active", "current_period_end": true}, 503, reasonSubscription},
-		{"paid", map[string]any{"plan": "unlimited", "status": "active", "current_period_end": future}, 503, reasonPaidLockHeal},
-		{"basic", map[string]any{"plan": "basic", "status": "active"}, 402, ""},
+		{"numeric-string", map[string]any{"plan": "unlimited", "status": "active", "current_period_end": fmt.Sprint(future)}, 503, reasonSubscription, nil},
+		{"bool", map[string]any{"plan": "unlimited", "status": "active", "current_period_end": true}, 503, reasonSubscription, nil},
+		{"paid", map[string]any{"plan": "unlimited", "status": "active", "current_period_end": future}, 503, reasonPaidLockHeal, nil},
+		{"basic", map[string]any{"plan": "basic", "status": "active"}, 402, "", nil},
+		{"prepaid", map[string]any{"plan": "basic", "status": "active"}, 503, reasonPaidLockHeal, map[string]any{
+			"plan": "unlimited_v2", "status": "active", "granted_at": listNow.Add(-time.Hour), "expires_at": listNow.Add(time.Hour),
+		}},
 	} {
 		f := newListFixture(t, clock.Fixed{T: listNow}, nil)
-		if _, err := f.bench.Raw.Doc("users/"+ownerID).Set(t.Context(), map[string]any{"subscription": c.sub}); err != nil {
+		if _, err := f.bench.Raw.Doc("users/"+ownerID).Set(t.Context(), map[string]any{"subscription": c.sub, "subscription_promo": c.promo}); err != nil {
 			t.Fatal(err)
 		}
 		f.capture("locked", listNow.Add(-time.Hour), map[string]any{"is_locked": true})

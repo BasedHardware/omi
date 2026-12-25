@@ -263,6 +263,14 @@ func TestSubscriptionParsesStatusAndPlanAsPython(t *testing.T) {
 	paidUntil := func(plan, status string, end any) map[string]any {
 		return map[string]any{"subscription": map[string]any{"plan": plan, "status": status, "current_period_end": end}}
 	}
+	// A prepaid grant is stored beside the subscription, never inside it.
+	granted := func(user map[string]any, plan, status string, end time.Time) map[string]any {
+		user["subscription_promo"] = map[string]any{"plan": plan, "status": status, "granted_at": base.Add(-time.Hour), "expires_at": end}
+		return user
+	}
+	basic := func() map[string]any {
+		return map[string]any{"subscription": map[string]any{"plan": "basic", "status": "active"}}
+	}
 	cases := map[string]struct {
 		user          map[string]any // nil: no user document
 		active, paid  bool
@@ -285,6 +293,12 @@ func TestSubscriptionParsesStatusAndPlanAsPython(t *testing.T) {
 		"unknown-plan":      {map[string]any{"subscription": map[string]any{"plan": "gold"}}, false, false, true},
 		"unknown-status":    {map[string]any{"subscription": map[string]any{"status": "trialing"}}, false, false, true},
 		"null-plan":         {map[string]any{"subscription": map[string]any{"plan": nil}}, false, false, true},
+		"grant-on-free":     {granted(basic(), "unlimited_v2", "active", base.Add(time.Hour)), true, true, false},
+		"grant-only":        {granted(map[string]any{}, "unlimited_v2", "active", base.Add(time.Hour)), true, true, false},
+		"grant-on-lapsed":   {granted(paidUntil("plus", "active", base.Unix()-1), "unlimited_v2", "active", base.Add(time.Hour)), true, true, false},
+		"grant-ended":       {granted(basic(), "unlimited_v2", "active", base), true, false, false},
+		"grant-revoked":     {granted(basic(), "unlimited_v2", "revoked", base.Add(time.Hour)), true, false, false},
+		"grant-unknown":     {granted(basic(), "gold", "active", base.Add(time.Hour)), true, false, false},
 		"subscription-text": {map[string]any{"subscription": "basic"}, false, false, true},
 	}
 	for owner, c := range cases {
