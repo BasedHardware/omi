@@ -1,6 +1,6 @@
 """Signed login token for the mobile support-chat messenger.
 
-Contract: ``.github/agent-docs/support-identity.md``.
+Key and provisioning: ``backend/docs/runtime-env-reference.md`` (Support chat signing key).
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Response

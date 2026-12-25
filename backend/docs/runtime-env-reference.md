@@ -22,6 +22,14 @@ Key env vars: `OPENAI_API_KEY` (LLM calls), `MODULATE_API_KEY` / `SONIOX_API_KEY
 
 Redis ACL user (optional): `REDIS_DB_USERNAME` names the user for every client built on `REDIS_DB_*`, and `PROACTIVITY_REDIS_USERNAME` the user for an explicit `PROACTIVITY_REDIS_HOST` (an inherited host reuses the main client). Unset or blank keeps the `default` user. A username and the password binding for that user must ship in the same revision.
 
+## Support chat signing key
+
+`INTERCOM_MESSENGER_SECRET_KEY` signs the token `POST /v1/users/support-chat-token` returns: HS256 `user_id`, `exp` (1 h) and the account's email when verified, for the caller only. Intercom requires it for phone apps from 2027-02-22; without it a person is treated as unidentified.
+
+**Not provisioned yet.** It is deliberately absent from `backend/deploy/runtime_env/`: a Cloud Run revision that names a missing Secret Manager secret does not start. Without the key the route answers 404, the same as a server without the route, and the app logs in unsigned.
+
+To provision, in this order: create one Intercom Messenger secret key enabled for both iOS and Android; store it as a Secret Manager secret of the same name; grant the backend runtime account access; add it under `secrets:` of the `backend` Cloud Run service in that environment's overlay and recompose.
+
 ## Chat SSE deadlines and gateway routing
 
 Chat SSE deadlines: `AGENT_STREAM_SETUP_TIMEOUT_SECONDS` / `AGENT_STREAM_FIRST_EVENT_TIMEOUT_SECONDS` default `25`; heartbeat/max/cancel grace default `20`/`150`/`2`. Mobile opts into typed errors via `X-Omi-Chat-Failure-Protocol: 1`; missing/unknown headers keep legacy `done`. App/persona prompts add identity/style while preserving tools, safety, retrieval, memory and file guidance. Provider retries: `AGENT_STREAM_PROVIDER_MAX_ATTEMPTS` (3) with backoff/`MIN_RETRY_HEADROOM_SECONDS`. Managed agentic/desktop chat uses gateway Luna (`omi:auto:chat-agent`) only when **both** `OMI_LLM_GATEWAY_FEATURE_MODE=gateway` and `OMI_LLM_CHAT_AGENT_ROUTE=gateway` (aliases `luna`/`on`); `CHAT_AGENT_ROUTE=direct` is the chat-only kill switch. Authorized desktop public-web turns stay on the gateway `omi:auto:web-search` lane (Perplexity `sonar-pro`) instead of leaving the gateway for Anthropic server-side search; a tainted or unauthorized request stays on the chat-agent lane without search. Gateway silent-interval: `OMI_LLM_GATEWAY_FIRST_BYTE_TIMEOUT_SECONDS` (15) — no per-request `timeout=`. `desktop-backend` is a **separate** Cloud Run release with env declared inline in `.github/workflows/desktop_backend_*.yml`; backend-wide rollouts do not reach it, and an unset feature mode routes managed desktop chat direct to Anthropic. Public shared chat: `PUBLIC_SHARED_CONVERSATION_CHAT_MODE=off|gateway` (default off) + frontend OIDC. Detail: `backend/docs/runbooks/llm-gateway-fallback.md`.
