@@ -1055,7 +1055,7 @@ To stop, set `stopped=1` there (create if absent), then remove the override. Eac
 
 ## Held audio replay acknowledgement
 
-[Audio downloads](changes/2026-12-22-held-audio-download-timeout.md) preserve custody. Optional manifest [failure counts](changes/2026-12-19-held-replay.md) omit IDs. POST saves the conversation, then validates all jobs in one transaction before releasing holds. A competing settlement returns 409. Retry unchanged until all IDs succeed. Fully linked replays return the original conversation.
+[Audio downloads](changes/2026-12-22-held-audio-download-timeout.md) preserve custody. Optional manifest [failure counts](changes/2026-12-19-held-replay.md) omit IDs. POST saves a new conversation before settling jobs. [Rejoins](changes/2026-12-24-held-rejoin.md) update an unchanged, completed, unmarked owner row and settle all jobs atomically. A deleted target returns 404. A competing edit or retention marker returns 409. A retry needs matching job and conversation receipts.
 
 ### V3 paid outline replay
 

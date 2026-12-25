@@ -221,6 +221,10 @@ if [[ "$FIRESTORE_EMULATOR_HOST" == 127.0.0.1:* || "$FIRESTORE_EMULATOR_HOST" ==
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_pipeline_ledger_firestore.py
   run_proof "conversations v3 lease account-deletion fence (acquire and acquire_observed)" \
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_lease_deletion_fence_firestore.py
+  run_proof "card delete (one commit with its recordings, legal hold, live writer)" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_card_delete_atomic_firestore.py \
+      tests/integration/test_conversations_v3_sync_custody_firestore.py::test_a_recording_that_shows_a_deletion_keeps_its_claims \
+      tests/integration/test_conversations_v3_sync_custody_firestore.py::test_an_upload_does_not_absorb_a_recording_that_shows_a_deletion
   run_proof "record retry write (concurrent deletion and privacy fences)" \
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_record_retry_write_firestore.py
   run_proof "smart merge reads the deletion marker of both halves" \
@@ -231,7 +235,9 @@ if [[ "$FIRESTORE_EMULATOR_HOST" == 127.0.0.1:* || "$FIRESTORE_EMULATOR_HOST" ==
     tests/integration/test_conversation_batch_purge_emulator.py \
     tests/integration/test_conversation_purge_coalescing_emulator.py \
     tests/integration/test_conversation_purge_mixed_version_emulator.py \
+    tests/integration/test_go_transcript_parts_app_delete_firestore.py \
     tests/integration/test_session_audio_purge_emulator.py \
+    tests/integration/test_transcript_parts_owner_edits_firestore.py \
     tests/unit/test_record_wal_handoff_emulator.py
 elif [[ "$phase" == run ]]; then
   echo "FAIL account and conversation erasure proofs: a loopback Firestore emulator is required" >&2

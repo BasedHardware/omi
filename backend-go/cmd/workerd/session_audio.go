@@ -129,6 +129,7 @@ func (s sessionHTTP) audioSaved(w http.ResponseWriter, r *http.Request, uid stri
 		Session  string              `json:"session"`
 		Pieces   map[string][]string `json:"pieces"`
 		Finished bool                `json:"finished"`
+		HandBack bool                `json:"hand_back"`
 	}
 	if !decodeSessionRequest(w, r, &request) || !batchOpaqueID(request.Session, 256) {
 		batchComputeError(w, http.StatusUnprocessableEntity)
@@ -137,6 +138,9 @@ func (s sessionHTTP) audioSaved(w http.ResponseWriter, r *http.Request, uid stri
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	err := s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
+		if request.HandBack {
+			return s.store.HandBackAudio(ctx, sc.Admitting(), request.Session, s.clock.Now())
+		}
 		return s.store.SettleAudio(ctx, sc.Admitting(), request.Session, request.Pieces, request.Finished, s.clock.Now())
 	})
 	switch {
@@ -150,10 +154,10 @@ func (s sessionHTTP) audioSaved(w http.ResponseWriter, r *http.Request, uid stri
 }
 
 type audioTasks struct {
-	send    func(context.Context, docstore.Live, sessionstore.AudioTarget) error
-	offered *prometheus.CounterVec
-	owed    prometheus.Gauge
-	on      bool
+	send         func(context.Context, docstore.Live, sessionstore.AudioTarget) error
+	offered      *prometheus.CounterVec
+	owed, oldest prometheus.Gauge
+	on           bool
 }
 
 func newAudioTasks(registry *prometheus.Registry, send func(context.Context, docstore.Live, sessionstore.AudioTarget) error) *audioTasks {
@@ -163,20 +167,24 @@ func newAudioTasks(registry *prometheus.Registry, send func(context.Context, doc
 	}, []string{"outcome"}), owed: prometheus.NewGauge(prometheus.GaugeOpts{
 		Name: "omi_go_batch_session_audio_unsaved",
 		Help: "Sessions that still owe a save of their playable audio. Every replica counts all of them: use max.",
+	}), oldest: prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "omi_go_batch_session_audio_oldest_owed_seconds",
+		Help: "Age of the oldest owed session publication regardless of dispatch mode or lease. Use max.",
 	})}
-	registry.MustRegister(t.offered, t.owed)
+	registry.MustRegister(t.offered, t.owed, t.oldest)
 	for _, outcome := range []string{"first", "next", "retry", "overdue", "error"} {
 		t.offered.WithLabelValues(outcome)
 	}
 	return t
 }
 
-func openAudioTasks(on bool, registry *prometheus.Registry, outbox batchfollow.SessionOutbox, store *sessionstore.Store) *audioTasks {
+func openAudioTasks(on, pull bool, registry *prometheus.Registry, outbox batchfollow.SessionOutbox, store *sessionstore.Store) *audioTasks {
 	tasks := newAudioTasks(registry, func(ctx context.Context, g docstore.Live, t sessionstore.AudioTarget) error {
 		return outbox.SendAudio(ctx, g, t.UID, t.ID, t.Revision, t.Retry)
 	})
 	// Without a dispatcher the audio stays in staging and the sessions stay owed.
-	if tasks.on = on && outbox.Tasks != nil; tasks.on {
+	tasks.on = on && outbox.Tasks != nil
+	if store.AudioPull = pull; tasks.on || pull && outbox.Tasks != nil {
 		store.Audio = tasks
 	}
 	return tasks
@@ -201,11 +209,12 @@ func (t *audioTasks) OfferAudio(ctx context.Context, g queue.Admitting, target s
 
 // saveAudio repeats the requests Python never answered. Switched off, it only counts.
 func (s *sessionRuntime) saveAudio(ctx context.Context) error {
-	owed, err := s.store.OwedAudio(ctx)
+	owed, oldest, err := s.store.OwedAudio(ctx)
 	if err != nil {
 		return err
 	}
 	s.audio.owed.Set(float64(owed))
+	s.audio.oldest.Set(oldest)
 	if !s.audio.on {
 		return nil
 	}

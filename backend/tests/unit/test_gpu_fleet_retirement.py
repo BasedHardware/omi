@@ -276,20 +276,48 @@ def test_cpu_language_id_release_remains_independent_and_scalable():
     assert next(o for o in objects if o['kind'] == 'HorizontalPodAutoscaler')['spec']['minReplicas'] == 4
 
 
-def test_retirement_is_declared_on_every_prod_routing_runtime_only():
+def test_retirement_is_declared_on_prod_and_retired_dev_workloads():
     manifest = runtime_manifest()
+    dev_retired_services = {'backend-sync', 'backend-sync-backfill', 'backend-integration'}
     # The composed document owns runtime identity, independent from chart defaults.
     for environment, config in manifest['environments'].items():
-        envs = [config['gke'][name]['env'] for name in ('backend-listen', 'pusher')]
-        envs.extend(
-            config['cloud_run']['services'][name]['env']
-            for name in ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration')
-        )
-        for env in envs:
+        for name in ('backend-listen', 'pusher'):
+            env = config['gke'][name]['env']
             if environment == 'prod':
                 assert env['STT_GPU_FLEET_OFF']['value'] == 'true'
             else:
                 assert 'STT_GPU_FLEET_OFF' not in env
+        for name in ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'):
+            env = config['cloud_run']['services'][name]['env']
+            if environment == 'prod' or (environment == 'dev' and name in dev_retired_services):
+                assert env['STT_GPU_FLEET_OFF']['value'] == 'true'
+            else:
+                assert 'STT_GPU_FLEET_OFF' not in env
+        notifications_job = config['cloud_run']['jobs']['notifications-job']
+        if environment == 'dev':
+            assert notifications_job['env']['STT_GPU_FLEET_OFF']['value'] == 'true'
+        else:
+            assert 'STT_GPU_FLEET_OFF' not in notifications_job['env']
+
+
+def test_dev_workloads_forbid_retired_hosted_vad_urls_without_changing_prod():
+    from scripts.runtime_env_validation.common import _job_remove_env_extra
+
+    manifest = runtime_manifest()
+    dev_cloud_run = manifest['environments']['dev']['cloud_run']
+    prod_cloud_run = manifest['environments']['prod']['cloud_run']
+    retired_urls = {'HOSTED_VAD_API_URL', 'HOSTED_SPEECH_PROFILE_API_URL'}
+    for name in ('backend-sync', 'backend-sync-backfill', 'backend-integration'):
+        assert retired_urls <= set(dev_cloud_run['services'][name]['forbidden_env'])
+        assert retired_urls.isdisjoint(prod_cloud_run['services'][name].get('forbidden_env', []))
+    dev_notifications_job = dev_cloud_run['jobs']['notifications-job']
+    prod_notifications_job = prod_cloud_run['jobs']['notifications-job']
+    assert retired_urls <= set(dev_notifications_job['forbidden_env'])
+    assert _job_remove_env_extra('notifications-job', dev_notifications_job) == (
+        ',HOSTED_SPEECH_PROFILE_API_URL,HOSTED_VAD_API_URL'
+    )
+    assert retired_urls.isdisjoint(prod_notifications_job.get('forbidden_env', []))
+    assert _job_remove_env_extra('notifications-job', prod_notifications_job) == ''
 
 
 @pytest.mark.parametrize('service', ['backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'])
