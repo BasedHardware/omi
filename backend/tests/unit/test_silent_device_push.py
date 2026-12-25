@@ -69,6 +69,9 @@ class World:
         # The recordings each account's server-cut newest conversation names, when not the default one.
         self.recordings: Dict[str, Tuple[str, ...]] = {}
         self.unproven: set[str] = set()
+        # The server record of capture without a conversation, per account (``capture_since``).
+        self.capture: Dict[str, str] = {}
+        self.capture_reads: List[Tuple[str, datetime, datetime, datetime]] = []
         self.tokens: Dict[str, List[str]] = {UID: ['token-1']}
         self.deleting: set[str] = set()
         self.claims: Dict[str, datetime] = {}
@@ -137,6 +140,12 @@ class World:
             return uid in self.paired and recording_id not in self.unproven
 
         monkeypatch.setattr(push.notification_db, 'recording_relayed_by_phone_app', paired)
+
+        def capture_since(uid: str, silent_since: datetime, day_ago: datetime, now: datetime) -> Optional[str]:
+            self.capture_reads.append((uid, silent_since, day_ago, now))
+            return self.capture.get(uid)
+
+        monkeypatch.setattr(push.notification_db, 'capture_since', capture_since)
         monkeypatch.setattr(push.notification_db, 'get_all_tokens', lambda uid, **_k: list(self.tokens.get(uid, [])))
         monkeypatch.setattr(push, 'account_deletion_blocks_user_work', lambda uid: uid in self.deleting)
         monkeypatch.setattr(push.claims, 'account_claimed', claimed)
@@ -445,6 +454,16 @@ def test_a_recording_that_ended_while_the_pass_was_reading_is_seen_before_the_pu
     _slow_read(world, monkeypatch, 40.0, 'fresh')
     assert world.run()['silent_too_long'] == 1
     assert world.sent == [] and world.claims == {} and world.day_counts == {}
+
+
+@pytest.mark.parametrize('record', ['upload_arrived', 'upload_unfinished', 'listen_session'])
+def test_no_push_says_omi_heard_nothing_when_audio_reached_the_server(world: World, record: str):
+    world.capture = {UID: record}
+    assert world.run()[f'connected_{record}'] == 1
+    assert world.sent == [] and world.claims == {} and world.day_counts == {}
+    ((_uid, silent_since, day_ago, now),) = world.capture_reads
+    assert silent_since == NOW - timedelta(hours=50)
+    assert timedelta(0) <= now - NOW < timedelta(minutes=1) and day_ago == now - timedelta(hours=24)
 
 
 def test_an_account_with_no_conversation_gets_nothing(world: World):
