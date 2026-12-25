@@ -2041,6 +2041,16 @@ export function markMemorySynced(id: number, backendId: string): void {
   )
 }
 
+/** Memories the server never confirmed, newest first. */
+export function unsyncedMemories(limit: number): (MemoryInput & { id: number })[] {
+  return cachedStmt(
+    get(),
+    `SELECT id, content, category, source_app AS sourceApp, context_summary AS contextSummary,
+            confidence, created_at AS createdAt
+       FROM memories WHERE backend_synced = 0 ORDER BY created_at DESC, id DESC LIMIT ?`
+  ).all(limit) as (MemoryInput & { id: number })[]
+}
+
 // The extractor's dedup source: the most-recent memories, newest first, capped.
 // Only content + category leave this function — that is all the prompt lists.
 export function recentMemories(limit = 20): { content: string; category: string }[] {
