@@ -2270,7 +2270,6 @@ def create_user_daily_summary(
     screen. A record already stored for that date is returned without spending
     LLM tokens.
     """
-    enforce_chat_quota(uid, platform=x_app_platform)
     try:
         target_date = datetime.strptime(request.date, '%Y-%m-%d').date()
     except ValueError:
@@ -2299,6 +2298,7 @@ def create_user_daily_summary(
         except DailySummaryUnavailable:
             raise HTTPException(status_code=503, detail='Stored daily recap data is temporarily unavailable') from None
 
+    enforce_chat_quota(uid, platform=x_app_platform)
     require_generated_compute(uid, 'daily_summary')
     cooldown_key = f'daily_summary_create:{uid}:{date_str}'
     if get_generic_cache(cooldown_key):
