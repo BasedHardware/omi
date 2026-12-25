@@ -483,6 +483,22 @@ class HeldRecoverySkipOutcome(StrEnum):
     NOT_PAID = 'not_paid'
 
 
+class TemporaryFileReason(StrEnum):
+    """One attempt to protect or erase a chat voice message or an import archive that did not go the normal way."""
+
+    UNKNOWN = 'unknown'
+    # At upload.
+    PROTECTED = 'protected'  # The owner is under a legal hold.
+    UNVERIFIED = 'unverified'  # The hold could not be read: the file expires later instead.
+    UNPROTECTED = 'unprotected'  # The protection failed or could not be confirmed.
+    # The erase left the file.
+    HOLD = 'hold'
+    BUSY = 'busy'
+    NO_OWNER = 'no_owner'
+    NO_GENERATION = 'no_generation'
+    OTHER = 'other'
+
+
 class BacklogChoiceOutcome(StrEnum):
     """Result of a "Process waiting recordings" tap or a Stripe trial's one-time grant."""
 
