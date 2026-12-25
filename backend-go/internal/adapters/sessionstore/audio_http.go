@@ -135,6 +135,10 @@ type PaidRelease struct {
 	// Gone more had expired and their stored copy no longer exists. They are
 	// counted only for a release under the edge's allowance decision.
 	Reopened, OverLimit, Gone int64
+	// Recorded more were set aside: the owner's conversations already have
+	// RecordedSeconds of them. LeftSeconds of them were in no conversation.
+	Recorded                     int64
+	RecordedSeconds, LeftSeconds float64
 }
 
 // ReleasePaid unparks a newly paid owner's held chunks through ProcessHeld's

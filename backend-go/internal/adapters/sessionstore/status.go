@@ -44,12 +44,12 @@ const statusSQL = `WITH c AS MATERIALIZED (SELECT uid,session_id,chunk_key,state
 			staging_purge_at,staging_purge_if_refused_at,speech_seconds FROM session_chunks WHERE upload_ids @> ARRAY[$2::text])
 		SELECT CASE WHEN c.state='complete' AND c.metadata ? 'phone_retry'
 		 AND (c.metadata ? 'phone_retry_blocked' OR c.result IS NULL OR COALESCE(c.result_revision,0)<=0 OR s.session_id IS NULL)
-		 THEN 'failed' ELSE c.state END,
+		 THEN 'failed' WHEN ` + setAside + ` THEN 'pending' ELSE c.state END,
 		COALESCE(s.deleted_at IS NOT NULL,false),COALESCE(s.revision>s.flushed,false),
 		c.result IS NOT NULL,COALESCE(c.metadata->'speech_detected_no_text'='true'::jsonb,false),COALESCE(s.conversation_id,''),
 		COALESCE(NOT s.live AND s.session_id='bss_'||c.chunk_key,false),
 		COALESCE((c.upload_details->($2::text)->>0)::integer,1), COALESCE(c.upload_details->($2::text)->>1,'fresh'),
-		` + heldChunk + `, COALESCE(c.speech_seconds,0), ` + byokChunk + `,
+		(` + heldChunk + `) OR ` + setAside + `, COALESCE(c.speech_seconds,0), ` + byokChunk + `,
 		COALESCE(` + expiredHold + ` AND ` + reopenScope + `,false)
 		FROM c JOIN queue_tenants t ON t.uid=$1 LEFT JOIN sessions s ON s.uid=c.uid AND s.session_id=c.session_id
 		WHERE c.uid=$1`
@@ -159,9 +159,9 @@ func (status *UploadStatus) addChunk(result *UploadResult, state session.State, 
 // duplicates included; as in statusSQL, each distinct handle is looked up once
 // and the owner filter and queue_tenants key apply outside the lookup.
 const finishedSQL = `WITH w AS (SELECT w.uid,w.handle FROM unnest($1::text[],$2::text[]) AS w(uid,handle)),
-		c AS MATERIALIZED (SELECT h.handle,c.uid,c.session_id,c.chunk_key,c.state,c.result FROM (SELECT DISTINCT handle FROM w) h
+		c AS MATERIALIZED (SELECT h.handle,c.uid,c.session_id,c.chunk_key,c.state,c.result,c.metadata FROM (SELECT DISTINCT handle FROM w) h
 			JOIN session_chunks c ON c.upload_ids @> ARRAY[h.handle])
-		SELECT w.uid, w.handle, c.state,
+		SELECT w.uid, w.handle, CASE WHEN ` + setAside + ` THEN 'pending' ELSE c.state END,
 		COALESCE(s.deleted_at IS NOT NULL,false),COALESCE(s.revision>s.flushed,false),
 		c.result IS NOT NULL,COALESCE(s.conversation_id,''),
 		COALESCE(NOT s.live AND s.session_id='bss_'||c.chunk_key,false)

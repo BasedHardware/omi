@@ -46,6 +46,8 @@ func TestReleasedDeviceUploadReachesAConversation(t *testing.T) {
 			f.store.Copies = everyCopy{}
 			recording := f.recording()
 			recording["record_audio_closed"] = !tc.matches
+			// The recording holds audio around the upload, which fills a gap in it.
+			recording["audio_files"] = []any{map[string]any{"chunk_spans": []any{map[string]any{"start": 1.0, "end": 2.0}}}}
 			if _, err := f.db.Raw.Collection("users").Doc(f.uid).Collection("conversations").Doc("recording").Set(ctx, recording); err != nil {
 				t.Fatal(err)
 			}

@@ -161,8 +161,9 @@ def reconcile(limit: int = 4) -> int:
         state = reply['state'] if reply else 'nothing_owed'
         logger.info('event=go_paid_release outcome=%s uid=%s chunks=%d', state, uid, reply['chunks'] if reply else 0)
         seconds = _released_seconds(reply)
-        if reply and seconds > 0 and (reply.get('over_limit') or _repeated(reply)):
-            # One call releases 8 h at most. Ask for the rest when workerd has worked through these.
+        if reply and (seconds > 0 or reply.get('already_recorded')) and (reply.get('over_limit') or _repeated(reply)):
+            # One call releases 8 h and reads 800 conversations at most. Ask for the rest when workerd
+            # has worked through these.
             store.defer(snapshot, due_at=now + seconds / RELEASE_RATE, attempts=0, key=store.new_key())
         else:
             store.finish(snapshot)
@@ -228,9 +229,9 @@ def review(now: float) -> None:
         if not reply:
             continue
         totals['covered'] += 1
-        for unit in ('chunks', 'seconds', 'reopened', 'over_limit'):
+        for unit in ('chunks', 'seconds', 'reopened', 'over_limit', 'already_recorded'):
             totals[unit] += int(reply.get(unit, 0))
-        if enabled and reply['chunks'] and reply.get('over_limit'):
+        if enabled and (reply['chunks'] or reply.get('already_recorded')) and reply.get('over_limit'):
             state['partial'] = True
     state['totals'] = totals
     if not state['owners'] and state['failed'] and state['tries'] < REVIEW_TRIES:
