@@ -69,6 +69,10 @@ void main() {
           audioEndSeconds,
           claimLiveCapture = false,
           geolocation}) async {
+        // The whole body goes out before the server answers; only sent bytes can prove an account opt-out.
+        for (final file in files) {
+          await file.readAsBytes();
+        }
         if (refusal case final error?) throw error;
         return UploadFilesResult.queued('accepted');
       },
