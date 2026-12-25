@@ -1,0 +1,4 @@
+{
+  "change": "Tasks linked to Apple Reminders now stay in Omi when a phone can't find the matching reminder, for example on a new iPhone",
+  "platforms": ["ios"]
+}

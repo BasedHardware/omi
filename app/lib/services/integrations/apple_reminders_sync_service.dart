@@ -1,4 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
 
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/backend/http/api/action_items.dart';
@@ -25,17 +30,107 @@ Future<void> applyAppleReminderTaskMutations({
   if (confirmedDeletes.isNotEmpty) await removeFromIndex(confirmedDeletes);
 }
 
+/// A lookup that finds nothing does not prove that the person removed the reminder. A new phone, a
+/// second device, iCloud Reminders switched off and a rebuilt store all look the same.
+///
+/// [seen] maps task to reminder id for the reminders this phone found in its default list on the
+/// previous pass. A missing reminder counts as removed only when it is in [seen], nothing in the
+/// list has its title, and another reminder from [seen] is still there. When more than
+/// [maxRemovals] go missing at once the store is the likelier cause, so none count.
+///
+/// The returned `seen` replaces the old one. A reminder that went missing without counting as
+/// removed is not in it, so its task can't be deleted by a later pass either.
+@visibleForTesting
+({List<String> removed, Map<String, String> seen}) removedAppleReminders({
+  required List<ActionItemWithMetadata> tasks,
+  required Map<String, Map<String, dynamic>> statuses,
+  required Set<String> listTitles,
+  required Map<String, String> seen,
+  int maxRemovals = 5,
+}) {
+  final found = <String, String>{};
+  final missing = <String, String>{};
+  for (final task in tasks) {
+    final reminderId = task.appleReminderId;
+    final status = statuses[task.id];
+    if (reminderId == null || status == null) continue;
+    if (status['exists'] == true) {
+      if (listTitles.contains(status['title'])) found[task.id] = reminderId;
+    } else if (seen[task.id] == reminderId && !listTitles.contains(task.description)) {
+      missing[task.id] = reminderId;
+    }
+  }
+  final storeIsIntact = found.entries.any((entry) => seen[entry.key] == entry.value);
+  if (!storeIsIntact || missing.length > maxRemovals) return (removed: const [], seen: found);
+  // Keep the removed ones until their deletes are confirmed, so a failed delete is tried again.
+  return (removed: missing.keys.toList(), seen: {...found, ...missing});
+}
+
+/// The reminders this phone found on its previous pass, for one account.
+///
+/// Kept in the caches folder because backups leave it out: a phone restored from another phone's
+/// backup must not believe it has seen these reminders. Losing the file only means no deletes.
+class _SeenReminders {
+  _SeenReminders(this._directory);
+
+  final Future<Directory> Function() _directory;
+
+  Future<File> _file() async => File('${(await _directory()).path}/apple_reminders_seen.json');
+
+  Future<Map<String, String>> load(String ownerUid) async {
+    try {
+      final saved = jsonDecode(await (await _file()).readAsString()) as Map<String, dynamic>;
+      if (saved['owner'] != ownerUid) return {};
+      return Map<String, String>.from(saved['seen'] as Map);
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<bool> save(String ownerUid, Map<String, String> seen) async {
+    try {
+      await (await _file()).writeAsString(jsonEncode({'owner': ownerUid, 'seen': seen}), flush: true);
+      return true;
+    } catch (error) {
+      Logger.debug('[AppleRemindersSync] Seen reminders not saved: ${error.runtimeType}');
+      return false;
+    }
+  }
+}
+
 /// Orchestrates bidirectional Apple Reminders sync on foreground resume.
 class AppleRemindersSyncService {
   static final AppleRemindersSyncService _instance = AppleRemindersSyncService._internal();
   factory AppleRemindersSyncService() => _instance;
-  AppleRemindersSyncService._internal();
+  AppleRemindersSyncService._internal()
+      : _remindersService = AppleRemindersService(),
+        _fetch = getPendingSyncItems,
+        _syncBatch = syncBatchUpdate,
+        _deleteTask = deleteActionItem,
+        _seenReminders = _SeenReminders(getTemporaryDirectory);
+
+  @visibleForTesting
+  AppleRemindersSyncService.forTesting({
+    required AppleRemindersService reminders,
+    required Future<PendingSyncResponse?> Function() fetch,
+    required Future<bool> Function(List<Map<String, dynamic>>) syncBatch,
+    required Future<bool> Function(String) deleteTask,
+    required Directory directory,
+  })  : _remindersService = reminders,
+        _fetch = fetch,
+        _syncBatch = syncBatch,
+        _deleteTask = deleteTask,
+        _seenReminders = _SeenReminders(() async => directory);
 
   DateTime? _lastSyncTime;
   bool _isSyncing = false;
   static const _syncCooldown = Duration(seconds: 30);
 
-  final _remindersService = AppleRemindersService();
+  final AppleRemindersService _remindersService;
+  final Future<PendingSyncResponse?> Function() _fetch;
+  final Future<bool> Function(List<Map<String, dynamic>>) _syncBatch;
+  final Future<bool> Function(String) _deleteTask;
+  final _SeenReminders _seenReminders;
 
   Future<void> syncOnForegroundResume() async {
     if (!_remindersService.isAvailable) return;
@@ -45,11 +140,12 @@ class AppleRemindersSyncService {
 
     _isSyncing = true;
     try {
-      final syncData = await getPendingSyncItems();
+      final ownerUid = SharedPreferencesUtil().uid;
+      final syncData = await _fetch();
       if (syncData == null) return;
 
       final exported = await _performOutboundSync(syncData.pendingExport);
-      final stats = await _performBidirectionalSync(syncData.syncedItems);
+      final stats = await _performBidirectionalSync(syncData.syncedItems, ownerUid: ownerUid);
       _lastSyncTime = DateTime.now();
 
       PlatformManager.instance.analytics.appleRemindersSyncCompleted(
@@ -91,13 +187,15 @@ class AppleRemindersSyncService {
     }
 
     if (batchUpdates.isNotEmpty) {
-      await syncBatchUpdate(batchUpdates);
+      await _syncBatch(batchUpdates);
     }
     return batchUpdates.length;
   }
 
-  Future<Map<String, int>> _performBidirectionalSync(List<ActionItemWithMetadata> syncedItems) async {
-    final ownerUid = SharedPreferencesUtil().uid;
+  Future<Map<String, int>> _performBidirectionalSync(
+    List<ActionItemWithMetadata> syncedItems, {
+    required String ownerUid,
+  }) async {
     final stats = {
       'checked': 0,
       'completionsPulled': 0,
@@ -120,21 +218,17 @@ class AppleRemindersSyncService {
     if (statuses.isEmpty) return stats;
     stats['checked'] = statuses.length;
 
+    final deleteIds = await _removedReminders(syncedItems, statuses, ownerUid);
+    stats['unlinked'] = deleteIds.length;
+
     final backendUpdates = <Map<String, dynamic>>[];
-    final deleteIds = <String>[];
 
     for (final item in syncedItems) {
       if (item.appleReminderId == null) continue;
       final status = statuses[item.id];
       if (status == null) continue;
 
-      final exists = status['exists'] as bool? ?? false;
-
-      if (!exists) {
-        deleteIds.add(item.id);
-        stats['unlinked'] = stats['unlinked']! + 1;
-        continue;
-      }
+      if (status['exists'] != true) continue;
 
       final reminderCompleted = status['completed'] as bool? ?? false;
       final reminderTitle = status['title'] as String? ?? '';
@@ -194,12 +288,28 @@ class AppleRemindersSyncService {
     await applyAppleReminderTaskMutations(
       updates: backendUpdates,
       deleteIds: deleteIds,
-      syncBatch: syncBatchUpdate,
-      deleteTask: deleteActionItem,
+      syncBatch: _syncBatch,
+      deleteTask: (id) async => SharedPreferencesUtil().uid == ownerUid && await _deleteTask(id),
       refreshTaskIndex: () async => SiriIntegration.current.queueRefreshAuthoritativeTasks(expectedUid: ownerUid),
       removeFromIndex: (ids) async => SiriIntegration.current.queueDeleteMany('task', ids, expectedUid: ownerUid),
     );
     return stats;
+  }
+
+  Future<List<String>> _removedReminders(
+    List<ActionItemWithMetadata> tasks,
+    Map<String, Map<String, dynamic>> statuses,
+    String ownerUid,
+  ) async {
+    final listTitles = (await _remindersService.getExistingReminders()).toSet();
+    if (ownerUid.isEmpty || !await _remindersService.hasPermission()) return const [];
+    final result = removedAppleReminders(
+      tasks: tasks,
+      statuses: statuses,
+      listTitles: listTitles,
+      seen: await _seenReminders.load(ownerUid),
+    );
+    return await _seenReminders.save(ownerUid, result.seen) ? result.removed : const [];
   }
 
   bool _dueDatesAreDifferent(DateTime? a, DateTime? b) {

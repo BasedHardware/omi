@@ -30,6 +30,11 @@ Provider grants are unchanged.
 - The direct task-create route leaves Apple export to the phone. Native
   push-driven sync for other task sources and changes to linked reminders
   keep their existing paths.
+- A linked reminder that this phone can't find does not delete its task. The
+  foreground sync deletes a task only when the previous pass found that exact
+  reminder in the default list here, nothing in the list has its title, another
+  reminder from that pass is still there, access and account are unchanged, and
+  at most five are missing. Otherwise the task and its link stay as they are.
 
 ## Registration ownership
 
