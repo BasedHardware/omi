@@ -3,10 +3,9 @@ package integrationstailstore_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
-	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -19,15 +18,16 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apixtest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
 )
 
 const uid = "integration-owner"
 
 func epoch() time.Time { return time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC) }
 
+var errRejected = errors.New("rejected")
+
 type providers struct {
-	refresh, initial, exchange, accepted, invalidated atomic.Int32
+	refresh, accepted, invalidated atomic.Int32
 }
 
 func (p *providers) Catalog(context.Context, apix.Call) (tail.Catalog, error) {
@@ -48,7 +48,7 @@ func (*providers) Events(_ context.Context, _ apix.Call, q tail.EventQuery) ([]t
 }
 func (*providers) Start(_ context.Context, _ apix.Call, u tail.Upload) (string, error) {
 	if string(u.Data) != "data" || u.Language != "en" {
-		return "", tail.ErrDisabled
+		return "", errRejected
 	}
 	return "started", nil
 }
@@ -63,15 +63,10 @@ func (*providers) Verify(in apix.Input, _ time.Time) *apix.Error {
 	return nil
 }
 func (p *providers) Accept(context.Context, apix.Call, []byte) error { p.accepted.Add(1); return nil }
-func (p *providers) Exchange(_ context.Context, _ apix.Call, code, verifier string) (tail.Tokens, error) {
-	p.exchange.Add(1)
-	if code != "abc" || len(verifier) != 86 {
-		return tail.Tokens{}, tail.ErrDisabled
+func (*providers) Sync(_ context.Context, _ apix.Call, handle *string) (tail.Sync, error) {
+	if handle != nil && *handle == "typed" {
+		return tail.Sync{Success: true, Posts: 3}, nil
 	}
-	return tail.Tokens{Access: "sample", Handle: "example"}, nil
-}
-func (p *providers) Initial(context.Context, apix.Call, string) error { p.initial.Add(1); return nil }
-func (*providers) Sync(context.Context, apix.Call) (tail.Sync, error) {
 	return tail.Sync{Success: true, Posts: 2}, nil
 }
 
@@ -82,16 +77,11 @@ type fixture struct {
 	h     http.Handler
 }
 
-func open(t *testing.T, redis bool) fixture {
+func open(t *testing.T) fixture {
 	t.Helper()
 	var s store.Store
-	if redis {
-		s.Redis = redistest.Open(t, os.Getenv)
-	}
 	b := docstoretest.Open(t)
 	s.Docs = b.Store
-	s.ClientID = "client"
-	s.Callback = "https://example.invalid/callback"
 	p := &providers{}
 	u := tail.Unit(tail.Ports{Calendar: s, Settings: s, State: s, Jobs: s, Clock: clock.Fixed{T: epoch()}, Google: p, Imports: p, Messaging: p, X: p, Hooks: map[string]tail.Webhook{"demo": p}})
 	kit := apitest.Open(t, u, apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}})
@@ -114,7 +104,7 @@ func (f fixture) read(t *testing.T, path string) map[string]any {
 func (f fixture) send(t *testing.T, method, target, payload string, status int, contains string) string {
 	t.Helper()
 	r := httptest.NewRequestWithContext(t.Context(), method, "/v1/"+target, strings.NewReader(payload))
-	if !strings.HasPrefix(target, "x/oauth/callback") && !strings.HasPrefix(target, "messaging/webhooks") {
+	if !strings.HasPrefix(target, "messaging/webhooks") {
 		r.Header.Set("Authorization", apitest.Bearer(uid))
 	}
 	r.Header.Set("Content-Type", "application/json")
@@ -131,7 +121,7 @@ func (f fixture) send(t *testing.T, method, target, payload string, status int, 
 }
 
 func TestCalendar(t *testing.T) {
-	f := open(t, false)
+	f := open(t)
 	const meeting = `{"calendar_source":"ios_calendar","calendar_event_id":"evt","title":"test","start_time":"2026-01-02T12:00:00","end_time":"2026-01-02T13:00:00Z","participant_sources":{"expected_calendar":[]}}`
 	const snapshot = `{"calendar_source":"ios_calendar","window_start":"2025-11-01","window_end":"2026-03-01"}`
 	const root = "users/" + uid
@@ -171,7 +161,7 @@ func TestCalendar(t *testing.T) {
 	}
 }
 func TestImports(t *testing.T) {
-	f := open(t, false)
+	f := open(t)
 	file := func(name string) string {
 		return "--part\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" + name + "\"\r\n\r\ndata\r\n--part--\r\n"
 	}
@@ -194,7 +184,7 @@ func TestImports(t *testing.T) {
 	f.send(t, "DELETE", "import/jobs/job", "", 404, "not found")
 }
 func TestMessaging(t *testing.T) {
-	f := open(t, false)
+	f := open(t)
 	id := strings.Repeat("a", 64)
 	link := "messaging/links/" + id
 	f.send(t, "POST", "messaging/link-proofs", `{"channel":"test","provider":"demo","kind":"code"}`, 200, "sample")
@@ -214,7 +204,7 @@ func TestMessaging(t *testing.T) {
 	}
 }
 func TestValidation(t *testing.T) {
-	f := open(t, false)
+	f := open(t)
 	for _, r := range []struct{ method, path string }{
 		{"POST", "calendar/meetings"}, {"POST", "calendar/meetings/reconcile"}, {"PUT", "calendar/google/calendars"},
 		{"GET", "calendar/google/events?max_results=501"}, {"GET", "calendar/capture-gaps"}, {"POST", "messaging/link-proofs"},
@@ -224,111 +214,36 @@ func TestValidation(t *testing.T) {
 	}
 	f.send(t, "GET", "calendar/capture-gaps?start=2026-01-01&end=2026-03-01", "", 400, "31 days")
 }
-func (f fixture) nonce(t *testing.T) string {
-	t.Helper()
-	raw := f.send(t, "GET", "x/oauth-url?success_redirect_url=omi://x/callback", "", 200, "S256")
-	var response struct {
-		URL string `json:"auth_url"`
-	}
-	if err := json.Unmarshal([]byte(raw), &response); err != nil {
-		t.Fatal(err)
-	}
-	u, err := url.Parse(response.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	state := u.Query().Get("state")
-	if len(state) != 43 || len(u.Query().Get("code_challenge")) != 43 {
-		t.Fatal("missing PKCE")
-	}
-	return state
-}
 func TestX(t *testing.T) {
-	f := open(t, true)
-	f.send(t, "GET", "x/oauth-url?success_redirect_url=javascript:bad", "", 200, "invalid_redirect_url")
-	cb := "x/oauth/callback?code=abc&state=" + f.nonce(t)
-	f.send(t, "GET", cb, "", 200, "omi://x/callback?status=success")
-	f.send(t, "GET", cb, "", 200, "invalid_state")
-	if f.p.exchange.Load() != 1 || f.p.initial.Load() != 1 || !f.bench.Exists(t, "x_connector_users/"+uid) {
-		t.Fatal("expected one exchange and admission")
-	}
+	f := open(t)
+	f.seed(t, "x_connector_users/"+uid, map[string]any{"uid": uid})
+	f.seed(t, "users/"+uid+"/integrations/x", map[string]any{"connected": true, "handle": "saved", "access_token": "old"})
+	f.send(t, "GET", "x/oauth-url?success_redirect_url=omi-computer://x/callback", "", 200, `"error":"x_oauth_not_configured"`)
 	f.send(t, "POST", "x/sync", "", 200, `"new_posts":2`)
+	f.send(t, "POST", "x/sync?handle=typed", "", 200, `"new_posts":3`)
 	f.send(t, "POST", "x/disconnect", "", 200, "success")
 	if f.bench.Exists(t, "x_connector_users/"+uid) || f.read(t, "users/"+uid+"/integrations/x")["access_token"] != "" {
 		t.Fatal("disconnect")
 	}
 }
-func TestStateRaceAndFence(t *testing.T) {
-	f := open(t, true)
-	state := f.nonce(t)
-	c := apixtest.NewCall(t.Context(), t, apixtest.Spec{})
-	results := make(chan tail.Grant, 8)
-	for range 8 {
-		go func() {
-			g, err := f.s.Consume(t.Context(), c, state)
-			if err != nil {
-				t.Error(err)
-			}
-			results <- g
-		}()
-	}
-	var winner tail.Grant
-	n := 0
-	for range 8 {
-		if g := <-results; g.Owner != "" {
-			winner = g
-			n++
-		}
-	}
-	if n != 1 {
-		t.Fatalf("%d consumers", n)
-	}
-	cb := "x/oauth/callback?code=abc&state=" + f.nonce(t)
-	f.bench.Mark(t, uid, map[string]any{"wipe_status": "pending"})
-	f.send(t, "GET", cb, "", 200, "invalid_state")
-	if f.p.exchange.Load() != 0 {
-		t.Fatal("deleted owner exchanged")
-	}
-	if f.s.Connect(t.Context(), c, winner, tail.Tokens{Access: "test"}, epoch()) == nil || f.bench.Exists(t, "users/"+uid+"/integrations/x") {
-		t.Fatal("callback crossed deletion fence")
-	}
-	owner := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Tenant: uid}})
-	if f.s.Onboard(t.Context(), owner, true, epoch()) == nil {
-		t.Fatal("onboarding crossed deletion fence")
-	}
-}
 
 func TestUpdateFences(t *testing.T) {
-	f := open(t, false)
+	f := open(t)
 	f.seed(t, "import_jobs/owned", map[string]any{"uid": uid, "status": "pending"})
 	f.bench.Mark(t, uid, map[string]any{"wipe_status": "pending"})
 	owner := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Tenant: uid}})
 	if _, err := f.s.Change(t.Context(), owner, "owned", false); err == nil || f.read(t, "import_jobs/owned")["status"] != "pending" {
 		t.Fatal("cancel crossed deletion marker")
 	}
+	if f.s.Onboard(t.Context(), owner, true, epoch()) == nil {
+		t.Fatal("onboarding crossed deletion fence")
+	}
 	if err := f.s.Disconnect(t.Context(), owner, epoch()); err == nil || f.bench.Exists(t, "users/"+uid+"/integrations/x") {
 		t.Fatal("disconnect recreated integration")
 	}
 }
-func TestCallbackFailure(t *testing.T) {
-	f := open(t, true)
-	state := f.nonce(t)
-	ttl, exists, expires, err := f.s.Redis.TTL(t.Context(), "x_oauth_state:"+state)
-	if err != nil || !exists || !expires || ttl <= 0 || ttl > 10*time.Minute {
-		t.Fatalf("state lifetime %v %v", ttl, err)
-	}
-	f.send(t, "GET", "x/oauth/callback?code=bad&state="+state, "", 200, "exchange_failed")
-	f.send(t, "GET", "x/oauth/callback?code=abc&state="+state, "", 200, "invalid_state")
-	if f.p.initial.Load() != 0 || f.bench.Exists(t, "users/"+uid+"/integrations/x") {
-		t.Fatal("failed exchange connected")
-	}
-	html := f.send(t, "GET", "x/oauth/callback?error=%3Cscript%3Ebad", "", 200, "Connection cancelled")
-	if strings.Contains(html, "<script>bad") {
-		t.Fatal("unescaped error")
-	}
-}
 func TestBoundaries(t *testing.T) {
-	f := open(t, false)
+	f := open(t)
 	f.send(t, "POST", "messaging/webhooks/demo", strings.Repeat("a", 1000001), 413, "")
 	f.send(t, "POST", "calendar/meetings", `{"title":"title","calendar_event_id":"id","calendar_source":"ios_calendar","start_time":"2026-02-01","end_time":"2026-01-01"}`, 422, "after")
 	f.send(t, "POST", "calendar/meetings/reconcile", `{"calendar_source":"google_calendar","window_start":"2026-01-01","window_end":"2026-01-02"}`, 422, "device")

@@ -1,4 +1,4 @@
-// Package integrationstailstore implements fenced Firestore mutations and Redis OAuth state.
+// Package integrationstailstore implements fenced Firestore mutations.
 package integrationstailstore
 
 import (
@@ -12,15 +12,11 @@ import (
 	tail "github.com/BasedHardware/omi/backend-go/internal/api/integrationstail"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 )
 
-// Store is configured by the future composition root. ClientID and Callback
-// must only be supplied when the exchange provider is configured.
+// Store is configured by the future composition root.
 type Store struct {
-	Docs                       *docstore.Store
-	Redis                      *redisx.Client
-	ClientID, Callback, Scopes string
+	Docs *docstore.Store
 }
 type fields = map[string]any
 
@@ -48,10 +44,7 @@ func (s Store) integration(ctx context.Context, l docstore.Live, key string, dat
 		if e != nil {
 			return e
 		}
-		if data["connected"] == false {
-			return tx.Delete(reg)
-		}
-		return tx.Merge(reg, fields{"uid": uid, "updated_at": now})
+		return tx.Delete(reg)
 	})
 }
 

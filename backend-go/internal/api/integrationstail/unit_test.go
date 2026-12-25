@@ -30,7 +30,6 @@ func TestRouteDifference(t *testing.T) {
 		"PATCH /v1/messaging/links/{link_id}",
 		"POST /v1/messaging/webhooks/{adapter_id}",
 		"GET /v1/x/oauth-url",
-		"GET /v1/x/oauth/callback",
 		"POST /v1/x/sync",
 		"POST /v1/x/disconnect",
 	}

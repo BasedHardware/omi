@@ -31,18 +31,17 @@ Base `origin/main` at `a9406ce70c`. Parsed the router decorators under `backend/
 | `DELETE /v1/messaging/links/{link_id}` | `messaging.py:68` | integrationstail |
 | `PATCH /v1/messaging/links/{link_id}` | `messaging.py:79` | integrationstail |
 | `POST /v1/messaging/webhooks/{adapter_id}` | `messaging.py:112` | integrationstail |
-| `GET /v1/x/oauth-url` | `x_connector.py:78` | integrationstail |
-| `GET /v1/x/oauth/callback` | `x_connector.py:119` | integrationstail |
-| `GET /v1/x/connection-status` | `x_connector.py:155` | gp-36 |
-| `GET /v1/x/posts` | `x_connector.py:160` | gp-36 |
-| `POST /v1/x/sync` | `x_connector.py:177` | integrationstail |
-| `POST /v1/x/disconnect` | `x_connector.py:182` | integrationstail |
+| `GET /v1/x/oauth-url` | `x_connector.py:71` | integrationstail |
+| `GET /v1/x/connection-status` | `x_connector.py:77` | gp-36 |
+| `GET /v1/x/posts` | `x_connector.py:82` | gp-36 |
+| `POST /v1/x/sync` | `x_connector.py:99` | integrationstail |
+| `POST /v1/x/disconnect` | `x_connector.py:107` | integrationstail |
 
 ## Implicit state
 
-User routes use Firebase and the deletion gate. Non-messaging routes also allow admin impersonation. A signed provider request has no implicit owner. The verifier receives the bounded original bytes and headers. An X browser callback only obtains an owner from consumed state. Provider bindings must fail closed, check call lifetime, enforce deletion at their own commit, use Call.Operation for admission and expose only safe Python errors.
+User routes use Firebase and the deletion gate. Non-messaging routes also allow admin impersonation. A signed provider request has no implicit owner. The verifier receives the bounded original bytes and headers. Provider bindings must fail closed, check call lifetime, enforce deletion at their own commit, use Call.Operation for admission and expose only safe Python errors.
 
-The clock is injected. Naive timestamps are UTC. Device snapshots contain at most 5,000 IDs and cover only the next 31 days. The Google selection key is a digest of the primary account ID (`backend/utils/google_calendar_identity.py:6`). Redis state uses the Python newline format, prefix and ten-minute TTL (`backend/utils/x_connector.py:74`, `:154`). Client configuration indicates that an exchange adapter is available. No credential belongs in logs.
+The clock is injected. Naive timestamps are UTC. Device snapshots contain at most 5,000 IDs and cover only the next 31 days. The Google selection key is a digest of the primary account ID (`backend/utils/google_calendar_identity.py:6`). No credential belongs in logs.
 
 ## Side-effect ledger
 
@@ -54,7 +53,7 @@ The clock is injected. Naive timestamps are UTC. Device snapshots contain at mos
 | Upload | Bound a single multipart file to 100 MiB. Check extension and transcript origin before spending quota. Transcript limiter 30/hour fail closed. | Imports.Start reserves monthly quota, creates pending job, stages and admits background work. Map quota failure to 503, exhaustion to 429, staging failure to 500 and dispatch failure to 503. Compensate failed admissions (`imports.py:155–225`). |
 | Jobs | Fenced root import_jobs transaction checks uid and active status. Cancel writes status and reason. Delete finished jobs only. Limitless conversation delete returns zero by design (`imports.py:416–421`). | None |
 | Messaging | Proof rate 120/hour. Settings update owner mirror and identity together. Webhook admission requires verification and returns 202. | Messaging.Mint checks access, capacity and proof expiry (403/409/503). Unlink must verify owner, revoke generation, release seats and lines before recursive cleanup (`backend/database/messaging.py:265–304`). Webhook verifies signature and admits deduplicated work. |
-| X | PKCE S256. Redis SET NX then atomic GETDEL. Fenced integration and registry writes. Disconnect clears credentials and removes registry membership. Escape HTML and JS separately. | Exchange resolves optional handle. Initial admits first sync. Sync supplies counts. No LLM execution here. |
+| X | The retired sign-in answers with a fixed refusal. Disconnect clears credentials and removes registry membership in one fenced write. | Sync imports public posts for a confirmed or saved handle, saves the connection and supplies counts. No LLM execution here. |
 
 ## Crash and race table
 
@@ -64,9 +63,8 @@ The clock is injected. Naive timestamps are UTC. Device snapshots contain at mos
 | Selection commits before cache invalidation fails | Preference survives. Retry invalidation or reload after expiry. Account key isolates a switch. |
 | Worker finishes during cancellation | Transaction retries, observes terminal job and refuses with 409. Wrong owner gets 403. |
 | Upload or link provider interrupted | Provider must reconcile reservations and staged bytes or resume cleanup. No in-process goroutine is a receipt. |
-| Callback replay, crash or deletion | Exactly one consumer. Crash after consumption requires fresh authorization. Deletion between exchange and commit blocks credentials and registry. After commit a failed initial admission leaves registry membership for periodic sync. |
 | Webhook redelivery | Provider verifies each delivery and owns stable event deduplication. |
 
 ## Dark boundary
 
-Tests use the HTTP kit, real Firestore and Redis, and deterministic provider implementations. Live provider behavior, recursive cleanup, quota accounting and worker execution remain composition dependencies. Explicit body ceilings and generic malformed-input details are Go boundary choices. X state consumption and registry updates are stronger atomic operations than Python's separate calls.
+Tests use the HTTP kit, real Firestore and deterministic provider implementations. Live provider behavior, recursive cleanup, quota accounting and worker execution remain composition dependencies. Explicit body ceilings and generic malformed-input details are Go boundary choices. The X registry update is a stronger atomic operation than Python's separate calls.
