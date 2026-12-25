@@ -404,10 +404,12 @@ def get_memories(
             exclude_backfill=exclude_backfill,
             max_response_chars=MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS,
         )
-        # The service can exhaust the budget before any row is checkable.
-        # Keep verified prefixes, but don't report an exhausted empty window.
         if not result['scanned_count']:
             budget.check()
+            # At exactly zero documents check() passes, but the first linked
+            # row can still require a marker read and leave the window partial.
+            if budget.truncated:
+                raise ListReadBudgetExhausted('documents')
         return result
     except (ConversationMarkersUnavailable, ListReadBudgetExhausted, DeadlineExceeded) as exc:
         raise ToolExecutionError(

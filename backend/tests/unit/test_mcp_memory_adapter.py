@@ -269,6 +269,13 @@ def test_hosted_memory_deadline_after_first_marker_batch_is_retryable(hosted_mem
         return [refs[0]]
 
     stream.side_effect = first_batch
+    _assert_hosted_memory_retry(monkeypatch)
+    stream.assert_called_once()
+    assert len(markers.where.call_args.kwargs['filter'].value) == 30
+    assert 0 < stream.call_args.kwargs['timeout'] <= 0.5
+
+
+def _assert_hosted_memory_retry(monkeypatch):
     monkeypatch.setattr(transport, 'enforce_daily_cap', lambda uid: None)
     monkeypatch.setattr(transport, 'schedule_mcp_tool_call', MagicMock())
     exception = MagicMock()
@@ -278,24 +285,43 @@ def test_hosted_memory_deadline_after_first_marker_batch_is_retryable(hosted_mem
         {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': 'get_memories', 'arguments': {}}},
     )
     exception.assert_not_called()
-    stream.assert_called_once()
-    assert len(markers.where.call_args.kwargs['filter'].value) == 30
-    assert 0 < stream.call_args.kwargs['timeout'] <= 0.5
     assert response['result']['isError'] is True
     assert response['result']['structuredContent'] == {
         'error': {'code': 'unavailable', 'message': 'Memory list temporarily unavailable. Retry shortly.'}
     }
 
 
-def test_hosted_memory_window_exhausted_before_visibility(hosted_memory_client, monkeypatch):
+@pytest.mark.parametrize('reason', ['deadline', 'documents'])
+def test_hosted_memory_window_exhausted_before_visibility(hosted_memory_client, monkeypatch, reason):
     def exhausted(*args, budget, **kwargs):
-        budget.mark_exhausted('deadline')
+        if reason == 'documents':
+            budget.charge(budget.remaining_documents)
+            assert budget.remaining_documents == 0 and budget.remaining_seconds > 0
+            assert not budget.truncated
+        else:
+            budget.mark_exhausted('deadline')
         return [_linked_memory('unchecked')]
 
     monkeypatch.setattr(memories.MemoryService, '_read_merged_window', exhausted)
     with pytest.raises(ToolExecutionError) as caught:
         memories.get_memories('owner', {}, MEMORY_CONTEXT)
     assert (caught.value.code, caught.value.http_status) == (-32009, 503)
+    _assert_hosted_memory_retry(monkeypatch)
+    hosted_memory_client.get_all.assert_not_called()
+
+
+@pytest.mark.parametrize('with_prefix', [False, True])
+def test_hosted_memory_exact_document_limit_preserves_empty_or_verified_rows(
+    hosted_memory_client, monkeypatch, with_prefix
+):
+    def window(*args, budget, **kwargs):
+        budget.charge(budget.remaining_documents)
+        return [_Memory('manual'), _linked_memory('unchecked')] if with_prefix else []
+
+    monkeypatch.setattr(memories.MemoryService, '_read_merged_window', window)
+    result = memories.get_memories('owner', {}, MEMORY_CONTEXT)
+    assert [row['id'] for row in result['memories']] == (['manual'] if with_prefix else [])
+    assert 'next_cursor' not in result
     hosted_memory_client.get_all.assert_not_called()
 
 
