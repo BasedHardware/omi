@@ -2847,13 +2847,13 @@ export async function getConversationAudioUrls(
 
 /**
  * Get signed URLs plus the server's poll hint (poll_after_ms) while
- * playback artifacts are still being built.
+ * playback artifacts are still being built. `failed` means no answer was read.
  * @param conversationId - The conversation ID
  */
 export async function getConversationAudioUrlsWithPoll(
   conversationId: string,
   signal?: AbortSignal,
-): Promise<{ files: PlaybackFile[]; pollAfterMs: number | null }> {
+): Promise<{ files: PlaybackFile[]; pollAfterMs: number | null; failed?: boolean }> {
   try {
     const response = await fetchWithAuth<AudioUrlsResponse>(
       `/v1/sync/audio/${conversationId}/urls`,
@@ -2865,10 +2865,10 @@ export async function getConversationAudioUrlsWithPoll(
     };
   } catch (error) {
     if (error instanceof Error && error.name === 'AbortError') {
-      return { files: [], pollAfterMs: null };
+      return { files: [], pollAfterMs: null, failed: true };
     }
     console.error('Error fetching audio URLs:', error);
-    return { files: [], pollAfterMs: null };
+    return { files: [], pollAfterMs: null, failed: true };
   }
 }
 
