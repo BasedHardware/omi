@@ -4,7 +4,6 @@ from fastapi.templating import Jinja2Templates
 from typing import Dict, Any, List, Optional
 from google.cloud import firestore
 from pydantic import BaseModel, Field
-from models.shared import StatusResponse
 import os
 import secrets
 import json

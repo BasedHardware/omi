@@ -12,21 +12,10 @@ public seams existing tests and integrations rely on.
 import logging
 from typing import Optional
 
-import firebase_admin.auth
 from fastapi import APIRouter, Form, Header, Request, Response
 from fastapi.responses import HTMLResponse
 
-import database.action_items as action_items_db
-import database.chat as chat_db
-import database.conversations as conversations_db
-import database.daily_summaries as daily_summaries_db
-import database.goals as goals_db
-import database.mcp_api_key as mcp_api_key_db
 import database.mcp_oauth as mcp_oauth_db
-import database.screen_activity as screen_activity_db
-import database.users as users_db
-import database.vector_db as vector_db
-import database.x_posts as x_posts_db
 from database._client import db
 from utils.mcp_analytics import schedule_mcp_tool_call  # noqa: F401 — compat re-export
 from utils.mcp_server import metadata as _metadata

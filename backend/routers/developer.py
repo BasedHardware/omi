@@ -12,9 +12,6 @@ from models.developer_transcript import SimpleTranscriptSegment
 from routers import developer_segments
 from routers.developer_segments_models import (
     CreateConversationFromTranscriptRequest,
-    DevTranscriptSegment,
-    CaptureEvidenceLineage,
-    CaptureEvidenceLineageUnit,
 )
 import asyncio
 import hashlib
@@ -27,10 +24,10 @@ from functools import partial
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from enum import Enum
-from typing import Any, List, Literal, Optional
+from typing import Any, List, Optional
 
 from fastapi import APIRouter, HTTPException, Depends, Query, Request, Response
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, ValidationError, field_validator, model_serializer
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_serializer
 
 import database.folders as folders_db
 import database.conversations as conversations_db
@@ -45,8 +42,6 @@ from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database import conversation_tombstones
 from database.firestore_read_metrics import FirestoreReadSite
 
-from models.calendar_context import DevCalendarMeetingContext
-from models.folder import Folder
 from models.goal import GoalHistoryEntryResponse, GoalMetric
 from models.daily_summary import DailySummariesResponse, DailySummaryResponse
 from utils.daily_summary_validation import DailySummaryUnavailable, read_daily_summary_page, require_daily_summary

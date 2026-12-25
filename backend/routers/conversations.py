@@ -6,7 +6,7 @@ while encryption, visibility and revision fencing live in database/conversations
 a second copy of those codecs here would bypass the at-rest protection.
 """
 
-from utils.generated_compute import require_generated_compute, generated_compute_allowed, generated_compute_scope
+from utils.generated_compute import require_generated_compute, generated_compute_scope
 import asyncio
 import contextvars
 import hashlib
@@ -73,7 +73,6 @@ from utils.other.storage import (
 )
 from utils.screen_frames.store import delete_conversation_screen_frames
 from utils.log_sanitizer import sanitize
-from models.calendar_context import CalendarMeetingContext
 from utils.free_tier_processing_policy import client_summaries_at_cap_enabled
 from models.client_processing import PROJECTION_FAMILY_FIELDS, ClientProcessing
 from models.finalization_owner import python_owns_finalization
@@ -235,7 +234,7 @@ from config.conversations_v3 import conversations_v3_enabled, live_recap_enabled
 from config.app_channel import APP_CHANNEL_HEADER, app_channel
 from utils.conversations import beta_client_marker
 from models.conversation import ConversationsLiveResponse
-from utils.conversations.v3 import audio as v3_audio, client_capability as v3_client_capability, summary as v3_summary
+from utils.conversations.v3 import client_capability as v3_client_capability, summary as v3_summary
 from utils.conversations.v3 import live as v3_live, manual_cuts as v3_manual_cuts, policy as v3_policy
 from utils.conversations.v3 import end_requests as v3_end_requests
 from utils.conversations.v3 import end_title as v3_end_title

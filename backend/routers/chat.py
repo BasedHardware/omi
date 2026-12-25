@@ -21,7 +21,6 @@ import binascii
 import json
 import tempfile
 import uuid
-import re
 import base64
 from contextlib import aclosing
 from datetime import datetime, timezone
@@ -58,19 +57,12 @@ from pydantic import BaseModel
 
 import database.chat as chat_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
-import database.notifications as notification_db
 from utils.chat_session_target import resolve_chat_target
-import database.llm_usage as llm_usage_db
-from database.apps import record_app_usage
-from models.app import App, UsageHistoryType
 from models.chat import (
-    ChatEvidenceEnvelope,
-    ChatSession,
     Message,
     SendMessageRequest,
     MessageSender,
     ResponseMessage,
-    MessageConversation,
     FileChat,
     RateMessageRequest,
     ShareChatMessagesRequest,
@@ -81,8 +73,6 @@ from utils.apps import get_available_app_by_id
 from utils.device_tools import UnknownDeviceToolCall, store_device_tool_result
 from utils.conversation_helpers import extract_memory_ids
 from utils.chat import (
-    acquire_chat_session,
-    emit_stream_error_fallback,
     initial_message_util,
     process_voice_message_segment_stream,
     resolve_voice_message_language,
@@ -103,17 +93,15 @@ from models.transcription_wire import TranscriptionOutcome as WireTranscriptionO
 from config.stt_provider_policy import MODULATE_PROVIDER, STTServingSurface, provider_for_service
 from utils.stt.outcomes import TranscriptionFailure, bounded_provider, failure_from_exception
 from utils.observability.transcription import TranscriptionAttempt
-from utils.llm.goals import extract_and_update_goal_progress
-from database.redis_db import try_acquire_goal_extraction_lock, check_rate_limit, store_chat_share, get_chat_share
+from database.redis_db import check_rate_limit, store_chat_share, get_chat_share
 from database.users import set_chat_message_rating_score
 from utils.chat_rating_triage import extract_rating_triage_fields
 from utils.feedback import record_chat_message_feedback
 from utils.rate_limit_config import get_effective_limit, RATE_LIMIT_SHADOW
-from utils.llm.gateway_client import CHAT_AGENT_ROUTE_DIRECT, get_chat_agent_route
 from utils.subscription import enforce_chat_quota
 from utils import share_links
 from utils.other import chat_file_thumbnails, endpoints as auth, storage
-from utils.other.chat_file import FileChatTool, UnsupportedChatFileError, safe_file_chats
+from utils.other.chat_file import FileChatTool, UnsupportedChatFileError
 from utils.multipart import (
     CHAT_FILE_MAX_PART_SIZE,
     MultipartMaxPartSizeRoute,
@@ -122,14 +110,10 @@ from utils.multipart import (
     parse_multipart_form,
 )
 from utils.retrieval.graph import execute_chat_stream
-from utils.llm.usage_tracker import set_usage_context, reset_usage_context, Features
 from utils.users import get_user_display_name
-from utils.log_sanitizer import sanitize_pii
-from utils.chat_followup import followup_content_blocks
 from utils.observability import submit_langsmith_feedback
-from utils.observability.fallback import record_fallback
-from utils.journey_metrics_contract import resolve_client_kind, resolve_client_kind_from_headers
-from utils.product_metrics import extract_app_build, record_product_event
+from utils.journey_metrics_contract import resolve_client_kind
+from utils.product_metrics import extract_app_build
 from utils.observability.journeys import ClientJourneyAttempt, JourneyAttempt
 from utils.voice_duration_limiter import (
     MAX_SESSION_DURATION_S,
