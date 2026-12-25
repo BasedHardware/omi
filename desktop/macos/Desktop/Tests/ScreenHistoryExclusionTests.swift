@@ -14,7 +14,6 @@ final class ScreenHistoryExclusionTests: XCTestCase {
   private var savedExclusions: Set<String> = []
 
   override func setUp() async throws {
-    try await super.setUp()
     fixture = try await RewindStorageTestIsolation.setUp(userIdPrefix: "screen-history-exclusion")
     savedExclusions = RewindSettings.shared.excludedApps
   }
@@ -23,7 +22,6 @@ final class ScreenHistoryExclusionTests: XCTestCase {
     RewindSettings.shared.excludedApps = savedExclusions
     await RewindStorageTestIsolation.tearDown(userDir: fixture?.userDir)
     fixture = nil
-    try await super.tearDown()
   }
 
   private func exclude(_ app: String) { RewindSettings.shared.excludedApps.insert(app) }
