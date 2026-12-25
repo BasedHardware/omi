@@ -7,7 +7,7 @@ has been quiet for a while and writes its notes, and the lease goes on pointing 
 From then on every pass loaded this old card and everything that touches it, whatever recording it was about. That
 counted against the budgets of every seed. It also hid the head of the backlog: a head is named only when the pass
 loaded nothing beside it, so the rules that set a head aside never ran, and the owner stayed parked for good. On
-2026-12-25, 27 of 90 parked owners pointed at a closed window, and none of 168 others did.
+2026-12-25, about a third of the parked owners pointed at a closed window, and none of the other owners checked did.
 
 While the owner is parked, `load()` now takes the window behind `open_id` only if it is still open or provisional. A
 closed one is loaded the way every other closed card is: when a recording that is owed claims it or lies next to it in
