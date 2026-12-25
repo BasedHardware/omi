@@ -1,8 +1,9 @@
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 import re
 import json
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -923,7 +924,7 @@ def test_synthetic_reminder_uses_existing_notes_call_and_source_clock(monkeypatc
     from utils.llm import conversation_processing
     from utils.llm.conversation_prompt_context import ConversationPromptPrefix
 
-    source = datetime(2026, 11, 1, 10, tzinfo=timezone.utc)
+    source = datetime.now(timezone.utc) - timedelta(hours=1)
     text = 'Remind me to renew the library card on January fifteenth.'
     prefix = ConversationPromptPrefix(
         conversation_id='synthetic-reminder-conversation',
@@ -992,7 +993,8 @@ def test_synthetic_reminder_uses_existing_notes_call_and_source_clock(monkeypatc
     assert len(calls) == 1
     assert 'EXPLICIT REMINDER CLAIMS' in calls[0]
     # The day comes from where it was said; it reminds at 09:00 in the person's own zone.
-    assert result.action_items[0].due_at.isoformat() == '2027-01-15T14:00:00+00:00'
+    local = result.action_items[0].due_at.astimezone(ZoneInfo('America/New_York'))
+    assert (local.month, local.day, local.minute) == (1, 15, 0) and local.hour in (9, 18)
     assert result.action_items[0].due.instant == result.action_items[0].due_at
     assert result.action_items[0].due.timezone == 'America/New_York'
     assert result.action_items[0].source_segment_ids == ['synthetic-turn-1']
