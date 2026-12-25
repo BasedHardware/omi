@@ -31,14 +31,26 @@ from prometheus_client import Counter
 from utils import encryption
 from ._client import db, get_firestore_client
 from database import transcript_multipart
+from .conversation_merge_policy import source_has_merge_receipt
 from .conversations import conversations_collection, is_soft_deleted, prepare_conversation_for_read
 from .firestore_retry import FIRESTORE_NO_RETRY
 from .helpers import set_data_protection_level, prepare_for_write, prepare_for_read
+from .legal_holds import LEGAL_HOLDS_COLLECTION, _assert_hold_inactive  # type: ignore[reportPrivateUsage]
 
 logger = logging.getLogger(__name__)
 
 screen_frames_subcollection = 'screen_frames'
 _ENCRYPTED_TEXT_FIELDS = ('caption', 'screen_summary')
+
+
+class ScreenFrameMovePending(RuntimeError):
+    """A merge could not move its pictures right now. They stay with their source, and the move is still owed."""
+
+
+def _takes_frames(conversation: Optional[Mapping[str, Any]]) -> bool:
+    """A manual merge gives every source its receipt, then settles its pictures and deletes it. One that arrived
+    in between would be lost with the row."""
+    return bool(conversation) and not is_soft_deleted(conversation) and not source_has_merge_receipt(conversation)
 
 
 def _prepare_screen_frame_for_write(data: Dict[str, Any], uid: str, level: str) -> Dict[str, Any]:
@@ -125,7 +137,7 @@ def store_conversation_screen_frames(
     def _store(transaction) -> bool:
         conversation_snapshot = conversation_ref.get(transaction=transaction)
         raw = conversation_snapshot.to_dict() if getattr(conversation_snapshot, 'exists', False) else None
-        if not raw or is_soft_deleted(raw):
+        if not _takes_frames(raw):
             return False
         for frame in frames:
             frame_id = frame['id']
@@ -145,17 +157,20 @@ def move_conversation_screen_frames(
     copies: Mapping[str, str],
     bucket: str,
     choose: Callable[[List[Dict[str, Any]], List[Dict[str, Any]]], Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]],
+    object_paths: Callable[[str], List[str]],
 ) -> Optional[List[str]]:
     """Commit a merge's frame move. ``copies``: the donor's frame ids and the new ids their files are copied to.
 
     ``choose(present, arriving)`` returns the survivor's new set and what is left out of it. Both sides are
     read in the same transaction as the writes, so two donors at once keep the cap, two workers on one donor
-    move a frame once, and a frame its owner deleted meanwhile does not come back. A moved frame is marked
-    ``moved_to`` on the donor, so a retry cannot bring back what the owner has since removed from the survivor.
+    move a frame once, and a frame its owner deleted meanwhile does not come back. Every decided frame is marked
+    ``moved_to`` on the donor (``moved_as`` is None for one left out), so a retry cannot bring back what the owner
+    has since removed from the survivor.
     A copy leaves the cleanup list in the commit that names it; one whose record ran out fails the move, because
-    a drain may be deleting it.
-    Returns the survivor's own frames that are left out, for the caller to delete. None, writing nothing, when
-    either conversation is gone or was deleted by its owner.
+    a drain may be deleting it. The survivor's own frames that are left out go onto that list in the same commit,
+    with ``object_paths`` of each, so a stop right after it cannot leave the note over the cap.
+    Returns the ids of those. None, writing nothing, when either conversation is gone, was deleted, or has itself
+    been merged away: the caller looks up where it went.
     """
     user_ref = db.collection('users').document(uid)
     survivor_ref = _conversation_ref(uid, survivor_id)
@@ -167,12 +182,13 @@ def move_conversation_screen_frames(
     def _move(transaction) -> Optional[List[str]]:
         survivor = survivor_ref.get(transaction=transaction).to_dict()
         donor = donor_ref.get(transaction=transaction).to_dict()
-        if not survivor or is_soft_deleted(survivor) or not donor:
+        if survivor is None or not _takes_frames(survivor) or not donor:
             return None
         for conversation_id in (survivor_id, donor_id):
             tombstone = user_ref.collection('deleted_conversations').document(conversation_id)
             if tombstone.get(transaction=transaction).exists:
                 return None
+        _assert_hold_inactive(db.collection(LEGAL_HOLDS_COLLECTION).document(uid).get(transaction=transaction))
         arriving: Dict[str, Dict[str, Any]] = {}
         for frame_id, copy_id in copies.items():
             # Raw rows: an encrypted caption is keyed by the owner, so it moves as it is.
@@ -181,14 +197,34 @@ def move_conversation_screen_frames(
                 continue
             record = _cleanup_ref(bucket, copy_id).get(transaction=transaction).to_dict()
             if not record or record['created_at'] + _COPY_COMMIT_WITHIN < datetime.now(timezone.utc):
-                raise RuntimeError('the copied screen frames waited too long to be committed')
+                raise ScreenFrameMovePending('the copied screen frames waited too long to be committed')
             arriving[copy_id] = {**row, 'id': copy_id}
         present = own_frames(get_conversation_screen_frames(uid, survivor_id, transaction=transaction), bucket)
         kept, left_out = choose(present, list(arriving.values()))
         evicted = [frame['id'] for frame in left_out if frame['id'] not in arriving]
+        donor_id_of = {copy_id: frame_id for frame_id, copy_id in copies.items()}
+        for frame in left_out:
+            if frame['id'] in arriving:
+                transaction.update(
+                    donor_frames.document(donor_id_of[frame['id']]), {'moved_to': survivor_id, 'moved_as': None}
+                )
+                continue
+            now = datetime.now(timezone.utc)
+            transaction.set(
+                _cleanup_ref(bucket, frame['id']),
+                {
+                    'bucket': bucket,
+                    'uid': uid,
+                    'conversation_id': survivor_id,
+                    'frame_id': frame['id'],
+                    'object_paths': object_paths(frame['id']),
+                    'created_at': now,
+                    'retry_at': now,
+                },
+            )
+            transaction.delete(survivor_frames.document(frame['id']))
         if not any(frame['id'] in arriving for frame in kept):
             return evicted
-        donor_id_of = {copy_id: frame_id for frame_id, copy_id in copies.items()}
         for frame in kept:
             if frame['id'] in arriving:
                 transaction.set(survivor_frames.document(frame['id']), frame)

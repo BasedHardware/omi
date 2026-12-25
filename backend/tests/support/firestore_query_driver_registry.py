@@ -3498,6 +3498,7 @@ _add(
             'copies': {'frame-1': 'copy-1'},
             'bucket': 'bucket-1',
             'choose': lambda present, arriving: (present, arriving),
+            'object_paths': lambda frame_id: [frame_id],
         },
         setup=_seed_screen_frame_merge,
     )
@@ -5641,6 +5642,10 @@ for _entry in (
     DriverEntry(
         'database.conversation_merge_jobs.merged_away',
         base={'uid': UID, 'conversation_id': 'conv-1'},  # No source row: only then does it query the jobs.
+    ),
+    DriverEntry(
+        'database.conversation_merge_jobs.merged_into',
+        base={'uid': UID, 'conversation_id': 'conv-1'},
     ),
     DriverEntry(
         'database.raw_live_route_writes.delete_conversation_routes',

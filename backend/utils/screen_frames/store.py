@@ -11,7 +11,7 @@ rather than folding the GCS call into the DB layer.
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Collection, Dict, List, Optional
 
 import database.screen_frames as screen_frames_db
 import utils.other.storage as storage
@@ -96,7 +96,9 @@ def _count_undeleted() -> None:
     )
 
 
-def delete_conversation_screen_frames(uid: str, conversation_id: str, *, defer_refused: bool = False) -> int:
+def delete_conversation_screen_frames(
+    uid: str, conversation_id: str, *, defer_refused: bool = False, only: Optional[Collection[str]] = None
+) -> int:
     """Delete every screen frame for a conversation: Firestore docs + both GCS
     objects each + cached signed URLs each.
 
@@ -108,13 +110,16 @@ def delete_conversation_screen_frames(uid: str, conversation_id: str, *, defer_r
     another environment's bucket are deleted best-effort from that bucket:
     this environment may lack access, and that must not block the delete.
     ``defer_refused`` treats this environment's own bucket the same way.
+    ``only``: a merge deletes just the frames it has settled; one that arrived since stays.
     """
     frames = screen_frames_db.get_conversation_screen_frames(uid, conversation_id)
     for frame in frames:
         frame_id = frame.get('id')
-        if not frame_id:
+        if not frame_id or (only is not None and frame_id not in only):
             continue
         _delete_or_record(uid, conversation_id, frame_id, frame_storage_bucket(frame), defer_refused=defer_refused)
+    if only is not None:
+        return sum(screen_frames_db.delete_conversation_screen_frame_doc(uid, conversation_id, fid) for fid in only)
     return screen_frames_db.delete_conversation_screen_frame_docs(uid, conversation_id)
 
 

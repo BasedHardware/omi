@@ -89,12 +89,20 @@ def deletion_metadata(conversation_id: str, row: dict, now: datetime) -> dict:
     return marker
 
 
-def _tombstone_payload(conversation_id: str, row: dict) -> dict:
+def deletion_record(uid: str, conversation_id: str) -> dict | None:
+    """The deletion record itself, never a cached answer. ``merged_into`` tells a merge's record from its owner's."""
+    ref = db.collection('users').document(uid).collection(COLLECTION).document(conversation_id)
+    snapshot = ref.get()
+    return (snapshot.to_dict() or {}) if snapshot.exists else None
+
+
+def _tombstone_payload(conversation_id: str, row: dict, merged_into: str | None = None) -> dict:
     # Store identity only, never transcript, structured data, or calendar identity.
     external = row.get('external_data') or {}
     return {
         **deletion_metadata(conversation_id, row, datetime.now(timezone.utc)),
         'client_session_id': external.get('from_segments_client_session_id'),
+        **({'merged_into': merged_into} if merged_into else {}),
     }
 
 
@@ -320,7 +328,9 @@ def _in_transaction(client: Any, body: Any) -> Any:
 
 
 @cache_writer('tombstone_negative_cache')
-def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = False) -> None:
+def record_deletion(
+    uid: str, conversation_id: str, *, expected_exists: bool = False, merged_into: str | None = None
+) -> None:
     from database.go_conversation_purge import GO_SESSION_BINDING, arm
     from database.session_audio_purge_jobs import covered_by_delete, schedule
 
@@ -356,7 +366,7 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
                 if not snapshot.exists and not fields.get('post_window'):
                     stage_queue_rows(transaction, 'conversation_batch_purge', 'in')
             if not tombstone.exists:
-                transaction.create(tombstone_ref, _tombstone_payload(conversation_id, row))
+                transaction.create(tombstone_ref, _tombstone_payload(conversation_id, row, merged_into))
             # A retried delete preserves the original tombstone and re-arms both passes.
             arm(transaction, db, uid, conversation_id, row)
             for reference, fields in obligations:
@@ -368,7 +378,7 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
         row = _in_transaction(db, body)
     else:
         row = conversation_ref.get().to_dict() or {}
-        tombstone_payload = _tombstone_payload(conversation_id, row)
+        tombstone_payload = _tombstone_payload(conversation_id, row, merged_into)
         if row.get(GO_SESSION_BINDING):
             try:
                 batch = db.batch()

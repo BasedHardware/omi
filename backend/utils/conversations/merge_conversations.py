@@ -1167,7 +1167,9 @@ def delete_conversation_with_sync_sources(
                 if merged_into:
                     # A tombstoned donor gives no picture away, so its pictures go first.
                     settle_merged_screen_frames(uid, source_id, merged_into)
-                conversation_tombstones.record_deletion(uid, source_id)
+                conversation_tombstones.record_deletion(
+                    uid, source_id, **({'merged_into': merged_into} if merged_into else {})
+                )
             _delete_conversation_and_related_data(
                 uid,
                 source_id,
@@ -1285,9 +1287,10 @@ def _delete_conversation_and_related_data(
         # Sync bridges retain redirect tombstones and original audio: another
         # in-flight worker may still be uploading to that immutable source ID.
         # Propagate errors so the durable ancestry can replay cleanup on retry.
-        settle_merged_screen_frames(uid, conversation_id, merged_into, donor_kept=True)
         delete_vector(uid, conversation_id)
         conversations_db._delete_conversation_search_index(uid, conversation_id)
+        # Last: pictures that cannot move right now keep only themselves waiting for that replay.
+        settle_merged_screen_frames(uid, conversation_id, merged_into, donor_kept=True)
         return
 
     # Meeting pictures live in their own bucket, and only their docs name them. A failure keeps the row, so a

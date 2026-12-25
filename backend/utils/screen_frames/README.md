@@ -7,8 +7,11 @@ Only the doc names the files, so whatever removes a conversation must remove its
   `approval.py` mints the approval and `writer.py` stores it. `availability.py` says whether this host can.
 - **Kept:** `enforcement.py` owns the cap, roles and the owner's moves. `store.py` removes doc, files and cached URLs
   together. `environment.py` tells this environment's pictures from another's in the shared Firestore.
-- **Merged away:** `merge.py` moves pictures to the surviving conversation or deletes them, never under a legal hold.
-  A merge that keeps the old row as a hidden redirect never fails over pictures: it counts the failure and leaves them there.
+- **Merged away:** `merge.py` moves pictures to the living conversation that now holds the words, never under a legal
+  hold, also when pictures in notes are switched off (that only hides them). A picture leaves its source only once it is
+  there, or when the owner's deletion record exists. Otherwise the source stays and the merge tries again. A merge that
+  keeps the old row as a hidden redirect goes on without its pictures: a short block leaves that row owed, anything else
+  is counted and the pictures stay there.
 - **Still to delete:** `screen_frame_cleanup` lists files that must go: a delete storage refused, another environment's
   file, or a merge's copy that no doc names yet. The screenshots route drains what is due (`store.py`). Each failed try
   counts in `omi_fallback_total`, `to_mode=screen_frame_cleanup_pending`.

@@ -42,6 +42,7 @@ from database.legal_holds import (
     LegalHoldActive,
     LegalHoldAuthorityUnavailable,
 )
+from database.screen_frames import ScreenFrameMovePending
 from database.sync_bridges import mark_sync_bridge_cleaned
 from utils.conversations.action_item_refresh import transfer_donor
 from utils.conversations.merge_conversations import copy_sync_bridge_audio, retract_sync_bridge_source
@@ -84,6 +85,7 @@ _DEFERRED_RETRACTION_REASONS: dict[type[BaseException], str] = {
     DestructiveOperationInProgress: 'gate_busy',
     LegalHoldActive: 'hold_active',
     LegalHoldAuthorityUnavailable: 'authority_unavailable',
+    ScreenFrameMovePending: 'pictures_pending',
 }
 
 

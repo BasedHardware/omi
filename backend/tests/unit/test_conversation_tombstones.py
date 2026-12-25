@@ -196,6 +196,15 @@ def test_tombstone_contains_only_identity_and_point_lookup_is_owner_scoped(store
     assert not tombstones.is_deleted('other-user', 'c')
 
 
+def test_a_merges_deletion_record_says_where_the_conversation_went_and_an_owners_does_not(store):
+    assert tombstones.deletion_record('u', 'c') is None
+    tombstones.record_deletion('u', 'c', merged_into='target')
+    assert tombstones.deletion_record('u', 'c')['merged_into'] == 'target'
+    store.rows.pop('users/u/deleted_conversations/c')
+    tombstones.record_deletion('u', 'c')
+    assert 'merged_into' not in tombstones.deletion_record('u', 'c')
+
+
 def test_non_cascade_delete_purges_prompt_evidence_and_primary_audio_after_intent(store):
     calls = []
 

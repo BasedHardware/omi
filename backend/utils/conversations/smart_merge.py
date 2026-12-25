@@ -60,6 +60,7 @@ from database import notifications as notification_db
 from database import smart_merge as smart_merge_db
 from database.firestore_read_metrics import FirestoreReadSite
 from database.legal_holds import DestructiveOperationInProgress, LegalHoldActive, LegalHoldAuthorityUnavailable
+from database.screen_frames import ScreenFrameMovePending
 from database.sync_bridges import mark_sync_bridge_cleaned
 from utils.cloud_tasks import is_audio_merge_dispatch_enabled
 from utils.conversations.v3 import Conflict as V3Conflict
@@ -815,7 +816,12 @@ def finish_absorb(uid: str, donor_id: str, *, owner: str, resumed: bool = False)
         logger.info('event=smart_merge outcome=resumed_ok job_hash=%s', finalization_diagnostic_id(owner))
 
 
-_DEFERRED_EXTERNAL_WRITES = (DestructiveOperationInProgress, LegalHoldActive, LegalHoldAuthorityUnavailable)
+_DEFERRED_EXTERNAL_WRITES = (
+    DestructiveOperationInProgress,
+    LegalHoldActive,
+    LegalHoldAuthorityUnavailable,
+    ScreenFrameMovePending,
+)
 _SURVIVOR_VECTOR_FENCED = 'survivor_vector_fenced'
 
 

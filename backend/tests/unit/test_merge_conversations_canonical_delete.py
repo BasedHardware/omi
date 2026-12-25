@@ -106,6 +106,14 @@ def _source_has_memories_to_retract():
         yield
 
 
+@pytest.fixture(autouse=True)
+def _meeting_pictures_are_settled_elsewhere():
+    """test_merge_screen_frames.py covers them. Another file can have imported their modules with a real client."""
+    merge = 'utils.conversations.merge_conversations'
+    with patch(f'{merge}.settle_merged_screen_frames'), patch(f'{merge}.delete_screen_frames'):
+        yield
+
+
 def test_delete_conversation_related_data_always_retracts_through_universal_service():
     service = MagicMock()
 

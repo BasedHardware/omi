@@ -314,7 +314,8 @@ def test_failed_late_audio_copy_is_pending_without_transient_source_hint(system)
     copy.assert_called_once_with('u', [{'id': 'chunk-004'}], 'chunk-000', strict=True, skip_existing=True)
 
 
-def test_intake_accepts_chunk_when_destructive_gate_is_held_and_retraction_converges_later(system, caplog):
+@pytest.mark.parametrize('blocked_by', ['account gate', 'pictures that cannot move yet'])
+def test_intake_accepts_chunk_when_destructive_gate_is_held_and_retraction_converges_later(system, caplog, blocked_by):
     """Held account gate must not fail accepted sync intake; retraction defers then converges.
 
     POST /v2/sync-local-files answers 202 only after the chunk is admitted. Donor
@@ -322,11 +323,13 @@ def test_intake_accepts_chunk_when_destructive_gate_is_held_and_retraction_conve
     to raise DestructiveOperationInProgress and turn that admission into a 503.
     """
     from database.legal_holds import DestructiveOperationInProgress
+    from database.screen_frames import ScreenFrameMovePending
 
+    blocked = DestructiveOperationInProgress if blocked_by == 'account gate' else ScreenFrameMovePending
     store, ingest, retract, copy = system
     ingest(0)
     ingest(4)
-    retract.side_effect = DestructiveOperationInProgress('another destructive operation owns the account gate')
+    retract.side_effect = blocked('another destructive operation owns the account gate')
     with caplog.at_level('INFO'):
         row, _, _ = ingest(2)
         assert len(row['transcript_segments']) == 3

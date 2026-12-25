@@ -1,4 +1,4 @@
-"""A merge moves the donor's meeting pictures to the note that shows them, or deletes them. No file is orphaned."""
+"""A merge moves the donor's meeting pictures to the living conversation with its words. None is lost or orphaned."""
 
 import contextlib
 from copy import deepcopy
@@ -7,9 +7,9 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from google.api_core.exceptions import Forbidden, NotFound, PreconditionFailed
+from google.api_core.exceptions import Forbidden, NotFound, PreconditionFailed, ServiceUnavailable
 
-from database import _client, action_items, legal_holds
+from database import _client, action_items, conversation_tombstones, legal_holds
 from database import screen_frames as frames_db
 from tests.unit.fixtures.strict_firestore_transaction import (
     StrictFirestore,
@@ -40,7 +40,14 @@ class _Collection(StrictFirestoreCollection):
             snapshot.reference, snapshot.id = _Document(self._database, path), path[-1]
             yield snapshot
 
-    def where(self, field, operator, values):
+    def where(self, field=None, operator=None, values=None, filter=None):
+        if filter is not None:
+            assert (self._path, filter.field_path) == (('conversation_finalization_jobs',), 'conversation_ids')
+            query = MagicMock()
+            query.limit.return_value.stream = lambda **_: [
+                doc for doc in self.stream() if filter.value in doc.to_dict()['conversation_ids']
+            ]
+            return query
         assert (self._path, field, operator) == (('screen_frame_cleanup',), 'bucket', 'in')
         query = MagicMock()
         query.limit.return_value.stream = lambda: [doc for doc in self.stream() if doc.to_dict()[field] in values]
@@ -203,8 +210,35 @@ class _World:
             row['created_at'] -= timedelta(hours=1)
             row['retry_at'] -= timedelta(hours=1)
 
-    def delete_by_owner(self, cid):
-        self.store.rows['users', UID, 'deleted_conversations', cid] = {'conversation_id': cid}
+    def delete_by_owner(self, cid, **by_merge):
+        self.store.rows['users', UID, 'deleted_conversations', cid] = {'conversation_id': cid, **by_merge}
+
+    def record_deletion(self, _uid, cid, **by_merge):
+        self.delete_by_owner(cid, **by_merge)
+
+    def drop(self, cid):
+        for path in [p for p in self.store.rows if p[:4] == ('users', UID, 'conversations', cid)]:
+            del self.store.rows[path]
+
+    def merged_by_hand(self, cid, target):
+        self.store.rows['conversation_finalization_jobs', f'merge-{cid}'] = {
+            'kind': 'conversation_merge',
+            'uid': UID,
+            'conversation_ids': [cid],
+            'merge_target_id': target,
+            'phase': 'source_cleanup',
+        }
+
+    def undamaged(self, cid, names):
+        """These pictures, each once, with their files, and no file anywhere that nothing knows of."""
+        named = {path for c in ('donor', 'merged', 'target') for fid in self.frames(c) for path in self.paths(c, fid)}
+        assert sorted(row['caption'] for row in self.frames(cid).values()) == sorted(names)
+        assert {path for fid in self.frames(cid) for path in self.paths(cid, fid)} <= {path for _, path in self.files}
+        assert {path for _, path in self.files} <= named | set(self.recorded_paths())
+
+    @staticmethod
+    def paths(cid, fid):
+        return storage.screen_frame_object_paths(UID, cid, fid)
 
 
 def _pair(*fids):
@@ -229,11 +263,6 @@ def world(monkeypatch):
         legal_holds.assert_account_deletion_permitted(uid)
         yield
 
-    def drop(_uid, cid, **_):
-        prefix = ('users', UID, 'conversations', cid)
-        for path in [p for p in world.store.rows if p[:4] == prefix]:
-            del world.store.rows[path]
-
     monkeypatch.setattr(frames_merge, 'destructive_operation_gate', gate)
     # The rest of the merge cleanup is not under test.
     monkeypatch.setattr(merge, 'fence_record_audio_removal', lambda *_: world.retained)
@@ -249,8 +278,8 @@ def world(monkeypatch):
         (action_items, 'delete_action_items_for_conversation'),
     ):
         monkeypatch.setattr(module, name, MagicMock())
-    monkeypatch.setattr(merge.conversation_tombstones, 'record_deletion', lambda _uid, cid: world.delete_by_owner(cid))
-    monkeypatch.setattr(merge.conversations_db, 'delete_conversation', drop)
+    monkeypatch.setattr(merge.conversation_tombstones, 'record_deletion', world.record_deletion)
+    monkeypatch.setattr(merge.conversations_db, 'delete_conversation', lambda _uid, cid, **_: world.drop(cid))
     world.row('donor')
     world.row('merged')
     yield world
@@ -277,11 +306,18 @@ def test_a_shown_picture_moves_with_its_roles_and_leaves_nothing_behind(world):
     assert world.get('donor') is None and world.store.revisions == {'merged': 1}
 
 
-def test_a_note_that_shows_no_pictures_gets_none_and_they_are_deleted(world):
+@pytest.mark.parametrize('bridge', [False, True])
+def test_pictures_switched_off_are_moved_and_are_all_there_when_switched_on_again(world, bridge):
     world.switch_pictures_off()
-    world.frame('donor', 'a')
-    _merge()
-    assert world.files == {} and world.frames('merged') == {} and world.copies == []
+    world.frame('donor', 'a', 1)
+    world.frame('merged', 'b', 2)
+    if bridge:
+        _redirect(world)
+        merge.retract_sync_bridge_source(UID, 'donor')
+    else:
+        _merge()
+    world.undamaged('merged', ['a', 'b'])
+    assert world.files_of('donor') == []
 
 
 def test_the_cap_holds_and_what_it_drops_is_deleted(world):
@@ -360,22 +396,19 @@ def test_a_source_stays_while_the_note_names_a_copy_that_is_not_there(world):
     assert world.files_of('donor') == _pair('a') and world.get('donor')
 
 
-@pytest.mark.parametrize('shown', [True, False])
-def test_a_manual_merge_finishes_when_storage_refuses_to_delete_and_the_drain_retries(world, shown):
+def test_a_manual_merge_finishes_when_storage_refuses_to_delete_and_the_drain_retries(world):
     counted = _undeleted()
-    if not shown:
-        world.switch_pictures_off()
     for index in range(7):
         world.frame('merged', f'm{index}', index)
     world.frame('donor', 'a', 10)
     world.refused_buckets = {BUCKET}
     _merge()
     assert world.get('donor') is None and world.frames('donor') == {}
-    left = {('donor', 'a'), ('merged', 'm0')} if shown else {('donor', 'a')}
+    left = {('donor', 'a'), ('merged', 'm0')}
     assert {(row['conversation_id'], row['frame_id']) for row in world.records().values()} == left
-    assert _undeleted() - counted == len(left)
+    assert _undeleted() - counted == 2
     # Still refused: counted again, and not tried again at once, so it does not hold up the others.
-    assert frame_store.drain_screen_frame_cleanups() == 0 and _undeleted() - counted == 2 * len(left)
+    assert frame_store.drain_screen_frame_cleanups() == 0 and _undeleted() - counted == 3
     world.refused_buckets = set()
     assert frame_store.drain_screen_frame_cleanups() == 0
     world.an_hour_later()
@@ -504,13 +537,24 @@ def test_a_host_that_cannot_move_pictures_still_finishes_the_bridge(world, monke
     counted.assert_called_once()
 
 
-def test_pictures_the_note_does_not_show_need_no_bucket_on_this_host(world, monkeypatch):
+@pytest.mark.parametrize('blocked_by', ['account gate', 'storage outage'])
+def test_a_short_block_leaves_the_bridge_owing_only_its_pictures(world, monkeypatch, blocked_by):
     _redirect(world)
-    world.switch_pictures_off()
     world.frame('donor', 'a')
-    monkeypatch.delenv('BUCKET_SCREEN_FRAMES')
+    with monkeypatch.context() as blocked:
+        if blocked_by == 'account gate':
+            busy = MagicMock(side_effect=legal_holds.DestructiveOperationInProgress('busy'))
+            blocked.setattr(storage, 'owner_storage_write_gate', busy)
+        else:
+            world.fail_copy_at, world.copy_error = 1, ServiceUnavailable('try again')
+        # Both bridges leave a donor owed for this error instead of marking it clean.
+        with pytest.raises(frames_db.ScreenFrameMovePending):
+            merge.retract_sync_bridge_source(UID, 'donor')
+    merge.delete_vector.assert_called_once()
+    assert world.files_of('donor') == _pair('a')
     merge.retract_sync_bridge_source(UID, 'donor')
-    assert world.files == {} and world.frames('donor') == {}
+    world.undamaged('merged', ['a'])
+    assert world.files_of('donor') == []
 
 
 @pytest.mark.parametrize('first_fails', [False, True])
@@ -582,6 +626,8 @@ def test_an_earlier_donor_of_a_merged_conversation_gives_its_pictures_too(world)
     _merge()
     assert world.names('merged') == {'a'} and world.files_are_those_named('merged')
     assert world.files_of('earlier') == [] and world.get('earlier') is None
+    # The merge's own deletion record says so: the owner deleted nothing.
+    assert conversation_tombstones.deletion_record(UID, 'earlier')['merged_into'] == 'merged'
 
 
 def test_a_sync_bridge_under_a_hold_finishes_and_leaves_the_pictures_with_the_redirect(world):
@@ -631,3 +677,162 @@ def test_a_rollback_finishes_when_storage_refuses_to_delete_a_picture(world):
     assert world.recorded_paths() == storage.screen_frame_object_paths(UID, 'merged', 'late')
     world.refused_buckets = set()
     assert frame_store.drain_screen_frame_cleanups() == 1 and world.files == {}
+
+
+def _absorbed(world):
+    world.get('merged').update(deleted=True, sync_merged_into='target')
+
+
+def _merged_by_hand(world):
+    # Its row is still there and not marked deleted; only the receipt says that its words are gone.
+    world.get('merged').update(transcript_corrections_moved_to='target')
+
+
+def _merged_by_hand_and_gone(world):
+    world.merged_by_hand('merged', 'target')
+    world.drop('merged')
+
+
+def _absorbed_and_then_merged_by_hand(world):
+    world.delete_by_owner('merged', merged_into='target')
+    world.drop('merged')
+
+
+MERGED_AWAY = [_absorbed, _merged_by_hand, _merged_by_hand_and_gone, _absorbed_and_then_merged_by_hand]
+
+
+@pytest.mark.parametrize('merged_away', MERGED_AWAY)
+def test_pictures_follow_a_conversation_that_is_itself_merged_away_during_the_copy(world, merged_away):
+    world.row('target')
+    world.frame('donor', 'a', 1)
+    world.frame('donor', 'b', 2)
+    world.meanwhile = lambda: merged_away(world)
+    _merge()
+    world.undamaged('target', ['a', 'b'])
+    assert world.get('donor') is None and world.files_of('donor') == [] and world.files_of('merged') == []
+
+
+def test_a_source_stays_when_nothing_says_where_its_words_went(world):
+    world.frame('donor', 'a')
+    world.meanwhile = lambda: world.drop('merged')
+    with pytest.raises(RuntimeError, match='no living conversation'):
+        _merge()
+    assert world.get('donor') and world.names('donor') == {'a'} and world.files_of('donor') == _pair('a')
+
+
+def test_the_owners_deletion_of_the_later_conversation_deletes_the_pictures_too(world):
+    world.frame('donor', 'a')
+    world.merged_by_hand('merged', 'target')
+    world.drop('merged')
+    world.delete_by_owner('target')
+    _merge()
+    assert world.files == {} and world.get('donor') is None
+
+
+@pytest.mark.parametrize('how', ['upload', 'bridge'])
+def test_a_picture_that_reaches_the_source_during_the_merge_is_moved_too(world, how):
+    world.frame('donor', 'a', 1)
+    world.row('other', deleted=True, sync_merged_into='donor')
+
+    def arrives():
+        if how == 'upload':
+            world.frame('donor', 'late', 2)
+        else:
+            world.frame('other', 'late', 2)
+            merge.retract_sync_bridge_source(UID, 'other')
+            assert world.names('donor') == {'a', 'late'}
+
+    world.meanwhile = arrives
+    _merge()
+    world.undamaged('merged', ['a', 'late'])
+    assert world.files_of('donor') == [] and world.files_of('other') == []
+
+
+def test_a_source_whose_words_have_moved_takes_no_more_pictures(world):
+    world.get('donor')['transcript_corrections_moved_to'] = 'merged'
+    assert not frames_db.store_conversation_screen_frames(UID, 'donor', [{'id': 'late'}])
+    assert world.frames('donor') == {}
+    world.row('other', deleted=True, sync_merged_into='donor')
+    world.frame('other', 'a')
+    merge.retract_sync_bridge_source(UID, 'other')
+    world.undamaged('merged', ['a'])
+
+
+def test_a_hold_placed_during_the_copy_changes_no_conversation(world):
+    for index in range(7):
+        world.frame('merged', f'm{index}', index)
+    world.frame('donor', 'a', 10)
+    world.meanwhile = world.hold
+    with pytest.raises(legal_holds.LegalHoldActive):
+        _merge()
+    assert world.names('merged') == {f'm{index}' for index in range(7)} and world.names('donor') == {'a'}
+
+
+def test_a_picture_another_worker_has_committed_is_not_added_a_second_time(world, monkeypatch):
+    world.frame('donor', 'a')
+
+    def other_worker_stops_after_its_commit():
+        with monkeypatch.context() as stopping:
+            stopping.setattr(frame_store, 'delete_conversation_screen_frames', MagicMock(side_effect=RuntimeError))
+            with pytest.raises(RuntimeError):
+                _merge()
+
+    world.meanwhile = other_worker_stops_after_its_commit
+    _merge()
+    world.undamaged('merged', ['a'])
+    assert world.files_are_those_named('merged')
+
+
+class _Stopped(BaseException):
+    pass
+
+
+@pytest.mark.parametrize('bridge', [False, True])
+def test_one_retry_finishes_a_merge_that_stopped_at_any_step(monkeypatch, request, bridge):
+    steps = [
+        (frames_db, 'record_screen_frame_cleanup'),
+        (frames_db, 'move_conversation_screen_frames'),
+        (frames_db, 'get_screen_frame_cleanup'),
+        (frames_db, 'delete_screen_frame_cleanup'),
+        (frames_db, 'delete_conversation_screen_frame_doc'),
+        (storage, 'delete_screen_frame_blobs'),
+        (frames_merge, '_assert_moved_files_exist'),
+    ]
+    at, stop_at = 0, None
+
+    def stopping(real):
+        def call(*args, **kwargs):
+            nonlocal at
+            result = None
+            for after in (False, True):
+                at += 1
+                if at == stop_at:
+                    raise _Stopped
+                result = result if after else real(*args, **kwargs)
+            return result
+
+        return call
+
+    world = request.getfixturevalue('world')
+    for module, name in steps:
+        monkeypatch.setattr(module, name, stopping(getattr(module, name)))
+    fresh = deepcopy(world.store.rows)
+    settle = lambda: frames_merge.settle_merged_screen_frames(UID, 'donor', 'merged', donor_kept=bridge)
+    for step in range(1, 200):
+        world.store.rows.clear()
+        world.store.rows.update(deepcopy(fresh))
+        world.files.clear()
+        for index in range(6):
+            world.frame('merged', f'm{index}', index)
+        for index in range(3):
+            world.frame('donor', f'd{index}', 10 + index)
+        at, stop_at = 0, step
+        try:
+            settle()
+            break
+        except _Stopped:
+            stop_at = None
+        settle()
+        world.undamaged('merged', ['m2', 'm3', 'm4', 'm5', 'd0', 'd1', 'd2'])
+        assert world.frames('donor') == {}, step
+    assert 20 < step < 199

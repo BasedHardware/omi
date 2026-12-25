@@ -22,6 +22,7 @@ from database import smart_merge as smart_merge_db
 from database import sync_bridges, action_item_refresh as refresh_db
 from database.firestore_index_registry import CONVERSATIONS_SMART_MERGE_PRECEDING_QUERY, INDEX_ONLY_REQUIREMENTS
 from database.legal_holds import DestructiveOperationInProgress
+from database.screen_frames import ScreenFrameMovePending
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreDocument
 from tests.unit.test_sync_size_rollover import _RejectingStore
 from utils.conversations.size_limit import projected_document_bytes
@@ -567,11 +568,12 @@ def test_failed_survivor_vector_write_keeps_refresh_retryable(world, error_type)
     assert world.raw('p')['smart_merge']['refreshed_revision'] == 1
 
 
-def test_deferred_retraction_keeps_the_donor_retryable(world):
+@pytest.mark.parametrize('blocked', [DestructiveOperationInProgress, ScreenFrameMovePending])
+def test_deferred_retraction_keeps_the_donor_retryable(world, blocked):
     world.add('p', 0, 10)
     world.add('n', 15, 10)
-    world.retract_error = DestructiveOperationInProgress(UID)
-    with pytest.raises(smart_merge.SmartMergeIncomplete):
+    world.retract_error = blocked(UID)
+    with pytest.raises(smart_merge.SmartMergeIncomplete, match='donor_cleanup_deferred'):
         world.finish('n')
     assert 'sync_bridge_cleaned_revision' not in world.raw('n')
     world.retract_error = None
