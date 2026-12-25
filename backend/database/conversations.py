@@ -2248,13 +2248,9 @@ def persist_processing_result_with_lifecycle(
                 marker_exists=marker.exists, raw_status=(marker.to_dict() or {}).get('wipe_status')
             ):
                 return declined('deleted')
-        # A delete writes its marker first and can fail before it flags the row.
-        if (
-            user_ref.collection('deleted_conversations')
-            .document(conversation_data['id'])
-            .get(transaction=transaction)
-            .exists
-        ):
+        # A delete writes this marker first and can stop before it flags the row.
+        tombstone = user_ref.collection('deleted_conversations').document(conversation_data['id'])
+        if tombstone.get(transaction=transaction).exists:
             return declined('deleted')
         if handback is not None:
             try:
