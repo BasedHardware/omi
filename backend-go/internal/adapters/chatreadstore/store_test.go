@@ -2,6 +2,7 @@ package chatreadstore
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -136,6 +137,12 @@ func TestShareGrant(t *testing.T) {
 	}
 	if _, _, _, found, err := r.Shared(t.Context(), token, func(string) Live { return owner("bob") }); err != nil || found {
 		t.Fatal("owner mismatch")
+	}
+	r.Get = func(context.Context, string) (string, bool, error) {
+		return "", false, errors.New("redis did not answer")
+	}
+	if _, _, _, found, err := r.Shared(t.Context(), token, func(uid string) Live { return owner(uid) }); err == nil || found {
+		t.Fatal("an outage was reported as an expired link")
 	}
 }
 

@@ -1548,6 +1548,7 @@ def download_audio_chunks_and_merge(
     listed_chunks: Optional[List[Dict[str, Any]]] = None,
     chunk_loader: Optional[Callable[[str], bytes | None]] = None,
     strict_sources: bool = False,
+    raise_on_read_error: bool = False,
     raw_memo: ReadMemo | None = None,
 ) -> bytes:
     """Merge selected timestamps with main's format priority and gap semantics.
@@ -1708,6 +1709,7 @@ def download_audio_chunks_and_merge(
     # Sliding window: at most _CHUNK_WINDOW_SIZE in-flight per call
     pending: Dict[Any, Tuple[Any, str, Any]] = {}
     failed_download = False
+    read_error: Exception | None = None  # storage did not answer, as opposed to a chunk that is not there
     job_iter = iter(jobs)
     for job in job_iter:
         finfo = _submit_job(job)
@@ -1744,6 +1746,7 @@ def download_audio_chunks_and_merge(
                 if kind == 'framed':
                     log_failure('other')
                 else:
+                    read_error = e
                     logger.warning(f"Chunk download failed ({kind}={key}): {e}")
 
         for job in job_iter:
@@ -1754,6 +1757,8 @@ def download_audio_chunks_and_merge(
 
     if strict_sources and failed_download:
         raise RuntimeError('stamped playback source could not be read')
+    if raise_on_read_error and read_error is not None:
+        raise read_error
 
     # Merge chunks
     merged_data = bytearray()
@@ -1887,8 +1892,14 @@ def get_or_create_merged_audio(
 
     merge_start = time.monotonic()
     try:
+        # The result is cached for days, so words storage failed to return must not be saved as silence.
         pcm_data = download_audio_chunks_and_merge(
-            uid, conversation_id, timestamps, fill_gaps=fill_gaps, sample_rate=sample_rate
+            uid,
+            conversation_id,
+            timestamps,
+            fill_gaps=fill_gaps,
+            sample_rate=sample_rate,
+            raise_on_read_error=True,
         )
     finally:
         merge_duration = time.monotonic() - merge_start

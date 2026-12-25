@@ -178,11 +178,8 @@ Make the description specific to THIS person based on what you see in their conv
         return result
 
     except Exception as e:
-        logger.error(f"[Wrapped]     - ERROR in decision style analysis: {e}")
-        import traceback
-
-        traceback.print_exc()
-        return {"name": "Reflective Executor", "description": "You think deeply, then move decisively."}
+        logger.error(f"[Wrapped]     - ERROR in decision style analysis: {type(e).__name__}")
+        raise
 
 
 def _find_top_phrases_with_llm(conversations: List[Conversation]) -> List[Dict[str, Any]]:
@@ -236,17 +233,8 @@ Be specific with actual phrases from their conversations. Avoid generic filler w
         return phrases[:5]
 
     except Exception as e:
-        logger.error(f"[Wrapped]     - ERROR in top phrases analysis: {e}")
-        import traceback
-
-        traceback.print_exc()
-        return [
-            {"phrase": "Let's do this", "context": "When starting something new"},
-            {"phrase": "Makes sense", "context": "When agreeing with ideas"},
-            {"phrase": "I think", "context": "When sharing opinions"},
-            {"phrase": "We should", "context": "When suggesting actions"},
-            {"phrase": "Sounds good", "context": "When approving plans"},
-        ]
+        logger.error(f"[Wrapped]     - ERROR in top phrases analysis: {type(e).__name__}")
+        raise
 
 
 def _build_conversations_context(conversations: List[Conversation], max_chars: int = 800000) -> str:
@@ -337,30 +325,8 @@ Be specific and reference actual events from the conversations. Make titles catc
         return result
 
     except Exception as e:
-        logger.error(f"[Wrapped]     - ERROR in memorable days analysis: {e}")
-        import traceback
-
-        traceback.print_exc()
-        return {
-            "most_fun_day": {
-                "date": "Unknown",
-                "title": "A Great Day",
-                "description": "You had some memorable moments this year!",
-                "emoji": "🎉",
-            },
-            "most_productive_day": {
-                "date": "Unknown",
-                "title": "Getting Things Done",
-                "description": "You crushed it on productivity!",
-                "emoji": "💪",
-            },
-            "most_stressful_day": {
-                "date": "Unknown",
-                "title": "A Challenging Day",
-                "description": "You pushed through some tough moments.",
-                "emoji": "😤",
-            },
-        }
+        logger.error(f"[Wrapped]     - ERROR in memorable days analysis: {type(e).__name__}")
+        raise
 
 
 def _find_funniest_event_with_llm(conversations: List[Conversation]) -> Dict[str, Any]:
@@ -411,16 +377,8 @@ Pick something genuinely funny and retell it in an entertaining way. Make the us
         return result
 
     except Exception as e:
-        logger.error(f"[Wrapped]     - ERROR in funniest event analysis: {e}")
-        import traceback
-
-        traceback.print_exc()
-        return {
-            "date": "Unknown",
-            "title": "A Hilarious Moment",
-            "story": "You had some funny moments this year that made you laugh!",
-            "emoji": "😂",
-        }
+        logger.error(f"[Wrapped]     - ERROR in funniest event analysis: {type(e).__name__}")
+        raise
 
 
 def _find_most_embarrassing_event_with_llm(conversations: List[Conversation]) -> Dict[str, Any]:
@@ -471,16 +429,8 @@ Frame it in a lighthearted, relatable way - we've all been there! Make it funny 
         return result
 
     except Exception as e:
-        logger.error(f"[Wrapped]     - ERROR in embarrassing event analysis: {e}")
-        import traceback
-
-        traceback.print_exc()
-        return {
-            "date": "Unknown",
-            "title": "That Awkward Moment",
-            "story": "We've all had those moments - you handled it like a champ!",
-            "emoji": "😅",
-        }
+        logger.error(f"[Wrapped]     - ERROR in embarrassing event analysis: {type(e).__name__}")
+        raise
 
 
 def _find_top_buddies_with_llm(conversations: List[Conversation]) -> List[Dict[str, Any]]:
@@ -540,27 +490,8 @@ IMPORTANT:
         return result
 
     except Exception as e:
-        logger.error(f"[Wrapped]     - ERROR in top buddies analysis: {e}")
-        import traceback
-
-        traceback.print_exc()
-        return [
-            {
-                "name": "Your #1",
-                "relationship": "Close Friend",
-                "context": "Always there when you needed them!",
-                "emoji": "👋",
-            },
-            {
-                "name": "Your Confidant",
-                "relationship": "Best Friend",
-                "context": "Shared your best moments together.",
-                "emoji": "🤝",
-            },
-            {"name": "Work Buddy", "relationship": "Colleague", "context": "Made work days more fun.", "emoji": "💼"},
-            {"name": "Family", "relationship": "Family", "context": "Your support system all year.", "emoji": "❤️"},
-            {"name": "The Fun One", "relationship": "Friend", "context": "Always up for an adventure.", "emoji": "🎉"},
-        ]
+        logger.error(f"[Wrapped]     - ERROR in top buddies analysis: {type(e).__name__}")
+        raise
 
 
 def _find_obsessions_with_llm(conversations: List[Conversation]) -> Dict[str, Any]:
@@ -614,17 +545,8 @@ Be specific with actual names. If something isn't clearly mentioned, make your b
         return result
 
     except Exception as e:
-        logger.error(f"[Wrapped]     - ERROR in obsessions analysis: {e}")
-        import traceback
-
-        traceback.print_exc()
-        return {
-            "show": "Not mentioned",
-            "movie": "Not mentioned",
-            "book": "Not mentioned",
-            "celebrity": "Not mentioned",
-            "food": "Not mentioned",
-        }
+        logger.error(f"[Wrapped]     - ERROR in obsessions analysis: {type(e).__name__}")
+        raise
 
 
 def _find_movie_recommendations_with_llm(conversations: List[Conversation]) -> List[str]:
@@ -671,17 +593,8 @@ Include a mix of movies they mentioned AND movies that match their vibe/interest
         return movies[:5]
 
     except Exception as e:
-        logger.error(f"[Wrapped]     - ERROR in movie recommendations: {e}")
-        import traceback
-
-        traceback.print_exc()
-        return [
-            "The Social Network",
-            "Inception",
-            "Interstellar",
-            "The Pursuit of Happyness",
-            "The Shawshank Redemption",
-        ]
+        logger.error(f"[Wrapped]     - ERROR in movie recommendations: {type(e).__name__}")
+        raise
 
 
 def _find_struggles_and_wins_with_llm(conversations: List[Conversation]) -> Dict[str, Any]:
@@ -736,14 +649,8 @@ Be specific and empathetic. These should feel personal and meaningful."""
         return result
 
     except Exception as e:
-        logger.error(f"[Wrapped]     - ERROR in struggles and wins analysis: {e}")
-        import traceback
-
-        traceback.print_exc()
-        return {
-            "struggle": {"title": "Balancing Everything", "description": "Finding time for everything that matters"},
-            "personal_win": {"title": "Growth Mindset", "description": "You became more self-aware and intentional"},
-        }
+        logger.error(f"[Wrapped]     - ERROR in struggles and wins analysis: {type(e).__name__}")
+        raise
 
 
 @generated_compute_scoped

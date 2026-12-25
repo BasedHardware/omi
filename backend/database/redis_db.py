@@ -1128,13 +1128,11 @@ def set_migration_status(
 # ******************************************************
 
 
-@try_catch_decorator
 def set_auth_session(session_id: str, session_data: Dict[str, Any], ttl: int = 600) -> None:
     """Store auth session data with expiration (default 10 minutes)"""
     r.set(f'auth_session:{session_id}', json.dumps(session_data), ex=ttl)
 
 
-@try_catch_decorator
 def consume_auth_session(session_id: str) -> Optional[Dict[str, Any]]:
     """Take an auth session once, even across concurrent callbacks."""
     data = r.getdel(f'auth_session:{session_id}')
@@ -1144,13 +1142,11 @@ def consume_auth_session(session_id: str) -> Optional[Dict[str, Any]]:
     return cast(Dict[str, Any], loaded) if isinstance(loaded, dict) else None
 
 
-@try_catch_decorator
 def set_auth_code(auth_code: str, firebase_token: str, ttl: int = 300) -> None:
     """Store auth code with Firebase token (default 5 minutes)"""
     r.set(f'auth_code:{auth_code}', firebase_token, ex=ttl)
 
 
-@try_catch_decorator
 def consume_auth_code(auth_code: str) -> Optional[str]:
     """Consume a single-use auth code, returning its data exactly once.
 
@@ -1611,7 +1607,6 @@ def store_task_share(token: str, uid: str, display_name: str, task_ids: List[str
     return r.set(f'task_share:{token}', data, ex=TASK_SHARE_TTL)
 
 
-@try_catch_decorator
 def get_task_share(token: str) -> Optional[Dict[str, Any]]:
     """Get task share data by token. Returns None if expired or not found."""
     data = r.get(f'task_share:{token}')
@@ -1646,7 +1641,6 @@ def store_chat_share(token: str, uid: str, display_name: str, message_ids: List[
     return r.set(f'chat_share:{token}', data, ex=CHAT_SHARE_TTL)
 
 
-@try_catch_decorator
 def get_chat_share(token: str) -> Optional[Dict[str, Any]]:
     """Get chat share data by token. Returns None if expired or not found."""
     data = r.get(f'chat_share:{token}')

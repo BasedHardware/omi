@@ -529,10 +529,12 @@ def keyword_search_memory_ids(
     start_date: Optional[int] = None,
     end_date: Optional[int] = None,
     db_client: Any = None,
+    raise_on_error: bool = False,
 ) -> List[str]:
     """Typesense keyword search returning memory ids for hybrid retrieval.
 
-    Fail-open: any search error returns [] so callers can fall back to vector-only results.
+    Fail-open by default: any search error returns [] so callers can fall back to vector-only results.
+    A caller with no other source passes raise_on_error, so an outage is not "you have no such memory".
     """
     if not user_allows_atom_keyword_index(uid, db_client=db_client):
         return []
@@ -557,6 +559,8 @@ def keyword_search_memory_ids(
                 logger.warning("ranked memory keyword search failed uid=%s error_type=%s", uid, type(exc).__name__)
                 if is_typesense_transient_error(exc):
                     # The index is down, so a second search would only double the wait.
+                    if raise_on_error:
+                        raise
                     return []
                 record_fallback(
                     component="other", from_mode="none", to_mode="none", reason="other", outcome="degraded", log=logger
@@ -581,7 +585,9 @@ def keyword_search_memory_ids(
                 memory_ids.append(str(memory_id))
         return memory_ids
     except Exception as exc:
-        logger.warning("keyword_search_memory_ids failed uid=%s, falling back to vector-only: %s", uid, exc)
+        logger.warning("keyword_search_memory_ids failed uid=%s error_type=%s", uid, type(exc).__name__)
+        if raise_on_error:
+            raise
         return []
 
 

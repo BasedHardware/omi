@@ -709,8 +709,15 @@ def _merge_playback_sources(
     raw_memo: ReadMemo | None = None,
 ) -> bytes:
     if selected is None:
+        # The build is stored for good, so a failed read must fail the task, which retries, not become silence.
         return download_audio_chunks_and_merge(
-            uid, conversation_id, timestamps, fill_gaps=True, sample_rate=AUDIO_SAMPLE_RATE, raw_memo=raw_memo
+            uid,
+            conversation_id,
+            timestamps,
+            fill_gaps=True,
+            sample_rate=AUDIO_SAMPLE_RATE,
+            raise_on_read_error=True,
+            raw_memo=raw_memo,
         )
     return download_audio_chunks_and_merge(
         uid,

@@ -41,23 +41,18 @@ func (s *Store) PutShare(ctx context.Context, call apix.Call, displayName string
 	return token, nil
 }
 
-// GetShare reads a share by token. found is false when the link expired, never existed, or
-// Redis could not answer: the caller reports all three as "expired or not found", as the
-// Python route does.
-func (s *Store) GetShare(ctx context.Context, _ apix.Call, token string) (share Share, found bool) {
-	return s.loadShare(ctx, token)
-}
-
-func (s *Store) loadShare(ctx context.Context, token string) (Share, bool) {
+// GetShare reads a share by token. found is false when the link expired or never existed; a
+// Redis failure is an error, so a working link is never called expired.
+func (s *Store) GetShare(ctx context.Context, _ apix.Call, token string) (share Share, found bool, err error) {
 	raw, ok, err := s.redis.Get(ctx, shareKey(token))
-	if err != nil || !ok {
-		return Share{}, false
+	if err != nil {
+		return Share{}, false, errors.Join(ErrGrantReadUnavailable, err)
 	}
 	var stored storedShare
-	if json.Unmarshal([]byte(raw), &stored) != nil || stored.UID == "" {
-		return Share{}, false
+	if !ok || json.Unmarshal([]byte(raw), &stored) != nil || stored.UID == "" {
+		return Share{}, false, nil
 	}
-	return Share(stored), true
+	return Share(stored), true, nil
 }
 
 // AcceptShare records that the caller accepted the share. first is true only for the
@@ -89,11 +84,11 @@ func (s *Store) UndoAcceptShare(ctx context.Context, call apix.Call, token strin
 
 // ReadGranted rechecks the token so the metadata used for attribution and
 // the rows read under the owner's deletion fence refer to the same grant.
-func (s *Store) ReadGranted(ctx context.Context, _ apix.Call, token string, share Share) ([]rules.Fields, error) {
+func (s *Store) ReadGranted(ctx context.Context, call apix.Call, token string, share Share) ([]rules.Fields, error) {
 	rows, err := s.docs.ReadGrantedActionItems(ctx, token, func(ctx context.Context, token string) (docstore.ActionItemGrant, error) {
-		stored, ok := s.loadShare(ctx, token)
-		if !ok || stored.UID != share.UID || stored.DisplayName != share.DisplayName || !slices.Equal(stored.TaskIDs, share.TaskIDs) {
-			return docstore.ActionItemGrant{}, ErrGrantReadUnavailable
+		stored, ok, err := s.GetShare(ctx, call, token)
+		if err != nil || !ok || stored.UID != share.UID || stored.DisplayName != share.DisplayName || !slices.Equal(stored.TaskIDs, share.TaskIDs) {
+			return docstore.ActionItemGrant{}, errors.Join(ErrGrantReadUnavailable, err)
 		}
 		return docstore.ActionItemGrant{Owner: stored.UID, TaskIDs: stored.TaskIDs}, nil
 	}, func(row map[string]any) bool { return rules.Admit(true, row) != rules.AccessMissing })

@@ -327,10 +327,16 @@ def search_conversations_text(
             conversation_ids = [exact_conversation_id]
         else:
             # Share the query embedding between summary and transcript vector namespaces.
-            keyword_ids = keyword_search_conversation_ids(
-                uid=uid, query=query, limit=limit, start_date=starts_at, end_date=ends_at
-            )
             index_available = getattr(vector_db, 'index', None) is not None and pinecone_enabled()
+            # With no vector index the keyword index is the only source, so its outage is not "none found".
+            keyword_ids = keyword_search_conversation_ids(
+                uid=uid,
+                query=query,
+                limit=limit,
+                start_date=starts_at,
+                end_date=ends_at,
+                raise_on_error=not index_available,
+            )
             keyword_only = not index_available and lexical_recall_enabled()
             query_vector = vector_db.embeddings.embed_query(query) if index_available else None
             vector_ids = vector_db.query_vectors(

@@ -67,6 +67,14 @@ class MediaPreparationError(ValueError):
         self.reason, self.reply = reason, reply
 
 
+class SpeechUnavailableError(MediaPreparationError):
+    """Transcription failed. Unlike a silent clip, nobody knows what was said."""
+
+
+# Stored and shown in the transcript's place, so a failed call never reads as a silent clip.
+SPEECH_UNAVAILABLE = '[Unavailable: the audio could not be transcribed, so what was said is unknown.]'
+
+
 def is_audio_video(attachment: InboundAttachment) -> bool:
     return (
         attachment.voice
@@ -262,7 +270,7 @@ class ChatMediaStore:
             language = resolve_voice_message_language(uid, None)
             text, _ = transcribe_pcm_bytes(pcm, uid, language=language)
         except Exception as error:
-            raise MediaPreparationError('media_transcription', VOICE_REPLY) from error
+            raise SpeechUnavailableError('media_transcription', VOICE_REPLY) from error
         if not text:
             raise MediaPreparationError('media_transcription', VOICE_REPLY)
         return text
@@ -314,12 +322,14 @@ async def prepare_video(media, attachment, data: bytes, uid: str):
         try:
             async with get_stt_semaphore():
                 return await run_blocking(sync_executor, media.transcribe, data, uid)
+        except SpeechUnavailableError:
+            return SPEECH_UNAVAILABLE
         except MediaPreparationError:
             return ''
 
     digest, transcript = await asyncio.gather(frames(), speech())
     if digest is None:
-        if not transcript:
+        if transcript in ('', SPEECH_UNAVAILABLE):
             raise MediaPreparationError('media_transcription', VOICE_REPLY)
         return None, transcript
     artifact = await run_blocking(storage_executor, media.ingest_video, uid, attachment, digest, transcript)

@@ -374,8 +374,8 @@ func TestSharePreviewAndRecipientAcceptance(t *testing.T) {
 	if len(token) != 32 || shared["url"] != "https://h.omi.me/tasks/"+token {
 		t.Fatalf("share = %v", shared)
 	}
-	stored, found := a.store.GetShare(t.Context(), a.call, token)
-	if !found || stored.UID != a.uid || stored.DisplayName != "Sam" || !slices.Equal(stored.TaskIDs, []string{"t1"}) {
+	stored, found, err := a.store.GetShare(t.Context(), a.call, token)
+	if err != nil || !found || stored.UID != a.uid || stored.DisplayName != "Sam" || !slices.Equal(stored.TaskIDs, []string{"t1"}) {
 		t.Errorf("stored share = %+v found %v", stored, found)
 	}
 	accept := request{body: `{"token":"` + token + `"}`}

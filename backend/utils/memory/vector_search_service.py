@@ -66,7 +66,8 @@ def _lexical_memory_candidate_query(*, db_client: Any, required_projection_commi
     def query(uid: str, query_text: str, *, mode: SearchMode, limit: int) -> SimpleNamespace:
         del mode
         hits: List[SearchVectorHit] = []
-        for rank, memory_id in enumerate(keyword_search_memory_ids(uid, query_text, limit=limit, db_client=db_client)):
+        memory_ids = keyword_search_memory_ids(uid, query_text, limit=limit, db_client=db_client, raise_on_error=True)
+        for rank, memory_id in enumerate(memory_ids):
             raw_payload: object = db_client.document(f'users/{uid}/memory_items/{memory_id}').get().to_dict()
             if not isinstance(raw_payload, dict) or not raw_payload:
                 continue

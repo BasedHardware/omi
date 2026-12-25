@@ -2832,54 +2832,51 @@ def set_action_item_status(
         uid, conversation_id, [action_item.model_dump() for action_item in action_items]
     )
 
-    # Mirror status updates to the standalone action_items collection
-    try:
-        from utils.notifications import sync_action_item_reminder
+    # Mirror status updates to the standalone action_items collection. A failure is an error: that copy
+    # is the task list and its reminders, and sending the same request again repeats both writes safely.
+    from utils.notifications import sync_action_item_reminder
 
-        existing_items = action_items_db.get_action_items_by_conversation(uid, conversation_id)
-        # Map descriptions to items for quick lookup
-        description_to_items = {}
-        for ai in existing_items:
-            desc = ai.get('description')
-            if not desc:
+    existing_items = action_items_db.get_action_items_by_conversation(uid, conversation_id)
+    # Map descriptions to items for quick lookup
+    description_to_items = {}
+    for ai in existing_items:
+        desc = ai.get('description')
+        if not desc:
+            continue
+        description_to_items.setdefault(desc, []).append(ai)
+
+    for i, action_item_idx in enumerate(data.items_idx):
+        if not (0 <= action_item_idx < len(action_items)):
+            continue
+        action_item = action_items[action_item_idx]
+        new_completed_status = data.values[i]
+
+        # A row with a durable target_task_id links exactly one standalone
+        # task; mirroring by description would flip every sibling that
+        # shares the wording. Rows without the link keep the legacy
+        # description-wide mirror for released clients.
+        linked_task_ids = [action_item.target_task_id] if action_item.target_task_id else None
+        if linked_task_ids is None:
+            linked_task_ids = [ai['id'] for ai in description_to_items.get(action_item.description, [])]
+        id_to_item = {ai['id']: ai for ai in existing_items}
+        for ai_id in linked_task_ids:
+            ai = id_to_item.get(ai_id) or action_items_db.get_action_item(uid, ai_id)
+            if ai is None:
                 continue
-            description_to_items.setdefault(desc, []).append(ai)
-
-        for i, action_item_idx in enumerate(data.items_idx):
-            if not (0 <= action_item_idx < len(action_items)):
+            if not action_items_db.mark_action_item_completed(uid, ai_id, bool(new_completed_status)):
                 continue
-            action_item = action_items[action_item_idx]
-            new_completed_status = data.values[i]
-
-            # A row with a durable target_task_id links exactly one standalone
-            # task; mirroring by description would flip every sibling that
-            # shares the wording. Rows without the link keep the legacy
-            # description-wide mirror for released clients.
-            linked_task_ids = [action_item.target_task_id] if action_item.target_task_id else None
-            if linked_task_ids is None:
-                linked_task_ids = [ai['id'] for ai in description_to_items.get(action_item.description, [])]
-            id_to_item = {ai['id']: ai for ai in existing_items}
-            for ai_id in linked_task_ids:
-                ai = id_to_item.get(ai_id) or action_items_db.get_action_item(uid, ai_id)
-                if ai is None:
-                    continue
-                if not action_items_db.mark_action_item_completed(uid, ai_id, bool(new_completed_status)):
-                    continue
-                updated_item = action_items_db.get_action_item(uid, ai_id)
-                if not updated_item:
-                    continue
-                sync_action_item_reminder(
-                    user_id=uid,
-                    action_item_id=ai_id,
-                    description=updated_item.get('description', ''),
-                    completed=bool(updated_item.get('completed')),
-                    due_at=updated_item.get('due_at'),
-                    status=updated_item.get('status'),
-                    deleted=bool(updated_item.get('deleted')),
-                )
-    except Exception as e:
-        # Don't break conversation route if mirrored update fails
-        logger.error(f'Failed to mirror action item status update: {e}')
+            updated_item = action_items_db.get_action_item(uid, ai_id)
+            if not updated_item:
+                continue
+            sync_action_item_reminder(
+                user_id=uid,
+                action_item_id=ai_id,
+                description=updated_item.get('description', ''),
+                completed=bool(updated_item.get('completed')),
+                due_at=updated_item.get('due_at'),
+                status=updated_item.get('status'),
+                deleted=bool(updated_item.get('deleted')),
+            )
     return {"status": "Ok"}
 
 
@@ -2905,18 +2902,15 @@ def update_action_item_description(
     if not found_item:
         raise HTTPException(status_code=404, detail=f"Action item with description '{data.old_description}' not found")
 
+    # The standalone tasks go first: once the conversation holds the new text, a repeat of a
+    # half-done request could no longer find old_description.
+    for ai in action_items_db.get_action_items_by_conversation(uid, conversation_id):
+        if ai.get('description') == data.old_description:
+            action_items_db.update_action_item(uid, ai['id'], {'description': data.description})
+
     conversations_db.update_conversation_action_items(
         uid, conversation_id, [action_item.model_dump() for action_item in action_items]
     )
-
-    # Mirror description update in the standalone action_items collection
-    try:
-        existing_items = action_items_db.get_action_items_by_conversation(uid, conversation_id)
-        for ai in existing_items:
-            if ai.get('description') == data.old_description:
-                action_items_db.update_action_item(uid, ai['id'], {'description': data.description})
-    except Exception as e:
-        logger.error(f'Failed to mirror action item description update: {e}')
     return {"status": "Ok"}
 
 
@@ -2934,27 +2928,24 @@ def delete_action_item(data: DeleteActionItemRequest, conversation_id: str, uid=
         uid, conversation_id, [action_item.model_dump() for action_item in updated_action_items]
     )
 
-    # Mirror deletion in the standalone action_items collection
-    try:
-        from utils.notifications import sync_action_item_reminder
+    # Mirror deletion in the standalone action_items collection; safe to repeat, so a failure is an error
+    from utils.notifications import sync_action_item_reminder
 
-        existing_items = action_items_db.get_action_items_by_conversation(uid, conversation_id)
-        for ai in existing_items:
-            if ai.get('description') == data.description:
-                action_items_db.delete_action_item(uid, ai['id'])
-                delete_action_item_vector(uid, ai['id'])
-                # The deleted row may own a client-scheduled reminder; the client only
-                # cancels it on the deletion data message, so send one here too (#5085).
-                if ai.get('due_at') and not ai.get('completed'):
-                    sync_action_item_reminder(
-                        user_id=uid,
-                        action_item_id=ai['id'],
-                        description='',
-                        completed=True,
-                        due_at=None,
-                    )
-    except Exception as e:
-        logger.error(f'Failed to mirror action item deletion: {e}')
+    existing_items = action_items_db.get_action_items_by_conversation(uid, conversation_id)
+    for ai in existing_items:
+        if ai.get('description') == data.description:
+            action_items_db.delete_action_item(uid, ai['id'])
+            delete_action_item_vector(uid, ai['id'])
+            # The deleted row may own a client-scheduled reminder; the client only
+            # cancels it on the deletion data message, so send one here too (#5085).
+            if ai.get('due_at') and not ai.get('completed'):
+                sync_action_item_reminder(
+                    user_id=uid,
+                    action_item_id=ai['id'],
+                    description='',
+                    completed=True,
+                    due_at=None,
+                )
     return {"status": "Ok"}
 
 

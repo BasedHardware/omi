@@ -1393,7 +1393,8 @@ def test_pinecone_exit_serves_default_vector_route_from_keyword_index(monkeypatc
     )
     keyword_calls = []
 
-    def keyword_ids(uid, query, *, limit, db_client):
+    def keyword_ids(uid, query, *, limit, db_client, raise_on_error):
+        assert raise_on_error, 'the only source must not turn an outage into no memories'
         keyword_calls.append((uid, query, limit))
         return ['long-term', 'archive', 'missing']
 

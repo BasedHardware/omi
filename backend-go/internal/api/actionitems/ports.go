@@ -171,7 +171,7 @@ type PageCache interface {
 // Shares stores task shares and their acceptances.
 type Shares interface {
 	PutShare(ctx context.Context, call apix.Call, displayName string, taskIDs []string) (token string, err error)
-	GetShare(ctx context.Context, call apix.Call, token string) (share Share, found bool)
+	GetShare(ctx context.Context, call apix.Call, token string) (share Share, found bool, err error)
 	// AcceptShare marks the caller's acceptance; first is true only the first time.
 	AcceptShare(ctx context.Context, call apix.Call, token string) (first bool, err error)
 	UndoAcceptShare(ctx context.Context, call apix.Call, token string) error
