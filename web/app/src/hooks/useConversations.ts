@@ -65,14 +65,31 @@ function setToCache(
 // How many pages in a row may hold only hidden rows before the load gives up.
 const MAX_HIDDEN_PAGES = 10;
 
-// What is shown after the server stopped early on the first page. Such a page is the
-// newest rows and nothing about the older ones, so those stay.
-function mergeCutShortPage(shown: Conversation[], page: Conversation[]): Conversation[] {
+interface ListState {
+  // What the server returned, from the top down to `nextOffset`. Only this is saved.
+  read: Conversation[];
+  // Older rows still on screen after the server stopped early. The next pages confirm
+  // them or drop them.
+  kept: Conversation[];
+  nextOffset: number;
+  hasMore: boolean;
+}
+
+// The rows of `shown` that the answer says nothing about: those past where it ended.
+function olderThan(shown: Conversation[], answer: Conversation[]): Conversation[] {
   const time = (row: Conversation) => new Date(row.created_at).getTime();
-  const oldest = Math.min(...page.map(time));
-  const returned = new Set(page.map((row) => row.id));
-  const older = shown.filter((row) => !returned.has(row.id) && time(row) <= oldest);
-  return [...page, ...older];
+  const oldest = Math.min(...answer.map(time));
+  const returned = new Set(answer.map((row) => row.id));
+  return shown.filter((row) => !returned.has(row.id) && time(row) <= oldest);
+}
+
+function listFromCache(cached: CacheEntry | null): ListState {
+  return {
+    read: cached?.conversations ?? [],
+    kept: [],
+    nextOffset: cached?.nextOffset ?? 0,
+    hasMore: cached?.hasMore ?? true,
+  };
 }
 
 interface UseConversationsOptions extends GetConversationsParams {
@@ -88,6 +105,8 @@ interface UseConversationsReturn {
   loadMore: () => Promise<void>;
   refresh: () => Promise<void>;
   updateConversation: (id: string, changes: ConversationChanges) => void;
+  /** Take out conversations that the server has deleted. */
+  removeConversations: (ids: string[]) => void;
 }
 
 /**
@@ -107,16 +126,20 @@ export function useConversations(
   );
   const cachedEntry = getFromCache(cacheKey);
 
-  const [conversations, setConversations] = useState<Conversation[]>(
-    cachedEntry?.conversations || [],
-  );
+  const [list, setListState] = useState(() => listFromCache(cachedEntry));
+  const conversations = useMemo(() => [...list.read, ...list.kept], [list]);
+  const { hasMore } = list;
   const [loading, setLoading] = useState(!cachedEntry); // Only show loading if no cache
   const [error, setError] = useState<string | null>(null);
-  const [offset, setOffset] = useState(cachedEntry?.nextOffset || 0);
-  const [hasMore, setHasMore] = useState(cachedEntry?.hasMore ?? true);
   const [hasProcessing, setHasProcessing] = useState(false);
-  const listRef = useRef({ conversations, offset, hasMore });
-  listRef.current = { conversations, offset, hasMore };
+  // The list as last set, also before React has rendered it.
+  const listRef = useRef(list);
+  const setList = useCallback((next: ListState) => {
+    listRef.current = next;
+    setListState(next);
+  }, []);
+  // An answer on its way may still hold a conversation deleted meanwhile.
+  const deletedIds = useRef(new Set<string>());
 
   // Track previous params to detect changes
   const prevStartDate = useRef(params.startDate?.getTime());
@@ -226,37 +249,35 @@ export function useConversations(
           }
         }
         // Still nothing to show and not at the end: the list is not known to be empty.
-        if (!data.length && hasMoreData && !append)
-          throw new Error('Failed to load conversations');
+        // The next page that moved past nothing would only be asked for again.
+        const stuck = append ? nextOffset === currentOffset : !data.length;
+        if (stuck && hasMoreData) throw new Error('Failed to load conversations');
 
         // Sort by date descending
-        const current = data.map((row) => changeLog.current.apply(row, changesBefore));
+        const current = data
+          .filter((row) => !deletedIds.current.has(row.id))
+          .map((row) => changeLog.current.apply(row, changesBefore));
         const sorted = current.sort((a, b) => {
           const dateA = new Date(a.started_at || a.created_at);
           const dateB = new Date(b.started_at || b.created_at);
           return dateB.getTime() - dateA.getTime();
         });
 
-        const keepShown = cutShort && !append && listRef.current.conversations.length > 0;
-        if (keepShown) {
-          nextOffset = Math.max(listRef.current.offset, nextOffset);
-          hasMoreData = listRef.current.hasMore;
-        }
-        setHasMore(hasMoreData);
-        setOffset(nextOffset);
-
-        // Use functional update to avoid conversations in dependency array
-        setConversations((prev) => {
-          const known = new Set(prev.map((row) => row.id));
-          const newConversations = append
-            ? [...prev, ...sorted.filter((row) => !known.has(row.id))]
-            : keepShown
-            ? mergeCutShortPage(prev, sorted)
-            : sorted;
-          // Save to cache
-          setToCache(key, newConversations, nextOffset, hasMoreData);
-          return newConversations;
-        });
+        const { read, kept } = listRef.current;
+        const returned = new Set(sorted.map((row) => row.id));
+        const next: ListState = {
+          read: append
+            ? [...read.filter((row) => !returned.has(row.id)), ...sorted]
+            : sorted,
+          kept:
+            hasMoreData && (append || cutShort)
+              ? olderThan(append ? kept : [...read, ...kept], data)
+              : [],
+          nextOffset,
+          hasMore: hasMoreData,
+        };
+        setList(next);
+        setToCache(key, next.read, nextOffset, hasMoreData);
       } catch (err) {
         if (id !== requestId.current || reloadQueuedRef.current) return;
         setError(err instanceof Error ? err.message : 'Failed to load conversations');
@@ -339,9 +360,7 @@ export function useConversations(
     if (startDateChanged || endDateChanged || folderIdChanged || starredChanged) {
       if (cached) {
         // Load from cache immediately
-        setConversations(cached.conversations);
-        setOffset(cached.nextOffset);
-        setHasMore(cached.hasMore);
+        setList(listFromCache(cached));
         setLoading(false);
         // A fresh cache starts no fetch, so clear the error left by the old filters
         setError(null);
@@ -352,15 +371,11 @@ export function useConversations(
         }
       } else {
         // No cache, do normal fetch
-        setConversations([]);
-        setOffset(0);
-        setHasMore(true);
+        setList(listFromCache(null));
         fetchConversations(0, false);
       }
     } else if (conversations.length === 0 && !cached) {
       // Initial load with no cache
-      setOffset(0);
-      setHasMore(true);
       fetchConversations(0, false);
     } else if (cached && isCacheStale(key)) {
       // Have cached data but it's stale, do background refresh
@@ -416,23 +431,47 @@ export function useConversations(
   const loadMore = useCallback(async () => {
     if (loading || !hasMore) return;
 
-    await fetchConversations(offset, true);
-  }, [loading, hasMore, offset, fetchConversations]);
+    await fetchConversations(listRef.current.nextOffset, true);
+  }, [loading, hasMore, fetchConversations]);
+
+  // Change the rows of this list, on screen and saved. The kept lists of other filters
+  // may show them too. Read those again when opened.
+  const changeList = useCallback(
+    (change: (rows: Conversation[]) => Conversation[]) => {
+      const { read, kept, nextOffset, hasMore } = listRef.current;
+      const changed = change(read);
+      // Fewer stored rows: the next page starts that much earlier. Should they still be
+      // counted, it repeats a few, and doubles are dropped.
+      const start = Math.max(0, nextOffset - (read.length - changed.length));
+      setList({ read: changed, kept: change(kept), nextOffset: start, hasMore });
+      const key = activeKeyRef.current;
+      const saved = getFromCache(key);
+      deleteCachePattern(invalidationPatterns.conversations);
+      if (saved) setToCache(key, changed, start, hasMore);
+    },
+    [setList],
+  );
 
   // A change that the server has recorded. Only known rows take it: a late one cannot
   // insert a conversation into another folder.
-  const updateConversation = useCallback((id: string, changes: ConversationChanges) => {
-    changeLog.current.record(id, changes);
-    const update = (rows: Conversation[]) =>
-      rows.map((row) => (row.id === id ? mergeChanges(row, changes) : row));
-    setConversations(update);
-    // The kept lists of other filters may show it too. Read those again when opened.
-    const key = activeKeyRef.current;
-    const cached = getFromCache(key);
-    deleteCachePattern(invalidationPatterns.conversations);
-    if (cached)
-      setToCache(key, update(cached.conversations), cached.nextOffset, cached.hasMore);
-  }, []);
+  const updateConversation = useCallback(
+    (id: string, changes: ConversationChanges) => {
+      changeLog.current.record(id, changes);
+      changeList((rows) =>
+        rows.map((row) => (row.id === id ? mergeChanges(row, changes) : row)),
+      );
+    },
+    [changeList],
+  );
+
+  const removeConversations = useCallback(
+    (ids: string[]) => {
+      if (!ids.length) return;
+      ids.forEach((id) => deletedIds.current.add(id));
+      changeList((rows) => rows.filter((row) => !deletedIds.current.has(row.id)));
+    },
+    [changeList],
+  );
 
   return {
     conversations,
@@ -444,5 +483,6 @@ export function useConversations(
     loadMore,
     refresh,
     updateConversation,
+    removeConversations,
   };
 }

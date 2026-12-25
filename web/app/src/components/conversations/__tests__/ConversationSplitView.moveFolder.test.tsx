@@ -22,6 +22,8 @@ const harness = vi.hoisted(() => ({
   detail: vi.fn(),
   merge: vi.fn(),
   refresh: vi.fn(),
+  remove: vi.fn(),
+  deleteConversation: vi.fn(),
   bulkMoveConversationsToFolder: vi.fn(),
   showToast: vi.fn(),
   setContext: vi.fn(),
@@ -58,6 +60,7 @@ vi.mock('@/hooks/useConversations', () => ({
     hasMore: false,
     loadMore: vi.fn(),
     updateConversation: vi.fn(),
+    removeConversations: harness.remove,
     refresh: harness.refresh,
   }),
 }));
@@ -111,7 +114,13 @@ vi.mock('@/components/conversations/FolderTabs', () => ({
 }));
 vi.mock('@/components/conversations/DateFilter', () => ({ DateFilter: () => null }));
 vi.mock('@/components/conversations/DeleteConversationsDialog', () => ({
-  DeleteConversationsDialog: () => null,
+  DeleteConversationsDialog: ({
+    isOpen,
+    onConfirm,
+  }: {
+    isOpen: boolean;
+    onConfirm: () => void;
+  }) => (isOpen ? <button onClick={onConfirm}>Confirm delete</button> : null),
 }));
 vi.mock('@/components/conversations/FolderDialog', () => ({
   FolderDialog: () => null,
@@ -129,7 +138,7 @@ vi.mock('@/lib/api', () => ({
   searchConversations: harness.search,
   getHomeFailurePlacement: async () => false,
   toggleStarred: vi.fn(),
-  deleteConversation: vi.fn(),
+  deleteConversation: harness.deleteConversation,
 }));
 
 const workFolder: Folder = {
@@ -402,4 +411,31 @@ it('keeps earlier results when the next page fails and retries the search', asyn
     page: 1,
     perPage: 20,
   });
+});
+
+it('takes the deleted conversations out of the list when others could not be deleted', async () => {
+  harness.conversations = [row('A'), row('B'), row('C')];
+  harness.remove.mockReset();
+  harness.deleteConversation.mockImplementation(async (id: string) => {
+    if (id === 'B') throw new Error('offline');
+  });
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  render(<ConversationSplitView />);
+  fireEvent.doubleClick(button('A'));
+  fireEvent.click(button('B'));
+  fireEvent.click(button('C'));
+  fireEvent.click(button('Delete'));
+  fireEvent.click(button('Confirm delete'));
+
+  await waitFor(() => expect(harness.refresh).toHaveBeenCalledOnce());
+  expect(harness.remove).toHaveBeenCalledWith(['A', 'C']);
+  expect(harness.remove.mock.invocationCallOrder[0]).toBeLessThan(
+    harness.refresh.mock.invocationCallOrder[0],
+  );
+  expect(harness.showToast).toHaveBeenCalledWith(
+    'Failed to delete conversations. Please try again.',
+    'error',
+  );
+  expect(screen.getByText('1 selected')).toBeVisible();
+  log.mockRestore();
 });

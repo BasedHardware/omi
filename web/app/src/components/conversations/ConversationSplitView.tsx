@@ -206,6 +206,7 @@ export function ConversationSplitView() {
     loadMore,
     refresh,
     updateConversation,
+    removeConversations,
   } = useConversations(conversationFilterParams);
 
   const {
@@ -700,33 +701,37 @@ export function ConversationSplitView() {
     if (selectedIds.size < 1) return;
 
     setDeleteLoading(true);
-    try {
-      // Delete each selected conversation
-      const deletePromises = Array.from(selectedIds).map(async (id) => {
-        await deleteConversation(id);
-        forgetFailures([id]);
-      });
-      await Promise.all(deletePromises);
-
-      // Exit selection mode and close dialog
+    const ids = Array.from(selectedIds);
+    const results = await Promise.allSettled(ids.map((id) => deleteConversation(id)));
+    const failed = ids.filter((_, i) => results[i].status === 'rejected');
+    const deleted = ids.filter((_, i) => results[i].status === 'fulfilled');
+    forgetFailures(deleted);
+    removeConversations(deleted);
+    // What could not be deleted stays selected, to try again.
+    setSelectedIds(new Set(failed));
+    if (selectedConversationId && deleted.includes(selectedConversationId)) {
+      setSelection(null);
+    }
+    if (failed.length) {
+      console.error('Failed to delete conversations:', results);
+      showToast('Failed to delete conversations. Please try again.', 'error');
+    } else {
       setShowDeleteConfirm(false);
       setIsSelectionMode(false);
-      setSelectedIds(new Set());
-
-      // Clear selected conversation if it was deleted
-      if (selectedConversationId && selectedIds.has(selectedConversationId)) {
-        setSelection(null);
-      }
-
-      // Refresh the list
-      await refresh();
-    } catch (error) {
-      console.error('Failed to delete conversations:', error);
-      showToast('Failed to delete conversations. Please try again.', 'error');
+    }
+    try {
+      if (deleted.length) await refresh();
     } finally {
       setDeleteLoading(false);
     }
-  }, [selectedIds, selectedConversationId, refresh, showToast, forgetFailures]);
+  }, [
+    selectedIds,
+    selectedConversationId,
+    refresh,
+    removeConversations,
+    showToast,
+    forgetFailures,
+  ]);
 
   // ============================================================================
   // Folder handlers
@@ -1147,6 +1152,7 @@ export function ConversationSplitView() {
                     onBack={exitDetail}
                     onConversationUpdate={handleDetailUpdate}
                     onDelete={() => {
+                      removeConversations([selection.id]);
                       setSelection(null);
                       refresh();
                     }}

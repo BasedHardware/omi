@@ -8,6 +8,7 @@ import { useActivityFailures } from '@/hooks/useActivityFailures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   clearAllCache,
+  getCache,
   invalidateCache,
   invalidationPatterns,
   setCache,
@@ -298,9 +299,81 @@ describe('useConversations', () => {
       await act(() => result.current.refresh());
       expect(ids(result.current.conversations)).toEqual(ids(page(-2, 52) as never));
       expect(result.current.hasMore).toBe(true);
+    });
+
+    // Four conversations in the account. `stored` is what the server still has.
+    const [a, b, c, d] = page(0, 4);
+    let stored = [a, b, c, d];
+    const saved = () =>
+      getCache<{ conversations: { id: string }[]; nextOffset: number }>(
+        cacheKeys.conversations(),
+      )?.data;
+    async function openAll() {
+      stored = [a, b, c, d];
+      vi.mocked(getConversations).mockImplementation(async (params) => {
+        const rows = stored.slice(params?.offset ?? 0);
+        params?.onPage?.({ storageRows: rows.length, hasMore: false, truncated: false });
+        return rows as never;
+      });
+      const { result } = renderConversations({});
+      await waitFor(() => expect(result.current.conversations).toHaveLength(4));
+      expect(result.current.hasMore).toBe(false);
+      return result;
+    }
+
+    it('takes a deleted conversation off the screen and out of every saved list', async () => {
+      const result = await openAll();
+      setCache(
+        cacheKeys.conversations('work'),
+        { conversations: [c], nextOffset: 1, hasMore: false },
+        CACHE_TTL.MEDIUM,
+      );
+      stored = [a, b, d];
+      act(() => result.current.removeConversations(['c2']));
+      expect(ids(saved()!.conversations)).toEqual(['c0', 'c1', 'c3']);
+      expect(getCache(cacheKeys.conversations('work'))).toBeNull();
+
+      cutShort([a]);
+      await act(() => result.current.refresh());
+      expect(ids(result.current.conversations)).toEqual(['c0', 'c1', 'c3']);
+    });
+
+    it('does not take a deleted conversation back from an older answer', async () => {
+      const result = await openAll();
+      act(() => result.current.removeConversations(['c2']));
+      await act(() => result.current.refresh());
+      expect(ids(result.current.conversations)).toEqual(['c0', 'c1', 'c3']);
+      expect(ids(saved()!.conversations)).toEqual(['c0', 'c1', 'c3']);
+    });
+
+    it('saves only the rows of the answer, and reads on from where it ended', async () => {
+      const result = await openAll();
+      // b went away elsewhere: the rows kept on screen hide that until the next page.
+      stored = [a, c, d];
+      cutShort([a]);
+      await act(() => result.current.refresh());
+      expect(ids(result.current.conversations)).toEqual(['c0', 'c1', 'c2', 'c3']);
+      expect(ids(saved()!.conversations)).toEqual(['c0']);
+      expect(saved()!.nextOffset).toBe(1);
+      expect(result.current.hasMore).toBe(true);
+
       await act(() => result.current.loadMore());
-      expect(vi.mocked(getConversations).mock.calls.at(-1)![0]?.offset).toBe(50);
-      expect(result.current.conversations).toHaveLength(102);
+      expect(vi.mocked(getConversations).mock.calls.at(-1)![0]?.offset).toBe(1);
+      expect(ids(result.current.conversations)).toEqual(['c0', 'c2', 'c3']);
+      expect(ids(saved()!.conversations)).toEqual(['c0', 'c2', 'c3']);
+      expect(result.current.hasMore).toBe(false);
+    });
+
+    it('says so when the next page cannot get any further', async () => {
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const result = await openAll();
+      cutShort([a]);
+      await act(() => result.current.refresh());
+      cutShort([]);
+      await act(() => result.current.loadMore());
+      expect(result.current.error).toBe('Failed to load conversations');
+      expect(result.current.conversations).toHaveLength(4);
+      log.mockRestore();
     });
 
     it('does not bring back a conversation that the returned rows skip', async () => {

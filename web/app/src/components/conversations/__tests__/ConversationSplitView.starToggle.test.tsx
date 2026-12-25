@@ -12,6 +12,7 @@ const harness = vi.hoisted(() => ({
   searchResults: [] as Conversation[],
   refresh: vi.fn(),
   updateConversation: vi.fn(),
+  removeConversations: vi.fn(),
   updateSearchResult: vi.fn(),
   toggleStarred: vi.fn(),
   reprocessConversation: vi.fn(),
