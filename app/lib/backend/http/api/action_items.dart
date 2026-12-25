@@ -504,15 +504,15 @@ Future<PendingSyncResponse?> getPendingSyncItems({String platform = 'apple_remin
   }
 }
 
-/// The server answers 200 for a batch even when it skipped deleted or locked tasks.
+/// The ids in [items] that the server wrote. It answers 200 even when it skipped deleted or locked tasks.
 @visibleForTesting
-bool syncBatchWroteEveryItem(String body) {
+Set<String> syncBatchWrittenIds(List<Map<String, dynamic>> items, String body) {
   final receipt = wire.GeneratedBatchMutationResponse.fromJson(jsonDecode(body) as Map<String, dynamic>);
-  return (receipt.missingIds ?? const []).isEmpty && (receipt.lockedIds ?? const []).isEmpty;
+  return {for (final item in items) item['id'] as String}.difference({...?receipt.missingIds, ...?receipt.lockedIds});
 }
 
-/// True only when the server wrote every item.
-Future<bool> syncBatchUpdate(List<Map<String, dynamic>> items) async {
+/// The ids the server wrote; none when the request failed.
+Future<Set<String>> syncBatchUpdate(List<Map<String, dynamic>> items) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/action-items/sync-batch',
     headers: {},
@@ -520,12 +520,12 @@ Future<bool> syncBatchUpdate(List<Map<String, dynamic>> items) async {
     body: jsonEncode({'items': items}),
   );
 
-  if (response == null) return false;
+  if (response == null) return const {};
 
   if (response.statusCode == 200) {
-    return syncBatchWroteEveryItem(response.body);
+    return syncBatchWrittenIds(items, response.body);
   } else {
     Logger.debug('syncBatchUpdate error ${response.statusCode}');
-    return false;
+    return const {};
   }
 }

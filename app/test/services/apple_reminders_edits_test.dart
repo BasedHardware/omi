@@ -4,7 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:omi/backend/http/api/action_items.dart' show syncBatchWroteEveryItem;
+import 'package:omi/backend/http/api/action_items.dart' show syncBatchWrittenIds;
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/action_item.dart';
 import 'package:omi/services/integrations/apple_reminders_service.dart';
@@ -93,7 +93,7 @@ void main() {
         deleteTask: (_) async => fail('nothing was removed'),
         syncBatch: (updates) async {
           uploads.addAll(updates);
-          if (!serverAccepts) return false;
+          if (!serverAccepts) return const {};
           for (final update in updates) {
             task = (
               title: update['description'] as String? ?? task.title,
@@ -103,7 +103,7 @@ void main() {
               done: update['completed'] as bool? ?? task.done,
             );
           }
-          return true;
+          return {'task'};
         },
         fetch: () async {
           final response = PendingSyncResponse(pendingExport: const [], syncedItems: [
@@ -224,7 +224,11 @@ void main() {
     test('an account switch during a pass writes to neither side', () async {
       task = done;
       phone.reminder = moved;
+      final record = File('${caches.path}/apple_reminders_seen.json');
+      final before = await record.readAsString();
+      phone.inDefaultList = false;
       await resume(afterFetch: () => SharedPreferencesUtil().uid = 'account-b');
+      expect(await record.readAsString(), before);
       expect(uploads, isEmpty);
       expect(phone.writes, 0);
     });
@@ -258,15 +262,28 @@ void main() {
     });
   });
 
-  test('an upload the server answered but partly skipped is not confirmed', () {
-    expect(syncBatchWroteEveryItem('{"status":"ok","updated_count":2}'), isTrue);
+  test('only the tasks the server wrote are recorded', () async {
+    Future<Map<String, dynamic>> sync(String receipt) async {
+      await AppleRemindersSyncService.forTesting(
+        reminders: phone,
+        directory: caches,
+        deleteTask: (_) async => fail('nothing was removed'),
+        syncBatch: (updates) async => syncBatchWrittenIds(updates, receipt),
+        fetch: () async => PendingSyncResponse(pendingExport: const [], syncedItems: [
+          for (final id in ['written', 'locked', 'missing'])
+            ActionItemWithMetadata(id: id, description: 'Call Sam', completed: false, appleReminderId: 'reminder'),
+        ]),
+      ).syncOnForegroundResume();
+      final saved = jsonDecode(await File('${caches.path}/apple_reminders_seen.json').readAsString());
+      return (saved['agreed'] as Map<String, dynamic>).map((id, values) => MapEntry(id, values['description']));
+    }
+
+    await sync('{"status":"ok","updated_count":3}');
+    phone.reminder = (title: 'Call Alex', due: monday, done: false);
     expect(
-      syncBatchWroteEveryItem('{"status":"ok","updated_count":1,"updated_ids":["a"],"locked_ids":["b"]}'),
-      isFalse,
-    );
-    expect(
-      syncBatchWroteEveryItem('{"status":"ok","updated_count":1,"updated_ids":["a"],"missing_ids":["b"]}'),
-      isFalse,
+      await sync('{"status":"ok","updated_count":1,"updated_ids":["written"],'
+          '"locked_ids":["locked"],"missing_ids":["missing"]}'),
+      {'written': 'Call Alex', 'locked': 'Call Sam', 'missing': 'Call Sam'},
     );
   });
 

@@ -200,7 +200,7 @@ class AppleRemindersSyncService {
   AppleRemindersSyncService.forTesting({
     required AppleRemindersService reminders,
     required Future<PendingSyncResponse?> Function() fetch,
-    required Future<bool> Function(List<Map<String, dynamic>>) syncBatch,
+    required Future<Set<String>> Function(List<Map<String, dynamic>>) syncBatch,
     required Future<bool> Function(String) deleteTask,
     required Directory directory,
   })  : _remindersService = reminders,
@@ -215,7 +215,7 @@ class AppleRemindersSyncService {
 
   final AppleRemindersService _remindersService;
   final Future<PendingSyncResponse?> Function() _fetch;
-  final Future<bool> Function(List<Map<String, dynamic>>) _syncBatch;
+  final Future<Set<String>> Function(List<Map<String, dynamic>>) _syncBatch;
   final Future<bool> Function(String) _deleteTask;
   final _SeenReminders _seenReminders;
 
@@ -346,11 +346,12 @@ class AppleRemindersSyncService {
       updates: backendUpdates,
       deleteIds: removed,
       syncBatch: (updates) async {
-        if (!sameAccount() || !await _syncBatch(updates)) return false;
+        if (!sameAccount()) return false;
+        final written = await _syncBatch(updates);
         for (final update in updates) {
-          agreed[update['id']]!.addAll({...update}..remove('id'));
+          if (written.contains(update['id'])) agreed[update['id']]!.addAll({...update}..remove('id'));
         }
-        return true;
+        return written.isNotEmpty;
       },
       deleteTask: (id) async => sameAccount() && await _deleteTask(id),
       refreshTaskIndex: () async => SiriIntegration.current.queueRefreshAuthoritativeTasks(expectedUid: ownerUid),
@@ -367,7 +368,9 @@ class AppleRemindersSyncService {
     _LastPass lastPass,
   ) async {
     final listTitles = (await _remindersService.getExistingReminders()).toSet();
-    if (!await _remindersService.hasPermission()) return (removed: const <String>[], seen: lastPass.seen);
+    if (SharedPreferencesUtil().uid != ownerUid || !await _remindersService.hasPermission()) {
+      return (removed: const <String>[], seen: lastPass.seen);
+    }
     final result = removedAppleReminders(
       tasks: tasks,
       statuses: statuses,
