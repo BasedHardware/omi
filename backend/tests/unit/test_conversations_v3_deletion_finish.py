@@ -459,18 +459,21 @@ def test_sound_that_was_not_transcribed_yet_keeps_the_recording(db, state, waits
 
 
 @pytest.mark.parametrize(
-    'jobs, owes, stage', [(1, False, 'prod'), (None, False, 'prod'), (0, True, 'prod'), (0, False, '')]
+    'jobs, owes, stage, kept',
+    [
+        (0, False, 'prod', False),
+        (1, False, 'prod', True),
+        (None, False, 'prod', True),
+        (0, True, 'prod', True),
+        (0, False, '', True),  # A stage that is not set is an error, and an error is a yes.
+    ],
 )
-def test_a_piece_that_is_held_or_waiting_elsewhere_keeps_the_recording(db, monkeypatch, jobs, owes, stage):
+def test_a_piece_that_is_held_or_waiting_elsewhere_keeps_the_recording(db, monkeypatch, jobs, owes, stage, kept):
     monkeypatch.undo()
     monkeypatch.setenv('OMI_ENV_STAGE', stage)
     monkeypatch.setattr(deletion_finish, 'live_legacy_jobs', lambda _uid: jobs)
     monkeypatch.setattr(recording_deletions, 'owes_transcription', lambda _uid, _namespace: owes)
-    assert deletion_finish.owes_transcription(UID)  # A stage that is not set is an error, and an error is a yes.
-    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
-    monkeypatch.setattr(deletion_finish, 'live_legacy_jobs', lambda _uid: 0)
-    monkeypatch.setattr(recording_deletions, 'owes_transcription', lambda _uid, _namespace: False)
-    assert not deletion_finish.owes_transcription(UID)
+    assert deletion_finish.owes_transcription(UID) is kept
 
 
 def test_a_waiting_piece_is_asked_for_last_and_keeps_the_recording(db, monkeypatch):
