@@ -1027,9 +1027,8 @@ server admission timestamp and wait the existing orphan age bound.
 
 ### Historical batch projection
 
-`BATCH_BACKLOG_RELEASE_HISTORICAL_ONLY_ENABLED` defaults on. Python projection treats results
-marked `backlog_release` as historical. The [release cutoff](changes/2026-12-23-held-release.md)
-separates this mark from the token debit. Projection also applies the historical age rule to trusted
+`BATCH_BACKLOG_RELEASE_HISTORICAL_ONLY_ENABLED` defaults on. Python projection treats a metered
+release (`backlog_release` on the result) as historical regardless of its clock or age. Projection also applies the historical age rule to trusted
 batch capture starts. Surviving speech sets the tier on the canonical row in the assignment transaction.
 A v3 recording still reaches the builder. A stretch with historical speech skips the model outline,
 and cards containing that speech retain the tier. Existing notes remain readable. The owner can
@@ -1037,6 +1036,17 @@ request missing notes through the capped historical summary endpoint. Disable th
 closing release. It stops new stamping and leaves stored tiers intact.
 
 A builder can load an ordinary recording just before a historical append. Each paid v3 outline attempt checks the current tier inside its existing lease transaction, before debiting an attempt. This costs one masked read per distinct source in that group per attempted route. A missing or historical source invalidates the pass. A pass already authorized before the append can finish only on its earlier speech. The projection commit rejects a changed tier. A known historical group skips admission entirely. Rollout order: [released batch speech stays transcript-only](changes/2026-12-17-batch-historical-only.md).
+
+### Release of held provider speech
+
+The gate releases only accounts it names: `allowlist_only`, at most 10 accounts while open, an empty list releases
+nothing. The account must be on a paid plan ([plan lookup](changes/2026-12-23-held-release.md)). The committer then takes the next piece, in capture order, that passes every check in
+`utils/batch_pipeline/backlog_release_checks.py`. A refused piece is passed over and keeps its row and its stored
+input; one refused for a reason that can pass is judged again later. A check that cannot be read refuses and passes nothing
+over. Released pieces are marked transcript-only. An open gate is `schema_version` 3, which older committers read as
+closed. Close the gate before rolling back.
+The unmetered legacy path (meter off and the legacy switch on) has no list and stays off.
+[Checks, limits and how to stop](changes/2026-12-25-named-account-release.md).
 
 ### Server-held backfill custody
 

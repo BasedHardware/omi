@@ -1203,6 +1203,10 @@
     "policy": "both",
     "reason": "Placement guard: one owner's conversations of every layer (legacy rows, v3 recordings and windows) near a held unit's capture, metadata fields only, so a deletion or another conversation nearby keeps the unit held; never returns conversation content."
   },
+  "backend/database/backlog_release_reads.py:collection": {
+    "policy": "both",
+    "reason": "Held speech release: one account's recordings of every layer near a held piece, its first ones, and the times on its deletion markers, metadata fields only, so sound that is already recorded, deleted or older than the first connection stays held; never returns conversation content."
+  },
   "backend/utils/batch_pipeline/missing_target_placement_guard.py:collection": {
     "policy": "both",
     "reason": "Placement fence: inside the assignment transaction, reads by id the owner's rows the plan would change, to refuse any row placement did not create or that carries a user edit; never returns conversation content."

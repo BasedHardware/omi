@@ -1983,6 +1983,14 @@ _add(
 )
 _add(
     DriverEntry(
+        'database.backlog_release_reads.recordings_started_between',
+        base={'uid': UID, 'start': T0, 'end': T1, 'limit': 200},
+    )
+)
+_add(DriverEntry('database.backlog_release_reads.first_recordings', base={'uid': UID, 'limit': 20}))
+_add(DriverEntry('database.backlog_release_reads.deletion_markers', base={'uid': UID, 'limit': 2000}))
+_add(
+    DriverEntry(
         'database.recording_speakers.scope_conversation_ids',
         base={'uid': UID, 'scopes': frozenset({'stream:1'})},
     )

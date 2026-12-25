@@ -848,6 +848,13 @@ def test_a_held_upload_is_asked_about_every_one_to_two_hours_while_the_release_d
     assert store.gate_reads == 1
 
 
+def test_a_release_for_named_accounts_keeps_every_phone_on_the_closed_interval(release_gate):
+    store = release_gate(state='open')
+    store.rows['backlog_release', 'gate'].update(schema_version=2, mode='allowlist_only', owner_keys=['a' * 64])
+    status = durable_status(store, 'synthetic-owner', 'bp_first', poll=True)
+    assert 4 * 3600 * 1000 <= status['poll_after_ms'] < 6 * 3600 * 1000
+
+
 def test_the_long_interval_spreads_phones_and_one_phones_uploads():
     def minutes(owner, state='closed'):
         ids = [f'bp_{hashlib.sha256(f"{owner}/{index}".encode()).hexdigest()}' for index in range(200)]
