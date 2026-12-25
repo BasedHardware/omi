@@ -850,8 +850,8 @@ overlay:
           # which stays unset until every conversation writer serves the stamping code (no cutoff before it).
           # Rollback: OMI_HOME_VISIBILITY_INDEX_ENABLED 'false' in one config train.
           OMI_HOME_VISIBILITY_INDEX_STAGE: {value: beta, category: rollout}
-          # Store owners by stable hash: 10 -> 50 -> 100, one full day per step. Rollback: delete this line.
-          OMI_HOME_VISIBILITY_INDEX_PERCENT: {value: '10', category: rollout}
+          # Store owners by stable hash: 1 -> 10 -> 50 -> 100, one full day per step. Rollback: ENABLED 'false'.
+          OMI_HOME_VISIBILITY_INDEX_PERCENT: {value: '1', category: rollout}
           OMI_HOME_VISIBILITY_INDEX_AUDIT_PERCENT: {value: '100', category: rollout}
           OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT: {value: '2026-12-02T05:15:00Z', category: rollout}
           # SCA-7207 step 2a (David 2026-12-12/12-16, ANX ev_a0df8a3a; runbook list-read-serving.md): serving switch
