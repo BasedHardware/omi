@@ -25,7 +25,7 @@ READY = NOW + 2 * 3600
 def world(source, audio, monkeypatch):  # noqa: F811
     store, client, _ = source
     monkeypatch.setenv('BATCH_HELD_DEAD_LETTER_ENABLED', 'true')
-    monkeypatch.setattr(store, 'due', lambda *_, **__: [SEGMENT])
+    monkeypatch.setattr(store, 'due_records', lambda *_, **__: [(SEGMENT, 1.0)])
     monkeypatch.setattr(live, 'native_finish_route', Mock(return_value=None))
     clock = [NOW]
     monkeypatch.setattr(live.time, 'time', lambda: clock[0])
