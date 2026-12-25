@@ -1616,6 +1616,8 @@ class MemoriesViewModel: ObservableObject {
       await loadMemories()
     } catch {
       logError("Failed to create memory", error: error)
+      OmiToastCenter.shared.notice(
+        "Couldn't save the memory. Try again.", systemImage: "exclamationmark.triangle")
     }
   }
   /// Records the owner's keep/reject verdict for a memory.
@@ -1805,6 +1807,8 @@ class MemoriesViewModel: ObservableObject {
       await refreshSelectedMemory()
     } catch {
       logError("Failed to edit memory", error: error)
+      OmiToastCenter.shared.notice(
+        "Couldn't save the memory. Try again.", systemImage: "exclamationmark.triangle")
     }
   }
 
@@ -1873,6 +1877,8 @@ class MemoriesViewModel: ObservableObject {
       }
     } catch {
       logError("Failed to update memory visibility", error: error)
+      OmiToastCenter.shared.notice(
+        "Couldn't change who can see this memory. Try again.", systemImage: "exclamationmark.triangle")
     }
     isTogglingVisibility = false
   }
@@ -2126,7 +2132,7 @@ struct MemoriesPage: View {
       // Content
       if viewModel.isLoading && viewModel.memories.isEmpty {
         loadingView
-      } else if let error = viewModel.errorMessage {
+      } else if let error = viewModel.errorMessage, viewModel.memories.isEmpty {
         errorView(error)
       } else if hasActiveMemoryQueryScope && viewModel.filteredMemories.isEmpty {
         noResultsView
@@ -2139,6 +2145,12 @@ struct MemoriesPage: View {
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
+    // With a list on screen, a failed change is a notice; it must not replace the list.
+    .onChange(of: viewModel.errorMessage, initial: true) { _, error in
+      guard let error, !viewModel.memories.isEmpty else { return }
+      OmiToastCenter.shared.notice(error, systemImage: "exclamationmark.triangle")
+      viewModel.errorMessage = nil
+    }
   }
 
   private func memoryDetailPanel(_ memory: ServerMemory) -> some View {
