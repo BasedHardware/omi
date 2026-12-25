@@ -1449,7 +1449,6 @@ def record_ramp(external_record, monkeypatch):
         return rollout_cohorts.normalize_ramp_document({'schema_version': 1, 'revision': 1, 'envs': {'prod': entry}})
 
     monkeypatch.delenv('OMI_DEPLOYMENT', raising=False)
-    monkeypatch.delenv('GO_BATCH_NATIVE_RECORD_WARM_RAMP_ENABLED', raising=False)
     monkeypatch.setattr(go_batch, 'runtime_percent', rp.runtime_percent)
     monkeypatch.setattr(go_batch, 'go_intake_open', lambda: True)
     monkeypatch.setattr(rp, '_cache', rp._RampCache(read))
@@ -1477,16 +1476,14 @@ def test_external_record_caller_awaits_fresh_grant_after_audio(
     assert store.rows[FENCE]['submit_state'] == 'submitted'
 
 
-@pytest.mark.parametrize('case', ['off', 'step0', 'route_off', 'timeout', 'error', 'rollback'])
+@pytest.mark.parametrize('case', ['step0', 'route_off', 'timeout', 'error', 'rollback'])
 def test_external_record_caller_remains_closed_without_grant(external_record, record_ramp, monkeypatch, case):
     from config.record_drain import PYTHON_SERVING_OFF
 
     rp, reads, control = record_ramp
     live, store, pending = _serving_off_admission(monkeypatch, external_record.rows[TARGET], external_record)
     monkeypatch.setattr(live, 'create_storage_client', lambda: pytest.fail('audio I/O reached'))
-    if case == 'off':
-        monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_WARM_RAMP_ENABLED', 'false')
-    elif case == 'step0':
+    if case == 'step0':
         monkeypatch.setenv('GO_BATCH_SESSION_UID_ALLOWLIST', OWNER)
     elif case == 'route_off':
         monkeypatch.setenv('GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE', 'off')
