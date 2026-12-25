@@ -13257,6 +13257,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Record your phone calls with Omi';
+
+  @override
   String get paywallTrialHeadline => 'Here\'s how your free trial works.';
 
   @override

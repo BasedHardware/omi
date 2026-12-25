@@ -234,8 +234,9 @@ env:
   # STT_CAP_DISPATCH_ENFORCEMENT and STT_CAP_DISPATCH_COHORT are private (privateSecretEnv above;
   # enforcement by ruling, lead2 4e5e71/45689e, b2cf73): no public literal, so none can be mistaken
   # for the live value.
+  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
   - name: CLOUD_ADMISSION_GATE_ENABLED
-    value: "false"
+    value: "true"
   - name: STT_CAP_DISPATCH_LANES
     value: "live"
   # Media/noise classifier: live shadow/0 (folded 2026-11-18, unchanged). The digest serve list is

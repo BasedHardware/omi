@@ -11417,6 +11417,7 @@
     "billingRecurringPrice": "{price}{interval, select, year{/год} other{/месяц}}",
     "billingTrialPrice": "{days} дзён бясплатна, потым {price}{interval, select, year{/год} other{/месяц}}",
     "paywallTrialBrand": "Omi Pro",
+    "paywallPhoneCallsHeadline": "Запісвайце свае тэлефонныя званкі з Omi",
     "paywallTrialHeadline": "Вось як працуе ваша бясплатная пробная версія.",
     "paywallTrialSlideSummariesTitle": "Неабмежаваныя зводкі, захаваныя назаўжды",
     "paywallTrialSlideSummariesBody": "Кожная размова становіцца чыстай зводкай з наступнымі крокамі, каб нічога не прапусціць.",
