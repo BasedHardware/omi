@@ -746,7 +746,8 @@ async def tool_get_sleep(request: Request):
             return ChatToolResponse(error="Please connect your Whoop first in the app settings.")
 
         # Build date filter
-        params = {"limit": 1}
+        # More than one record, because naps are in this list too
+        params = {"limit": 10}
         clean_date = _clean_date_param(body.get("date"))
         if clean_date:
             params["start"] = f"{clean_date}T00:00:00.000Z"
@@ -757,7 +758,7 @@ async def tool_get_sleep(request: Request):
         if not result or "error" in result:
             return ChatToolResponse(error=f"Failed to get sleep: {result.get('error', 'Unknown error')}")
 
-        records = result.get("records", [])
+        records = [r for r in result.get("records", []) if not r.get("nap")]
 
         if not records:
             return ChatToolResponse(result="No sleep data available for this date.")
@@ -895,7 +896,7 @@ async def tool_get_weekly_summary(request: Request):
 
         sleep_hours = []
         for s in sleep_records or []:
-            if not isinstance(s, dict):
+            if not isinstance(s, dict) or s.get("nap"):
                 continue
             score = s.get("score")
             if isinstance(score, dict):

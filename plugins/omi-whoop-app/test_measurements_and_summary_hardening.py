@@ -186,6 +186,39 @@ class TestMeasurementsAndSummaryHardening(unittest.TestCase):
         self.assertIn("**Workouts:** 2", result)
 
     # -------------------------------------------------------------
+    # Nap and local-day tests
+    # -------------------------------------------------------------
+    @staticmethod
+    def _sleep(start, end, hours, nap=False, offset="+01:00"):
+        stages = {"total_in_bed_time_milli": hours * 3600000, "total_awake_time_milli": 0}
+        return {"start": start, "end": end, "timezone_offset": offset, "nap": nap,
+                "score": {"stage_summary": stages}}
+
+    def _call(self, tool, records, **body):
+        with patch.object(app, "whoop_api_request", return_value={"records": records}) as api:
+            response = asyncio.run(tool(FakeChatRequest({"uid": "u1", **body})))
+        self.assertIsNone(response.error)
+        return response.result, api.call_args.kwargs["params"]
+
+    def test_a_nap_is_not_last_night(self):
+        nap = self._sleep("2026-01-20T13:00:00.000Z", "2026-01-20T13:30:00.000Z", 0.5, nap=True)
+        night = self._sleep("2026-01-19T22:30:00.000Z", "2026-01-20T06:00:00.000Z", 7.5)
+        result, params = self._call(app.tool_get_sleep, [nap, night])
+        self.assertIn("Total Sleep: 7.5 hours", result)
+        self.assertGreater(params["limit"], 1)
+
+        result, _ = self._call(app.tool_get_sleep, [nap])
+        self.assertEqual(result, "No sleep data available for this date.")
+
+    def test_naps_do_not_lower_the_weekly_sleep_average(self):
+        records = [
+            self._sleep("2026-01-20T13:00:00.000Z", "2026-01-20T14:00:00.000Z", 1, nap=True),
+            self._sleep("2026-01-19T22:00:00.000Z", "2026-01-20T06:00:00.000Z", 8),
+        ]
+        result, _ = self._call(app.tool_get_weekly_summary, records)
+        self.assertIn("**Sleep:** Avg 8.0h (Range: 8.0h-8.0h)", result)
+
+    # -------------------------------------------------------------
     # Date filter sanitization tests
     # -------------------------------------------------------------
     def test_date_filter_sanitization_in_get_recovery(self):
