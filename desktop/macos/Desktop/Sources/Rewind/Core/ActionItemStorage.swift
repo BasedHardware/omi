@@ -722,6 +722,9 @@ actor ActionItemStorage {
               .filter(Column("backendId") == item.id)
               .fetchOne(database)
           else { continue }
+          // Same rule as `syncTaskActionItems`: a delete the server has not
+          // acknowledged outranks the server still listing the task.
+          if record.deleted && !record.backendSynced { continue }
 
           // The list/detail wire model carries no `deleted` field; the
           // backend projects soft retirement as status cancelled/superseded.

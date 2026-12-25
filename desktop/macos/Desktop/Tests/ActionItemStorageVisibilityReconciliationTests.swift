@@ -98,6 +98,28 @@ final class ActionItemStorageVisibilityReconciliationTests: XCTestCase {
     XCTAssertEqual(refreshed.description, "local description must survive")
   }
 
+  func testDashboardRefreshKeepsADeleteTheServerHasNotAcknowledged() async throws {
+    let stillOnServer = task(
+      id: "deleted-offline",
+      description: "deleted while offline",
+      completed: false,
+      deleted: nil,
+      createdAt: Date(timeIntervalSince1970: 1_749_900_000),
+      updatedAt: Date(timeIntervalSince1970: 1_749_950_000),
+      dueAt: nil)
+    let storage = ActionItemStorage.shared
+    try await storage.syncTaskActionItems([stillOnServer], authorization: .unrestricted)
+    try await storage.markActionItemDeletedPendingBackendSync(
+      backendId: stillOnServer.id, authorization: .unrestricted)
+
+    let reconciled = try await storage.reconcileDashboardVisibilityFields(
+      [stillOnServer], authorization: .unrestricted)
+
+    XCTAssertEqual(reconciled, 0)
+    let pending = try await storage.getPendingBackendDeletionIds()
+    XCTAssertEqual(pending, [stillOnServer.id], "the delete must still be waiting to be sent")
+  }
+
   func testCancelledDetailStatusRemainsRetiredWhenTheWireOmitsDeleted() async throws {
     let createdAt = Date(timeIntervalSince1970: 1_749_900_000)
     let activeUpdatedAt = Date(timeIntervalSince1970: 1_749_950_000)
