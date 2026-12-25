@@ -174,3 +174,22 @@ def test_a_deleted_source_task_drops_its_search_vector():
     )
 
     assert vectors == [("uid-any", ["task-open", "task-undated"])]
+
+
+def test_a_rolled_back_merge_takes_its_own_tasks_with_it():
+    """The sources keep theirs, so tasks of the removed merged conversation would stay as copies."""
+    merge = sys.modules["utils.conversations.merge_conversations"]
+    task_db = sys.modules["database.action_items"]
+    tasks = [{"id": "copy", "due_at": "2026-09-21T09:00:00+00:00", "completed": False}]
+    with patch.multiple(
+        merge,
+        MemoryService=MagicMock(),
+        delete_conversation_audio_files=MagicMock(),
+        delete_vector=MagicMock(),
+        delete_action_item_vectors_batch=MagicMock(),
+        _cancel_open_dated_task_reminders=MagicMock(),
+    ), patch.object(task_db, "get_action_items_by_conversation", return_value=tasks):
+        assert merge.cleanup_failed_merge_target("uid-any", "merged") is True
+        task_db.delete_action_items_for_conversation.assert_called_once_with("uid-any", "merged")
+        merge._cancel_open_dated_task_reminders.assert_called_once_with("uid-any", tasks)
+        merge.delete_action_item_vectors_batch.assert_called_once_with("uid-any", ["copy"])
