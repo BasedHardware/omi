@@ -345,7 +345,13 @@ def _compare(job, client, db):
     so = _index(stored, job.deadline, 'read_error')
     pos = _locate(job.upload, stored, so, job.deadline)
     if pos is None:
-        return 'not_same', _difference(job.upload, po, stored, so, job.deadline)
+        # The exhaustive byte search has already proved a mismatch.
+        # Optional classification must never suppress the safety stop.
+        try:
+            reason = _difference(job.upload, po, stored, so, job.deadline)
+        except Exception:
+            reason = 'different'
+        return 'not_same', reason
     timed = (i for i in range(pos, pos + len(po) - 1) if math.isfinite(starts[i]))
     first = next(timed, None)
     if first is None:

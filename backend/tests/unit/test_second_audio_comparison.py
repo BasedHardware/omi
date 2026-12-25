@@ -585,3 +585,30 @@ def test_missing_start_skips_and_finish_follows_stop(monkeypatch, source, fail_s
     else:
         assert during == [{'started': '1'}]
         assert redis.hget(key, 'finished') == '1'
+
+
+@pytest.mark.parametrize('fault', [check._Incomplete('timeout'), RuntimeError('private')])
+def test_diagnostic_failure_cannot_erase_known_mismatch(monkeypatch, source, fault):
+    bucket, client, db = source
+    add(bucket, P[:2])
+    db.document.return_value.get.return_value.to_dict.return_value = dict(mode='on')
+    monkeypatch.setattr(check, 'get_firestore_client', lambda: db)
+    monkeypatch.setattr(check.storage, 'Client', lambda: client)
+    monkeypatch.setattr(check, 'request_deadline_redis_client', fakeredis.FakeRedis)
+    monkeypatch.setattr(check, '_slot', threading.Lock())
+    check._slot.acquire()
+    j = job(P)
+    monkeypatch.setattr(check, '_active', j)
+
+    def diagnostic(*args):
+        if isinstance(fault, check._Incomplete):
+            j.deadline = 0
+            check._finish(j, 'no_answer', 'timeout')
+        raise fault
+
+    monkeypatch.setattr(check, '_difference', diagnostic)
+    stop = Mock()
+    monkeypatch.setattr(check, '_stop', stop)
+    check._run(j, 400)
+    stop.assert_called_once_with(db)
+    assert not j.upload
