@@ -70,9 +70,8 @@ IN_FLIGHT_STATES = (
     "PENDING_APPLE_RELEASE",
     "PROCESSING_FOR_APP_STORE",
 )
-EDITABLE_IOS_STATES = (
-    "PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED", "INVALID_BINARY",
-)
+REFUSED_IOS_STATES = ("DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED", "INVALID_BINARY")
+EDITABLE_IOS_STATES = ("PREPARE_FOR_SUBMISSION", *REFUSED_IOS_STATES)
 PENDING_STATE = "PENDING_DEVELOPER_RELEASE"
 LIVE_STATE = "READY_FOR_SALE"
 PLAY_SOURCE_TRACKS = ("internal", "alpha")
@@ -1763,6 +1762,13 @@ def run_ios(
     hold = promote.submission_hold("ios", candidate.version, str(candidate.build_number))
     if hold:
         return f"ios=hold ({hold})"
+    # The variable may still name a build that was cancelled or rejected. Only a person submits that one again.
+    version_id = ios_build_version_id(asc, candidate.build_id)
+    if version_id and any(v.id == version_id for s in REFUSED_IOS_STATES for v in ios_versions_in_state(asc, s)):
+        return (
+            f"ios=hold ({candidate.version}/{candidate.build_number} was cancelled or rejected; "
+            "submit it again in App Store Connect)"
+        )
     release_path = ensure_release_notes(
         candidate.version, release_date, write=not dry_run, since=lambda: ios_live_notes_set_at(asc, live_id, state.live_version), store="ios",
         build=str(candidate.build_number)

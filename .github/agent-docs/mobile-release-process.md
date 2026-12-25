@@ -75,15 +75,17 @@ gh variable delete IOS_SUBMIT_ALLOWED_BUILD --repo BasedHardware/omi
 
 Set it only on a written yes from Nik or the chief of staff that names the version and build.
 Delete it as soon as the build is `WAITING_FOR_REVIEW`, and always before you cancel a build.
+The train does not submit a build again that was cancelled or rejected, even if the variable
+still names it. Submit it again in App Store Connect.
 
 Unset or naming another build, the train submits nothing, ends green and reports
 `ios=hold (IOS_SUBMIT_ALLOWED_BUILD ...; nothing submitted)`. This covers scheduled, pinned,
 urgent and `ios-cycle` runs. It lifts no other check. TestFlight, the release of an approved
 version, active rollouts, pauses and halts never read it. A run reads the value when it
 starts, so cancel running and queued trains after changing it. If a newer build replaces the
-named one as the candidate, an unpinned run holds and a pinned run fails. GitHub variables do not reach a
-Codemagic lane started by hand: pass `IOS_SUBMIT_ALLOWED_BUILD` in that request. Without it
-`mobile-store-promote` fails before any store call. App Store Connect does not check it.
+named one as the candidate, an unpinned run holds and a pinned run fails. GitHub variables do
+not reach a Codemagic lane started by hand: pass `IOS_SUBMIT_ALLOWED_BUILD` in that request.
+Without it `mobile-store-promote` fails before any store call. App Store Connect does not check it.
 
 `ANDROID_SUBMIT_ALLOWED_BUILD` does the same for a new Google Play production version, in the
 train, in `mobile-store-promote` and in `BRAKE_ACTION=stage`. A rollout already in flight keeps

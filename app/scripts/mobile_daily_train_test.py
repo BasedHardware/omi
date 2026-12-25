@@ -602,6 +602,23 @@ class RunIOSTests(unittest.TestCase):
             train.run_ios(dry_run=False, release_date="2026-10-06", asc=self._pending_asc())
         release.assert_called_once_with("pend", "1.0.554")
 
+    def test_a_cancelled_or_rejected_build_is_not_submitted_again(self):
+        attached = {("GET", "/v1/builds/b1334/appStoreVersion"): {"id": "draft"}}
+        for state in train.EDITABLE_IOS_STATES:
+            for extra in (attached, {}):
+                asc = FakeASC(live_responses(states={state: [version("draft", "1.0.554", state)]}, extra=extra))
+                refused = bool(extra) and state != "PREPARE_FOR_SUBMISSION"
+                for scoped, immediate in ((True, "false"), (False, "true")):
+                    env = {"IOS_SUBMIT_DURING_PHASE": None, "IOS_SUBMIT_IMMEDIATELY": immediate}
+                    if not scoped:
+                        env |= {"TRAIN_PLATFORM": "", "TRAIN_PIN_IOS": "", "TRAIN_MODE": "ios-cycle"}
+                    with self.subTest(state=state, attached=bool(extra), scoped=scoped):
+                        summary, _, calls = self._during_phase(
+                            asc=asc, state="COMPLETE", scoped=scoped, env=env, promote_ios_beta=lambda **_: "ios-beta=ok"
+                        )
+                        self.assertEqual("ios=hold (1.0.554/1334 was cancelled or rejected" in summary, refused, summary)
+                        self.assertEqual(calls, [] if refused else ["submit"])
+
     @patch.object(promote, "submission_hold", _SUBMISSION_HOLD)
     def test_an_automatic_pause_needs_no_allowed_build(self):
         unscoped = {"TRAIN_PLATFORM": "", "TRAIN_PIN_IOS": ""}
