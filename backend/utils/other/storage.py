@@ -3056,7 +3056,10 @@ def delete_privacy_conversation_audio(uid: str, conversation_id: str, *, source_
     with audio_purge_gate(uid):
         if os.getenv('BUCKET_CANONICAL_AUDIO'):
             canonical = get_canonical_audio_bucket()
-            for cid in {conversation_id, *(source_ids or [])}:
+            from database import merged_sources
+
+            # The caller's list can be older than a source's move to another conversation.
+            for cid in {conversation_id, *merged_sources.claim(uid, conversation_id, source_ids or [])}:
                 audio_packs.delete_conversation(canonical, uid, cid)
         with delegated_audio_prefixes(uid) if not os.getenv('OMI_LOCAL_STORAGE_ROOT') else nullcontext():
             delete_conversation_audio_files(uid, conversation_id)

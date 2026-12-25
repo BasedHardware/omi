@@ -215,6 +215,10 @@
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
   },
+  "backend/database/merged_sources.py:collection": {
+    "policy": "storage",
+    "reason": "Deletion custody: decides whether a listed source still belongs to the conversation being erased, and marks it in the same transaction. Reads only deletion and merge fields, scoped to the owner; returns no content."
+  },
   "backend/database/mobile_batch_guard.py:collection": {
     "policy": "storage",
     "reason": "Checks owner-scoped recording lifecycle and custody fields before marking archived phone audio on an existing session target."
@@ -602,6 +606,10 @@
   "backend/scripts/fsr_people_generation_emulator_test.py:collection": {
     "policy": "operator",
     "reason": "Offline operator utility; explicit raw ownership/recovery inspection, never a product read."
+  },
+  "backend/scripts/hide_deleted_conversations.py:collection": {
+    "policy": "operator",
+    "reason": "Explicit offline repair/operator tool; no product read surface."
   },
   "backend/scripts/home_health_worker.py:collection_group": {
     "policy": "operator",
