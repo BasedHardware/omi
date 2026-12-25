@@ -8,7 +8,7 @@
  * @brief Mount the SD Card. Initializes the audio files
  *
  * Mounts the SD Card and initializes the audio files. If the SD card does not contain those files, the
- * function will create them.
+ * function will create them. A failing card is tried a few times before giving up.
  *
  * @return 0 if successful, negative errno code if error
  */

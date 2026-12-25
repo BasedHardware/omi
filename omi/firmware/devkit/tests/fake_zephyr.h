@@ -94,6 +94,7 @@ typedef int FATFS;
 #define FR_OK 0
 #define FR_EXIST 8
 #define FS_FATFS 0
+#define FS_MOUNT_FLAG_NO_FORMAT 1
 #define FS_O_READ 1
 #define FS_O_WRITE 2
 #define FS_O_RDWR 3
@@ -113,6 +114,7 @@ struct fs_mount_t {
     const char *mnt_point;
     void *fs_data;
     const struct fs_file_system_t *fs;
+    uint8_t flags;
 };
 struct fs_dir_t {
     struct fs_mount_t *mp;
@@ -126,6 +128,7 @@ struct fs_file_t {
 #define fs_file_t_init(f) memset(f, 0, sizeof(*(f)))
 int disk_access_init(const char *disk);
 int fs_mount(struct fs_mount_t *m);
+int fs_unmount(struct fs_mount_t *m);
 int fs_mkdir(const char *p);
 int fs_opendir(struct fs_dir_t *d, const char *p);
 int fs_closedir(struct fs_dir_t *d);

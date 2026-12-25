@@ -19,7 +19,9 @@ static struct {
 } files[16];
 static bool gpio_ready = true, card_present = true, mountable = true, dir_ok = true, writable = true;
 static bool gpio_ok = true;
-static int registered, formats;
+static int registered, erased, attempts, feeds;
+static int bad_inits, bad_mounts, bad_dirs; /* how many calls still fail before the card answers */
+static bool mounted;
 
 static int find(const char *p)
 {
@@ -56,7 +58,17 @@ static int next_file(struct fs_dir_t *d, struct fs_dirent *e)
 }
 static const struct fs_file_system_t fat = {.readdir = next_file};
 
-void k_msleep(int ms) {}
+static int waited_ms;
+void k_msleep(int ms)
+{
+    waited_ms += ms;
+    assert(waited_ms <= 5000); /* pauses since the last feed stay far below the 30 s watchdog */
+}
+void watchdog_feed(void)
+{
+    ++feeds;
+    waited_ms = 0;
+}
 void k_thread_create(struct k_thread *t,
                      char *s,
                      size_t n,
@@ -95,12 +107,27 @@ int gpio_pin_set_dt(const struct gpio_dt_spec *s, int v)
 }
 int disk_access_init(const char *d)
 {
-    return card_present ? 0 : -EIO;
+    ++attempts;
+    assert(attempts == feeds); /* every attempt starts with a full watchdog period */
+    return card_present && bad_inits-- <= 0 ? 0 : -EIO;
 }
 int fs_mount(struct fs_mount_t *m)
 {
+    assert(m->flags & FS_MOUNT_FLAG_NO_FORMAT);
+    if (mounted) {
+        return -EBUSY;
+    }
     m->fs = &fat;
-    return mountable ? 0 : -EIO;
+    mounted = mountable && bad_mounts-- <= 0;
+    return mounted ? 0 : -EIO;
+}
+int fs_unmount(struct fs_mount_t *m)
+{
+    if (!mounted) {
+        return -EINVAL;
+    }
+    mounted = false;
+    return 0;
 }
 int fs_mkdir(const char *p)
 {
@@ -109,7 +136,7 @@ int fs_mkdir(const char *p)
 int fs_opendir(struct fs_dir_t *d, const char *p)
 {
     d->mp = &mount_point;
-    return dir_ok ? 0 : -EIO;
+    return dir_ok && bad_dirs-- <= 0 ? 0 : -EIO;
 }
 int fs_closedir(struct fs_dir_t *d)
 {
@@ -155,7 +182,7 @@ int fs_seek(struct fs_file_t *f, off_t o, int w)
 }
 int fs_unlink(const char *p)
 {
-    ++formats;
+    ++erased;
     return 0;
 }
 int bt_gatt_service_register(struct bt_gatt_service *s)
@@ -186,7 +213,9 @@ struct bt_conn *get_current_connection()
 static void new_boot(void)
 {
     sd_enabled = sd_ready = false;
-    registered = 0;
+    registered = attempts = feeds = waited_ms = 0;
+    bad_inits = bad_mounts = bad_dirs = 0;
+    mounted = false;
     gpio_ready = gpio_ok = card_present = mountable = dir_ok = writable = true;
 }
 
@@ -194,6 +223,7 @@ static void new_boot(void)
 static void expect_no_storage(void)
 {
     assert(mount_sd_card() != 0);
+    assert(feeds > 1 && feeds <= 5); /* tried again, but not forever */
     assert(!is_sd_on());
     storage_register_service();
     assert(registered == 0);
@@ -229,9 +259,19 @@ int main(void)
     dir_ok = false;
     expect_no_storage();
 
+    /* A slow card: whichever step fails twice, the third attempt works. */
+    int *const slow[] = {&bad_inits, &bad_mounts, &bad_dirs};
+    for (size_t n = 0; n < ARRAY_SIZE(slow); n++) {
+        new_boot();
+        *slow[n] = 2;
+        assert(mount_sd_card() == 0 && is_sd_on() && attempts == 3);
+        storage_register_service();
+        assert(registered == 1);
+    }
+
     /* None of those touched the recording that was waiting. */
     int i = find("/SD:/audio/a01.txt");
-    assert(i >= 0 && !strcmp(files[i].data, "waiting recording") && formats == 0);
+    assert(i >= 0 && !strcmp(files[i].data, "waiting recording") && erased == 0);
 
     /* A card that has never been used gets its audio file. */
     new_boot();

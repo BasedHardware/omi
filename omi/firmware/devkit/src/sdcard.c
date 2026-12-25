@@ -11,6 +11,8 @@
 #include <zephyr/storage/disk_access.h>
 #include <zephyr/sys/check.h>
 
+#include "wdog_facade.h"
+
 LOG_MODULE_REGISTER(sdcard, CONFIG_LOG_DEFAULT_LEVEL);
 
 static FATFS fat_fs;
@@ -18,6 +20,7 @@ static FATFS fat_fs;
 static struct fs_mount_t mount_point = {
     .type = FS_FATFS,
     .fs_data = &fat_fs,
+    .flags = FS_MOUNT_FLAG_NO_FORMAT, // a card misread at start may hold recordings
 };
 
 struct gpio_dt_spec sd_en_gpio_pin = {.port = DEVICE_DT_GET(DT_NODELABEL(gpio0)),
@@ -38,7 +41,10 @@ static const char *disk_mount_pt = "/SD:/";
 bool sd_enabled = false;
 static bool sd_ready = false; // the card mounted and the audio file is usable
 
-int mount_sd_card(void)
+#define MOUNT_ATTEMPTS 4
+#define MOUNT_RETRY_MS 1000
+
+static int try_mount_sd_card(void)
 {
     // initialize the sd card enable pin (v2)
     if (gpio_is_ready_dt(&sd_en_gpio_pin)) {
@@ -57,13 +63,9 @@ int mount_sd_card(void)
     const char *disk_pdrv = "SD";
     int err = disk_access_init(disk_pdrv);
     LOG_INF("disk_access_init: %d\n", err);
-    if (err) { // reattempt
-        k_msleep(1000);
-        err = disk_access_init(disk_pdrv);
-        if (err) {
-            LOG_ERR("disk_access_init failed");
-            return -1;
-        }
+    if (err) {
+        LOG_ERR("disk_access_init failed");
+        return -1;
     }
 
     mount_point.mnt_point = "/SD:";
@@ -132,9 +134,25 @@ int mount_sd_card(void)
 
     LOG_INF("result of check: %d", res);
 
-    sd_ready = true;
-    sd_enabled = true;
     return 0;
+}
+
+int mount_sd_card(void)
+{
+    // A card can be slow or badly read just after power-on. Each attempt gets the whole watchdog time.
+    for (int attempt = 0; attempt < MOUNT_ATTEMPTS; attempt++) {
+        if (attempt > 0) {
+            k_msleep(MOUNT_RETRY_MS);
+        }
+        watchdog_feed();
+        if (try_mount_sd_card() == 0) {
+            sd_ready = true;
+            sd_enabled = true;
+            return 0;
+        }
+        fs_unmount(&mount_point); // the attempt may have failed after mounting; a mounted card cannot be mounted again
+    }
+    return -1;
 }
 
 uint32_t get_file_size(uint8_t num)
