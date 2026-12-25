@@ -181,7 +181,7 @@ func TestMCPRPCChatLeavesOutAnswersFromDeletedConversations(t *testing.T) {
 	checkMCPView(t, f.call(f.key, "get_chat_messages", "{}"), []string{"text b", "text c", "text d"}, []string{"text a", "null,", "isError"})
 	// The answer left out still counts, so the next page starts right after it.
 	first := f.call(f.key, "get_chat_messages", `{"limit":1}`)
-	checkMCPView(t, first, []string{`"messages":[]`, "next_cursor"}, []string{"text"})
+	checkMCPView(t, first, []string{`"messages":[]`, "next_cursor"}, []string{"text a", "text b", "isError"})
 	next := f.call(f.key, "get_chat_messages", fmt.Sprintf(`{"limit":1,"cursor":%q}`, rpcCursor(t, first)))
 	checkMCPView(t, next, []string{"text b"}, []string{"text a", "text c", "isError"})
 }
