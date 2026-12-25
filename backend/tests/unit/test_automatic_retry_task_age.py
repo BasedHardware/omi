@@ -70,7 +70,7 @@ def test_quiet_retry_makes_no_tasks_and_sends_nothing_then_user_retry_does_both(
     create = pc.action_items_db.create_action_items_batch
     commit = MagicMock()
     monkeypatch.setattr(pc.action_items_db, 'create_action_items_batch', commit)
-    monkeypatch.setattr(pc, 'submit_with_context', lambda _executor, fn, *args: fn(*args))
+    monkeypatch.setattr(pc, 'submit_with_context', lambda _executor, fn, *args, **kwargs: fn(*args, **kwargs))
     monkeypatch.setattr(pc, 'save_structured_vector', MagicMock())
     assert retry(RECENT, True, quiet=True) == (0, 0, 0)
     commit.assert_not_called()
