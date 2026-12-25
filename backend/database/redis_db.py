@@ -1634,6 +1634,12 @@ def release_ai_profile_refresh_lock(uid: str) -> None:
     r.delete(f'users:{uid}:ai_profile_refresh_lock')
 
 
+def try_acquire_daily_wear_lock(uid: str, date: str, ttl: int = 60 * 60 * 24) -> bool:
+    """At most one wear FCM per uid per UTC day. True iff this caller may send."""
+    result = r.set(f'users:{uid}:daily_wear_lock:{date}', '1', ex=ttl, nx=True)
+    return result is not None
+
+
 def try_mark_capture_day(uid: str, day: str, ttl: int = 8 * 24 * 60 * 60) -> bool:
     """First completed conversation for this uid and captured UTC day. True iff this caller is first.
 

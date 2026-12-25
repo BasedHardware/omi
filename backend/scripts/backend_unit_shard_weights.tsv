@@ -1403,6 +1403,7 @@ tests/unit/test_conversation_model_split.py	2.0
 tests/unit/test_conversation_redact_enrich.py	2.0
 tests/unit/test_conversation_replacement_backoff.py	2.0
 tests/unit/test_conversation_tools_sanitization.py	2.0
+tests/unit/test_daily_notification_timezone_selection.py	2.0
 tests/unit/test_daily_summary_visibility_guard.py	2.0
 tests/unit/test_fair_use_flagged_limit_clamp.py	2.0
 tests/unit/test_firestore_fake_contract.py	2.0

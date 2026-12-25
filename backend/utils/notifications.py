@@ -1,7 +1,9 @@
 """Push notification dispatch, token status tracking, and reminder scheduling."""
 
+import asyncio
 import hashlib
 import json
+import math
 import time
 import uuid
 from datetime import datetime
@@ -571,6 +573,46 @@ def send_training_data_submitted_notification(user_id: str) -> None:
 
     send_notification(user_id, title, body)
     logger.info(f"Training data submitted notification sent to user {user_id}")
+
+
+async def send_bulk_notification(user_tokens: List[str], title: str, body: str) -> None:
+    """Send notification to multiple users in batches."""
+    try:
+        batch_size = 500
+        num_batches = math.ceil(len(user_tokens) / batch_size)
+        body = to_plain_text(body)
+        tag = _generate_tag(f"bulk:{title}:{body}")
+        notification = messaging.Notification(title=title, body=body)
+
+        def send_batch(batch_tokens: List[str]) -> Tuple[Any, List[str]]:
+            messages = [_build_message(token, tag, notification=notification) for token in batch_tokens]
+            response = _send_messages(messages)
+
+            # Collect permanently invalid tokens
+            invalid_tokens: List[str] = []
+            for idx, result in enumerate(response.responses):
+                if not result.success and result.exception:
+                    error_code = getattr(result.exception, 'code', None)
+                    if error_code in PERMANENT_FAILURE_CODES:
+                        invalid_tokens.append(batch_tokens[idx])
+                        logger.error(f"Invalid token found - Error: {error_code}")
+
+            return response, invalid_tokens
+
+        tasks = [
+            run_blocking(postprocess_executor, send_batch, user_tokens[i * batch_size : (i + 1) * batch_size])
+            for i in range(num_batches)
+        ]
+        results = await asyncio.gather(*tasks)
+
+        # Remove invalid tokens
+        invalid_tokens = [token for _, batch_invalid in results for token in batch_invalid]
+        if invalid_tokens:
+            logger.error(f"Removing {len(invalid_tokens)} invalid tokens")
+            await run_blocking(db_executor, notification_db.remove_bulk_tokens, invalid_tokens)
+
+    except Exception as e:
+        logger.error(f"Error sending bulk notification: {e}")
 
 
 def send_app_review_reply_notification(

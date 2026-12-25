@@ -52,12 +52,15 @@ def _loaded_notifications() -> Iterator[Tuple[ModuleType, ModuleType, ModuleType
     notification_db = _module(
         'database.notifications',
         get_users_for_daily_summary_indexed=no_db_work,
+        get_users_token_in_timezones=no_db_work,
+        get_users_id_in_timezones=no_db_work,
     )
     redis_db = _module(
         'database.redis_db',
         try_acquire_daily_summary_lock=lambda *_args: True,
         release_daily_summary_lock=lambda *_args: None,
         try_acquire_notifications_job_run_lock=lambda *_args, **_kwargs: True,
+        try_acquire_daily_wear_lock=lambda *_args, **_kwargs: True,
         release_notifications_job_run_lock=lambda *_args, **_kwargs: None,
     )
     notification_message = type(
@@ -95,6 +98,7 @@ def _loaded_notifications() -> Iterator[Tuple[ModuleType, ModuleType, ModuleType
         ),
         'utils.notifications': _module(
             'utils.notifications',
+            send_bulk_notification=no_async_work,
             send_notification_result=lambda *_a, **_k: 1,
         ),
         'utils.webhooks': _module('utils.webhooks', day_summary_webhook=no_async_work),
@@ -172,10 +176,14 @@ def test_partial_read_reports_first_error() -> None:
 def _install_send_spies(notifications: ModuleType) -> list[str]:
     calls: list[str] = []
 
+    async def fake_daily() -> None:
+        calls.append('daily')
+
     async def fake_summary(*, run_locked: bool) -> Any:
         calls.append('summary' if run_locked else 'summary_unlocked')
         return notifications.DailySummaryCronOutcome(ok=True)
 
+    notifications.send_daily_notification = fake_daily
     notifications.send_daily_summary_notification = fake_summary
     return calls
 
@@ -211,7 +219,7 @@ def test_start_cron_job_runs_and_releases_same_token() -> None:
 
         asyncio.run(notifications.start_cron_job())
 
-        assert calls == ['summary']
+        assert calls == ['daily', 'summary']
         assert acquired == released
         assert len(acquired) == 1
         assert acquired[0]
@@ -291,7 +299,7 @@ def test_start_cron_job_retries_acquire_once_and_runs_locked(caplog) -> None:
             asyncio.run(notifications.start_cron_job())
 
         assert len(attempts) == 2 and attempts[0] == attempts[1]
-        assert calls == ['summary']
+        assert calls == ['daily', 'summary']
         assert released == [attempts[0]]
         assert 'notifications_job_run_lock_acquire_retry' in caplog.text
         assert 'notifications_job_run_lock_acquire_failed' not in caplog.text
@@ -311,7 +319,7 @@ def test_silent_device_pass_failure_keeps_the_recap(caplog) -> None:
         with caplog.at_level(logging.ERROR):
             asyncio.run(notifications.start_cron_job())
 
-        assert calls == ['summary', 'silent_device']
+        assert calls == ['daily', 'summary', 'silent_device']
         assert 'silent_device_push pass failed error_type=RuntimeError' in caplog.text
 
 
@@ -330,7 +338,7 @@ def test_silent_device_pass_that_hangs_is_given_up_on_and_the_recap_still_runs(c
         with caplog.at_level(logging.ERROR):
             asyncio.run(notifications.start_cron_job())
 
-        assert calls == ['summary', 'silent_device']
+        assert calls == ['daily', 'summary', 'silent_device']
         assert 'silent_device_push pass failed error_type=TimeoutError' in caplog.text
 
 
@@ -338,7 +346,11 @@ def test_the_recap_runs_beside_the_silent_device_pass_not_after_it() -> None:
     """The pass is still in flight when the recap starts and finishes: it cannot hold the recap or its clock."""
     with _loaded_notifications() as (notifications, _db, _redis):
         calls: list[str] = []
-        events = {'pass_started': asyncio.Event(), 'recap_done': asyncio.Event()}
+        events: dict[str, asyncio.Event] = {}
+
+        async def fake_daily() -> None:
+            calls.append('daily')
+            events.update(pass_started=asyncio.Event(), recap_done=asyncio.Event())
 
         async def slow_recap(*, run_locked: bool) -> Any:
             calls.append('recap_started')
@@ -353,13 +365,14 @@ def test_the_recap_runs_beside_the_silent_device_pass_not_after_it() -> None:
             await events['recap_done'].wait()
             calls.append('pass_done')
 
+        notifications.send_daily_notification = fake_daily
         notifications.send_daily_summary_notification = slow_recap
         notifications.run_silent_device_push = pass_that_outlasts_the_recap
         notifications.silent_device_push_mode = lambda: 'on'
 
         asyncio.run(notifications.start_cron_job())
 
-        assert calls == ['recap_started', 'pass_started', 'recap_done', 'pass_done']
+        assert calls == ['daily', 'recap_started', 'pass_started', 'recap_done', 'pass_done']
 
 
 def test_a_recap_that_raises_still_waits_for_the_silent_device_pass() -> None:
@@ -383,7 +396,7 @@ def test_a_recap_that_raises_still_waits_for_the_silent_device_pass() -> None:
             asyncio.run(notifications.start_cron_job())
 
         # The run lock is let go only after the pass ended, so the next run cannot overlap it.
-        assert calls == ['silent_device'] and len(released) == 1
+        assert calls == ['daily', 'silent_device'] and len(released) == 1
 
 
 @pytest.mark.parametrize('value', [None, '', 'off', 'OFF', 'onn', 'true'])
@@ -402,7 +415,7 @@ def test_silent_device_pass_is_not_scheduled_while_off(monkeypatch, value) -> No
         notifications.run_silent_device_push = pass_called
         asyncio.run(notifications.start_cron_job())
 
-        assert calls == ['summary']
+        assert calls == ['daily', 'summary']
 
 
 def test_silent_device_pass_is_skipped_without_the_run_lock() -> None:
@@ -440,7 +453,7 @@ def test_trial_decline_pass_runs_after_the_silent_device_pass_in_the_same_task()
         notifications.trial_decline_push_mode = lambda: 'dry_run'
         asyncio.run(notifications.start_cron_job())
 
-        assert calls == ['summary', 'silent_device', 'trial_decline']
+        assert calls == ['daily', 'summary', 'silent_device', 'trial_decline']
 
 
 @pytest.mark.parametrize('trial_mode', ['off', 'on'])
@@ -448,6 +461,9 @@ def test_the_recap_starts_at_the_same_point_with_the_trial_decline_pass_on_or_of
     """The recap starts before either pass can run, whatever the trial switch says."""
     with _loaded_notifications() as (notifications, _db, _redis):
         calls: list[str] = []
+
+        async def fake_daily() -> None:
+            calls.append('daily')
 
         async def recap(*, run_locked: bool) -> Any:
             calls.append('recap_started')
@@ -460,6 +476,7 @@ def test_the_recap_starts_at_the_same_point_with_the_trial_decline_pass_on_or_of
         async def trial_pass() -> None:
             calls.append('trial_decline')
 
+        notifications.send_daily_notification = fake_daily
         notifications.send_daily_summary_notification = recap
         notifications.run_silent_device_push = silent_pass
         notifications.silent_device_push_mode = lambda: 'on'
@@ -467,7 +484,7 @@ def test_the_recap_starts_at_the_same_point_with_the_trial_decline_pass_on_or_of
         notifications.trial_decline_push_mode = lambda: trial_mode
         asyncio.run(notifications.start_cron_job())
 
-        expected = ['recap_started', 'silent_device']
+        expected = ['daily', 'recap_started', 'silent_device']
         assert calls == (expected + ['trial_decline'] if trial_mode == 'on' else expected)
 
 
@@ -508,7 +525,7 @@ def test_a_failing_silent_pass_still_runs_the_trial_decline_pass_and_its_failure
         with caplog.at_level(logging.ERROR):
             asyncio.run(notifications.start_cron_job())
 
-        assert calls == ['summary', 'trial_decline']
+        assert calls == ['daily', 'summary', 'trial_decline']
         assert 'silent_device_push pass failed error_type=RuntimeError' in caplog.text
         assert 'trial_decline_deferred_push pass failed error_type=RuntimeError' in caplog.text
 
@@ -530,7 +547,7 @@ def test_a_trial_decline_pass_that_hangs_is_given_up_on_and_the_lock_is_released
         with caplog.at_level(logging.ERROR):
             asyncio.run(notifications.start_cron_job())
 
-        assert calls == ['summary', 'trial_decline'] and len(released) == 1
+        assert calls == ['daily', 'summary', 'trial_decline'] and len(released) == 1
         assert 'trial_decline_deferred_push pass failed error_type=TimeoutError' in caplog.text
 
 
@@ -554,7 +571,7 @@ def test_a_silent_pass_that_timed_out_skips_the_trial_pass_so_workers_stay_at_8(
         with caplog.at_level(logging.WARNING):
             asyncio.run(notifications.start_cron_job())
 
-        assert calls == ['summary']
+        assert calls == ['daily', 'summary']
         assert 'trial_decline_deferred_push pass skipped reason=silent_pass_timed_out' in caplog.text
 
 
@@ -569,7 +586,55 @@ def test_the_trial_decline_pass_is_off_unless_its_switch_names_a_mode(monkeypatc
 
         notifications.run_trial_decline_deferred_push = pass_called
         asyncio.run(notifications.start_cron_job())
-        assert calls == ['summary']
+        assert calls == ['daily', 'summary']
+
+
+def test_send_daily_wear_disabled_does_not_bulk_send() -> None:
+    with _loaded_notifications() as (notifications, _db, _redis):
+        sent: list[object] = []
+
+        async def fake_bulk(*_a: Any, **_k: Any) -> None:
+            sent.append(1)
+
+        notifications.send_bulk_notification = fake_bulk
+        asyncio.run(notifications.send_daily_notification())
+        assert sent == []
+
+
+def test_send_daily_wear_caps_one_send_per_uid(caplog) -> None:
+    with _loaded_notifications() as (notifications, db, redis_db):
+        notifications.should_send_wear_device_reminder = lambda: True
+        notifications._get_timezones_at_time = lambda _t: ['America/New_York']
+        db.get_users_id_in_timezones = lambda _chunk: [
+            ('u1', ['t1'], 'America/New_York'),
+            ('u2', [], 'America/New_York'),
+            ('u3', ['t3a', 't3b'], 'America/New_York'),
+        ]
+        held: list[str] = []
+
+        def wear_lock(uid: str, _date: str, ttl: int = 60 * 60 * 24) -> bool:
+            assert ttl == 60 * 60 * 24
+            if uid in held:
+                return False
+            held.append(uid)
+            return True
+
+        redis_db.try_acquire_daily_wear_lock = wear_lock
+        sent: list[list[str]] = []
+
+        async def fake_bulk(tokens: list[str], title: str, body: str) -> None:
+            sent.append(list(tokens))
+            assert title == 'omi says'
+
+        notifications.send_bulk_notification = fake_bulk
+
+        with caplog.at_level(logging.INFO):
+            asyncio.run(notifications.send_daily_notification())
+            asyncio.run(notifications.send_daily_notification())
+
+        assert sent == [['t1', 't3a', 't3b']]
+        assert held == ['u1', 'u3']
+        assert 'notification_blast kind=wear users=2 tokens=3' in caplog.text
 
 
 def _summary_ready_module():
@@ -585,7 +650,11 @@ def test_recap_starts_and_ends_the_same_with_the_summary_ready_pass_on_or_off(mo
     monkeypatch.setenv(summary_ready.MODE_ENV, mode)
     with _loaded_notifications() as (notifications, _db, _redis):
         calls: list[str] = []
-        events = {'silent_started': asyncio.Event(), 'recap_done': asyncio.Event()}
+        events: dict[str, asyncio.Event] = {}
+
+        async def fake_daily() -> None:
+            calls.append('daily')
+            events.update(silent_started=asyncio.Event(), recap_done=asyncio.Event())
 
         async def recap(*, run_locked: bool) -> Any:
             calls.append('recap_started')
@@ -603,6 +672,7 @@ def test_recap_starts_and_ends_the_same_with_the_summary_ready_pass_on_or_off(mo
         async def summary_pass(now: Any = None) -> None:
             calls.append('summary_ready')
 
+        notifications.send_daily_notification = fake_daily
         notifications.send_daily_summary_notification = recap
         notifications.run_silent_device_push = silent_pass
         notifications.silent_device_push_mode = lambda: 'on'
@@ -610,7 +680,7 @@ def test_recap_starts_and_ends_the_same_with_the_summary_ready_pass_on_or_off(mo
 
         asyncio.run(notifications.start_cron_job())
 
-        expected = ['recap_started', 'silent_started', 'recap_done', 'silent_done']
+        expected = ['daily', 'recap_started', 'silent_started', 'recap_done', 'silent_done']
         assert calls == expected + (['summary_ready'] if mode == 'on' else [])
 
 
@@ -628,7 +698,7 @@ def test_summary_ready_pass_failure_keeps_the_recap(monkeypatch, caplog) -> None
         with caplog.at_level(logging.ERROR):
             asyncio.run(notifications.start_cron_job())
 
-        assert calls == ['summary', 'summary_ready']
+        assert calls == ['daily', 'summary', 'summary_ready']
         assert 'summary_ready_push pass failed error_type=RuntimeError' in caplog.text
 
 
@@ -669,7 +739,7 @@ def test_summary_ready_pass_reads_nothing_while_off(monkeypatch, value) -> None:
         monkeypatch.setattr(summary_ready, 'run_summary_ready_push', pass_called)
         asyncio.run(notifications.start_cron_job())
 
-        assert calls == ['summary']
+        assert calls == ['daily', 'summary']
 
 
 @pytest.mark.parametrize('silent_hangs', [False, True])
@@ -703,7 +773,7 @@ def test_all_three_passes_run_in_order_and_only_the_trial_pass_skips_after_a_sil
         asyncio.run(notifications.start_cron_job())
 
         passes = ['silent_device'] + ([] if silent_hangs else ['trial_decline']) + ['summary_ready']
-        assert calls == ['summary'] + passes
+        assert calls == ['daily', 'summary'] + passes
 
 
 @pytest.mark.parametrize('mode, ran', [('off', False), ('dry_run', True), ('on', True)])
@@ -728,7 +798,7 @@ def test_first_week_silence_pass_runs_last_and_only_when_switched_on(monkeypatch
 
         asyncio.run(notifications.start_cron_job())
 
-        assert calls == ['summary', 'summary_ready'] + (['first_week_silence'] if ran else [])
+        assert calls == ['daily', 'summary', 'summary_ready'] + (['first_week_silence'] if ran else [])
 
 
 @pytest.mark.parametrize('mode, ran', [('off', False), ('dry_run', True), ('on', True)])
@@ -761,7 +831,7 @@ def test_skip_day_silence_pass_runs_after_the_first_week_pass_and_only_when_swit
         asyncio.run(notifications.start_cron_job())
 
         passes = ['summary_ready', 'first_week_silence'] + (['skip_day_silence'] if ran else [])
-        assert calls == ['summary'] + passes
+        assert calls == ['daily', 'summary'] + passes
 
 
 def test_a_first_week_pass_that_timed_out_skips_the_skip_day_pass(monkeypatch, caplog) -> None:
@@ -788,7 +858,7 @@ def test_a_first_week_pass_that_timed_out_skips_the_skip_day_pass(monkeypatch, c
         with caplog.at_level(logging.WARNING):
             asyncio.run(notifications.start_cron_job())
 
-        assert calls == ['summary', 'first_week_silence']
+        assert calls == ['daily', 'summary', 'first_week_silence']
         assert 'first_week_silence_push pass failed error_type=TimeoutError' in caplog.text
         assert 'skip_day_silence_push pass skipped reason=first_week_pass_timed_out' in caplog.text
 
@@ -823,7 +893,7 @@ def test_wear_reactivation_pass_runs_last_and_only_when_its_rule_is_active(monke
         asyncio.run(notifications.start_cron_job())
 
         passes = ['first_week_silence', 'skip_day_silence'] + (['wear_reactivation'] if ran else [])
-        assert calls == ['summary'] + passes
+        assert calls == ['daily', 'summary'] + passes
 
 
 def test_a_first_week_pass_that_timed_out_skips_the_wear_reactivation_pass(monkeypatch) -> None:
@@ -849,4 +919,4 @@ def test_a_first_week_pass_that_timed_out_skips_the_wear_reactivation_pass(monke
 
         asyncio.run(notifications.start_cron_job())
 
-        assert calls == ['summary', 'first_week_silence']
+        assert calls == ['daily', 'summary', 'first_week_silence']

@@ -28,7 +28,7 @@ from .firestore_index_registry import DAILY_SUMMARY_RECIPIENTS_QUERY
 from .firestore_transaction_retry import run_with_transaction_contention_retry
 import logging
 from datetime import datetime, timedelta
-from typing import Any, Dict, Iterator, List, Mapping, NamedTuple, Optional, Tuple, cast
+from typing import Any, Dict, Iterator, List, Mapping, NamedTuple, Optional, Tuple, Union, cast
 from utils.other.daily_summary_budget import DeferredTokens
 from utils.other.list_budget import ListReadBudget, budgeted_document_get
 
@@ -465,6 +465,14 @@ def remove_bulk_tokens(tokens: list[str]) -> None:
             batch.commit()
 
 
+def get_users_token_in_timezones(timezones: list[str]) -> List[str]:
+    return _get_users_in_timezones(timezones, 'fcm_token')
+
+
+def get_users_id_in_timezones(timezones: list[str]) -> List[Union[str, Tuple[str, List[str], Any]]]:
+    return _get_users_in_timezones(timezones, 'id')
+
+
 def get_users_for_daily_summary_indexed(
     timezones: list[str], target_local_hour: int, *, firestore_client: Any = None
 ) -> List[Tuple[str, DeferredTokens, Any]]:
@@ -845,3 +853,55 @@ def capture_since(
         if any(conversation_id not in kept for conversation_id in conversation_ids):
             return 'listen_session'
     return None
+
+
+def _get_users_in_timezones(timezones: list[str], filter: str) -> List[Any]:
+    """Query main user documents by timezone, then get tokens from subcollection and legacy field"""
+    users: List[Any] = []
+
+    # 'Where in' query only supports 30 or fewer items in list so we split in chunks
+    timezone_chunks = [timezones[i : i + 30] for i in range(0, len(timezones), 30)]
+
+    for chunk in timezone_chunks:
+        chunk_users: List[Any] = []
+        try:
+            # Query main user documents by time_zone
+            query = db.collection('users').where(filter=FieldFilter('time_zone', 'in', chunk))
+
+            for user_doc in query.stream():
+                uid = str(user_doc.id)
+                if account_deletion_blocks_user_work(uid):
+                    continue
+                user_data = _typed_doc(user_doc)
+
+                # Collect tokens from subcollection
+                tokens: List[str] = []
+                token_docs = db.collection('users').document(uid).collection('fcm_tokens').stream()
+                for token_doc in token_docs:
+                    token_data = _typed_doc(token_doc)
+                    token_value = token_data.get('token')
+                    if token_value:
+                        tokens.append(str(token_value))
+
+                # Add legacy token if exists and not already in list
+                legacy_token = user_data.get('fcm_token')
+                if legacy_token and legacy_token not in tokens:
+                    tokens.append(str(legacy_token))
+
+                # Skip users with no tokens
+                if not tokens:
+                    continue
+
+                if filter == 'fcm_token':
+                    # Return flat list of tokens
+                    chunk_users.extend(tokens)
+                else:
+                    # Return list of (uid, [tokens], time_zone) tuples
+                    time_zone = user_data.get('time_zone')
+                    chunk_users.append((uid, tokens, time_zone))
+
+        except Exception as e:
+            logger.error(f"Error querying chunk {chunk}: {e}")
+        users.extend(chunk_users)
+
+    return users

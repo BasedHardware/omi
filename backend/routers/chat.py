@@ -56,6 +56,9 @@ from multipart.multipart import shutil
 from pydantic import BaseModel
 
 import database.chat as chat_db
+import database.llm_usage as llm_usage_db
+import database.notifications as notification_db
+from database.apps import record_app_usage
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from utils.chat_screen_text import drop_screen_text
 from utils.chat_session_target import resolve_chat_target
