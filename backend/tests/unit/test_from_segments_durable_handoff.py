@@ -1,5 +1,6 @@
 """POST /v1/conversations/from-segments stores the transcript and leaves the notes to the finalization job."""
 
+import asyncio
 import copy
 import threading
 from datetime import datetime, timezone
@@ -13,6 +14,7 @@ import database.conversations as conversations_db
 from database import conversation_tombstones, legal_holds
 import routers.developer as developer
 from models.conversation_enums import ConversationStatus
+from utils.batch_pipeline import realtime_webhooks
 from utils.byok import set_byok_keys
 from utils.conversations import deleted_upload, finalizer
 
@@ -353,3 +355,83 @@ def test_inline_notes_run_outside_the_shared_postprocess_pool(store, client, byo
 
     assert client.post(PATH, json=_body()).status_code == 200
     assert [name.startswith('from-segments') for name in threads] == [True]
+
+
+class Sinks:
+    """The owner's realtime webhook and one realtime app, with the Redis claims that guard them."""
+
+    def __init__(self, monkeypatch):
+        self.webhook, self.app, claims = [], [], set()
+
+        async def webhook(uid, segments, **_kwargs):
+            self.webhook.append((uid, [s['text'] for s in segments]))
+
+        async def app(uid, segments, conversation_id, **_kwargs):
+            self.app.append((uid, [s['text'] for s in segments], conversation_id))
+
+        def claim(segment_id, part_index):
+            fresh = (segment_id, part_index) not in claims
+            claims.add((segment_id, part_index))
+            return fresh
+
+        def submit(make):
+            asyncio.run(make())
+            return True
+
+        monkeypatch.setattr(realtime_webhooks, 'realtime_transcript_webhook', webhook)
+        monkeypatch.setattr(realtime_webhooks, 'trigger_realtime_integrations', app)
+        monkeypatch.setattr(realtime_webhooks, 'try_claim_batch_realtime_webhook_delivery', claim)
+        monkeypatch.setattr(realtime_webhooks, 'user_webhook_status_db', lambda *_: True)
+        monkeypatch.setattr(realtime_webhooks, 'get_user_webhook_db', lambda *_: 'https://example.invalid/rt')
+        monkeypatch.setattr(realtime_webhooks, 'get_enabled_apps', lambda _uid: ['app'])
+        monkeypatch.setattr(realtime_webhooks, '_has_realtime_app', lambda _uid: True)
+        monkeypatch.setattr(realtime_webhooks._dispatcher, 'submit', submit)
+
+
+@pytest.fixture
+def sinks(monkeypatch):
+    return Sinks(monkeypatch)
+
+
+MAC = {'X-App-Platform': 'macos'}
+
+
+def _recent(**overrides):
+    return _body(started_at=datetime.now(timezone.utc).isoformat(), **overrides)
+
+
+@pytest.mark.parametrize('inline', [False, True], ids=['durable', 'inline'])
+def test_a_desktop_recording_reaches_the_realtime_webhook_and_apps_once(store, client, sinks, request, inline):
+    if inline:
+        request.getfixturevalue('byok')
+    developer.process_conversation.side_effect = lambda _uid, _language, conversation, **_kwargs: conversation
+    body = _recent()
+
+    for _ in range(3):  # the app resends the same upload until it reads the finished conversation
+        client.post(PATH, json=body, headers=MAC)
+
+    [conversation_id] = store.rows
+    assert sinks.webhook == [('uid1', ['hello world'])]
+    assert sinks.app == [('uid1', ['hello world'], conversation_id)]
+
+
+def test_a_cloud_session_the_socket_already_delivered_is_not_sent_again(store, client, sinks):
+    """Its lines are uploaded when reconciliation gives up. The live row has the client's own session id."""
+    store.rows['session-1'] = {'id': 'session-1', 'status': ConversationStatus.completed}
+
+    client.post(PATH, json=_recent(), headers=MAC)
+
+    assert len(store.rows) == 2
+    assert sinks.webhook == sinks.app == []
+
+
+@pytest.mark.parametrize(
+    ('body', 'headers'),
+    [(_body(), MAC), (_recent(), {'X-App-Platform': 'ios'})],
+    ids=['recorded long ago', 'phone upload'],
+)
+def test_old_and_phone_uploads_are_not_sent_as_realtime_speech(store, client, sinks, body, headers):
+    client.post(PATH, json=body, headers=headers)
+
+    assert len(store.rows) == 1
+    assert sinks.webhook == sinks.app == []
