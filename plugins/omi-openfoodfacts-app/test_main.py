@@ -148,7 +148,56 @@ class TestOpenFoodFacts(unittest.TestCase):
             fake_req = main.Request({"barcode": "123456", "avoid": ["peanuts"]})
             resp = asyncio.run(main.tool_check_allergens(fake_req))
             self.assertTrue(resp.success)
-            self.assertIn("No listed match found", resp.message)
+            self.assertIn("Could not confirm whether Sparse Product contains: peanuts.", resp.message)
+
+    def _check(self, avoid, **product):
+        product = {"name": "Product", **product}
+        with patch.object(main, "_lookup_barcode", AsyncMock(return_value={"product": product})):
+            return asyncio.run(main.tool_check_allergens(main.Request({"barcode": "123456", "avoid": avoid})))
+
+    def test_check_allergens_finds_other_forms_of_the_same_allergen(self):
+        for avoid, listed in (
+            ("peanut", "Roasted peanuts, salt"),
+            ("peanuts", "Peanut paste"),
+            ("egg", "Free-range eggs"),
+            ("eggs", "Whole eggs free-range, sugar"),
+            ("almond", "Almonds (12%)"),
+            ("soy", "Soybeans, water"),
+            ("soya", "Soybean oil"),
+            ("dairy", "Whey powder"),
+            ("milk", "Cappuccino milk powder"),
+            ("gluten", "Wheat flour"),
+            ("tree nuts", "Hazelnuts, cocoa"),
+            ("tree-nuts", "Cashews"),
+            ("nuts", "Peanuts"),
+            ("shellfish", "Shrimps, oysters"),
+            ("strawberry", "Strawberries"),
+            ("SOY", "SOYBEANS"),
+        ):
+            with self.subTest(avoid=avoid, listed=listed):
+                self.assertEqual(self._check([avoid], ingredients=listed).data["matches"], [avoid.lower()])
+        for avoid, tag in (("peanut", "peanuts"), ("egg", "eggs"), ("soy", "soybeans"), ("sesame", "sesame seeds"),
+                           ("shellfish", "crustaceans"), ("sulfites", "sulphur dioxide and sulphites")):
+            with self.subTest(avoid=avoid, tag=tag):
+                self.assertEqual(self._check([avoid], allergens=[tag]).data["matches"], [avoid])
+                self.assertEqual(self._check([avoid], traces=[tag]).data["matches"], [avoid])
+
+    def test_check_allergens_does_not_confuse_similar_words(self):
+        for avoid, listed in (("egg", "Eggplant"), ("wheat", "Buckwheat"), ("nut", "Nutmeg, coconut"), ("egg", "Egg-free")):
+            with self.subTest(avoid=avoid, listed=listed):
+                self.assertEqual(self._check([avoid], ingredients=listed).data["matches"], [])
+
+    def test_check_allergens_never_claims_an_allergen_is_absent(self):
+        # Even with full data: only the label can settle it.
+        response = self._check(["milk", "almond"], allergens=["milk", "nuts"], ingredients="Milk, chopped nuts")
+        self.assertEqual(
+            response.message,
+            "Product may include: milk. Could not confirm whether Product contains: almond. "
+            "Allergens and traces listed for it: milk, nuts. Verify the package label.",
+        )
+        self.assertEqual(response.data["unconfirmed"], ["almond"])
+        self.assertIn("none recorded", self._check(["kiwi"]).message)
+        self.assertNotIn("no listed match", self._check(["kiwi"]).message.lower())
 
     def test_check_allergens_detects_avoidance(self):
         product = {
