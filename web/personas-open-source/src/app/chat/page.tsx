@@ -5,7 +5,7 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { Send, Settings, Share, ArrowLeft, BadgeCheck, X } from 'lucide-react';
+import { Send, Settings, Share, ArrowLeft, BadgeCheck } from 'lucide-react';
 import { FaLinkedin } from 'react-icons/fa';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { Suspense } from 'react';
@@ -92,7 +92,6 @@ function ChatContent() {
   const [typingMessage, setTypingMessage] = useState<Message | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [userMessageCount, setUserMessageCount] = useState(0);
-  const [showDevicePopup, setShowDevicePopup] = useState(false);
   const [authReady, setAuthReady] = useState(false);
   const [authUid, setAuthUid] = useState<string | null>(null);
 
@@ -641,53 +640,6 @@ function ChatContent() {
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
   }, []);
-
-  useEffect(() => {
-    if (messages.length === 2 || (messages.length > 5 && messages.length % 5 === 0)) {
-      setShowDevicePopup(true);
-      const timer = setTimeout(() => setShowDevicePopup(false), 5000);
-      return () => clearTimeout(timer);
-    }
-  }, [messages.length]);
-
-  const DevicePopup = () => (
-    <div
-      className={`fixed bottom-48 right-4 z-50 transition-all duration-500 ${
-        showDevicePopup
-          ? 'translate-x-0 opacity-100'
-          : 'pointer-events-none translate-x-full opacity-0'
-      }`}
-    >
-      <Link
-        href="https://www.omi.me/?ref=personas&utm_source=personas.omi.me&utm_campaign=personas_chat"
-        target="_blank"
-        rel="noopener noreferrer"
-        className="relative block h-[200px] w-[220px] overflow-hidden rounded-2xl bg-black shadow-2xl"
-      >
-        <div className="absolute inset-0 bg-gradient-to-b from-transparent via-black/20 to-black/80">
-          <img
-            src="/omidevice.webp"
-            alt="Omi Device"
-            className="h-full w-full object-cover"
-          />
-        </div>
-        <div className="absolute bottom-2 left-0 right-0 text-center">
-          <p className="text-[14px] font-bold tracking-wide text-white">
-            Take your ai clone with you.
-          </p>
-        </div>
-        <button
-          onClick={(e) => {
-            e.preventDefault();
-            setShowDevicePopup(false);
-          }}
-          className="absolute right-4 top-4 text-white/80 transition-colors hover:text-white"
-        >
-          <X className="h-6 w-6" />
-        </button>
-      </Link>
-    </div>
-  );
 
   return (
     <div className="flex h-screen flex-col bg-zinc-900 text-white">
