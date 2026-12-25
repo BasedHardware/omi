@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable, Collection, Dict, Iterator, List, Optional, Sequence, Tuple, TypedDict, cast, overload
 
-from google.api_core.exceptions import RetryError
+from google.api_core.exceptions import GoogleAPIError, RetryError
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
@@ -1223,7 +1223,13 @@ def search_canonical_memories(
     if vector_only and pinecone_enabled():
         keyword_ids = []
     elif ledger_kinds is None:
-        keyword_ids = keyword_search_memory_ids(uid, normalized_query, limit=fetch_limit, db_client=client)
+        keyword_ids = keyword_search_memory_ids(
+            uid,
+            normalized_query,
+            limit=fetch_limit,
+            db_client=client,
+            **({'read_budget': budget} if budget is not None else {}),
+        )
     else:
         require_typesense_projection_ready(uid)
         keyword_ids = keyword_search_ledger_memory_ids(
@@ -1233,17 +1239,32 @@ def search_canonical_memories(
             limit=fetch_limit,
             db_client=client,
         )
+    vectors_configured = True
     if vector_query is None:
+        from database import vector_db
         from database.vector_db import query_memory_vector_candidates
 
+        vectors_configured = getattr(vector_db, 'index', None) is not None
         vector_query_fn = query_memory_vector_candidates
     else:
         vector_query_fn = vector_query
-    vector_options: _VectorBudgetOptions = {'timeout_seconds': budget.rpc_timeout()} if budget is not None else {}
+    vector_options: _VectorBudgetOptions = {}
+    # Without a vector index a hybrid search has one source fewer, not a failed one.
+    if budget is not None and (vector_only or vectors_configured):
+        vector_options['timeout_seconds'] = budget.rpc_timeout()
     if owner_summary:
         vector_options['owner_summary'] = True
     if ledger_kinds is None:
-        vector_result = vector_query_fn(uid, normalized_query, limit=fetch_limit, **vector_options)
+        try:
+            vector_result = vector_query_fn(uid, normalized_query, limit=fetch_limit, **vector_options)
+        except Exception as exc:
+            if budget is None or vector_only:
+                raise
+            logger.warning('memory vector search left out error_type=%s', type(exc).__name__)
+            budget.mark_partial()
+            from database.vector_db import VectorCandidateQueryResult
+
+            vector_result = VectorCandidateQueryResult()
     else:
         vector_result = vector_query_fn(
             uid,
@@ -1256,9 +1277,20 @@ def search_canonical_memories(
     if ledger_kinds is None and not vector_only and not owner_summary:
         from utils.memory.recent_word_candidates import recent_exact_word_memory_ids
 
-        recent_ids = recent_exact_word_memory_ids(
-            uid, normalized_query, capped_limit, client, device_scope_request, budget, as_of
-        )
+        # Reading the matches still needs time after this scan, so it gets half of what is left.
+        scan_budget = budget.part(0.5) if budget is not None else None
+        try:
+            recent_ids = recent_exact_word_memory_ids(
+                uid, normalized_query, capped_limit, client, device_scope_request, scan_budget, as_of
+            )
+        except (ListReadBudgetExhausted, GoogleAPIError) as exc:
+            if budget is None:
+                raise
+            logger.warning('recent memory scan left out error_type=%s', type(exc).__name__)
+            budget.mark_partial()
+            recent_ids = []
+        if budget is not None and scan_budget is not None and scan_budget.truncated:
+            budget.mark_partial()
         keyword_ids = merge_memory_search_ids(keyword_ids, recent_ids)
     merged_ids = merge_memory_search_ids(keyword_ids, vector_ids)
     if not merged_ids:

@@ -166,6 +166,7 @@ from utils.memory.canonical_memory_adapter import CanonicalVisibilityRetryError
 from utils.memory.memory_service import MemoryService, fetch_memory_dict, visibility_retry_http_exception
 from testing.parity_pack_v0.live_capture import capture_memory_write
 from utils.memory.memory_system import MemorySystem
+from utils.memory.search_budget import memory_search_budget, require_complete_if_empty
 from utils.memory.product_authorization import (
     ProductAuthorizationContext,
     authorize_memory_external_default_memory_read,
@@ -504,6 +505,8 @@ def search_memories_vector(
     auth_context: ProductAuthorizationContext = Depends(get_developer_memory_default_memory_read_context),
     query: str = Query(..., min_length=1),
     limit: int = Query(10, ge=1, le=100),
+    request: Request = None,
+    response: Response = None,
 ):
     """Search developer-readable default memory memory through hydrated vector candidates.
 
@@ -534,7 +537,9 @@ def search_memories_vector(
             },
         )
 
-    matches = MemoryService(db_client=db).search(uid, query, limit=min(limit, 20))
+    with memory_search_budget(request, response, context=auth_context) as budget:
+        matches = MemoryService(db_client=db).search(uid, query, limit=min(limit, 20))
+        require_complete_if_empty(matches, budget)
     items = [
         {
             'id': match.memory.id,
@@ -1599,12 +1604,12 @@ def get_conversations(
             status = 400
             logger.error(f"Invalid category in developer conversations: {type(e).__name__}")
             raise HTTPException(status_code=400, detail="Invalid category. Please provide a valid category.")
+        reject_oversized_filter(category_list, 'categories', MAX_CATEGORY_FILTER_VALUES)
 
         budget = external_lists.developer_conversation_offset_budget(request, response, offset, auth)
         cached = (
             external_lists.cached_external_list(request, response, auth, locals())
             if not home_transcription_presentation_gate_enabled()
-        reject_oversized_filter(category_list, 'categories', MAX_CATEGORY_FILTER_VALUES)
             else None
         )
         if cached is not None:

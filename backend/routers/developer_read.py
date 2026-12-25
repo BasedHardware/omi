@@ -133,6 +133,7 @@ def search_conversations(
 )
 def search_memories(
     request: Request,
+    response: Response,
     query: str = Query(..., min_length=1, max_length=2000),
     limit: int = Query(10, ge=1, le=20),
     auth_context: ProductAuthorizationContext = Depends(get_developer_memory_default_memory_read_context),
@@ -140,6 +141,7 @@ def search_memories(
     from database._client import db
     from utils.memory.product_authorization import authorize_memory_external_default_memory_read
     from utils.mcp_server.handlers.memories import search_memories_core
+    from utils.memory.search_budget import memory_search_budget, require_complete_if_empty
 
     reject_unknown_query(request, {'query', 'limit'})
     if not query.strip():
@@ -147,7 +149,10 @@ def search_memories(
     grant = authorize_memory_external_default_memory_read(auth_context, db_client=db)
     if not grant.allowed:
         raise HTTPException(status_code=grant.status_code, detail='This credential is not permitted to read memories.')
-    return search_memories_core(auth_context.uid, query, limit=limit)
+    with memory_search_budget(request, response, context=auth_context) as budget:
+        result = search_memories_core(auth_context.uid, query, limit=limit)
+        require_complete_if_empty(result['memories'], budget)
+    return result
 
 
 @router.get('/v1/dev/user/people', tags=['People'], operation_id='listPeople', response_model=PeopleResponse)

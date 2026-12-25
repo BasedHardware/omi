@@ -156,6 +156,7 @@ from utils.memory.read_resilience import (
     resilient_memory_read,
 )
 from utils.memory.rejected_memory_feedback import clear_rejected_memory_feedback_cache
+from utils.memory.search_budget import mcp_keyword_budget
 from utils.memory.required_promotion import required_processing_payload
 from utils.memory.required_intake import capture_budget as required_intake_capture_budget
 from config.memory_rollout import MemoryRolloutMode, rollout_mode_env_value
@@ -189,10 +190,6 @@ MAX_LEDGER_HISTORY_PROVIDER_WINDOW = 500
 MAX_LEDGER_REVERT_CHAIN_LENGTH = 64
 _LEDGER_QUERY_TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9']{1,63}")
 
-
-# REST dispatches through the same registry as MCP tools. Keep its deadline
-# out of tool arguments and out of canonical read admission/retries.
-mcp_keyword_budget: ContextVar[Optional[ListReadBudget]] = ContextVar("mcp_keyword_budget", default=None)
 
 _EXPLICIT_DELETION_ACTIVE: ContextVar[bool] = ContextVar("memory_service_explicit_deletion", default=False)
 
@@ -752,6 +749,8 @@ class CanonicalMemoryBackend:
             search_kwargs["similarity_ranked"] = True
         if vector_only:
             search_kwargs.update(vector_only=True, budget=budget)
+        elif budget is not None:
+            search_kwargs["budget"] = budget
         if ledger_kinds is not None:
             search_kwargs["ledger_kinds"] = ledger_kinds
         if as_of is not None:
@@ -3749,6 +3748,8 @@ class MemoryService:
                 canonical_kwargs["similarity_ranked"] = True
             if vector_only:
                 canonical_kwargs.update(vector_only=True, budget=budget)
+            elif budget is None and mcp_keyword_budget.get() is not None:
+                canonical_kwargs["budget"] = mcp_keyword_budget.get()
             if ledger_kinds is not None:
                 canonical_kwargs["ledger_kinds"] = ledger_kinds
             canonical = self._canonical.search(
@@ -3759,6 +3760,8 @@ class MemoryService:
         except HTTPException:
             raise
         except Exception as exc:
+            if budget is None and isinstance(exc, ListReadBudgetExhausted):
+                raise
             raise HTTPException(status_code=503, detail="Canonical memory search unavailable") from exc
         vector_history = os.getenv("MEMORY_HISTORICAL_SEARCH_ENABLED", "").strip().lower() == "on"
         history_eligible = ledger_kinds is None and (not vector_only or owner_summary)
@@ -3806,7 +3809,10 @@ class MemoryService:
         )
         matcher = _memory_word_matcher(query) if history_eligible and not vector_history else None
         budget = budget or mcp_keyword_budget.get()
-        if matcher is None or (budget is not None and budget.remaining_seconds <= 4 * LIST_READ_MIN_RPC_SECONDS):
+        if matcher is None:
+            return results
+        if budget is not None and budget.remaining_seconds <= 4 * LIST_READ_MIN_RPC_SECONDS:
+            budget.mark_partial()
             return results
         budget = budget or ListReadBudget.for_request(None, route='historical-search')
         outcome, window = HistoricalKeywordSearchOutcome.ERROR, 'unknown'
@@ -3853,6 +3859,7 @@ class MemoryService:
             return results[:canonical_count] + returned
         except Exception:
             # Keep the canonical page. A failed scan cannot authorize historical hits.
+            budget.mark_partial()
             record_fallback(
                 component='firestore_read',
                 from_mode='historical_keyword_search',
