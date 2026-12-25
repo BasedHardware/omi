@@ -42,6 +42,9 @@ package struct WALEntry: Codable, Identifiable {
   /// Sample rate in Hz (typically 16000)
   package var sampleRate: Int
 
+  /// The account the audio was recorded for. Nil when it is not known: such audio stays on disk.
+  package var owner: String?
+
   /// Current sync status
   package var status: WALStatus
 
@@ -91,6 +94,7 @@ package struct WALEntry: Codable, Identifiable {
     codec: String,
     channel: Int = 1,
     sampleRate: Int = 16000,
+    owner: String? = nil,
     status: WALStatus = .inProgress,
     storage: WALStorageType = .memory,
     filePath: String? = nil,
@@ -110,6 +114,7 @@ package struct WALEntry: Codable, Identifiable {
     self.codec = codec
     self.channel = channel
     self.sampleRate = sampleRate
+    self.owner = owner
     self.status = status
     self.storage = storage
     self.filePath = filePath
@@ -127,7 +132,7 @@ package struct WALEntry: Codable, Identifiable {
   }
 
   package enum CodingKeys: String, CodingKey {
-    case timerStart, codec, channel, sampleRate, status, storage, filePath, seconds
+    case timerStart, codec, channel, sampleRate, owner, status, storage, filePath, seconds
     case device, deviceModel, storageOffset, storageTotalBytes, fileNum, totalFrames
     case syncedFrameOffset, originalStorage, jobId, uploadedAt
   }
@@ -138,6 +143,7 @@ package struct WALEntry: Codable, Identifiable {
     codec = try container.decode(String.self, forKey: .codec)
     channel = try container.decodeIfPresent(Int.self, forKey: .channel) ?? 1
     sampleRate = try container.decodeIfPresent(Int.self, forKey: .sampleRate) ?? 16000
+    owner = try container.decodeIfPresent(String.self, forKey: .owner)
     status = try container.decode(WALStatus.self, forKey: .status)
     storage = try container.decode(WALStorageType.self, forKey: .storage)
     filePath = try container.decodeIfPresent(String.self, forKey: .filePath)
@@ -160,6 +166,7 @@ package struct WALEntry: Codable, Identifiable {
     try container.encode(codec, forKey: .codec)
     try container.encode(channel, forKey: .channel)
     try container.encode(sampleRate, forKey: .sampleRate)
+    try container.encodeIfPresent(owner, forKey: .owner)
     try container.encode(status, forKey: .status)
     try container.encode(storage, forKey: .storage)
     try container.encodeIfPresent(filePath, forKey: .filePath)

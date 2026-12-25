@@ -1,5 +1,6 @@
 import Foundation
 import OmiSupport
+import OmiWAL
 
 extension RewindDatabase {
   /// Apply the local-data half of the account-deletion acceptance boundary.
@@ -14,8 +15,7 @@ extension RewindDatabase {
     accepted: Bool,
     profileRoot: URL? = nil,
     legacyRoot: URL? = nil,
-    includeLegacyStorage: Bool? = nil,
-    settings: UserDefaults = .standard
+    includeLegacyStorage: Bool? = nil
   ) throws {
     guard accepted else { return }
     guard let ownerID, !ownerID.isEmpty else {
@@ -29,13 +29,24 @@ extension RewindDatabase {
 
     let fileManager = FileManager.default
     let resolvedProfileRoot = profileRoot ?? DesktopLocalProfile.applicationSupportURL()
-    try PendantAudioOwner.accountWillBeDeleted(ownerID, profileRoot: resolvedProfileRoot, settings: settings)
     let ownerDirectory =
       resolvedProfileRoot
       .appendingPathComponent("users", isDirectory: true)
       .appendingPathComponent(ownerID, isDirectory: true)
     if fileManager.fileExists(atPath: ownerDirectory.path) {
       try fileManager.removeItem(at: ownerDirectory)
+    }
+
+    // Pendant audio is kept in one folder for every account. Only what names this one goes.
+    let audioDirectory = resolvedProfileRoot.appendingPathComponent("wals", isDirectory: true)
+    for index in ["wals.json", "wals_backup.json"] {
+      guard let data = try? Data(contentsOf: audioDirectory.appendingPathComponent(index)),
+        let metadata = try? JSONDecoder().decode(WALMetadata.self, from: data)
+      else { continue }
+      for file in metadata.wals.filter({ $0.owner == ownerID }).compactMap(\.filePath) where !file.isEmpty {
+        let target = audioDirectory.appendingPathComponent(file)
+        if fileManager.fileExists(atPath: target.path) { try fileManager.removeItem(at: target) }
+      }
     }
 
     let shouldDeleteLegacy =

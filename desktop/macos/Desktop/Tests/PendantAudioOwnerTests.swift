@@ -3,59 +3,55 @@ import XCTest
 
 @testable import Omi_Computer
 
-/// The files name no account. They are uploaded only from a Mac that has had one account.
+/// Pendant audio is uploaded, and deleted, only for the account stored with it.
 @MainActor
 final class PendantAudioOwnerTests: XCTestCase {
   private let alice = "pendant-alice"
   private let bob = "pendant-bob"
   private var root = FileManager.default.temporaryDirectory
-  private var settings = UserDefaults.standard
   private var owner: RuntimeOwnerAuthorityTestFixture?
   private var uploads: [String] = []
 
   override func setUp() async throws {
-    let name = "pendant-audio-owner-\(UUID().uuidString)"
-    root = FileManager.default.temporaryDirectory.appendingPathComponent(name, isDirectory: true)
-    settings = try XCTUnwrap(UserDefaults(suiteName: name))
+    root = FileManager.default.temporaryDirectory
+      .appendingPathComponent("pendant-audio-owner-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: audio, withIntermediateDirectories: true)
     AccountCutoverControlManager.shared.resetForTesting()
     AccountCutoverControlManager.shared.apply(.legacyDefault)
     owner = RuntimeOwnerAuthorityTestFixture()
     await owner?.establish(authOwnerID: alice)
-    try addAccount(alice)
-    try FileManager.default.createDirectory(at: audio, withIntermediateDirectories: true)
-    for file in ["one.bin", "two.bin"] { try Data([1]).write(to: audio.appendingPathComponent(file)) }
   }
 
   override func tearDown() async throws {
     await owner?.restore()
     AccountCutoverControlManager.shared.resetForTesting()
-    settings.removePersistentDomain(forName: root.lastPathComponent)
     try? FileManager.default.removeItem(at: root)
   }
 
-  func testTheOnlyAccountUploadsItsAudio() async throws {
-    try addAccount("anonymous")
-    leaveTaskListTrace(of: alice, version: 9)
+  func testAudioWithoutAnOwnerIsNeitherUploadedNorDeleted() async throws {
+    let service = try makeService(owners: [nil, nil])
 
-    let service = makeService()
     await service.syncToCloud()
+    try await deleteAccount(alice)
 
-    XCTAssertEqual(uploads, ["one.bin", "two.bin"])
-    XCTAssertEqual(service.wals.map(\.status), [.synced, .synced])
+    XCTAssertEqual(uploads, [])
+    XCTAssertEqual(service.wals.map(\.status), [.miss, .miss])
+    XCTAssertEqual(try filesOnDisk(), ["0.bin", "1.bin"])
   }
 
-  func testAudioStaysOnAMacWithTwoAccounts() async throws {
-    try addAccount(bob)
-    try await assertNothingLeaves()
-  }
+  func testOwnedAudioIsUploadedAndDeletedOnlyForItsOwner() async throws {
+    let service = try makeService(owners: [alice, bob, nil])
 
-  func testAnAccountDeletedEarlierStillCounts() async throws {
-    leaveTaskListTrace(of: bob, version: 3)
-    try await assertNothingLeaves()
+    await service.syncToCloud()
+    try await deleteAccount(alice)
+
+    XCTAssertEqual(uploads, ["0.bin"])
+    XCTAssertEqual(service.wals.map(\.status), [.synced, .miss, .miss])
+    XCTAssertEqual(try filesOnDisk(), ["1.bin", "2.bin"])
   }
 
   func testAccountChangeStopsTheRemainingUploads() async throws {
-    let service = makeService()
+    let service = try makeService(owners: [alice, alice])
     let upload = try XCTUnwrap(service.uploadLocalFilesHandler)
     service.uploadLocalFilesHandler = { [owner, bob] url in
       await owner?.establish(authOwnerID: bob)
@@ -64,52 +60,47 @@ final class PendantAudioOwnerTests: XCTestCase {
 
     await service.syncToCloud()
 
-    XCTAssertEqual(uploads, ["one.bin"])
+    XCTAssertEqual(uploads, ["0.bin"])
     XCTAssertEqual(service.wals.last?.status, .miss)
   }
 
-  func testDeletingTheOnlyAccountDeletesItsAudio() async throws {
-    try await deleteAccount(alice)
-    XCTAssertFalse(FileManager.default.fileExists(atPath: audio.path))
-  }
+  func testNewAudioKeepsItsAccountUnlessTheAccountChanged() async throws {
+    let service = try makeService(owners: [])
+    service.startRecording(device: "pendant", codec: "opus")
+    service.addFrame(Data([1]))
+    service.createWalFromCurrentFramesForTesting()
+    service.addFrame(Data([2]))
+    await owner?.establish(authOwnerID: bob)
+    service.stopRecording()
+    await service.waitForFrameWriteForTesting()
 
-  func testDeletingOneOfTwoAccountsDoesNotHandItsAudioToTheOther() async throws {
-    try addAccount(bob)
-    try await deleteAccount(bob)
-    try await assertNothingLeaves()
+    XCTAssertEqual(service.wals.map(\.owner), [alice, nil])
   }
 
   // MARK: - Helpers
 
   private var audio: URL { root.appendingPathComponent("wals", isDirectory: true) }
 
-  private func addAccount(_ id: String) throws {
-    try FileManager.default.createDirectory(
-      at: root.appendingPathComponent("users/\(id)", isDirectory: true), withIntermediateDirectories: true)
-  }
-
-  private func leaveTaskListTrace(of id: String, version: Int) {
-    let key = "tasksFullSyncCompleted_v\(version)_\(id)"
-    settings.set(true, forKey: key)
+  private func filesOnDisk() throws -> [String] {
+    try FileManager.default.contentsOfDirectory(atPath: audio.path).filter { $0.hasSuffix(".bin") }.sorted()
   }
 
   private func deleteAccount(_ id: String) async throws {
-    // Its own handle on the same settings: the database runs off the main actor.
-    let name = root.lastPathComponent
-    guard let settings = UserDefaults(suiteName: name) else { return XCTFail("no test settings") }
     try await RewindDatabase.shared.applyAcceptedAccountDeletionLocalDataPolicy(
-      ownerID: id, accepted: true, profileRoot: root, includeLegacyStorage: false, settings: settings)
+      ownerID: id, accepted: true, profileRoot: root, includeLegacyStorage: false)
   }
 
-  private func makeService() -> WALService {
-    let service = WALService(settings: settings, walDirectoryForTesting: audio)
+  private func makeService(owners: [String?]) throws -> WALService {
+    let service = WALService(walDirectoryForTesting: audio)
     service.setWalsForTesting(
-      ["one.bin", "two.bin"].enumerated().map { index, file in
-        WALEntry(
-          timerStart: Int(Date().timeIntervalSince1970) + index, codec: "opus", status: .miss, storage: .disk,
-          filePath: file,
-          device: "pendant", deviceModel: "Omi")
+      try owners.enumerated().map { index, owner in
+        try Data([1]).write(to: audio.appendingPathComponent("\(index).bin"))
+        return WALEntry(
+          timerStart: Int(Date().timeIntervalSince1970) + index, codec: "opus", owner: owner, status: .miss,
+          storage: .disk, filePath: "\(index).bin", device: "pendant", deviceModel: "Omi")
       })
+    service.saveWals()
+    service.waitForWalMetadataWritesForTesting()
     service.uploadLocalFilesHandler = { [weak self] url in
       self?.uploads.append(url.lastPathComponent)
       return .done(
@@ -117,16 +108,5 @@ final class PendantAudioOwnerTests: XCTestCase {
           newMemories: [], updatedMemories: [], failedSegments: 0, totalSegments: 1, errors: []))
     }
     return service
-  }
-
-  private func assertNothingLeaves(line: UInt = #line) async throws {
-    let service = makeService()
-    await service.syncToCloud()
-    XCTAssertEqual(uploads, [], line: line)
-    XCTAssertEqual(service.wals.map(\.status), [.miss, .miss], line: line)
-    for file in ["one.bin", "two.bin"] {
-      XCTAssertTrue(
-        FileManager.default.fileExists(atPath: audio.appendingPathComponent(file).path), "\(file) stays", line: line)
-    }
   }
 }
