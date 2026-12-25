@@ -16,6 +16,7 @@ from unittest.mock import MagicMock, AsyncMock
 from fastapi import HTTPException, Response
 import pytest
 
+from database.conversation_merge_policy import source_has_merge_receipt
 from database import conversation_tombstones as tombstones
 from database import owner_data_registry, user_data_deletion
 from database.account_deletion_operational_holds import StoragePrefixPurgeBlocked, StoragePrefixPurgeError
@@ -146,6 +147,7 @@ def function(path, name, namespace):
         namespace['ExitStack'] = ExitStack
         namespace.setdefault('accepts_conversation_deletes', lambda: False)
         namespace.setdefault('delete_was_tapped', delete_was_tapped)
+        namespace.setdefault('source_has_merge_receipt', source_has_merge_receipt)
         namespace.setdefault('destructive_operation_gate', lambda *args, **kwargs: nullcontext())
         namespace.setdefault('CONVERSATION_DELETE_GATE_WAIT_SECONDS', 0.0)
         namespace.setdefault('deferred_batch_purges', lambda uid: nullcontext())
