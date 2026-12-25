@@ -20,7 +20,6 @@ from database._client import get_firestore_client, run_transactional, is_retryab
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
 from database.conversation_finalization_schema import FINALIZATION_JOBS_COLLECTION
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
-from database.conversation_tombstones import COLLECTION as DELETED_CONVERSATIONS
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from database.home_feed_writer import note_stored_conversation
 
@@ -89,7 +88,7 @@ def _deletion_starts_between(client, uid, start, end) -> bool:
     query = (
         client.collection('users')
         .document(uid)
-        .collection(DELETED_CONVERSATIONS)
+        .collection('deleted_conversations')
         .where(filter=FieldFilter('started_at', '>=', datetime.fromtimestamp(start, timezone.utc)))
         .where(filter=FieldFilter('started_at', '<', datetime.fromtimestamp(end, timezone.utc)))
         .limit(1)
