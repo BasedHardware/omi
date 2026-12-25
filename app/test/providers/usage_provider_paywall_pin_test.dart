@@ -9,6 +9,7 @@ import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/models/stt_provider.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/models/transcription_allowance.dart';
+import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/services/capture/on_device_stt_preparer.dart';
 import 'package:omi/services/capture/phone_transcription_choice.dart';
 import 'package:omi/services/capture/transcription_allowance_cache.dart';
@@ -230,17 +231,26 @@ void main() {
     expect(released, 1);
   });
 
-  test('sign-out releases the phone choice so the next account starts on Omi', () async {
-    await _switchToFreeFromPaywall();
-    SharedPreferencesUtil().phoneModelOnWifiPending = 'pin';
-    final provider = UsageProvider(subscriptionRequest: () async => null);
-    addTearDown(provider.dispose);
-    provider.clearUserData();
-    await pumpEventQueue();
-    expect(SharedPreferencesUtil().customSttConfig.isEnabled, isFalse);
-    expect(SharedPreferencesUtil().paywallOnDeviceSttConfigId, isEmpty);
-    expect(SharedPreferencesUtil().phoneModelOnWifiPending, isEmpty);
-  });
+  for (final uid in ['owner', 'someone-else']) {
+    test('sign-out keeps the phone choice when $uid signs in; a paid plan still ends it', () async {
+      SharedPreferencesUtil().uid = 'owner';
+      final pinned = await _switchToFreeFromPaywall();
+      SharedPreferencesUtil().phoneModelOnWifiPending = 'pin';
+      final provider = UsageProvider(subscriptionRequest: () async => null);
+      addTearDown(provider.dispose);
+      provider.clearUserData();
+      await pumpEventQueue();
+      await clearPreferencesForSignOut();
+      await SharedPreferencesUtil.init();
+      SharedPreferencesUtil().uid = uid;
+
+      expect(SharedPreferencesUtil().customSttConfig.sttConfigId, pinned.sttConfigId);
+      expect(PhoneTranscriptionChoice.isPinned(SharedPreferencesUtil()), isTrue);
+      expect(SharedPreferencesUtil().phoneModelOnWifiPending, isEmpty);
+      expect((await _fetch(PlanType.basic)).sttConfigId, pinned.sttConfigId);
+      expect((await _fetch(PlanType.unlimited)).isEnabled, isFalse);
+    });
+  }
 
   group('Android "On Wi-Fi later"', () {
     var prepared = 0;

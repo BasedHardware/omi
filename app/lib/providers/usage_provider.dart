@@ -472,7 +472,7 @@ class UsageProvider with ChangeNotifier {
 
   bool get _isPaidPlan => _subscription?.subscription.plan.isPaid ?? false;
 
-  /// Called when the persisted phone choice changed outside Settings (a paid plan or sign-out
+  /// Called when the persisted phone choice changed outside Settings (a paid plan
   /// released it, or "On Wi-Fi later" finished), so capture reconnects with the new source. Wired
   /// by the home page to the capture provider.
   VoidCallback? _onPhoneChoiceChanged;
@@ -656,8 +656,7 @@ class UsageProvider with ChangeNotifier {
   /// Wipes user-scoped state on logout so the next account doesn't inherit
   /// the previous account's subscription/usage (e.g. a stale Pro badge).
   void clearUserData() {
-    // The phone choice belongs to the account that made it; the next account starts on Omi.
-    unawaited(PhoneTranscriptionChoice.release(SharedPreferencesUtil()));
+    // The phone choice stays (PhoneSttChoice): only a paid plan or the reader sends new sound to Omi.
     SharedPreferencesUtil().phoneModelOnWifiPending = '';
     unawaited(_wifiWait?.cancel());
     _wifiWait = null;
