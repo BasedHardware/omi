@@ -137,7 +137,7 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     // Also a connect of the Watch, or of a page that was left: one connect at a time.
-    final held = context.select<OnboardingProvider?, bool>((pairing) => pairing?.isClicked ?? false);
+    final held = context.select<OnboardingProvider?, bool>((pairing) => pairing?.isConnectingWatch ?? false);
     final phase = _flow.phase;
     final connected = phase == AccessoryPairingPhase.connected;
     final retry = phase == AccessoryPairingPhase.cancelled || phase == AccessoryPairingPhase.failed;
