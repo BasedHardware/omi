@@ -5,6 +5,7 @@ from unittest.mock import Mock
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import os
+from types import SimpleNamespace
 from urllib.parse import urlparse
 from uuid import uuid4
 
@@ -17,8 +18,13 @@ from database import action_items
 from database import conversation_merge_jobs as merges
 from database import conversation_tombstones
 from database import conversations
+from models.conversation import Conversation
+from models.structured import ActionItem, Structured
 from utils.conversations import merge_conversations as worker
 from utils.conversations import merge_conversations_job as coordinator
+from utils.conversations import process_conversation
+from utils.conversations.processing_trigger import ProcessingTrigger
+from utils.llm import conversation_processing
 from utils import notification_dispatch
 from database import conversation_quiet_checks as checks
 from database import recording_sessions
@@ -201,21 +207,23 @@ def test_a_source_deleted_after_the_last_check_keeps_its_text_out_of_the_merge(w
     tasks = user.collection('action_items')
     wrote, later = datetime.now(timezone.utc), datetime.now(timezone.utc) + timedelta(minutes=1)
 
-    def task(name, cid, *words, **edit):
+    def task(name, cid, *words, fields=None, **edit):
         row = {
             'description': 'synthetic',
             'conversation_id': cid,
             'source': 'conversation',
             'completed': False,
-            'created_at': wrote,
+            'created_at': wrote - timedelta(seconds=1),  # The notes stamp it, before the writer.
             'updated_at': wrote,
             'provenance': [{'kind': 'conversation', 'id': cid, 'transcript_segment_ids': list(words)}],
-            **edit,
+            **(fields or {}),
         }
         tasks.document(name).set(row)
-        return row
+        if edit:
+            tasks.document(name).update({**edit, 'updated_at': later})
+        return tasks.document(name).get().to_dict()
 
-    done = {'completed': True, 'completed_at': later, 'updated_at': later}
+    done = {'completed': True, 'completed_at': later}
     own = {
         'own-a': task('own-a', 'a', 'a'),
         'own-b': task('own-b', 'b', 'b'),
@@ -224,9 +232,10 @@ def test_a_source_deleted_after_the_last_check_keeps_its_text_out_of_the_merge(w
     for name, words in (('living', [living]), ('deleted', [deleted]), ('both', ['a', 'b']), ('unnamed', [])):
         task(f'untouched-{name}', target.id, *words)
         task(f'done-{name}', target.id, *words, **done)
-        task(f'edited-{name}', target.id, *words, description='synthetic edit', updated_at=later)
-    task('added-by-hand', target.id, source='manual', provenance=None)
-    task('removed-by-owner', target.id, living, deleted=True, updated_at=later)
+        task(f'edited-{name}', target.id, *words, description='synthetic edit')
+    task('added-by-hand', target.id, fields={'source': 'manual', 'provenance': None})
+    task('accepted', target.id, living, fields={'candidate_id': 'synthetic'})
+    task('removed-by-owner', target.id, living, deleted=True)
     for module in (action_items, conversations, conversation_tombstones):
         monkeypatch.setattr(module, 'db', client)
     monkeypatch.setattr(worker, 'firestore_db', client)
@@ -254,16 +263,65 @@ def test_a_source_deleted_after_the_last_check_keeps_its_text_out_of_the_merge(w
     assert not target.get().exists and marker.get().exists
     assert {outcome: count(outcome) - before[outcome] for outcome in before} == {
         'deleted': 8,
-        'kept': 3,
+        'kept': 4,
         'kept_unknown': 2,
     }
     left = {row.id: row.to_dict() for row in tasks.stream()}
     assert {name: left.pop(name) for name in own} == own
     # What the owner did not touch goes. What they did stays, unless it repeats the deleted words.
-    assert set(left) == {'done-living', 'edited-living', 'done-unnamed', 'edited-unnamed', 'added-by-hand'}
+    stays = {'done-living', 'edited-living', 'done-unnamed', 'edited-unnamed', 'added-by-hand', 'accepted'}
+    assert set(left) == stays
     assert all(row['conversation_id'] is None for row in left.values())
     assert left['done-living']['completed'] and left['edited-living']['description'] == 'synthetic edit'
     assert user.collection('conversations').document(living).get().to_dict()['status'] == 'completed'
+
+
+def test_a_rollback_knows_an_untouched_task_as_the_notes_store_it(world, monkeypatch):
+    """The notes stamp ``created_at`` before the writer stamps ``updated_at``: that is not an edit."""
+    client, owner, user = world
+    _job, _claimed, target = seed_merge(world)
+    for module in (action_items, conversation_tombstones):
+        monkeypatch.setattr(module, 'db', client)
+    for name in (
+        'delete_action_item_vectors_batch',
+        'emit_product_event',
+        'send_action_item_data_message',
+        'submit_with_context',
+        'sync_action_item_reminder',
+        'upsert_action_item_vectors_batch',
+    ):
+        monkeypatch.setattr(process_conversation, name, Mock())
+    monkeypatch.setattr(conversation_processing, 'finish_notes_contract', lambda structured, **_: structured)
+    prefix = SimpleNamespace(transcript_body='synthetic', context='synthetic')
+    found = [ActionItem(description=f'synthetic {cid}', source_segment_ids=[cid]) for cid in ('a', 'b')]
+    notes = conversation_processing._finish_shaped_notes(
+        Structured(title='synthetic', overview='synthetic', action_items=found),
+        prefix,
+        False,
+        'UTC',
+        uid=owner,
+        words=1,
+    )
+    now = datetime.now(timezone.utc)
+    process_conversation._write_action_items(
+        owner,
+        Conversation(
+            id=target.id,
+            created_at=now,
+            started_at=now,
+            finished_at=now,
+            structured=notes,
+            transcript_segments=target.get().to_dict()['transcript_segments'],
+        ),
+        ProcessingTrigger.MERGE,
+    )
+    rows = {row.to_dict()['description']: row for row in user.collection('action_items').stream()}
+    assert rows['synthetic a'].get('created_at') < rows['synthetic a'].get('updated_at')
+    action_items.update_action_item(owner, rows['synthetic b'].id, {'description': 'synthetic edit'})
+    going = action_item_refresh.undo_merge(owner, target.id, from_deleted=lambda _task: False, firestore_client=client)
+    assert [row['id'] for row in going] == [rows['synthetic a'].id]
+    kept = action_items.get_action_item(owner, rows['synthetic b'].id)
+    assert kept['description'] == 'synthetic edit' and kept['conversation_id'] is None
 
 
 def test_preexisting_partial_merge_receipt_fences_new_admission(world):

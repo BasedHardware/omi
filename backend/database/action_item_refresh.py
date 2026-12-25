@@ -20,7 +20,7 @@ from database._client import get_firestore_client, run_transactional
 from database.action_items import typed_doc
 from database.action_items import _prepare_action_item_for_write  # pyright: ignore[reportPrivateUsage]
 from database.action_items_cache import bump_action_items_list_version
-from database.action_item_refresh_policy import LIMIT, RECEIPT, plan, protected_donor
+from database.action_item_refresh_policy import LIMIT, RECEIPT, plan
 from database.owner_edit_fields import ACTION_ITEMS_EDIT_REVISION
 
 UNDONE = Counter(
@@ -233,14 +233,24 @@ def pending_rows(uid: str, conversation_id: str, task_ids: list[str], *, firesto
     return rows
 
 
+def _nobody_touched(snapshot: Any, row: dict) -> bool:
+    """The notes wrote this task, and nothing was written to it since.
+
+    Its own ``created_at`` and ``updated_at`` cannot tell: the notes stamp the first before the writer stamps the
+    second. An export writes to it too, so an exported one counts as touched.
+    """
+    from_notes = row.get('source') == 'conversation' and not row.get('candidate_id')
+    return from_notes and snapshot.create_time == snapshot.update_time
+
+
 def undo_merge(
     uid: str, conversation_id: str, *, from_deleted: Callable[[dict], bool | None], firestore_client: Any = None
 ) -> list[dict]:
     """Hide the tasks a merge wrote before it rolled back, and return them for deletion. Safe to repeat until then.
 
-    One that its owner added or touched stays, as a task without a conversation. ``from_deleted`` tells whether a task
-    comes from words of a source deleted meanwhile: that goes, touched or not, as when that conversation is deleted.
-    None if it cannot tell: that stays, and is counted.
+    One that its owner added, accepted or touched stays, as a task without a conversation. ``from_deleted`` tells
+    whether a task comes from words of a source deleted meanwhile: that goes, touched or not, as when that
+    conversation is deleted. None if it cannot tell: that stays, and is counted.
     """
     client = firestore_client if firestore_client is not None else get_firestore_client()
     tasks = client.collection('users').document(uid).collection('action_items')
@@ -249,12 +259,13 @@ def undo_merge(
     for ref in [snapshot.reference for snapshot in query.select([]).stream()]:
 
         def settle(space_tx):
-            row = typed_doc(ref.get(transaction=space_tx.transaction))
+            snapshot = ref.get(transaction=space_tx.transaction)
+            row = typed_doc(snapshot)
             if row.get('conversation_id') != conversation_id:
                 return None, None
             if row.get('deleted'):
                 return None, row
-            goes = not protected_donor(row, []) or from_deleted(row)
+            goes = _nobody_touched(snapshot, row) or from_deleted(row)
             patch = {'deleted': True} if goes else {'conversation_id': None}
             space_tx.action_items.stage_write('update', ref.id, patch)
             return ('deleted', row) if goes else ('kept_unknown' if goes is None else 'kept', None)
