@@ -1633,8 +1633,9 @@ class ConversationDetailProvider extends ChangeNotifier
     }
   }
 
-  /// Lists Google Calendar events around the conversation time for the picker UI
-  Future<List<CalendarEventLink>> listCalendarEventsForPicker() async {
+  /// Lists Google Calendar events around the conversation time for the picker UI; null when the
+  /// calendar could not be read.
+  Future<List<CalendarEventLink>?> listCalendarEventsForPicker() async {
     try {
       final conversationStart = conversation.startedAt ?? conversation.createdAt;
       final conversationEnd = conversation.finishedAt ?? conversationStart.add(const Duration(hours: 1));
@@ -1645,7 +1646,7 @@ class ConversationDetailProvider extends ChangeNotifier
       return await listGoogleCalendarEvents(timeMin: timeMin, timeMax: timeMax, maxResults: 30);
     } catch (e) {
       debugPrint('Error listing calendar events: $e');
-      return [];
+      return null;
     }
   }
 
