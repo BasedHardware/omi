@@ -1,8 +1,8 @@
 # `context_core` — the portable half of the data plane
 
 A dependency-free C++17 library holding the **pure decision rules** that turn stored rows into an
-answer, plus a flat C ABI so both hosts can call it: the macOS Swift package links it into
-`ContextCore`, and the Windows CMake project (`../windows`) builds the identical sources.
+answer, plus a flat C ABI so a host can call it: the macOS Swift package links it into
+`ContextCore`.
 
 It contains no I/O, no SQLite, no platform API, and no text tokenization. That is the whole point of
 where the seam was cut.
@@ -51,5 +51,4 @@ machines nobody has configured yet.
 
 On macOS the same sources are also compiled by SwiftPM as the `ContextCoreCxx` target and covered a
 second time, through `ContextCore`, by `swift test --package-path desktop/context-for-claude`. The
-two builds must agree; if they ever do not, the CMake build is the one that is honest, because it is
-the one Windows uses.
+two builds must agree.
