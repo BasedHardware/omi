@@ -226,7 +226,7 @@ def test_resume_continues_without_repeating_writes(tmp_path):
     items = make_items(10)
     path = tmp_path / 'checkpoint'
     first = Typesense()
-    stopped = run(items, source(items), first, tmp_path, limits=repair.Limits(max_firestore_reads=12))
+    stopped = run(items, source(items), first, tmp_path, limits=repair.Limits(max_firestore_reads=16))
     assert (stopped.stop_reason, stopped.processed) == ('firestore_read_cap', 4)
     assert 'user-a' not in path.read_text() and 'conv-' not in path.read_text()
 
@@ -284,7 +284,7 @@ def test_dry_run_is_the_default_and_writes_nothing(tmp_path, monkeypatch, capsys
         'would_upsert': 1,
         'errors': 0,
         'timeouts': 0,
-        'firestore_reads': 5,  # The deletion mark is read only for the one that still exists.
+        'firestore_reads': 6,  # The mark, and the second look, only for the one that still exists.
         'firestore_reads_before': 0,
         'stop_reason': 'complete',
     }
@@ -365,13 +365,13 @@ def test_live_guards_also_run_on_elapsed_time(tmp_path):
 
 
 @pytest.mark.parametrize('apply', [True, False])
-@pytest.mark.parametrize('cap', [1, 5, 6])
+@pytest.mark.parametrize('cap', [1, 7, 8])
 def test_firestore_read_cap_is_never_exceeded(tmp_path, apply, cap):
     items = make_items(10)
     firestore = source(items)
     limits = repair.Limits(max_firestore_reads=cap)
     totals = run(items, firestore, Typesense(), tmp_path, apply=apply, limits=limits)
-    assert len(firestore.reads) == totals.firestore_reads == cap // 3 * 3
+    assert len(firestore.reads) == totals.firestore_reads == cap // 4 * 4
     assert totals.stop_reason == 'firestore_read_cap'
     if apply:
         # The cap covers the whole job, not each restart.
@@ -383,15 +383,15 @@ def test_firestore_read_cap_is_never_exceeded(tmp_path, apply, cap):
 @pytest.mark.parametrize('stage', ['read', 'write'])
 def test_interrupted_items_stay_charged_against_the_read_cap(tmp_path, stage):
     items = make_items(5)
-    limits = repair.Limits(max_firestore_reads=9)
+    limits = repair.Limits(max_firestore_reads=12)
     interrupt = KeyboardInterrupt()
     firestore = source(items, interrupt if stage == 'read' else LIVE)
     index = Typesense(fail=lambda n: interrupt if stage == 'write' else None)
     for attempt in range(3):
         totals = run(items, firestore, index, tmp_path, limits=limits)
-        assert (totals.stop_reason, totals.firestore_reads_before) == ('interrupted', attempt * 3)
+        assert (totals.stop_reason, totals.firestore_reads_before) == ('interrupted', attempt * 4)
     totals = run(items, firestore, index, tmp_path, limits=limits)
-    assert (totals.stop_reason, totals.firestore_reads_before) == ('firestore_read_cap', 9)
+    assert (totals.stop_reason, totals.firestore_reads_before) == ('firestore_read_cap', 12)
     assert len(firestore.reads) == (6 if stage == 'read' else 9)
 
 
@@ -415,7 +415,7 @@ def test_reservation_is_durable_before_the_first_read(tmp_path):
             return read(self, field_paths)
 
     assert run(items, Watching(firestore.docs), Typesense(), tmp_path).upserted == 1
-    assert json.loads(seen[0]) == {'item': items[0].key, 'reserved': 3}
+    assert json.loads(seen[0]) == {'item': items[0].key, 'reserved': 4}
 
 
 def test_settled_reservation_charges_only_the_reads_made(tmp_path):

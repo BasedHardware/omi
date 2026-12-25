@@ -353,7 +353,7 @@ def test_a_marked_conversation_is_not_written_while_its_row_still_exists(world):
     world.talk('living')
     before = world.reads
     typesense_index.sync_conversation_index_after_write(UID, 'living')
-    assert world.reads - before == 3  # Account policy, conversation, and the mark this adds.
+    assert world.reads - before == 4  # Account policy, conversation, mark, and the conversation again after the write.
 
 
 def test_an_unreadable_mark_writes_and_removes_nothing(world):
@@ -389,7 +389,8 @@ def test_a_delete_that_commits_while_the_row_is_being_settled_is_still_owed(worl
     def raced(document):
         upsert(document)
         world.upsert = upsert
-        _erase_row(world, 'c')
+        world.mark('c')  # The owner's delete: the row is erased later.
+        _arm(world, 'c')
 
     world.upsert = raced
     world.later()
@@ -425,6 +426,21 @@ def test_a_hold_keeps_the_entry_with_the_row_until_it_is_released(world):
     assert 'gone' in world.index and owed(world.rows) == ['gone']
     world.hold(active=False)
     assert world.later()['settled'] == 1 and world.index == {}
+
+
+def test_a_held_entry_stays_when_its_row_goes_during_the_write(world):
+    world.talk('a')
+    _arm(world, 'a')
+    world.hold()
+    upsert = world.upsert
+
+    def raced(document):
+        upsert(document)
+        world.rows.pop(('users', UID, 'conversations', 'a'))
+
+    world.upsert = raced
+    assert world.later() == {'settled': 0, 'held': 1, 'failed': 0}
+    assert 'a' in world.index and owed(world.rows) == ['a']
 
 
 def test_an_unreadable_hold_removes_nothing(world, monkeypatch):
@@ -472,6 +488,27 @@ def test_a_write_that_starts_after_an_account_was_erased_puts_nothing_back(world
     world.upsert(late)  # One left behind goes with the next look, without a mark.
     typesense_index.sync_conversation_index_after_write(UID, 'a')
     assert world.index == {}
+
+
+@pytest.mark.parametrize('writer', ['after a write', 'retry'])
+@pytest.mark.parametrize('wiped', [True, False])
+def test_a_write_that_lands_after_a_wipe_purged_the_index_is_taken_out(world, writer, wiped):
+    world.talk('a')
+    upsert = world.upsert
+
+    def after_the_purge(document):
+        if wiped:
+            world.rows.clear()
+            account_deletion.purge_user_conversation_index(UID)
+        upsert(document)
+
+    world.upsert = after_the_purge
+    if writer == 'retry':
+        _arm(world, 'a')
+        world.later()
+    else:
+        typesense_index.sync_conversation_index_after_write(UID, 'a')
+    assert set(world.index) == (set() if wiped else {'a'})
 
 
 def test_an_account_wipe_erases_its_own_retry_rows_and_no_other(world):

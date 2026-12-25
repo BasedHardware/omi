@@ -354,6 +354,26 @@ def _living_row(uid: str, conversation_id: str, *, firestore_client: Any = None)
     return None if marker.get().exists else data
 
 
+def _upsert_entry(
+    uid: str,
+    conversation_id: str,
+    document: Dict[str, Any],
+    *,
+    firestore_client: Any = None,
+    permit_removal: Callable[[str], None] = lambda uid: None,
+) -> None:
+    """Write one entry, and take it out again when the conversation row went away in the meantime.
+
+    An account wipe erases the rows before it purges the index. So an entry that lands after the purge finds no
+    row here, and one that lands before it is purged: an erased account keeps none.
+    """
+    _typesense_client().collections[CONVERSATION_TYPESENSE_COLLECTION].documents.upsert(document)
+    _count("upserted")
+    if _fetch_index_projection(uid, conversation_id, firestore_client=firestore_client) is None:
+        permit_removal(uid)
+        _delete_entry(uid, conversation_id)
+
+
 def _delete_entry(uid: str, conversation_id: str) -> None:
     """Remove this owner's index entry for one conversation; no matching entry counts as done.
 
@@ -420,8 +440,7 @@ def converge_conversation_index(
     document = build_conversation_index_document(uid, row)
     if document is None or not conversation_index_writes_enabled():
         return
-    _typesense_client().collections[CONVERSATION_TYPESENSE_COLLECTION].documents.upsert(document)
-    _count("upserted")
+    _upsert_entry(uid, conversation_id, document, firestore_client=firestore_client, permit_removal=permit_removal)
 
 
 def _sync_conversation_index_after_write(
@@ -471,8 +490,7 @@ def _sync_conversation_index_after_write(
         )
         return False
     try:
-        _typesense_client().collections[CONVERSATION_TYPESENSE_COLLECTION].documents.upsert(document)
-        _count("upserted")
+        _upsert_entry(uid, conversation_id, document, firestore_client=firestore_client)
         return True
     except Exception as exc:
         _count("error")
