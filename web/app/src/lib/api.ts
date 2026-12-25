@@ -896,7 +896,6 @@ export async function createGoal(params: CreateGoalParams): Promise<Goal> {
     method: 'POST',
     body: JSON.stringify(params),
   });
-  invalidateCache(invalidationPatterns.goals);
   return goal;
 }
 
@@ -914,7 +913,6 @@ export async function updateGoalProgress(
     `/v1/goals/${id}/progress?current_value=${encodeURIComponent(currentValue)}`,
     { method: 'PATCH' },
   );
-  invalidateCache(invalidationPatterns.goals);
   return goal;
 }
 
@@ -930,13 +928,11 @@ export async function updateGoal(id: string, updates: UpdateGoalParams): Promise
     method: 'PATCH',
     body: JSON.stringify(updates),
   });
-  invalidateCache(invalidationPatterns.goals);
   return goal;
 }
 
 export async function deleteGoal(id: string): Promise<void> {
   await fetchWithAuth(`/v1/goals/${id}`, { method: 'DELETE' });
-  invalidateCache(invalidationPatterns.goals);
 }
 
 /**
@@ -2904,7 +2900,6 @@ export async function createFolder(data: CreateFolderRequest): Promise<Folder> {
     method: 'POST',
     body: JSON.stringify(data),
   });
-  invalidateCache(invalidationPatterns.folders);
   return mapFolderResponse(folder);
 }
 
@@ -2919,7 +2914,6 @@ export async function updateFolder(
     method: 'PATCH',
     body: JSON.stringify(data),
   });
-  invalidateCache(invalidationPatterns.folders);
   return mapFolderResponse(folder);
 }
 
@@ -2931,7 +2925,6 @@ export async function deleteFolder(folderId: string): Promise<void> {
   await fetchWithAuth(`/v1/folders/${folderId}`, {
     method: 'DELETE',
   });
-  invalidateCache(invalidationPatterns.folders);
   invalidateCache(invalidationPatterns.conversations); // Conversations move back to "All"
 }
 
