@@ -95,9 +95,9 @@ struct OmiSavedReconnectTelemetry {
 
 /// Spaces the connects of one peripheral after a failure, whoever holds the wait.
 ///
-/// A wait normally goes to the OS as a connect start delay, which survives app suspension. For some
-/// peripherals iOS fails such a request at once instead of waiting, and repeating it only fails again.
-/// For those the app holds the wait and then sends a connect without a delay. Learned per process.
+/// A wait normally goes to the OS as a connect start delay, which survives app suspension. If iOS fails
+/// such a request at once instead of waiting, repeating it only fails again: from then on the app holds
+/// the wait for that peripheral and sends a connect without a delay. Learned per process.
 struct OmiConnectPacing {
     /// The shortest time between a connect that failed and the next one. Equal to the first step of
     /// `savedRetryDelay`, so it adds nothing to a retry that already backs off.
@@ -105,12 +105,20 @@ struct OmiConnectPacing {
     /// iOS lets an app it woke for Bluetooth run for about ten seconds; a longer backoff held by the
     /// app would freeze with it and leave no request with the OS.
     static let appHeldLimit: TimeInterval = 8
+    /// Undelayed wakes sent for a pendant Dart keeps missing, if iOS refuses the delayed ones. Each can
+    /// connect at once and costs up to `OmiHeadlessAdoptionHold.limit` of runtime, so they are few.
+    static let undelayedWakeLimit = 3
 
     private(set) var refusesDelay: Set<String> = []
     /// When the outstanding request may start; the earliest one if several overlap.
     private var startsAt: [String: TimeInterval] = [:]
     private var lastUndelayed: [String: TimeInterval] = [:]
     private var notBefore: [String: TimeInterval] = [:]
+    private var undelayedWakes: [String: Int] = [:]
+
+    /// The start delay iOS is asked for. It must be sent as an integer: bluetoothd logs "XPC object is not
+    /// an integer" for a Double, even 2.0, and iOS fails the connect at once. Rounded up, so never early.
+    static func wholeSeconds(_ delay: TimeInterval) -> Int { Int(max(0, delay).rounded(.up)) }
 
     mutating func submitted(_ uuid: String, startDelay: TimeInterval, now: TimeInterval) {
         startsAt[uuid] = min(startsAt[uuid] ?? .infinity, now + startDelay)
@@ -126,7 +134,7 @@ struct OmiConnectPacing {
 
     /// True when this failure is the first to show that the peripheral's delayed connects are refused:
     /// the request ended with an error before it was due to start. Any other error than "invalid
-    /// parameters" must be early by more than a second, so a rounded delay is not taken for a refusal.
+    /// parameters" must be early by more than a second, because iOS may start a delay slightly early.
     mutating func failed(_ uuid: String, error: Error?, now: TimeInterval) -> Bool {
         if let sent = lastUndelayed.removeValue(forKey: uuid) { notBefore[uuid] = sent + Self.floor }
         guard let start = startsAt.removeValue(forKey: uuid), let error,
@@ -138,6 +146,22 @@ struct OmiConnectPacing {
         max(0, (notBefore[uuid] ?? 0) - now)
     }
 
+    enum UndelayedWake: Equatable { case send, pending, wait(TimeInterval), spent }
+
+    /// What to do about a wake whose delay iOS refuses: a suspended app cannot keep the time itself, so
+    /// a connect without a delay is left with the OS while any are left.
+    func undelayedWake(_ uuid: String, now: TimeInterval) -> UndelayedWake {
+        if let start = startsAt[uuid], start <= now { return .pending }
+        guard undelayedWakes[uuid, default: 0] < Self.undelayedWakeLimit else { return .spent }
+        let floor = floorRemaining(uuid, now: now)
+        return floor > 0 ? .wait(floor) : .send
+    }
+
+    mutating func sentUndelayedWake(_ uuid: String) { undelayedWakes[uuid, default: 0] += 1 }
+
+    /// Dart manages the pendant again.
+    mutating func adopted(_ uuid: String) { undelayedWakes.removeValue(forKey: uuid) }
+
     /// The backoff after a failed connect, shortened when the app has to hold it.
     func retryDelay(_ uuid: String, attempt: Int) -> TimeInterval {
         let delay = OmiBleConnectionPolicy.savedRetryDelay(attempt: attempt)
@@ -146,6 +170,7 @@ struct OmiConnectPacing {
 
     mutating func forget(_ uuid: String) {
         settled(uuid)
+        adopted(uuid)
         refusesDelay.remove(uuid)
     }
 }

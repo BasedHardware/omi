@@ -56,6 +56,7 @@ class OmiBleConnectionPolicyTest < Minitest::Test
       .gsub('DispatchWorkItem', 'TestWorkItem')
       .gsub('DispatchQueue.main.asyncAfter', 'self.queue.asyncAfter')
       .gsub('ProcessInfo.processInfo.systemUptime', 'self.queue.now')
+      .gsub('reconnectClock()', '(self.queue.now + self.queue.slept)')
       .gsub('.now()', 'self.queue.now').gsub('.milliseconds(200)', '0.2')
     template = File.read(File.join(__dir__, 'omi_saved_reconnect_manager_test.swift'))
     harness = template.sub('    // Production methods are inserted here by the Ruby runner.', methods)
@@ -72,6 +73,8 @@ class OmiBleConnectionPolicyTest < Minitest::Test
     # Dart managing the pendant is what ends the headless-relaunch hold.
     assert_match(/func connectPeripheral\(uuid: String\) \{\s+dartConnectionTargets\.insert\(uuid\)\s+endAdoptionHold\(adopted: uuid\)/, manager)
     assert_match(/didConnect peripheral: CBPeripheral\).*?guard canConnect\(uuid\), !headlessRetiringLinks\.contains\(uuid\) else \{\s+cancelConnectionWithoutCapture.*?discoverServices\(/m, manager)
+    # A connection ends the request the connect pacing tracks.
+    assert_match(/didConnect peripheral: CBPeripheral\).*?connectPacing\.settled\(uuid\).*?guard canConnect\(uuid\)/m, manager)
     # A wake's connection gives Dart another hold.
     assert_match(/cancelConnectionWithoutCapture\(peripheral, uuid: uuid\)\s+if adoptionHold\.owesWake\(uuid\) \{ holdUntilDartAdopts\(uuid\) \}\s+return/, manager)
     Dir.mktmpdir('omi-reconnect-manager') do |directory|

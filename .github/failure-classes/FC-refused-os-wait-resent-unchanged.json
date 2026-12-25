@@ -2,8 +2,8 @@
   "schema_version": 1,
   "id": "FC-refused-os-wait-resent-unchanged",
   "family": "vendor-platform-behavior",
-  "violated_contract": "A wait handed to the OS must have a fallback when the OS refuses to hold it. iOS can fail a CoreBluetooth connect that carries a start delay at once. Each failure cancelled the app's own retry timer and sent another delayed connect, so the refusals repeated without a pause and a normal connect was never sent.",
-  "canonical_prevention": "Treat a delayed request that fails before its start time as a refusal of the delay, stop sending the delay for that target, and let the app hold the wait. Keep a minimum time between a failed attempt and the next one, whatever the error is. Test with a fake radio that refuses every delayed connect.",
+  "violated_contract": "A wait handed to the OS must be encoded the way the OS reads it, and must have a fallback when the OS refuses to hold it. A CoreBluetooth start delay sent as a Double was failed at once (bluetoothd: \"XPC object is not an integer\"). Each failure cancelled the app's own retry timer and sent another delayed connect, so the refusals repeated without a pause and a normal connect was never sent.",
+  "canonical_prevention": "Send the start delay as an integer NSNumber through one function, and let the fake radio reject any other number type. Treat a delayed request that fails before its start time as a refusal, stop sending the delay for that target, and let the app hold the wait. Keep a minimum time between a failed attempt and the next one, whatever the error is.",
   "canonical_prevention_artifact": [
     "app/ios/test/omi_ble_connection_policy_test.rb"
   ],
