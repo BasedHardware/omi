@@ -19,7 +19,7 @@ import stripe
 from prometheus_client import Counter
 
 from config.refactor_modes import default_on
-from utils import cancel_grace, cancel_grace_reads
+from utils import cancel_grace_reads
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -94,24 +94,26 @@ def _paid_shape(stripe_sub: dict) -> tuple:
     )
 
 
-def _discount_specs(stripe_sub: dict) -> set[tuple[str | None, Any]]:
-    """``(coupon_id, end)`` pairs from inline discount objects on ``stripe_sub``."""
-    specs: set[tuple[str | None, Any]] = set()
-    entries: list[Any] = []
-    if isinstance(stripe_sub.get('discount'), dict):
-        entries.append(stripe_sub['discount'])
-    for entry in stripe_sub.get('discounts') or ():
-        if isinstance(entry, dict):
-            entries.append(entry)
-    for entry in entries:
-        coupon = entry.get('coupon')
-        cid = coupon.get('id') if isinstance(coupon, dict) and isinstance(coupon.get('id'), str) else None
-        if cid is None:
-            src = entry.get('source')
-            if isinstance(src, dict) and isinstance(src.get('coupon'), str):
-                cid = src['coupon']
-        specs.add((cid, entry.get('end')))
-    return specs
+def _dict_or_empty(value: Any) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def _canceled_grace_inputs(stripe_sub: dict) -> tuple:
+    """Every subscription field read by ``cancel_grace``, ``refunded_period``, and ``prepaid_year``."""
+    meta = _dict_or_empty(stripe_sub.get('metadata'))
+    return (
+        stripe_sub.get('current_period_start'),
+        stripe_sub.get('current_period_end'),
+        stripe_sub.get('trial_end'),
+        stripe_sub.get('start_date'),
+        stripe_sub.get('ended_at'),
+        stripe_sub.get('canceled_at'),
+        tuple(meta.get(key) for key in _GRACE_METADATA_KEYS),
+        stripe_sub.get('discount'),
+        stripe_sub.get('discounts'),
+        stripe_sub.get('lines'),
+        stripe_sub.get('latest_invoice'),
+    )
 
 
 def _verify_canceled_grace_against_live(stripe_sub: dict, live: dict, subscription_id: str) -> dict | None:
@@ -126,42 +128,30 @@ def _verify_canceled_grace_against_live(stripe_sub: dict, live: dict, subscripti
             type(e).__name__,
         )
 
-    event_meta = stripe_sub.get('metadata') or {}
-    live_meta = live_graced.get('metadata') or {}
-    if (
-        _paid_shape(stripe_sub)[:2] != _paid_shape(live_graced)[:2]
-        or stripe_sub.get('trial_end') != live_graced.get('trial_end')
-        or stripe_sub.get('start_date') != live_graced.get('start_date')
-        or stripe_sub.get('ended_at') != live_graced.get('ended_at')
-        or stripe_sub.get('canceled_at') != live_graced.get('canceled_at')
-        or not (_discount_specs(stripe_sub) <= _discount_specs(live_graced))
-        or any(event_meta.get(key) != live_meta.get(key) for key in _GRACE_METADATA_KEYS)
-    ):
+    if _paid_shape(stripe_sub)[0] != _paid_shape(live_graced)[0]:
         return _ignore_snapshot('canceled_mismatch', subscription_id)
 
-    event_inv = stripe_sub.get('latest_invoice')
-    live_inv = live_graced.get('latest_invoice')
-    if isinstance(event_inv, dict):
-        if not isinstance(live_inv, dict) or (
-            event_inv.get('id') != live_inv.get('id')
-            or event_inv.get('status') != live_inv.get('status')
-            or event_inv.get('amount_paid') != live_inv.get('amount_paid')
-            or event_inv.get('total') != live_inv.get('total')
-        ):
-            return _ignore_snapshot('canceled_mismatch', subscription_id)
+    # Mirror payment.py's with_discounts expansion when the event carried bare discount ids.
+    event_ids_only = not stripe_sub.get('discount') and any(
+        isinstance(d, str) for d in stripe_sub.get('discounts') or ()
+    )
+    event_graced = {**stripe_sub, 'discounts': live_graced.get('discounts') or []} if event_ids_only else stripe_sub
+
+    # Fast path: when every field cancel_grace / refunded_period / prepaid_year reads matches live
+    # identically and latest_invoice is not an inline dict, payment.py already evaluated the exact
+    # authoritative live grace end without needing a duplicate invoice/charge read.
+    if not isinstance(event_graced.get('latest_invoice'), dict) and _canceled_grace_inputs(
+        event_graced
+    ) == _canceled_grace_inputs(live_graced):
         return None
 
-    # Same invoice id (or both absent) with all grace-driving subscription fields verified against live:
-    # routers/payment.py already evaluated grace_end on the live invoice without needing a duplicate read.
-    if event_inv == live_inv:
-        return None
-
-    # Invoice id changed between event delivery and live read: confirm live still qualifies for grace.
+    # Any field differs (or the event carried an inline latest_invoice dict): compute both grace ends
+    # directly through cancel_grace_reads and refuse unless Stripe's live canceled subscription grants
+    # at least as much grace as the event.
     try:
         now = int(time.time())
-        live_kept = (
-            cancel_grace_reads.grace_end(live_graced, now) if cancel_grace.latest_end(live_graced) > now else None
-        )
+        live_kept = cancel_grace_reads.grace_end(live_graced, now)
+        event_kept = cancel_grace_reads.grace_end(event_graced, now)
     except Exception as e:
         return _fail_open(
             'unavailable',
@@ -169,7 +159,7 @@ def _verify_canceled_grace_against_live(stripe_sub: dict, live: dict, subscripti
             _safe_id(subscription_id),
             type(e).__name__,
         )
-    if live_kept is None or cancel_grace.latest_end(stripe_sub) > live_kept:
+    if live_kept is None or event_kept is None or event_kept > live_kept:
         return _ignore_snapshot('canceled_mismatch', subscription_id)
     return None
 
@@ -230,8 +220,13 @@ def resolve_stale_paid_snapshot(stripe_sub: dict) -> dict | None:
             _safe_id(subscription_id),
         )
     live_customer, event_customer = live.get('customer'), stripe_sub.get('customer')
-    if live.get('id') != subscription_id or (
-        isinstance(live_customer, str) and live_customer and event_customer != live_customer
+    live_meta = _dict_or_empty(live.get('metadata'))
+    event_meta = _dict_or_empty(stripe_sub.get('metadata'))
+    live_uid, event_uid = live_meta.get('uid'), event_meta.get('uid')
+    if (
+        live.get('id') != subscription_id
+        or (isinstance(live_customer, str) and live_customer and event_customer != live_customer)
+        or (isinstance(live_uid, str) and live_uid.strip() and event_uid != live_uid)
     ):
         return _ignore_snapshot('owner_mismatch', subscription_id)
     live_status = live.get('status')

@@ -380,6 +380,149 @@ def test_real_canceled_subscription_keeps_paid_through_grace(monkeypatch):
             },
             {'current_period_end': FUTURE_END, 'discount': None, 'latest_invoice': 'in_paid'},
         ),
+        # 10. Shop term discount start moved later on running term
+        (
+            {
+                'start_date': NOW - 3 * DAY,
+                'discount': {
+                    'id': 'di_term',
+                    'coupon': {'id': '7Yu36kA7', 'percent_off': 100.0, 'duration': 'once'},
+                    'start': NOW - DAY,
+                    'end': None,
+                },
+                'latest_invoice': 'in_zero',
+            },
+            {
+                'start_date': NOW - 3 * DAY,
+                'discount': {
+                    'id': 'di_term',
+                    'coupon': {'id': '7Yu36kA7', 'percent_off': 100.0, 'duration': 'once'},
+                    'start': NOW - 300 * DAY,
+                    'end': None,
+                },
+                'latest_invoice': 'in_zero',
+            },
+        ),
+        # 11. Expired 12-month shop term start moved later
+        (
+            {
+                'start_date': NOW - 400 * DAY,
+                'discount': {
+                    'id': 'di_term',
+                    'coupon': {'id': '7Yu36kA7', 'percent_off': 100.0, 'duration': 'once'},
+                    'start': NOW - DAY,
+                    'end': None,
+                },
+                'latest_invoice': 'in_open',
+            },
+            {
+                'start_date': NOW - 400 * DAY,
+                'discount': {
+                    'id': 'di_term',
+                    'coupon': {'id': '7Yu36kA7', 'percent_off': 100.0, 'duration': 'once'},
+                    'start': NOW - 400 * DAY,
+                    'end': None,
+                },
+                'latest_invoice': 'in_open',
+            },
+        ),
+        # 12. 100%-off discount dropped during a $0 trial
+        (
+            {'trial_end': NOW + 5 * DAY, 'latest_invoice': 'in_zero'},
+            {
+                'trial_end': NOW + 5 * DAY,
+                'discount': {
+                    'id': 'di_creator',
+                    'coupon': {'id': 'creator', 'percent_off': 100.0, 'duration': 'once'},
+                    'start': NOW - DAY,
+                    'end': None,
+                },
+                'latest_invoice': 'in_zero',
+            },
+        ),
+        # 13. percent_off lowered from 100 to 50 during a $0 trial
+        (
+            {
+                'trial_end': NOW + 5 * DAY,
+                'discount': {
+                    'id': 'di_creator',
+                    'coupon': {'id': 'creator', 'percent_off': 50.0, 'duration': 'once'},
+                    'start': NOW - DAY,
+                    'end': None,
+                },
+                'latest_invoice': 'in_zero',
+            },
+            {
+                'trial_end': NOW + 5 * DAY,
+                'discount': {
+                    'id': 'di_creator',
+                    'coupon': {'id': 'creator', 'percent_off': 100.0, 'duration': 'once'},
+                    'start': NOW - DAY,
+                    'end': None,
+                },
+                'latest_invoice': 'in_zero',
+            },
+        ),
+        # 14. current_period_start moved later to hide prorated refund
+        (
+            {'current_period_start': NOW - 60, 'latest_invoice': 'in_prorated'},
+            {'current_period_start': NOW - 30 * DAY, 'latest_invoice': 'in_prorated'},
+        ),
+        # 15. Coupon given as string with source.coupon naming live coupon
+        (
+            {
+                'discount': {
+                    'coupon': '7Yu36kA7',
+                    'source': {'coupon': 'creator'},
+                    'start': NOW - DAY,
+                    'end': None,
+                },
+                'latest_invoice': 'in_zero',
+            },
+            {
+                'discount': {
+                    'id': 'di_creator',
+                    'coupon': {'id': 'creator', 'percent_off': 100.0, 'duration': 'once'},
+                    'start': NOW - DAY,
+                    'end': None,
+                },
+                'latest_invoice': 'in_zero',
+            },
+        ),
+        # 16. Shop coupon placed in lines.data[].discounts on subscription
+        (
+            {
+                'lines': {
+                    'data': [
+                        {
+                            'discounts': [
+                                {
+                                    'id': 'di_line',
+                                    'coupon': {'id': '7Yu36kA7', 'percent_off': 100.0, 'duration': 'once'},
+                                    'start': NOW - DAY,
+                                    'end': None,
+                                }
+                            ]
+                        }
+                    ]
+                },
+                'latest_invoice': 'in_zero',
+            },
+            {'latest_invoice': 'in_zero'},
+        ),
+        # 17. Inline forged latest_invoice dict against $0 live invoice
+        (
+            {
+                'latest_invoice': {
+                    'id': 'in_zero',
+                    'status': 'paid',
+                    'total': 1999,
+                    'amount_paid': 1999,
+                    'charge': None,
+                }
+            },
+            {'latest_invoice': 'in_zero'},
+        ),
     ],
     ids=[
         'trial_end_pushed_out',
@@ -391,6 +534,14 @@ def test_real_canceled_subscription_keeps_paid_through_grace(monkeypatch):
         'invoice_absent_on_live',
         'prepaid_marker_dropped',
         'short_grace_inflated',
+        'discount_start_moved_running_term',
+        'discount_start_moved_expired_term',
+        'full_discount_dropped_trial',
+        'percent_off_lowered_trial',
+        'period_start_moved_prorated_refund',
+        'coupon_string_plus_source',
+        'lines_discount_injected',
+        'inline_forged_invoice_dict',
     ],
 )
 def test_altered_canceled_snapshot_against_live_canceled_sub_is_refused(monkeypatch, event_overrides, live_overrides):
@@ -398,6 +549,14 @@ def test_altered_canceled_snapshot_against_live_canceled_sub_is_refused(monkeypa
     invoices = {
         'in_zero': {'id': 'in_zero', 'status': 'paid', 'total': 0, 'amount_paid': 0, 'charge': None},
         'in_paid': {'id': 'in_paid', 'status': 'paid', 'total': 1999, 'amount_paid': 1999, 'charge': None},
+        'in_open': {'id': 'in_open', 'status': 'open', 'total': 1999, 'amount_paid': 0, 'charge': None},
+        'in_prorated': {
+            'id': 'in_prorated',
+            'status': 'paid',
+            'total': 3000,
+            'amount_paid': 3000,
+            'charge': {'amount_refunded': 1500},
+        },
     }
     base = _paid_sub_obj(
         sub_id='sub_real_canceled_2',
@@ -424,10 +583,52 @@ def test_altered_canceled_snapshot_against_live_canceled_sub_is_refused(monkeypa
     assert _counter_value('canceled_mismatch') == before + 1
 
 
+def test_real_canceled_sub_with_credit_latest_invoice_keeps_grace(monkeypatch):
+    invoices = {
+        'in_paid': {'id': 'in_paid', 'status': 'paid', 'total': 1999, 'amount_paid': 1999, 'charge': None},
+        'in_credit': {
+            'id': 'in_credit',
+            'status': 'paid',
+            'total': -900,
+            'amount_paid': 0,
+            'charge': None,
+            'billing_reason': 'subscription_update',
+        },
+    }
+    base = _paid_sub_obj(
+        sub_id='sub_real_canceled_credit',
+        status='canceled',
+        ended_at=NOW - 10,
+        canceled_at=NOW - 10,
+        start_date=NOW - 10 * DAY,
+    )
+    incoming = {**base, 'latest_invoice': 'in_paid'}
+    live = {**base, 'latest_invoice': 'in_credit'}
+    existing = Subscription(
+        plan=PlanType.unlimited_v2,
+        status=SubscriptionStatus.active,
+        stripe_subscription_id='sub_real_canceled_credit',
+        current_period_end=FUTURE_END,
+    )
+    state = _install_webhook_harness(
+        monkeypatch,
+        lambda sid, **kw: _LiveSubObj(live),
+        invoice_fn=lambda inv_id, **kw: invoices[inv_id],
+        existing_sub=existing,
+    )
+
+    event = {'type': 'customer.subscription.deleted', 'data': {'object': incoming}}
+    result = asyncio.run(payment._handle_stripe_event(event))
+
+    assert result == {'status': 'success'}
+    assert len(state['writes']) == 1
+    assert state['writes'][0][1]['plan'] == PlanType.unlimited_v2.value
+
+
 def test_non_string_subscription_id_is_refused_by_resolver(monkeypatch):
     before = _counter_value('missing_id')
     called = []
-    monkeypatch.setattr(stripe.Subscription, 'retrieve', staticmethod(lambda sid: called.append(sid)))
+    _install_webhook_harness(monkeypatch, lambda sid: called.append(sid))
 
     res = late_subscription_event.resolve_stale_paid_snapshot(_paid_sub_obj(sub_id=12345))
 
@@ -442,16 +643,29 @@ def test_non_string_subscription_id_is_refused_by_resolver(monkeypatch):
         ({'customer': 'cus_test_1'}, {'customer': 'cus_other'}),
         ({'customer': None}, {'customer': 'cus_real_owner'}),
         ({'id': 'sub_expected'}, {'id': 'sub_different'}),
+        ({'metadata': {'uid': 'uid_other'}}, {'metadata': {'uid': 'uid_real_owner'}}),
+        (
+            {'status': 'canceled', 'latest_invoice': 'in_paid', 'metadata': {'uid': 'uid_other'}},
+            {'status': 'canceled', 'latest_invoice': 'in_paid', 'metadata': {'uid': 'uid_real_owner'}},
+        ),
     ],
-    ids=['customer_mismatch', 'event_customer_missing', 'id_mismatch'],
+    ids=['customer_mismatch', 'event_customer_missing', 'id_mismatch', 'uid_mismatch_active', 'uid_mismatch_canceled'],
 )
 def test_owner_mismatch_is_refused_without_grant(monkeypatch, event_overrides, live_overrides):
     before = _counter_value('owner_mismatch')
     incoming = _paid_sub_obj(**event_overrides)
     live = _paid_sub_obj(**live_overrides)
-    state = _install_webhook_harness(monkeypatch, lambda sid: _LiveSubObj(live))
+    invoices = {'in_paid': {'id': 'in_paid', 'status': 'paid', 'total': 1999, 'amount_paid': 1999, 'charge': None}}
+    state = _install_webhook_harness(
+        monkeypatch,
+        lambda sid, **kw: _LiveSubObj(live),
+        invoice_fn=lambda inv_id, **kw: invoices[inv_id],
+    )
 
-    event = {'type': 'customer.subscription.updated', 'data': {'object': incoming}}
+    event_type = (
+        'customer.subscription.deleted' if incoming.get('status') == 'canceled' else 'customer.subscription.updated'
+    )
+    event = {'type': event_type, 'data': {'object': incoming}}
     result = asyncio.run(payment._handle_stripe_event(event))
 
     assert result == {'status': 'success', 'message': 'Late subscription event ignored.'}
@@ -522,7 +736,7 @@ def test_transient_or_non_404_stripe_errors_keep_fail_open_behavior(monkeypatch,
 @pytest.mark.parametrize('status', ['incomplete', 'incomplete_expired', 'unpaid', 'paused'])
 def test_non_guarded_statuses_bypass_guard_without_calling_stripe(monkeypatch, status):
     called = []
-    monkeypatch.setattr(stripe.Subscription, 'retrieve', staticmethod(lambda sid: called.append(sid)))
+    _install_webhook_harness(monkeypatch, lambda sid: called.append(sid))
 
     assert late_subscription_event.resolve_stale_paid_snapshot(_paid_sub_obj(status=status)) is None
     assert called == []
