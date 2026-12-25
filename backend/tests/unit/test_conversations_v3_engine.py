@@ -10,6 +10,7 @@ import zlib
 
 import pytest
 
+from database._client import firestore_size_limit
 from utils.conversations import home_step
 from utils.conversations.v3 import silent_finish
 from utils.conversations.v3 import late_absorb, outline, planner
@@ -1463,7 +1464,7 @@ def test_staged_sizes_measure_field_values_exactly_and_name_the_rejected_row():
     over = {**near, 'transcript_segments': 'x' * HARD_FIELD_LIMIT}
     with pytest.raises(Exception) as rejected:
         guard_staged(over, path)
-    assert store.size_error(rejected.value) == 'document'
+    assert firestore_size_limit(rejected.value) == 'document'
     assert service.size_error_document(rejected.value) == 'rec-1'
 
 

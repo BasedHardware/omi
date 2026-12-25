@@ -494,18 +494,42 @@ def is_expired_transaction_error(error: BaseException) -> bool:
     return isinstance(error, (InvalidArgument, Aborted)) and _EXPIRED_TRANSACTION_MARKER in str(error).lower()
 
 
-_DOCUMENT_SIZE_LIMIT_MARKER = "exceeds the maximum allowed size"
+# Firestore's size rejections carry no machine-readable detail, only text, and the text differs by which
+# check refuses the write. Every spelling belongs here; callers ask ``firestore_size_limit``.
+_DOCUMENT_SIZE_LIMIT_MARKERS = (
+    ("exceeds the maximum allowed size",),  # the document as a whole
+    ("the value of property", "is longer than"),  # one field, such as an inline transcript
+    ("maximum entity size is",),  # the emulator's wording for the document
+    ("entity is too big",),  # the datastore layer's wording for the document
+)
+_REQUEST_SIZE_LIMIT_MARKERS = (
+    "request payload size exceeds the limit",
+    "transaction too big",
+    "transaction or write too big",
+)
 
 # Google RPC codes whose rejections do not change when the same write is
 # retried: the row's size, its ACL, or the database's policy refuses the
 # operation itself, not this attempt at it.
 _PERMANENT_WRITE_CODE_MARKERS = (
-    _DOCUMENT_SIZE_LIMIT_MARKER,
     "the request must be modified",  # failed_precondition envelope
     "permission denied",  # permission_denied on the row or database
     "caller does not have permission",
     "forbidden for",  # policy refusals phrased as ``... forbidden for ...``
 )
+
+
+def firestore_size_limit(error: object) -> str | None:
+    """'document' or 'request' when an error, or its text, is one of Firestore's size limits, else None.
+
+    'document' covers the whole row and one field of it: either way that row cannot take the write.
+    """
+    text = str(error).lower()
+    if any(all(marker in text for marker in markers) for markers in _DOCUMENT_SIZE_LIMIT_MARKERS):
+        return 'document'
+    if any(marker in text for marker in _REQUEST_SIZE_LIMIT_MARKERS):
+        return 'request'
+    return None
 
 
 def is_document_size_limit_error(error: BaseException) -> bool:
@@ -515,7 +539,7 @@ def is_document_size_limit_error(error: BaseException) -> bool:
     same growing write can never succeed, so callers must take a different path
     rather than loop.
     """
-    return isinstance(error, InvalidArgument) and _DOCUMENT_SIZE_LIMIT_MARKER in str(error).lower()
+    return isinstance(error, InvalidArgument) and firestore_size_limit(error) == 'document'
 
 
 def is_permanent_firestore_write_rejection(error: BaseException) -> bool:
@@ -531,7 +555,7 @@ def is_permanent_firestore_write_rejection(error: BaseException) -> bool:
     if is_document_size_limit_error(error):
         return True
     message = str(error).lower()
-    return any(marker in message for marker in _PERMANENT_WRITE_CODE_MARKERS[1:])
+    return any(marker in message for marker in _PERMANENT_WRITE_CODE_MARKERS)
 
 
 # The SDK's ``_Transactional`` raises a bare ValueError once its own attempts are spent.
