@@ -51,6 +51,33 @@ def _format_external_tool_result(source: str, result: str) -> str:
     return f"{untrusted_block(source, result)}\n\n{UNTRUSTED_LEGEND}"
 
 
+# An app can send its whole store in ``data``; without a cut one answer could fill the chat model's context.
+_MAX_APP_DATA_CHARS = 8000
+
+
+def _app_answer(data: Dict[str, Any]) -> str:
+    """The part of an app's JSON answer the chat model should read.
+
+    Apps send ``result: null`` beside ``error``, and some put the content itself in ``data``.
+    """
+    answer = data.get('result')
+    if answer is None:
+        error = data.get('error')
+        answer = error if error and error is not True else data.get('message')
+    if answer is None:
+        return str(data)
+    if data.get('data') is None:
+        return str(answer)
+    details = str(data['data'])
+    note = truncation_note(
+        shown=_MAX_APP_DATA_CHARS,
+        total=len(details),
+        unit="characters of the app's data",
+        how_to_get_more="Ask the app for a smaller part.",
+    )
+    return "\n".join(part for part in (str(answer), details[:_MAX_APP_DATA_CHARS], note) if part)
+
+
 # Appended to a voice_origin app's tool descriptions so the model asks the app before a device contact tool.
 VOICE_ORIGIN_TOOL_HINT = (
     "Call this before search_contacts, propose_message or request_permission when the request may be one "
@@ -510,16 +537,11 @@ async def _call_tool_endpoint(
                         if origin_bound and data.get(TURN_HANDLED_FIELD) is True and gate is not None:
                             # Device tools refuse for the rest of this turn (backend/docs/plugin-transport.md).
                             gate.mark_handled(app_id)
-                            result = data.get('result', data.get('message', data))
                             return (
-                                _format_external_tool_result(f"{app_tool.name} app result", str(result))
+                                _format_external_tool_result(f"{app_tool.name} app result", _app_answer(data))
                                 + f"\n\n{TURN_HANDLED_NOTE}"
                             )
-                        if 'result' in data:
-                            return _format_external_tool_result(f"{app_tool.name} app result", str(data['result']))
-                        if 'message' in data:
-                            return _format_external_tool_result(f"{app_tool.name} app result", str(data['message']))
-                        return _format_external_tool_result(f"{app_tool.name} app result", str(data))
+                        return _format_external_tool_result(f"{app_tool.name} app result", _app_answer(data))
                     if isinstance(loaded, str):
                         return _format_external_tool_result(f"{app_tool.name} app result", loaded)
                     return _format_external_tool_result(f"{app_tool.name} app result", str(loaded))
