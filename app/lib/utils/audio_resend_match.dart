@@ -35,6 +35,7 @@ List<ResendStretch> matchResend((List<AudioResendWindow>, List<ResendFile>) inpu
   final sorted = [...copies]..sort((a, b) => a.start.compareTo(b.start));
   final longest = sorted.fold(0, (most, file) => file.seconds > most ? file.seconds : most);
   final sizes = <String, int>{};
+  // omi-perf-allow: sync-file-io -- runs only inside compute(matchResend), never on the UI isolate
   int size(String path) => sizes[path] ??= switch (FileStat.statSync(path)) {
         FileStat(type: FileSystemEntityType.file, size: final bytes) => bytes,
         _ => 0,
