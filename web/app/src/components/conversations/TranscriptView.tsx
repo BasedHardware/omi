@@ -231,6 +231,9 @@ export function TranscriptView({
 }: TranscriptViewProps) {
   const groupedSegments = useMemo(() => groupSegmentsBySpeaker(segments), [segments]);
   const sourceGroupRef = useRef<HTMLDivElement>(null);
+  // The block playback last scrolled to, and until when the user's own scrolling wins.
+  const followedGroupRef = useRef(-1);
+  const followPausedUntilRef = useRef(0);
   const sourceHighlightActive = useRef(Boolean(sourceRequest));
   const [highlightedSource, setHighlightedSource] = useState<string | null>(
     sourceRequest?.id ?? null,
@@ -242,6 +245,7 @@ export function TranscriptView({
       return;
     }
     setHighlightedSource(sourceRequest.id);
+    followedGroupRef.current = -1;
     sourceGroupRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     sourceGroupRef.current?.focus({ preventScroll: true });
     const timer = setTimeout(() => {
@@ -264,25 +268,29 @@ export function TranscriptView({
     if (editingDisabled) setEditingGroupIndex(null);
   }, [editingDisabled]);
 
-  // Auto-scroll to keep active segment in view during playback
-  useEffect(() => {
-    if (
-      !sourceHighlightActive.current &&
-      activeGroupRef.current &&
-      currentTime !== undefined
-    ) {
-      activeGroupRef.current.scrollIntoView({
-        behavior: 'smooth',
-        block: 'center',
-      });
-    }
-  }, [currentTime]);
-
   // Find the active group index for highlighting
   const activeGroupIndex = useMemo(() => {
     if (currentTime === undefined) return -1;
     return groupedSegments.findIndex((group) => isActiveGroup(group, currentTime));
   }, [groupedSegments, currentTime]);
+
+  // Scroll once to each block playback reaches. currentTime is a dependency so a follow
+  // held back by a source highlight or the user's own scrolling resumes afterwards.
+  useEffect(() => {
+    if (
+      activeGroupIndex === -1 ||
+      activeGroupIndex === followedGroupRef.current ||
+      sourceHighlightActive.current ||
+      Date.now() < followPausedUntilRef.current
+    )
+      return;
+    followedGroupRef.current = activeGroupIndex;
+    activeGroupRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [activeGroupIndex, currentTime]);
+
+  const pauseFollow = () => {
+    followPausedUntilRef.current = Date.now() + 5000;
+  };
 
   if (!segments || segments.length === 0) {
     return (
@@ -299,7 +307,7 @@ export function TranscriptView({
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" onWheel={pauseFollow} onTouchMove={pauseFollow}>
       {groupedSegments.map((group, groupIndex) => {
         const firstSegment = group[0];
         const lastSegment = group[group.length - 1];
