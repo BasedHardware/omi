@@ -677,9 +677,13 @@ def test_conversation_purge_covers_raw_links_and_regional_objects(monkeypatch, b
         keep.metadata = {'conversation_ids': '["other"]'}
     rows = StrictFirestore({('users', 'owner', 'conversations', 'shared'): {}})
     monkeypatch.setattr(storage, 'get_firestore_client', lambda: rows)
+    deleted = {'conversation'}
+    monkeypatch.setattr(storage.conversation_merge_jobs, 'merge_target', lambda uid, cid: None)
+    monkeypatch.setattr(storage.conversation_tombstones, 'deleted_by_owner', lambda uid, cid: cid in deleted)
     storage.delete_conversation_audio_files('owner', 'conversation')
     originals = [blob for path, blob in buckets['canonical'].blobs.items() if path.endswith('/original')]
     assert [blob.metadata['conversation_id'] for blob in originals] == ['shared', 'shared']
+    deleted.add('shared')
     storage.delete_conversation_audio_files('owner', 'shared')
     for bucket in buckets.values():
         assert all('/conversation/' not in path and not path.endswith('/original') for path in bucket.blobs)

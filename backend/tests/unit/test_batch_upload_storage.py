@@ -80,6 +80,7 @@ def merge():
     for _name in [
         "compute_audio_files_fingerprint",
         "delete_conversation_audio_files",
+        "move_conversation_originals",
         "enqueue_conversation_artifact_build",
         "list_audio_chunks",
         "_get_storage_client",
