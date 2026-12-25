@@ -185,7 +185,7 @@ def _format_gmail_messages(
                         shown=200,
                         total=len(snippet),
                         unit="email preview characters",
-                        how_to_get_more="Only this preview is available here; the full email has to be opened in Gmail.",
+                        how_to_get_more="Open or search for the full email body.",
                     )
                     + "\n"
                 )
