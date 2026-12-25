@@ -204,6 +204,12 @@ claims_ok '[]' "$off_switch" && claims_ok "$off_switch" '[]' ||
 multipart_env='[{"name":"CONVERSATIONS_V3_MULTIPART_WRITES","value":"on"},{"name":"CONVERSATIONS_V3_MULTIPART_WRITE_COHORT","value":"uid:fixture"}]'
 claims_ok '[]' "$multipart_env" && claims_ok "$multipart_env" '[]' ||
   { echo 'claims preflight refused the multipart transcript switch' >&2; exit 1; }
+# SCA-10741: the audio saver's key may be bound on a running worker, but only from its own Secret.
+saver_env='[{"name":"GO_BATCH_AUDIO_SAVER_KEY","valueFrom":{"secretKeyRef":{"name":"go-playback-saver","key":"GO_BATCH_AUDIO_SAVER_KEY"}}}]'
+claims_ok '[]' "$saver_env" && claims_ok "$saver_env" '[]' ||
+  { echo 'claims preflight refused the audio saver key' >&2; exit 1; }
+! claims_ok '[]' "${saver_env/go-playback-saver/other-secret}" ||
+  { echo 'claims preflight admitted the audio saver key from another Secret' >&2; exit 1; }
 ! claims_ok '[]' '[{"name":"GO_BATCH_UNLISTED","value":"3"}]' ||
   { echo 'claims preflight admitted an unlisted env change' >&2; exit 1; }
 ! claims_ok '[]' '[{"name":"SHUTDOWN_SECONDS","value":"9"}]' ||
