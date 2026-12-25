@@ -136,7 +136,7 @@ class _OutlinePaywallPageState extends State<OutlinePaywallPage> with TickerProv
 
   @override
   Widget build(BuildContext context) =>
-      OmiEdgeToEdge(background: const ColoredBox(color: _Graphite.background), child: _page(context));
+      OmiEdgeToEdge(background: const ColoredBox(color: Graphite.background), child: _page(context));
 
   Widget _page(BuildContext context) {
     final l10n = context.l10n;

@@ -1,3 +1,5 @@
+// Route mixin and page contract for adaptive two-pane navigation.
+// Lets docked routes stay non-opaque and barrier-free beside the leading pane.
 part of 'omi_panes.dart';
 
 /// What a page tells the panes about itself. `routeToPage` reads it, so callers pass nothing.
