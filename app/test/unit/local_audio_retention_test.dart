@@ -184,13 +184,7 @@ void main() {
     final old = _wal(8);
     final fresh = _wal(2);
     final expired = _wal(31);
-    final copy = Wal(
-        timerStart: _now - 7 * _day,
-        seconds: 0,
-        codec: BleAudioCodec.opus,
-        storage: WalStorage.disk,
-        playbackCopy: true);
-    expect(policy.select([fresh, old, expired, copy], nowSeconds: _now, sizeOf: (_) => 5 * gb), [copy, expired]);
+    expect(policy.select([fresh, old, expired], nowSeconds: _now, sizeOf: (_) => 5 * gb), [expired]);
     expect(policy.select([fresh, old], nowSeconds: _now, sizeOf: (_) => 6 * gb), [old]);
     expect(policy.select([fresh, old], nowSeconds: _now, sizeOf: (_) => gb, freeBytes: 2 * gb - 1), [old]);
     expect(policyAt(start, {'low_disk': false}).lowDiskEnabled, isFalse);
@@ -279,9 +273,20 @@ void main() {
       final prefs = SharedPreferencesUtil();
       prefs.localAudioRetention = SharedPreferencesUtil.localAudioRecent;
       final old = _wal(8);
-      sync.testWals = [old, _wal(31)];
+      final copy = Wal(
+        timerStart: _now - 7 * _day - 60,
+        seconds: 60,
+        codec: BleAudioCodec.opus,
+        storage: WalStorage.disk,
+        status: WalStatus.synced,
+        filePath: '$walPlaybackCopyDirectory/pc_hold.bin',
+        playbackCopy: true,
+      );
+      final file = await File('${documents.path}/pc_hold.bin').writeAsBytes([1]);
+      sync.testWals = [old, _wal(31), copy];
       await withClock(Clock.fixed(start), () async {
-        expect(await sync.enforceSyncedCopyRetentionForTesting(), 1);
+        expect(await sync.enforceSyncedCopyRetentionForTesting(), 2);
+        expect(await file.exists(), isFalse);
         expect(sync.testWals, [old]);
       });
       expect(await sync.enforceSyncedCopyRetentionForTesting(), 1);
