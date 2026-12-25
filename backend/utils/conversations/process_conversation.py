@@ -1030,8 +1030,11 @@ def trigger_conversation_apps(
     # result is placed first. When no app runs (a plain "regenerate" with no
     # preferred app) the user asked for the Omi summary; clearing keeps that
     # summary on screen for released clients, exactly as before.
-    replace_mode = replace_selected_result and not preserve_existing_results
-    if not preserve_existing_results and not (replace_mode and filtered_apps):
+    # An automatic refresh asked for nothing, so it never clears: it replaces its own
+    # app's result once there is new text and keeps everything else.
+    automatic_refresh = is_reprocess and not replace_selected_result and not app_id
+    replace_mode = (replace_selected_result or automatic_refresh) and not preserve_existing_results
+    if not preserve_existing_results and not automatic_refresh and not (replace_mode and filtered_apps):
         conversation.apps_results = []
     produced_results: Dict[str, str] = {}
     empty_results: dict[str, EmptyAppResult] = {}
