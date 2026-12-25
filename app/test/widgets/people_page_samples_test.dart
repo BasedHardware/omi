@@ -42,7 +42,12 @@ class _People extends PeopleProvider {
   Future<void> playPause(int personIndex, int fileIndex, String path) async => played.add((personIndex, fileIndex));
 
   @override
-  Future<void> deletePersonSample(int personIdx, int sampleIdx) async => deletedSamples.add((personIdx, sampleIdx));
+  Future<bool> deletePersonSample(int personIdx, int sampleIdx) async {
+    deletedSamples.add((personIdx, sampleIdx));
+    return sampleDeleteSucceeds;
+  }
+
+  bool sampleDeleteSucceeds = true;
 }
 
 /// Starts "playback" without a real player; the end of a sample comes from [samplePlayerStates].
@@ -151,6 +156,37 @@ void main() {
     await tester.tap(find.text('Delete'));
     await tester.pumpAndSettle();
     expect(people.deletedSamples, [(0, 0)]);
+    expect(find.textContaining('Something went wrong'), findsNothing);
+
+    people.sampleDeleteSucceeds = false;
+    await tester.tap(find.byTooltip('Delete sample'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete'));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.textContaining('Something went wrong'), findsOneWidget);
+  });
+
+  testWidgets('a voice sample that cannot load gives up the previous pause icon and says so', (tester) async {
+    final people = PeopleProvider(
+      loadPeople: () async => PeopleListResponse(people: [_alex()]),
+      loadSample: (_) async => throw PlayerException(404, 'expired', null),
+    );
+    addTearDown(people.dispose);
+    await people.setPeople();
+    people
+      ..currentPlayingPersonIndex = 0
+      ..currentPlayingIndex = 5
+      ..isPlaying = true;
+
+    await tester.pumpWidget(_page(people));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sample 1'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+
+    expect(people.isPlaying, isFalse);
+    expect(people.currentPlayingIndex, isNull);
+    expect(find.text('Error loading audio'), findsOneWidget);
   });
 
   testWidgets('a voice sample that plays to the end shows Play again', (tester) async {

@@ -16,7 +16,9 @@ class PeopleProvider extends BaseProvider {
     Future<bool> Function(String, bool)? setPinned,
     void Function(ApiFallbackEvent)? fallback,
     Stream<PlayerState>? samplePlayerStates,
+    Future<void> Function(String)? loadSample,
   })  : _samplePlayerStates = samplePlayerStates,
+        _loadSample = loadSample,
         _deletePersonById = deletePersonById ?? deletePerson,
         _setPinned = setPinned ?? setPersonPinned,
         _renamePerson = renamePerson ?? updatePersonName,
@@ -30,6 +32,7 @@ class PeopleProvider extends BaseProvider {
   final Future<bool> Function(String) _deletePersonById;
   final Future<bool> Function(String, bool) _setPinned;
   final Stream<PlayerState>? _samplePlayerStates;
+  final Future<void> Function(String)? _loadSample;
   List<Person> people = SharedPreferencesUtil().cachedPeople;
   bool statsTruncated = SharedPreferencesUtil().cachedPeopleStatsTruncated;
   Map<String, List<String>> samplesUrl = {};
@@ -125,6 +128,7 @@ class PeopleProvider extends BaseProvider {
     });
   }
 
+  /// Throws when the sample cannot be loaded.
   Future<void> playPause(int personIdx, int sampleIdx, String fileUrl) async {
     if (currentPlayingPersonIndex == personIdx && currentPlayingIndex == sampleIdx) {
       if (isPlaying) {
@@ -137,8 +141,17 @@ class PeopleProvider extends BaseProvider {
       notifyListeners();
     } else {
       _audioPlayer.stop();
+      // The sample that was playing has stopped, whether or not the next one loads.
+      currentPlayingPersonIndex = null;
+      currentPlayingIndex = null;
+      isPlaying = false;
+      notifyListeners();
       final generation = _sessionGeneration;
-      await _audioPlayer.setUrl(fileUrl);
+      try {
+        await (_loadSample ?? _audioPlayer.setUrl)(fileUrl);
+      } on PlayerInterruptedException {
+        return; // Another sample was tapped while this one loaded.
+      }
       if (generation != _sessionGeneration) return;
       currentPlayingPersonIndex = personIdx;
       currentPlayingIndex = sampleIdx;
@@ -211,12 +224,14 @@ class PeopleProvider extends BaseProvider {
     notifyListeners();
   }
 
-  Future<void> deletePersonSample(int personIdx, int sampleIdx) async {
+  /// False when the delete is not confirmed. The list is then read again, because the sample may be
+  /// gone and the others may have moved up.
+  Future<bool> deletePersonSample(int personIdx, int sampleIdx) async {
     String personId = people[personIdx].id;
 
     final generation = _sessionGeneration;
     bool success = await _deleteSample(personId, sampleIdx);
-    if (generation != _sessionGeneration) return;
+    if (generation != _sessionGeneration) return true;
     if (success) {
       people[personIdx].speechSamples!.removeAt(sampleIdx);
       if (people[personIdx].speechSamples!.isEmpty) {
@@ -230,7 +245,9 @@ class PeopleProvider extends BaseProvider {
       notifyListeners();
     } else {
       Logger.debug('Failed to delete speech sample at index: $sampleIdx');
+      await setPeople();
     }
+    return success;
   }
 
   Future<void> deletePersonProvider(Person person) async {
