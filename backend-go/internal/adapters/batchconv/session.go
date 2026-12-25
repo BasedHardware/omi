@@ -207,19 +207,24 @@ func (s SessionWriter) findSessionLive(tx *docstore.Tx, user docstore.Ref, row s
 	return s.scanDevice(tx, user, row)
 }
 
-// scanDevice finds the device's live recording. A session's own v3 rows are
-// recordings too, so it looks past them.
-func (s SessionWriter) scanDevice(tx *docstore.Tx, user docstore.Ref, row session.Session) (string, map[string]any, error) {
-	const path = "initialize"
-	overlap := docstore.GroupScan{Collection: "conversations", Limit: 16,
+// deviceRecordings lists the device's recordings that began before the upload ended, latest first.
+func deviceRecordings(row session.Session, fields ...string) docstore.GroupScan {
+	return docstore.GroupScan{Collection: "conversations", Limit: 16,
 		Filters: []docstore.Filter{
 			{Field: "recording", Operator: "==", Value: true},
 			{Field: "client_device_id", Operator: "==", Value: row.Metadata.ClientDeviceID},
 			{Field: "started_at", Operator: "<=", Value: partTime(row.CaptureEnd)},
 		},
 		Orders: []docstore.ScanOrder{{Field: "started_at", Descending: true}},
-		Fields: []string{"started_at", "finished_at", "recording", "deleted", "uses_custom_stt",
-			"record_lane_owner", "record_audio_closed", "is_locked", "data_protection_level", sessionBinding}}
+		Fields: fields}
+}
+
+// scanDevice finds the device's live recording. A session's own v3 rows are
+// recordings too, so it looks past them.
+func (s SessionWriter) scanDevice(tx *docstore.Tx, user docstore.Ref, row session.Session) (string, map[string]any, error) {
+	const path = "initialize"
+	overlap := deviceRecordings(row, "started_at", "finished_at", "recording", "deleted", "uses_custom_stt",
+		"record_lane_owner", "record_audio_closed", "is_locked", "data_protection_level", sessionBinding)
 	var id string
 	var fields map[string]any
 	reads := 0

@@ -164,6 +164,10 @@ func (s SessionWriter) checkLostMatch(tx *docstore.Tx, path string, row session.
 	if err != nil {
 		return err
 	}
+	first, err := s.survivingMatch(tx, path, user, row)
+	if err != nil {
+		return err
+	}
 	// A deleted_at filter would silently drop undated markers. Page by
 	// document name in the same transaction that creates the placeholder.
 	query := docstore.GroupScan{
@@ -180,7 +184,7 @@ func (s SessionWriter) checkLostMatch(tx *docstore.Tx, path string, row session.
 		err := tx.ScanChildrenEach(user, query, func(marker docstore.ScanRow) (bool, error) {
 			read++
 			query.AfterPath = marker.Path
-			id, safe := lostMatchMarker(marker, row.UID, since, end)
+			id, safe := lostMatchMarker(marker, row.UID, since, first, end)
 			if read > remaining || !safe {
 				return true, waiting
 			}
@@ -203,9 +207,54 @@ func (s SessionWriter) checkLostMatch(tx *docstore.Tx, path string, row session.
 	}
 }
 
+// survivingMatch returns a time before which no recording can have been the lost
+// match, or zero. A match was always the device's recording with the latest start,
+// so one that existed when the audio arrived and is still here excludes every
+// recording that started before it.
+func (s SessionWriter) survivingMatch(tx *docstore.Tx, path string, user docstore.Ref, row session.Session) (time.Time, error) {
+	if row.Metadata.ClientDeviceID == "" {
+		return time.Time{}, nil
+	}
+	rows, err := s.scan(tx, path, user, deviceRecordings(row, "v3_backfill_run", sessionBinding))
+	if err != nil {
+		return time.Time{}, err
+	}
+	for _, match := range rows {
+		id := relativeConversation(match.Path)
+		// A session's own row is no match, and a backfill marks old rows as recordings later.
+		if match.Fields[sessionBinding] == id || truthy(match.Fields["v3_backfill_run"]) {
+			continue
+		}
+		ref, refErr := docstore.Doc("users", row.UID, "conversations", id)
+		if refErr != nil {
+			return time.Time{}, refErr
+		}
+		var fields map[string]any
+		s.count(path, "read", 1)
+		// created_at can be the capture time, so ask Firestore when the row was made.
+		made, _, readErr := tx.GetTimestamps(ref, &fields)
+		if readErr != nil {
+			return time.Time{}, readErr
+		}
+		if !made.Before(row.DeviceUnsavedSince) {
+			continue
+		}
+		started, created := value[time.Time](fields, "started_at"), value[time.Time](fields, "created_at")
+		if truthy(fields["deleted"]) || started.IsZero() || created.IsZero() {
+			return time.Time{}, nil
+		}
+		// The first server audio can move a start later. Creation keeps the earlier bound.
+		if created.Before(started) {
+			started = created
+		}
+		return started.Add(-legacyCreationMargin), nil
+	}
+	return time.Time{}, nil
+}
+
 // lostMatchMarker returns a legacy survivor to check, if any, and whether
 // the marker itself rules out a match.
-func lostMatchMarker(marker docstore.ScanRow, uid string, since, end time.Time) (legacy string, safe bool) {
+func lostMatchMarker(marker docstore.ScanRow, uid string, since, first, end time.Time) (legacy string, safe bool) {
 	at := value[time.Time](marker.Fields, "deleted_at")
 	if at.IsZero() {
 		return "", false
@@ -213,7 +262,7 @@ func lostMatchMarker(marker docstore.ScanRow, uid string, since, end time.Time) 
 	if at.Before(since) {
 		return "", true
 	}
-	if !startsAfterUpload(marker.Fields, end) {
+	if !startsOutside(marker.Fields, first, end) {
 		return "", false
 	}
 	if _, exact := marker.Fields["started_at"]; exact {
@@ -242,7 +291,8 @@ func (s SessionWriter) checkLegacyDonors(tx *docstore.Tx, path string, user docs
 	return nil
 }
 
-func startsAfterUpload(marker map[string]any, end time.Time) bool {
+// startsOutside reports whether a deleted recording started before first or after end.
+func startsOutside(marker map[string]any, first, end time.Time) bool {
 	// The survivor's own start cannot exclude an earlier donor. Its
 	// deletion can be accepted before the donor tombstones are written.
 	created := value[time.Time](marker, "created_at")
@@ -253,9 +303,11 @@ func startsAfterUpload(marker map[string]any, end time.Time) bool {
 		// A null or malformed start is unknown, not a legacy marker. The first
 		// server audio can move a live start past an upload that belonged to
 		// the recording. Creation keeps the earlier bound.
-		return created.After(end) && value[time.Time](marker, "started_at").After(end)
+		started := value[time.Time](marker, "started_at")
+		return created.After(end) && started.After(end) ||
+			!started.IsZero() && created.Before(first) && started.Before(first)
 	}
-	return created.After(end.Add(legacyCreationMargin))
+	return created.After(end.Add(legacyCreationMargin)) || created.Before(first)
 }
 
 // MatchDevice finds the live recording a device upload belongs to. The caller
