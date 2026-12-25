@@ -54,7 +54,7 @@ func TestOnlyAnOwnerWithCloudSyncOnGetsAConversation(t *testing.T) {
 }
 
 // Turning cloud sync off later stops publication in Postgres, before this writer: see
-// TestSessionEvidenceShowsOnlyWhatItsOwnerMayStillUse and the refused owner in session_publish_fair_test.go.
+// TestPublicationPageMatchesReplayEligibility and TestRefusalErasesUnpublishedVendorText in sessionprivacy.
 func TestDeletedConversationGetsNoTextThoughItsFlagSaysCloudSyncIsOn(t *testing.T) {
 	db, ctx := docstoretest.Open(t), t.Context()
 	user := db.Raw.Collection("users").Doc(testSessionOwner)
