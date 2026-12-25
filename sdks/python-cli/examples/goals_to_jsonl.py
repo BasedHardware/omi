@@ -125,8 +125,11 @@ def derive_status(goal: Dict[str, Any]) -> str:
     elif max_v is not None and max_v != base:
         denom = max_v - base
 
-    if curr is not None and denom is not None and denom > 0:
-        if (curr - base) >= denom:
+    if curr is not None and denom is not None and denom != 0:
+        if denom > 0:
+            if (curr - base) >= denom:
+                return "completed"
+        elif (curr - base) <= denom:
             return "completed"
 
     if target == 0.0 and curr == 0.0 and not is_qualitative(goal):
@@ -173,7 +176,7 @@ def calc_progress_pct(goal: Dict[str, Any], is_completed: bool) -> Optional[floa
     elif max_v is not None and max_v != base:
         denom = max_v - base
 
-    if denom is not None and denom > 0:
+    if denom is not None and denom != 0:
         try:
             raw = ((curr - base) / denom) * 100.0
         except (OverflowError, ZeroDivisionError):

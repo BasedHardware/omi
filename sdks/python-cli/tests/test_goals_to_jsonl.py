@@ -160,6 +160,25 @@ class TestGoalsToJSONL(unittest.TestCase):
         goal = {"current_value": 5, "target_value": 20, "min_value": 10}
         self.assertEqual(g2jsonl.calc_progress_pct(goal, False), 0.0)
 
+    def test_descending_goal_progress_and_completion(self):
+        # Target below the start (min 5, target 2), matching goals_to_markdown.py.
+        start = {
+            "current_value": 5,
+            "target_value": 2,
+            "min_value": 5,
+            "is_active": True,
+        }
+        self.assertEqual(g2jsonl.derive_status(start), "active")
+        self.assertEqual(g2jsonl.calc_progress_pct(start, False), 0.0)
+
+        mid = dict(start, current_value=3.5)
+        self.assertEqual(g2jsonl.derive_status(mid), "active")
+        self.assertEqual(g2jsonl.calc_progress_pct(mid, False), 50.0)
+
+        reached = dict(start, current_value=2)
+        self.assertEqual(g2jsonl.derive_status(reached), "completed")
+        self.assertEqual(g2jsonl.calc_progress_pct(reached, True), 100.0)
+
     def test_calc_progress_pct_never_returns_non_finite(self):
         # Finite inputs whose difference overflows to +/-inf, or whose ratio is inf.
         overflow_up = {"current_value": 1.7e308, "target_value": 1e-300, "min_value": -1.7e308}
