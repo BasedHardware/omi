@@ -56,10 +56,9 @@ from utils.llm.desktop_llm_stub import (
 )
 from utils.journey_metrics_contract import ClientKind, resolve_client_kind_from_headers
 from utils.observability.journeys import ClientJourneyAttempt
-from utils.screen_vector_entitlements import resolve_for_uid as _cloud_screen_entitlements
 from utils.metrics import SCREEN_TASK_CLIENT_BYPASS_TOTAL
 from utils.managed_compute import Decision, authorize_managed_compute
-from utils.llm import desktop_ocr_embedding, screen_task_eligibility
+from utils.llm import desktop_ocr_embedding, screen_task_eligibility, screen_vector_gate
 from utils.llm.screen_task_admission import enforce_flagged_screen_task_proxy
 from utils.other.endpoints import get_current_user_uid
 from utils.subscription import RELEASE_PROBE_UID
@@ -1138,6 +1137,7 @@ async def _proxy_unobserved(request: Request, path: str, streaming: bool, uid: s
         telemetry.action = action
         telemetry.payer = 'omi' if model == LUNA_MODEL else ('byok' if get_byok_key('gemini') else 'omi')
         desktop_ocr_embedding.refuse_company_paid_ocr_embedding(uid, action, body, request.headers)
+        await screen_vector_gate.refuse_unentitled_document_embedding(uid, action, body)
         if llm_stub_enabled():
             body_text = body.decode('utf-8', errors='replace')
             telemetry.provider = 'offline_stub'
@@ -1204,9 +1204,13 @@ async def _proxy_unobserved(request: Request, path: str, streaming: bool, uid: s
         body = _sanitize(body, action, max_output_tokens=_output_token_cap(model))
         telemetry.shape = _payload_shape(body)
     except HTTPException as exc:
+        plan_unavailable = isinstance(exc, screen_vector_gate.PlanUnavailable)
         outcome = 'rate_limited' if exc.status_code == 429 else 'validation_rejected'
+        outcome = 'plan_unavailable' if plan_unavailable else outcome
         phase = telemetry.phase if telemetry.phase == 'metering' else 'validation'
-        retryable = exc.retryable if isinstance(exc, _GeminiRateLimitExceeded) else exc.status_code == 429
+        retryable = (
+            exc.retryable if isinstance(exc, _GeminiRateLimitExceeded) else plan_unavailable or exc.status_code == 429
+        )
         telemetry.complete(outcome=outcome, status_code=exc.status_code, retryable=retryable, phase=phase)
         exc.headers = {
             **(exc.headers or {}),
@@ -1395,8 +1399,9 @@ async def _proxy_unobserved(request: Request, path: str, streaming: bool, uid: s
 
 
 # Existing generate/stream gates retain their managed-compute authority.
-# Embedding refusal instead uses the catalog capability and exact client opt-in:
-# old clients retain proxy access, and validated Gemini BYOK stays exempt.
+# Embedding refusal instead uses the catalog capability: every embedding from a
+# client that opted in, and document embeddings from any client. Search queries
+# from old clients retain proxy access, and validated Gemini BYOK stays exempt.
 _PLAN_GATED_PROXY_GENERATE_ACTIONS = frozenset({'generateContent', 'streamGenerateContent'})
 _PLAN_GATED_PROXY_EMBED_ACTIONS = frozenset({'embedContent', 'batchEmbedContents'})
 # generate/stream stay gated unconditionally (S14, already live in prod).
@@ -1422,7 +1427,7 @@ async def _enforce_managed_plan_gate(uid: str, path: str, local_embeddings: str 
     except HTTPException:
         return
     if action in _PLAN_GATED_PROXY_EMBED_ACTIONS:
-        if local_embeddings != '1' or os.getenv('CLOUD_SCREEN_VECTORS_EMBED_REFUSAL_ENABLED', 'true') == 'false':
+        if local_embeddings != '1' or not screen_vector_gate.refusal_enabled():
             return
     elif action not in _PLAN_GATED_PROXY_GENERATE_ACTIONS:
         return
@@ -1436,22 +1441,8 @@ async def _enforce_managed_plan_gate(uid: str, path: str, local_embeddings: str 
     if action in _PLAN_GATED_PROXY_EMBED_ACTIONS:
         if funding_owner == 'byok' and has_validated_byok_keys() and get_byok_uid() == uid:
             return
-        try:
-            entitlement = await _cloud_screen_entitlements(uid)
-        except Exception as error:
-            raise HTTPException(status_code=503, detail='plan authorization is temporarily unavailable') from error
-        if entitlement['capabilities']['cloud_screen_vectors']:
-            return
-        raise HTTPException(
-            status_code=402,
-            detail={
-                'error': 'plan_gated',
-                'plan_type': entitlement['plan_id'],
-                'reason': 'ladder_pro_required',
-                'trigger': 'screen_context',
-                'upgrade_plan': 'operator',
-            },
-        )
+        await screen_vector_gate.require_cloud_screen_vectors(uid)
+        return
     decision = await run_blocking(
         db_executor,
         authorize_managed_compute,
