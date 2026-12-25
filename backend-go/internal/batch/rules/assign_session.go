@@ -236,8 +236,33 @@ func PublishSessionV3(fields, stored AssignmentRow, own bool, now time.Time) {
 	for _, field := range []string{"recorded_start", "recorded_end", "arrival_at", "clock"} {
 		fields[field] = span[field]
 	}
-	if assignText(stored, "capture_time_trust") != "untrusted" && now.Sub(assignTime(fields, "started_at")) > historicalAge {
-		fields["processing_tier"], fields["terminal_no_derived_effects"] = "historical", true
-		fields["summary_due_at"], fields["deferred"] = nil, false
+	if assignText(stored, "capture_time_trust") != "untrusted" && HistoricalCapture(assignTime(fields, "started_at"), now) {
+		stampHistorical(fields)
+	}
+}
+
+// HistoricalCapture reports whether trusted speech is past the age Python writes automatic notes for.
+func HistoricalCapture(start, now time.Time) bool { return now.Sub(start) > historicalAge }
+
+func stampHistorical(fields AssignmentRow) {
+	fields["processing_tier"], fields["terminal_no_derived_effects"] = "historical", true
+	fields["summary_due_at"], fields["deferred"] = nil, false
+}
+
+// SettleHistoricalSession mirrors backend/utils/conversations/historical_batch.py stamp_batch for
+// a Home row's first text: the speech names the row, and the owner's open asks for the summary.
+func SettleHistoricalSession(fields, stored AssignmentRow) {
+	stampHistorical(fields)
+	fields["summary_blocked_reason"] = "historical_on_open"
+	fields["summary_title_provenance"], fields["summary_first_pending_at"] = nil, nil
+	if assignAny(stored, "user_title", "user_overview") {
+		return
+	}
+	start := assignTime(fields, "started_at")
+	structured := assignMinimumStructured(assignList(fields["transcript_segments"]), start.Format("3:04 PM"))
+	structured["title_provenance"] = "historical_minimum"
+	fields["structured"] = structured
+	if assignTruthy(stored["is_locked"]) {
+		fields["is_locked"] = true // the Home card built from these fields must stay blank
 	}
 }

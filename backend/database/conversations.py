@@ -3230,6 +3230,7 @@ def get_conversations_without_photos(
                 'sync_bridge_pending',
                 # held_for_notes evidence for the legacy Home list (show_held).
                 'sync_processing_hold',
+                'sync_batch_session_id',
                 'relevance_decision',
                 'sync_relevance_user_kept',
                 'has_photos',
