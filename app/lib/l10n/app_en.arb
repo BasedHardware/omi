@@ -16021,6 +16021,10 @@
     "@paywallTrialBrand": {
         "description": "Paywall header: plan name"
     },
+    "paywallPhoneCallsHeadline": "Record your phone calls with Omi",
+    "@paywallPhoneCallsHeadline": {
+        "description": "Headline of the trial paywall opened from the phone-call screens. Free accounts have no calls, so it never says 'keep recording'."
+    },
     "paywallTrialHeadline": "Here's how your free trial works.",
     "@paywallTrialHeadline": {
         "description": "Paywall headline"

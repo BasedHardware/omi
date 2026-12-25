@@ -2849,7 +2849,17 @@ enum PaywallOpenedSource {
   heldRecordingDetail("held_recording_detail"),
   freeMinutesWarning("free_minutes_warning"),
   heldAudio("held_audio"),
-  homeNextLaunch("home_next_launch");
+  homeNextLaunch("home_next_launch"),
+  speakerNaming("speaker_naming"),
+  phoneCalls("phone_calls"),
+  summaryTemplate("summary_template"),
+  regenerateSummary("regenerate_summary"),
+  export("export"),
+  chatAttachment("chat_attachment"),
+  taskIntegration("task_integration"),
+  calendar("calendar"),
+  dailyRecap("daily_recap"),
+  transcriptTab("transcript_tab");
   const PaywallOpenedSource(this.wireName);
   final String wireName;
 }
@@ -2943,7 +2953,17 @@ enum UpgradePlanSelectedSource {
   heldRecording("held_recording"),
   heldRecordingDetail("held_recording_detail"),
   freeMinutesWarning("free_minutes_warning"),
-  heldAudio("held_audio");
+  heldAudio("held_audio"),
+  speakerNaming("speaker_naming"),
+  phoneCalls("phone_calls"),
+  summaryTemplate("summary_template"),
+  regenerateSummary("regenerate_summary"),
+  export("export"),
+  chatAttachment("chat_attachment"),
+  taskIntegration("task_integration"),
+  calendar("calendar"),
+  dailyRecap("daily_recap"),
+  transcriptTab("transcript_tab");
   const UpgradePlanSelectedSource(this.wireName);
   final String wireName;
 }
@@ -3015,7 +3035,17 @@ enum CheckoutOpenedSource {
   freeMinutesWarning("free_minutes_warning"),
   settings("settings"),
   mobileChat("mobile_chat"),
-  onDeviceOverflow("on_device_overflow");
+  onDeviceOverflow("on_device_overflow"),
+  speakerNaming("speaker_naming"),
+  phoneCalls("phone_calls"),
+  summaryTemplate("summary_template"),
+  regenerateSummary("regenerate_summary"),
+  export("export"),
+  chatAttachment("chat_attachment"),
+  taskIntegration("task_integration"),
+  calendar("calendar"),
+  dailyRecap("daily_recap"),
+  transcriptTab("transcript_tab");
   const CheckoutOpenedSource(this.wireName);
   final String wireName;
 }
@@ -3589,7 +3619,17 @@ enum PaywallVariantShownSource {
   heldRecordingDetail("held_recording_detail"),
   freeMinutesWarning("free_minutes_warning"),
   heldAudio("held_audio"),
-  homeNextLaunch("home_next_launch");
+  homeNextLaunch("home_next_launch"),
+  speakerNaming("speaker_naming"),
+  phoneCalls("phone_calls"),
+  summaryTemplate("summary_template"),
+  regenerateSummary("regenerate_summary"),
+  export("export"),
+  chatAttachment("chat_attachment"),
+  taskIntegration("task_integration"),
+  calendar("calendar"),
+  dailyRecap("daily_recap"),
+  transcriptTab("transcript_tab");
   const PaywallVariantShownSource(this.wireName);
   final String wireName;
 }

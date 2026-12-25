@@ -11417,6 +11417,7 @@
     "billingRecurringPrice": "{price}{interval, select, year{/سال} other{/مہینہ}}",
     "billingTrialPrice": "{days} دن مفت، پھر {price}{interval, select, year{/سال} other{/مہینہ}}",
     "paywallTrialBrand": "Omi Pro",
+    "paywallPhoneCallsHeadline": "Omi کے ساتھ اپنی فون کالز ریکارڈ کریں",
     "paywallTrialHeadline": "آپ کا مفت ٹرائل کیسے کام کرتا ہے یہ یہاں ہے۔",
     "paywallTrialSlideSummariesTitle": "Unlimited خلاصے، ہمیشہ کے لیے محفوظ",
     "paywallTrialSlideSummariesBody": "ہر گفتگو اگلے اقدامات کے ساتھ ایک صاف خلاصہ بن جاتی ہے، تاکہ کچھ بھی چھوٹ نہ جائے۔",

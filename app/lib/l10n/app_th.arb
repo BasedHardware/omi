@@ -4080,6 +4080,7 @@
     "billingRecurringPrice": "{price}{interval, select, year{/ปี} other{/เดือน}}",
     "billingTrialPrice": "ฟรี {days} วัน จากนั้น {price}{interval, select, year{/ปี} other{/เดือน}}",
     "paywallTrialBrand": "Omi Pro",
+    "paywallPhoneCallsHeadline": "บันทึกการโทรของคุณด้วย Omi",
     "paywallTrialHeadline": "นี่คือวิธีการทำงานของการทดลองใช้ฟรีของคุณ",
     "paywallTrialSlideSummariesTitle": "สรุปไม่จำกัด เก็บไว้ตลอดไป",
     "paywallTrialSlideSummariesBody": "ทุกการสนทนาจะถูกสรุปอย่างชัดเจนพร้อมขั้นตอนต่อไป เพื่อไม่ให้พลาดสิ่งใด",

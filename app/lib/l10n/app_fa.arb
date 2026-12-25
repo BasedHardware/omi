@@ -11417,6 +11417,7 @@
     "billingRecurringPrice": "{price}{interval, select, year{/سال} other{/ماه}}",
     "billingTrialPrice": "{days} روز رایگان، سپس {price}{interval, select, year{/سال} other{/ماه}}",
     "paywallTrialBrand": "Omi Pro",
+    "paywallPhoneCallsHeadline": "تماس‌های تلفنی خود را با Omi ضبط کنید",
     "paywallTrialHeadline": "نحوه کارکرد دوره آزمایشی رایگان شما",
     "paywallTrialSlideSummariesTitle": "خلاصه‌های Unlimited، برای همیشه ذخیره می‌شوند",
     "paywallTrialSlideSummariesBody": "هر مکالمه به یک خلاصه تمیز با مراحل بعدی تبدیل می‌شود تا چیزی از قلم نیفتد.",

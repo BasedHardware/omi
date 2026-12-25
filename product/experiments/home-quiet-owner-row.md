@@ -1,5 +1,11 @@
 # Quiet-Omi Home row for every owner and pendant wear time
 
+**Closed as successful on 2026-12-25 by Nik's decision** and shipped to every enrolled eligible owner.
+From the build or patch that carries this change there is no control arm and the app records no
+exposure. The Omi rule stays at 100% and is the row's kill switch. Older builds keep the split below
+until they update. No readout was made at close, because the 14-day window had not passed. The rest of
+this page is the test as it ran.
+
 Home's quiet row ("No recordings in 5 days", "Check your Omi.", a chevron, tap opens the device
 page; `QuietPayerRow`) shows today only to paying monthly readers. This test shows the same row to
 half of every other owner in the same situation. No new card, copy, dismiss control, push or email.

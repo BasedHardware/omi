@@ -4115,6 +4115,7 @@
     "billingRecurringPrice": "{price}{interval, select, year{/ano} other{/mês}}",
     "billingTrialPrice": "{days} dias grátis, depois {price}{interval, select, year{/ano} other{/mês}}",
     "paywallTrialBrand": "Omi Pro",
+    "paywallPhoneCallsHeadline": "Grave suas chamadas telefônicas com o Omi",
     "paywallTrialHeadline": "Veja como funciona seu teste gratuito.",
     "paywallTrialSlideSummariesTitle": "Resumos Unlimited, guardados para sempre",
     "paywallTrialSlideSummariesBody": "Cada conversa vira um resumo claro com os próximos passos, para que nada escape.",
