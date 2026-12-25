@@ -305,6 +305,27 @@ describe('KgWriteQueue', () => {
     expect(queue.snapshot).toBeNull()
   })
 
+  it('reset() forgets the snapshot and waits for the worker to stop', async () => {
+    const saved = queue.enqueue(makeGraph('saved'))
+    worker.emitDone()
+    await saved
+    const inFlight = queue.enqueue(makeGraph('in flight'))
+    const rejected = expect(inFlight).rejects.toThrow('terminated')
+
+    let stopWorker!: (code: number) => void
+    worker.terminate = () => new Promise((r) => (stopWorker = r))
+    let done = false
+    const reset = queue.reset().then(() => (done = true))
+    await rejected
+    expect(queue.snapshot).toBeNull()
+    expect(done).toBe(false)
+
+    stopWorker(1)
+    await reset
+    worker.emitDone()
+    expect(queue.snapshot).toBeNull()
+  })
+
   // -------------------------------------------------------------------------
   // Snapshot hot-path correctness
   // -------------------------------------------------------------------------

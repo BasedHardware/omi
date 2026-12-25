@@ -16,6 +16,8 @@
  *     the next enqueue can retry with a fresh worker.
  *   - Call `terminate()` on app shutdown to kill the worker thread and reject
  *     any in-flight waiters, preventing Electron from hanging on quit.
+ *   - Await `reset()` before clearing the graph tables for an account change: it also
+ *     drops the snapshot and waits for the worker, so no write can land afterwards.
  */
 
 import { Worker } from 'worker_threads'
@@ -66,7 +68,7 @@ export class KgWriteQueue {
    * Must be called from app.on('before-quit') so the worker thread is shut down
    * cleanly and Electron does not hang waiting for it to exit.
    */
-  terminate(): void {
+  terminate(): Promise<void> {
     // Capture and null the worker reference BEFORE calling worker.terminate()
     // so the 'exit' listener's guard (this.worker !== capturedRef) returns early
     // and does not double-reject or double-flush.
@@ -79,7 +81,14 @@ export class KgWriteQueue {
       const err = new Error('KgWriteQueue terminated')
       for (const waiter of allWaiters) waiter.reject(err)
     }
-    w?.terminate()
+    return Promise.resolve(w?.terminate()).then(() => undefined)
+  }
+
+  /** `terminate()`, and forget the graph served to empty-query reads. */
+  reset(): Promise<void> {
+    this._snapshot = null
+    this.lastDispatched = null
+    return this.terminate()
   }
 
   private ensureWorker(): Worker {

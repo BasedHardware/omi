@@ -105,7 +105,12 @@ export async function signOutUser(): Promise<void> {
       /* best-effort; the backend heartbeat TTL also lapses the activation */
     }
   }
-  await signOut(auth)
+  try {
+    await signOut(auth)
+  } finally {
+    // The wipe paused capture. Resume it if the account is still signed in.
+    await window.omi.rewindSetAccount(auth.currentUser?.uid ?? null).catch(() => {})
+  }
 }
 
 export { onAuthStateChanged }

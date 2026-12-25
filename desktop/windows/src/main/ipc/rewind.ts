@@ -28,6 +28,7 @@ import { pruneRewindOnce } from '../rewind/retentionRunner'
 import { rebuildRewindIndexFromDisk } from '../rewind/rebuildIndex'
 import { rewindRoot } from '../rewind/paths'
 import { readRewindFrame } from '../rewind/frameFile'
+import { setRewindAccount } from '../rewind/rewindAccount'
 import type { RewindSettings } from '../../shared/types'
 
 /** How many semantic neighbours to pull before the similarity floor + the
@@ -138,6 +139,8 @@ export function registerRewindHandlers(): void {
     }
     return current
   })
+  // The signed-in account, sent by the main window once its local data is ready.
+  ipcMain.handle('rewind:setAccount', async (_e, uid: string | null) => setRewindAccount(uid))
   // Current runtime capture directive (pause + effective cadence). The capture
   // host fetches this on mount, then reacts to pushes on 'rewind:capture-directive'.
   ipcMain.handle('rewind:getCaptureDirective', async () => getCaptureDirective())

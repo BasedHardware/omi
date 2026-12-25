@@ -16,14 +16,22 @@ export function useAuth(): { user: User | null; loading: boolean } {
   const [loading, setLoading] = useState(!fakeUser)
 
   useEffect(() => {
-    if (fakeUser) return
+    const mainWindow = !isSecondaryWindow()
+    if (fakeUser) {
+      if (mainWindow) void window.omi?.rewindSetAccount?.(fakeUser.uid)
+      return
+    }
     const unsub = onAuthStateChanged(auth, (u) => {
       void (async () => {
         // Account-switch guard (main window only — secondary windows share the
         // same SQLite/localStorage, so one wipe suffices). AWAITED before setUser
         // so the authed shell (and its cache hydration: pageCache, KG, outbox
         // sweep) can't mount until a cross-account wipe has finished.
-        if (!isSecondaryWindow()) await reconcileAccountForSignIn(u?.uid ?? null)
+        if (mainWindow) {
+          await reconcileAccountForSignIn(u?.uid ?? null)
+          // Read again: auth may have changed while the wipe ran.
+          await window.omi?.rewindSetAccount?.(auth.currentUser?.uid ?? null).catch(() => {})
+        }
         setUser(u)
         setLoading(false)
       })()

@@ -53,6 +53,11 @@ function getQueue(): KgWriteQueue {
   return writeQueue
 }
 
+/** Drop the graph held in memory and stop any write still running. */
+export async function resetKgGraph(): Promise<void> {
+  await writeQueue?.reset()
+}
+
 // ---------------------------------------------------------------------------
 // IPC handlers
 // ---------------------------------------------------------------------------
@@ -61,7 +66,7 @@ export function registerKgHandlers(): void {
   // Terminate the worker thread before Electron quits so the process does not
   // hang waiting for the background thread and the SQLite connection it holds.
   app.on('before-quit', () => {
-    writeQueue?.terminate()
+    void writeQueue?.terminate()
     writeQueue = null
   })
 
