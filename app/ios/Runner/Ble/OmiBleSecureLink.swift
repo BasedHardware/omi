@@ -100,6 +100,7 @@ struct OmiBleSecureLinkGate {
         if features & Self.encryptedLinkFeature != 0 {
             classifications[uuid] = .requiresProof
             if pendants.insert(uuid).inserted {
+                // omi-perf-allow: swift-userdefaults-write-on-main -- tiny set, written once per pendant, and it must be stored before the link is used
                 try? SafeDefaults.store(.array(pendants.sorted().map { .string($0) }), forKey: Self.defaultsKey, in: defaults)
             }
             return []
