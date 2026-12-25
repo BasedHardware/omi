@@ -131,10 +131,13 @@ void main() {
       });
       expect(SharedPreferencesUtil().companionAssociationPrompted, isFalse);
 
-      await OnboardingProvider().askCompanionAssociation('AA:BB:CC:DD:EE:01');
+      final tapped = _device(id: 'AA:BB:CC:DD:EE:01', name: 'Omi');
+      await OnboardingProvider().askCompanionAssociation(tapped);
 
       expect(asked, ['AA:BB:CC:DD:EE:01']);
       expect(SharedPreferencesUtil().companionAssociationPrompted, isTrue);
+      expect(ServiceManager.instance().device.devices, contains(tapped),
+          reason: 'a scan that ended while the window was open must not lose the tapped Omi');
     });
 
     test('an Omi that just connected is not given back to iOS while it is being saved', () async {
