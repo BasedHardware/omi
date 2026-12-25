@@ -211,13 +211,16 @@ import XCTest
       let service = try makeService(FrameLog())
       service.reconnectDelayOverrideForTesting = 0
       let retried = expectation(description: "connect is tried again after an offline token refresh")
+      let ended = expectation(description: "the last attempt has ended")
       let (thirdAttempt, release) = AsyncStream<Void>.makeStream()
-      defer { release.finish() }
       var attempts = 0
       service.authHeaderHookForTesting = {
         attempts += 1
-        if attempts == 3 { retried.fulfill() }
-        if attempts >= 3 { for await _ in thirdAttempt {} }
+        if attempts == 3 {
+          retried.fulfill()
+          for await _ in thirdAttempt {}
+          ended.fulfill()
+        }
         throw URLError(.notConnectedToInternet)
       }
       service.start(
@@ -225,6 +228,12 @@ import XCTest
         onError: { XCTFail("an outage inside the reconnect budget ended the recording: \($0)") })
       await fulfillment(of: [retried], timeout: 10)
       XCTAssertEqual(service.reconnectAttempts, 2)
+
+      // Stop before the held attempt fails: a stopped service schedules no other one. With no delay
+      // the loop would otherwise use up its budget and report the error here or in the next test.
+      service.stop(discardBufferedAudio: true)
+      release.finish()
+      await fulfillment(of: [ended], timeout: 10)
     }
 
     func testSignedOutConnectFailsAtOnce() async throws {
