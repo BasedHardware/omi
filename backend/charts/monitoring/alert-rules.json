@@ -34266,7 +34266,7 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "expr": "(((sum by (queue) (omi_queue_window_rows{window=\"24h\",event=\"in\",queue=~\"tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-provider-stt|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"})) or on(queue) (0 * (0 * sum by (queue) (omi_queue_window_rows{window=\"24h\",queue=~\"tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-provider-stt|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"})))) - ((sum by (queue) (omi_queue_window_rows{window=\"24h\",event=\"done\",queue=~\"tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-provider-stt|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"})) or on(queue) (0 * (0 * sum by (queue) (omi_queue_window_rows{window=\"24h\",queue=~\"tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-provider-stt|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"})))) + ((sum by (queue) (omi_queue_window_rows{window=\"24h\",event=\"released\",queue=~\"tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-provider-stt|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"})) or on(queue) (0 * (0 * sum by (queue) (omi_queue_window_rows{window=\"24h\",queue=~\"tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-provider-stt|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"})))) - ((sum by (queue) (omi_queue_window_rows{window=\"24h\",event=\"parked\",queue=~\"tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-provider-stt|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"})) or on(queue) (0 * (0 * sum by (queue) (omi_queue_window_rows{window=\"24h\",queue=~\"tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-provider-stt|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"}))))) > on(queue) clamp_min((0.05 * omi_queue_runnable_depth{queue=~\"tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-provider-stt|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"} or on(queue) (0 * sum by (queue) (omi_queue_window_rows{window=\"24h\",queue=~\"tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-provider-stt|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"}))), 500)",
+          "expr": "(((sum by (queue) (omi_queue_window_rows{window=\"24h\",event=\"in\",queue=~\"tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-import-jobs|tasks-provider-stt|tasks-superwall-first-report|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"})) or on(queue) (0 * (0 * sum by (queue) (omi_queue_window_rows{window=\"24h\",queue=~\"tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-import-jobs|tasks-provider-stt|tasks-superwall-first-report|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"})))) - ((sum by (queue) (omi_queue_window_rows{window=\"24h\",event=\"done\",queue=~\"tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-import-jobs|tasks-provider-stt|tasks-superwall-first-report|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"})) or on(queue) (0 * (0 * sum by (queue) (omi_queue_window_rows{window=\"24h\",queue=~\"tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-import-jobs|tasks-provider-stt|tasks-superwall-first-report|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"})))) + ((sum by (queue) (omi_queue_window_rows{window=\"24h\",event=\"released\",queue=~\"tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-import-jobs|tasks-provider-stt|tasks-superwall-first-report|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"})) or on(queue) (0 * (0 * sum by (queue) (omi_queue_window_rows{window=\"24h\",queue=~\"tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-import-jobs|tasks-provider-stt|tasks-superwall-first-report|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"})))) - ((sum by (queue) (omi_queue_window_rows{window=\"24h\",event=\"parked\",queue=~\"tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-import-jobs|tasks-provider-stt|tasks-superwall-first-report|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"})) or on(queue) (0 * (0 * sum by (queue) (omi_queue_window_rows{window=\"24h\",queue=~\"tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-import-jobs|tasks-provider-stt|tasks-superwall-first-report|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"}))))) > on(queue) clamp_min((0.05 * omi_queue_runnable_depth{queue=~\"tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-import-jobs|tasks-provider-stt|tasks-superwall-first-report|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"} or on(queue) (0 * sum by (queue) (omi_queue_window_rows{window=\"24h\",queue=~\"tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-import-jobs|tasks-provider-stt|tasks-superwall-first-report|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"}))), 500)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -35580,7 +35580,7 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "expr": "absent_over_time(omi_queue_input_observed{queue=\"record_wal_handoff\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"record_seal\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"cap_hold\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"processing_backlog\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"processing_backlog_choices\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"sync_redrive_required\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"sync_backfill_pending\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"sync_dead_letters\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"batch_jobs\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"batch_result_ready\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"batch_quarantine\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"batch_recovery\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"batch_allowance\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"batch_projection\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"provider_stt_outbox\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"speaker_final_pass\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"pipeline_ledger\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"privacy_late_erasure\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"conversation_finalization\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"record_projection_rebuild\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"demand\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"conversations_v3\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"enrichment_outbox\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"summary_debt\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"vector_repair_outbox\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"dream_due\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"dream_dirty\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"candidate_integration_outbox\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"task_recurrence_inbox\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"transcript_part_retirement\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"frame_deletion_outbox\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"conversation_batch_purge\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"conversation_erasure\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-account-deletion\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-audio-merge\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-batch-quarantine-recovery\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-conversation-erasure\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-conversation-finalization\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-conversations-v3\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-conversations-v3-backfill\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-conversations-v3-memory\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-conversations-v3-summary\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-conversations-v3-user\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-enrichment\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-enrichment-first-week\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-enrichment-fresh\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-provider-stt\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-sync-backfill\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-sync-jobs\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-sync-backfill-fresh\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-sync-jobs-fresh\"}[12h])",
+          "expr": "absent_over_time(omi_queue_input_observed{queue=\"record_wal_handoff\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"record_seal\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"cap_hold\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"processing_backlog\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"processing_backlog_choices\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"sync_redrive_required\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"sync_backfill_pending\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"sync_dead_letters\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"batch_jobs\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"batch_result_ready\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"batch_quarantine\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"batch_recovery\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"batch_allowance\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"batch_projection\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"provider_stt_outbox\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"speaker_final_pass\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"pipeline_ledger\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"privacy_late_erasure\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"conversation_finalization\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"record_projection_rebuild\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"demand\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"conversations_v3\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"enrichment_outbox\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"summary_debt\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"vector_repair_outbox\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"dream_due\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"dream_dirty\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"candidate_integration_outbox\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"task_recurrence_inbox\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"transcript_part_retirement\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"frame_deletion_outbox\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"conversation_batch_purge\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"conversation_erasure\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-account-deletion\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-audio-merge\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-batch-quarantine-recovery\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-conversation-erasure\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-conversation-finalization\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-conversations-v3\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-conversations-v3-backfill\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-conversations-v3-memory\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-conversations-v3-summary\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-conversations-v3-user\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-enrichment\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-enrichment-first-week\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-enrichment-fresh\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-import-jobs\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-provider-stt\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-superwall-first-report\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-sync-backfill\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-sync-jobs\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-sync-backfill-fresh\"}[12h]) or absent_over_time(omi_queue_input_observed{queue=\"tasks-sync-jobs-fresh\"}[12h])",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -35711,7 +35711,7 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "expr": "(sum by (queue) (omi_queue_window_rows{window=\"6h\",event=\"noop\",queue=~\"record_wal_handoff|record_seal|cap_hold|processing_backlog|processing_backlog_choices|sync_redrive_required|sync_backfill_pending|sync_dead_letters|batch_jobs|batch_result_ready|batch_backlog_release|batch_quarantine|batch_recovery|batch_allowance|batch_projection|provider_stt_outbox|speaker_final_pass|pipeline_ledger|privacy_late_erasure|conversation_finalization|finalization_dead_letters|record_projection_rebuild|demand|conversations_v3|enrichment_outbox|summary_debt|memory_outbox|vector_repair_outbox|dream_due|dream_dirty|candidate_integration_outbox|task_recurrence_inbox|transcript_part_retirement|frame_deletion_outbox|conversation_batch_purge|conversation_erasure|tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-provider-stt|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"}) / (sum by (queue) (omi_queue_window_rows{window=\"6h\",event=\"noop\",queue=~\"record_wal_handoff|record_seal|cap_hold|processing_backlog|processing_backlog_choices|sync_redrive_required|sync_backfill_pending|sync_dead_letters|batch_jobs|batch_result_ready|batch_backlog_release|batch_quarantine|batch_recovery|batch_allowance|batch_projection|provider_stt_outbox|speaker_final_pass|pipeline_ledger|privacy_late_erasure|conversation_finalization|finalization_dead_letters|record_projection_rebuild|demand|conversations_v3|enrichment_outbox|summary_debt|memory_outbox|vector_repair_outbox|dream_due|dream_dirty|candidate_integration_outbox|task_recurrence_inbox|transcript_part_retirement|frame_deletion_outbox|conversation_batch_purge|conversation_erasure|tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-provider-stt|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"}) + ((sum by (queue) (omi_queue_window_rows{window=\"6h\",event=\"done\",queue=~\"record_wal_handoff|record_seal|cap_hold|processing_backlog|processing_backlog_choices|sync_redrive_required|sync_backfill_pending|sync_dead_letters|batch_jobs|batch_result_ready|batch_backlog_release|batch_quarantine|batch_recovery|batch_allowance|batch_projection|provider_stt_outbox|speaker_final_pass|pipeline_ledger|privacy_late_erasure|conversation_finalization|finalization_dead_letters|record_projection_rebuild|demand|conversations_v3|enrichment_outbox|summary_debt|memory_outbox|vector_repair_outbox|dream_due|dream_dirty|candidate_integration_outbox|task_recurrence_inbox|transcript_part_retirement|frame_deletion_outbox|conversation_batch_purge|conversation_erasure|tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-provider-stt|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"})) or on(queue) (0 * sum by (queue) (omi_queue_window_rows{window=\"6h\",event=\"noop\",queue=~\"record_wal_handoff|record_seal|cap_hold|processing_backlog|processing_backlog_choices|sync_redrive_required|sync_backfill_pending|sync_dead_letters|batch_jobs|batch_result_ready|batch_backlog_release|batch_quarantine|batch_recovery|batch_allowance|batch_projection|provider_stt_outbox|speaker_final_pass|pipeline_ledger|privacy_late_erasure|conversation_finalization|finalization_dead_letters|record_projection_rebuild|demand|conversations_v3|enrichment_outbox|summary_debt|memory_outbox|vector_repair_outbox|dream_due|dream_dirty|candidate_integration_outbox|task_recurrence_inbox|transcript_part_retirement|frame_deletion_outbox|conversation_batch_purge|conversation_erasure|tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-provider-stt|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"})))) > 0.5) and on(queue) ((sum by (queue) (omi_queue_window_rows{window=\"6h\",event=\"noop\",queue=~\"record_wal_handoff|record_seal|cap_hold|processing_backlog|processing_backlog_choices|sync_redrive_required|sync_backfill_pending|sync_dead_letters|batch_jobs|batch_result_ready|batch_backlog_release|batch_quarantine|batch_recovery|batch_allowance|batch_projection|provider_stt_outbox|speaker_final_pass|pipeline_ledger|privacy_late_erasure|conversation_finalization|finalization_dead_letters|record_projection_rebuild|demand|conversations_v3|enrichment_outbox|summary_debt|memory_outbox|vector_repair_outbox|dream_due|dream_dirty|candidate_integration_outbox|task_recurrence_inbox|transcript_part_retirement|frame_deletion_outbox|conversation_batch_purge|conversation_erasure|tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-provider-stt|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"}) + ((sum by (queue) (omi_queue_window_rows{window=\"6h\",event=\"done\",queue=~\"record_wal_handoff|record_seal|cap_hold|processing_backlog|processing_backlog_choices|sync_redrive_required|sync_backfill_pending|sync_dead_letters|batch_jobs|batch_result_ready|batch_backlog_release|batch_quarantine|batch_recovery|batch_allowance|batch_projection|provider_stt_outbox|speaker_final_pass|pipeline_ledger|privacy_late_erasure|conversation_finalization|finalization_dead_letters|record_projection_rebuild|demand|conversations_v3|enrichment_outbox|summary_debt|memory_outbox|vector_repair_outbox|dream_due|dream_dirty|candidate_integration_outbox|task_recurrence_inbox|transcript_part_retirement|frame_deletion_outbox|conversation_batch_purge|conversation_erasure|tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-provider-stt|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"})) or on(queue) (0 * sum by (queue) (omi_queue_window_rows{window=\"6h\",event=\"noop\",queue=~\"record_wal_handoff|record_seal|cap_hold|processing_backlog|processing_backlog_choices|sync_redrive_required|sync_backfill_pending|sync_dead_letters|batch_jobs|batch_result_ready|batch_backlog_release|batch_quarantine|batch_recovery|batch_allowance|batch_projection|provider_stt_outbox|speaker_final_pass|pipeline_ledger|privacy_late_erasure|conversation_finalization|finalization_dead_letters|record_projection_rebuild|demand|conversations_v3|enrichment_outbox|summary_debt|memory_outbox|vector_repair_outbox|dream_due|dream_dirty|candidate_integration_outbox|task_recurrence_inbox|transcript_part_retirement|frame_deletion_outbox|conversation_batch_purge|conversation_erasure|tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-provider-stt|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"})))) >= 20)",
+          "expr": "(sum by (queue) (omi_queue_window_rows{window=\"6h\",event=\"noop\",queue=~\"record_wal_handoff|record_seal|cap_hold|processing_backlog|processing_backlog_choices|sync_redrive_required|sync_backfill_pending|sync_dead_letters|batch_jobs|batch_result_ready|batch_backlog_release|batch_quarantine|batch_recovery|batch_allowance|batch_projection|provider_stt_outbox|speaker_final_pass|pipeline_ledger|privacy_late_erasure|conversation_finalization|finalization_dead_letters|record_projection_rebuild|demand|conversations_v3|enrichment_outbox|summary_debt|memory_outbox|vector_repair_outbox|dream_due|dream_dirty|candidate_integration_outbox|task_recurrence_inbox|transcript_part_retirement|frame_deletion_outbox|conversation_batch_purge|conversation_erasure|tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-import-jobs|tasks-provider-stt|tasks-superwall-first-report|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"}) / (sum by (queue) (omi_queue_window_rows{window=\"6h\",event=\"noop\",queue=~\"record_wal_handoff|record_seal|cap_hold|processing_backlog|processing_backlog_choices|sync_redrive_required|sync_backfill_pending|sync_dead_letters|batch_jobs|batch_result_ready|batch_backlog_release|batch_quarantine|batch_recovery|batch_allowance|batch_projection|provider_stt_outbox|speaker_final_pass|pipeline_ledger|privacy_late_erasure|conversation_finalization|finalization_dead_letters|record_projection_rebuild|demand|conversations_v3|enrichment_outbox|summary_debt|memory_outbox|vector_repair_outbox|dream_due|dream_dirty|candidate_integration_outbox|task_recurrence_inbox|transcript_part_retirement|frame_deletion_outbox|conversation_batch_purge|conversation_erasure|tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-import-jobs|tasks-provider-stt|tasks-superwall-first-report|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"}) + ((sum by (queue) (omi_queue_window_rows{window=\"6h\",event=\"done\",queue=~\"record_wal_handoff|record_seal|cap_hold|processing_backlog|processing_backlog_choices|sync_redrive_required|sync_backfill_pending|sync_dead_letters|batch_jobs|batch_result_ready|batch_backlog_release|batch_quarantine|batch_recovery|batch_allowance|batch_projection|provider_stt_outbox|speaker_final_pass|pipeline_ledger|privacy_late_erasure|conversation_finalization|finalization_dead_letters|record_projection_rebuild|demand|conversations_v3|enrichment_outbox|summary_debt|memory_outbox|vector_repair_outbox|dream_due|dream_dirty|candidate_integration_outbox|task_recurrence_inbox|transcript_part_retirement|frame_deletion_outbox|conversation_batch_purge|conversation_erasure|tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-import-jobs|tasks-provider-stt|tasks-superwall-first-report|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"})) or on(queue) (0 * sum by (queue) (omi_queue_window_rows{window=\"6h\",event=\"noop\",queue=~\"record_wal_handoff|record_seal|cap_hold|processing_backlog|processing_backlog_choices|sync_redrive_required|sync_backfill_pending|sync_dead_letters|batch_jobs|batch_result_ready|batch_backlog_release|batch_quarantine|batch_recovery|batch_allowance|batch_projection|provider_stt_outbox|speaker_final_pass|pipeline_ledger|privacy_late_erasure|conversation_finalization|finalization_dead_letters|record_projection_rebuild|demand|conversations_v3|enrichment_outbox|summary_debt|memory_outbox|vector_repair_outbox|dream_due|dream_dirty|candidate_integration_outbox|task_recurrence_inbox|transcript_part_retirement|frame_deletion_outbox|conversation_batch_purge|conversation_erasure|tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-import-jobs|tasks-provider-stt|tasks-superwall-first-report|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"})))) > 0.5) and on(queue) ((sum by (queue) (omi_queue_window_rows{window=\"6h\",event=\"noop\",queue=~\"record_wal_handoff|record_seal|cap_hold|processing_backlog|processing_backlog_choices|sync_redrive_required|sync_backfill_pending|sync_dead_letters|batch_jobs|batch_result_ready|batch_backlog_release|batch_quarantine|batch_recovery|batch_allowance|batch_projection|provider_stt_outbox|speaker_final_pass|pipeline_ledger|privacy_late_erasure|conversation_finalization|finalization_dead_letters|record_projection_rebuild|demand|conversations_v3|enrichment_outbox|summary_debt|memory_outbox|vector_repair_outbox|dream_due|dream_dirty|candidate_integration_outbox|task_recurrence_inbox|transcript_part_retirement|frame_deletion_outbox|conversation_batch_purge|conversation_erasure|tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-import-jobs|tasks-provider-stt|tasks-superwall-first-report|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"}) + ((sum by (queue) (omi_queue_window_rows{window=\"6h\",event=\"done\",queue=~\"record_wal_handoff|record_seal|cap_hold|processing_backlog|processing_backlog_choices|sync_redrive_required|sync_backfill_pending|sync_dead_letters|batch_jobs|batch_result_ready|batch_backlog_release|batch_quarantine|batch_recovery|batch_allowance|batch_projection|provider_stt_outbox|speaker_final_pass|pipeline_ledger|privacy_late_erasure|conversation_finalization|finalization_dead_letters|record_projection_rebuild|demand|conversations_v3|enrichment_outbox|summary_debt|memory_outbox|vector_repair_outbox|dream_due|dream_dirty|candidate_integration_outbox|task_recurrence_inbox|transcript_part_retirement|frame_deletion_outbox|conversation_batch_purge|conversation_erasure|tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-import-jobs|tasks-provider-stt|tasks-superwall-first-report|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"})) or on(queue) (0 * sum by (queue) (omi_queue_window_rows{window=\"6h\",event=\"noop\",queue=~\"record_wal_handoff|record_seal|cap_hold|processing_backlog|processing_backlog_choices|sync_redrive_required|sync_backfill_pending|sync_dead_letters|batch_jobs|batch_result_ready|batch_backlog_release|batch_quarantine|batch_recovery|batch_allowance|batch_projection|provider_stt_outbox|speaker_final_pass|pipeline_ledger|privacy_late_erasure|conversation_finalization|finalization_dead_letters|record_projection_rebuild|demand|conversations_v3|enrichment_outbox|summary_debt|memory_outbox|vector_repair_outbox|dream_due|dream_dirty|candidate_integration_outbox|task_recurrence_inbox|transcript_part_retirement|frame_deletion_outbox|conversation_batch_purge|conversation_erasure|tasks-account-deletion|tasks-audio-merge|tasks-batch-quarantine-recovery|tasks-conversation-erasure|tasks-conversation-finalization|tasks-conversations-v3|tasks-conversations-v3-backfill|tasks-conversations-v3-memory|tasks-conversations-v3-summary|tasks-conversations-v3-user|tasks-enrichment|tasks-enrichment-first-week|tasks-enrichment-fresh|tasks-import-jobs|tasks-provider-stt|tasks-superwall-first-report|tasks-sync-backfill|tasks-sync-jobs|tasks-sync-backfill-fresh|tasks-sync-jobs-fresh\"})))) >= 20)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -41211,6 +41211,396 @@
       "severity": "ticket",
       "instatus_component": "api",
       "alert_identity": "omi-go-batch-route-age-missing",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "two-lane-lead"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    },
+    "record": null
+  },
+  {
+    "uid": "omi-go-session-purge-overdue",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Go-batch",
+    "title": "Go Batch has owed a deletion for over a day",
+    "condition": "D",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "max(omi_session_privacy_oldest_pending_purge_age_seconds{job=\"prod-omi-workerd\"})",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$A >= 86400",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "math"
+        }
+      },
+      {
+        "refId": "D",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "D"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "C",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "D",
+          "type": "reduce"
+        }
+      }
+    ],
+    "updated": "2026-12-25T00:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "15m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "The oldest pending workerd privacy purge is at least 24 hours old",
+      "threshold": "max(omi_session_privacy_oldest_pending_purge_age_seconds) >= 86400, for 15m. Purges target one hour",
+      "user_impact": "Something a person deleted is still partly stored, and later work for that owner may wait behind it.",
+      "scope": "gmp-cloud-run omi_session_privacy_oldest_pending_purge_age_seconds on job prod-omi-workerd.",
+      "verification": "A legal hold or an account deletion that can still be cancelled does not raise this age; omi_session_privacy_waiting_rows counts those. A failing purge is retried forever with a growing delay, so only its age shows it. Threshold from backend-go/deploy/workerd/README.md. Not read against production when it was written",
+      "safe_next_action": "Read omi_session_privacy_purge_failures_total by stage and cause, and omi_session_privacy_pending_age_seconds by kind. Fix the failing store; the row redrives itself. Never delete rows by hand.",
+      "dashboard_url": "https://monitor.omi.me/d/omi-core-features"
+    },
+    "labels": {
+      "component": "go-batch",
+      "impact": "infrastructure",
+      "severity": "ticket",
+      "instatus_component": "api",
+      "alert_identity": "omi-go-session-purge-overdue",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "two-lane-lead"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    },
+    "record": null
+  },
+  {
+    "uid": "omi-go-batch-unpublished-sessions",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Go-batch",
+    "title": "Go Batch transcripts are finished but not in a conversation",
+    "condition": "D",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "max by (step) (omi_go_batch_unpublished_sessions_over_1h{job=\"prod-omi-workerd\"})",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$A > 0",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "math"
+        }
+      },
+      {
+        "refId": "D",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "D"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "C",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "D",
+          "type": "reduce"
+        }
+      }
+    ],
+    "updated": "2026-12-25T00:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "1h",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "Finished Go Batch text has waited over an hour to reach a conversation, for an hour",
+      "threshold": "max by (step) (omi_go_batch_unpublished_sessions_over_1h) > 0, for 1h",
+      "user_impact": "The transcript exists but the person still sees the recording as processing, or without its newest part.",
+      "scope": "gmp-cloud-run omi_go_batch_unpublished_sessions_over_1h on job prod-omi-workerd, by owed step (create, update).",
+      "verification": "Deleted, purging and refused owners are not counted. A failing publication is retried forever with a growing delay, so one bad session keeps this firing. Not read against production when it was written",
+      "safe_next_action": "Read omi_go_batch_publication_failures_total by cause and search the workerd logs for go_batch_publish. Do not reset a session by hand.",
+      "dashboard_url": "https://monitor.omi.me/d/omi-core-features"
+    },
+    "labels": {
+      "component": "go-batch",
+      "impact": "infrastructure",
+      "severity": "ticket",
+      "instatus_component": "api",
+      "alert_identity": "omi-go-batch-unpublished-sessions",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "two-lane-lead"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    },
+    "record": null
+  },
+  {
+    "uid": "omi-go-native-record-partial",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Go-batch",
+    "title": "Go transcribed only part of a recording",
+    "condition": "D",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 3600,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "sum(increase(omi_batch_pipeline_go_native_record_total{outcome=\"completed_partial\"}[1h])) or vector(0)",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$A > 0",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "math"
+        }
+      },
+      {
+        "refId": "D",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "D"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "C",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "D",
+          "type": "reduce"
+        }
+      }
+    ],
+    "updated": "2026-12-25T00:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "5m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "A live recording was closed as transcribed although Go failed on some of its audio",
+      "threshold": "sum(increase(omi_batch_pipeline_go_native_record_total{outcome=completed_partial}[1h])) > 0, for 5m",
+      "user_impact": "A finished conversation is missing a stretch of speech. Its audio is still stored.",
+      "scope": "gmp-cloud-run omi_batch_pipeline_go_native_record_total from the Python service that settles Go recordings.",
+      "verification": "The job is committed with native_record_handback_pending=true and nothing retries it. Not read against production when it was written",
+      "safe_next_action": "Find the failed chunks with backend-go/internal/adapters/sessionstore/native_record_handback.sql and recover them while their audio is retained.",
+      "dashboard_url": "https://monitor.omi.me/d/omi-core-features"
+    },
+    "labels": {
+      "component": "go-batch",
+      "impact": "infrastructure",
+      "severity": "ticket",
+      "instatus_component": "api",
+      "alert_identity": "omi-go-native-record-partial",
       "tier": "agent",
       "audience": "agent",
       "owner": "two-lane-lead"

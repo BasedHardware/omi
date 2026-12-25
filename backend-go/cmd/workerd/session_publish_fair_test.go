@@ -437,4 +437,9 @@ func TestUnpublishedSessionsGauge(t *testing.T) {
 			t.Errorf("%s gauge missing or wrong:\n%s", step, body)
 		}
 	}
+	// A replica that lost the lease must not keep its last count firing an alert.
+	l.Close(t.Context())
+	if body = scrape(t, metricsHandler(registry)); strings.Contains(body, "omi_go_batch_unpublished_sessions_over_1h{") {
+		t.Errorf("a former leader still reports sessions:\n%s", body)
+	}
 }

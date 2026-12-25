@@ -211,7 +211,7 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
         recorded = queue_recording_names()
         # Go services export these under their own PodMonitoring, which relabels nothing (checked below),
         # so the listen and pusher fast lists need not keep them.
-        go_owned = ('omi_go_batch_', 'omi_api_')
+        go_owned = ('omi_go_batch_', 'omi_session_privacy_', 'omi_api_')
         for chart in ('workerd', 'apid'):
             go_monitoring = (ROOT / 'backend-go/deploy' / chart).rglob('*.yaml')
             texts = [path.read_text() for path in go_monitoring if 'templates' in path.parts]
