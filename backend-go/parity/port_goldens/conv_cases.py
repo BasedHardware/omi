@@ -1267,6 +1267,9 @@ def disclosure_cases() -> list[dict]:
     add('untrusted-recording', {'r': {**whole, **untrusted}}, user=late, note='the recording is withheld')
     silent = {'transcript_segments': [], 'structured': {'title': 'No speech detected'}}
     add('silent', {'r': whole}, card=silent, note='a Finish with no speech is the stored card', opened=True)
+    add('live-late-claim', {'r': {'claims': [mine(0.5, 7)]}}, card={
+        'status': 'in_progress', 'tile_state': 'live', 'structured': {'title': '', 'overview': ''}},
+        note='still recording: the first claim starts after the card')  # fmt: skip
     add('silent-middle', {'r': {**whole, 'deleted_spans': [span(2.2, 4.8)]}}, card=silent, note='nothing left: 404')
     return out
 

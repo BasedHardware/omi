@@ -53,7 +53,8 @@ func vouched(segments any, card window, owned []window) bool {
 
 // cut is project_intervals: the lines that lie inside an owned window and touch no deleted one.
 // A line across a cut has no trustworthy word boundary, and the title, the summary and every
-// other text about the whole card may retell what was deleted, so none of them is kept.
+// other text about the whole card may retell what was deleted, so none of them is kept. Where the
+// card is in the pipeline is: without it a client shows a recording that is still going as finished.
 func cut(row readmodel.Row, cuts, owned []window) (readmodel.Row, error) {
 	switch row["started_at"].(type) {
 	case time.Time, string:
@@ -79,7 +80,8 @@ func cut(row readmodel.Row, cuts, owned []window) (readmodel.Row, error) {
 	if len(kept) == 0 {
 		return nil, ErrHidden
 	}
-	card := pick(row, "id", "recording", "started_at", "created_at", "finished_at", "status", "visibility", "source", "discarded")
+	card := pick(row, "id", "recording", "started_at", "created_at", "finished_at", "status", "visibility", "source",
+		"discarded", "tile_state", "home_step", "v3_derived")
 	card["transcript_segments"] = kept
 	card["structured"] = map[string]any{"title": "", "overview": ""}
 	return card, nil

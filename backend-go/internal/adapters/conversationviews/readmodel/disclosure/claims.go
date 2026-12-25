@@ -139,7 +139,7 @@ func (c *claims) ownerText(row readmodel.Row) (readmodel.Row, error) {
 		}
 	}
 	return pick(row, "id", "created_at", "started_at", "finished_at", "status", "source", "visibility",
-		"discarded", "structured", "transcript_segments"), nil
+		"discarded", "structured", "transcript_segments", "tile_state", "home_step", "v3_derived"), nil
 }
 
 // bounds are the card's own readable ends, in any order, as project_card compares them.

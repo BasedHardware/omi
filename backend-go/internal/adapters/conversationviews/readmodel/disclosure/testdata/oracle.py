@@ -194,6 +194,7 @@ def scenario(rng):
         'id': 'c', 'created_at': at(1), 'started_at': at(0), 'finished_at': at(LENGTH), 'status': 'completed',
         'source': 'omi', 'discarded': False, 'v3_derived': True, 'language': 'en', 'v3_recording_ids': ids,
         'structured': {'title': 'Synthetic title', 'overview': 'Synthetic overview.'}, 'transcript_segments': lines(rng),
+        'tile_state': rng.choice(['live', 'transcribing', 'writing', 'done']),
     }  # fmt: skip
     if rng.random() < 0.06:
         card.update(rng.choice([

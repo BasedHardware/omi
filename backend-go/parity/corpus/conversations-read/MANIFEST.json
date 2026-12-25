@@ -194,15 +194,15 @@
     },
     {
       "id": "conversations-read-detail-open-cut-deferred",
-      "sha256": "228cfd2fe2fcd5461b758edf7d961134aafd103c0acc48b6fac3322f60c2cf2c"
+      "sha256": "ec23a802ce3cb3b5f3f60a44764e9aec2a77bdaa59fe93562c3a4beb25f6a9c9"
     },
     {
       "id": "conversations-read-detail-open-cut-gone",
-      "sha256": "23d196142b5c060a03c8d75081db544c024875fd53c3af197cd6eda15731737c"
+      "sha256": "ddfc10beded9163d8e87199391f96c5f90a54dd7c5f82a012f26d93724f03bd5"
     },
     {
       "id": "conversations-read-detail-open-cut-middle",
-      "sha256": "21cdf87fca1ffca62bda9b9bb27e7905e55e3b3f650f7596a903d434c25ba95d"
+      "sha256": "0719658341b90d9d673dabc814c008a3e0ebcc7d620c8935714262b4c2d1c0b9"
     },
     {
       "id": "conversations-read-detail-open-cut-silent",
@@ -354,7 +354,7 @@
     },
     {
       "id": "conversations-read-detail-poll-cut-across",
-      "sha256": "774318e44314b2fffb1f6ccdead3cf2ac9800b1a179a030533c36eac5b73ef3d"
+      "sha256": "bc7a2ca0191cdb2980d1a24b022ea1f9b10d8387effeb10c57ece64357aedad0"
     },
     {
       "id": "conversations-read-detail-poll-cut-all",
@@ -378,7 +378,7 @@
     },
     {
       "id": "conversations-read-detail-poll-cut-deferred",
-      "sha256": "3629708c3ebcfdff51f113a2c4cb0538bffddd7f872eda8d5462939badc3d6e4"
+      "sha256": "556dcab47d9fef4d15863550425ac82a426b4d2f68a928ea88cd668436fab7aa"
     },
     {
       "id": "conversations-read-detail-poll-cut-discarded",
@@ -394,15 +394,19 @@
     },
     {
       "id": "conversations-read-detail-poll-cut-gone",
-      "sha256": "a599dd0b4dc6b63131eebc68f9435924077bbffaabc3908085ff136544fd36de"
+      "sha256": "f16bb9bded1b1844549ada78d42ffc6ded5aee833d744b4ff505080ef4e1f25d"
     },
     {
       "id": "conversations-read-detail-poll-cut-half-locked",
-      "sha256": "ee880b8853206ef9da196a681a946ee673b0787cb93058365e38d1348ccb59c1"
+      "sha256": "b976016405788dd022f79a30cf19fba5811a280b71fde233b6ff1f48e6e77e49"
     },
     {
       "id": "conversations-read-detail-poll-cut-hole",
-      "sha256": "1df8f8ee675d8e34efcd9a706f14f3f68847055e1d63d170468de88cde883fc5"
+      "sha256": "7be073af40b58a69d8bdc189828980cdaca3c74f89e7936ac5a456d23c01bb88"
+    },
+    {
+      "id": "conversations-read-detail-poll-cut-live-late-claim",
+      "sha256": "ae34d6cf1a2548e42f5fd83b7eb7d4932c4fceef0aae7ab662819193d722625e"
     },
     {
       "id": "conversations-read-detail-poll-cut-merged-unproven",
@@ -414,11 +418,11 @@
     },
     {
       "id": "conversations-read-detail-poll-cut-middle",
-      "sha256": "a61e300e64cf380cdf55ef6790bda5be3b9f2c4fe2079a56d5aa9590990ab019"
+      "sha256": "7943716dc48173da56932108f8ad258272b9c8d0b2b8473eff1f6d3791083ca1"
     },
     {
       "id": "conversations-read-detail-poll-cut-neighbour-deleted",
-      "sha256": "79ec10b04b74cef924ca0e6e330811fb241dfac88cdd503ea0ddf51727c6a56f"
+      "sha256": "fc5038dbdcc23019a63e1b612349ecbc06662543175a63a3503004b167752b28"
     },
     {
       "id": "conversations-read-detail-poll-cut-neighbour-live",
@@ -434,7 +438,7 @@
     },
     {
       "id": "conversations-read-detail-poll-cut-silent-middle",
-      "sha256": "b469e0db2328d58932ea488009b241848ca962b2fa582c6b691034f6a61508df"
+      "sha256": "c18238932207803ddf1c1a55542814b7826834d38b6fae58fa7f9efe1b1aa5e3"
     },
     {
       "id": "conversations-read-detail-poll-cut-silent",
@@ -442,7 +446,7 @@
     },
     {
       "id": "conversations-read-detail-poll-cut-source-omi",
-      "sha256": "8c8991acd63398e8983980441eeee4ac36bc6437a29b6860df19d71be478ae34"
+      "sha256": "2eb4ce492fb04b181fa78223ad49d3e10a4f135f8eb5bf52699c82f2604770b7"
     },
     {
       "id": "conversations-read-detail-poll-cut-source-other",
@@ -454,7 +458,7 @@
     },
     {
       "id": "conversations-read-detail-poll-cut-unnamed",
-      "sha256": "e0b812ea1a6d699450f7884ce8b9da29c1b37195fa0a8f0681b45e0a93061f74"
+      "sha256": "0196cb9036cc8d571968a3b9246e4596ad9877be9403663ea24382977ab236e7"
     },
     {
       "id": "conversations-read-detail-poll-cut-untrusted-device",
