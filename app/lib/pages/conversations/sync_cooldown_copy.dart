@@ -1,4 +1,5 @@
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/services/wals/own_provider_hold.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/upload_health.dart';
@@ -38,7 +39,9 @@ String? syncCooldownHint(RateLimitReason? reason, AppLocalizations l, {required 
       !w.onDeviceOnly &&
       !w.holdForUser);
   if (!allOnPhone) return null;
-  if (uploadsWaitingOnServer && autoUploadOff() == null && pending.every((w) => w.retryCount < walMaxAutoRetries)) {
+  if (uploadsWaitingOnServer &&
+      autoUploadOff() == null &&
+      pending.every((w) => w.retryCount < walMaxAutoRetries && !OwnProviderHold.holds(w))) {
     return l.syncWaitingAutoRetry;
   }
   return l.syncCardPausedOnPhone;

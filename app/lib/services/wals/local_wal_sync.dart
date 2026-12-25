@@ -76,6 +76,7 @@ import 'package:omi/services/wals/pendant_ring_custody.dart';
 import 'package:omi/services/wals/batch_ring_proof.dart';
 import 'package:omi/services/wals/mobile_batch_upload_hold.dart';
 import 'package:omi/services/wals/mobile_held_wal_signal.dart';
+import 'package:omi/services/wals/own_provider_hold.dart';
 import 'package:omi/services/experiments/mobile_batch_upload_hold_gate.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/cv1_wal_repair.dart';

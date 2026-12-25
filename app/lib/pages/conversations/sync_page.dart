@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import 'package:clock/clock.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+import 'package:omi/services/wals/own_provider_hold.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:provider/provider.dart';
 
@@ -229,7 +230,10 @@ class WalListItem extends StatelessWidget {
       return OmiButton.secondary(
         label: context.l10n.tryAgain,
         size: OmiButtonSize.compact,
-        onPressed: () => _members.length == 1 ? syncProvider.syncWal(wal) : syncProvider.retryRecordingFiles(_members),
+        onPressed: () async {
+          if (!await confirmSyncForCustomStt(context, ownProvider: _members.any(OwnProviderHold.holds))) return;
+          await (_members.length == 1 ? syncProvider.syncWal(wal) : syncProvider.retryRecordingFiles(_members));
+        },
       );
     }
     // No upload can resolve these, so offer removal rather than a chevron that
@@ -254,8 +258,8 @@ class WalListItem extends StatelessWidget {
         final failed = syncProvider.failedWal;
         final hasError = failed != null && _members.any((w) => w.id == failed.id && w.storage == failed.storage);
         final displayState = wal.syncDisplayState;
-        final (statusColor, statusLabel) =
-            _rowStatus(context, hasError, autoUploadOffShown(syncing: syncProvider.syncState.isSyncing));
+        final (statusColor, statusLabel) = _rowStatus(
+            context, hasError, autoUploadOffShown(syncing: syncProvider.syncState.isSyncing, rows: _members));
         final start = recordingStart;
         final time = start == null ? null : OmiDateFormat.of(context).time(start);
         final duration = OmiDuration.compact(recording?.seconds ?? wal.seconds, context.l10n);
@@ -829,7 +833,9 @@ class _SyncPageState extends State<SyncPage> {
   Widget _buildSyncErrorCard(SyncProvider syncProvider) {
     return SyncErrorCard(
       message: _formatErrorMessage(context, syncProvider.syncError!),
-      onRetry: () => syncProvider.retrySync(),
+      onRetry: () async {
+        if (await confirmSyncForCustomStt(context)) await syncProvider.retrySync();
+      },
     );
   }
 
@@ -988,7 +994,8 @@ class _SyncPageState extends State<SyncPage> {
                       _buildProcessCard(syncProvider),
                       AutoUploadOffLine(
                           wals: views.pendingMembers,
-                          off: autoUploadOffShown(syncing: syncProvider.syncState.isSyncing)),
+                          off: autoUploadOffShown(
+                              syncing: syncProvider.syncState.isSyncing, rows: views.pendingMembers)),
                       PhoneRecordings(syncProvider),
                       const OnDeviceChargerWaitLine(),
                       const SizedBox(height: 16),

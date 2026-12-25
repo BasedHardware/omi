@@ -2,12 +2,14 @@
 // The upload coordinator, the sync pages and the diagnostics export all read it here,
 // so the wording can never claim a wait the coordinator will not end.
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/wals/own_provider_hold.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/sync/offline_sync_amounts.dart';
 
 /// Why recordings on the phone do not upload by themselves.
 enum AutoUploadOff {
-  /// A transcription provider other than Omi is selected: uploads wait for a manual Sync.
+  /// A transcription provider other than Omi is selected, or was when the audio was recorded
+  /// ([OwnProviderHold]): uploads wait for a manual Sync.
   customStt('custom_transcription_provider'),
 
   /// The Auto-Sync switch in device settings is off.
@@ -27,9 +29,14 @@ AutoUploadOff? autoUploadOff() {
   return null;
 }
 
-/// [autoUploadOff] as every sync surface words it: null while a Sync runs, because the recordings
-/// behind the current batch are on their way then.
-AutoUploadOff? autoUploadOffShown({required bool syncing}) => syncing ? null : autoUploadOff();
+/// [autoUploadOff] as every sync surface words it for [rows]: null while a Sync runs, because the
+/// recordings behind the current batch are on their way then.
+AutoUploadOff? autoUploadOffShown({required bool syncing, Iterable<Wal> rows = const []}) {
+  if (syncing) return null;
+  final off = autoUploadOff();
+  if (off != null || OwnProviderPeriods.isEmpty) return off;
+  return rows.any((wal) => OwnProviderHold.holds(wal) && walWaitsForManualSync(wal)) ? AutoUploadOff.customStt : null;
+}
 
 /// A recording on the phone that only a manual Sync moves while automatic upload is off: bound for
 /// the cloud, not a backup copy of a saved conversation, not held for the user. One a Sync already

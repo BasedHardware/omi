@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:clock/clock.dart';
 import 'package:provider/provider.dart';
 
+import 'package:omi/utils/sync_confirmation.dart';
 import 'package:omi/models/local_recording.dart';
 import 'package:omi/pages/activity/save_phone_audio.dart';
 import 'package:omi/pages/conversations/home/home_row_shell.dart';
@@ -78,7 +79,7 @@ class _RecordingListItemState extends State<RecordingListItem> {
   }
 
   Future<void> _retry(LocalRecordingsProvider provider) async {
-    if (_retrying) return;
+    if (_retrying || !await confirmTranscribeForCustomStt(context, [recording]) || !mounted) return;
     setState(() => _retrying = true);
     final outcome = await provider.upload(recording);
     if (!mounted) return;

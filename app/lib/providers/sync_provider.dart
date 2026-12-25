@@ -46,6 +46,7 @@ import 'package:omi/utils/conversation_sync_utils.dart';
 import 'package:omi/utils/sync/offline_processing_display.dart';
 import 'package:omi/utils/sync/audio_pipeline_status.dart';
 import 'package:omi/utils/sync/auto_upload_gate.dart';
+import 'package:omi/services/wals/own_provider_hold.dart';
 import 'package:omi/services/wals/upload_health.dart';
 import 'package:omi/utils/waveform_utils.dart';
 
@@ -357,6 +358,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   Future<void> retryNeedsAttentionWals() async {
     for (final wal in retryableAttentionWals) {
       wal.prepareManualRetry();
+      OwnProviderHold.approve(wal);
     }
     await syncWals();
   }
@@ -712,7 +714,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
         networkChanges: ConnectivityService().onNetworkChange,
         hasAcceptedJobs: () => _isCurrent(generation) && phone.hasUploadedWals,
         hasPendingWork: () =>
-            pendingWals.any((wal) => !wal.holdForUser && wal.movingToCloud) ||
+            pendingWals.any((wal) => !wal.holdForUser && wal.movingToCloud && !OwnProviderHold.holds(wal)) ||
             uploadedWals.isNotEmpty ||
             refusedWals.any(isAutoUploadEligible),
         onPassTimedOut: _onTransferPassTimedOut,
@@ -890,7 +892,8 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   Future<void> refreshWals() => _refreshWals(_sessionGeneration);
 
   /// A phone recording can stall only when its next step is an upload.
-  static bool _isUploadStallCandidate(Wal wal) => wal.processing == WalProcessing.cloud && wal.movingToCloud;
+  static bool _isUploadStallCandidate(Wal wal) =>
+      wal.processing == WalProcessing.cloud && wal.movingToCloud && !OwnProviderHold.holds(wal);
 
   /// A stable key for an on-device WAL's storage slot: the ring's virtual WAL is rebuilt with a
   /// new timerStart (and so a new id) on every probe.
@@ -1262,6 +1265,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   /// never blocks the Sync.
   Future<void> syncWalsAfterConfirmation() async {
     DrainedAudioCustody.confirmCloudSync();
+    OwnProviderHold.approveRecorded();
     // A failed release is logged, not shown: the Sync below still runs and reports its own errors.
     await _walService
         .getSyncs()
@@ -1274,6 +1278,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   /// "Use this month's minutes" (phone-first free tier, SCA-6157 C): recordings the server kept on
   /// this phone go back to the ordinary cloud upload path and a sync starts. Returns how many moved.
   Future<int> uploadPhoneKeptAudio() async {
+    _phoneLedger.keptForAllowanceWals.forEach(OwnProviderHold.approve);
     final released = await _phoneLedger.releaseKeptAudioForUpload();
     if (released > 0) await syncWals();
     return released;
@@ -1293,7 +1298,11 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
 
   Future<void> syncWals({WakeTrigger trigger = WakeTrigger.userRetry}) async {
     if (_deviceSyncs?.transfersHeldForClear == true) return;
-    if (trigger == WakeTrigger.userRetry) _deviceSyncs?.prepareManualRetry();
+    if (trigger == WakeTrigger.userRetry) {
+      _deviceSyncs?.prepareManualRetry();
+      // With an own provider selected every manual Sync sends what waits, as the sync pages say.
+      if (SharedPreferencesUtil().useCustomStt) OwnProviderHold.approveRecorded();
+    }
     final generation = _sessionGeneration;
     if (_startBackgroundSync) {
       await _wakeTransfer(trigger);
@@ -1333,6 +1342,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     if (wal.status == WalStatus.uploadRejected) return;
     final generation = _sessionGeneration;
     wal.prepareManualRetry();
+    OwnProviderHold.approve(wal);
     // UI Sync/Auto Sync still call syncWal for a single row, but must not
     // race a coordinator drain (or device download) on the same WAL stack.
     if (_startBackgroundSync && _isTransferSeamBusy()) {
@@ -1967,12 +1977,13 @@ extension SyncPipelineStatusView on SyncProvider {
   /// [rows] lets a caller that already read `derivedWals.pendingWork` in the same pass reuse it.
   AudioPipelineStatus pipelineStatus({required bool online, int? nowSeconds, List<Wal>? rows}) {
     final transfer = isPendantTransferActive;
+    final pending = rows ?? derivedWals.pendingWork;
     return AudioPipelineStatus.of(
-      rows ?? derivedWals.pendingWork,
+      pending,
       transferActive: transfer,
       uploadsFailing: uploadsFailing,
       online: online,
-      manualSyncOnly: autoUploadOffShown(syncing: syncState.isSyncing) != null,
+      manualSyncOnly: autoUploadOffShown(syncing: syncState.isSyncing, rows: pending) != null,
       ringSeconds: transfer ? readyRingSeconds : 0,
       nowSeconds: nowSeconds,
     );

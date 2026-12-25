@@ -79,6 +79,14 @@ held recordings keep their own status. The Sync action and its confirmation are
 unchanged. Diagnostics export carries the same answer as `transcription_mode`
 and `automatic_upload`, never the provider name or a key.
 
+With automatic upload on, a recording made while the user's own transcription
+provider was selected still waits for a Sync (`OwnProviderHold`). The phone keeps
+the periods of that choice (`OwnProviderPeriods`) over sign-out and account
+changes and matches each recording by its time, so audio still on the pendant is
+covered. Such a recording reads "Automatic upload off", and Sync, Try again and
+Transcribe ask first; the other recordings upload as usual. The periods are kept
+per phone: a new phone or a reinstall does not know them.
+
 Drops are non-manual disconnect rows in the observed seven-day window, including
 rows whose reconnect time is still unknown. Only completed non-manual disconnects
 contribute reconnect latency. Audio-recovery stamps and failed connect attempts

@@ -39,6 +39,7 @@ import 'package:omi/utils/conversation_cache_encode.dart';
 import 'package:omi/utils/id_token_claims.dart';
 import 'package:omi/env/physical_qualification.dart';
 
+part 'own_provider_periods.dart';
 part 'preferences_memory_deletes.dart';
 part 'transcription_preference.dart';
 
@@ -149,6 +150,7 @@ class SharedPreferencesUtil {
     if (!PhysicalQualification.enabled) await PreferenceQuarantine.restoreThenPrune(_preferences!);
     _appsListRevision++;
     if (!PhysicalQualification.enabled) await _quarantineBootSettings();
+    await OwnProviderPeriods._load(_instance);
     await _migrateAppearanceDefault();
     await _migratePendantReconnectNudgeCap(_preferences!);
     _mirrorNativeAuthToken = mirrorNativeAuthToken ?? Platform.isAndroid;
@@ -601,7 +603,10 @@ class SharedPreferencesUtil {
 
   bool get pendantStorageAlmostFull => getBool('pendantStorageAlmostFull');
 
-  set uid(String value) => saveString('uid', value);
+  set uid(String value) {
+    saveString('uid', value);
+    unawaited(OwnProviderPeriods._endIfOmi(this));
+  }
 
   String get uid => getString('uid');
 
@@ -2121,15 +2126,19 @@ class SharedPreferencesUtil {
     _appsListRevision++;
     final prefs = _preferences;
     if (prefs == null) return false;
+    await _keepRawAudioChoice();
     // "Use a Different Account" resets even device settings. The pending owner belongs to the
     // recording index and must survive until its stamp commits. The upload identity is the phone's,
     // not the account's: recordings still waiting here are refused under any other.
-    // The reconnect display cap also belongs to this installation across accounts.
+    // The reconnect display cap also belongs to this installation across accounts, and so do the
+    // periods whose recordings must not upload by themselves.
     final kept = {
       ...keep,
       ownerStampPendingKey,
       deviceIdHashKey,
       deviceIdHashPinnedKey,
+      OwnProviderPeriods.key,
+      RawAudioChoice.offUidsKey,
       _pendantReconnectNudgeLastShownKey
     };
     for (final key in prefs.getKeys().difference(kept)) {

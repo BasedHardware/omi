@@ -93,7 +93,8 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
         final processing = context.watch<ConversationProvider?>()?.processingConversations ?? const [];
         final now = widget.clock?.call() ?? clock.now();
         final nowSeconds = now.millisecondsSinceEpoch ~/ 1000;
-        final uploadOff = autoUploadOffShown(syncing: p.syncState.isSyncing);
+        final uploadOff = autoUploadOffShown(
+            syncing: p.syncState.isSyncing, rows: p.derivedWals.pendingWorkAt(nowSeconds: nowSeconds));
         final work =
             _PendingWork.collect(p, processing, store.pending, l, nowSeconds: nowSeconds, uploadOff: uploadOff);
         final stalled = p.derivedWals.stalledUploadsAt(nowSeconds: nowSeconds);
@@ -366,11 +367,12 @@ class _PendingWork {
         // (ruling David 2026-12-14): only Sync details' support export counts them. They still upload.
         continue;
       } else {
+        final off = uploadOff == null ? null : autoUploadOffShown(syncing: false, rows: block.wals);
         item = _PendingItem.block(block,
             start: start,
-            label: _syncingLabel(block, l, uploadOff),
+            label: _syncingLabel(block, l, off),
             step: 1,
-            waitsForManualSync: uploadOff != null && block.wals.any(walWaitsForManualSync));
+            waitsForManualSync: off != null && block.wals.any(walWaitsForManualSync));
       }
       addRecord(item);
     }
