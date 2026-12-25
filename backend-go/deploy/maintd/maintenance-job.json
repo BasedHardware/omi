@@ -1,0 +1,28 @@
+{
+  "name": "projects/based-hardware/locations/us-central1/jobs/messaging-maintenance-job",
+  "labels": {"component": "messaging-maintenance"},
+  "template": {
+    "taskCount": 1,
+    "parallelism": 1,
+    "template": {
+      "serviceAccount": "backend-runtime@based-hardware.iam.gserviceaccount.com",
+      "timeout": "600s",
+      "maxRetries": 1,
+      "containers": [
+        {
+          "image": "ADMITTED_WORKERD_IMAGE",
+          "command": ["/maintd"],
+          "args": ["messaging-cleanup-dry-run"],
+          "resources": {"limits": {"cpu": "1", "memory": "512Mi"}},
+          "env": [
+            {"name": "DATABASE_URL", "value": "postgres://127.0.0.1:1/dryrun"},
+            {"name": "FIRESTORE_PROJECT", "value": "demo-maintd"},
+            {"name": "FIRESTORE_EMULATOR_HOST", "value": "127.0.0.1:1"},
+            {"name": "OMI_MESSAGING_RETENTION_DAYS", "value": "30"},
+            {"name": "MAINTD_TIMEOUT_SECONDS", "value": "540"}
+          ]
+        }
+      ]
+    }
+  }
+}

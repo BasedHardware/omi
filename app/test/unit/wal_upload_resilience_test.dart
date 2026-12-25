@@ -3,11 +3,14 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:crypto/crypto.dart';
+import 'package:omi/backend/http/api/sync_privacy_check.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/http/api/sync_upload_refusal.dart';
+import 'package:omi/services/experiments/wal_temporary_503_retry.dart';
 import 'package:omi/services/wals/wal_coverage_waits.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
@@ -57,6 +60,12 @@ class _UploadGateSpy implements SyncUploadGate {
 
   @override
   bool get hasActiveRecordingWaits => false;
+
+  @override
+  int get recordingWaitReleases => 0;
+
+  @override
+  bool isDailyProbe(String? filePath) => false;
 
   @override
   bool isRecordingWaiting({String? recordingGroup, String? filePath}) => false;
@@ -143,6 +152,49 @@ void main() {
     );
   });
 
+  SyncUploadGate abortableUploadGate(Completer<void> started, Completer<void> aborted, {Completer<void>? finish}) =>
+      SyncUploadGate(
+        limiter: SyncRateLimiter.instance,
+        uploader: (files,
+            {onUploadProgress,
+            conversationId,
+            captureEvidence,
+            recordingSessionId,
+            audioStartSeconds,
+            audioEndSeconds,
+            claimLiveCapture = false,
+            geolocation}) async {
+          throw StateError('the abortable upload path should be selected');
+        },
+        abortableUploader: (files,
+            {onUploadProgress,
+            conversationId,
+            captureEvidence,
+            recordingSessionId,
+            audioStartSeconds,
+            audioEndSeconds,
+            claimLiveCapture = false,
+            geolocation,
+            canResume,
+            required abortTrigger}) async {
+          if (!started.isCompleted) started.complete();
+          if (finish != null) {
+            await Future.any<void>([
+              finish.future,
+              abortTrigger.then<void>((_) {
+                if (!aborted.isCompleted) aborted.complete();
+                throw http.RequestAbortedException();
+              }),
+            ]);
+            return UploadFilesResult.queued('accepted');
+          }
+          await abortTrigger;
+          if (!aborted.isCompleted) aborted.complete();
+          throw http.RequestAbortedException();
+        },
+        fairUseStatusLoader: () async => {'stage': 'none'},
+      );
+
   tearDown(() async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('plugins.flutter.io/path_provider'),
@@ -151,6 +203,27 @@ void main() {
     SyncRateLimiter.instance.clear();
     if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
   });
+
+  for (final manual in [true, false]) {
+    test('an account switch during the queued flush cancels a ${manual ? 'manual' : 'background'} upload', () async {
+      final prefs = SharedPreferencesUtil();
+      await prefs.saveString('uid', 'first');
+      final wal = _makeWal(timerStart: DateTime.now().millisecondsSinceEpoch ~/ 1000 - 60)..ownerUid = 'first';
+      await File('${tempDir.path}/${wal.filePath}').writeAsBytes([1, 0, 0, 0, 42]);
+      sync.testWals = [wal];
+      final blocked = Completer<void>();
+      final queued = sync.testQueueWalIo(blocked.future);
+      final pass = manual ? sync.syncWal(wal: wal) : sync.syncAll();
+      await prefs.saveString('uid', 'second');
+      await prefs.saveString('uid', 'first');
+      blocked.complete();
+      await queued;
+      await pass;
+      expect(uploadAttempts, isEmpty);
+      expect(wal.status, WalStatus.miss);
+      expect(wal.retryCount, 0);
+    });
+  }
 
   test('a timed-out file batch retains its WAL and the next recording uploads in the same drain', () async {
     final started = Completer<void>();
@@ -206,6 +279,52 @@ void main() {
       expect(gate.calls, 1);
     });
   }
+
+  test('canceling an active phone pass aborts its upload and leaves its WAL retryable', () async {
+    final started = Completer<void>();
+    final aborted = Completer<void>();
+    final phone = LocalWalSyncImpl(listener, uploadGate: abortableUploadGate(started, aborted));
+    final wal = _makeWal(
+      timerStart: DateTime.now().millisecondsSinceEpoch ~/ 1000 - 120,
+      filePath: 'audio_park_cancel.bin',
+    )..conversationId = 'park-cancel';
+    final file = File('${tempDir.path}/${wal.filePath}')..writeAsBytesSync([1, 0, 0, 0, 42]);
+    phone.testWals = [wal];
+
+    final pass = phone.syncAll();
+    await started.future;
+    phone.cancelSync();
+    await aborted.future;
+    await pass;
+
+    expect(wal.status, WalStatus.miss);
+    expect(wal.isSyncing, isFalse);
+    expect(await file.exists(), isTrue);
+  });
+
+  test('parked burst lets an active upload finish after its budget', () async {
+    final started = Completer<void>();
+    final aborted = Completer<void>();
+    final finish = Completer<void>();
+    final phone = LocalWalSyncImpl(listener, uploadGate: abortableUploadGate(started, aborted, finish: finish));
+    final wal = _makeWal(
+      timerStart: DateTime.now().millisecondsSinceEpoch ~/ 1000 - 120,
+      filePath: 'audio_park_burst.bin',
+    )..conversationId = 'park-burst';
+    final file = File('${tempDir.path}/${wal.filePath}')..writeAsBytesSync([1, 0, 0, 0, 42]);
+    phone.testWals = [wal];
+
+    final pass = phone.syncParkedBurst(burstBudget: const Duration(milliseconds: 300));
+    await started.future;
+    await Future<void>.delayed(const Duration(milliseconds: 350));
+    expect(aborted.isCompleted, isFalse, reason: 'the burst budget must not abort a batch already in flight');
+    finish.complete();
+    await pass;
+
+    expect(wal.status, WalStatus.uploaded);
+    expect(wal.isSyncing, isFalse);
+    expect(await file.exists(), isTrue);
+  });
 
   test('end watermark counts unknown clocks and refusals without counting accepted files or valid trailing silence',
       () {
@@ -664,6 +783,9 @@ void main() {
   // -------------------------------------------------------------------------
 
   group('recording older than the automatic-recovery window', () {
+    // A real date: files from before 2024 have an unknown capture time (VP-04).
+    const old = 1720000000;
+
     setUp(() {
       uploadFailure = const SyncRecoveryWindowExceededException();
     });
@@ -677,7 +799,7 @@ void main() {
     test('a batch upload rejection is terminal and is never retried', () async {
       const filename = 'too_old_8000.bin';
       final file = await writeAudio(filename);
-      final wal = _makeWal(timerStart: 8000, filePath: filename);
+      final wal = _makeWal(timerStart: old + 8000, filePath: filename);
       sync.testWals = [wal];
 
       await sync.syncAll();
@@ -699,7 +821,7 @@ void main() {
     test('a manual single-recording sync is terminal too', () async {
       const filename = 'too_old_9000.bin';
       await writeAudio(filename);
-      final wal = _makeWal(timerStart: 9000, filePath: filename);
+      final wal = _makeWal(timerStart: old + 9000, filePath: filename);
       sync.testWals = [wal];
 
       await sync.syncWal(wal: wal);
@@ -748,8 +870,8 @@ void main() {
       final file = await writeAudio(name);
       await persistCoverageWait(name, recoveryDue: false);
       await writeAudio('outside_8100.bin');
-      final protected = _makeWal(timerStart: 8000, filePath: name);
-      final rejected = _makeWal(timerStart: 8100, filePath: 'outside_8100.bin');
+      final protected = _makeWal(timerStart: old + 8000, filePath: name);
+      final rejected = _makeWal(timerStart: old + 8100, filePath: 'outside_8100.bin');
       sync.testWals = [protected, rejected];
 
       await sync.syncAll();
@@ -769,9 +891,9 @@ void main() {
       for (final t in [8100, 8200, 8300]) {
         await writeAudio('mixed_$t.bin');
       }
-      final oldest = _makeWal(timerStart: 8100, filePath: 'mixed_8100.bin');
-      final middle = _makeWal(timerStart: 8200, filePath: 'mixed_8200.bin');
-      final newest = _makeWal(timerStart: 8300, filePath: 'mixed_8300.bin');
+      final oldest = _makeWal(timerStart: old + 8100, filePath: 'mixed_8100.bin');
+      final middle = _makeWal(timerStart: old + 8200, filePath: 'mixed_8200.bin');
+      final newest = _makeWal(timerStart: old + 8300, filePath: 'mixed_8300.bin');
       sync.testWals = [oldest, middle, newest];
 
       await sync.syncAll();
@@ -797,9 +919,10 @@ void main() {
       for (final t in [8000, 8100, 8400]) {
         await writeAudio('tail_$t.bin');
       }
-      final outsideBatch = _makeWal(timerStart: 8000, filePath: 'tail_8000.bin')..conversationId = 'other-conversation';
-      final oldestInBatch = _makeWal(timerStart: 8100, filePath: 'tail_8100.bin');
-      final newest = _makeWal(timerStart: 8400, filePath: 'tail_8400.bin');
+      final outsideBatch = _makeWal(timerStart: old + 8000, filePath: 'tail_8000.bin')
+        ..conversationId = 'other-conversation';
+      final oldestInBatch = _makeWal(timerStart: old + 8100, filePath: 'tail_8100.bin');
+      final newest = _makeWal(timerStart: old + 8400, filePath: 'tail_8400.bin');
       sync.testWals = [outsideBatch, oldestInBatch, newest];
 
       await sync.syncAll();
@@ -999,7 +1122,11 @@ void main() {
               geolocation}) async {
             uploads++;
             return UploadFilesResult.done(
-              SyncLocalFilesResponse(newConversationIds: const [], updatedConversationIds: const ['recovered']),
+              SyncLocalFilesResponse(
+                newConversationIds: const [],
+                updatedConversationIds: const ['recovered'],
+                speechDetectedNoText: true,
+              ),
             );
           },
           fairUseStatusLoader: () async => {'stage': 'none'},
@@ -1020,6 +1147,7 @@ void main() {
         await manualSync.syncWal(wal: wal);
 
         expect(wal.status, WalStatus.synced, reason: '${terminalStatuses[index]} should honor an explicit retry');
+        expect(wal.speechDetectedNoText, isTrue);
       }
       expect(uploads, terminalStatuses.length);
     });
@@ -1051,7 +1179,11 @@ void main() {
             uploadedConversationId = conversationId;
             claimedLiveCapture = claimLiveCapture;
             return UploadFilesResult.done(
-              SyncLocalFilesResponse(newConversationIds: ['recovered'], updatedConversationIds: []),
+              SyncLocalFilesResponse(
+                newConversationIds: ['recovered'],
+                updatedConversationIds: [],
+                speechDetectedNoText: true,
+              ),
             );
           },
           fairUseStatusLoader: () async => {'stage': 'none'},
@@ -1071,6 +1203,7 @@ void main() {
       expect(claimedLiveCapture, isFalse, reason: 'an ID-less WAL creates a new server conversation');
       expect(result?.newConversationIds, ['recovered']);
       expect(wal.status, WalStatus.synced);
+      expect(wal.speechDetectedNoText, isTrue);
     });
 
     test('a paced live-capture drain (maxCaptureAge) uploads only audio inside the age (SCA-7171)', () async {
@@ -1194,6 +1327,78 @@ void main() {
     expect(retainedFile.existsSync(), isTrue);
   });
 
+  for (final allowed in [true, false]) {
+    test(
+        'a full pass asks about files an older build parked, and ${allowed ? 'only then uploads' : 'never uploads'} them',
+        () async {
+      var now = DateTime.utc(2026, 12, 29);
+      const owner = 'parked-owner';
+      await SharedPreferencesUtil().saveString('uid', owner);
+      String hash(String value) => sha256.convert(utf8.encode(value)).toString();
+      final stamp = now.millisecondsSinceEpoch ~/ 1000;
+      Wal row(String name, int age) => _makeWal(timerStart: stamp - age, filePath: name)
+        ..conversationId = 'c-$name'
+        ..recordingSessionId = 's-$name';
+      final newer = row('newer.bin', 86400), older = row('older.bin', 40 * 86400);
+      final expired = row('expired.bin', 61 * 86400), unnamed = row('unnamed.bin', 86400)..conversationId = null;
+      final wals = [newer, older, expired, unnamed];
+      for (final wal in wals) {
+        await File('${tempDir.path}/${wal.filePath}').writeAsBytes([1, 0, 0, 0, 42]);
+      }
+      await SharedPreferencesUtil().saveString(
+        'recordingCustodyWaitsV2.${hash(owner)}',
+        jsonEncode({
+          'owner': owner,
+          'waits': {
+            for (final wal in wals) hash('wal:${wal.filePath}'): [-1, 30, now.millisecondsSinceEpoch - 1]
+          },
+        }),
+      );
+      final asked = <String>[];
+      final waits = RecordingWaitDeferrals(() => now, persist: true)..confirmAccountSync(owner, true);
+      final phone = LocalWalSyncImpl(
+        listener,
+        now: () => now,
+        uploadGate: SyncUploadGate(
+          limiter: SyncRateLimiter.instance,
+          recordingWaits: waits,
+          fairUseStatusLoader: () async => null,
+          parkCheck: (conversation, session, _) async {
+            asked.add('$conversation/$session');
+            return allowed ? SyncPrivacyAnswer.allowed : SyncPrivacyAnswer.refused;
+          },
+          uploader: (files,
+              {onUploadProgress,
+              conversationId,
+              captureEvidence,
+              recordingSessionId,
+              audioStartSeconds,
+              audioEndSeconds,
+              claimLiveCapture = false,
+              geolocation}) async {
+            uploadAttempts.add(files.map((file) => file.uri.pathSegments.last).toList());
+            return UploadFilesResult.queued('accepted');
+          },
+        ),
+      )..testWals = wals;
+
+      await phone.syncLiveCaptureOnly();
+      await phone.syncParkedBurst(burstBudget: const Duration(seconds: 5));
+      expect(asked, isEmpty, reason: 'only a full pass asks');
+      await phone.syncAll();
+      expect(asked, ['c-older.bin/s-older.bin', 'c-newer.bin/s-newer.bin']);
+      expect(uploadAttempts, isEmpty);
+      now = now.add(const Duration(hours: 1));
+      await phone.syncAll();
+      expect(uploadAttempts.expand((batch) => batch),
+          unorderedEquals(allowed ? ['older.bin', 'newer.bin'] : const <String>[]));
+      expect(asked, hasLength(2));
+      for (final wal in wals) {
+        expect(await File('${tempDir.path}/${wal.filePath}').readAsBytes(), [1, 0, 0, 0, 42]);
+      }
+    });
+  }
+
   group('a copy the server keeps answering with the record wait', () {
     late DateTime now;
     late List<List<String>> posts;
@@ -1242,7 +1447,7 @@ void main() {
       answer = () => recordWait;
     });
 
-    test('the first three answers keep the 30 minute retry, the fourth waits six hours', () async {
+    test('the first three answers double from 30 minutes, the fourth waits six hours', () async {
       final sync = ledger();
       final copy = await seed(sync);
       final start = now;
@@ -1255,13 +1460,13 @@ void main() {
         expect(copy.status, WalStatus.miss);
         if (answers < 4) {
           expect(copy.recordWaitUntil, 0);
-          now = now.add(const Duration(minutes: 29, seconds: 59));
+          now = now.add(Duration(minutes: 30 << (answers - 1), seconds: -1));
           await sync.syncAll();
           expect(posts, hasLength(answers), reason: 'the server wait still holds');
           now = now.add(const Duration(seconds: 1));
         }
       }
-      expect(now, start.add(const Duration(minutes: 90)));
+      expect(now, start.add(const Duration(minutes: 210)));
 
       now = now.add(const Duration(minutes: 31));
       await sync.syncAll();
@@ -1282,24 +1487,235 @@ void main() {
       expect(copy.recordWaitUntil, 0);
     });
 
+    test('repeated missing-job 503s preserve the only local copy across restarts and daily retries', () async {
+      var sync = ledger();
+      await seed(sync);
+      answer = () => SyncUploadHttpException.server(http.Response(
+            '{"code":"record_capture_pending","retry_after_seconds":3600}',
+            503,
+            headers: {
+              'retry-after': HttpDate.format(now.add(const Duration(hours: 1))),
+              'x-omi-record-retry': 'missing-jobs-v1',
+            },
+          ));
+
+      // Cross both the fourth long answer and the 72-hour retry boundary.
+      for (var attempt = 1; attempt <= 6; attempt++) {
+        await sync.syncAll();
+        expect(posts, hasLength(attempt));
+        expect(posts.last, ['copy.bin']);
+        sync = ledger()..testWals = await WalFileManager.loadWals();
+        final restored = sync.testWals.single;
+        expect(restored.status, WalStatus.miss);
+        expect(restored.recordWaitCopy, isTrue);
+        expect(restored.jobId, isNull);
+        expect(restored.retryCount, 0);
+        expect(await File('${tempDir.path}/copy.bin').readAsBytes(), [1, 0, 0, 0, 42]);
+        await sync.syncAll();
+        expect(posts, hasLength(attempt), reason: 'restart must preserve the wait');
+        now = now.add(const Duration(days: 1));
+      }
+    });
+
     test('the six hour wait survives a restart and a deliberate single upload still goes out', () async {
       final sync = ledger();
       await seed(sync);
       for (var i = 0; i < 4; i++) {
         await sync.syncAll();
-        now = now.add(const Duration(minutes: 30));
+        now = now.add(Duration(minutes: 30 << i));
       }
       expect(posts, hasLength(4));
 
       final restarted = ledger()..testWals = await WalFileManager.loadWals();
       final restored = restarted.testWals.single;
       expect(restored.recordWaitLongAnswers, 4);
-      now = now.add(const Duration(hours: 2));
+      now = now.add(const Duration(hours: 1));
       await restarted.syncAll();
       expect(posts, hasLength(4));
 
       await expectLater(restarted.syncWal(wal: restored), throwsA(isA<SyncUploadHttpException>()));
       expect(posts, hasLength(5));
+    });
+
+    test('manual retry honors the account cooldown before a persisted file 503 wait', () async {
+      final sync = ledger();
+      final copy = await seed(sync);
+      answer = () => SyncRateLimitedException(
+          kind: SyncRateLimitKind.backendCapacity,
+          statusCode: 503,
+          retryAfterSeconds: 1800,
+          reasonCode: 'backfill_capacity');
+      await sync.syncWal(wal: copy);
+      expect(SyncRateLimiter.instance.isLimited, isTrue);
+      await sync.syncWal(wal: copy);
+      expect(posts, hasLength(1));
+      expect(copy.status, WalStatus.miss);
+      expect(copy.retryCount, 0);
+    });
+
+    test('a conflict after a wait stays retryable once a day, including after restart', () async {
+      final sync = ledger();
+      await seed(sync);
+      await sync.syncAll();
+      now = now.add(const Duration(hours: 73));
+      answer =
+          () => const SyncUploadHttpException(409, 'Conflict', reasonCode: 'retain_local_audio', allowDailyRetry: true);
+      await sync.syncAll();
+      expect(posts, hasLength(2));
+      final restarted = ledger()..testWals = await WalFileManager.loadWals();
+      final restored = restarted.testWals.single;
+      expect(restored.status, WalStatus.miss);
+      expect(restored.retryCount, 0);
+      now = now.add(const Duration(hours: 23, minutes: 59));
+      await restarted.syncAll();
+      await expectLater(restarted.syncWal(wal: restored), throwsA(isA<SyncRecordingWaitException>()));
+      expect(posts, hasLength(2));
+      now = now.add(const Duration(minutes: 1));
+      await restarted.syncAll();
+      await restarted.syncAll();
+      expect(posts, hasLength(3));
+      expect(await File('${tempDir.path}/copy.bin').readAsBytes(), [1, 0, 0, 0, 42]);
+      now = now.add(const Duration(days: 5));
+      answer = () => null;
+      await restarted.syncAll();
+      expect(posts, hasLength(4));
+      expect(restored.status, WalStatus.uploaded);
+      expect(restored.jobId, 'accepted');
+    });
+
+    test('a marked missing job still retries after 72 hours without a manual bypass', () async {
+      final sync = ledger();
+      final copy = await seed(sync);
+      await sync.syncAll();
+      now = now.add(const Duration(hours: 72));
+      answer = () => SyncUploadHttpException.server(
+          http.Response('{"code":"record_capture_pending"}', 503, headers: {'x-omi-record-retry': 'missing-jobs-v1'}));
+      await sync.syncAll();
+      expect(posts, hasLength(2));
+      now = now.add(const Duration(hours: 23));
+      await expectLater(sync.syncWal(wal: copy), throwsA(isA<SyncRecordingWaitException>()));
+      expect(posts, hasLength(2));
+      now = now.add(const Duration(hours: 1));
+      await sync.syncAll();
+      expect(posts, hasLength(3));
+      expect(copy.status, WalStatus.miss);
+      expect(copy.jobId, isNull);
+    });
+
+    for (final entry in <String, Object>{
+      'bare': const SyncUploadHttpException(503, 'busy'),
+      'pending': recordWait,
+      'rate limited': SyncRateLimitedException(
+          kind: SyncRateLimitKind.backendCapacity,
+          statusCode: 503,
+          retryAfterSeconds: 1800,
+          reasonCode: 'backfill_capacity'),
+    }.entries) {
+      test('a ${entry.key} 503 after five daily conflicts keeps the daily retry', () async {
+        SyncRateLimiter.instance.clockForTesting = () => now;
+        addTearDown(() => SyncRateLimiter.instance.clockForTesting = null);
+        final sync = ledger();
+        await seed(sync);
+        answer = () => SyncUploadHttpException.refused(http.Response('{"code":"record_capture_conflict"}', 409));
+        for (var day = 0; day < 5; day++) {
+          await sync.syncAll();
+          now = now.add(const Duration(days: 1));
+        }
+        final restarted = ledger()..testWals = await WalFileManager.loadWals();
+        answer = () => entry.value;
+        await restarted.syncAll();
+        expect(posts, hasLength(6));
+        answer = () => null;
+        now = now.add(const Duration(hours: 23, minutes: 59));
+        await restarted.syncAll();
+        await expectLater(
+            restarted.syncWal(wal: restarted.testWals.single), throwsA(isA<SyncRecordingWaitException>()));
+        expect(posts, hasLength(6));
+        now = now.add(const Duration(minutes: 1));
+        await restarted.syncAll();
+        expect(posts, hasLength(7));
+        expect(restarted.testWals.single.jobId, 'accepted');
+      });
+    }
+
+    test('daily missing-job retries leave room for each file in a long recording', () async {
+      final sync = ledger();
+      await SharedPreferencesUtil().saveString('uid', 'record-wait-owner');
+      final start = now.millisecondsSinceEpoch ~/ 1000 - 700;
+      final files = <Wal>[];
+      for (var i = 0; i < 3; i++) {
+        final name = 'f$i.bin';
+        await File('${tempDir.path}/$name').writeAsBytes([1, 0, 0, 0, 42]);
+        files.add(_makeWal(timerStart: start + i * 200, filePath: name)
+          ..seconds = 200
+          ..recordingSessionId = 'shared');
+      }
+      sync.testWals = files;
+      answer = () => SyncUploadHttpException.server(http.Response(
+          '{"code":"record_capture_pending","retry_after_seconds":1800}', 503,
+          headers: {'x-omi-record-retry': 'missing-jobs-v1'}));
+      final attempts = <String, int>{};
+      for (var day = 0; day < 12; day++) {
+        final count = posts.length;
+        await sync.syncAll();
+        await sync.syncAll();
+        final sent = posts.skip(count).expand((post) => post).toList();
+        expect(sent.toSet(), hasLength(sent.length), reason: 'no repeated file on day $day');
+        for (final name in sent) {
+          attempts.update(name, (n) => n + 1, ifAbsent: () => 1);
+        }
+        now = now.add(const Duration(days: 1));
+      }
+      expect(attempts.keys, unorderedEquals(['f0.bin', 'f1.bin', 'f2.bin']));
+      expect(attempts.values, everyElement(greaterThan(1)));
+      answer = () => null;
+      await sync.syncAll();
+      expect(files.map((file) => file.jobId), everyElement('accepted'));
+    });
+
+    for (final entry in <String, Object>{
+      'bare': const SyncUploadHttpException(503, 'unavailable'),
+      'pending': const SyncUploadHttpException(503, 'Custody pending', reasonCode: recordCapturePending),
+    }.entries) {
+      test('two ${entry.key} 503s three days apart never strand the file', () async {
+        final sync = ledger();
+        await seed(sync);
+        answer = () => entry.value;
+        await sync.syncAll();
+        now = now.add(const Duration(hours: 73));
+        await sync.syncAll();
+        expect(posts, hasLength(2));
+
+        answer = () => null;
+        final restarted = ledger()..testWals = await WalFileManager.loadWals();
+        now = now.add(const Duration(hours: 23));
+        await restarted.syncAll();
+        expect(posts, hasLength(2), reason: 'one retry a day');
+        now = now.add(const Duration(hours: 2));
+        await restarted.syncAll();
+        expect(posts, hasLength(3));
+        expect(restarted.testWals.single.status, WalStatus.uploaded);
+        expect(restarted.testWals.single.jobId, 'accepted');
+      });
+    }
+
+    test('switch off: a 503 past 72 hours parks the file across restart without deleting it', () async {
+      WalTemporary503Retry.readFlag = (flag) => flag == WalTemporary503Retry.killSwitchFlag;
+      addTearDown(() => WalTemporary503Retry.readFlag = null);
+      final sync = ledger();
+      final copy = await seed(sync);
+      answer = () => const SyncUploadHttpException(503, 'unavailable');
+      await sync.syncAll();
+      now = now.add(const Duration(hours: 72));
+      await sync.syncAll();
+      expect(posts, hasLength(2));
+      now = now.add(const Duration(days: 7));
+      final restarted = ledger()..testWals = await WalFileManager.loadWals();
+      await restarted.syncAll();
+      expect(posts, hasLength(2));
+      expect(restarted.testWals.single.status, WalStatus.miss);
+      expect(copy.jobId, isNull);
+      expect(await File('${tempDir.path}/copy.bin').readAsBytes(), [1, 0, 0, 0, 42]);
     });
 
     test('a short server hint never starts the long wait', () async {
@@ -1309,7 +1725,7 @@ void main() {
       final copy = await seed(sync);
       for (var i = 0; i < 6; i++) {
         await sync.syncAll();
-        now = now.add(const Duration(minutes: 6));
+        now = now.add(const Duration(minutes: 11));
       }
       expect(posts, hasLength(6));
       expect(copy.recordWaitCopy, isTrue);
@@ -1347,7 +1763,7 @@ void main() {
       final copy = await seed(sync);
       for (var i = 0; i < 4; i++) {
         await sync.syncAll();
-        now = now.add(const Duration(minutes: 30));
+        now = now.add(Duration(minutes: 30 << i));
       }
       expect(posts, hasLength(4));
       expect(copy.recordWaitHolds(now.millisecondsSinceEpoch ~/ 1000), isTrue);
@@ -1371,7 +1787,7 @@ void main() {
       final copy = await seed(sync);
       for (var i = 0; i < 3; i++) {
         await sync.syncAll();
-        now = now.add(const Duration(minutes: 30));
+        now = now.add(Duration(minutes: 30 << i));
       }
       expect(copy.recordWaitLongAnswers, 3);
 

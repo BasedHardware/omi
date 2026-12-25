@@ -34,6 +34,8 @@ from utils.llm.clients import get_llm
 from utils.llm.usage_tracker import Features, track_usage
 from utils.other import chat_file_thumbnails, endpoints as auth
 from utils.product_metrics import record_product_event
+from utils import feature_activity
+from config.on_demand_gates import CHAT
 
 logger = logging.getLogger(__name__)
 
@@ -209,6 +211,8 @@ def save_message(
         record_product_event('chat_message_sent', request=http_request, uid=uid, outcome='error')
         raise HTTPException(status_code=409, detail='client_message_id payload conflict') from exc
     record_product_event('chat_message_sent', request=http_request, uid=uid, outcome='ok')
+    if request.sender == 'human':
+        feature_activity.note(uid, CHAT)
     return saved
 
 

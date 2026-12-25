@@ -1,0 +1,191 @@
+{
+  "cases": [
+    {
+      "id": "task-integrations-context-duplicate-signals",
+      "sha256": "d07d027752c1254558adede80cd943e6b96b487a4702a939d1d741cd3e6f39a6"
+    },
+    {
+      "id": "task-integrations-context-meeting-signal",
+      "sha256": "c0062d6939ba61e65ff3648cd26c2db906d6ef0ac401a04ad364da187f07787d"
+    },
+    {
+      "id": "task-integrations-context-missing-device",
+      "sha256": "11701870a1d208ce579f3db54e14e69608563f84cdfb92615368a6cd10efa8f1"
+    },
+    {
+      "id": "task-integrations-context-new-device-bound",
+      "sha256": "e2aa744c1ab805be34003e101a1d2ec4172d9337f857ec780e787e6f851fcb9e"
+    },
+    {
+      "id": "task-integrations-context-stale",
+      "sha256": "2d5ccd25ee9bd5db2b8b3070a407eafd96e4d18e111ca904e7a529d7ff68be21"
+    },
+    {
+      "id": "task-integrations-context-timestamp-conflict",
+      "sha256": "f246878a696e9525c9890896aba2db91c25da829a242c6c0760198c4d3043ffd"
+    },
+    {
+      "id": "task-integrations-context-too-many-signals",
+      "sha256": "da4f4e1d3069dd7fca62d82f0aa0bebbc7f936574c6e35319c7882a6cd8275d0"
+    },
+    {
+      "id": "task-integrations-context-window-too-long",
+      "sha256": "8e47dd5cfea933f8b3334b54969e0f5c55aab5457c02c25d03c7c86587d166e7"
+    },
+    {
+      "id": "task-integrations-debug-device-mismatch",
+      "sha256": "93513a1a7b085100c31c696cb3769aac7b459bffc65b1377d7c859a29716a869"
+    },
+    {
+      "id": "task-integrations-debug-expired",
+      "sha256": "0f080f48158c8d1266595c3fc8b1d1eed8029f941bb08c541793764d08669792"
+    },
+    {
+      "id": "task-integrations-debug-generation-bumped",
+      "sha256": "b947b121afc70b713b47a265ed541d33ae2353e2b3860b9c3c77db4248b3b0dd"
+    },
+    {
+      "id": "task-integrations-debug-hidden",
+      "sha256": "b19aa99e7ee08757882ec7e763235e8099205bf6ffe1214906ee662f4fbfac9a"
+    },
+    {
+      "id": "task-integrations-debug-legacy-device-and-malformed-audit",
+      "sha256": "214a7f41b0fa58010a612294a166e27d24b910eb886ecc2d0bdc0b00018fd573"
+    },
+    {
+      "id": "task-integrations-default-deletion-gate",
+      "sha256": "da1d8641d26405890124b96f4e609450969b4d14f4b285c12891589587efe272"
+    },
+    {
+      "id": "task-integrations-default-empty-string",
+      "sha256": "f6a8a099c2d4003812e92492e254032a44a3c49191e430536d388ee676974030"
+    },
+    {
+      "id": "task-integrations-default-missing",
+      "sha256": "ff8ad974ba95e6f05c87b847aaae69e34251cfd3f035bce7faa57d2be5d50704"
+    },
+    {
+      "id": "task-integrations-default-unlinked",
+      "sha256": "8cdfbca9cd9eb8dcce2c9b3b3a3abf867a8bc4af6045d0cee487cd66341dae59"
+    },
+    {
+      "id": "task-integrations-feedback-atomic-override",
+      "sha256": "2a560b26ffd94e04388da22e6cf8dcb13066aa16850659652a0e7876a40db118"
+    },
+    {
+      "id": "task-integrations-feedback-invalid-reason",
+      "sha256": "70e69656e62d47b3e8671222fea9f348ab04e7184117361e9a9035532a4953b9"
+    },
+    {
+      "id": "task-integrations-feedback-later-expired",
+      "sha256": "4aa16b2e55b4b4f69e7f544e18610b18c2e24150b7c7937ebc41ce19ad4c2d63"
+    },
+    {
+      "id": "task-integrations-feedback-missing-intervention",
+      "sha256": "842947d975efb73b349e0b392d988870e75414b1161cc6b7a25eb73d1427a0b6"
+    },
+    {
+      "id": "task-integrations-feedback-recover-completion-link",
+      "sha256": "8468e1866efb6a33f5adb24d6143dc310429aa79e341a94c36c128e615bbd818"
+    },
+    {
+      "id": "task-integrations-feedback-wrong-subject",
+      "sha256": "6533649044e6551fe8558d3a029e237e876108f622ce29188685ca34549cade3"
+    },
+    {
+      "id": "task-integrations-intervention-create",
+      "sha256": "8412bda46ddc1d4afec2a112342516a03670a375b854464ad652b66f0b6be3b7"
+    },
+    {
+      "id": "task-integrations-intervention-deletion-gate",
+      "sha256": "3e9dcd33b6173d09a4ce66c8ce8955b8455f6bb66bf940d1bbba184f3817f32e"
+    },
+    {
+      "id": "task-integrations-intervention-expired",
+      "sha256": "d4dc29823b6a1b61d96ef9fd02a82d3abdec49ee4d2d0cfd86b32940bc0bb3d5"
+    },
+    {
+      "id": "task-integrations-intervention-extra-field",
+      "sha256": "626d8164bad51d94858f5cff832d233146ed0837de0f314d2afaa94913ba30d1"
+    },
+    {
+      "id": "task-integrations-intervention-generation-conflict",
+      "sha256": "3ef025a071c4d37fdbc774d374fb0d54ecbe878cadc606198df1619051e7cadf"
+    },
+    {
+      "id": "task-integrations-intervention-missing-account-generation",
+      "sha256": "7eea14135e14ebe578b0b92fc63ddc83edc1eac7209ea6608a437b7d738df825"
+    },
+    {
+      "id": "task-integrations-intervention-missing-idempotency-key",
+      "sha256": "405966b10a9d53ad5000850e4202224af7fe3883af8be07dfde6cb17471b833a"
+    },
+    {
+      "id": "task-integrations-open-loop-closed-workstream",
+      "sha256": "01b69d80d84f23321c3473d0da384bda1f472038f6ba579e2eb04f661c0de202"
+    },
+    {
+      "id": "task-integrations-open-loop-missing-idempotency",
+      "sha256": "edf475cbd09ef1237d08b511d3fc6210bc3c62855841b01f9cbf2607237c5054"
+    },
+    {
+      "id": "task-integrations-open-loop-owned-open-workstream",
+      "sha256": "dc0524ea673973d571b0bcbcd65fb46b6b57a34103cda464b1227ca6f987955b"
+    },
+    {
+      "id": "task-integrations-open-loop-wrong-owner",
+      "sha256": "e84d3a74179d30bb466c1bf9392d33d90e4d6e0d07d0d57914016d0c46929b2d"
+    },
+    {
+      "id": "task-integrations-outcome-artifact-reachable-from-task",
+      "sha256": "824829eaf95c3935255e59ea88dc597e06423a44c055a13cfcb6843f7bf2819e"
+    },
+    {
+      "id": "task-integrations-outcome-matching-chain",
+      "sha256": "7b0eb168d3197413891c1a99dc34fdd731a3086fb35dccb9ed37b9056003c709"
+    },
+    {
+      "id": "task-integrations-outcome-missing-chain",
+      "sha256": "e2bee50b8ea10ffc4f5a2314559e0f62efcc856e3285e127c63a04fb324dfc26"
+    },
+    {
+      "id": "task-integrations-outcome-workstream-reachable-from-candidate",
+      "sha256": "657839eb59eb6b0af4835f58181cb1e8e7db6ca304928734177862b42aaf75fc"
+    },
+    {
+      "id": "task-integrations-outcome-wrong-code",
+      "sha256": "7b9f68e960e2c6bc92f8ffb9532ea8377d03fb740549149ab7f2fc078fe768fb"
+    },
+    {
+      "id": "task-integrations-status-empty",
+      "sha256": "21920729b3d74ac95766faeaa0a3604e15877ca03e84d80f4465d293c1faaf25"
+    },
+    {
+      "id": "task-integrations-status-project-connected",
+      "sha256": "a4c1124fc4ed01dfdf29cf34c231494832634155bda026278a18e221dd8f8740"
+    },
+    {
+      "id": "task-integrations-status-unauthenticated",
+      "sha256": "9c7bba3a860678ce26f1f503b8fd67823a3663aa69ff11e336ef70201283c5b2"
+    }
+  ],
+  "python": {
+    "commit": "d757bc0be5b0ccdaa69d4be961b102379375c0ad",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/task_intelligence_control.py": "ecac3caee3da662969d0525bc0db9a0ee9694d5154118ddf4b2917dc22a890b2",
+    "backend/database/task_recommendations.py": "f256babe2a184370761052b59360c75bc2b0c46cd37e62e3d1b9ee55e2931743",
+    "backend/database/users.py": "c6d8928548e028fb00e202045c75da478b267a6c69ae244571aabb2288e605c2",
+    "backend/models/action_item.py": "c0c9c7ee2e79982af9094012b9afc56b67b1a0b33c767283f6cac1e015d2001a",
+    "backend/models/task_intelligence.py": "ab4ebffff7de8f7c120f14e9bc57f5d0c62f1741da7e64359429c57b23b7e274",
+    "backend/models/task_recommendation.py": "9e1289fffd5d4040868f31abd625a341a58b7fce7335ee8d4ab7c67340cd11c0",
+    "backend/routers/task_integrations.py": "632d3cff1c8ac85d125b9932c9c7d65ecb9682c0664680189b02f5c7d94a61e0",
+    "backend/routers/task_recommendations.py": "2b8b824ff5e8c2d11f09ce67d4a24d6ae0226a73f40815eb287c20f9238cee79",
+    "backend/utils/client_device.py": "1ea2f74e7d8554ee4df1148013c509acc8869ff07c36c95739c7e6e1afa1868b",
+    "backend/utils/task_intelligence/chat_first_eligibility.py": "1dc5cfa1d04f60fc3ed48085c4715de43705a9994ace4dc9461a59f787bcb45e",
+    "backend/utils/task_intelligence/recommendations.py": "92722e88e5b885694ec0c8d32a55166550107a2ab0e8d770c66e1960bfd946df"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "task-integrations"
+}

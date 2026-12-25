@@ -24,6 +24,7 @@ STAGES = frozenset(
     }
 )
 _ACTIVE: ContextVar[StageTimings | None] = ContextVar('batch_pipeline_leaf_timings', default=None)
+_DOWNLOAD_TOTALS: ContextVar[dict[str, float] | None] = ContextVar('batch_pipeline_download_totals', default=None)
 
 
 @contextmanager
@@ -36,12 +37,25 @@ def active(timings: StageTimings | None):
 
 
 @contextmanager
+def capture_downloads():
+    """Sum both storage download leaves for the current synchronous invocation."""
+    totals = {'download': 0.0, 'download_metadata': 0.0}
+    token = _DOWNLOAD_TOTALS.set(totals)
+    try:
+        yield totals
+    finally:
+        _DOWNLOAD_TOTALS.reset(token)
+
+
+@contextmanager
 def measure(stage: str):
     if stage not in STAGES:
         raise ValueError('worker leaf timing stage must be static')
     timings = _ACTIVE.get()
     histogram = timings.duration if timings is not None else None
-    if histogram is None:
+    totals = _DOWNLOAD_TOTALS.get()
+    download_totals = totals if totals is not None and stage in totals else None
+    if histogram is None and download_totals is None:
         yield
         return
     try:
@@ -53,7 +67,11 @@ def measure(stage: str):
         yield
     finally:
         try:
-            histogram.labels(stage).observe(max(0.0, time.perf_counter() - started))
+            seconds = max(0.0, time.perf_counter() - started)
+            if download_totals is not None:
+                download_totals[stage] += seconds
+            if histogram is not None:
+                histogram.labels(stage).observe(seconds)
         except Exception:
             pass  # Preserve results, original exceptions and cancellation.
 

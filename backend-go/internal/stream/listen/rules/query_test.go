@@ -24,18 +24,20 @@ func TestParseQueryDecodesLikeStarlette(t *testing.T) {
 	cases := map[string]struct {
 		raw, codec, language string
 	}{
-		"plus is a space":                  {"language=en+US", "pcm8", "en US"},
-		"percent escapes decode":           {"codec=op%75s&language=%65n", "opus", "en"},
-		"an escaped key matches":           {"%63odec=opus", "opus", "en"},
-		"a bad escape is kept":             {"codec=%zzopus&language=%4", "%zzopus", "%4"},
-		"the last repeated value wins":     {"codec=aac&codec=opus", "opus", "en"},
-		"a key without = has empty value":  {"codec&language", "", ""},
-		"empty pieces are skipped":         {"&&codec=opus&", "opus", "en"},
-		"only the first = splits":          {"language=a=b", "pcm8", "a=b"},
-		"invalid UTF-8 becomes U+FFFD":     {"language=%ff", "pcm8", "�"},
-		"a semicolon is not a separator":   {"codec=opus;language=fr", "opus;language=fr", "en"},
-		"names are case sensitive":         {"Codec=opus", "pcm8", "en"},
-		"an absent language stays default": {"codec=opus", "opus", "en"},
+		"plus is a space":                  {raw: "language=en+US", codec: "pcm8", language: "en US"},
+		"percent escapes decode":           {raw: "codec=op%75s&language=%65n", codec: "opus", language: "en"},
+		"an escaped key matches":           {raw: "%63odec=opus", codec: "opus", language: "en"},
+		"a bad escape is kept":             {raw: "codec=%zzopus&language=%4", codec: "%zzopus", language: "%4"},
+		"the last repeated value wins":     {raw: "codec=aac&codec=opus", codec: "opus", language: "en"},
+		"a key without = has empty value":  {raw: "codec&language", codec: "", language: ""},
+		"empty pieces are skipped":         {raw: "&&codec=opus&", codec: "opus", language: "en"},
+		"only the first = splits":          {raw: "language=a=b", codec: "pcm8", language: "a=b"},
+		"invalid UTF-8 becomes U+FFFD":     {raw: "language=%ff", codec: "pcm8", language: "\uFFFD"},
+		"adjacent malformed sequences":     {raw: "language=%ff%ff&codec=%e2%82%ff", codec: "\uFFFD\uFFFD", language: "\uFFFD\uFFFD"},
+		"surrogate and partial rune":       {raw: "language=%ed%a0%80&codec=%f0%90%80", codec: "\uFFFD", language: "\uFFFD\uFFFD\uFFFD"},
+		"a semicolon is not a separator":   {raw: "codec=opus;language=fr", codec: "opus;language=fr", language: "en"},
+		"names are case sensitive":         {raw: "Codec=opus", codec: "pcm8", language: "en"},
+		"an absent language stays default": {raw: "codec=opus", codec: "opus", language: "en"},
 	}
 	for name, c := range cases {
 		q := rules.ParseQuery(c.raw)

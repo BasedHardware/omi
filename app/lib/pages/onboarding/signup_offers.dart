@@ -1,18 +1,21 @@
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/experiments/onboarding_paywall_hard_position.dart';
 import 'package:omi/services/experiments/onboarding_trial_paywall_placement.dart';
 
 /// The sign-up trial paywall and Pocket's 30-day downsell are offered once per onboarding run.
 /// Once the reader has left one, a relaunch (including the one iOS forces after a permission change
 /// in Settings) resumes at their step instead of offering it again. Where the run offers them (at
 /// sign-up, after the Connect step, or both) is kept the same way, so a relaunch never moves them.
-/// The `both` arm's second paywall, after Connect, is offered once the same way. Kept per account
-/// next to the onboarding resume step and cleared with it when onboarding completes.
+/// The `both` arm's second paywall, after Connect, is offered once the same way. A run in the
+/// hard/soft, start/end test keeps its plan here instead of a placement arm. Kept per account next
+/// to the onboarding resume step and cleared with it when onboarding completes.
 abstract final class SignupOffers {
   static String paywallKey(String uid) => 'onboarding/signupPaywall/$uid';
   static String upsellKey(String uid) => 'onboarding/trialUpsell/$uid';
   static String upsellPresentedKey(String uid) => 'onboarding/trialUpsellPresented/$uid';
   static String placementKey(String uid) => 'onboarding/trialPaywallPlacement/$uid';
   static String secondPaywallKey(String uid) => 'onboarding/secondPaywall/$uid';
+  static String paywallPlanKey(String uid) => 'onboarding/paywallPlan/$uid';
 
   static const _closed = 'closed';
   static const _purchased = 'purchased';
@@ -29,8 +32,27 @@ abstract final class SignupOffers {
   /// assigned to.
   static bool undecided(String uid) {
     final prefs = SharedPreferencesUtil();
-    return uid.isNotEmpty && prefs.getString(placementKey(uid)).isEmpty && prefs.getString(paywallKey(uid)).isEmpty;
+    return uid.isNotEmpty &&
+        prefs.getString(placementKey(uid)).isEmpty &&
+        prefs.getString(paywallPlanKey(uid)).isEmpty &&
+        prefs.getString(paywallKey(uid)).isEmpty;
   }
+
+  /// Keeps the hard/soft, start/end [plan] for the run when it is still [undecided], the same way
+  /// [assign] keeps a placement arm. A run has one or the other, never both.
+  static Future<void> assignPlan(String uid, OnboardingPaywallPlan plan) async {
+    if (!undecided(uid)) return;
+    await SharedPreferencesUtil().saveString(paywallPlanKey(uid), plan.encode());
+  }
+
+  /// The plan an active rule assigned this run, or null for a run outside that test. Reads only.
+  static OnboardingPaywallPlan? assignedPlan(String uid) =>
+      uid.isEmpty ? null : OnboardingPaywallPlan.decode(SharedPreferencesUtil().getString(paywallPlanKey(uid)));
+
+  /// The paywall was opened and the reader has neither bought nor closed it: the app was closed on
+  /// it, or it holds them (a hard arm). A relaunch comes back to it.
+  static bool paywallUnanswered(String uid) =>
+      uid.isNotEmpty && SharedPreferencesUtil().getString(paywallKey(uid)) == _presented;
 
   /// Keeps [arm] for the run when it is still [undecided]. Runs off the path to the first step,
   /// while the reader is on the consent screen, and waits for the write so a relaunch finds it.
@@ -94,6 +116,18 @@ abstract final class SignupOffers {
     return await prefs.saveString(paywallKey(uid), _presented) ? true : null;
   }
 
+  /// [claimPaywallPresentation] for a run in the hard/soft, start/end test: its plan is written
+  /// again with the presentation instead of a placement arm.
+  static Future<bool?> claimPlannedPaywallPresentation(String uid, OnboardingPaywallPlan plan) async {
+    if (uid.isEmpty) return null;
+    final prefs = SharedPreferencesUtil();
+    final stored = prefs.getString(paywallKey(uid));
+    if (stored == _presented) return false;
+    if (stored.isNotEmpty) return null;
+    if (!await prefs.saveString(paywallPlanKey(uid), plan.encode())) return null;
+    return await prefs.saveString(paywallKey(uid), _presented) ? true : null;
+  }
+
   /// Enrolled runs, either arm: the same boundary for the downsell sheet.
   static Future<bool?> claimUpsellPresentation(String uid) async {
     if (uid.isEmpty) return null;
@@ -128,5 +162,6 @@ abstract final class SignupOffers {
     SharedPreferencesUtil().remove(upsellPresentedKey(uid));
     SharedPreferencesUtil().remove(placementKey(uid));
     SharedPreferencesUtil().remove(secondPaywallKey(uid));
+    SharedPreferencesUtil().remove(paywallPlanKey(uid));
   }
 }

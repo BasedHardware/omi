@@ -13,27 +13,31 @@ class BatteryHistoryRecorderTest {
         val first = recorder()
         first.record("device", 80, 0)
         repeat(1000) { first.record("device", 79, it.toLong()) }
-        assertEquals(2, reads)
-        assertEquals(2, writes)
+        assertEquals(1, reads)
+        assertEquals(1, writes)
         recorder().record("device", 79, 60_000)
-        assertEquals(3, reads)
-        assertEquals(2, writes)
-        assertEquals(2, JSONArray(stored).length())
+        assertEquals(2, reads)
+        assertEquals(1, writes)
+        assertEquals(1, JSONArray(stored).length())
     }
 
-    @Test fun `interval delta and both low threshold boundaries persist`() {
-        for ((level, time) in listOf(79 to 900_000L, 75 to 1L, 85 to 1L)) {
-            var writes = 0
-            val recorder = BatteryHistoryRecorder({ """[{"ts":0,"level":80}]""" }, { _, _ -> writes++ })
-            recorder.record("device", level, time)
-            assertEquals(1, writes)
-        }
-        for ((before, after) in listOf(20 to 19, 19 to 20)) {
-            var writes = 0
-            val recorder = BatteryHistoryRecorder({ """[{"ts":0,"level":$before}]""" }, { _, _ -> writes++ })
-            recorder.record("device", after, 1)
-            assertEquals(1, writes)
-        }
+    @Test fun `jitter coalesces across restart while charging changes and hourly heartbeats persist`() {
+        var stored = "[]"
+        fun recorder() = BatteryHistoryRecorder({ stored }, { _, value -> stored = value })
+        val first = recorder()
+        repeat(360) { first.record("device", 80 - it % 2, it * 1000L, false) }
+        assertEquals(1, JSONArray(stored).length())
+        val resumed = recorder()
+        resumed.record("device", 79, 359_999, false)
+        resumed.record("device", 79, 360_000, false)
+        resumed.record("device", 79, 360_001, true)
+        resumed.record("device", 80, 360_002, false)
+        resumed.record("device", 80, 3_960_001, false)
+        resumed.record("device", 80, 3_960_002, false)
+        val history = JSONArray(stored)
+        assertEquals(listOf(0L, 360_000L, 360_001L, 360_002L, 3_960_002L),
+            (0 until history.length()).map { history.getJSONObject(it).getLong("ts") })
+        assertEquals(1680L, BatteryHistoryRecorder.RETENTION_MS / BatteryHistoryRecorder.BUCKET_MS)
     }
 
     @Test fun `failed persistence keeps baseline and devices remain independent`() {
@@ -66,7 +70,7 @@ class BatteryHistoryRecorderTest {
         val entries = JSONArray()
         repeat(2000) { entries.put(org.json.JSONObject().put("ts", it).put("level", 80)) }
         var stored = entries.toString()
-        BatteryHistoryRecorder({ stored }, { _, value -> stored = value }).record("device", 75, 2000)
+        BatteryHistoryRecorder({ stored }, { _, value -> stored = value }).record("device", 75, 360_000)
         assertEquals(2000, JSONArray(stored).length())
         assertEquals(1, JSONArray(stored).getJSONObject(0).getInt("ts"))
     }
@@ -86,8 +90,8 @@ class BatteryHistoryRecorderTest {
         var stored = "[]"
         val recorder = BatteryHistoryRecorder({ stored }, { _, value -> stored = value })
         recorder.record("device", 80, 1, appBuild = "old+1", firmware = "fw1")
-        recorder.record("device", 79, 2, appBuild = "new+2")
-        recorder.backfillCharging("device", true, 3)
+        recorder.record("device", 79, 360_000, appBuild = "new+2")
+        recorder.backfillCharging("device", true, 360_001)
         val history = JSONArray(stored)
         assertEquals("old+1", history.getJSONObject(0).getString("app_build"))
         assertEquals("fw1", history.getJSONObject(0).getString("firmware"))

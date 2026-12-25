@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 const speechNamespace = "batch_pipeline_prod"
@@ -71,7 +73,7 @@ func TestSpeechMapsPythonStatesToQueueOutcomes(t *testing.T) {
 func assertSpeechCase(t *testing.T, src Source, tc speechCase) {
 	t.Helper()
 	req := batchunit.Request{Owner: "u", UnitID: "seg"}
-	g := queue.GuardedForTest(t, "u", "job")
+	g := queuetest.Guarded(t, "u", "job")
 	speech := ResultSpeech{Source: &src}
 	got, err := speech.Transcribe(t.Context(), g, req)
 	assertSpeechResult(t, got, err, tc)
@@ -133,8 +135,8 @@ func TestAccountsAndRecoveryFailClosedOnDeletion(t *testing.T) {
 
 func assertDeletionFence(t *testing.T, src Source) {
 	t.Helper()
-	g := queue.GuardedForTest(t, "u", "job")
-	a := queue.AdmittingForTest(t, "u")
+	g := queuetest.Guarded(t, "u", "job")
+	a := queuetest.Admitting(t, "u")
 	accounts := Accounts{Source: &src}
 	want := queue.Hold(CausePythonHeld, time.Minute)
 	deleting, err := src.Deleting(t.Context(), a, "u")
@@ -156,8 +158,24 @@ func assertDeletionFence(t *testing.T, src Source) {
 func TestAccountsWithoutMarkerReturnsUnversionedFunding(t *testing.T) {
 	t.Parallel()
 	accounts := Accounts{Source: &Source{R: memoryReads{}}}
-	a := queue.AdmittingForTest(t, "u")
+	a := queuetest.Admitting(t, "u")
 	if funding, err := accounts.Admissible(t.Context(), a, "u"); err != nil || funding != (batchunit.AccountFunding{}) {
 		t.Fatalf("account funding = %+v, %v", funding, err)
+	}
+}
+
+func TestSpeechRejectsInvalidWorkResult(t *testing.T) {
+	t.Parallel()
+	for _, result := range []map[string]any{
+		{"segment_id": "other", "result_uri": "ref", "outcome": "success"},
+		{"segment_id": "seg", "result_uri": "ref", "outcome": "unknown"},
+		{"segment_id": "seg", "result_uri": strings.Repeat("x", 2049), "outcome": "silence"},
+	} {
+		fields := speechFields("committed")
+		fields["result"] = result
+		src := Source{Namespace: speechNamespace, R: memoryReads{docs: map[docstore.Ref]docstore.Snapshot{
+			testRef(t, speechNamespace+"_jobs", "seg"): {Exists: true, Fields: fields},
+		}}}
+		assertSpeechCase(t, src, speechCase{outcome: queue.Fail(CausePythonUnreadable)})
 	}
 }

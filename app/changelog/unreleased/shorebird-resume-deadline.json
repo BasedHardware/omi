@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Keep the existing background patch check deadline across app resumes. No new user controls."
+}

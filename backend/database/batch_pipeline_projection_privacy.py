@@ -103,7 +103,9 @@ def hold(store, segment_id, binding, now, reason, *, policy):
         )
         flow.stage_projection(transaction, session.entry, entry.get('projection_state'))
         transaction.set(session.result_ref, entry)
-        if not settled and not existing:
+        # A released held unit (projection_redriven_at) already moved the chain past itself;
+        # naming it again would rewind the watermark behind rows projected since (#28140).
+        if not settled and not existing and not session.entry.get('projection_redriven_at'):
             transaction.update(session.owner_ref, {'projection_watermark': segment_id})
             for reference in session.erased_predecessors:
                 transaction.update(

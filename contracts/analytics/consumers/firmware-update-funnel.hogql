@@ -1,0 +1,41 @@
+-- Firmware update funnel by target build (SCA-7502). Substitute UTC bounds [start_utc, end_utc).
+-- One row per from_version, protocol and outcome. An attempt is one firmware_update_attempt_id:
+-- Started, then optionally Upload Finished and Install Requested, then at most one terminal event
+-- (Completed with to_version, or Failed with failure_class). Attempts with no terminal event are
+-- still in flight, abandoned, or lost with the app (outcome 'none').
+-- The five events are on the keep-list since SCA-7502 (first full UTC day: 2026-12-15), so rows from
+-- then on carry no omi_sample_pct. Earlier rows were sampled at 2% and are left out, so a window that
+-- starts before the keep-list apply counts only the unsampled part. Aggregates only.
+SELECT
+    from_version,
+    protocol,
+    outcome,
+    failure_class,
+    to_version,
+    count() AS attempts,
+    uniqExact(person_id) AS users,
+    countIf(uploaded) AS upload_finished,
+    countIf(install_requested) AS install_requested
+FROM (
+    SELECT
+        properties.firmware_update_attempt_id AS attempt_id,
+        any(person_id) AS person_id,
+        any(properties.from_version) AS from_version,
+        any(properties.protocol) AS protocol,
+        multiIf(countIf(event = 'Firmware Update Completed') > 0, 'completed',
+                countIf(event = 'Firmware Update Failed') > 0, 'failed', 'none') AS outcome,
+        anyIf(properties.failure_class, event = 'Firmware Update Failed') AS failure_class,
+        anyIf(properties.to_version, event = 'Firmware Update Completed') AS to_version,
+        countIf(event = 'Firmware Update Upload Finished') > 0 AS uploaded,
+        countIf(event = 'Firmware Update Install Requested') > 0 AS install_requested
+    FROM events
+    WHERE event IN ('Firmware Update Started', 'Firmware Update Upload Finished',
+                    'Firmware Update Install Requested', 'Firmware Update Completed',
+                    'Firmware Update Failed')
+      AND timestamp >= toDateTime('{start_utc}') AND timestamp < toDateTime('{end_utc}')
+      AND properties.omi_sample_pct IS NULL
+    GROUP BY attempt_id
+)
+GROUP BY from_version, protocol, outcome, failure_class, to_version
+ORDER BY attempts DESC
+LIMIT 500

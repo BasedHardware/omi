@@ -98,21 +98,25 @@ def test_retry_all_replay_is_exact_and_read_before_write(database, http_client, 
     item_id = create_item(database)
     database.rows[('users', UID, 'conversations', 'c2')] = dict(ROW)
     second = create_item(database, 'c2')
-    monkeypatch.setattr(
-        store,
-        'list_items',
-        lambda uid, **kwargs: [
-            {'id': item_id, 'conversation_id': 'c1', 'retryable': True},
-            {'id': second, 'conversation_id': 'c2', 'retryable': True},
-        ],
-    )
-    paid = Mock()
+    attention_query(database, monkeypatch, [item_id, second])
+    monkeypatch.setattr(store, 'now_utc', lambda: NOW + timedelta(days=10))
+
+    def run(uid, item, operation, tasks):
+        state = 'succeeded' if item == item_id else 'failed'
+        store.finish(uid, operation, state, item)
+        if state == 'failed':
+            raise RuntimeError('failed attempt')
+        operation['state'] = state
+
+    paid = Mock(side_effect=run)
     monkeypatch.setattr(routes, 'run_claimed_retry', paid)
     first = http_client.post('/v1/attention-items/retry-all', json={'idempotency_key': 'batch-key'})
+    attention_query(database, monkeypatch, [second])
     replay = http_client.post('/v1/attention-items/retry-all', json={'idempotency_key': 'batch-key'})
     assert first.status_code == replay.status_code == 200
     assert first.json() == replay.json()
-    assert len(first.json()['operations']) == 2
+    assert first.json()['remaining'] == 0
+    assert [op['state'] for op in first.json()['operations']] == ['succeeded', 'failed']
     assert paid.call_count == 2
     assert len({item['operation_id'] for item in first.json()['operations']}) == 2
 
@@ -369,7 +373,6 @@ def test_expiry_refuses_changed_snapshot(database, monkeypatch, change):
 
 
 def test_attention_limit_is_after_expiry_filter(database, http_client, monkeypatch):
-    monkeypatch.setenv('HOME_FAILURE_AGE_CUTOFF_ENABLED', 'false')  # ROW's fixed clock is past the cutoff.
     ids = []
     for index in range(5):
         cid = f'c{index}'
@@ -703,8 +706,91 @@ def test_retry_all_failed_attempt_replay_and_new_batch_key(database, http_client
     first = http_client.post(url, json={'idempotency_key': 'batch-a'}).json()
     assert http_client.post(url, json={'idempotency_key': 'batch-a'}).json() == first
     second = http_client.post(url, json={'idempotency_key': 'batch-b'}).json()
+    assert first['operations'][0]['state'] == 'failed'
     assert first['operations'][0]['operation_id'] != second['operations'][0]['operation_id']
     assert len(calls) == 2
+
+
+def test_retry_all_claims_a_bounded_batch_and_counts_the_rest(database, http_client, monkeypatch):
+    total = routes.RETRY_ALL_LIMIT + 3
+    items = [{'id': f'i{n}', 'conversation_id': f'c{n}', 'retryable': True} for n in range(total)]
+    reads = []
+
+    def list_items(uid, **kwargs):
+        reads.append(kwargs)
+        return items
+
+    monkeypatch.setattr(store, 'list_items', list_items)
+    claimed = []
+
+    def claim(transaction, conv_ref, uid, item_ref, **kwargs):
+        claimed.append(item_ref.id)
+        raise store.ClaimRejected('not_retryable')
+
+    monkeypatch.setattr(store, 'claim_in_transaction', claim)
+    body = http_client.post('/v1/attention-items/retry-all', json={'idempotency_key': 'bound'}).json()
+    assert len(claimed) == routes.RETRY_ALL_LIMIT
+    # Serial claimed retries must finish inside prod's 600 s HTTP_POST_TIMEOUT (this route has no override).
+    from utils.other.request_deadline import REPROCESS_REQUEST_BUDGET_SECONDS
+
+    assert routes.RETRY_ALL_LIMIT * REPROCESS_REQUEST_BUDGET_SECONDS < 600
+    assert reads == [{}]
+    # Deferred items are a count, never per-item rows: the response and its stored receipt stay bounded.
+    assert body == {'operations': [], 'remaining': total - routes.RETRY_ALL_LIMIT}
+
+
+def test_retry_all_reaches_rows_behind_ones_that_keep_failing(database, http_client, monkeypatch):
+    failed = {'state': 'failed', 'operation_id': 'op'}
+    items = [
+        {'id': f'f{n}', 'conversation_id': f'f{n}', 'retryable': True, 'retry': failed} for n in range(store.LIMIT + 2)
+    ]
+    items += [{'id': f'u{n}', 'conversation_id': f'u{n}', 'retryable': True} for n in range(3)]
+    monkeypatch.setattr(store, 'list_items', lambda uid, **kwargs: items)
+    claimed = []
+
+    def claim(transaction, conv_ref, uid, item_ref, **kwargs):
+        claimed.append(item_ref.id)
+        raise store.ClaimRejected('not_retryable')
+
+    monkeypatch.setattr(store, 'claim_in_transaction', claim)
+    http_client.post('/v1/attention-items/retry-all', json={'idempotency_key': 'tap-1'})
+    assert sorted(claimed) == ['u0', 'u1', 'u2']
+    # Only rows already tried, more than one batch: new taps' keys rotate every row into a batch.
+    items[:] = [{'id': f'f{n}', 'conversation_id': f'f{n}', 'retryable': True, 'retry': failed} for n in range(5)]
+    reached = set()
+    for n in range(12):
+        claimed.clear()
+        http_client.post('/v1/attention-items/retry-all', json={'idempotency_key': f'tap-r{n}'})
+        assert len(claimed) == routes.RETRY_ALL_LIMIT
+        reached.update(claimed)
+    assert reached == {f'f{n}' for n in range(5)}
+
+
+def test_claimed_retry_runs_under_the_reprocess_deadline(monkeypatch):
+    from routers import conversations as conversation_routes
+    from utils.other import request_deadline
+
+    raw = {'id': 'c1', 'structured': {}}
+    monkeypatch.setattr(routes, 'read_product_conversation', lambda *a, **k: raw)
+    monkeypatch.setattr(store, 'generation', lambda row: 1)
+    monkeypatch.setattr(store, 'unresolved', lambda row: True)
+    monkeypatch.setattr(store, 'owns_live_claim', lambda *a: True)
+    monkeypatch.setattr(store, 'finish', lambda *a: None)
+    monkeypatch.setattr('database.conversations.is_soft_deleted', lambda row: False)
+    monkeypatch.setattr(
+        'utils.conversations.factory.deserialize_conversation', lambda row: Mock(id='c1', language='en')
+    )
+    seen = []
+
+    def reprocess(*a, **k):
+        seen.append(request_deadline.request_deadline_absolute())
+        return Mock(structured=Mock(overview='done'))
+
+    monkeypatch.setattr(conversation_routes, 'execute_reprocess', reprocess)
+    operation = {'conversation_id': 'c1', 'generation': 1}
+    routes.run_claimed_retry(UID, 'i1', operation, Mock())
+    assert operation['state'] == 'succeeded' and seen[0] is not None
+    assert request_deadline.request_deadline_absolute() is None
 
 
 def test_sync_admission_always_indexes_jobs(monkeypatch):
@@ -761,6 +847,13 @@ def test_typed_pending_projection_serializes_rows(monkeypatch, http_client):
 
 def test_recovery_openapi_has_typed_success_and_bodyless_204(http_client):
     spec = http_client.get('/openapi.json').json()
+    schemas = spec['components']['schemas']
+    assert schemas['AttentionRetryAllOperation']['properties']['state']['enum'] == [
+        'in_progress',
+        'succeeded',
+        'failed',
+    ]
+    assert schemas['AttentionRetryAllResponse']['properties']['remaining']['default'] == 0
     paths = spec['paths']
     for method, path, schema in [
         ('get', '/v1/pending-work', 'PendingWorkSnapshot'),
@@ -873,7 +966,6 @@ def test_inflight_sync_uses_admission_target_and_recording_count(monkeypatch, en
 
 @pytest.mark.parametrize('mode', ['on', 'off'])
 def test_pending_conversations_fills_visible_page_after_owned_page(monkeypatch, mode):
-    monkeypatch.setenv('HOME_FAILURE_AGE_CUTOFF_ENABLED', 'false')  # ROW's fixed clock is past the cutoff.
     monkeypatch.setenv('HOME_STEP_PROJECTION', mode)
     query = Mock()
     query.where.return_value = query
@@ -1028,7 +1120,6 @@ def test_pending_exposes_existing_home_kill_switch(http_client, monkeypatch, set
 
 
 def test_pending_keeps_unfinished_jobs_past_home_deadline_and_bounds_stale_candidates(monkeypatch):
-    monkeypatch.setenv('HOME_FAILURE_AGE_CUTOFF_ENABLED', 'false')  # ROW's fixed clock is past the cutoff.
     monkeypatch.setenv('HOME_STEP_PROJECTION', 'on')
     old = dict(ROW, status='processing', summary_retryable=False)
     queued = SimpleNamespace(id='queued', to_dict=lambda: old)
@@ -1052,7 +1143,6 @@ def test_pending_keeps_unfinished_jobs_past_home_deadline_and_bounds_stale_candi
 
 
 def test_pending_on_fills_after_stored_terminal_page(monkeypatch):
-    monkeypatch.setenv('HOME_FAILURE_AGE_CUTOFF_ENABLED', 'false')  # ROW's fixed clock is past the cutoff.
     monkeypatch.setenv('HOME_STEP_PROJECTION', 'on')
     query = Mock()
     query.where.return_value = query

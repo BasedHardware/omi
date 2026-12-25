@@ -6,7 +6,6 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
-	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
@@ -19,7 +18,7 @@ func TestF19DueQuietSchedulerRunsArchiveProofThroughQueueScope(t *testing.T) {
 	row["private_cloud_sync_enabled"] = true
 	put(t, bench, "users/"+ref.Owner, document{"private_cloud_sync_enabled": true})
 	put(t, bench, conversationPath, row)
-	a := queue.AdmittingForTest(t, ref.Owner)
+	a := queuetest.Admitting(t, ref.Owner)
 	check, err := store.ArmQuiet(t.Context(), a, ref, 1, false)
 	if err != nil {
 		t.Fatal(err)

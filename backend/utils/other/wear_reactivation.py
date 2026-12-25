@@ -1,0 +1,692 @@
+"""Reactivation sequence ``wear-reactivation-v1``: every owner who stops wearing the pendant gets
+a push at 72 hours of silence, another 4 days later, another 7 days after that, then one every
+14 days, until a new pendant recording ends the sequence (Nik, 2026-12-17, wear goal).
+Pre-registration: product/experiments/wear-reactivation-v1.md.
+
+Runs inside the notifications job (every 15 minutes), after the skip-day pass. The Omi rule
+``REACTIVATION_FLAG_KEY`` is its switch: absent or inactive reads nothing; active with variant ``on`` runs the
+sequence; active with any other variant is a dry run, which keeps the owner index and counts who
+would get which step, and takes no claim, records no exposure and sends nothing.
+
+What it sends and when is read from the rule's payload every pass (utils/other/wear_sequence_config.py):
+the steps and the rotation after them (id, title, body, tap target, per-language text), the
+silence that starts the sequence, the wait before each step, the send hours and the day's cap. A
+field the payload leaves out keeps its built-in value, which is what the paragraphs below
+describe; a payload that does not read is refused whole, the pass runs on the built-in values and
+counts a ``feature_flags`` fallback. Each owner's state keeps the ids of the steps they had, so an
+edited list never sends one of them again; a longer wait holds everyone still waiting, a shorter
+one applies to steps taken from then on.
+
+Who is an owner. The server keeps no pairing record, so an owner is an account with a
+conversation of a pendant source that the phone app relayed (it names its platform on those), on
+any plan. A pass cannot read every account, so a sweep walks ``users`` in key order, a slice per
+pass, and reads each account's newest pendant rows; owners go into a Redis index with the end of
+their newest pendant row. The first sweep finds everyone who already stopped; later sweeps find new
+owners and new recordings.
+
+The sequence, the same for both arms. An owner's silence starts when their newest pendant row
+ended. Step 1 is due once that is 72 hours ago, step 2 four days after step 1, step 3 seven days
+after step 2, and a further step every 14 days, each between 10:00 and 13:59 in the owner's stored
+time zone. Before a step the owner's rows are read again: a pendant row newer than the silence ends the
+sequence, records ``Wear Reactivation Recorded`` when a step had been taken, and starts over from
+that row (a later silence begins at step 1). A step is not taken, and is looked at again later,
+when notifications are off, there is no push token or time zone, another wear push went in the
+last 20 hours (the trial lesson, the 24 to 72 h push, the first-week or skip-day push), the
+first-week experiment enrolls the owner and they are in its days, audio reached the server in the
+last 24 hours without a conversation, or the account is being deleted.
+
+Arms. ``control`` is ``int(sha256("wear-reactivation-v1:" + uid), 16) % 100 < 10`` and gets no
+push; ``test`` gets the push. Both take the same steps on the same days and the same claims. The
+owner's first step records the exposure (``$feature_flag_called``, once per owner) before
+anything is sent; no exposure, no push. Every step records ``Wear Reactivation Push Result``.
+
+Limits. One step per owner per local day, ``daily_cap`` steps per UTC day across both arms. While
+more owners wait for step 1 than the day has room for (the launch), each is let in that day by a
+draw of the same odds in every time zone, and the rest wait for their next 10:00. A step holds
+back the 24 to 72 h push for 7 days, as the other wear pushes do.
+
+Only pass-level counts are logged: no account id leaves this module but in the PostHog events.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import logging
+import uuid
+from collections import Counter
+from datetime import datetime, time, timedelta, timezone
+from time import monotonic
+from typing import Any, Dict, List, Mapping, Optional, Tuple
+
+import pytz
+from prometheus_client import REGISTRY, Counter as PrometheusCounter
+
+import database.first_week_silence_push_claims as first_week_claims
+import database.notifications as notification_db
+import database.silent_device_push_claims as silent_claims
+import database.skip_day_silence_push_claims as skip_day_claims
+import database.wear_reactivation as reactivation_db
+import database.wear_reactivation_state as state
+import utils.other.first_week_silence_push as first_week
+import utils.other.skip_day_silence_push as skip_day
+import utils.other.wear_sequence_config as config
+from database.account_deletion_marker import account_deletion_blocks_user_work
+from utils import omi_flags
+from utils.executors import db_executor, run_blocking
+from utils.notification_dispatch import NotificationIntent, NotificationKind, dispatch_notification
+from utils.observability.fallback import record_fallback
+from utils.product_telemetry import emit_product_event, get_server_posthog_client
+
+logger = logging.getLogger(__name__)
+
+REACTIVATION_FLAG_KEY = 'wear-reactivation-v1'
+MODE_OFF, MODE_DRY_RUN, MODE_ON = 'off', 'dry_run', 'on'
+ON_VARIANT = 'on'
+CONTROL, TEST = 'control', 'test'
+CONTROL_PERCENT = 10
+
+EXPOSURE_EVENT = '$feature_flag_called'
+RESULT_EVENT = 'Wear Reactivation Push Result'
+RECORDED_EVENT = 'Wear Reactivation Recorded'
+# The email sequence reports under the same key with channel 'email'.
+CHANNEL = 'push'
+FEATURE_PROPERTY = f'$feature/{REACTIVATION_FLAG_KEY}'
+
+# A step goes out some minutes into its first send hour, so the next is looked at from a little
+# before the full wait: the same hour that many days later.
+GAP_SLACK = timedelta(hours=2)
+
+# The 24 to 72 h silent-device push's gap (silent_device_push.MIN_GAP; a test pins the two).
+OLD_PUSH_GAP = timedelta(days=7)
+# Another wear push started its gap this recently: it went today, so this one does not.
+OTHER_PUSH_TODAY = timedelta(hours=20)
+# The first-week rule's days, its day-14 outcome's included (skip_day_silence_push reads the same).
+FIRST_WEEK = timedelta(days=15)
+CAPTURE_WINDOW = timedelta(hours=24)
+# A setting that rarely changes (notifications off, no push token) is read again this much later.
+SETTING_RETRY = timedelta(days=7)
+DAY = timedelta(days=1)
+
+# The sweep. Rows read per account, accounts per page, and the most accounts a pass reads during
+# the first sweep and after it. Its 40 seconds read 2,500 to 6,500 accounts: a sweep takes 8 hours
+# to a day.
+PENDANT_ROWS = 5
+SWEEP_PAGE_ACCOUNTS = 1000
+SWEEP_ACCOUNTS_FIRST_LOOP = 12000
+SWEEP_ACCOUNTS_PER_PASS = 3000
+SWEEP_BUDGET_SECONDS = 40.0
+# With more owners than this waiting, the pass is busy: the sweep gets this much and the steps the rest.
+BUSY_WAITING = 300
+BUSY_SWEEP_SECONDS = 10.0
+_SWEEP_BATCH = 16
+# Ceiling on the waiting owners one pass reads from Redis, above every owner there is.
+MAX_WAITING_PER_PASS = 100000
+
+PASS_BUDGET_SECONDS = 100.0
+PASS_TIMEOUT_SECONDS = PASS_BUDGET_SECONDS + 30.0
+_CLAIM_GRACE_SECONDS = 20.0
+assert PASS_BUDGET_SECONDS + _CLAIM_GRACE_SECONDS < PASS_TIMEOUT_SECONDS
+assert BUSY_SWEEP_SECONDS < SWEEP_BUDGET_SECONDS < PASS_BUDGET_SECONDS
+_BATCH_SIZE = 16
+
+SENT, NOT_DELIVERED, CONTROL_HELD = 'sent', 'not_delivered', 'control_held'
+WOULD_SEND, WOULD_HOLD = 'would_send', 'control_would_hold'
+PAST_CUTOFF, DAILY_CAP = 'past_cutoff', 'daily_cap'
+EXPOSURE_NOT_ACCEPTED = 'exposure_not_accepted'
+RECORDED_AGAIN = 'recorded_again'
+_STEP_OUTCOMES = frozenset({SENT, NOT_DELIVERED, CONTROL_HELD, PAST_CUTOFF})
+_SPENDS_A_SLOT = _STEP_OUTCOMES | {EXPOSURE_NOT_ACCEPTED, 'already_today'}
+
+
+def _counter(name: str, documentation: str, labels: Tuple[str, ...] = ()) -> PrometheusCounter:
+    try:
+        return PrometheusCounter(name, documentation, labels)
+    except ValueError:
+        # Fresh-module test imports share the default registry (see daily_summary_metrics).
+        return getattr(REGISTRY, '_names_to_collectors')[name]
+
+
+SENT_TOTAL = _counter(
+    'omi_wear_reactivation_push_sent_total',
+    'Wear reactivation pushes delivered to at least one of the owner\'s devices.',
+)
+STEP_TOTAL = _counter(
+    'omi_wear_reactivation_step_total',
+    'Steps of the wear reactivation sequence taken, by arm.',
+    ('arm',),
+)
+EXPOSURE_NOT_ACCEPTED_TOTAL = _counter(
+    'omi_wear_reactivation_exposure_not_accepted_total',
+    'First steps of the wear reactivation sequence whose exposure PostHog did not take, so nothing was sent.',
+)
+
+
+def step_label(plan: config.ReactivationPlan, pick: config.Pick) -> str:
+    """``r1``, ``r2``, ... for a numbered step by its place in the list, ``later`` for the rotation."""
+    return f'r{plan.steps.index(pick.message) + 1}' if pick.numbered else 'later'
+
+
+def settings() -> Tuple[str, config.ReactivationPlan]:
+    """(mode, what the sequence sends and when) from the Omi rule; off when it is absent or inactive."""
+    rule = omi_flags.snapshot().rules.get(REACTIVATION_FLAG_KEY)
+    if rule is None or not rule.active:
+        return MODE_OFF, config.BUILT_IN_REACTIVATION
+    try:
+        plan = config.read_reactivation(rule.payload)
+    except config.PayloadError as problem:
+        # Refused whole: the built-in steps and timing, and the launch cap, never a higher one.
+        plan = config.BUILT_IN_REACTIVATION
+        logger.error(
+            'wear_reactivation payload_refused field=%s daily_cap=%d', str(problem).split(':')[0], plan.daily_cap
+        )
+        record_fallback(
+            component='feature_flags',
+            from_mode='wear_reactivation_payload',
+            to_mode='wear_reactivation_built_in',
+            reason='other',
+            outcome='degraded',
+            log=logger,
+        )
+    return (MODE_ON if rule.variant == ON_VARIANT else MODE_DRY_RUN), plan
+
+
+def _place(stored: state.Owner) -> Tuple[Tuple[str, ...], Tuple[str, ...]]:
+    return config.place(stored.had, stored.round, stored.step)
+
+
+def arm_for(uid: str) -> str:
+    """control for a tenth of owners, from a hash of the uid alone (the Support email uses the same rule)."""
+    bucket = int(hashlib.sha256(f'{REACTIVATION_FLAG_KEY}:{uid}'.encode()).hexdigest(), 16) % 100
+    return CONTROL if bucket < CONTROL_PERCENT else TEST
+
+
+def _zone(time_zone: Any) -> Optional[pytz.BaseTzInfo]:
+    if not isinstance(time_zone, str) or not time_zone:
+        return None
+    try:
+        return pytz.timezone(time_zone)
+    except pytz.UnknownTimeZoneError:
+        return None
+
+
+def _utc_day(at: datetime) -> str:
+    return at.astimezone(timezone.utc).strftime('%Y-%m-%d')
+
+
+def _epoch_time(epoch: int) -> datetime:
+    return datetime.fromtimestamp(epoch, tz=timezone.utc)
+
+
+def in_send_hour(at: datetime, zone: pytz.BaseTzInfo, plan: config.ReactivationPlan) -> bool:
+    return plan.send_from_hour <= at.astimezone(zone).hour < plan.send_until_hour
+
+
+def next_send_hour(after: datetime, zone: pytz.BaseTzInfo, plan: config.ReactivationPlan) -> datetime:
+    """The start of the zone's first send hour that begins after ``after``."""
+    local = after.astimezone(zone)
+    day = local.date() if local.hour < plan.send_from_hour else local.date() + DAY
+    return zone.localize(datetime.combine(day, time(plan.send_from_hour))).astimezone(timezone.utc)
+
+
+def _draw(uid: str, local_date: str) -> float:
+    """The owner's draw for one local day, in [0, 1): the same on every tick of its send hours."""
+    return (
+        int(hashlib.sha256(f'{REACTIVATION_FLAG_KEY}:admit:{uid}:{local_date}'.encode()).hexdigest()[:13], 16) / 16**13
+    )
+
+
+class _PassClock:
+    """The pass's own clock: ``now`` at its start plus the time since, and its cutoff for taking a step."""
+
+    def __init__(self, now: datetime, started: float) -> None:
+        self._now = now
+        self._started = started
+        self._claim_until = started + PASS_BUDGET_SECONDS + _CLAIM_GRACE_SECONDS
+
+    def admission_time(self) -> Optional[datetime]:
+        """The time to judge a step by, right now; None once the pass is past its cutoff."""
+        at = monotonic()
+        if at >= self._claim_until:
+            return None
+        return self._now + timedelta(seconds=at - self._started)
+
+
+def _push_tokens(uid: str, user: Mapping[str, Any]) -> List[str]:
+    legacy = user.get('fcm_token')
+    return notification_db.get_all_tokens(uid, legacy_token=str(legacy) if legacy else None, user_document_loaded=True)
+
+
+# ------------------------------------------------------------------ the owner index
+
+
+def _proven(uid: str, history: reactivation_db.PendantHistory) -> bool:
+    """Whether the rows read prove a pendant: the phone app relayed one, or a recording the newest was cut from."""
+    return history.proven or any(
+        notification_db.recording_relayed_by_phone_app(uid, recording_id) for recording_id in history.recording_ids
+    )
+
+
+def _report_recorded(uid: str, arm_name: str, stored: state.Owner, last_end: int) -> bool:
+    """The owner recorded again after a step: the sequence's outcome, timed at the recording."""
+    properties: Dict[str, Any] = {
+        FEATURE_PROPERTY: arm_name,
+        'channel': CHANNEL,
+        'arm': arm_name,
+        'steps': stored.step,
+        'last_step_id': stored.last_step_id or next(iter(reversed(sum(_place(stored), ()))), None),
+        'silent_days': (last_end - (stored.lapse or last_end)) // 86400,
+    }
+    if stored.last_step_at is not None:
+        properties['hours_since_last_step'] = max(0, last_end - stored.last_step_at) // 3600
+    return emit_product_event(uid=uid, event=RECORDED_EVENT, properties=properties, timestamp=_epoch_time(last_end))
+
+
+def _observe(
+    uid: str, time_zone: Optional[str], stored: state.Owner, last_end: int, plan: config.ReactivationPlan
+) -> str:
+    """Bring what is stored about an owner in line with the end of their newest pendant row."""
+    entry_seconds = plan.entry_silent_hours * 3600
+    if stored.lapse is not None and last_end <= stored.lapse:
+        if time_zone != stored.time_zone:
+            state.set_time_zone(uid, time_zone)
+        if stored.next_at is None:
+            state.look_again({uid: stored.lapse + entry_seconds})
+        return 'unchanged'
+    # Recorded again after a step: the outcome, counted by arm in the pass line as well (PostHog
+    # keeps the event for a sample of owners only until it is on the keep list).
+    arm_name = (state.assigned_arm(uid) or arm_for(uid)) if stored.lapse is not None and stored.step > 0 else None
+    if arm_name is not None and not _report_recorded(uid, arm_name, stored, last_end):
+        # Kept as it was, so a later read reports it.
+        return 'recorded_not_reported'
+    state.start_lapse(uid, last_end, last_end + entry_seconds, time_zone)
+    if arm_name is not None:
+        return f'{RECORDED_AGAIN}:{arm_name}'
+    return 'new_owner' if stored.lapse is None else 'wearing'
+
+
+def _sweep_account(account: reactivation_db.Account, plan: config.ReactivationPlan) -> str:
+    history = reactivation_db.get_pendant_history(account.uid, PENDANT_ROWS)
+    if history is None:
+        return 'no_pendant_row'
+    stored = state.owner(account.uid)
+    # An indexed owner stays one: their proof was read before.
+    if stored.lapse is None and not _proven(account.uid, history):
+        return 'unproven'
+    return _observe(account.uid, account.time_zone, stored, int(history.last_end.timestamp()), plan)
+
+
+async def _sweep(deadline: float, outcomes: Counter[str], plan: config.ReactivationPlan) -> None:
+    """Read the next slice of accounts into the owner index."""
+    cursor, loops = await run_blocking(db_executor, state.sweep_position)
+    room = SWEEP_ACCOUNTS_FIRST_LOOP if loops == 0 else SWEEP_ACCOUNTS_PER_PASS
+    while room > 0 and monotonic() < deadline:
+        page = await run_blocking(
+            db_executor, reactivation_db.get_accounts_page, cursor, min(SWEEP_PAGE_ACCOUNTS, room)
+        )
+        if not page:
+            cursor, loops = None, loops + 1
+            outcomes['sweep_finished'] += 1
+            await run_blocking(db_executor, state.save_sweep, cursor, loops)
+            return
+        for start in range(0, len(page), _SWEEP_BATCH):
+            if monotonic() >= deadline:
+                return
+            batch = page[start : start + _SWEEP_BATCH]
+            results = await asyncio.gather(
+                *[run_blocking(db_executor, _sweep_account, account, plan) for account in batch],
+                return_exceptions=True,
+            )
+            failed = [result for result in results if isinstance(result, BaseException)]
+            if len(failed) == len(batch):
+                # Nothing could be read: the same accounts are read again by the next pass.
+                logger.error('wear_reactivation sweep_failed error_type=%s', type(failed[0]).__name__)
+                outcomes['sweep_stopped'] += 1
+                return
+            for result in results:
+                outcomes['sweep_error' if isinstance(result, BaseException) else f'sweep_{result}'] += 1
+            cursor = batch[-1].uid
+            room -= len(batch)
+            await run_blocking(db_executor, state.save_sweep, cursor, loops)
+
+
+# ------------------------------------------------------------------ a step
+
+
+def _result(uid: str, arm_name: str, number: int, step: config.Message, outcome: str, silent_days: int) -> bool:
+    return emit_product_event(
+        uid=uid,
+        event=RESULT_EVENT,
+        properties={
+            FEATURE_PROPERTY: arm_name,
+            'experiment': REACTIVATION_FLAG_KEY,
+            'channel': CHANNEL,
+            'arm': arm_name,
+            'step': number,
+            'step_id': step.id,
+            'outcome': outcome,
+            'accepted': outcome == SENT,
+            'silent_days': silent_days,
+        },
+    )
+
+
+def _consider(uid: str, now: datetime, dry_run: bool, plan: config.ReactivationPlan, clock: _PassClock) -> str:
+    """Decide and act for one owner whose next step may be looked at and whose stored time zone is
+    in its send hours. Returns the outcome, ``outcome:step`` for one a step was (or would be) taken for."""
+
+    def later(at: datetime) -> None:
+        state.look_again({uid: int(at.timestamp())})
+
+    user = notification_db.get_silent_device_user(uid)
+    if user is None:
+        state.forget(uid)
+        return 'no_account'
+    time_zone = user.get('time_zone')
+    zone = _zone(time_zone)
+    if zone is None:
+        state.set_time_zone(uid, None)
+        later(now + DAY)
+        return 'time_zone_unknown'
+    tomorrow = next_send_hour(now, zone, plan)
+    if not in_send_hour(now, zone, plan):
+        state.set_time_zone(uid, str(time_zone))
+        later(tomorrow)
+        return 'not_send_hour'
+    if not dry_run and state.claimed_today(uid):
+        later(tomorrow)
+        return 'already_today'
+    history = reactivation_db.get_pendant_history(uid, PENDANT_ROWS)
+    stored = state.owner(uid)
+    if history is None and stored.lapse is None:
+        state.forget(uid)
+        return 'no_pendant_row'
+    # An owner indexed with no pendant conversation (one who paired a pendant and never recorded
+    # with it, or whose conversations are gone) keeps their place: their silence has not ended.
+    last_end = int(history.last_end.timestamp()) if history is not None else int(stored.lapse or 0)
+    if stored.lapse is None or last_end > stored.lapse:
+        # Wearing again: the sequence ends here and starts over from this recording.
+        return _observe(uid, str(time_zone), stored, last_end, plan)
+    silent_since = _epoch_time(stored.lapse)
+    entry = timedelta(hours=plan.entry_silent_hours)
+    if now - silent_since < entry:
+        later(silent_since + entry)
+        return 'recorded_recently'
+    pick = plan.pick(*_place(stored))
+    if pick is None:
+        # Every step the rule lists was sent and it has no rotation. Read again later: the list may grow.
+        later(now + SETTING_RETRY)
+        return 'sequence_finished'
+    if stored.step > 0 and stored.last_step_at is not None:
+        # The wait is judged by the rule as it reads now, so one made longer holds an owner already waiting.
+        due = _epoch_time(stored.last_step_at) + timedelta(hours=plan.wait_hours(pick)) - GAP_SLACK
+        if now < due:
+            later(due)
+            return 'not_due_yet'
+    if user.get('notifications_enabled') is False:
+        later(now + SETTING_RETRY)
+        return 'notifications_off'
+    if (
+        first_week_claims.claimed_today(uid)
+        or skip_day_claims.claimed_today(uid)
+        or silent_claims.claimed_within(uid, int(OLD_PUSH_GAP.total_seconds()), int(OTHER_PUSH_TODAY.total_seconds()))
+    ):
+        later(tomorrow)
+        return 'wear_push_today'
+    if now - silent_since < FIRST_WEEK and first_week.arm(uid) is not None:
+        # Only an owner this new can still be in the first-week rule's days, and only one that
+        # experiment enrolls is left to it.
+        first = skip_day.first_pendant_end(uid)
+        if first is not None and now - first < FIRST_WEEK:
+            later(tomorrow)
+            return 'first_week'
+    capture = notification_db.capture_since(uid, now - CAPTURE_WINDOW, now - CAPTURE_WINDOW, now)
+    if capture is not None:
+        # The pendant is connected and its audio made no conversation: not told to put it on.
+        later(tomorrow)
+        return f'connected_{capture}'
+    if account_deletion_blocks_user_work(uid):
+        state.forget(uid)
+        return 'account_deletion'
+    tokens = _push_tokens(uid, user)
+    if not tokens:
+        later(now + SETTING_RETRY)
+        return 'no_push_token'
+    at = clock.admission_time()
+    if at is None or not in_send_hour(at, zone, plan):
+        return PAST_CUTOFF
+    number = stored.step + 1
+    step, label, arm_name = pick.message, step_label(plan, pick), arm_for(uid)
+    silent_days = int((at - silent_since).total_seconds()) // 86400
+    if dry_run:
+        # Counted once a day: looked at again in tomorrow's first send hour.
+        later(tomorrow)
+        return f'{WOULD_SEND if arm_name == TEST else WOULD_HOLD}:{label}'
+    # Both arms take the same claims in the same order. The day's slot comes first: an owner the
+    # cap leaves out keeps their own claim free.
+    utc_day = _utc_day(at)
+    if not state.reserve_daily_slot(utc_day, plan.daily_cap):
+        return DAILY_CAP
+    if not state.claim_today(uid):
+        later(tomorrow)
+        return 'already_today'
+
+    def still_admitted() -> bool:
+        last = clock.admission_time()
+        return last is not None and _utc_day(last) == utc_day and in_send_hour(last, zone, plan)
+
+    if not still_admitted():
+        return PAST_CUTOFF
+    if state.assigned_arm(uid) is None:
+        # The owner's one exposure, before anything is sent. One PostHog does not take sends nothing.
+        exposure = {
+            '$feature_flag': REACTIVATION_FLAG_KEY,
+            '$feature_flag_response': arm_name,
+            FEATURE_PROPERTY: arm_name,
+            'channel': CHANNEL,
+            'step': number,
+            'silent_days': silent_days,
+            'push_tokens': len(tokens),
+            '$insert_id': str(uuid.uuid5(uuid.NAMESPACE_URL, f'{REACTIVATION_FLAG_KEY}/{uid}')),
+        }
+        if not emit_product_event(uid=uid, event=EXPOSURE_EVENT, properties=exposure):
+            EXPOSURE_NOT_ACCEPTED_TOTAL.inc()
+            later(tomorrow)
+            return EXPOSURE_NOT_ACCEPTED
+        state.mark_assigned(uid, arm_name)
+    at_epoch = int(at.timestamp())
+    following = plan.pick(pick.had, pick.round)
+    wait = timedelta(hours=plan.wait_hours(following)) - GAP_SLACK if following is not None else SETTING_RETRY
+    state.take_step(uid, number, at_epoch, at_epoch + int(wait.total_seconds()), pick.had, pick.round, step.id)
+    STEP_TOTAL.labels(arm=arm_name).inc()
+    if arm_name != TEST:
+        _result(uid, arm_name, number, step, CONTROL_HELD, silent_days)
+        return f'{CONTROL_HELD}:{label}'
+    # The 24 to 72 h push counts this one: none of those for 7 days from now. Taken before the
+    # send and never refunded, like the claims above.
+    silent_claims.hold_account(uid, int(OLD_PUSH_GAP.total_seconds()))
+    declined: list[bool] = []
+
+    def before_send() -> bool:
+        admitted = still_admitted()
+        if not admitted:
+            declined.append(True)
+        return admitted
+
+    title, body = step.text(user.get('language'))
+    delivery = dispatch_notification(
+        NotificationIntent(
+            user_id=uid,
+            title=title,
+            body=body,
+            source='wear_reactivation',
+            kind=NotificationKind.SILENT_DEVICE,
+            # ``_wear_morning``: one notification slot for wear pushes and an hour to live, so an
+            # offline phone does not get the morning's push in the evening (utils/notifications.py).
+            data={'type': 'wear_reactivation', 'navigate_to': step.route, '_wear_morning': '1'},
+            before_send=before_send,
+        )
+    )
+    outcome = PAST_CUTOFF if declined else SENT if delivery.delivered else NOT_DELIVERED
+    _result(uid, arm_name, number, step, outcome, silent_days)
+    if outcome == SENT:
+        SENT_TOTAL.inc()
+    return f'{outcome}:{label}'
+
+
+def _tick_order(uid: str, now: datetime) -> str:
+    """A fresh order every tick, so a pass that runs out of budget does not leave the same owners out."""
+    tick = now - timedelta(minutes=now.minute % 15, seconds=now.second, microseconds=now.microsecond)
+    return hashlib.sha256(f'{uid}:{tick.isoformat()}'.encode()).hexdigest()
+
+
+async def _owners_in_hour(
+    now: datetime, room: Optional[int], outcomes: Counter[str], plan: config.ReactivationPlan
+) -> List[str]:
+    """The waiting owners to look at now. Those outside their send hours move to their next one, and
+    while more wait for step 1 than the day has ``room`` for (None: no cap, a dry run), so do
+    those of them the day's draw leaves out."""
+    now_epoch = int(now.timestamp())
+    waiting = await run_blocking(db_executor, state.waiting, now_epoch, MAX_WAITING_PER_PASS)
+    places = await run_blocking(db_executor, state.places, waiting)
+    moved: Dict[str, int] = {}
+    in_hour: List[Tuple[str, pytz.BaseTzInfo, int]] = []
+    for uid in waiting:
+        time_zone, steps = places.get(uid, (None, 0))
+        zone = _zone(time_zone)
+        if zone is None:
+            # The sweep keeps the stored time zone fresh; one that appears is found within a day.
+            moved[uid] = now_epoch + int(DAY.total_seconds())
+            outcomes['time_zone_unknown'] += 1
+        elif not in_send_hour(now, zone, plan):
+            moved[uid] = int(next_send_hour(now, zone, plan).timestamp())
+            outcomes['moved_to_send_hour'] += 1
+        else:
+            in_hour.append((uid, zone, steps))
+    await run_blocking(db_executor, state.look_again, moved)
+    share = 1.0
+    if room is not None:
+        # Everyone whose step may be looked at within a day, this hour's included.
+        within_a_day = await run_blocking(db_executor, state.waiting_count, now_epoch + int(DAY.total_seconds()))
+        share = min(1.0, max(room, 0) / max(within_a_day, 1))
+    admitted: List[str] = []
+    hours_left: Dict[str, int] = {}
+    left_out: Dict[str, int] = {}
+    for uid, zone, steps in in_hour:
+        local = now.astimezone(zone)
+        # Only the first step waits its turn: an owner already in the sequence keeps their days.
+        if steps == 0 and _draw(uid, local.date().isoformat()) >= share:
+            left_out[uid] = int(next_send_hour(now, zone, plan).timestamp())
+        else:
+            admitted.append(uid)
+            hours_left[uid] = plan.send_until_hour - local.hour
+    if left_out:
+        outcomes['not_drawn_today'] += len(left_out)
+        await run_blocking(db_executor, state.look_again, left_out)
+    # Owners whose send hours end soonest go first: a pass that runs out of time leaves out those
+    # with hours still to go, not those who would wait a day.
+    admitted.sort(key=lambda uid: (hours_left[uid], _tick_order(uid, now)))
+    return admitted
+
+
+async def run_wear_reactivation(now: Optional[datetime] = None) -> Optional[Counter[str]]:
+    """One pass: a slice of the account sweep, then the owners whose step is due in their send
+    hours. None when the rule is off."""
+    current_mode, plan = settings()
+    if current_mode == MODE_OFF:
+        return None
+    cap = plan.daily_cap
+    # What this pass sends and when, and whether the rule's payload or the built-in values said so.
+    logger.info(
+        'wear_reactivation config source=%s fingerprint=%s steps=%d rotation=%d entry_silent_hours=%d '
+        'send_hours_local=%d-%d repeat_every_days=%d',
+        plan.source,
+        config.fingerprint(config.reactivation_payload(plan)),
+        len(plan.steps),
+        len(plan.rotation),
+        plan.entry_silent_hours,
+        plan.send_from_hour,
+        plan.send_until_hour,
+        plan.repeat_every_days,
+    )
+    dry_run = current_mode != MODE_ON
+    now = now if now is not None else datetime.now(timezone.utc)
+    started = monotonic()
+    deadline = started + PASS_BUDGET_SECONDS
+    clock = _PassClock(now, started)
+    outcomes: Counter[str] = Counter()
+    if not dry_run and get_server_posthog_client(EXPOSURE_EVENT) is None:
+        logger.error('wear_reactivation pass mode=%s skipped reason=posthog_unconfigured', current_mode)
+        outcomes['posthog_unconfigured'] = 1
+        return outcomes
+    due = await run_blocking(db_executor, state.waiting_count, int(now.timestamp()))
+    await _sweep(started + (BUSY_SWEEP_SECONDS if due > BUSY_WAITING else SWEEP_BUDGET_SECONDS), outcomes, plan)
+    day = _utc_day(now)
+    room = cap - await run_blocking(db_executor, state.daily_count, day)
+    if not dry_run and room <= 0:
+        # Nobody is looked at or moved: owners in their send hours keep waiting for tomorrow's.
+        outcomes['daily_cap_reached'] = 1
+        in_hour: List[str] = []
+    else:
+        in_hour = await _owners_in_hour(now, None if dry_run else room, outcomes, plan)
+    start = 0
+    while start < len(in_hour):
+        at = monotonic()
+        today = _utc_day(now + timedelta(seconds=at - started))
+        if today != day:
+            day = today
+            room = cap - await run_blocking(db_executor, state.daily_count, day)
+        if not dry_run and room <= 0:
+            outcomes[DAILY_CAP] += len(in_hour) - start
+            break
+        if at >= deadline:
+            outcomes['deferred_budget'] += len(in_hour) - start
+            break
+        batch = in_hour[start : start + (_BATCH_SIZE if dry_run else min(_BATCH_SIZE, room))]
+        start += len(batch)
+        results = await asyncio.gather(
+            *[run_blocking(db_executor, _consider, uid, now, dry_run, plan, clock) for uid in batch],
+            return_exceptions=True,
+        )
+        for result in results:
+            if isinstance(result, BaseException):
+                logger.error('wear_reactivation failed error_type=%s', type(result).__name__)
+                outcomes['error'] += 1
+                continue
+            outcomes[result] += 1
+            name = result.partition(':')[0]
+            if name == DAILY_CAP:
+                room = 0
+            elif name in _SPENDS_A_SLOT:
+                room -= 1
+    owners, waiting_now = await asyncio.gather(
+        run_blocking(db_executor, state.owner_count),
+        run_blocking(db_executor, state.waiting_count, int(now.timestamp())),
+    )
+    logger.info(
+        'wear_reactivation pass mode=%s daily_cap=%d owners=%d waiting=%d in_hour=%d steps=%d sent=%d '
+        'recorded_again=%d duration_s=%.1f outcomes=%s',
+        current_mode,
+        cap,
+        owners,
+        waiting_now,
+        len(in_hour),
+        sum(count for name, count in outcomes.items() if name.partition(':')[0] in _STEP_OUTCOMES),
+        sum(count for name, count in outcomes.items() if name.partition(':')[0] == SENT),
+        sum(count for name, count in outcomes.items() if RECORDED_AGAIN in name),
+        monotonic() - started,
+        dict(sorted(outcomes.items())),
+    )
+    return outcomes
+
+
+async def run_wear_reactivation_pass(run_locked: bool) -> None:
+    """The job's entry: no pass without the job's run lock, off reads nothing, and neither a
+    failure nor a hang escapes (the pass is given up at its timeout)."""
+    if not run_locked:
+        return
+    try:
+        if settings()[0] != MODE_OFF:
+            await asyncio.wait_for(run_wear_reactivation(), timeout=PASS_TIMEOUT_SECONDS)
+    except Exception as error:
+        logger.error('wear_reactivation pass failed error_type=%s', type(error).__name__)

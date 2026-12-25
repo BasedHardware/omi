@@ -19,7 +19,7 @@ observed via the thread each helper actually runs on.)
 import asyncio
 import os
 import threading
-from contextlib import ExitStack, nullcontext
+from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -345,12 +345,6 @@ async def test_chat_router_and_agentic_share_one_setup_deadline():
     assert before + 20.0 <= deadline <= after + 25.0
 
 
-def test_prompt_metadata_is_prepended_to_the_live_user_turn():
-    assert graph._with_prompt_metadata('question', '<current_datetime>now</current_datetime>') == (
-        '<current_datetime>now</current_datetime>\n\nquestion'
-    )
-
-
 async def test_prompt_metadata_falls_back_to_utc_when_context_lookup_fails():
     with patch.object(graph, 'run_blocking', AsyncMock(side_effect=RuntimeError('offline'))):
         metadata, tz = await graph._current_prompt_metadata('uid1', 'ios')
@@ -464,52 +458,6 @@ async def test_callback_preserves_langchain_persona_stream_contract():
     assert await callback.queue.get() is None
 
 
-async def test_persona_stream_forwards_langchain_callbacks_and_terminates():
-    """Persona chat must yield tokens and its terminal sentinel through the real stream path."""
-
-    class FakeLLM:
-        async def agenerate(self, *, callbacks, **_kwargs):
-            await callbacks[0].on_llm_new_token('hello')
-            await callbacks[0].on_llm_end(None)
-
-    callback_data = {}
-    app = SimpleNamespace(id='persona-1', name='Persona', persona_prompt='SYSTEM')
-    with patch.object(graph, 'get_llm', lambda *_args, **_kwargs: FakeLLM()), patch.object(
-        graph, 'get_chat_tracer_callbacks', lambda **_kwargs: []
-    ), patch.object(graph, 'track_usage', lambda *_args, **_kwargs: nullcontext()):
-        chunks = [
-            chunk
-            async for chunk in graph.execute_persona_chat_stream(
-                'uid1', [], app, callback_data=callback_data, chat_session=None
-            )
-        ]
-
-    assert chunks == ['data: hello', None]
-    assert callback_data['answer'] == 'hello'
-
-
-async def test_persona_callback_drain_cancels_a_silent_producer():
-    """Persona/file queue consumers use the same bounded lifecycle as default chat."""
-    callback = agentic.AsyncStreamingCallback()
-    cancelled = asyncio.Event()
-
-    async def stalled_producer():
-        try:
-            await asyncio.Event().wait()
-        except asyncio.CancelledError:
-            cancelled.set()
-            raise
-
-    task = asyncio.create_task(stalled_producer())
-    with patch.object(graph, 'AGENT_STREAM_FIRST_EVENT_TIMEOUT_SECONDS', 0.01), patch.object(
-        agentic, 'AGENT_STREAM_CANCEL_GRACE_SECONDS', 0.05
-    ):
-        chunks = [chunk async for chunk in graph._drain_chat_callback(callback, task, route='persona')]
-
-    assert chunks == [f'error: {agentic.AGENT_STREAM_TIMEOUT_MESSAGE}']
-    assert cancelled.is_set()
-
-
 async def test_agentic_stream_cancels_a_silent_producer_before_the_proxy_deadline():
     """A stalled provider/tool produces a terminal SSE error instead of an unbounded queue wait."""
     cancelled = asyncio.Event()
@@ -593,7 +541,7 @@ async def test_agentic_stream_keeps_an_answer_streamed_before_a_producer_crash()
     assert chunks[-1] is None
     assert f'error: {agentic.AGENT_STREAM_FAILURE_MESSAGE}' not in chunks
     assert callback_data['answer'] == 'partial before crash'
-    assert callback_data['error'] == 'RuntimeError'
+    assert callback_data['error'] == 'stream_RuntimeError'
 
 
 async def test_agentic_stream_surfaces_a_producer_crash_without_waiting_for_idle_timeout():

@@ -92,7 +92,7 @@ void main() {
             return TextButton(
               onPressed: () {
                 if (source == 'free_cap') {
-                  showFreeCapSheet(context, capMinutes: 300, subscription: subscription, usage: usage);
+                  showFreeCapSheet(context, subscription: subscription, usage: usage);
                 } else {
                   showOnDeviceAtCapSheet(context, subscription: subscription);
                 }

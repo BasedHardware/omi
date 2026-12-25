@@ -44,7 +44,7 @@ def test_local_http_batch_archive_acceptance(client, auth_headers, monkeypatch, 
     monkeypatch.setattr(
         router,
         'resolve_transcription_allowance',
-        lambda uid: SimpleNamespace(managed=True, reason='plan_within_allowance'),
+        lambda uid, **_kwargs: SimpleNamespace(managed=True, reason='plan_within_allowance'),
     )
     monkeypatch.setattr(router, 'has_byok_keys', lambda: False)
     if archive_fails:

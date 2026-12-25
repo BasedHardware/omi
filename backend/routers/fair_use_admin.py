@@ -109,12 +109,15 @@ class FairUseCaseLookupResponse(BaseModel):
     event_id: str = Field(description='Event identifier.')
 
 
-def _verify_admin_key(x_admin_key: str = Header(..., alias='X-Admin-Key')) -> str:
+def _verify_admin_key(
+    x_admin_key: str = Header(..., alias='X-Admin-Key'),
+    request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request; direct callers omit it
+) -> str:
     """Validate admin key from request header using constant-time comparison.
 
     Returns a short hash of the key for audit logging (not the key itself).
     """
-    if not has_valid_admin_key(x_admin_key):
+    if not has_valid_admin_key(x_admin_key, request):
         raise HTTPException(status_code=403, detail='Invalid admin key')
     return f'admin:{hashlib.sha256(x_admin_key.encode()).hexdigest()[:8]}'
 
@@ -311,8 +314,9 @@ def _user_facing_message(stage: str, case_ref: str = '') -> str:
             f'If non-personal content transcription continues, your service may be adjusted.{ref_note}'
         ),
         'throttle': (
-            'Your transcription quality has been temporarily reduced due to high non-personal usage. '
-            'This will reset automatically. Contact support at team@basedhardware.com if you believe this is an error. '
+            'Your account is flagged for high non-personal usage. Your transcription is not limited right now. '
+            'If this continues, cloud transcription may be limited. '
+            'Contact support at team@basedhardware.com if you believe this is an error. '
             f'Please quote your case reference when contacting support.{ref_note}'
         ),
         'restrict': (

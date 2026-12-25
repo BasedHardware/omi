@@ -83,8 +83,8 @@ class _Syncs {
   Future<SyncLocalFilesResponse?> syncLiveCaptureOnly({IWalSyncProgressListener? progress, Duration? maxCaptureAge}) =>
       syncAll(progress: progress);
   void cancelSync() => phone.cancelSync();
-  void clearUserData() {
-    phone.clearUserData();
+  void clearUserData({String? ownerUid}) {
+    phone.clearUserData(ownerUid: ownerUid);
     deviceWals.clear();
   }
 }

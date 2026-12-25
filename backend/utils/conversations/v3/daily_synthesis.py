@@ -10,20 +10,22 @@ provider error) sends the caller to the legacy generator, and a failure is count
 action item, and the reply names at most ``MAX_THREADS`` threads (each one or more episodes) as highlights. Each
 episode carries its rounded duration, and a conversation id is kept only in the first thread that names it.
 
-Rows from before the local day are not a window bug here: the caller reads the since-last-recap window
-(``utils.other.recap_window``), which starts where the previous stored recap ended.
+Rows from before the local day are not a window bug here: the caller reads the uncovered conversations
+of the last few days (``utils.other.recap_window``), which may have started before the previous recap.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone, tzinfo
 from typing import Any, Callable, Mapping, Sequence
 
 from config.conversations_v3 import daily_synthesis_enabled
+from config.refactor_modes import default_on
 from models.daily_summary import DailySummaryResponse
 from utils.conversations import admission
 from utils.conversations.summary_selection import select_primary_summary
@@ -41,6 +43,21 @@ MAJOR_EPISODE_MINUTES = 30
 MAJOR_CLUSTER_COUNT = 3
 MAJOR_CLUSTER_MINUTES = 20
 CLUSTER_GAP = timedelta(minutes=30)
+RECALL_ENV = 'CONVERSATIONS_V3_DAILY_RECALL'
+OWNER_SHARE_ENV = 'CONVERSATIONS_V3_DAILY_OWNER_SHARE'
+LOW_OWNER_SHARE = 0.30
+_MONEY = re.compile(
+    r'(?:[$€£]\s*\d|\b(?:money|(?:cloud|ad|vendor) spend|spending (?:cap|limit)|pricing|budgets?|'
+    r'invoices?|payments?|reimburse\w*|'
+    r'salar(?:y|ies)|payroll|rent|dollars?|euros?|usd)\b)',
+    re.I,
+)
+
+
+def _money_episode(row: Any) -> bool:
+    return bool(_MONEY.search(f"{_structured(row, 'title') or ''} {select_primary_summary(row).content}"))
+
+
 # ``database.auth.get_user_name``'s default for an account with no name.
 UNNAMED_OWNER = 'the user'
 
@@ -72,6 +89,15 @@ Rules:
 - Keep owner vs other people's facts strictly distinct; omit uncertain identity guesses rather than inventing names.
 - Media exclusion overrides the cluster rule: NEVER include media, film, TV, movie, podcast, bystander, or noise
   clips — even when 3 or more media clips appear in a row."""
+
+
+OWNER_SHARE_RULE = (
+    '"owner_share" is the part of an episode\'s words the account owner spoke (0 to 1). It is absent when the owner\'s '
+    f'voice was not recognised, which says nothing about who spoke. When it is below {LOW_OWNER_SHARE:.2f}, other '
+    'people did most of the talking: attribute decisions, settlements, work and actions neutrally ("Colleagues discussed...", "A '
+    'teammate worked on..."), never "You settled..." or the owner\'s name, and keep them out of the owner\'s '
+    'decisions, facts and action items, unless the episode explicitly says the owner did or agreed to it.'
+)
 
 
 def _field(row: Any, name: str, default: Any = None) -> Any:
@@ -136,6 +162,19 @@ def owner_rule(owner_name: str | None) -> str:
     )
 
 
+def owner_share(conversation: Any) -> float | None:
+    """The wearer's share of the spoken words, or None when no segment is recognised as the wearer.
+
+    An unlabelled owner is common (K-063), so a missing label is unknown, never a share of zero."""
+    owner = total = 0
+    for segment in _field(conversation, 'transcript_segments') or ():
+        words = len(str(_field(segment, 'text') or '').split())
+        total += words
+        owner += words if _field(segment, 'is_user') is True else 0
+    # Rounded down, so a share just under LOW_OWNER_SHARE still reads as low.
+    return math.floor(100 * owner / total) / 100 if owner else None
+
+
 def messages(
     episodes: Sequence[Any],
     voice_work: Sequence[Any],
@@ -157,8 +196,10 @@ def messages(
         began = _utc(_field(row, 'started_at'))
         return f'{began.astimezone(tz):%H:%M}' if began else '--:--'
 
+    shares_enabled = default_on(OWNER_SHARE_ENV)
     rows = []
     for number, row in enumerate(episodes, 1):
+        share = owner_share(row) if shares_enabled else None
         items = [str(_field(item, 'description') or '') for item in _structured(row, 'action_items') or []]
         rows.append(
             {
@@ -169,12 +210,14 @@ def messages(
                 # The canonical body (app result, overview or sections), as ``conversations_to_string`` reads it.
                 'overview': select_primary_summary(row).content,
                 'action_items': [item for item in items if item],
+                **({'owner_share': share} if share is not None else {}),
             }
         )
     compact = [{'local_time': local(row), 'title': str(_structured(row, 'title') or '')} for row in voice_work]
     body = {'episodes': rows, 'voice_work_titles': compact}
     prompt = [('system', DAILY_SYNTHESIS_SYSTEM_PROMPT)]
-    prompt.extend(('system', rule) for rule in (owner_rule(owner_name), language_rule, depth_rule) if rule)
+    share_rule = OWNER_SHARE_RULE if any('owner_share' in row for row in rows) else ''
+    prompt.extend(('system', rule) for rule in (owner_rule(owner_name), share_rule, language_rule, depth_rule) if rule)
     return prompt + [('human', json.dumps(body, ensure_ascii=False))]
 
 
@@ -231,8 +274,10 @@ def _episode_minutes(row: Any) -> int:
     return round((ended - began).total_seconds() / 60)
 
 
-def _missing_major_runs(episodes: Sequence[Any], covered_ids: set[str]) -> list[tuple[int, int, list[Any]]]:
-    """Uncovered admitted runs that represent a major event (>=30m episode or >=3 contiguous episodes >=20m)."""
+def _missing_major_runs(
+    episodes: Sequence[Any], covered_ids: set[str], *, recall: bool
+) -> list[tuple[int, int, list[Any]]]:
+    """Rescue uncovered admitted episodes only. Keep money and long topics visible within a run."""
     runs: list[tuple[int, list[Any]]] = []
     prev_end: datetime | None = None
     for index, row in enumerate(episodes):
@@ -252,9 +297,15 @@ def _missing_major_runs(episodes: Sequence[Any], covered_ids: set[str]) -> list[
         durations = [_episode_minutes(row) for row in run]
         total_minutes = sum(durations)
         if any(m >= MAJOR_EPISODE_MINUTES for m in durations) or (
-            len(run) >= MAJOR_CLUSTER_COUNT and total_minutes >= MAJOR_CLUSTER_MINUTES
+            len(run) >= MAJOR_CLUSTER_COUNT and (recall or total_minutes >= MAJOR_CLUSTER_MINUTES)
         ):
             major.append((total_minutes, first_index, run))
+        elif recall:
+            major.extend(
+                (duration, first_index + i, [row])
+                for i, (row, duration) in enumerate(zip(run, durations))
+                if _money_episode(row)
+            )
     return sorted(major, key=lambda item: (-item[0], item[1]))
 
 
@@ -282,7 +333,7 @@ def to_summary_fields(synthesis: Mapping[str, Any], episodes: Sequence[Any]) -> 
 
     An id that is not one of the supplied positional ids is dropped, and a thread left with none is omitted: it
     names nothing that happened. At most ``MAX_THREADS`` highlights; any omitted major episode (>=30m) or
-    contiguous cluster (>=3 episodes, >=20m) fills an unused highlight slot or is named in ``overview``."""
+    contiguous cluster (>=3 episodes) or money episode gets a free slot or a mention in ``overview``."""
     ids = {str(number): str(_field(row, 'id') or '') for number, row in enumerate(episodes, 1)}
     order_of = {str(_field(row, 'id') or ''): idx for idx, row in enumerate(episodes) if _field(row, 'id')}
     linked = [(item, list(dict.fromkeys(ids[i] for i in item['ids'] if ids.get(i)))) for item in synthesis['threads']]
@@ -295,12 +346,32 @@ def to_summary_fields(synthesis: Mapping[str, Any], episodes: Sequence[Any]) -> 
         }
         for item, conversation_ids in linked
         if conversation_ids
-    ][:MAX_THREADS]
+    ]
+    recall = default_on(RECALL_ENV)
+    if recall and len(highlights) > MAX_THREADS:
+        # Preserve distinct labels and links in a single closing list rather than invent a common subject.
+        tail = highlights[MAX_THREADS - 1 :]
+        highlights[MAX_THREADS - 1 :] = [
+            {
+                'topic': tail[0]['topic'],
+                'emoji': tail[0]['emoji'],
+                'summary': '\n'.join([str(tail[0]['summary']), *(f"- {h['topic']}: {h['summary']}" for h in tail[1:])]),
+                'conversation_ids': [cid for h in tail for cid in h['conversation_ids']],
+            }
+        ]
+    highlights = highlights[:MAX_THREADS]
     overview = synthesis['day_narrative']
     covered = {cid for h in highlights for cid in h['conversation_ids']}
     overflow_lines: list[str] = []
-    for total_minutes, first_index, run in _missing_major_runs(episodes, covered):
+    for total_minutes, first_index, run in _missing_major_runs(episodes, covered, recall=recall):
         rescued = _highlight_for_run(run, total_minutes)
+        if recall and len(run) > 1:
+            topics = [
+                str(_structured(row, 'title') or '').strip()
+                for row in run
+                if _episode_minutes(row) >= MAJOR_EPISODE_MINUTES or _money_episode(row)
+            ]
+            rescued['topic'] = ' / '.join(dict.fromkeys([rescued['topic'], *filter(None, topics)]))
         if len(highlights) < MAX_THREADS:
             pos = next(
                 (

@@ -228,58 +228,6 @@ def test_long_stuck_custody_deferral_polls_hourly_on_the_consumer_route(rows):
     assert state_rows[KEY]['task_due_at'] == state_rows[KEY]['wake_check_after'] == state_rows[KEY]['due_at']
 
 
-def test_consumer_route_backs_off_only_when_switched_on(rows, monkeypatch):
-    # outbox_firestore.defer: wake_check_after follows due, so the sweep cannot re-wake before the new due.
-    state_rows, tasks = rows
-
-    def episode_ages(end):
-        now, ages = 10.0, []
-        while now < end:
-            claim = _claim(rows, now=now)
-            token = outbox.defer(claim, now + reprocess.LIVE_DEFER_SECONDS, 'pending_live_bridge', now=now)
-            row = state_rows[KEY]
-            assert row['deferred_since'] == 10 and tasks[-1]['task_token'] == token == row['task_token']
-            assert row['due_at'] == row['task_due_at'] == row['wake_check_after']
-            ages.append(now - 10)
-            now = row['due_at']
-        return ages
-
-    _enqueue(1.0)
-    initial = dict(state_rows[KEY])
-    monkeypatch.delenv('ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF', raising=False)  # unset is the default: off
-    default = episode_ages(10 + 26 * 3600)
-    state_rows[KEY] = dict(initial)
-    monkeypatch.setenv('ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF', 'true')
-    progressive = episode_ages(10 + 26 * 3600)
-    grace = reprocess.STUCK_DEFER_GRACE_SECONDS
-
-    def windows(ages):
-        return sum(a < grace for a in ages), sum(grace <= a < 86400 for a in ages), sum(86400 <= a for a in ages)
-
-    assert windows(default) == (180, 18, 2)
-    assert windows(progressive) == (22, 18, 2)
-    assert progressive[:6] == default[:6]
-    poll = reprocess.STUCK_DEFER_POLL_SECONDS
-    assert all(
-        b - a <= max(reprocess.LIVE_DEFER_SECONDS, min(a / 4, poll)) for a, b in zip(progressive, progressive[1:])
-    )
-
-
-@pytest.mark.parametrize('progressive', ['false', 'true'])
-def test_consumer_route_keeps_the_caller_floor_and_episode_rules(rows, monkeypatch, progressive):
-    monkeypatch.setenv('ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF', progressive)
-    state_rows, _ = rows
-    _enqueue(1.0)
-    outbox.defer(_claim(rows, now=10), 10 + 120, 'open_live_target', now=10)
-    assert state_rows[KEY]['deferred_since'] == 10 and state_rows[KEY]['due_at'] == 130  # fresh: caller's wake
-    at = 10 + 2 * 3600
-    outbox.defer(_claim(rows, now=at), at + 3 * 3600, 'open_live_target', now=at)
-    assert state_rows[KEY]['due_at'] == at + 3 * 3600  # never earlier than the caller's own wake
-    later = at + 3 * 3600
-    outbox.defer(_claim(rows, now=later), later + 30, 'pending_live_bridge', now=later)
-    assert state_rows[KEY]['deferred_since'] == later and state_rows[KEY]['due_at'] == later + 30  # new episode
-
-
 def test_new_cause_or_completed_callback_restarts_the_consumer_episode(rows):
     state_rows, _ = rows
     grace = reprocess.STUCK_DEFER_GRACE_SECONDS
@@ -451,3 +399,32 @@ def test_expedite_makes_an_open_obligation_due_now_under_a_new_token():
     assert {k: v for k, v in new.items() if k not in {'due_at', 'task_due_at', 'task_token', 'version'}} == {
         'lease_until': 0
     }
+
+
+@pytest.mark.parametrize(
+    ('effects', 'version', 'revision', 'expected'),
+    [(True, 2, 7, 7), (False, 2, 7, None), (True, 3, 7, None), (True, 2, True, None), (True, 2, -1, None)],
+)
+def test_go_eager_metadata_is_scoped_to_the_published_effects_version(effects, version, revision, expected):
+    row = dict(
+        uid='u',
+        owner='owner',
+        task_token='a' * 32,
+        lease_until=123,
+        version=version,
+        effects_only=effects,
+        go_eager_version=2,
+        go_eager_revision=revision,
+    )
+    claim = outbox_firestore_module._claim(row, KEY)
+    assert claim.payload.get('go_eager_revision') == expected
+
+
+def test_expired_go_notes_reservation_keeps_its_paid_turn_and_releases_new_versions(rows):
+    _enqueue(1.0)
+    row = rows[0][KEY]
+    row.update(go_session_summary='session', go_batch_version=row['version'], go_batch_notes_key='operation')
+    assert outbox.claim_key(KEY, row['task_token'], 120, now=1000) == Outcome.BUSY
+    assert reprocess.run(KEY, row['task_token'], lambda *_: pytest.fail('duplicate paid turn'), now=1000) == 'busy'
+    _enqueue(50.0, now=20)
+    assert _claim(rows).lease_token

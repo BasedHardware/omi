@@ -20,6 +20,7 @@
 #include "diagnostics.h"
 #include "lib/core/custody.h"
 #include "lib/core/sd_power_fsm.h"
+#include "lib/core/settings.h"
 #include "lib/core/storage.h"
 #include "rtc.h"
 #ifndef Z_STUB_KERNEL_H
@@ -250,6 +251,9 @@ static uint64_t current_batch_base_seq;
 static uint64_t cached_read_batch_base_seq = UINT64_MAX;
 static struct raw_batch_header cached_read_batch_header;
 static bool current_batch_loaded;
+/* First record this boot stored as unconfirmed. RAM only: its uptime means
+ * nothing to a later boot. */
+static uint64_t first_undated_seq = UINT64_MAX;
 static bool current_batch_dirty;
 static bool cached_read_batch_valid;
 static int64_t batch_dirty_since_ms;
@@ -522,6 +526,7 @@ static int resolve_pending_commit(void)
         batch_sole_copy_pending = false;
         invalidate_read_batch_cache();
         writing_error_counter = 0;
+        sd_write_blocked = false;
         live_mark_eval_committed();
         if (current_batch_packets >= RAW_PACKETS_PER_BATCH) {
             start_empty_batch(ring_state.write_seq);
@@ -745,6 +750,26 @@ static int load_batch_for_seq(uint64_t seq, uint8_t *buffer, struct raw_batch_he
     return 0;
 }
 
+/* Payload CRC in the last 4 bytes of the batch slack. Written on every flush and
+ * consulted only when mount recovery would move write_seq past the committed
+ * metadata, so batches written before this word existed stay readable. */
+#define RAW_BATCH_CRC_OFFSET (RAW_BATCH_BYTES - 4U)
+BUILD_ASSERT(RAW_BATCH_CRC_OFFSET >= RAW_BATCH_HEADER_BYTES + RAW_PACKETS_PER_BATCH * RAW_AUDIO_PACKET_BYTES,
+             "batch payload CRC overlaps packet data");
+
+static uint32_t batch_payload_crc(const uint8_t *buf, uint16_t packet_count)
+{
+    return crc32_ieee(buf + RAW_BATCH_HEADER_BYTES, (size_t) packet_count * RAW_AUDIO_PACKET_BYTES);
+}
+
+static bool batch_payload_crc_ok(const uint8_t *buf, uint16_t packet_count)
+{
+    if (!buf || packet_count == 0U || packet_count > RAW_PACKETS_PER_BATCH) {
+        return false;
+    }
+    return sys_get_le32(buf + RAW_BATCH_CRC_OFFSET) == batch_payload_crc(buf, packet_count);
+}
+
 static int restore_tail_batch(void)
 {
     uint32_t partial_packets = (uint32_t) (ring_state.write_seq % RAW_PACKETS_PER_BATCH);
@@ -775,6 +800,20 @@ static int restore_tail_batch(void)
             return commit_ret;
         }
         start_empty_batch(ring_state.write_seq);
+        return 0;
+    }
+
+    if (header.packet_count != partial_packets && header.version == RAW_BATCH_VERSION &&
+        !batch_payload_crc_ok(current_batch, header.packet_count)) {
+        /* Torn rewrite: the newer header landed but its payload did not. Keep the
+         * committed metadata position and the records it already covers. */
+        LOG_WRN("tail batch payload CRC mismatch, keeping committed %u records", partial_packets);
+        current_batch_base_seq = base_seq;
+        current_batch_packets = (uint16_t) partial_packets;
+        current_batch_loaded = true;
+        current_batch_dirty = false;
+        batch_sole_copy_pending = false;
+        invalidate_read_batch_cache();
         return 0;
     }
 
@@ -831,6 +870,11 @@ static int mount_continuity_check(void)
             break;
         }
         if (header.generation <= recovery_generation) {
+            break;
+        }
+        if (!batch_payload_crc_ok(batch_read_buffer, header.packet_count)) {
+            LOG_WRN("batch at seq %llu has a newer header but torn payload, not salvaging",
+                    (unsigned long long) base_seq);
             break;
         }
 
@@ -949,6 +993,7 @@ static int flush_current_batch(bool sync_requested)
         .data_id_hi = (uint32_t) (ring_data_id >> 32),
     };
     memcpy(current_batch, &header, sizeof(header));
+    sys_put_le32(batch_payload_crc(current_batch, current_batch_packets), current_batch + RAW_BATCH_CRC_OFFSET);
 
     uint32_t sector = batch_sector_for_base_seq(current_batch_base_seq);
     int ret = disk_access_write(DISK_DRIVE_NAME, current_batch, sector, RAW_BATCH_SECTORS);
@@ -996,6 +1041,8 @@ static int flush_current_batch(bool sync_requested)
     batch_sole_copy_pending = false;
     invalidate_read_batch_cache();
     writing_error_counter = 0;
+    /* A committed batch proves the card programs again; resume accepting records. */
+    sd_write_blocked = false;
     live_mark_eval_committed();
 
     if (current_batch_packets >= RAW_PACKETS_PER_BATCH) {
@@ -1073,7 +1120,36 @@ static int clear_ring_internal(bool sync_requested)
         return ret;
     }
 
-    return commit_ring_state(&next, new_data_id, true);
+    ret = commit_ring_state(&next, new_data_id, true);
+    if (ret == 0) {
+        /* The clear committed metadata and reset seq space: retry writes. */
+        sd_write_blocked = false;
+        writing_error_counter = 0;
+    }
+    return ret;
+}
+
+/* An unconfirmed record goes out dated from the phone's time sync, or as 0 (time
+ * unknown): before the sync, and for good once its boot has ended. It never goes
+ * out with the uptime flag, which the app may take for pre-pairing audio and
+ * reclaim unread. Records without the unconfirmed bit go out as stored. The
+ * stored record is not rewritten. */
+static void date_records_for_read(uint8_t *records, uint64_t seq, uint32_t count)
+{
+    const uint32_t unconfirmed = OMI_TS_FLAG_UPTIME | OMI_TS_FLAG_UNCONFIRMED;
+
+    for (uint32_t i = 0; i < count; i++, records += RAW_AUDIO_PACKET_BYTES) {
+        const uint32_t stored = sys_get_be32(records);
+        if ((stored & unconfirmed) != unconfirmed) {
+            continue;
+        }
+        const uint32_t uptime_s = stored & OMI_TS_UNCONFIRMED_UPTIME_MASK;
+        uint32_t utc_s = 0U;
+        if (seq + i >= first_undated_seq && uptime_s < OMI_TS_UNCONFIRMED_UPTIME_MASK) {
+            utc_s = rtc_confirmed_utc_at((int64_t) uptime_s * 1000);
+        }
+        sys_put_be32(utc_s, records);
+    }
 }
 
 static int read_packets_internal_guarded(uint64_t start_seq,
@@ -1158,6 +1234,7 @@ static int read_packets_internal_guarded(uint64_t start_seq,
             return -ETIMEDOUT;
         }
         memcpy(out_buf + (*bytes_read), batch_read_buffer + src_offset, copy_bytes);
+        date_records_for_read(out_buf + (*bytes_read), seq, copy_packets);
         k_mutex_unlock(&sd_read_out_lock);
 
         *bytes_read += (uint32_t) copy_bytes;
@@ -1217,7 +1294,15 @@ static void process_write_data_req(const sd_req_t *req)
         return;
     }
 
-    uint32_t timestamp = omi_record_timestamp(rtc_is_valid(), get_utc_time(), k_uptime_get());
+    const bool rtc_valid = rtc_is_valid();
+    const uint32_t utc_s = get_utc_time();
+    if (!omi_should_write_ring_record(rtc_valid, utc_s, app_settings_get_ever_synced_time())) {
+        return;
+    }
+
+    const int64_t uptime_ms = k_uptime_get();
+    const uint32_t confirmed_utc_s = rtc_confirmed_utc_at(uptime_ms);
+    uint32_t timestamp = omi_record_timestamp(confirmed_utc_s != 0U, confirmed_utc_s, uptime_ms);
 
     if (!current_batch_loaded) {
         start_empty_batch(ring_state.write_seq);
@@ -1237,6 +1322,10 @@ static void process_write_data_req(const sd_req_t *req)
             }
             start_empty_batch(ring_state.write_seq);
         }
+    }
+
+    if ((timestamp & OMI_TS_FLAG_UPTIME) != 0U) {
+        first_undated_seq = MIN(first_undated_seq, current_batch_base_seq + current_batch_packets);
     }
 
     size_t dst_offset = RAW_BATCH_HEADER_BYTES + ((size_t) current_batch_packets * RAW_AUDIO_PACKET_BYTES);

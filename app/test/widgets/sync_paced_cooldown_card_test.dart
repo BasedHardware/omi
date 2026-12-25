@@ -1,7 +1,6 @@
 import 'dart:io';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show describeIdentity;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -16,6 +15,7 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/l10n/app_localizations_en.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/pages/conversations/auto_sync_page.dart';
+import 'package:omi/pages/conversations/local_storage_page.dart';
 import 'package:omi/pages/conversations/sync_page.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
@@ -26,6 +26,7 @@ import 'package:omi/services/wals/storage_clear.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/wals/upload_health.dart';
 import 'package:omi/services/wals/wal_derived_sync_views.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/ui/ui.dart';
@@ -143,6 +144,10 @@ class _Device extends ChangeNotifier implements DeviceProvider {
 class _User extends ChangeNotifier implements UserProvider {
   @override
   bool get privateCloudSyncEnabled => false;
+  @override
+  bool get privateCloudSyncKnown => true;
+  @override
+  bool get privateCloudSyncSaving => false;
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -263,9 +268,6 @@ void main() {
     final device = _Device(), user = _User();
     addTearDown(device.dispose);
     addTearDown(user.dispose);
-    final errors = <FlutterErrorDetails>[];
-    final previousOnError = FlutterError.onError;
-    FlutterError.onError = errors.add;
     await tester.pumpWidget(MultiProvider(
       providers: [
         ChangeNotifierProvider<SyncProvider>.value(value: sync),
@@ -285,20 +287,6 @@ void main() {
       ),
     ));
     await tester.pumpAndSettle();
-    FlutterError.onError = previousOnError;
-    // Already on main: at the largest text the classic page's Local Storage settings row (below
-    // the card) clips its status. Only that row's own Row may overflow; the card never may.
-    final baselineRow = page is SyncPage && textScale > 1
-        ? describeIdentity(tester.renderObject(find
-            .ancestor(of: find.text(lookupAppLocalizations(locale).storeAudioOnPhone), matching: find.byType(Row))
-            .first))
-        : null;
-    for (final error in errors) {
-      final known = baselineRow != null &&
-          '${error.exception}'.contains('RenderFlex overflowed') &&
-          error.toString(minLevel: DiagnosticLevel.debug).contains('$baselineRow ');
-      if (!known) FlutterError.reportError(error);
-    }
   }
 
   /// The card's title and subtitle are on screen in full: not clipped to an ellipsis, and at
@@ -319,6 +307,94 @@ void main() {
   }
 
   const pages = {'multi-file card': AutoSyncPage(), 'classic card': SyncPage()};
+
+  testWidgets('classic storage value wraps below the label at the largest size', (tester) async {
+    final sync = _Sync([_phoneWal('audio_1790730000.bin')]);
+    addTearDown(sync.dispose);
+    await pumpCard(tester, const SyncPage(), sync, textScale: _largestText);
+    final title = tester.getRect(find.text(l.storeAudioOnPhone));
+    final value = tester.getRect(find.text(keepAudioOnPhoneValue(l)));
+    expect(value.left, title.left);
+    expect(value.top, greaterThanOrEqualTo(title.bottom));
+  });
+
+  for (final reason in RateLimitReason.values) {
+    for (final autoSync in [false, true]) {
+      testWidgets('Offline Sync pause: $reason, Auto-Sync=$autoSync', (tester) async {
+        SharedPreferencesUtil().autoSyncOfflineRecordings = autoSync;
+        await tester.runAsync(() async => _limiter.markLimited(retryAfterSeconds: 60, reason: reason));
+        final sync = _Sync([_phoneWal('audio_1790730000.bin')]);
+        addTearDown(sync.dispose);
+        for (final page in pages.values) {
+          await pumpCard(tester, page, sync);
+          final title = switch (reason) {
+            RateLimitReason.dispatchHold => autoSync ? l.syncCardUploadsPaused : l.syncCardBackendBusy,
+            RateLimitReason.fairUse => autoSync ? l.syncCardRateLimited : l.fairUseBannerStatus(l.syncCardBackendBusy),
+            RateLimitReason.backendBusy => l.syncCardBackendBusy,
+            RateLimitReason.planRefused => l.syncCardBackendBusy,
+            RateLimitReason.edgeThrottle => null, // Both views intentionally hide short edge throttles.
+          };
+          if (title != null) expectReadable(tester, title);
+          if (reason == RateLimitReason.planRefused) expectReadable(tester, l.phoneKeptAudioUnsupported);
+          expect(find.text(l.syncCardThrottlePaused), findsNothing);
+          expect(find.text(l.autoUploadOffAutoSync), autoSync ? findsNothing : findsOneWidget);
+        }
+      });
+    }
+  }
+
+  testWidgets('repeated server pacing names the wait and retry policy until a success', (tester) async {
+    final wal = _phoneWal('audio_repeat_1790730000.bin');
+    final sync = _Sync([wal]);
+    addTearDown(sync.dispose);
+    await uploadThroughServer(tester, wal);
+    now = now.add(const Duration(seconds: 1801));
+    final (local, file) = await uploadThroughServer(tester, wal);
+    expect(file.existsSync(), isTrue);
+    for (final page in pages.values) {
+      await pumpCard(tester, page, sync, textScale: _largestText);
+      expectReadable(tester, l.deviceUploadsWaitingOnServer);
+      expectReadable(tester, l.syncWaitingAutoRetry);
+      expect(find.text(l.syncCardBackendBusy), findsNothing);
+    }
+    SharedPreferencesUtil().autoSyncOfflineRecordings = false;
+    await pumpCard(tester, const SyncPage(), sync);
+    expect(find.text(l.syncWaitingAutoRetry), findsNothing);
+    expectReadable(tester, l.syncCardPausedOnPhone);
+    now = now.add(const Duration(seconds: 1801));
+    status = 200;
+    await tester.runAsync(() => local.syncWal(wal: wal));
+    _limiter.markLimited(retryAfterSeconds: 30, reason: RateLimitReason.backendBusy);
+    expect(_limiter.repeatedlyPaused, isFalse);
+    _limiter.clear();
+  });
+
+  testWidgets('unpaced 5xx streak clears on acceptance and never asserts mixed audio is on the phone', (tester) async {
+    final previous = UploadHealth.instance;
+    final health = UploadHealth.instance = UploadHealth(clock: () => now);
+    addTearDown(() => UploadHealth.instance = previous);
+    final wal = _phoneWal('audio_server_1790730000.bin');
+    final sync = _Sync([wal]);
+    addTearDown(sync.dispose);
+    for (var i = 0; i < 3; i++) {
+      health.recordFailure(UploadFailureKind.server);
+      now = now.add(const Duration(minutes: 5));
+    }
+    await pumpCard(tester, const SyncPage(), sync);
+    expectReadable(tester, l.deviceUploadsWaitingOnServer);
+    expectReadable(tester, l.syncWaitingAutoRetry);
+    sync.wals.add(_phoneWal('other.bin')
+      ..timerStart -= 3600
+      ..storage = WalStorage.sdcard);
+    sync.notifyListeners();
+    await tester.pump();
+    expect(find.text(l.syncWaitingAutoRetry), findsNothing);
+    expect(find.text(l.syncCardPausedOnPhone), findsNothing);
+    health.recordAccepted();
+    sync.notifyListeners();
+    await tester.pump();
+    expect(find.text(l.deviceUploadsWaitingOnServer), findsNothing);
+  });
 
   for (final entry in pages.entries) {
     testWidgets('${entry.key}: a paced 503 reads as a pause with the phone copy named, and Sync returns after it',

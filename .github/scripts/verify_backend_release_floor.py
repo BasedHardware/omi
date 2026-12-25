@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -89,7 +90,11 @@ def main():
                 'CONVERSATION_BATCH_PURGE_COALESCING_ENABLED=false.'
             )
     except (OSError, subprocess.CalledProcessError, ValueError) as exc:
-        print(f'ERROR: Backend release floor rejected the target. {exc}', file=sys.stderr)
+        message = f'ERROR: Backend release floor rejected the target. {exc}'
+        print(message, file=sys.stderr)
+        if path := os.getenv('GITHUB_STEP_SUMMARY'):
+            with open(path, 'a', encoding='utf-8') as summary:
+                print(f'\n    {message}', file=summary)
         return 1
     return 0
 

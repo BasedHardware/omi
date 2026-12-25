@@ -32,7 +32,39 @@ type ConversationWriter interface {
 
 // ObjectStore stages and deletes audio for intake.
 type ObjectStore interface {
+	// Stage creates the chunk's copy, or returns the one already there.
 	Stage(context.Context, queue.Admitting, IdempotencyKey, []byte) (ObjectRef, error)
+	// Restage replaces the copy that an ended attempt left. It returns a copy that is not that one.
+	Restage(ctx context.Context, a queue.Admitting, key IdempotencyKey, ended ObjectRef, audio []byte) (ObjectRef, error)
 	Open(context.Context, queue.Admitting, IdempotencyKey, ObjectRef) ([]byte, error)
 	Delete(context.Context, queue.Admitting, IdempotencyKey, ObjectRef) error
+}
+
+// SummaryDisposition describes custody of a published session's summary.
+// The zero value leaves the obligation pending.
+type SummaryDisposition uint8
+
+// Summary outcomes returned by the outbox.
+const (
+	SummaryDeferred SummaryDisposition = iota
+	SummaryUnconfigured
+	SummaryAccepted
+	SummaryAlreadyAccepted
+	SummaryParked
+)
+
+// Terminal permits handback only on confirmed acceptance or an explicit outbox stop.
+func (d SummaryDisposition) Terminal() bool {
+	switch d {
+	case SummaryAccepted, SummaryAlreadyAccepted, SummaryParked:
+		return true
+	case SummaryDeferred, SummaryUnconfigured:
+		return false
+	}
+	return false
+}
+
+// SummaryOutbox must confirm dispatch on active retries. A staged row alone is insufficient.
+type SummaryOutbox interface {
+	EnqueueSession(context.Context, queue.Admitting, Session, time.Time) (SummaryDisposition, error)
 }

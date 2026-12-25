@@ -77,8 +77,16 @@ def test_trial_profile_keeps_the_live_pending_age_histogram():
     assert _kept('omi_batch_pipeline_full_completions_total', _relabels(TRIAL_PROFILE))
 
 
-def test_batch_vendor_audio_by_bucket_is_declared_and_kept_on_sync():
-    name = 'omi_batch_pipeline_vendor_attempt_audio_seconds_by_bucket_total'
+@pytest.mark.parametrize(
+    'name',
+    [
+        'omi_batch_pipeline_vendor_attempt_audio_seconds_by_bucket_total',
+        'omi_batch_pipeline_vendor_vad_audio_seconds_total',
+        'omi_batch_pipeline_vendor_vad_speech_seconds_total',
+        'omi_batch_pipeline_vendor_vad_candidate_retained_seconds_total',
+    ],
+)
+def test_batch_vendor_audio_by_bucket_is_declared_and_kept_on_sync(name):
     inventory = json.loads((BACKEND / 'charts/monitoring/metric-inventory.prod.json').read_text())
     assert name in inventory['declared_metrics']
     assert _kept(name, _relabels(TRIAL_PROFILE))
@@ -95,14 +103,24 @@ def test_trial_profile_stays_within_the_sync_sample_budget():
     trial = _trial_config()
     sync = yaml.safe_load(SYNC_PROFILE.read_text(encoding='utf-8'))
     assert trial['spec']['limits'] == sync['spec']['limits']
-    # The only additions are label values and one unlabelled gauge: the keep rule,
-    # whose matches create samples, gains exactly that gauge name and the trial histogram.
+    # Only backend-sync consumes C1 telemetry. Its two counters, two wake histograms
+    # and four finish histograms add 2 + 2*23 + 4*24 = 144 samples under the same cap.
+    # The shared Sync profile also keeps long Finish telemetry as a fallback.
     trial_regex = trial['spec']['endpoints'][0]['metricRelabeling'][0]['regex']
     sync_regex = sync['spec']['endpoints'][0]['metricRelabeling'][0]['regex']
     assert (
         trial_regex
         == '(process_resident_memory_bytes|'
-        + sync_regex.replace('(pending_age_seconds|', '(pending_age_seconds|live_pending_age_seconds|', 1)
+        + sync_regex.replace('|pending_age_seconds|', '|pending_age_seconds|live_pending_age_seconds|', 1)
+        .replace(
+            '|late_follow_up_presence)_total|',
+            '|late_follow_up_presence|c1_conversations)_total|c1_(wake|finish)_seconds_(bucket|sum|count)|',
+            1,
+        )
+        .replace('|batch_pipeline_.*|', '|batch_pipeline_.*|batch_realtime_webhook_dispatch_total|', 1)
+        .replace(
+            'conversations_v3_fast_finish_(scrape_ready|provider_audio_seconds_total|provider_requests_total)|', '', 1
+        )
         + ')'
     )
 
@@ -292,44 +310,6 @@ async def test_refresh_loop_offloads_walk_and_scrape_stays_available(monkeypatch
     with pytest.raises(asyncio.CancelledError):
         await task
     assert _family(collector, 'omi_sync_staging_local_bytes').samples[0].value == 18
-
-
-def _scraped_gauges(monkeypatch, tmp_path, worker_values):
-    from prometheus_client.metrics_core import GaugeMetricFamily
-
-    from utils.sync import worker_metrics
-
-    families = [
-        [
-            GaugeMetricFamily('process_resident_memory_bytes', 'synthetic', value=rss),
-            GaugeMetricFamily('omi_sync_staging_local_bytes', 'synthetic', value=bytes_),
-        ]
-        for rss, bytes_ in worker_values
-    ]
-    paths = []
-    for index in range(len(families)):
-        path = tmp_path / f'worker_{index}.sock'
-        path.touch()
-        paths.append(path)
-    by_stem = {path.stem: family for path, family in zip(paths, families)}
-    monkeypatch.setattr(worker_metrics, '_scrape', lambda address: by_stem[address.stem])
-    merged = {}
-    for family in worker_metrics.WorkerGroupCollector(str(tmp_path)).collect():
-        for sample in family.samples:
-            merged[sample.name] = sample.value
-    return merged
-
-
-def test_one_worker_output_reports_the_single_process_and_tree(monkeypatch, tmp_path):
-    merged = _scraped_gauges(monkeypatch, tmp_path, [(100.0, 500.0)])
-    assert merged['process_resident_memory_bytes'] == 100
-    assert merged['omi_sync_staging_local_bytes'] == 500
-
-
-def test_two_workers_sum_rss_but_count_the_shared_tree_once(monkeypatch, tmp_path):
-    merged = _scraped_gauges(monkeypatch, tmp_path, [(100.0, 500.0), (200.0, 500.0)])
-    assert merged['process_resident_memory_bytes'] == 300
-    assert merged['omi_sync_staging_local_bytes'] == 500
 
 
 def test_sampler_registers_once_per_process(monkeypatch, tree):
@@ -535,11 +515,9 @@ def test_guard_parser_accepts_the_structured_and_legacy_records():
     assert "(?:class=designed )?reason=" in source
 
 
-def test_main_starts_the_sampler_only_in_the_maintenance_leader_path():
+def test_main_starts_the_sampler_from_the_maintenance_path():
     source = (BACKEND / 'main.py').read_text(encoding='utf-8')
     maintenance = source[source.index('def _start_maintenance()') :]
     assert 'staging_telemetry_enabled()' in maintenance[:400]
     assert 'start_staging_sampler()' in maintenance[:400]
-    # Both worker shapes reach _start_maintenance: the leader-duty thread and the single process.
-    assert 'start_background_task(run_instance_maintenance(directory, start_leader_duties)' in source
-    assert '        _start_maintenance()' in source
+    assert '\n    _start_maintenance()\n' in source

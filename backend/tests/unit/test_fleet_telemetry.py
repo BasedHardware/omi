@@ -280,7 +280,7 @@ def test_unauthenticated_and_size_boundaries(client):
 
 
 def test_fleet_auth_preserves_security_without_registration_or_recovery(monkeypatch):
-    monkeypatch.setattr(endpoints, 'verify_token', lambda token: 'synthetic-local-user')
+    monkeypatch.setattr(endpoints, 'verify_token', lambda token, **_: 'synthetic-local-user')
     hooks = {}
     for name in (
         'enforce_account_deletion_http_access',

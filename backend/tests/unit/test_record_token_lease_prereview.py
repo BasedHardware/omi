@@ -406,3 +406,61 @@ def test_custody_heartbeat_cannot_renew_a_previously_mislabelled_pusher(world):
     assert tokens['custody:live']['last_signal_at'] == NOW
     assert tokens['custody:live']['lease_expires_at'] == NOW + lease.custody_token_lease_seconds()
     assert world.rows[PATH]['record_upload_revision'] == 7
+
+
+@pytest.mark.parametrize('marker', [None, False, NOW])
+@pytest.mark.parametrize('lost', [False, True])
+def test_retained_late_acceptance_keeps_receipt_without_recovery(world, marker, lost):
+    row = world.rows[PATH]
+    row.update(status='in_progress', record_audio_closed=True)
+    session = 'custody:late'
+    assert custody.begin('synthetic', 'record', session)
+    # Marker landed after upload began. The finalizer must use its own transaction's row.
+    world.rows[PATH]['retained_without_transcription_at'] = marker
+    if lost:
+        world.rows[PATH]['record_upload_sessions'].pop(session)
+        assert custody.recover_committed('synthetic', 'record', session)
+    else:
+        assert custody.finish('synthetic', 'record', session, accepted=True)
+    assert custody.finish('synthetic', 'record', session, accepted=True)
+    row = world.rows[PATH]
+    assert row['record_upload_revision'] == 8 and session not in row['record_upload_sessions']
+    assert row['status'] == 'in_progress' and row['retained_without_transcription_at'] == marker
+    assert row['record_audio_closed'] and 'record_audio_partial' not in row
+    assert not any(path[0].endswith('_jobs') for path in world.rows)
+
+
+def test_retained_waiting_promotion_and_wal_wake_recheck_live_row(world):
+    _, original = record_identity('synthetic', 'record')
+    previous = ('batch_pipeline_dev_jobs', original)
+    world.rows[previous] = {'state': 'leased', 'record_input_upload_revision': 7}
+    assert custody.begin('synthetic', 'record', 'custody:late')
+    custody.finish('synthetic', 'record', 'custody:late', accepted=True)
+    segment = recovery_segment('synthetic', 'record')
+    key = ('batch_pipeline_dev_jobs', segment)
+    assert world.rows[key]['state'] == gate.WAITING_STATE
+    world.rows[previous]['state'] = 'committed'
+    world.rows[PATH]['retained_without_transcription_at'] = None
+    assert not gate.promote(world, 'batch_pipeline_dev', segment, NOW)
+    assert world.rows[key]['state'] == gate.WAITING_STATE
+    assert world.rows[key]['available_at'] > NOW
+    world.rows[key]['state'] = 'partial_retired'
+    before = deepcopy(world.rows)
+    append.wake_partial(SimpleNamespace(client=world, namespace='batch_pipeline_dev'), 'synthetic', 'record', NOW)
+    assert world.rows == before
+
+
+def test_retained_frame_registration_and_renewal_preserve_closed_audio(world):
+    world.rows[PATH].update(record_audio_closed=True, retained_without_transcription_at=False)
+    assert record_audio.set_record_upload_pending('synthetic', 'record', 'new', True, producer=POD)
+    assert world.rows[PATH]['record_audio_closed']
+    assert record_audio.renew_record_token_lease(
+        'synthetic', 'record', session='s', source='frames', firestore_client=world
+    )
+    assert world.rows[PATH]['record_audio_closed']
+    assert record_audio.mark_record_upload_failed('synthetic', 'record', firestore_client=world)
+    assert world.rows[PATH]['record_audio_closed'] and world.rows[PATH]['record_upload_failed']
+    before = deepcopy(world.rows)
+    record_audio.seal_record_audio('synthetic', 'record', firestore_client=world)
+    assert world.rows == before
+    assert not any(path[0].endswith('_jobs') for path in world.rows)

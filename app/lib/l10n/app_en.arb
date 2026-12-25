@@ -27,6 +27,10 @@
     "@deleteConversationTitle": {
         "description": "Title for delete confirmation dialog"
     },
+    "conversationDeleteCloudWarning": "Cloud copies are deleted from your account and all synced devices. Deletion is permanent once Undo expires.",
+    "@conversationDeleteCloudWarning": {
+        "description": "Warn before deleting a conversation from the cloud, after the list of related items. Undo is temporary."
+    },
     "deleteConversationMessage": "This also deletes its memories, tasks, and audio files.",
     "@deleteConversationMessage": {
         "description": "Message for delete confirmation dialog"
@@ -376,9 +380,9 @@
     "@mergeConversations": {
         "description": "Merge dialog title"
     },
-    "mergeConversationsMessage": "This will combine {count} conversations into one. All content will be merged and regenerated.",
+    "mergeConversationsMessage": "This will combine {count} conversations into one. The original conversations will be deleted and can't be restored.",
     "@mergeConversationsMessage": {
-        "description": "Merge confirmation message",
+        "description": "Merge confirmation message; warns that the original conversations are permanently deleted",
         "placeholders": {
             "count": {
                 "type": "int"
@@ -621,9 +625,9 @@
     "@integrations": {
         "description": "Integrations menu item"
     },
-    "feedbackBug": "Feedback / Bug",
-    "@feedbackBug": {
-        "description": "Feedback menu item"
+    "suggestFeature": "Suggest a feature",
+    "@suggestFeature": {
+        "description": "Settings row that opens the public feature-ideas board"
     },
     "helpCenter": "Help Center",
     "@helpCenter": {
@@ -1156,34 +1160,12 @@
             }
         }
     },
-    "wordsUsedThisMonth": "{used} of {limit} words used this month",
-    "@wordsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
-    "insightsUsedThisMonth": "{used} of {limit} insights gained this month",
-    "@insightsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
     "visibility": "Visibility",
     "visibilitySubtitle": "Control which conversations appear in your list",
     "showShortConversations": "Show Short Conversations",
     "showShortConversationsDesc": "Display conversations shorter than the threshold",
-    "showDiscardedConversations": "Show Discarded Conversations",
-    "showDiscardedConversationsDesc": "Include conversations marked as discarded",
+    "showDiscardedConversations": "Show Filtered Conversations",
+    "showDiscardedConversationsDesc": "Include filtered and background-noise conversations on Home",
     "shortConversationThreshold": "Short Conversation Threshold",
     "shortConversationThresholdSubtitle": "Conversations shorter than this will be hidden unless enabled above",
     "durationThreshold": "Duration Threshold",
@@ -5435,10 +5417,6 @@
     "@noSpecificDataAccessConfigured": {
         "description": "Message shown when app has no specific data access"
     },
-    "basicPlanDescription": "300 premium mins + unlimited on-device",
-    "@basicPlanDescription": {
-        "description": "Description of basic plan features in usage page"
-    },
     "minutes": "minutes",
     "@minutes": {
         "description": "Unit label for minutes"
@@ -7182,10 +7160,6 @@
     "@cloudProvider": {
         "description": "Tab label for cloud provider option"
     },
-    "premiumMinutesInfo": "300 premium minutes a month. Choose On Device for unlimited free transcription.",
-    "@premiumMinutesInfo": {
-        "description": "Info about premium minutes"
-    },
     "viewUsage": "View Usage",
     "@viewUsage": {
         "description": "Link to view usage"
@@ -7292,10 +7266,6 @@
     "batteryDrainSignificantly": "Battery drain will increase significantly.",
     "@batteryDrainSignificantly": {
         "description": "Warning about battery drain"
-    },
-    "premiumMinutesMonth": "300 premium minutes a month. Choose On Device for unlimited free transcription. ",
-    "@premiumMinutesMonth": {
-        "description": "Description of premium minutes quota"
     },
     "audioProcessedLocally": "Audio is processed locally. Works offline, more private, but uses more battery.",
     "@audioProcessedLocally": {
@@ -9477,6 +9447,10 @@
             }
         }
     },
+    "mcpSignInNeeded": "This connection needs a new sign-in.",
+    "@mcpSignInNeeded": {
+        "description": "On an MCP app's page, above a Reconnect button, when its stored sign-in stopped working"
+    },
     "mcpConnectionFailed": "Failed to connect to MCP server",
     "authorizingMcpServer": "Authorizing…",
     "whereDidYouHearAboutOmi": "How did you find us?",
@@ -10868,7 +10842,7 @@
         "description": "One line on Offline Sync and On the Way when recordings stay on the phone because the Auto-Sync switch in device settings is off. Sync is the existing Sync button."
     },
     "syncStatusRetrying": "Couldn’t process — retrying",
-    "syncStatusFailed": "Failed — tap Retry",
+    "syncStatusFailed": "Upload failed",
     "syncStatusFileUnavailable": "File unavailable",
     "noRecordingsYet": "No recordings yet",
     "syncInProgress": "Sync in progress",
@@ -10887,7 +10861,7 @@
     },
     "syncCardProcessing": "Processing on Omi…",
     "syncCardWaitingInternet": "Waiting for internet",
-    "syncCardNeedsAttention": "{count} recording{count, plural, =1{} other{s}} need attention",
+    "syncCardNeedsAttention": "{count, plural, =1{1 recording needs attention} other{{count} recordings need attention}}",
     "@syncCardNeedsAttention": {
         "description": "Status card: items that need user attention",
         "placeholders": {
@@ -11141,6 +11115,34 @@
     "deviceOnboardingStatusTurningOff": "Turning off…",
     "@deviceOnboardingStatusTurningOff": {
         "description": "Tutorial step 3 status chip while the device is powering off"
+    },
+    "deviceRecordingAfterSetup": "After setup, double tap Omi to start recording.",
+    "@deviceRecordingAfterSetup": {
+        "description": "Manual recording summary. The physical button works after leaving the tutorial."
+    },
+    "deviceRecordingAutomatic": "Always on",
+    "@deviceRecordingAutomatic": {
+        "description": "Omi pendant tutorial, recording choice. Double tap means two presses of the physical button."
+    },
+    "deviceRecordingAutomaticHint": "Omi records automatically.",
+    "@deviceRecordingAutomaticHint": {
+        "description": "Omi pendant tutorial, recording choice. Double tap means two presses of the physical button."
+    },
+    "deviceRecordingChoiceFailed": "Couldn’t confirm the recording state. Check your connection and try again.",
+    "@deviceRecordingChoiceFailed": {
+        "description": "Omi pendant tutorial, recording choice. Double tap means two presses of the physical button."
+    },
+    "deviceRecordingChoiceTitle": "When should Omi record?",
+    "@deviceRecordingChoiceTitle": {
+        "description": "Omi pendant tutorial, recording choice. Double tap means two presses of the physical button."
+    },
+    "deviceRecordingOnDemand": "On demand",
+    "@deviceRecordingOnDemand": {
+        "description": "Omi pendant tutorial, recording choice. Double tap means two presses of the physical button."
+    },
+    "deviceRecordingOnDemandHint": "With your phone connected, double tap Omi to start or pause.",
+    "@deviceRecordingOnDemandHint": {
+        "description": "Omi pendant tutorial, recording choice. Double tap means two presses of the physical button."
     },
     "deviceOnboardingDoubleTapTitle": "Customize double tap",
     "@deviceOnboardingDoubleTapTitle": {
@@ -12106,6 +12108,15 @@
     "tasksCountLabel": "{count, plural, =1{1 task} other{{count} tasks}}",
     "@tasksCountLabel": {
         "description": "Screen-reader label for the task count beside a section header",
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
+    },
+    "homeUnresolvedTasks": "{count, plural, =1{You have 1 unresolved task} other{You have {count} unresolved tasks}}",
+    "@homeUnresolvedTasks": {
+        "description": "Home prompt showing the total count of open tasks",
         "placeholders": {
             "count": {
                 "type": "int"
@@ -15187,9 +15198,9 @@
     "@dreamReportEmptyTitle": {
         "description": "Empty state title when the agent has not run yet."
     },
-    "dreamReportEmptyBody": "Dream looks at what changed in your account about once an hour.",
+    "dreamReportEmptyBody": "Dream runs a pass in the background once new activity builds up, or whenever you tap Run Now.",
     "@dreamReportEmptyBody": {
-        "description": "Empty state body."
+        "description": "Body of the Dream Report empty state, under the title 'No passes yet'. 'Run Now' is the label of the button above it."
     },
     "dreamReportScheduled": "Scheduled",
     "@dreamReportScheduled": {
@@ -16413,17 +16424,49 @@
     "@onboardingConnectTapToConnect": {
         "description": "Connect Omi onboarding step, under the title once an Omi is found nearby"
     },
+    "waitingRoomTitle": "You'll need an Omi",
+    "@waitingRoomTitle": {
+        "description": "Onboarding waiting room, for a reader without an Omi: title. An Omi is the pendant."
+    },
+    "waitingRoomBody": "It's a small pendant you wear. It turns your conversations into summaries and tasks.",
+    "@waitingRoomBody": {
+        "description": "Onboarding waiting room: one line on what an Omi is, for a reader who has none"
+    },
+    "waitingRoomOrderedTitle": "Your Omi is on its way",
+    "@waitingRoomOrderedTitle": {
+        "description": "Onboarding waiting room after the reader ordered an Omi: title"
+    },
+    "waitingRoomOrderedBody": "When it arrives, come back here and connect it. It takes about a minute.",
+    "@waitingRoomOrderedBody": {
+        "description": "Onboarding waiting room after the reader ordered an Omi: what happens next"
+    },
+    "waitingRoomArrived": "My Omi Arrived",
+    "@waitingRoomArrived": {
+        "description": "Onboarding waiting room after an order: button that goes on to connecting the Omi"
+    },
+    "waitingRoomStepOrdered": "Ordered",
+    "@waitingRoomStepOrdered": {
+        "description": "Onboarding waiting room: first of the three order steps, already done"
+    },
+    "waitingRoomTrackOrder": "Track Order",
+    "@waitingRoomTrackOrder": {
+        "description": "Onboarding waiting room: second order step; opens the reader's orders on the website"
+    },
+    "waitingRoomTrackOrderDetail": "Sign in with the email you used to order",
+    "@waitingRoomTrackOrderDetail": {
+        "description": "Onboarding waiting room: line under Track Order; the page asks for the order's email"
+    },
     "onboardingNoOmiYet": "Don't have your Omi yet?",
     "@onboardingNoOmiYet": {
         "description": "Onboarding connect step: small prompt for people without their Omi device"
     },
-    "onboardingOmiNotOrdered": "Not ordered yet",
+    "onboardingOmiNotOrdered": "Not Ordered Yet",
     "@onboardingOmiNotOrdered": {
-        "description": "Onboarding connect step: choice for people who have not ordered an Omi device"
+        "description": "Onboarding waiting room after an order was marked: takes the mark back"
     },
-    "onboardingOmiOrdered": "I've ordered mine",
+    "onboardingOmiOrdered": "I've Ordered Mine",
     "@onboardingOmiOrdered": {
-        "description": "Onboarding connect step: choice for people whose Omi device is on its way"
+        "description": "Onboarding waiting room: button for a reader whose Omi is on its way"
     },
     "onboardingPermissionTapToFix": "Tap to fix",
     "@onboardingPermissionTapToFix": {
@@ -17219,24 +17262,6 @@
             }
         }
     },
-    "heldAudioSavedBody": "You've reached this month's limit. Your recordings are saved and will be transcribed after your limit resets on {date}.",
-    "@heldAudioSavedBody": {
-        "description": "Body of the home card when recordings are saved and waiting for cloud transcription. date is a formatted date.",
-        "placeholders": {
-            "date": {
-                "type": "String"
-            }
-        }
-    },
-    "heldAudioPhoneChosenBody": "New recordings will transcribe on this phone. Waiting recordings will be transcribed after your limit resets on {date}.",
-    "@heldAudioPhoneChosenBody": {
-        "description": "Body after the user chooses on-phone transcription. date is when recordings already waiting will be transcribed.",
-        "placeholders": {
-            "date": {
-                "type": "String"
-            }
-        }
-    },
     "heldAudioRecordingTitle": "Recording, {time}",
     "@heldAudioRecordingTitle": {
         "description": "Title of one held recording in the conversations list. time is a formatted clock time.",
@@ -17272,29 +17297,11 @@
             }
         }
     },
-    "heldAudioTranscribesOn": "Transcribes after your limit resets on {date}",
-    "@heldAudioTranscribesOn": {
-        "description": "Second line of the live transcript placeholder. date is a formatted date.",
-        "placeholders": {
-            "date": {
-                "type": "String"
-            }
-        }
-    },
     "heldAudioWaiting": "{duration} waiting",
     "@heldAudioWaiting": {
         "description": "Settings usage row title. duration is a compact length of audio waiting to be transcribed.",
         "placeholders": {
             "duration": {
-                "type": "String"
-            }
-        }
-    },
-    "heldAudioWaitingOn": "Transcribed after your limit resets on {date}",
-    "@heldAudioWaitingOn": {
-        "description": "Settings usage row subtitle. date is when waiting audio is transcribed automatically.",
-        "placeholders": {
-            "date": {
                 "type": "String"
             }
         }
@@ -17704,7 +17711,7 @@
     "@syncRejectionTooLarge": {
         "description": "The audio file is too large to upload"
     },
-    "syncCardUploadsPaused": "Uploads paused for a moment — they'll resume automatically",
+    "syncCardUploadsPaused": "Uploads paused for a moment. They will resume automatically.",
     "@syncCardUploadsPaused": {
         "description": "Upload cooldown copy for a per-account dispatch hold, not server capacity"
     },
@@ -18685,6 +18692,46 @@
             }
         }
     },
+    "paymentDeclinedAutoMonthlyMessage": "Your yearly payment of {yearly} did not go through. On or after {date} we will move you to the monthly plan at {monthly} a month. Update your card to stay yearly, or cancel in {settings}.",
+    "@paymentDeclinedAutoMonthlyMessage": {
+        "description": "Home row line under 'Your card was declined' when the server will move a declined yearly plan to monthly by itself. yearly = the yearly amount that failed, e.g. US$269.91; date = a short date such as Dec 12; monthly = the monthly price, e.g. US$29.99; settings = the path 'Settings > Plan & Usage'",
+        "placeholders": {
+            "yearly": {
+                "type": "String"
+            },
+            "date": {
+                "type": "String"
+            },
+            "monthly": {
+                "type": "String"
+            },
+            "settings": {
+                "type": "String"
+            }
+        }
+    },
+    "monthlyMoveTitle": "You are now on the monthly plan",
+    "@monthlyMoveTitle": {
+        "description": "Home row title after the server moved a declined yearly plan to the monthly price by itself"
+    },
+    "monthlyMoveMessage": "On {date}, {price} was charged and it renews monthly. Cancel in {settings}. For a refund, write to {email}.",
+    "@monthlyMoveMessage": {
+        "description": "Home row line under 'You are now on the monthly plan'. date = a short date such as Dec 12; price = the monthly amount charged, e.g. US$29.99; settings = the path 'Settings > Plan & Usage'; email = a support address",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            },
+            "price": {
+                "type": "String"
+            },
+            "settings": {
+                "type": "String"
+            },
+            "email": {
+                "type": "String"
+            }
+        }
+    },
     "trialChargeDeclinedMessage": "Your Omi plan did not start. Update your card to turn it on.",
     "@trialChargeDeclinedMessage": {
         "description": "Home row line under 'Your card was declined' when the first charge after the free trial failed, so the paid plan never began. No price."
@@ -18795,18 +18842,9 @@
             }
         }
     },
-    "freeCapTitle": "You've used this month's {minutes} minutes",
-    "@freeCapTitle": {
-        "description": "Title of the sheet shown when a free plan has used all of its monthly cloud transcription minutes",
-        "placeholders": {
-            "minutes": {
-                "type": "int"
-            }
-        }
-    },
-    "freeCapBody": "Omi is still recording. Choose how to keep transcribing.",
+    "freeCapBody": "Your free cloud transcription has paused.",
     "@freeCapBody": {
-        "description": "Body of the free-plan cap sheet"
+        "description": "Explain that free cloud transcription has paused. Do not imply recording is active."
     },
     "omiProPlanName": "Omi Pro",
     "@omiProPlanName": {
@@ -18823,6 +18861,14 @@
     "freeCapProWaiting": "Transcribes your waiting recordings",
     "@freeCapProWaiting": {
         "description": "Omi Pro benefit: recordings held at the cap get transcribed"
+    },
+    "planChoiceRowTitle": "Choose how to keep transcribing",
+    "@planChoiceRowTitle": {
+        "description": "Home row and sheet title asking how to continue transcribing after the free cloud allowance runs out. No full stop."
+    },
+    "planChoiceRowSubtitle": "Omi Pro or on this phone",
+    "@planChoiceRowSubtitle": {
+        "description": "Home row subtitle naming the two choices: Omi Pro or transcription on this phone. No full stop."
     },
     "freeCapPhoneSubtitle": "Free. Stays on until you switch back.",
     "@freeCapPhoneSubtitle": {
@@ -18940,6 +18986,10 @@
     "deviceUploadsWaitingOnServer": "Uploads waiting on the server",
     "@deviceUploadsWaitingOnServer": {
         "description": "Device Settings row (tappable, opens upload details): some recordings were uploaded but the server has not accepted or processed them yet. Calm status, not an error."
+    },
+    "syncSectionUploaded": "Uploaded",
+    "@syncSectionUploaded": {
+        "description": "Offline Sync classic list heading over uploaded recordings when some are still being transcribed and some are waiting on the server. Neutral: does not claim either."
     },
     "deviceUploadsWaitingOnServerSubtitle": "Your audio is safe on your device or phone",
     "@deviceUploadsWaitingOnServerSubtitle": {
@@ -19172,6 +19222,22 @@
     "@playPurchasePending": {
         "description": "Google Play Billing (Android): playPurchasePending"
     },
+    "playRestoreOtherSignIn": "Your Omi Pro is on another sign-in. Sign in with the account you used to buy it, or contact support.",
+    "@playRestoreOtherSignIn": {
+        "description": "Android Google Play restore result on the Plans sheet"
+    },
+    "playRestoreUnavailable": "We couldn’t verify your purchase. Try again or contact support.",
+    "@playRestoreUnavailable": {
+        "description": "Android Google Play restore result on the Plans sheet"
+    },
+    "playRestoreSwitch": "Switch Account",
+    "@playRestoreSwitch": {
+        "description": "Android Google Play restore result on the Plans sheet"
+    },
+    "playRestoreSupport": "Contact Support",
+    "@playRestoreSupport": {
+        "description": "Android Google Play restore result on the Plans sheet"
+    },
     "playPurchaseOtherAccount": "This Google Play purchase belongs to another Omi account.",
     "@playPurchaseOtherAccount": {
         "description": "Google Play Billing (Android): playPurchaseOtherAccount"
@@ -19285,30 +19351,6 @@
     "batteryRestartToRefresh": "Restart Omi to refresh",
     "@batteryRestartToRefresh": {
         "description": "Short caption under the Battery value (shown as a dash) in Omi device settings when the pendant's near-empty battery reading looks stuck after charging. Tells the user that restarting the Omi pendant refreshes the reading. Omi is the product name; keep it untranslated."
-    },
-    "onTheWayAllowanceHeldTitle": "Will process on {date} when your minutes renew",
-    "@onTheWayAllowanceHeldTitle": {
-        "description": "On the Way row title: uploaded recordings are waiting for the monthly transcription minutes to renew on the given short date (for example 'Dec 1'). Says when, never what the user cannot do.",
-        "placeholders": {
-            "date": {
-                "type": "String",
-                "example": "Dec 1"
-            }
-        }
-    },
-    "onTheWayAllowanceHeldUpgrade": "Or process them right away with a plan upgrade",
-    "@onTheWayAllowanceHeldUpgrade": {
-        "description": "Subtitle under the waiting-for-minutes row on On the Way; tapping the row opens the plans page."
-    },
-    "onTheWayDayProcessesOn": "Processes {date}",
-    "@onTheWayDayProcessesOn": {
-        "description": "Short status at the right of one day's row on On the Way: that day's uploaded recordings will process on the given short date when monthly minutes renew.",
-        "placeholders": {
-            "date": {
-                "type": "String",
-                "example": "Dec 1"
-            }
-        }
     },
     "transcriptHoldLineHint": "Press and hold a line to name who's speaking.",
     "@transcriptHoldLineHint": {
@@ -19492,7 +19534,7 @@
     "@permissionPrimingLocationBody": {
         "description": "Body of the first-run location permission screen: why Omi uses location."
     },
-    "permissionPrimingLocationCta": "Allow location",
+    "permissionPrimingLocationCta": "Allow Location",
     "@permissionPrimingLocationCta": {
         "description": "Button on the first-run location screen that opens the system permission prompt."
     },
@@ -19616,9 +19658,9 @@
     "@voiceProfileNotesOnTheWay": {
         "description": "Toast after the reader finishes the Teach Omi your voice page (opened from Home or Settings): what they said is being turned into a conversation that will appear on the Home screen."
     },
-    "voiceProfileRecordingInProgress": "Omi is recording a conversation right now. Finish it first, then come back to teach Omi your voice.",
+    "voiceProfileRecordingInProgress": "Omi is recording a conversation right now. Open it at the top of Home and tap End Conversation, then come back to teach Omi your voice.",
     "@voiceProfileRecordingInProgress": {
-        "description": "Notice on the Teach Omi your voice page (opened from Home or Settings) when the user already has a recording running, for example a meeting. The page does not start so that recording is not interrupted."
+        "description": "Notice on the Teach Omi your voice page (opened from Home or Settings) when the user already has a recording running, for example a meeting, and the page cannot end it for them. The page does not start so that recording is not interrupted. It tells the user where to end it: the conversation in progress is the first row on Home, and its page has the End Conversation button (same words as endConversation). Home is the name of the Home tab (same words as home)."
     },
     "playbackSkipBack": "Back {seconds} seconds",
     "@playbackSkipBack": {
@@ -19777,9 +19819,9 @@
     "@homeLockedSubtitle": {
         "description": "Second line of the Home row for conversations over the plan's limit; the row has an Unlock button that opens the plans."
     },
-    "homeLockedSubtitleNoPlans": "Kept safe · upgrade to process",
+    "homeLockedSubtitleNoPlans": "Kept safe · processing paused",
     "@homeLockedSubtitleNoPlans": {
-        "description": "Subtitle on the Home row for recordings held over the plan limit, in builds that sell no plan in the app. The recordings are kept (never deleted) and are processed only after the owner upgrades their plan; they are not released when the monthly allowance resets. Keep it short: it shares a 2-line row with the title. The middle dot separates two short phrases, as in 'Kept safe · unlock to read'."
+        "description": "Read-only Home row in builds without billing. Recordings are kept safe and processing is paused. Separate the phrases with a middle dot. Do not suggest upgrading."
     },
     "homeTakingLonger": "Taking longer than usual",
     "@homeTakingLonger": {
@@ -20276,6 +20318,14 @@
     "@voiceProfileEndAndTeach": {
         "description": "Teach Omi your voice page: primary button that ends and saves the conversation being recorded, then starts teaching Omi the user's voice"
     },
+    "voiceProfileOmiPaused": "Your Omi is paused. Resume recording to teach Omi your voice.",
+    "@voiceProfileOmiPaused": {
+        "description": "Notice on the Teach Omi your voice page when the reader's Omi pendant is connected and paused with no open conversation. Tapping Resume Recording unpauses it so voice setup can start."
+    },
+    "voiceProfileCouldNotResume": "Couldn't resume recording. Try again.",
+    "@voiceProfileCouldNotResume": {
+        "description": "Teach Omi your voice page: error toast when resuming a paused Omi failed."
+    },
     "voiceProfileCouldNotEnd": "Couldn't end the conversation. Try again.",
     "@voiceProfileCouldNotEnd": {
         "description": "Teach Omi your voice page: error toast when ending the running conversation failed"
@@ -20322,9 +20372,9 @@
             }
         }
     },
-    "phoneKeptAudioSubtitle": "Over this month's cloud minutes. Your phone transcribes it for free while it charges.",
+    "phoneKeptAudioSubtitle": "Omi kept this on your phone. Your phone transcribes it for free while it charges.",
     "@phoneKeptAudioSubtitle": {
-        "description": "Body of the 'on your phone' card: why the audio stayed on the phone and that the phone transcribes it automatically while charging, at no cost."
+        "description": "Body of the 'on your phone' card: the audio stayed on the phone (cloud would not take it) and the phone transcribes it automatically while charging, at no cost. True for every plan."
     },
     "phoneKeptAudioTranscribing": "Transcribing on this phone…",
     "@phoneKeptAudioTranscribing": {
@@ -20338,11 +20388,11 @@
     "@phoneKeptAudioWaitingForWifi": {
         "description": "Body of the 'on your phone' card when the speech model can only download on Wi-Fi and the phone is not on Wi-Fi."
     },
-    "phoneKeptAudioUnsupported": "This phone can't transcribe it. Use this month's minutes or upgrade.",
+    "phoneKeptAudioUnsupported": "This phone can't transcribe on-device. Upgrade to Omi Pro for cloud transcription.",
     "@phoneKeptAudioUnsupported": {
-        "description": "Body of the 'on your phone' card when this phone cannot run on-device transcription."
+        "description": "Said wherever audio waits on a phone that cannot run on-device transcription and the free plan has no cloud transcription: the 'on your phone' card, the paused-uploads card, Offline Sync, and Home's cloud-window card. 'Omi Pro' is a product name."
     },
-    "processOnPhoneNow": "Process on Phone Now",
+    "processOnPhoneNow": "Transcribe on This Phone",
     "@processOnPhoneNow": {
         "description": "Button on the 'on your phone' card: transcribe the waiting recordings on this phone right away instead of waiting for the charger."
     },
@@ -20415,33 +20465,6 @@
     "heldProcessNothingWaiting": "Nothing is waiting to process",
     "@heldProcessNothingWaiting": {
         "description": "Toast after Process when the server has no waiting audio (already processed or deleted)."
-    },
-    "cloudHeldAudioStatus": "Processes free after your minutes renew on {date}",
-    "@cloudHeldAudioStatus": {
-        "description": "Status line on the 'waiting' card and on a waiting conversation: the uploaded audio is processed at no cost after the monthly minutes renew. {date} is the renewal date, a short date like 'Jan 1'.",
-        "placeholders": {
-            "date": {
-                "type": "String"
-            }
-        }
-    },
-    "heldConversationBody": "Processes free after your minutes renew on {date}. Process it now with this month's minutes, or upgrade.",
-    "@heldConversationBody": {
-        "description": "Body text on a conversation whose audio waits in the cloud; buttons Process Now and Upgrade follow. {date} is the renewal date, a short date like 'Jan 1'.",
-        "placeholders": {
-            "date": {
-                "type": "String"
-            }
-        }
-    },
-    "onTheWayCloudHeldSubtitle": "Processes free after {date}, or upgrade to process it now",
-    "@onTheWayCloudHeldSubtitle": {
-        "description": "Subtitle under the 'Waiting for your minutes to renew' row on On the Way. {date} is the renewal date, a short date like 'Jan 1'.",
-        "placeholders": {
-            "date": {
-                "type": "String"
-            }
-        }
     },
     "onDeviceChargingOnly": "Download only while charging",
     "@onDeviceChargingOnly": {
@@ -21314,6 +21337,66 @@
     "@homeSampleConversationLine3": {
         "description": "Third line of the sample transcript, said by the dental office."
     },
+    "phoneOnlySavePreparing": "Preparing {done} of {total}",
+    "@phoneOnlySavePreparing": {
+        "description": "Label of the Download all button in Activity > On this phone while it builds the audio files: {done} files ready so far of {total}. Must stay short (one line in a button).",
+        "placeholders": {
+            "done": {
+                "type": "int",
+                "format": "decimalPattern"
+            },
+            "total": {
+                "type": "int",
+                "format": "decimalPattern"
+            }
+        }
+    },
+    "phoneOnlySavePartial": "Saved {saved} of {total} files. {failed} couldn't be read.",
+    "@phoneOnlySavePartial": {
+        "description": "Toast after Download all's share sheet closes when some files could not be read: files saved, the total, and how many could not be read.",
+        "placeholders": {
+            "saved": {
+                "type": "int",
+                "format": "decimalPattern"
+            },
+            "total": {
+                "type": "int",
+                "format": "decimalPattern"
+            },
+            "failed": {
+                "type": "int",
+                "format": "decimalPattern"
+            }
+        }
+    },
+    "phoneOnlySaveNoSpace": "Not enough free space. Saving this audio needs about {gigabytes} GB free.",
+    "@phoneOnlySaveNoSpace": {
+        "description": "Error toast when Download all stops before copying anything because the phone does not have enough free storage. {gigabytes} is about how many gigabytes must be free, rounded up.",
+        "placeholders": {
+            "gigabytes": {
+                "type": "int",
+                "format": "decimalPattern"
+            }
+        }
+    },
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 recording can't be matched to your account} other{{count} recordings can't be matched to your account}}",
+    "@phoneOnlySaveUnmatchedTitle": {
+        "description": "Title of the confirm shown before Download all saves audio files that no record on this phone matches to the signed-in account. {count} is how many such files. Buttons: Cancel / Continue.",
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
+    },
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{It may come from another account used on this phone.} other{They may come from another account used on this phone.}}",
+    "@phoneOnlySaveUnmatchedMessage": {
+        "description": "Body of the same confirm, under phoneOnlySaveUnmatchedTitle: the unmatched recordings may belong to another account that was signed in on this phone. {count} is how many (singular or plural pronoun).",
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
+    },
     "phoneOnlyDownloadAll": "Download all",
     "@phoneOnlyDownloadAll": {
         "description": "Button in Activity > On this phone that downloads every audio recording on the phone as audio files in one share sheet"
@@ -21509,5 +21592,1116 @@
     "paywallPlanHeadline": "Here's what you get with Omi Pro.",
     "@paywallPlanHeadline": {
         "description": "Paywall headline when the selected plan has no free trial"
+    },
+    "syncWaitingAutoRetry": "Your audio is saved on this phone. Omi will keep trying to upload it automatically.",
+    "@syncWaitingAutoRetry": {
+        "description": "Offline Sync status after repeated server refusals, only when all waiting audio is on the phone and automatic uploads are enabled."
+    },
+    "syncBackupChecking": "Omi is checking whether the server received all the audio recorded live.",
+    "@syncBackupChecking": {
+        "description": "Explains why backup copies of live conversations are still listed on this phone in Offline Sync."
+    },
+    "syncDeleteWholeRecording": "This deletes all {count} audio files in this recording.",
+    "@syncDeleteWholeRecording": {
+        "description": "First line of the Offline Sync delete dialog for a recording made up of two or more files. Count is the number of files selected.",
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
+    },
+    "syncPhonePending": "{duration} on this phone without confirmed transcription",
+    "@syncPhonePending": {
+        "description": "Offline Sync. Review unfinished recordings kept on this phone before sending audio to the cloud.",
+        "placeholders": {
+            "duration": {
+                "type": "String",
+                "example": "2 h 15 min"
+            }
+        }
+    },
+    "syncReviewRecordings": "Review recordings",
+    "@syncReviewRecordings": {
+        "description": "Offline Sync. Review unfinished recordings kept on this phone before sending audio to the cloud."
+    },
+    "syncPhoneReviewBody": "Send {duration} of recordings from this phone to Omi for transcription? This uses cloud minutes.",
+    "@syncPhoneReviewBody": {
+        "description": "Offline Sync. Review unfinished recordings kept on this phone before sending audio to the cloud.",
+        "placeholders": {
+            "duration": {
+                "type": "String",
+                "example": "2 h 15 min"
+            }
+        }
+    },
+    "syncSendToCloud": "Send to cloud",
+    "@syncSendToCloud": {
+        "description": "Offline Sync. Review unfinished recordings kept on this phone before sending audio to the cloud."
+    },
+    "syncKeepOnPhone": "Keep on phone",
+    "@syncKeepOnPhone": {
+        "description": "Offline Sync. Review unfinished recordings kept on this phone before sending audio to the cloud."
+    },
+    "syncPhoneReviewFailed": "These recordings aren’t available for cloud transcription right now. Try again later.",
+    "@syncPhoneReviewFailed": {
+        "description": "Offline Sync. Review unfinished recordings kept on this phone before sending audio to the cloud."
+    },
+    "checkingRecording": "Checking recording…",
+    "@checkingRecording": {
+        "description": "Home status when an Omi is connected but audio capture has not been verified."
+    },
+    "noFailedRecordings": "No failed recordings",
+    "@noFailedRecordings": {
+        "description": "Empty state in the Failed tab of Offline Sync."
+    },
+    "reprocessShort": "Reprocess",
+    "@reprocessShort": {
+        "description": "Short menu command to regenerate the current conversation."
+    },
+    "chatSourcesCount": "{count, plural, =1{1 source} other{{count} sources}}",
+    "@chatSourcesCount": {
+        "description": "Button showing how many source conversations support a chat reply. Tap to expand.",
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
+    },
+    "taskProjects": "Projects",
+    "@taskProjects": {
+        "description": "Mobile Tasks project management. taskProjects"
+    },
+    "taskProjectUnknown": "Project unavailable",
+    "@taskProjectUnknown": {
+        "description": "Mobile Tasks project management. taskProjectUnknown"
+    },
+    "taskProjectNew": "New Project",
+    "@taskProjectNew": {
+        "description": "Mobile Tasks project management. taskProjectNew"
+    },
+    "taskProjectRename": "Rename Project",
+    "@taskProjectRename": {
+        "description": "Mobile Tasks project management. taskProjectRename"
+    },
+    "taskProjectArchive": "Archive Project",
+    "@taskProjectArchive": {
+        "description": "Mobile Tasks project management. taskProjectArchive"
+    },
+    "taskProjectRestore": "Restore Project",
+    "@taskProjectRestore": {
+        "description": "Mobile Tasks project management. taskProjectRestore"
+    },
+    "taskProjectAnchor": "Choose an unassigned task to start this project.",
+    "@taskProjectAnchor": {
+        "description": "Mobile Tasks project management. taskProjectAnchor"
+    },
+    "taskProjectName": "Project name",
+    "@taskProjectName": {
+        "description": "Mobile Tasks project management. taskProjectName"
+    },
+    "taskProjectMove": "Move to Project",
+    "@taskProjectMove": {
+        "description": "Mobile Tasks project management. taskProjectMove"
+    },
+    "taskProjectError": "Couldn’t update the project. Try again.",
+    "@taskProjectError": {
+        "description": "Mobile Tasks project management. taskProjectError"
+    },
+    "taskProjectLoadError": "Couldn’t load projects.",
+    "@taskProjectLoadError": {
+        "description": "Mobile Tasks project management. taskProjectLoadError"
+    },
+    "taskProjectPartial": "Some tasks couldn’t be moved. Check that the project and tasks share the same goal.",
+    "@taskProjectPartial": {
+        "description": "Mobile Tasks project management. taskProjectPartial"
+    },
+    "taskProjectArchived": "Archived",
+    "@taskProjectArchived": {
+        "description": "Mobile Tasks project management. taskProjectArchived"
+    },
+    "taskProjectMismatch": "Choose an open project with the same goal.",
+    "@taskProjectMismatch": {
+        "description": "Mobile Tasks project management. taskProjectMismatch"
+    },
+    "taskProjectAuto": "Added to {name}",
+    "@taskProjectAuto": {
+        "description": "Mobile Tasks project management. taskProjectAuto",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "taskProjectCreateFailed": "Couldn’t create a new project. This task may already have a project.",
+    "@taskProjectCreateFailed": {
+        "description": "Mobile Tasks project management. taskProjectCreateFailed"
+    },
+    "projectCreateAction": "Create Project",
+    "@projectCreateAction": {
+        "description": "Primary button in New Project."
+    },
+    "projectFirstTask": "First task",
+    "@projectFirstTask": {
+        "description": "Field label. One task is needed to start a project."
+    },
+    "projectChooseTask": "Choose an existing task",
+    "@projectChooseTask": {
+        "description": "Option to start a new project with a task the user already has."
+    },
+    "projectNoProjects": "No projects yet",
+    "@projectNoProjects": {
+        "description": "Empty state in Projects."
+    },
+    "projectEmptyHint": "Group related tasks in a project to keep them together.",
+    "@projectEmptyHint": {
+        "description": "Short explanation for empty Projects."
+    },
+    "projectAlreadyExists": "A project with this name already exists.",
+    "@projectAlreadyExists": {
+        "description": "Validation in project editor."
+    },
+    "projectArchivedHint": "Restore this project before adding tasks.",
+    "@projectArchivedHint": {
+        "description": "Message when user selects an archived project."
+    },
+    "projectSavedTaskRetry": "Task saved. Try again to finish creating the project.",
+    "@projectSavedTaskRetry": {
+        "description": "Project failed after task saved. Retry links saved task without duplicating it."
+    },
+    "projectUseTask": "Use this task",
+    "@projectUseTask": {
+        "description": "Confirm the selected first task when creating a project."
+    },
+    "projectChooseTitle": "Choose a Task",
+    "@projectChooseTitle": {
+        "description": "Title of the searchable list for choosing a project’s first task."
+    },
+    "projectCreatedFeedback": "Project created",
+    "@projectCreatedFeedback": {
+        "description": "Confirmation shown after a project was saved."
+    },
+    "taskProjectPickerTitle": "Project",
+    "@taskProjectPickerTitle": {
+        "description": "Title of project picker used from task editor."
+    },
+    "syncDetailsWaitingToUpload": "Waiting to upload",
+    "@syncDetailsWaitingToUpload": {
+        "description": "Row label in the Sync details sheet ('Right now' list): audio already on this phone that has not uploaded to the cloud yet. Its value is a duration like '20m'."
+    },
+    "syncDetailsOnDeviceOnly": "On-device only",
+    "@syncDetailsOnDeviceOnly": {
+        "description": "Row label in the Sync details sheet ('Right now' list), shown only when some audio exists only on this phone and has no confirmed transcription yet. Its value is a duration like '20m'."
+    },
+    "dreamReportExplainer": "Dream tidies up your account in the background. It fixes typos and misheard names in your conversations, merges duplicates, and turns what you talk about into memories and suggested tasks.",
+    "@dreamReportExplainer": {
+        "description": "Short explainer at the top of the Dream Report screen. 'Dream' is the product name of a background agent and is not translated."
+    },
+    "dreamReportPassExplainer": "Each run is a pass: one check over what changed in your account since the last one. You can undo any change Dream makes in Recent Changes.",
+    "@dreamReportPassExplainer": {
+        "description": "Second line of the Dream Report explainer: defines the word 'pass' used in the list of runs below it. 'Dream' is a product name; 'Recent Changes' is the name of another screen."
+    },
+    "googleTasksDueDateOnly": "Your tasks sync to your Google Tasks account. Google Tasks keeps the due date but not the time, so Omi's own reminders still alert you at the time you set.",
+    "@googleTasksDueDateOnly": {
+        "description": "Subtitle under 'Connected to Google Tasks' in the Google Tasks integration settings: explains that Google's API drops due times. 'Google Tasks' and 'Omi' are product names."
+    },
+    "phoneRecordingsPickerTitle": "On-device recordings",
+    "@phoneRecordingsPickerTitle": {
+        "description": "Title of the page listing recordings kept on this phone that were never transcribed, which the user can pick one by one to send for cloud transcription."
+    },
+    "phoneRecordingsPickerHint": "Pick the recordings to transcribe in the cloud. Nothing is sent until you confirm.",
+    "@phoneRecordingsPickerHint": {
+        "description": "Short explanation at the top of the On-device recordings page. Nothing is selected by default."
+    },
+    "phoneRecordingsSearch": "Search by day or time",
+    "@phoneRecordingsSearch": {
+        "description": "Placeholder of the search field on the On-device recordings page. Users type a date, weekday or time such as 'Dec 10', 'Tuesday' or '3:45'."
+    },
+    "phoneRecordingFromOmi": "From Omi",
+    "@phoneRecordingFromOmi": {
+        "description": "Small source label on a recording row: this audio was recorded by the Omi pendant and copied to the phone."
+    },
+    "phoneRecordingsSelected": "{count, plural, =1{1 recording selected} other{{count} recordings selected}}",
+    "@phoneRecordingsSelected": {
+        "description": "Line above the Send button on the On-device recordings page: how many recordings the user picked. {count} is a number.",
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
+    },
+    "phoneRecordingsSendDuration": "Send {duration} to Cloud",
+    "@phoneRecordingsSendDuration": {
+        "description": "Button on the On-device recordings page that sends the picked recordings for cloud transcription. {duration} is the total length, like '4m' or '1h 5m'.",
+        "placeholders": {
+            "duration": {
+                "type": "String"
+            }
+        }
+    },
+    "phoneRecordingsSendTitle": "{count, plural, =1{Send 1 recording to the cloud?} other{Send {count} recordings to the cloud?}}",
+    "@phoneRecordingsSendTitle": {
+        "description": "Title of the confirmation dialog before picked recordings are sent for cloud transcription. {count} is a number.",
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
+    },
+    "storageSavedBackupsTitle": "Saved conversation backups",
+    "@storageSavedBackupsTitle": {
+        "description": "Manage Storage section title: phone copies of audio whose conversations are already saved."
+    },
+    "storageSavedBackupsSubtitle": "Your conversations are already saved. Deleting these phone copies frees space, but any brief gaps on-device transcription missed can't be recovered.",
+    "@storageSavedBackupsSubtitle": {
+        "description": "Manage Storage explanation under 'Saved conversation backups'. Reassuring, not alarming."
+    },
+    "storageDeleteBackups": "Delete backups from this phone",
+    "@storageDeleteBackups": {
+        "description": "Manage Storage action that deletes the phone backup copies of already-saved conversations."
+    },
+    "storageDeleteBackupsTitle": "Delete {duration} of conversation backups?",
+    "@storageDeleteBackupsTitle": {
+        "description": "Confirmation dialog title before deleting phone backup copies of saved conversations. {duration} is the total length, like '36h'.",
+        "placeholders": {
+            "duration": {
+                "type": "String"
+            }
+        }
+    },
+    "storageDeleteBackupsMessage": "Your saved conversations stay. Any brief gaps on-device transcription missed can't be recovered from these copies afterwards. Syncing pauses while they're deleted.",
+    "@storageDeleteBackupsMessage": {
+        "description": "Confirmation dialog message before deleting phone backup copies of saved conversations."
+    },
+    "storageDeleteAllBackupsNote": "Also deletes {duration} of saved conversation backups. Any brief gaps on-device transcription missed can't be recovered afterwards.",
+    "@storageDeleteAllBackupsNote": {
+        "description": "Second paragraph of the 'Delete everything' confirmation when phone backups of saved conversations are included. {duration} is their total length, like '36h'.",
+        "placeholders": {
+            "duration": {
+                "type": "String"
+            }
+        }
+    },
+    "@showDiscardedConversations": {
+        "description": "Conversation Display switch that includes filtered recordings on Home"
+    },
+    "@showDiscardedConversationsDesc": {
+        "description": "Explains which conversations the Home visibility switch adds"
+    },
+    "diagnosticsHistoryUnavailable": "Connection history unavailable",
+    "@diagnosticsHistoryUnavailable": {
+        "description": "Device Diagnostics when connection history cannot be read or collection is disabled"
+    },
+    "beeAudioKeyTitle": "Bee audio key",
+    "@beeAudioKeyTitle": {
+        "description": "Title of the settings row and page where the user manages the audio decryption key for a Bee bracelet (a wearable recorder)."
+    },
+    "beeAudioKeyIntro": "Bee firmware 0.6.1 and later encrypts audio. Omi decrypts it on this phone with your bracelet's key. A bracelet that already has a key won't accept a new one, so Omi needs the key it already uses. Fetch it with your Bee login, or paste it if you have it. A key only needs to be fetched once and is reused after that.",
+    "@beeAudioKeyIntro": {
+        "description": "Explanation at the top of the Bee audio key page."
+    },
+    "beeAudioKeyStoredNone": "No key stored for this bracelet",
+    "@beeAudioKeyStoredNone": {
+        "description": "Status line when no audio key is saved for the connected Bee bracelet."
+    },
+    "beeAudioKeyStoredToken": "Stored: full Bee key token",
+    "@beeAudioKeyStoredToken": {
+        "description": "Status line when the full 108-byte signed key token from Bee is saved."
+    },
+    "beeAudioKeyStoredBareKey": "Stored: 16-byte audio key",
+    "@beeAudioKeyStoredBareKey": {
+        "description": "Status line when only the bare 16-byte AES audio key is saved."
+    },
+    "beeAudioKeyLastConnection": "Last connection: {status}",
+    "@beeAudioKeyLastConnection": {
+        "description": "Shows the result of the last encrypted-audio setup with the bracelet. {status} is one of the beeEncryption... messages.",
+        "placeholders": {
+            "status": {
+                "type": "String"
+            }
+        }
+    },
+    "beeAudioKeyFetchTitle": "Fetch key with your Bee login",
+    "@beeAudioKeyFetchTitle": {
+        "description": "Section title for fetching the key from Bee's servers with the user's Bee account."
+    },
+    "beeAudioKeyFetchBody": "Omi makes the same requests the Bee app does. Paste your session token (the x-bee-token header from a Bee app request) and your recovery passphrase, or the x-bee-proof and x-bee-secret values from the same request. They go only to Bee's servers and are not saved. Only the fetched key is kept, in this phone's secure storage.",
+    "@beeAudioKeyFetchBody": {
+        "description": "Explains the fetch section. Keep x-bee-token, x-bee-proof and x-bee-secret untranslated (they are HTTP header names)."
+    },
+    "beeAudioKeyConnectFirst": "Connect the bracelet first so Omi can read its device ID.",
+    "@beeAudioKeyConnectFirst": {
+        "description": "Shown when the Bee bracelet must be connected before fetching its key."
+    },
+    "beeAudioKeySessionTokenLabel": "Session token (x-bee-token)",
+    "@beeAudioKeySessionTokenLabel": {
+        "description": "Text field label. Keep x-bee-token untranslated."
+    },
+    "beeAudioKeyPassphraseLabel": "Recovery passphrase",
+    "@beeAudioKeyPassphraseLabel": {
+        "description": "Text field label for the Bee account recovery passphrase (a list of words)."
+    },
+    "beeAudioKeyOrProofSecret": "Or, instead of the passphrase:",
+    "@beeAudioKeyOrProofSecret": {
+        "description": "Line above the proof and secret fields, an alternative to the recovery passphrase."
+    },
+    "beeAudioKeyProofLabel": "Proof (x-bee-proof)",
+    "@beeAudioKeyProofLabel": {
+        "description": "Text field label. Keep x-bee-proof untranslated."
+    },
+    "beeAudioKeySecretLabel": "Secret (x-bee-secret)",
+    "@beeAudioKeySecretLabel": {
+        "description": "Text field label. Keep x-bee-secret untranslated."
+    },
+    "beeAudioKeyFetchButton": "Fetch key",
+    "@beeAudioKeyFetchButton": {
+        "description": "Button that fetches the audio key from Bee's servers."
+    },
+    "beeAudioKeyFetching": "Fetching...",
+    "@beeAudioKeyFetching": {
+        "description": "Button label while the key is being fetched."
+    },
+    "beeAudioKeyPasteTitle": "Paste a key you already have",
+    "@beeAudioKeyPasteTitle": {
+        "description": "Section title for pasting an existing key."
+    },
+    "beeAudioKeyPasteBody": "Paste the 16-byte audio key or the full 108-byte Bee key token, as hex or base64. A whole key install frame works too; the leading 18 C0 is removed for you.",
+    "@beeAudioKeyPasteBody": {
+        "description": "Explains what can be pasted. Keep 18 C0, hex and base64 as is."
+    },
+    "beeAudioKeyPasteLabel": "Key or key token",
+    "@beeAudioKeyPasteLabel": {
+        "description": "Text field label for pasting the key."
+    },
+    "beeAudioKeyInvalid": "Expected a 16-byte key or a 108-byte Bee key token, as hex or base64.",
+    "@beeAudioKeyInvalid": {
+        "description": "Error under the paste field when the input is not a valid key."
+    },
+    "beeAudioKeyWrongBracelet": "This key token was issued for a different bracelet.",
+    "@beeAudioKeyWrongBracelet": {
+        "description": "Error when the key token belongs to another Bee bracelet."
+    },
+    "beeAudioKeySave": "Save key",
+    "@beeAudioKeySave": {
+        "description": "Button to save the pasted key."
+    },
+    "beeAudioKeyReplace": "Replace key",
+    "@beeAudioKeyReplace": {
+        "description": "Button to replace the stored key with the pasted one."
+    },
+    "beeAudioKeyCopy": "Copy key",
+    "@beeAudioKeyCopy": {
+        "description": "Button to copy the stored key to the clipboard."
+    },
+    "beeAudioKeyRemove": "Remove key",
+    "@beeAudioKeyRemove": {
+        "description": "Button to delete the stored key from this phone."
+    },
+    "beeAudioKeyRemoveTitle": "Remove the Bee audio key?",
+    "@beeAudioKeyRemoveTitle": {
+        "description": "Confirmation dialog title."
+    },
+    "beeAudioKeyRemoveBody": "Omi won't be able to decrypt audio from this bracelet until you add the key again. The key on the bracelet doesn't change. Copy the key first if you want to keep it.",
+    "@beeAudioKeyRemoveBody": {
+        "description": "Confirmation dialog message."
+    },
+    "beeAudioKeySaved": "Key saved. Disconnect and reconnect the bracelet to use it.",
+    "@beeAudioKeySaved": {
+        "description": "Confirmation after a key is saved or fetched."
+    },
+    "beeAudioKeyCopied": "Key copied. Keep it somewhere private.",
+    "@beeAudioKeyCopied": {
+        "description": "Confirmation after the key is copied."
+    },
+    "beeAudioKeySaveFailed": "Couldn't save the key.",
+    "@beeAudioKeySaveFailed": {
+        "description": "Error when saving the key to secure storage fails."
+    },
+    "beeAudioKeyFetchFailed": "Couldn't fetch the key. Try again.",
+    "@beeAudioKeyFetchFailed": {
+        "description": "Generic error when fetching the key fails."
+    },
+    "beeFetchSessionRejected": "Bee didn't accept the session token. Copy a fresh one and try again.",
+    "@beeFetchSessionRejected": {
+        "description": "Key fetch error."
+    },
+    "beeFetchRecoveryNotFound": "Bee didn't return a recovery key for this account.",
+    "@beeFetchRecoveryNotFound": {
+        "description": "Key fetch error."
+    },
+    "beeFetchWrongPassphrase": "The recovery passphrase didn't match. Check the words and try again.",
+    "@beeFetchWrongPassphrase": {
+        "description": "Key fetch error."
+    },
+    "beeFetchCredentialsRejected": "Bee didn't accept the proof and secret.",
+    "@beeFetchCredentialsRejected": {
+        "description": "Key fetch error."
+    },
+    "beeFetchUnreadableResponse": "Bee's reply didn't contain a key token for this bracelet.",
+    "@beeFetchUnreadableResponse": {
+        "description": "Key fetch error."
+    },
+    "beeFetchNetwork": "Couldn't reach Bee's servers. Check your connection and try again.",
+    "@beeFetchNetwork": {
+        "description": "Key fetch error on network failure or timeout."
+    },
+    "beeFetchServerError": "Bee's server returned an error. Try again later.",
+    "@beeFetchServerError": {
+        "description": "Key fetch error."
+    },
+    "beeEncryptionReady": "Encrypted audio is working.",
+    "@beeEncryptionReady": {
+        "description": "Encrypted-audio setup result."
+    },
+    "beeEncryptionAwaitingAudio": "Key set. Waiting for audio from the bracelet to confirm it.",
+    "@beeEncryptionAwaitingAudio": {
+        "description": "Encrypted-audio setup result: the key and session are set, but no decrypted audio has been checked yet."
+    },
+    "beeEncryptionOpus": "The bracelet sends Opus audio, which Omi doesn't decode from Bee yet.",
+    "@beeEncryptionOpus": {
+        "description": "Encrypted-audio setup result. Opus is an audio codec name."
+    },
+    "beeEncryptionNoSecureIds": "The bracelet didn't answer the secure ID request.",
+    "@beeEncryptionNoSecureIds": {
+        "description": "Encrypted-audio setup result."
+    },
+    "beeEncryptionSealedNoKey": "The bracelet already has a key. Fetch or paste it here, then reconnect.",
+    "@beeEncryptionSealedNoKey": {
+        "description": "Encrypted-audio setup result."
+    },
+    "beeEncryptionNeedsFullToken": "The bracelet has no key yet and needs the full 108-byte Bee key token. Fetch it with your Bee login.",
+    "@beeEncryptionNeedsFullToken": {
+        "description": "Encrypted-audio setup result."
+    },
+    "beeEncryptionInstallNoReply": "The bracelet didn't answer the key install.",
+    "@beeEncryptionInstallNoReply": {
+        "description": "Encrypted-audio setup result."
+    },
+    "beeEncryptionInstallRejected": "The bracelet refused the key token.",
+    "@beeEncryptionInstallRejected": {
+        "description": "Encrypted-audio setup result."
+    },
+    "beeEncryptionNoSessionNonce": "The bracelet didn't send a session nonce.",
+    "@beeEncryptionNoSessionNonce": {
+        "description": "Encrypted-audio setup result. A nonce is a one-time cryptographic number."
+    },
+    "beeEncryptionKeyDoesNotDecrypt": "This key is invalid for this bracelet, so no audio is coming through. Enter the right key and audio starts again on its own.",
+    "@beeEncryptionKeyDoesNotDecrypt": {
+        "description": "Encrypted-audio setup result."
+    },
+    "beeEncryptionSetupFailed": "Encrypted audio setup failed. Reconnect to try again.",
+    "@beeEncryptionSetupFailed": {
+        "description": "Encrypted-audio setup result."
+    },
+    "beeFirmwareNeedsKey": "Your {name} is running firmware v{version}, which encrypts its audio.\n\nOmi can decode it once it has the bracelet's audio key: open Device settings, tap Bee audio key, fetch the key with your Bee login or paste one you already have, then reconnect.\n\nUntil a key is added, audio capture won't work with this firmware.",
+    "@beeFirmwareNeedsKey": {
+        "description": "Pairing warning for a Bee bracelet on encrypted firmware without a key. {name} is the device name, {version} the firmware version. 'Bee audio key' is the settings row title.",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            },
+            "version": {
+                "type": "String"
+            }
+        }
+    },
+    "beeAudioKeyCopyTitle": "Copy the key?",
+    "@beeAudioKeyCopyTitle": {
+        "description": "Confirmation dialog title before copying the Bee bracelet's audio key to the clipboard."
+    },
+    "beeAudioKeyCopyBody": "Anyone with this key can decrypt your bracelet's audio, and other apps can read the clipboard. Paste it somewhere private right away. Omi clears the clipboard after 1 minute.",
+    "@beeAudioKeyCopyBody": {
+        "description": "Confirmation dialog message before copying the audio key. 'Omi' is the app name."
+    },
+    "restoreNoPlanHint": "No active plan found. Did your purchase include Pro? Check your order email for a link or code.",
+    "@restoreNoPlanHint": {
+        "description": "Restore Purchases empty result on the paywall."
+    },
+    "restoreEnterCode": "Enter code",
+    "@restoreEnterCode": {
+        "description": "Restore Purchases empty result on the paywall."
+    },
+    "shopifyClaimUsed": "This offer has already been claimed.",
+    "@shopifyClaimUsed": {
+        "description": "Feedback after claiming Omi Pro from an order email."
+    },
+    "shopifyClaimHasPlan": "You already have an active plan.",
+    "@shopifyClaimHasPlan": {
+        "description": "Feedback after claiming Omi Pro from an order email."
+    },
+    "shopifyClaimRevoked": "This offer is no longer available.",
+    "@shopifyClaimRevoked": {
+        "description": "Feedback after claiming Omi Pro from an order email."
+    },
+    "shopifyClaimInvalid": "This link is invalid. Check your order email for the original link.",
+    "@shopifyClaimInvalid": {
+        "description": "Feedback after claiming Omi Pro from an order email."
+    },
+    "shopifyClaimFailed": "Couldn’t claim Omi Pro. Please try again.",
+    "@shopifyClaimFailed": {
+        "description": "Feedback after claiming Omi Pro from an order email."
+    },
+    "shopifyClaimSuccess": "Omi Pro is active until {date}.",
+    "@shopifyClaimSuccess": {
+        "description": "Confirmation after claiming Pro from an order email.",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            }
+        }
+    },
+    "playRestoreOtherSignInTitle": "We found your Omi Pro",
+    "@playRestoreOtherSignInTitle": {
+        "description": "Title of the Android Plans sheet screen shown after Restore finds a verified Google Play purchase of Omi Pro that belongs to a different Omi sign-in. The body below explains it is on another sign-in."
+    },
+    "playRestoreUnavailableTitle": "Restore didn’t finish",
+    "@playRestoreUnavailableTitle": {
+        "description": "Title of the Android Plans sheet screen shown after Restore could not verify a Google Play purchase. The body below says to try again or contact support."
+    },
+    "freePlanPhoneOnlyDesc": "Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.",
+    "@freePlanPhoneOnlyDesc": {
+        "description": "Paywall body for a free-plan user who has no monthly cloud minutes. Replaces 'Your plan includes N free minutes per month'."
+    },
+    "cloudHeldAudioBodyFree": "Each press turns one recording into a transcript, with no summary, using this month's minutes.",
+    "@cloudHeldAudioBodyFree": {
+        "description": "Body of the 'waiting in the cloud' card for a free-plan user: Process Now makes a transcript of one conversation per press and no summary. Paid plans keep cloudHeldAudioBody."
+    },
+    "phoneKeptAudioLinkedSubtitle": "This audio belongs to saved conversations, so your phone can't transcribe it. Upgrade to Omi Pro for cloud transcription.",
+    "@phoneKeptAudioLinkedSubtitle": {
+        "description": "Body of the 'on your phone' card when all of the audio belongs to conversations already saved in Omi. Transcribing it on the phone would create duplicate conversations, so only the cloud can. 'Omi Pro' is a product name."
+    },
+    "phoneKeptAudioMixedSubtitle": "Your phone transcribes {freeAmount} for free while it charges. The other {linkedAmount} belongs to saved conversations and needs Omi Pro.",
+    "@phoneKeptAudioMixedSubtitle": {
+        "description": "Body of the 'on your phone' card when the phone can transcribe only part of the audio. The card title shows the total. {freeAmount} and {linkedAmount} are compact lengths like '50m' or '1h 20m' that add up to it. 'Omi Pro' is a product name.",
+        "placeholders": {
+            "freeAmount": {
+                "type": "String"
+            },
+            "linkedAmount": {
+                "type": "String"
+            }
+        }
+    },
+    "continueOnThisPhone": "Continue on This Phone",
+    "@continueOnThisPhone": {
+        "description": "Second button on the full-screen page 'Cloud transcription ends Dec 30': keep the free plan, with transcription on this phone. It closes the page."
+    },
+    "cloudTranscriptionEndsOn": "Cloud transcription ends {date}",
+    "@cloudTranscriptionEndsOn": {
+        "description": "Home row, and the headline of the full-screen page it opens, on the last day of the 7 days of cloud transcription that come with a new Omi. {date} is a short date like 'Dec 30'.",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            }
+        }
+    },
+    "cloudTranscriptionThrough": "Cloud transcription through {date}",
+    "@cloudTranscriptionThrough": {
+        "description": "Quiet status line under the plan name (Plan & Usage) and under 'Omi cloud' (Settings, Transcription) while the 7 days of cloud transcription that come with a new Omi are running. It works up to and including {date}, a short date like 'Dec 30'.",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            }
+        }
+    },
+    "cloudWindowPaywallBody": "Keep instant cloud transcripts with Omi Pro. Otherwise Omi switches to unlimited free on-device transcription—automatically overnight while your phone charges, or on demand anytime (uses battery).",
+    "@cloudWindowPaywallBody": {
+        "description": "Body of the full-screen page 'Cloud transcription ends Dec 30', for a phone that can transcribe by itself: what the paid plan keeps, and what the free plan does afterwards."
+    },
+    "cloudWindowPaywallUnsupportedBody": "This phone can't transcribe on-device. Upgrade to Omi Pro to keep transcribing after {date}.",
+    "@cloudWindowPaywallUnsupportedBody": {
+        "description": "Body of the full-screen page 'Cloud transcription ends Dec 30', for a phone that cannot transcribe by itself. {date} is the same short date.",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            }
+        }
+    },
+    "phoneHelpUnsupportedTitle": "Why this phone can't transcribe",
+    "@phoneHelpUnsupportedTitle": {
+        "description": "Title of the sheet opened by 'Why?' next to 'This phone can't transcribe on-device'."
+    },
+    "phoneHelpAndroid17Body": "Offline transcription is temporarily paused on Android 17 to prevent crashes. Your recordings stay safely on your phone—or upgrade to Omi Pro for instant cloud transcription.",
+    "@phoneHelpAndroid17Body": {
+        "description": "Sheet opened by 'Why?' next to 'This phone can't transcribe on-device', on a phone running Android 17."
+    },
+    "phoneHelpProcessorBody": "On-device transcription requires a supported 64-bit phone processor. Your recordings stay safely on your phone—or upgrade to Omi Pro for instant cloud transcription.",
+    "@phoneHelpProcessorBody": {
+        "description": "Sheet opened by 'Why?' next to 'This phone can't transcribe on-device', on a phone whose processor cannot run it."
+    },
+    "phoneHelpUnavailableBody": "On-device transcription isn't available for this phone or language yet. Your recordings stay safely on your phone—or upgrade to Omi Pro for instant cloud transcription.",
+    "@phoneHelpUnavailableBody": {
+        "description": "Sheet opened by 'Why?' next to 'This phone can't transcribe on-device', for any other reason."
+    },
+    "phoneHelpLinkedTitle": "Why your phone can't transcribe this",
+    "@phoneHelpLinkedTitle": {
+        "description": "Title of the sheet opened by 'Why?' on kept recordings that belong to saved conversations."
+    },
+    "phoneHelpLinkedBody": "This audio is extra speech for conversations already saved in the cloud. Transcribing it on your phone would create duplicate conversations. Upgrade to Omi Pro to merge it into your saved conversations automatically.",
+    "@phoneHelpLinkedBody": {
+        "description": "Body of the sheet 'Why your phone can't transcribe this'."
+    },
+    "phoneHelpHowTitle": "How phone transcription works",
+    "@phoneHelpHowTitle": {
+        "description": "Title of the sheet opened by the (i) on the '1h 35m on your phone' card, and that button's screen-reader label."
+    },
+    "phoneHelpChargingTitle": "Free overnight while charging",
+    "@phoneHelpChargingTitle": {
+        "description": "First point of the 'How phone transcription works' sheet, in bold."
+    },
+    "phoneHelpChargingBody": "Omi transcribes kept recordings automatically while plugged in (needs Wi-Fi once to download the speech model).",
+    "@phoneHelpChargingBody": {
+        "description": "Text under 'Free overnight while charging'."
+    },
+    "phoneHelpOnDemandTitle": "On demand anytime",
+    "@phoneHelpOnDemandTitle": {
+        "description": "Second point of the 'How phone transcription works' sheet, in bold."
+    },
+    "phoneHelpOnDemandBody": "Tap {button} to process immediately (uses battery).",
+    "@phoneHelpOnDemandBody": {
+        "description": "Text under 'On demand anytime'. {button} is the label of the button on the card, 'Transcribe on This Phone'.",
+        "placeholders": {
+            "button": {
+                "type": "String"
+            }
+        }
+    },
+    "phoneHelpProTitle": "Instant with Omi Pro",
+    "@phoneHelpProTitle": {
+        "description": "Third point of the 'How phone transcription works' sheet, in bold. Omi Pro is the paid plan's name."
+    },
+    "phoneHelpProBody": "Upgrade for real-time cloud transcripts and speaker labels with no waiting for a charger.",
+    "@phoneHelpProBody": {
+        "description": "Text under 'Instant with Omi Pro'."
+    },
+    "leadAgentTitle": "Lead Agent",
+    "@leadAgentTitle": {
+        "description": "Switch in a connected agent's sheet. On means the agent receives what the person says to their Omi pendant. Title Case feature name."
+    },
+    "leadAgentDescription": "Tap your pendant and talk. {name} gets what you say and replies in its own chat.",
+    "@leadAgentDescription": {
+        "description": "Under the Lead Agent switch: what turning it on does. {name} is the agent's product name, such as OpenClaw.",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "leadAgentNeedsSetup": "{name} hasn't set up voice yet. Copy this prompt and paste it to {name}. Anything you say before then waits for it.",
+    "@leadAgentNeedsSetup": {
+        "description": "In a connected agent's sheet, above the Copy Voice Setup Prompt button. {name} is the agent's product name, such as OpenClaw.",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "leadAgentCopySetupPrompt": "Copy Voice Setup Prompt",
+    "@leadAgentCopySetupPrompt": {
+        "description": "Button that copies a prompt the person pastes to their AI agent so it can receive pendant voice messages. Title Case."
+    },
+    "leadAgentStatusListening": "Lead · Listening",
+    "@leadAgentStatusListening": {
+        "description": "Status under an agent's name: it is the Lead Agent and is listening for pendant voice messages now. Keep the middle dot."
+    },
+    "leadAgentStatusWebhook": "Lead · Webhook",
+    "@leadAgentStatusWebhook": {
+        "description": "Status under an agent's name: it is the Lead Agent and receives pendant voice messages through a webhook. Keep the middle dot and the word Webhook."
+    },
+    "leadAgentStatusQueuing": "Lead · Queuing offline",
+    "@leadAgentStatusQueuing": {
+        "description": "Status under an agent's name: it is the Lead Agent but is offline, so voice messages wait for it. Keep the middle dot."
+    },
+    "leadAgentStatusVoiceReady": "Voice ready",
+    "@leadAgentStatusVoiceReady": {
+        "description": "Status under a connected agent's name: it can receive pendant voice messages but is not the Lead Agent."
+    },
+    "leadAgentSentTo": "Sent to {name}",
+    "@leadAgentSentTo": {
+        "description": "Small label under a voice message in chat: which AI agent received it. {name} is the agent's product name, such as OpenClaw.",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "leadAgentSentDelivered": "Sent to {name} · Delivered",
+    "@leadAgentSentDelivered": {
+        "description": "Small label under a voice message in chat: the AI agent has received it. {name} is the agent's product name. Keep the middle dot.",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "leadAgentSentQueued": "Sent to {name} · Queued",
+    "@leadAgentSentQueued": {
+        "description": "Small label under a voice message in chat: it is waiting until the AI agent comes online. {name} is the agent's product name. Keep the middle dot.",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "personaSourcesTitle": "Let Your Persona Use Private Data?",
+    "@personaSourcesTitle": {
+        "description": "Title of a sheet asking the owner of a public AI persona (a chat version of themselves) whether it may use their private memories and recent conversations. Title Case."
+    },
+    "personaSourcesPublishTitle": "Make Your Persona Public?",
+    "@personaSourcesPublishTitle": {
+        "description": "Title of the same sheet when the owner is about to make their AI persona public. Title Case."
+    },
+    "personaSourcesPublicBody": "“{name}” is public. People who chat with it can learn from anything it uses.",
+    "@personaSourcesPublicBody": {
+        "description": "First sentences of the sheet for a persona that is already public. {name} is the persona's name.",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "personaSourcesNow": "Right now that can include your private memories and recent conversations.",
+    "@personaSourcesNow": {
+        "description": "Follows personaSourcesPublicBody. 'That' is anything the persona uses."
+    },
+    "personaSourcesPublishBody": "Once “{name}” is public, people who chat with it can learn from anything it uses. Choose what that is.",
+    "@personaSourcesPublishBody": {
+        "description": "Body of the sheet shown before a persona is made public. {name} is the persona's name.",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "personaSourcesPublicOnly": "Use Public Data Only",
+    "@personaSourcesPublicOnly": {
+        "description": "Button: the persona may use only public data. Title Case."
+    },
+    "personaSourcesPublicOnlyDetail": "Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.",
+    "@personaSourcesPublicOnlyDetail": {
+        "description": "Explains the Use Public Data Only choice. X is the social network."
+    },
+    "personaSourcesAllow": "Allow Private Data",
+    "@personaSourcesAllow": {
+        "description": "Button: the persona may also use private memories and conversations. Title Case."
+    },
+    "personaSourcesAllowDetail": "Also your private memories and recent conversations. Other people may find out what's in them.",
+    "@personaSourcesAllowDetail": {
+        "description": "Explains the Allow Private Data choice."
+    },
+    "personaSourcesLater": "Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.",
+    "@personaSourcesLater": {
+        "description": "Small text under the choices for a persona that is already public. Data & Privacy is a Settings page; use that page's translated name."
+    },
+    "personaSourcesChangeLater": "You can change this later in Settings, under Data & Privacy.",
+    "@personaSourcesChangeLater": {
+        "description": "Small text under the choices when publishing a persona or changing the setting. Data & Privacy is a Settings page; use that page's translated name."
+    },
+    "personaSourcesSavedPublicOnly": "Saved. Omi is rewriting your persona.",
+    "@personaSourcesSavedPublicOnly": {
+        "description": "Short message after choosing public data only."
+    },
+    "personaSourcesSavedAllowed": "Saved. Your persona can use private data.",
+    "@personaSourcesSavedAllowed": {
+        "description": "Short message after allowing private data."
+    },
+    "personaSourcesSetting": "Public Persona",
+    "@personaSourcesSetting": {
+        "description": "Section title in Settings, Data & Privacy, above the owner's public AI personas. Title Case."
+    },
+    "personaSourcesSettingDetail": "What people can learn from your persona",
+    "@personaSourcesSettingDetail": {
+        "description": "Line under the Public Persona section title. No full stop."
+    },
+    "personaSourcesStatePublicOnly": "Uses public memories and X posts only",
+    "@personaSourcesStatePublicOnly": {
+        "description": "State of one persona in the settings list."
+    },
+    "personaSourcesStateAllowed": "Can use private memories and conversations",
+    "@personaSourcesStateAllowed": {
+        "description": "State of one persona in the settings list."
+    },
+    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations",
+    "@personaSourcesStateUnanswered": {
+        "description": "State of one persona in the settings list when its owner has not answered."
+    },
+    "@firstCaptureOmi": {
+        "description": "Onboarding waiting room: button for a reader who has an Omi after all; goes on to connecting it"
+    },
+    "freshNoOmiGetOne": "Don't have an Omi? Get one",
+    "@freshNoOmiGetOne": {
+        "description": "Connect-first onboarding"
+    },
+    "freshKickerPrivacy": "Privacy",
+    "@freshKickerPrivacy": {
+        "description": "Connect-first onboarding"
+    },
+    "freshDataEncrypted": "Encrypted",
+    "@freshDataEncrypted": {
+        "description": "Connect-first onboarding"
+    },
+    "freshDataEncryptedDetail": "In transit and at rest",
+    "@freshDataEncryptedDetail": {
+        "description": "Connect-first onboarding"
+    },
+    "freshDataOpenSource": "Open source",
+    "@freshDataOpenSource": {
+        "description": "Connect-first onboarding"
+    },
+    "freshDataOpenSourceDetail": "Anyone can check what it does",
+    "@freshDataOpenSourceDetail": {
+        "description": "Connect-first onboarding"
+    },
+    "freshDataDelete": "Delete anytime",
+    "@freshDataDelete": {
+        "description": "Connect-first onboarding"
+    },
+    "freshDataDeleteDetail": "Any conversation, or all your data",
+    "@freshDataDeleteDetail": {
+        "description": "Connect-first onboarding"
+    },
+    "freshKickerImportant": "Important",
+    "@freshKickerImportant": {
+        "description": "Connect-first onboarding"
+    },
+    "freshPermissionsTitle": "Turn on notifications and location",
+    "@freshPermissionsTitle": {
+        "description": "Connect-first onboarding"
+    },
+    "freshPermissionsNoteIphone": "Your iPhone will ask about each one.",
+    "@freshPermissionsNoteIphone": {
+        "description": "Connect-first onboarding"
+    },
+    "freshPermissionsNotePhone": "Your phone will ask about each one.",
+    "@freshPermissionsNotePhone": {
+        "description": "Connect-first onboarding"
+    },
+    "freshSampleNotification": "Chat with Sam: 3 follow-ups",
+    "@freshSampleNotification": {
+        "description": "sample notification: a chat with a person named Sam produced 3 follow-up tasks"
+    },
+    "freshSamplePlace": "Coffee with Sam",
+    "@freshSamplePlace": {
+        "description": "Connect-first onboarding"
+    },
+    "freshSamplePlaceDetail": "Downtown · 10:30 AM",
+    "@freshSamplePlaceDetail": {
+        "description": "part of town and a time (use the locale's clock format)"
+    },
+    "freshNotificationsOffTitle": "Notifications are off",
+    "@freshNotificationsOffTitle": {
+        "description": "Connect-first onboarding"
+    },
+    "freshNotificationsOffBody": "You won't know when a summary or a task is ready.",
+    "@freshNotificationsOffBody": {
+        "description": "Connect-first onboarding"
+    },
+    "freshLocationOffTitle": "Location is off",
+    "@freshLocationOffTitle": {
+        "description": "Connect-first onboarding"
+    },
+    "freshLocationOffBody": "Your conversations won't show where they happened.",
+    "@freshLocationOffBody": {
+        "description": "Connect-first onboarding"
+    },
+    "freshTurnOnInSettings": "Turn on in Settings",
+    "@freshTurnOnInSettings": {
+        "description": "Connect-first onboarding"
+    },
+    "freshContinueWithout": "Continue Without",
+    "@freshContinueWithout": {
+        "description": "button: go on without the permission (Title Case in English)"
+    },
+    "freshMoreLanguages": "More languages",
+    "@freshMoreLanguages": {
+        "description": "Connect-first onboarding"
+    },
+    "freshRedLightReady": "Red light means it's ready to connect.",
+    "@freshRedLightReady": {
+        "description": "Connect-first onboarding"
+    },
+    "freshKickerTour": "Tour",
+    "@freshKickerTour": {
+        "description": "small label: a tour of the device"
+    },
+    "freshTourBody": "A quick hands-on tour. About 2 minutes.",
+    "@freshTourBody": {
+        "description": "Connect-first onboarding"
+    },
+    "freshKickerAsk": "Ask",
+    "@freshKickerAsk": {
+        "description": "small label above the lesson where the reader asks Omi a question (verb/noun)"
+    },
+    "freshAskTitle": "Omi can answer your questions",
+    "@freshAskTitle": {
+        "description": "Connect-first onboarding"
+    },
+    "freshOneShortPress": "One short press",
+    "@freshOneShortPress": {
+        "description": "how to press the button"
+    },
+    "freshAskOutLoud": "Ask anything out loud",
+    "@freshAskOutLoud": {
+        "description": "Connect-first onboarding"
+    },
+    "freshPressAgain": "Press the button again when you're done",
+    "@freshPressAgain": {
+        "description": "Connect-first onboarding"
+    },
+    "freshVoiceOffDetail": "Answers stay on screen",
+    "@freshVoiceOffDetail": {
+        "description": "Connect-first onboarding"
+    },
+    "freshVoiceHeadphonesDetail": "Private, only in your ears",
+    "@freshVoiceHeadphonesDetail": {
+        "description": "answers are read only in headphones"
+    },
+    "freshVoiceAlwaysDetail": "Phone speaker when there are no headphones",
+    "@freshVoiceAlwaysDetail": {
+        "description": "Connect-first onboarding"
+    },
+    "freshKickerPower": "Power",
+    "@freshKickerPower": {
+        "description": "small label: turning the device on and off"
+    },
+    "freshTurnOffTitle": "Let's teach you how to turn off your Omi",
+    "@freshTurnOffTitle": {
+        "description": "Connect-first onboarding"
+    },
+    "freshTurnOffDetail": "The light goes off and Omi turns off",
+    "@freshTurnOffDetail": {
+        "description": "the pendant's light"
+    },
+    "freshTurnOnTitle": "Let's teach you how to turn on your Omi",
+    "@freshTurnOnTitle": {
+        "description": "Connect-first onboarding"
+    },
+    "freshTurnOnPress": "Press the button once",
+    "@freshTurnOnPress": {
+        "description": "Connect-first onboarding"
+    },
+    "freshTurnOnDetail": "Omi vibrates and starts recording again",
+    "@freshTurnOnDetail": {
+        "description": "Connect-first onboarding"
+    },
+    "freshLightBlue": "Blue",
+    "@freshLightBlue": {
+        "description": "Connect-first onboarding"
+    },
+    "freshLightRed": "Red",
+    "@freshLightRed": {
+        "description": "Connect-first onboarding"
+    },
+    "freshLightNone": "No light",
+    "@freshLightNone": {
+        "description": "the device's LED is not lit"
+    },
+    "freshLightReady": "Ready to connect",
+    "@freshLightReady": {
+        "description": "Connect-first onboarding"
+    },
+    "freshDoubleTapTitle": "Choose what a double tap does",
+    "@freshDoubleTapTitle": {
+        "description": "Connect-first onboarding"
+    },
+    "freshMuteDetail": "Pause recording when you want privacy",
+    "@freshMuteDetail": {
+        "description": "Connect-first onboarding"
+    },
+    "freshEndDetail": "Save it and start a new one",
+    "@freshEndDetail": {
+        "description": "it = the conversation"
+    },
+    "freshStarDetail": "Mark it as important",
+    "@freshStarDetail": {
+        "description": "it = the conversation"
+    },
+    "freshAskSummary": "Press, speak, press again",
+    "@freshAskSummary": {
+        "description": "Connect-first onboarding"
+    },
+    "freshVoiceAnswers": "Voice answers",
+    "@freshVoiceAnswers": {
+        "description": "Connect-first onboarding"
+    },
+    "freshHoldButton": "Hold the button",
+    "@freshHoldButton": {
+        "description": "Connect-first onboarding"
+    },
+    "freshReplay": "Replay this tour anytime in Settings.",
+    "@freshReplay": {
+        "description": "Connect-first onboarding"
+    },
+    "freshKickerFirstRecording": "First recording",
+    "@freshKickerFirstRecording": {
+        "description": "Connect-first onboarding"
+    },
+    "freshWorkTitle": "What do you do?",
+    "@freshWorkTitle": {
+        "description": "asks for the reader's occupation"
+    },
+    "freshWorkFounder": "Founder",
+    "@freshWorkFounder": {
+        "description": "Connect-first onboarding"
+    },
+    "freshWorkManager": "Manager",
+    "@freshWorkManager": {
+        "description": "Connect-first onboarding"
+    },
+    "freshWorkEngineer": "Engineer",
+    "@freshWorkEngineer": {
+        "description": "Connect-first onboarding"
+    },
+    "freshWhyTitle": "Why Omi?",
+    "@freshWhyTitle": {
+        "description": "why did you get Omi; answers: meetings, memory, tasks, studying"
+    },
+    "freshChooseAny": "Choose any",
+    "@freshChooseAny": {
+        "description": "several answers allowed"
+    },
+    "freshWhyMeetings": "Meetings",
+    "@freshWhyMeetings": {
+        "description": "Connect-first onboarding"
+    },
+    "freshWhyStudying": "Studying",
+    "@freshWhyStudying": {
+        "description": "Connect-first onboarding"
+    },
+    "freshKickerOneQuestion": "One question",
+    "@freshKickerOneQuestion": {
+        "description": "small label above the question How did you find us?"
+    },
+    "freshKickerAiTools": "AI tools",
+    "@freshKickerAiTools": {
+        "description": "Connect-first onboarding"
+    },
+    "freshAiToolsTitle": "Give your AI ears",
+    "@freshAiToolsTitle": {
+        "description": "playful: connect Omi so your AI assistant can hear what you hear"
+    },
+    "freshAiToolsConnect": "Connect {app}",
+    "@freshAiToolsConnect": {
+        "description": "button; {app} is an app name such as Claude",
+        "placeholders": {
+            "app": {
+                "type": "String"
+            }
+        }
+    },
+    "freshKickerAlmostThere": "Almost there",
+    "@freshKickerAlmostThere": {
+        "description": "Connect-first onboarding"
+    },
+    "freshUseOnMac": "Use Omi on Your Mac",
+    "@freshUseOnMac": {
+        "description": "Connect-first onboarding"
+    },
+    "freshWhileYouWait": "While you wait",
+    "@freshWhileYouWait": {
+        "description": "Connect-first onboarding"
+    },
+    "freshTrialReminder": "We'll remind you before your trial ends.",
+    "@freshTrialReminder": {
+        "description": "Connect-first onboarding, notifications page, for a reader who just started a free trial"
     }
 }

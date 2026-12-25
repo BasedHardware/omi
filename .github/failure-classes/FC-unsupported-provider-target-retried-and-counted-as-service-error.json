@@ -6,13 +6,11 @@
   "canonical_prevention": "Mirror the provider's supported-target table on the caller side (one shared set, with a test pinning parity against the provider's own table), check the session target before queueing dispatch, and count the skip on a bounded metric with one log per session. Provider-agnostic lanes that serve every target stay exempt. Alert error-ratio rules must exclude client-input rejection statuses from the numerator, the denominator, and the volume gate so the budget measures service failures over service-eligible requests.",
   "canonical_prevention_artifact": [
     "backend/utils/translation_language.py",
-    "backend/utils/translation_coordinator.py",
-    "backend/tests/unit/test_nllb_service_metrics.py"
+    "backend/utils/translation_coordinator.py"
   ],
   "evidence_prs": [],
   "scope_hints": [
-    "backend/utils/translation*",
-    "backend/charts/*/templates/prometheusrule.yaml"
+    "backend/utils/translation*"
   ],
   "status": "open"
 }

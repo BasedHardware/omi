@@ -5,9 +5,7 @@ closed event vocabulary, fail-open recording, never uid / conversation / device
 IDs as labels. Label names follow the repo convention (``client_kind``,
 ``app_build``) rather than free-text surface/version strings.
 
-Counters are per-pod. Alert queries must ``sum()`` across
-``job=backend-listen-metrics``. Zero-initialize ``event × client_kind`` only;
-``app_build`` is recorded when seen and is not pre-expanded. Per-user-daily
+Product events create label children on first use. Per-user-daily
 threshold crossings zero-initialize ``event × threshold``.
 """
 
@@ -222,21 +220,7 @@ def _closed(value: object, allowed: frozenset[str], default: str) -> str:
 
 
 def _zero_initialize_label_children() -> None:
-    """Export event×client_kind zeros so idle pods are distinguishable from missing scrapes.
-
-    ``app_build`` is not pre-expanded: every historical build would multiply the
-    series. Default extra labels are the unused sentinels.
-    """
-    for event in sorted(EVENTS):
-        for client_kind in CLIENT_KINDS:
-            OMI_PRODUCT_EVENT_TOTAL.labels(
-                event=event,
-                client_kind=client_kind,
-                app_build='unknown',
-                outcome='none',
-                source='none',
-                op='none',
-            )
+    """Keep the daily threshold baseline independent of product-event traffic."""
     for event in sorted(PER_USER_DAILY_EVENTS):
         for threshold in USER_DAILY_THRESHOLDS:
             OMI_PRODUCT_EVENT_USER_DAILY_OVER_TOTAL.labels(event=event, threshold=str(threshold))

@@ -250,9 +250,14 @@ def get_memories_tool(
         scan_offset = 0
         visible: List[MemoryDB] = []
         max_scan = 5000
+        # MemoryService.read(limit, offset) re-walks rows 0..offset+limit on every
+        # call, so paging the scan in small offsets re-read the same prefix again
+        # and again (a date-scoped miss walked ~27k rows per backing leg for one
+        # empty answer). Grow the window geometrically instead: a near hit costs
+        # what the old 500-row step did, and a full miss walks ~7.8k rows, not ~27.5k.
         while scan_offset < max_scan and len(visible) < target_end:
-            batch_limit = min(500, max_scan - scan_offset)
-            fetch_limit = target_end if scan_offset == 0 else batch_limit
+            window = target_end if scan_offset == 0 else max(scan_offset + 500, scan_offset * 4)
+            fetch_limit = min(window, max_scan) - scan_offset
             batch = service.read(uid, limit=fetch_limit, offset=scan_offset)
             if not batch:
                 break

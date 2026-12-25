@@ -42,7 +42,9 @@ def live_cron(fresh=True):
 
 
 def rendered():
-    return list(documents('--set-string', 'recordSealRepair.imageDigest=sha256:' + 'b' * 64).values())
+    # The packet tool converts one pod to the sharded shape; prod values now render one pod (SCA-3664).
+    shards = ('--set', 'recordSealRepair.shards=5')
+    return list(documents(*shards, '--set-string', 'recordSealRepair.imageDigest=sha256:' + 'b' * 64).values())
 
 
 def image(live):

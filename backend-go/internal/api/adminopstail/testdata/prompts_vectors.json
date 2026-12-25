@@ -1,0 +1,1360 @@
+{
+ "cases": [
+  {
+   "build": 0,
+   "channel": "stable",
+   "uid": "user-a",
+   "want": {
+    "prompts": [
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "a-stars",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Rate us?",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "stars"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "b-nps",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Recommend?",
+      "trigger_count": 3,
+      "trigger_kind": "chat_count",
+      "type": "nps"
+     },
+     {
+      "cta_label": "Go",
+      "cta_url": "https://example.org",
+      "id": "c-choice",
+      "max_per_day": 1,
+      "options": [
+       "1",
+       "2",
+       "3",
+       "4",
+       "5",
+       "6"
+      ],
+      "question": "Pick",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "choice"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "e-build",
+      "max_per_day": 1,
+      "options": [],
+      "question": "New builds",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "banner"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "f-half",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Half",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "stars"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "g-double",
+      "max_per_day": 2,
+      "options": [],
+      "question": "Double pct",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "stars"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "k-explicit",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Explicit id",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "stars"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "l-empty-channels",
+      "max_per_day": 1,
+      "options": [],
+      "question": "All",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "nps"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "m-frac-build",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Fractional",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "banner"
+     }
+    ]
+   }
+  },
+  {
+   "build": 499,
+   "channel": "beta",
+   "uid": "user-a",
+   "want": {
+    "prompts": [
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "a-stars",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Rate us?",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "stars"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "b-nps",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Recommend?",
+      "trigger_count": 3,
+      "trigger_kind": "chat_count",
+      "type": "nps"
+     },
+     {
+      "cta_label": "Go",
+      "cta_url": "https://example.org",
+      "id": "c-choice",
+      "max_per_day": 1,
+      "options": [
+       "1",
+       "2",
+       "3",
+       "4",
+       "5",
+       "6"
+      ],
+      "question": "Pick",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "choice"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "d-beta",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Beta only",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "banner"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "f-half",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Half",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "stars"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "g-double",
+      "max_per_day": 2,
+      "options": [],
+      "question": "Double pct",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "stars"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "k-explicit",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Explicit id",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "stars"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "l-empty-channels",
+      "max_per_day": 1,
+      "options": [],
+      "question": "All",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "nps"
+     }
+    ]
+   }
+  },
+  {
+   "build": 500,
+   "channel": "beta",
+   "uid": "user-a",
+   "want": {
+    "prompts": [
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "a-stars",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Rate us?",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "stars"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "b-nps",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Recommend?",
+      "trigger_count": 3,
+      "trigger_kind": "chat_count",
+      "type": "nps"
+     },
+     {
+      "cta_label": "Go",
+      "cta_url": "https://example.org",
+      "id": "c-choice",
+      "max_per_day": 1,
+      "options": [
+       "1",
+       "2",
+       "3",
+       "4",
+       "5",
+       "6"
+      ],
+      "question": "Pick",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "choice"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "d-beta",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Beta only",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "banner"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "e-build",
+      "max_per_day": 1,
+      "options": [],
+      "question": "New builds",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "banner"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "f-half",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Half",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "stars"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "g-double",
+      "max_per_day": 2,
+      "options": [],
+      "question": "Double pct",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "stars"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "k-explicit",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Explicit id",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "stars"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "l-empty-channels",
+      "max_per_day": 1,
+      "options": [],
+      "question": "All",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "nps"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "m-frac-build",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Fractional",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "banner"
+     }
+    ]
+   }
+  },
+  {
+   "build": 0,
+   "channel": "stable",
+   "uid": "user-b",
+   "want": {
+    "prompts": [
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "a-stars",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Rate us?",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "stars"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "b-nps",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Recommend?",
+      "trigger_count": 3,
+      "trigger_kind": "chat_count",
+      "type": "nps"
+     },
+     {
+      "cta_label": "Go",
+      "cta_url": "https://example.org",
+      "id": "c-choice",
+      "max_per_day": 1,
+      "options": [
+       "1",
+       "2",
+       "3",
+       "4",
+       "5",
+       "6"
+      ],
+      "question": "Pick",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "choice"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "e-build",
+      "max_per_day": 1,
+      "options": [],
+      "question": "New builds",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "banner"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "f-half",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Half",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "stars"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "k-explicit",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Explicit id",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "stars"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "l-empty-channels",
+      "max_per_day": 1,
+      "options": [],
+      "question": "All",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "nps"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "m-frac-build",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Fractional",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "banner"
+     }
+    ]
+   }
+  },
+  {
+   "build": 499,
+   "channel": "beta",
+   "uid": "user-b",
+   "want": {
+    "prompts": [
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "a-stars",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Rate us?",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "stars"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "b-nps",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Recommend?",
+      "trigger_count": 3,
+      "trigger_kind": "chat_count",
+      "type": "nps"
+     },
+     {
+      "cta_label": "Go",
+      "cta_url": "https://example.org",
+      "id": "c-choice",
+      "max_per_day": 1,
+      "options": [
+       "1",
+       "2",
+       "3",
+       "4",
+       "5",
+       "6"
+      ],
+      "question": "Pick",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "choice"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "d-beta",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Beta only",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "banner"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "f-half",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Half",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "stars"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "k-explicit",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Explicit id",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "stars"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "l-empty-channels",
+      "max_per_day": 1,
+      "options": [],
+      "question": "All",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "nps"
+     }
+    ]
+   }
+  },
+  {
+   "build": 500,
+   "channel": "beta",
+   "uid": "user-b",
+   "want": {
+    "prompts": [
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "a-stars",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Rate us?",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "stars"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "b-nps",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Recommend?",
+      "trigger_count": 3,
+      "trigger_kind": "chat_count",
+      "type": "nps"
+     },
+     {
+      "cta_label": "Go",
+      "cta_url": "https://example.org",
+      "id": "c-choice",
+      "max_per_day": 1,
+      "options": [
+       "1",
+       "2",
+       "3",
+       "4",
+       "5",
+       "6"
+      ],
+      "question": "Pick",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "choice"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "d-beta",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Beta only",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "banner"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "e-build",
+      "max_per_day": 1,
+      "options": [],
+      "question": "New builds",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "banner"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "f-half",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Half",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "stars"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "k-explicit",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Explicit id",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "stars"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "l-empty-channels",
+      "max_per_day": 1,
+      "options": [],
+      "question": "All",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "nps"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "m-frac-build",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Fractional",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "banner"
+     }
+    ]
+   }
+  },
+  {
+   "build": 0,
+   "channel": "stable",
+   "uid": "user-c",
+   "want": {
+    "prompts": [
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "a-stars",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Rate us?",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "stars"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "b-nps",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Recommend?",
+      "trigger_count": 3,
+      "trigger_kind": "chat_count",
+      "type": "nps"
+     },
+     {
+      "cta_label": "Go",
+      "cta_url": "https://example.org",
+      "id": "c-choice",
+      "max_per_day": 1,
+      "options": [
+       "1",
+       "2",
+       "3",
+       "4",
+       "5",
+       "6"
+      ],
+      "question": "Pick",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "choice"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "e-build",
+      "max_per_day": 1,
+      "options": [],
+      "question": "New builds",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "banner"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "f-half",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Half",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "stars"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "k-explicit",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Explicit id",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "stars"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "l-empty-channels",
+      "max_per_day": 1,
+      "options": [],
+      "question": "All",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "nps"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "m-frac-build",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Fractional",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "banner"
+     }
+    ]
+   }
+  },
+  {
+   "build": 499,
+   "channel": "beta",
+   "uid": "user-c",
+   "want": {
+    "prompts": [
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "a-stars",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Rate us?",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "stars"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "b-nps",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Recommend?",
+      "trigger_count": 3,
+      "trigger_kind": "chat_count",
+      "type": "nps"
+     },
+     {
+      "cta_label": "Go",
+      "cta_url": "https://example.org",
+      "id": "c-choice",
+      "max_per_day": 1,
+      "options": [
+       "1",
+       "2",
+       "3",
+       "4",
+       "5",
+       "6"
+      ],
+      "question": "Pick",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "choice"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "d-beta",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Beta only",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "banner"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "f-half",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Half",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "stars"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "k-explicit",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Explicit id",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "stars"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "l-empty-channels",
+      "max_per_day": 1,
+      "options": [],
+      "question": "All",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "nps"
+     }
+    ]
+   }
+  },
+  {
+   "build": 500,
+   "channel": "beta",
+   "uid": "user-c",
+   "want": {
+    "prompts": [
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "a-stars",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Rate us?",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "stars"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "b-nps",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Recommend?",
+      "trigger_count": 3,
+      "trigger_kind": "chat_count",
+      "type": "nps"
+     },
+     {
+      "cta_label": "Go",
+      "cta_url": "https://example.org",
+      "id": "c-choice",
+      "max_per_day": 1,
+      "options": [
+       "1",
+       "2",
+       "3",
+       "4",
+       "5",
+       "6"
+      ],
+      "question": "Pick",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "choice"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "d-beta",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Beta only",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "banner"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "e-build",
+      "max_per_day": 1,
+      "options": [],
+      "question": "New builds",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "banner"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "f-half",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Half",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "stars"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "k-explicit",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Explicit id",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "stars"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "l-empty-channels",
+      "max_per_day": 1,
+      "options": [],
+      "question": "All",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "nps"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "m-frac-build",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Fractional",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "banner"
+     }
+    ]
+   }
+  },
+  {
+   "build": 0,
+   "channel": "stable",
+   "uid": "user-d",
+   "want": {
+    "prompts": [
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "a-stars",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Rate us?",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "stars"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "b-nps",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Recommend?",
+      "trigger_count": 3,
+      "trigger_kind": "chat_count",
+      "type": "nps"
+     },
+     {
+      "cta_label": "Go",
+      "cta_url": "https://example.org",
+      "id": "c-choice",
+      "max_per_day": 1,
+      "options": [
+       "1",
+       "2",
+       "3",
+       "4",
+       "5",
+       "6"
+      ],
+      "question": "Pick",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "choice"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "e-build",
+      "max_per_day": 1,
+      "options": [],
+      "question": "New builds",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "banner"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "k-explicit",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Explicit id",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "stars"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "l-empty-channels",
+      "max_per_day": 1,
+      "options": [],
+      "question": "All",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "nps"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "m-frac-build",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Fractional",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "banner"
+     }
+    ]
+   }
+  },
+  {
+   "build": 499,
+   "channel": "beta",
+   "uid": "user-d",
+   "want": {
+    "prompts": [
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "a-stars",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Rate us?",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "stars"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "b-nps",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Recommend?",
+      "trigger_count": 3,
+      "trigger_kind": "chat_count",
+      "type": "nps"
+     },
+     {
+      "cta_label": "Go",
+      "cta_url": "https://example.org",
+      "id": "c-choice",
+      "max_per_day": 1,
+      "options": [
+       "1",
+       "2",
+       "3",
+       "4",
+       "5",
+       "6"
+      ],
+      "question": "Pick",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "choice"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "d-beta",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Beta only",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "banner"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "k-explicit",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Explicit id",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "stars"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "l-empty-channels",
+      "max_per_day": 1,
+      "options": [],
+      "question": "All",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "nps"
+     }
+    ]
+   }
+  },
+  {
+   "build": 500,
+   "channel": "beta",
+   "uid": "user-d",
+   "want": {
+    "prompts": [
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "a-stars",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Rate us?",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "stars"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "b-nps",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Recommend?",
+      "trigger_count": 3,
+      "trigger_kind": "chat_count",
+      "type": "nps"
+     },
+     {
+      "cta_label": "Go",
+      "cta_url": "https://example.org",
+      "id": "c-choice",
+      "max_per_day": 1,
+      "options": [
+       "1",
+       "2",
+       "3",
+       "4",
+       "5",
+       "6"
+      ],
+      "question": "Pick",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "choice"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "d-beta",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Beta only",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "banner"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "e-build",
+      "max_per_day": 1,
+      "options": [],
+      "question": "New builds",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "banner"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "k-explicit",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Explicit id",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "stars"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "l-empty-channels",
+      "max_per_day": 1,
+      "options": [],
+      "question": "All",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "nps"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "m-frac-build",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Fractional",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "banner"
+     }
+    ]
+   }
+  }
+ ],
+ "docs": [
+  {
+   "id": "a-stars",
+   "question": "Rate us?",
+   "type": "stars"
+  },
+  {
+   "id": "b-nps",
+   "max_per_day": 0,
+   "question": "Recommend?",
+   "trigger": {
+    "count": 3,
+    "kind": "chat_count"
+   },
+   "type": "nps"
+  },
+  {
+   "cta": {
+    "label": "Go",
+    "url": "https://example.org"
+   },
+   "id": "c-choice",
+   "options": [
+    "1",
+    "2",
+    "3",
+    "4",
+    "5",
+    "6",
+    "7"
+   ],
+   "question": "Pick",
+   "type": "choice"
+  },
+  {
+   "audience": {
+    "channels": [
+     "beta"
+    ]
+   },
+   "id": "d-beta",
+   "question": "Beta only",
+   "type": "banner"
+  },
+  {
+   "audience": {
+    "min_build": 500
+   },
+   "id": "e-build",
+   "question": "New builds",
+   "type": "banner"
+  },
+  {
+   "audience": {
+    "rollout_pct": 50
+   },
+   "id": "f-half",
+   "question": "Half",
+   "type": "stars"
+  },
+  {
+   "audience": {
+    "rollout_pct": 30.0
+   },
+   "id": "g-double",
+   "max_per_day": 2.0,
+   "question": "Double pct",
+   "type": "stars"
+  },
+  {
+   "audience": {
+    "rollout_pct": 0
+   },
+   "id": "h-zero",
+   "question": "Nobody",
+   "type": "stars"
+  },
+  {
+   "id": "i-badtype",
+   "question": "No",
+   "type": "slider"
+  },
+  {
+   "id": "j-noquestion",
+   "type": "stars"
+  },
+  {
+   "id": "k-explicit",
+   "question": "Explicit id",
+   "type": "stars"
+  },
+  {
+   "audience": {
+    "min_build": 499.5
+   },
+   "id": "m-frac-build",
+   "question": "Fractional",
+   "type": "banner"
+  },
+  {
+   "audience": {
+    "channels": []
+   },
+   "id": "l-empty-channels",
+   "question": "All",
+   "type": "nps"
+  }
+ ]
+}

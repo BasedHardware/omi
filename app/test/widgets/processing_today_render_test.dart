@@ -683,15 +683,72 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     debugDefaultTargetPlatformOverride = null;
   });
+  Future<void> expectTranscriptionNotice(WidgetTester tester, String wait) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = _phone;
+    addTearDown(tester.view.reset);
+    TranscriptionPendingConversations.reset();
+    addTearDown(TranscriptionPendingConversations.reset);
+    final failed = ServerConversation.fromJson({
+      ...heldListRowJson(),
+      'transcription_wait': wait,
+      'id': wait,
+      'created_at': clock.now().toUtc().toIso8601String(),
+      'started_at': clock.now().toUtc().toIso8601String(),
+    });
+    final store = _store(true, []);
+    await store.refresh();
+    final monitor = CaptureWedgeMonitor(
+        featureGate: () async => false,
+        track: (_, __) {},
+        bleRetry: (_) async {},
+        appBuild: () => 'fixture',
+        platform: () => 'ios');
+    addTearDown(store.dispose);
+    addTearDown(monitor.dispose);
+    var attempts = 0;
+    final boundary = GlobalKey();
+    await tester.pumpWidget(RepaintBoundary(
+        key: boundary,
+        child: MaterialApp(
+            debugShowCheckedModeBanner: false,
+            theme: _theme(),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+                body: NeedsAttentionSection(
+                    store: store,
+                    captureMonitor: monitor,
+                    failedConversations: [failed],
+                    openConversation: (_, __) async {},
+                    reprocess: (id) async {
+                      attempts++;
+                      return const ReprocessFailed();
+                    })))));
+    await _capture(tester, boundary, '002-mobile-ios-activity-$wait-before-tap');
+    expect(find.text('Try Again'), findsNothing);
+    expect(find.textContaining('Not transcribed yet'), findsOneWidget);
+    expect(find.textContaining("Couldn't transcribe"), findsNothing);
+    expect(attempts, 0);
+    expect(TranscriptionPendingConversations.contains(wait), isFalse);
+    await tester.pumpWidget(const SizedBox());
+    debugDefaultTargetPlatformOverride = null;
+  }
+
+  for (final wait in ['overdue', 'failed']) {
+    evidenceTest('an Activity row the server marks $wait says not transcribed yet before any tap',
+        (tester) => expectTranscriptionNotice(tester, wait));
+  }
   evidenceTest('a failed Activity row waiting for transcription shows waiting with no retry', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = _phone;
     addTearDown(tester.view.reset);
     TranscriptionPendingConversations.reset();
     addTearDown(TranscriptionPendingConversations.reset);
-    // The real Home/list row for a held recording, (a) in ../helpers/transcription_hold_wire.dart.
+    // The Home/list row for a held recording, (a) in ../helpers/transcription_hold_wire.dart, from a
+    // server without `transcription_wait`: only the 409 says it is waiting.
     final failed = ServerConversation.fromJson({
-      ...heldListRowJson(),
+      ...withoutTranscriptionWait(heldListRowJson()),
       'id': 'pending',
       'created_at': clock.now().toUtc().toIso8601String(),
       'started_at': clock.now().toUtc().toIso8601String(),

@@ -552,7 +552,7 @@ void main() {
     ));
     await tester.pump();
     expect(find.byKey(const Key('voice_profile_recording_in_progress')), findsOneWidget);
-    expect(find.textContaining('Finish it first'), findsOneWidget);
+    expect(find.textContaining('Open it at the top of Home and tap End Conversation'), findsOneWidget);
     expect(find.text('Learning your voice'), findsNothing);
     // No "just talk" instructions next to a notice that says not to.
     expect(find.textContaining('Just talk'), findsNothing);

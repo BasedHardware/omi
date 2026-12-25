@@ -27,6 +27,8 @@ MONITORING_PAGE_BUDGET = 8
 NAME = re.compile(r"[a-z][a-z0-9-]{0,62}")
 LOG_PAGE_SIZE = 10_000
 LOG_PAGE_BUDGET = 24
+# Logs Viewer reads this view; _AllLogs needs a private-log grant (SCA-3589).
+LOG_VIEW = "buckets/_Default/views/_Default"
 # Like 2xx and 3xx, production 429 request logs are sampled at 10%.
 SAMPLED_CLIENT_STATUSES = (429,)
 # A designed-refusal record is written while its request is in flight. Its
@@ -513,7 +515,7 @@ class Telemetry:
         """Yield every entry for the filter, spending the evaluator's shared page budget."""
         project = f"projects/{self.project}"
         body = {
-            "resourceNames": [f"{project}/locations/global/buckets/_Default/views/_AllLogs"],
+            "resourceNames": [f"{project}/locations/global/{LOG_VIEW}"],
             "filter": " AND ".join(filters),
             "pageSize": LOG_PAGE_SIZE,
         }
@@ -951,6 +953,8 @@ def read_window(
         reason = "telemetry_unreadable"
         if isinstance(error, urllib.error.HTTPError):
             reason = f"telemetry_http_{error.code}"
+            endpoint = urllib.parse.urlsplit(error.url or "")
+            unavailable["endpoint"] = endpoint.netloc + endpoint.path
         elif isinstance(error, urllib.error.URLError) and isinstance(error.reason, TimeoutError):
             reason = "telemetry_timeout"
         elif isinstance(error, LogPageBudgetExceeded):
@@ -966,7 +970,8 @@ def print_summary(result, stream):
 
     print(f'{result["service"]} {result["window"]} {result["verdict"]}', file=stream)
     if result.get("reason"):
-        print(result["reason"], file=stream)
+        endpoint = f' from {result["endpoint"]}' if result.get("endpoint") else ""
+        print(result["reason"] + endpoint, file=stream)
     if result["verdict"] == "NO_COMPARATOR" and result["service"] != "plugins":
         print("Service counts before refusal adjustment", file=stream)
     checks = result["checks"]

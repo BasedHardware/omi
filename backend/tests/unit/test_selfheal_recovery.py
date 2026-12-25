@@ -615,3 +615,13 @@ def test_recovery_discard_requires_current_explicit_decision():
     assert not verified_recovery_discard(True, {'trigger': 'capture_end', 'verdict': 'discard'})
     assert not verified_recovery_discard(True, {'trigger': 'server_recovery', 'verdict': 'keep'})
     assert not verified_recovery_discard(True, None)
+
+
+@pytest.mark.parametrize('marker', [NOW, None])
+def test_retention_precedes_content_and_prevents_all_admission_writes(marker, monkeypatch):
+    conversation = _recovery_conversation({jobs.RETAINED_AT: marker})
+    monkeypatch.setattr(jobs.conversations_db, 'raw_conversation_has_content', MagicMock(side_effect=AssertionError))
+    assert jobs.recovery_admission_refusal('uid-1', conversation.data, CUTOFF) == 'retained_without_transcription'
+    transaction, intent = _recover(conversation)
+    assert intent['status'] == 'refused_retained_without_transcription'
+    assert not transaction.sets and not transaction.updates

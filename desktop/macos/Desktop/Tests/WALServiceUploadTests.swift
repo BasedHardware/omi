@@ -156,6 +156,8 @@ import XCTest
 
     private var walDir: URL = FileManager.default.temporaryDirectory
     private lazy var service: WALService = makeService()
+    private var frameRetry: (@MainActor () -> Void)?
+    private var frameRetryDelays: [Duration] = []
 
     override func setUp() async throws {
       walDir = FileManager.default.temporaryDirectory
@@ -167,6 +169,7 @@ import XCTest
     }
 
     override func tearDown() async throws {
+      frameRetry = nil
       service.uploadLocalFilesHandler = nil
       DesktopDiagnosticsManager.shared.resetForTests()
       try? FileManager.default.removeItem(at: walDir)
@@ -190,13 +193,25 @@ import XCTest
         metadataWriter: metadataWriter,
         walDirectoryForTesting: walDir,
         walDirectoryUnavailableForTesting: !walDirectoryAvailable,
-        timestampProvider: timestampProvider
+        timestampProvider: timestampProvider,
+        frameRetryScheduler: { [weak self] delay, retry in
+          guard let self else { return }
+          XCTAssertNil(self.frameRetry)
+          self.frameRetryDelays.append(delay)
+          self.frameRetry = retry
+        }
       )
       if resetWals {
         service.setWalsForTesting([])
       }
       service.uploadLocalFilesHandler = nil
       return service
+    }
+
+    private func runScheduledFrameRetry() throws {
+      let retry = try XCTUnwrap(frameRetry)
+      frameRetry = nil
+      retry()
     }
 
     private func seedWalOnDisk(fileName: String = "audio_dev1_opus_16000_1_fs80_1700000000.bin") throws -> WALEntry {
@@ -467,7 +482,7 @@ import XCTest
       XCTAssertEqual(service.currentFramesSyncedForTesting, [false, true])
       XCTAssertNotNil(service.errorMessage)
 
-      service.createWalFromCurrentFramesForTesting()
+      try runScheduledFrameRetry()
       await service.waitForFrameWriteForTesting()
 
       let wal = try XCTUnwrap(service.wals.first)
@@ -519,6 +534,128 @@ import XCTest
       XCTAssertEqual(service.currentFramesSyncedForTesting, [true, false])
     }
 
+    func testPersistentWriteFailureKeepsNewestEightBatchesAndRetriesInOrderAfterStop() async throws {
+      let failures = Array(repeating: SequencedFrameWriter.Step.fail, count: 8)
+      let writer = SequencedFrameWriter(failures + Array(repeating: .succeed, count: 8))
+      let fixedTime = 1_700_000_000
+      service = makeService(
+        frameWriter: { try await writer.write($0) },
+        timestampProvider: { fixedTime }
+      )
+      let frames = (0..<20).map { Data([UInt8($0), 0xAF]) }
+      service.startRecording(device: "device-a", codec: "opus")
+      for (index, frame) in frames.enumerated() {
+        service.addFrame(frame)
+        service.createWalFromCurrentFramesForTesting()
+        await service.waitForFrameWriteForTesting()
+        XCTAssertEqual(service.pendingFrameBatchCountForTesting, min(index + 1, 8))
+      }
+      service.stopRecording()
+
+      let attemptsBeforeRetry = await writer.recordedCallCount()
+      XCTAssertEqual(attemptsBeforeRetry, 1)
+      XCTAssertEqual(service.currentFramesForTesting, Array(frames.suffix(8)))
+      let drop = try latestHealthSnapshot()
+      XCTAssertEqual(drop["recovery_action"] as? String, "drop_frames")
+      XCTAssertEqual(drop["dropped_bytes"] as? Int, 2)
+      XCTAssertEqual(service.errorMessage, "Some recorded audio could not be saved and was lost.")
+
+      for _ in failures {
+        try runScheduledFrameRetry()
+        await service.waitForFrameWriteForTesting()
+      }
+      XCTAssertEqual(frameRetryDelays, [1, 2, 4, 8, 16, 32, 60, 60].map { .seconds($0) })
+      XCTAssertEqual(service.pendingFrameBatchCountForTesting, 0)
+      XCTAssertEqual(service.persistenceState, .ready)
+      XCTAssertEqual(service.errorMessage, "Some recorded audio could not be saved and was lost.")
+      XCTAssertEqual(service.wals.map(\.timerStart), Array((fixedTime + 12)..<(fixedTime + 20)))
+      for (wal, frame) in zip(service.wals, frames.suffix(8)) {
+        let fileURL = walDir.appendingPathComponent(try XCTUnwrap(wal.filePath))
+        XCTAssertEqual(try Data(contentsOf: fileURL), WALService.encodeFrames([frame]))
+      }
+    }
+
+    func testQueueCapPreservesInFlightHeadAndDropsOldestWaitingBatch() async throws {
+      let writer = SequencedFrameWriter([.pauseThenSucceed] + Array(repeating: .succeed, count: 7))
+      let start = 1_700_000_000
+      service = makeService(frameWriter: { try await writer.write($0) }, timestampProvider: { start })
+      service.startRecording(device: "device-a", codec: "opus")
+      service.addFrame(Data([0]))
+      service.createWalFromCurrentFramesForTesting()
+      await writer.waitForCall(1)
+
+      for index in 1...8 {
+        service.addFrame(Data([UInt8(index)]))
+        service.createWalFromCurrentFramesForTesting()
+      }
+      service.stopRecording()
+      XCTAssertEqual(service.pendingFrameBatchCountForTesting, 8)
+
+      await writer.releaseCall(1)
+      await service.waitForFrameWriteForTesting()
+      XCTAssertEqual(service.pendingFrameBatchCountForTesting, 0)
+      XCTAssertEqual(service.wals.map(\.timerStart), [start] + Array((start + 2)...(start + 8)))
+    }
+
+    func testIdentityCollisionInPendingHeadDoesNotStallLaterBatch() async throws {
+      let writer = SequencedFrameWriter([.fail, .succeed])
+      let start = 1_700_000_000
+      service = makeService(frameWriter: { try await writer.write($0) }, timestampProvider: { start })
+      service.startRecording(device: "device-a", codec: "opus")
+      service.addFrame(Data([0xA0]))
+      service.createWalFromCurrentFramesForTesting()
+      await service.waitForFrameWriteForTesting()
+
+      let collision = WALEntry(
+        timerStart: start, codec: "opus", status: .miss, storage: .disk, seconds: 60,
+        device: "device-a", deviceModel: "Omi"
+      )
+      service.setWalsForTesting([collision])
+      let retainedFrame = Data([0xB0, 0xB1])
+      service.addFrame(retainedFrame)
+      service.stopRecording()
+      try runScheduledFrameRetry()
+      await service.waitForFrameWriteForTesting()
+
+      XCTAssertEqual(service.pendingFrameBatchCountForTesting, 0)
+      XCTAssertEqual(service.wals.map(\.timerStart), [start, start + 1])
+      let saved = try XCTUnwrap(service.wals.last?.filePath)
+      XCTAssertEqual(
+        try Data(contentsOf: walDir.appendingPathComponent(saved)), WALService.encodeFrames([retainedFrame]))
+      let drop = try latestHealthSnapshot()
+      XCTAssertEqual(drop["wal_drop_reason"] as? String, "wal_identity_collision")
+      XCTAssertEqual(drop["dropped_bytes"] as? Int, 1)
+    }
+
+    func testExistingAudioFileAndRecoveryRecordSurviveCollision() async throws {
+      let start = 1_700_000_000
+      service = makeService(timestampProvider: { start })
+      let existing = WALEntry(
+        timerStart: start, codec: "opus", status: .miss, storage: .disk, seconds: 60,
+        device: "device-a", deviceModel: "Omi"
+      )
+      let fileName = existing.generateFileName()
+      let fileURL = walDir.appendingPathComponent(fileName)
+      let recoveryURL = walDir.appendingPathComponent(fileName + ".wal-pending.json")
+      let existingAudio = WALService.encodeFrames([Data([0xA0])])
+      let existingRecovery = Data([0xA1])
+      try existingAudio.write(to: fileURL)
+      try existingRecovery.write(to: recoveryURL)
+
+      service.startRecording(device: "device-a", codec: "opus")
+      service.addFrame(Data([0xB0]))
+      service.createWalFromCurrentFramesForTesting()
+      service.addFrame(Data([0xC0]))
+      service.stopRecording()
+      await service.waitForFrameWriteForTesting()
+
+      XCTAssertEqual(service.pendingFrameBatchCountForTesting, 0)
+      XCTAssertEqual(service.wals.map(\.timerStart), [start + 1])
+      XCTAssertEqual(try Data(contentsOf: fileURL), existingAudio)
+      XCTAssertEqual(try Data(contentsOf: recoveryURL), existingRecovery)
+      XCTAssertTrue(frameRetryDelays.isEmpty)
+    }
+
     func testFailedDeviceABatchCannotMixWithDeviceBFrames() async throws {
       let writer = SequencedFrameWriter([.fail, .pauseThenSucceed, .succeed])
       let fixedTime = 1_700_000_000
@@ -540,6 +677,7 @@ import XCTest
 
       service.startRecording(device: "device-b", codec: "opus_fs320")
       let startB = try XCTUnwrap(service.activeStartTimeForTesting)
+      try runScheduledFrameRetry()
       await writer.waitForCall(2)
       service.addFrame(frameB, synced: true)
       XCTAssertEqual(service.activeDeviceForTesting, "device-b")
@@ -728,7 +866,7 @@ import XCTest
       XCTAssertEqual(service.pendingFrameBatchCountForTesting, 1)
       XCTAssertEqual(service.currentFramesForTesting, [frame])
 
-      service.createWalFromCurrentFramesForTesting()
+      try runScheduledFrameRetry()
       await service.waitForFrameWriteForTesting()
 
       XCTAssertEqual(service.pendingFrameBatchCountForTesting, 0)

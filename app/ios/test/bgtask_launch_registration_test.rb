@@ -50,9 +50,49 @@ class BGTaskLaunchRegistrationTest < Minitest::Test
     assert_operator guard, :<, register
   end
 
+  # Crashlytics 3f625542: OnDeviceParakeet.framework is loaded after launch. Without its own settings it
+  # inherits Pods-Runner's linker flags (-ObjC plus every static pod) and Runner's bridging header, so the
+  # load runs a second copy of each pod's +load and flutter_foreground_task's copy registers its launch
+  # handler again, after launch.
+  def test_on_device_parakeet_framework_links_no_pods
+    assert_target_links_no_pods('OnDeviceParakeet', expected_configs: 12)
+  end
+
+  # Follow-up to #28402: BatteryWidget.appex has no base xcconfig of its own, so without blanking the
+  # same five settings it statically links a second copy of Runner's pods (~70 MB + 12 +load methods)
+  # inside a WidgetKit extension subject to iOS's 30 MB memory limit.
+  def test_battery_widget_extension_links_no_pods
+    assert_target_links_no_pods('BatteryWidget', expected_configs: 9)
+  end
+
   def test_app_uses_the_vendored_background_service
     pubspec = File.read(File.join(APP_ROOT, 'pubspec.yaml'))
     overrides = pubspec[pubspec.index("\ndependency_overrides:")..]
     assert_match(%r{flutter_background_service_ios:\n\s+path: packages/flutter_background_service_ios}, overrides)
+  end
+
+  private
+
+  def assert_target_links_no_pods(target_name, expected_configs:)
+    project = File.read(File.join(APP_ROOT, 'ios', 'Runner.xcodeproj', 'project.pbxproj'))
+    target = project[%r{^\t\t\w{24} /\* #{Regexp.escape(target_name)} \*/ = \{\n\t\t\tisa = PBXNativeTarget;.*?^\t\t\};}m]
+    refute_nil target, "missing PBXNativeTarget #{target_name}"
+    frameworks_phase_id = target[%r{(\w{24}) /\* Frameworks \*/}, 1]
+    refute_nil frameworks_phase_id, "#{target_name} missing Frameworks build phase"
+    frameworks_phase = project[%r{^\t\t#{frameworks_phase_id} /\* Frameworks \*/ = \{.*?^\t\t\};}m]
+    refute_nil frameworks_phase
+    refute_match(/Pods_/, frameworks_phase, "#{target_name} directly links a Pods framework")
+
+    list = project[%r{buildConfigurationList = (\w+) /\* Build configuration list for PBXNativeTarget "#{Regexp.escape(target_name)}" \*/}, 1]
+    refute_nil list
+    ids = project[%r{^\t\t#{list} /\*.*?buildConfigurations = \((.*?)\);}m, 1].scan(%r{(\w{24}) /\*}).flatten
+    assert_equal expected_configs, ids.size
+    ids.each do |id|
+      config = project[%r{^\t\t#{id} /\* [^*]+ \*/ = \{\n\t\t\tisa = XCBuildConfiguration;.*?^\t\t\};}m]
+      refute_nil config, "missing XCBuildConfiguration #{id} for #{target_name}"
+      %w[OTHER_LDFLAGS FRAMEWORK_SEARCH_PATHS LIBRARY_SEARCH_PATHS HEADER_SEARCH_PATHS SWIFT_OBJC_BRIDGING_HEADER].each do |key|
+        assert_includes config, %(#{key} = "";), "#{target_name} #{config[/name = "?([^";]+)/, 1]} inherits Runner's #{key}"
+      end
+    end
   end
 end

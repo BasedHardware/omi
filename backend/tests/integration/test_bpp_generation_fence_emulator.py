@@ -9,6 +9,7 @@ from copy import deepcopy
 from datetime import datetime, timezone, timedelta
 import inspect
 import os
+import threading
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -142,6 +143,7 @@ def test_actual_writer_rotates_token_in_source_commit_and_revalidates(world, mon
 
     w = world
     if negative_lookups:
+        w.client.document('ops_kill_switches/privacy_negative_lookup_cache').set({'disabled': False})
         monkeypatch.setattr(w.privacy, 'lever_enabled', lambda name, uid: name == 'privacy_negative_lookup_cache')
     denial = None
     # Establish the before-state without counting setup commits as writer proof.
@@ -503,12 +505,15 @@ def test_actual_nonatomic_bulk_pairs_each_authority_with_token(world):
 
 
 def test_real_account_subtree_wipe_keeps_blocked_token_outside_user_walk(world, monkeypatch):
-    from database import batch_pipeline_purge, user_data_deletion
+    from database import batch_pipeline_purge, user_data_deletion, redis_db
+    import fakeredis
     from database._client import delete_collection_recursive
     from database.batch_privacy_attempt import batch_privacy_attempt
 
     w = world
     monkeypatch.setattr(batch_pipeline_purge, 'get_data_plane_firestore_client', lambda: w.client)
+    monkeypatch.setattr(user_data_deletion, 'get_data_plane_firestore_client', lambda: w.client)
+    monkeypatch.setattr(redis_db, 'r', fakeredis.FakeRedis())
     monkeypatch.delenv('BUCKET_BATCH_PIPELINE', raising=False)
     with batch_privacy_attempt():
         assert w.check() == 7
@@ -653,11 +658,11 @@ def test_standalone_platform_backfill_installs_fence_before_admin_client(world, 
     query.order_by = query.limit = query.start_after = lambda *a: query
     query.stream = lambda: iter([w.user.get()])
 
-    def client():
+    def client(app):
         assert installed, 'standalone producer must install before client construction'
         return SimpleNamespace(collection=lambda name: query)
 
-    monkeypatch.setattr(backfill.fs, 'client', client)
+    monkeypatch.setattr(backfill, 'migration_firestore_client', client)
     backfill.main()
     assert w.user.get().to_dict()['signup_platform'] == 'desktop'
     assert w.token.get().to_dict()['memo_token'] != before['memo_token']
@@ -955,3 +960,40 @@ def test_kill_switch_restores_rotation_for_cas_metadata(world, monkeypatch):
     before = w.token.get().to_dict().get(w.fence.TOKEN_FIELD)
     _cas(w, {'summary_processing_owner': 'worker-1'}, w.source.get())
     assert w.token.get().to_dict().get(w.fence.TOKEN_FIELD) != before
+
+
+def test_negative_mismatch_survives_authorization_rollback(world, monkeypatch):
+    w = world
+    cache = w.privacy.negative_cache
+    monkeypatch.setattr(cache, 'TRIPPED', threading.Event())
+    switch = w.client.document('ops_kill_switches/privacy_negative_lookup_cache')
+    switch.set({'disabled': False})
+    shadow = False
+    monkeypatch.setattr(
+        w.privacy,
+        'lever_enabled',
+        lambda name, uid: name == 'privacy_negative_lookup_cache' or (shadow and name == 'privacy_checks_shadow'),
+    )
+    hits = w.privacy.metrics.NEGATIVE_LOOKUPS.labels('deleted_conversations', 'enforce', 'hit')
+    before = hits._value.get()
+    assert w.check() == w.check() == 7
+    assert hits._value.get() == before + 1
+    # A second replica has the same warm hint. Simulate an unfenced writer
+    # only on the disposable loopback emulator, then compare under shadow.
+    warm = cache.LOOKUPS
+    shadow = True
+    monkeypatch.setattr(cache, 'LOOKUPS', w.privacy.BoundedTTLCache())
+    assert w.check() == 7
+    tombstone = w.user.collection('deleted_conversations').document('source')
+    with monkeypatch.context() as writer:
+        writer.setattr(w.fence, 'augment_commit', lambda request, **_: (request, len(request['writes'])))
+        tombstone.set({'deleted': True})
+    with pytest.raises(w.privacy.BatchPrivacyBlocked, match='conversation_deleted'):
+        w.check()
+    assert switch.get().to_dict() == {'disabled': True}
+    shadow = False
+    monkeypatch.setattr(cache, 'TRIPPED', threading.Event())
+    monkeypatch.setattr(cache, 'LOOKUPS', warm)
+    with pytest.raises(w.privacy.BatchPrivacyBlocked, match='conversation_deleted'):
+        w.check()
+    assert hits._value.get() == before + 1

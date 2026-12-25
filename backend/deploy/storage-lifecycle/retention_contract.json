@@ -27,13 +27,10 @@
       "code": {"path": "backend/utils/batch_pipeline/upload_policy.py", "pattern": "^UPLOAD_PENDING_SECONDS = 30 \\* 60$"}
     },
     "allowance_held": {
-      "days": 53,
-      "server_expiry_days": 60,
-      "terminal_day": 59,
-      "decided_by": "David Zhang",
-      "ruling": "event:ev-b0911b15627430e5ea3f",
-      "note": "David Zhang 2026-12-08 (anx event:ev-b0911b15627430e5ea3f, SCA-6157 comment 01a2571b-6843-7416-bbdf-ac6c5b921941): unclaimed free-tier allowance_held audio still parked after a usage-month rollover enters dead/input_expiring at day 59 (days=53 + margin_days=7 = 60). Amended 2026-12-09 (anx event:ev-aaef4ec48f9f24cb584b): the prod batch-pipeline-staging bucket replaces whole-bucket day-60 GCS Delete with day-60 SetStorageClass COLDLINE (>=128 KiB, soft_delete=0 intact) so held #27639 speech and active legal holds/DSARs never silently auto-delete; explicit user/account erasure still deletes immediately. The phone retains the local copy (#26970). Idle drain of closed-month held audio is #27016. Mobile UI copy is SCA-7497.",
-      "code": {"path": "backend/config/batch_pipeline_retention.py", "pattern": "^LIFECYCLE_DAYS = 60$"}
+      "days": null,
+      "decided_by": "Repository owner",
+      "ruling": "issue:27930",
+      "note": "Owner decision 2026-12-09 (#27930): audio the server holds or parks itself is kept until it is released or its owner erases it. No age ends the hold and no age Delete may reach it. This supersedes the day-59 dead/input_expiring server expiry of event:ev-b0911b15627430e5ea3f (2026-12-08). The day-60 Coldline transition of event:ev-aaef4ec48f9f24cb584b stays. Explicit user/account erasure still deletes immediately."
     },
     "batch_finalization_alarm": {
       "days": 0.0833,
@@ -92,7 +89,7 @@
     "based-hardware-batch-pipeline-staging": {
       "env": "BUCKET_BATCH_PIPELINE",
       "project": "based-hardware",
-      "note": "David Zhang 2026-12-09 (anx event:ev-aaef4ec48f9f24cb584b): replaced the whole-bucket 60-day GCS Delete with 60-day SetStorageClass COLDLINE (STANDARD/REGIONAL, sizeAboveBytes 131072) so held speech (#27639) and active legal holds/DSARs never silently auto-delete while keeping immediate privacy erasure (soft_delete_seconds_max: 0) and zero per-object hold plumbing. Unclaimed free-tier allowance_held audio still enters day-59 dead/input_expiring under David Zhang event:ev-b0911b15627430e5ea3f; session-staging/ keeps its 7-day Delete.",
+      "note": "David Zhang 2026-12-09 (anx event:ev-aaef4ec48f9f24cb584b): replaced the whole-bucket 60-day GCS Delete with 60-day SetStorageClass COLDLINE (STANDARD/REGIONAL, sizeAboveBytes 131072) so held speech (#27639) and active legal holds/DSARs never silently auto-delete while keeping immediate privacy erasure (soft_delete_seconds_max: 0) and zero per-object hold plumbing. Held and parked audio never expires by age (#27930); session-staging/ keeps its 7-day Delete.",
       "protected_prefixes": [""],
       "holds": ["allowance_hold_retry_max", "vendor_failover_held_stale_grace_max", "scheduler_requeue_delay_max",
                 "artifact_cleanup_after_projection", "upload_pending", "batch_finalization_alarm", "allowance_held"],

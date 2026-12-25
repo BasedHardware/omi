@@ -102,7 +102,7 @@ def test_kill_switches_restore_legacy_paths(monkeypatch, value):
         ('human', 'Stretch 09:00 to 09:00.\n\nTranscript:\n[L1 09:00] SPEAKER_01: one two three'),
     ]
     assert outline.messages(stretch, timezone.utc, cache_prefix=True) == [
-        ('system', outline.OUTLINE_CACHE_PREFIX),
+        ('system', outline.outline_cache_prefix()),
         ('system', outline.HARD_BOUNDARY_RULE.replace('{silence_boundary}', 'Five minutes')),
         ('human', 'Transcript:\n[L1 09:00] SPEAKER_01: one two three\n\nStretch 09:00 to 09:00.'),
     ]
@@ -138,6 +138,28 @@ def test_mixed_speaker_cluster_binds_only_positive_segment_ids():
     assert 'turn-carried' not in rule
 
 
+def test_short_solo_manual_note_is_written_as_the_owners_own_note():
+    note = [dict(seg('remind me to call an exterminator tomorrow at nine'), speaker_identity_status='no_match')]
+    self_rule = quality_text.notes_owner_rule(quality_text.OWNER_SELF_NOTE)
+    unidentified = quality_text.notes_owner_rule(quality_text.OWNER_UNIDENTIFIED)
+    rules = lambda **fields: quality_levers.notes_inputs({'transcript_segments': note, **fields})['quality_rules']
+    assert rules(manual_end=True).startswith(self_rule)
+    # An automatic capture, a second voice, an explicit non-owner label or a long recording keeps neutral wording.
+    assert rules(manual_end=False).startswith(unidentified)
+    two_voices = [*note, seg('sure', speaker='SPEAKER_01')]
+    assert quality_levers.notes_inputs({'transcript_segments': two_voices, 'manual_end': True})[
+        'quality_rules'
+    ].startswith(unidentified)
+    labelled = [dict(note[0], speaker_identity_status='not_user')]
+    assert quality_levers.notes_inputs({'transcript_segments': labelled, 'manual_end': True})[
+        'quality_rules'
+    ].startswith(unidentified)
+    lecture = [seg(' '.join(['word'] * 200))]
+    assert quality_levers.notes_inputs({'transcript_segments': lecture, 'manual_end': True})[
+        'quality_rules'
+    ].startswith(unidentified)
+
+
 def test_title_synthesis_replaces_only_stale_generated_titles():
     v3 = SimpleNamespace(v3_derived=True, user_title='')
     assert quality_levers.synthesized_title(v3, 'Unclear fragments', 'Beta launch checklist') == 'Beta launch checklist'
@@ -168,9 +190,7 @@ class _CaptureModel:
 
 
 def _notes_messages(monkeypatch, **extra):
-    from utils.llm import conversation_processing, notes_packet
-
-    monkeypatch.setattr(notes_packet, 'notes_prompt_time', lambda: START)
+    from utils.llm import conversation_processing
 
     @asynccontextmanager
     async def passthrough(model):
@@ -197,10 +217,8 @@ def _notes_messages(monkeypatch, **extra):
     return model.messages
 
 
-@pytest.mark.parametrize('packet_mode', ['off', 'serve'])
 @pytest.mark.parametrize('is_user,expected', [(False, 'never write second person'), (True, 'other speaker clusters')])
-def test_notes_grounding_uses_volatile_packet(monkeypatch, packet_mode, is_user, expected):
-    monkeypatch.setenv('NOTES_PACKET_V2_MODE', packet_mode)
+def test_notes_grounding_uses_volatile_packet(monkeypatch, is_user, expected):
     conversation = {'transcript_segments': [seg('one two three', is_user=is_user)]}
     baseline = _notes_messages(monkeypatch)
     ruled = _notes_messages(monkeypatch, **quality_levers.notes_inputs(conversation))

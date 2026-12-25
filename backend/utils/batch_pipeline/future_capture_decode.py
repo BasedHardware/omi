@@ -10,9 +10,8 @@ from utils.sync.future_capture_request import Outcome as FutureCaptureOutcome
 from utils.sync.capture_clock import is_implausible_future_capture_time, is_early_capture_time
 from utils.sync.clock_run import capture_clock_run_from_path
 from utils.sync.content_id import compute_sync_content_id
-from utils.sync.files import decode_files_to_wav
+from utils.sync.files import decode_files_to_wav, get_timestamp_from_path, sync_wav_path
 from utils.capture.batch_coverage import prepare, piece_runs, provenance_unit
-from utils.sync.files import get_timestamp_from_path
 from utils.sync.receipt_clock import receipt_clock_offsets, require_future_upload, retained_source_offsets
 
 
@@ -81,8 +80,8 @@ def _future_units(paths, *, uid, device_id, received_at, max_seconds, coverage_c
     frames_per_unit = int(max_seconds * RATE)
     if frames_per_unit < 1 or max_seconds > 7200:
         raise ValueError('invalid dedicated capture-unit ceiling')
-    source_ids = {path.replace('.bin', '.wav'): compute_sync_content_id(uid, [path]) for path in paths}
-    expected = {path.replace('.bin', '.wav'): validated_frame_count(path) for path in paths}
+    source_ids = {sync_wav_path(path): compute_sync_content_id(uid, [path]) for path in paths}
+    expected = {sync_wav_path(path): validated_frame_count(path) for path in paths}
     wavs, generated, decoded_frames = [], set(), {}
     try:
         wavs = decode_files_to_wav(paths, decoded_frames)
@@ -91,7 +90,7 @@ def _future_units(paths, *, uid, device_id, received_at, max_seconds, coverage_c
         # All full-file anchors and account bounds are checked before yielding
         # even one unit. Coverage derivatives cannot create another offset.
         spans = [(p, get_timestamp_from_path(p), len(canonical_pcm(p)) / (2 * RATE)) for p in wavs]
-        retained_offsets = {p.replace('.bin', '.wav'): offset for p, offset in retained.items()}
+        retained_offsets = {sync_wav_path(p): offset for p, offset in retained.items()}
         future_capture_request.mark(FutureCaptureOutcome.REACHED_OFFSETS)
         offsets = receipt_clock_offsets(
             spans,

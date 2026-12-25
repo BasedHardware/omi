@@ -17,17 +17,18 @@ const module = "github.com/BasedHardware/omi/backend-go/"
 func TestShadowDependenciesHaveNoWriterOrPaidClient(t *testing.T) {
 	t.Parallel()
 	allowed := map[string]bool{
-		"cmd/batchshadowd":                true,
-		"internal/adapters/pythonbatch":   true,
-		"internal/adapters/shadowsink":    true,
-		"internal/batchunit":              true,
-		"internal/batchunit/shadow":       true,
-		"internal/batchunit/shadow/rules": true,
-		"internal/platform/clock":         true,
-		"internal/platform/docstore":      true,
-		"internal/platform/pg":            true,
-		"internal/queue":                  true,
-		"internal/queue/rules":            true,
+		"cmd/batchshadowd":                  true,
+		"internal/adapters/pythonbatch":     true,
+		"internal/adapters/shadowsink":      true,
+		"internal/batchunit":                true,
+		"internal/batchunit/shadow":         true,
+		"internal/batchunit/shadow/rules":   true,
+		"internal/platform/clock":           true,
+		"internal/platform/docstore":        true,
+		"internal/platform/pg":              true,
+		"internal/queue":                    true,
+		"internal/queue/internal/testguard": true,
+		"internal/queue/rules":              true,
 	}
 	dirs := shadowPackageDirs(t)
 	for pkg, dir := range dirs {

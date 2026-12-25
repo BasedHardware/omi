@@ -1,7 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireScope } from "@/lib/auth";
 import { getStripeRead } from "@/lib/stripe";
-import { getPayload, setPayload, withFreshness } from "@/lib/payload-cache";
+import {
+  getPayload,
+  MAX_PRECOMPUTED_AGE_MS,
+  setPayload,
+  withFreshness,
+} from "@/lib/payload-cache";
 import {
   AllSubscriptionSourcesFailedError,
   MRR_STATUSES,
@@ -93,7 +98,7 @@ export async function GET(request: NextRequest) {
 
     const cached = await getPayload<
       Awaited<ReturnType<typeof computeAppSubscriptions>>
-    >(key);
+    >(key, { maxAgeMs: MAX_PRECOMPUTED_AGE_MS });
     if (cached) {
       return authResult.json(withFreshness(cached.data, cached.freshAt));
     }

@@ -98,3 +98,9 @@ properties under the registry's immutable-shape rule. A later full typed daily
 envelope cannot add the legacy fields to this row or register the same name
 again: it needs a new wire name plus an explicit consumer/history migration.
 The generated tracking-plan row describes this partial extension only.
+
+`no_link_evidence` is a legacy envelope field like `connected_hours`. It is
+`true` only on a 0-hour row for a day the native store recorded this identity
+and saw no pendant link, and absent on every other row, so a missing row means
+the day was lost. The registry admits no optional boolean on the released row,
+so it stays unregistered here.

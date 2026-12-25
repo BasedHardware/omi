@@ -8,13 +8,14 @@ import 'package:omi/env/env.dart';
 
 /// Server answer for one Google Play purchase token.
 class PlayVerifyResult {
-  const PlayVerifyResult(this.status, {this.code, this.retryable = false});
+  const PlayVerifyResult(this.status, {this.code, this.entitledElsewhere = false, this.retryable = false});
 
   /// active | pending | inactive | error
   final String status;
 
   /// Server refusal code, e.g. purchase_owned_elsewhere, stripe_subscription_active, legacy_product.
   final String? code;
+  final bool entitledElsewhere;
 
   /// True when the token must be kept and sent again (network loss, server or Google outage).
   final bool retryable;
@@ -26,7 +27,10 @@ Future<PlayVerifyResult> verifyPlayPurchase({
   required String productId,
   ApiSend? send,
 }) async {
+  var entitled = false;
   final result = await executeApi<String>(
+    onResponseHeaders: (headers) => entitled =
+        headers.entries.any((entry) => entry.key.toLowerCase() == 'x-omi-play-restore' && entry.value == 'entitled'),
     request: ApiRequest(
       url: '${Env.apiBaseUrl}v1/payments/play/purchases',
       method: 'POST',
@@ -44,9 +48,41 @@ Future<PlayVerifyResult> verifyPlayPurchase({
     ApiFailure(:final problem) => PlayVerifyResult(
         'error',
         code: problem.detail,
+        entitledElsewhere: entitled && problem.statusCode == 409 && problem.detail == 'purchase_owned_elsewhere',
         // A paid purchase is never dropped on an outage or an unreadable answer: keep it and resend.
         retryable:
             problem.retryable || problem.kind == ApiProblemKind.decode || problem.kind == ApiProblemKind.authTerminal,
       ),
   };
+}
+
+Future<bool> playRestoreHintEnabled() async {
+  try {
+    final result = await executeApi<bool>(
+      request: ApiRequest(url: '${Env.apiBaseUrl}v1/payments/play/restore-hint', method: 'GET'),
+      decode: (body) => jsonDecode(body)['enabled'] == true,
+    ).timeout(const Duration(seconds: 2));
+    return result is ApiSuccess<bool> && result.data;
+  } catch (_) {
+    return false;
+  }
+}
+
+enum PlayRestoreEvent { hintShown, signInCompleted, restoreSucceeded }
+
+Future<void> countPlayRestore(PlayRestoreEvent event) async {
+  final name = switch (event) {
+    PlayRestoreEvent.hintShown => 'hint_shown',
+    PlayRestoreEvent.signInCompleted => 'sign_in_completed',
+    PlayRestoreEvent.restoreSucceeded => 'restore_succeeded',
+  };
+  try {
+    await executeApi<bool>(
+      request: ApiRequest(
+          url: '${Env.apiBaseUrl}v1/payments/play/restore-hint', method: 'POST', body: jsonEncode({'event': name})),
+      decode: (_) => true,
+    );
+  } catch (_) {
+    // A missing counter must never block sign-in or purchase recovery.
+  }
 }

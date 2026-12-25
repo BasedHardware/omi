@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 import pytest
 
+from routers.listen.edge import EDGE_SESSIONS
 from routers.listen.runtime import ListenSessionRuntime
 from utils.stt.live_metrics import WINDOW_CANARY_OUTCOME, COST_CANARY_OUTCOME
 
@@ -314,3 +315,26 @@ def test_invalid_router_percent_cannot_abort_session_telemetry(monkeypatch, perc
     runtime._capture_cost_routing_arm()
     assert runtime._cost_routing_arm == 'control'
     assert _outcome(runtime) == 'transcribed'
+
+
+@pytest.mark.parametrize(
+    'batch,code,delivered,outcome',
+    [
+        (True, 1011, False, 'batch_failed'),
+        (True, 1000, False, 'batch_closed'),
+        (False, 1011, False, 'no_transcript'),
+        (False, 1000, True, 'transcribed'),
+    ],
+)
+def test_edge_teardown_counts_only_lep1_once(batch, code, delivered, outcome):
+    counter = EDGE_SESSIONS.labels(outcome)
+    before = counter._value.get()
+    for edge in (False, True):
+        runtime = _runtime(delivered=delivered, close_code=code)
+        runtime.server_batch_only = batch
+        runtime.request.listen_edge = edge
+        with patch('routers.listen.runtime.record_live_session_transcript_outcome') as record:
+            runtime._record_session_transcript_outcome()
+            runtime._record_session_transcript_outcome()
+        assert record.call_count == int(not batch)
+        assert counter._value.get() == before + int(edge)

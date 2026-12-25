@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireScope } from "@/lib/auth";
-import { getPayload, setPayload, withFreshness } from "@/lib/payload-cache";
+import {
+  getPayload,
+  MAX_PRECOMPUTED_AGE_MS,
+  setPayload,
+  withFreshness,
+} from "@/lib/payload-cache";
 import { POSTHOG_SERVED_MAX_ROWS, withRowLimit } from "@/lib/posthog";
 import {
   ALL_EVENT_NAMES,
@@ -165,7 +170,7 @@ export async function GET(request: NextRequest) {
   try {
     const cached = await getPayload<
       Awaited<ReturnType<typeof computeOnboarding>>
-    >(key);
+    >(key, { maxAgeMs: MAX_PRECOMPUTED_AGE_MS });
     if (cached) {
       return authResult.json(withFreshness(cached.data, cached.freshAt));
     }

@@ -136,31 +136,6 @@ struct Screenshot: Codable, FetchableRecord, MutablePersistableRecord, Identifia
   }
 }
 
-// MARK: - Search Result
-
-/// A search result containing a screenshot and match information
-struct ScreenshotSearchResult: Identifiable, Equatable {
-  let screenshot: Screenshot
-  let matchedText: String?
-  let contextSnippet: String?
-  let matchingBlocks: [OCRTextBlock]
-
-  var id: Int64? { screenshot.id }
-
-  init(screenshot: Screenshot, query: String? = nil) {
-    self.screenshot = screenshot
-    self.matchedText = query
-
-    if let query = query, !query.isEmpty {
-      self.contextSnippet = screenshot.contextSnippet(for: query)
-      self.matchingBlocks = screenshot.matchingBlocks(for: query)
-    } else {
-      self.contextSnippet = nil
-      self.matchingBlocks = []
-    }
-  }
-}
-
 // MARK: - Search Result Group
 
 /// A group of search results from the same app/window context within a time window

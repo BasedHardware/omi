@@ -1,0 +1,93 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "mcp_api_keys/mcp-fixture": {
+        "fields": {
+          "app_id": {
+            "stringValue": "fixture"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "explicit_scopes": {
+            "booleanValue": true
+          },
+          "key_prefix": {
+            "stringValue": "omi_mcp_0123...cdef"
+          },
+          "name": {
+            "stringValue": "Local MCP key"
+          },
+          "scopes": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "memories.read"
+                }
+              ]
+            }
+          },
+          "user_id": {
+            "stringValue": "uid-test-developer"
+          }
+        }
+      }
+    },
+    "id_seed": 34,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "developer-api-mcp-keys-authenticated",
+  "normalize": [],
+  "python": {
+    "commit": "428ff7a588aaa7ec03f9255dfdb43cd52c6ed636",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "developer-api.key-inventory"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": [
+      {
+        "app_id": "fixture",
+        "created_at": "2026-01-02T03:04:05Z",
+        "id": "mcp-fixture",
+        "key_prefix": "omi_mcp_0123...cdef",
+        "last_used_at": null,
+        "name": "Local MCP key",
+        "scopes": [
+          "memories.read"
+        ]
+      }
+    ],
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 2,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "developer-api",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJhdWQiOiJkZW1vLXBhcml0eS1kZXZlbG9wZXItYXV0aCIsImlzcyI6Imh0dHBzOi8vc2VjdXJldG9rZW4uZ29vZ2xlLmNvbS9kZW1vLXBhcml0eS1kZXZlbG9wZXItYXV0aCIsInN1YiI6InVpZC10ZXN0LWRldmVsb3BlciIsImlhdCI6MTc2NzMyMzA0NSwiZXhwIjoxNzY3MzI2NjQ1LCJhdXRoX3RpbWUiOjE3NjczMjMwNDUsImZpcmViYXNlIjp7InNpZ25faW5fcHJvdmlkZXIiOiJjdXN0b20ifX0."
+      ]
+    ],
+    "json": null,
+    "method": "GET",
+    "path": "/v1/mcp/keys",
+    "query": []
+  }
+}

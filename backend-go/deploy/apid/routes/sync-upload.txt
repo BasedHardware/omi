@@ -1,0 +1,2 @@
+POST /v1/users/migration/batch-requests
+POST /v2/sync-local-files

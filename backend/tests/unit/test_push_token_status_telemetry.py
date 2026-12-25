@@ -183,3 +183,27 @@ def test_emit_failure_never_breaks_send():
             count = notif._send_to_user("user-1", "tag", notification=None, data=None)
 
         assert count == 1
+
+
+async def _inline_run_blocking(_executor, fn, *args, **kwargs):
+    return fn(*args, **kwargs)
+
+
+def test_token_cleanup_failure_keeps_delivered_count():
+    """Firestore token cleanup failing after FCM delivered must not report a delivery failure."""
+    import asyncio
+
+    with patch.object(notif, "_send_messages", return_value=MagicMock()), patch.object(
+        notif, "notification_db"
+    ) as ndb, patch.object(notif, "emit_posthog_event") as emit, patch.object(
+        notif, "run_blocking", _inline_run_blocking
+    ), patch.object(
+        notif, "_collect_send_results", return_value=(1, ["dead-token"])
+    ):
+        ndb.get_all_tokens.return_value = ["live-token", "dead-token"]
+        ndb.remove_bulk_tokens.side_effect = RuntimeError("firestore down")
+
+        assert notif._send_to_user("user-1", "tag", notification=None, data=None) == 1
+        assert asyncio.run(notif._send_to_user_async("user-1", "tag", notification=None, data=None)) == 1
+        assert ndb.remove_bulk_tokens.call_count == 2
+        emit.assert_not_called()

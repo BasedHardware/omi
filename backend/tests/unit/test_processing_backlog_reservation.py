@@ -2,16 +2,24 @@
 
 from copy import deepcopy
 from datetime import datetime, timezone
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
-from database.legal_holds import DestructiveOperationInProgress, LEGAL_HOLD_DELETION_GATE_SCHEMA_VERSION
+from fastapi.responses import JSONResponse
 
 import pytest
 
+from config.policy import BatchUnitPolicy
 from database import processing_backlog as store
+from database.batch_engine_pin import EnginePin
+from database.batch_pipeline_privacy import BatchPrivacyBlocked
+from database.legal_holds import DestructiveOperationInProgress, LEGAL_HOLD_DELETION_GATE_SCHEMA_VERSION
+from testing.pipeline_sim.store import CustomerData, SimStore
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreDocument
 from utils import processing_backlog_worker as worker
+from utils.batch_pipeline import cap_hold_admission, intake
+from utils.sync.upload_response_attribution import attribute
 
 UID = 'synthetic-owner'
 PERIOD = '2026-10'
@@ -399,7 +407,7 @@ def accepted_upgrade(h, *, remaining=50, cutoff=NOW + 20):
 @pytest.mark.parametrize('remaining', [50, None])
 def test_actual_accepted_upgrade_wins_over_scope_skip_only_after_reservation_clears(reservation, kind, remaining):
     h = reservation(kind)
-    h.choice.update(scope_skipped=True, cursor_audio={'at': 20, 'id': 'excluded'})
+    h.choice.update(scope_skipped=True, cursor_audio={'at': 20, 'id': 'excluded'}, rolled_into=PERIOD)
     intent = accepted_upgrade(h, remaining=remaining)
     assert intent['token'] == 'choice' and intent['pending_upgrade']['remaining'] == remaining
     assert not store.finish(UID, 'choice', 'owner', PERIOD)  # An actual reservation still owns the debit.
@@ -412,6 +420,7 @@ def test_actual_accepted_upgrade_wins_over_scope_skip_only_after_reservation_cle
     assert h.choice['reserved'] == {} and h.choice['scope_skipped'] is False
     assert h.choice['cursor_audio'] is None and h.choice['cursor_text'] is None
     assert h.choice['pending_upgrade'] == {} and h.choice['lease_until'] == 0
+    assert h.choice['rolled_into'] is None  # this month's own upgrade consent, not a carried one
     assert not store.checkpoint(UID, 'choice', 'owner', {'remaining': 0})
     # Replaying payment intent cannot extend this new token a second time.
     accepted_upgrade(h, remaining=1)
@@ -540,3 +549,157 @@ def test_real_claim_checkpoint_release_history_never_refunds(reservation, monkey
     assert h.choice['remaining'] == 7 and h.choice['reserved'] == h.reserved
     assert h.source == released and not h.client.transactions[-1].updates
     assert not any('usage' in '/'.join(path) for path in h.client.rows)
+
+
+@pytest.mark.parametrize(
+    'engine, privacy, target',
+    [
+        pytest.param('python', 'conversation_deleted', None, id='python-item-privacy'),
+        pytest.param('go', None, {}, id='go-missing-target'),
+        pytest.param('go', None, {'deleted': True, 'sync_merged_into': 'survivor'}, id='go-merged-target'),
+        pytest.param('python', 'account_deleted', None, id='python-owner-privacy'),
+        pytest.param('go', 'account_deleted', None, id='go-owner-privacy'),
+    ],
+)
+@pytest.mark.parametrize('remaining', [7.0, None])
+async def test_pl1185_held_refusal_only_blocks_its_own_scope(
+    worker_reservation, monkeypatch, tmp_path, engine, privacy, target, remaining
+):
+    recover = worker.cap_hold_recovery.recover_selected
+    h = worker_reservation('audio', remaining)
+    recovery = worker.cap_hold_recovery
+    hold = worker.cap_hold
+    monkeypatch.setattr(recovery, 'recover_selected', recover)
+    h.source.update(metadata='encrypted-live', audio_path='synthetic-held.wav')
+    get_document = StrictFirestoreDocument.get
+
+    def get_with_reference(ref, *args, **kwargs):
+        snapshot = get_document(ref, *args, **kwargs)
+        snapshot.reference = ref
+        return snapshot
+
+    monkeypatch.setattr(StrictFirestoreDocument, 'get', get_with_reference)
+    today = datetime.fromtimestamp(NOW, timezone.utc).strftime('%Y-%m-%d')
+    h.choice.update(
+        {
+            'automatic': True,
+            'cursor_audio': {'at': 20, 'id': 'excluded'},
+            'release_day': today,
+            'release_day_units': 5.0,
+        }
+    )
+    monkeypatch.setattr(worker.time, 'time', lambda: NOW)
+    monkeypatch.setattr(worker, 'release_enabled', lambda: True)
+    monkeypatch.setattr(
+        worker.backlog_release,
+        'decide',
+        lambda uid, job, units, **kw: worker.backlog_release.Decision(
+            True,
+            'granted',
+            False,
+            {'release_day': today, 'release_day_units': float(job.get('release_day_units') or 0) + units},
+        ),
+    )
+    monkeypatch.setattr(recovery, '_new_dispatch_allowed', lambda uid, lane: True)
+    monkeypatch.setattr(recovery, '_handoff_paced', AsyncMock(return_value=True))
+    monkeypatch.setattr(recovery.cap_hold_reservations, 'reserve', Mock())
+    erase = Mock()
+    monkeypatch.setattr(recovery, '_erase', erase)
+    monkeypatch.setattr(hold, 'get_firestore_client', lambda: h.client)
+    h.client.rows[hold.summary_ref(UID).path] = {'version': 2, 'count': 2, 'seconds': 5.0}
+    monkeypatch.setattr(
+        hold, 'external_write_fence', lambda uid: store.external_write_fence(uid, firestore_client=h.client)
+    )
+    monkeypatch.setattr(hold, 'forget_request_reads', lambda uid: None)
+    monkeypatch.setattr(hold, 'recovery_directory', lambda uid: TemporaryDirectory(dir=tmp_path))
+    monkeypatch.setattr(hold, 'read_audio', Mock())
+    monkeypatch.setattr(
+        hold,
+        'metadata',
+        lambda uid, row: dict(origin='live', source='omi', timestamp=NOW, target_conversation_id=row['name']),
+    )
+    monkeypatch.setattr(intake.legacy_dark, 'current_mode', lambda uid: intake.LegacySyncMode.DARK)
+    simulator = SimStore(CustomerData())
+    monkeypatch.setattr(intake, 'current_stage', lambda: 'dev')
+    monkeypatch.setattr(intake, 'FirestoreStore', lambda namespace: simulator)
+    monkeypatch.setattr(intake, 'shadow_from_env', lambda backend: backend)
+    monkeypatch.setattr(intake, 'session_log_configured', lambda: True)
+    monkeypatch.setattr(intake, 'requires_python_byok', lambda user: False)
+    go_admit = AsyncMock(side_effect=AssertionError('refused hold reached Go admission'))
+    monkeypatch.setattr(intake, 'admit_session_upload', go_admit)
+
+    def authorize(backend, seed, *, snapshots):
+        if privacy:
+            raise BatchPrivacyBlocked(privacy)
+        snapshots.update(user={'private_cloud_sync_enabled': True}, conversations={'excluded': target})
+        return SimpleNamespace(generation=0)
+
+    monkeypatch.setattr(intake, 'batch_artifact_authorize', authorize)
+    accept_upload = intake.accept_upload
+    seen = []
+    refused = []
+
+    async def accept(**kwargs):
+        name = kwargs['conversation_id']
+        seen.append(name)
+        if name == 'live':
+            return JSONResponse(status_code=202, content={'status': 'queued'})
+        response = await accept_upload(
+            **kwargs, routing_pin=EnginePin(engine, 1), policy=BatchUnitPolicy(batch_enabled=True)
+        )
+        refused.append(attribute(response)[1:3])
+        return response
+
+    monkeypatch.setattr(intake, 'accept_upload', accept)
+    finish_choice = store.finish
+    interrupted_finish = Mock(side_effect=OSError('synthetic interruption before choice settlement'))
+    monkeypatch.setattr(store, 'finish', interrupted_finish)
+    await worker.run(UID, continuation=True)
+    expected = ('sync_batch_privacy_blocked', privacy) if privacy else ('sync_batch_unavailable', 'go_missing_target')
+    assert refused == [expected]
+    assert h.source['state'] == 'held' and h.source['audio_path'] == 'synthetic-held.wav'
+    assert h.source['lease_token'] == '' and h.source['lease_until'] == 0
+    erase.assert_not_called()
+    go_admit.assert_not_awaited()
+    if privacy == 'account_deleted':
+        assert seen == ['excluded'] and h.choice['reserved'] == h.reserved
+        assert h.choice['remaining'] == remaining and h.choice['release_day_units'] == 5.0
+        assert h.client.rows[source_path('audio', 'live')]['state'] == 'held'
+        interrupted_finish.assert_not_called()
+        return
+
+    # Refund the refused 3-unit hold, then debit the two-unit sibling in the same turn.
+    assert seen == ['excluded', 'live']
+    sibling = h.client.rows[source_path('audio', 'live')]
+    assert sibling['state'] == 'batch_admitted'
+    assert sibling['batch_job_id'] == intake.JOB_PREFIX + cap_hold_admission.held_content_id(UID, 'live')[:32]
+    assert h.choice['reserved'] == {}
+    assert h.choice['remaining'] == (None if remaining is None else 8.0)
+    assert h.choice['release_day_units'] == pytest.approx(4.0)
+    # Resume the active choice after losing the finish call, with the decision and cursor already persisted.
+    interrupted_finish.assert_called_once()
+    assert h.choice['state'] == 'processing'
+    monkeypatch.setattr(store, 'finish', finish_choice)
+    pages_before_resume = len(h.pages)
+    await worker.run(UID, continuation=True)
+    assert h.pages[pages_before_resume:] == ['audio', 'text']
+    assert h.choice['state'] == 'waiting_choice' and h.choice['reserved'] == {}
+    assert seen == ['excluded', 'live']
+    assert h.choice['remaining'] == (None if remaining is None else 8.0)
+    assert h.choice['release_day_units'] == pytest.approx(4.0)
+
+
+def test_skip_refund_leaves_prior_day_release_units_untouched():
+    today = datetime.fromtimestamp(NOW, timezone.utc).strftime('%Y-%m-%d')
+    updates = worker._skip_refund_updates(
+        {'remaining': 10.0, 'automatic': True, 'release_day': '2026-10-18', 'release_day_units': 12.0},
+        {'units': 3.0},
+        now=NOW,
+    )
+    assert updates == {'reserved': {}, 'remaining': 13.0}
+    same_day = worker._skip_refund_updates(
+        {'remaining': 10.0, 'automatic': True, 'release_day': today, 'release_day_units': 12.0},
+        {'units': 3.0},
+        now=NOW,
+    )
+    assert same_day == {'reserved': {}, 'remaining': 13.0, 'release_day_units': 9.0}

@@ -6,38 +6,103 @@ this table enrolls nobody.
 ## Shared rules
 
 - Each test is assigned in exactly one place and keeps a control group.
+- New tests start at 90% on the new thing and 10% control (Nik, Dec 25 2026).
+- A test closes as successful or unsuccessful, never as inconclusive. A slight gain is successful and goes
+  to everyone, unless the test changes the product drastically (Nik, Dec 25 2026).
 - Judged in PostHog on paid subscribers and Stripe revenue per exposed account.
 - Prices, paywall terms and traffic splits are Nik's call. Every arm is shown to him as a rendered
   screen, and its rule stays absent or at 0% until he says yes.
 - Every new arm shows a yearly price per month first (for example "US$16.58/mo, US$199 billed
   yearly"). Nik, Dec 9 2026.
 - The baseline arm reports `control` in its exposure, so PostHog compares every arm against it.
+- A copy test carried by the `mobile-remote-copy` payload is a test like any other: its `test` name is the
+  Key in this table ([runbook](../../app/docs/remote-copy.md)).
+
+## Start a server-assigned experiment
+
+New experiments are assigned by the server, not in the app. The split, the audience and each arm's
+text live in the experiment's rule in the Omi flag store, so they change without an app build.
+
+1. Add the key to `config/feature-flags.yaml` (`kind: posthog`, `lifecycle: experiment`,
+   `surfaces: ["backend"]`, `posthog: {"row": "expected", "role": "readout"}`), a row in the table
+   below and its pre-registration file. Nik approves prices, paywall terms and splits first.
+2. In the app, add the key to `ServerExperiments.shown` and read the arm with a built-in default
+   (`app/lib/services/experiments/server_experiments.dart`). Dart only, so it can ship as a Shorebird
+   patch. A build without the key never joins the experiment.
+3. Count, then start, from `backend/`:
+
+```bash
+python scripts/omi_flags.py --project based-hardware --database omi-flags experiment-preview <key> \
+  --audience wearers --data-project based-hardware --data-database omi-uc1
+python scripts/omi_flags.py --project based-hardware --database omi-flags experiment-start <key> \
+  --arms control=50 test=50 --audience wearers --arm-payload 'test={"title":"..."}' \
+  --data-project based-hardware --data-database omi-uc1 \
+  --accept-not-live "the app reads this key through ServerExperiments" --reason "<who approved, why>"
+```
+
+- `--audience`: `all` (every app user), `owners` (proven pendant owners), `wearers` (a pendant
+  recording in the last `--days`, default 7) or `new-owners` (first `--days` since the first
+  connection, default 7). Narrow further with `--plans free trial paying`, `--platforms ios android`
+  and `--min-build ios=1900 android=1900`.
+- The start refuses an audience under 150 people a day (first-week average) unless
+  `--accept-low-enrolment "<why>"` is given. The reason is kept in the rule's audit row.
+- Changing `--arms` later moves only people who are not assigned yet. `--rollout 0` stops new
+  enrolment and keeps every assigned arm. `--inactive` serves nobody.
+- `experiment-preview` prints counts only. It does not know which share of phones run a build that
+  shows the experiment or pass `--min-build`.
+
+How it works (`backend/utils/flag_experiments.py`): the app posts the keys it can show to
+`POST /v1/experiments/assignments` when it loads its flags. The first answer for an account draws
+the arm (independent per key), stores it on the account and sends `$feature_flag_called` with
+`$feature_flag = <key>` and `$feature_flag_response = <arm>` once, with platform and build. An arm
+is served only after PostHog accepted that exposure. The app never records the exposure for these
+keys.
+
+People per day, first-week average, Dec 21 2026 (`experiment-preview`, production):
+
+| Audience | First day | First week | Per day |
+|---|---|---|---|
+| all app users | 7,301 | 12,868 | 1,838 |
+| owners | 5,937 | 9,198 (8,897 to 9,485) | 1,314 |
+| wearers, last 7 days | 3,963 | 5,096 (4,781 to 5,417) | 728 |
+| new owners, first 7 days | 884 | 1,090 (922 to 1,285) | 156 |
+
+After the first week only people new to the audience enrol, so plan sample sizes on the first-week
+total. Experiments that started before Dec 21 2026 stay where the table says.
 
 ## Tests
 
 | Test | Key | Surface | Audience | Arms | Assigned in | Exclusions | Owner | Primary; guardrails | n per arm; flow | Start; read | PostHog | Status |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 1 | `paywall-trial-yearly-only` | onboarding trial paywall terms | eligible Android onboarding viewers (below) | `control` trial on both plans / `yearly_only` | Omi flag store, server, 50/50 | not in #27899 or #27897; independent of test 3; test 5 must not offer `yearly_only` accounts the switch to monthly | tests 1/3 builder (#27917) | revenue per exposed reader, day 14; cancellations, churn, refunds | 1,500; estimated 95.6/day, 47.8/arm/day at 100% | Dec 15 train, if live and approved that day; estimated end Jan 16, read Jan 30 | 708394 | built, PR open, no rule |
-| 3 | `onboarding-trial-paywall-after-connect` | onboarding paywall placement | eligible Android onboarding entrants (below) | `control` at sign-up / `after_connect` / `both` | Omi flag store, server, thirds | not in #27899; independent of test 1 | tests 1/3 builder (#27917) | revenue per enrolled account, day 21 (exposure at enrolment, an arm moves the paywall); trial starts | 2,100; estimated 95.6/day, 31.9/arm/day at 100% | Dec 15 train, if live and approved that day; estimated end Feb 19, read Mar 12 | 708395 | built, PR open, no rule |
-| 4 | `yearly-switch-price-test` | monthly to yearly switch offer (Home, Settings, Plans & Billing) | eligible Stripe monthly payers: 1,097 today, plus new ones | `control` today's offer / `first_year_199` / `holdout` no offer | Omi flag store, server, thirds | owns `mobile-yearly-switch-prompt` while it runs; report test 5 by test 4 arm | test 4 builder (#27909) | revenue per exposed payer, day 60 and 90; switch rate day 30; churn, refunds | about 366 at once | Dec 17 if ready; switch read Jan 16; revenue read Feb 15 and Mar 17 | 708396 | built, PR open, no rule |
-| 5 | `cancel-flow-offer` | cancel flow, set C: "too expensive" gets the first year at US$199 shown per month, other reasons get free time | trial and paid-yearly cancellers (paid monthly keep today's 50% for 3 months) | `control` today's screen / `offer`, half of each group | Omi flag store, server, 50/50 per group | independent of test 4 | cancel-flow builder | revenue per exposed account, day 30; plans kept, refunds | 780; about 18/arm/day | about Dec 22 (being built); enrolment ends about Feb 2; read about Mar 4 | 708673 | building |
-| #27897 | `paywall-decline-offer` | sheet after a reader leaves the yearly trial checkout | eligible Android readers at a USD Stripe checkout | `control` monthly 7-day trial / `long_trial` yearly 30-day trial / `first_year_199` | Omi flag store, server, thirds | not in #27899; starts only after test 1 reads, because test 1's `yearly_only` removes its control | Goal: Conversion | revenue per exposed account, day 45; trial starts, churn | 300; estimated 8.1/day across paywalls (2.7/arm), of which 6.0/day followed onboarding (2.0/arm) | after test 1 reads and Nik approves; Jan 31 start would put end at May 23, read Jul 7 | 708246 | built, PR open, no rule |
-| #27899 | `superwall-paywalls` | every free-reader paywall (after sign-up, chat quota, held audio, usage page and the other openers), drawn by Superwall | the rule's share of accounts on its platforms, size Nik's call; only free, trial-eligible Stripe buyers reading English see a Superwall paywall | the enrolled share gets Superwall / the rest keeps today's paywalls (the control) | Omi flag store rule, same hash on phone and server; no split inside the app | its accounts leave tests 1, 3 and #27897 | Goal: Conversion | revenue per exposed account, day 14; trial starts, Superwall fallback | 780; at 50% of iOS about 78/day on the Superwall side from onboarding, other openers not counted | not started, needs Nik's yes | none (draft 708247 is obsolete) | built, no rule |
+| EXP-005 | `pendant-reconnect-nudge` | Home row under Today | paired pendant offline 72 h, free visible slot | holdout / treatment | existing mobile uid hash, 50/50 | same-day survey or sync alert, 30-day local cap | Goal: Churn | reconnect in 168 h, cancellation in 30 days | 552, flow unknown | pending | events only | Off. [Preregistration](pendant-reconnect-nudge.md). Screen approval and cap scope pending. |
+| 7 | `onboarding-paywall-hard-position` | onboarding paywall: with or without a close, after sign-up or after the last step | eligible onboarding entrants on iOS (including Superwall's share) and Stripe Android | `control` soft at the start (today) / `hard_start`, 50/50. `soft_end` and `hard_end` take no new readers since 2026-12-24 14:29 UTC; weights in the rule payload | Omi flag store, server | uniform over the agency's Superwall designs; never a version above the payload's `max_version` for its platform (a build under App Review) | Goal: Conversion | accounts starting a trial or paid subscription per exposed entrant, day 7; paid invoice day 21, yearly starts, revenue; onboarding completed, connected hours, 48 h cancellations, refunds and disputes | 600 in each start arm, about Dec 31 | 2026-12-22 05:37 UTC, first store build (1.0.619) the same evening; paid read Jan 8, 2027 | 715894 (results only) | Active, Omi rule v327 at 100%, iOS up to 1.0.619. [Changes since launch](onboarding-paywall-hard-position.md#changes-since-launch) |
+| 6 | `yearly-decline-step-down` | declined yearly charge: Home payment row, two pushes, one automatic monthly charge | Stripe yearly subscribers in USD whose cycle charge (renewal or first charge after a trial) was declined; about 5.8 a day | `control` today's retries / `auto_monthly` notice after Stripe's 5th failed attempt, then one automatic charge of the plan's monthly price after the 7th (payload `{"after_attempt": 7, "notice_after_attempt": 5}`) | Omi flag store, server, 50/50 | not an account with a non-control arm of test 1 or 4, or a test 5 offer taken; a moved subscription gets no test 4 or test 5 offer | Subscription | Stripe revenue per exposed account, day 30; disputes, refunds, churn | 100; about 2.9/arm/day at 100% | 2026-12-14 00:20 UTC | 711934 | Active, Omi rule v266 at 100% |
+| #27897 | `paywall-decline-offer` | sheet after a reader leaves the yearly trial checkout | eligible Android readers at a USD Stripe checkout | `control` monthly 7-day trial / `long_trial` yearly 30-day trial / `first_year_199` | Omi flag store, server, thirds | not in #27899; starts only after test 1 reads, because test 1's `yearly_only` removes its control | Goal: Conversion | revenue per exposed account, day 45; trial starts, churn | 300; estimated 8.1/day across paywalls (2.7/arm), of which 6.0/day followed onboarding (2.0/arm) | after test 1 reads and Nik approves; Jan 31 start would put end at May 23, read Jul 7 | 708246 (draft) | merged Dec 10 (#27897), no rule |
+| #27899 | `superwall-paywalls` | every free-reader paywall (after sign-up, chat quota, held audio, usage page and the other openers), drawn by Superwall | the rule's share of accounts on its platforms, size Nik's call; only free, trial-eligible Stripe buyers reading English see a Superwall paywall | the enrolled share gets Superwall / the rest keeps today's paywalls (the control) | Omi flag store rule, same hash on phone and server; no split inside the app | its accounts leave tests 1, 3 and #27897 | Goal: Conversion | revenue per exposed account, day 14; trial starts, Superwall fallback | 780; at 50% of iOS about 78/day on the Superwall side from onboarding, other openers not counted | on for iOS before 2026-12-23; iOS and Android since 2026-12-23 04:28 UTC | none (draft 708247 is obsolete) | On for 100% of iOS and Android, Omi rule v323, so there is no control share |
 | agency | inside the `superwall-paywalls` share | Superwall paywall screens | accounts `superwall-paywalls` enrolls | challenger screens vs the current Superwall screen, set up in the Superwall dashboard | Superwall campaigns 124046 (`omi_onboarding_paywall`), 124075 (`omi_paywall`), 124047 (`omi_checkout_abandoned`) | never a second arm of #27899; prices and trial terms stay today's | Superwall agency | trial starts and purchases in Superwall | 780; flow is the enrolled share | after #27899 starts | none (read in Superwall) | slot reserved |
 
-Superwall (#27899) reserves 100% of iOS. Tests 1 and 3 independently split the remaining eligible
-Android accounts, so the same account can enter both. #27897 waits until test 1 has been read.
 
-The dates are forecasts at full eligible traffic. They assume the Dec 15 train is live and approved
-that day, and include the outcome window after the last enrolment. If the build reaches readers on
-Dec 17 instead, test 1 ends Jan 18 and reads Feb 1. Test 3 ends Feb 21 and reads Mar 14. A Feb 2
-start for #27897 would put its end at May 25 and read at Jul 9. Slower build adoption moves the
-dates later. Test 4 retains its separate Dec 17 build assumption.
+Superwall (`superwall-paywalls`, v323) reserves 100% of iOS and Android accounts that use Stripe.
+Tests 1 and 3 ended on Dec 23, 2026, so #27897 now waits for their paid readout and Nik's approval.
 
 ## Ended tests
 
 | Test | Key | Surface | Ended | Decided by | Outcome | Record |
 |---|---|---|---|---|---|---|
+| 4 | `yearly-switch-price-test` | Monthly to yearly switch offer | 2026-12-25 02:15 UTC | Nik | Successful. Switched: 4 of 302 at US$199 for the first year, 1 of 268 at full price, 0 of 282 with no offer. Goes to every eligible monthly payer: the rule names the winner in `variant`. PostHog 708396 won. | [Protocol](yearly-switch-price-test.md) |
+| push | `skip-day-silence-push` | Push on the first 3 silent days | 2026-12-25 02:15 UTC | Nik | Successful. Visible conversation within 24 h of the first due moment: 59 of 312 `test`, 51 of 308 `control`. Goes to everyone in the audience through the rule's `variant`. PostHog 715739 won. | [Protocol](skip-day-silence-push.md) |
+| push | `wear-trial-edu-v1` | One lesson each trial morning | 2026-12-25 02:15 UTC | Nik | Successful. Connected hours a day: 5.31 `test` (250), 4.30 `control` (26). Cancel requests 18 and 0. Goes to every trial through the `variant` of the rule `wear-trial-morning-v1`. PostHog 714207 won. | [Protocol](wear-trial-edu-v1.md) |
+| push | `wear-trial-morning-v1` | Morning reminder in the trial | 2026-12-25 02:15 UTC | Nik | Successful. Connected hours a day: 3.31 `test` (668), 2.89 `control` (68). Carried on by the trial lessons. PostHog 713112 won. | [Protocol](wear-trial-morning-v1.md) |
+| Home quiet owner | `mobile-home-quiet-owner-row-v2` | Quiet-Omi row on Home | 2026-12-25 02:15 UTC | Nik | Successful. Connected hours a day: 0.55 `test` (97), 0.52 `control` (69). Every eligible owner gets the row from the build or patch that drops the control arm. PostHog 715698 won. | [Protocol](home-quiet-owner-row.md) |
+| push | `wear-reactivation-v1` | Pushes and emails to owners who stopped | 2026-12-25 02:15 UTC | Nik | Unsuccessful. Recorded again: 973 of 18,917 `test` (5.14%), 110 of 2,097 `control` (5.25%). Rule inactive (v332). PostHog 714208 lost. | [Protocol](wear-reactivation-v1.md) |
+| push | `first-week-daily-silence-push` | Push on silent days of the first week | 2026-12-25 02:15 UTC | Nik | Unsuccessful. Visible conversation within 24 h of the first due moment: 27 of 226 `test`, 33 of 203 `control`. Rule inactive (v331). PostHog 711648 lost. | [Protocol](first-week-daily-silence-push.md) |
+| email | `wear-starter-email-v1`, `wear-starter-email-v2` | One extra tip by email | 2026-12-25 02:15 UTC | Nik | Unsuccessful. 5 and 5 people, 1.79 and 1.81 hours a day; v2 reached 1 person. Replaced by the trial lessons. PostHog 713113 and 713133 lost. | [Protocol](wear-trial-morning-v1.md) |
+| 1 | `paywall-trial-yearly-only` | Onboarding trial paywall terms, Android | 2026-12-23 22:38 UTC | Nik (delegated) | Stopped early: enrolment ended when `superwall-paywalls` v323 moved Android onboarding to Superwall. The rule is inactive (v325). Exposed 239 `control` / 253 `yearly_only`. Trials within 24 h, accounts with a full 24 h: 30 of 224 (13.4%) / 30 of 247 (12.1%), no difference shown. Closed Dec 25, 2026 as unsuccessful: trial or purchase 45 of 253 `yearly_only`, 44 of 239 `control`. PostHog 708394 lost. | [Protocol](paywall-trial-yearly-only.md) |
+| 3 | `onboarding-trial-paywall-after-connect` | Onboarding paywall placement, Android | 2026-12-23 22:38 UTC | Nik (delegated) | Stopped early for the same reason as test 1. The rule is inactive (v324). Exposed 157 `control` / 165 `after_connect` / 140 `both`. Trials within 24 h, accounts with a full 24 h: 21 of 151 (13.9%) / 18 of 158 (11.4%) / 18 of 135 (13.3%). Counting subscriptions started without a trial too: 23 / 32 / 22. Closed Dec 25, 2026 as unsuccessful: 35 of 165 `after_connect`, 27 of 157 `control` and 23 of 140 `both` started a trial or bought, but the end position then lost in test 7. PostHog 708395 lost. | [Protocol](onboarding-trial-paywall-after-connect.md) |
+| 5 | `cancel-flow-offer` | Trial and annual cancellation | 2026-12-15 20:30 UTC | Nik | Stopped early. The backend rule is inactive (v272). PostHog 708673 stopped before the day-30 readout. Closed Dec 25, 2026 as unsuccessful: 18 of 19 with the offer still cancelled, 14 of 17 without. Existing offers already accepted remain in effect. | [Protocol](cancel-flow-offer.md) |
+| Home ai | `mobile-home-ai-card` | Connect an Agent on Home, days 2, 5, 8… | 2026-12-21 | Nik | Closed as successful and shipped to every eligible account by Nik's decision. No control arm from the build or patch that carries this change; the Omi rule stays at 100% as the kill switch. PostHog 711680 closed as won. The readout at close showed no measured gain in connected hours on small samples: agent 36 test vs 35 control. | [Record](home-discovery-prompts.md) |
+| Home mac | `mobile-home-mac-card` | Get Omi for Mac on Home, days 3, 6, 9… | 2026-12-21 | Nik | Closed as successful and shipped to every eligible account by Nik's decision. No control arm from the build or patch that carries this change; the Omi rule stays at 100% as the kill switch. PostHog 711681 closed as won. The readout at close showed no measured gain in connected hours on small samples: Mac 33 test vs 28 control. | [Record](home-discovery-prompts.md) |
+| Home tasks | `mobile-home-tasks-card` | Unresolved tasks on Home, days 4, 7, 10… | 2026-12-21 | Nik | Closed as successful and shipped to every eligible account by Nik's decision. No control arm from the build or patch that carries this change; the Omi rule stays at 100% as the kill switch. PostHog 711682 closed as won. The readout at close showed no measured gain in connected hours on small samples: tasks 100 test vs 107 control. | [Record](home-discovery-prompts.md) |
 | EXP-001 | `DAY3_REENGAGEMENT_EMAIL_ENABLED` (experiment id `EXP-001-day3-reengagement`) | macOS day-3 re-engagement email, backend job `day3-reengagement-email-job` | 2026-12-10 | David | Killed without a confirmatory readout: interim negative, endpoint ambiguous, readout 43 days overdue. Inconclusive-negative. Prod kill switch `DAY3_REENGAGEMENT_EMAIL_KILL_SWITCH` is on, so the job enrolls and sends nobody | `backend/docs/experiments/EXP-001-day3-reengagement.md` |
 
 ## Where the numbers come from
@@ -70,6 +135,11 @@ dates later. Test 4 retains its separate Dec 17 build assumption.
   trial starts); test 3, 2,100 for paid subscribers per entrant; #27897, 300 for the first decision
   (300–350 planning range); test 5, 780 detects a 7-point change in plans kept.
 - Test 4: Stripe live, Dec 9: 1,341 on the monthly price, 1,097 can switch today.
+- Test 7: accounts that first opened the onboarding paywall (`Paywall Opened`, `source = onboarding`)
+  per UTC day: iOS 222 (Dec 12 to 18, 1,556 in 7 days), Android 102 (Dec 12 to 20, 916 in 9 days).
+  Baseline: 486 of 2,389 first-time entrants at consent in Dec 12 to 18 had `Billing Subscription
+  Started` within 3 days. iOS Dec 19 to 21 is left out: versions 1.0.615 to 1.0.617 showed no
+  paywall until the App Review hide was cleared on Dec 21 21:08 UTC.
 - Test 5: Stripe cancel requests, Nov 26-Dec 9, all channels: yearly trial 288, monthly trial 142,
   paid yearly 89 in 14 days, so about 37 a day.
 
@@ -88,8 +158,8 @@ Assignment stays where the table says. PostHog holds only the results view:
   serve.
 - Launching the experiment in PostHog only starts the results clock. Enrolment is the store rule.
 
-All six drafts (708394-708397, 708246, 708247) use Stripe revenue per exposed account as the primary
-metric: the synced `stripestripe_invoice` table joined to the person by email (`amount_paid`, cents).
+All six experiments (708394-708396, 708673, 708246 and the obsolete 708247) use Stripe revenue per
+exposed account as the primary metric: the synced `stripestripe_invoice` table joined to the person by email (`amount_paid`, cents).
 Secondary metrics and guardrails are PostHog events.
 
 ## Sampling

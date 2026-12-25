@@ -176,31 +176,11 @@ final class SBPostOnboardingGuidanceWiringTests: XCTestCase {
       "completing onboarding must clear the persisted resume step")
   }
 
-  func testCaptureChoiceAdvancesToOptionalReferralBeforeCompletion() {
-    let model = makeConfiguredModel()
-    let previousMode = AssistantSettings.shared.audioRecordingMode
-    let previousCompletion = appState?.hasCompletedOnboarding ?? false
-    appState?.hasCompletedOnboarding = false
-    defer {
-      AssistantSettings.shared.audioRecordingMode = previousMode
-      appState?.hasCompletedOnboarding = previousCompletion
-    }
-
-    model.capture(SBOnboardingModel.defaultCaptureSelection)
-
-    XCTAssertEqual(model.step, .referral)
-    XCTAssertEqual(
-      UserDefaults.standard.integer(forKey: SBOnboardingModel.resumeStepKey),
-      SBOnboardingModel.Step.referral.rawValue)
-    XCTAssertFalse(try XCTUnwrap(appState).hasCompletedOnboarding)
-  }
-
-  func testReferralRewardCopyStaysPlanAgnostic() {
-    let model = makeModel()
-
-    XCTAssertEqual(
-      model.message(for: .referral),
-      "Want to invite a friend? They'll get one free month.")
+  /// The capture choice is the final step again now that the referral step is retired, so
+  /// `capture(_:)` itself is the completion door. A step after it would leave the user one
+  /// screen short of a finished onboarding.
+  func testCaptureIsTheFinalOnboardingStep() {
+    XCTAssertEqual(SBOnboardingModel.Step.allCases.last, .capture)
   }
 
   func testSkippedSetupStillProducesAnswerableGuidance() {

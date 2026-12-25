@@ -47,7 +47,8 @@ async def test_provider_registry_closes_all_providers_when_one_close_fails():
     assert sorted(calls) == ['first', 'second']
 
 
-def test_get_gateway_config():
+def test_get_gateway_config(request):
+    request.addfinalizer(get_gateway_config.cache_clear)
     with patch('llm_gateway.routers.dependencies.load_gateway_config') as mock_load:
         get_gateway_config.cache_clear()
 

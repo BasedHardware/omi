@@ -1,6 +1,7 @@
-// Audio files on this phone whose owning account cannot be proven (`owner_unknown`), listed for the
-// phone's one audio export (Save All, SCA-8066). David's 2026-12-08 decision for REQ-004: the
-// existing export saves all local audio, attributed and owner_unknown, in one export.
+// Audio files on this phone whose owning account cannot be proven (`owner_unknown`), or that no
+// recording row lists and recovery no longer takes (`expired`), listed for the phone's one audio
+// export (Save All, SCA-8066). David's 2026-12-08 decision for REQ-004: the existing export saves
+// all local audio, attributed and owner_unknown, in one export.
 //
 // Read-only. This takes its own census and never adopts a file, spends the recovery budget, writes
 // the dry-run report or reclaim journal, or touches LocalWalSyncImpl's frame cache. Files stay where
@@ -16,18 +17,25 @@ import 'package:omi/services/wals/recording_inventory.dart';
 import 'package:omi/utils/batch_recording.dart';
 import 'package:omi/utils/logger.dart';
 
-/// One owner_unknown file to export: its absolute path and what its name says about the audio.
+/// One file with no recording row to export: its absolute path, what its name says about the
+/// audio, its size when the census read it, and whether a record on this phone names the
+/// signed-in account for it. Unmatched files are saved only after the reader confirms.
 class OrphanAudioExportFile {
-  const OrphanAudioExportFile({required this.path, required this.info});
+  const OrphanAudioExportFile({required this.path, required this.info, this.bytes, this.matchesAccount = false});
 
   final String path;
   final BatchRecordingInfo info;
+  final int? bytes;
+  final bool matchesAccount;
 }
 
-/// The owner_unknown files on this phone, and finished native batch recordings nothing adopted,
-/// oldest first. Empty when no one is signed in, when the
-/// census is incomplete (an incomplete census cannot tell owner_unknown from audio still being
-/// written), or when it fails: the export then saves the attributed recordings alone.
+/// The owner_unknown files on this phone, files no row lists that are too old for recovery
+/// (`expired`), finished native batch recordings nothing adopted, and audio only a quarantined
+/// (damaged) WAL index lists, unless that index names another account for it, oldest first. Only the
+/// last can match the signed-in account: no record names an owner for the others, and audio file
+/// names carry none. Empty when no one is signed in, when the census is incomplete (an incomplete
+/// census cannot tell owner_unknown from audio still being written), or when it fails: the export
+/// then saves the attributed recordings alone.
 Future<List<OrphanAudioExportFile>> ownerUnknownAudioForExport(
   LocalWalSyncImpl phone, {
   Future<RecordingOrphanCensus> Function()? censusOverride,
@@ -59,8 +67,8 @@ Future<List<OrphanAudioExportFile>> ownerUnknownAudioForExport(
     if (!census.complete || census.summary['memory_snapshot_available'] != true) return const [];
     final files = <OrphanAudioExportFile>[];
     for (final file in census.orphans) {
-      if (file.classification == 'owner_unknown' && file.info != null) {
-        files.add(OrphanAudioExportFile(path: file.filePath, info: file.info!));
+      if ((file.classification == 'owner_unknown' || file.classification == 'expired') && file.info != null) {
+        files.add(OrphanAudioExportFile(path: file.filePath, info: file.info!, bytes: file.bytes));
         continue;
       }
       // The classifier calls every native batch file (`audio_omibatch*`, `audio_omimobilebatch*`)
@@ -69,7 +77,17 @@ Future<List<OrphanAudioExportFile>> ownerUnknownAudioForExport(
       // one still being written exports what it holds so far.
       if (file.classification == 'working' && file.filePath.endsWith('.bin')) {
         final info = BatchRecordingInfo.fromFileName(p.basename(file.filePath));
-        if (info != null) files.add(OrphanAudioExportFile(path: file.filePath, info: info));
+        if (info != null) files.add(OrphanAudioExportFile(path: file.filePath, info: info, bytes: file.bytes));
+      }
+    }
+    // No recording row shows these: the index that listed them was set aside as damaged. Only
+    // finished files whose name says how to decode them; never another account's.
+    for (final file in census.quarantinedIndexAudio) {
+      if (file.namesAnotherAccount) continue;
+      final info = BatchRecordingInfo.fromFileName(p.basename(file.filePath));
+      if (info != null) {
+        files.add(OrphanAudioExportFile(
+            path: file.filePath, info: info, bytes: file.bytes, matchesAccount: file.namesThisAccount));
       }
     }
     return files..sort((a, b) => a.info.timerStart.compareTo(b.info.timerStart));

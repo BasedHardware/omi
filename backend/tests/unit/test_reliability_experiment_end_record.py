@@ -64,8 +64,8 @@ def test_an_end_with_words_and_no_conversation_gets_a_user_ended_row():
     assert row['id'] == end_record.identifier('u', END)
     assert row[planner.CUT_FIELD] == END and row[policy.END_RECORD] is True
     assert (row['started_at'], row['finished_at']) == (NOW + timedelta(seconds=3), NOW + timedelta(seconds=8))
-    assert row['manual_end'] is True and row['v3_derived'] is True and row['v3_process_pending'] is True
-    assert row['status'] == 'processing' and row['tile_state'] == 'writing' and row['home_hidden'] is False
+    assert row['manual_end'] is True and row['v3_derived'] is True and row['v3_process_pending'] is False
+    assert row['status'] == 'processing' and row['tile_state'] == 'transcribing' and row['home_hidden'] is False
     assert row['transcript_segments'] == [] and row['v3_recording_ids'] == [] and row['_v3_claims'] == {}
     assert row['v3_rewrites'] == 0 and row['sync_content_revision'] == 1
     assert (row['language'], row['source'], row['data_protection_level']) == ('en', 'omi', 'enhanced')
@@ -469,6 +469,12 @@ def test_no_created_delivery_while_the_notes_rest_on_live_words_alone():
     done = record_row(v3_notes_written=True)
     assert policy.created_eligible(done) is False
     assert policy.created_eligible({**done, policy.END_RECORD: False}) is True
+
+
+def test_preexisting_pending_end_record_waits_for_stored_words():
+    row = record_row(v3_process_pending=True)
+    assert policy.awaiting_end_transcript(row)
+    assert not policy.awaiting_end_transcript({**row, 'transcript_segments': [{'text': 'Stored speech'}]})
 
 
 @pytest.mark.parametrize('reason', ['below_word_minimum', 'uncertain_background_below_word_minimum'])

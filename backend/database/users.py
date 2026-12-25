@@ -1,22 +1,31 @@
 from database.people_generation import bump_people_generation, write_person
 from database.person_speech_samples import add_sample_transaction
 from database.people_projection import project_people
+from config.account_cloud_sync import account_cloud_sync_setting
 from config.refactor_modes import serving_for
 from config.plan_catalog import PAID_PLAN_IDS
+from config.subscription_promo import (
+    PROMO_FIELD,
+    effective_promo_subscription_payload,
+    normalize_subscription_promo,
+)
 from config.summary_guarantee import first_week_enabled
 from utils.speakers.person_pool import (
     pool_profile,
     retract_profile,
     remove_sample,
     PersonVoiceQualityError,
+    SPEAKER_EMBEDDING_MODEL,
     shadow_profile,
+    voiceprint_fields,
 )
 from config.firestore_read_levers import lever_enabled
 import uuid
 from database.fsr_read_cache import cache_writer, cached_read, memo, plane_id, ttl, user_snapshot, writing
+from collections.abc import Collection
 from datetime import datetime, timedelta, timezone
 from itertools import islice, zip_longest
-from typing import Any, Literal, NotRequired, Optional, TypedDict
+from typing import Any, Literal, Mapping, NotRequired, Optional, TypedDict
 
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter, transactional
@@ -30,7 +39,7 @@ from database.account_deletion_marker import (
     get_user_deletion_wipe_status as get_user_deletion_wipe_status,
 )
 import database.account_deletion_grace as account_deletion_grace_db
-from database import guarded_scan
+from database import go_paid_release, guarded_scan, stripe_checkout
 from utils.observability.fallback import record_fallback
 from database.batch_account_authority import (
     account_authority_writer_enabled,
@@ -85,6 +94,7 @@ from database.redis_db import (
 )
 from utils.other.request_deadline import request_deadline_remaining_seconds
 from utils.other.list_budget import ListReadBudget, budgeted_document_get, budgeted_get_all
+from models.stripe_subscription_write import StripeSubscriptionWrite
 from models.users import (
     LOCATION_CONTEXT_DISCLOSED_PROVIDERS,
     LOCATION_CONTEXT_PURPOSE,
@@ -330,14 +340,29 @@ def get_user_private_cloud_sync_enabled(uid: str) -> bool:
     """Check if user has private cloud sync enabled."""
     user_ref = db.collection('users').document(uid)
     user_data = user_ref.get().to_dict() or {}
-    return user_data.get('private_cloud_sync_enabled', True)
+    return account_cloud_sync_setting(user_data) is True
 
 
-def set_user_private_cloud_sync_enabled(uid: str, value: bool, *, operation_id: str | None = None):
+def set_user_private_cloud_sync_enabled(
+    uid: str,
+    value: bool,
+    *,
+    operation_id: str | None = None,
+    request_deadline: float | None = None,
+    trace_id: str = '-',
+):
     """Enable or disable private cloud sync for a user."""
-    client = get_data_plane_firestore_client() if account_authority_writer_enabled() else db
+    # Let update_privacy pin and time the HTTP write on the scrub worker's data plane.
+    client = None
+    if request_deadline is None:
+        client = get_data_plane_firestore_client() if account_authority_writer_enabled() else db
     auto_enroll_db.update_privacy(
-        uid, {'private_cloud_sync_enabled': value}, firestore_client=client, operation_id=operation_id
+        uid,
+        {'private_cloud_sync_enabled': value},
+        firestore_client=client,
+        operation_id=operation_id,
+        request_deadline=request_deadline,
+        trace_id=trace_id,
     )
 
 
@@ -1474,7 +1499,7 @@ def replace_person_speech_profile(
         'speech_samples': [sample_path],
         'speech_sample_transcripts': [transcript],
         'speech_samples_version': 3,
-        'speaker_embedding': embedding,
+        **voiceprint_fields(embedding),
         'speech_sample_source': speech_sample_source(conversation_id, segment_ids, expected_receipt_generation),
         **voice_learning_fields('learned', 'stored', speech_seconds),
     }
@@ -1570,6 +1595,7 @@ def set_user_speaker_embedding(uid: str, embedding: list) -> bool:
     user_ref.update(
         {
             'speaker_embedding': embedding,
+            'speaker_embedding_model_version': SPEAKER_EMBEDDING_MODEL,
             'speaker_embedding_updated_at': datetime.now(timezone.utc),
         }
     )
@@ -1592,7 +1618,7 @@ def set_person_speaker_embedding(uid: str, person_id: str, embedding: list, *, e
     ref = user_ref.collection('people').document(person_id)
     return (
         _replace_speech_profile_transaction(
-            db.transaction(), ref, expected_updated_at, {'speaker_embedding': embedding}, user_ref=user_ref
+            db.transaction(), ref, expected_updated_at, voiceprint_fields(embedding), user_ref=user_ref
         )
         is not None
     )
@@ -1617,51 +1643,6 @@ def get_person_speaker_embedding(uid: str, person_id: str) -> Optional[list]:
 
     person_data = person_doc.to_dict()
     return person_data.get('speaker_embedding')
-
-
-def set_person_speech_sample_transcript(uid: str, person_id: str, sample_index: int, transcript: str) -> bool:
-    """
-    Update transcript at a specific index in the speech_sample_transcripts array.
-
-    Args:
-        uid: User ID
-        person_id: Person ID
-        sample_index: Index of the sample/transcript to update
-        transcript: The transcript text to set
-
-    Returns:
-        True if updated successfully, False if person not found or index out of bounds
-    """
-    person_ref = db.collection('users').document(uid).collection('people').document(person_id)
-    person_doc = person_ref.get()
-
-    if not person_doc.exists:
-        return False
-
-    person_data = person_doc.to_dict()
-    samples = person_data.get('speech_samples', [])
-    transcripts = person_data.get('speech_sample_transcripts', [])
-
-    # Validate index
-    if sample_index < 0 or sample_index >= len(samples):
-        return False
-
-    # Extend transcripts array if needed
-    while len(transcripts) < len(samples):
-        transcripts.append('')
-
-    transcripts[sample_index] = transcript
-
-    write_person(
-        db,
-        person_ref,
-        'update',
-        {
-            'speech_sample_transcripts': transcripts,
-            'updated_at': datetime.now(timezone.utc),
-        },
-    )
-    return True
 
 
 def update_person_speech_samples_after_migration(
@@ -1702,7 +1683,7 @@ def update_person_speech_samples_after_migration(
 
     # Set or clear speaker embedding
     if speaker_embedding is not None:
-        update_data['speaker_embedding'] = speaker_embedding
+        update_data.update(voiceprint_fields(speaker_embedding))
     else:
         update_data['speaker_embedding'] = firestore.DELETE_FIELD
 
@@ -1772,11 +1753,16 @@ def update_person_speech_samples_version(uid: str, person_id: str, version: int)
 
 @cache_writer('subscription_cache')
 @cache_writer('usage_month_cache')
-def delete_user_data(uid: str):
+def delete_user_data(uid: str, *, preserved_plugin_app_ids: Collection[str] | None = None):
     from database.user_data_deletion import purge_user_subtree
 
     client = get_data_plane_firestore_client() if account_authority_writer_enabled() else db
-    return purge_user_subtree(uid, client, delete_collection_recursive)
+    return purge_user_subtree(
+        uid,
+        client,
+        delete_collection_recursive,
+        preserved_plugin_app_ids=preserved_plugin_app_ids,
+    )
 
 
 # **************************************
@@ -2199,16 +2185,21 @@ StripeGraceWriteOutcome = Literal['applied', 'obsolete', 'deleting', 'changed']
 
 @cache_writer('subscription_cache')
 def update_user_subscription(
-    uid: str, subscription_data: dict, *, expected_stripe_grace: Subscription | None = None
+    uid: str,
+    subscription_data: dict,
+    *,
+    expected_stripe_grace: Subscription | None = None,
+    stripe_write: StripeSubscriptionWrite | None = None,
+    checkout_token: str | None = None,
+    checkout_customer: str | None = None,
 ) -> StripeGraceWriteOutcome | None:
     """Store commercial fields, optionally fencing an invoice-grace downgrade at commit."""
     subscription_data_to_store = subscription_data.copy()
-    subscription_data_to_store.pop('features', None)
-    subscription_data_to_store.pop('limits', None)
+    for field in ('features', 'limits', '_first_week_trialing'):
+        subscription_data_to_store.pop(field, None)
     payment_status = subscription_data_to_store.pop('_first_week_payment_status', None)
     trial_conversion = subscription_data_to_store.pop('_first_week_trial_conversion', None)
     paid_since_at = subscription_data_to_store.pop('_first_week_paid_since', None)
-    subscription_data_to_store.pop('_first_week_trialing', None)
     feature_enabled = first_week_enabled()
     paid_since_input = {
         **subscription_data_to_store,
@@ -2218,20 +2209,31 @@ def update_user_subscription(
     }
 
     client = db
-    if expected_stripe_grace is not None:
+    if expected_stripe_grace is not None or stripe_write is not None:
         authority = get_data_plane_firestore_client()
         if (client.project, client._database) != (authority.project, authority._database):
-            raise RuntimeError('Stripe grace write requires the account deletion authority in the same database')
+            raise RuntimeError('Stripe write requires the account deletion authority in the same database')
     user_ref = client.collection('users').document(uid)
 
-    def check_stripe_grace(transaction, raw: Any) -> StripeGraceWriteOutcome | None:
-        if expected_stripe_grace is None:
-            return None
+    def check_stripe_write(transaction, data: dict) -> StripeGraceWriteOutcome | None:
+        raw = data.get('subscription')
         try:
             require_active_account(transaction, client, uid)
         except ConversationEffectFenced:
             return 'deleting'
-        if raw is None or (isinstance(raw, dict) and raw.get('plan') == 'free'):
+        if stripe_write is not None:
+            # A checkout or another event may have committed during provider reads.
+            if data.get('stripe_customer_id') != stripe_write.previous_customer:
+                return 'changed'
+            current = None
+            if raw is not None:
+                payload = dict(raw)
+                _apply_stripe_renewal_projection(payload, data)
+                if payload.get('plan') == 'free':
+                    payload['plan'] = PlanType.basic.value
+                current = parse_payload_strict(Subscription, payload, document_path=f'users/{uid}')
+            return None if current == stripe_write.previous else 'changed'
+        if expected_stripe_grace is None or raw is None or (isinstance(raw, dict) and raw.get('plan') == 'free'):
             return 'obsolete'
         current = parse_payload_strict(Subscription, raw, document_path=f'users/{uid}')
         if (
@@ -2247,36 +2249,33 @@ def update_user_subscription(
             return 'changed'
         return None
 
-    guard = check_stripe_grace if expected_stripe_grace is not None else None
+    guard = check_stripe_write if expected_stripe_grace is not None or stripe_write is not None else None
     invalidate_subscription(uid)
     try:
-        from config.referral_campaign import campaign_enabled
-
-        if campaign_enabled():
-            from database.referral_campaign import write_commercial_subscription
-
-            outcome = write_commercial_subscription(
-                uid,
-                subscription_data_to_store,
-                client=client,
-                paid_since_context=paid_since_input,
-                guard=guard,
-            )
-            return outcome if guard is not None else None
-
-        if not feature_enabled and guard is None:
+        if not (feature_enabled or guard or checkout_token or go_paid_release.above_free(subscription_data_to_store)):
             user_ref.update({'subscription': subscription_data_to_store})
             return None
 
         @transactional
         def apply_paid_subscription(transaction):
             fields = ['subscription']
+            if stripe_write is not None:
+                fields.extend([STRIPE_RENEWAL_FIELD, 'stripe_customer_id'])
+            if checkout_token:
+                fields.append(stripe_checkout.FIELD)
             if feature_enabled:
                 fields.extend(['paid_since', FIRST_WEEK_TRIALING_FIELD, FIRST_WEEK_PENDING_PAID_START_FIELD])
             data = user_ref.get(field_paths=fields, transaction=transaction).to_dict() or {}
+            checkout_patch = {}
+            if checkout_token:
+                stripe_checkout.require_owner(data, checkout_token)
+                if checkout_customer:
+                    checkout_patch['stripe_customer_id'] = checkout_customer
             stored = data.get('subscription')
-            if guard is not None and (refusal := guard(transaction, stored)) is not None:
+            if guard is not None and (refusal := guard(transaction, data)) is not None:
                 return refusal
+            if stripe_write is not None and stripe_write.customer:
+                checkout_patch['stripe_customer_id'] = stripe_write.customer
             paid_patch = {}
             pending_patch = {}
             trialing_patch = {}
@@ -2298,9 +2297,16 @@ def update_user_subscription(
                     stored_user_pending_paid_start=stored_pending,
                 )
                 trialing_patch = first_week_trialing_patch(stored_trialing, payment_status)
+            go_paid_release.owe_if_plan_changed(transaction, client, uid, stored, subscription_data_to_store)
             transaction.update(
                 user_ref,
-                {'subscription': subscription_data_to_store, **paid_patch, **trialing_patch, **pending_patch},
+                {
+                    'subscription': subscription_data_to_store,
+                    **paid_patch,
+                    **trialing_patch,
+                    **pending_patch,
+                    **checkout_patch,
+                },
             )
             return 'applied' if guard is not None else None
 
@@ -2615,24 +2621,18 @@ def _s4_subscription_read(uid: str, variant: str, fetch) -> Subscription:
 
 
 def get_user_subscription(uid: str, *, firestore_client: Any | None = None, read_only: bool = False) -> Subscription:
-    if not lever_enabled('subscription_cache', uid) and not lever_enabled('request_read_dedupe', uid):
-        return _s4_get_user_subscription_uncached(uid, firestore_client=firestore_client, read_only=read_only)
-    variant = f'subscription:{bool(read_only)}:{plane_id(firestore_client or db)}'
-    return _s4_subscription_read(
-        uid,
-        variant,
-        lambda: _s4_get_user_subscription_uncached(uid, firestore_client=firestore_client, read_only=read_only),
-    )
+    return _get_user_subscription_and_promo(uid, firestore_client=firestore_client, read_only=read_only)[0]
 
 
-def _s4_get_user_subscription_uncached(
+def _read_user_subscription_and_promo_uncached(
     uid: str, *, firestore_client: Any | None = None, read_only: bool = False
-) -> Subscription:
-    """Get a subscription; read_only suppresses default creation and legacy migration."""
+) -> tuple[Subscription, Optional[dict]]:
+    """Read subscription and normalized promotional fallback in one user snapshot."""
     user_ref = (firestore_client or db).collection('users').document(uid)
-    user_doc = user_snapshot(uid, firestore_client or db, ['subscription', STRIPE_RENEWAL_FIELD])
+    user_doc = user_snapshot(uid, firestore_client or db, ['subscription', STRIPE_RENEWAL_FIELD, PROMO_FIELD])
     if user_doc.exists:
         user_data = user_doc.to_dict()
+        promo = normalize_subscription_promo(user_data.get(PROMO_FIELD))
         if 'subscription' in user_data:
             sub_data = user_data['subscription']
             legacy_free_plan = isinstance(sub_data, dict) and sub_data.get('plan') == 'free'
@@ -2652,7 +2652,9 @@ def _s4_get_user_subscription_uncached(
                 sub_data['plan'] = PlanType.basic.value
                 update_user_subscription(uid, sub_data)
             observe_subscription(uid, subscription)
-            return subscription
+            return subscription, promo
+    else:
+        promo = None
 
     # If subscription doesn't exist for the user, create and return a default free plan.
     # Imported here, not at module scope: utils.subscription imports this module, so a
@@ -2662,15 +2664,89 @@ def _s4_get_user_subscription_uncached(
 
     default_subscription = get_default_basic_subscription()
     if read_only:
-        return default_subscription
+        return default_subscription, promo
     # Strip dynamic fields before storing
     sub_to_store = default_subscription.model_dump()
     sub_to_store.pop('features', None)
     sub_to_store.pop('limits', None)
+    client = firestore_client or db
+
+    @transactional
+    def _provision_default(transaction) -> bool:
+        try:
+            require_active_account(transaction, client, uid)
+        except ConversationEffectFenced:
+            return False
+        existing = user_ref.get(field_paths=['subscription'], transaction=transaction)
+        if existing.exists and 'subscription' in (existing.to_dict() or {}):
+            return False
+        transaction.set(user_ref, {'subscription': sub_to_store}, merge=True)
+        return True
+
     with writing('subscription_cache', uid):
-        user_ref.set({'subscription': sub_to_store}, merge=True)
-    observe_subscription(uid, default_subscription)
-    return default_subscription
+        written = run_transactional(client, _provision_default, transient=True)
+    if written:
+        observe_subscription(uid, default_subscription)
+    return default_subscription, promo
+
+
+def _s4_get_user_subscription_uncached(
+    uid: str, *, firestore_client: Any | None = None, read_only: bool = False
+) -> Subscription:
+    """Get a subscription; read_only suppresses default creation and legacy migration."""
+    return _read_user_subscription_and_promo_uncached(uid, firestore_client=firestore_client, read_only=read_only)[0]
+
+
+def _get_user_subscription_and_promo(
+    uid: str, *, firestore_client: Any | None = None, read_only: bool = False
+) -> tuple[Subscription, Optional[dict]]:
+    """Read subscription and normalized ``subscription_promo`` through S4 cache when enabled."""
+    if not lever_enabled('subscription_cache', uid) and not lever_enabled('request_read_dedupe', uid):
+        return _read_user_subscription_and_promo_uncached(uid, firestore_client=firestore_client, read_only=read_only)
+    client = firestore_client or db
+    variant = f'subscription_v2:{bool(read_only)}:{plane_id(client)}'
+
+    def valid(value: Any) -> bool:
+        return (
+            isinstance(value, dict)
+            and isinstance(value.get('subscription'), dict)
+            and (value.get('promo') is None or isinstance(value.get('promo'), dict))
+        )
+
+    def fetch() -> dict[str, Any]:
+        subscription, promo = _read_user_subscription_and_promo_uncached(
+            uid, firestore_client=client, read_only=read_only
+        )
+        return {'subscription': subscription.model_dump(), 'promo': promo}
+
+    payload = memo(
+        uid,
+        ('subscription', variant),
+        lambda: cached_read(
+            'subscription_cache',
+            uid,
+            variant,
+            fetch,
+            seconds=ttl('FSR_SUBSCRIPTION_TTL_SECONDS', 60),
+            cacheable=valid,
+            validate=lambda value: bool(
+                valid(value) and parse_payload_strict(Subscription, value['subscription'], document_path=f'users/{uid}')
+            ),
+        ),
+    )
+    subscription = parse_payload_strict(Subscription, payload['subscription'], document_path=f'users/{uid}')
+    observe_subscription(uid, subscription)
+    return subscription, payload['promo']
+
+
+def get_user_subscription_promo(uid: str, *, firestore_client: Any | None = None) -> Optional[dict]:
+    """Read raw ``users/{uid}.subscription_promo`` without provisioning."""
+    user_doc = user_snapshot(uid, firestore_client or db, [PROMO_FIELD])
+    if not getattr(user_doc, 'exists', True):
+        return None
+    data = user_doc.to_dict() or {}
+    promo = data.get(PROMO_FIELD)
+    return dict(promo) if isinstance(promo, Mapping) else None
 
 
 def get_existing_user_subscription(uid: str, *, firestore_client: Any | None = None) -> Optional[Subscription]:
@@ -2678,12 +2754,19 @@ def get_existing_user_subscription(uid: str, *, firestore_client: Any | None = N
     return get_existing_user_subscription_and_fields(uid, (), firestore_client=firestore_client)[0]
 
 
+_DEFAULT_GET_USER_SUBSCRIPTION = get_user_subscription
+_DEFAULT_GET_EXISTING_USER_SUBSCRIPTION = get_existing_user_subscription
+
+
 def get_existing_user_subscription_and_fields(
-    uid: str, fields: tuple[str, ...], *, firestore_client: Any | None = None
+    uid: str, fields: tuple[str, ...], *, firestore_client: Any | None = None, transaction=None
 ) -> tuple[Optional[Subscription], dict]:
     """The stored subscription plus top-level ``fields`` of the user document, in the same single read."""
     user_ref = (firestore_client or db).collection('users').document(uid)
-    user_doc = user_ref.get(['subscription', STRIPE_RENEWAL_FIELD, *fields])
+    user_doc = user_ref.get(
+        ['subscription', STRIPE_RENEWAL_FIELD, *fields],
+        **({'transaction': transaction} if transaction is not None else {}),
+    )
     if not user_doc.exists:
         observe_subscription(uid, None)
         return None, {}
@@ -2845,6 +2928,8 @@ def get_user_valid_subscription(
     - It's a paid plan with a 'current_period_end' that has not passed yet.
       This allows users to use the service until the end of the billing period
       they paid for, even after cancelling.
+    - Or, when commercial access is absent/expired and ``include_promotions=True``,
+      an unexpired ``subscription_promo`` grant on the user document.
 
     Returns the Subscription object if valid, otherwise None.
 
@@ -2857,23 +2942,27 @@ def get_user_valid_subscription(
     # ImportError whenever it is the first of the pair to be imported.
     from utils.subscription import get_default_basic_subscription
 
+    promo = None
     if provision:
-        subscription = get_user_subscription(uid, firestore_client=firestore_client)
+        # Preserve monkeypatch hooks in unit tests that stub `get_user_subscription` without Firestore.
+        if include_promotions and get_user_subscription is _DEFAULT_GET_USER_SUBSCRIPTION:
+            subscription, promo = _get_user_subscription_and_promo(uid, firestore_client=firestore_client)
+        else:
+            subscription = get_user_subscription(uid, firestore_client=firestore_client)
     else:
-        subscription = get_existing_user_subscription(uid, firestore_client=firestore_client)
+        if include_promotions and get_existing_user_subscription is _DEFAULT_GET_EXISTING_USER_SUBSCRIPTION:
+            subscription, extra = get_existing_user_subscription_and_fields(
+                uid, (PROMO_FIELD,), firestore_client=firestore_client
+            )
+            promo = extra.get(PROMO_FIELD)
+        else:
+            subscription = get_existing_user_subscription(uid, firestore_client=firestore_client)
         if subscription is None:
             subscription = get_default_basic_subscription()
 
-    # Promotional access is separate authority; billing readers above keep the
-    # commercial subscription/price/version untouched. Expiry is checked on
-    # every admission, outside the commercial subscription cache.
-    from utils.referral_campaign import GRANT_FIELD, campaign_enabled, effective_subscription_payload
-
-    if include_promotions and campaign_enabled():
-        grant_doc = user_snapshot(uid, firestore_client or db, [GRANT_FIELD])
-        grant = (grant_doc.to_dict() or {}).get(GRANT_FIELD)
+    if include_promotions and promo is not None:
         original = subscription.model_dump()
-        projected = effective_subscription_payload(original, grant)
+        projected = effective_promo_subscription_payload(original, promo)
         if projected != original:
             subscription = parse_payload_strict(Subscription, projected, document_path=f'users/{uid}')
 
@@ -2894,9 +2983,8 @@ def get_user_valid_subscription(
 def first_week_stamp_for(uid: str, created_at: Any, *, interval_from: tuple[Any, Any] | None = None) -> dict | None:
     """The first-week window for a conversation this owner created inside a paid start.
 
-    Reads the commercial subscription through the existing 60 s cache — never the
-    promotion projection, so a referral grant cannot stamp a paid start — and
-    never inside a conversation write codec. A missing epoch or unavailable
+    Reads the commercial subscription through the existing 60 s cache, never
+    inside a conversation write codec. A missing epoch or unavailable
     eligibility read returns None and preserves today's behavior (SCA-4790).
     """
     from config.summary_guarantee import first_week_enabled, first_week_interval, first_week_stamp
@@ -3358,6 +3446,7 @@ def update_ai_user_profile(
     # could overwrite newer profile fields.
     existing = _get_ai_user_profile_from_firestore(uid) or {}
     if profile_text is not None:
+        existing.pop('source_memory_ids', None)
         existing['profile_text'] = profile_text
         existing['source'] = source or 'client'
     if generated_at is not None:

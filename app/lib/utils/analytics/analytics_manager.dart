@@ -29,6 +29,7 @@ import 'package:omi/utils/analytics/device_health_telemetry.dart';
 import 'package:omi/utils/analytics/intercom.dart';
 import 'package:omi/services/capture/empty_recording_notice.dart';
 import 'package:omi/services/experiments/reliability_flags.dart';
+import 'package:omi/services/retention_tuning.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/utils/auth/sign_in_failure.dart';
@@ -54,6 +55,9 @@ class _AnalyticsForegroundObserver with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (AnalyticsManager._foregroundOverride != null) return;
     if (state == AppLifecycleState.resumed) AnalyticsManager._onAnalyticsForeground();
+    // One delivery as the app leaves, while the radio is still up. The microtask runs after every
+    // observer of this change, so it includes the events they track.
+    if (state == AppLifecycleState.paused) scheduleMicrotask(AnalyticsManager._flushQueuedEvents);
   }
 }
 
@@ -75,16 +79,15 @@ class AnalyticsManager {
   static bool _flushScheduled = false;
   static bool _flushInProgress = false;
   static Timer? _retryTimer;
-  static Timer? _backgroundFlushTimer;
   static bool? _foregroundOverride;
   static bool _analyticsLifecycleObserved = false;
   static final WidgetsBindingObserver _analyticsLifecycleObserver = _AnalyticsForegroundObserver();
 
-  /// One safety delivery while the app stays backgrounded in profile/release. Debug and tests
-  /// hold the queue with no timer: a real [Timer] fails widget tests that pause the binding.
-  /// The phone's radio tail is about 12s, so a per-event flush during capture keeps it awake.
+  /// While the app is in the background events wait for the return to the foreground: the phone's radio
+  /// tail is about 12s, so deliveries during capture keep it awake. A queue this long is delivered in
+  /// full instead, before [_maxQueuedEvents] would drop any.
   @visibleForTesting
-  static const Duration backgroundFlushDelay = Duration(minutes: 2);
+  static const int backgroundFlushThreshold = 100;
 
   static int _droppedEvents = 0;
   static Map<String, Object> _globalEventProperties = {'app_platform': _mobilePlatformName};
@@ -138,15 +141,14 @@ class AnalyticsManager {
         'handoff_failures': _handoffFailures,
       };
 
+  void setRunningPatch(int number) => _eventContext['shorebird_patch'] = number;
+
   void setSessionContext(String sessionId, {bool foreground = true}) {
     _eventContext['app_session_id'] = sessionId;
     try {
       CrashlyticsManager.instance.setUserAttribute('app_session_id', sessionId);
     } catch (_) {}
-    _eventContext['app_state'] = foreground ? 'foreground' : 'background';
-    try {
-      CrashlyticsManager.instance.setUserAttribute('app_state', foreground ? 'foreground' : 'background');
-    } catch (_) {}
+    setForeground(foreground);
   }
 
   void setForeground(bool foreground) {
@@ -189,7 +191,6 @@ class AnalyticsManager {
     if (hadSession && _trackingEnabled) {
       final sessionId = const Uuid().v4();
       setSessionContext(sessionId, foreground: _eventContext['app_state'] != 'background');
-      track('App Session Started', properties: {'start_kind': 'identity_change'});
     }
   }
 
@@ -205,6 +206,7 @@ class AnalyticsManager {
     if (adapter is AnalyticsIdentityAdapter && !_identityKnown) return;
     final reset = _identityResetNeeded;
     final epoch = _identityEpoch;
+    if (reset) currentScreen.value = null; // the SDK reset drops its saved screen too
     try {
       String? distinctId = _boundIdentity;
       if (adapter is AnalyticsIdentityAdapter) {
@@ -282,7 +284,7 @@ class AnalyticsManager {
           // Failed refreshes keep this account's last Omi answers; missing keys use caller defaults.
           ApiFailure() => null,
         },
-        exposedFlags: ReliabilityFlags.keys.values.toSet(),
+        exposedFlags: {...ReliabilityFlags.keys.values, RetentionTuning.flag},
       );
     }
     final adapter = _adapter;
@@ -371,11 +373,9 @@ class AnalyticsManager {
   }
 
   @visibleForTesting
-  static bool get debugBackgroundFlushArmed => _backgroundFlushTimer?.isActive ?? false;
-
-  @visibleForTesting
   static void resetForTesting() {
     _adapter = null;
+    currentScreen.value = null;
     _initStarted = false;
     _pendingTimedEvents.clear();
     _lastSentPersonProperty.clear();
@@ -385,8 +385,6 @@ class AnalyticsManager {
     _flushInProgress = false;
     _retryTimer?.cancel();
     _retryTimer = null;
-    _backgroundFlushTimer?.cancel();
-    _backgroundFlushTimer = null;
     _foregroundOverride = null;
     if (_analyticsLifecycleObserved) {
       WidgetsBinding.instance.removeObserver(_analyticsLifecycleObserver);
@@ -435,10 +433,14 @@ class AnalyticsManager {
     track(eventName, properties: properties);
   }
 
+  /// The code-defined page name now registered; read by ScreenContextObserver.
+  static final ValueNotifier<String?> currentScreen = ValueNotifier(null);
+
   void setInteractionContext({String? screenName, required String target}) =>
       PlatformService.executeIfSupported(PlatformService.isAnalyticsSupported, () {
         final adapter = _adapter;
         if (adapter == null || !adapter.isInitialized) return;
+        if (screenName != null) currentScreen.value = screenName;
         try {
           adapter.setInteractionContext(screenName: screenName, target: target);
         } catch (_) {}
@@ -589,6 +591,7 @@ class AnalyticsManager {
       try {
         adapter.disable();
         adapter.reset();
+        currentScreen.value = null;
       } catch (_) {}
       unawaited(_clearPersonPropertyCache());
     });
@@ -641,7 +644,7 @@ class AnalyticsManager {
   /// Set [requireSuccessfulReload] when a cached answer cannot authorize the operation.
   Future<bool> refreshBooleanFeatureFlag(String key, {bool requireSuccessfulReload = false}) async =>
       await _readFlag((a) async {
-        final reloaded = await a.reloadFeatureFlags();
+        final reloaded = await _reloadFlags(a);
         if (requireSuccessfulReload && !reloaded) return false;
         return a is AnalyticsBooleanFlagAdapter &&
             (a as AnalyticsBooleanFlagAdapter).isBooleanFeatureEnabledCached(key);
@@ -652,13 +655,19 @@ class AnalyticsManager {
   Future<bool?> resolvedBooleanFeatureFlag(String key, {required bool refresh}) => _readFlag<bool?>((adapter) async {
         if (adapter is! AnalyticsBooleanFlagAdapter) return null;
         final boolean = adapter as AnalyticsBooleanFlagAdapter;
-        if (refresh && await adapter.reloadFeatureFlags()) return boolean.isBooleanFeatureEnabledCached(key);
+        if (refresh && await _reloadFlags(adapter)) return boolean.isBooleanFeatureEnabledCached(key);
         if (adapter is AnalyticsResolvedFlagAdapter &&
             await (adapter as AnalyticsResolvedFlagAdapter).resolvedFeatureEnabled(key) != null) {
           return boolean.isBooleanFeatureEnabledCached(key);
         }
         return null;
       }, timeout: const Duration(seconds: 6));
+
+  bool? resolvedCachedBoolean(String key) {
+    final adapter = _adapter;
+    if (!_trackingEnabled || _settledDistinctId == null || adapter is! PostHogAnalyticsAdapter) return null;
+    return adapter.cachedBoolean(key);
+  }
 
   bool isBooleanFeatureEnabledCached(String key) {
     final adapter = _adapter;
@@ -685,7 +694,7 @@ class AnalyticsManager {
   Future<String?> getFeatureFlagVariant(String key) => _readFlag<String?>((a) => a.getFeatureFlagVariant(key));
 
   /// Re-fetches flags for the settled identity (a read right after sign-in would otherwise see the anonymous id's).
-  Future<bool> reloadFeatureFlags() async => await _readFlag<bool>((a) => a.reloadFeatureFlags()) ?? false;
+  Future<bool> reloadFeatureFlags() async => await _readFlag<bool>(_reloadFlags) ?? false;
   String? get settledDistinctId => _settledDistinctId; // null until an identity settles
   final Set<String> _recordedFlagExposures = {};
 
@@ -791,30 +800,12 @@ class AnalyticsManager {
   }
 
   static void _onAnalyticsForeground() {
-    _backgroundFlushTimer?.cancel();
-    _backgroundFlushTimer = null;
     if (_queuedEvents.isNotEmpty) _scheduleFlush();
-  }
-
-  static void _armBackgroundSafetyFlush() {
-    // flutter test runs in debug. A two-minute timer there is a pending-timer failure.
-    if (kDebugMode) return;
-    if (_backgroundFlushTimer?.isActive ?? false) return;
-    if (_queuedEvents.isEmpty) return;
-    _backgroundFlushTimer = Timer(backgroundFlushDelay, () {
-      _backgroundFlushTimer = null;
-      unawaited(_flushQueuedEvents());
-    });
   }
 
   static void _scheduleFlush() {
     _ensureAnalyticsLifecycle();
-    if (!_analyticsInForeground) {
-      _armBackgroundSafetyFlush();
-      return;
-    }
-    _backgroundFlushTimer?.cancel();
-    _backgroundFlushTimer = null;
+    if (!_analyticsInForeground && _queuedEvents.length < backgroundFlushThreshold) return;
     if (_flushScheduled || _flushInProgress || (_retryTimer?.isActive ?? false)) return;
     _flushScheduled = true;
     unawaited(
@@ -830,8 +821,6 @@ class AnalyticsManager {
     if (force) {
       _retryTimer?.cancel();
       _retryTimer = null;
-      _backgroundFlushTimer?.cancel();
-      _backgroundFlushTimer = null;
     } else if (_retryTimer?.isActive ?? false) {
       return;
     }
@@ -855,7 +844,8 @@ class AnalyticsManager {
         return;
       }
       var delivered = 0;
-      while (_queuedEvents.isNotEmpty && delivered < _flushBatchSize) {
+      final batchSize = _analyticsInForeground ? _flushBatchSize : backgroundFlushThreshold;
+      while (_queuedEvents.isNotEmpty && delivered < batchSize) {
         final event = _queuedEvents.removeAt(0);
         try {
           if (!_trackingEnabled || event.identityEpoch != _identityEpoch) continue;
@@ -961,6 +951,10 @@ class AnalyticsManager {
 
   void signInFailed(String provider, {Object? error, bool cancelled = false}) =>
       signInFailureEvents(provider, error: error, cancelled: cancelled).forEach(const TypedEvents().emit);
+
+  /// Whether the web fallback after Apple's error 1000 was used and how it ended.
+  void appleWebFallback(SignInFailureDetailErrorCode step) =>
+      const TypedEvents().emit(SignInFailureDetail(provider: SignInFailureDetailProvider.apple, errorCode: step));
 
   void onboardingPermissionResult({
     required OnboardingPermissionResultPermission permission,
@@ -1114,31 +1108,6 @@ class AnalyticsManager {
           'upload_source': 'offline_audio_queue',
           'duration_seconds': durationSeconds,
           'result': result,
-        },
-      );
-
-  void recordingUploadFailed({
-    required String attemptId,
-    required int fileCount,
-    required int totalBytes,
-    required bool claimsLiveCapture,
-    required double durationSeconds,
-    required String failureClass,
-    String? recordingId,
-    bool heldForUser = false,
-  }) =>
-      track(
-        'Recording Upload Failed',
-        properties: {
-          'upload_attempt_id': attemptId,
-          if (recordingId != null) 'recording_id': recordingId,
-          'file_count': fileCount,
-          'total_bytes': totalBytes,
-          'claims_live_capture': claimsLiveCapture,
-          'held_for_user': heldForUser,
-          'upload_source': 'offline_audio_queue',
-          'duration_seconds': durationSeconds,
-          'failure_class': failureClass,
         },
       );
 
@@ -2043,6 +2012,7 @@ class AnalyticsManager {
         if (adapter == null) return;
         adapter.track(eventName: 'User Deleted');
         adapter.reset();
+        currentScreen.value = null;
       });
 
   // Apps Filter
@@ -2904,9 +2874,9 @@ class AnalyticsManager {
   void phoneOnlyAlertDismissed({required String trigger, required String via}) =>
       track('Phone Only Alert Dismissed', properties: {'trigger': trigger, 'via': via});
 
-  /// A save of phone-only audio reached the share sheet. [source]: row | all.
-  void phoneOnlyAudioSaved({required int count, required String source}) =>
-      track('Phone Only Audio Saved', properties: {'count': count, 'source': source});
+  /// A save of phone-only audio reached the share sheet. [source]: row | all. [skipped]: unreadable files left out.
+  void phoneOnlyAudioSaved({required int count, required String source, int skipped = 0}) =>
+      track('Phone Only Audio Saved', properties: {'count': count, 'source': source, 'skipped': skipped});
 
   /// [source]: settings | home_toast | day_page.
   void activityLogOpened({required String source}) => track('Activity Log Opened', properties: {'source': source});

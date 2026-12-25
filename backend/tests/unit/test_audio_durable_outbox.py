@@ -9,6 +9,7 @@ from collections import deque
 from contextlib import nullcontext
 from datetime import datetime, timezone
 import hashlib
+import io
 import json
 import logging
 from pathlib import Path
@@ -76,6 +77,20 @@ class Blob:
         self.stored_metadata = dict(self.metadata)
         self.generation = 17
 
+    def exists(self, **kwargs):
+        return self.data is not None
+
+    def open(self, mode, *, if_generation_match=None, **kwargs):
+        blob = self
+
+        class Writer(io.BytesIO):
+            def close(self):
+                if not self.closed:
+                    blob.upload_from_string(self.getvalue(), if_generation_match=if_generation_match or 0)
+                super().close()
+
+        return Writer()
+
     def reload(self, **kwargs):
         if self.data is None:
             raise NotFound('missing')
@@ -102,6 +117,17 @@ class Bucket:
         if generation is not None and blob.generation != generation:
             raise NotFound('pinned generation missing')
         return blob
+
+    def get_blob(self, name, **kwargs):
+        blob = self.blobs.get(name)
+        return blob if blob is not None and blob.data is not None else None
+
+    def copy_blob(self, source, bucket, name, *, if_generation_match, retry, if_source_generation_match=None):
+        if if_source_generation_match not in (None, source.generation):
+            raise PreconditionFailed('source generation changed')
+        copy = bucket.blob(name)
+        copy.metadata = dict(source.stored_metadata)
+        copy.upload_from_string(source.data, if_generation_match=if_generation_match)
 
     def list_blobs(self, prefix, **kwargs):
         return [blob for name, blob in self.blobs.items() if name.startswith(prefix) and blob.data is not None]
@@ -665,6 +691,7 @@ async def test_raw_upload_failure_keeps_only_copy_and_retries_exact_pack(remote,
 
 @pytest.mark.asyncio
 async def test_four_concurrent_commits_backpressure_fifth_without_clearing(remote, monkeypatch):
+    monkeypatch.setenv('LIVE_AUDIO_HOLD_ENABLED', 'off')  # The previous behavior, kept behind the switch.
     h = host()
     archive = LiveAudioArchive(h)
     release = asyncio.Event()
@@ -714,7 +741,8 @@ async def test_cancelled_commit_keeps_frozen_pack_unacknowledged(remote, monkeyp
 
 
 @pytest.mark.asyncio
-async def test_spawn_refusal_keeps_pack_and_next_barrier_retries(remote):
+async def test_spawn_refusal_keeps_pack_and_next_barrier_retries(remote, monkeypatch):
+    monkeypatch.setenv('LIVE_AUDIO_HOLD_ENABLED', 'off')  # The previous behavior, kept behind the switch.
     h = host()
     archive = LiveAudioArchive(h)
     await archive.append(b'\x01\x00', 'conversation', 1000, 1)
@@ -1453,6 +1481,57 @@ def inline_session(remote, monkeypatch):
     projected = []
     monkeypatch.setattr(pusher, 'upload_audio_chunks_batch', lambda *a, **kw: projected.append(a))
     return client, path, barrier, projected
+
+
+@pytest.mark.asyncio
+async def test_external_104_seals_a_durable_tail_after_finalization(inline_session, remote, monkeypatch):
+    client, path, barrier, _ = inline_session
+    finalizer = AsyncMock()
+    monkeypatch.setattr(pusher, 'process_conversation_task', finalizer)
+    offered_tail, completed, sealed, disconnect = (asyncio.Event() for _ in range(4))
+    notice = struct.pack('<I', 104) + b'{"conversation_id":"conversation","finalization_route":"external"}'
+
+    class HeldSocket(Socket):
+        async def receive_bytes(self):
+            if self.frames:
+                return await super().receive_bytes()
+            if not offered_tail.is_set():
+                offered_tail.set()
+                await completed.wait()
+                return notice
+            await disconnect.wait()
+            raise WebSocketDisconnect(1000)
+
+    sock = HeldSocket(_audio_frames('conversation', [b'\x01\x00' * 160]))
+    finish_recording = barrier.finish_recording
+
+    async def finish(cid):
+        assert completed.is_set()
+        assert remote.list_blobs('raw-live/') and remote.list_blobs('audio-outbox/')
+        assert len(_sent_receipts(sock)) == 1
+        finished = await finish_recording(cid)
+        if finished:
+            sealed.set()
+        return finished
+
+    monkeypatch.setattr(barrier, 'finish_recording', finish)
+    handler = asyncio.create_task(pusher._websocket_util_trigger(sock, 'owner', 16000, audio_custody=1))
+    try:
+        await asyncio.wait_for(offered_tail.wait(), 5)
+        assert client.rows[path]['record_upload_sessions']
+        assert not sock.sent and not remote.list_blobs('raw-live/')
+        # Model backend-sync completing while this socket still owns its tail.
+        client.rows[path]['status'] = 'completed'
+        completed.set()
+        await asyncio.wait_for(sealed.wait(), 5)
+        assert client.rows[path]['record_audio_closed']
+        assert client.rows[path]['record_upload_sessions'] == {}
+        assert [struct.unpack('<I', frame[:4])[0] for frame in sock.sent] == [203]
+        finalizer.assert_not_called()
+    finally:
+        completed.set()
+        disconnect.set()
+        await asyncio.wait_for(handler, 5)
 
 
 @pytest.mark.asyncio

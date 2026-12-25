@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'package:collection/collection.dart';
@@ -13,6 +14,7 @@ import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/pages/onboarding/apple_watch_permission_page.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
+import 'package:omi/services/devices/bee_key_store.dart';
 import 'package:omi/services/devices/connectors/apple_watch_connection.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/discovery/rayban_meta_discoverer.dart';
@@ -56,9 +58,13 @@ class _FoundDevicesState extends State<FoundDevices> with WidgetsBindingObserver
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (mounted) {
-        context.read<DeviceProvider>().initiateConnection('FoundDevices');
-      }
+      if (!mounted) return;
+      // Android: no search before Nearby devices (location on Android 11 and older) is allowed. A
+      // search started while Android's dialog is up raised the shared "Permissions Required" prompt
+      // behind it; the page asks first and starts the search itself once allowed.
+      final pairing = context.read<OnboardingProvider>();
+      if (defaultTargetPlatform == TargetPlatform.android && !await pairing.maySearch()) return;
+      if (mounted) context.read<DeviceProvider>().initiateConnection('FoundDevices');
     });
   }
 
@@ -237,7 +243,12 @@ class _FoundDevicesState extends State<FoundDevices> with WidgetsBindingObserver
   }
 
   Future<void> _showFirmwareWarningIfNeeded(BtDevice device) async {
-    final warningMessage = device.getFirmwareWarningMessage();
+    // The Bee firmware gate reads this bracelet's cached "key imported" flag; make sure it is loaded.
+    if (device.type == DeviceType.bee) await BeeKeyStore.warmUp(device.id);
+    if (!mounted) return;
+    final warningMessage = device.type == DeviceType.bee && device.isBeeFirmwareUnsupported
+        ? context.l10n.beeFirmwareNeedsKey(device.name, device.firmwareRevision)
+        : device.getFirmwareWarningMessage();
     if (warningMessage.isEmpty) {
       return; // No warning needed for this device type
     }
@@ -460,6 +471,29 @@ class _FoundDevicesState extends State<FoundDevices> with WidgetsBindingObserver
               }
             }
           : null;
+      if (OmiFreshScope.of(context)) {
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: OmiFreshCard(
+            child: OmiFreshRow(
+              leading: Image.asset(
+                DeviceUtils.getDeviceImagePath(
+                  deviceType: device.type,
+                  modelNumber: device.modelNumber,
+                  deviceName: device.name,
+                ),
+                width: 40,
+                height: 40,
+              ),
+              title: label,
+              detail: provider.isSavedDevice(device) ? context.l10n.saved : null,
+              trailing: isConnecting ? const OmiSpinner(size: OmiSpinnerSize.small) : null,
+              // Stays a button while another device connects; the tap is ignored then.
+              onTap: onTap ?? () {},
+            ),
+          ),
+        );
+      }
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.xl, vertical: OmiSpacing.xs),
         child: Semantics(

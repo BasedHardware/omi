@@ -2,7 +2,7 @@ import re
 import threading
 from typing import TYPE_CHECKING, Any
 
-from config.backend_sync_workers import sidecar_port, worker_directory
+from config.backend_sync_workers import sidecar_port
 from database.fsr_cache_telemetry import OMI_FALLBACK_TOTAL as OMI_FALLBACK_TOTAL
 from utils.conversation_relevance_labels import DECISION_TRIGGERS, TERMINAL_METRIC_TRIGGERS, TERMINAL_METRIC_REASONS
 
@@ -103,6 +103,7 @@ from utils.observability.reasons import (
     AppReviewConfigReason,
     PusherPcmErrorReason,
     PusherPcmStage,
+    PusherTriggerAuthOutcome,
     ReasonFamily,
     reason_label,
 )
@@ -124,6 +125,18 @@ PUSHER_STORAGE_PCM_ERRORS_TOTAL = Counter(
 for _pcm_error in PusherPcmErrorReason:
     PUSHER_STORAGE_PCM_ERRORS_TOTAL.labels(
         reason=reason_label(ReasonFamily.PUSHER_PCM, _pcm_error, PusherPcmErrorReason)
+    )
+
+# Trigger-stream shared-secret outcomes (SCA-8182). Before PUSHER_SHARED_SECRET_REQUIRED
+# is turned on, every outcome other than `verified` must read zero.
+PUSHER_TRIGGER_AUTH_TOTAL = Counter(
+    'omi_pusher_trigger_auth_total',
+    'Pusher trigger-stream handshakes by shared-secret outcome',
+    ['outcome'],
+)
+for _auth_outcome in PusherTriggerAuthOutcome:
+    PUSHER_TRIGGER_AUTH_TOTAL.labels(
+        outcome=reason_label(ReasonFamily.PUSHER_TRIGGER_AUTH, _auth_outcome, PusherTriggerAuthOutcome)
     )
 
 PUSHER_QUEUE_DROPS = Counter(
@@ -449,7 +462,14 @@ OMI_CHAT_SEARCH_TOOL_OUTCOMES_TOTAL = Counter(
 
 # Export zero-valued children from a healthy but idle process. This lets
 # Prometheus/Grafana distinguish no user traffic from an absent scrape target.
-for _outcome in ('success', 'skipped_discarded', 'skipped_no_structured', 'skipped_stale', 'error'):
+for _outcome in (
+    'success',
+    'skipped_discarded',
+    'skipped_no_structured',
+    'skipped_stale',
+    'skipped_pinecone_disabled',
+    'error',
+):
     OMI_CONVERSATION_SUMMARY_VECTOR_UPSERTS_TOTAL.labels(outcome=_outcome)
 for _path in ('keyword', 'vector', 'transcript', 'firestore'):
     for _outcome in ('ok', 'degraded', 'empty'):
@@ -753,13 +773,13 @@ _LISTEN_FINALIZATION_SUMMARY_METRIC_LOCK = threading.Lock()
 _listen_finalization_summary_metrics_registered = False
 
 
-def register_listen_finalization_summary_metrics() -> None:
+def register_listen_finalization_summary_metrics(*extra: Gauge) -> None:
     """Expose Firestore-derived gauges only after a successful summary is ready."""
     global _listen_finalization_summary_metrics_registered
     with _LISTEN_FINALIZATION_SUMMARY_METRIC_LOCK:
         if _listen_finalization_summary_metrics_registered:
             return
-        for metric in (
+        for metric in extra + (
             LISTEN_FINALIZATION_OLDEST_NONTERMINAL_AGE_SECONDS,
             LISTEN_FINALIZATION_OLDEST_BLOCKED_BYOK_AGE_SECONDS,
             LISTEN_FINALIZATION_OLDEST_DEAD_LETTER_AGE_SECONDS,
@@ -1376,6 +1396,12 @@ OMI_LISTEN_LIVE_NO_AUDIO_SESSIONS = Gauge(
     'Open backend-STT sockets awaiting first decoded frame for 300s, or receiving no raw byte frames for 300s afterward',
 )
 
+OMI_LISTEN_RECEIVE_FAILURES_TOTAL = Counter(
+    'omi_listen_receive_failures_total',
+    'Unexpected receive-loop exceptions that set Listen close code 1011, by bounded operation and session state',
+    ['operation', 'category', 'client_platform', 'transcription_source', 'first_audio', 'provider'],
+)
+
 OMI_LISTEN_REALTIME_DEMAND_SECONDS_TOTAL = Counter(
     'omi_listen_realtime_demand_seconds_total',
     'Live listen session wall seconds by real-time demand bucket, bounded source and client platform',
@@ -1500,7 +1526,8 @@ OMI_ENRICHMENT_EARLY_ABORT_TOTAL = Counter(
 )
 OMI_ACTION_ITEM_REFRESH_TOTAL = Counter(
     'omi_action_item_refresh_total',
-    'Automatic refresh task preservation: kept_existing|added_new|transferred_from_donor|skipped_duplicate|disabled',
+    'Automatic refresh task preservation: kept_existing|added_new|transferred_from_donor|skipped_duplicate|disabled'
+    '|late_unmatched (rebuilds, not tasks)',
     ['outcome'],
 )
 
@@ -1592,6 +1619,12 @@ MEMORY_HISTORICAL_SUPPRESSION_TOTAL = Counter(
     'memory_historical_suppression_total',
     'Historical rows suppressed by canonical identity or canonical state',
     ['reason'],
+)
+
+OMI_CONVERSATION_LIST_PAGES_TOTAL = Counter(
+    'omi_conversation_list_pages_total',
+    'Completed conversation list requests by bounded paging shape and discard filter',
+    ['paging', 'include_discarded'],
 )
 
 LIST_READ_REQUEST_TOTAL = Counter(
@@ -1693,6 +1726,12 @@ PUSHER_READY.set(1)
 PUSHER_DRAIN_IN_PROGRESS.set(0)
 
 
+OMI_SYNC_SPEECH_DETECTED_NO_TEXT_COMPLETIONS_TOTAL = Counter(
+    'omi_sync_speech_detected_no_text_completions_total',
+    'New completed sync jobs with verified speech and no recovered text in at least one unit',
+    ['protocol', 'lane'],
+)
+
 OMI_SYNC_JOB_POLL_REQUESTS_TOTAL = Counter(
     'omi_sync_job_poll_requests_total',
     'Authenticated GET /v2/sync-local-files/{job_id} requests, including rejected polls',
@@ -1761,14 +1800,7 @@ def metrics_response() -> 'Response':
     # /metrics route needs the web framework.
     from fastapi import Response
 
-    registry = REGISTRY
-    if directory := worker_directory():
-        # Shared metrics imports must stay usable without the Prometheus subpackages
-        # and worker runtime. Only the opted-in scrape needs the group registry.
-        from utils.sync.worker_metrics import worker_group_registry
-
-        registry = worker_group_registry(directory)
-    return Response(content=generate_latest(registry), media_type=CONTENT_TYPE_LATEST)
+    return Response(content=generate_latest(REGISTRY), media_type=CONTENT_TYPE_LATEST)
 
 
 _sidecar_server_lock = threading.Lock()

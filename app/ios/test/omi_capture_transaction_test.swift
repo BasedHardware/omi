@@ -55,6 +55,48 @@ struct CaptureTransactionTest {
         current.finish(false)
         precondition(current.result == true && currentOutcomes == [true])
 
+        // finishNotification reports SUBSCRIPTION_FAILED to the authorized session.
+        // A failed local repair gets one fresh link and one confirmed subscription.
+        do {
+            let health = OmiCaptureHealth(persist: { _ in true })
+            var session: OmiBleCaptureSession!
+            var reset: OmiCaptureReconnect?
+            var connects = 0
+            var repairs = 0
+            var subscriptions = 0
+            var connected = true
+            session = OmiBleCaptureSession(health: health, now: { 1 }, permitted: { true },
+                repair: { done in repairs += 1; done(false) },
+                reconnect: { done in
+                    reset = session.reconnectTransaction(connected: { connected },
+                        connect: { connects += 1 }, reportLink: { _ in }, completion: done)
+                }, publish: { _ in })
+            session.ready(fresh: false)
+            session.authorize(true)
+            session.subscribed(false)
+            session.tick()
+            session.tick()
+            let transaction = reset!
+            connected = false
+            transaction.didDisconnect(pairingLost: false)
+            precondition(repairs == 1 && connects == 1)
+            connected = true
+            transaction.ready(fresh: false) { _ in preconditionFailure("cached readiness") }
+            session.ready(fresh: true, recovery: transaction)
+            transaction.ready(fresh: true) { done in
+                subscriptions += 1
+                session.subscribed(true)
+                done(true)
+                done(false) // late completion cannot revoke success
+            }
+            transaction.ready(fresh: true) { _ in subscriptions += 1 }
+            precondition(subscriptions == 1 && transaction.result == true)
+            precondition(health.phase == .unverified)
+            session.audio()
+            precondition(health.phase == .flowing)
+            session.authorize(false)
+        }
+
         // Compose the exact session/transaction wiring used by the manager:
         // timeout -> late radio callback must retain terminal health and never
         // issue another connect. Resume has its own bounded settlement.

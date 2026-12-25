@@ -12,7 +12,20 @@ name: Backend Emulator Proofs
 # class's canonical prevention artifact.
 #
 # This check is required (ruleset 28966904), so it must report on every pull
-# request: an absent check blocks admission as surely as a failing one.
+# request: an absent check blocks admission as surely as a failing one. The
+# proofs themselves run in the merge group and nightly, not on pull requests
+# (David 2026-12-23, SCA-9202): there the scope job says they do not apply and
+# the gate reports success.
+#
+# SCA-9202: the proofs ran ~21.5 min serially on one runner (merge-group run
+# 50213151646: 1288s of proofs), the longest required check in the queue. A
+# scope job decides once; one proof job runs the three deals of
+# run-emulator-proofs.sh (EMULATOR_PROOF_SHARD) side by side, each with its
+# own emulator and Redis, after the proofs that assert elapsed time; and the lightweight gate job carries the required
+# check name and fails closed unless the scope job succeeded and every deal
+# passed (or the change is out of scope and the proofs were skipped). Until
+# 2026-12-22 each deal had its own four-core runner and ran one proof at a
+# time on it: 28 runner-minutes per merge group.
 
 on:
   # Nightly calls run these same jobs against one immutable main snapshot.
@@ -24,12 +37,10 @@ on:
         required: false
         default: ''
   # Every pull request starts this workflow so the required "Backend emulator
-  # proofs" check always reports. The proof scope is the `emulator-proofs` preset
-  # in .github/actions/ci-tier/backend_unit_scope.py, resolved by the scope step:
-  # an eligible change runs the proofs, and a path-ineligible change reports the
-  # same check with every proof step skipped. A `paths` filter
-  # here cannot do that -- a filtered-out pull request leaves the required check
-  # absent, which blocks admission (#27478, SCA-6392).
+  # proofs" check always reports; the scope job answers "does not apply" there.
+  # A `paths` filter or a job skipped on pull requests would leave the check
+  # absent or merely skipped (#27478, SCA-6392). For a merge group the scope is
+  # affected proofs plus the protected floor in select_emulator_proofs.py.
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
 
@@ -52,61 +63,118 @@ env:
   GIT_HTTP_LOW_SPEED_TIME: "60"
 
 jobs:
-  emulator-proofs:
+  scope:
     if: >-
       ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
-    name: Backend emulator proofs
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
+    name: Backend emulator proofs scope
+    runs-on: ${{ github.event_name == 'pull_request' && vars.OMI_CI_SLIM_DISABLED != 'true' && 'ubuntu-slim' || 'ubuntu-latest' }}
+    # Checkout and its recovery (10 + 10) and the diff (3).
+    timeout-minutes: 30
+    outputs:
+      applies: ${{ steps.pull-request-scope.outputs.applies || steps.scope.outputs.applies }}
+      paths: ${{ steps.scope.outputs.paths }}
 
     steps:
+      - id: pull-request-scope
+        if: github.event_name == 'pull_request'
+        name: Leave the emulator proofs to the merge group
+        run: |
+          echo "Emulator proofs do not apply to pull requests; the merge group runs them."
+          echo "applies=false" >> "$GITHUB_OUTPUT"
+
       - name: Checkout code
+        id: checkout
+        if: github.event_name != 'pull_request'
         uses: actions/checkout@v7
+        # Retried by the recovery step below: the lazy blob hydration inside
+        # this action has no retry of its own.
+        continue-on-error: true
+        timeout-minutes: 10
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
-          # A pull request and a merge group need their merge base with the
-          # base branch, so fetch full history without blobs there; every other
-          # event keeps the one-commit checkout. The depth must be the string
-          # '0': a bare 0 is falsy in expressions.
-          fetch-depth: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && '0' || '1' }}
-          filter: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'blob:none' || '' }}
+          # A merge group needs its merge base with the base branch, so fetch
+          # full history without blobs there; every other event keeps the
+          # one-commit checkout. The depth must be the string '0': a bare 0 is
+          # falsy in expressions.
+          fetch-depth: ${{ github.event_name == 'merge_group' && '0' || '1' }}
+          filter: ${{ github.event_name == 'merge_group' && 'blob:none' || '' }}
+          # Only the paths the scope reads; the proof job checks out the rest.
           sparse-checkout: |
             .github
-            backend
-            contracts
             scripts
 
-      # Stage 1 of the PR funnel, before the 45-minute proofs. This job is the
-      # required check itself, so the step never skips on proof scope: a fast
-      # tier failure fails "Backend emulator proofs" closed. The helper widens
-      # the sparse tree to the diff plus the fast checks' inputs only.
-      # Kill switch: repository variable OMI_CI_PREFLIGHT_GATE=off.
-      - name: Stage 1 preflight (fast tier)
-        if: github.event_name == 'pull_request' && vars.OMI_CI_PREFLIGHT_GATE != 'off'
-        timeout-minutes: 3
+      - name: Recover checkout after a truncated blob fetch
+        # A blobless checkout hydrates its sparse tree with one on-demand blob
+        # pack inside actions/checkout, and the action retries only its ref
+        # fetch, never that hydration. This job IS a required check, so a pack
+        # that arrives corrupt (run 49289423924 attempt 1 is that class in
+        # Backend Unit Tests) reds a clean commit with no recovery at all.
+        # Re-fetch, re-apply the cone, check out and verify against HEAD
+        # (FC-blobless-checkout-truncated-hydration). The all-refs refspec keeps
+        # the merge base the merge-group paths diff against, and is harmless on
+        # the one-commit events.
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        timeout-minutes: 10
         env:
-          BASE_REF: ${{ github.base_ref }}
-        run: python3 .github/scripts/ci_preflight_fast.py --base "origin/$BASE_REF" --head "$GITHUB_SHA"
-
-      - id: pr-diff
-        if: github.event_name == 'pull_request'
-        name: Read pull-request changed paths
-        timeout-minutes: 5
-        env:
-          BASE_REF: ${{ github.event.pull_request.base.ref }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}
+          SPARSE_PATTERNS: .github scripts
         run: |
-          set -uo pipefail
-          # Resolve the pull request's merge base against a live base ref. A
-          # failed lookup leaves an empty list, and the scope step then runs
-          # the proofs rather than skipping them.
-          changed_files="$RUNNER_TEMP/backend-emulator-pr-files.nul"
-          : > "$changed_files"
-          if git fetch --no-tags --filter=blob:none origin "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF" \
-            && scripts/changed-files --null "origin/$BASE_REF...$HEAD_SHA" > "$RUNNER_TEMP/pr-files.raw"; then
-            mv "$RUNNER_TEMP/pr-files.raw" "$changed_files"
-          fi
-          printf 'changed_files_file=%s\n' "$changed_files" >> "$GITHUB_OUTPUT"
+          hydrate() {
+            if [ -n "${SPARSE_PATTERNS:-}" ]; then
+              read -r -a sparse_paths <<< "$SPARSE_PATTERNS"
+              git sparse-checkout init --cone \
+                && git sparse-checkout set "${sparse_paths[@]}" \
+                || return 1
+            fi
+            git checkout --progress --force "$TARGET_SHA" || return 1
+            # --quiet exits 0 only for a clean tree; 1 (differences) and >1
+            # (errors) both retry rather than reading as complete.
+            git diff --quiet HEAD --
+          }
+          # Ride out a transient github.com outage inside the step ceiling
+          # (FC-checkout-retry-window-shorter-than-outage).
+          retry_deadline=$(( SECONDS + 480 ))
+          attempt=0
+          retry_delay=10
+          while :; do
+            attempt=$(( attempt + 1 ))
+            echo "::notice::checkout hydration attempt ${attempt}"
+            # A failed checkout can leave its index lock behind; no git process
+            # holds it once the checkout step has ended.
+            rm -f "$(git rev-parse --absolute-git-dir)/index.lock"
+            # The SHA is its own refspec: a pull_request checkout targets the
+            # synthetic merge commit, which no branch or tag carries, while a
+            # failed ref fetch leaves even an ordinary SHA absent.
+            if git -c protocol.version=2 fetch --no-tags --prune \
+                 --no-recurse-submodules --filter=blob:none origin \
+                 '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*' "$TARGET_SHA" \
+               && hydrate; then
+              exit 0
+            fi
+            remaining=$(( retry_deadline - SECONDS ))
+            if (( remaining <= 0 )); then
+              break
+            fi
+            sleep_for=$retry_delay
+            if (( sleep_for >= remaining )); then
+              # Leave budget for another attempt instead of sleeping the
+              # remaining window away.
+              sleep_for=$(( remaining / 2 ))
+            fi
+            if (( sleep_for < 1 )); then
+              sleep_for=1
+            fi
+            echo "::warning::checkout attempt ${attempt} failed; $(( remaining ))s of recovery budget left, retrying in ${sleep_for}s"
+            sleep "$sleep_for"
+            retry_delay=$(( retry_delay * 2 ))
+            if (( retry_delay > 60 )); then
+              retry_delay=60
+            fi
+          done
+          echo "::error::checkout still fails after ${attempt} attempts in $(( SECONDS ))s; see the git error above"
+          exit 1
+
       - id: merge-group-diff
         if: github.event_name == 'merge_group'
         name: Read merge-group changed paths
@@ -117,31 +185,112 @@ jobs:
         # Every path the group adds to the base branch, not only the last
         # entry's own diff: this commit's checks merge the entries ahead of it.
         run: bash .github/actions/ci-tier/merge_group_changed_files.sh "$RUNNER_TEMP/backend-emulator-merge-group-files.nul"
-      # The required check reports on every pull request. The scope step decides
-      # from the same path list the merge group reads; anything unresolved
-      # applies, and the heavy steps below stay skipped only on a literal false.
       - id: scope
-        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
-        name: Decide whether the emulator proofs apply
+        if: github.event_name == 'merge_group'
+        name: Pass merge-group paths to the proof checkout
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          CHANGED_FILES_FILE: ${{ steps.pr-diff.outputs.changed_files_file || steps.merge-group-diff.outputs.changed_files_file }}
+          CHANGED_FILES_FILE: ${{ steps.merge-group-diff.outputs.changed_files_file }}
+          EMULATOR_AFFECTED_ONLY: ${{ vars.EMULATOR_AFFECTED_ONLY || 'on' }}
         run: |
-          python3 .github/actions/ci-tier/backend_unit_scope.py \
-            --workflow .github/workflows/backend-emulator-proofs.yml \
-            --paths-preset emulator-proofs \
-            --merge-group-filter pull_request
+          echo "applies=true" >> "$GITHUB_OUTPUT"
+          # Preserve NUL delimiters. Oversized diffs, missing output and the
+          # kill switch all leave the proof runner on its full-suite default.
+          if [[ "$EMULATOR_AFFECTED_ONLY" == on && $(wc -c < "$CHANGED_FILES_FILE") -le 49152 ]]; then
+            echo "paths=$(base64 < "$CHANGED_FILES_FILE" | tr -d '\n')" >> "$GITHUB_OUTPUT"
+          fi
 
-      # Keep this job successful for out-of-scope groups so its check reports
-      # even when all setup and proof steps are skipped.
+  # Never on a pull request. Elsewhere a missing scope output (nightly
+  # workflow_call has no diff) means the proofs apply, so they skip on a literal
+  # false only. The gate below turns a skipped proof job back into the required check.
+  emulator-proofs:
+    needs: scope
+    if: >-
+      ${{ github.event_name != 'pull_request' &&
+          needs.scope.outputs.applies != 'false' }}
+    name: Backend emulator proofs run
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout code
+        id: checkout
+        uses: actions/checkout@v7
+        # Retried by the recovery step below.
+        continue-on-error: true
+        timeout-minutes: 10
+        with:
+          ref: ${{ inputs.nightly_main_sha || github.sha }}
+          # The proofs need only the tree; the scope job already read history.
+          fetch-depth: 1
+          sparse-checkout: |
+            .github
+            backend
+            contracts
+            scripts
+
+      - name: Recover checkout after a truncated fetch
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        timeout-minutes: 10
+        env:
+          TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}
+          SPARSE_PATTERNS: .github backend contracts scripts
+        run: |
+          # Ride out a transient github.com outage inside the step ceiling
+          # (FC-checkout-retry-window-shorter-than-outage).
+          retry_deadline=$(( SECONDS + 480 ))
+          attempt=0
+          retry_delay=10
+          while :; do
+            attempt=$(( attempt + 1 ))
+            echo "::notice::checkout attempt ${attempt}"
+            rm -f "$(git rev-parse --absolute-git-dir)/index.lock"
+            read -r -a sparse_paths <<< "$SPARSE_PATTERNS"
+            if git -c protocol.version=2 fetch --no-tags --no-recurse-submodules --depth=1 origin "$TARGET_SHA" \
+               && git sparse-checkout init --cone \
+               && git sparse-checkout set "${sparse_paths[@]}" \
+               && git checkout --progress --force "$TARGET_SHA" \
+               && git diff --quiet HEAD --; then
+              exit 0
+            fi
+            remaining=$(( retry_deadline - SECONDS ))
+            if (( remaining <= 0 )); then
+              break
+            fi
+            sleep_for=$retry_delay
+            if (( sleep_for >= remaining )); then
+              # Leave budget for another attempt instead of sleeping the
+              # remaining window away.
+              sleep_for=$(( remaining / 2 ))
+            fi
+            if (( sleep_for < 1 )); then
+              sleep_for=1
+            fi
+            echo "::warning::checkout attempt ${attempt} failed; $(( remaining ))s of recovery budget left, retrying in ${sleep_for}s"
+            sleep "$sleep_for"
+            retry_delay=$(( retry_delay * 2 ))
+            if (( retry_delay > 60 )); then
+              retry_delay=60
+            fi
+          done
+          echo "::error::checkout still fails after ${attempt} attempts in $(( SECONDS ))s; see the git error above"
+          exit 1
+
       - name: Set up Python
-        if: steps.scope.outputs.applies != 'false'
         uses: actions/setup-python@v6
         with:
           python-version-file: backend/.python-version
 
+      - name: Select affected and protected emulator proofs
+        id: proofs
+        if: github.event_name == 'merge_group' && needs.scope.outputs.paths != ''
+        env:
+          GROUP_PATHS: ${{ needs.scope.outputs.paths }}
+        run: |
+          printf '%s' "$GROUP_PATHS" | base64 --decode > "$RUNNER_TEMP/group-paths.nul"
+          python3 backend/scripts/select_emulator_proofs.py "$RUNNER_TEMP/group-paths.nul" >> "$GITHUB_OUTPUT"
+
       - name: Set up uv
-        if: steps.scope.outputs.applies != 'false'
         uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
         with:
           # v7.4 resolves an exact version offline; 7.5 and later fetch the
@@ -154,14 +303,12 @@ jobs:
       # The Firestore emulator is a Java process. The runner's default JDK is
       # not guaranteed, so pin one rather than inherit whatever the image ships.
       - name: Set up Java
-        if: steps.scope.outputs.applies != 'false'
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
 
       - name: Install backend dependencies
-        if: steps.scope.outputs.applies != 'false'
         working-directory: backend
         run: |
           uv venv .venv
@@ -169,19 +316,16 @@ jobs:
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Identify runner audio package cache
-        if: steps.scope.outputs.applies != 'false'
         id: lifecycle-image
         run: echo "imageos=${ImageOS:?}" >> "$GITHUB_OUTPUT"
 
       - name: Restore native audio replay packages
-        if: steps.scope.outputs.applies != 'false'
         uses: actions/cache/restore@v6
         with:
           path: ~/.cache/native-audio-apt/*.deb
           key: native-audio-apt-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.lifecycle-image.outputs.imageos }}-ffmpeg-libopus0
 
       - name: Provision from existing package indexes
-        if: steps.scope.outputs.applies != 'false'
         id: lifecycle-warm
         timeout-minutes: 3
         run: |
@@ -210,11 +354,26 @@ jobs:
           fi
 
       - name: Refresh lifecycle package indexes
-        if: steps.scope.outputs.applies != 'false' && steps.lifecycle-warm.outputs.installed != 'true'
-        timeout-minutes: 2
+        if: steps.lifecycle-warm.outputs.installed != 'true'
+        timeout-minutes: 8
         # Run 44575827290 stalled downloading FFmpeg dependencies from the
         # runner's regional EC2 mirror. Use the signed Ubuntu HTTPS archives,
         # as in Backend Unit Tests, without changing the runner's sources.
+        #
+        # A mirror serves the previous index for the seconds its rsync needs, and
+        # apt rejects that against the size and hash the release file published
+        # ("File has unexpected size ... Mirror sync in progress?", exit 100), so
+        # re-run the refresh rather than make one sync window terminal. See the
+        # Backend Hermetic E2E redis install (run 49860701902) for the same class.
+        #
+        # One refresh is ~29 MB of signed indexes, so a single attempt can outlast
+        # the step: run 50074703162 attempt 2 (job 154384459971) fetched them in
+        # 2 min 6 s at 231 kB/s and the old 2-minute ceiling killed the step while
+        # it was still producing bytes, which made the retry loop below
+        # unreachable. Bound every attempt under the step ceiling and keep the
+        # refresh deadline inside it, so a slow runner resumes the index partials
+        # over several attempts instead of the step clock judging a healthy fetch
+        # (FC-wall-clock-kill-of-progressing-install).
         run: |
           . /etc/os-release
           cat > "$RUNNER_TEMP/lifecycle-ubuntu.sources" <<EOF
@@ -236,39 +395,126 @@ jobs:
           APT::Install-Recommends "false";
           EOF
           cat "$RUNNER_TEMP/lifecycle-ubuntu.sources"
-          sudo apt-get -c "$RUNNER_TEMP/lifecycle-apt.conf" -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o APT::Update::Error-Mode=any update
+          refresh_deadline=$(( SECONDS + 360 ))
+          slice=60
+          until sudo timeout --kill-after=5s "${slice}s" apt-get -c "$RUNNER_TEMP/lifecycle-apt.conf" -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o APT::Update::Error-Mode=any update
+          do
+            remaining=$(( refresh_deadline - SECONDS ))
+            if (( remaining <= 0 )); then
+              echo "::error::apt index refresh still failing after $(( SECONDS ))s"
+              exit 1
+            fi
+            if (( remaining < slice )); then slice=$remaining; fi
+            echo "::warning::apt index refresh was killed or hit a mirror mid-sync; $(( remaining ))s of refresh budget left, retrying"
+            sleep 5
+          done
 
       - name: Download lifecycle packages
-        if: steps.scope.outputs.applies != 'false' && steps.lifecycle-warm.outputs.installed != 'true'
+        if: steps.lifecycle-warm.outputs.installed != 'true'
         timeout-minutes: 4
         run: |
           sudo apt-get -c "$RUNNER_TEMP/lifecycle-apt.conf" -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install --download-only -y redis-server ffmpeg libopus0
 
       - name: Install lifecycle local services
-        if: steps.scope.outputs.applies != 'false' && steps.lifecycle-warm.outputs.installed != 'true'
+        if: steps.lifecycle-warm.outputs.installed != 'true'
         timeout-minutes: 2
         run: |
           sudo env DEBIAN_FRONTEND=noninteractive \
             apt-get -c "$RUNNER_TEMP/lifecycle-apt.conf" -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install --no-download -y redis-server ffmpeg libopus0
 
       - name: Verify lifecycle dependencies
-        if: steps.scope.outputs.applies != 'false'
         run: |
           redis-server --version
           ffmpeg -version >/dev/null
           python -c 'from ctypes import CDLL; CDLL("libopus.so.0")'
 
       - name: Install firebase-tools
-        if: steps.scope.outputs.applies != 'false'
         run: npm install -g firebase-tools@15
 
       # emulators:exec starts the emulator, exports FIRESTORE_EMULATOR_HOST from
-      # firebase.json (127.0.0.1:8085), runs the command, and shuts down -- so a
-      # failing proof cannot leave a stray emulator holding the port.
+      # its config, runs the command, and shuts down -- so a failing proof cannot
+      # leave a stray emulator holding the port. Each deal has its own emulator and
+      # Redis, the two services proofs share, as when each deal had its own runner.
+      # Proofs that assert elapsed time run first with the runner to themselves.
+      # Every deal runs to the end, so one red proof does not hide another.
       - name: Run emulator proofs
-        if: steps.scope.outputs.applies != 'false'
+        env:
+          EMULATOR_PROOF_SELECTION: ${{ steps.proofs.outputs.selection }}
         run: |
-          firebase emulators:exec \
-            --only firestore \
-            --project demo-omi-isolated-tests \
-            'bash backend/scripts/run-emulator-proofs.sh'
+          # Download the emulator once; concurrent first starts would race for it.
+          firebase setup:emulators:firestore
+          # A subshell, so its EXIT trap stops this deal's Redis however the deal ends.
+          run_deal() (
+            deal="$1" port="$2" name="${1%/*}"
+            trap 'exit 143' INT TERM
+            jq --argjson port "$port" \
+              '.emulators = {firestore: {host: "127.0.0.1", port: $port, websocketPort: ($port + 100)}, hub: {host: "127.0.0.1", port: ($port + 200)}, logging: {host: "127.0.0.1", port: ($port + 300)}, ui: {enabled: false}}' \
+              firebase.json > "firebase.proof-deal-$name.json" || exit 1
+            redis-server --bind 127.0.0.1 --port "$(( port + 400 ))" --save '' > /dev/null &
+            redis_pid=$!
+            trap 'kill "$redis_pid" 2> /dev/null || true' EXIT
+            # firebase-tools keeps one hub-<project>.json in the temp directory and doesn't write it
+            # atomically. Deals that share it can read it half-written and die at startup.
+            mkdir -p "$RUNNER_TEMP/deal-$name" || exit 1
+            TMPDIR="$RUNNER_TEMP/deal-$name" EMULATOR_PROOF_SHARD="$deal" REDIS_DB_PORT="$(( port + 400 ))" firebase emulators:exec \
+              --config "firebase.proof-deal-$name.json" \
+              --only firestore \
+              --project demo-omi-isolated-tests \
+              'bash backend/scripts/run-emulator-proofs.sh'
+          )
+          failed=0
+          # The roughly 290s timing deal must run alone to avoid load-sensitive failures.
+          if ! run_deal timing 8088; then
+            echo "::error::emulator timing proofs failed"
+            failed=1
+          fi
+          pids=()
+          for deal in 1 2 3; do
+            run_deal "$deal/3" "$(( 8084 + deal ))" > "$RUNNER_TEMP/proof-deal-$deal.log" 2>&1 &
+            pids+=("$!")
+          done
+          for deal in 1 2 3; do
+            status=0
+            wait "${pids[deal - 1]}" || status=$?
+            cat "$RUNNER_TEMP/proof-deal-$deal.log"
+            if (( status != 0 )); then
+              echo "::error::emulator proof deal $deal/3 exited $status"
+              failed=1
+            fi
+          done
+          exit "$failed"
+
+  # The required check (ruleset 28966904): its name must stay exactly
+  # "Backend emulator proofs". It reports on every non-draft pull request,
+  # merge group and nightly call, and fails closed on anything but a
+  # succeeded scope plus passing proofs, or out-of-scope skipped proofs.
+  # A superseded pull-request run is cancelled and leaves this gate skipped,
+  # while a cancelled merge group still fails closed. A job killed by its
+  # timeout also reports `cancelled` without cancelling the run, so the gate
+  # still runs and fails closed on that result.
+  emulator-proofs-gate:
+    needs: [scope, emulator-proofs]
+    if: ${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'merge_group' || !cancelled()) }}
+    name: Backend emulator proofs
+    runs-on: ${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}
+    timeout-minutes: 5
+    steps:
+      - name: Require the scope decision and every proof
+        env:
+          SCOPE_RESULT: ${{ needs.scope.result }}
+          APPLIES: ${{ needs.scope.outputs.applies }}
+          PROOFS_RESULT: ${{ needs.emulator-proofs.result }}
+        run: |
+          echo "scope=$SCOPE_RESULT applies=${APPLIES:-unset} proofs=$PROOFS_RESULT"
+          if [ "$SCOPE_RESULT" != success ]; then
+            echo "::error::emulator proof scope job did not succeed: $SCOPE_RESULT"
+            exit 1
+          fi
+          if [ "$APPLIES" = false ] && [ "$PROOFS_RESULT" = skipped ]; then
+            echo "Emulator proofs do not apply to this change."
+            exit 0
+          fi
+          if [ "$PROOFS_RESULT" != success ]; then
+            echo "::error::emulator proofs did not all pass: $PROOFS_RESULT"
+            exit 1
+          fi

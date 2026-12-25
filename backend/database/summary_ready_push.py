@@ -8,7 +8,9 @@ predicate ``is_visible_conversation`` sees every field it decides on.
 from datetime import datetime
 from typing import Any, Dict, List, NamedTuple, Optional, Tuple, cast
 
-_USER_FIELDS = ['time_zone', 'notifications_enabled', 'fcm_token']
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
+
+_USER_FIELDS = ['time_zone', 'notifications_enabled', 'fcm_token', 'signup_platform_at', 'language']
 
 
 class EarlyConversation(NamedTuple):
@@ -49,6 +51,8 @@ def _fields(doc: Any) -> Dict[str, Any]:
 def _early_conversation(doc_id: str, fields: Dict[str, Any]) -> Optional[EarlyConversation]:
     from .conversations import is_visible_conversation
 
+    if is_pre_pairing_quarantined(fields):
+        return None
     created_at = fields.get('created_at')
     if not isinstance(created_at, datetime):
         return None
@@ -69,7 +73,9 @@ def _early_conversation(doc_id: str, fields: Dict[str, Any]) -> Optional[EarlyCo
         source=source if isinstance(source, str) else None,
         status=status if isinstance(status, str) else None,
         summary_completed_at=completed_at,
-        summary_stored=completed_at is not None or bool(fields.get('v3_first_summary_stored')),
+        # Keep its slot so an unrelated fourth conversation never becomes push-eligible.
+        summary_stored=not (fields.get('v3_quiet_repair') or fields.get('go_late_quiet'))
+        and (completed_at is not None or bool(fields.get('v3_first_summary_stored'))),
         title=title.strip() if isinstance(title, str) else '',
         topics=len(sections) if isinstance(sections, list) else 0,
         tasks=len(action_items) if isinstance(action_items, list) else 0,

@@ -39,9 +39,7 @@ func prepareFailure(tx *docstore.Tx, claim finalization.Claim, ref docstore.Ref,
 	visibleSpeech := len(field[[]any](row, "transcript_segments")) > 0
 	retryable := req.transient && visibleSpeech && field[string](structured, "overview") == "" &&
 		field[string](structured, "title") == "" && field[string](row, "user_title") == ""
-	if retryable {
-		patch["summary_retryable"] = true
-	}
+	patch["summary_retryable"] = retryable
 	return func() error {
 		if !found {
 			item := attentionItem(claim, id, generation, row, req, retryable, now)

@@ -186,18 +186,6 @@ class SubscriptionPlan(BaseModel):
     legacy: bool = False
 
 
-class TrialMetadata(BaseModel):
-    """Structured trial state for desktop clients to render countdown UI."""
-
-    trial_started_at: Optional[int] = None  # unix seconds
-    trial_ends_at: Optional[int] = None  # unix seconds
-    trial_remaining_seconds: int = 0
-    trial_expired: bool = False
-    trial_duration_seconds: int = 0  # configured trial length
-    trial_features: List[str] = []
-    plan_after_trial: str = 'Free'  # display name of fallback plan
-
-
 class PhoneCallQuota(BaseModel):
     """Phone call feature access + remaining-quota snapshot for the client."""
 
@@ -222,6 +210,22 @@ class TranscriptionAllowanceSnapshot(BaseModel):
     mode: str
     remaining_seconds: Optional[int] = None
     reason: str = ''
+    # False: this free plan has no monthly cloud minutes (phone transcription, trial or paid plan only).
+    # Older clients ignore it; absent or true is the monthly allowance.
+    monthly_cloud_minutes: bool = True
+    # False: uploaded or kept recordings are refused and stay on the phone, whatever minutes remain for live audio.
+    uploads_use_cloud_minutes: bool = True
+    # Unix seconds, like the other subscription clocks. When the one-time 7-day cloud window after a Free
+    # account's first pendant pairing ends, or ended (the value stays after it passes). Omitted for paid
+    # accounts, accounts with no recorded pairing, and accounts the cloud admission policy does not cover.
+    pairing_cloud_window_ends_at: Optional[int] = None
+
+    @model_serializer(mode='wrap')
+    def omit_absent_pairing_window(self, handler):
+        data = handler(self)
+        if data.get('pairing_cloud_window_ends_at') is None:
+            data.pop('pairing_cloud_window_ends_at', None)
+        return data
 
 
 class HeldAudioRecording(BaseModel):
@@ -289,6 +293,39 @@ class PaymentIssueMonthlySwitch(BaseModel):
     yearly_amount: int
 
 
+class PaymentIssueAutoMonthly(BaseModel):
+    """This account's place in the ``yearly-decline-step-down`` test (utils/auto_monthly.py).
+
+    ``arm`` is what the app reports as the exposure. The other fields are set together, only in
+    ``auto_monthly`` and only once a device accepted the advance notice: on or after
+    ``move_not_before`` (Unix seconds) the server moves the plan to ``monthly_amount`` a month if the
+    yearly charge of ``yearly_amount`` still fails. Amounts are minor units of ``currency``.
+    """
+
+    arm: Literal['control', 'auto_monthly']
+    move_not_before: Optional[int] = None
+    monthly_amount: Optional[int] = None
+    yearly_amount: Optional[int] = None
+    currency: Optional[str] = None
+
+    @model_serializer(mode='wrap')
+    def serialize_without_unset_move(self, handler):
+        data = handler(self)
+        return {name: value for name, value in data.items() if value is not None}
+
+
+class MonthlyMove(BaseModel):
+    """The server moved this account's declined yearly plan to monthly (utils/auto_monthly.py).
+
+    Sent for 30 days after the move so the app can confirm it once. ``amount`` (minor units of
+    ``currency``) was charged at ``moved_at`` (Unix seconds).
+    """
+
+    amount: int
+    currency: str
+    moved_at: int
+
+
 class PaymentIssue(BaseModel):
     """A paid plan whose charge failed and can still be paid.
 
@@ -307,12 +344,17 @@ class PaymentIssue(BaseModel):
     # A declined yearly renewal may move to the same plan's monthly price instead
     # (utils/monthly_switch.py). Omitted when not offered; older clients ignore it.
     monthly_switch: Optional[PaymentIssueMonthlySwitch] = None
+    # Set only for an account the yearly-decline-step-down test enrolls; omitted otherwise, so the
+    # body is unchanged for everyone else. Older clients ignore it.
+    auto_monthly: Optional[PaymentIssueAutoMonthly] = None
 
     @model_serializer(mode='wrap')
     def serialize_optional_monthly_switch(self, handler):
         data = handler(self)
         if data.get('monthly_switch') is None:
             data.pop('monthly_switch', None)
+        if data.get('auto_monthly') is None:
+            data.pop('auto_monthly', None)
         if data.get('kind') == 'renewal_declined':
             data.pop('kind', None)
         return data
@@ -379,10 +421,14 @@ class UserSubscriptionResponse(BaseModel):
     # Set only while Home may warn a free owner about used minutes; omitted otherwise. Older
     # clients ignore it, and a client must show no warning without it.
     free_minutes_warning: Optional[FreeMinutesWarning] = None
+    # Set for 30 days after the server moved a declined yearly plan to monthly; omitted otherwise.
+    monthly_move: Optional[MonthlyMove] = None
 
     @model_serializer(mode='wrap')
     def serialize_optional_held_audio(self, handler):
         data = handler(self)
+        if data.get('monthly_move') is None:
+            data.pop('monthly_move', None)
         if data.get('prepaid_code_redeem') is None:
             data.pop('prepaid_code_redeem', None)
         if data.get('play_billing') is None:
@@ -398,12 +444,3 @@ class UserSubscriptionResponse(BaseModel):
         if data.get('free_minutes_warning') is None:
             data.pop('free_minutes_warning', None)
         return data
-
-
-class AvailableLanguage(BaseModel):
-    code: str
-    name: str
-
-
-class AvailableLanguagesResponse(BaseModel):
-    languages: List[AvailableLanguage]

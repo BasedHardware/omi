@@ -138,6 +138,9 @@ def synthesize(schema: Any, seed: str, name: str = '', defs: Optional[dict] = No
         return int(schema.get('minimum') or 0)
     if kind == 'number':
         return float(schema.get('minimum') or 0.0)
+    # The L1 memory schema exposes confidence as a string, with its allowed values enforced by a validator.
+    if name == 'confidence' and isinstance(schema.get('default'), str):
+        return schema['default']
     words = _words(seed) or ['synthetic']
     digest = int(hashlib.sha256(f'{name}\x00{seed}'.encode()).hexdigest(), 16)
     start = digest % max(1, len(words))

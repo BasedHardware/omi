@@ -20,9 +20,19 @@ only the fixed 44-byte PCM header, validates available payload length, streams c
 and publishes by renaming a completed staging file beside the destination. Failure removes
 staging and preserves a previous complete destination. The shared header rejects RIFF overflow.
 
-Single-file results and final share files remain in platform temporary storage for playback or
-receiving apps. Concurrent recording shares have different output directories. Do not delete a
-complete share file merely because the share sheet returns: the receiving app may read it later.
+Single-file playback results and whole-recording share files remain in platform temporary storage
+for playback or receiving apps. Concurrent recording shares have different output directories.
+
+Save (`shareWalsAsAudio`) and Download all (`shareLocalAudio`) write each WAV, named for when its
+recording started (`omi-2026-12-13_14-05-32.wav`, `-2` on a same-second clash), into a folder of
+their own under `omi-shared-audio/` and delete that folder once the share call returns. That is
+safe for these two: share_plus resolves on iOS only when the activity view controller is gone (its
+completion companion's dealloc), and on Android it copies every file into its own `share_plus`
+cache folder before the chooser opens. Each save first removes anything else under
+`omi-shared-audio/` that no save in progress owns, which clears copies an older version kept until
+the next save. Download all estimates the WAV size first and stops with `AudioExportNoSpace` when
+free space would fall below `LocalAudioRetention.lowDiskFloorBytes`, where low-storage cleanup of
+kept audio starts (Android needs room for share_plus's second copy too).
 This export pipeline does not change upload status, capture buffers, recording timestamps,
 account ownership or automatic transcription.
 

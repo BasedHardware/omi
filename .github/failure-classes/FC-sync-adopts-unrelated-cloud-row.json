@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "id": "FC-sync-adopts-unrelated-cloud-row",
+  "family": "identity-qualifier",
+  "violated_contract": "A client must not mark a local upload complete and hide its transcript because a different cloud recording started at a similar time.",
+  "canonical_prevention": "Share one session matcher between list reconciliation and retry. Reject conflicting sources and session keys. Limit legacy time matching to unconfirmed uploads with both timestamps. Exercise visibility, persistence and retry with coincident recordings.",
+  "canonical_prevention_artifact": [
+    "desktop/windows/src/renderer/src/lib/sync/conversationsReconcile.test.ts",
+    "desktop/windows/src/renderer/src/lib/sync/conversationSync.test.ts"
+  ],
+  "evidence_prs": [],
+  "scope_hints": ["desktop/windows/src/renderer/src/lib/sync/**"],
+  "status": "open"
+}

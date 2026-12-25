@@ -10,6 +10,7 @@ import 'package:flutter/foundation.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/custody_index.dart';
 import 'package:omi/services/wals/live_wal_receipt.dart';
+import 'isolate_parent_exit.dart';
 import 'wal_index_journal.dart';
 import 'wal_index_row.dart';
 import 'wal_index_rebase.dart';
@@ -38,6 +39,7 @@ typedef _WorkerArgs = ({
   int journalMaxRecords,
   int journalMaxBytes,
   String? fault,
+  Isolate parent,
 });
 typedef _MirrorSync = ({
   bool full,
@@ -550,6 +552,16 @@ class WalIndexWorker {
     String? faultForTesting,
   }) async {
     final handle = WalIndexLockHandle.open('$path.writer.lock');
+    // The worker's own descriptor, taken while [handle] is held: once this isolate exits, a collection closes
+    // [handle], and its number can name any file opened next.
+    final int? workerFd;
+    try {
+      workerFd = WalIndexLockHandle.dupFd(handle?.fd);
+    } catch (_) {
+      handle?.close();
+      rethrow;
+    }
+    beforeSpawnForTesting?.call(handle);
     final worker = WalIndexWorker._(serialize);
     final exit = ReceivePort();
     exit.listen((_) {
@@ -562,7 +574,7 @@ class WalIndexWorker {
         _runIndexWorker,
         (
           path: path,
-          lockFd: handle?.fd,
+          lockFd: workerFd,
           recover: recover,
           seedPath: seedPath ?? (seedFromDisk ? path : null),
           seedStamp: seedStamp,
@@ -573,6 +585,7 @@ class WalIndexWorker {
           journalMaxRecords: journalMaxRecords,
           journalMaxBytes: journalMaxBytes,
           fault: faultForTesting,
+          parent: Isolate.current,
         ),
         onExit: exit.sendPort,
         onError: worker._events.sendPort,
@@ -581,6 +594,7 @@ class WalIndexWorker {
       );
     } catch (_) {
       exit.close();
+      if (workerFd != null) WalIndexLockHandle.closeFd(workerFd);
       handle?.close();
       worker._events.close();
       rethrow;
@@ -593,6 +607,10 @@ class WalIndexWorker {
       rethrow;
     }
   }
+
+  /// Test-only: sees the spawning isolate's lock handle after the worker's descriptor is taken, before the spawn.
+  @visibleForTesting
+  static void Function(WalIndexLockHandle? handle)? beforeSpawnForTesting;
 
   /// Test-only: called once when a worker isolate ends, so a test that stands for a killed process can stop
   /// every later write before the next line of the app runs.
@@ -651,12 +669,32 @@ class WalIndexWorker {
 
   /// Killing the isolate also fails outstanding replies via the exit listener.
   void close() => _isolate.kill(priority: Isolate.immediate);
+
+  @visibleForTesting
+  Isolate get isolateForTesting => _isolate;
 }
 
 void _runIndexWorker(_WorkerArgs args) async {
+  // The descriptor the parent took for this worker (see WalIndexWorker.start).
+  final lock = WalIndexLockHandle.adopt(args.lockFd);
+  WorkerPort? requests;
+  Future<void> Function()? closeJournal;
+  try {
+    // Stop with the isolate that started this worker, so its isolate group can go (see sendWhenParentExits).
+    final port = requests = WorkerPort(args.parent);
+    await _serveIndex(args, port, lock?.fd, (close) => closeJournal = close);
+  } finally {
+    await closeJournal?.call();
+    lock?.close();
+    requests?.close();
+  }
+}
+
+Future<void> _serveIndex(
+    _WorkerArgs args, WorkerPort requests, int? lockFd, void Function(Future<void> Function()) onCloseJournal) async {
   final (
+    lockFd: _,
     :path,
-    :lockFd,
     :recover,
     :seedPath,
     :seedStamp,
@@ -666,7 +704,8 @@ void _runIndexWorker(_WorkerArgs args) async {
     :publish,
     :journalMaxRecords,
     :journalMaxBytes,
-    fault: faultSpec
+    fault: faultSpec,
+    parent: _
   ) = args;
   final projected = <int, WalRowProjection>{};
   var mirrorSynced = false;
@@ -674,7 +713,6 @@ void _runIndexWorker(_WorkerArgs args) async {
   final mirrorRemoved = <int>{};
   var hasPreviousMain = false;
   var hasSnapshotBindings = false;
-  final requests = ReceivePort();
   final rows = _WorkerRows();
   // Each save rewrites the whole index. The backup step already reads the
   // previous main; when it still holds this worker's bytes, unchanged rows are
@@ -733,6 +771,8 @@ void _runIndexWorker(_WorkerArgs args) async {
       await handle?.close();
     } on FileSystemException catch (_) {}
   }
+
+  onCloseJournal(closeJournal);
 
   /// True when the main index holds exactly [expected] (this worker's last write). Reads and hashes the
   /// whole file unless its stat is unchanged since a full read matched it less than [_mainVerifyMaxAge] ago.
@@ -903,7 +943,6 @@ void _runIndexWorker(_WorkerArgs args) async {
     }
   } catch (error) {
     events.send('startup: $error');
-    requests.close();
     return;
   }
 
@@ -1038,7 +1077,7 @@ void _runIndexWorker(_WorkerArgs args) async {
   }
 
   events.send((requests.sendPort, emptyRecovery));
-  await for (final message in requests) {
+  await for (final message in requests.requests) {
     if (message is (int, bool)) {
       final (requestId, callerHoldsLock) = message;
       _MirrorCommit? projection;

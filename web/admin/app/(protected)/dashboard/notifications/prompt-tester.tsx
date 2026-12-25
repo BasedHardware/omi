@@ -2,7 +2,15 @@
 
 import { useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Loader2, ChevronDown, ChevronRight, ShieldCheck, ShieldX, DoorOpen, DoorClosed } from "lucide-react";
+import {
+  Loader2,
+  ChevronDown,
+  ChevronRight,
+  ShieldCheck,
+  ShieldX,
+  DoorOpen,
+  DoorClosed,
+} from "lucide-react";
 import { useAuthFetch } from "@/hooks/useAuthToken";
 
 const DEFAULT_PROMPT = `You analyze {user_name}'s live conversations and ONLY intervene when the conversation directly impacts one of their active goals or tasks.
@@ -81,7 +89,12 @@ interface NotificationItem {
   created_at: string;
   sender: string;
   plugin_id: string | null;
-  conversation_context: { id: string; title: string; overview: string; transcript?: string }[];
+  conversation_context: {
+    id: string;
+    title: string;
+    overview: string;
+    transcript?: string;
+  }[];
 }
 
 interface UserContext {
@@ -123,10 +136,12 @@ function ConfidenceBadge({ confidence }: { confidence: number }) {
     confidence >= 0.75
       ? "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
       : confidence >= 0.6
-        ? "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
-        : "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200";
+      ? "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
+      : "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200";
   return (
-    <span className={`inline-block px-2 py-0.5 rounded text-xs font-medium ${color}`}>
+    <span
+      className={`inline-block rounded px-2 py-0.5 text-xs font-medium ${color}`}
+    >
       {(confidence * 100).toFixed(0)}%
     </span>
   );
@@ -135,14 +150,14 @@ function ConfidenceBadge({ confidence }: { confidence: number }) {
 function GateBadge({ gate }: { gate: GateResult }) {
   if (gate.is_relevant) {
     return (
-      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200">
+      <span className="inline-flex items-center gap-1 rounded bg-green-100 px-2 py-0.5 text-xs font-medium text-green-800 dark:bg-green-900 dark:text-green-200">
         <DoorOpen className="h-3 w-3" />
         Gate: Pass ({(gate.relevance_score * 100).toFixed(0)}%)
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200">
+    <span className="inline-flex items-center gap-1 rounded bg-red-100 px-2 py-0.5 text-xs font-medium text-red-800 dark:bg-red-900 dark:text-red-200">
       <DoorClosed className="h-3 w-3" />
       Gate: Reject ({(gate.relevance_score * 100).toFixed(0)}%)
     </span>
@@ -152,40 +167,52 @@ function GateBadge({ gate }: { gate: GateResult }) {
 function CriticBadge({ critic }: { critic: CriticResult }) {
   if (critic.approved) {
     return (
-      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200">
+      <span className="inline-flex items-center gap-1 rounded bg-green-100 px-2 py-0.5 text-xs font-medium text-green-800 dark:bg-green-900 dark:text-green-200">
         <ShieldCheck className="h-3 w-3" />
         Critic: Send
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200">
+    <span className="inline-flex items-center gap-1 rounded bg-red-100 px-2 py-0.5 text-xs font-medium text-red-800 dark:bg-red-900 dark:text-red-200">
       <ShieldX className="h-3 w-3" />
       Critic: Block
     </span>
   );
 }
 
-function WouldSendBadge({ gate, critic }: { gate?: GateResult; critic?: CriticResult | null }) {
+function WouldSendBadge({
+  gate,
+  critic,
+}: {
+  gate?: GateResult;
+  critic?: CriticResult | null;
+}) {
   const gatePass = gate?.is_relevant ?? false;
   const criticPass = critic?.approved ?? false;
   const wouldSend = gatePass && criticPass;
 
   if (wouldSend) {
     return (
-      <span className="inline-block px-2 py-0.5 rounded text-xs font-bold bg-green-600 text-white">
+      <span className="inline-block rounded bg-green-600 px-2 py-0.5 text-xs font-bold text-white">
         WOULD SEND
       </span>
     );
   }
   return (
-    <span className="inline-block px-2 py-0.5 rounded text-xs font-bold bg-zinc-600 text-zinc-300">
+    <span className="inline-block rounded bg-zinc-600 px-2 py-0.5 text-xs font-bold text-zinc-300">
       FILTERED OUT
     </span>
   );
 }
 
-function ExpandableText({ text, maxLen = 120 }: { text: string; maxLen?: number }) {
+function ExpandableText({
+  text,
+  maxLen = 120,
+}: {
+  text: string;
+  maxLen?: number;
+}) {
   const [expanded, setExpanded] = useState(false);
   if (text.length <= maxLen) return <span>{text}</span>;
   return (
@@ -193,7 +220,7 @@ function ExpandableText({ text, maxLen = 120 }: { text: string; maxLen?: number 
       {expanded ? text : text.slice(0, maxLen) + "..."}
       <button
         onClick={() => setExpanded(!expanded)}
-        className="ml-1 text-xs text-blue-600 dark:text-blue-400 hover:underline"
+        className="ml-1 text-xs text-blue-600 hover:underline dark:text-blue-400"
       >
         {expanded ? "less" : "more"}
       </button>
@@ -206,12 +233,16 @@ export default function PromptTester() {
   const [uid, setUid] = useState("");
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [userContext, setUserContext] = useState<UserContext | null>(null);
-  const [regenerated, setRegenerated] = useState<(RegeneratedResult | null)[]>([]);
+  const [regenerated, setRegenerated] = useState<(RegeneratedResult | null)[]>(
+    []
+  );
   const [loading, setLoading] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState("");
-  const [expandedSections, setExpandedSections] = useState<Set<string>>(new Set());
+  const [expandedSections, setExpandedSections] = useState<Set<string>>(
+    new Set()
+  );
   const { fetchWithAuth, token } = useAuthFetch();
 
   const loadNotifications = async () => {
@@ -223,7 +254,11 @@ export default function PromptTester() {
     setRegenerated([]);
 
     try {
-      const res = await fetchWithAuth(`/api/omi/notifications/user-notifications?uid=${encodeURIComponent(uid.trim())}`);
+      const res = await fetchWithAuth(
+        `/api/omi/notifications/user-notifications?uid=${encodeURIComponent(
+          uid.trim()
+        )}`
+      );
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to load");
       setNotifications(data.notifications);
@@ -303,16 +338,23 @@ export default function PromptTester() {
   };
 
   // Count stats from regenerated results
-  const stats = regenerated.filter(Boolean).length > 0
-    ? {
-        total: regenerated.filter(Boolean).length,
-        gatePass: regenerated.filter((r) => r?.gate?.is_relevant).length,
-        gateReject: regenerated.filter((r) => r && r.gate && !r.gate.is_relevant).length,
-        criticApprove: regenerated.filter((r) => r?.critic?.approved).length,
-        criticReject: regenerated.filter((r) => r && r.critic && !r.critic.approved).length,
-        wouldSend: regenerated.filter((r) => r?.gate?.is_relevant && r?.critic?.approved).length,
-      }
-    : null;
+  const stats =
+    regenerated.filter(Boolean).length > 0
+      ? {
+          total: regenerated.filter(Boolean).length,
+          gatePass: regenerated.filter((r) => r?.gate?.is_relevant).length,
+          gateReject: regenerated.filter(
+            (r) => r && r.gate && !r.gate.is_relevant
+          ).length,
+          criticApprove: regenerated.filter((r) => r?.critic?.approved).length,
+          criticReject: regenerated.filter(
+            (r) => r && r.critic && !r.critic.approved
+          ).length,
+          wouldSend: regenerated.filter(
+            (r) => r?.gate?.is_relevant && r?.critic?.approved
+          ).length,
+        }
+      : null;
 
   return (
     <Card>
@@ -322,37 +364,47 @@ export default function PromptTester() {
       <CardContent className="space-y-4">
         {/* Prompt textarea */}
         <div>
-          <label className="text-sm font-medium text-muted-foreground block mb-1">
+          <label className="mb-1 block text-sm font-medium text-muted-foreground">
             Prompt Template
-            <span className="ml-2 text-xs font-normal">(local only, does not change production)</span>
+            <span className="ml-2 text-xs font-normal">
+              (local only, does not change production)
+            </span>
           </label>
           <textarea
+            aria-label="Prompt Template"
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
-            className="w-full h-[300px] font-mono text-xs p-3 rounded-md border bg-muted/50 resize-y"
+            className="h-[300px] w-full resize-y rounded-md border bg-muted/50 p-3 font-mono text-xs"
             spellCheck={false}
           />
         </div>
 
         {/* User selection row */}
-        <div className="flex items-end gap-3">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
           <div className="flex-1">
-            <label className="text-sm font-medium text-muted-foreground block mb-1">User UID</label>
+            <label className="mb-1 block text-sm font-medium text-muted-foreground">
+              User UID
+            </label>
             <input
               type="text"
+              aria-label="User UID"
               value={uid}
               onChange={(e) => setUid(e.target.value)}
               placeholder="Enter user UID..."
-              className="w-full px-3 py-2 rounded-md border bg-background text-sm"
+              className="w-full rounded-md border bg-background px-3 py-2 text-sm"
               onKeyDown={(e) => e.key === "Enter" && loadNotifications()}
             />
           </div>
           <button
             onClick={loadNotifications}
             disabled={loading || !uid.trim()}
-            className="px-4 py-2 rounded-md bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 disabled:opacity-50"
+            className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
           >
-            {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : "Load Notifications"}
+            {loading ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              "Load Notifications"
+            )}
           </button>
         </div>
 
@@ -361,14 +413,15 @@ export default function PromptTester() {
         {/* Results */}
         {notifications.length > 0 && (
           <div className="space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2 [overflow-wrap:anywhere]">
               <p className="text-sm text-muted-foreground">
-                {notifications.length} notifications for <strong>{userContext?.user_name}</strong>
+                {notifications.length} notifications for{" "}
+                <strong>{userContext?.user_name}</strong>
               </p>
               <button
                 onClick={regenerateAll}
                 disabled={regenerating}
-                className="px-4 py-2 rounded-md bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 disabled:opacity-50 flex items-center gap-2"
+                className="flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
               >
                 {regenerating ? (
                   <>
@@ -383,7 +436,7 @@ export default function PromptTester() {
 
             {/* Pipeline stats */}
             {stats && (
-              <div className="flex items-center gap-4 p-3 rounded-md bg-muted/50 border text-sm">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md border bg-muted/50 p-3 text-sm tabular-nums">
                 <span className="font-medium">Pipeline:</span>
                 <span>{stats.total} evaluated</span>
                 <span className="text-green-600 dark:text-green-400">
@@ -407,28 +460,47 @@ export default function PromptTester() {
             )}
 
             {/* Table */}
-            <div className="border rounded-md overflow-x-auto">
-              <table className="w-full text-sm">
+            <div className="overflow-x-auto rounded-md border">
+              <table className="w-full min-w-[48rem] text-sm [overflow-wrap:anywhere]">
                 <thead>
                   <tr className="border-b bg-muted/50">
-                    <th className="text-left p-3 font-medium whitespace-nowrap">Date</th>
-                    <th className="text-left p-3 font-medium whitespace-nowrap">Source</th>
-                    <th className="text-left p-3 font-medium">Stored Message</th>
-                    <th className="text-left p-3 font-medium">Conversation Context</th>
-                    <th className="text-left p-3 font-medium">Regenerated</th>
+                    <th className="whitespace-nowrap p-3 text-left font-medium">
+                      Date
+                    </th>
+                    <th className="whitespace-nowrap p-3 text-left font-medium">
+                      Source
+                    </th>
+                    <th className="p-3 text-left font-medium">
+                      Stored Message
+                    </th>
+                    <th className="p-3 text-left font-medium">
+                      Conversation Context
+                    </th>
+                    <th className="p-3 text-left font-medium">Regenerated</th>
                   </tr>
                 </thead>
                 <tbody>
                   {notifications.map((n, i) => {
                     const regen = regenerated[i];
-                    const hasTranscript = n.conversation_context.some((c) => c.transcript && c.transcript.length > 20);
+                    const hasTranscript = n.conversation_context.some(
+                      (c) => c.transcript && c.transcript.length > 20
+                    );
                     const convoText = hasTranscript
-                      ? n.conversation_context.map((c) => c.transcript || `${c.title}: ${c.overview}`).join(" | ")
-                      : n.conversation_context.map((c) => `${c.title}: ${c.overview}`).join(" | ") || "N/A";
+                      ? n.conversation_context
+                          .map(
+                            (c) => c.transcript || `${c.title}: ${c.overview}`
+                          )
+                          .join(" | ")
+                      : n.conversation_context
+                          .map((c) => `${c.title}: ${c.overview}`)
+                          .join(" | ") || "N/A";
 
                     return (
-                      <tr key={n.id} className="border-b last:border-0 hover:bg-muted/30 align-top">
-                        <td className="p-3 whitespace-nowrap text-muted-foreground">
+                      <tr
+                        key={n.id}
+                        className="border-b align-top last:border-0 hover:bg-muted/30"
+                      >
+                        <td className="whitespace-nowrap p-3 text-muted-foreground">
                           {new Date(n.created_at).toLocaleDateString("en-US", {
                             month: "short",
                             day: "numeric",
@@ -436,26 +508,39 @@ export default function PromptTester() {
                             minute: "2-digit",
                           })}
                         </td>
-                        <td className="p-3 whitespace-nowrap text-xs">
-                          <span className={`inline-block px-1.5 py-0.5 rounded ${n.plugin_id === 'mentor' ? 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200' : 'bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200'}`}>
-                            {n.plugin_id === 'mentor' ? 'built-in' : 'app'}
+                        <td className="whitespace-nowrap p-3 text-xs">
+                          <span
+                            className={`inline-block rounded px-1.5 py-0.5 ${
+                              n.plugin_id === "mentor"
+                                ? "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200"
+                                : "bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200"
+                            }`}
+                          >
+                            {n.plugin_id === "mentor" ? "built-in" : "app"}
                           </span>
                         </td>
-                        <td className="p-3 max-w-[200px]">
+                        <td className="max-w-[200px] p-3">
                           <ExpandableText text={n.text} />
                         </td>
-                        <td className="p-3 max-w-[200px] text-muted-foreground">
+                        <td className="max-w-[200px] p-3 text-muted-foreground">
                           <ExpandableText text={convoText} maxLen={80} />
                         </td>
-                        <td className="p-3 max-w-[400px]">
+                        <td className="max-w-[400px] p-3">
                           {regen === null ? (
-                            <span className="text-muted-foreground text-xs">-</span>
+                            <span className="text-xs text-muted-foreground">
+                              -
+                            </span>
                           ) : regen.error ? (
-                            <span className="text-destructive text-xs">{regen.error}</span>
+                            <span className="text-xs text-destructive">
+                              {regen.error}
+                            </span>
                           ) : (
                             <div className="space-y-2">
                               {/* Verdict badge */}
-                              <WouldSendBadge gate={regen.gate} critic={regen.critic} />
+                              <WouldSendBadge
+                                gate={regen.gate}
+                                critic={regen.critic}
+                              />
 
                               {/* Gate */}
                               {regen.gate && (
@@ -463,13 +548,17 @@ export default function PromptTester() {
                                   <GateBadge gate={regen.gate} />
                                   <button
                                     onClick={() => toggleSection(`gate-${i}`)}
-                                    className="ml-2 text-xs text-muted-foreground hover:text-foreground inline-flex items-center gap-0.5"
+                                    className="ml-2 inline-flex items-center gap-0.5 text-xs text-muted-foreground hover:text-foreground"
                                   >
-                                    {expandedSections.has(`gate-${i}`) ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+                                    {expandedSections.has(`gate-${i}`) ? (
+                                      <ChevronDown className="h-3 w-3" />
+                                    ) : (
+                                      <ChevronRight className="h-3 w-3" />
+                                    )}
                                     why
                                   </button>
                                   {expandedSections.has(`gate-${i}`) && (
-                                    <p className="text-xs text-muted-foreground bg-muted/50 p-2 rounded mt-1">
+                                    <p className="mt-1 rounded bg-muted/50 p-2 text-xs text-muted-foreground">
                                       {regen.gate.reasoning}
                                     </p>
                                   )}
@@ -479,26 +568,40 @@ export default function PromptTester() {
                               {/* Generated notification */}
                               {regen.has_advice && regen.advice ? (
                                 <div className="space-y-1">
-                                  <div className="font-medium">{regen.advice.notification_text}</div>
+                                  <div className="font-medium">
+                                    {regen.advice.notification_text}
+                                  </div>
                                   <div className="flex items-center gap-2">
-                                    <ConfidenceBadge confidence={regen.advice.confidence} />
-                                    <span className="text-xs text-muted-foreground">{regen.advice.category}</span>
+                                    <ConfidenceBadge
+                                      confidence={regen.advice.confidence}
+                                    />
+                                    <span className="text-xs text-muted-foreground">
+                                      {regen.advice.category}
+                                    </span>
                                   </div>
                                   <button
-                                    onClick={() => toggleSection(`reasoning-${i}`)}
+                                    onClick={() =>
+                                      toggleSection(`reasoning-${i}`)
+                                    }
                                     className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
                                   >
-                                    {expandedSections.has(`reasoning-${i}`) ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+                                    {expandedSections.has(`reasoning-${i}`) ? (
+                                      <ChevronDown className="h-3 w-3" />
+                                    ) : (
+                                      <ChevronRight className="h-3 w-3" />
+                                    )}
                                     Reasoning
                                   </button>
                                   {expandedSections.has(`reasoning-${i}`) && (
-                                    <p className="text-xs text-muted-foreground bg-muted/50 p-2 rounded">
+                                    <p className="rounded bg-muted/50 p-2 text-xs text-muted-foreground">
                                       {regen.advice.reasoning}
                                     </p>
                                   )}
                                 </div>
                               ) : (
-                                <span className="text-muted-foreground italic text-xs">No advice generated</span>
+                                <span className="text-xs italic text-muted-foreground">
+                                  No advice generated
+                                </span>
                               )}
 
                               {/* Critic */}
@@ -507,13 +610,17 @@ export default function PromptTester() {
                                   <CriticBadge critic={regen.critic} />
                                   <button
                                     onClick={() => toggleSection(`critic-${i}`)}
-                                    className="ml-2 text-xs text-muted-foreground hover:text-foreground inline-flex items-center gap-0.5"
+                                    className="ml-2 inline-flex items-center gap-0.5 text-xs text-muted-foreground hover:text-foreground"
                                   >
-                                    {expandedSections.has(`critic-${i}`) ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+                                    {expandedSections.has(`critic-${i}`) ? (
+                                      <ChevronDown className="h-3 w-3" />
+                                    ) : (
+                                      <ChevronRight className="h-3 w-3" />
+                                    )}
                                     why
                                   </button>
                                   {expandedSections.has(`critic-${i}`) && (
-                                    <p className="text-xs text-muted-foreground bg-muted/50 p-2 rounded mt-1">
+                                    <p className="mt-1 rounded bg-muted/50 p-2 text-xs text-muted-foreground">
                                       {regen.critic.reasoning}
                                     </p>
                                   )}

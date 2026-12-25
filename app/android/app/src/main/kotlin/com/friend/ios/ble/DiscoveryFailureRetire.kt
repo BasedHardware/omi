@@ -1,7 +1,7 @@
 package com.friend.ios.ble
 
 /**
- * Retires a radio-connected link whose GATT service discovery failed terminally (#19453).
+ * Retires a radio-connected link whose GATT setup failed (#19453).
  *
  * The OS keeps such a link connected without ever delivering
  * onConnectionStateChange(STATE_DISCONNECTED), so the managed service never sees a
@@ -21,7 +21,7 @@ internal class DiscoveryFailureRetire<G : Any>(
     private val notifyDisconnected: (address: String, gattHash: Int, status: Int) -> Unit,
 ) {
     /**
-     * Handles one failed onServicesDiscovered for [gatt]. Releasing the tracked link is
+     * Handles one terminal setup failure for [gatt]. Releasing the tracked link is
      * the latch: it succeeds only for the current link's first terminal failure, so
      * duplicate or late callbacks — and failures from an already-disconnected or
      * superseded link — are ignored, while a replacement link stays fully eligible.

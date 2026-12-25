@@ -86,6 +86,7 @@ from utils.speaker_tag_prompts.selection import (
 )
 from utils.stt.speaker_embedding import extract_embedding_from_bytes
 from utils.speaker_permissions import named_speaker_prompts_allowed
+from utils.speakers.name_evidence import enabled as speaker_name_evidence_enabled
 from utils.stt.speaker_match import mean_embedding
 from utils.speaker_tag_prompts import embedding_cache as owner_embedding_cache
 from utils.speaker_tag_prompts.recurring import metric_origin, current_ids
@@ -460,6 +461,7 @@ def get_prompts(uid: str, now: Optional[datetime] = None, *, owner_excerpt: bool
         pinned=pinned,
         ignored=voice_profiles_db.ignored_voice_keys(state),
         prior_enabled=pinned_speaker_prior_enabled(),
+        name_evidence=speaker_name_evidence_enabled(),
         verify=verify_in_budget,
         owner_evidence=owner_evidence,
         on_skip=lambda reason: SPEAKER_TAG_PROMPTS_SKIPPED.labels(reason=reason).inc(),

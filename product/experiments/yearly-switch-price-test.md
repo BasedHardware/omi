@@ -1,7 +1,8 @@
 # Pre-registration: monthly to yearly switch at US$199 for the first year (`yearly-switch-price-test`)
 
-**Status: built, not enabled.** The Omi flag store rule is absent (nobody enrolled), so every monthly
-payer keeps today's offer, until Nik has seen arms A and B and the app build with the arms is live.
+**Closed 2026-12-25 by Nik: successful, goes to everyone.** Numbers are in the [ended tests](README.md#ended-tests); the text below is the plan as registered.
+
+**Status: enrolling since 2026-12-13 15:35 UTC**, Omi rule v261 at 100%, PostHog 708396.
 Approved by Nik on 2026-12-09 ("давай попробуем да - добавь эксперимент в постхог тоже"): the first
 year at US$199 against today's US$269.91, with a control. No other price is approved.
 

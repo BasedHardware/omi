@@ -15,6 +15,7 @@ from __future__ import annotations
 import contextvars
 import logging
 from datetime import datetime, timedelta, timezone
+from time import monotonic
 from typing import Any, Mapping, Optional, Sequence, cast
 from uuid import NAMESPACE_URL, uuid5
 
@@ -22,7 +23,6 @@ from config import reliability_experiments
 from config.home import home_step_projection_enabled
 from database import batch_pipeline_store, conversations_v3_live
 from utils.executors import conversation_list_executor
-from utils.observability.fallback import record_fallback
 from utils.sync.stage import current_stage
 
 logger = logging.getLogger(__name__)
@@ -41,6 +41,7 @@ READ_LIMIT = 160
 # still reaches its newest audio; past this many pages the card stands on the newest audio read.
 READ_PAGES = 3
 READ_TIMEOUT_SECONDS = 1.5
+DETAIL_READ_BUDGET_SECONDS = 4.0
 # Conversations that ended since the stretch began; a stretch is at most WINDOW old, so these are few.
 WINDOW_READ_LIMIT = 100
 # The phone app renders a processing row with this tile; other clients keep their list as it is.
@@ -157,7 +158,17 @@ def row(uid: str, stretch: tuple[float, float], arrived: Optional[float] = None)
     }
 
 
-def _read_units(uid: str, now: datetime) -> list[dict[str, Any]]:
+def _read_timeout(deadline: Optional[float]) -> float:
+    # Home keeps its per-read timeout. Detail shares one deadline across pages and the window lookup.
+    if deadline is None:
+        return READ_TIMEOUT_SECONDS
+    remaining = deadline - monotonic()
+    if remaining <= 0:
+        raise TimeoutError('Pending audio read budget exhausted')
+    return remaining
+
+
+def _read_units(uid: str, now: datetime, *, deadline: Optional[float] = None) -> list[dict[str, Any]]:
     stage = current_stage()
     if stage not in {'prod', 'dev'}:
         return []
@@ -169,7 +180,7 @@ def _read_units(uid: str, now: datetime) -> list[dict[str, Any]]:
     units: dict[tuple[Any, ...], dict[str, Any]] = {}
     for _ in range(READ_PAGES):
         page = batch_pipeline_store.recent_pending(
-            store.client, store.namespace, owner, since, READ_LIMIT, timeout=READ_TIMEOUT_SECONDS
+            store.client, store.namespace, owner, since, READ_LIMIT, timeout=_read_timeout(deadline)
         )
         for unit in page:
             # The next page starts at the last capture time, so its first rows repeat this page's last.
@@ -181,52 +192,52 @@ def _read_units(uid: str, now: datetime) -> list[dict[str, Any]]:
     return list(units.values())
 
 
-def _read_windows(uid: str, now: datetime, since: datetime) -> Sequence[Mapping[str, Any]]:
+def _read_windows(
+    uid: str, now: datetime, since: datetime, *, deadline: Optional[float] = None
+) -> Sequence[Mapping[str, Any]]:
     def read() -> Sequence[Mapping[str, Any]]:
         return conversations_v3_live.recent_windows(uid, now=now, max_idle=now - since, max_rows=WINDOW_READ_LIMIT)[0]
 
-    # The window read has no deadline of its own; the page must not wait on it.
+    # The window read has no deadline of its own, so bound the caller's wait.
     future = conversation_list_executor.submit(contextvars.copy_context().run, read)
     try:
-        return cast(Sequence[Mapping[str, Any]], future.result(timeout=READ_TIMEOUT_SECONDS))
+        return cast(Sequence[Mapping[str, Any]], future.result(timeout=_read_timeout(deadline)))
     finally:
         future.cancel()
+
+
+class CardReadError(Exception):
+    """The pending card's presence could not be determined."""
 
 
 def card(
     uid: str,
     *,
+    read_budget: Optional[float] = None,
     now: Optional[datetime] = None,
     read_units=_read_units,
     read_windows=_read_windows,
 ) -> Optional[dict[str, Any]]:
-    """The owner's pending-audio row, or None: no waiting stretch, a conversation already has that audio,
-    or a read failed.
+    """Return None only when there is no waiting stretch or a conversation already has the audio.
 
-    The list and the read by id both answer from this, so a row the app listed is dropped by its next
-    read by id as soon as the list would no longer carry it. A failed read serves no row; it never fails
-    the request.
+    A failed read raises CardReadError so the list can omit the row and detail can ask the app to retry.
     """
+    deadline = monotonic() + read_budget if read_budget is not None else None
     now = now or datetime.now(timezone.utc)
     try:
-        units = read_units(uid, now)
+        units = read_units(uid, now, deadline=deadline)
+        # Even an empty stream must finish within the budget before it can justify a 404.
+        _read_timeout(deadline)
         stretch = newest_stretch(units, now.timestamp())
         if stretch is None:
             return None
         # The owner's conversations are read only once there is a stretch to place.
         since = datetime.fromtimestamp(stretch[0] - JOIN_GAP_SECONDS, timezone.utc)
-        if represented(stretch, read_windows(uid, now, since)):
+        if represented(stretch, read_windows(uid, now, since, deadline=deadline)):
             return None
     except Exception as error:
-        record_fallback(
-            component='other',
-            from_mode='pending_audio_card',
-            to_mode='none',
-            reason='other',
-            outcome='degraded',
-        )
-        logger.warning('event=pending_audio_card outcome=read_failed type=%s', type(error).__name__)
-        return None
+        logger.warning('event=pending_audio_card outcome=read_failed type=%s', type(error).__name__, exc_info=True)
+        raise CardReadError() from error
     return row(uid, stretch, arrived_at(units, stretch))
 
 

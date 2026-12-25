@@ -25,7 +25,7 @@ def artifact_rows(case, unit='unit-a'):
 
 
 @pytest.mark.parametrize('cleaned', [(), ('audio',), ('results',), ('audio', 'results')])
-def test_exact_live_and_cleaned_artifact_row_shapes(multi_unit, cleaned):
+def test_exact_live_and_cleaned_artifact_row_shapes(multi_unit, cleaned, caplog):
     now = datetime.now(timezone.utc)
     for row in artifact_rows(multi_unit):
         # These are the two observed field sets, written literally rather than
@@ -52,6 +52,10 @@ def test_exact_live_and_cleaned_artifact_row_shapes(multi_unit, cleaned):
         assert result['message'] == 'artifact_cleaned'
         assert result['failing_unit'] == 'unit-a'
         assert result['read_bytes'] == result['changed_segments'] == 0
+        assert any(
+            'outcome=unit_unavailable exception_type=ReferenceUnavailable reason=artifact_cleaned' in message
+            for message in caplog.messages
+        )
 
 
 @pytest.mark.parametrize('deleted', [('audio',), ('results',), ('audio', 'results')])

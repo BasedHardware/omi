@@ -143,3 +143,19 @@ def chat_scope_from_config(configurable: Any) -> Optional[Dict[str, Any]]:
         return None
     scope = configurable.get("chat_scope")
     return scope if isinstance(scope, dict) and scope else None
+
+
+CONVERSATION_SCOPE_BLOCKS_TOOL = (
+    "Error: Chat is scoped to a single conversation. "
+    "Use get_conversations_tool or search_conversations_tool for that conversation; "
+    "this tool cannot read outside that conversation."
+)
+
+
+def conversation_scope_block(config: Any) -> Optional[str]:
+    """Fail closed for tools that read across conversations while conversation hard-scope is active (#4515)."""
+    configurable = config.get("configurable") if isinstance(config, dict) else None
+    scope = chat_scope_from_config(configurable)
+    if scope and scope.get("conversation_id"):
+        return CONVERSATION_SCOPE_BLOCKS_TOOL
+    return None

@@ -222,7 +222,7 @@ async def test_a_third_visit_plans_from_the_model_outline_only_when_on(passes, m
     run, calls, _ = passes
     attempts = {}
 
-    def attempt(uid, token, fingerprint, **kwargs):
+    def attempt(uid, token, fingerprint, source_ids, **kwargs):
         attempts[fingerprint] = attempts.get(fingerprint, 0) + 1
         return attempts[fingerprint] <= 2
 
@@ -254,8 +254,14 @@ async def test_a_backfill_pass_never_keeps_unvisited_rows(builder, monkeypatch):
     assert seen['keep_stored'] is True
 
 
-def test_the_reuse_counter_leaves_backend_sync_where_the_builder_runs():
-    config = yaml.safe_load((Path(__file__).resolve().parents[2] / 'deploy/cloud_run_gmp_sync.yaml').read_text())
+@pytest.mark.parametrize('target', ['sync', 'backend_sync', 'backend_integration'])
+def test_outline_counters_survive_gmp_relabeling(target):
+    config = yaml.safe_load((Path(__file__).resolve().parents[2] / f'deploy/cloud_run_gmp_{target}.yaml').read_text())
     keep = next(rule for rule in config['spec']['endpoints'][0]['metricRelabeling'] if rule['action'] == 'keep')
-    assert re.fullmatch(keep['regex'], 'omi_conversations_v3_outline_reuse_total')
+    for counter in (
+        service.metrics.OUTLINE_REUSE,
+        service.metrics.OUTLINE_REPLAY,
+        service.metrics.OUTLINE_REPLAY_INPUT,
+    ):
+        assert re.fullmatch(keep['regex'], f'{counter._name}_total')
     assert service.metrics.OUTLINE_REUSE._name == 'omi_conversations_v3_outline_reuse'

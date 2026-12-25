@@ -64,6 +64,14 @@ void main() {
     expect(permissionStatusIsPermanentDenial(PermissionStatus.granted), isFalse);
   });
 
+  test('Android: only Settings can grant a denial it shows no rationale for after a request', () {
+    // Nearby devices after "Don't allow": permission_handler says plain denied, Android has no rationale.
+    expect(androidDenialNeedsSettings(PermissionStatus.denied, showsRationale: false), isTrue);
+    expect(androidDenialNeedsSettings(PermissionStatus.denied, showsRationale: true), isFalse);
+    expect(androidDenialNeedsSettings(PermissionStatus.permanentlyDenied, showsRationale: true), isTrue);
+    expect(androidDenialNeedsSettings(PermissionStatus.granted, showsRationale: false), isFalse);
+  });
+
   test('permission names stay the closed onboarding set', () {
     expect(onboardingPermissionWireName('notifications'), OnboardingPermissionResultPermission.notifications);
     expect(onboardingPermissionWireName('location'), OnboardingPermissionResultPermission.location);

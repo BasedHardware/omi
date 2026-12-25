@@ -30,7 +30,7 @@ vi.mock("@/lib/payload-cache", () => ({
 vi.mock("@/lib/firebase/admin", () => ({
   getDb: () => ({
     collectionGroup: () => ({
-      select: () => ({ get: async () => ({ docs: [] }) }),
+      select: () => ({ stream: () => [] }),
     }),
   }),
   getAdminAuth: () => ({

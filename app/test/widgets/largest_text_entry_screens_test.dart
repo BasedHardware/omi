@@ -19,6 +19,8 @@ import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
 
+import '../helpers/real_fonts.dart';
+
 /// The largest iOS accessibility text size (AX5) on an iPhone 17 Pro.
 const _maxText = TextScaler.linear(3.1);
 const _phone = Size(402, 874);
@@ -30,7 +32,12 @@ void _usePhone(WidgetTester tester, [Size size = _phone]) {
   addTearDown(tester.view.resetDevicePixelRatio);
 }
 
-Widget _app(Widget home, {List<ChangeNotifierProvider> providers = const []}) {
+Widget _app(
+  Widget home, {
+  List<ChangeNotifierProvider> providers = const [],
+  Locale locale = const Locale('en'),
+  TextScaler scaler = _maxText,
+}) {
   final app = MaterialApp(
     localizationsDelegates: const [
       AppLocalizations.delegate,
@@ -38,8 +45,9 @@ Widget _app(Widget home, {List<ChangeNotifierProvider> providers = const []}) {
       GlobalWidgetsLocalizations.delegate,
       GlobalCupertinoLocalizations.delegate,
     ],
-    supportedLocales: const [Locale('en')],
-    builder: (context, child) => MediaQuery(data: MediaQuery.of(context).copyWith(textScaler: _maxText), child: child!),
+    locale: locale,
+    supportedLocales: AppLocalizations.supportedLocales,
+    builder: (context, child) => MediaQuery(data: MediaQuery.of(context).copyWith(textScaler: scaler), child: child!),
     home: home,
   );
   return providers.isEmpty ? app : MultiProvider(providers: providers, child: app);
@@ -114,7 +122,33 @@ void main() {
     await _pumpSignIn(tester, const Size(360, 800), apple: false);
   });
 
-  testWidgets('consent: both button labels wrap instead of cutting off, on screen', (tester) async {
+  group('localized sign-in headline', () {
+    setUpAll(loadFonts);
+    for (final (language, width, scale) in [('ru', 360, 1.0), ('ru', 320, 2.0), ('de', 320, 2.0), ('en', 390, 1.0)]) {
+      testWidgets('sign-in keeps $language headline words intact at width $width and scale $scale', (tester) async {
+        _usePhone(tester, Size(width.toDouble(), 760));
+        final auth = _StoreAuth();
+        addTearDown(auth.dispose);
+        await tester.pumpWidget(_app(
+          Scaffold(body: AuthComponent(onSignIn: () {}, debugShowAppleSignIn: true)),
+          providers: [ChangeNotifierProvider<AuthenticationProvider>.value(value: auth)],
+          locale: Locale(language),
+          scaler: TextScaler.linear(scale),
+        ));
+        await tester.pump();
+        final title = AppLocalizations.of(tester.element(find.byType(AuthComponent))).speakTranscribeSummarize;
+        final paragraph = tester.renderObject<RenderParagraph>(find.text(title));
+        for (final word in RegExp(r'\S+').allMatches(title)) {
+          final boxes = paragraph.getBoxesForSelection(TextSelection(baseOffset: word.start, extentOffset: word.end));
+          expect(boxes.map((box) => box.top).toSet(), hasLength(1), reason: word.group(0));
+        }
+        if (language == 'en') expect(paragraph.textScaler.scale(32), 32);
+        expect(tester.takeException(), isNull);
+      });
+    }
+  });
+
+  testWidgets('consent: both button labels wrap instead of cutting off, and both can be scrolled to', (tester) async {
     _usePhone(tester);
     final auth = AuthenticationProvider(initializeListeners: false);
     addTearDown(auth.dispose);
@@ -128,8 +162,13 @@ void main() {
       final paragraph = tester.renderObject<RenderParagraph>(find.text(label));
       expect(paragraph.didExceedMaxLines, isFalse, reason: '"$label" is cut off');
     }
-    _expectOnScreen(tester, find.byKey(const Key('ai_consent_agree')));
-    _expectOnScreen(tester, find.byKey(const Key('ai_consent_use_different_account')));
+    // At the accessibility sizes the buttons scroll with the page (OmiFreshPage).
+    for (final key in const [Key('ai_consent_agree'), Key('ai_consent_use_different_account')]) {
+      await tester.scrollUntilVisible(find.byKey(key), 200, scrollable: find.byType(Scrollable).first);
+      await tester.ensureVisible(find.byKey(key));
+      await tester.pump();
+      _expectOnScreen(tester, find.byKey(key));
+    }
     _expectLabelPadded(tester, find.byKey(const Key('ai_consent_agree')), 'Agree & Continue');
     _expectLabelPadded(tester, find.byKey(const Key('ai_consent_use_different_account')), 'Use a Different Account');
   });
@@ -190,9 +229,7 @@ void main() {
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 0,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
     ));
     provider.debugSetUsage(
       'today',

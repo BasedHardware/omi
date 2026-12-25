@@ -25,6 +25,9 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+// ServerTimestamp is a field value resolved by Firestore at commit time.
+const ServerTimestamp = firestore.ServerTimestamp
+
 // Errors a caller can match with errors.Is.
 var (
 	// ErrOwnerDeleting means the owner's deletion marker forbids the write.
@@ -57,13 +60,13 @@ type CallError struct {
 	// Code is the gRPC status code name, for example "Unavailable".
 	Code string
 	// cause lets errors.Is see a context sentinel when the SDK surfaces cancel
-	// as codes.Canceled. Error() never includes it.
+	// as codes.Canceled, or ErrFieldSize. Error() never includes it.
 	cause error
 }
 
 func (f *CallError) Error() string { return "docstore: " + f.Code }
 
-// Unwrap returns the context sentinel for a canceled or deadline status, or nil.
+// Unwrap returns the context sentinel for a canceled or deadline status, ErrFieldSize, or nil.
 func (f *CallError) Unwrap() error {
 	if f == nil {
 		return nil
@@ -95,16 +98,40 @@ type Live interface {
 }
 
 // Store is a Firestore database handle. It is safe for concurrent use.
-type Store struct{ client *firestore.Client }
+type Store struct {
+	client         *firestore.Client
+	privacyCommits PrivacyCommits
+}
+
+// PrivacyCommits is told, after a fenced transaction commits, the ids of the
+// batch_pipeline_privacy documents whose memo token it rotated (sha256 of each owner, in
+// hex) and the commit time. Python's writers then invalidate the batch privacy decision
+// cache (backend/database/batch_privacy_write_cache.py invalidate_tokenless).
+type PrivacyCommits func(ctx context.Context, tokens []string, commit time.Time)
+
+// OnPrivacyCommits installs the commit observer. Call it before the store is shared.
+func (s *Store) OnPrivacyCommits(fn PrivacyCommits) { s.privacyCommits = fn }
 
 // Open connects to the database.
 func Open(ctx context.Context, cfg Config, accounting ...Accounting) (*Store, error) {
-	if cfg.Project == "" {
-		return nil, errors.New("docstore: a project is required")
-	}
 	database := cfg.Database
 	if database == "" {
 		database = firestore.DefaultDatabaseID
+	}
+	opts, err := cfg.options(accounting)
+	if err != nil {
+		return nil, err
+	}
+	client, err := firestore.NewClientWithDatabase(ctx, cfg.Project, database, opts...)
+	if err != nil {
+		return nil, classify(err)
+	}
+	return &Store{client: client}, nil
+}
+
+func (cfg Config) options(accounting []Accounting) ([]option.ClientOption, error) {
+	if cfg.Project == "" {
+		return nil, errors.New("docstore: a project is required")
 	}
 	var opts []option.ClientOption
 	if cfg.Emulator != "" {
@@ -119,11 +146,7 @@ func Open(ctx context.Context, cfg Config, accounting ...Accounting) (*Store, er
 			option.WithGRPCDialOption(grpc.WithChainUnaryInterceptor(probe.unary)),
 			option.WithGRPCDialOption(grpc.WithChainStreamInterceptor(probe.stream)))
 	}
-	client, err := firestore.NewClientWithDatabase(ctx, cfg.Project, database, opts...)
-	if err != nil {
-		return nil, classify(err)
-	}
-	return &Store{client: client}, nil
+	return opts, nil
 }
 
 // Close releases the connection.
@@ -137,6 +160,10 @@ func (s *Store) Close() error {
 // Ref names one document.
 type Ref struct{ path string }
 
+func validSegment(segment string) bool {
+	return segment != "" && segment != "." && segment != ".." && !strings.Contains(segment, "/")
+}
+
 // Doc builds a document reference from alternating collection and document ids, for example
 // Doc("users", uid, "conversations", id). It rejects an empty segment and one containing a
 // slash, so an id can never address a different document than intended.
@@ -146,7 +173,7 @@ func Doc(collection, id string, more ...string) (Ref, error) {
 		return Ref{}, fmt.Errorf("%w: a document path has an even number of segments", ErrPath)
 	}
 	for _, segment := range segments {
-		if segment == "" || segment == "." || segment == ".." || strings.Contains(segment, "/") {
+		if !validSegment(segment) {
 			return Ref{}, fmt.Errorf("%w: empty, dotted or slashed segment", ErrPath)
 		}
 	}
@@ -239,6 +266,15 @@ func (s *Store) Fenced(ctx context.Context, live Live, owner string, fn func(*Tx
 	return err
 }
 
+// FencedCommitTime runs a fenced transaction and returns its successful server commit time.
+func (s *Store) FencedCommitTime(ctx context.Context, live Live, owner string, fn func(*Tx) error) (time.Time, error) {
+	var response firestore.CommitResponse
+	if _, err := s.fencedTo(ctx, live, owner, fn, &response); err != nil {
+		return time.Time{}, err
+	}
+	return response.CommitTime(), nil
+}
+
 // FencedLimited preserves both live checks and the deletion fence and caps
 // transaction attempts, including the initial attempt.
 func (s *Store) FencedLimited(ctx context.Context, live Live, owner string, attempts int, fn func(*Tx) error) (int, error) {
@@ -246,6 +282,17 @@ func (s *Store) FencedLimited(ctx context.Context, live Live, owner string, atte
 }
 
 func (s *Store) fenced(ctx context.Context, live Live, owner string, fn func(*Tx) error, options ...firestore.TransactionOption) (int, error) {
+	return s.fencedTo(ctx, live, owner, fn, nil, options...)
+}
+
+// fencedTo records the commit response in response, when given or when an observer needs it.
+func (s *Store) fencedTo(ctx context.Context, live Live, owner string, fn func(*Tx) error, response *firestore.CommitResponse, options ...firestore.TransactionOption) (int, error) {
+	if response == nil && s.privacyCommits != nil {
+		response = new(firestore.CommitResponse)
+	}
+	if response != nil {
+		options = append(options, firestore.WithCommitResponseTo(response))
+	}
 	if err := live.Err(); err != nil {
 		return 0, err
 	}
@@ -257,9 +304,11 @@ func (s *Store) fenced(ctx context.Context, live Live, owner string, fn func(*Tx
 		return 0, err
 	}
 	attempts := 0
+	var rotated map[string]struct{}
 	err = s.client.RunTransaction(ctx, func(_ context.Context, tx *firestore.Transaction) error {
 		attempts++
 		fenced := &Tx{store: s, tx: tx, owner: owner}
+		rotated = nil
 		var fields map[string]any
 		exists, getErr := fenced.Get(marker, &fields)
 		if getErr != nil {
@@ -274,9 +323,23 @@ func (s *Store) fenced(ctx context.Context, live Live, owner string, fn func(*Tx
 		if rotateErr := fenced.rotatePrivacyTokens(); rotateErr != nil {
 			return rotateErr
 		}
+		rotated = fenced.privacyPaths
 		return live.Err()
 	}, options...)
+	if err == nil {
+		s.notifyPrivacyCommits(ctx, rotated, response)
+	}
 	return attempts, classify(err)
+}
+
+func (s *Store) notifyPrivacyCommits(ctx context.Context, rotated map[string]struct{}, response *firestore.CommitResponse) {
+	if len(rotated) > 0 && s.privacyCommits != nil {
+		tokens := make([]string, 0, len(rotated))
+		for path := range rotated {
+			tokens = append(tokens, strings.TrimPrefix(path, privacyCollection+"/"))
+		}
+		s.privacyCommits(ctx, tokens, response.CommitTime())
+	}
 }
 
 // Get reads a document into dst, a pointer to a struct or map. It reports false when the
@@ -366,6 +429,9 @@ func classify(err error) error {
 	case codes.InvalidArgument:
 		if limit := sizeRejection(state.Message()); limit != nil {
 			return limit
+		}
+		if fieldSizeRejection(state.Message()) {
+			return &CallError{Kind: KindRejected, Code: state.Code().String(), cause: ErrFieldSize}
 		}
 		return &CallError{Kind: KindRejected, Code: state.Code().String()}
 	case codes.OK, codes.PermissionDenied, codes.FailedPrecondition, codes.OutOfRange,

@@ -84,6 +84,12 @@ func TestCheckWriteRefusesATombstonedConversationBeforeAndAfterTheWrite(t *testi
 	if err := s.CheckWrite(t.Context(), "u1", "c1"); !errors.Is(err, ErrConversationDeleted) {
 		t.Fatalf("CheckWrite() = %v, want ErrConversationDeleted", err)
 	}
+	if err := s.WithWriteFence(t.Context(), "u1", "c1", func(*docstore.Tx) error {
+		t.Fatal("route write reached a tombstoned conversation")
+		return nil
+	}); !errors.Is(err, ErrConversationDeleted) {
+		t.Fatalf("WithWriteFence() = %v, want ErrConversationDeleted", err)
+	}
 	if deleted, err := s.CheckCommitted(t.Context(), "u1", "c1"); !deleted || err != nil {
 		t.Fatalf("CheckCommitted() = %v, %v; want a tombstone", deleted, err)
 	}

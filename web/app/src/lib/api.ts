@@ -1,3 +1,5 @@
+import type { AudioUrlsResponse } from './omiApi.generated';
+import { playbackFiles, type PlaybackFile } from './conversationPlayback';
 import { getIdToken } from './firebase';
 import { version as webAppVersion } from '../../package.json';
 import { getWebDeviceIdHash } from './clientDevice';
@@ -8,6 +10,7 @@ import {
 } from './planStorefront';
 import {
   invalidateCache,
+  setCache,
   invalidationPatterns,
   fetchWithCache,
   cacheKeys,
@@ -28,17 +31,18 @@ import type {
   MessageChunk,
   MessageChunkType,
   MessageFile,
-  AudioFileUrlInfo,
 } from '@/types/conversation';
 // Generated REST response envelopes (backend OpenAPI authority).
 import type {
   MergeConversationsResponse,
   CreateConversationResponse,
   ActionItemsResponse,
+  BatchDeleteActionItemsResponse,
   FairUseStatusResponse,
   StoreRecordingPermissionResponse,
   ClientFlagsResponse,
   ConnectorAccess,
+  PersonaSources,
 } from './omiApi.generated';
 import {
   normalizeKnowledgeLedgerMemories,
@@ -270,7 +274,21 @@ export async function getConversations(
  * Get a single conversation by ID
  * Uses centralized cache with request deduplication
  */
-export async function getConversation(id: string): Promise<Conversation> {
+export async function getConversation(
+  id: string,
+  mode: 'read' | 'open' | 'poll' = 'read',
+): Promise<Conversation> {
+  // Neither an auto-selected outline in cache nor an in-flight prefetch can satisfy a click.
+  if (mode !== 'read') {
+    const row = await fetchWithAuth<Conversation>(
+      `/v1/conversations/${encodeURIComponent(id)}${
+        mode === 'poll' ? '?status_poll=1' : ''
+      }`,
+      mode === 'open' ? { headers: { 'X-Omi-Recording-Detail': '1' } } : {},
+    );
+    setCache(cacheKeys.conversation(id), row, CACHE_TTL.SHORT);
+    return row;
+  }
   return fetchWithCache<Conversation>(
     cacheKeys.conversation(id),
     () => fetchWithAuth<Conversation>(`/v1/conversations/${id}`),
@@ -568,6 +586,38 @@ export async function deleteActionItem(id: string): Promise<void> {
     method: 'DELETE',
   });
   invalidateCache(invalidationPatterns.actionItems);
+}
+
+// Each vector mutation updates the same owner partition. Keep only one batch
+// in flight, bounded to 499 IDs so the server commits all deletes in one
+// Firestore write batch before vector and reminder cleanup.
+export async function deleteActionItemsBatch(ids: string[]): Promise<void> {
+  const unique = [...new Set(ids)];
+  if (!unique.length) return;
+
+  const pageSize = 499;
+  try {
+    for (let start = 0; start < unique.length; start += pageSize) {
+      const batch = unique.slice(start, start + pageSize);
+      const result = await fetchWithAuth<BatchDeleteActionItemsResponse>(
+        '/v1/action-items/batch-delete',
+        { method: 'POST', body: JSON.stringify({ ids: batch }) },
+      );
+      const deleted = new Set(result.deleted_ids);
+      if (
+        result.status !== 'Ok' ||
+        result.deleted_count !== batch.length ||
+        deleted.size !== batch.length ||
+        !batch.every((id) => deleted.has(id))
+      ) {
+        throw new Error('Incomplete batch deletion');
+      }
+    }
+  } finally {
+    // The database delete can commit before vector cleanup fails. Refresh
+    // once even on an ambiguous response, without replaying the mutation.
+    invalidateCache(invalidationPatterns.actionItems);
+  }
 }
 
 // ============================================================================
@@ -1409,6 +1459,10 @@ export async function getApp(appId: string): Promise<App> {
   return fetchWithAuth<App>(`/v1/apps/${appId}`);
 }
 
+export function getPersonaSources(signal: AbortSignal): Promise<PersonaSources[]> {
+  return fetchWithAuth<PersonaSources[]>('/v1/apps/persona-sources', { signal });
+}
+
 /**
  * Get app categories
  */
@@ -1555,7 +1609,19 @@ export async function updateApp(
   if (!response.ok) {
     const errorText = await response.text().catch(() => 'No error body');
     console.error('Update app error:', response.status, errorText);
-    throw new Error(`Failed to update app: ${response.status}`);
+    let detail: unknown = null;
+    if (response.status === 409) {
+      try {
+        detail = JSON.parse(errorText)?.detail;
+      } catch {
+        // Not JSON: the status below is all there is to show.
+      }
+    }
+    throw new Error(
+      typeof detail === 'string' && detail
+        ? detail
+        : `Failed to update app: ${response.status}`,
+    );
   }
 }
 
@@ -2040,13 +2106,17 @@ export async function getStorefront(params: {
  */
 export async function createCheckoutSession(
   priceId: string,
+  promotionCode?: string,
 ): Promise<CheckoutSessionResponse | null> {
   try {
     const response = await fetchWithAuth<CheckoutSessionResponse>(
       '/v1/payments/checkout-session',
       {
         method: 'POST',
-        body: JSON.stringify({ price_id: priceId }),
+        body: JSON.stringify({
+          price_id: priceId,
+          promotion_code: promotionCode?.trim() || undefined,
+        }),
       },
     );
     return response;
@@ -2757,13 +2827,15 @@ export function getAudioStreamUrl(
 export async function getConversationAudioUrls(
   conversationId: string,
   signal?: AbortSignal,
-): Promise<AudioFileUrlInfo[]> {
+  onOriginals?: (ids: string[]) => void,
+): Promise<PlaybackFile[]> {
   try {
-    const response = await fetchWithAuth<{ audio_files: AudioFileUrlInfo[] }>(
+    const response = await fetchWithAuth<AudioUrlsResponse>(
       `/v1/sync/audio/${conversationId}/urls`,
       { signal },
     );
-    return response.audio_files || [];
+    if (!signal?.aborted) onOriginals?.(response.original_file_ids ?? []);
+    return playbackFiles(response);
   } catch (error) {
     if (error instanceof Error && error.name === 'AbortError') {
       return []; // Silently return empty for aborted requests
@@ -2781,14 +2853,14 @@ export async function getConversationAudioUrls(
 export async function getConversationAudioUrlsWithPoll(
   conversationId: string,
   signal?: AbortSignal,
-): Promise<{ files: AudioFileUrlInfo[]; pollAfterMs: number | null }> {
+): Promise<{ files: PlaybackFile[]; pollAfterMs: number | null }> {
   try {
-    const response = await fetchWithAuth<{
-      audio_files: AudioFileUrlInfo[];
-      poll_after_ms?: number | null;
-    }>(`/v1/sync/audio/${conversationId}/urls`, { signal });
+    const response = await fetchWithAuth<AudioUrlsResponse>(
+      `/v1/sync/audio/${conversationId}/urls`,
+      { signal },
+    );
     return {
-      files: response.audio_files || [],
+      files: playbackFiles(response),
       pollAfterMs: response.poll_after_ms ?? null,
     };
   } catch (error) {
@@ -2846,11 +2918,12 @@ export async function getAudioAuthHeaders(): Promise<Record<string, string>> {
 export async function fetchAudioBlob(
   conversationId: string,
   audioFileId: string,
+  signal?: AbortSignal,
 ): Promise<string> {
   const headers = await getAudioAuthHeaders();
   const url = getAudioStreamUrl(conversationId, audioFileId);
 
-  const response = await fetch(url, { headers });
+  const response = await fetch(url, { headers, signal, cache: 'no-store' });
   if (!response.ok) {
     throw new Error(`Failed to fetch audio: ${response.status} ${response.statusText}`);
   }

@@ -1,0 +1,150 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "user-content-w1-usage-time-zone-no-user-document",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "6bd5fd2e81d8089784cc555230f814b9bef27ca0",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "w1.desktop-usage"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "ok": true
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 5,
+      "firestore_writes": 4,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "batch_pipeline_privacy/b398d575d5afc684507484fd2a2f1ca32ad8e9f13e7aee71dd0e163e77ecaa98": {
+        "fields": {
+          "memo_schema": {
+            "integerValue": "1"
+          },
+          "memo_token": {
+            "stringValue": "aaae1618f9cf4c858b511321a8f43376"
+          }
+        }
+      },
+      "users/uid-test-w1": {
+        "fields": {
+          "daily_summary_enabled": {
+            "booleanValue": true
+          },
+          "daily_summary_hour_local": {
+            "integerValue": "22"
+          },
+          "time_zone": {
+            "stringValue": "America/New_York"
+          }
+        }
+      },
+      "users/uid-test-w1/desktop_daily_usage/2026-01-02__device": {
+        "fields": {
+          "client_device_id": {
+            "stringValue": "device"
+          },
+          "date": {
+            "stringValue": "2026-01-02"
+          },
+          "listening_seconds": {
+            "integerValue": "2"
+          },
+          "proactive_cards_acted": {
+            "integerValue": "0"
+          },
+          "proactive_cards_shown": {
+            "integerValue": "1"
+          },
+          "ptt_turns": {
+            "integerValue": "0"
+          },
+          "timezone": {
+            "stringValue": "America/New_York"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "watching_seconds": {
+            "integerValue": "8"
+          }
+        }
+      },
+      "users/uid-test-w1/episode_links/home_feed_control": {
+        "fields": {
+          "generation": {
+            "stringValue": "9e25de38cfad471e92bee68708bbe876"
+          },
+          "policy_dirty": {
+            "booleanValue": true
+          },
+          "policy_epoch": {
+            "stringValue": "88b90c41be2e488b9131b2c8abe0d499"
+          },
+          "ready": {
+            "booleanValue": false
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "batch-privacy-write-window:v1:projects/<project>/databases/(default):b398d575d5afc684507484fd2a2f1ca32ad8e9f13e7aee71dd0e163e77ecaa98": {
+        "ttl": 330,
+        "type": "string",
+        "value": "[<server-timestamp>, null, null]"
+      },
+      "cache:ZGVza3RvcF91c2FnZV90aW1lX3pvbmVfa25vd246dWlkLXRlc3QtdzE=": {
+        "ttl": 21600,
+        "type": "string",
+        "value": "{\"time_zone\": \"America/New_York\"}"
+      },
+      "rl:users:desktop_usage_daily:uid-test-w1": {
+        "ttl": 3600,
+        "type": "string",
+        "value": "1"
+      }
+    },
+    "status": 200
+  },
+  "unit": "user-content",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "json": {
+      "client_device_id": "device",
+      "date": "2026-01-02",
+      "listening_seconds": 2,
+      "proactive_cards_acted": 0,
+      "proactive_cards_shown": 1,
+      "ptt_turns": 0,
+      "timezone": "America/New_York",
+      "watching_seconds": 8
+    },
+    "method": "POST",
+    "path": "/v1/users/desktop-usage/daily",
+    "query": []
+  }
+}

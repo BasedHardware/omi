@@ -55,7 +55,7 @@ def merge(store, now=NOW, owner='synthetic', depth=0):
 
 
 def tokens(store):
-    return store.run(lambda tx: tx.get('backlog_release', 'gate'))['tokens_used']
+    return store.run(lambda tx: tx.get('backlog_release', 'gate')).get('tokens_used', 0)
 
 
 def test_rate_fresh_is_free_and_rollover(monkeypatch):
@@ -149,12 +149,12 @@ def test_only_the_heartbeat_rolls_the_budget_hour(monkeypatch):
     monkeypatch.setattr(gate, 'REFUSED', refused)
     assert merge(store, later - 1) is None and merge(store, later + 5) is None  # A fast clock opens nothing.
     refused.labels.assert_called_with('rate')
-    put(store, 'backlog_release', 'gate', {**store.rows['backlog_release', 'gate'], 'updated_at': later})
+    rolled = {**store.rows['backlog_release', 'gate'], 'updated_at': later}
+    put(store, 'backlog_release', 'gate', rolled)
     assert merge(store, later - 1) is None  # A clock behind the heartbeat is refused.
     refused.labels.assert_called_with('stale')
     assert merge(store, later)['segment_id'] == 'a' and merge(store, later + 5)['segment_id'] == 'b'
-    row = store.rows['backlog_release', 'gate']
-    assert (row['window'], row['tokens_used'], row['updated_at']) == (int(later // 3600), 2, later)
+    assert store.rows['backlog_release', 'gate'] == {**rolled, 'window': int(later // 3600), 'tokens_used': 2}
     assert merge(store, later + 5) is None
     refused.labels.assert_called_with('rate')
 
@@ -199,7 +199,7 @@ def test_gate_read_latency_counts_toward_expiry_on_every_attempt(reason, retry, 
 
             def delayed_get(table, key):
                 row = get(table, key)
-                if table == 'backlog_release':
+                if (table, key) == ('backlog_release', 'gate'):
                     reads.append(True)
                     elapsed[0] += 0 if retry and len(reads) == 1 else 5
                 return row
@@ -266,12 +266,16 @@ def test_job_without_a_capture_time_gets_no_token(capture, reach):
     row = dict(state='open', rate_per_hour=2, reach_seconds=reach, window=0, tokens_used=0, updated_at=NOW)
     assert (
         gate.read(
-            Mock(get=Mock(return_value=row)), {'capture_at': NOW - 20, 'duration_seconds': 10}, lambda: NOW, 'test'
+            Mock(get=Mock(return_value=row)),
+            {'capture_at': NOW - 20, 'duration_seconds': 10},
+            lambda: NOW,
+            'test',
+            store=MemoryStore(),
         )[1]
         is None
     )
     job = {'duration_seconds': 10} if capture is None else {'capture_at': capture, 'duration_seconds': 10}
-    assert gate.read(Mock(get=Mock(return_value=row)), job, lambda: NOW, 'test') == (None, 'job')
+    assert gate.read(Mock(get=Mock(return_value=row)), job, lambda: NOW, 'test', store=MemoryStore()) == (None, 'job')
 
 
 @pytest.mark.parametrize('release,expected', [('false', False), ('true', True), (None, True)])
@@ -289,7 +293,7 @@ def test_override_and_reach(release, expected, monkeypatch):
 def test_reach_boundary_is_inclusive(ended_ago, reason):
     row = dict(state='open', rate_per_hour=2, reach_seconds=100, window=0, tokens_used=0, updated_at=NOW)
     job = {'capture_at': NOW - ended_ago - 10, 'duration_seconds': 10}
-    assert gate.read(Mock(get=Mock(return_value=row)), job, lambda: NOW, 'test')[1] == reason
+    assert gate.read(Mock(get=Mock(return_value=row)), job, lambda: NOW, 'test', store=MemoryStore())[1] == reason
 
 
 def test_uncommittable_fresh_waits_while_backlog_uses_tokens(monkeypatch):
@@ -363,19 +367,19 @@ def test_atomic_abort_and_retry(retry, monkeypatch):
         try:
             return run(abort_once)
         except Aborted:
-            assert tokens_original() == 0
+            assert tokens(original) == 0
             if not retry:
                 raise
             return run(abort_once)
 
-    tokens_original = lambda: run(lambda tx: tx.get('backlog_release', 'gate'))['tokens_used']
+    original = Mock(run=run)
     monkeypatch.setattr(store, 'run', wrapped)
     if retry:
-        assert merge(store)['backlog_release'] is True and tokens_original() == 1
+        assert merge(store)['backlog_release'] is True and tokens(original) == 1
     else:
         with pytest.raises(Aborted):
             merge(store)
-        assert tokens_original() == 0 and ('results', 'a') not in store.rows
+        assert tokens(original) == 0 and ('results', 'a') not in store.rows
 
 
 @pytest.mark.parametrize('metered', [True, False])
@@ -414,3 +418,212 @@ def test_simulated_flood_preserves_fresh_priority_and_hourly_cap(metered, monkey
                 )
         assert released == (2 if metered else 24)
         assert tokens(store) == (2 if metered else 0)
+
+
+def counted(store, rate, used=0):
+    """Open the gate at ``rate`` with ``used`` tokens already counted on it by an older revision."""
+    opened(store)
+    store.rows['backlog_release', 'gate'].update(rate_per_hour=rate, tokens_used=used)
+    return gate.Gate.parse(store.rows['backlog_release', 'gate'])
+
+
+def take(store, index=0):
+    def release(tx):
+        current = gate.Gate.parse(tx.get('backlog_release', 'gate'))
+        return gate.spend(tx, current, lambda _: index)
+
+    return store.run(release)
+
+
+@pytest.mark.parametrize('rate,used', [(2, 0), (967, 0), (967, 960), (967, 967), (5000, 4990)])
+def test_exhaust_exact_remainder_with_old_debits(rate, used):
+    store = MemoryStore()
+    counted(store, rate, used)
+    for _ in range(rate - used):
+        assert take(store) is None
+    assert take(store) == 'rate' and tokens(store) == rate
+
+
+def test_independent_prepaid_releases_do_not_touch_gate():
+    store = MemoryStore()
+    counted(store, 5000)
+    for index in (3, 11):
+        assert take(store, index) is None
+    assert tokens(store) == 2 * gate.BLOCK
+    before = deepcopy(store.rows['backlog_release', 'gate'])
+    for index in (3, 11):
+        assert take(store, index) is None
+        assert store.rows['backlog_release', f'prepaid-{index:02d}']['remaining'] == gate.BLOCK - 2
+    assert store.rows['backlog_release', 'gate'] == before
+
+
+def test_mixed_legacy_rollback_restart_and_last_slot():
+    store = MemoryStore()
+    counted(store, 5000, 5000 - gate.BLOCK - 1)
+    assert take(store, 3) is None
+    assert tokens(store) == 4999
+
+    # The legacy transaction accepts the last slot and sees no further capacity.
+    def legacy(tx):
+        row = tx.get('backlog_release', 'gate')
+        current = gate.Gate.parse(row)
+        if current.used() >= current.rate_per_hour:
+            return False
+        tx.put('backlog_release', 'gate', {**row, 'window': current.hour(), 'tokens_used': current.used() + 1})
+        return True
+
+    assert store.run(legacy) and not store.run(legacy)
+    restarted = MemoryStore()
+    restarted.rows.update(deepcopy(store.rows))
+    assert take(restarted, 4) == 'rate'
+    for _ in range(gate.BLOCK - 1):
+        assert take(restarted, 3) is None
+    assert take(restarted, 3) == 'rate' and not restarted.run(legacy)
+    assert tokens(restarted) == 5000
+
+
+def test_credit_checks_live_gate_rate_and_heartbeat_hour():
+    store = MemoryStore()
+    counted(store, 5000, 4995)
+    assert take(store) is None
+    row = store.rows['backlog_release', 'gate']
+    row['state'] = 'closed'
+    assert take(store) == 'closed'
+    row = store.rows['backlog_release', 'gate']
+    row['state'] = 'open'
+    row['rate_per_hour'] = 4999
+    assert take(store) == 'closed'
+    row = store.rows['backlog_release', 'gate']
+    row['rate_per_hour'] = 5000
+    row['updated_at'] = NOW + 3600
+    assert take(store) is None
+    assert tokens(store) == gate.BLOCK
+    assert store.rows['backlog_release', 'prepaid-00']['remaining'] == gate.BLOCK - 1
+
+
+@pytest.mark.parametrize(
+    'row',
+    [
+        {},
+        {'window': int(NOW // 3600), 'tokens_used': -1},
+        {'window': int(NOW // 3600), 'tokens_used': '1'},
+        {'window': int(NOW // 3600), 'tokens_used': True},
+        {'window': int(NOW // 3600) + 1, 'tokens_used': 0},
+        {'tokens_used': 0},
+        {'window': 0, 'tokens_used': 0, 'note': 'unknown field'},
+        {'window': int(NOW // 3600), 'rate': 5000, 'debited_through': 16, 'remaining': 15},
+        {'window': int(NOW // 3600), 'rate': 5000, 'debited_through': 16, 'remaining': True},
+        {'window': int(NOW // 3600), 'rate': 5000, 'debited_through': 16, 'remaining': 16},
+    ],
+)
+def test_an_untrusted_count_is_closed_and_never_repaired(row):
+    store = MemoryStore()
+    ready(store, 'a')
+    counted(store, 5000)
+    put(store, 'backlog_release', 'prepaid-00', row)
+    before = deepcopy(store.rows)
+    assert take(store) == 'closed' and store.rows == before
+
+
+def test_versioned_prepaid_block_preserves_policy_and_heartbeat(monkeypatch):
+    from config.batch_pipeline_backlog_release import WriterConfig
+    from database.batch_pipeline_store import FirestoreStore
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+    from utils.batch_pipeline.backlog_heartbeat import HeartbeatAuthority
+
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    store = FirestoreStore('batch_pipeline_dev', firestore_client=StrictFirestore())
+    writer = HeartbeatAuthority(store, clock=lambda: NOW, config=lambda: WriterConfig(True, 'open', 5000, 0, 'all'))
+    assert writer.tick()
+    original = store.run(lambda tx: tx.get('backlog_release', 'gate'))
+    assert take(store, 2) is None
+    assert writer.tick()
+    assert store.run(lambda tx: tx.get('backlog_release', 'gate')) == {**original, 'tokens_used': gate.BLOCK}
+    assert take(store, 2) is None
+    assert tokens(store) == gate.BLOCK
+    assert store.run(lambda tx: tx.get('backlog_release', 'prepaid-02'))['remaining'] == gate.BLOCK - 2
+
+
+def test_failed_refill_never_creates_credit_or_charges_gate(monkeypatch):
+    customer = CustomerData()
+    customer.add_user('synthetic')
+    store = SimStore(customer)
+    ready(store, 'a')
+    opened(store)
+    put(
+        store,
+        'backlog_release',
+        'gate',
+        {**store.run(lambda tx: tx.get('backlog_release', 'gate')), 'rate_per_hour': 5000},
+    )
+    run = store.run
+
+    def abort(body):
+        def fail_after_release(tx):
+            result = body(tx)
+            if result and isinstance(result, dict) and result.get('backlog_release'):
+                raise Aborted('synthetic conflict at commit')
+            return result
+
+        return run(fail_after_release)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, 'run', abort)
+        with pytest.raises(Aborted):
+            merge(store)
+    assert tokens(store) == 0
+    assert ('results', 'a') not in store.rows
+    assert not any(('backlog_release', key) in store.rows for key in gate.TOKEN_KEYS)
+    assert merge(store)['backlog_release'] is True and tokens(store) == gate.BLOCK
+
+
+def test_credit_read_failure_does_not_debit_and_contention_propagates(monkeypatch):
+    store = MemoryStore()
+    counted(store, 5000)
+    before = deepcopy(store.rows)
+    fallback = Mock()
+    monkeypatch.setattr(gate, 'record_fallback', fallback)
+    monkeypatch.setattr(MemoryTransaction, 'get_existing', Mock(side_effect=ServiceUnavailable('synthetic')))
+    assert take(store) == 'error' and store.rows == before
+    fallback.assert_called_once()
+    monkeypatch.setattr(MemoryTransaction, 'get_existing', Mock(side_effect=Aborted('synthetic')))
+    with pytest.raises(Aborted):
+        take(store)
+    assert store.rows == before
+    fallback.assert_called_once()
+
+
+def test_fresh_gpu_pressure_pauses_even_prepaid_release_until_idle(monkeypatch):
+    store = MemoryStore()
+    opened(store)
+    row = store.rows['backlog_release', 'gate']
+    row['rate_per_hour'] = 25000
+    ready(store, 'old')
+    ready(store, 'later', capture=1100)
+    assert merge(store)['segment_id'] == 'old'
+    prepaid = deepcopy(store.rows)
+    count = Mock(return_value=1)
+    monkeypatch.setattr(store, 'ready_for_capacity', count)
+    for _ in range(12):
+        assert merge(store) is None
+        assert store.rows == prepaid
+    assert all(c.args[0] == 0 and c.kwargs == {'cap': 1} for c in count.call_args_list)
+    assert count.call_count == 12
+    count.side_effect = RuntimeError('unavailable')
+    assert merge(store) is None and store.rows == prepaid
+    count.side_effect = None
+    count.return_value = 0
+    assert merge(store)['segment_id'] == 'later'
+    assert store.rows['results', 'later']['backlog_release']
+
+
+def test_pause_rollback_still_requires_the_operator_gate(monkeypatch):
+    store = MemoryStore()
+    ready(store, 'old')
+    monkeypatch.setenv('BATCH_PIPELINE_BACKLOG_RELEASE_PAUSE_ON_FRESH', 'false')
+    count = Mock(return_value=1)
+    monkeypatch.setattr(store, 'ready_for_capacity', count)
+    assert merge(store) is None
+    opened(store)
+    assert merge(store)['segment_id'] == 'old' and tokens(store) == 1
+    count.assert_not_called()

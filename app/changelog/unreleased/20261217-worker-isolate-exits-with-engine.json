@@ -1,0 +1,4 @@
+{
+  "change": "Fixes an Android crash when Omi starts after running in the background for several hours.",
+  "platforms": ["android"]
+}

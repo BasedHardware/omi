@@ -3,10 +3,22 @@ name: Release Eligibility
 on:
   push:
     branches: [main]
+  # Pull requests only get the check reported: the job below is skipped on
+  # them, which GitHub counts as passing a required check, so requiring
+  # "Release Eligibility" in the ruleset cannot block every PR. The verdict
+  # runs in the merge group and on the main push (lead decision 2026-12-19).
+  pull_request:
+  # Merge groups run the same verdict on the exact group commit, so a group
+  # that would turn main red is ejected before it lands (David 2026-12-19,
+  # ANX event:ev-c939df02e00757f5d8bd). Backend
+  # and gateway admission accept this run for the same SHA.
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read
 
 env:
   # Abort a git HTTP transfer that stays under 1 KB/s for 60 s, so actions/checkout
@@ -17,22 +29,134 @@ env:
 jobs:
   release-eligibility:
     name: Release Eligibility
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    # Admits the 10-minute checkout, its 10-minute recovery and the deterministic checks.
+    timeout-minutes: 30
     steps:
+      - name: Find successful merge-group proof for this tree
+        id: reuse
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Queue commits can be rewritten on main. Compare immutable trees,
+          # even for identical head SHAs. Missing evidence runs the full action.
+          repo="repos/$GITHUB_REPOSITORY"
+          tree() {
+            timeout 10 gh api "$repo/git/commits/$1" |
+              jq -er --arg sha "$1" 'select(.sha == $sha) | .tree.sha | select(test("^[0-9a-f]{40}$"))'
+          }
+          if push_tree=$(tree "$GITHUB_SHA") &&
+             heads=$(timeout 10 gh api "$repo/actions/workflows/release-eligibility.yml/runs?event=merge_group&status=success&per_page=5" |
+               jq -r '.workflow_runs[] | select(.event == "merge_group" and .status == "completed" and .conclusion == "success") | .head_sha'); then
+            while read -r head; do
+              [[ "$head" =~ ^[0-9a-f]{40}$ ]] || continue
+              if group_tree=$(tree "$head") && [[ "$group_tree" == "$push_tree" ]]; then
+                echo "Reusing Release Eligibility from $head for tree $push_tree"
+                echo "matched=true" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            done <<< "$heads"
+          fi
+          echo "No verified group tree match. Running release eligibility."
+
       - name: Checkout exact SHA
+        if: github.event_name != 'push' || steps.reuse.outputs.matched != 'true'
+        id: checkout
         uses: actions/checkout@v7
+        # Retried by the recovery step below: actions/checkout's own retries
+        # span only ~40s, shorter than a brief github.com outage
+        # (FC-checkout-retry-window-shorter-than-outage).
+        continue-on-error: true
+        timeout-minutes: 10
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
+          # History without blobs, as Repo Checks runs the same manifest: every
+          # blob of every branch took 144 s of each run. The recovery below uses
+          # the same filter.
+          filter: blob:none
+
+      - name: Recover checkout after a truncated fetch
+        # A full-history checkout has no recovery inside actions/checkout, so a
+        # runner egress outage that outlasts its ~40s built-in retry reds a
+        # clean commit unless this step waits it out
+        # (FC-checkout-retry-window-shorter-than-outage).
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        timeout-minutes: 10
+        env:
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          # Ride out a transient github.com outage inside the step ceiling.
+          retry_deadline=$(( SECONDS + 480 ))
+          attempt=0
+          retry_delay=10
+          while :; do
+            attempt=$(( attempt + 1 ))
+            echo "::notice::checkout attempt ${attempt}"
+            # A failed checkout can leave its index lock behind; no git process
+            # holds it once the checkout step has ended.
+            rm -f "$(git rev-parse --absolute-git-dir)/index.lock"
+            if git -c protocol.version=2 fetch --no-tags --prune \
+                 --no-recurse-submodules --filter=blob:none origin \
+                 '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*' \
+                 "$TARGET_SHA" \
+               && git checkout --progress --force "$TARGET_SHA" \
+               && git diff --quiet HEAD --; then
+              exit 0
+            fi
+            remaining=$(( retry_deadline - SECONDS ))
+            if (( remaining <= 0 )); then
+              break
+            fi
+            sleep_for=$retry_delay
+            if (( sleep_for >= remaining )); then
+              # Leave budget for another attempt instead of sleeping the
+              # remaining window away.
+              sleep_for=$(( remaining / 2 ))
+            fi
+            if (( sleep_for < 1 )); then
+              sleep_for=1
+            fi
+            echo "::warning::checkout attempt ${attempt} failed; $(( remaining ))s of recovery budget left, retrying in ${sleep_for}s"
+            sleep "$sleep_for"
+            retry_delay=$(( retry_delay * 2 ))
+            if (( retry_delay > 60 )); then
+              retry_delay=60
+            fi
+          done
+          echo "::error::checkout still fails after ${attempt} attempts in $(( SECONDS ))s; see the git error above"
+          exit 1
 
       - name: Resolve deterministic-check range
+        if: github.event_name != 'push' || steps.reuse.outputs.matched != 'true'
         id: range
+        env:
+          MERGE_GROUP_BASE_REF: ${{ github.event.merge_group.base_ref }}
         run: |
           set -euo pipefail
           proof_ref="$GITHUB_REF"
           if [[ "${{ github.event_name }}" == "push" ]]; then
             echo "before=${{ github.event.before }}" >> "$GITHUB_OUTPUT"
             echo "after=${{ github.event.after }}" >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_EVENT_NAME" == merge_group ]]; then
+            # The event base SHA is the previous queue entry, and HEADGREEN
+            # merges every entry ahead of this one on this run's verdict, so
+            # check everything since the queue left the base branch (as
+            # .github/actions/ci-tier/merge_group_changed_files.sh does).
+            head="${{ github.event.merge_group.head_sha }}"
+            [[ "$(git rev-parse --verify HEAD)" == "$head" ]]
+            branch="${MERGE_GROUP_BASE_REF#refs/heads/}"
+            [[ -n "$branch" ]]
+            git fetch --no-tags origin "+refs/heads/$branch:refs/remotes/origin/$branch"
+            group_base="$(git merge-base "refs/remotes/origin/$branch" "$head")"
+            echo "before=$group_base" >> "$GITHUB_OUTPUT"
+            echo "after=$head" >> "$GITHUB_OUTPUT"
+            # The queue ref is not main; use the SHA-bound evidence mode.
+            proof_ref="refs/heads/ci-evidence/$head"
           elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/release/?* ]]; then
             git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
             head="$(git rev-parse --verify HEAD)"
@@ -60,6 +184,7 @@ jobs:
           echo "proof_ref=$proof_ref" >> "$GITHUB_OUTPUT"
 
       - name: Verify release eligibility
+        if: github.event_name != 'push' || steps.reuse.outputs.matched != 'true'
         uses: ./.github/actions/release-eligibility
         with:
           ref: ${{ steps.range.outputs.proof_ref }}

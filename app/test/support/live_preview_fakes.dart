@@ -1,7 +1,17 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_preview_engine.dart';
+import 'package:omi/services/live_preview/live_preview_telemetry.dart';
+
+LivePreviewController fakeLocalPreview() => LivePreviewController(
+      engine: FakeLivePreviewEngine(),
+      telemetry: LivePreviewTelemetry(emit: (_) {}),
+      platform: LivePreviewPlatform.ios,
+      osMajor: 26,
+      decodeOpus: (opus) => Int16List(opus.length * 4),
+    );
 
 /// Scripted on-device preview engine: no platform channel, no audio leaves.
 class FakeLivePreviewEngine implements LivePreviewEngine {

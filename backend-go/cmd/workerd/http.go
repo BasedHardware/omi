@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
@@ -17,10 +19,10 @@ const probeTimeout = 2 * time.Second
 
 func healthHandler(stopping <-chan struct{}, ready func(context.Context) error) *http.ServeMux {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
+	live := func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
-	})
-	mux.HandleFunc("GET /ready", func(w http.ResponseWriter, r *http.Request) {
+	}
+	checkReady := func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), probeTimeout)
 		defer cancel()
 		if ready(ctx) != nil {
@@ -33,7 +35,11 @@ func healthHandler(stopping <-chan struct{}, ready func(context.Context) error) 
 		default:
 			w.WriteHeader(http.StatusOK)
 		}
-	})
+	}
+	mux.HandleFunc("GET /health", live)
+	mux.HandleFunc("GET /healthz", live)
+	mux.HandleFunc("GET /ready", checkReady)
+	mux.HandleFunc("GET /readyz", checkReady)
 	return mux
 }
 
@@ -68,11 +74,17 @@ func serve(ctx context.Context, cfg config, store *queue.Store, workers *queue.W
 	}
 	metrics := newServer(cfg.metricsPort, metricsHandler(registry))
 	ended := make(chan error, 2+len(extra))
+	// In-flight requests get the grace period, then see cancellation on exit.
+	requests, cancelRequests := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancelRequests()
+	base := func(net.Listener) context.Context { return requests }
+	health.BaseContext, metrics.BaseContext = base, base
 	go listen(health, "health", ended)
 	go listen(metrics, "metrics", ended)
 	servers := []*http.Server{health, metrics}
 	for _, listener := range extra {
 		if listener.server != nil {
+			listener.server.BaseContext = base
 			servers = append(servers, listener.server)
 			go listener.listen(ended)
 		}
@@ -84,6 +96,13 @@ func serve(ctx context.Context, cfg config, store *queue.Store, workers *queue.W
 	case serveErr = <-ended:
 	}
 	cancel()
+	// Stop admission on every listener before waiting for workers. The join
+	// deadline bounds serve, but must never turn a timeout into permission
+	// to close the store under a handler still using it.
+	var httpDrain errgroup.Group
+	for _, server := range servers {
+		httpDrain.Go(func() error { return server.Shutdown(context.WithoutCancel(ctx)) })
+	}
 	// lifetime is the signal context (or already cancelled by it). Drain must
 	// not see that context: a cancelled parent returns immediately and
 	// releaseClaims races a handler still inside Guard. Handlers keep running
@@ -91,31 +110,25 @@ func serve(ctx context.Context, cfg config, store *queue.Store, workers *queue.W
 	grace, endGrace := context.WithTimeout(context.WithoutCancel(ctx), cfg.stopTimeout)
 	drainErr := workers.Drain(grace)
 	endGrace()
-	stopped := make(chan struct{})
+	stopped := make(chan error, 1)
 	go func() {
-		defer close(stopped)
-		// Drain already called stop. Stop waits for handler goroutines so the
-		// store is not closed under them. A handler that ignores cancel cannot
-		// block past the join deadline below.
 		workers.Stop()
 		maintenanceGroup.Wait()
+		httpErr := httpDrain.Wait()
 		store.Close()
+		stopped <- httpErr
 	}()
 	join, endJoin := context.WithTimeout(context.WithoutCancel(ctx), cfg.stopTimeout)
 	defer endJoin()
-	return errors.Join(serveErr, drainErr, stopServers(join, stopped, servers...))
+	return errors.Join(serveErr, drainErr, waitForShutdown(join, stopped))
 }
 
-func stopServers(ctx context.Context, stopped <-chan struct{}, servers ...*http.Server) error {
-	var shutdownErr error
-	for _, server := range servers {
-		shutdownErr = errors.Join(shutdownErr, server.Shutdown(ctx))
-	}
+func waitForShutdown(ctx context.Context, stopped <-chan error) error {
 	select {
-	case <-stopped:
-		return shutdownErr
+	case err := <-stopped:
+		return err
 	case <-ctx.Done():
-		return errors.Join(shutdownErr, errors.New("worker shutdown deadline elapsed"))
+		return errors.Join(ctx.Err(), errors.New("worker shutdown deadline elapsed"))
 	}
 }
 

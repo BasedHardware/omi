@@ -1,0 +1,35 @@
+{
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {
+      "users:uid-test-users:developer:webhook:WebhookType.memory_created": "https://webhook.example.test/events",
+      "users:uid-test-users:developer:webhook_status:WebhookType.memory_created": "true"
+    },
+    "redis_observe": [
+      "users:uid-test-users:developer:webhook:WebhookType.memory_created",
+      "users:uid-test-users:developer:webhook_status:WebhookType.memory_created"
+    ]
+  },
+  "id": "user-content-b-webhook-get-memory_created",
+  "normalize": [],
+  "rules": [
+    "user-content.webhook-config"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "user-content",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-users"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/users/developer/webhook/memory_created",
+    "query": []
+  }
+}

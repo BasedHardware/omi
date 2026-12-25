@@ -1,0 +1,4 @@
+{
+  "change": "When a Bluetooth packet is lost, the app no longer splices a gap into recordings it downloads from a Limitless Pendant.",
+  "platforms": ["android"]
+}

@@ -150,3 +150,14 @@ Verification checklist:
 - [ ] For #21355 and complete incident resolution, verify real provider
       configuration and Google/Apple sign-in/referral return. The local MCP
       provider is synthetic, not proof of those settings or customer recovery.
+
+## Apple web fallback after a native refusal (iOS)
+
+When iOS refuses the native Apple sheet with `AuthorizationError` 1000, the
+sign-in button opens the same browser flow once. Cancel (1001) never does. The
+browser page reports no dismissal, so both sign-in buttons stay usable while it
+is open and a new tap abandons it. It is the same Apple team, so one Apple ID
+keeps one Firebase account. `Sign In Failure Detail` records
+`apple_web_fallback_started`, then `_succeeded` or `_failed`. An attempt a new
+tap replaced records neither; a closed page left idle records `_failed` and
+shows the usual error after the five-minute callback wait.

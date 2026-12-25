@@ -9,7 +9,7 @@ import os
 import re
 import sys
 import secrets
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional, List, Any
 from urllib.parse import quote, urlencode
 
@@ -265,14 +265,16 @@ def parse_datetime(dt_str: str) -> tuple[datetime, bool]:
         "%b %d %Y",
         "%B %d",
         "%b %d",
+        "%b %d %I%p",
     ]
 
     for fmt in date_formats:
         try:
-            parsed = datetime.strptime(dt_str, fmt)
-            # If no year in format, use current year
-            if "%Y" not in fmt:
-                parsed = parsed.replace(year=today.year)
+            if "%Y" in fmt:
+                parsed = datetime.strptime(dt_str, fmt)
+            else:
+                # Validate yearless dates against the current year, including leap days.
+                parsed = datetime.strptime(f"{today.year} {dt_str}", f"%Y {fmt}")
             # Normalize any explicit offset to UTC wall time before callers
             # attach timeZone: UTC.
             if parsed.tzinfo is not None:
@@ -286,7 +288,7 @@ def parse_datetime(dt_str: str) -> tuple[datetime, bool]:
 
     # Default: try to parse as ISO format
     try:
-        parsed = datetime.fromisoformat(dt_str.replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(dt_str.replace("z", "+00:00"))
         if parsed.tzinfo is not None:
             # Convert the instant to UTC wall time before dropping tzinfo so
             # callers that attach timeZone: UTC do not shift the event.
@@ -341,11 +343,15 @@ def format_event_time(event: dict) -> str:
     if "date" in start:
         # All-day event
         start_date = start.get("date", "")
-        end_date = end.get("date", start_date)
-        if start_date == end_date:
+        # Calendar's end date is exclusive. Only the display uses the last included day.
+        try:
+            first = date.fromisoformat(start_date)
+            end_date = date.fromisoformat(end.get("date", ""))
+        except (TypeError, ValueError):
             return f"All day on {start_date}"
-        else:
-            return f"All day from {start_date} to {end_date}"
+        if (end_date - first).days <= 1:
+            return f"All day on {start_date}"
+        return f"All day from {start_date} to {end_date - timedelta(days=1)}"
     else:
         # Timed event
         start_dt = start.get("dateTime", "")

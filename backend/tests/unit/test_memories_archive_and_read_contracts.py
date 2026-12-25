@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
 import pytest
+from fastapi import HTTPException
 
 os.environ.setdefault("OPENAI_API_KEY", "sk-test-not-real")
 os.environ.setdefault(
@@ -192,6 +193,28 @@ def test_read_canonical_memories_excludes_archive_unless_explicit(monkeypatch):
     assert with_archive[1].memory_tier == MemoryLayer.archive
 
 
+@pytest.mark.parametrize(
+    "inactive",
+    [
+        {"source_state": SourceState.missing, "source_state_reason": "deleted_by_user"},
+        {"encryption_or_redaction_status": "redacted"},
+    ],
+)
+def test_profile_uses_only_active_canonical_evidence(inactive):
+    from utils.ai_profile_refresh import _profile_memory_eligible
+
+    now = datetime(2026, 8, 12, 12, 0, tzinfo=timezone.utc)
+    item = _item("mem-1", tier=MemoryLayer.short_term, content="synthetic", updated_at=now)
+    first = _evidence("a").model_copy(update={"independence_group": "a"})
+    second = _evidence("b").model_copy(update={"independence_group": "b"})
+    item.evidence = [first, second]
+    assert _profile_memory_eligible(memory_item_to_memorydb(item))
+    item.evidence = [first, second.model_copy(update=inactive)]
+    projected = memory_item_to_memorydb(item)
+    assert not _profile_memory_eligible(projected)
+    assert "source_usable" not in projected.evidence[1].model_dump()
+
+
 def test_memory_item_projection_preserves_canonical_arguments():
     now = datetime(2026, 8, 12, 12, 0, tzinfo=timezone.utc)
     item = _item("mem-arguments", tier=MemoryLayer.long_term, content="Lives in Austin", updated_at=now)
@@ -366,6 +389,22 @@ def test_ledger_history_route_signs_and_consumes_keyset_cursor(monkeypatch):
         'budget': service.read_ledger_history_page.call_args.kwargs['budget'],
         'start_after': boundary,
     }
+
+
+@pytest.mark.parametrize('cursor', ['umh.é.signature', 'umh.payload.é'])
+def test_ledger_history_rejects_non_ascii_cursor_before_fetch(cursor):
+    mem_mod = _load_memories_router()
+    service = MagicMock()
+    with (
+        patch.object(mem_mod, 'MemoryService', return_value=service),
+        patch.object(mem_mod, 'cursor_secret', return_value=b'test-history-secret'),
+        pytest.raises(HTTPException) as exc_info,
+    ):
+        mem_mod.get_ledger_history(response=MagicMock(), request=None, limit=50, offset=0, cursor=cursor, uid='uid-1')
+
+    assert exc_info.value.status_code == 400
+    assert exc_info.value.detail == 'invalid_or_stale_cursor:malformed_cursor'
+    service.read_ledger_history_page.assert_not_called()
 
 
 def test_update_memory_read_status_persists_through_service():

@@ -259,6 +259,52 @@ void main() {
       expect(provider.loadFailed, isTrue);
     });
 
+    test('sign-out forgets the queue and a load already in flight cannot refill it', () async {
+      final a = _item(_speakerJson('a'));
+      var gate = Completer<ApiResult<ReviewItemsResponse>>()
+        ..complete(ApiSuccess(ReviewItemsResponse(items: [a], remainingToday: 1)));
+      final provider = ReviewProvider(
+        isEligible: () => true,
+        reportChannel: (_, {appBuild}) async => const ApiSuccess<void>(null),
+        loadItems: () => gate.future,
+        loadOpenLoopCards: () async => _noCards,
+      );
+      await provider.load();
+      expect(provider.items, hasLength(1));
+
+      gate = Completer<ApiResult<ReviewItemsResponse>>();
+      final stale = provider.load();
+      await provider.clearUserData();
+      expect(provider.availability, ReviewAvailability.unknown);
+      expect(provider.items, isEmpty);
+      expect(provider.openLoopCards, isEmpty);
+      expect(provider.remainingToday, 0);
+
+      gate.complete(ApiSuccess(ReviewItemsResponse(items: [a], remainingToday: 1)));
+      await stale;
+      expect(provider.items, isEmpty, reason: 'the previous account answered after sign-out');
+      expect(provider.availability, ReviewAvailability.unknown);
+    });
+
+    test('a failed answer that returns after sign-out does not restore the old queue', () async {
+      final a = _item(_speakerJson('a'));
+      final send = Completer<ApiResult<int>>();
+      final provider = ReviewProvider(
+        isEligible: () => true,
+        reportChannel: (_, {appBuild}) async => const ApiSuccess<void>(null),
+        loadItems: () async => ApiSuccess(ReviewItemsResponse(items: [a], remainingToday: 1)),
+        sendAnswer: (_, __) => send.future,
+        loadOpenLoopCards: () async => _noCards,
+      );
+      await provider.load();
+      final pending = provider.answer(a, const ReviewAnswer.speaker(personId: 'p1'));
+      await provider.clearUserData();
+      send.complete(const ApiFailure(ApiProblem(ApiProblemKind.server)));
+      expect(await pending, isFalse);
+      expect(provider.items, isEmpty);
+      expect(provider.remainingToday, 0);
+    });
+
     test('an answered item leaves at once and comes back when the send fails', () async {
       var succeed = false;
       final a = _item(_speakerJson('a'));

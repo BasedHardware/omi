@@ -56,7 +56,7 @@ def test_awaits_only_expected_first_projections_and_dedupes_across_minutes(monke
         assert pending.call_args.args == (UID, FINAL)  # Pending is durable before dispatch.
         before = len(names)
         names.add(name)
-        assert queue == ('conversations-v3-user' if stage_queues else 'conversations-v3')
+        assert queue == 'conversations-v3-user'
         calls.append((name, payload, schedule_at))
         return len(names) > before
 
@@ -77,7 +77,7 @@ def test_awaits_only_expected_first_projections_and_dedupes_across_minutes(monke
     assert calls[0][1] == {
         'uid': UID,
         'finish_landed_at': now.isoformat(),
-        **({'lane': 'user'} if stage_queues else {}),
+        'lane': 'user',
     }
 
     # A stale pass can register the same cut again, even in another minute.
@@ -107,7 +107,7 @@ def test_ordinary_wake_survives_missing_or_failed_hint(monkeypatch, projected, f
     if failure == 'redis':
         monkeypatch.setattr(finish_landing, '_redis', Mock(side_effect=ConnectionError('redis unavailable')))
     triggers.committed_sync_assignment(UID, first_projection(FINAL))
-    assert dispatch.call_count == (failure == 'dispatch')
+    assert dispatch.call_count == (2 if failure == 'dispatch' else 0)
     ordinary.assert_called_once_with(UID, source='batch_commit', manual_end_id=None)
 
 

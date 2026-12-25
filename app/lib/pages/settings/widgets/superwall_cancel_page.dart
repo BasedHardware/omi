@@ -114,7 +114,10 @@ class SuperwallCancelPage extends StatefulWidget {
 
   static Future<bool> _shows(BuildContext context) async {
     if (!_platformSupported || Localizations.maybeLocaleOf(context)?.languageCode != 'en') return false;
+    final dark = Theme.of(context).brightness == Brightness.dark;
     if (!await SuperwallSession.readyForPaywall(context)) return false;
+    // The screen follows the app's appearance, not the phone's.
+    await SuperwallService.setAppearance(dark: dark);
     return SuperwallService.wouldPresent(SuperwallService.cancelPlacement, const {});
   }
 
@@ -337,7 +340,9 @@ class _SuperwallCancelPageState extends State<SuperwallCancelPage> {
       setState(() => _busy = false);
       return null;
     }
-    await context.read<UsageProvider>().fetchSubscription(fresh: true);
+    await context
+        .read<UsageProvider>()
+        .refreshAfterCancelOffer(priceChanged: live == null && test?.kind == CancelFlowTestOffer.switchToYearly);
     if (!mounted) return null;
     OmiFeedback.confirm(
       context,

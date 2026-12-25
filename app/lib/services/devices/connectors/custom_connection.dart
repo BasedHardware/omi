@@ -20,6 +20,14 @@ abstract class CustomDeviceConnection extends DeviceConnection {
 
   Map<String, dynamic> parseResponse(List<int> data);
   List<int>? processAudioPacket(List<int> data);
+
+  /// Every audio payload one notification completes, in order. Connectors
+  /// whose frames can straddle or share notifications override this.
+  List<List<int>> processAudioPackets(List<int> data) {
+    final payload = processAudioPacket(data);
+    return payload == null || payload.isEmpty ? const [] : [payload];
+  }
+
   Map<String, dynamic>? parseBatteryResponse(List<int> payload);
 
   final _audioController = StreamController<List<int>>.broadcast();
@@ -36,6 +44,13 @@ abstract class CustomDeviceConnection extends DeviceConnection {
     await super.connect(onConnectionStateChanged: onConnectionStateChanged);
     await Future.delayed(const Duration(seconds: 1));
 
+    // A saved-pendant reconnect calls connect() again on this same object, and
+    // the transport keeps its characteristic streams across a link drop. Drop
+    // the previous session's listeners so each notification is handled once.
+    await _controlSub?.cancel();
+    await _audioSub?.cancel();
+    // Cleared so startAudioSubscription subscribes again on this connect.
+    _audioSub = null;
     _controlSub = transport.getCharacteristicStream(serviceUuid, controlCharacteristicUuid).listen((data) {
       final response = parseResponse(data);
 
@@ -49,10 +64,22 @@ abstract class CustomDeviceConnection extends DeviceConnection {
       }
     });
 
+    if (subscribeAudioOnConnect) startAudioSubscription();
+  }
+
+  /// Subscribe to the audio characteristic as part of [connect]. A device that
+  /// must finish a handshake before audio flows (encrypted Bee firmware) returns
+  /// false and calls [startAudioSubscription] itself once it is ready.
+  bool get subscribeAudioOnConnect => true;
+
+  /// Starts listening to the audio characteristic. Safe to call more than once.
+  void startAudioSubscription() {
+    if (_audioSub != null || _audioController.isClosed) return;
     _audioSub = transport.getCharacteristicStream(serviceUuid, audioCharacteristicUuid).listen((data) {
-      final payload = processAudioPacket(data);
-      if (payload != null && payload.isNotEmpty) {
-        _audioController.add(payload);
+      for (final payload in processAudioPackets(data)) {
+        if (payload.isNotEmpty && !_audioController.isClosed) {
+          _audioController.add(payload);
+        }
       }
     });
   }
@@ -66,6 +93,7 @@ abstract class CustomDeviceConnection extends DeviceConnection {
     }
     await _controlSub?.cancel();
     await _audioSub?.cancel();
+    _audioSub = null;
     await _audioController.close();
     await super.disconnect();
   }

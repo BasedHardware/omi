@@ -33,7 +33,11 @@ class _Usage extends UsageProvider {
 
   @override
   Future<Map<String, dynamic>?> createUserCheckoutSession(
-      {required String priceId, String? promotionCode, int? trialDays, String? currency}) async {
+      {required String priceId,
+      String? promotionCode,
+      int? trialDays,
+      String? currency,
+      bool superwallPaywall = false}) async {
     purchaseRequests++;
     return null;
   }
@@ -89,9 +93,7 @@ UserSubscriptionResponse _subscriptionResponse(Subscription subscription) => Use
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 0,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
     );
 
 Future<_Usage> _pumpPlansSheet(

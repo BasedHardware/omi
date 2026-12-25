@@ -361,3 +361,33 @@ async def test_shutdown_closes_the_stream_and_drains_it(h):
     h.raw.finish.assert_called_once()
     h.aborted.assert_awaited_once_with(h.raw, timeout=2)
     assert h.watched.socket is None
+
+
+async def test_idle_closed_stream_reopens_before_the_buffer_counts_as_sent(h):
+    # STT-IDLE-001: the watched stream must await complete_send on an idle-closed socket.
+    from tests.unit.fixtures.idle_stt_socket import IdleSocket
+
+    socket = IdleSocket()
+    h.dial.return_value = socket
+    module.observe_client_state(h.receiver, VISIBLE)
+    await settle(h)
+    assert h.watched.socket is socket
+    socket.idle = True
+    await flush(h)
+    assert socket.completes == 1
+    assert socket.sent[-1] == FRAME
+    assert h.watched.socket is socket
+
+
+async def test_failed_reopen_keeps_the_buffer_for_the_next_stream(h):
+    from tests.unit.fixtures.idle_stt_socket import IdleSocket
+
+    socket = IdleSocket(reopen_ok=False)
+    h.dial.return_value = socket
+    module.observe_client_state(h.receiver, VISIBLE)
+    await settle(h)
+    socket.idle = True
+    await flush(h)
+    assert h.watched.socket is None
+    assert socket.held_at_finish == 0  # Taken back before close() finished the stream.
+    assert [pcm for pcm, _ in h.watched.pending] == [FRAME]

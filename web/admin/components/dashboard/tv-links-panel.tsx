@@ -13,7 +13,8 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { Tv, Copy, Trash2, ArrowLeft, ExternalLink } from "lucide-react";
+import { AdminPageHeader } from "./admin-page-header";
+import { Copy, Trash2, ArrowLeft, ExternalLink } from "lucide-react";
 
 type TvLinkRow = {
   id: string;
@@ -189,25 +190,18 @@ export function TvLinksPanel() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <h2 className="flex items-center gap-2 text-3xl font-bold tracking-tight">
-            <Tv className="h-7 w-7" />
-            TV wall links
-          </h2>
-          <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
-            Secret kiosk URLs for office displays. No Google / admin login on
-            the TV — they open the live Grafana Omi TV board. Copy anytime.
-            Revoke to kill a link.
-          </p>
-        </div>
-        <Button asChild variant="outline" size="sm">
-          <Link href="/dashboard">
-            <ArrowLeft className="mr-2 h-4 w-4" />
-            Dashboard
-          </Link>
-        </Button>
-      </div>
+      <AdminPageHeader
+        title="TV wall links"
+        description="Anyone with a link can view the live Grafana board without signing in. Keep links private and revoke them when a display is retired."
+        actions={
+          <Button asChild variant="outline" size="sm">
+            <Link href="/dashboard">
+              <ArrowLeft className="mr-2 h-4 w-4" />
+              Dashboard
+            </Link>
+          </Button>
+        }
+      />
 
       {error && (
         <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm">

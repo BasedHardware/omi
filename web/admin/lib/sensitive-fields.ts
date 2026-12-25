@@ -31,7 +31,11 @@ import type { Scope } from "@/lib/admin-access";
 
 export interface SensitiveFieldClass {
   /** Stable id, used by the wall test to sweep one class at a time. */
-  id: "financial" | "credentials" | "user-content";
+  id:
+    | "financial"
+    | "credentials"
+    | "user-content"
+    | "user-conversation-content";
   /** What the class protects, for docs and failure messages. */
   label: string;
   /**
@@ -120,11 +124,18 @@ export const SENSITIVE_FIELD_CLASSES: readonly SensitiveFieldClass[] = [
   },
   {
     id: "user-content",
-    label: "Private user content (verbatim end-user material)",
+    label: "Private user feedback (verbatim end-user material)",
     scope: "users:read",
     fields: [
       // CSAT free-text feedback rows
       "comment",
+    ],
+  },
+  {
+    id: "user-conversation-content",
+    label: "Private user conversation content (transcripts, memories, chats)",
+    scope: "users:content:read",
+    fields: [
       // Conversation transcripts and memories
       "transcript",
       "memories",

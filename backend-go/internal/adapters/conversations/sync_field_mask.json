@@ -40,7 +40,6 @@
     "meeting_treatment_reason": null,
     "other_participants_location": null,
     "outline_kind": null,
-    "private_cloud_sync_enabled": false,
     "processing_conversation_id": null,
     "recording": null,
     "recording_pieces": null,
@@ -59,6 +58,7 @@
     "v3_process_pending": null,
     "v3_recording_ids": null,
     "v3_rewrites": null,
+    "v3_title_repeats": null,
     "visibility": "private"
   },
   "derived_and_compatibility_fields": [
@@ -85,6 +85,7 @@
     "finished_at",
     "id",
     "language",
+    "private_cloud_sync_enabled",
     "recorded_end",
     "recorded_start",
     "source",

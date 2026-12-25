@@ -200,7 +200,7 @@ def _source_wav(conversation: SyncConversation, work: Path, epoch: float, result
 
         staged = work / f'lab_{epoch}{"".join(Path(conversation.original_bin).suffixes) or ".bin"}'
         shutil.copyfile(conversation.original_bin, staged)
-        wavs = decode_files_to_wav([str(staged)])
+        wavs = decode_files_to_wav([str(staged)], allowed_roots=(str(work),))
         if wavs:
             result.driver['production'].insert(0, 'decode_files_to_wav')
             return Path(wavs[0])

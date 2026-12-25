@@ -12,7 +12,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/httpx"
-	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 func TestMergeRetractionCancelIsNotSentinel(t *testing.T) {
@@ -33,7 +33,7 @@ func TestMergeRetractionCancelIsNotSentinel(t *testing.T) {
 	claim := finalization.MergeJob{ID: "job", Owner: "owner", Sources: []string{"src"}, Generation: 1, Epoch: 1}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	err = retractor.Retract(ctx, queue.AdmittingForTest(t, "owner"), claim, "src")
+	err = retractor.Retract(ctx, queuetest.Admitting(t, "owner"), claim, "src")
 	if !errors.Is(err, context.Canceled) || errors.Is(err, errMergeRetraction) {
 		t.Fatalf("cancel = %v", err)
 	}
@@ -52,7 +52,7 @@ func TestMergeRetractionStatusKeepsSentinelAndStatus(t *testing.T) {
 	t.Cleanup(client.Close)
 	retractor := HTTPMergeRetraction{Client: client, Bearer: func(context.Context) (string, error) { return "tok", nil }}
 	claim := finalization.MergeJob{ID: "job", Owner: "owner", Sources: []string{"src"}, Generation: 1, Epoch: 1}
-	err = retractor.Retract(t.Context(), queue.AdmittingForTest(t, "owner"), claim, "src")
+	err = retractor.Retract(t.Context(), queuetest.Admitting(t, "owner"), claim, "src")
 	if !errors.Is(err, errMergeRetraction) || !strings.Contains(err.Error(), "500") {
 		t.Fatalf("status error = %v", err)
 	}

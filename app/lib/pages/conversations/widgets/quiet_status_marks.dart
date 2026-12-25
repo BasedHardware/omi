@@ -100,14 +100,12 @@ class _QuietSpinnerState extends State<QuietSpinner> with WidgetsBindingObserver
   Timer? _window;
   bool _expired = false;
   bool _spinning = false;
-  bool _foreground = true;
+  bool _visible = false;
 
   @override
   void initState() {
     super.initState();
-    _foreground = ambientForeground();
     WidgetsBinding.instance.addObserver(this);
-    _openWindow();
   }
 
   @override
@@ -119,9 +117,6 @@ class _QuietSpinnerState extends State<QuietSpinner> with WidgetsBindingObserver
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (!mounted) return;
-    final foreground = ambientForeground(state);
-    if (foreground && !_foreground) _openWindow();
-    _foreground = foreground;
     final before = (_spinning, _expired);
     _sync(lifecycle: state);
     if ((_spinning, _expired) != before) setState(() {});
@@ -139,7 +134,17 @@ class _QuietSpinnerState extends State<QuietSpinner> with WidgetsBindingObserver
   }
 
   void _sync({AppLifecycleState? lifecycle}) {
-    final spin = !_expired && ambientMotionAllowed(context, lifecycle: lifecycle);
+    final visible = ambientMotionAllowed(context, lifecycle: lifecycle);
+    if (visible != _visible) {
+      _visible = visible;
+      if (visible) {
+        _openWindow();
+      } else {
+        _window?.cancel();
+        _window = null;
+      }
+    }
+    final spin = visible && !_expired;
     if (spin == _spinning) return;
     _spinning = spin;
     spin ? _QuietSpinnerClock.attach() : _QuietSpinnerClock.detach();

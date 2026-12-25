@@ -3,12 +3,18 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/phone_call.dart';
+import 'package:omi/backend/schema/transcript_segment.dart';
+import 'package:omi/models/custom_stt_config.dart';
+import 'package:omi/models/stt_provider.dart';
 import 'package:omi/services/audio_sources/audio_source.dart';
 import 'package:omi/services/audio_sources/microphone_access.dart';
 import 'package:omi/services/audio_sources/microphone_input.dart';
 import 'package:omi/services/capture/capture_mute_source.dart';
+import 'package:omi/services/capture/conversation_location_capture.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
 import 'package:omi/services/wals/mobile_batch_buffer.dart';
@@ -18,7 +24,9 @@ import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 
 import '../../support/capture/capture_replay_world.dart';
+import '../../support/capture/scripted_device_connection.dart';
 import '../../support/recording_analytics.dart';
+import '../../support/live_preview_fakes.dart';
 
 class _Input implements MicrophoneInput {
   _Input({this.onStart});
@@ -52,6 +60,133 @@ class _Vad implements MobileBatchVad {
 }
 
 void main() {
+  const phone = CustomSttConfig(provider: SttProvider.onDeviceWhisper, sendRawAudioToOmi: false);
+
+  test('offline mic protects the first frame and separates local audio across rapid switches', () async {
+    final directory = await Directory.systemTemp.createTemp('mic-offline-route-');
+    final input = _Input();
+    final world = await CaptureReplayWorld.boot(
+      tempDir: directory,
+      initialPrefs: {'uid': 'owner', 'customSttConfig': jsonEncode(phone.toJson())},
+      initiallyConnected: false,
+      microphoneInput: () => input,
+    );
+    addTearDown(() async {
+      await world.dispose();
+      await directory.delete(recursive: true);
+    });
+    await world.controller.startPhoneMic();
+    input.frame(0);
+    await SharedPreferencesUtil().saveCustomSttConfig(CustomSttConfig.defaultConfig);
+    await world.controller.onTranscriptionSettingsChanged();
+    input.frame(160);
+    await SharedPreferencesUtil().saveCustomSttConfig(phone);
+    input.frame(320);
+    await world.controller.onTranscriptionSettingsChanged();
+    await world.controller.stopPhoneMic();
+    final rows = await WalFileManager.loadIndexedWals();
+    expect(rows.map((w) => (w.micSampleStart, w.totalFrames, w.capturedOnDeviceOnly)),
+        unorderedEquals([(0, 1, true), (160, 1, false), (320, 1, true)]));
+    expect(world.sockets, isEmpty);
+  });
+
+  test('a failed live index seal keeps the mic local and retry preserves audio arriving during the cut', () async {
+    final directory = await Directory.systemTemp.createTemp('mic-route-retry-');
+    final input = _Input();
+    final indexing = Completer<void>();
+    final release = Completer<void>();
+    var failWrite = false;
+    final world = await CaptureReplayWorld.boot(
+      tempDir: directory,
+      initialPrefs: {'uid': 'owner', 'customSttConfig': jsonEncode(phone.toJson())},
+      microphoneInput: () => input,
+      phonePersistWals: (rows) async {
+        if (failWrite) {
+          if (!indexing.isCompleted) indexing.complete();
+          await release.future;
+          throw const FileSystemException('disk full');
+        }
+        await WalFileManager.saveWals(rows);
+      },
+    );
+    addTearDown(() async {
+      failWrite = false;
+      if (!release.isCompleted) release.complete();
+      await world.dispose();
+      await directory.delete(recursive: true);
+    });
+    await world.controller.startPhoneMic();
+    input.frame(0);
+    failWrite = true;
+    final prefs = SharedPreferencesUtil();
+    final saving =
+        expectLater(prefs.saveCustomSttConfig(CustomSttConfig.defaultConfig), throwsA(isA<FileSystemException>()));
+    await indexing.future.timeout(const Duration(seconds: 5));
+    expect(prefs.onDeviceSttSelected, isTrue);
+    input.frame(160);
+    release.complete();
+    await saving;
+    expect(prefs.onDeviceSttSelected, isTrue);
+    expect(world.sockets, hasLength(1));
+    expect(world.socket!.sentBinary, hasLength(2));
+
+    failWrite = false;
+    await prefs.saveCustomSttConfig(CustomSttConfig.defaultConfig);
+    await world.controller.onTranscriptionSettingsChanged();
+    expect(world.socket!.sentBinary, isEmpty);
+    input.frame(320);
+    expect(world.socket!.sentBinary, hasLength(1));
+    await world.controller.stopPhoneMic();
+    final rows = await WalFileManager.loadIndexedWals();
+    expect(rows.map((w) => (w.micSampleStart, w.totalFrames, w.capturedOnDeviceOnly)),
+        unorderedEquals([(0, 1, true), (160, 1, true), (320, 1, false)]));
+  });
+
+  test('the old cloud socket and Standard batch cannot take frames after a phone choice', () async {
+    final directory = await Directory.systemTemp.createTemp('mic-live-route-');
+    final input = _Input();
+    final world = await CaptureReplayWorld.boot(
+      tempDir: directory,
+      initialPrefs: {'uid': 'owner'},
+      microphoneInput: () => input,
+    );
+    addTearDown(() async {
+      await world.dispose();
+      await directory.delete(recursive: true);
+    });
+    final buffer = MobileBatchBuffer(directory: directory, publish: (_) async {});
+    final lane = MobileStandardBatch(
+        buffer: buffer,
+        loadVad: () async => _Vad(),
+        freeDiskBytes: () async => 1 << 40,
+        visibility: ListenClientState.instance..resetForTest(),
+        ownerUid: () => SharedPreferencesUtil().uid,
+        now: DateTime.now);
+    world.controller.installMobileStandardBatch(lane);
+    await world.controller.startPhoneMic();
+    final cloud = world.socket!;
+    cloud.emitServerMessage('{"type":"service_status","status":"ready","mobile_standard_batch":true}');
+    await lane.pendingInitialization;
+    expect(lane.eligible, isFalse);
+    input.frame(0);
+    expect(cloud.sentBinary, hasLength(1));
+    await SharedPreferencesUtil().saveCustomSttConfig(phone);
+    input.frame(160);
+    expect(cloud.sentBinary, hasLength(1));
+    cloud.emitServerMessage('{"type":"service_status","status":"mobile_batch_admission","mobile_standard_batch":true}');
+    expect(lane.eligible, isFalse);
+    input.frame(320);
+    expect(buffer.hasFrames, isFalse);
+    await world.controller.onTranscriptionSettingsChanged();
+    input.frame(480);
+    expect(world.socket!.sentBinary, hasLength(1));
+    expect(world.controller.transcribingOnPhone, isTrue);
+    await world.controller.stopPhoneMic();
+    final rows = await WalFileManager.loadIndexedWals();
+    expect(rows.map((w) => (w.micSampleStart, w.totalFrames, w.capturedOnDeviceOnly)),
+        unorderedEquals([(0, 1, false), (160, 3, true)]));
+  });
+
   for (final restart in [false, true]) {
     test('accepted deletion removes the open phone batch and preserves other owners (restart: $restart)', () async {
       final directory = await Directory.systemTemp.createTemp('mic-deletion-');
@@ -73,8 +208,11 @@ void main() {
         await world.dispose();
         await directory.delete(recursive: true);
       });
+      world.controller.installLivePreview(fakeLocalPreview());
       await world.controller.startPhoneMic();
-      world.socket!.emitServerMessage('{"type":"service_status","status":"ready","mobile_standard_batch":true}');
+      expect(world.localPreviewRequests.last, isTrue);
+      world.socket!.emitServerMessage(
+          '{"type":"service_status","status":"ready","mobile_standard_batch":true,"local_preview":true}');
       await lane.pendingInitialization;
       input.frame(0);
       expect(buffer.hasFrames, isTrue);
@@ -376,5 +514,81 @@ void main() {
     await world.controller.stopPhoneMic();
     final newRows = (await WalFileManager.loadIndexedWals()).where((wal) => wal.recordingSessionId == successor);
     expect(newRows.single.totalFrames, 1);
+  });
+
+  test('first transcript prompts for denied location during phone capture but not pendant capture', () async {
+    final phoneDir = await Directory.systemTemp.createTemp('mic-location-phone-');
+    var phoneRequests = 0;
+    final phoneWorld = await CaptureReplayWorld.boot(
+      tempDir: phoneDir,
+      initialPrefs: {'uid': 'owner'},
+      microphoneInput: _Input.new,
+      conversationLocationCapture: ConversationLocationCapture(
+        isLocationServiceEnabled: () async => true,
+        checkPermission: () async => LocationPermission.denied,
+        requestPermission: () async {
+          phoneRequests++;
+          return LocationPermission.denied;
+        },
+      ),
+    );
+    addTearDown(() async {
+      await phoneWorld.dispose();
+      await phoneDir.delete(recursive: true);
+    });
+    await phoneWorld.controller.startPhoneMic();
+    await phoneWorld.settle();
+    expect(phoneRequests, 0);
+    phoneWorld.controller.onSegmentReceived([
+      TranscriptSegment(
+          id: 'seg-phone',
+          text: 'hello',
+          speaker: 'SPEAKER_00',
+          isUser: false,
+          personId: null,
+          start: 0,
+          end: 1,
+          translations: const []),
+    ]);
+    await phoneWorld.settle();
+    expect(phoneRequests, 1);
+
+    final pendantDir = await Directory.systemTemp.createTemp('mic-location-pendant-');
+    var pendantRequests = 0;
+    final pendantWorld = await CaptureReplayWorld.boot(
+      tempDir: pendantDir,
+      initialPrefs: {'uid': 'owner'},
+      pendantCodec: BleAudioCodec.opus,
+      conversationLocationCapture: ConversationLocationCapture(
+        isLocationServiceEnabled: () async => true,
+        checkPermission: () async => LocationPermission.denied,
+        requestPermission: () async {
+          pendantRequests++;
+          return LocationPermission.denied;
+        },
+      ),
+    );
+    addTearDown(() async {
+      await pendantWorld.dispose();
+      await pendantDir.delete(recursive: true);
+    });
+    pendantWorld.deviceConnection = ScriptedDeviceConnection();
+    await pendantWorld.controller.streamDeviceRecording(
+      device: BtDevice(id: 'pendant-1', name: 'Omi', type: DeviceType.omi, rssi: -40),
+    );
+    await pendantWorld.settle();
+    pendantWorld.controller.onSegmentReceived([
+      TranscriptSegment(
+          id: 'seg-pendant',
+          text: 'hello',
+          speaker: 'SPEAKER_00',
+          isUser: false,
+          personId: null,
+          start: 0,
+          end: 1,
+          translations: const []),
+    ]);
+    await pendantWorld.settle();
+    expect(pendantRequests, 0);
   });
 }

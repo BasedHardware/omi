@@ -1,0 +1,19 @@
+{
+  "check": {
+    "candidate_status": "pending",
+    "firestore_writes": 0,
+    "http_status": 403
+  },
+  "given": {
+    "account_generation": 3,
+    "status": "pending",
+    "workflow_mode": "read"
+  },
+  "phase": "2a",
+  "route": "POST /v1/candidates/detail/reject",
+  "schedule": [
+    "Pass the pre-check",
+    "Write the in-progress deletion marker",
+    "Attempt to resolve"
+  ]
+}

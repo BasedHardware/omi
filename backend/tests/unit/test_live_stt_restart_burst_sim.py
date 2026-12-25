@@ -55,7 +55,7 @@ def anyio_backend():
 
 @pytest.fixture
 def draining(monkeypatch):
-    monkeypatch.setattr(pod_drain, '_draining', False)
+    monkeypatch.setattr(pod_drain, '_drain_started_at', None)
     return pod_drain
 
 
@@ -473,7 +473,7 @@ def test_sigterm_marker_chains_the_previous_handler(monkeypatch):
     calls = []
     installed = {}
     monkeypatch.setattr(pod_drain, '_installed', False)
-    monkeypatch.setattr(pod_drain, '_draining', False)
+    monkeypatch.setattr(pod_drain, '_drain_started_at', None)
     monkeypatch.setattr(signal, 'getsignal', lambda _sig: lambda *args: calls.append(args))
     monkeypatch.setattr(signal, 'signal', lambda sig, handler: installed.__setitem__(sig, handler))
     pod_drain.install_drain_signal_marker()

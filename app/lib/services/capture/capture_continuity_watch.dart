@@ -9,17 +9,40 @@ extension _CaptureContinuityWatch on CaptureController {
     if (_recordingDevice == null) {
       _continuityTimer?.cancel();
       _continuityTimer = null;
+      PendantJournal.instance.disconnect(this);
       // Resolves an open episode: no pendant, nothing to capture.
+      _observeContinuity();
+      return;
+    }
+    // A live subscription rules out connected_not_capturing. Its removal re-arms
+    // the watchdog even in the background, including a start that never completes.
+    if (_appSuspended && _bleBytesStream != null && LockedParkV2.enabled) {
+      _continuityTimer?.cancel();
+      _continuityTimer = null;
       _observeContinuity();
       return;
     }
     _continuityTimer ??= lifetime.periodic(CaptureContinuityMonitor.checkInterval, (_) => _observeContinuity());
   }
 
+  void _observePendantSubscription() {
+    CaptureIntervals.active?.listen(
+        _preferences.uid,
+        _recordingDevice?.type == DeviceType.omi &&
+            _bleBytesStream != null &&
+            !isPaused &&
+            !_omiCallActive &&
+            !_preferences.batchModeEnabled &&
+            !_preferences.useCustomStt &&
+            !LocalSttCustody.keepsPhoneAudio &&
+            !OnDeviceTranscriptionController.instance.shouldKeepAudioLocal);
+  }
+
   void _observeContinuity() {
     if (_captureControllerDisposed) return;
     final device = _recordingDevice;
     try {
+      _observePendantSubscription();
       CaptureContinuityMonitor.instance.observe(CaptureContinuityProbe(
         deviceId: device?.id,
         source: (device == null ? null : conversationSourceForDeviceType(device.type)) ?? 'none',

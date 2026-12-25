@@ -5,8 +5,10 @@ import importlib.util
 import json
 import re
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -403,7 +405,11 @@ def test_app_review_alert_metrics_are_scraped_and_use_the_unmuted_paging_receive
                 elif relabel['action'] == 'drop':
                     assert not matches, (profile, metric)
 
-    expected_uids = {'omi-app-review-config-alert', 'omi-app-review-config-sweep-silent'}
+    expected_uids = {
+        'omi-app-review-config-alert',
+        'omi-app-review-config-sweep-silent',
+        'omi-app-review-hidden-live-version',
+    }
     split = json.loads((BACKEND_ROOT / 'charts/monitoring/alerts/app-review-config.json').read_text())
     combined = json.loads((BACKEND_ROOT / 'charts/monitoring/alert-rules.json').read_text())
     for rules in (split, combined):
@@ -610,7 +616,9 @@ def test_play_edit_creation_retries_conflicts_with_bounded_backoff(monkeypatch):
     )
     monkeypatch.setattr(lifecycle, "AuthorizedSession", lambda _credentials: session)
     sleeps = []
-    monkeypatch.setattr(lifecycle.time, "sleep", sleeps.append)
+    monkeypatch.setattr(
+        lifecycle, "time", SimpleNamespace(time=time.time, monotonic=time.monotonic, sleep=sleeps.append)
+    )
 
     assert lifecycle._play_production_state() == ({"412"}, {})
     assert session.posts == 5
@@ -691,7 +699,7 @@ def test_alert_rules_cover_lifecycle_events_and_dead_sweeper():
     page = rules['omi-app-review-config-alert']
     assert not page['isPaused']
     expression = page['data'][0]['model']['expr']
-    expected_reasons = "credentials_unavailable|store_api_error|submission_token_unavailable|submission_token_rejected"
+    expected_reasons = "credentials_unavailable|store_api_error"
     assert f'reason=~"{expected_reasons}"' in expression
     assert f'reason=~"{expected_reasons}"' in page['annotations']['threshold']
     assert "[3h])) >= bool 3" in expression
@@ -703,36 +711,30 @@ def test_alert_rules_cover_lifecycle_events_and_dead_sweeper():
     assert 'omi_app_review_config_last_sweep_timestamp_seconds' in deadman['data'][0]['model']['expr']
 
 
-def test_submission_endpoint_rejects_missing_and_wrong_token(monkeypatch):
-    monkeypatch.setattr(router, "load_submission_token", lambda: 'expected-token')
-    alerts = Mock()
-    monkeypatch.setattr(router, 'report_lifecycle_alert', alerts)
-    monkeypatch.setattr(
-        router,
-        'submit_review_version',
-        Mock(side_effect=AssertionError('must not write')),
-    )
-    body = router.ReviewSubmission(platform='ios', version='2.1.0', submitted_at=datetime.now(timezone.utc))
-
-    for token in (None, 'wrong-token', "nøt-the-token"):
-        with pytest.raises(HTTPException) as error:
-            asyncio.run(router.record_review_submission(body, token))
-        assert error.value.status_code == 401
-    assert alerts.call_count == 3
-    assert all(call.args[1] == 'submission_token_rejected' for call in alerts.call_args_list)
-
-
-def test_submission_endpoint_fails_closed_when_credential_is_missing(monkeypatch):
-    monkeypatch.setattr(
-        router,
-        "load_submission_token",
-        lambda: (_ for _ in ()).throw(lifecycle.StoreCredentialsUnavailable('missing')),
-    )
+@pytest.mark.parametrize('token', [None, 'wrong-token', 'nøt-the-token'])
+@pytest.mark.parametrize('credentials_available', [True, False])
+def test_submission_endpoint_rejects_unauthenticated_requests_without_alerting(
+    monkeypatch, token, credentials_available
+):
+    load_token = Mock(return_value='expected-token')
+    if not credentials_available:
+        load_token.side_effect = lifecycle.StoreCredentialsUnavailable('synthetic unavailable')
+    monkeypatch.setattr(router, 'load_submission_token', load_token)
+    monkeypatch.setattr(router, 'submit_review_version', Mock(side_effect=AssertionError('must not write')))
+    labels = [
+        lifecycle.OMI_APP_REVIEW_CONFIG_ALERT_TOTAL.labels(platform='ios', reason=reason)
+        for reason in ('submission_token_rejected', 'submission_token_unavailable')
+    ]
+    before = [series._value.get() for series in labels]
     body = router.ReviewSubmission(platform='ios', version='2.1.0', submitted_at=datetime.now(timezone.utc))
 
     with pytest.raises(HTTPException) as error:
-        asyncio.run(router.record_review_submission(body, 'token'))
+        router.record_review_submission(body, token)
+
     assert error.value.status_code == 401
+    assert error.value.detail == 'invalid submission token'
+    assert [series._value.get() for series in labels] == before
+    assert load_token.call_count == int(token is not None)
 
 
 @pytest.mark.parametrize(
@@ -992,3 +994,43 @@ def test_corrupt_submission_receipt_does_not_fail_after_store_submission(tmp_pat
     promote.record_review_submission("ios", "2.1.0")
 
     assert "store submission already succeeded" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    'entries,expected',
+    [
+        (['1.0.619'], True),
+        ([' v1.0.619+1345 '], True),
+        (['1.0.619+1346', '1.0.620'], False),
+        ([], False),
+    ],
+)
+def test_ios_visibility_is_fresh_exact_and_read_only(monkeypatch, entries, expected):
+    monkeypatch.setattr(router, 'load_submission_token', lambda: 'test')
+    client = Mock()
+    monkeypatch.setattr(router, 'get_firestore_client', lambda: client)
+    doc = client.collection.return_value.document.return_value
+    doc.get.return_value.to_dict.side_effect = [{'hidden_versions': entries}, {'hidden_versions': ['1.0.619']}]
+    body = router.IOSVisibilityCheck(version='1.0.619', build='1345')
+    with pytest.raises(HTTPException) as exc:
+        router.ios_visibility(body, 'wrong')
+    assert exc.value.status_code == 401
+    client.collection.assert_not_called()
+    assert router.ios_visibility(body, 'test') == {'hidden': expected}
+    assert router.ios_visibility(body, 'test') == {'hidden': True}
+    client.collection.assert_called_with('app_review_config')
+    client.collection.return_value.document.assert_called_with('ios')
+    doc.get.assert_called_with(field_paths=['hidden_versions'], timeout=5)
+    assert [call[0] for call in doc.method_calls] == ['get', 'get']
+
+
+@pytest.mark.parametrize('config', [None, {'hidden_versions': 'private'}, RuntimeError('private')])
+def test_ios_visibility_unknown_never_returns_clear(monkeypatch, config):
+    monkeypatch.setattr(router, 'load_submission_token', lambda: 'test')
+    client = Mock()
+    monkeypatch.setattr(router, 'get_firestore_client', lambda: client)
+    client.collection.return_value.document.return_value.get.return_value.to_dict.side_effect = [config]
+    with pytest.raises(HTTPException) as exc:
+        router.ios_visibility(router.IOSVisibilityCheck(version='1.0.619', build='1345'), 'test')
+    assert exc.value.status_code == 503
+    assert 'private' not in exc.value.detail

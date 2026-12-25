@@ -23,7 +23,7 @@ ITEM = WorkItem(
     conversation_id='conv-1',
     privacy_generation=0,
 )
-BINDING = SimpleNamespace(owner_id='owner-1', data_protection_level='standard')
+BINDING = SimpleNamespace(owner_id='owner-1', data_protection_level='standard', private_cloud_sync_enabled=True)
 RECEIPT = {'speaker_scope': 'sync:seg-1', 'incoming_segment_count': 1}
 
 
@@ -31,8 +31,8 @@ class _Doc:
     def __init__(self, row):
         self.row = row
 
-    def get(self):
-        return SimpleNamespace(to_dict=lambda: self.row)
+    def get(self, **_options):  # the owner's cloud-sync read passes field_paths/transaction
+        return SimpleNamespace(exists=True, to_dict=lambda: self.row)
 
     def collection(self, _name):
         return self

@@ -167,6 +167,7 @@ def test_plan_digest_binds_source_generations_and_refuses_stale_approval(source,
     [
         {'record_upload_failed': True},
         {'record_upload_sessions': {'p': True}},
+        {'retained_without_transcription_at': None},
         {'finished_at': datetime.fromtimestamp(105, timezone.utc)},
     ],
 )
@@ -229,6 +230,30 @@ def test_producer_proof_change_or_new_token_requires_fresh_plan(source, monkeypa
         repair.apply_seals(store, updated, old['plan_sha256'])
     client.rows[PATH]['record_upload_sessions']['new'] = {'pod': 'new', 'process_started_at': 990}
     assert repair.apply_seals(store, old, old['plan_sha256']) == {'state_changed': 1}
+
+
+def test_reader_built_coverage_proof_plans_and_applies(source, monkeypatch):
+    """A reader-built proof's coverage marker must hash into the plan, not break it.
+
+    parse_queried_pod_proof records coverage as a frozenset so producer_tokens_dead can
+    distinguish it from a hand-built proof; plan_digest must serialize that marker instead of
+    raising TypeError on every cluster repair and sweeper plan (review 2026-12-11).
+    """
+    store, client, artifacts = source
+    monkeypatch.setattr(record_producer_proof.time, 'time', lambda: 1000)
+    client.rows[PATH]['record_upload_sessions'] = {
+        'token': {'pod': 'pushd-a', 'process_started_at': 900, 'producer_engine': 'pushd'}
+    }
+    reader = record_producer_proof.parse_queried_pod_proof(
+        json.dumps({'kind': 'List', 'apiVersion': 'v1', 'metadata': {'resourceVersion': '1'}, 'items': []}).encode(),
+        datetime.fromtimestamp(999, timezone.utc).isoformat(),
+        record_producer_proof.DUAL_COVERAGE,
+    )
+    result = repair.plan_seals(store, ['pending'], object(), artifacts, producer_proof=reader)
+    assert result['entries'][0]['disposition'] == 'eligible'
+    # The same plan object must still match its own digest at apply time.
+    assert repair.apply_seals(store, result, result['plan_sha256']) == {'sealed': 1}
+    assert client.rows[PATH]['record_upload_sessions'] == {}
 
 
 @pytest.mark.parametrize('durable_tail', [False, True])
@@ -656,3 +681,14 @@ def test_reseal_keeps_original_sealed_deadline_but_recovers_failed_stage(source,
         after = client.rows[ledger_path]
         assert after['stage'] == 'sealed' and after['revision'] == 3 and not after['terminal']
         assert after['deadline_at'] == after['entered_at'] + 3600
+
+
+def test_paused_repair_seals_once_despite_metric_failure(source, monkeypatch):
+    from database import record_pause_custody as custody
+
+    store, client, _ = source
+    client.rows[PATH][custody.EXPOSED] = True
+    result = plan(source)
+    monkeypatch.setattr(custody.SEALS, 'inc', Mock(side_effect=TimeoutError))
+    assert repair.apply_seals(store, result, result['plan_sha256']) == {'sealed': 1}
+    assert client.rows[PATH][custody.SEALED]

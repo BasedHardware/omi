@@ -219,3 +219,65 @@ async def test_embedding_completes_while_batch_diarization_holds_slot(monkeypatc
             finally:
                 release.set()
                 assert (await diarization).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_stalled_upload_releases_its_slot_before_inference(monkeypatch):
+    import asyncio
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / 'diarizer'))
+    admission = importlib.import_module('admission')
+    api = importlib.import_module('api_v2')
+    queue = admission.AdmissionQueue(capacity=1)
+    calls = []
+
+    def worker(body, *_args):
+        calls.append(bytes(body))
+        return {'turns': []}
+
+    app = FastAPI()
+    app.include_router(api.create_router(worker, queue, body_idle_seconds=0.05))
+
+    async def call(receive):
+        sent = []
+
+        async def send(message):
+            sent.append(message)
+
+        scope = {
+            'type': 'http',
+            'asgi': {'version': '3.0'},
+            'http_version': '1.1',
+            'method': 'POST',
+            'scheme': 'http',
+            'path': '/v2/diarization',
+            'raw_path': b'/v2/diarization',
+            'query_string': b'',
+            'root_path': '',
+            'headers': [(b'content-type', b'audio/pcm')],
+            'server': ('synthetic', 80),
+            'client': ('synthetic', 1),
+        }
+        await app(scope, receive, send)
+        return next(m['status'] for m in sent if m['type'] == 'http.response.start')
+
+    try:
+        first = [{'type': 'http.request', 'body': b'a', 'more_body': True}]
+
+        async def stalled():
+            if first:
+                return first.pop()
+            await asyncio.sleep(60)
+
+        assert await call(stalled) == 408
+        assert queue.depth == 0
+        assert calls == []
+
+        async def complete():
+            return {'type': 'http.request', 'body': b'ab', 'more_body': False}
+
+        assert await call(complete) == 200
+        assert calls == [b'ab']
+        assert queue.depth == 0
+    finally:
+        queue.executor.shutdown()

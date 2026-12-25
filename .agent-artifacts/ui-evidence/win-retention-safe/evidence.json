@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-desktop-windows-rewind-cleanup.png",
+      "platform": "desktop-windows",
+      "description": "Rewind Auto-cleanup after switching from Delete to Preview in an isolated Electron renderer on macOS with synthetic IPC.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

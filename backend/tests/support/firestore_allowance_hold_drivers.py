@@ -39,6 +39,12 @@ def entries():
             ),
         ),
         DriverEntry(
+            'database.batch_pipeline_admission_view.read_held_units',
+            domains={'store': stores, 'after': [None, (1.0, 'previous')]},
+            base={'owner_key': 'synthetic-owner-hash'},
+            neutrals={'limit': (250, 'page bound only'), 'timeout': (3.0, 'RPC deadline')},
+        ),
+        DriverEntry(
             'database.batch_pipeline_store.FirestoreStore.packing_candidates',
             domains={'self': stores},
             base={'owner_key': 'synthetic-owner-hash'},
@@ -96,17 +102,6 @@ def entries():
             },
             trials=2,
             setup=seed_checkpoint,
-        ),
-        DriverEntry(
-            'utils.batch_pipeline.allowance_legacy_release.firestore_held_page',
-            domains={'store': stores, 'after': [None, [1.0, 'previous']]},
-            base={'owner_key': 'synthetic-owner-hash'},
-            neutrals={'limit': (100, 'page bound only')},
-        ),
-        DriverEntry(
-            'utils.batch_pipeline.allowance_legacy_release.firestore_owner_page',
-            domains={'store': stores, 'after': [None, 'previous-owner']},
-            neutrals={'limit': (20, 'page bound only')},
         ),
         CoveredByEntry(
             'database.batch_pipeline_allowance_migration.candidates',

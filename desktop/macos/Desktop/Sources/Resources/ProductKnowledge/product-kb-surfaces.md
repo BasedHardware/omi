@@ -21,4 +21,4 @@ The top bar is Chat, Memories, Tasks, and Apps, plus a Settings gear.
 - Tasks is the list of commitments Omi heard.
 - Apps is connectors, imports, and exports.
 
-Settings sections include General (screen capture and audio recording), Account & Plan, Transcription, Rewind, Floating Bar, Alerts & Privacy, Permissions, Shortcuts, AI & Automation, Refer a Friend, and About.
+Settings sections include General (screen capture and audio recording), Account & Plan, Transcription, Rewind, Floating Bar, Alerts & Privacy, Permissions, Shortcuts, AI & Automation, and About.

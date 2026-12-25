@@ -1,0 +1,4 @@
+{
+  "change": "Recordings stay queued for syncing if the phone refuses background sync.",
+  "platforms": ["android"]
+}

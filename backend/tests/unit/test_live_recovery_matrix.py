@@ -1950,14 +1950,37 @@ async def test_departed_receiver_latches_leaving_before_the_episode_cap(monkeypa
     rebuild.assert_not_awaited()
 
 
+class _SurgeWebSocket:
+    """Minimal websocket state for the surge; AsyncMock child mocks dominate
+    the fixture's CPU cost otherwise and trip the fast-unit guard."""
+
+    def __init__(self):
+        self.client_state = None
+        self.application_state = None
+        self.close_calls = 0
+
+    async def close(self, *args, **kwargs):
+        self.close_calls += 1
+
+
+def _surge_receiver():
+    return dead_receiver(_SurgeWebSocket())
+
+
+# Twice the 8-session Parakeet window, with half the surge deterministically
+# refused. Keeps the concurrent dial burst while staying well under the
+# fast-unit CPU guard's 1.0s ceiling.
+SURGE_SESSIONS = 20
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize('rejection', ['exception', 'frame'])
 async def test_soniox_429_surge_rejected_sessions_walk_once_without_shared_bench(monkeypatch, virtual_clock, rejection):
-    """40 dead Modulate sources surge behind a full Parakeet window: all 40
-    dial Soniox once behind one barrier; a deterministic 20 are refused with
+    """20 dead Modulate sources surge behind a full Parakeet window: all 20
+    dial Soniox once behind one barrier; a deterministic 10 are refused with
     transient 429s (connect exception, or a real post-upgrade error frame)
     and each takes exactly one extra Deepgram dial inside the same episode,
-    while the other 20 serve on Soniox. No shared selection bench or
+    while the other 10 serve on Soniox. No shared selection bench or
     quarantine is raised for a 429, so a NEW session still dials Soniox.
 
     This is a capacity-error recovery proof over fake providers — not a
@@ -2004,10 +2027,10 @@ async def test_soniox_429_surge_rejected_sessions_walk_once_without_shared_bench
         wave[0] += 1
         soniox_dials.setdefault(controller, []).append(index)
         episode_deadlines[controller] = controller.deadline
-        if wave[0] == 40:
+        if wave[0] == SURGE_SESSIONS:
             started.set()
         await barrier.wait()
-        rejected = index < 40 and index % 2 == 0
+        rejected = index < SURGE_SESSIONS and index % 2 == 0
         if rejected and rejection == 'exception':
             raise SonioxRateLimitError('transient')
         raw = SafeSonioxSocket(Transport(), callback, asyncio.get_running_loop())
@@ -2026,7 +2049,7 @@ async def test_soniox_429_surge_rejected_sessions_walk_once_without_shared_bench
     monkeypatch.setattr(st, 'process_audio_soniox', soniox)
     monkeypatch.setattr(st, 'process_audio_dg', deepgram)
 
-    actuals = [dead_receiver() for _ in range(40)]
+    actuals = [_surge_receiver() for _ in range(SURGE_SESSIONS)]
     tasks = []
     try:
         for actual in actuals:
@@ -2037,10 +2060,10 @@ async def test_soniox_429_surge_rejected_sessions_walk_once_without_shared_bench
         tasks = [asyncio.create_task(actual._failover_stt_socket()) for actual in actuals]
         await until(lambda: started.is_set() or all(task.done() for task in tasks))
         barrier.set()
-        assert await asyncio.gather(*tasks) == [True] * 40
-        assert len(soniox_dials) == 40
+        assert await asyncio.gather(*tasks) == [True] * SURGE_SESSIONS
+        assert len(soniox_dials) == SURGE_SESSIONS
         assert all(len(dials) == 1 for dials in soniox_dials.values())
-        assert sum(len(dials) for dials in dg_dials.values()) == 20
+        assert sum(len(dials) for dials in dg_dials.values()) == SURGE_SESSIONS // 2
         assert all(len(dials) == 1 for dials in dg_dials.values())
         window_connect.assert_not_called()
         assert not [call for call in quarantined if call and call[0] == 'soniox']
@@ -2048,7 +2071,7 @@ async def test_soniox_429_surge_rejected_sessions_walk_once_without_shared_bench
             websocket = actual.host.request.websocket
             assert websocket.client_state is WebSocketState.CONNECTED
             assert websocket.application_state is WebSocketState.CONNECTED
-            websocket.close.assert_not_awaited()
+            assert websocket.close_calls == 0
             controller = actual.recovery
             assert not actual.host.state.stt_terminal_failure
             assert controller.episode_count == 1
@@ -2064,7 +2087,7 @@ async def test_soniox_429_surge_rejected_sessions_walk_once_without_shared_bench
                 assert controller.dial_attempts == 2, sorted(controller.attempted_targets)
         assert st._soniox_circuit.state == 'closed'
         assert st._soniox_circuit._failures == 0
-        fresh = dead_receiver()
+        fresh = _surge_receiver()
         fresh.host.request.websocket.client_state = WebSocketState.CONNECTED
         fresh.host.request.websocket.application_state = WebSocketState.CONNECTED
         fresh.recovery.mark_attempted('modulate-velma-2')
@@ -2072,7 +2095,7 @@ async def test_soniox_429_surge_rejected_sessions_walk_once_without_shared_bench
         assert await fresh._failover_stt_socket()
         assert fresh.host.stt_service == st.STTService.soniox
         assert len(soniox_dials.get(fresh.recovery, ())) == 1
-        assert wave[0] == 41
+        assert wave[0] == SURGE_SESSIONS + 1
     finally:
         barrier.set()
         for task in tasks:

@@ -11,11 +11,13 @@ vs custom-STT credit gates sit here so one path cannot bill the wrong budget
 from utils import funded_processing
 from utils.generated_compute import idle_dispatch_scope
 from utils.sync import processing_hold
-from utils.conversations.summary_delivery import PROCESS_CONTEXT
+from utils.conversations.summary_delivery import ACCEPT_CONTEXT, PROCESS_CONTEXT, late_rebuild, late_reminder_passed
+from utils.llm import structure_flex
 from utils.processing_backlog import defer_estimate
 import os
 import time
 import json
+from contextlib import AbstractContextManager, nullcontext, suppress
 import re
 import sys
 import uuid
@@ -61,6 +63,7 @@ import database.notifications as notification_db
 import database.users as users_db
 import database.goals as goals_db
 import database.action_items as action_items_db
+from database import finalization_tasks
 import database.folders as folders_db
 import database.calendar_meetings as calendar_db
 import database.screen_activity as screen_activity_db
@@ -70,6 +73,7 @@ from database.vector_db import (
 )
 from database.apps import record_app_usage, get_omi_personas_by_uid_db
 from database.vector_db import upsert_vector2, update_vector_metadata
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.app import App, UsageHistoryType
 from models.memories import MemoryCaptureContext, MemoryDB, Memory, MemoryCategory, SubjectAttribution
 from models.action_item import EvidenceKind, EvidenceRef, EvidenceScope
@@ -79,19 +83,12 @@ from models.product_memory import MemoryTier
 from models.calendar_context import CalendarMeetingContext
 from models.client_processing import ClientProcessing
 from models.finalization_owner import FinalizationOwnedElsewhere
-from models.conversation import (
-    AppResult,
-    Conversation,
-    CreateConversation,
-    ExternalIntegrationCreateConversation,
-)
-from models.conversation_enums import (
-    ConversationSource,
-    ConversationStatus,
-    ExternalIntegrationConversationSource,
-)
+from models.conversation import AppResult, Conversation, CreateConversation, ExternalIntegrationCreateConversation
+from models.conversation_enums import ConversationSource, ConversationStatus, ExternalIntegrationConversationSource
+from config.llm_spend import pinecone_enabled
 from config.parked_conversations import parked_terminal_status_enabled
 from config.refactor_modes import serving_for
+from config.background_llm_switches import auto_folder_enabled, goals_background_llm_enabled
 from utils.conversations.empty_structure_minimum import (
     apply_empty_structure_minimum,
     recovery_minimum_would_drop_metadata,
@@ -101,7 +98,7 @@ from utils.conversations.relevance_salience import finish_home_salience
 from utils.conversations.relevance_content import exclude_from_derived, noise_hidden_from_home
 from utils.conversations.relevance_media_metrics import observe_owner_memory_admission
 from utils.conversations import admission as life_graph_admission, l1_admission, quality_levers
-from utils.llm.finalization_notes_operation import notes_input_revision
+from utils.llm.finalization_notes_operation import notes_input_revision, notes_operation_active
 from utils.llm.notes_short_clip import quiet_minimum, has_explicit_reminder
 from utils.llm.notes_short_clip_policy import english_word_floor, selected_summary_app
 from utils.conversations.minimum_derived import is_server_minimum, no_side_calls, skip_goal_call
@@ -170,6 +167,7 @@ from utils.conversations.projection_payload import (
     omit_null_processing_state,
     strip_client_processing,
 )
+from utils.conversations import demand_processing
 from utils.conversations import lifecycle as lifecycle_service
 from utils.conversations.subjects import infer_subject_from_segments
 from utils.conversations.owner_attribution import (
@@ -183,6 +181,7 @@ from utils.conversations.owner_attribution import (
     quote_source_attribution,
     explicitly_self_referential,
 )
+from utils.conversations.owner_subject_metrics import observe_owner_subject
 from utils.conversations.processing_speakers import resolve_speakers_for_processing
 from utils.observability.owner_identity_retry import identity_pass
 from utils.memory import memory_service as _memory_service_module
@@ -225,15 +224,12 @@ from utils.managed_compute import (
 )
 from models.other import Person
 from models.structured import Section, Structured  # type: ignore[reportAttributeAccessIssue]  # SDK/fallback export is runtime-complete.
-from utils.notifications import send_important_conversation_message
-from models.notification_message import NotificationMessage
 from utils.default_summary_template import DEFAULT_SUMMARY_APP_ID, default_summary_app
 from utils.apps import get_available_app_model_by_id, get_available_apps, update_persona_prompt
 from utils import ai_profile_refresh
 from utils.executor_marks import no_provider_call
 from utils.executors import llm_executor, postprocess_executor, submit_with_context
 from utils.llm.conversation_processing import (
-    conversation_notes_steps,
     get_app_result,
     should_discard_conversation,
     get_conversation_notes,
@@ -243,6 +239,7 @@ from utils.conversations.notes_task_context import fetch_dedup_candidates_for_qu
 from utils.llm.conversation_prompt_context import ConversationPromptPrefix, build_conversation_prompt_prefix
 from utils.llm.known_spellings import conversation_known_spellings, spelling_context, spelling_context_run
 from utils.conversations.processing_steps import Steps, blocking_step, inline_steps, run_inline
+from utils.llm.margin_attribution import SummaryCapReached
 from utils.llm.gateway_error_contract import conversation_processing_http_exception
 from utils.llm.conversation_folder import assign_conversation_to_folder
 from utils.analytics import record_usage
@@ -268,21 +265,19 @@ from utils.llm.chat import (
 )
 from utils.llm.external_integrations import get_message_structure
 from utils.llm.clients import generate_embedding
-from utils.notifications import send_notification
-from utils.other.from_segments_timing import mark_from_segments_persisted
 from utils.other.request_deadline import (
     RequestDeadlineExceeded,
-    call_from_segments_enrichment,
     future_result_within_request_deadline,
     require_request_budget,
 )
 from utils.webhooks import conversation_created_webhook
 from utils.notifications import send_action_item_data_message, sync_action_item_reminder
 from utils.task_sync import auto_sync_action_items_batch
+from utils.conversations.task_export_age import conversation_ended_at, skip_old_creation, skip_old_export
 from utils.task_intelligence import conversation_capture
-from utils.conversations.action_item_refresh import preserve as preserve_refresh_tasks
+from utils.conversations.action_item_refresh import count_left_alone, preserve as preserve_refresh_tasks
 from utils.conversations.action_item_extraction import action_items_for_write, filter_extracted_items
-from utils.conversations.action_item_identity import plan_replacement
+from utils.conversations.action_item_identity import ReplacementPlan, plan_replacement
 from utils.conversations.calendar_linking import get_overlapping_calendar_event
 from utils.conversations.meeting_treatment import (
     MIN_MEETING_DURATION_SECONDS,
@@ -420,7 +415,6 @@ def _get_structured_steps(
     meeting_context_override: Optional[CalendarMeetingContext | str] = None,
     finalization_fence: tuple[str, int, int] | None = None,
     revision_checkpoint: Optional[Callable[[str], None]] = None,
-    async_notes: bool = False,
 ) -> Steps[Tuple[Structured, bool]]:
     try:
         require_request_budget()
@@ -445,24 +439,20 @@ def _get_structured_steps(
                 user_kept=user_kept,
                 client_supports_discarded=getattr(conversation, 'client_platform', None) in ('ios', 'android'),
             )
-            hidden = hidden and not call_from_segments_enrichment(occasion_reason)
+            hidden = hidden and not occasion_reason()
             if relevance_observer is not None:
                 relevance_observer(RelevanceDecision('discard' if hidden else 'keep', 'rule', 'content_kind', trigger))
             return media_minimum, hidden
         require_request_budget()
         task_intelligence_capture = not live_recap and _proposes_task_candidates(conversation)
-        tz = call_from_segments_enrichment(notification_db.get_user_time_zone, uid)
+        tz = notification_db.get_user_time_zone(uid)
         tz_str: str = tz or ''
         require_request_budget()
-        user_language = call_from_segments_enrichment(
-            resolve_output_language, uid, language_code, getattr(conversation, 'transcript_segments', None)
-        )
+        user_language = resolve_output_language(uid, language_code, getattr(conversation, 'transcript_segments', None))
         yield
         require_request_budget()
         if not live_recap:
-            summary_app_selected = call_from_segments_enrichment(
-                selected_summary_app, uid, summary_app_selected, redis_db.get_user_preferred_app
-            )
+            summary_app_selected = selected_summary_app(uid, summary_app_selected, redis_db.get_user_preferred_app)
         minimum = (
             None
             if full_v3_notes
@@ -475,9 +465,7 @@ def _get_structured_steps(
             )
         )
         if minimum is not None:
-            decision = call_from_segments_enrichment(
-                short_clip_relevance, uid, conversation, trigger, calendar_overlap_retains_conversation
-            )
+            decision = short_clip_relevance(uid, conversation, trigger, calendar_overlap_retains_conversation)
             if relevance_observer is not None:
                 relevance_observer(decision)
             if not decision.discard and is_recovery_trigger(trigger) and recovery_minimum_fallback_observer is not None:
@@ -488,7 +476,7 @@ def _get_structured_steps(
             if not full_v3_notes and (conversation.kind in {'media', 'background'} or words < MIN_TASK_WORDS):
                 return conversation.structured, True
             if words < MIN_HOME_WORDS and not full_v3_notes:
-                return v3_service.models.short_tasks(uid, conversation), False
+                return v3_service.models.short_tasks(uid, conversation, tz=tz), False
             covers = getattr(conversation, 'summary_covers_through', None)
             if (
                 not v3_service.models.foreground()
@@ -606,9 +594,7 @@ def _get_structured_steps(
             for segment_id in (getattr(segment, 'id', None) for segment in (main_conv.transcript_segments or []))
             if isinstance(segment_id, str) and segment_id
         ]
-        transcript_text, action_items_transcript, speaker_map = call_from_segments_enrichment(
-            conversation_transcripts_for_llm, uid, main_conv, people
-        )
+        transcript_text, action_items_transcript, speaker_map = conversation_transcripts_for_llm(uid, main_conv, people)
         has_wake_word_marker = has_structural_wake_word_marker(action_items_transcript)
 
         # Use transcript span: session wall windows inflate short clips (#4056).
@@ -762,9 +748,8 @@ def _get_structured_steps(
             ) + corrections_block
         yield
         require_request_budget()
-        known_spellings = call_from_segments_enrichment(conversation_known_spellings, uid)
-        prefix = call_from_segments_enrichment(
-            build_conversation_prompt_prefix,
+        known_spellings = conversation_known_spellings(uid)
+        prefix = build_conversation_prompt_prefix(
             known_spellings=known_spellings,
             uid=uid,
             conversation_id=prompt_conversation_id,
@@ -799,11 +784,7 @@ def _get_structured_steps(
                 tz=tz_str,
                 task_intelligence_capture=task_intelligence_capture,
                 existing_action_items=(
-                    []
-                    if live_recap
-                    else call_from_segments_enrichment(
-                        _fetch_dedup_candidates_for_query, uid, transcript_text, conversation
-                    )
+                    [] if live_recap else _fetch_dedup_candidates_for_query(uid, transcript_text, conversation)
                 ),
                 trusted_wake_word_markers=has_wake_word_marker,
                 meeting_context=meeting_context_block,
@@ -816,15 +797,20 @@ def _get_structured_steps(
                 **quality_levers.notes_inputs(main_conv),
             )
             require_request_budget()
-            with notes_input_revision(getattr(main_conv, 'sync_content_revision', None)):
-                if async_notes:
-                    structured = yield from llm_input_dedupe.notes_steps(
-                        uid, main_conv, prefix, conversation_notes_steps, llm_hashes, **notes_inputs
-                    )
-                else:
-                    structured = llm_input_dedupe.notes(
-                        uid, main_conv, prefix, get_conversation_notes, llm_hashes, **notes_inputs
-                    )
+            with (
+                notes_input_revision(getattr(main_conv, 'sync_content_revision', None)),
+                structure_flex.notes_scope(
+                    uid,
+                    getattr(main_conv, 'finished_at', None),
+                    trigger,
+                    outbox=ACCEPT_CONTEXT.get() is not None,
+                    waited=live_recap or user_kept or full_v3_notes,
+                    single_dispatch=notes_operation_active(),
+                ),
+            ):
+                structured = llm_input_dedupe.notes(
+                    uid, main_conv, prefix, get_conversation_notes, llm_hashes, **notes_inputs
+                )
         validate_structured_source_segment_ids(structured, transcript_segment_ids)
         return structured, False
     except (
@@ -834,6 +820,7 @@ def _get_structured_steps(
         V3Conflict,
         v3_service.models.BackfillNotesDeletionBlocked,
         v3_service.models.BackfillNotesAdmissionTimeout,
+        SummaryCapReached,
     ):
         raise
     except Exception as e:
@@ -888,7 +875,9 @@ def _get_conversation_obj(
     if v3_policy.flag(conversation, 'title_locked'):
         structured.title = conversation.structured.title
         structured.emoji = conversation.structured.emoji
-    structured.title = quality_levers.synthesized_title(conversation, structured.title, proposed_title)
+    structured.title = quality_levers.synthesized_title(
+        conversation, structured.title, proposed_title, overview=structured.overview
+    )
     if relevance_discarded is False and not structured.title.strip():
         # Give kept partial outputs a deterministic title; explicit discards keep theirs empty.
         structured.title = deterministic_minimum_title(
@@ -977,15 +966,7 @@ def trigger_conversation_apps(
     """
     if is_server_minimum(conversation) and not (app_id or first_party_only):
         return True
-    if serving_for('NOTES_PACKET_V2_MODE', uid):
-        language_code = resolve_output_language(
-            uid,
-            normalize_language(conversation.language) or language_code,
-            getattr(conversation, 'transcript_segments', None),
-        )
-    else:
-        # The legacy branch never resolved: a 'multi' capture tag reached app prompts verbatim.
-        language_code = normalize_language(conversation.language) or normalize_language(language_code) or 'en'
+    language_code = normalize_language(conversation.language) or normalize_language(language_code) or 'en'
     if first_party_only and app_id:
         raise ValueError('first_party_only excludes an explicit app selection')
     if usage_attribution is None:
@@ -1194,7 +1175,7 @@ def update_goal_progress(
     effect_source: ConversationEffectSource | None = None,
 ) -> bool:
     """Extract and update goal progress from conversation text."""
-    if skip_goal_call(conversation):
+    if is_pre_pairing_quarantined(conversation) or skip_goal_call(conversation) or not goals_background_llm_enabled():
         return True
     try:
         # Eager uses a Redis lock; first-open uses durable per-goal events.
@@ -1294,10 +1275,15 @@ def extract_memories(
     conversation: Conversation,
     *,
     effect_source: ConversationEffectSource | None = None,
+    raise_when_extractor_unavailable: bool = False,
 ) -> None:
     """Extract one conversation's memories through the selected memory system.
 
     Finalization workers and legacy async callers share this admission boundary.
+    Inline finalization keeps going when the extractor fails. A caller that
+    holds a durable retry obligation (the v3 memory stage) passes
+    ``raise_when_extractor_unavailable`` so that failure stays retryable
+    instead of reading as "extracted, nothing to remember".
     """
     if no_side_calls(conversation) or exclude_from_derived(uid, conversation, consumer='memories'):
         return
@@ -1361,6 +1347,9 @@ def extract_memories(
         )
     finally:
         parity_capture.persist()
+    if raise_when_extractor_unavailable and result is not None and result.extractor_error is not None:
+        # Chain the provider fault so the stage route classifies it as retryable.
+        raise MemoryExtractionError("canonical_memory_extraction") from result.extractor_error
     if result is not None and result.count > 0:
         emit_conversation_memories_extracted(
             uid, conversation.id, result, source_platform=getattr(conversation, 'client_platform', None) or 'unknown'
@@ -1601,6 +1590,8 @@ def _l1_candidate_subject(
         owner_about = about_norm in {'user', 'the user', 'primary user'} or bool(
             user_alias and about_norm == user_alias
         )
+        if owner_about or subject[1] == SubjectAttribution.user:
+            observe_owner_subject(subject[1], evidence_quotes, segments)
         if owner_about and not explicitly_self_referential(evidence_quotes, segments):
             # A speaker can report somebody else's fact. An ungrounded model
             # subject must not be silently replaced with the quote's author.
@@ -1688,6 +1679,10 @@ def _canonical_quote_ref(
     }
 
 
+# A memory extracted from a conversation older than this is a backfill, not something learned now.
+MEMORY_BACKFILL_AGE = timedelta(days=3)
+
+
 def _canonical_conversation_write_payload(
     memory: MemoryDB,
     *,
@@ -1700,6 +1695,10 @@ def _canonical_conversation_write_payload(
     payload = memory.model_dump(mode="json")
     payload["sensitivity_labels"] = sensitivity_labels
     payload["subject_kind"] = subject_kind
+    captured_at = memory.evidence[0].captured_at if memory.evidence else None
+    if captured_at is not None and memory.created_at - captured_at > MEMORY_BACKFILL_AGE:
+        # Storage time still orders lists and starts the short-term clock; validity starts when it was said.
+        payload["valid_from"] = captured_at.isoformat()
     raw_evidence = payload.get("evidence")
     if not isinstance(raw_evidence, list) or len(raw_evidence) != 1 or not isinstance(raw_evidence[0], dict):
         raise RuntimeError("canonical conversation capture requires exactly one source evidence item")
@@ -1744,7 +1743,7 @@ def _canonical_extraction_unavailable(
         outcome='degraded',
     )
     record_finalization_failure(FinalizationFailureReason.provider)
-    return ConversationMemoryExtractionResult(count=0, source=source, path=PATH_CANONICAL)
+    return ConversationMemoryExtractionResult(count=0, source=source, path=PATH_CANONICAL, extractor_error=exc)
 
 
 def _rejected_memory_examples_for_l1(uid: str, *, db_client: Any) -> Tuple[str, ...]:
@@ -1794,6 +1793,7 @@ def _extract_memories_canonical(
     source_captured_at = getattr(conversation, "started_at", None) or getattr(conversation, "created_at", None)
     capture_candidates: List[Tuple[Memory, List[str], str, List[str], bool]] = []
     capture_decisions_by_memory_object: Dict[int, Tuple[str, bool]] = {}
+    gate_user_name: Optional[str] = None
 
     # Relative dates in delayed external content must resolve against capture
     # time, not the worker's current wall clock.  Keep this date grounding on
@@ -1821,6 +1821,7 @@ def _extract_memories_canonical(
                 external_kwargs = {'user_name': prompt_name, 'memories_str': prompt_memories}
                 content_date = content_date or current_date_for_uid(uid)
             known_spellings = conversation_known_spellings(uid)
+            gate_user_name = get_user_name(uid)
             if dedupe_enabled():
                 l1_digest, matched = llm_input_dedupe.l1_input(
                     uid,
@@ -1856,6 +1857,7 @@ def _extract_memories_canonical(
     else:
         raw_user_name = get_user_name(uid)
         user_name = raw_user_name.strip() if isinstance(raw_user_name, str) and raw_user_name.strip() else "the user"
+        gate_user_name = user_name
         prompt_prefix: Optional[ConversationPromptPrefix] = None
         if conversation.started_at or conversation.created_at:
             person_ids = conversation.get_person_ids()
@@ -2061,7 +2063,17 @@ def _extract_memories_canonical(
         if (
             not norm
             or proposition_key in seen_norm
-            or memory_gate.drop(memory, candidate_attribution, candidate_subject_entity_id)
+            or memory_gate.drop(
+                memory,
+                candidate_attribution,
+                candidate_subject_entity_id,
+                user_name=gate_user_name,
+                evidence_segments=(
+                    _l1_quote_matched_segments(evidence_quotes, conversation.transcript_segments)
+                    if has_candidate_subject
+                    else None
+                ),
+            )
         ):
             continue
         seen_norm.add(proposition_key)
@@ -2263,26 +2275,35 @@ def _transcript_artifact_ref(conversation: Conversation) -> Dict[str, Any]:
     }
 
 
-def send_new_memories_notification(user_id: str, memories: List[MemoryDB]) -> None:
-    memories_str = ", ".join([memory.content for memory in memories])
-    message = f"New memories {memories_str}"
-    ai_message = NotificationMessage(
-        text=message,
-        from_integration='false',
-        type='text',
-        notification_type='new_fact',
-        navigate_to="/facts",
-    )
-
-    send_notification(user_id, "omi" + ' says', message, NotificationMessage.get_message_as_dict(ai_message))
-
-
-def _write_action_items(uid: str, conversation: Conversation, trigger: Optional[ProcessingTrigger] = None):
-    """Preserve automatic-refresh tasks; use legacy replacement for all other processing."""
+def _write_action_items(
+    uid: str,
+    conversation: Conversation,
+    trigger: Optional[ProcessingTrigger] = None,
+    *,
+    finalization_job_id: str | None = None,
+    automatic_retry: bool = False,
+):
+    """First capture, automatic refresh and replacement share the same extraction guards."""
     now = datetime.now(timezone.utc)
     action_items_data = action_items_for_write(
         uid, conversation, now, conversation_capture.canonical_conversation_fields
     )
+    if v3_policy.flag(conversation, 'v3_quiet_repair'):
+        return  # A quiet repair makes no tasks, and leaves the ones a conversation has as they are.
+    # Before any write or delete: an old conversation's existing tasks stay exactly as they were.
+    if skip_old_creation(conversation, trigger, action_items_data, automatic_retry=automatic_retry):
+        if finalization_job_id is None:
+            return
+        action_items_data = []
+
+    if finalization_job_id is not None:
+        # A retry must never enter the delete-and-replace path. The transaction
+        # consumes the marker even when policy filtered every item.
+        ids = finalization_tasks.commit_capture(uid, conversation.id, finalization_job_id, action_items_data)
+        if ids:
+            identity = plan_replacement(conversation.id, action_items_data, [], trigger)
+            _deliver_written_action_items(uid, conversation, identity, ids)
+        return
 
     if preserve_refresh_tasks(uid, conversation, action_items_data, trigger, upsert_action_item_vectors_batch):
         return
@@ -2314,6 +2335,12 @@ def _write_action_items(uid: str, conversation: Conversation, trigger: Optional[
         logger.error(f"Error cancelling replaced task reminders for {conversation.id}: {e}")
 
     action_item_ids = action_items_db.create_action_items_batch(uid, identity.items, **identity.create_kwargs())
+    _deliver_written_action_items(uid, conversation, identity, action_item_ids)
+
+
+def _deliver_written_action_items(
+    uid: str, conversation: Conversation, identity: ReplacementPlan, action_item_ids: list[str]
+) -> None:
     logger.info(f"Saved {len(action_item_ids)} action items for conversation {conversation.id}")
 
     emit_product_event(
@@ -2345,7 +2372,7 @@ def _write_action_items(uid: str, conversation: Conversation, trigger: Optional[
     for action_item in saved_items:
         if identity.reconcile_kept_reminder(uid, action_item['id'], action_item, sync_action_item_reminder):
             continue
-        if action_item.get('due_at'):
+        if action_item.get('due_at') and not late_reminder_passed(conversation.id, action_item['due_at']):
             send_action_item_data_message(
                 user_id=uid,
                 action_item_id=action_item['id'],
@@ -2360,7 +2387,9 @@ def _write_action_items(uid: str, conversation: Conversation, trigger: Optional[
 
     @no_provider_call  # a task-integration export: never holds the summary permit's drain (SCA-3508)
     def _run_auto_sync():
-        asyncio.run(auto_sync_action_items_batch(uid, identity.deliverable(created_items)))
+        items = identity.deliverable(created_items)  # an old conversation keeps its tasks in Omi only
+        if not skip_old_export('process_conversation', conversation.id, conversation_ended_at(conversation), items):
+            asyncio.run(auto_sync_action_items_batch(uid, items))
 
     if not identity.deliver_after_persist:
         submit_with_context(postprocess_executor, _run_auto_sync)
@@ -2385,6 +2414,8 @@ def apply_settled_enrichment(
     effect_source: ConversationEffectSource | None = None,
 ) -> None:
     """Apply canonical enrichment and refresh the vector for demand enrichment by default."""
+    if v3_policy.flag(conversation, 'v3_quiet_repair'):
+        return
     if effect_source is None:
         extract_memories(uid, conversation)
     else:
@@ -2400,32 +2431,57 @@ def apply_eager_sync_enrichment(
     uid: str, conversation: Conversation, *, effect_source: ConversationEffectSource
 ) -> None:
     """Generate the ordinary sync effects for a revision reserved by workerd."""
+    if v3_policy.flag(conversation, 'v3_quiet_repair'):
+        return
     people = _conversation_people(uid, conversation)
-    trigger_conversation_apps(uid, conversation, is_reprocess=True, people=people)
+    trigger_conversation_apps(
+        uid, conversation, is_reprocess=True, people=people, language_code=conversation.language or 'en'
+    )
     apply_settled_enrichment(uid, conversation, include_vector=False, people=people, effect_source=effect_source)
-    update_goal_progress(uid, conversation)
+    update_goal_progress(uid, conversation, effect_source=effect_source)
     ai_profile_refresh.refresh_for_finalization(uid, effect_source=effect_source)
 
 
+def replay_finalization_tasks(uid: str, conversation: Conversation, trigger: ProcessingTrigger, job_id: str) -> None:
+    """Restore the desktop speaker context lost with the first delivery's closure."""
+    people = _conversation_people(uid, conversation) if _proposes_task_candidates(conversation) else ()
+    _save_action_items(uid, conversation, people, trigger, finalization_job_id=job_id)
+
+
 def _save_action_items(
-    uid: str, conversation: Conversation, people: Sequence[Person] = (), trigger: Optional[ProcessingTrigger] = None
+    uid: str,
+    conversation: Conversation,
+    people: Sequence[Person] = (),
+    trigger: Optional[ProcessingTrigger] = None,
+    *,
+    finalization_job_id: str | None = None,
+    automatic_retry: bool = False,
 ):
-    """Persist a conversation's extracted action items.
+    """Persist admitted tasks directly except on desktop, which only proposes Candidates."""
+    # A reprocess can win the race with finalization replay. Both must use
+    # the same conditional transaction, even if this snapshot is now stale.
+    if finalization_job_id is None:
+        finalization_job_id = getattr(conversation, '_pending_task_capture', None)
+    if conversation.structured and not exclude_from_derived(uid, conversation, consumer='action_items'):
+        if finalization_job_id is None and late_rebuild(conversation.id).get('keep_tasks'):
+            # Late words rebuilt notes that already had tasks. The new wording would copy them or bring back
+            # deleted ones, so all stay as they are. A task first spoken in the late words is missed.
+            now = datetime.now(timezone.utc)
+            items = action_items_for_write(uid, conversation, now, conversation_capture.canonical_conversation_fields)
+            count_left_alone(uid, conversation, items)
+            return
+        if not _proposes_task_candidates(conversation):
+            _write_action_items(
+                uid, conversation, trigger, finalization_job_id=finalization_job_id, automatic_retry=automatic_retry
+            )
+            return
+        # Proposals have per-item idempotency keys, so partial attempts can repeat.
+        _propose_action_items(uid, conversation, people, retryable=finalization_job_id is not None)
+    if finalization_job_id is not None:
+        finalization_tasks.commit_capture(uid, conversation.id, finalization_job_id, [])
 
-    Desktop conversations propose Candidates for its Suggested surface. Everywhere
-    else the conservative extraction prompt is the filter — it admits explicit
-    commands and the few real commitments, or nothing — and what it admits is
-    written as a task.
-    """
-    if exclude_from_derived(uid, conversation, consumer='action_items'):
-        return
-    if not conversation.structured:
-        return
 
-    if not _proposes_task_candidates(conversation):
-        _write_action_items(uid, conversation, trigger)
-        return
-
+def _propose_action_items(uid: str, conversation: Conversation, people: Sequence[Person], *, retryable: bool) -> None:
     conversation.structured.action_items = filter_extracted_items(uid, conversation.structured.action_items)
 
     try:
@@ -2446,6 +2502,8 @@ def _save_action_items(
     try:
         conversation_capture.process_conversation_before_legacy(uid, conversation, wake_word_gate)
     except Exception:
+        if retryable:
+            raise  # The finalizer owns the retry and emits a bounded failure diagnostic.
         # INV-TASK-2: a capture failure must not fall through to a writer. Defer
         # and retry; silence is the correct failure. #12014's evidence clamp
         # already stops the ValidationError that used to abort this path.
@@ -2472,6 +2530,12 @@ def _save_action_items(
 
 
 def save_structured_vector(uid: str, conversation: Conversation, update_only: bool = False) -> bool:
+    if is_pre_pairing_quarantined(conversation):
+        return False
+    # Pinecone Exit: no summary embedding and no ns1 metadata (chat_extraction) LLM call.
+    if not pinecone_enabled():
+        OMI_CONVERSATION_SUMMARY_VECTOR_UPSERTS_TOTAL.labels(outcome='skipped_pinecone_disabled').inc()
+        return True
     if v3_policy.flag(conversation, 'recording'):
         OMI_CONVERSATION_SUMMARY_VECTOR_UPSERTS_TOTAL.labels(outcome='skipped_recording').inc()
         return True
@@ -2581,7 +2645,7 @@ def _is_ingress_create(
 
 # Bound for reject-log provenance only. Schema caps are larger; logs must stay
 # a single line even when the payload never passed validation.
-def _store_budget_waiting(uid, conversation, *, client_projection=None):
+def _store_budget_waiting(uid, conversation, *, client_projection=None, before_persist=None):
     initial = _is_ingress_create(conversation)
     estimate = defer_estimate(conversation)
     # Model-free title only; preserve every transcript and external text field.
@@ -2600,6 +2664,8 @@ def _store_budget_waiting(uid, conversation, *, client_projection=None):
     result.external_data = {**(result.external_data or {}), 'processing_backlog_estimate': estimate}
     payload = omit_null_processing_state(strip_client_processing(result.model_dump()))
     payload[TERMINAL_NO_DERIVED_EFFECTS_FIELD] = True
+    if before_persist is not None:
+        before_persist(result)
     if initial:
         if client_summaries_at_cap_enabled() and client_projection is not None:
             payload.update(client_processing_mutation(client_projection))
@@ -2775,10 +2841,10 @@ def _enrich_meeting_context(uid: str, conversation: Any) -> Optional[CalendarMee
         mapped = _meeting_context_from_redis_mapping(uid, conversation)
         if mapped is not None:
             return mapped
-        return _meeting_context_from_time_overlap(uid, started_at, finished_at)
+        return _meeting_context_from_time_overlap(uid, started_at, finished_at, conversation)
 
     def _calendar() -> Optional[CalendarMeetingContext]:
-        linked = asyncio.run(get_overlapping_calendar_event(uid, started_at, finished_at))
+        linked = asyncio.run(get_overlapping_calendar_event(uid, started_at, finished_at, conversation=conversation))
         return context_from_calendar_link(linked) if linked else None
 
     def _screen() -> Optional[CalendarMeetingContext]:
@@ -2838,7 +2904,7 @@ def _enrich_meeting_context(uid: str, conversation: Any) -> Optional[CalendarMee
         )
         return own_context, member_context, context
 
-    own_context, member_context, context = call_from_segments_enrichment(resolve_context)
+    own_context, member_context, context = resolve_context()
     if own_context:
         _store_meeting_context(conversation, own_context)
     if isinstance(conversation, Conversation):
@@ -2871,7 +2937,10 @@ def _preserve_capture_steps(function):
             persisted = False
             if raw:
                 captured, persisted = _store_budget_waiting(
-                    uid, captured, client_projection=kwargs.get('client_projection')
+                    uid,
+                    captured,
+                    client_projection=kwargs.get('client_projection'),
+                    before_persist=kwargs.get('before_persist'),
                 )
             if kwargs.get('persistence_observer') is not None:
                 kwargs['persistence_observer'](persisted)
@@ -2899,6 +2968,7 @@ def _process_conversation_steps(
     derived_effects_observer: Callable[[Callable[[], None]], None] | None = None,
     derived_effects_disposition_observer: Callable[[DerivedEffectsDisposition], None] | None = None,
     *,
+    before_persist: Callable[[Conversation], None] | None = None,
     client_projection: ClientProcessing | None = None,
     trigger: ProcessingTrigger = ProcessingTrigger.CAPTURE_END,
     user_kept: bool = False,
@@ -2910,21 +2980,29 @@ def _process_conversation_steps(
     prior_relevance_decision: Mapping[str, Any] | None = None,
     created_webhook_observer: Callable[[Callable[[], None]], None] | None = None,
     first_party_only: bool = False,
+    automatic_retry: bool = False,
     derived_effects_transcript_sha256: str | None = None,
     finalization_fence: tuple[str, int, int] | None = None,
     recovery_final_attempt: bool = True,
-    async_notes: bool = False,
     memory_deferred_observer: Callable[[], None] | None = None,
     idle_first_open_at: datetime | None = None,
+    memory_flex: Callable[[], AbstractContextManager[Any]] | None = None,
 ) -> Steps[Conversation]:
     """Process using trigger policy and stored user-kept authority.
 
+    ``automatic_retry`` marks a USER_REPROCESS nobody asked for: only the task age rule reads it.
     ``first_party_only`` requests Omi notes; the derived-effects digest identifies
     the transcript last used for memories, tasks and goal progress.
     """
     if isinstance(conversation, Conversation) and not conversation.python_finalization_owned:
         raise FinalizationOwnedElsewhere()
     require_request_budget()
+    if is_pre_pairing_quarantined(conversation):
+        if persistence_observer is not None:
+            persistence_observer(False)
+        if derived_effects_disposition_observer is not None:
+            derived_effects_disposition_observer(DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS)
+        return cast(Conversation, conversation)
     generated_conversation_id = str(uuid.uuid4()) if _is_ingress_create(conversation) else None
     bind_generation(uid, generated_conversation_id)
     silent_backfill = trigger is ProcessingTrigger.SILENT_BACKFILL
@@ -2932,7 +3010,9 @@ def _process_conversation_steps(
     # context and floors) but is historical: like silent backfill it takes no derived effects.
     historical_tier = historical_minimum.historical_tier.is_historical(conversation)
     v3_backfilled = v3_policy.flag(conversation, 'v3_derived') and v3_policy.flag(conversation, 'backfilled')
-    historical = silent_backfill or historical_tier or v3_backfilled
+    held_summary = historical_minimum.held_summary(conversation, trigger)  # first-party, summary-only seam
+    first_party_only = first_party_only or held_summary
+    historical = silent_backfill or historical_tier or v3_backfilled or held_summary
     backlog_authorized = trigger in {
         ProcessingTrigger.BACKLOG_CHOICE,
         ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE,
@@ -2994,7 +3074,6 @@ def _process_conversation_steps(
         completed: Conversation | None = None,
         derived_effects: DerivedEffectsDisposition = DerivedEffectsDisposition.RUN,
     ) -> None:
-        mark_from_segments_persisted(current)
         for settle in final_pass_settlements:
             settle(current)
         final_pass_settlements.clear()
@@ -3009,10 +3088,14 @@ def _process_conversation_steps(
         # Sync/REST callers finalize here; leased jobs defer this metadata work
         # to finalizer.py after the fanout fence, including completed replays.
         if current and completed is not None and not defer_derived_effects and not historical:
+            if v3_policy.flag(completed, 'v3_quiet_repair'):
+                return
             link_duplicate_captures(uid, completed)
             dispatch_primary_notes_refresh(uid, completed)
 
     def persist_with_fences(payload: dict) -> bool:
+        if before_persist is not None:
+            before_persist(cast(Conversation, conversation))
         # A capture-group or smart-merge refresh may only land on the revision it reserved.
         if capture_group_refresh_fence is not None:
             group_id, group_revision, reservation_id = capture_group_refresh_fence
@@ -3051,7 +3134,9 @@ def _process_conversation_steps(
                 and conversation.structured == Structured()
             )
             if is_initial_creation or waiting or raw_capture:
-                stored, persisted = _store_budget_waiting(uid, conversation, client_projection=client_projection)
+                stored, persisted = _store_budget_waiting(
+                    uid, conversation, client_projection=client_projection, before_persist=before_persist
+                )
                 report_persistence(persisted, derived_effects=DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS)
                 return stored
             # A retry/reprocess of an existing enriched row must not replace its
@@ -3103,11 +3188,9 @@ def _process_conversation_steps(
     # Paid unlimited plans and LLM BYOK stay allowed — this is not the
     # #10962 blanket skip that removed summaries for every custom-STT user.
     #
-    # Funded budget denial already returned above, preserving raw capture and
-    # any display projection. Regular conversations
-    # never consult this gate — they are already bounded by STT credits at
-    # listen connect. Keep that contract at the call site so a stubbed/truthy
-    # helper cannot abort memory/task/goal fan-out.
+    # Funded budget denial already returned above. Regular conversations never consult this gate (STT credits bound
+    # them at listen connect); keep that contract at the call site so a stubbed/truthy helper cannot abort fan-out.
+    # A denied custom-STT row is stored completed and transcript-only, so an admitted `processing` row never strands.
     custom_stt = bool(getattr(conversation, 'uses_custom_stt', False))
     source_token = getattr(getattr(conversation, 'source', None), 'value', getattr(conversation, 'source', None))
     if custom_stt and should_skip_omi_paid_postprocessing(
@@ -3120,13 +3203,15 @@ def _process_conversation_steps(
             uid,
             getattr(conversation, 'id', '?'),
         )
-        if isinstance(conversation, Conversation):
-            try:
-                conversation.status = ConversationStatus.completed
-            except Exception:
-                pass
-        report_persistence(False)
-        return cast(Conversation, conversation)
+        conversation = cast(Conversation, conversation)
+        conversation.status = ConversationStatus.completed
+        if not (conversation.structured.title or '').strip():
+            conversation.structured = build_deferred_structured(conversation)
+        payload = omit_null_processing_state(strip_client_processing(conversation.model_dump()))
+        payload[TERMINAL_NO_DERIVED_EFFECTS_FIELD] = True
+        persisted = persist_with_fences(payload)
+        report_persistence(persisted, derived_effects=DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS)
+        return conversation
 
     yield
     require_request_budget()
@@ -3147,7 +3232,7 @@ def _process_conversation_steps(
 
     yield
     require_request_budget()
-    people = call_from_segments_enrichment(_conversation_people, uid, conversation)
+    people = _conversation_people(uid, conversation)
 
     decisions: list[RelevanceDecision] = []
     llm_hashes: dict[str, str] = {}
@@ -3177,12 +3262,7 @@ def _process_conversation_steps(
         finalization_fence=finalization_fence,
         revision_checkpoint=revision_checkpoint,
     )
-    if async_notes:
-        structured, discarded = yield from _get_structured_steps(
-            uid, language_code, conversation, async_notes=True, **structure_inputs
-        )
-    else:
-        structured, discarded = _get_structured(uid, language_code, conversation, **structure_inputs)
+    structured, discarded = _get_structured(uid, language_code, conversation, **structure_inputs)
     yield
     if revision_checkpoint is not None:
         # The notes agent ran for minutes; a sync write that landed meanwhile makes the persist fence refuse
@@ -3269,7 +3349,13 @@ def _process_conversation_steps(
     # calendar links, usage, or webhooks from a stale in-memory snapshot.
     conversation.status = ConversationStatus.completed
     content_excluded = exclude_from_derived(uid, conversation, consumer='notes')
+    quiet = v3_policy.flag(conversation, 'v3_quiet_repair')
+    explicit = quiet and trigger is ProcessingTrigger.USER_REPROCESS and not automatic_retry
+    if explicit:
+        conversation.v3_quiet_repair = quiet = False
     payload = _normal_persist_payload(conversation, clear_terminal_marker=clear_stale_terminal_marker)
+    if explicit:
+        payload['v3_quiet_repair'] = False
     if settle_manual_deferral:
         payload['deferred'] = False
     if user_kept and not conversation.discarded:
@@ -3297,7 +3383,7 @@ def _process_conversation_steps(
         # model, like RELEVANCE_DECISION_FIELD below. None is a fresh parse
         # that found nothing; it clears a stale prior value on reprocess.
         # Content excluded from derived consumers must not seed open loops either.
-        payload[OPEN_LOOP_EXTRACTIONS_FIELD] = None if content_excluded else open_loop_sink['extractions']
+        payload[OPEN_LOOP_EXTRACTIONS_FIELD] = None if quiet or content_excluded else open_loop_sink['extractions']
 
     if not dedupe_enabled() and not is_initial_creation:
         # Rollback keeps generating normally; clear server-only checkpoints in
@@ -3311,6 +3397,26 @@ def _process_conversation_steps(
         payload[RELEVANCE_DECISION_FIELD] = relevance.as_record()
     if recovery_minimum_fallback or historical or empty_structure_minimum_applied:
         payload[TERMINAL_NO_DERIVED_EFFECTS_FIELD] = True
+    lazy_effects = (
+        not discarded
+        and not is_server_minimum(conversation)
+        and not getattr(conversation, '_pending_task_capture', None)
+        and demand_processing.lazy_enrichment_enabled(uid)
+    )
+    # Persist the obligation with the notes. An unmarked completed row may be
+    # an older capture whose tasks the user already deleted.
+    if (
+        finalization_fence is not None
+        and not is_reprocess
+        and not lazy_effects
+        and not conversation.discarded
+        and not payload.get(TERMINAL_NO_DERIVED_EFFECTS_FIELD)
+        and conversation.structured
+        and conversation.structured.action_items
+    ):
+        payload[finalization_tasks.PENDING_JOB] = finalization_fence[0]
+        payload[finalization_tasks.CAPTURE_OWNER] = finalization_fence[0]
+        conversation._pending_task_capture = finalization_fence[0]
     if conversation.processing_state is not None:
         # The payload merge-clears the stale state (an upgraded-then-reprocessed
         # minimum's local_pending); the object the caller returns must agree,
@@ -3324,7 +3430,7 @@ def _process_conversation_steps(
         persisted = persist_with_fences(payload)
     if persisted and settle_manual_deferral:
         conversation.deferred = False
-    if recovery_minimum_fallback or historical or content_excluded or empty_structure_minimum_applied:
+    if quiet or recovery_minimum_fallback or historical or content_excluded or empty_structure_minimum_applied:
         report_persistence(
             persisted,
             completed=conversation,
@@ -3340,9 +3446,11 @@ def _process_conversation_steps(
         )
         return conversation
 
-    if historical or content_excluded:
-        # Historical enrichment is summary-only. No extraction/reminder, app,
-        # goal, webhook, lazy-effects queue or notification can escape this seam.
+    if quiet and not (historical or content_excluded):
+        with suppress(Exception):  # Search and chat find it, but the notes stand without it. The saver counts errors.
+            save_structured_vector(uid, conversation)
+    if quiet or historical or content_excluded:
+        # Summary-only: no extraction, reminder, app, goal, webhook, lazy effect or notification can escape this seam.
         if derived_effects_disposition_observer is not None:
             derived_effects_disposition_observer(DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS)
         if historical_tier:
@@ -3356,11 +3464,8 @@ def _process_conversation_steps(
         for field, value in llm_hashes.items():
             setattr(conversation, field, value)
 
-    from utils.conversations.demand_processing import lazy_enrichment_enabled
-
     user_reprocess = trigger is ProcessingTrigger.USER_REPROCESS
     explicit_reprocess = user_reprocess and bool(app_id)
-    lazy_effects = lazy_enrichment_enabled(uid) and not discarded and not is_server_minimum(conversation)
 
     def mark_lazy_effects() -> None:
         from utils.sync.reprocess import mark_effects
@@ -3400,7 +3505,8 @@ def _process_conversation_steps(
                 if not user_folders:
                     user_folders = folders_db.initialize_system_folders(uid)
 
-                if user_folders and conversation.structured:
+                # Folder seeding stays (the developer API relies on it); only the LLM pick is switched.
+                if user_folders and conversation.structured and auto_folder_enabled():
                     cat = conversation.structured.category.value if conversation.structured.category else 'other'
                     with track_usage(uid, Features.CONVERSATION_FOLDER):
                         folder_id, confidence, reasoning = assign_conversation_to_folder(
@@ -3410,10 +3516,11 @@ def _process_conversation_steps(
                             user_folders=user_folders,
                             category_folder_id=folders_db.resolve_category_folder_id(cat, user_folders),
                         )
-                    if folder_id:
+                    if folder_id and conversations_db.update_conversation(
+                        uid, conversation.id, {'folder_id': folder_id}, only_if_folder_unassigned=True
+                    ):
                         conversation.folder_id = folder_id
                         assigned_folder_id = folder_id
-                        conversations_db.update_conversation(uid, conversation.id, {'folder_id': folder_id})
                         logger.info(
                             f"AI assigned conversation {conversation.id} to folder {folder_id} (confidence: {confidence:.2f}): {reasoning}"
                         )
@@ -3453,19 +3560,23 @@ def _process_conversation_steps(
             # selected app's own call: starting it with a spent budget would answer a
             # 502 app failure instead of the retryable budget answer.
             require_request_budget()
+            # Late words refresh the Omi notes only. A template summary is the owner's choice, and may hold
+            # their edits, so it stays. It then lacks the late words until they run the template again.
+            keep_template = bool(late_rebuild(conversation.id)) and any(r.content for r in conversation.apps_results)
             try:
-                trigger_conversation_apps(
-                    uid,
-                    conversation,
-                    is_reprocess=is_reprocess,
-                    app_id=app_id,
-                    explicit_app=explicit_app,
-                    usage_attribution=app_usage_attribution,
-                    language_code=language_code,
-                    people=people,
-                    replace_selected_result=user_reprocess,
-                    first_party_only=first_party_only and not app_id,
-                )
+                if not keep_template:
+                    trigger_conversation_apps(
+                        uid,
+                        conversation,
+                        is_reprocess=is_reprocess,
+                        app_id=app_id,
+                        explicit_app=explicit_app,
+                        usage_attribution=app_usage_attribution,
+                        language_code=language_code,
+                        people=people,
+                        replace_selected_result=user_reprocess,
+                        first_party_only=first_party_only and not app_id,
+                    )
             except ExplicitAppSelectionFailedError as error:
                 # Fail closed without stranding the bundle: the write-back below still
                 # persists apps_results exactly as it does today (opt-in clears a stale
@@ -3525,7 +3636,9 @@ def _process_conversation_steps(
                 # unobserved future while reporting finalization as successful.
                 yield
                 try:
-                    _extract_memories(uid, conversation, **effect_kwargs)
+                    # A durable background caller may let inline memory extraction try Flex first.
+                    with memory_flex() if memory_flex is not None else nullcontext():
+                        _extract_memories(uid, conversation, **effect_kwargs)
                 except ConversationEffectFenced as error:
                     raise SyncConversationPersistenceFenced(str(error)) from error
                 memories_ran = True
@@ -3537,13 +3650,16 @@ def _process_conversation_steps(
                 # Same fail-closed idea as memory source replacement: a transient
                 # destructive-op fence must be observable on the sync reprocess
                 # path instead of disappearing into postprocess_executor.
-                _save_action_items(uid, conversation, people, trigger)
+                _save_action_items(uid, conversation, people, trigger, automatic_retry=automatic_retry)
                 if memories_ran and effects_transcript is not None:
                     # Both sources were re-derived from this transcript: a later
                     # template-only reprocess can keep them.
                     conversations_db.update_conversation(
                         uid, conversation.id, {DERIVED_EFFECTS_TRANSCRIPT_FIELD: effects_transcript}
                     )
+            elif finalization_fence is not None:
+                if payload.get(finalization_tasks.PENDING_JOB):
+                    _save_action_items(uid, conversation, people, trigger, finalization_job_id=finalization_fence[0])
             else:
                 submit_with_context(postprocess_executor, _save_action_items, uid, conversation, people, trigger)
             if not (template_only or app_failed):
@@ -3617,7 +3733,13 @@ def _scoped_processing_steps(uid, language_code, conversation, *args, **kwargs):
     with funded_processing.processing_usage_scope(uid), spelling_context(), scoped_conversation(
         uid, conversation
     ), idle_dispatch_scope(uid, conversation):
-        return (yield from _process_conversation_steps(uid, language_code, conversation, *args, **kwargs))
+        try:
+            return (yield from _process_conversation_steps(uid, language_code, conversation, *args, **kwargs))
+        except SummaryCapReached:
+            if not v3_service.models.active() or v3_service.models.foreground():
+                raise
+            # The summary lease owner settles failed results under its revision fence.
+            return conversation.model_copy(update={'status': ConversationStatus.failed})
 
 
 @v3_service.recording_short_path
@@ -3625,56 +3747,6 @@ def _scoped_processing_steps(uid, language_code, conversation, *args, **kwargs):
 @wraps(_process_conversation_steps, assigned=('__module__', '__doc__', '__annotations__'))
 def process_conversation(*args, **kwargs):
     return run_inline(_scoped_processing_steps(*args, **kwargs))
-
-
-@_preserve_capture_steps
-def _continued_conversation_steps(uid, language_code, conversation, **kwargs):
-    return (yield from _scoped_processing_steps(uid, language_code, conversation, async_notes=True, **kwargs))
-
-
-def continued_conversation_steps(uid, language_code, conversation, **kwargs) -> Steps[Conversation]:
-    # A from-segments claim is a legacy row. If an existing row has acquired
-    # v3 ownership, keep its existing recording/fenced transaction behavior.
-    if v3_policy.flag(conversation, 'recording') or v3_policy.flag(conversation, 'v3_derived'):
-        return process_conversation(uid, language_code, conversation, **kwargs)
-    return (yield from _continued_conversation_steps(uid, language_code, conversation, **kwargs))
-
-
-def _send_important_conversation_notification_if_needed(uid: str, conversation: Conversation) -> None:  # type: ignore[reportUnusedFunction]  # reserved for re-enablement
-    """
-    Send notification for long conversations (>30 minutes) that just completed.
-    Only sends once per conversation using Redis deduplication.
-    """
-
-    # Skip if conversation is discarded
-    if conversation.discarded:
-        return
-
-    # Check if we have valid timestamps to compute duration
-    if not conversation.started_at or not conversation.finished_at:
-        logger.error(f"Cannot compute duration for conversation {conversation.id}: missing timestamps")
-        return
-
-    # Calculate duration in seconds
-    duration_seconds = (conversation.finished_at - conversation.started_at).total_seconds()
-
-    # Only notify for conversations longer than 30 minutes (1800 seconds)
-    if duration_seconds < 1800:
-        return
-
-    # Check if notification was already sent for this conversation
-    if redis_db.has_important_conversation_notification_been_sent(uid, conversation.id):
-        logger.info(f"Important conversation notification already sent for {conversation.id}")
-        return
-
-    # Mark as sent before sending to prevent duplicates
-    redis_db.set_important_conversation_notification_sent(uid, conversation.id)
-
-    # Send the notification
-    logger.info(
-        f"Sending important conversation notification for {conversation.id} (duration: {duration_seconds/60:.1f} mins)"
-    )
-    send_important_conversation_message(uid, conversation.id)
 
 
 def retrieve_in_progress_conversation(uid: str) -> Optional[Dict[str, Any]]:

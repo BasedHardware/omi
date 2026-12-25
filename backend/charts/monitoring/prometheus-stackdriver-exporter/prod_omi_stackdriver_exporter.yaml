@@ -17,7 +17,9 @@ stackdriver:
       # Firestore read-volume waste it makes visible -- do not remove as "extra scraping cost".
       - 'firestore.googleapis.com/document/read_count'
     filters:
-      - 'loadbalancing.googleapis.com/https/backend_request_count:resource.labels.backend_target_name="custom-domains-api-omi-me-backend-listen-49a4-be"'
+      # listend has served /v4/listen since 2026-12-16 and proxies to backend-listen; the Listen
+      # HPA request rule sums both backends (SCA-8856).
+      - 'loadbalancing.googleapis.com/https/backend_request_count:resource.labels.backend_target_name=one_of("custom-domains-api-omi-me-backend-listen-49a4-be","custom-domains-api-omi-me-listend-49a4-be")'
     # Query window is [now-offset-interval, now-offset]. Measured Firestore
     # ingestion lag is ~2.4 min, so the previous 1m/1m window ([now-2m, now-1m])
     # was always empty for firestore.googleapis.com/document/read_count and the

@@ -41,6 +41,7 @@ import logging
 import time
 from typing import Any, Callable, cast
 
+from config import batch_pipeline_ambient as ambient
 from config.batch_pipeline import (
     FRESH_CAPTURE_LAG_SECONDS,
     Priority,
@@ -54,6 +55,7 @@ from config.policy import BatchUnitPolicy
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import AGED_READY_SCAN_LIMIT, is_admissible_ready
 from database.guarded_scan import GuardedScan, Outcome
+from utils.batch_pipeline import vendor_admission as admission
 from utils.batch_pipeline import vendor_route_contracts as contracts
 from utils.batch_pipeline import vendor_route_metrics as metrics
 from utils.batch_pipeline.provider_stt_admission import (
@@ -135,6 +137,7 @@ def movable(job: dict, now: float, cutoff: float) -> bool:
         and job.get('state') == 'ready'
         and job.get('priority') != Priority.BACKLOG
         and not job.get('idle_backlog')
+        and not ambient.late(job)
         and isinstance(job.get(OVERFLOW_LANGUAGE_FIELD), str)
         and bool(job[OVERFLOW_LANGUAGE_FIELD])
         and (job.get('compute_decision') or {}).get('outcome') == 'unattempted'
@@ -276,18 +279,33 @@ def run_pass(
             result.settled += settled
             return settled
 
+        # A refused backlog lease does not imply the reserved fresh/Finish slots are full.
+        refused_rank = {}
+
         def pump(job: dict) -> Outcome:
             segment_id = job['segment_id']
             if not (movable(job, now, cutoff) and in_cohort(job) and vendors_for(job[OVERFLOW_LANGUAGE_FIELD])):
                 return Outcome.PROGRESSED if settle(segment_id) else Outcome.STAYED
-            service = next((s for s in vendors_for(job[OVERFLOW_LANGUAGE_FIELD]) if free.get(s, 0) > 0), None)
+            service = next(
+                (
+                    s
+                    for s in vendors_for(job[OVERFLOW_LANGUAGE_FIELD])
+                    if free.get(s, 0) > 0 and admission.rank(job) < refused_rank.get(s, 3)
+                ),
+                None,
+            )
             if service is None:
                 return Outcome.HELD  # Waits for its vendors' next free slot, first in line.
             # A fresh reservation only (another pass or a running call may hold this unit's slot), with
             # a lease token so the rollback below removes exactly this reservation.
-            lease = health.reserve_slot(service, segment_id)
+            lease = health.reserve_slot(
+                service, segment_id, **({'rank': admission.rank(job)} if admission.epoch() else {})
+            )
             if lease is None:
-                free[service] = 0
+                if admission.epoch():
+                    refused_rank[service] = admission.rank(job)
+                else:
+                    free[service] = 0
                 return Outcome.HELD
             moved = False
             try:

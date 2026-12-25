@@ -9,12 +9,18 @@ GOLANGCI ?= $(GO) run $(GOLANGCI_MODULE)
 RETRY_DOWNLOAD := ./scripts/retry-download.sh
 # The conformance kit (stub server, vectors, black-box suites). Optional.
 KIT ?=
+# Empty lets the go command replay a cached pass; -count=1 runs every test again.
+# It reaches only the packages whose inputs the cache key holds, which
+# scripts/package_sets.py picks. The others always run again.
+GO_TEST_COUNT ?=
 IMAGE ?= omi-workerd:local
 PLATFORM ?= linux/amd64
 
 .PHONY: build image fmt vet lint arch test quick check deps linter test-public test-transcript-parity
 build:
+	$(GO) build -o bin/apid ./cmd/apid
 	$(GO) build -o bin/jobd ./cmd/jobd
+	$(GO) build -o bin/maintd ./cmd/maintd
 
 image:
 	docker build --platform "$(PLATFORM)" --tag "$(IMAGE)" .
@@ -50,9 +56,14 @@ arch: deps
 # REDIS_TEST_ADDR)
 # when set and otherwise starts a private one for the run. A run with no Postgres fails: it is
 # never reported as a pass with the database tests skipped. Firestore tests skip with a notice
-# on a machine without the emulator; CI always runs them.
+# on a machine without the emulator; CI always runs them. The first command covers the packages
+# that use no service, so it starts none.
 test: deps
-	./scripts/with-postgres.sh ./scripts/with-firestore.sh ./scripts/with-redis.sh $(GO) test -race -count=1 ./...
+	packages=$$(python3 scripts/package_sets.py cached) && \
+		$(GO) test -race $(GO_TEST_COUNT) $$packages
+	packages=$$(python3 scripts/package_sets.py fresh) && \
+		./scripts/with-postgres.sh ./scripts/with-firestore.sh ./scripts/with-redis.sh \
+			$(GO) test -race -count=1 $$packages
 
 # The tests that need no database, for a fast loop while editing pure code. Not a
 # substitute for `make check`.
@@ -60,7 +71,13 @@ quick: deps
 	$(GO) test -count=1 ./...
 	@echo "quick: database tests were skipped. Run 'make check' before pushing."
 
-check: vet lint arch test
+# Lint comes first: it is the most common failure and needs no service. CI runs it as a step
+# of its own before it installs anything the tests need, then runs `make -o lint check`.
+check: lint vet arch check-dockerignore verify-rollout-contracts apiddiff apiddiff-lifecycle test
+
+.PHONY: verify-pr
+verify-pr:
+	./scripts/verify-pr-ready.sh
 
 test-public: build
 	@test -n "$(KIT)" || { echo "set KIT=/path/to/kit" >&2; exit 2; }
@@ -75,3 +92,21 @@ test-transcript-parity:
 .PHONY: test-listend-native
 test-listend-native:
 	CGO_ENABLED=1 $(GO) test -race -count=1 -tags libopus,silero ./cmd/listend ./internal/stream/listen/... ./internal/adapters/opusdec ./internal/adapters/silero
+
+.PHONY: verify-rollout-contracts rolloutcheck check-dockerignore apiddiff
+verify-rollout-contracts: rolloutcheck
+
+rolloutcheck: deps
+	$(GO) run ./tools/rolloutcheck
+
+check-dockerignore:
+	python3 scripts/check-dockerignore.py
+
+apiddiff: SHELL := /bin/bash
+apiddiff: deps
+	set -o pipefail && $(GO) run ./cmd/apid --dump-routes --mode=read-only | \
+		$(GO) run ./cmd/apiddiff --require-coverage --coverage-only --cases scripts/parity/read-only.jsonl
+
+.PHONY: apiddiff-lifecycle
+apiddiff-lifecycle: deps
+	GO="$(GO)" ./scripts/apiddiff-lifecycle.sh

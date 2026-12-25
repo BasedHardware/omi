@@ -482,7 +482,9 @@ def test_queue_values_compare_after_normalization():
 @pytest.mark.parametrize('environment,suffix', [('prod', ''), ('staging', '-staging')])
 def test_memory_train_dry_run_and_rollback(environment, suffix, tmp_path):
     # Use the full ops file, with all queues and non-memory settings already reconciled.
-    baseline = {f'backend{suffix}': '4Gi', f'backend-sync{suffix}': '6Gi'}
+    baseline = {f'backend{suffix}': '4Gi', f'backend-integration{suffix}': '4Gi', f'backend-sync{suffix}': '6Gi'}
+    # safe_dump sorts service keys. Integration sorts before backend-staging only in staging.
+    baseline = dict(sorted(baseline.items()))
     original = (ops_train.OPS_DIR / f'{environment}.yaml').read_text()
     rollback = yaml.safe_load(original)
     assert {name for name, cfg in rollback['cloud_run'].items() if 'memory' in cfg} == baseline.keys()
@@ -734,7 +736,7 @@ def test_workflow_keeps_the_prod_approval_gate_and_the_train_lock():
     inputs = on['workflow_dispatch']['inputs']
     assert inputs['environment']['options'] == ['staging', 'prod']
     assert inputs['mode']['default'] == 'plan'
-    assert "'prod-train'" in workflow['concurrency']['group']
+    assert "'deploy-backend-cloud-run-prod'" in workflow['concurrency']['group']
     assert workflow['concurrency']['cancel-in-progress'] is False
     (job,) = workflow['jobs'].values()
     assert job['environment'] == "${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}"

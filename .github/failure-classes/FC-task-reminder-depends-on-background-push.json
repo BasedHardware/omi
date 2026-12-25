@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "FC-task-reminder-depends-on-background-push",
+  "family": "state-single-owner",
+  "violated_contract": "A task's on-device reminder is derived on the device from the task state the device already holds (confirmed creates, edits, completions, deletes and list reads), fires at the task's due time, and uses a notification ID that is stable across processes. Mobile scheduled reminders only from a best-effort silent data push (apns-push-type background, priority 5) that iOS may throttle or drop and that cannot arrive without an APNs token, subtracted a hard-coded hour so a task due within the hour got no reminder, and keyed the notification on the process-salted String.hashCode, so a reminder scheduled before a restart could not be cancelled after it.",
+  "canonical_prevention": "ActionItemsProvider syncs each task's reminder through ActionItemNotificationHandler.syncReminder on every confirmed write and list read, and cancels it on confirmed delete and sign-out; push handlers schedule through the same deterministic notificationIdFor, so both paths converge on one reminder per task at its due time.",
+  "canonical_prevention_artifact": [
+    "app/test/providers/action_items_reminder_sync_test.dart",
+    "app/test/services/notifications/action_item_notification_handler_test.dart"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "app/lib/services/notifications/action_item_notification_handler.dart",
+    "app/lib/providers/action_items_provider.dart"
+  ],
+  "status": "open"
+}

@@ -1,55 +1,71 @@
-'use client';
+"use client";
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState } from "react";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
   DialogHeader,
   DialogTitle,
-} from '@/components/ui/dialog';
-import { Badge } from '@/components/ui/badge';
-import { Skeleton } from '@/components/ui/skeleton';
+} from "@/components/ui/dialog";
+import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   AffiliateDetail,
   AffiliateStats,
   useAffiliateDetail,
-} from '@/hooks/useAffiliates';
-import { formatCurrency } from '@/lib/utils';
+} from "@/hooks/useAffiliates";
+import { formatCurrency } from "@/lib/utils";
 
 function statusLabel(status: string | undefined) {
-  switch ((status ?? '').toLowerCase()) {
-    case 'approved':
-      return <Badge className="bg-green-600 hover:bg-green-600 text-white">Approved</Badge>;
-    case 'pending':
+  switch ((status ?? "").toLowerCase()) {
+    case "approved":
+      return (
+        <Badge className="bg-green-600 text-white hover:bg-green-600">
+          Approved
+        </Badge>
+      );
+    case "pending":
       return <Badge variant="secondary">Pending</Badge>;
-    case 'blocked':
+    case "blocked":
       return <Badge variant="destructive">Blocked</Badge>;
     default:
-      return <Badge variant="outline">{status || 'Unknown'}</Badge>;
+      return <Badge variant="outline">{status || "Unknown"}</Badge>;
   }
 }
 
 function formatDate(value?: string): string {
-  if (!value) return '—';
+  if (!value) return "—";
   const d = new Date(value);
-  if (isNaN(d.getTime())) return '—';
+  if (isNaN(d.getTime())) return "—";
   return d.toLocaleString();
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+function Field({
+  label,
+  children,
+}: {
+  label: string;
+  children: React.ReactNode;
+}) {
   return (
     <div className="flex justify-between gap-4 py-1.5 text-sm">
       <span className="text-muted-foreground">{label}</span>
-      <span className="text-right break-words max-w-[60%]">{children}</span>
+      <span className="max-w-[60%] break-words text-right">{children}</span>
     </div>
   );
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+function Section({
+  title,
+  children,
+}: {
+  title: string;
+  children: React.ReactNode;
+}) {
   return (
     <div>
-      <h3 className="text-sm font-semibold uppercase text-muted-foreground tracking-wide mb-1.5">
+      <h3 className="mb-1.5 text-sm font-semibold uppercase tracking-wide text-muted-foreground">
         {title}
       </h3>
       <div className="divide-y">{children}</div>
@@ -67,9 +83,10 @@ export function AffiliateDetailDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const { load } = useAffiliateDetail();
-  const [data, setData] = useState<{ affiliate: AffiliateDetail; stats: AffiliateStats } | null>(
-    null
-  );
+  const [data, setData] = useState<{
+    affiliate: AffiliateDetail;
+    stats: AffiliateStats;
+  } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -80,6 +97,7 @@ export function AffiliateDetailDialog({
       return;
     }
     let cancelled = false;
+    setData(null);
     setLoading(true);
     setError(null);
     load(affiliateId)
@@ -87,7 +105,8 @@ export function AffiliateDetailDialog({
         if (!cancelled) setData(res);
       })
       .catch((err) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to load');
+        if (!cancelled)
+          setError(err instanceof Error ? err.message : "Failed to load");
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -102,15 +121,17 @@ export function AffiliateDetailDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
+      <DialogContent className="max-h-[85vh] max-w-2xl overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>{a?.name || (loading ? 'Loading…' : 'Affiliate')}</DialogTitle>
+          <DialogTitle>
+            {a?.name || (loading ? "Loading…" : "Affiliate")}
+          </DialogTitle>
           <DialogDescription>
-            {a?.email || (loading ? '' : 'Affiliate detail')}
+            {a?.email || (loading ? "" : "Affiliate detail")}
           </DialogDescription>
         </DialogHeader>
 
-        {error && <div className="text-destructive text-sm">{error}</div>}
+        {error && <div className="text-sm text-destructive">{error}</div>}
 
         {loading && !data && (
           <div className="space-y-4">
@@ -122,26 +143,36 @@ export function AffiliateDetailDialog({
 
         {a && stats && (
           <div className="space-y-5">
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
               <div className="rounded-md border p-3">
                 <div className="text-xs text-muted-foreground">Pending</div>
                 <div className="text-lg font-semibold">
-                  {formatCurrency(stats.pending_amount)}
+                  {stats.pending_amount == null
+                    ? "N/A"
+                    : formatCurrency(stats.pending_amount)}
                 </div>
               </div>
               <div className="rounded-md border p-3">
                 <div className="text-xs text-muted-foreground">Earned</div>
                 <div className="text-lg font-semibold">
-                  {formatCurrency(stats.total_earned)}
+                  {stats.total_earned == null
+                    ? "N/A"
+                    : formatCurrency(stats.total_earned)}
                 </div>
               </div>
               <div className="rounded-md border p-3">
                 <div className="text-xs text-muted-foreground">Paid</div>
-                <div className="text-lg font-semibold">{formatCurrency(stats.total_paid)}</div>
+                <div className="text-lg font-semibold">
+                  {stats.total_paid == null
+                    ? "N/A"
+                    : formatCurrency(stats.total_paid)}
+                </div>
               </div>
               <div className="rounded-md border p-3">
                 <div className="text-xs text-muted-foreground">Orders</div>
-                <div className="text-lg font-semibold">{stats.total_orders}</div>
+                <div className="text-lg font-semibold">
+                  {stats.total_orders ?? "N/A"}
+                </div>
               </div>
             </div>
 
@@ -149,16 +180,18 @@ export function AffiliateDetailDialog({
               <Field label="ID">{a.id}</Field>
               <Field label="Status">{statusLabel(a.status)}</Field>
               <Field label="Ref Code">
-                <code className="text-xs">{a.ref_code || '—'}</code>
+                <code className="text-xs">{a.ref_code || "—"}</code>
               </Field>
               {a.coupon && (
                 <Field label="Coupon">
                   <code className="text-xs">{a.coupon}</code>
                 </Field>
               )}
-              <Field label="Phone">{a.phone || '—'}</Field>
+              <Field label="Phone">{a.phone || "—"}</Field>
               <Field label="Joined">{formatDate(a.created_at)}</Field>
-              {a.updated_at && <Field label="Updated">{formatDate(a.updated_at)}</Field>}
+              {a.updated_at && (
+                <Field label="Updated">{formatDate(a.updated_at)}</Field>
+              )}
             </Section>
 
             {(a.address_1 || a.city || a.state || a.country || a.zip_code) && (
@@ -182,7 +215,7 @@ export function AffiliateDetailDialog({
 
             <Section title="Payout">
               <Field label="Method">
-                <Badge variant="outline">{a.payment_method || 'none'}</Badge>
+                <Badge variant="outline">{a.payment_method || "none"}</Badge>
               </Field>
               {a.payment_details &&
                 Object.entries(a.payment_details).map(([k, v]) => (

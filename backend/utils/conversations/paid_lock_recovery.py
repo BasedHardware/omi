@@ -11,7 +11,7 @@ from utils.subscription import is_paid_plan, resolve_transcription_allowance
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
-_AVAILABLE = {'plan_within_allowance', 'plan_unlimited', 'usage_budget_available'}
+_AVAILABLE = {'plan_within_allowance', 'plan_unlimited'}
 _UNKNOWN = {'allowance_unavailable', 'usage_invalid'}
 
 

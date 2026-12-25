@@ -5,12 +5,13 @@ package pushdsettings
 import (
 	"context"
 	"errors"
+	"math/big"
 	"slices"
-	"strings"
 	"unicode/utf8"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/webhookkeys"
 	"github.com/BasedHardware/omi/backend-go/internal/pushd"
 )
 
@@ -101,14 +102,14 @@ func (s *Settings) Settings(ctx context.Context, uid string) (pushd.Settings, er
 // other shape, including a bare URL, gives 5. The URL itself is not validated here: Python
 // buffers for a ",5" setting too, and delivery then finds no endpoint.
 func (s *Settings) webhookSeconds(ctx context.Context, uid string) (seconds int, on bool, err error) {
-	status, ok, err := s.redis.Get(ctx, "users:"+uid+":developer:webhook_status:audio_bytes")
+	status, ok, err := s.redis.Get(ctx, webhookkeys.EnumStatusKey(uid, webhookkeys.AudioBytes))
 	if err != nil {
 		return 0, false, &ReadError{Source: SourceRedis, err: err}
 	}
 	if !ok || status != "true" {
 		return 0, false, nil
 	}
-	setting, _, err := s.redis.Get(ctx, "users:"+uid+":developer:webhook:audio_bytes")
+	setting, _, err := s.redis.Get(ctx, webhookkeys.EnumSettingKey(uid, webhookkeys.AudioBytes))
 	if err != nil {
 		return 0, false, &ReadError{Source: SourceRedis, err: err}
 	}
@@ -120,9 +121,15 @@ func (s *Settings) webhookSeconds(ctx context.Context, uid string) (seconds int,
 		return 0, false, &ReadError{Source: SourceRedis, err: errors.New("setting is not UTF-8")}
 	}
 	seconds = defaultWebhookSeconds
-	if parts := strings.Split(setting, ","); len(parts) == 2 {
-		if n, parsed := PythonInt(parts[1]); parsed {
-			seconds = n
+	if parsed := webhookkeys.ParseSetting(webhookkeys.AudioBytes, setting).BufferSeconds(); parsed != nil {
+		upper, lower := big.NewInt(secondsBound), big.NewInt(-secondsBound)
+		switch {
+		case parsed.Cmp(upper) > 0:
+			seconds = secondsBound
+		case parsed.Cmp(lower) < 0:
+			seconds = -secondsBound
+		default:
+			seconds = int(parsed.Int64())
 		}
 	}
 	return seconds, true, nil
@@ -198,33 +205,4 @@ func truthy(v any) bool {
 	}
 	// Timestamps, references and geo points are objects, which Python treats as true.
 	return true
-}
-
-// PythonInt parses s the way Python's int(str) does for ASCII input: surrounding
-// whitespace, an optional sign, and digits with single underscores between them. The result
-// is clamped to ±secondsBound.
-func PythonInt(s string) (int, bool) {
-	s = strings.TrimSpace(s)
-	negative := false
-	if s != "" && (s[0] == '+' || s[0] == '-') {
-		negative = s[0] == '-'
-		s = s[1:]
-	}
-	if s == "" || s[0] == '_' || s[len(s)-1] == '_' || strings.Contains(s, "__") {
-		return 0, false
-	}
-	n := 0
-	for _, c := range s {
-		switch {
-		case c == '_':
-			continue
-		case c < '0' || c > '9':
-			return 0, false
-		}
-		n = min(n*10+int(c-'0'), secondsBound)
-	}
-	if negative {
-		n = -n
-	}
-	return n, true
 }

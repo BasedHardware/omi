@@ -4,6 +4,7 @@ Verifies that is_locked conversations/memories are properly guarded
 across all previously-bypassed endpoints by calling the real code paths.
 """
 
+import asyncio
 from unittest.mock import MagicMock, call, patch
 import os
 import pytest
@@ -14,10 +15,16 @@ from zoneinfo import ZoneInfo
 
 
 @pytest.fixture(autouse=True)
-def _calendar_day_recap_window(monkeypatch):
-    # These cases pin the calendar-day window and its backfill walk (the RECAP_WINDOW_MODE
-    # kill switch); test_recap_window and test_recap_window_cron cover the since-last default.
-    monkeypatch.setenv('RECAP_WINDOW_MODE', 'calendar_day')
+def _stubbed_recap_inputs(monkeypatch):
+    # Input selection is covered by test_recap_window; these cases stub the conversation read.
+    from utils.other import notifications as notif
+    from utils.other import recap_window
+
+    def inputs(uid, date_str, start, now):
+        read = notif.conversations_db.get_conversations
+        return start, read(uid, start_date=start, end_date=now, date_field='started_at')
+
+    monkeypatch.setattr(recap_window, 'uncovered_inputs', inputs)
 
 
 @pytest.fixture(scope='module', autouse=True)
@@ -152,6 +159,7 @@ _stubs = [
     'google.cloud.firestore_v1.base_document',
     'google.cloud.firestore_v1.document',
     'google.cloud.firestore_v1.base_query',  # database.omi_flags (sync intake reads the tail-priority rule)
+    'google.cloud.firestore_v1.query_profile',  # database.batch_census_export imports ExplainOptions
     'langchain_core',
     'langchain_core.callbacks',
     'langchain_core.language_models',
@@ -344,6 +352,12 @@ def _force_legacy_memory_paths(module):
 class TestSyncAudioLockEnforcement:
     """H2-H4: Audio sync endpoints must return 402 for locked conversations."""
 
+    @pytest.fixture(autouse=True)
+    def no_deletion_marker(self, monkeypatch):
+        from database import conversation_tombstones
+
+        monkeypatch.setattr(conversation_tombstones, "is_deleted", lambda uid, cid: False)
+
     def test_precache_rejects_locked(self):
         """H4: precache_conversation_audio_endpoint must raise 402 for locked."""
         import database.conversations as conversations_db
@@ -408,6 +422,13 @@ class TestSyncAudioLockEnforcement:
 
 class TestFolderConversationRedaction:
     """H1: Folder listing must redact locked conversation content via the real endpoint."""
+
+    @pytest.fixture(autouse=True)
+    def prepared_folder_rows(self, monkeypatch):
+        import database.conversations as conversations_db
+
+        # These fixtures are already hydrated. Keep the real endpoint projection and redaction.
+        monkeypatch.setattr(conversations_db, 'prepare_conversation_for_read', lambda row, uid, **kwargs: row)
 
     def test_folder_endpoint_redacts_locked(self):
         """get_folder_conversations must redact locked fields."""
@@ -718,7 +739,7 @@ class TestMemoryToolFiltering:
 
         config = {'configurable': {'user_id': 'test-uid'}}
         with patch.object(memory_tools, 'MemoryService') as memory_service:
-            memory_service.return_value.read.side_effect = [[locked, locked], [visible], []]
+            memory_service.return_value.read.side_effect = [[locked, locked], [visible]]
             result = get_memories_tool.invoke({'limit': 2, 'offset': 0}, config=config)
 
         assert 'LATER_VISIBLE_CONTENT' in result
@@ -726,6 +747,33 @@ class TestMemoryToolFiltering:
             call('test-uid', limit=2, offset=0),
             call('test-uid', limit=500, offset=2),
         ]
+
+    def test_get_memories_date_miss_grows_the_scan_window_geometrically(self):
+        """A date-scoped miss must not re-walk the prefix with many offset pages."""
+        from models.memories import MemoryDB
+        from utils.retrieval.tools import memory_tools
+        from utils.retrieval.tools.memory_tools import get_memories_tool
+
+        payload = _make_memory(locked=False)
+        payload['created_at'] = '2024-01-01T00:00:00+00:00'
+        old = MemoryDB.model_validate(payload)
+        reads = []
+
+        def fake_read(uid, *, limit, offset):
+            reads.append((limit, offset))
+            return [old] * min(limit, 5000 - offset)
+
+        config = {'configurable': {'user_id': 'test-uid'}}
+        with patch.object(memory_tools, 'MemoryService') as memory_service:
+            memory_service.return_value.read.side_effect = fake_read
+            result = get_memories_tool.invoke(
+                {'limit': 50, 'offset': 0, 'start_date': '2999-01-01T00:00:00+00:00'}, config=config
+            )
+
+        assert 'No memories found' in result
+        # Old 500-row offset pages re-walked the prefix ten times (~27.5k rows walked).
+        assert reads == [(50, 0), (500, 50), (1650, 550), (2800, 2200)]
+        assert sum(limit + offset for limit, offset in reads) < 8000
 
     def test_search_memories_filters_locked(self):
         """search_memories_tool must exclude locked memories from results."""
@@ -833,6 +881,12 @@ class TestWebhookLockEnforcement:
 class TestActionItemsLockEnforcement:
     """M4: Per-conversation action items endpoint must return 402 for locked."""
 
+    @pytest.fixture(autouse=True)
+    def _unmarked_conversation(self, monkeypatch):
+        from routers import action_items
+
+        monkeypatch.setattr(action_items, 'removed_action_item_sources', lambda uid, ids: set())
+
     def test_conversation_action_items_rejects_locked(self):
         """get_conversation_action_items must raise 402 for locked conversations."""
         import database.conversations as conversations_db
@@ -899,6 +953,8 @@ class TestMcpSseLockRedaction:
             result = mcp_sse.execute_tool('test-uid', 'get_conversations', {})
         convs = result['conversations']
 
+        budget = fetch.call_args.kwargs['budget']
+        assert isinstance(budget, _conv_handler.ListReadBudget)
         fetch.assert_called_once_with(
             'test-uid',
             20,
@@ -907,6 +963,8 @@ class TestMcpSseLockRedaction:
             end_date=None,
             categories=[],
             extra_field_paths=None,
+            hide_home=True,
+            budget=budget,
         )
         assert 'action_items' not in convs[0]['structured']
         assert 'events' not in convs[0]['structured']
@@ -1025,6 +1083,8 @@ class TestUsersLockEnforcement:
         )
         monkeypatch.setattr(data_export.conversations_db, 'iter_all_conversation_photos', lambda uid: iter(()))
         monkeypatch.setattr(data_export.chat_db, 'iter_all_messages', lambda uid: iter(()))
+        monkeypatch.setattr(data_export, '_list_user_collections', lambda _uid: [])
+        monkeypatch.setattr(data_export, '_iter_user_child_collections', lambda *_args, **_kwargs: iter(()))
 
         memory_service = MagicMock()
         exported_memory = MagicMock(model_dump=MagicMock(return_value={"id": "mem-1"}))
@@ -1046,13 +1106,14 @@ class TestUsersLockEnforcement:
                             return_value=iter(()),
                         ):
                             with patch("services.users.data_export.MemoryService", return_value=memory_service):
-                                from services.users.data_export import iter_user_data_export
+                                with patch.object(data_export, "export_plugin_user_state", return_value={}):
+                                    from services.users.data_export import iter_user_data_export
 
-                                # Exercise the export producer directly and keep every
-                                # user-data source hermetic. This test module can be
-                                # collected after the real data-export module, so its
-                                # import-time dependency stubs are not reliable isolation.
-                                body = "".join(iter_user_data_export(uid="test-uid"))
+                                    # Exercise the export producer directly and keep every
+                                    # user-data source hermetic. This test module can be
+                                    # collected after the real data-export module, so its
+                                    # import-time dependency stubs are not reliable isolation.
+                                    body = "".join(iter_user_data_export(uid="test-uid"))
 
         import json
 
@@ -1082,7 +1143,7 @@ class TestMcpRestLockRedaction:
 
         from routers.mcp import get_conversations
 
-        result = get_conversations(SimpleNamespace(headers={}), uid='test-uid')
+        result = asyncio.run(get_conversations(SimpleNamespace(headers={}), uid='test-uid'))
 
         assert conversations[0]['structured']['action_items'] == []
         assert conversations[0]['structured']['events'] == []
@@ -1115,7 +1176,10 @@ class TestScheduledDailySummaryLockFilter:
         unlocked_conv = _make_conversation(locked=False, conversation_id='conv-2')
         conversations_db.get_conversations = MagicMock(return_value=[locked_conv, unlocked_conv])
 
-        with patch('utils.other.notifications.try_acquire_daily_summary_lock', return_value=True):
+        # The account-deletion fences read Firestore; this test owns only the lock filter.
+        with patch('utils.other.notifications.try_acquire_daily_summary_lock', return_value=True), patch(
+            'utils.other.notifications.account_deletion_blocks_user_work', return_value=False
+        ):
             with patch(
                 'utils.other.notifications.generate_comprehensive_daily_summary',
                 return_value={'headline': 'Test', 'day_emoji': '📅', 'overview': 'ok'},
@@ -1124,16 +1188,12 @@ class TestScheduledDailySummaryLockFilter:
                 daily_summaries_db.get_daily_summary_by_date = MagicMock(return_value=None)
                 daily_summaries_db.mark_daily_summary_delivery_completed = MagicMock()
                 with patch('utils.other.notifications.send_notification_result', return_value=1):
-                    import utils.other.notifications as notifications_module
                     from utils.other.notifications import _send_summary_notification
 
                     _send_summary_notification(('test-uid', 'token', 'UTC'))
 
         # generate_comprehensive_daily_summary must be called only with unlocked conversations.
-        # The tick now also backfills behind the current day, so the exact expected count is the
-        # current day plus the backfill cap — pinned, not `>= 1`, because a loose bound here would
-        # hide the one regression that matters: backfill spending unbounded LLM calls.
-        assert mock_gen.call_count == 1 + notifications_module._DAILY_SUMMARY_BACKFILL_GENERATE_CAP
+        assert mock_gen.call_count == 1
         for call in mock_gen.call_args_list:
             conversations_passed = call[0][1]
             assert len(conversations_passed) == 1

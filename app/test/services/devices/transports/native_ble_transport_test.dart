@@ -130,6 +130,78 @@ void main() {
       [2, 0, 0, 0],
     ]);
   });
+  test('ensureNotifying waits for the in-flight notify confirmation before returning', () async {
+    final services = [
+      BleService(uuid: _serviceUuid, characteristicUuids: [_characteristicUuid])
+    ];
+    final confirm = Completer<void>();
+    var subscribes = 0;
+    setHostApiHandler('manageDevice', (message) async {
+      BleBridge.instance.onDeviceReady(_deviceId, services);
+      return <Object?>[];
+    });
+    setHostApiHandler('subscribeCharacteristic', (message) async {
+      subscribes++;
+      await confirm.future;
+      return <Object?>[];
+    });
+    setHostApiHandler('getBluetoothState', (message) async => ['on']);
+
+    final transport = NativeBleTransport(_deviceId);
+    addTearDown(transport.dispose);
+    await transport.connect();
+
+    // A listener starts the subscription without waiting for it, as the Bee connection does.
+    final listener = transport.getCharacteristicStream(_serviceUuid, _characteristicUuid).listen((_) {});
+    addTearDown(listener.cancel);
+    var done = false;
+    final waiting = transport.ensureNotifying(_serviceUuid, _characteristicUuid).then((on) {
+      done = true;
+      return on;
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(done, isFalse, reason: 'returned before native confirmed notifications');
+    confirm.complete();
+    expect(await waiting, isTrue);
+    expect(subscribes, 1, reason: 'the wait must join the in-flight subscription, not start another');
+    expect(await transport.ensureNotifying(_serviceUuid, _characteristicUuid), isTrue);
+    expect(subscribes, 1);
+  });
+
+  test('a link that drops mid-subscribe lets ensureNotifying go at once', () async {
+    final services = [
+      BleService(uuid: _serviceUuid, characteristicUuids: [_characteristicUuid])
+    ];
+    final confirm = Completer<void>();
+    setHostApiHandler('manageDevice', (message) async {
+      BleBridge.instance.onDeviceReady(_deviceId, services);
+      return <Object?>[];
+    });
+    setHostApiHandler('subscribeCharacteristic', (message) async {
+      await confirm.future;
+      return <Object?>[];
+    });
+    setHostApiHandler('getBluetoothState', (message) async => ['on']);
+    addTearDown(() {
+      if (!confirm.isCompleted) confirm.complete();
+    });
+
+    final transport = NativeBleTransport(_deviceId);
+    addTearDown(transport.dispose);
+    await transport.connect();
+
+    final listener = transport.getCharacteristicStream(_serviceUuid, _characteristicUuid).listen((_) {});
+    addTearDown(listener.cancel);
+    bool? result;
+    final waiting = transport.ensureNotifying(_serviceUuid, _characteristicUuid).then((on) => result = on);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(result, isNull, reason: 'returned before the subscription settled');
+    BleBridge.instance.onPeripheralDisconnected(_deviceId, 'link_lost');
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(result, isFalse, reason: 'the stale waiter was not let go when the link dropped');
+    await waiting;
+  });
+
   test('reading a characteristic the firmware does not expose skips the native read', () async {
     const disServiceUuid = '0000180a-0000-1000-8000-00805f9b34fb';
     const firmwareRevisionUuid = '00002a26-0000-1000-8000-00805f9b34fb';

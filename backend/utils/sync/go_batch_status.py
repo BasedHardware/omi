@@ -8,8 +8,7 @@ from fastapi.responses import JSONResponse
 from google.cloud.firestore_v1 import Client, DocumentReference, Transaction
 
 from config.reliability_experiments import enabled as experiment
-from utils.batch_pipeline.intake import privacy_blocked_response
-from utils.sync.admission_responses import sync_finalization_retrying
+from utils.sync.admission_responses import privacy_blocked_response, sync_finalization_retrying
 from utils.sync.poll_limit import with_custody_hold_poll_hint
 from utils.sync.stage import collection_name
 
@@ -104,7 +103,7 @@ def read_go_sync_job_status(job_id: str, uid: str, *, artifact_retry: bool) -> d
             raise sync_finalization_retrying() from None
         if status is None:
             raise HTTPException(status_code=404, detail='Sync job not found')
-        return status
+        return {key: value for key, value in status.items() if key != 'reopenable'}  # for intake only
     row = _go_status_ledger_row(job_id, uid)
     epoch = row.get('engine_epoch')
     if row.get('engine') != 'go' or type(epoch) is not int or epoch < 1 or row.get('job_id') != job_id:

@@ -13,14 +13,24 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Literal, Mapping, TypedDict
 
 from google.cloud import firestore
+from config.capture_retention import RETAINED_AT
 from config.server_batch import owned as server_batch_owned
 from config import listen_reconnect
 from config.batch_pipeline_projection_rebuild import enabled as projection_debt_enabled
 
-from database import conversations as conversations_db, record_projection_rebuild, transcript_pointer
+from database import (
+    conversations as conversations_db,
+    mobile_batch_guard,
+    mobile_late_marker,
+    mobile_late_metrics,
+    record_projection_rebuild,
+    transcript_pointer,
+)
+from database.go_conversation_purge import GO_SESSION_BINDING
+from database.live_producer import LiveProducer, TOKEN, VERSION
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database.quiet_check_retirement import stop_quiet_check_for_conversation
-from database._client import get_firestore_client
+from database._client import get_firestore_client, run_in_transaction
 from database.people_stats_cache import invalidate_people_stats_cache
 
 RECORDING_SESSIONS_COLLECTION = 'recording_sessions'
@@ -60,9 +70,17 @@ class RecordingSessionEvent(TypedDict):
 
 
 def _preserve_registered_audio(conversation: Mapping[str, Any]) -> bool:
-    """An empty-row cleanup never authorizes deleting a registered recording."""
+    """An empty-row cleanup never authorizes deleting a registered recording.
+
+    Go binds a live row before its first words land, and drops the audio when the bound row is
+    missing. A silent upload clears the binding, so the row can be deleted again.
+    """
     return bool(
         conversation.get('audio_files')
+        or conversation.get(GO_SESSION_BINDING)
+        or conversation.get('mobile_batch_archived')
+        or any(str(k).startswith('custody:') for k in conversation.get('record_upload_sessions') or {})
+        or mobile_batch_guard.waiting(conversation, _now())
         or conversation.get('server_batch_audio_received') is True
         or conversation.get('server_batch_audio_start') is not None
         or conversation.get('server_batch_audio_end') is not None
@@ -104,9 +122,10 @@ def _create_or_get_recording_session_txn(
     uid: str,
     recording_session_id: str,
     proposed_conversation_id: str,
-    now: datetime,
     include_conversation_snapshot: bool,
+    live_producer: LiveProducer | None = None,
 ) -> dict[str, Any]:
+    now = _now()
     snapshot = session_ref.get(transaction=transaction)
     session_exists = bool(getattr(snapshot, 'exists', False))
     if session_exists:
@@ -141,16 +160,25 @@ def _create_or_get_recording_session_txn(
     conversation_snapshot = conversation_ref.get(transaction=transaction)
     conversation = conversation_snapshot.to_dict() or {} if getattr(conversation_snapshot, 'exists', False) else None
 
+    if live_producer is not None:
+        if not live_producer.matches(
+            uid, proposed_conversation_id, recording_session_id
+        ) or not live_producer.can_claim(conversation or {}, current if session_exists else None):
+            raise ValueError('live producer fenced')
+        current[TOKEN] = live_producer.token
+    elif VERSION in (conversation or {}) or TOKEN in current:
+        raise ValueError('live producer required')
+
     if session_exists:
         if (
             current.get('conversation_id') == proposed_conversation_id
             and str(current.get('lifecycle_phase') or 'in_progress') == 'in_progress'
             and not listen_reconnect.producer(conversation or {})
         ):
-            transaction.update(
-                session_ref,
-                {'lease_expires_at': now + RECORDING_SESSION_LEASE_DURATION, 'updated_at': now},
-            )
+            renewal: dict[str, Any] = {'lease_expires_at': now + RECORDING_SESSION_LEASE_DURATION, 'updated_at': now}
+            if live_producer is not None:
+                renewal[TOKEN] = live_producer.token
+            transaction.update(session_ref, renewal)
     else:
         transaction.create(session_ref, current)
 
@@ -175,22 +203,22 @@ def create_or_get_recording_session(
     *,
     firestore_client: Any = None,
     include_conversation_snapshot: bool = False,
+    live_producer: LiveProducer | None = None,
 ) -> dict[str, Any]:
     """Atomically bind a session to exactly one canonical conversation ID."""
     if not uid or not recording_session_id or not proposed_conversation_id:
         raise ValueError('uid, recording_session_id, and proposed_conversation_id are required')
     client = _client(firestore_client)
-    transaction = client.transaction()
-    transactional = firestore.transactional(_create_or_get_recording_session_txn)
-    return transactional(
-        transaction,
+    return run_in_transaction(
+        client,
+        _create_or_get_recording_session_txn,
         _session_ref(client, uid, recording_session_id),
         client.collection('users').document(uid).collection(CONVERSATIONS_COLLECTION),
         uid,
         recording_session_id,
         proposed_conversation_id,
-        _now(),
         include_conversation_snapshot,
+        live_producer,
     )
 
 
@@ -200,7 +228,7 @@ def _renew_recording_session_lease_txn(
     uid: str,
     recording_session_id: str,
     conversation_id: str,
-    now: datetime,
+    live_producer: LiveProducer | None = None,
 ) -> bool:
     snapshot = session_ref.get(transaction=transaction)
     if not getattr(snapshot, 'exists', False):
@@ -214,6 +242,12 @@ def _renew_recording_session_lease_txn(
         or current.get('listen_producer_token')
     ):
         return False
+    if live_producer is None:
+        if TOKEN in current:
+            return False
+    elif not live_producer.bound(current) or current.get(TOKEN) != live_producer.token:
+        return False
+    now = _now()
     transaction.update(
         session_ref,
         {'lease_expires_at': now + RECORDING_SESSION_LEASE_DURATION, 'updated_at': now},
@@ -227,20 +261,20 @@ def renew_recording_session_lease(
     conversation_id: str,
     *,
     firestore_client: Any = None,
+    live_producer: LiveProducer | None = None,
 ) -> bool:
     """Renew a live session's lease against its identity and phase fence."""
     if not uid or not recording_session_id or not conversation_id:
         return False
     client = _client(firestore_client)
-    transaction = client.transaction()
-    transactional = firestore.transactional(_renew_recording_session_lease_txn)
-    return transactional(
-        transaction,
+    return run_in_transaction(
+        client,
+        _renew_recording_session_lease_txn,
         _session_ref(client, uid, recording_session_id),
         uid,
         recording_session_id,
         conversation_id,
-        _now(),
+        live_producer,
     )
 
 
@@ -299,8 +333,12 @@ def tombstone_and_delete_empty_conversation(
     observed_marker = marker.get() if marker is not None else None
     marker_version = observed_marker.update_time if observed_marker is not None and observed_marker.exists else None
 
+    marked_empty = False
+
     @firestore.transactional
     def _delete_empty(transaction: Any) -> bool:
+        nonlocal marked_empty
+        marked_empty = False
         # The guard authorizes the owner before even reading the row. It may
         # enroll its own row/job reads in the same transaction conflict set.
         if transaction_guard is not None:
@@ -309,6 +347,8 @@ def tombstone_and_delete_empty_conversation(
         if not getattr(snapshot, 'exists', False):
             return False
         conversation = snapshot.to_dict() or {}
+        if RETAINED_AT in conversation:
+            return False
         closed_empty_batch = bool(
             server_batch_owned(conversation)
             and (
@@ -370,14 +410,36 @@ def tombstone_and_delete_empty_conversation(
                     and session.get('recording_session_id') == recording_session_id
                     and session.get('conversation_id') == conversation_id
                 ):
+                    if mobile_batch_guard.pending(session):
+                        return False
                     phase = str(session.get('lifecycle_phase') or 'in_progress')
                     if phase not in _TERMINAL_PHASES:
+                        updated_at = _now()
+                        late = {}
+                        # Only the quiet worker supplies both proofs without the orphan-repair override.
+                        if (
+                            require_expired_recording_lease
+                            and transaction_guard is not None
+                            and closed_empty_batch
+                            and not allow_empty_server_batch
+                        ):
+                            late = mobile_late_marker.empty_patch(
+                                client,
+                                transaction,
+                                conversation_ref,
+                                conversation,
+                                recording_session_id,
+                                session,
+                                updated_at,
+                            )
+                            marked_empty = bool(late)
                         transaction.update(
                             session_ref,
                             {
+                                **late,
                                 'lifecycle_phase': 'discarded',
                                 'lifecycle_sequence': int(session.get('lifecycle_sequence') or 0) + 1,
-                                'updated_at': _now(),
+                                'updated_at': updated_at,
                             },
                         )
         if deleted_conversation is not None:
@@ -393,9 +455,43 @@ def tombstone_and_delete_empty_conversation(
     with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.EMPTY_DELETE):
         deleted = transcript_pointer.run_preloaded_transactional(client, _delete_empty)
     if deleted:
+        if marked_empty:
+            mobile_late_metrics.observe('empty_marked')
         stop_quiet_check_for_conversation(uid, conversation_id, firestore_client=client)
         invalidate_people_stats_cache(uid)
     return deleted
+
+
+def _phase_update(phase: RecordingPhase, sequence: int, now: datetime) -> dict[str, Any]:
+    return {'lifecycle_phase': phase, 'lifecycle_sequence': sequence + 1, 'updated_at': now}
+
+
+def prepare_recovered_completion(
+    client: Any, transaction: Any, uid: str, cid: str, sid: str, token: str, now: datetime
+) -> tuple[Any, dict[str, Any]] | None:
+    """Prepare a terminal envelope for a drained producer. The projection transaction owns its write."""
+    ref = _session_ref(client, uid, sid)
+    session = ref.get(transaction=transaction).to_dict() or {}
+    sequence = session.get('lifecycle_sequence')
+    expiry = session.get('lease_expires_at')
+    if (
+        session.get('uid') != uid
+        or session.get('recording_session_id') != sid
+        or session.get('conversation_id') != cid
+        or session.get('mapping_conflict')
+        or TOKEN in session
+        or session.get('listen_producer_token') != token
+        or session.get('schema_version') != RECORDING_SESSION_SCHEMA_VERSION
+        or session.get('lifecycle_version') != LIFECYCLE_ENVELOPE_VERSION
+        or session.get('lifecycle_phase') not in ('in_progress', 'processing')
+        or type(sequence) is not int
+        or not 0 <= sequence < 2**63 - 1
+        or not isinstance(expiry, datetime)
+        or expiry.tzinfo is None
+        or expiry > now
+    ):
+        return None
+    return ref, _phase_update('completed', sequence, now)
 
 
 def _record_lifecycle_event_txn(
@@ -404,7 +500,6 @@ def _record_lifecycle_event_txn(
     recording_session_id: str,
     conversation_id: str,
     phase: RecordingPhase,
-    now: datetime,
 ) -> RecordingSessionEvent:
     snapshot = session_ref.get(transaction=transaction)
     if not getattr(snapshot, 'exists', False):
@@ -463,17 +558,14 @@ def _record_lifecycle_event_txn(
             'discard_reason': None,
         }
 
-    next_sequence = sequence + 1
-    transaction.update(
-        session_ref,
-        {'lifecycle_phase': phase, 'lifecycle_sequence': next_sequence, 'updated_at': now},
-    )
+    update = _phase_update(phase, sequence, _now())
+    transaction.update(session_ref, update)
     return {
         'recording_session_id': recording_session_id,
         'conversation_id': bound_conversation_id,
         'lifecycle_version': version,
         'lifecycle_phase': phase,
-        'lifecycle_sequence': next_sequence,
+        'lifecycle_sequence': update['lifecycle_sequence'],
         'accepted': True,
         'discard_reason': None,
     }
@@ -491,13 +583,11 @@ def record_lifecycle_event(
     if phase not in _PHASE_ORDER:
         raise ValueError(f'unsupported recording lifecycle phase: {phase}')
     client = _client(firestore_client)
-    transaction = client.transaction()
-    transactional = firestore.transactional(_record_lifecycle_event_txn)
-    return transactional(
-        transaction,
+    return run_in_transaction(
+        client,
+        _record_lifecycle_event_txn,
         _session_ref(client, uid, recording_session_id),
         recording_session_id,
         conversation_id,
         phase,
-        _now(),
     )

@@ -4,6 +4,7 @@ import hashlib
 import logging
 import os
 
+from config.flag_evaluations import record as record_evaluation
 from config.refactor_modes import default_off, default_on
 from config.rollout_cohorts import (
     V3_HOLDOUT_COHORT,
@@ -73,14 +74,29 @@ def bounded_pending_enabled() -> bool:
 
 
 WAKE_COALESCE_ENV = 'CONVERSATIONS_V3_WAKE_COALESCE'
+WAKE_COALESCE_PASSES = 'passes'
+WAKE_COALESCE_ON_PERCENT_ENV = 'CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT'
 
 
-def wake_coalesce_enabled() -> bool:
-    """Default off (SCA-6050 Phase 1): ``on`` gives fewer builder wakes for the same owed work. Unset or off keeps
-    every wake as on main: a wake per write on an already-owed recording, one per unfinished group, hold and
-    settlement deadline, a lease-token-named continuation per paged pass, and an unprobed ``instant_live_text``
-    follow-up. Read per call, so a change applies at the next wake without a restart."""
+def pass_wakes_coalesced() -> bool:
+    """Both passes and on enable C2 and C3 for every builder pass."""
+    if os.getenv(WAKE_COALESCE_ENV, '').strip().lower() == WAKE_COALESCE_PASSES:
+        record_evaluation(WAKE_COALESCE_ENV, True)
+        return True
     return default_off(WAKE_COALESCE_ENV)
+
+
+def wake_coalesce_cohort(cid: str) -> str | None:
+    """Select C1 owed-write names consistently across producers. Zero restores passes."""
+    if not pass_wakes_coalesced() or not cid:
+        return None
+    try:
+        percent = int(os.getenv(WAKE_COALESCE_ON_PERCENT_ENV, '0'))
+    except ValueError:
+        percent = 0
+    selected = 0 < percent <= 100 and int(hashlib.sha256(cid.encode()).hexdigest(), 16) % 100 < percent
+    record_evaluation(WAKE_COALESCE_ON_PERCENT_ENV, selected)
+    return 'on' if selected else WAKE_COALESCE_PASSES
 
 
 def commit_lease_renewal_enabled() -> bool:
@@ -97,6 +113,10 @@ def multipart_backfill_bound(row: dict) -> bool:
     return any(row.get(key) for key in ('backfilled', 'v3_backfill_run', '_v3_backfill_run', 'v3_backfill_prior'))
 
 
+def conversation_headroom_enabled() -> bool:
+    return default_off('CONVERSATION_HEADROOM_WRITES')
+
+
 def multipart_transcript_write_enabled(uid: str) -> bool:
     return default_off('CONVERSATIONS_V3_MULTIPART_WRITES') and cohort_admits(
         uid, os.getenv('CONVERSATIONS_V3_MULTIPART_WRITE_COHORT')
@@ -104,13 +124,10 @@ def multipart_transcript_write_enabled(uid: str) -> bool:
 
 
 def multipart_transcript_reclamation_enabled() -> bool:
-    """Requires explicit activation after bounded readers are serving and drained."""
-    cohort = parse_cohort(os.getenv('CONVERSATIONS_V3_MULTIPART_WRITE_COHORT'))
-    return (
-        bool(cohort and (cohort[0] or cohort[1]))
-        and default_off('CONVERSATIONS_V3_MULTIPART_WRITES')
-        and default_off('CONVERSATIONS_V3_MULTIPART_RECLAIM')
-    )
+    """Requires explicit activation after bounded readers are serving and drained. It does not
+    follow the write switch: a conversation already in parts keeps retiring parts while new
+    promotions are off, and its queue of at most 128 must keep draining."""
+    return default_off('CONVERSATIONS_V3_MULTIPART_RECLAIM')
 
 
 def size_quarantine_enabled() -> bool:
@@ -273,9 +290,94 @@ def quality_guards_enabled() -> bool:
     return default_on(QUALITY_GUARDS_ENV)
 
 
+# SCA-6050, both read per call. The instant_live_text follow-up of a refused write-driven wake reads the owner's
+# listen presence and counts it (omi_conversations_v3_late_follow_up_presence_total). Measurement is a kill
+# switch (on unless off). Suppression is opt-in (off unless on): on, no follow-up is enqueued while every live
+# listen session of the owner reports its transcript hidden; it needs the measurement on.
+LATE_FOLLOW_UP_PRESENCE_READ_ENV = 'CONVERSATIONS_V3_LATE_FOLLOW_UP_PRESENCE_READ'
+LATE_FOLLOW_UP_PRESENCE_SKIP_ENV = 'CONVERSATIONS_V3_LATE_FOLLOW_UP_PRESENCE_SKIP'
+
+
+def late_follow_up_presence_read_enabled() -> bool:
+    return default_on(LATE_FOLLOW_UP_PRESENCE_READ_ENV)
+
+
+def late_follow_up_presence_skip_enabled() -> bool:
+    return default_off(LATE_FOLLOW_UP_PRESENCE_SKIP_ENV)
+
+
+# SCA-6050 (Margin 50). A hidden owner's relaxed follow-up is due at the start of the next minute, when that minute's
+# first write (or the builder's own continuation, due at least a minute after its pass) creates the minute's ordinary
+# task (``<prefix>-<minute>``). Both passes ran, about a second apart, and the second mostly re-read what the first
+# had just grouped. On, the follow-up takes that
+# minute's ordinary name, so the next write joins it (refused name, its own follow-up as before) instead of
+# buying a second pass. Same due second, queue, route and payload as the ``-late-`` follow-up it replaces. Kill
+# switch: on unless off; read per call. Off restores the ``<task>-late-<second>`` name.
+LATE_FOLLOW_UP_MINUTE_NAME_ENV = 'CONVERSATIONS_V3_LATE_FOLLOW_UP_MINUTE_NAME'
+
+
+def late_follow_up_minute_name_enabled() -> bool:
+    return default_on(LATE_FOLLOW_UP_MINUTE_NAME_ENV)
+
+
+# Margin 50 W2D. The instant_live_text follow-up is due at the end of a 15 s slot (triggers.FOLLOW_UP_SLOT_SECONDS),
+# so sustained speech buys up to four extra builder passes a minute. When every live listen session of the owner
+# reports its transcript hidden (the presence read above answers ``hidden``) nobody can see that text sooner, and
+# the follow-up is due at the end of a 60 s slot instead: one per minute, never skipped. Every other answer (visible,
+# unknown, stale, no_entry, error, unconfigured, measurement off) keeps the 15 s slot. Kill switch: on unless off;
+# read per call. Off restores the 15 s slot for every owner.
+LATE_CADENCE_RELAX_ENV = 'CONVERSATIONS_V3_LATE_CADENCE_RELAX'
+
+
+def late_cadence_relax_enabled() -> bool:
+    return default_on(LATE_CADENCE_RELAX_ENV)
+
+
+# Margin 50 row #20. A conversation the builder creates stores ``has_photos: False``, like every other create path
+# (database.conversations). Without the marker each later get_conversation runs an empty photos subcollection query
+# (database.helpers.with_photos), one billed read per conversation read. Photos are only ever added to an existing
+# conversation, by a transaction that sets the marker True. Kill switch: on unless off; read per commit. Off stores
+# new rows without the marker, as before.
+NEW_ROW_PHOTO_MARKER_ENV = 'CONVERSATIONS_V3_NEW_ROW_PHOTO_MARKER'
+
+
+def new_row_photo_marker_enabled() -> bool:
+    return default_on(NEW_ROW_PHOTO_MARKER_ENV)
+
+
 def daily_synthesis_enabled() -> bool:
     """The admitted-only daily synthesis replaces the legacy daily summary prompt (fallback on any failure)."""
     return default_on(DAILY_SYNTHESIS_ENV)
+
+
+# Card cohesion and junk cleanup (2026-12-14). Each is a kill switch: on unless set to a false word, read per call.
+JUNK_LOOP_GUARDS_ENV = 'CONVERSATIONS_V3_JUNK_LOOP_GUARDS'
+UNRESOLVED_LOOP_GUARD_ENV = 'CONVERSATIONS_V3_UNRESOLVED_LOOP_GUARD'
+STALE_OVERVIEW_RESET_ENV = 'CONVERSATIONS_V3_STALE_OVERVIEW_RESET'
+FOLLOWUPS_SKIP_DICTATION_ENV = 'CONVERSATIONS_V3_FOLLOWUPS_SKIP_DICTATION'
+
+
+def junk_loop_guards_enabled() -> bool:
+    """Long runs of a one- or two-word non-owner clause collapse on the card (``pre_filter``), and a short card whose
+    only real words are sparse unspaced script from no recognised owner leaves Home (``visibility.hide_fragments``)."""
+    return default_on(JUNK_LOOP_GUARDS_ENV)
+
+
+def unresolved_loop_guard_enabled() -> bool:
+    """A card nobody is recognised or labelled on leaves Home when it is a one-voice recognizer loop, mostly transit
+    announcements, or a background clip under a minute and below the word minimum
+    (``visibility.unowned_junk``, ``visibility.project``)."""
+    return default_on(UNRESOLVED_LOOP_GUARD_ENV)
+
+
+def stale_overview_reset_enabled() -> bool:
+    """A rebuilt card that lost most of the span its notes summarized drops those notes (``planner.build``)."""
+    return default_on(STALE_OVERVIEW_RESET_ENV)
+
+
+def followups_skip_dictation_enabled() -> bool:
+    """Voice-work cards (dictation to an agent or software) get no "Follow-ups mentioned" notes section."""
+    return default_on(FOLLOWUPS_SKIP_DICTATION_ENV)
 
 
 OWNER_PERSPECTIVE_GUARD_ENV = 'CONVERSATIONS_V3_OWNER_PERSPECTIVE_GUARD'
@@ -358,9 +460,11 @@ OUTLINE_POLICIES = ('off', 'key', 'key_np')
 def outline_policy() -> str:
     """``OMI_V3_OUTLINE_POLICY``: how the v3 builder stores and finds a stretch's outline.
 
-    ``key`` (default, and any unknown value): by what was said alone. ``key_np``: ``key``, with the preceding
-    conversation left out of the key (it stays in the prompt). ``off``: the kill switch, the earlier key over
-    the whole prompt.
+    ``key`` (default, and any unknown value): the stretch's own messages, including its pinned language rule,
+    and the preceding conversation's title and line. The account background (profile, bound people, the day's
+    earlier titles) is out of the key and is read only for a model call. ``key_np``: ``key``, with the preceding
+    conversation also left out of the key (it stays in the prompt). ``off``: the kill switch, the earlier key
+    over the whole prompt.
     """
     value = os.getenv('OMI_V3_OUTLINE_POLICY', 'key').strip().lower()
     return value if value in OUTLINE_POLICIES else 'key'

@@ -8,7 +8,7 @@ from google.api_core.exceptions import PermissionDenied
 import pytest
 
 from tests.unit.test_sync_reprocess_coalesce import state, pipeline, sweep_query  # noqa: F401
-from utils.sync import reprocess
+from utils.sync import bridge_pending, reprocess
 
 
 @pytest.fixture
@@ -35,17 +35,18 @@ def test_real_deleted_callback_is_terminal_after_percent_rollback(admitted, pipe
 def test_open_live_callback_durably_defers_before_ack_and_then_completes(admitted, pipeline, monkeypatch):
     rows, tasks = admitted
     key = reprocess.key('u', 'c')
+    monkeypatch.setattr(bridge_pending, 'current_time', lambda: 120)
     process = callback(pipeline, monkeypatch, {'sync_live_target': True, 'status': 'in_progress'})
     token = tasks[0]['task_token']
     assert reprocess.run(key, token, process, now=120) == 'deferred'
     assert rows[key]['deferred_reason'] == 'open_live_target'
     assert rows[key]['summary_deadline_at'] == 120 and rows[key]['first_pending_at'] == 0
-    assert rows[key]['due_at'] == 240 and rows[key]['lease_until'] == 0
+    assert rows[key]['due_at'] == 720 and rows[key]['lease_until'] == 0
     assert not rows[key].get('summary_seen') and not rows[key].get('dormant')
     assert tasks[-1] == rows[key] and tasks[-1]['task_token'] != token
     assert reprocess.run(key, token, Mock(), now=121) == 'stale'
     output = SimpleNamespace(structured={'overview': 'Synthetic committed summary'})
-    assert reprocess.run(key, tasks[-1]['task_token'], lambda *_: output, now=240) == 'processed'
+    assert reprocess.run(key, tasks[-1]['task_token'], lambda *_: output, now=720) == 'processed'
     assert rows[key]['summary_seen']
 
 
@@ -165,9 +166,7 @@ def test_unresolved_redirect_keeps_its_cadence_fresh_and_polls_hourly_at_the_gra
     assert rows[key]['deferred_since'] == 120 and not rows[key].get('dormant')
 
 
-@pytest.mark.parametrize('progressive', ['false', 'true'])
-def test_new_deferral_reason_on_an_old_obligation_restarts_the_grace(admitted, pipeline, monkeypatch, progressive):
-    monkeypatch.setenv('ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF', progressive)
+def test_new_deferral_reason_on_an_old_obligation_restarts_the_grace(admitted, pipeline, monkeypatch):
     rows, tasks = admitted
     key = reprocess.key('u', 'c')
     assert reprocess.run(key, tasks[-1]['task_token'], _stuck_redirect(pipeline, monkeypatch), now=120) == 'deferred'
@@ -178,9 +177,7 @@ def test_new_deferral_reason_on_an_old_obligation_restarts_the_grace(admitted, p
     assert rows[key]['deferred_reason'] == 'pending_live_bridge'
 
 
-@pytest.mark.parametrize('progressive', ['false', 'true'])
-def test_completed_callback_ends_the_deferral_episode(admitted, pipeline, monkeypatch, progressive):
-    monkeypatch.setenv('ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF', progressive)
+def test_completed_callback_ends_the_deferral_episode(admitted, pipeline, monkeypatch):
     rows, tasks = admitted
     key = reprocess.key('u', 'c')
     assert reprocess.run(key, tasks[-1]['task_token'], _stuck_redirect(pipeline, monkeypatch), now=120) == 'deferred'
@@ -193,176 +190,14 @@ def test_completed_callback_ends_the_deferral_episode(admitted, pipeline, monkey
     assert not rows[key].get('dormant') and 'deferred_since' not in rows[key]
 
 
-BACKOFF_ENV = 'ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF'
-HOUR, DAY = 3600, 86400
-
-
-def _episode_windows(ages):
-    """Deliveries by episode age: inside the 6 h grace, 6-24 h, and 24 h up to the 72 h age gate."""
-    grace = reprocess.STUCK_DEFER_GRACE_SECONDS
-    return sum(a < grace for a in ages), sum(grace <= a < DAY for a in ages), sum(DAY <= a for a in ages)
-
-
-def test_open_live_target_backs_off_only_when_switched_on(admitted, pipeline, monkeypatch):
-    monkeypatch.delenv(BACKOFF_ENV, raising=False)  # unset is the default: off
-    rows, tasks = admitted
-    key, process = reprocess.key('u', 'c'), _defer_with(pipeline, defer_reason='open_live_target')
-    initial = deepcopy(rows[key]), list(tasks)
-
-    def episode_ages():  # The sync handler path (run), up to the 72 h age gate on first_pending_at=0.
-        now, times = 120, []
-        while now < 72 * HOUR:
-            assert reprocess.run(key, tasks[-1]['task_token'], process, now=now) == 'deferred'
-            assert rows[key]['deferred_since'] == 120 and rows[key]['task_due_at'] == rows[key]['due_at']
-            times.append(now - 120)
-            now = rows[key]['due_at']
-        return times
-
-    default = episode_ages()  # The switch starts off: the old cliff, exactly.
-    rows[key], tasks[:] = deepcopy(initial[0]), initial[1]
-    monkeypatch.setenv(BACKOFF_ENV, 'true')
-    progressive = episode_ages()
-    assert _episode_windows(default) == (180, 18, 48)
-    assert _episode_windows(progressive) == (22, 18, 48)  # past the grace both poll hourly
-    # A fresh episode resumes as fast as today: identical polls while a quarter of its age is under 120 s.
-    assert progressive[:6] == default[:6] == [0, 120, 240, 360, 480, 600]
-    # The added resume delay is bounded: today's cadence, or a quarter of the time waited, never over an hour.
-    live, poll = reprocess.LIVE_DEFER_SECONDS, reprocess.STUCK_DEFER_POLL_SECONDS
-    assert all(b - a <= max(live, min(a / 4, poll)) for a, b in zip(progressive, progressive[1:]))
-
-
-def _schedule(base, reason='open_live_target', end=72 * HOUR):
-    now, ages = 0.0, []
-    while now < end:
-        ages.append(now)
-        now = reprocess.custody_defer_until({'defer_reason': reason, 'defer_until': now + base}, 0.0, now)
-    return ages
-
-
-@pytest.mark.parametrize(
-    ('reason', 'base', 'progressive'),
-    [
-        ('open_live_target', reprocess.LIVE_DEFER_SECONDS, (22, 18, 48)),
-        ('pending_live_bridge', 30, (28, 18, 48)),  # the bridge asks for now + 30
-        ('redirect_unresolved', reprocess.LIVE_DEFER_SECONDS, (180, 18, 48)),  # keeps the cliff (SCA-7791)
-        ('conversation_missing', reprocess.LIVE_DEFER_SECONDS, (180, 18, 48)),
-    ],
-)
-def test_stuck_deliveries_per_row_up_to_the_age_gate(monkeypatch, reason, base, progressive):
-    cliff = (6 * HOUR // base, 18, 48)
-    monkeypatch.delenv(BACKOFF_ENV, raising=False)
-    assert _episode_windows(_schedule(base, reason)) == cliff  # default off
-    monkeypatch.setenv(BACKOFF_ENV, 'true')
-    assert _episode_windows(_schedule(base, reason)) == progressive
-
-
-def test_custody_defer_until_waits_a_quarter_of_the_episode_age(monkeypatch):
-    monkeypatch.setenv(BACKOFF_ENV, 'true')
-    defer_until, live = reprocess.custody_defer_until, reprocess.LIVE_DEFER_SECONDS
-    poll = reprocess.STUCK_DEFER_POLL_SECONDS
-    live_target = {'defer_reason': 'open_live_target'}
-    assert defer_until(live_target, 0, 0) == live
-    assert defer_until(live_target, 0, 479) == 479 + live  # under 8 min the caller's 120 s wins
-    assert defer_until(live_target, 0, 2 * HOUR) == 2 * HOUR + HOUR / 2
-    for age in (4 * HOUR, 5 * HOUR, DAY, 3 * DAY - 60):  # the hourly ceiling holds at every age
-        assert defer_until(live_target, 0, age) == age + poll
-    assert defer_until(live_target, 10 * HOUR, 10 * HOUR + 60) == 10 * HOUR + 60 + live  # the episode clock
-    # Never earlier than the caller's own wake; a 30 s bridge keeps 30 s for its first two minutes.
-    assert defer_until({**live_target, 'defer_until': 3 * HOUR}, 0, 2 * HOUR) == 3 * HOUR
-    assert defer_until({'defer_reason': 'pending_live_bridge', 'defer_until': 100 + 30}, 0, 100) == 130
-    # The other stuck causes keep the cliff; causes outside the set keep the caller's cadence.
-    for reason in ('redirect_unresolved', 'conversation_missing'):
-        assert defer_until({'defer_reason': reason}, 0, 2 * HOUR) == 2 * HOUR + live
-        assert defer_until({'defer_reason': reason}, 0, 6 * HOUR) == 6 * HOUR + poll
-    for reason in ('quiet_wait', 'empty_output', 'v3_custody_conflict', 'not_due'):
-        assert defer_until({'defer_reason': reason, 'defer_until': 2 * HOUR + 30}, 0, 2 * HOUR) == 2 * HOUR + 30
-    assert defer_until({}, 0, 2 * HOUR) == 2 * HOUR + live
-
-
-def test_progressive_backoff_switch_defaults_off_and_is_read_per_call(monkeypatch):
-    defer_until, live = reprocess.custody_defer_until, reprocess.LIVE_DEFER_SECONDS
-    grace, poll = reprocess.STUCK_DEFER_GRACE_SECONDS, reprocess.STUCK_DEFER_POLL_SECONDS
-    bridge = {'defer_reason': 'pending_live_bridge'}
-    monkeypatch.delenv(BACKOFF_ENV, raising=False)
-    assert defer_until(bridge, 0, 2 * HOUR) == 2 * HOUR + live
-    assert defer_until(bridge, 0, grace) == grace + poll
-    monkeypatch.setenv(BACKOFF_ENV, 'true')
-    assert defer_until(bridge, 0, 2 * HOUR) == 2 * HOUR + HOUR / 2
-    monkeypatch.setenv(BACKOFF_ENV, 'false')
-    assert defer_until(bridge, 0, 2 * HOUR) == 2 * HOUR + live
-
-
-def test_age_gate_decision_near_72h_is_unchanged(monkeypatch):
-    # Past the grace the progressive wait equals today's hourly poll at every age, so the delivery that
-    # meets the 72 h age gate comes at most one hour after it, as today.
-    for reason in ('open_live_target', 'pending_live_bridge'):
-        context = {'defer_reason': reason, 'defer_until': 0}
-        for age in range(6 * HOUR, 74 * HOUR, 599):
-            monkeypatch.setenv(BACKOFF_ENV, 'false')
-            off = reprocess.custody_defer_until({**context, 'defer_until': age + 30}, 0, age)
-            monkeypatch.setenv(BACKOFF_ENV, 'true')
-            assert reprocess.custody_defer_until({**context, 'defer_until': age + 30}, 0, age) == off
-
-
-@pytest.mark.parametrize('progressive', ['false', 'true'])
-def test_row_near_the_age_gate_parks_as_today(admitted, pipeline, monkeypatch, progressive):
-    monkeypatch.setenv(BACKOFF_ENV, progressive)
-    monkeypatch.setenv('ENRICHMENT_MAX_AGE_HOURS', '72')
-    rows, tasks = admitted
-    key, process = reprocess.key('u', 'c'), _defer_with(pipeline, defer_reason='open_live_target')
-    since = 1000
-    rows[key].update(deferred_reason='open_live_target', deferred_since=since, first_pending_at=since)
-    now = since + 71.5 * HOUR
-    assert reprocess.run(key, tasks[-1]['task_token'], process, now=now) == 'deferred'
-    assert rows[key]['due_at'] == now + reprocess.STUCK_DEFER_POLL_SECONDS and rows[key]['deferred_since'] == since
-    assert reprocess.run(key, tasks[-1]['task_token'], process, now=rows[key]['due_at']) == 'parked'
-
-
-def test_row_mid_episode_when_the_switch_turns_on_keeps_its_episode(admitted, pipeline, monkeypatch):
-    monkeypatch.setenv(BACKOFF_ENV, 'false')
-    rows, tasks = admitted
-    key, process = reprocess.key('u', 'c'), _defer_with(pipeline, defer_reason='open_live_target')
-    assert reprocess.run(key, tasks[-1]['task_token'], process, now=120) == 'deferred'
-    now = 120 + 2 * HOUR
-    assert reprocess.run(key, tasks[-1]['task_token'], process, now=now) == 'deferred'
-    assert rows[key]['due_at'] == now + reprocess.LIVE_DEFER_SECONDS  # off: the old cadence
-    monkeypatch.setenv(BACKOFF_ENV, 'true')
-    now = rows[key]['due_at']  # its persisted wake is honoured; only the next calculation changes
-    assert reprocess.run(key, tasks[-1]['task_token'], process, now=now) == 'deferred'
-    assert rows[key]['deferred_since'] == 120 and rows[key]['due_at'] == now + (now - 120) / 4
-    monkeypatch.setenv(BACKOFF_ENV, 'false')  # rollback: the persisted due stays, the next poll is 120 s again
-    now = rows[key]['due_at']
-    assert reprocess.run(key, tasks[-1]['task_token'], process, now=now) == 'deferred'
-    assert rows[key]['due_at'] == now + reprocess.LIVE_DEFER_SECONDS and rows[key]['deferred_since'] == 120
-
-
-def test_sweep_neither_wakes_a_backed_off_row_early_nor_strands_a_lost_wake(
-    admitted, pipeline, sweep_query, monkeypatch
-):
-    monkeypatch.setenv(BACKOFF_ENV, 'true')
-    rows, tasks = admitted
-    key, process = reprocess.key('u', 'c'), _defer_with(pipeline, defer_reason='open_live_target')
-    assert reprocess.run(key, tasks[-1]['task_token'], process, now=120) == 'deferred'
-    now = 120 + 2 * HOUR
-    assert reprocess.run(key, tasks[-1]['task_token'], process, now=now) == 'deferred'
-    due, token, created = rows[key]['due_at'], rows[key]['task_token'], len(tasks)
-    assert due == now + HOUR / 2 and rows[key]['wake_check_after'] == now + reprocess.LIVE_DEFER_SECONDS
-    monkeypatch.setattr(reprocess, '_wake_exists', Mock(return_value=False))  # the Cloud Task was lost
-    for at in (now + 300, now + 1200, due - 1):  # past wake_check_after, before due: the sweep leaves it
-        assert reprocess.sweep(now=at) == {'repaired': 0, 'error': 0}
-    assert rows[key]['task_token'] == token and len(tasks) == created
-    assert reprocess.sweep(now=due + 60) == {'repaired': 1, 'error': 0}  # once due, the safety net re-wakes it
-    assert len(tasks) == created + 1 and rows[key]['task_token'] != token
-
-
 def test_custody_defer_until_extends_only_stuck_reasons_past_the_grace():
     late = reprocess.STUCK_DEFER_GRACE_SECONDS + 10
     poll, live = reprocess.STUCK_DEFER_POLL_SECONDS, reprocess.LIVE_DEFER_SECONDS
     defer_until = reprocess.custody_defer_until
     assert defer_until({'defer_reason': 'pending_live_bridge', 'defer_until': 40}, 0, 10) == 40
-    assert defer_until({'defer_reason': 'pending_live_bridge', 'defer_until': late + 30}, 0, late) == late + poll
+    assert defer_until({'defer_reason': 'pending_live_bridge', 'defer_until': late + 30}, 0, late) == late + 30
     assert defer_until({'defer_reason': 'conversation_missing'}, 0, late) == late + poll
-    assert defer_until({'defer_reason': 'open_live_target'}, late - 60, late) == late + live
+    assert defer_until({'defer_reason': 'open_live_target'}, 0, late) == late + live
     assert defer_until({'defer_reason': 'quiet_wait', 'defer_until': late + 30}, 0, late) == late + 30
     far = late + 2 * poll
     assert defer_until({'defer_reason': 'redirect_unresolved', 'defer_until': far}, 0, late) == far

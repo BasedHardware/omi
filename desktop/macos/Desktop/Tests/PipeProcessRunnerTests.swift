@@ -87,6 +87,55 @@ final class PipeProcessRunnerTests: XCTestCase {
     }
   }
 
+  /// A grandchild that keeps stdout open makes the drain time out. The runner used to leave the
+  /// readability handlers installed on that path (and on timeout/cancel/output-limit), and the
+  /// handler -> process -> pipe cycle kept the pipe read FDs open forever.
+  func testDrainTimeoutReleasesPipeFileDescriptors() throws {
+    let baseline = Self.openFileDescriptorCount()
+    XCTAssertThrowsError(
+      try PipeProcessRunner.run(
+        executableURL: URL(fileURLWithPath: "/bin/sh"),
+        // The background sleep inherits stdout only; stderr hits EOF when sh exits.
+        arguments: ["-c", "sleep 8 2>/dev/null & exit 0"],
+        timeoutSeconds: 5
+      )
+    ) { error in
+      XCTAssertEqual(error.localizedDescription, "Helper process exited before stdout finished draining.")
+    }
+
+    // Handle teardown runs on the dispatch source's cancel path, so allow it a moment to land.
+    let deadline = Date().addingTimeInterval(2)
+    while Self.openFileDescriptorCount() > baseline, Date() < deadline {
+      // omi-test-quality: wall-clock-wait -- FD release happens on FileHandle's internal dispatch source cancel; there is no completion to await.
+      Thread.sleep(forTimeInterval: 0.05)
+    }
+    XCTAssertLessThanOrEqual(Self.openFileDescriptorCount(), baseline)
+  }
+
+  func testTimeoutReleasesPipeFileDescriptors() {
+    let baseline = Self.openFileDescriptorCount()
+    for _ in 0..<5 {
+      XCTAssertThrowsError(
+        try PipeProcessRunner.run(
+          executableURL: URL(fileURLWithPath: "/bin/sh"),
+          arguments: ["-c", "sleep 5"],
+          timeoutSeconds: 0.2,
+          killGraceSeconds: 0.1
+        )
+      )
+    }
+    let deadline = Date().addingTimeInterval(2)
+    while Self.openFileDescriptorCount() > baseline, Date() < deadline {
+      // omi-test-quality: wall-clock-wait -- FD release happens on FileHandle's internal dispatch source cancel; there is no completion to await.
+      Thread.sleep(forTimeInterval: 0.05)
+    }
+    XCTAssertLessThanOrEqual(Self.openFileDescriptorCount(), baseline)
+  }
+
+  private static func openFileDescriptorCount() -> Int {
+    (try? FileManager.default.contentsOfDirectory(atPath: "/dev/fd").count) ?? 0
+  }
+
   func testTerminatesWhenCancellationIsRequested() {
     XCTAssertThrowsError(
       try PipeProcessRunner.run(

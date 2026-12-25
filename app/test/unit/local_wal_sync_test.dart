@@ -1,6 +1,9 @@
+import 'package:omi/utils/reliability_experiments.dart';
+import '../support/wal_audio_proof.dart';
 import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/models/stt_provider.dart';
 import 'package:omi/services/capture/local_stt_custody.dart';
+import 'package:omi/services/telemetry/capture_intervals.dart';
 import 'dart:io';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -72,6 +75,75 @@ void main() {
     SyncRateLimiter.instance.clear();
     SyncRateLimiter.instance.clockForTesting = null;
     SyncJobPoller.instance.resetForTesting();
+  });
+
+  test('pendant counts follow durable WAL admission, dispatch and server receipt', () async {
+    final directory = await Directory.systemTemp.createTemp('pendant-counts');
+    addTearDown(() => directory.delete(recursive: true));
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/path_provider'),
+      (_) async => directory.path,
+    );
+    SharedPreferencesUtil().uid = 'owner';
+    var tick = 120000;
+    final local = LocalWalSyncImpl(
+      listener,
+      loadWals: () async => [],
+      persistWals: (_) async {},
+      uploadGate: SyncUploadGate(
+        limiter: SyncRateLimiter.instance,
+        fairUseStatusLoader: () async => null,
+        uploader: (files,
+            {onUploadProgress,
+            conversationId,
+            captureEvidence,
+            recordingSessionId,
+            audioStartSeconds,
+            audioEndSeconds,
+            claimLiveCapture = false,
+            geolocation}) async {
+          tick += 100;
+          return UploadFilesResult.queued('synthetic-job');
+        },
+      ),
+    );
+    late final CaptureIntervals report;
+    report = CaptureIntervals.active = CaptureIntervals(
+      owner: 'owner',
+      consent: 1000,
+      saved: '',
+      now: () => tick,
+      eligible: () => true,
+      pendingRanges: () => null,
+      pendingWals: () => local.pendingPendantWals(report),
+      save: (_) async => true,
+    );
+    addTearDown(() => CaptureIntervals.active = null);
+    addTearDown(local.stop);
+    local.start();
+    await local.walReady;
+    const name = 'audio_omimobilebatchabc_opus_16000_1_fs320_100.bin';
+    await File('${directory.path}/$name').writeAsBytes([1, 2, 3]);
+    final wal = Wal(
+        timerStart: 100,
+        seconds: 1,
+        totalFrames: 50,
+        storage: WalStorage.disk,
+        device: 'omimobilebatchabc',
+        deviceModel: 'Omi',
+        filePath: name,
+        status: WalStatus.miss,
+        ownerUid: 'owner',
+        codec: BleAudioCodec.opus);
+    await local.addExternalWal(wal, admittedGeneration: local.sessionGeneration);
+    expect(report.intervals(1000, tick).single['persisted_frames'], 50);
+    expect(report.intervals(1000, tick).single['pending_wals'], 1);
+    await local.syncWal(wal: wal);
+    final uploaded = report.intervals(1000, tick).single;
+    expect(uploaded['upload_attempts'], 1);
+    expect(uploaded['receipts'], 1);
+    expect(uploaded['pending_wals'], 0);
+    expect(uploaded['ble_frames'], isNull);
   });
 
   for (final origin in [WalStorage.sdcard, WalStorage.flashPage]) {
@@ -856,6 +928,8 @@ void main() {
           seconds: 60,
           storage: WalStorage.disk,
           status: status,
+          custodyDigest: confirmedDigest(),
+          audioEvidence: status == WalStatus.synced ? WalAudioEvidence.serverAudio : null,
           syncedAt: syncedAt,
         );
 
@@ -896,6 +970,37 @@ void main() {
       expect(sync.testWals, hasLength(2 * maxRetainedCaptureWalCount + 52));
     });
 
+    for (final always in [true, false]) {
+      test('storage advisory allows capture and escalates only below the reserve (Always $always)', () async {
+        SharedPreferencesUtil().unlimitedLocalStorageEnabled = always;
+        var free = lowPhoneStorageWarningBytes + 1024;
+        final ledger = LocalWalSyncImpl(listener, freeDiskBytes: () async => free);
+        Future<bool> admit() =>
+            ledger.ensureStorageAdmission(bytes: 1024, admittedGeneration: ledger.sessionGeneration);
+
+        expect(await admit(), isTrue);
+        expect(ledger.lowPhoneStorageSince, isNull);
+        expect(await admit(), isTrue, reason: 'account for the first reservation before warning');
+        final warning = ledger.lowPhoneStorageSince;
+        expect(warning, isNotNull);
+        expect(ledger.retentionRisk, isNull);
+        free = minFreeDiskReserveBytes + 3072;
+        expect(await admit(), isTrue, reason: 'exactly at reserve');
+        expect(ledger.lowPhoneStorageSince, warning);
+        expect(await admit(), isFalse);
+        expect(ledger.lowPhoneStorageSince, isNull);
+        expect(ledger.retentionRisk?.reason, 'disk_reserve');
+
+        free = minFreeDiskReserveBytes + 8192;
+        expect(await admit(), isTrue);
+        expect(ledger.retentionRisk, isNull);
+        expect(ledger.lowPhoneStorageSince, isNotNull);
+        free = 3 * lowPhoneStorageWarningBytes;
+        expect(await admit(), isTrue);
+        expect(ledger.lowPhoneStorageSince, isNull);
+      });
+    }
+
     test('admission refuses when free space would breach the 512MiB reserve', () async {
       const reserve = minFreeDiskReserveBytes;
       final low = LocalWalSyncImpl(listener, freeDiskBytes: () async => reserve + 512);
@@ -924,6 +1029,8 @@ void main() {
           seconds: 60,
           storage: storage,
           status: status,
+          custodyDigest: confirmedDigest(),
+          audioEvidence: status == WalStatus.synced ? WalAudioEvidence.serverAudio : null,
           syncedAt: syncedAt,
         );
 
@@ -939,6 +1046,18 @@ void main() {
       expect(removed, 1);
       expect(sync.testWals.map((wal) => wal.id), contains(fresh.id));
       expect(sync.testWals.map((wal) => wal.id), isNot(contains(old.id)));
+    });
+
+    test('legacy sweep keeps flagged audio until day 60 after confirmation', () async {
+      SharedPreferencesUtil().autoRemoveSyncedCopies = true;
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final ordinary = syncedCopy(syncedAt: now - 31 * Duration.secondsPerDay);
+      final protected = syncedCopy(syncedAt: now - 59 * Duration.secondsPerDay)..markSpeechDetectedNoText();
+      final expired = syncedCopy(syncedAt: now - 60 * Duration.secondsPerDay)..markSpeechDetectedNoText();
+      sync.testWals = [ordinary, protected, expired];
+
+      expect(await sync.enforceSyncedCopyRetentionForTesting(), 2);
+      expect(sync.testWals, [protected]);
     });
 
     test('never removes synced copies with an unknown sync time (syncedAt == 0)', () async {
@@ -1355,6 +1474,7 @@ void main() {
       List<String> newIds = const [],
       List<String> updatedIds = const [],
       bool missingResult = false,
+      bool? speechDetectedNoText,
       int processedSegments = 0,
       String? reasonCode,
     }) =>
@@ -1365,7 +1485,11 @@ void main() {
           reasonCode: reasonCode,
           result: missingResult
               ? null
-              : SyncLocalFilesResponse(newConversationIds: newIds, updatedConversationIds: updatedIds),
+              : SyncLocalFilesResponse.fromJson({
+                  'new_memories': newIds,
+                  'updated_memories': updatedIds,
+                  if (speechDetectedNoText != null) 'speech_detected_no_text': speechDetectedNoText,
+                }),
         );
 
     Future<List<Map<String, dynamic>>> readEvents() async {
@@ -1383,6 +1507,80 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 10));
       }
       fail('Timed out waiting for $type in DebugLogManager.listLogFiles');
+    }
+
+    for (final longPoll in [false, true]) {
+      for (final verdict in ['completed', 'failed', 'processing']) {
+        test('receipt_long_poll=$longPoll applies $verdict only to members still under the polled job', () async {
+          ReliabilityExperiments.overrideForTesting(longPoll ? {'receipt_long_poll'} : {});
+          addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
+          final moved = member();
+          final current = member(index: 1);
+          final local = LocalWalSyncImpl(
+            listener,
+            now: () => now,
+            jobStatusFetcher: (id) async {
+              expect(id, 'b4b06584');
+              moved.jobId = 'replacement';
+              return SyncJobFetch(
+                SyncJobFetchOutcome.ok,
+                SyncJobStatusResponse(
+                    jobId: id,
+                    status: verdict,
+                    totalSegments: 2,
+                    reasonCode: verdict == 'processing' ? 'batch_unit_held' : null),
+              );
+            },
+          )..testWals = [moved, current];
+
+          await local.reconcileUploadedWals();
+
+          expect(moved.status, WalStatus.uploaded);
+          expect(moved.jobId, 'replacement');
+          expect(moved.retryCount, 0);
+          expect(moved.needsAudioProofForCleanup, isTrue);
+          expect(moved.serverHeld, isFalse);
+          expect(listener.syncedWals, verdict == 'completed' ? [current] : isEmpty);
+          expect(current.serverHeld, verdict == 'processing');
+          expect(
+              current.status,
+              switch (verdict) {
+                'completed' => WalStatus.synced,
+                'failed' => WalStatus.miss,
+                _ => WalStatus.uploaded,
+              });
+        });
+      }
+    }
+
+    for (final longPoll in [true, false]) {
+      for (final reassigned in [false, true]) {
+        test('mismatched job keeps custody (long poll $longPoll, changed during GET $reassigned)', () async {
+          ReliabilityExperiments.overrideForTesting({if (longPoll) 'receipt_long_poll'});
+          addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
+          final wal = member();
+          var fetched = false;
+          final local = LocalWalSyncImpl(listener,
+              now: () => now,
+              jobStatusFetcher: (id) async {
+                fetched = true;
+                if (reassigned) wal.jobId = 'new-job';
+                return SyncJobFetch(
+                    SyncJobFetchOutcome.ok,
+                    SyncJobStatusResponse(
+                        jobId: reassigned ? id : 'wrong-job',
+                        status: 'completed',
+                        result: SyncLocalFilesResponse(newConversationIds: ['other'], updatedConversationIds: [])));
+              });
+          local.testWals = [wal];
+          final response = await local.reconcileUploadedWals();
+          expect(fetched, isTrue);
+          expect(wal.status, WalStatus.uploaded);
+          expect(wal.needsAudioProofForCleanup, isTrue);
+          expect(response.newConversationIds, isEmpty);
+          expect(listener.syncedWals, isEmpty);
+        });
+      }
     }
 
     for (final handle in <String?>[null, '', '   ']) {
@@ -1541,6 +1739,29 @@ void main() {
       expect((await readEvents()).where((event) => event['type'] == 'reconcile_completed_empty'), hasLength(1));
     });
 
+    test('speech verdict persists for all members and survives a replay without the verdict', () async {
+      final local = build(completed(speechDetectedNoText: true));
+      final members = List.generate(2, (index) => member(index: index)..jobId = 'b4b06584');
+      expect(members.first.toJson().containsKey('speech_detected_no_text'), isFalse);
+      local.testWals = members;
+
+      await local.reconcileUploadedWals();
+
+      final restored = await WalFileManager.loadWals();
+      expect(restored.map((wal) => wal.status), everyElement(WalStatus.synced));
+      expect(restored.map((wal) => wal.speechDetectedNoText), everyElement(isTrue));
+
+      final replay = build(completed(speechDetectedNoText: false));
+      for (final wal in restored) {
+        wal.status = WalStatus.uploaded;
+        wal.jobId = 'b4b06584';
+      }
+      replay.testWals = restored;
+      await replay.reconcileUploadedWals();
+
+      expect((await WalFileManager.loadWals()).map((wal) => wal.speechDetectedNoText), everyElement(isTrue));
+    });
+
     test('completed without a result acknowledges and reports existing retry accounting', () async {
       final local = build(completed(missingResult: true, processedSegments: 1));
       final wal = member(retryCount: walMaxAutoRetries)..lastRetryAt = 123;
@@ -1578,7 +1799,7 @@ void main() {
         final local = build(
           completed(newIds: updatedOnly ? [] : ['conversation-1'], updatedIds: updatedOnly ? ['conversation-1'] : []),
         );
-        final members = List.generate(5, (index) => member(index: index)..jobId = 'eab86592');
+        final members = List.generate(5, (index) => member(index: index)..jobId = 'b4b06584');
         local.testWals = members;
         final response = await local.reconcileUploadedWals();
         expect(updatedOnly ? response.updatedConversationIds : response.newConversationIds, ['conversation-1']);
@@ -2051,7 +2272,9 @@ void main() {
       Directory('${directory.path}/$name').createSync();
       final persisted = <Wal>[];
       final local = build(persistedSink: persisted);
-      final wal = stamped(100, filePath: name, status: WalStatus.synced, syncedAt: 1);
+      final wal = stamped(100, filePath: name, status: WalStatus.synced, syncedAt: 1)
+        ..custodyDigest = confirmedDigest()
+        ..audioEvidence = WalAudioEvidence.serverAudio;
       local.testWals = [wal];
 
       await local.deleteAllSyncedWals();
@@ -2074,7 +2297,9 @@ void main() {
       );
       final persisted = <Wal>[];
       final local = build(persistedSink: persisted);
-      final wal = stamped(100, filePath: name, status: WalStatus.synced, syncedAt: 1);
+      final wal = stamped(100, filePath: name, status: WalStatus.synced, syncedAt: 1)
+        ..custodyDigest = confirmedDigest()
+        ..audioEvidence = WalAudioEvidence.serverAudio;
       local.testWals = [wal];
 
       await local.deleteAllSyncedWals();
@@ -2226,7 +2451,9 @@ void main() {
       File('${directory.path}/$name').writeAsBytesSync([1, 2, 3]);
       late LocalWalSyncImpl local;
       local = build();
-      final wal = stamped(100, filePath: name, status: WalStatus.synced, syncedAt: 1);
+      final wal = stamped(100, filePath: name, status: WalStatus.synced, syncedAt: 1)
+        ..custodyDigest = confirmedDigest()
+        ..audioEvidence = WalAudioEvidence.serverAudio;
       local.testWals = [wal];
       final successor = Wal.fromJson(wal.toJson());
 
@@ -2264,7 +2491,9 @@ void main() {
         filePath: nameA,
         status: WalStatus.synced,
         syncedAt: now - 31 * Duration.secondsPerDay,
-      );
+      )
+        ..custodyDigest = confirmedDigest([1])
+        ..audioEvidence = WalAudioEvidence.serverAudio;
       final fresh = stamped(100, filePath: nameB, status: WalStatus.synced, syncedAt: now);
       expect(expired.id, fresh.id);
       local.testWals = [expired, fresh];
@@ -2285,7 +2514,9 @@ void main() {
       late LocalWalSyncImpl local;
       var persisted = <Wal>[];
       local = build(persist: (wals) async => persisted = List<Wal>.from(wals));
-      final wal = stamped(100, filePath: name, status: WalStatus.synced, syncedAt: now - 31 * Duration.secondsPerDay);
+      final wal = stamped(100, filePath: name, status: WalStatus.synced, syncedAt: now - 31 * Duration.secondsPerDay)
+        ..custodyDigest = confirmedDigest()
+        ..audioEvidence = WalAudioEvidence.serverAudio;
       local.testWals = [wal];
 
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -3933,10 +4164,10 @@ void main() {
       persisted = [];
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
         const MethodChannel('plugins.flutter.io/path_provider'),
-        (MethodCall call) async {
-          if (call.method == 'getApplicationDocumentsDirectory') return directory.path;
-          return null;
-        },
+        (MethodCall call) async =>
+            const {'getApplicationDocumentsDirectory', 'getApplicationSupportDirectory'}.contains(call.method)
+                ? directory.path
+                : null,
       );
     });
 

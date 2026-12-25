@@ -6,6 +6,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/experiments/home_empty_listening_hint.dart';
 import 'package:omi/ui/ui.dart';
 
+import '../../../integration_test/visual_audit/fakes.dart' show AuditDeviceProvider;
 import '../../../integration_test/visual_audit/scenarios/capture.dart' show AuditCaptureProvider, AuditLive;
 import '../../helpers/render_shells.dart';
 
@@ -29,7 +30,11 @@ void main() {
   Future<void> pumpEmptyHome(WidgetTester tester,
       {required AuditLive live, required bool flag, Brightness brightness = Brightness.light}) async {
     HomeEmptyListeningHint.debugSetFlag(flag);
-    await pumpHomeShell(tester, brightness: brightness, conversations: const [], capture: AuditCaptureProvider(live));
+    await pumpHomeShell(tester,
+        brightness: brightness,
+        conversations: const [],
+        device: live == AuditLive.idle ? AuditDeviceProvider() : null,
+        capture: AuditCaptureProvider(live));
   }
 
   testWidgets('listening, flag off: the Listening row alone (today)', (tester) async {

@@ -43,6 +43,7 @@ from prometheus_client import Gauge
 
 from config import batch_pipeline_vendor_health as config
 from config.stt_provider_policy import STTServingSurface, provider_is_enabled
+from utils.batch_pipeline import vendor_admission as admission
 from utils.batch_pipeline import vendor_route_contracts as contracts
 from utils.batch_pipeline import vendor_route_metrics as metrics
 from utils.observability.reasons import VendorAttemptOutcome, VendorHealthReason
@@ -284,9 +285,11 @@ class HealthStore(Protocol):
         limit: int,
         fresh: bool = False,
         expected_lease: float | None = None,
+        idle_start: bool = False,
     ) -> float | None: ...
     def release_slot_if(self, service: str, member: str, lease: float) -> None: ...
     def slots_in_use(self, service: str, now: float) -> int: ...
+    def slot_held(self, service: str, member: str, now: float) -> bool: ...
 
 
 def _day(now: float) -> int:
@@ -384,6 +387,7 @@ class MemoryStore:
         limit: int,
         fresh: bool = False,
         expected_lease: float | None = None,
+        idle_start: bool = False,
     ) -> float | None:
         with self._lock:
             slots = self._slots.setdefault(service, {})
@@ -393,6 +397,8 @@ class MemoryStore:
             if expected_lease is not None and held != expected_lease:
                 return None
             if held is not None and fresh:
+                return None
+            if held is not None and idle_start and len(slots) > 1:
                 return None
             if held is None and len(slots) >= limit:
                 return None
@@ -413,15 +419,21 @@ class MemoryStore:
         with self._lock:
             return sum(1 for expires in self._slots.get(service, {}).values() if expires > now)
 
+    def slot_held(self, service: str, member: str, now: float) -> bool:
+        with self._lock:
+            return self._slots.get(service, {}).get(member, 0.0) > now
+
 
 # Atomic across pods: refuse at either cap, else count the reservation on every usage key.
-_RESERVE_LUA = """
+_AUDIO_CHECK = """
 local cost = tonumber(ARGV[1])
 local day_cap, month_cap = tonumber(ARGV[2]), tonumber(ARGV[3])
 local day = tonumber(redis.call('GET', KEYS[1]) or '0')
 local month = tonumber(redis.call('GET', KEYS[2]) or '0')
 if month_cap >= 0 and month + cost > month_cap then return 2 end
 if day_cap >= 0 and day + cost > day_cap then return 0 end
+"""
+_AUDIO_WRITE = """
 redis.call('INCRBYFLOAT', KEYS[1], cost)
 redis.call('EXPIRE', KEYS[1], tonumber(ARGV[4]))
 redis.call('INCRBYFLOAT', KEYS[2], cost)
@@ -433,6 +445,9 @@ return 1
 """
 
 
+_RESERVE_LUA = _AUDIO_CHECK + _AUDIO_WRITE
+_PAID_LUA = _AUDIO_CHECK + admission.SPEND_GATE + _AUDIO_WRITE
+
 # Atomic across pods: drop lapsed leases; renew a slot the member already holds (the overflow pump
 # takes it before the provider stage mints); otherwise take one only while the set is under the limit.
 _TAKE_SLOT_LUA = """
@@ -442,6 +457,9 @@ if ARGV[7] ~= '' and (not held or tonumber(held) ~= tonumber(ARGV[7])) then
   return false
 end
 if held and ARGV[6] == '1' then
+  return false
+end
+if held and ARGV[8] == '1' and redis.call('ZCARD', KEYS[1]) > 1 then
   return false
 end
 if not held and redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[3]) then
@@ -500,7 +518,7 @@ class RedisStore:
         }
 
     def update_breaker(self, service: str, step: Callable[[BreakerRecord], BreakerRecord]) -> BreakerRecord:
-        from redis.exceptions import WatchError
+        import redis
 
         key = self._key(service, 'breaker')
         for _ in range(5):
@@ -517,14 +535,27 @@ class RedisStore:
                     pipe.expire(key, BREAKER_TTL_SECONDS)
                     pipe.execute()
                     return nxt
-                except WatchError:
+                except redis.WatchError:
                     continue
         raise RuntimeError('breaker update contended')
 
     def try_probe(self, service: str, now: float, interval: float) -> bool:
         return bool(self.client.set(self._key(service, 'probe'), '1', nx=True, px=max(1, int(interval * 1000))))
 
-    def reserve(self, service: str, seconds: float, now: float, day_cap: float | None, month_cap: float | None) -> int:
+    def reserve(
+        self,
+        service: str,
+        seconds: float,
+        now: float,
+        day_cap: float | None,
+        month_cap: float | None,
+        *,
+        token: str | None = None,
+    ) -> int:
+        if admission.epoch():
+            if not token:
+                return DAY_CAP
+            now = float(self.client.time()[0])
         keys = [
             self._key(service, f'd:{_day(now)}'),
             self._key(service, f'mo:{_month(now)}'),
@@ -539,7 +570,12 @@ class RedisStore:
             MONTH_TTL_SECONDS,
             HOUR_TTL_SECONDS,
         ]
-        result = int(self.client.eval(_RESERVE_LUA, len(keys), *keys, *args))
+        script = _RESERVE_LUA
+        if admission.epoch():
+            keys += [admission.PREFIX + 'ledger', admission.policy_key(service), admission.ticket_key(service, token)]
+            args += [int(now // 3600), admission.epoch()]
+            script = _PAID_LUA
+        result = int(self.client.eval(script, len(keys), *keys, *args))
         if result not in (RESERVED, DAY_CAP, MONTH_CAP):
             raise ValueError('invalid reserve response')
         return result
@@ -566,6 +602,8 @@ class RedisStore:
         limit: int,
         fresh: bool = False,
         expected_lease: float | None = None,
+        idle_start: bool = False,
+        rank: int = 2,
     ) -> float | None:
         key = self._key(service, 'inflight')
         args = [
@@ -576,8 +614,21 @@ class RedisStore:
             int(2 * SLOT_LEASE_SECONDS),
             '1' if fresh else '0',
             '' if expected_lease is None else repr(expected_lease),
+            '1' if idle_start else '0',
         ]
-        result = self.client.eval(_TAKE_SLOT_LUA, 1, key, *args)
+        if admission.epoch():
+            result = self.client.eval(
+                admission.SLOT_GATE + _TAKE_SLOT_LUA,
+                2,
+                key,
+                admission.policy_key(service),
+                *args,
+                admission.epoch(),
+                rank,
+                admission.MAXIMUM[service],
+            )
+        else:
+            result = self.client.eval(_TAKE_SLOT_LUA, 1, key, *args)
         return None if result is None else float(result)
 
     def release_slot_if(self, service: str, member: str, lease: float) -> None:
@@ -585,6 +636,10 @@ class RedisStore:
 
     def slots_in_use(self, service: str, now: float) -> int:
         return int(self.client.zcount(self._key(service, 'inflight'), f'({now}', '+inf'))
+
+    def slot_held(self, service: str, member: str, now: float) -> bool:
+        lease = self.client.zscore(self._key(service, 'inflight'), member)
+        return lease is not None and float(lease) > now
 
 
 # --- service --------------------------------------------------------------------------------------
@@ -704,7 +759,9 @@ class VendorHealthService:
 
     # -- slice D hooks ---------------------------------------------------------------------------
 
-    def reserve(self, service: str, audio_seconds: float) -> tuple[bool, VendorHealthReason]:
+    def reserve(
+        self, service: str, audio_seconds: float, *, token: str | None = None
+    ) -> tuple[bool, VendorHealthReason]:
         """Count ``audio_seconds`` against today's cap and the month budget, atomically across pods.
 
         Called inside the intent mint. No refund: an unbilled refusal still spent the reservation,
@@ -716,6 +773,8 @@ class VendorHealthService:
             return False, VendorHealthReason.NOT_ADMITTED
         try:
             if not self.enabled():
+                if admission.epoch():
+                    return False, VendorHealthReason.STATE_UNAVAILABLE
                 return True, VendorHealthReason.HEALTHY
             seconds = max(0.0, float(audio_seconds))
             now = self.clock()
@@ -725,13 +784,15 @@ class VendorHealthService:
         result = None
         if self.shared is not None:
             try:
-                result = self.shared.reserve(service, seconds, now, day_cap, month_cap)
+                result = self.shared.reserve(
+                    service, seconds, now, day_cap, month_cap, **({'token': token} if admission.epoch() else {})
+                )
             except Exception as error:
                 logger.warning(
                     'event=batch_vendor_reserve outcome=shared_failed exception_type=%s', type(error).__name__
                 )
         if result is None:
-            if day_cap is not None or month_cap is not None:
+            if admission.epoch() or day_cap is not None or month_cap is not None:
                 # One pod cannot enforce a fleet cap: hold the unit (or take GPU) rather than overspend.
                 return False, VendorHealthReason.STATE_UNAVAILABLE
             result = RESERVED
@@ -776,6 +837,13 @@ class VendorHealthService:
                 store.record(service, fields, now)
                 buckets = store.buckets(service, now, t.max_window_s())
                 store.update_breaker(service, lambda record: advance(record, buckets, now, t, event))
+                if admission.epoch() and isinstance(store, RedisStore):
+                    admission.feedback(
+                        store.client,
+                        service,
+                        funds=event == 'funds',
+                        pushback=assess(buckets, now, t)[0] != CLOSED,
+                    )
             except Exception as error:
                 logger.warning('event=batch_vendor_record outcome=store_failed exception_type=%s', type(error).__name__)
         if self.shared is not None:
@@ -783,7 +851,7 @@ class VendorHealthService:
 
     # -- in-flight slots -------------------------------------------------------------------------
 
-    def reserve_slot(self, service: str, member: str) -> float | None:
+    def reserve_slot(self, service: str, member: str, *, rank: int = 2) -> float | None:
         """The overflow pump's reservation: a slot ``member`` does not hold yet, as its lease token.
 
         Fresh only, so a pump pass never adopts a slot another pass or a running provider call
@@ -792,26 +860,45 @@ class VendorHealthService:
         None when not reserved (full, or the shared set cannot be read); ``NO_LEASE`` when the vendor
         is unbounded or the kill switch is off (nothing to hold). Never raises.
         """
-        return self.acquire_slot(service, member)
+        return self.acquire_slot(service, member, rank=rank)
 
     def acquire_slot(
-        self, service: str, member: str, *, adopt: bool = False, expected_lease: float | None = None
+        self,
+        service: str,
+        member: str,
+        *,
+        adopt: bool = False,
+        expected_lease: float | None = None,
+        idle_only: bool = False,
+        rank: int = 2,
     ) -> float | None:
         """Return the written generation. Adoption is for a claimed overflow delivery only."""
         if service == contracts.GPU:
             return NO_LEASE
         try:
             if not self.enabled():
-                return NO_LEASE
+                return None if admission.epoch() else NO_LEASE
             limit = config.in_flight_limit(service, self.settings().for_vendor(service))
             if limit <= 0:
-                return NO_LEASE
+                return None if admission.epoch() else NO_LEASE
+            # An old unit may start only in an empty fleet slot set. Use
+            # the same atomic check-and-reserve, including on failover.
+            if idle_only and not admission.epoch():
+                limit = 1
             if self.shared is None and self.fleet_slots:
                 return None
             now = self.clock()
             store = self.shared if self.shared is not None else self.local
             return store.take_slot(
-                service, member, now, limit, fresh=not adopt and expected_lease is None, expected_lease=expected_lease
+                service,
+                member,
+                now,
+                limit,
+                fresh=not adopt and expected_lease is None,
+                expected_lease=expected_lease,
+                # A pre-rollout overflow reservation is not an active call.
+                idle_start=idle_only and expected_lease is None,
+                **({'rank': rank} if admission.epoch() else {}),
             )
         except Exception as error:
             logger.warning('event=batch_vendor_slot outcome=unavailable exception_type=%s', type(error).__name__)
@@ -826,6 +913,26 @@ class VendorHealthService:
             store.release_slot_if(service, member, lease)
         except Exception as error:
             logger.warning('event=batch_vendor_slot outcome=release_failed exception_type=%s', type(error).__name__)
+
+    def slots_full(self, service: str, member: str) -> bool:
+        """True only when the store answers that every in-flight slot of the vendor is taken by someone
+        other than ``member`` (a member holding a slot, such as an overflow reservation, may adopt it).
+
+        False on any doubt (GPU, kill switch off, no limit, a fleet cap without the shared store,
+        store failure), so a caller that skips work on True never strands a unit. Never raises."""
+        try:
+            if service == contracts.GPU or service not in contracts.VENDOR_SERVICES or not self.enabled():
+                return False
+            if self.shared is None and self.fleet_slots:
+                return False
+            limit = config.in_flight_limit(service, self.settings().for_vendor(service))
+            if limit <= 0:
+                return False
+            store = self.shared if self.shared is not None else self.local
+            now = self.clock()
+            return store.slots_in_use(service, now) >= limit and not store.slot_held(service, member, now)
+        except Exception:
+            return False
 
     def free_slots(self, service: str) -> int:
         """Slots the vendor has free now; 0 on any failure or with the kill switch off. Never raises."""
@@ -988,6 +1095,8 @@ class VendorHealthService:
         route = self.routes().get(service)
         cap = None if route is None else route.daily_audio_hours_cap
         metrics.audio_hours(service, view.usage.day_seconds / 3600, cap)
+        if admission.epoch() and isinstance(store, RedisStore):
+            admission.export(store.client, service, now)
         runway = settings.runway.get(service)
         price = route.price_usd_per_audio_hour if route is not None else None
         if price is None and runway is not None:

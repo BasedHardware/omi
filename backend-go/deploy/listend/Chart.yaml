@@ -2,4 +2,4 @@ apiVersion: v2
 name: listend
 description: WebSocket relay in front of the Python listen service
 type: application
-version: 0.1.0
+version: 0.2.0

@@ -79,7 +79,9 @@ def upsert_screen_activity(uid: str, rows: List[Dict[str, Any]]) -> int:
     # Firestore batch limit is 500; cap chunks at 499 operations to avoid boundary overflow
     for i in range(0, len(deduped_rows), 499):
         chunk = deduped_rows[i : i + 499]
+        stored = _stored_rows(collection_ref, [doc_id for doc_id, _ in chunk])
         batch = db.batch()
+        pending = 0
         for doc_id, row in chunk:
             doc_data: Dict[str, Any] = {
                 'timestamp': str(row.get('timestamp') or ''),
@@ -102,11 +104,40 @@ def upsert_screen_activity(uid: str, rows: List[Dict[str, Any]]) -> int:
             retention = row.get('deviceRetentionSeconds')
             if isinstance(retention, int) and retention > 0:
                 doc_data['deviceRetentionSeconds'] = retention
+            written += 1
+            if _same_row(stored.get(doc_id), doc_data):
+                continue  # A re-sent row: the replace would bill a write that changes nothing.
             batch.set(collection_ref.document(doc_id), doc_data)
-        batch.commit()
-        written += len(chunk)
+            pending += 1
+        if pending:
+            batch.commit()
 
     return written
+
+
+def _stored_rows(collection_ref: Any, doc_ids: List[str]) -> Dict[str, Dict[str, Any]]:
+    """Current documents for one chunk, in one batched read.
+
+    Desktop sync re-sends rows it already uploaded: about 89% of these replaces changed
+    nothing (``omi_firestore_noop_writes_by_caller_total``, 24 h to 2026-12-17T21:52Z).
+    One read costs a sixth of one write, so the read pays for itself above a 17% no-op rate.
+    """
+    refs = [collection_ref.document(doc_id) for doc_id in doc_ids]
+    stored: Dict[str, Dict[str, Any]] = {}
+    for snapshot in db.get_all(refs):
+        if getattr(snapshot, 'exists', False):
+            stored[str(snapshot.id)] = snapshot.to_dict() or {}
+    return stored
+
+
+def _same_row(stored: Optional[Dict[str, Any]], doc_data: Dict[str, Any]) -> bool:
+    """Whether replacing ``stored`` with ``doc_data`` changes nothing: same keys, same scalar values and types."""
+    if stored is None or stored.keys() != doc_data.keys():
+        return False
+    return all(
+        type(value) in (str, int, bool, float) and type(stored[key]) is type(value) and stored[key] == value
+        for key, value in doc_data.items()
+    )
 
 
 def get_screen_activity(

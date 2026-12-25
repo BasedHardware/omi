@@ -1,0 +1,4 @@
+{
+  "change": "Your pendant can reconnect automatically when Bluetooth setup stalls.",
+  "platforms": ["android"]
+}

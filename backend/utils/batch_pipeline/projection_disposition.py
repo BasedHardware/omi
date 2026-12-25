@@ -2,9 +2,10 @@
 
 import logging
 
-from database.batch_pipeline_projection_protocol import ProjectionReplay
+from database.batch_pipeline_projection_protocol import DeletedTargetRefused, ProjectionReplay
 from utils.observability.fallback import record_fallback
 from utils.batch_pipeline.projection_hold_observability import HoldReason, log_projection_hold
+from utils.sync.assignment_errors import bounded_sync_assignment_subtype
 
 logger = logging.getLogger(__name__)
 
@@ -21,10 +22,21 @@ def mirror_assignment(store, session):
 
 
 def persist_disposition(
-    session, *, quarantined=False, privacy_deleted=False, hold_reason: HoldReason = 'ambiguous_generation'
+    session,
+    *,
+    quarantined=False,
+    privacy_deleted=False,
+    hold_reason: HoldReason = 'ambiguous_generation',
+    conflict_subtype: str | None = None,
 ):
     # Recheck binding, ledger ownership, predecessor and privacy after planning.
     # A competing assignment receipt wins; never replace it with a no-op.
+    if quarantined:
+        # Stored on the held receipt (closed tokens only) so holds can be told apart.
+        session.hold_reason = hold_reason
+        session.hold_conflict_subtype = (
+            bounded_sync_assignment_subtype(conflict_subtype) if conflict_subtype is not None else None
+        )
     try:
         if privacy_deleted:
             receipt = session.persist_empty(superseded=True, privacy_deleted=True)
@@ -45,3 +57,17 @@ def persist_disposition(
     else:
         logger.info('event=batch_projection action=assignment outcome=superseded')
     return receipt
+
+
+def settle_deleted(session, error):
+    """The no-text deletion disposition for a ``conversation_deleted`` refusal.
+
+    When no input of the row is deleted, the refusing conversation was an output; the
+    refusal carries it, and the row's part count, so the head park can recheck that deletion (#28140).
+    """
+    try:
+        return persist_disposition(session, privacy_deleted=True)
+    except DeletedTargetRefused as refused:
+        refused.conversation_id = error.conversation_id
+        refused.part_count = getattr(session, 'part_count', 1)
+        raise

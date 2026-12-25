@@ -39,9 +39,7 @@ UserSubscriptionResponse _response({
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 18000,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
       showSubscriptionUi: showSubscriptionUi,
     );
 
@@ -525,9 +523,7 @@ void main() {
         transcriptionSecondsUsed: 18000,
         transcriptionSecondsLimit: 18000,
         wordsTranscribedUsed: 0,
-        wordsTranscribedLimit: 0,
         insightsGainedUsed: 0,
-        insightsGainedLimit: 0,
         transcriptionAllowance: const TranscriptionAllowanceSnapshot(
             mode: 'on_device', reason: 'plan_allowance_exhausted', remainingSeconds: 0),
       ));

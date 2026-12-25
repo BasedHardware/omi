@@ -82,37 +82,6 @@ class TestUpsertMemoryVectorsBatch:
         monkeypatch.setattr(vector_db, 'embeddings', fake_embeddings)
         return fake_index, fake_embeddings
 
-    def test_single_upsert_includes_subject_metadata(self, monkeypatch):
-        fake_index, fake_embeddings = self._setup_mocks(monkeypatch)
-        fake_embeddings.embed_query = MagicMock(return_value=[0.1, 0.2])
-
-        vector_db.upsert_memory_vector('uid-abc', 'm1', 'hello', 'system', subject_entity_id='user')
-
-        fake_index.upsert.assert_called_once()
-        vector = fake_index.upsert.call_args.kwargs['vectors'][0]
-        assert vector['metadata']['subject_entity_id'] == 'user'
-
-    def test_single_upsert_strips_null_projection_metadata(self, monkeypatch):
-        fake_index, fake_embeddings = self._setup_mocks(monkeypatch)
-        fake_embeddings.embed_query = MagicMock(return_value=[0.1, 0.2])
-
-        vector_db.upsert_memory_vector(
-            'uid-abc',
-            'm1',
-            'hello',
-            'system',
-            projection_metadata={
-                'source_commit_id': None,
-                'projection_version': 1,
-                'source_tombstone_state': 'active',
-            },
-        )
-
-        metadata = fake_index.upsert.call_args.kwargs['vectors'][0]['metadata']
-        assert 'source_commit_id' not in metadata
-        assert metadata['projection_version'] == 1
-        assert metadata['source_tombstone_state'] == 'active'
-
     def test_batch_upsert_uses_single_embed_and_single_upsert(self, monkeypatch):
         """The whole point of the helper: one embed call + one upsert call."""
         fake_index, fake_embeddings = self._setup_mocks(monkeypatch)

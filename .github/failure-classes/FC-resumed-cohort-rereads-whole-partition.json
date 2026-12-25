@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "FC-resumed-cohort-rereads-whole-partition",
+  "family": "work-bounded-resumable",
+  "violated_contract": "A resumable periodic job that checkpoints a frontier must read from that frontier, not re-read the whole due set every tick. The daily-summary tick re-selected a 22.9k-recipient New York partition (each row also paying a deletion-marker read) on every 15-minute tick, then served it in barrier batches of eight; the read alone outgrew the 480 s tick budget, so once the cohort was allowed to stay queued it timed out every tick, served nobody, and starved every later cohort down to 8 recaps per tick.",
+  "canonical_prevention": "Page the due-set query in the checkpoint's order from the saved frontier (start_at the inclusive lower bound, a page plus one document to locate the next page), read owed retries by id, keep bounded concurrency instead of a batch barrier, and share dispatch round-robin across due cohorts so one backlog cannot take every slot. Tests assert reads track recipients served, not cohort size.",
+  "canonical_prevention_artifact": [
+    "backend/utils/other/daily_summary_paged.py",
+    "backend/tests/unit/test_daily_summary_paged.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend/utils/other/daily_summary_paged.py",
+    "backend/utils/other/notifications.py",
+    "backend/utils/other/daily_summary_budget.py"
+  ],
+  "status": "open"
+}

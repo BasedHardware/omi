@@ -1,0 +1,26 @@
+{
+  "id": "home-discovery-prompts",
+  "kind": "question",
+  "owner": "MUX",
+  "question": "How often do mobile owners see, tap, or dismiss the Mac, unresolved-task and server-defined Home prompts, and how often is the Mac link opened from Settings?",
+  "query": "contracts/analytics/consumers/home-discovery-prompts.sql",
+  "events": [
+    "homeMacCardShown",
+    "homeMacCardTapped",
+    "homeMacCardDismissed",
+    "homeTasksCardShown",
+    "homeTasksCardTapped",
+    "homeTasksCardDismissed",
+    "homeRemoteCardShown",
+    "homeRemoteCardTapped",
+    "homeRemoteCardDismissed",
+    "settingsGetMacTapped"
+  ],
+  "namespace_property": "$app_namespace",
+  "dimensions": [
+    "build_number",
+    "count",
+    "card_id"
+  ],
+  "zero_policy": "Home events are zero when the respective flag is off or the prompt is ineligible. Server-defined card events are zero while the mobile-home-cards rule lists no card. Settings taps are independent of the flags."
+}

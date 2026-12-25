@@ -29,6 +29,7 @@ from database import speaker_auto_enroll
 from routers import conversations
 from database.legal_holds import DestructiveOperationInProgress
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreTransaction
+from utils.other.account_gate_app import register_account_gate_handlers
 
 ROOT_DIR = Path(__file__).resolve().parents[3]
 APP_CLIENT_SPEC_PATH = ROOT_DIR / 'docs' / 'api-reference' / 'app-client-openapi.json'
@@ -87,6 +88,7 @@ def _delete_client(monkeypatch) -> TestClient:
     monkeypatch.setattr(conversations.action_items_db, 'get_action_items_by_conversation', lambda *args, **kwargs: [])
     monkeypatch.setattr(conversations.action_items_db, 'delete_action_items_for_conversation', MagicMock())
     app = FastAPI()
+    register_account_gate_handlers(app)
     app.include_router(conversations.router)
     app.dependency_overrides[conversations.auth.get_current_user_uid] = lambda: 'uid-delete-contract'
     return TestClient(app)
@@ -347,6 +349,31 @@ def test_cascade_donor_inventory_read_failure_is_retryable_503(monkeypatch):
     assert read.call_args.kwargs == {'field_paths': ['sync_merged_from']}
     conversations.delete_privacy_conversation_audio.assert_not_called()
     conversations.delete_conversation_and_frame_evidence.assert_not_called()
+
+
+def test_non_cascade_purges_primary_audio_with_canonical_donors_and_retries_read_failure(monkeypatch):
+    with _delete_client(monkeypatch) as client:
+        monkeypatch.setenv('BUCKET_CANONICAL_AUDIO', 'synthetic-canonical')
+        read = MagicMock(side_effect=[{}, RuntimeError('synthetic Firestore read failure')])
+        monkeypatch.setattr(conversations.conversations_db, 'get_conversation_raw_snapshot', read)
+        failed = client.delete('/v1/conversations/conversation-1?cascade=false')
+        assert failed.status_code == 503
+        conversations.delete_privacy_conversation_audio.assert_not_called()
+        conversations.delete_conversation_and_frame_evidence.assert_not_called()
+
+        monkeypatch.setattr(
+            conversations.conversations_db,
+            'get_conversation_raw_snapshot',
+            lambda *args, **kwargs: {'sync_merged_from': ['donor-a', 'donor-b']},
+        )
+        ok = client.delete('/v1/conversations/conversation-1?cascade=false')
+    assert ok.status_code == 204 and ok.content == b''
+    conversations.delete_privacy_conversation_audio.assert_called_once_with(
+        'uid-delete-contract', 'conversation-1', source_ids=['donor-a', 'donor-b']
+    )
+    conversations.delete_conversation_and_frame_evidence.assert_called_once_with(
+        'uid-delete-contract', 'conversation-1'
+    )
 
 
 def _real_lake_delete(monkeypatch, tmp_path):

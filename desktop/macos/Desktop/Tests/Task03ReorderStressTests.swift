@@ -9,7 +9,7 @@ import XCTest
 /// dump then compares against rows the reorder never renumbered — the BL-046
 /// "duplicate sortOrders" artifact. The product math itself is deterministic, so this
 /// pins the criterion as a property test over the EXACT algorithm chain `moveTask`
-/// uses per drag: the 3-line order-list mutation (removeAll → clamp → insert) followed
+/// uses per drag: `TasksViewModel.reorderedTaskIDs` followed
 /// by `TasksViewModel.applyReorder` (which bands via the shared `sortOrder` helper).
 /// 150 seeded-random reorders over 30 tasks; after EVERY step the invariants must
 /// hold — uniqueness, band membership, and displayed-order agreement.
@@ -31,11 +31,9 @@ final class Task03ReorderStressTests: XCTestCase {
     var order = ids
 
     for step in 1...150 {
-      // The exact mutation moveTask performs on the category order list.
       let moved = ids[Int(rng.next() % 30)]
       let target = Int(rng.next() % 31)
-      order.removeAll { $0 == moved }
-      order.insert(moved, at: min(target, order.count))
+      order = TasksViewModel.reorderedTaskIDs(order, moving: moved, toPostRemovalIndex: target)
 
       TasksViewModel.applyReorder(order, categoryIndex: categoryIndex, to: &tasks)
 
@@ -66,8 +64,7 @@ final class Task03ReorderStressTests: XCTestCase {
       for _ in 1...150 {
         let moved = ids[Int(rng.next() % 30)]
         let target = Int(rng.next() % 31)
-        order.removeAll { $0 == moved }
-        order.insert(moved, at: min(target, order.count))
+        order = TasksViewModel.reorderedTaskIDs(order, moving: moved, toPostRemovalIndex: target)
         TasksViewModel.applyReorder(order, categoryIndex: categoryIndex, to: &tasks)
       }
       return order.map { id in tasks.first { $0.id == id }?.sortOrder }

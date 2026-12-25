@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Callable, Optional
 
+from config.llm_spend import pinecone_enabled
 from models.memory_evidence import SourceState
 from models.product_memory import (
     RESTRICTED_SENSITIVITY_LABELS,
@@ -39,6 +40,9 @@ def sync_canonical_memory_vector(
     db_client: Any = None,
 ) -> bool:
     """Converge one live canonical item without indexing restricted content."""
+    if not pinecone_enabled():
+        # Pinecone Exit: nothing to converge, so the outbox event settles instead of retrying.
+        return True
     if set(item.sensitivity_labels).intersection(RESTRICTED_SENSITIVITY_LABELS):
         deleted = delete_canonical_memory_vector(item.uid, item.memory_id)
         if not deleted and on_hard_failure is not None:

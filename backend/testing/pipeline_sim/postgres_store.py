@@ -93,8 +93,8 @@ class _Recording:
     def pending_page(self, owner_key: str, limit: int, *, after=None) -> list[dict]:
         return self._tx.pending_page(owner_key, limit, after=after)
 
-    def fresh_first_pending(self, owner_key: str) -> dict | None:
-        return self._tx.fresh_first_pending(owner_key)
+    def fresh_first_pending(self, owner_key: str, *, after=None) -> dict | None:
+        return self._tx.fresh_first_pending(owner_key, after=after)
 
     def fresh_first_ready_pending(self, owner_key: str) -> dict | None:
         return self._tx.fresh_first_ready_pending(owner_key)
@@ -150,6 +150,9 @@ class PgSimStore(SimStore):
     def due(self, state: str, now: float, limit: int = 100) -> list[str]:
         return self.pg.due(state, now, limit)
 
+    def due_records(self, now: float, limit: int = 100, *, above: float | None = None) -> list[tuple[str, float]]:
+        return self.pg.due_records(now, limit, above=above)
+
     def due_page(self, state: str, now: float, limit: int = 100, after=None) -> list[tuple[str, Any]]:
         return self.pg.due_page(state, now, limit, after)
 
@@ -188,8 +191,10 @@ class PgSimStore(SimStore):
     def ready_predecessor(self, owner_key: str, priority: int, segment_id: str) -> dict | None:
         return self.pg.run(lambda tx: tx.ready_predecessor(owner_key, priority, segment_id))
 
-    def ready_for_capacity(self, priority: int, now: float, *, cap: int | None = None) -> int:
-        return self.pg.ready_for_capacity(priority, now, cap=cap)
+    def ready_for_capacity(
+        self, priority: int, now: float, *, cap: int | None = None, since: float | None = None
+    ) -> int:
+        return self.pg.ready_for_capacity(priority, now, cap=cap, since=since)
 
     def longest_ready_pending(self, owner_key: str) -> dict | None:
         return self.pg.longest_ready_pending(owner_key)

@@ -29,11 +29,24 @@ static void test_timestamp(void)
 
     /* RTC invalid / out-of-range -> flagged uptime seconds, never UTC. */
     uint32_t t = omi_record_timestamp(false, 1750000000U, 61234);
-    CHECK(t == (OMI_TS_FLAG_UPTIME | 61U), "invalid rtc -> uptime flag");
+    CHECK(t == (OMI_TS_FLAG_UPTIME | OMI_TS_FLAG_UNCONFIRMED | 61U), "invalid rtc -> unconfirmed uptime");
     t = omi_record_timestamp(true, OMI_TS_MIN_UTC - 1U, 2000);
-    CHECK((t & OMI_TS_FLAG_UPTIME) != 0U && (t & OMI_TS_VALUE_MASK) == 2U, "utc below min -> flag");
+    CHECK((t & OMI_TS_FLAG_UPTIME) != 0U && (t & OMI_TS_UNCONFIRMED_UPTIME_MASK) == 2U, "utc below min -> flag");
     t = omi_record_timestamp(true, OMI_TS_VALUE_MASK + 1U, 0);
-    CHECK(t == OMI_TS_FLAG_UPTIME, "utc >2038 -> flag, not guessed");
+    CHECK(t == (OMI_TS_FLAG_UPTIME | OMI_TS_FLAG_UNCONFIRMED), "utc >2038 -> flag, not guessed");
+    t = omi_record_timestamp(false, 0U, ((int64_t) OMI_TS_UNCONFIRMED_UPTIME_MASK + 5) * 1000);
+    CHECK(t == (OMI_TS_FLAG_UPTIME | OMI_TS_FLAG_UNCONFIRMED | OMI_TS_UNCONFIRMED_UPTIME_MASK),
+          "uptime past 30 bits saturates, never wraps into a datable value");
+
+    /* Ring write gate before vs after first Time Sync. */
+    CHECK(!omi_should_write_ring_record(false, 0U, false), "factory-fresh drops ring writes");
+    CHECK(!omi_should_write_ring_record(false, 1750000000U, false), "invalid rtc + unsynced drops");
+    CHECK(!omi_should_write_ring_record(true, OMI_TS_MIN_UTC - 1U, false), "implausible utc < min drops");
+    CHECK(!omi_should_write_ring_record(true, OMI_TS_VALUE_MASK + 1U, false), "implausible utc > max drops");
+    CHECK(omi_should_write_ring_record(true, OMI_TS_MIN_UTC, false), "valid utc min boundary allows");
+    CHECK(omi_should_write_ring_record(true, OMI_TS_VALUE_MASK, false), "valid utc max boundary allows");
+    CHECK(omi_should_write_ring_record(true, 1750000000U, true), "first time sync allows");
+    CHECK(omi_should_write_ring_record(false, 0U, true), "post-pairing cold reboot allows offline writes");
 }
 
 static void fill_frame(uint8_t *frame, uint16_t size, uint8_t tag)

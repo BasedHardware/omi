@@ -1,4 +1,4 @@
-"""Collect aggregate Listen off-peak rollout evidence from read-only Prometheus."""
+"""Collect aggregate Listen rollout evidence from read-only Prometheus."""
 
 import argparse
 from itertools import product
@@ -57,11 +57,6 @@ def ceil_step(seconds):
     return (seconds + STEP - 1) // STEP * STEP
 
 
-def off_peak(start, end):
-    first_peak = start - start % 86400 + 13 * 3600
-    return all(end <= peak or start >= peak + 9 * 3600 for peak in (first_peak, first_peak + 86400))
-
-
 def load_manifest(value):
     pattern = {
         'control_sha': r'[0-9a-f]{40}',
@@ -83,9 +78,8 @@ def load_manifest(value):
         or not CLOSE <= end - start <= 1800
         or start % CLOSE
         or end % CLOSE
-        or not off_peak(dispatch, max(end, drain))
     ):
-        raise ValueError('expected bounded off-peak dispatch and UTC five-minute aligned evidence window')
+        raise ValueError('expected bounded dispatch and UTC five-minute aligned evidence window')
     arms = value['arms']
     if not arms or arms.keys() - {'a', 'b'} or any(not re.fullmatch(r'[a-z0-9]{1,40}', r) for r in arms.values()):
         raise ValueError('expected a pinned pod-template hash for each serving slot')

@@ -77,6 +77,8 @@ DISPOSITIONS = frozenset(
         'missing_cancel_eligible',
         'missing_cancelled',
         'missing_cancelled_fenced',
+        'deleted_cancel_eligible',
+        'deleted_cancelled',
     }
 )
 
@@ -138,6 +140,13 @@ def repair_one(store, storage, artifacts, path, *, flags, inventory, budget, mod
 
         record_seal_profile.enter('apply')
         return cancel_missing(store, uid, cid, now=time.time(), preview=mode == 'plan')
+    if job.get('state') == 'record_pending' and row.get('deleted') and config.jobs_enabled():
+        # Seal repair can only refuse a soft-deleted row, and a deletion is never
+        # undone, so the pending job would be rediscovered on every pass.
+        from database.record_pending_repair import cancel_deleted
+
+        record_seal_profile.enter('apply')
+        return cancel_deleted(store, uid, cid, preview=mode == 'plan')
     partial = bool(job.get('partial_coordinator') or config.jobs_enabled() and row.get('record_audio_partial'))
     if partial:
         # Aged pending/retired barriers retry only with the rollback switch on
@@ -256,7 +265,10 @@ def settled(data):
     crawled while recent stuck captures waited. Any change to the mark, upload
     revision or privacy fields makes the row eligible again on the next pass.
     """
-    if data.get('deleted') or data.get('discarded') or data.get('private_cloud_sync_enabled') is False:
+    from utils.batch_pipeline.record_seal_repair import privacy_refused_row
+
+    # Same predicate as repair's refusal, so a row without the sync flag is skipped too.
+    if privacy_refused_row(data):
         return True
     return (
         bool(data.get('record_audio_partial'))
@@ -902,6 +914,11 @@ def coordinate(
                             'event': 'record_seal_repair_row',
                             'elapsed_ms': row_elapsed,
                             **output.profile,
+                            **(
+                                record_seal_profile.read_failure_fields(output.result)
+                                if disposition == 'read_error'
+                                else {}
+                            ),
                             'count': 1,
                             'lane': 'fresh' if process in fresh_processes else 'backlog',
                             **({'blocker': blocker} if blocker else {}),
@@ -956,7 +973,7 @@ def row_main(payload, *, progress=lambda _: None):
         with silent_dependencies(), profile.install():
             from database.batch_pipeline_store import FirestoreStore
             from utils.batch_pipeline.artifact_policy import artifacts_for
-            from utils.batch_pipeline.record_seal_sweeper import read_pusher_pod_proof
+            from utils.batch_pipeline.record_seal_sweeper import read_producer_pod_proof
             from utils.other.local_storage import create_storage_client
 
             budget = SweepBudget(payload['seconds'])
@@ -970,7 +987,7 @@ def row_main(payload, *, progress=lambda _: None):
                     artifacts,
                     payload['path'],
                     flags=config.server_flags(),
-                    inventory=read_pusher_pod_proof,
+                    inventory=read_producer_pod_proof,
                     budget=budget,
                     mode=payload['mode'],
                     reason_out=reason,
@@ -979,6 +996,8 @@ def row_main(payload, *, progress=lambda _: None):
         result = 'budget_exhausted'
     except Exception:
         pass
+    if result == 'read_error':
+        reason.update(profile.read_failure)
     return {'disposition': result, **reason, **profile.snapshot()}
 
 
@@ -1014,10 +1033,10 @@ def run(*, progress=lambda _: None, shard=0, shards=1, deadline=None, before=lam
     with silent_dependencies():
         from database._client import get_firestore_client
         from utils.batch_pipeline.record_seal_run_lease import RepairRunLease
-        from utils.batch_pipeline.record_seal_sweeper import read_pusher_pod_proof, require_fresh_proof
+        from utils.batch_pipeline.record_seal_sweeper import read_producer_pod_proof, require_fresh_proof
 
         config.server_flags()
-        require_fresh_proof(read_pusher_pod_proof())
+        require_fresh_proof(read_producer_pod_proof())
         lease = RepairRunLease(get_firestore_client(), shard, shards)
         acquired = lease.acquire(time.time())
     if not acquired:
@@ -1039,15 +1058,15 @@ def _run(*, progress, shard, shards, deadline=None, phase_progress=lambda _: Non
     # discovery leg, the urgent allocation or the ordinary-job reserve.
     sweep_workers = workers
     config.require_runtime()
-    partition_options: dict[str, Any] = {'partition': (shard, shards)} if shards > 1 else {}
+    partition_options: dict[str, Any] = {'partition': (shard, shards)}
     with silent_dependencies():
         from database._client import get_firestore_client
         from utils.batch_pipeline.record_seal_budget import BudgetExhausted, SweepBudget
         from utils.batch_pipeline.record_seal_repair_cursor import RepairCursor
-        from utils.batch_pipeline.record_seal_sweeper import read_pusher_pod_proof, require_fresh_proof
+        from utils.batch_pipeline.record_seal_sweeper import read_producer_pod_proof, require_fresh_proof
 
         config.server_flags()  # No cloud access if the explicit policy map is absent.
-        require_fresh_proof(read_pusher_pod_proof())
+        require_fresh_proof(read_producer_pod_proof())
         budget = SweepBudget(60)
         with budget.interrupt_io():
             client = get_firestore_client()

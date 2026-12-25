@@ -1,0 +1,3 @@
+{
+  "change": "Offline Sync Failed now lists recordings that stopped retrying, matching the Needs attention count"
+}

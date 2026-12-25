@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from scripts.firestore_workflow_policy import (
+    PUSHD_ROUTE_STOP_GUARD,
     has_direct_firestore_mutation,
     reconciliation_invocations,
     runtime_database_input,
@@ -753,14 +754,14 @@ def _validate_firestore_readiness_workflow_contract(
             f'workloadIdentityPools/{pool}-' in str(gate_with.get('workload_identity_provider'))
             for pool in ('omi-gha-deploy', 'omi-gha-notif')
         )
-        or gate_step.get('if') is not None
+        or gate_step.get('if') != (PUSHD_ROUTE_STOP_GUARD if is_manual_deploy else None)
         or gate_step.get('continue-on-error') not in (None, False)
         or (control_checkout is not None and gate_index < parsed_steps.index(control_checkout))
     ):
         errors.append(
             ValidationError(
                 scope,
-                'Firestore readiness gate must unconditionally bind the admitted source, runtime project, '
+                'Firestore readiness gate must bind the admitted source, runtime project, '
                 'and the keyless index-check identity',
             )
         )

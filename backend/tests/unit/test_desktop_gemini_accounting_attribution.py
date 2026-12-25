@@ -81,7 +81,7 @@ def test_telemetry_platform_is_bounded_and_precedes_legacy_identity(supplied, ex
 
 
 def test_telemetry_platform_does_not_activate_auth_platform_io(monkeypatch):
-    monkeypatch.setattr(endpoints, 'verify_token', lambda token: 'synthetic-user')
+    monkeypatch.setattr(endpoints, 'verify_token', lambda token, **_: 'synthetic-user')
     monkeypatch.setattr(endpoints, 'enforce_account_deletion_http_access', lambda uid: None)
     monkeypatch.setattr(endpoints, '_enforce_cutover_http_if_request', lambda *args: None)
     monkeypatch.setattr(endpoints, 'validate_byok_request', lambda uid: None)

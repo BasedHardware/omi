@@ -5,12 +5,14 @@ Neutral ``product_memory_read_service`` is the source of truth. Legacy ``product
 
 from __future__ import annotations
 
+import os
 from datetime import datetime
 from typing import Any, Dict, Iterable, Iterator, List, Optional, cast
 
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
+from database.conversation_sources import visible_records
 from database.firestore_index_registry import (
     CONVERSATION_SOURCE_MEMORY_QUERY,
     SUPERSEDED_MEMORY_BY_CANONICAL_TARGET_QUERY,
@@ -33,6 +35,19 @@ MAX_PRODUCT_MEMORY_READ_LIMIT = 500
 SOURCE_REPLACEMENT_QUERY_PAGE_LIMIT = 100
 FIRESTORE_IN_QUERY_MAX_VALUES = 30
 MAX_ORDERED_PRODUCT_MEMORY_SCAN_LIMIT = MAX_PRODUCT_MEMORY_READ_LIMIT + 1
+MEMORY_SEARCH_MAX_SCAN_ROWS_ENV = 'OMI_MEMORY_SEARCH_MAX_SCAN_ROWS'
+
+
+def resolve_memory_search_max_scan_rows() -> Optional[int]:
+    """Return the optional server-side scan ceiling for default product search."""
+    raw = os.environ.get(MEMORY_SEARCH_MAX_SCAN_ROWS_ENV)
+    if raw is None or not raw.strip():
+        return None
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
 
 
 def fetch_default_product_memory_search(
@@ -47,6 +62,7 @@ def fetch_default_product_memory_search(
     view: str = 'released',
     as_of: Optional[datetime] = None,
     budget: Optional[ListReadBudget] = None,
+    max_scan_rows: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Return the universal default-memory product view.
 
@@ -57,6 +73,7 @@ def fetch_default_product_memory_search(
     """
     bounded_limit = _validate_limit(limit)
     bounded_offset = _validate_offset(offset)
+    scan_cap = max_scan_rows if max_scan_rows is not None else resolve_memory_search_max_scan_rows()
     from utils.memory.memory_service import MemoryService
 
     return MemoryService(db_client=db_client).default_product_search(
@@ -69,6 +86,7 @@ def fetch_default_product_memory_search(
         view='released',
         as_of=as_of,
         budget=budget,
+        max_scan_rows=scan_cap,
     )
 
 
@@ -95,6 +113,7 @@ def fetch_archive_product_memory_search(
     bounded_offset = _validate_offset(offset)
     items = fetch_authoritative_product_memory_items(uid=uid, db_client=db_client)
     results = query_archive_product_memory_items(query, items, policy=policy, now=as_of or now)
+    results = visible_records(uid, results, client=db_client)
     total_count = len(results)
     paged_items = results[bounded_offset : bounded_offset + bounded_limit]
     return {

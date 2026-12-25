@@ -18,6 +18,7 @@ vi.mock("@/lib/firebase/admin", () => ({
 }));
 vi.mock("@/lib/dev-auth", () => ({ DEV_BYPASS_ENABLED: false }));
 vi.mock("@/lib/payload-cache", () => ({
+  MAX_PRECOMPUTED_AGE_MS: 3 * 60 * 60 * 1000,
   getPayload: async () => ({ data: { series: [] }, freshAt: 1 }),
   setPayload: vi.fn(),
   withFreshness: (data: object) => data,

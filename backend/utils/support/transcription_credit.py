@@ -2,8 +2,9 @@
 
 A grant gives one account extra managed transcription seconds, spent only after
 the plan's monthly allowance runs out, live and batch alike, until it expires
-(default 30 days, at most 90). It is the only writer of
-``users/{uid}.support_transcription_credit``; admission reads it in
+(default 30 days, at most 90). It writes
+``users/{uid}.support_transcription_credit`` (the one other writer is the automatic
+grace, ``utils/batch_pipeline/allowance_grace.py``); admission reads it in
 ``utils.subscription.resolve_transcription_allowance`` and the batch hold
 controller re-offers cap-held work at the owner's next check (about 5
 minutes) because a grant changes the owner's entitlement generation. This
@@ -27,6 +28,7 @@ from google.cloud import firestore
 from google.cloud.firestore_v1.field_path import FieldPath
 
 from config.support_credit import DEFAULT_EXPIRES_DAYS, FIELD, MAX_EXPIRES_DAYS, enabled
+from database import go_paid_release
 from database.account_deletion_marker import account_deletion_document, account_deletion_firestore_client
 from database.support_actions import ActionContext, ActionRecord, digest
 from utils import support_credit
@@ -64,6 +66,7 @@ def _allowance(uid: str, raw: Any, now: float) -> dict[str, Any]:
     if grants and allowance is not None and used is not None:
         remaining = support_credit.remaining_by_grant(
             grants,
+            uid=uid,
             now=now,
             current_used=used,
             current_allowance=allowance,
@@ -262,6 +265,7 @@ def grant(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) ->
         stored = {item.action_id: support_credit.serialize(item) for item in kept}
         stored[entry.action_id] = support_credit.serialize(entry)
         tx.update(user_ref, {FIELD: stored})
+        go_paid_release.owe(tx, client, args.uid)
         return stored
 
     stored = _transact(client, write)

@@ -22,3 +22,13 @@ func TestSyncOpenLoopExtractionMatchesPythonShape(t *testing.T) {
 		t.Fatal("a fresh parse with no open loops must clear old extractions")
 	}
 }
+
+func TestSyncOpenLoopsDropExplicitNullStrings(t *testing.T) {
+	t.Parallel()
+	loops := parseSyncOpenLoops(`{"delegated_by_user":[{"who":null,"what":"bad"},{"what":"keep"}],
+	"commitments_by_others":[{"what":"bad","evidence":null}],
+	"observed_issue_or_blocker":{"kind":"work_defect","what":"bad","evidence":null}}`)
+	if loops == nil || len(loops.Delegated) != 1 || *loops.Delegated[0].What != "keep" || len(loops.Commitments) != 0 || loops.Issue != nil {
+		t.Fatal("explicit null strings must invalidate only the affected entries")
+	}
+}

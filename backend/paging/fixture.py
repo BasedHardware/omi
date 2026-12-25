@@ -31,7 +31,7 @@ from .bark import BARK_ENDPOINT, Bark
 from . import oidc
 from .oidc import OIDCVerifier, fetch_certificates
 from .publisher import REDIS
-from .queue_routes import QUEUE_PAGE_INSTANCES, QUEUE_PUBLISH_PATH, QUEUE_TARGET
+from .queue_routes import QUEUE_PAGE_INSTANCES, QUEUE_PUBLISH_PATH, QUEUE_SILENT_UIDS, QUEUE_TARGET
 from .store import ATTEMPT_LEASE, RETRY_DELAY, Store
 
 SECRET = b'local-fixture-signing-key-only-0000'
@@ -318,31 +318,26 @@ class PagerFixture(unittest.TestCase):
         )
         self.assertEqual(self.delivery(receipt)['acknowledgement']['kind'], 'handset_witness')
 
-    def test_queue_pages_authenticate_both_route_and_instance_and_coalesce_redelivery(self):
+    def test_queue_phone_matcher_rejects_the_silent_info_rules(self):
         def send(*alerts):
             return self.publish(*alerts, path=QUEUE_PUBLISH_PATH, secret=QUEUE_SECRET)
 
         def queue_alert(uid, queue, status='firing'):
             return self.alert(status, alert_identity=uid, queue=queue, paging_target=QUEUE_TARGET)
 
-        uid = 'omi-flow-no-drain-6-page'
-        privacy, deletion = [queue_alert(uid, queue) for queue in QUEUE_PAGE_INSTANCES[uid]]
-        self.assertEqual(self.publish(privacy, path=QUEUE_PUBLISH_PATH).status_code, 401)
         self.assertEqual(self.publish(self.alert(), secret=QUEUE_SECRET).status_code, 401)
-        self.assertEqual(self.publish(privacy).status_code, 400)
-        self.assertEqual(send(self.alert()).status_code, 400)
-        self.assertEqual(send(queue_alert(uid, 'memory_outbox')).status_code, 400)
-        self.assertEqual(send(queue_alert('omi-flow-no-drain-1-page', 'privacy_late_erasure')).status_code, 400)
-
-        receipts = send(privacy, deletion).json['receipts']
-        self.assertNotEqual(receipts[0]['delivery_id'], receipts[1]['delivery_id'])
-        self.assertEqual(send(privacy).json['receipts'][0]['state'], 'duplicate')
-        self.assertEqual(send(queue_alert(uid, 'privacy_late_erasure', 'resolved')).status_code, 202)
-        self.assertEqual(self.drain().json['attempted'], 1)
-        phone = self.calls[0][1]
-        self.assertIn('tasks-account-deletion', phone['body'])
-        self.assertIn(uid, phone['url'])
-        self.assertNotIn('fixture input', str(phone))
+        for uid in QUEUE_SILENT_UIDS:
+            for queue in QUEUE_PAGE_INSTANCES[uid]:
+                with self.subTest(uid=uid, queue=queue):
+                    self.assertEqual(send(queue_alert(uid, queue)).status_code, 400)
+        blind = self.alert(
+            alert_identity='omi-census-snapshot-blind',
+            queue='batch_backlog_release',
+            paging_target=QUEUE_TARGET,
+        )
+        self.assertEqual(send(blind).status_code, 400)
+        self.assertFalse(self.operations)
+        self.assertEqual(self.calls, [])
 
     def test_unusable_queue_key_disables_only_queue_admission(self):
         uid = 'omi-flow-no-drain-6-page'

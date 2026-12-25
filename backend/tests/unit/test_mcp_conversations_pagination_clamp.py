@@ -23,6 +23,7 @@ import the router module normally and monkeypatch its db reference, then call
 the handler function directly.
 """
 
+import asyncio
 import os
 from types import SimpleNamespace
 
@@ -78,7 +79,7 @@ def test_negative_offset_and_limit_are_clamped_before_reaching_firestore(monkeyp
         _fake_page(captured),
     )
 
-    result = mcp_router.get_conversations(_response(), limit=-1, offset=-1, uid=UID)
+    result = asyncio.run(mcp_router.get_conversations(_response(), limit=-1, offset=-1, uid=UID))
 
     assert result == []
     assert captured['limit'] == 1
@@ -96,7 +97,7 @@ def test_oversized_limit_and_offset_are_capped(monkeypatch):
         _fake_legacy_page(captured),
     )
 
-    mcp_router.get_conversations(_response(), limit=10_000_000, offset=10_000_000, uid=UID)
+    asyncio.run(mcp_router.get_conversations(_response(), limit=10_000_000, offset=10_000_000, uid=UID))
 
     assert captured['limit'] == 1001  # one visible lookahead row for continuation
     assert captured['offset'] == 100000
@@ -112,7 +113,7 @@ def test_normal_pagination_passes_through_unchanged(monkeypatch):
         _fake_legacy_page(captured),
     )
 
-    mcp_router.get_conversations(_response(), limit=25, offset=10, uid=UID)
+    asyncio.run(mcp_router.get_conversations(_response(), limit=25, offset=10, uid=UID))
 
     assert captured['limit'] == 26  # page plus lookahead
     assert captured['offset'] == 10

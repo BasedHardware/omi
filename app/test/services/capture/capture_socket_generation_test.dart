@@ -175,8 +175,71 @@ class HeldStore implements LocalSegmentStore {
   dynamic noSuchMethod(Invocation i) => throw StateError('Unexpected store effect: ${i.memberName}');
 }
 
+class _OwnedListenSocket extends TranscriptSegmentSocketService {
+  _OwnedListenSocket(super.sampleRate, super.codec, super.language, super.socket, String? client)
+      : super.withSocket(clientConversationId: client, localPreview: true);
+
+  @override
+  bool hasCurrentListenOwner(String uid) => uid == 'owner';
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('pendant pause retains only the rotated UI identity after Listen disconnects', () async {
+    final dir = await Directory.systemTemp.createTemp('capture-paused-');
+    final world = await CaptureReplayWorld.boot(tempDir: dir, initialPrefs: {'uid': 'owner'});
+    try {
+      world.disposeController();
+      world.deviceConnection = ScriptedDeviceConnection();
+      late ScriptedPureSocket transport;
+      final p = composeCaptureProvider(_deps(
+        world: world,
+        open: ({
+          required codec,
+          required sampleRate,
+          required language,
+          required force,
+          source,
+          clientConversationId,
+          customSttConfig,
+          geolocation,
+        }) async {
+          transport = ScriptedPureSocket();
+          final socket = _OwnedListenSocket(sampleRate, codec, language, transport, clientConversationId);
+          await socket.start();
+          return socket;
+        },
+      ));
+      try {
+        await p.streamDeviceRecording(device: BtDevice(id: 'test', name: 'Omi', type: DeviceType.omi, rssi: -50));
+        final client = p.activeRecordingId!;
+        transport.emitServerMessage(jsonEncode({
+          'type': 'conversation_session',
+          'status': 'in_progress',
+          'conversation_id': 'rotated',
+          'recording_session_id': client,
+        }));
+        await pumpEventQueue();
+        expect(p.verifiedLiveServerRecordingId, 'rotated');
+        expect(p.pausedServerRecordingId, isNull);
+        await p.pauseCapture();
+        expect(p.isPaused, isTrue);
+        expect(p.verifiedLiveServerRecordingId, isNull);
+        expect(p.pausedServerRecordingId, 'rotated');
+        expect(p.activeRecordingId, client);
+        await p.resumeCapture();
+        expect(p.pausedServerRecordingId, isNull);
+        await p.pauseCapture();
+        expect(p.pausedServerRecordingId, isNull, reason: 'no new Listen proof');
+      } finally {
+        p.dispose();
+      }
+    } finally {
+      await world.dispose();
+      await dir.delete(recursive: true);
+    }
+  });
 
   test('pendant keepalive re-arms when deviceRecord follows an early socket close', () async {
     final dir = await Directory.systemTemp.createTemp('capture-early-close-');

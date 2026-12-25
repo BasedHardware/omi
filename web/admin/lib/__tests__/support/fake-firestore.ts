@@ -287,6 +287,16 @@ export class FakeTransaction {
     return target.get();
   }
 
+  create(ref: FakeDocRef, data: Data) {
+    // Check before applying any buffered writes, including when a different
+    // transaction committed while this callback awaited a read.
+    if (this.db.table(ref.collectionName).has(ref.id)) {
+      throw Object.assign(new Error("Document already exists"), { code: 6 });
+    }
+    this.reads.set(ref, this.db.version(ref.collectionName, ref.id));
+    return this.set(ref, data);
+  }
+
   set(ref: FakeDocRef, data: Data) {
     this.wrote = true;
     this.writes.push(() => ref.setNow(data));

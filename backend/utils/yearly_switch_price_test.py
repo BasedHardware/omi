@@ -48,6 +48,8 @@ ARMS = (CONTROL, FIRST_YEAR, HOLDOUT)
 COUPON_ID = 'omi-yearly-switch-first-year-199'
 COUPON_CURRENCY = 'usd'
 FIRST_YEAR_AMOUNT = 19900  # cents
+# Subscription metadata naming the arm a switch was made under (``switch_metadata``).
+ARM_METADATA_KEY = 'omi_yearly_switch_arm'
 
 
 def arm_for(uid: str) -> str:
@@ -71,7 +73,8 @@ def _exclusive_with(payload: Optional[str]) -> Optional[tuple[str, ...]]:
 
 
 def arm(uid: str, resolve: Callable[[str, str], Optional[omi_flags.Resolved]] = omi_flags.resolve) -> Optional[str]:
-    """This uid's arm, or None when the test does not enroll it (today's offer)."""
+    """This uid's arm, or None when the test does not enroll it (today's offer). A closed test's rule
+    names the winner in ``variant``, which every enrolled reader then gets."""
     rule = resolve(TEST_FLAG_KEY, uid)
     if rule is None or not rule.enabled:
         return None
@@ -90,7 +93,7 @@ def arm(uid: str, resolve: Callable[[str, str], Optional[omi_flags.Resolved]] = 
         other = resolve(key, uid)
         if other is not None and other.enabled:
             return None
-    return arm_for(uid)
+    return rule.variant if rule.variant in ARMS else arm_for(uid)
 
 
 def _get(obj: Any, key: str) -> Any:
@@ -128,4 +131,4 @@ def switch_metadata(sub: Any, arm_name: str, now: Optional[int] = None) -> dict[
     now = int(now if now is not None else time.time())
     paid_from = max(int(_get(sub, 'start_date') or 0), int(_get(sub, 'trial_end') or 0))
     days = max(0, (now - paid_from) // 86400) if paid_from else 0
-    return {'omi_yearly_switch_arm': arm_name, 'omi_monthly_paid_days': str(days)}
+    return {ARM_METADATA_KEY: arm_name, 'omi_monthly_paid_days': str(days)}

@@ -8,7 +8,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/finalization/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
-	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 func summaryFixture(t *testing.T) (Store, docstoretest.Bench, finalization.Ref, string) {
@@ -30,7 +30,7 @@ func TestF28ConcurrentSummaryRepairReusesTheOutboxAndOldestDeadline(t *testing.T
 		"first_pending_at": int64(1700), "summary_deadline_at": int64(1900), "wake_generation": int64(2),
 		"summary_expected_revision": int64(4), "task_token": "existing", "dispatch": document{"queue": "fixture"},
 	})
-	a := queue.AdmittingForTest(t, ref.Owner)
+	a := queuetest.Admitting(t, ref.Owner)
 	results := make(chan error, 2)
 	for range 2 {
 		go func() {
@@ -56,7 +56,7 @@ func TestF28ConcurrentSummaryRepairReusesTheOutboxAndOldestDeadline(t *testing.T
 func TestF28SummaryRepairBlocksBYOKAndParksExpiredDebt(t *testing.T) {
 	t.Parallel()
 	store, bench, ref, path := summaryFixture(t)
-	a := queue.AdmittingForTest(t, ref.Owner)
+	a := queuetest.Admitting(t, ref.Owner)
 	put(t, bench, "users/"+ref.Owner, document{"byok": document{"active": true}})
 	got, err := store.RepairSummary(t.Context(), a, ref, 0)
 	if err != nil || got != rules.SummaryBlockBYOK || bench.Exists(t, path) {
@@ -78,7 +78,7 @@ func TestF28SummaryRepairKeepsAcceptedHeldOutboxAnchor(t *testing.T) {
 		"first_pending_at": accepted, "summary_deadline_at": int64(1900),
 		"summary_expected_revision": int64(4), "task_token": "existing",
 	})
-	a := queue.AdmittingForTest(t, ref.Owner)
+	a := queuetest.Admitting(t, ref.Owner)
 	for range 2 {
 		got, err := store.RepairSummary(t.Context(), a, ref, 0)
 		if err != nil || got != rules.SummaryWake {

@@ -253,3 +253,47 @@ button { font: inherit; color: inherit; }
   .main { overflow: visible; padding: 12px 16px 48px; }
   .phone { width: 100%; }
 }
+
+/* ---- phone (390 / 360 px): one column, no sideways scroll, text >= 13 px, touch targets >= 44 px */
+#tip {
+  position: fixed; left: 12px; right: 12px; bottom: 16px; z-index: 30; padding: 10px 14px; border-radius: 10px;
+  background: var(--text); color: var(--bg); font-size: 14px; opacity: 0; pointer-events: none; transition: opacity .15s;
+}
+#tip.show { opacity: 1; }
+@media (max-width: 640px) {
+  body { font-size: 15px; }
+  .topbar { position: static; height: auto; flex-wrap: wrap; gap: 4px 10px; padding: 6px 12px; }
+  .run-meta { order: 3; flex: 1 1 100%; flex-wrap: wrap; gap: 2px 12px; white-space: normal; overflow: visible; }
+  .run-verdict { flex-wrap: wrap; white-space: normal; }
+  .icon-btn { width: 44px; height: 44px; }
+  .drawer { top: 0; }
+  .rail-list button { min-height: 44px; padding: 8px 12px; grid-template-columns: 72px minmax(0, 1fr); }
+  .main { padding: 12px 12px 48px; }
+  .section { padding: 12px; }
+  .verdict-head { grid-template-columns: minmax(0, 1fr); }
+  .big { min-width: 0; justify-content: flex-start; font-size: 18px; padding: 8px 14px; }
+  /* checks: one block per check, each value under its label */
+  .checks:not(.ops-table), .checks:not(.ops-table) tbody, .checks:not(.ops-table) tr, .checks:not(.ops-table) td { display: block; width: auto; }
+  .checks:not(.ops-table) colgroup, .checks:not(.ops-table) thead { display: none; }
+  .checks:not(.ops-table) tr { border-bottom: 1px solid var(--line); padding: 6px 0; }
+  .checks:not(.ops-table) td { border: 0; padding: 4px 8px; overflow-wrap: break-word; }
+  .checks:not(.ops-table) td[data-label]::before {
+    content: attr(data-label); display: block; font-size: 13px; font-weight: 600; color: var(--muted);
+  }
+  .checks:not(.ops-table) td[data-label="Result"]::before { display: none; }
+  .checks:not(.ops-table) tr.bad td { background: transparent; }
+  .checks:not(.ops-table) tr.bad td:first-child { box-shadow: none; }
+  .checks:not(.ops-table) tr.bad { box-shadow: inset 3px 0 0 var(--bad); background: var(--bad-bg); }
+  .ops-table { max-width: none; }
+  /* text no smaller than ~13 px */
+  .mark, .rail-head, .rail-sub, .rail-notes, .checks th, .checks .when, .src, .chip, .route-line, .card-meta, .home-note,
+  .tl, .tick, .lbl, .pin, .pin.side, .span, .legend, .section h2 .hint, .phone-head span, .lines .t, .reason, .disagree,
+  .run-meta, .big small, .notice, .meta-line, .kv, .compare-summary, .mono, .tl-label { font-size: 13px; }
+  .span { height: 18px; line-height: 18px; top: 6px; }
+  .tl-row { grid-template-columns: 76px minmax(0, 1fr); }
+  /* touch targets */
+  .snap-pick button, .card, .drawer-head .icon-btn { min-height: 44px; }
+  .snap-pick button { padding: 4px 14px; }
+  .hidden-group summary { padding-block: 12px; }
+  .legend { gap: 8px 14px; }
+}

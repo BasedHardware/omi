@@ -78,14 +78,18 @@ def _input_locator(uid, uri, stage):
     if current_stage() in ('offline', 'local'):
         namespace = 'batch_pipeline_test_pendant_journal'
     prefix = f'batch-pipeline/{namespace}/owners/{privacy_owner_key(uid)}/audio/'
+    session_prefix = f'batch-pipeline/{namespace}/session-staging/owners/{privacy_owner_key(uid)}/'
     path = address.path.removeprefix('/')
+    session_input = path.startswith(session_prefix) and re.fullmatch(r'[0-9a-f]{64}/audio', path[len(session_prefix) :])
     if (
         address.scheme != 'gs'
         or not _BUCKET_NAME.fullmatch(address.netloc)
         or address.query
         or address.fragment
-        or not path.startswith(prefix)
-        or not re.fullmatch(r'[0-9a-f]{64}/[0-9a-f-]+\.enc', path[len(prefix) :])
+        or not (
+            session_input
+            or (path.startswith(prefix) and re.fullmatch(r'[0-9a-f]{64}/[0-9a-f-]+\.enc', path[len(prefix) :]))
+        )
     ):
         raise ValueError('invalid registered journal batch input')
     return address.netloc, path

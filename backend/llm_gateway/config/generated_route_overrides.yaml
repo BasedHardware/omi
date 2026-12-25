@@ -11,6 +11,7 @@ generated_route_overrides:
   - feature: conversation_v3_summary
     primary: {provider: openai, model: gpt-6-luna}
     provider_options: {reasoning_effort: low}
+    request_timeout_ms: 147000
   - feature: conversation_v3_summary_open
     primary: {provider: openai, model: gpt-6-luna}
     provider_options: {reasoning_effort: low}
@@ -128,10 +129,6 @@ generated_route_overrides:
   - feature: open_loop_daily
     primary: {provider: openai, model: gpt-6-luna}
     provider_options: {reasoning_effort: low}
-  - feature: open_loop_daily_fallback
-    primary: {provider: anthropic, model: claude-haiku-5-5}
-    provider_options: {thinking: {type: disabled}}
-    request_timeout_ms: 15000
   - feature: openglass
     primary: {provider: openai, model: gpt-6-luna}
     provider_options: {reasoning_effort: low}

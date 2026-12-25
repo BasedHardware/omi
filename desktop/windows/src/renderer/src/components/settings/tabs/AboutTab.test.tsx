@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
-import { render, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, render, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { AboutTab } from './AboutTab'
 import { SettingsSearchProvider } from '../SettingsSearchProvider'
 
@@ -84,6 +84,92 @@ describe('AboutTab', () => {
     renderTab()
     const toggle = await screen.findByRole('switch', { name: 'Receive beta updates' })
     await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'))
+  })
+
+  it('removes the old restart offer when leaving beta', async () => {
+    getBetaUpdatesOptIn.mockResolvedValue(true)
+    setBetaUpdatesOptIn.mockResolvedValue(false)
+    getPendingUpdate.mockResolvedValueOnce({ version: '2.0.0' })
+    renderTab()
+    await screen.findByText('Restart to update')
+    fireEvent.click(screen.getByRole('switch'))
+    await waitFor(() => expect(setBetaUpdatesOptIn).toHaveBeenCalledWith(false))
+    await waitFor(() => expect(screen.queryByText('Restart to update')).toBeNull())
+    expect(screen.queryByText(/downloading in the background/)).toBeNull()
+  })
+
+  it('keeps the current channel and restart offer when saving the change fails', async () => {
+    getBetaUpdatesOptIn.mockResolvedValue(true)
+    setBetaUpdatesOptIn.mockRejectedValue(new Error('not saved'))
+    getPendingUpdate.mockResolvedValue({ version: '2.0.0' })
+    renderTab()
+    await screen.findByText('Restart to update')
+    const toggle = screen.getByRole('switch')
+    fireEvent.click(toggle)
+    await screen.findByText(/Couldn't change the update channel/)
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByText('Restart to update')).toBeTruthy()
+    expect(checkForUpdates).not.toHaveBeenCalled()
+  })
+
+  it('does not restore a stale pending version over a fresh download', async () => {
+    let finish!: () => void
+    getPendingUpdate.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = () => resolve({ version: '2.0.0' })
+      })
+    )
+    renderTab()
+    act(() => onUpdateReady.mock.calls[0][0]({ version: '3.0.0' }))
+    await act(async () => finish())
+    expect(screen.getByText(/Version 3.0.0 is ready/)).toBeTruthy()
+    expect(screen.queryByText(/Version 2.0.0 is ready/)).toBeNull()
+  })
+
+  it('ignores a check that finishes after opting out of beta', async () => {
+    getBetaUpdatesOptIn.mockResolvedValue(true)
+    setBetaUpdatesOptIn.mockResolvedValue(false)
+    let finish!: () => void
+    checkForUpdates.mockReturnValue(
+      new Promise((resolve) => {
+        finish = () => resolve({ status: 'update-available', version: '2.0.0' })
+      })
+    )
+    renderTab()
+    const toggle = await screen.findByRole('switch')
+    await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'))
+    fireEvent.click(screen.getByText('Check for updates'))
+    fireEvent.click(toggle)
+    await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'))
+    await act(async () => finish())
+    expect(screen.queryByText(/downloading in the background/)).toBeNull()
+    expect(screen.getByText('Check for updates')).toBeTruthy()
+  })
+
+  it('hides a check result when the initial staged update arrives late', async () => {
+    let finish!: () => void
+    getPendingUpdate.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = () => resolve({ version: '2.0.0' })
+      })
+    )
+    checkForUpdates.mockResolvedValue({ status: 'update-available', version: '2.0.0' })
+    renderTab()
+    fireEvent.click(screen.getByText('Check for updates'))
+    await screen.findByText(/downloading in the background/)
+    await act(async () => finish())
+    expect(screen.getByText('Restart to update')).toBeTruthy()
+    expect(screen.queryByText(/downloading in the background/)).toBeNull()
+  })
+
+  it('stops reporting a download once the update is staged', async () => {
+    checkForUpdates.mockResolvedValue({ status: 'update-available', version: '2.0.0' })
+    renderTab()
+    fireEvent.click(screen.getByText('Check for updates'))
+    await screen.findByText(/downloading in the background/)
+    act(() => onUpdateReady.mock.calls[0][0]({ version: '2.0.0' }))
+    expect(screen.getByText('Restart to update')).toBeTruthy()
+    expect(screen.queryByText(/downloading in the background/)).toBeNull()
   })
 
   it('surfaces a staged update with a restart affordance', async () => {

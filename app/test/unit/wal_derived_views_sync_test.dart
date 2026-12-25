@@ -26,6 +26,11 @@ Wal _random(Random r, int n) => _CountedWal(
       ..retryCount = r.nextInt(walMaxAutoRetries + 1)
       ..isSyncing = r.nextInt(5) == 0
       ..originalStorage = r.nextInt(4) == 0 ? WalStorage.sdcard : null
+      ..onDeviceOnly = r.nextBool()
+      ..keptForAllowance = r.nextBool()
+      ..capturedOnDeviceOnly = r.nextBool() ? false : null
+      ..audioEvidence = r.nextInt(4) == 0 ? WalAudioEvidence.serverAudio : null
+      ..conversationId = r.nextInt(4) == 0 ? 'conv-$n' : null
       ..seconds = r.nextInt(120) - 1
       ..device = r.nextInt(6) == 0 ? 'dev-$n' : 'phone';
 
@@ -46,6 +51,15 @@ Object _snapshot(WalDerivedViews v, int now) => {
       'pendingWork': v.pendingWork,
       'forward': v.hasForwardMoving,
       'counts': [v.legacyPendingCount, v.corruptedCount, v.deletableCount],
+      'phone': [
+        v.phoneOnlyPendingSeconds,
+        v.phoneKeptSeconds,
+        v.phoneBackupSeconds,
+        v.linkedKeptSeconds,
+        v.hasPhoneOnlyPending,
+        v.hasPhoneKeptWaiting,
+        v.hasReviewCandidates
+      ],
       'byDay': v.pendingSecondsByDayAt(nowSeconds: now),
       'refusals': [v.refusalSummary(nowSeconds: now).count, v.refusalSummary(nowSeconds: now).seconds],
     };
@@ -90,6 +104,7 @@ void _randomWalk(Random r) {
         for (final w in next.take(5)) {
           w.status = WalStatus.values[r.nextInt(WalStatus.values.length)];
           w.isSyncing = !w.isSyncing;
+          w.audioEvidence = r.nextBool() ? WalAudioEvidence.serverAudio : null;
         }
       case 6: // identity and sort key change in place
         if (next.isNotEmpty) {

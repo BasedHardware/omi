@@ -1,0 +1,585 @@
+[
+ {
+  "center": [
+   "37.774900",
+   "-122.419400"
+  ],
+  "fits": true,
+  "h": 200,
+  "pins": [
+   [
+    "37.7749",
+    "-122.4194"
+   ]
+  ],
+  "pixels": [
+   [
+    320,
+    200
+   ]
+  ],
+  "url_dark": "https://maps.googleapis.com/maps/api/staticmap?center=37.774900,-122.419400&zoom=15&size=320x200&scale=2&format=png&style=element:geometry%7Ccolor:0x161616&style=element:labels.icon%7Cvisibility:off&style=element:labels.text.fill%7Ccolor:0x7c7c7c&style=element:labels.text.stroke%7Ccolor:0x161616&style=feature:administrative%7Celement:geometry%7Cvisibility:off&style=feature:administrative.land_parcel%7Cvisibility:off&style=feature:administrative.neighborhood%7Celement:labels.text.fill%7Ccolor:0x8c8c8c&style=feature:landscape.man_made%7Celement:geometry%7Ccolor:0x1b1b1b&style=feature:poi%7Cvisibility:off&style=feature:poi.park%7Cvisibility:on&style=feature:poi.park%7Celement:geometry%7Ccolor:0x1d1d1d&style=feature:poi.park%7Celement:labels%7Cvisibility:off&style=feature:road%7Celement:geometry.fill%7Ccolor:0x2a2a2a&style=feature:road%7Celement:geometry.stroke%7Ccolor:0x1f1f1f&style=feature:road.highway%7Celement:geometry.fill%7Ccolor:0x3b3b3b&style=feature:road.highway%7Celement:geometry.stroke%7Ccolor:0x2c2c2c&style=feature:road.local%7Celement:labels%7Cvisibility:off&style=feature:transit%7Cvisibility:off&style=feature:water%7Celement:geometry%7Ccolor:0x0a0a0a&style=feature:water%7Celement:labels%7Cvisibility:off&key=KEY",
+  "url_light": "https://maps.googleapis.com/maps/api/staticmap?center=37.774900,-122.419400&zoom=15&size=320x200&scale=2&format=png&style=element:geometry%7Ccolor:0xeaeaea&style=element:labels.icon%7Cvisibility:off&style=element:labels.text.fill%7Ccolor:0x767676&style=element:labels.text.stroke%7Ccolor:0xffffff&style=feature:administrative%7Celement:geometry%7Cvisibility:off&style=feature:administrative.land_parcel%7Cvisibility:off&style=feature:administrative.neighborhood%7Celement:labels.text.fill%7Ccolor:0x6e6e6e&style=feature:landscape.man_made%7Celement:geometry%7Ccolor:0xe4e4e4&style=feature:poi%7Cvisibility:off&style=feature:poi.park%7Cvisibility:on&style=feature:poi.park%7Celement:geometry%7Ccolor:0xe0e0e0&style=feature:poi.park%7Celement:labels%7Cvisibility:off&style=feature:road%7Celement:geometry.fill%7Ccolor:0xffffff&style=feature:road%7Celement:geometry.stroke%7Ccolor:0xdcdcdc&style=feature:road.highway%7Celement:geometry.stroke%7Ccolor:0xc9c9c9&style=feature:road.local%7Celement:labels%7Cvisibility:off&style=feature:transit%7Cvisibility:off&style=feature:water%7Celement:geometry%7Ccolor:0xcfcfcf&style=feature:water%7Celement:labels%7Cvisibility:off&key=KEY",
+  "w": 320,
+  "zoom": 15
+ },
+ {
+  "center": [
+   "37.779900",
+   "-122.414400"
+  ],
+  "fits": true,
+  "h": 200,
+  "pins": [
+   [
+    "37.7749",
+    "-122.4194"
+   ],
+   [
+    "37.7849",
+    "-122.4094"
+   ]
+  ],
+  "pixels": [
+   [
+    203,
+    347
+   ],
+   [
+    437,
+    53
+   ]
+  ],
+  "url_dark": "https://maps.googleapis.com/maps/api/staticmap?center=37.779900,-122.414400&zoom=14&size=320x200&scale=2&format=png&style=element:geometry%7Ccolor:0x161616&style=element:labels.icon%7Cvisibility:off&style=element:labels.text.fill%7Ccolor:0x7c7c7c&style=element:labels.text.stroke%7Ccolor:0x161616&style=feature:administrative%7Celement:geometry%7Cvisibility:off&style=feature:administrative.land_parcel%7Cvisibility:off&style=feature:administrative.neighborhood%7Celement:labels.text.fill%7Ccolor:0x8c8c8c&style=feature:landscape.man_made%7Celement:geometry%7Ccolor:0x1b1b1b&style=feature:poi%7Cvisibility:off&style=feature:poi.park%7Cvisibility:on&style=feature:poi.park%7Celement:geometry%7Ccolor:0x1d1d1d&style=feature:poi.park%7Celement:labels%7Cvisibility:off&style=feature:road%7Celement:geometry.fill%7Ccolor:0x2a2a2a&style=feature:road%7Celement:geometry.stroke%7Ccolor:0x1f1f1f&style=feature:road.highway%7Celement:geometry.fill%7Ccolor:0x3b3b3b&style=feature:road.highway%7Celement:geometry.stroke%7Ccolor:0x2c2c2c&style=feature:road.local%7Celement:labels%7Cvisibility:off&style=feature:transit%7Cvisibility:off&style=feature:water%7Celement:geometry%7Ccolor:0x0a0a0a&style=feature:water%7Celement:labels%7Cvisibility:off&key=KEY",
+  "url_light": "https://maps.googleapis.com/maps/api/staticmap?center=37.779900,-122.414400&zoom=14&size=320x200&scale=2&format=png&style=element:geometry%7Ccolor:0xeaeaea&style=element:labels.icon%7Cvisibility:off&style=element:labels.text.fill%7Ccolor:0x767676&style=element:labels.text.stroke%7Ccolor:0xffffff&style=feature:administrative%7Celement:geometry%7Cvisibility:off&style=feature:administrative.land_parcel%7Cvisibility:off&style=feature:administrative.neighborhood%7Celement:labels.text.fill%7Ccolor:0x6e6e6e&style=feature:landscape.man_made%7Celement:geometry%7Ccolor:0xe4e4e4&style=feature:poi%7Cvisibility:off&style=feature:poi.park%7Cvisibility:on&style=feature:poi.park%7Celement:geometry%7Ccolor:0xe0e0e0&style=feature:poi.park%7Celement:labels%7Cvisibility:off&style=feature:road%7Celement:geometry.fill%7Ccolor:0xffffff&style=feature:road%7Celement:geometry.stroke%7Ccolor:0xdcdcdc&style=feature:road.highway%7Celement:geometry.stroke%7Ccolor:0xc9c9c9&style=feature:road.local%7Celement:labels%7Cvisibility:off&style=feature:transit%7Cvisibility:off&style=feature:water%7Celement:geometry%7Ccolor:0xcfcfcf&style=feature:water%7Celement:labels%7Cvisibility:off&key=KEY",
+  "w": 320,
+  "zoom": 14
+ },
+ {
+  "center": [
+   "39.259238",
+   "-98.212700"
+  ],
+  "fits": true,
+  "h": 200,
+  "pins": [
+   [
+    "37.7749",
+    "-122.4194"
+   ],
+   [
+    "40.7128",
+    "-74.006"
+   ]
+  ],
+  "pixels": [
+   [
+    182,
+    211
+   ],
+   [
+    458,
+    189
+   ]
+  ],
+  "url_dark": "https://maps.googleapis.com/maps/api/staticmap?center=39.259238,-98.212700&zoom=2&size=320x200&scale=2&format=png&style=element:geometry%7Ccolor:0x161616&style=element:labels.icon%7Cvisibility:off&style=element:labels.text.fill%7Ccolor:0x7c7c7c&style=element:labels.text.stroke%7Ccolor:0x161616&style=feature:administrative%7Celement:geometry%7Cvisibility:off&style=feature:administrative.land_parcel%7Cvisibility:off&style=feature:administrative.neighborhood%7Celement:labels.text.fill%7Ccolor:0x8c8c8c&style=feature:landscape.man_made%7Celement:geometry%7Ccolor:0x1b1b1b&style=feature:poi%7Cvisibility:off&style=feature:poi.park%7Cvisibility:on&style=feature:poi.park%7Celement:geometry%7Ccolor:0x1d1d1d&style=feature:poi.park%7Celement:labels%7Cvisibility:off&style=feature:road%7Celement:geometry.fill%7Ccolor:0x2a2a2a&style=feature:road%7Celement:geometry.stroke%7Ccolor:0x1f1f1f&style=feature:road.highway%7Celement:geometry.fill%7Ccolor:0x3b3b3b&style=feature:road.highway%7Celement:geometry.stroke%7Ccolor:0x2c2c2c&style=feature:road.local%7Celement:labels%7Cvisibility:off&style=feature:transit%7Cvisibility:off&style=feature:water%7Celement:geometry%7Ccolor:0x0a0a0a&style=feature:water%7Celement:labels%7Cvisibility:off&key=KEY",
+  "url_light": "https://maps.googleapis.com/maps/api/staticmap?center=39.259238,-98.212700&zoom=2&size=320x200&scale=2&format=png&style=element:geometry%7Ccolor:0xeaeaea&style=element:labels.icon%7Cvisibility:off&style=element:labels.text.fill%7Ccolor:0x767676&style=element:labels.text.stroke%7Ccolor:0xffffff&style=feature:administrative%7Celement:geometry%7Cvisibility:off&style=feature:administrative.land_parcel%7Cvisibility:off&style=feature:administrative.neighborhood%7Celement:labels.text.fill%7Ccolor:0x6e6e6e&style=feature:landscape.man_made%7Celement:geometry%7Ccolor:0xe4e4e4&style=feature:poi%7Cvisibility:off&style=feature:poi.park%7Cvisibility:on&style=feature:poi.park%7Celement:geometry%7Ccolor:0xe0e0e0&style=feature:poi.park%7Celement:labels%7Cvisibility:off&style=feature:road%7Celement:geometry.fill%7Ccolor:0xffffff&style=feature:road%7Celement:geometry.stroke%7Ccolor:0xdcdcdc&style=feature:road.highway%7Celement:geometry.stroke%7Ccolor:0xc9c9c9&style=feature:road.local%7Celement:labels%7Cvisibility:off&style=feature:transit%7Cvisibility:off&style=feature:water%7Celement:geometry%7Ccolor:0xcfcfcf&style=feature:water%7Celement:labels%7Cvisibility:off&key=KEY",
+  "w": 320,
+  "zoom": 2
+ },
+ {
+  "center": [
+   "39.259238",
+   "-98.212700"
+  ],
+  "fits": true,
+  "h": 640,
+  "pins": [
+   [
+    "37.7749",
+    "-122.4194"
+   ],
+   [
+    "40.7128",
+    "-74.006"
+   ]
+  ],
+  "pixels": [
+   [
+    89,
+    683
+   ],
+   [
+    1191,
+    597
+   ]
+  ],
+  "url_dark": "https://maps.googleapis.com/maps/api/staticmap?center=39.259238,-98.212700&zoom=4&size=640x640&scale=2&format=png&style=element:geometry%7Ccolor:0x161616&style=element:labels.icon%7Cvisibility:off&style=element:labels.text.fill%7Ccolor:0x7c7c7c&style=element:labels.text.stroke%7Ccolor:0x161616&style=feature:administrative%7Celement:geometry%7Cvisibility:off&style=feature:administrative.land_parcel%7Cvisibility:off&style=feature:administrative.neighborhood%7Celement:labels.text.fill%7Ccolor:0x8c8c8c&style=feature:landscape.man_made%7Celement:geometry%7Ccolor:0x1b1b1b&style=feature:poi%7Cvisibility:off&style=feature:poi.park%7Cvisibility:on&style=feature:poi.park%7Celement:geometry%7Ccolor:0x1d1d1d&style=feature:poi.park%7Celement:labels%7Cvisibility:off&style=feature:road%7Celement:geometry.fill%7Ccolor:0x2a2a2a&style=feature:road%7Celement:geometry.stroke%7Ccolor:0x1f1f1f&style=feature:road.highway%7Celement:geometry.fill%7Ccolor:0x3b3b3b&style=feature:road.highway%7Celement:geometry.stroke%7Ccolor:0x2c2c2c&style=feature:road.local%7Celement:labels%7Cvisibility:off&style=feature:transit%7Cvisibility:off&style=feature:water%7Celement:geometry%7Ccolor:0x0a0a0a&style=feature:water%7Celement:labels%7Cvisibility:off&key=KEY",
+  "url_light": "https://maps.googleapis.com/maps/api/staticmap?center=39.259238,-98.212700&zoom=4&size=640x640&scale=2&format=png&style=element:geometry%7Ccolor:0xeaeaea&style=element:labels.icon%7Cvisibility:off&style=element:labels.text.fill%7Ccolor:0x767676&style=element:labels.text.stroke%7Ccolor:0xffffff&style=feature:administrative%7Celement:geometry%7Cvisibility:off&style=feature:administrative.land_parcel%7Cvisibility:off&style=feature:administrative.neighborhood%7Celement:labels.text.fill%7Ccolor:0x6e6e6e&style=feature:landscape.man_made%7Celement:geometry%7Ccolor:0xe4e4e4&style=feature:poi%7Cvisibility:off&style=feature:poi.park%7Cvisibility:on&style=feature:poi.park%7Celement:geometry%7Ccolor:0xe0e0e0&style=feature:poi.park%7Celement:labels%7Cvisibility:off&style=feature:road%7Celement:geometry.fill%7Ccolor:0xffffff&style=feature:road%7Celement:geometry.stroke%7Ccolor:0xdcdcdc&style=feature:road.highway%7Celement:geometry.stroke%7Ccolor:0xc9c9c9&style=feature:road.local%7Celement:labels%7Cvisibility:off&style=feature:transit%7Cvisibility:off&style=feature:water%7Celement:geometry%7Ccolor:0xcfcfcf&style=feature:water%7Celement:labels%7Cvisibility:off&key=KEY",
+  "w": 640,
+  "zoom": 4
+ },
+ {
+  "center": [
+   "12.039217",
+   "75.540750"
+  ],
+  "fits": true,
+  "h": 400,
+  "pins": [
+   [
+    "-33.8688",
+    "151.2093"
+   ],
+   [
+    "51.5074",
+    "-0.1278"
+   ]
+  ],
+  "pixels": [
+   [
+    1070,
+    674
+   ],
+   [
+    210,
+    126
+   ]
+  ],
+  "url_dark": "https://maps.googleapis.com/maps/api/staticmap?center=12.039217,75.540750&zoom=2&size=640x400&scale=2&format=png&style=element:geometry%7Ccolor:0x161616&style=element:labels.icon%7Cvisibility:off&style=element:labels.text.fill%7Ccolor:0x7c7c7c&style=element:labels.text.stroke%7Ccolor:0x161616&style=feature:administrative%7Celement:geometry%7Cvisibility:off&style=feature:administrative.land_parcel%7Cvisibility:off&style=feature:administrative.neighborhood%7Celement:labels.text.fill%7Ccolor:0x8c8c8c&style=feature:landscape.man_made%7Celement:geometry%7Ccolor:0x1b1b1b&style=feature:poi%7Cvisibility:off&style=feature:poi.park%7Cvisibility:on&style=feature:poi.park%7Celement:geometry%7Ccolor:0x1d1d1d&style=feature:poi.park%7Celement:labels%7Cvisibility:off&style=feature:road%7Celement:geometry.fill%7Ccolor:0x2a2a2a&style=feature:road%7Celement:geometry.stroke%7Ccolor:0x1f1f1f&style=feature:road.highway%7Celement:geometry.fill%7Ccolor:0x3b3b3b&style=feature:road.highway%7Celement:geometry.stroke%7Ccolor:0x2c2c2c&style=feature:road.local%7Celement:labels%7Cvisibility:off&style=feature:transit%7Cvisibility:off&style=feature:water%7Celement:geometry%7Ccolor:0x0a0a0a&style=feature:water%7Celement:labels%7Cvisibility:off&key=KEY",
+  "url_light": "https://maps.googleapis.com/maps/api/staticmap?center=12.039217,75.540750&zoom=2&size=640x400&scale=2&format=png&style=element:geometry%7Ccolor:0xeaeaea&style=element:labels.icon%7Cvisibility:off&style=element:labels.text.fill%7Ccolor:0x767676&style=element:labels.text.stroke%7Ccolor:0xffffff&style=feature:administrative%7Celement:geometry%7Cvisibility:off&style=feature:administrative.land_parcel%7Cvisibility:off&style=feature:administrative.neighborhood%7Celement:labels.text.fill%7Ccolor:0x6e6e6e&style=feature:landscape.man_made%7Celement:geometry%7Ccolor:0xe4e4e4&style=feature:poi%7Cvisibility:off&style=feature:poi.park%7Cvisibility:on&style=feature:poi.park%7Celement:geometry%7Ccolor:0xe0e0e0&style=feature:poi.park%7Celement:labels%7Cvisibility:off&style=feature:road%7Celement:geometry.fill%7Ccolor:0xffffff&style=feature:road%7Celement:geometry.stroke%7Ccolor:0xdcdcdc&style=feature:road.highway%7Celement:geometry.stroke%7Ccolor:0xc9c9c9&style=feature:road.local%7Celement:labels%7Cvisibility:off&style=feature:transit%7Cvisibility:off&style=feature:water%7Celement:geometry%7Ccolor:0xcfcfcf&style=feature:water%7Celement:labels%7Cvisibility:off&key=KEY",
+  "w": 640,
+  "zoom": 2
+ },
+ {
+  "center": [
+   "0.000000",
+   "-180.000000"
+  ],
+  "fits": true,
+  "h": 200,
+  "pins": [
+   [
+    "0.0",
+    "179.9"
+   ],
+   [
+    "0.0",
+    "-179.9"
+   ]
+  ],
+  "pixels": [
+   [
+    174,
+    200
+   ],
+   [
+    466,
+    200
+   ]
+  ],
+  "url_dark": "https://maps.googleapis.com/maps/api/staticmap?center=0.000000,-180.000000&zoom=10&size=320x200&scale=2&format=png&style=element:geometry%7Ccolor:0x161616&style=element:labels.icon%7Cvisibility:off&style=element:labels.text.fill%7Ccolor:0x7c7c7c&style=element:labels.text.stroke%7Ccolor:0x161616&style=feature:administrative%7Celement:geometry%7Cvisibility:off&style=feature:administrative.land_parcel%7Cvisibility:off&style=feature:administrative.neighborhood%7Celement:labels.text.fill%7Ccolor:0x8c8c8c&style=feature:landscape.man_made%7Celement:geometry%7Ccolor:0x1b1b1b&style=feature:poi%7Cvisibility:off&style=feature:poi.park%7Cvisibility:on&style=feature:poi.park%7Celement:geometry%7Ccolor:0x1d1d1d&style=feature:poi.park%7Celement:labels%7Cvisibility:off&style=feature:road%7Celement:geometry.fill%7Ccolor:0x2a2a2a&style=feature:road%7Celement:geometry.stroke%7Ccolor:0x1f1f1f&style=feature:road.highway%7Celement:geometry.fill%7Ccolor:0x3b3b3b&style=feature:road.highway%7Celement:geometry.stroke%7Ccolor:0x2c2c2c&style=feature:road.local%7Celement:labels%7Cvisibility:off&style=feature:transit%7Cvisibility:off&style=feature:water%7Celement:geometry%7Ccolor:0x0a0a0a&style=feature:water%7Celement:labels%7Cvisibility:off&key=KEY",
+  "url_light": "https://maps.googleapis.com/maps/api/staticmap?center=0.000000,-180.000000&zoom=10&size=320x200&scale=2&format=png&style=element:geometry%7Ccolor:0xeaeaea&style=element:labels.icon%7Cvisibility:off&style=element:labels.text.fill%7Ccolor:0x767676&style=element:labels.text.stroke%7Ccolor:0xffffff&style=feature:administrative%7Celement:geometry%7Cvisibility:off&style=feature:administrative.land_parcel%7Cvisibility:off&style=feature:administrative.neighborhood%7Celement:labels.text.fill%7Ccolor:0x6e6e6e&style=feature:landscape.man_made%7Celement:geometry%7Ccolor:0xe4e4e4&style=feature:poi%7Cvisibility:off&style=feature:poi.park%7Cvisibility:on&style=feature:poi.park%7Celement:geometry%7Ccolor:0xe0e0e0&style=feature:poi.park%7Celement:labels%7Cvisibility:off&style=feature:road%7Celement:geometry.fill%7Ccolor:0xffffff&style=feature:road%7Celement:geometry.stroke%7Ccolor:0xdcdcdc&style=feature:road.highway%7Celement:geometry.stroke%7Ccolor:0xc9c9c9&style=feature:road.local%7Celement:labels%7Cvisibility:off&style=feature:transit%7Cvisibility:off&style=feature:water%7Celement:geometry%7Ccolor:0xcfcfcf&style=feature:water%7Celement:labels%7Cvisibility:off&key=KEY",
+  "w": 320,
+  "zoom": 10
+ },
+ {
+  "center": [
+   "11.001697",
+   "-179.750000"
+  ],
+  "fits": true,
+  "h": 300,
+  "pins": [
+   [
+    "10.0",
+    "179.0"
+   ],
+   [
+    "12.0",
+    "-178.0"
+   ],
+   [
+    "11.0",
+    "178.5"
+   ]
+  ],
+  "pixels": [
+   [
+    172,
+    485
+   ],
+   [
+    719,
+    115
+   ],
+   [
+    81,
+    300
+   ]
+  ],
+  "url_dark": "https://maps.googleapis.com/maps/api/staticmap?center=11.001697,-179.750000&zoom=7&size=400x300&scale=2&format=png&style=element:geometry%7Ccolor:0x161616&style=element:labels.icon%7Cvisibility:off&style=element:labels.text.fill%7Ccolor:0x7c7c7c&style=element:labels.text.stroke%7Ccolor:0x161616&style=feature:administrative%7Celement:geometry%7Cvisibility:off&style=feature:administrative.land_parcel%7Cvisibility:off&style=feature:administrative.neighborhood%7Celement:labels.text.fill%7Ccolor:0x8c8c8c&style=feature:landscape.man_made%7Celement:geometry%7Ccolor:0x1b1b1b&style=feature:poi%7Cvisibility:off&style=feature:poi.park%7Cvisibility:on&style=feature:poi.park%7Celement:geometry%7Ccolor:0x1d1d1d&style=feature:poi.park%7Celement:labels%7Cvisibility:off&style=feature:road%7Celement:geometry.fill%7Ccolor:0x2a2a2a&style=feature:road%7Celement:geometry.stroke%7Ccolor:0x1f1f1f&style=feature:road.highway%7Celement:geometry.fill%7Ccolor:0x3b3b3b&style=feature:road.highway%7Celement:geometry.stroke%7Ccolor:0x2c2c2c&style=feature:road.local%7Celement:labels%7Cvisibility:off&style=feature:transit%7Cvisibility:off&style=feature:water%7Celement:geometry%7Ccolor:0x0a0a0a&style=feature:water%7Celement:labels%7Cvisibility:off&key=KEY",
+  "url_light": "https://maps.googleapis.com/maps/api/staticmap?center=11.001697,-179.750000&zoom=7&size=400x300&scale=2&format=png&style=element:geometry%7Ccolor:0xeaeaea&style=element:labels.icon%7Cvisibility:off&style=element:labels.text.fill%7Ccolor:0x767676&style=element:labels.text.stroke%7Ccolor:0xffffff&style=feature:administrative%7Celement:geometry%7Cvisibility:off&style=feature:administrative.land_parcel%7Cvisibility:off&style=feature:administrative.neighborhood%7Celement:labels.text.fill%7Ccolor:0x6e6e6e&style=feature:landscape.man_made%7Celement:geometry%7Ccolor:0xe4e4e4&style=feature:poi%7Cvisibility:off&style=feature:poi.park%7Cvisibility:on&style=feature:poi.park%7Celement:geometry%7Ccolor:0xe0e0e0&style=feature:poi.park%7Celement:labels%7Cvisibility:off&style=feature:road%7Celement:geometry.fill%7Ccolor:0xffffff&style=feature:road%7Celement:geometry.stroke%7Ccolor:0xdcdcdc&style=feature:road.highway%7Celement:geometry.stroke%7Ccolor:0xc9c9c9&style=feature:road.local%7Celement:labels%7Cvisibility:off&style=feature:transit%7Cvisibility:off&style=feature:water%7Celement:geometry%7Ccolor:0xcfcfcf&style=feature:water%7Celement:labels%7Cvisibility:off&key=KEY",
+  "w": 400,
+  "zoom": 7
+ },
+ {
+  "center": [
+   "0.000000",
+   "90.000000"
+  ],
+  "fits": true,
+  "h": 200,
+  "pins": [
+   [
+    "0.0",
+    "0.0"
+   ],
+   [
+    "0.0",
+    "180.0"
+   ]
+  ],
+  "pixels": [
+   [
+    64,
+    200
+   ],
+   [
+    576,
+    200
+   ]
+  ],
+  "url_dark": "https://maps.googleapis.com/maps/api/staticmap?center=0.000000,90.000000&zoom=1&size=320x200&scale=2&format=png&style=element:geometry%7Ccolor:0x161616&style=element:labels.icon%7Cvisibility:off&style=element:labels.text.fill%7Ccolor:0x7c7c7c&style=element:labels.text.stroke%7Ccolor:0x161616&style=feature:administrative%7Celement:geometry%7Cvisibility:off&style=feature:administrative.land_parcel%7Cvisibility:off&style=feature:administrative.neighborhood%7Celement:labels.text.fill%7Ccolor:0x8c8c8c&style=feature:landscape.man_made%7Celement:geometry%7Ccolor:0x1b1b1b&style=feature:poi%7Cvisibility:off&style=feature:poi.park%7Cvisibility:on&style=feature:poi.park%7Celement:geometry%7Ccolor:0x1d1d1d&style=feature:poi.park%7Celement:labels%7Cvisibility:off&style=feature:road%7Celement:geometry.fill%7Ccolor:0x2a2a2a&style=feature:road%7Celement:geometry.stroke%7Ccolor:0x1f1f1f&style=feature:road.highway%7Celement:geometry.fill%7Ccolor:0x3b3b3b&style=feature:road.highway%7Celement:geometry.stroke%7Ccolor:0x2c2c2c&style=feature:road.local%7Celement:labels%7Cvisibility:off&style=feature:transit%7Cvisibility:off&style=feature:water%7Celement:geometry%7Ccolor:0x0a0a0a&style=feature:water%7Celement:labels%7Cvisibility:off&key=KEY",
+  "url_light": "https://maps.googleapis.com/maps/api/staticmap?center=0.000000,90.000000&zoom=1&size=320x200&scale=2&format=png&style=element:geometry%7Ccolor:0xeaeaea&style=element:labels.icon%7Cvisibility:off&style=element:labels.text.fill%7Ccolor:0x767676&style=element:labels.text.stroke%7Ccolor:0xffffff&style=feature:administrative%7Celement:geometry%7Cvisibility:off&style=feature:administrative.land_parcel%7Cvisibility:off&style=feature:administrative.neighborhood%7Celement:labels.text.fill%7Ccolor:0x6e6e6e&style=feature:landscape.man_made%7Celement:geometry%7Ccolor:0xe4e4e4&style=feature:poi%7Cvisibility:off&style=feature:poi.park%7Cvisibility:on&style=feature:poi.park%7Celement:geometry%7Ccolor:0xe0e0e0&style=feature:poi.park%7Celement:labels%7Cvisibility:off&style=feature:road%7Celement:geometry.fill%7Ccolor:0xffffff&style=feature:road%7Celement:geometry.stroke%7Ccolor:0xdcdcdc&style=feature:road.highway%7Celement:geometry.stroke%7Ccolor:0xc9c9c9&style=feature:road.local%7Celement:labels%7Cvisibility:off&style=feature:transit%7Cvisibility:off&style=feature:water%7Celement:geometry%7Ccolor:0xcfcfcf&style=feature:water%7Celement:labels%7Cvisibility:off&key=KEY",
+  "w": 320,
+  "zoom": 1
+ },
+ {
+  "center": [
+   "0.000000",
+   "0.000000"
+  ],
+  "fits": true,
+  "h": 200,
+  "pins": [
+   [
+    "0.0",
+    "-90.0"
+   ],
+   [
+    "0.0",
+    "90.0"
+   ]
+  ],
+  "pixels": [
+   [
+    64,
+    200
+   ],
+   [
+    576,
+    200
+   ]
+  ],
+  "url_dark": "https://maps.googleapis.com/maps/api/staticmap?center=0.000000,0.000000&zoom=1&size=320x200&scale=2&format=png&style=element:geometry%7Ccolor:0x161616&style=element:labels.icon%7Cvisibility:off&style=element:labels.text.fill%7Ccolor:0x7c7c7c&style=element:labels.text.stroke%7Ccolor:0x161616&style=feature:administrative%7Celement:geometry%7Cvisibility:off&style=feature:administrative.land_parcel%7Cvisibility:off&style=feature:administrative.neighborhood%7Celement:labels.text.fill%7Ccolor:0x8c8c8c&style=feature:landscape.man_made%7Celement:geometry%7Ccolor:0x1b1b1b&style=feature:poi%7Cvisibility:off&style=feature:poi.park%7Cvisibility:on&style=feature:poi.park%7Celement:geometry%7Ccolor:0x1d1d1d&style=feature:poi.park%7Celement:labels%7Cvisibility:off&style=feature:road%7Celement:geometry.fill%7Ccolor:0x2a2a2a&style=feature:road%7Celement:geometry.stroke%7Ccolor:0x1f1f1f&style=feature:road.highway%7Celement:geometry.fill%7Ccolor:0x3b3b3b&style=feature:road.highway%7Celement:geometry.stroke%7Ccolor:0x2c2c2c&style=feature:road.local%7Celement:labels%7Cvisibility:off&style=feature:transit%7Cvisibility:off&style=feature:water%7Celement:geometry%7Ccolor:0x0a0a0a&style=feature:water%7Celement:labels%7Cvisibility:off&key=KEY",
+  "url_light": "https://maps.googleapis.com/maps/api/staticmap?center=0.000000,0.000000&zoom=1&size=320x200&scale=2&format=png&style=element:geometry%7Ccolor:0xeaeaea&style=element:labels.icon%7Cvisibility:off&style=element:labels.text.fill%7Ccolor:0x767676&style=element:labels.text.stroke%7Ccolor:0xffffff&style=feature:administrative%7Celement:geometry%7Cvisibility:off&style=feature:administrative.land_parcel%7Cvisibility:off&style=feature:administrative.neighborhood%7Celement:labels.text.fill%7Ccolor:0x6e6e6e&style=feature:landscape.man_made%7Celement:geometry%7Ccolor:0xe4e4e4&style=feature:poi%7Cvisibility:off&style=feature:poi.park%7Cvisibility:on&style=feature:poi.park%7Celement:geometry%7Ccolor:0xe0e0e0&style=feature:poi.park%7Celement:labels%7Cvisibility:off&style=feature:road%7Celement:geometry.fill%7Ccolor:0xffffff&style=feature:road%7Celement:geometry.stroke%7Ccolor:0xdcdcdc&style=feature:road.highway%7Celement:geometry.stroke%7Ccolor:0xc9c9c9&style=feature:road.local%7Celement:labels%7Cvisibility:off&style=feature:transit%7Cvisibility:off&style=feature:water%7Celement:geometry%7Ccolor:0xcfcfcf&style=feature:water%7Celement:labels%7Cvisibility:off&key=KEY",
+  "w": 320,
+  "zoom": 1
+ },
+ {
+  "center": [
+   "0.000000",
+   "90.000000"
+  ],
+  "fits": true,
+  "h": 640,
+  "pins": [
+   [
+    "0.0",
+    "-180.0"
+   ],
+   [
+    "0.0",
+    "0.0"
+   ],
+   [
+    "0.0",
+    "180.0"
+   ]
+  ],
+  "pixels": [
+   [
+    1152,
+    640
+   ],
+   [
+    128,
+    640
+   ],
+   [
+    1152,
+    640
+   ]
+  ],
+  "url_dark": "https://maps.googleapis.com/maps/api/staticmap?center=0.000000,90.000000&zoom=2&size=640x640&scale=2&format=png&style=element:geometry%7Ccolor:0x161616&style=element:labels.icon%7Cvisibility:off&style=element:labels.text.fill%7Ccolor:0x7c7c7c&style=element:labels.text.stroke%7Ccolor:0x161616&style=feature:administrative%7Celement:geometry%7Cvisibility:off&style=feature:administrative.land_parcel%7Cvisibility:off&style=feature:administrative.neighborhood%7Celement:labels.text.fill%7Ccolor:0x8c8c8c&style=feature:landscape.man_made%7Celement:geometry%7Ccolor:0x1b1b1b&style=feature:poi%7Cvisibility:off&style=feature:poi.park%7Cvisibility:on&style=feature:poi.park%7Celement:geometry%7Ccolor:0x1d1d1d&style=feature:poi.park%7Celement:labels%7Cvisibility:off&style=feature:road%7Celement:geometry.fill%7Ccolor:0x2a2a2a&style=feature:road%7Celement:geometry.stroke%7Ccolor:0x1f1f1f&style=feature:road.highway%7Celement:geometry.fill%7Ccolor:0x3b3b3b&style=feature:road.highway%7Celement:geometry.stroke%7Ccolor:0x2c2c2c&style=feature:road.local%7Celement:labels%7Cvisibility:off&style=feature:transit%7Cvisibility:off&style=feature:water%7Celement:geometry%7Ccolor:0x0a0a0a&style=feature:water%7Celement:labels%7Cvisibility:off&key=KEY",
+  "url_light": "https://maps.googleapis.com/maps/api/staticmap?center=0.000000,90.000000&zoom=2&size=640x640&scale=2&format=png&style=element:geometry%7Ccolor:0xeaeaea&style=element:labels.icon%7Cvisibility:off&style=element:labels.text.fill%7Ccolor:0x767676&style=element:labels.text.stroke%7Ccolor:0xffffff&style=feature:administrative%7Celement:geometry%7Cvisibility:off&style=feature:administrative.land_parcel%7Cvisibility:off&style=feature:administrative.neighborhood%7Celement:labels.text.fill%7Ccolor:0x6e6e6e&style=feature:landscape.man_made%7Celement:geometry%7Ccolor:0xe4e4e4&style=feature:poi%7Cvisibility:off&style=feature:poi.park%7Cvisibility:on&style=feature:poi.park%7Celement:geometry%7Ccolor:0xe0e0e0&style=feature:poi.park%7Celement:labels%7Cvisibility:off&style=feature:road%7Celement:geometry.fill%7Ccolor:0xffffff&style=feature:road%7Celement:geometry.stroke%7Ccolor:0xdcdcdc&style=feature:road.highway%7Celement:geometry.stroke%7Ccolor:0xc9c9c9&style=feature:road.local%7Celement:labels%7Cvisibility:off&style=feature:transit%7Cvisibility:off&style=feature:water%7Celement:geometry%7Ccolor:0xcfcfcf&style=feature:water%7Celement:labels%7Cvisibility:off&key=KEY",
+  "w": 640,
+  "zoom": 2
+ },
+ {
+  "fits": false,
+  "h": 64,
+  "pins": [
+   [
+    "85.0",
+    "0.0"
+   ],
+   [
+    "-85.0",
+    "0.0"
+   ]
+  ],
+  "w": 64
+ },
+ {
+  "center": [
+   "0.000000",
+   "5.000000"
+  ],
+  "fits": true,
+  "h": 640,
+  "pins": [
+   [
+    "90.0",
+    "0.0"
+   ],
+   [
+    "-90.0",
+    "10.0"
+   ]
+  ],
+  "pixels": [
+   [
+    626,
+    128
+   ],
+   [
+    654,
+    1152
+   ]
+  ],
+  "url_dark": "https://maps.googleapis.com/maps/api/staticmap?center=0.000000,5.000000&zoom=1&size=640x640&scale=2&format=png&style=element:geometry%7Ccolor:0x161616&style=element:labels.icon%7Cvisibility:off&style=element:labels.text.fill%7Ccolor:0x7c7c7c&style=element:labels.text.stroke%7Ccolor:0x161616&style=feature:administrative%7Celement:geometry%7Cvisibility:off&style=feature:administrative.land_parcel%7Cvisibility:off&style=feature:administrative.neighborhood%7Celement:labels.text.fill%7Ccolor:0x8c8c8c&style=feature:landscape.man_made%7Celement:geometry%7Ccolor:0x1b1b1b&style=feature:poi%7Cvisibility:off&style=feature:poi.park%7Cvisibility:on&style=feature:poi.park%7Celement:geometry%7Ccolor:0x1d1d1d&style=feature:poi.park%7Celement:labels%7Cvisibility:off&style=feature:road%7Celement:geometry.fill%7Ccolor:0x2a2a2a&style=feature:road%7Celement:geometry.stroke%7Ccolor:0x1f1f1f&style=feature:road.highway%7Celement:geometry.fill%7Ccolor:0x3b3b3b&style=feature:road.highway%7Celement:geometry.stroke%7Ccolor:0x2c2c2c&style=feature:road.local%7Celement:labels%7Cvisibility:off&style=feature:transit%7Cvisibility:off&style=feature:water%7Celement:geometry%7Ccolor:0x0a0a0a&style=feature:water%7Celement:labels%7Cvisibility:off&key=KEY",
+  "url_light": "https://maps.googleapis.com/maps/api/staticmap?center=0.000000,5.000000&zoom=1&size=640x640&scale=2&format=png&style=element:geometry%7Ccolor:0xeaeaea&style=element:labels.icon%7Cvisibility:off&style=element:labels.text.fill%7Ccolor:0x767676&style=element:labels.text.stroke%7Ccolor:0xffffff&style=feature:administrative%7Celement:geometry%7Cvisibility:off&style=feature:administrative.land_parcel%7Cvisibility:off&style=feature:administrative.neighborhood%7Celement:labels.text.fill%7Ccolor:0x6e6e6e&style=feature:landscape.man_made%7Celement:geometry%7Ccolor:0xe4e4e4&style=feature:poi%7Cvisibility:off&style=feature:poi.park%7Cvisibility:on&style=feature:poi.park%7Celement:geometry%7Ccolor:0xe0e0e0&style=feature:poi.park%7Celement:labels%7Cvisibility:off&style=feature:road%7Celement:geometry.fill%7Ccolor:0xffffff&style=feature:road%7Celement:geometry.stroke%7Ccolor:0xdcdcdc&style=feature:road.highway%7Celement:geometry.stroke%7Ccolor:0xc9c9c9&style=feature:road.local%7Celement:labels%7Cvisibility:off&style=feature:transit%7Cvisibility:off&style=feature:water%7Celement:geometry%7Ccolor:0xcfcfcf&style=feature:water%7Celement:labels%7Cvisibility:off&key=KEY",
+  "w": 640,
+  "zoom": 1
+ },
+ {
+  "center": [
+   "89.999900",
+   "0.000000"
+  ],
+  "fits": true,
+  "h": 64,
+  "pins": [
+   [
+    "89.9999",
+    "0.0"
+   ]
+  ],
+  "pixels": [
+   [
+    64,
+    64
+   ]
+  ],
+  "url_dark": "https://maps.googleapis.com/maps/api/staticmap?center=89.999900,0.000000&zoom=15&size=64x64&scale=2&format=png&style=element:geometry%7Ccolor:0x161616&style=element:labels.icon%7Cvisibility:off&style=element:labels.text.fill%7Ccolor:0x7c7c7c&style=element:labels.text.stroke%7Ccolor:0x161616&style=feature:administrative%7Celement:geometry%7Cvisibility:off&style=feature:administrative.land_parcel%7Cvisibility:off&style=feature:administrative.neighborhood%7Celement:labels.text.fill%7Ccolor:0x8c8c8c&style=feature:landscape.man_made%7Celement:geometry%7Ccolor:0x1b1b1b&style=feature:poi%7Cvisibility:off&style=feature:poi.park%7Cvisibility:on&style=feature:poi.park%7Celement:geometry%7Ccolor:0x1d1d1d&style=feature:poi.park%7Celement:labels%7Cvisibility:off&style=feature:road%7Celement:geometry.fill%7Ccolor:0x2a2a2a&style=feature:road%7Celement:geometry.stroke%7Ccolor:0x1f1f1f&style=feature:road.highway%7Celement:geometry.fill%7Ccolor:0x3b3b3b&style=feature:road.highway%7Celement:geometry.stroke%7Ccolor:0x2c2c2c&style=feature:road.local%7Celement:labels%7Cvisibility:off&style=feature:transit%7Cvisibility:off&style=feature:water%7Celement:geometry%7Ccolor:0x0a0a0a&style=feature:water%7Celement:labels%7Cvisibility:off&key=KEY",
+  "url_light": "https://maps.googleapis.com/maps/api/staticmap?center=89.999900,0.000000&zoom=15&size=64x64&scale=2&format=png&style=element:geometry%7Ccolor:0xeaeaea&style=element:labels.icon%7Cvisibility:off&style=element:labels.text.fill%7Ccolor:0x767676&style=element:labels.text.stroke%7Ccolor:0xffffff&style=feature:administrative%7Celement:geometry%7Cvisibility:off&style=feature:administrative.land_parcel%7Cvisibility:off&style=feature:administrative.neighborhood%7Celement:labels.text.fill%7Ccolor:0x6e6e6e&style=feature:landscape.man_made%7Celement:geometry%7Ccolor:0xe4e4e4&style=feature:poi%7Cvisibility:off&style=feature:poi.park%7Cvisibility:on&style=feature:poi.park%7Celement:geometry%7Ccolor:0xe0e0e0&style=feature:poi.park%7Celement:labels%7Cvisibility:off&style=feature:road%7Celement:geometry.fill%7Ccolor:0xffffff&style=feature:road%7Celement:geometry.stroke%7Ccolor:0xdcdcdc&style=feature:road.highway%7Celement:geometry.stroke%7Ccolor:0xc9c9c9&style=feature:road.local%7Celement:labels%7Cvisibility:off&style=feature:transit%7Cvisibility:off&style=feature:water%7Celement:geometry%7Ccolor:0xcfcfcf&style=feature:water%7Celement:labels%7Cvisibility:off&key=KEY",
+  "w": 64,
+  "zoom": 15
+ },
+ {
+  "center": [
+   "1.000050",
+   "1.000050"
+  ],
+  "fits": true,
+  "h": 64,
+  "pins": [
+   [
+    "1.0",
+    "1.0"
+   ],
+   [
+    "1.0001",
+    "1.0001"
+   ]
+  ],
+  "pixels": [
+   [
+    62,
+    66
+   ],
+   [
+    66,
+    62
+   ]
+  ],
+  "url_dark": "https://maps.googleapis.com/maps/api/staticmap?center=1.000050,1.000050&zoom=15&size=64x64&scale=2&format=png&style=element:geometry%7Ccolor:0x161616&style=element:labels.icon%7Cvisibility:off&style=element:labels.text.fill%7Ccolor:0x7c7c7c&style=element:labels.text.stroke%7Ccolor:0x161616&style=feature:administrative%7Celement:geometry%7Cvisibility:off&style=feature:administrative.land_parcel%7Cvisibility:off&style=feature:administrative.neighborhood%7Celement:labels.text.fill%7Ccolor:0x8c8c8c&style=feature:landscape.man_made%7Celement:geometry%7Ccolor:0x1b1b1b&style=feature:poi%7Cvisibility:off&style=feature:poi.park%7Cvisibility:on&style=feature:poi.park%7Celement:geometry%7Ccolor:0x1d1d1d&style=feature:poi.park%7Celement:labels%7Cvisibility:off&style=feature:road%7Celement:geometry.fill%7Ccolor:0x2a2a2a&style=feature:road%7Celement:geometry.stroke%7Ccolor:0x1f1f1f&style=feature:road.highway%7Celement:geometry.fill%7Ccolor:0x3b3b3b&style=feature:road.highway%7Celement:geometry.stroke%7Ccolor:0x2c2c2c&style=feature:road.local%7Celement:labels%7Cvisibility:off&style=feature:transit%7Cvisibility:off&style=feature:water%7Celement:geometry%7Ccolor:0x0a0a0a&style=feature:water%7Celement:labels%7Cvisibility:off&key=KEY",
+  "url_light": "https://maps.googleapis.com/maps/api/staticmap?center=1.000050,1.000050&zoom=15&size=64x64&scale=2&format=png&style=element:geometry%7Ccolor:0xeaeaea&style=element:labels.icon%7Cvisibility:off&style=element:labels.text.fill%7Ccolor:0x767676&style=element:labels.text.stroke%7Ccolor:0xffffff&style=feature:administrative%7Celement:geometry%7Cvisibility:off&style=feature:administrative.land_parcel%7Cvisibility:off&style=feature:administrative.neighborhood%7Celement:labels.text.fill%7Ccolor:0x6e6e6e&style=feature:landscape.man_made%7Celement:geometry%7Ccolor:0xe4e4e4&style=feature:poi%7Cvisibility:off&style=feature:poi.park%7Cvisibility:on&style=feature:poi.park%7Celement:geometry%7Ccolor:0xe0e0e0&style=feature:poi.park%7Celement:labels%7Cvisibility:off&style=feature:road%7Celement:geometry.fill%7Ccolor:0xffffff&style=feature:road%7Celement:geometry.stroke%7Ccolor:0xdcdcdc&style=feature:road.highway%7Celement:geometry.stroke%7Ccolor:0xc9c9c9&style=feature:road.local%7Celement:labels%7Cvisibility:off&style=feature:transit%7Cvisibility:off&style=feature:water%7Celement:geometry%7Ccolor:0xcfcfcf&style=feature:water%7Celement:labels%7Cvisibility:off&key=KEY",
+  "w": 64,
+  "zoom": 15
+ },
+ {
+  "center": [
+   "1.005000",
+   "1.000000"
+  ],
+  "fits": true,
+  "h": 64,
+  "pins": [
+   [
+    "1.0",
+    "1.0"
+   ],
+   [
+    "1.01",
+    "1.0"
+   ]
+  ],
+  "pixels": [
+   [
+    64,
+    79
+   ],
+   [
+    64,
+    49
+   ]
+  ],
+  "url_dark": "https://maps.googleapis.com/maps/api/staticmap?center=1.005000,1.000000&zoom=11&size=64x64&scale=2&format=png&style=element:geometry%7Ccolor:0x161616&style=element:labels.icon%7Cvisibility:off&style=element:labels.text.fill%7Ccolor:0x7c7c7c&style=element:labels.text.stroke%7Ccolor:0x161616&style=feature:administrative%7Celement:geometry%7Cvisibility:off&style=feature:administrative.land_parcel%7Cvisibility:off&style=feature:administrative.neighborhood%7Celement:labels.text.fill%7Ccolor:0x8c8c8c&style=feature:landscape.man_made%7Celement:geometry%7Ccolor:0x1b1b1b&style=feature:poi%7Cvisibility:off&style=feature:poi.park%7Cvisibility:on&style=feature:poi.park%7Celement:geometry%7Ccolor:0x1d1d1d&style=feature:poi.park%7Celement:labels%7Cvisibility:off&style=feature:road%7Celement:geometry.fill%7Ccolor:0x2a2a2a&style=feature:road%7Celement:geometry.stroke%7Ccolor:0x1f1f1f&style=feature:road.highway%7Celement:geometry.fill%7Ccolor:0x3b3b3b&style=feature:road.highway%7Celement:geometry.stroke%7Ccolor:0x2c2c2c&style=feature:road.local%7Celement:labels%7Cvisibility:off&style=feature:transit%7Cvisibility:off&style=feature:water%7Celement:geometry%7Ccolor:0x0a0a0a&style=feature:water%7Celement:labels%7Cvisibility:off&key=KEY",
+  "url_light": "https://maps.googleapis.com/maps/api/staticmap?center=1.005000,1.000000&zoom=11&size=64x64&scale=2&format=png&style=element:geometry%7Ccolor:0xeaeaea&style=element:labels.icon%7Cvisibility:off&style=element:labels.text.fill%7Ccolor:0x767676&style=element:labels.text.stroke%7Ccolor:0xffffff&style=feature:administrative%7Celement:geometry%7Cvisibility:off&style=feature:administrative.land_parcel%7Cvisibility:off&style=feature:administrative.neighborhood%7Celement:labels.text.fill%7Ccolor:0x6e6e6e&style=feature:landscape.man_made%7Celement:geometry%7Ccolor:0xe4e4e4&style=feature:poi%7Cvisibility:off&style=feature:poi.park%7Cvisibility:on&style=feature:poi.park%7Celement:geometry%7Ccolor:0xe0e0e0&style=feature:poi.park%7Celement:labels%7Cvisibility:off&style=feature:road%7Celement:geometry.fill%7Ccolor:0xffffff&style=feature:road%7Celement:geometry.stroke%7Ccolor:0xdcdcdc&style=feature:road.highway%7Celement:geometry.stroke%7Ccolor:0xc9c9c9&style=feature:road.local%7Celement:labels%7Cvisibility:off&style=feature:transit%7Cvisibility:off&style=feature:water%7Celement:geometry%7Ccolor:0xcfcfcf&style=feature:water%7Celement:labels%7Cvisibility:off&key=KEY",
+  "w": 64,
+  "zoom": 11
+ },
+ {
+  "center": [
+   "48.863401",
+   "2.323600"
+  ],
+  "fits": true,
+  "h": 426,
+  "pins": [
+   [
+    "48.8566",
+    "2.3522"
+   ],
+   [
+    "48.8606",
+    "2.3376"
+   ],
+   [
+    "48.853",
+    "2.3499"
+   ],
+   [
+    "48.8738",
+    "2.295"
+   ]
+  ],
+  "pixels": [
+   [
+    973,
+    546
+   ],
+   [
+    803,
+    476
+   ],
+   [
+    946,
+    610
+   ],
+   [
+    307,
+    242
+   ]
+  ],
+  "url_dark": "https://maps.googleapis.com/maps/api/staticmap?center=48.863401,2.323600&zoom=13&size=640x426&scale=2&format=png&style=element:geometry%7Ccolor:0x161616&style=element:labels.icon%7Cvisibility:off&style=element:labels.text.fill%7Ccolor:0x7c7c7c&style=element:labels.text.stroke%7Ccolor:0x161616&style=feature:administrative%7Celement:geometry%7Cvisibility:off&style=feature:administrative.land_parcel%7Cvisibility:off&style=feature:administrative.neighborhood%7Celement:labels.text.fill%7Ccolor:0x8c8c8c&style=feature:landscape.man_made%7Celement:geometry%7Ccolor:0x1b1b1b&style=feature:poi%7Cvisibility:off&style=feature:poi.park%7Cvisibility:on&style=feature:poi.park%7Celement:geometry%7Ccolor:0x1d1d1d&style=feature:poi.park%7Celement:labels%7Cvisibility:off&style=feature:road%7Celement:geometry.fill%7Ccolor:0x2a2a2a&style=feature:road%7Celement:geometry.stroke%7Ccolor:0x1f1f1f&style=feature:road.highway%7Celement:geometry.fill%7Ccolor:0x3b3b3b&style=feature:road.highway%7Celement:geometry.stroke%7Ccolor:0x2c2c2c&style=feature:road.local%7Celement:labels%7Cvisibility:off&style=feature:transit%7Cvisibility:off&style=feature:water%7Celement:geometry%7Ccolor:0x0a0a0a&style=feature:water%7Celement:labels%7Cvisibility:off&key=KEY",
+  "url_light": "https://maps.googleapis.com/maps/api/staticmap?center=48.863401,2.323600&zoom=13&size=640x426&scale=2&format=png&style=element:geometry%7Ccolor:0xeaeaea&style=element:labels.icon%7Cvisibility:off&style=element:labels.text.fill%7Ccolor:0x767676&style=element:labels.text.stroke%7Ccolor:0xffffff&style=feature:administrative%7Celement:geometry%7Cvisibility:off&style=feature:administrative.land_parcel%7Cvisibility:off&style=feature:administrative.neighborhood%7Celement:labels.text.fill%7Ccolor:0x6e6e6e&style=feature:landscape.man_made%7Celement:geometry%7Ccolor:0xe4e4e4&style=feature:poi%7Cvisibility:off&style=feature:poi.park%7Cvisibility:on&style=feature:poi.park%7Celement:geometry%7Ccolor:0xe0e0e0&style=feature:poi.park%7Celement:labels%7Cvisibility:off&style=feature:road%7Celement:geometry.fill%7Ccolor:0xffffff&style=feature:road%7Celement:geometry.stroke%7Ccolor:0xdcdcdc&style=feature:road.highway%7Celement:geometry.stroke%7Ccolor:0xc9c9c9&style=feature:road.local%7Celement:labels%7Cvisibility:off&style=feature:transit%7Cvisibility:off&style=feature:water%7Celement:geometry%7Ccolor:0xcfcfcf&style=feature:water%7Celement:labels%7Cvisibility:off&key=KEY",
+  "w": 640,
+  "zoom": 13
+ },
+ {
+  "center": [
+   "0.000000",
+   "0.000000"
+  ],
+  "fits": true,
+  "h": 640,
+  "pins": [
+   [
+    "0.0",
+    "0.0"
+   ],
+   [
+    "0.0",
+    "120.0"
+   ],
+   [
+    "0.0",
+    "-120.0"
+   ]
+  ],
+  "pixels": [
+   [
+    640,
+    640
+   ],
+   [
+    981,
+    640
+   ],
+   [
+    299,
+    640
+   ]
+  ],
+  "url_dark": "https://maps.googleapis.com/maps/api/staticmap?center=0.000000,0.000000&zoom=1&size=640x640&scale=2&format=png&style=element:geometry%7Ccolor:0x161616&style=element:labels.icon%7Cvisibility:off&style=element:labels.text.fill%7Ccolor:0x7c7c7c&style=element:labels.text.stroke%7Ccolor:0x161616&style=feature:administrative%7Celement:geometry%7Cvisibility:off&style=feature:administrative.land_parcel%7Cvisibility:off&style=feature:administrative.neighborhood%7Celement:labels.text.fill%7Ccolor:0x8c8c8c&style=feature:landscape.man_made%7Celement:geometry%7Ccolor:0x1b1b1b&style=feature:poi%7Cvisibility:off&style=feature:poi.park%7Cvisibility:on&style=feature:poi.park%7Celement:geometry%7Ccolor:0x1d1d1d&style=feature:poi.park%7Celement:labels%7Cvisibility:off&style=feature:road%7Celement:geometry.fill%7Ccolor:0x2a2a2a&style=feature:road%7Celement:geometry.stroke%7Ccolor:0x1f1f1f&style=feature:road.highway%7Celement:geometry.fill%7Ccolor:0x3b3b3b&style=feature:road.highway%7Celement:geometry.stroke%7Ccolor:0x2c2c2c&style=feature:road.local%7Celement:labels%7Cvisibility:off&style=feature:transit%7Cvisibility:off&style=feature:water%7Celement:geometry%7Ccolor:0x0a0a0a&style=feature:water%7Celement:labels%7Cvisibility:off&key=KEY",
+  "url_light": "https://maps.googleapis.com/maps/api/staticmap?center=0.000000,0.000000&zoom=1&size=640x640&scale=2&format=png&style=element:geometry%7Ccolor:0xeaeaea&style=element:labels.icon%7Cvisibility:off&style=element:labels.text.fill%7Ccolor:0x767676&style=element:labels.text.stroke%7Ccolor:0xffffff&style=feature:administrative%7Celement:geometry%7Cvisibility:off&style=feature:administrative.land_parcel%7Cvisibility:off&style=feature:administrative.neighborhood%7Celement:labels.text.fill%7Ccolor:0x6e6e6e&style=feature:landscape.man_made%7Celement:geometry%7Ccolor:0xe4e4e4&style=feature:poi%7Cvisibility:off&style=feature:poi.park%7Cvisibility:on&style=feature:poi.park%7Celement:geometry%7Ccolor:0xe0e0e0&style=feature:poi.park%7Celement:labels%7Cvisibility:off&style=feature:road%7Celement:geometry.fill%7Ccolor:0xffffff&style=feature:road%7Celement:geometry.stroke%7Ccolor:0xdcdcdc&style=feature:road.highway%7Celement:geometry.stroke%7Ccolor:0xc9c9c9&style=feature:road.local%7Celement:labels%7Cvisibility:off&style=feature:transit%7Cvisibility:off&style=feature:water%7Celement:geometry%7Ccolor:0xcfcfcf&style=feature:water%7Celement:labels%7Cvisibility:off&key=KEY",
+  "w": 640,
+  "zoom": 1
+ },
+ {
+  "center": [
+   "0.000050",
+   "0.000050"
+  ],
+  "fits": true,
+  "h": 200,
+  "pins": [
+   [
+    "-0.0",
+    "-0.0"
+   ],
+   [
+    "0.0001",
+    "0.0001"
+   ]
+  ],
+  "pixels": [
+   [
+    318,
+    202
+   ],
+   [
+    322,
+    198
+   ]
+  ],
+  "url_dark": "https://maps.googleapis.com/maps/api/staticmap?center=0.000050,0.000050&zoom=15&size=320x200&scale=2&format=png&style=element:geometry%7Ccolor:0x161616&style=element:labels.icon%7Cvisibility:off&style=element:labels.text.fill%7Ccolor:0x7c7c7c&style=element:labels.text.stroke%7Ccolor:0x161616&style=feature:administrative%7Celement:geometry%7Cvisibility:off&style=feature:administrative.land_parcel%7Cvisibility:off&style=feature:administrative.neighborhood%7Celement:labels.text.fill%7Ccolor:0x8c8c8c&style=feature:landscape.man_made%7Celement:geometry%7Ccolor:0x1b1b1b&style=feature:poi%7Cvisibility:off&style=feature:poi.park%7Cvisibility:on&style=feature:poi.park%7Celement:geometry%7Ccolor:0x1d1d1d&style=feature:poi.park%7Celement:labels%7Cvisibility:off&style=feature:road%7Celement:geometry.fill%7Ccolor:0x2a2a2a&style=feature:road%7Celement:geometry.stroke%7Ccolor:0x1f1f1f&style=feature:road.highway%7Celement:geometry.fill%7Ccolor:0x3b3b3b&style=feature:road.highway%7Celement:geometry.stroke%7Ccolor:0x2c2c2c&style=feature:road.local%7Celement:labels%7Cvisibility:off&style=feature:transit%7Cvisibility:off&style=feature:water%7Celement:geometry%7Ccolor:0x0a0a0a&style=feature:water%7Celement:labels%7Cvisibility:off&key=KEY",
+  "url_light": "https://maps.googleapis.com/maps/api/staticmap?center=0.000050,0.000050&zoom=15&size=320x200&scale=2&format=png&style=element:geometry%7Ccolor:0xeaeaea&style=element:labels.icon%7Cvisibility:off&style=element:labels.text.fill%7Ccolor:0x767676&style=element:labels.text.stroke%7Ccolor:0xffffff&style=feature:administrative%7Celement:geometry%7Cvisibility:off&style=feature:administrative.land_parcel%7Cvisibility:off&style=feature:administrative.neighborhood%7Celement:labels.text.fill%7Ccolor:0x6e6e6e&style=feature:landscape.man_made%7Celement:geometry%7Ccolor:0xe4e4e4&style=feature:poi%7Cvisibility:off&style=feature:poi.park%7Cvisibility:on&style=feature:poi.park%7Celement:geometry%7Ccolor:0xe0e0e0&style=feature:poi.park%7Celement:labels%7Cvisibility:off&style=feature:road%7Celement:geometry.fill%7Ccolor:0xffffff&style=feature:road%7Celement:geometry.stroke%7Ccolor:0xdcdcdc&style=feature:road.highway%7Celement:geometry.stroke%7Ccolor:0xc9c9c9&style=feature:road.local%7Celement:labels%7Cvisibility:off&style=feature:transit%7Cvisibility:off&style=feature:water%7Celement:geometry%7Ccolor:0xcfcfcf&style=feature:water%7Celement:labels%7Cvisibility:off&key=KEY",
+  "w": 320,
+  "zoom": 15
+ }
+]

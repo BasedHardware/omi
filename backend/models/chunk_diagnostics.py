@@ -81,6 +81,17 @@ class PhoneInterval(StrictReport):
         return self
 
 
+class CaptureInterval(StrictReport):
+    start_ms: Timestamp
+    end_ms: Timestamp
+    ble_frames: Count | None = None
+    persisted_frames: Count
+    upload_attempts: Count
+    receipts: Count
+    pending_ranges: Count | None = None
+    pending_wals: Count | None = None
+
+
 class PhoneStorage(StrictReport):
     observed_ms: Timestamp
     audio_bytes: Bytes
@@ -104,6 +115,7 @@ class ChunkReport(StrictReport):
     omitted: Count
     health: Health
     phone_intervals: list[PhoneInterval] | None = Field(default=None, max_length=128)
+    capture_intervals: list[CaptureInterval] | None = Field(default=None, max_length=192)
     phone_storage: PhoneStorage | None = None
     chunks: list[Chunk] = Field(max_length=200)
 
@@ -113,6 +125,16 @@ class ChunkReport(StrictReport):
             raise ValueError('invalid report window')
         if self.page and (self.phone_intervals is not None or self.phone_storage is not None):
             raise ValueError('phone resources belong on the first page')
+        if self.page and self.capture_intervals is not None:
+            raise ValueError('capture counts belong on the first page')
+        previous = self.since_ms
+        for counts in self.capture_intervals or ():
+            if (
+                not (previous <= counts.start_ms < counts.end_ms <= self.observed_ms)
+                or counts.end_ms - counts.start_ms > 600000
+            ):
+                raise ValueError('invalid capture interval')
+            previous = counts.end_ms
         previous = self.since_ms
         for interval in self.phone_intervals or ():
             if interval.start_ms < previous or interval.end_ms > self.observed_ms:

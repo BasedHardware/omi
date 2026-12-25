@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-always-on.png",
+      "platform": "mobile-ios",
+      "description": "Default automatic recording",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-on-demand.png",
+      "platform": "mobile-ios",
+      "description": "Explicit on-demand pause",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-pause-failed.png",
+      "platform": "mobile-ios",
+      "description": "Failed pause on a compact screen",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

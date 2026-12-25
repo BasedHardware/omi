@@ -1,0 +1,98 @@
+{
+  "schema": "parity-case/v1",
+  "unit": "voice-proxy",
+  "id": "voice-proxy-appcast-null-and-unknown",
+  "rules": [
+    "vp-appcast"
+  ],
+  "given": {
+    "clock": "2026-01-02T03:04:05.125Z",
+    "id_seed": 1,
+    "firestore": {
+      "desktop_releases/implicit": {
+        "fields": {
+          "version": {
+            "stringValue": "1.54"
+          },
+          "build_number": {
+            "integerValue": "54"
+          },
+          "download_url": {
+            "stringValue": "https://downloads.example.test/54/Omi.zip"
+          },
+          "ed_signature": {
+            "stringValue": "fixture-sig"
+          },
+          "published_at": {
+            "stringValue": "2026-01-01T00:00:00Z"
+          },
+          "is_live": {
+            "booleanValue": true
+          },
+          "channel": {
+            "nullValue": null
+          }
+        }
+      },
+      "desktop_releases/explicit": {
+        "fields": {
+          "version": {
+            "stringValue": "1.53"
+          },
+          "build_number": {
+            "integerValue": "53"
+          },
+          "download_url": {
+            "stringValue": "https://downloads.example.test/53/Omi.zip"
+          },
+          "ed_signature": {
+            "stringValue": "fixture-sig"
+          },
+          "published_at": {
+            "stringValue": "2026-01-01T00:00:00Z"
+          },
+          "is_live": {
+            "booleanValue": true
+          },
+          "channel": {
+            "stringValue": "staging"
+          }
+        }
+      },
+      "desktop_releases/nightly": {
+        "fields": {
+          "version": {
+            "stringValue": "1.52"
+          },
+          "build_number": {
+            "integerValue": "52"
+          },
+          "download_url": {
+            "stringValue": "https://downloads.example.test/52/Omi.zip"
+          },
+          "ed_signature": {
+            "stringValue": "fixture-sig"
+          },
+          "published_at": {
+            "stringValue": "2026-01-01T00:00:00Z"
+          },
+          "is_live": {
+            "booleanValue": true
+          },
+          "channel": {
+            "stringValue": "nightly"
+          }
+        }
+      }
+    },
+    "redis": {},
+    "providers": []
+  },
+  "when": {
+    "method": "GET",
+    "path": "/appcast.xml",
+    "headers": []
+  },
+  "normalize": [],
+  "then": null
+}

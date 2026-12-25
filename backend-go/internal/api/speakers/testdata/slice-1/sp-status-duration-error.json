@@ -1,0 +1,78 @@
+{
+  "schema": "parity-case/v1",
+  "unit": "speech-speakers",
+  "id": "sp-status-duration-error",
+  "rules": [
+    "sp.status"
+  ],
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "id_seed": 7,
+    "firestore": {},
+    "redis": {},
+    "providers": [
+      {
+        "lane": "gcs",
+        "match": {
+          "method": "GET",
+          "path": "/storage/v1/b/speaker-fixture/o/uid-test-speakers%2Fspeech_profile.wav"
+        },
+        "respond": {
+          "status": 200,
+          "json": {
+            "name": "uid-test-speakers/speech_profile.wav"
+          }
+        }
+      },
+      {
+        "lane": "gcs",
+        "match": {
+          "method": "GET",
+          "path": "/storage/v1/b/speaker-fixture/o",
+          "query_contains": {
+            "prefix": "uid-test-speakers/additional_profile_recordings/"
+          }
+        },
+        "respond": {
+          "status": 200,
+          "json": {
+            "items": []
+          }
+        }
+      },
+      {
+        "lane": "iam",
+        "match": {
+          "method": "POST",
+          "path": "/v1/projects/-/serviceAccounts/speaker-fixture@example.invalid:signBlob"
+        },
+        "respond": {
+          "status": 200,
+          "json": {
+            "signedBlob": "ZmFrZS1zaWduYXR1cmU="
+          }
+        }
+      }
+    ],
+    "faults": [
+      {
+        "port": "speaker_duration_get",
+        "nth": 1,
+        "fault": "unavailable"
+      }
+    ]
+  },
+  "when": {
+    "method": "GET",
+    "path": "/v3/speech-profile/status",
+    "query": [],
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-speakers"
+      ]
+    ]
+  },
+  "normalize": [],
+  "then": null
+}

@@ -1,3 +1,4 @@
+from database.conversation_sources import filter_chat_sources
 from database.chat_history_window import (
     cache_aligned_history_limit as cache_aligned_history_limit,
 )
@@ -31,11 +32,12 @@ from utils.other.portability_read import (
     iter_portability_guarded,
     verified_encrypted_read,
 )
-from ._client import db, get_firestore_client
+from ._client import db, get_data_plane_firestore_client, get_firestore_client
 from .helpers import prepare_for_read, prepare_for_write, set_data_protection_level
 from database.read_boundary import parse_snapshot_or_none
 from database.chat_context_mutations import invalidate_sessions, invalidation_fields
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
+from database.pushd_app_integration_claims import Claim, assert_transaction_owner, check_live
 
 logger = logging.getLogger(__name__)
 
@@ -154,10 +156,20 @@ def decrypt_message_payload(message_data: Dict[str, Any], uid: str) -> Dict[str,
 
 @set_data_protection_level(data_arg_name='message_data')
 @prepare_for_write(data_arg_name='message_data', prepare_func=_prepare_data_for_write)
-def add_message(uid: str, message_data: Dict[str, Any]) -> Dict[str, Any]:
+def add_message(
+    uid: str, message_data: Dict[str, Any], *, document_id: Optional[str] = None, voice_upload: bool = False
+) -> Dict[str, Any]:
     del message_data['memories']
+    # Only the server's transcription path supplies this keyword.
+    message_data.pop('server_input_source', None)
+    if voice_upload and message_data.get('sender') == 'human' and not message_data.get('from_external_integration'):
+        message_data['server_input_source'] = 'voice_upload'
     user_ref = db.collection('users').document(uid)
-    user_ref.collection('messages').add(message_data)
+    messages = user_ref.collection('messages')
+    if document_id:
+        messages.document(document_id).create(message_data)
+    else:
+        messages.add(message_data)
     if message_data.get('sender') == 'human' and message_data.get('plugin_id', message_data.get('app_id')) == 'mentor':
         from database.proactivity_producers import record_mentor_reply
 
@@ -175,15 +187,31 @@ def add_app_message(
     conversation_id: Optional[str] = None,
     *,
     proactivity_item_id: Optional[str] = None,
+    request_id: Optional[str] = None,
+    owner_token: Optional[str] = None,
+    owner_epoch: Optional[int] = None,
 ) -> Message:
     """Add a chat message an app posted for the user, linking it to that app's chat session so it
     appears in the chat feed. get_messages filters by chat_session_id whenever a session exists, so
     a message stored without one is never returned on that path."""
-    chat_session = get_chat_session(uid, app_id=app_id)
+    document_id = None
+    claim = None
+    if request_id is not None or owner_token is not None or owner_epoch is not None:
+        if not request_id or not owner_token or not owner_epoch:
+            raise ValueError('request_id, owner_token, and owner_epoch must be supplied together')
+        claim = Claim(uid, request_id, owner_token, owner_epoch)
+        check_live(claim)
+        document_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f'omi-app-message:{uid}:{request_id}:{app_id}'))
+    client = get_data_plane_firestore_client() if claim is not None else db
+
+    if claim is None:
+        chat_session = get_chat_session(uid, app_id=app_id)
+    else:
+        chat_session = get_chat_session(uid, app_id=app_id, firestore_client=client)
     chat_session_id = chat_session['id'] if chat_session else None
 
     ai_message = Message(
-        id=str(uuid.uuid4()),
+        id=document_id or str(uuid.uuid4()),
         text=text,
         created_at=datetime.now(timezone.utc),
         sender='ai',  # type: ignore[reportArgumentType]  # pydantic accepts str for MessageSender enum
@@ -196,10 +224,62 @@ def add_app_message(
     payload = ai_message.model_dump()
     if proactivity_item_id:
         payload['proactivity_item_id'] = proactivity_item_id
-    add_message(uid, payload)
-    if chat_session_id:
+    if claim is not None:
+        assert document_id is not None
+        _add_app_message_with_owner_fence(
+            uid,
+            payload,
+            document_id=document_id,
+            chat_session_id=chat_session_id,
+            claim=claim,
+            firestore_client=client,
+        )
+    else:
+        add_message(uid, payload)
+    if chat_session_id and claim is None:
         add_message_to_chat_session(uid, chat_session_id, ai_message.id)
     return ai_message
+
+
+@set_data_protection_level(data_arg_name='message_data')
+@prepare_for_write(data_arg_name='message_data', prepare_func=_prepare_data_for_write, preserve_result=True)
+def _add_app_message_with_owner_fence(
+    uid: str,
+    message_data: Dict[str, Any],
+    *,
+    document_id: str,
+    chat_session_id: Optional[str],
+    claim: Claim,
+    firestore_client: Any,
+) -> None:
+    """Commit the app message and session link under the durable request epoch."""
+    message_data.pop('memories', None)
+    user_ref = firestore_client.collection('users').document(uid)
+    message_ref = user_ref.collection('messages').document(document_id)
+    session_ref = (
+        user_ref.collection('chat_sessions').document(chat_session_id) if chat_session_id is not None else None
+    )
+
+    @firestore.transactional
+    def apply(transaction):
+        assert_transaction_owner(transaction, firestore_client, claim)
+        existing_message = message_ref.get(transaction=transaction)
+        session_snapshot = session_ref.get(transaction=transaction) if session_ref is not None else None
+        if not existing_message.exists:
+            transaction.create(message_ref, message_data)
+        if session_ref is not None and session_snapshot is not None and session_snapshot.exists:
+            session_data = session_snapshot.to_dict() or {}
+            message_ids = session_data.get('message_ids')
+            message_ids = list(message_ids) if isinstance(message_ids, list) else []
+            if document_id not in message_ids:
+                message_ids.append(document_id)
+                transaction.update(session_ref, {'message_ids': message_ids})
+
+    run_with_transaction_contention_retry(
+        firestore_client.transaction,
+        apply,
+        operation_name='pushd_app_message_write',
+    )
 
 
 def add_integration_chat_message(text: str, app_id: Optional[str], uid: str) -> Message:
@@ -272,7 +352,6 @@ def get_app_messages(
     hidden_row_seen = False
     cursor_snapshot: Any = None
     messages: List[Dict[str, Any]] = []
-    conversations_id: set[str] = set()
 
     while scanned < scan_budget and len(messages) < visible_limit:
         # A clean page reads exactly its requested visible rows, even when it
@@ -298,13 +377,13 @@ def get_app_messages(
                 hidden_row_seen = True
                 continue
             messages.append(message)
-            conversations_id.update(message.get('memories_id', []))
             if len(messages) == visible_limit:
                 break
 
         if len(documents) < batch_limit:
             break
 
+    conversations_id = filter_chat_sources(uid, messages, client=db)
     if not include_conversations:
         return messages
 
@@ -316,7 +395,7 @@ def get_app_messages(
     for doc in docs:
         if doc.exists:
             conversation: Dict[str, Any] = typed_message_document(doc)
-            conversations[conversation['id']] = conversation
+            conversations[doc.id] = conversation
 
     # Attach conversations to messages
     for message in messages:
@@ -374,7 +453,6 @@ def get_messages(
     visible_skipped = 0
     hidden_row_seen = False
     messages: List[Dict[str, Any]] = []
-    conversations_id: set[str] = set()
     files_id: set[str] = set()
     cursor_snapshot: Any = None
 
@@ -405,7 +483,6 @@ def get_messages(
                 visible_skipped += 1
                 continue
             messages.append(message)
-            conversations_id.update(message.get('memories_id', []))
             files_id.update(message.get('files_id', []))
             if len(messages) == limit:
                 break
@@ -413,6 +490,7 @@ def get_messages(
         if len(documents) < batch_limit:
             break
 
+    conversations_id = filter_chat_sources(uid, messages, client=db)
     if not include_conversations:
         return messages
 
@@ -424,7 +502,7 @@ def get_messages(
     for doc in docs:
         if doc.exists:
             conversation: Dict[str, Any] = typed_message_document(doc)
-            conversations[conversation['id']] = conversation
+            conversations[doc.id] = conversation
 
     # Attach conversations to messages
     for message in messages:
@@ -539,6 +617,7 @@ def get_messages_reconcile_page(
         has_more = True
     if next_cursor == cursor_message_id and not messages:
         next_cursor = None
+    filter_chat_sources(uid, messages, client=db)
     return messages, next_cursor, has_more
 
 
@@ -589,10 +668,12 @@ def get_message(uid: str, message_id: str) -> tuple[Message, str] | None:
     if not message_doc:
         return None
 
+    row = typed_message_document(message_doc)
+    filter_chat_sources(uid, [row], client=db)
     message = parse_snapshot_or_none(
         Message,
         message_doc,
-        payload_from_snapshot=lambda snapshot: _prepare_message_for_read(typed_message_document(snapshot), uid),
+        payload_from_snapshot=lambda _: _prepare_message_for_read(row, uid),
     )
     if message is None:
         return None
@@ -807,7 +888,9 @@ def add_chat_session(uid: str, chat_session_data: Dict[str, Any]) -> Dict[str, A
     return chat_session_data
 
 
-def get_chat_session(uid: str, app_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
+def get_chat_session(
+    uid: str, app_id: Optional[str] = None, *, firestore_client: Any = None
+) -> Optional[Dict[str, Any]]:
     """The user's current chat session for an app.
 
     Newest-first: an unordered `.limit(1)` lets Firestore return any matching
@@ -824,7 +907,8 @@ def get_chat_session(uid: str, app_id: Optional[str] = None) -> Optional[Dict[st
     session. A session with no timestamp sorts oldest, and its id breaks ties so
     the answer is stable across calls.
     """
-    collection = db.collection('users').document(uid).collection('chat_sessions')
+    client = firestore_client if firestore_client is not None else db
+    collection = client.collection('users').document(uid).collection('chat_sessions')
     ordered_sessions = (
         CURRENT_CHAT_SESSION_ORDERED_QUERY.build(
             collection,

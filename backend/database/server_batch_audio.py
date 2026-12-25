@@ -1,16 +1,71 @@
 """Committed original-audio content and bounds for server batch capture."""
 
-from config import listen_reconnect
-
 import math
 from datetime import datetime, timezone
+from typing import Any, Literal
 
 from google.cloud import firestore
 
-from config.server_batch import MARKER, PREVIEW_CUSTODY_MARKER, language_compatible, owned as server_batch_owned
+from config import listen_reconnect
+from config.server_batch import (
+    MARKER,
+    PREVIEW_CUSTODY_MARKER,
+    has_retained_audio,
+    language_compatible,
+    owned as server_batch_owned,
+)
 from database._client import get_firestore_client, run_transactional, is_retryable_firestore_transaction_error
+from database.conversation_finalization_schema import FINALIZATION_JOBS_COLLECTION
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database.home_feed_writer import note_stored_conversation
+
+
+def _bound_job(client, transaction, row, uid, conversation_id):
+    job_id = row.get('finalization_job_id')
+    if not isinstance(job_id, str) or not job_id or '/' in job_id:
+        return {}
+    job = client.collection(FINALIZATION_JOBS_COLLECTION).document(job_id).get(transaction=transaction).to_dict() or {}
+    if (
+        job.get('uid') != uid
+        or job.get('conversation_id') != conversation_id
+        or not row.get('finalization_revision')
+        or job.get('finalization_revision') != row['finalization_revision']
+    ):
+        return {}
+    return job
+
+
+def close_missing_window(uid, conversation_id, job_id, generation, epoch, *, firestore_client=None):
+    """Serialize the notes fallback against the first stamp. A winning stamp needs a fresh admission."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    ref = client.collection('users').document(uid).collection('conversations').document(conversation_id)
+
+    @firestore.transactional
+    def close(transaction):
+        row = ref.get(transaction=transaction).to_dict() or {}
+        if (
+            row.get('finalization_job_id') != job_id
+            or not server_batch_owned(row)
+            or row.get('server_batch_audio_received') is not True
+            or has_retained_audio(row)
+            or any(row.get(k) for k in ('deleted', 'discarded', 'is_locked', 'uses_custom_stt'))
+            or not row.get('private_cloud_sync_enabled')
+        ):
+            return False
+        job = _bound_job(client, transaction, row, uid, conversation_id)
+        if (
+            job.get('status') != 'leased'
+            or job.get('dispatch_generation') != generation
+            or job.get('lease_epoch') != epoch
+            or not job.get('live_archive_wait_started_at')
+        ):
+            return False
+        if not row.get('server_batch_audio_closed'):
+            transaction.update(ref, {'server_batch_audio_closed': True})
+        return True
+
+    with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.SERVER_BATCH_AUDIO_CLOSE):
+        return run_transactional(client, close)
 
 
 def note_server_batch_audio(
@@ -21,11 +76,12 @@ def note_server_batch_audio(
     *,
     firestore_client=None,
     producer_token: str | None = None
-) -> bool:
+) -> bool | Literal['finalized']:
     """Retain audio-only content after a committed original-audio window.
 
     Window/reconnect bounds merge monotonically in the same transaction that
-    fences empty cleanup. No per-frame reads or transcript fields are added.
+    fences empty cleanup. Only the owning producer can distinguish a bound
+    finalization from a refusal, using that same transaction snapshot.
     """
     if not (math.isfinite(start) and math.isfinite(end) and start < end):
         raise ValueError('desktop batch requires a nonempty finite capture span')
@@ -40,10 +96,6 @@ def note_server_batch_audio(
         if (
             not snapshot.exists
             or not server_batch_owned(row)
-            or (
-                listen_reconnect.producer(row)
-                and (row.get('status') != 'in_progress' or row.get('server_batch_audio_closed'))
-            )
             or not listen_reconnect.write_owned(row, producer_token)
             or not row.get('private_cloud_sync_enabled')
             or row.get('uses_custom_stt')
@@ -51,19 +103,58 @@ def note_server_batch_audio(
             or any(row.get(key) for key in ('deleted', 'discarded', 'is_locked'))
         ):
             return False
+        late = row.get('status') in {'processing', 'completed'}
+        if producer_token:
+            if not listen_reconnect.producer(row):
+                return False
+            job_id = row.get('finalization_job_id')
+            if (
+                row.get('status') in {'processing', 'completed'}
+                and isinstance(job_id, str)
+                and job_id
+                and has_retained_audio(row)
+            ):
+                # The job owns the sealed window. Never move its bounds or reopen the row.
+                return 'finalized'
+            if row.get('server_batch_audio_closed'):
+                return False
+            if row.get('status') != 'in_progress':
+                if (
+                    not late
+                    or row.get('server_batch_audio_received') is not True
+                    or 'server_batch_audio_start' in row
+                    or 'server_batch_audio_end' in row
+                    or _bound_job(client, transaction, row, uid, conversation_id).get('status')
+                    not in {'queued', 'leased'}
+                ):
+                    return False
+        elif late and row.get('server_batch_audio_closed') and not has_retained_audio(row):
+            return False
         first = min(start, row.get('server_batch_audio_start', start))
         last = max(end, row.get('server_batch_audio_end', end))
-        transaction.update(
-            ref,
-            {
-                'server_batch_audio_start': first,
-                'server_batch_audio_end': last,
-                'started_at': datetime.fromtimestamp(first, timezone.utc),
-                'finished_at': datetime.fromtimestamp(last, timezone.utc),
-                'has_content': True,
-                'server_batch_audio_received': True,
-            },
+        started_at, finished_at = datetime.fromtimestamp(first, timezone.utc), datetime.fromtimestamp(
+            last, timezone.utc
         )
+        patch: dict[str, Any] = {
+            'server_batch_audio_start': first,
+            'server_batch_audio_end': last,
+            'has_content': True,
+            'server_batch_audio_received': True,
+        }
+        # A late piece may cover only the beginning of a longer Go recording.
+        if not (late and producer_token):
+            patch.update(started_at=started_at, finished_at=finished_at)
+        # A Python producer can resume a Go-created frame clock after rollback.
+        # Extend only the exact committed span, never a speech or device clock.
+        if (
+            producer_token
+            and row.get('clock') == 'frame'
+            and has_retained_audio(row)
+            and row.get('recorded_start') == datetime.fromtimestamp(row['server_batch_audio_start'], timezone.utc)
+            and row.get('recorded_end') == datetime.fromtimestamp(row['server_batch_audio_end'], timezone.utc)
+        ):
+            patch.update(recorded_start=started_at, recorded_end=finished_at)
+        transaction.update(ref, patch)
         return True
 
     return run_transactional(client, note)

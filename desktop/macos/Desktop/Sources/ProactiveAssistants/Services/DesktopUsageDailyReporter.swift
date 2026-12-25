@@ -40,6 +40,11 @@ struct DesktopUsageAccumulator: Codable, Equatable, Sendable {
     dirtyDates.remove(dateKey)
   }
 
+  mutating func dropDays(after latestKey: String) {
+    records = records.filter { $0.key <= latestKey }
+    dirtyDates = dirtyDates.intersection(records.keys)
+  }
+
   mutating func retainLatestDays(_ count: Int) {
     let retained = Set(records.keys.sorted().suffix(max(0, count)))
     records = records.filter { retained.contains($0.key) }
@@ -70,7 +75,6 @@ final class DesktopUsageDailyReporter {
 
   private let defaults: UserDefaults
   private let now: () -> Date
-  private let calendar: Calendar
   private let timezone: () -> TimeZone
   private let deviceID: () -> String
   private let ownerID: () -> String?
@@ -91,7 +95,6 @@ final class DesktopUsageDailyReporter {
   init(
     defaults: UserDefaults = .standard,
     now: @escaping () -> Date = { Date() },
-    calendar: Calendar = .current,
     timezone: @escaping () -> TimeZone = { .current },
     deviceID: @escaping () -> String = { ClientDeviceService.shared.clientDeviceId },
     ownerID: @escaping () -> String? = { RuntimeOwnerIdentity.currentOwnerId() },
@@ -101,20 +104,13 @@ final class DesktopUsageDailyReporter {
   ) {
     self.defaults = defaults
     self.now = now
-    self.calendar = calendar
     self.timezone = timezone
     self.deviceID = deviceID
     self.ownerID = ownerID
     self.uploadPayload = uploadPayload
     boundOwnerID = ownerID()
-    if let boundOwnerID, let data = defaults.data(forKey: Self.persistedKey + "." + boundOwnerID),
-      var decoded = try? JSONDecoder().decode(DesktopUsageAccumulator.self, from: data)
-    {
-      decoded.retainLatestDays(7)
-      accumulator = decoded
-    } else {
-      accumulator = DesktopUsageAccumulator()
-    }
+    accumulator = DesktopUsageAccumulator()
+    loadAccumulator()
     ownerObserver = NotificationCenter.default.addObserver(
       forName: .runtimeOwnerDidChange, object: nil, queue: .main
     ) { [weak self] _ in
@@ -263,8 +259,11 @@ final class DesktopUsageDailyReporter {
   }
 
   private func dateKey(for date: Date) -> String {
-    var components = calendar.dateComponents(in: timezone(), from: date)
-    components.calendar = calendar
+    // The server reads a Gregorian date, whatever calendar the Mac is set to.
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.locale = Locale(identifier: "en_US_POSIX")
+    calendar.timeZone = timezone()
+    let components = calendar.dateComponents([.year, .month, .day], from: date)
     return String(format: "%04d-%02d-%02d", components.year ?? 0, components.month ?? 0, components.day ?? 0)
   }
 
@@ -293,10 +292,17 @@ final class DesktopUsageDailyReporter {
     guard currentOwner != boundOwnerID else { return }
     boundOwnerID = currentOwner
     accumulator = DesktopUsageAccumulator()
-    guard let currentOwner,
-      let data = defaults.data(forKey: Self.persistedKey + "." + currentOwner),
+    loadAccumulator()
+  }
+
+  private func loadAccumulator() {
+    guard let boundOwnerID,
+      let data = defaults.data(forKey: Self.persistedKey + "." + boundOwnerID),
       var decoded = try? JSONDecoder().decode(DesktopUsageAccumulator.self, from: data)
     else { return }
+    // Older builds keyed days by the system calendar. A Buddhist or Hebrew year sorts after
+    // every real day, so it would crowd new days out of the retained window.
+    decoded.dropDays(after: dateKey(for: now().addingTimeInterval(2 * 86_400)))
     decoded.retainLatestDays(7)
     accumulator = decoded
   }

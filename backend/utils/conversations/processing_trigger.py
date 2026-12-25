@@ -12,6 +12,8 @@ Stdlib-only: sync intake and several stubbed test harnesses import it.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from enum import Enum
 from types import MappingProxyType
@@ -35,6 +37,8 @@ class ProcessingTrigger(str, Enum):
     SERVER_RECOVERY = 'server_recovery'
     SILENT_BACKFILL = 'silent_backfill'  # operator-approved historical summary, no derived work
     HISTORICAL_OPEN = 'historical_open'  # the owner opened a historical-tier row: summary only
+    # A charged held-backlog lease (config/held_backlog.py): one bounded first-party summary, no derived work.
+    HELD_BACKLOG_SUMMARY = 'held_backlog_summary'
 
 
 class RelevancePolicy(str, Enum):
@@ -85,6 +89,8 @@ PROCESSING_MODES: Mapping[ProcessingTrigger, ProcessingMode] = MappingProxyType(
         # Late screen/calendar evidence refreshes notes on an already-kept row;
         # it is a content refresh, never a re-judgement of the rendered row.
         ProcessingTrigger.SCREEN_EVIDENCE: ProcessingMode(True, True, _KEEP),
+        # Nobody asked for this row: relevance is assessed as for any sync append, so noise stays hidden.
+        ProcessingTrigger.HELD_BACKLOG_SUMMARY: ProcessingMode(True, True, _ASSESS),
     }
 )
 
@@ -96,15 +102,34 @@ REPROCESS_TRIGGERS = frozenset(
         ProcessingTrigger.SYNC_UPDATE.value,
         ProcessingTrigger.BACKLOG_CHOICE.value,
         ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE.value,
+        ProcessingTrigger.HELD_BACKLOG_SUMMARY.value,
     }
 )
+
+# Set only by the enrichment consumer, for a lease whose claim transaction committed a held-backlog charge.
+_HELD_SUMMARY: ContextVar[bool] = ContextVar('held_backlog_summary', default=False)
+
+
+@contextmanager
+def held_summary_authorized():
+    token = _HELD_SUMMARY.set(True)
+    try:
+        yield
+    finally:
+        _HELD_SUMMARY.reset(token)
+
+
+def held_summary_active() -> bool:
+    return _HELD_SUMMARY.get()
 
 
 def reprocess_trigger(*, user_selected: bool = False, first_week_forced: bool = False) -> ProcessingTrigger:
     """The trigger for a sync-path reprocess; a forced close outranks a backlog choice."""
     if first_week_forced:
         return ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE
-    return ProcessingTrigger.BACKLOG_CHOICE if user_selected else ProcessingTrigger.SYNC_UPDATE
+    if user_selected:
+        return ProcessingTrigger.BACKLOG_CHOICE
+    return ProcessingTrigger.HELD_BACKLOG_SUMMARY if _HELD_SUMMARY.get() else ProcessingTrigger.SYNC_UPDATE
 
 
 def is_recovery_trigger(trigger: ProcessingTrigger) -> bool:

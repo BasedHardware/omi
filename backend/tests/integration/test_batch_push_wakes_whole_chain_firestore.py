@@ -56,7 +56,8 @@ pays that, not a weaker comparison. A paced world's interval travels on the rule
 as an operator would set it; a production-timing world names none and gets the product's 300 s, except
 scenario 7, which names 120 s (the pace the rule is meant to start at). In both modes the pump runs one
 flight and one publication at a time, because the emulator locks a whole collection for any transaction
-that queries it (see ``plans.py``).
+that queries it (see ``plans.py``). Scenario 5 parks the serving clock while the worker commits, then
+advances it one pass at a time to measure how many passes the whole-page fallback needs.
 
 Other switches: ``PUSH_CHAIN_DIR`` keeps logs, ``results.json`` and ``report.txt`` there;
 ``PUSH_CHAIN_ONLY=arms,unreachable`` runs a subset; ``PUSH_CHAIN_SPAWN=exec`` starts each instance with
@@ -333,24 +334,32 @@ def test_every_arm_stores_the_same_text_per_account(runs):
 
 def test_the_log_order_is_the_same_in_every_arm(runs):
     arms = got(runs, 'arms')
-    late = {
-        name: {
-            owner.split('-', 2)[2]: positions for owner, positions in rows.late_positions(arm['rows']['units']).items()
-        }
-        for name, arm in arms.items()
-    }
+    order = {}
     problems = []
     for name, arm in arms.items():
-        for account, positions in sorted(late[name].items()):
+        units_by_account = {}
+        for unit in arm['rows']['units']:
+            account = unit['owner'].split('-', 2)[2]
+            units_by_account.setdefault(account, []).append(unit)
+        late = rows.late_positions(arm['rows']['units'])
+        order[name] = {}
+        for account, units in sorted(units_by_account.items()):
             kind = account.split('-')[0]
+            sequence = [unit.get('log_sequence') for unit in units]
+            assert None not in sequence and len(set(sequence)) == len(units), (name, account, sequence)
+            logged = sorted(units, key=lambda unit: unit['log_sequence'])
+            positions = late[units[0]['owner']]
             if kind == 'held':
-                # The held unit returns long after the wait of the units behind it, in every arm: it alone is late.
+                # Only the held head may be overtaken. Followers retain their full log order
+                # even if the head returns between two followers in the production timings.
                 if positions != [0]:
                     problems.append(f'{name}/{account}: late units {positions}, expected the held unit only')
+                logged = [unit for unit in logged if unit['role'] != 'head']
             elif kind == 'slow' and TIMING is COMPRESSED:
                 continue  # judged below: a 10 s wait is close to the 5 s retry on a loaded machine
             elif positions:
                 problems.append(f'{name}/{account}: units {positions} were passed')
+            order[name][account] = [unit['sid'] for unit in logged]
         # A unit about to finish is never passed early: a follower of a retrying unit is never committed
         # through the gone-head skip, and if it did commit past it, it had waited out the whole head wait.
         for unit in arm['rows']['units']:
@@ -361,12 +370,8 @@ def test_the_log_order_is_the_same_in_every_arm(runs):
                 problems.append(f"{name}/{unit['sid']}: skipped the wait behind a unit that was about to return")
             if 'head_wait_bypass' in unit['flags'] and waited < TIMING.head_wait - 0.5:
                 problems.append(f"{name}/{unit['sid']}: passed its head after {waited:.1f} s, before the wait ended")
-    if TIMING is PRODUCTION:
-        assert late['baseline'] == late['accounts'] == late['new'], late
-    else:
-        same = lambda marks: {account: value for account, value in marks.items() if not account.startswith('slow')}
-        assert same(late['baseline']) == same(late['accounts']) == same(late['new'])
     assert not problems, '\n'.join(problems)
+    assert order['baseline'] == order['accounts'] == order['new']
 
 
 @pytest.mark.parametrize('arm', ['accounts', 'new'])
@@ -606,10 +611,7 @@ def test_4_no_writing_instance_is_up_while_units_commit(runs):
 
 
 def test_5_the_newest_commits_read_fails_and_every_pass_falls_back_to_a_whole_page(runs):
-    """Bound: every row is written within five passes of its commit, well inside the scan pace: it is found
-    by the whole-page fallback of the next passes, not by waiting for a paced read. (Three passes is the
-    usual case; two more allow for a contended transaction, which costs the emulator's 2 s lock timeout, on a
-    loaded machine.)"""
+    """Every row committed at clock zero is written by the whole-page fallback before the stock is due."""
     result = got(runs, 'newest_fails')
     assert_delivered(result)
     for snapshot in result['instances']:
@@ -620,7 +622,9 @@ def test_5_the_newest_commits_read_fails_and_every_pass_falls_back_to_a_whole_pa
     assert wake_outcomes(result, 'received') == 0
     bound = 5 * PASS + 6
     assert bound < TIMING.stock_interval
-    assert max(spans(result['rows']['units'], 'committed_at', 'written_at')) <= bound
+    written = result['written_at_pass']
+    assert set(written) == {unit['sid'] for unit in result['rows']['units']}
+    assert max(written.values()) <= bound, written
 
 
 def test_6_duplicate_early_and_late_wakes_write_each_row_once(runs):

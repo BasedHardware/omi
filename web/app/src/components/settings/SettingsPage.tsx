@@ -1,5 +1,6 @@
 'use client';
 
+import { useCheckoutCode } from '@/components/settings/useCheckoutCode';
 import { CHECKOUT_POPUP_BLOCKED, openCheckoutWindow } from '@/lib/checkoutWindow';
 
 import { useState, useEffect, useRef } from 'react';
@@ -61,13 +62,17 @@ import {
   getCustomVocabulary,
   updateCustomVocabulary,
   getAvailablePlans,
-  createCheckoutSession,
   upgradeSubscription,
   cancelSubscription,
   getCustomerPortal,
 } from '@/lib/api';
 import { SUPPORTED_LANGUAGES } from '@/types/user';
-import { decodePlan, planDisplayName, planGrantsPaidCapability } from '@/types/user';
+import {
+  decodePlan,
+  hasRecurringStripeSubscription,
+  planDisplayName,
+  planGrantsPaidCapability,
+} from '@/types/user';
 import {
   RESUBSCRIBE_FIRST,
   purchaseErrorMessage,
@@ -932,6 +937,8 @@ export function UsageSectionContent({
     : null;
   // Paid status chooses billing actions, never the size of the listening allowance.
   const isPaid = planIdentity ? planGrantsPaidCapability(planIdentity) : false;
+  const hasStripeSubscription = hasRecurringStripeSubscription(subscription);
+  const checkout = useCheckoutCode(isLoading);
   const isUnknownPlan = planIdentity?.kind === 'unknown';
   const currentPlanName = planIdentity
     ? planDisplayName(planIdentity)
@@ -983,7 +990,7 @@ export function UsageSectionContent({
       const tier = selectedOption?.plan_id ?? 'unknown';
       const interval = selectedOption?.interval ?? selectedOption?.title ?? 'unknown';
       trackUpgradePlanSelected(tier, interval, 'usage_page');
-      if (isPaid && !isCancelingSubscription && !isCurrentPlan) {
+      if (isPaid && hasStripeSubscription && !isCancelingSubscription && !isCurrentPlan) {
         purchaseRoute = 'upgrade';
         const result = await upgradeSubscription(selectedPriceId);
         if (result?.status === 'success' || result?.scheduled_start) {
@@ -994,7 +1001,7 @@ export function UsageSectionContent({
         }
       } else {
         purchaseRoute = 'checkout';
-        const result = await createCheckoutSession(selectedPriceId);
+        const result = await checkout.startCheckout(selectedPriceId);
         if (result?.url) {
           if (!openCheckoutWindow(result.url)) {
             setError(CHECKOUT_POPUP_BLOCKED);
@@ -1254,6 +1261,8 @@ export function UsageSectionContent({
                     </div>
                   )}
 
+                  <div className="mb-4">{checkout.field}</div>
+
                   {/* Error Message */}
                   {error && (
                     <div className="mb-4 flex items-center gap-2 rounded-xl border border-red-500/20 bg-red-500/10 p-3">
@@ -1353,7 +1362,9 @@ export function UsageSectionContent({
                             currentPlanName,
                             formatDate(subscription.current_period_end),
                           )
-                        : `Renews ${formatDate(subscription.current_period_end)}`}
+                        : hasStripeSubscription
+                        ? `Renews ${formatDate(subscription.current_period_end)}`
+                        : `Active until ${formatDate(subscription.current_period_end)}`}
                     </p>
                   ) : null}
                 </div>
@@ -1443,6 +1454,8 @@ export function UsageSectionContent({
                 </div>
               )}
 
+              {!hasStripeSubscription && !isCancelingSubscription && checkout.field}
+
               {/* Primary Action Button */}
               <button
                 onClick={handleSubscribe}
@@ -1470,35 +1483,39 @@ export function UsageSectionContent({
                 ) : selectedOption?.is_active ||
                   selectedOption?.id === subscription?.current_price_id ? (
                   'Current Plan'
-                ) : (
+                ) : hasStripeSubscription ? (
                   'Change Plan'
+                ) : (
+                  'Continue to Payment'
                 )}
               </button>
 
               {/* Secondary Actions */}
-              <div className="space-y-3 border-t border-bg-tertiary pt-4">
-                <button
-                  onClick={handleManagePayment}
-                  disabled={isLoading}
-                  className="flex w-full items-center justify-center gap-2 py-2.5 text-text-secondary transition-colors hover:text-text-primary"
-                >
-                  <CreditCard className="h-4 w-4" />
-                  <span className="text-sm">Manage Billing &amp; Invoices</span>
-                </button>
-
-                {!isCancelingSubscription && (
+              {hasStripeSubscription && (
+                <div className="space-y-3 border-t border-bg-tertiary pt-4">
                   <button
-                    onClick={() => setShowCancelConfirm(true)}
+                    onClick={handleManagePayment}
                     disabled={isLoading}
-                    className="w-full py-2.5 text-sm text-red-400/70 transition-colors hover:text-red-400"
+                    className="flex w-full items-center justify-center gap-2 py-2.5 text-text-secondary transition-colors hover:text-text-primary"
                   >
-                    Cancel Subscription
+                    <CreditCard className="h-4 w-4" />
+                    <span className="text-sm">Manage Billing &amp; Invoices</span>
                   </button>
-                )}
-              </div>
+
+                  {!isCancelingSubscription && (
+                    <button
+                      onClick={() => setShowCancelConfirm(true)}
+                      disabled={isLoading}
+                      className="w-full py-2.5 text-sm text-red-400/70 transition-colors hover:text-red-400"
+                    >
+                      Cancel Subscription
+                    </button>
+                  )}
+                </div>
+              )}
             </>
           )}
-          {subscription?.stripe_subscription_id && !isCancelingSubscription && (
+          {hasStripeSubscription && !isCancelingSubscription && (
             <RedeemCodeCard onRedeemed={onSubscriptionUpdate} />
           )}
         </div>

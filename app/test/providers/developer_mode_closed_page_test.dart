@@ -7,6 +7,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/providers/developer_mode_provider.dart';
+import '../helpers/developer_webhook_auth_fixture.dart';
 
 class _UnreachableApiEnv implements EnvFields {
   @override
@@ -27,7 +28,7 @@ void main() {
   });
 
   test('leaving the page before it finishes loading does not use the closed provider', () async {
-    final provider = DeveloperModeProvider();
+    final provider = DeveloperModeProvider(execution: DeveloperWebhookAuthFixture().unavailableExecution);
 
     final loading = provider.initialize();
     provider.dispose();
@@ -36,7 +37,7 @@ void main() {
     await expectLater(loading, completes);
   });
 
-  testWidgets('a save that finishes after the page closed still reports its result', (tester) async {
+  testWidgets('a save that finishes after the page closed does not report into the next page', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
         navigatorKey: globalNavigatorKey,
@@ -45,7 +46,7 @@ void main() {
         home: const Scaffold(),
       ),
     );
-    final provider = DeveloperModeProvider();
+    final provider = DeveloperModeProvider(execution: DeveloperWebhookAuthFixture().unavailableExecution);
     provider.webhookOnTranscriptReceived.text = 'https://example.com/hook';
 
     provider.saveSettings();
@@ -53,7 +54,9 @@ void main() {
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
     await tester.pump();
 
-    // The API is unreachable, so the save fails. Clearing the spinner used to throw before this error showed.
-    expect(find.text('Failed to save. Please check your connection.'), findsOneWidget);
+    // A disposed Settings page must not report success or failure into the next page/account.
+    expect(find.text('Failed to save. Please check your connection.'), findsNothing);
+    expect(find.text('Settings saved!'), findsNothing);
+    expect(SharedPreferencesUtil().webhookOnTranscriptReceived, isEmpty);
   });
 }

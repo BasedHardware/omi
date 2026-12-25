@@ -30,7 +30,9 @@ cd "$SCRIPT_DIR"
 failed_launcher_checks=()
 for t in tests/test-*.sh; do
   echo "== $t"
-  skip_reason="$(sed -n '1,10s/^# discovery-skip: *//p' "$t" | head -1)"
+  # awk drains the pipe: `head -1` closes it on a sed that is still writing,
+  # and `set -o pipefail` turns that SIGPIPE into a silent abort.
+  skip_reason="$(sed -n '1,10s/^# discovery-skip: *//p' "$t" | awk 'NR==1')"
   if [[ -n "$skip_reason" ]]; then
     echo "  skip: $skip_reason"
     continue

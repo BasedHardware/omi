@@ -1,0 +1,54 @@
+{
+  "action_items": [],
+  "chat_messages": [],
+  "conversations": [],
+  "jit_data": {
+    "jit_proactivity_candidate_turns": [],
+    "jit_proactivity_daily_budgets": [],
+    "jit_proactivity_events": [],
+    "jit_trigger_feedback": []
+  },
+  "memories": [],
+  "memory_ledger_data": {
+    "memory_commits": [],
+    "memory_deletion_receipts": [],
+    "memory_evidence": [],
+    "memory_historical_overrides": [],
+    "memory_items": [],
+    "memory_ledger_reopens": [],
+    "memory_lineage": [],
+    "memory_operations": [],
+    "memory_source_replacements": []
+  },
+  "memory_review_data": {
+    "memory_corrections": [],
+    "memory_review_queue": []
+  },
+  "people": [],
+  "profile": {},
+  "task_data": {
+    "candidates": [],
+    "chat_first_dead_letters": [],
+    "chat_first_deferrals": [],
+    "chat_first_proactive_intents": [],
+    "daily_memory_sweep_daily_summary_staged": [],
+    "daily_memory_sweep_model_invocations": [],
+    "daily_memory_sweep_onboarding_staged": [],
+    "daily_memory_sweep_sources": [],
+    "goal_events": [],
+    "goal_history": [],
+    "goals": [],
+    "staged_tasks": [],
+    "task_attention_overrides": [],
+    "task_context_snapshots": [],
+    "task_feedback": [],
+    "task_interventions": [],
+    "task_open_loop_snapshots": [],
+    "task_outcomes": [],
+    "task_recurrence_inbox": [],
+    "workstream_artifact_refs": [],
+    "workstream_continuation_checkpoints": [],
+    "workstream_events": [],
+    "workstreams": []
+  }
+}

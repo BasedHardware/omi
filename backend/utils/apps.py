@@ -6,6 +6,7 @@ import os
 import secrets
 from collections import defaultdict
 from datetime import datetime, timezone
+from functools import partial
 from typing import List, Tuple, Dict, Any, Optional, Set, cast
 
 import httpx
@@ -14,6 +15,8 @@ from pydantic import ValidationError
 from database.cache import get_memory_cache, get_pubsub_manager
 from database.redis_db import delete_generic_cache
 from database.apps import (
+    get_app_reviews_from_db,
+    username_owner_db,
     PUBLIC_APPROVED_APPS_CACHE_KEY,
     get_private_apps_db,
     get_public_unapproved_apps_db,
@@ -36,12 +39,14 @@ from database.apps import (
     update_app_in_db,
     get_audio_apps_count,
     get_persona_by_uid_db,
-    update_persona_in_db,
     get_omi_personas_by_uid_db,
     get_api_key_by_hash_db,
     get_popular_apps_db,
+    is_listable_popular_app,
 )
 from database.auth import get_user_name
+from database.persona_sources import save_persona_build
+from models.persona_sources import omi_writes_prompt, short_persona_description
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from config.pusher_creator_filter import creator_filter_first_enabled
 from database.conversations import get_conversations
@@ -50,7 +55,9 @@ from utils.memory.memory_service import MemoryService
 from database.redis_db import (
     POPULAR_APPS_CACHE_KEY,
     get_enabled_apps,
-    get_app_reviews,
+    get_app_reviews_or_none,
+    get_apps_reviews_or_none,
+    fill_app_reviews_cache,
     get_generic_cache,
     set_generic_cache,
     set_app_usage_history_cache,
@@ -58,7 +65,6 @@ from database.redis_db import (
     get_app_money_made_cache,
     set_app_money_made_cache,
     get_apps_installs_count,
-    get_apps_reviews,
     get_app_cache_by_id,
     set_app_cache_by_id,
     set_app_review_cache,
@@ -70,13 +76,24 @@ from database.redis_db import (
     get_user_paid_app,
     delete_app_cache_by_id,
     is_username_taken,
+    refill_username_latch,
     get_user_app_subscription_customer_id,
     set_user_app_subscription_customer_id,
     can_update_persona,
+    clear_persona_update_timestamp,
     set_persona_update_timestamp,
 )
 from database.users import get_stripe_connect_account_id
-from models.app import App, UsageHistoryItem, UsageHistoryType, has_mcp_integration, redact_app_credentials
+from models.app import (
+    GENERATED_PROMPT_MARK,
+    App,
+    AppReview,
+    UsageHistoryItem,
+    UsageHistoryType,
+    has_mcp_integration,
+    is_persona,
+    redact_app_credentials,
+)
 from utils.conversations.factory import deserialize_conversations
 from utils.conversations.render import conversations_to_string
 from utils import stripe
@@ -401,7 +418,8 @@ def get_popular_apps() -> List[App]:
         usable_apps = [
             app
             for app in _records_with_ids(popular_apps)
-            if not has_mcp_integration(app) or (app.get('approved') and not app.get('private'))
+            # Cached entries predate later visibility changes, so recheck them here.
+            if is_listable_popular_app(app) and app.get('approved')
         ]
 
         # Process apps (add installs, reviews, ratings)
@@ -544,9 +562,10 @@ def _app_is_available(app: Dict[str, Any], uid: str | None) -> bool:
     return not app['private'] or bool(uid and is_tester(uid))
 
 
-def get_available_app_by_id(app_id: str, uid: str | None) -> Dict[str, Any] | None:
-    app = get_app_cache_by_id(app_id)
-    from_cache = bool(app)
+def get_available_app_by_id(app_id: str, uid: str | None, *, fresh: bool = False) -> Dict[str, Any] | None:
+    app = None if fresh else get_app_cache_by_id(app_id)
+    # Personas are always read from the database, so an owner's latest choice applies at once.
+    from_cache = bool(app) and not is_persona(app)
     if from_cache:
         logger.info('get_app_cache_by_id from cache')
     else:
@@ -554,7 +573,7 @@ def get_available_app_by_id(app_id: str, uid: str | None) -> Dict[str, Any] | No
     if not app or not _app_is_available(app, uid):
         return None
     app = redact_app_credentials(app)
-    if not from_cache:
+    if not fresh and not from_cache and not is_persona(app):
         set_app_cache_by_id(app_id, app)
     return app
 
@@ -584,6 +603,69 @@ def get_available_app_by_id_with_reviews(app_id: str, uid: str | None) -> Dict[s
     apps_install = get_apps_installs_count([app['id']])
     app['installs'] = apps_install.get(app['id'], 0)
     return app
+
+
+def _pseudonymous_reviewer_id(app_id: str, reviewer_uid: str) -> str:
+    digest = hashlib.sha256(f'{app_id}:{reviewer_uid}'.encode('utf-8')).hexdigest()[:16]
+    return f'anon_{digest}'
+
+
+def _review_for_viewer(review: Any, *, app_id: str, app_owner_uid: Optional[str], viewer_uid: Optional[str]) -> Any:
+    """Keep real reviewer uid for the app owner or self; return a stable pseudonymous id otherwise."""
+    is_owner = viewer_uid is not None and viewer_uid == app_owner_uid
+    if isinstance(review, AppReview):
+        if is_owner or (viewer_uid is not None and review.uid == viewer_uid):
+            return review
+        anon_id = _pseudonymous_reviewer_id(app_id, review.uid) if review.uid else ''
+        return review.model_copy(update={'uid': anon_id})
+    if isinstance(review, dict):
+        raw_uid = review.get('uid')
+        if is_owner or (viewer_uid is not None and raw_uid == viewer_uid):
+            return dict(review)
+        projected = dict(review)
+        if isinstance(raw_uid, str) and raw_uid:
+            projected['uid'] = _pseudonymous_reviewer_id(app_id, raw_uid)
+        return projected
+    return review
+
+
+def reviews_for_viewer(
+    reviews: list[Any], *, app_id: str, app_owner_uid: Optional[str], viewer_uid: Optional[str]
+) -> list[Any]:
+    return [
+        _review_for_viewer(review, app_id=app_id, app_owner_uid=app_owner_uid, viewer_uid=viewer_uid)
+        for review in reviews
+    ]
+
+
+# No client reads these, so a response leaves them out for everyone. Buying an app takes only `payment_link`.
+_UNREAD_APP_FIELDS = (
+    'email',
+    'money_made',
+    'usage_count',
+    'payment_product_id',
+    'payment_price_id',
+    'payment_link_id',
+)
+
+
+def app_for_viewer(record: Optional[Dict[str, Any]], uid: str) -> Optional[App]:
+    """The whole App one signed-in person may read, or None if there is none for them.
+
+    Every route that returns an App to someone who may not own it builds it here. Other people's apps must be
+    public and approved, and come without their owner's fields. Chat, prompts and summaries use the stored record.
+    Chat and persona prompts stay readable: the desktop client applies them when chatting with the app.
+    """
+    app = _safe_build_app(record) if record else None
+    if not app:
+        return None
+    hidden: Dict[str, Any] = dict.fromkeys(_UNREAD_APP_FIELDS)
+    if app.uid != uid:
+        if app.private or not app.approved:
+            return None
+        hidden['memory_prompt'] = None
+        hidden['reviews'] = reviews_for_viewer(app.reviews, app_id=app.id, app_owner_uid=app.uid, viewer_uid=uid)
+    return app.model_copy(update=hidden)
 
 
 def get_public_unapproved_apps(uid: str) -> List[Dict[str, Any]]:
@@ -649,8 +731,35 @@ def set_app_review(app_id: str, uid: str, review: Dict[str, Any]) -> Dict[str, s
     if 'score' in review:
         review['score'] = _clamp_review_score(review['score'])
     set_app_review_in_db(app_id, uid, review)
-    set_app_review_cache(app_id, uid, review)
+    if not set_app_review_cache(app_id, uid, review):
+        # No cached set to merge into: rebuild it from Firestore, which already holds this row.
+        # Another writer may fill it first; then merge into theirs.
+        if not fill_app_reviews_cache(app_id, get_app_reviews_from_db(app_id)):
+            set_app_review_cache(app_id, uid, review)
     return {'status': 'ok'}
+
+
+# Review reads. Redis holds a TTL'd copy of plugins_data/{app_id}/reviews; a missing key
+# is unknown, not empty, so it is rebuilt from Firestore. An app with no reviews is cached
+# as {} too, so catalog builds do not re-read every review-less app.
+def _load_app_reviews(app_id: str) -> Dict[str, Any]:
+    reviews: Dict[str, Any] = get_app_reviews_from_db(app_id)
+    fill_app_reviews_cache(app_id, reviews)
+    return reviews
+
+
+def get_app_reviews(app_id: str) -> Dict[str, Any]:
+    cached = get_app_reviews_or_none(app_id)
+    return cached if cached is not None else _load_app_reviews(app_id)
+
+
+def get_apps_reviews(app_ids: List[str]) -> Dict[str, Any]:
+    cached = get_apps_reviews_or_none(app_ids)
+    return {app_id: reviews if reviews is not None else _load_app_reviews(app_id) for app_id, reviews in cached.items()}
+
+
+def get_specific_user_review(app_id: str, uid: str) -> Dict[str, Any]:
+    return get_app_reviews(app_id).get(uid, {})
 
 
 def get_app_usage_count(app_id: str) -> int:
@@ -893,17 +1002,18 @@ def get_persona_by_uid(uid: str):
     return None
 
 
-def get_omi_personas_by_uid(uid: str):
-    personas = get_omi_personas_by_uid_db(uid)
-    if personas:
-        return personas
-    return None
+_NOTHING_SHARED = 'None shared. Never guess or make any up.'
 
 
-async def generate_persona_prompt(uid: str, persona: Dict[str, Any]):
-    """Generate a persona prompt based on user memories and conversations."""
+async def _persona_sources(
+    uid: str, persona: Dict[str, Any], *, refresh: bool = False
+) -> Tuple[List[Dict[str, Any]], str]:
+    """The memories and condensed recent conversations this persona may be built from.
 
-    # Get latest memories and user info — exclude locked content
+    Use the stored source choice. When no choice or default is recorded, the daily refresh
+    selects public memories and all recent conversations.
+    """
+    choice = persona.get('private_sources')
     universal_memories = await run_blocking(
         db_executor,
         MemoryService(db_client=firestore_db).read,
@@ -911,28 +1021,48 @@ async def generate_persona_prompt(uid: str, persona: Dict[str, Any]):
         limit=250,
         offset=0,
     )
-    memories = [m.dict() for m in universal_memories if not m.is_locked]
-    user_name = await run_blocking(db_executor, get_user_name, uid)
+    if choice == 'public_only':
+        return [m.dict() for m in universal_memories if m.visibility == 'public' and not m.is_locked], _NOTHING_SHARED
+    unanswered_refresh = refresh and choice is None
+    if unanswered_refresh:
+        memories = [m.dict() for m in universal_memories if m.visibility == 'public']
+    else:
+        memories = [m.dict() for m in universal_memories if not m.is_locked]
 
-    # Get and condense recent conversations — exclude locked content
+    # Get and condense recent conversations
     all_conversations = await run_blocking(db_executor, get_conversations, uid, limit=10)
-    conversations = deserialize_conversations([c for c in all_conversations if not c.get('is_locked')])
+    conversations = deserialize_conversations(
+        [c for c in all_conversations if unanswered_refresh or not c.get('is_locked')]
+    )
     conversation_history = conversations_to_string(conversations)
     with track_usage(uid, Features.PERSONA):
         conversation_history = await run_blocking(llm_executor, condense_conversations, [conversation_history])
+    return memories, conversation_history
+
+
+async def _condensed_memories(uid: str, persona: Dict[str, Any], memories: List[Dict[str, Any]], user_name: str) -> str:
+    if persona.get('private_sources') == 'public_only' and not memories:
+        return _NOTHING_SHARED
+    with track_usage(uid, Features.PERSONA):
+        return await run_blocking(
+            llm_executor, condense_memories, [memory['content'] for memory in memories], user_name
+        )
+
+
+async def generate_persona_prompt(uid: str, persona: Dict[str, Any]):
+    """Generate a persona prompt from the sources the persona's owner allows."""
+
+    memories, conversation_history = await _persona_sources(uid, persona)
+    user_name = await run_blocking(db_executor, get_user_name, uid)
 
     tweets = None
-    if "twitter" in persona['connected_accounts']:
+    if "twitter" in (persona.get('connected_accounts') or []):
         logger.info("twitter is in connected accounts")
         # Get latest tweets
         timeline = await get_twitter_timeline(persona['twitter']['username'])
         tweets = [{'tweet': tweet.text, 'posted_at': tweet.created_at} for tweet in timeline.timeline]
 
-    # Condense memories
-    with track_usage(uid, Features.PERSONA):
-        memories_text = await run_blocking(
-            llm_executor, condense_memories, [memory['content'] for memory in memories], user_name or ""
-        )
+    memories_text = await _condensed_memories(uid, persona, memories, user_name or "")
 
     # Generate updated chat prompt
     persona_prompt = f"""
@@ -980,7 +1110,7 @@ async def generate_persona_prompt(uid: str, persona: Dict[str, Any]):
 
     You have all the necessary condensed facts and contextual knowledge. Begin personifying {user_name} now.
 
-    Personal Facts and Context:
+    {GENERATED_PROMPT_MARK}
     {memories_text}
 
     Recent Conversations:
@@ -993,9 +1123,15 @@ async def generate_persona_prompt(uid: str, persona: Dict[str, Any]):
     return persona_prompt
 
 
-def generate_persona_desc(uid: str, persona_name: str):
-    """Generate a persona description based on user memories."""
+def generate_persona_desc(uid: str, persona_name: str, private_sources: Optional[str] = None):
+    """Generate a persona description from the memories the owner's answer allows."""
     universal_memories = MemoryService(db_client=firestore_db).read(uid, limit=250, offset=0)
+    if private_sources == 'public_only':
+        universal_memories = [m for m in universal_memories if m.visibility == 'public' and not m.is_locked]
+        if not universal_memories:
+            return short_persona_description(persona_name)
+    elif private_sources == 'allowed':
+        universal_memories = [m for m in universal_memories if not m.is_locked]
     memories = [m.dict() for m in universal_memories]
 
     with track_usage(uid, Features.PERSONA):
@@ -1042,44 +1178,31 @@ def update_personas_async(uid: str):
         logger.info(f"[PERSONAS] No personas found for uid={uid}")
 
 
-async def update_persona_prompt(persona: Dict[str, Any]):
-    """Update a persona's chat prompt with latest memories and conversations."""
-    if generated_compute_configured() and not await run_blocking(
-        db_executor, generated_compute_allowed, persona['uid'], 'persona_clone', allow_byok=False
-    ):
-        return
+async def _refreshed_prompt(persona: Dict[str, Any]) -> Tuple[str, bool]:
+    """The persona's new prompt, and whether it was built without the posts it should have."""
     uid = persona['uid']
-    universal_memories = await run_blocking(
-        db_executor,
-        MemoryService(db_client=firestore_db).read,
-        uid,
-        limit=250,
-        offset=0,
-    )
-    memories = [memory.dict() for memory in universal_memories if memory.visibility == 'public']
+    memories, conversation_history = await _persona_sources(uid, persona, refresh=True)
     user_name = await run_blocking(db_executor, get_user_name, uid)
 
-    # Get and condense recent conversations
-    all_conversations = await run_blocking(db_executor, get_conversations, uid, limit=10)
-    conversations = deserialize_conversations(all_conversations)
-    conversation_history = conversations_to_string(conversations)
-    with track_usage(uid, Features.PERSONA):
-        conversation_history = await run_blocking(llm_executor, condense_conversations, [conversation_history])
-
     condensed_tweets = None
+    posts_missing = False
     # Condense tweets
-    if "twitter" in persona['connected_accounts'] and 'twitter' in persona:
+    if "twitter" in (persona.get('connected_accounts') or []) and 'twitter' in persona:
         # Get latest tweets
-        timeline = await get_twitter_timeline(persona['twitter']['username'])
-        tweets = [tweet.text for tweet in timeline.timeline]
-        with track_usage(uid, Features.PERSONA):
-            condensed_tweets = await run_blocking(llm_executor, condense_tweets, tweets, persona['name'])
+        try:
+            timeline = await get_twitter_timeline(persona['twitter']['username'])
+        except Exception as e:
+            # A finished prompt keeps its posts. One still waiting is better off with public facts than none.
+            if 'persona_prompt' not in (persona.get('persona_rebuild') or []):
+                raise
+            logger.warning('Persona rebuilt without posts persona=%s type=%s', persona.get('id'), type(e).__name__)
+            posts_missing = True
+        else:
+            tweets = [tweet.text for tweet in timeline.timeline]
+            with track_usage(uid, Features.PERSONA):
+                condensed_tweets = await run_blocking(llm_executor, condense_tweets, tweets, persona['name'])
 
-    # Condense memories
-    with track_usage(uid, Features.PERSONA):
-        memories_text = await run_blocking(
-            llm_executor, condense_memories, [memory['content'] for memory in memories], user_name or ""
-        )
+    memories_text = await _condensed_memories(uid, persona, memories, user_name or "")
 
     # Generate updated chat prompt
     persona_prompt = f"""
@@ -1127,7 +1250,7 @@ You have:
 
 You have all the necessary condensed facts and contextual knowledge. Begin personifying {user_name} now.
 
-Personal Facts and Context:
+{GENERATED_PROMPT_MARK}
 {memories_text}
 
 Recent Conversations:
@@ -1138,17 +1261,68 @@ Recent Tweets:
 
 Use these facts, conversations and tweets to shape your personality. Responses should help the conversation go deeper. You have strong opinions, slightly controversial."""
 
-    persona['persona_prompt'] = persona_prompt
-    persona['updated_at'] = datetime.now(timezone.utc)
+    return persona_prompt, posts_missing
 
-    await run_blocking(db_executor, update_persona_in_db, persona)
+
+async def update_persona_prompt(persona: Dict[str, Any]) -> bool:
+    """Rebuild a persona's prompt, and any generated field still waiting, from its allowed sources.
+
+    Returns whether it was saved: False without compute allowance, or when the owner's answer changed
+    meanwhile (the newer answer starts its own rebuild).
+    """
+    uid = persona['uid']
+    if generated_compute_configured() and not await run_blocking(
+        db_executor, generated_compute_allowed, uid, 'persona_clone', allow_byok=False
+    ):
+        return False
+    describe = 'description' in (persona.get('persona_rebuild') or [])
+    fields: Dict[str, Any] = {'updated_at': datetime.now(timezone.utc)}
+    posts_missing = False
+    # Only the description waits when the owner typed the prompt or it came from posts.
+    if omi_writes_prompt(persona) or not describe:
+        fields['persona_prompt'], posts_missing = await _refreshed_prompt(persona)
+    if describe:
+        fields['description'] = await run_blocking(
+            llm_executor, generate_persona_desc, uid, persona['name'], persona.get('private_sources')
+        )
+    if not await run_blocking(db_executor, partial(save_persona_build, persona, fields, retry_prompt=posts_missing)):
+        return False
     await run_blocking(db_executor, delete_app_cache_by_id, persona['id'])
+    if 'description' in fields:
+        await run_blocking(db_executor, invalidate_approved_apps_cache)
+    return True
+
+
+def rebuild_persona(persona: Dict[str, Any]) -> None:
+    """Rebuild right after the owner's answer changed what a persona may use. Runs in the background.
+
+    The answer is already stored and in force. If this fails or is lost, the persona keeps its short
+    stand-in text and the next refresh tries again: clearing the once-a-day mark first allows that today.
+    """
+    uid = persona['uid']
+    try:
+        clear_persona_update_timestamp(uid)
+        if asyncio.run(update_persona_prompt(persona)):
+            set_persona_update_timestamp(uid, _persona_gate_zone(uid))
+    except Exception as e:
+        logger.error('Persona rebuild failed persona=%s type=%s', persona.get('id'), type(e).__name__)
+
+
+def _username_taken(username: str) -> bool:
+    if is_username_taken(username):
+        return True
+    # A missing latch is unknown, not free: the persona docs are the record.
+    owner = username_owner_db(username)
+    if owner is None:
+        return False
+    refill_username_latch(username, owner)
+    return True
 
 
 def increment_username(username: str) -> str:
-    if is_username_taken(username):
+    if _username_taken(username):
         i = 1
-        while is_username_taken(f"{username}{i}"):
+        while _username_taken(f"{username}{i}"):
             i += 1
         return f"{username}{i}"
     else:

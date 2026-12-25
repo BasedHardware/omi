@@ -10,6 +10,7 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/pages/home/widgets/payment_issue_row.dart' show PaymentIssueRow;
 import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/pages/paywall/paywall_pacing.dart';
 import 'package:omi/pages/settings/widgets/cancel_subscription_sheet.dart';
@@ -232,6 +233,8 @@ class _PlansSheetState extends State<PlansSheet> {
   Future<void> _handleCancelSubscription() async {
     if (_isRedeemingCode) return;
     await CancelSubscriptionFlow.show(context);
+    // A cancel or an accepted offer makes the Resubscribe message's date wrong.
+    if (mounted && _renewalConfirmation != null) setState(() => _renewalConfirmation = null);
   }
 
   Map<String, dynamic>? _getCurrentPlanDetails() {
@@ -556,7 +559,10 @@ class _PlansSheetState extends State<PlansSheet> {
       return;
     }
 
-    if (currentSub.plan.isPaid && !resubscribing && !confirmedByStorefront) {
+    if (currentSub.plan.isPaid &&
+        currentSub.hasRecurringStripeSubscription &&
+        !resubscribing &&
+        !confirmedByStorefront) {
       final confirmed = await showOmiConfirm(
         context,
         title: l10n.confirmPlanChange,
@@ -580,8 +586,11 @@ class _PlansSheetState extends State<PlansSheet> {
       // Resubscribe reactivates through checkout. The sheet payload can already
       // say cancel_at_period_end while UsageProvider is still false; upgrade
       // returns 409 for every price in that state, including the current one.
+      // Granted non-Stripe plans (null id or one-time `pi_...` org grants) also
+      // start a fresh customer-initiated checkout rather than calling upgrade.
       final resubscribe = storefrontDecision == StorefrontCheckoutDecision.resubscribe;
       if (currentSub.plan.isPaid &&
+          currentSub.hasRecurringStripeSubscription &&
           currentSub.status == SubscriptionStatus.active &&
           !currentSub.cancelAtPeriodEnd &&
           !resubscribe) {
@@ -618,13 +627,24 @@ class _PlansSheetState extends State<PlansSheet> {
         }
       } else {
         // New subscription (for basic users or canceled subscriptions)
+        final account = provider.accountSession;
+        if (currentSub.plan == PlanType.basic && provider.subscription?.paymentIssue != null) return;
         final sessionData = await provider.createUserCheckoutSession(
           priceId: priceId,
           promotionCode: promoCode.isNotEmpty ? promoCode : null,
           currency: selectedOffer?['currency'] as String?,
         );
-        if (!mounted) return;
+        if (!mounted || provider.accountSession != account) return;
         if (sessionData != null && sessionData['error'] == true) {
+          if (currentSub.plan == PlanType.basic && PaywallCheckout.shouldRecheckPlan(sessionData)) {
+            final paid = await PaywallCheckout.refreshPaidPlan(provider);
+            if (!mounted || provider.accountSession != account) return;
+            if (paid) {
+              _closeOffer(plansRoute);
+              return;
+            }
+            if (provider.subscription?.paymentIssue != null && !provider.subscriptionStale) return;
+          }
           checkoutEnded = true;
           // Checkout's 409 is an existing subscription, not a pending cancellation.
           _surfacePurchaseError(
@@ -636,7 +656,6 @@ class _PlansSheetState extends State<PlansSheet> {
           // The server now sells this client through Google Play: read the plan again so the sheet shows Play.
           if (sessionData['code'] == useGooglePlayCode) await provider.fetchSubscription(fresh: true);
         } else if (sessionData != null) {
-          // Check if this was a reactivation
           if (sessionData.containsKey('status') && sessionData['status'] == 'reactivated') {
             final planName = currentPlanDisplayName(context, provider.subscription);
             final date = billingDateLabel(context, sessionData['next_billing_date']) ??
@@ -657,9 +676,7 @@ class _PlansSheetState extends State<PlansSheet> {
             );
             await provider.fetchSubscription(fresh: true);
             await provider.loadAvailablePlans();
-          }
-          // Otherwise, this is a new subscription requiring checkout
-          else if (sessionData.containsKey('url') && sessionData['url'] != null && !provider.buysThroughPlay) {
+          } else if (sessionData.containsKey('url') && sessionData['url'] != null && !provider.buysThroughPlay) {
             final checkoutResult = await routeToPage(
                 context,
                 PaymentWebViewPage(
@@ -1026,10 +1043,19 @@ class _PlansSheetState extends State<PlansSheet> {
         }
         if (provider.billingProviderUnknown) return const PlayPlansLoading();
         if (provider.playBilledPurchaser || provider.subscription?.subscription.billedByPlay == true) {
-          return PlayPlansContent(analyticsSource: widget.analyticsSource);
+          return PlayPlansContent.plansSheet(analyticsSource: widget.analyticsSource);
         }
         final current = provider.subscription?.subscription;
         final acceptedPrepaidCode = _acceptedPrepaidCode(provider);
+        // A declined renewal projects as Basic. Resolve its invoice instead of selling another plan.
+        if (!provider.buysThroughPlay &&
+            current?.plan == PlanType.basic &&
+            provider.subscription?.paymentIssue != null) {
+          return const Padding(
+            padding: EdgeInsets.all(OmiSpacing.md),
+            child: PaymentIssueRow(invoiceOnly: true),
+          );
+        }
         if (provider.buysThroughPlay && current != null && current.plan.isPaid && current.prepaid != true) {
           return _stripePlanOnPlayBuild(provider, current);
         }
@@ -1179,13 +1205,22 @@ class _PlansSheetState extends State<PlansSheet> {
                           style: OmiType.subhead.copyWith(color: OmiColors.success),
                         ),
                       ] else if (isUnlimited && !isCancelled) ...[
-                        const SizedBox(height: OmiSpacing.xs),
-                        Text(
-                          hasScheduledUpgrade ? l10n.annualPlanStartsAutomatically : l10n.planRenewsOn(renewalDate),
-                          textAlign: TextAlign.center,
-                          style: secondary,
-                        ),
-                        if (!hasScheduledUpgrade) const YearlySwitchPlansRow(),
+                        if (sub?.hasRecurringStripeSubscription == true) ...[
+                          const SizedBox(height: OmiSpacing.xs),
+                          Text(
+                            hasScheduledUpgrade ? l10n.annualPlanStartsAutomatically : l10n.planRenewsOn(renewalDate),
+                            textAlign: TextAlign.center,
+                            style: secondary,
+                          ),
+                          if (!hasScheduledUpgrade) const YearlySwitchPlansRow(),
+                        ] else if (knownFutureEnd) ...[
+                          const SizedBox(height: OmiSpacing.xs),
+                          Text(
+                            l10n.yourPlanEndsOn(currentPlanDisplayName(context, provider.subscription), renewalDate),
+                            textAlign: TextAlign.center,
+                            style: secondary,
+                          ),
+                        ],
                       ],
                       const SizedBox(height: OmiSpacing.xl),
                       // Features list - shown to all users
@@ -1343,7 +1378,7 @@ class _PlansSheetState extends State<PlansSheet> {
                           },
                         ),
                       const SizedBox(height: OmiSpacing.md),
-                      if (isUnlimited || sub?.stripeSubscriptionId?.isNotEmpty == true) ...[
+                      if (sub?.hasRecurringStripeSubscription == true) ...[
                         OmiButton.secondary(
                           label: l10n.managePaymentMethod,
                           icon: Icons.credit_card,

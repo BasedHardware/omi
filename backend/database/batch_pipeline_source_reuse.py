@@ -21,6 +21,7 @@ from database.batch_pipeline_projection_protocol import ProjectionBlocked
 from utils.batch_pipeline.retention import RECEIPT_RETENTION
 from utils.batch_pipeline.result_protocol import stamp
 from utils.batch_pipeline.contracts import WorkItem, WorkResult
+from utils.batch_pipeline.input_retention import sync_input_age_deleted
 from utils.batch_pipeline.scheduler import owner_key
 from utils.batch_pipeline import source_reuse
 
@@ -38,6 +39,20 @@ def receipt_id(key):
 
 class SourceReuseUnavailable(ProjectionBlocked):
     """A recorded dependency must wait for reuse or its durable paid fallback."""
+
+
+class CanonicalSourceUnavailable(SourceReuseUnavailable):
+    """A racer (own computed result) waits on a canonical that cannot be aliased yet."""
+
+    park_reason = 'canonical_source_unavailable'
+
+    def __init__(self, *args, empty_evidence: bool | None = True):
+        super().__init__(*args)
+        self.empty_evidence = empty_evidence
+
+
+# Results that carry no transcript. A racer with one of these loses nothing by aliasing an empty canonical.
+EMPTY_OUTCOMES = frozenset({'silence', 'no_recoverable_speech'})
 
 
 def dependencies(job, receipt=None):
@@ -59,7 +74,7 @@ def dependencies(job, receipt=None):
 
 
 def current(
-    tx, item: WorkItem, now: float, *, expected=None, require_artifacts=True, settled_ledger=True
+    tx, item: WorkItem, now: float, *, expected=None, require_artifacts=True, settled_ledger=True, empty_racer=False
 ) -> dict[str, Any] | None:
     """Fresh transactional source, generation, deletion, result and accounting proof.
 
@@ -67,8 +82,15 @@ def current(
     own result: it needs the canonical's projected output, not the canonical
     upload's settled accounting, so an upload still processing other units
     (``RACER_LEDGER_STATUSES``) under the same job does not hold the racer's
-    whole owner chain. Zero-charge admission aliases keep the settled proof.
+    whole owner chain. Its output exists once persisted, so it does not wait for
+    the canonical's follow-up (playback, enrichment) either: that lane can trail
+    by days. Zero-charge admission aliases keep the settled proof.
+
+    ``empty_racer`` is only for a racer whose own result has no transcript: it
+    may alias a ``no_recoverable_speech`` canonical, which has no output either.
+    Without it the racer waited on that terminal canonical forever (#28140).
     """
+    outcomes = {'success', 'silence', 'no_recoverable_speech'} if empty_racer else {'success', 'silence'}
     key = item.source_reuse_key
     row = tx.get(TABLE, receipt_id(key)) if key else {}
     stamp = datetime.fromtimestamp(now, timezone.utc)
@@ -88,28 +110,33 @@ def current(
     binding = job.get('projection_binding') or {}
     ledger = tx.get('content', f"{item.owner_id}/{binding.get('content_id', '')}") if binding.get('content_id') else {}
     receipt = entry.get('projection') or {}
+    states = {'ready'}
+    # ``projection_state`` leaves pending only once every part's text is in place.
+    if not settled_ledger and entry.get('projection_state') in {'persisted', 'ready', 'completed'}:
+        states.add('persisted')
     if (
         job.get('owner_id') != item.owner_id
         or job.get('privacy_generation') != item.privacy_generation
         or job.get('source_reuse_key') != key
         or job.get('source_alias')
         or binding.get('owner_id') != item.owner_id
-        or not row.get('complete')
+        # The registry row is marked complete only when the receipt is ready.
+        or not (row.get('complete') or receipt.get('state') == 'persisted')
         or job.get('duration_seconds') != item.duration_seconds
         or job.get('capture_at') != item.capture_at
         or job.get('state') != 'committed'
         or entry.get('result') != job.get('result')
         or entry.get('projection_state') == 'erased'
-        or receipt.get('state') != 'ready'
+        or receipt.get('state') not in states
         or receipt.get('disposition')
         or receipt.get('privacy_reason')
         or any(
-            p.get('state') != 'ready' or p.get('disposition') or p.get('privacy_reason')
+            p.get('state') not in states or p.get('disposition') or p.get('privacy_reason')
             for p in (entry.get('projection_parts') or {}).values()
         )
         or ledger.get('status') not in ({'completed'} if settled_ledger else RACER_LEDGER_STATUSES)
         or ledger.get('job_id') != binding.get('job_id')
-        or (job.get('result') or {}).get('outcome') not in {'success', 'silence'}
+        or (job.get('result') or {}).get('outcome') not in outcomes
     ):
         return None
     if require_artifacts:
@@ -168,6 +195,7 @@ def enqueue_alias(tx, item, now, *, policy, proposal):
         'result': WorkResult(item.segment_id, proposal['result_uri']).to_dict(),
     }
     stamp(job, 'source_alias_version')
+    sync_input_age_deleted(job)
     tx.put('jobs', item.segment_id, job)
     owner['revision'] = owner.get('revision', 0) + 1
     tx.put('owners', key, owner)

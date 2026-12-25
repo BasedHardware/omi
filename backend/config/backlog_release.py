@@ -12,7 +12,7 @@ from config.refactor_modes import default_on
 # The newest audio an owner hears soon after a trial starts. Later audio waits for idle GPUs.
 PRIORITY_HOURS = 2.5
 OWNER_HOURS_PER_DAY = 5.0
-# Idle means the HPA's own signal stays below its 4-replica floor (32 units per replica):
+# Idle means claimable ready units stay below the HPA's 4-replica floor (32 per replica):
 # fresh + recent + deep never exceeds 96 of the 128 that would add a GPU. Measured 2026-11-02.
 IDLE_MAX_FRESH_RECENT_READY = 64
 IDLE_MAX_DEEP_READY = 32
@@ -23,6 +23,16 @@ IDLE_SAMPLE_MAX_AGE_SECONDS = 120.0
 def enabled() -> bool:
     """Kill switch. Off stops new admissions at once; audio stays held, nothing is deleted."""
     return default_on('BACKLOG_RELEASE_ENABLED')
+
+
+def upgrade_release_rolls() -> bool:
+    """Off switch: an Unlimited owner's earlier-month upgrade release carries into the new month.
+
+    Off stops new rolls: only a manual tap or a trial grant rolls, and the release then waits
+    for a new tap with its audio held. A release already rolled into this month keeps going;
+    BACKLOG_RELEASE_ENABLED stops that. Reverses bbbeea5330 while on.
+    """
+    return default_on('BACKLOG_UPGRADE_RELEASE_ROLLS_ENABLED')
 
 
 def _positive(name: str, default: float) -> float:

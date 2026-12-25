@@ -1,3 +1,4 @@
+import 'package:omi/pages/settings/device_settings.dart';
 // The Settings sheet, the Account page, each settings group page and settings search.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -57,10 +58,10 @@ final settingsScenarios = <AuditScenario>[
   AuditScenario(
     id: 'settings-device',
     title: 'Device group, device connected',
-    page: 'lib/pages/settings/settings_groups.dart (DeviceGroupPage)',
+    page: 'lib/pages/settings/device_settings.dart (DeviceSettings)',
     state: 'Signed-in fixture account; a device connected',
     run: (a) async {
-      await a.pump(const DeviceGroupPage(), providers: [
+      await a.pump(const DeviceSettings(), providers: [
         ChangeNotifierProvider<DeviceProvider>.value(value: AuditDeviceProvider(connected: true)),
       ]);
       await a.scrollSeries('Open Device from the Settings sheet');
@@ -69,10 +70,10 @@ final settingsScenarios = <AuditScenario>[
   AuditScenario(
     id: 'settings-device-disconnected',
     title: 'Device group, no device',
-    page: 'lib/pages/settings/settings_groups.dart (DeviceGroupPage)',
+    page: 'lib/pages/settings/device_settings.dart (DeviceSettings)',
     state: _account,
     run: (a) async {
-      await a.pump(const DeviceGroupPage());
+      await a.pump(const DeviceSettings());
       await a.scrollSeries('Open Device with no device connected');
     },
   ),

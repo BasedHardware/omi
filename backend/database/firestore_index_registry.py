@@ -15,9 +15,13 @@ from database.mcp_read_queries import (
 from database.review_queries import REVIEW_QUERY_SPECS
 from database.home_feed_queries import CONVERSATIONS as HOME_FEED_CONVERSATIONS
 from database.sync_pipeline_indexes import SYNC_PIPELINE_INDEX_REQUIREMENTS
-from database.batch_pipeline_indexes import BATCH_PIPELINE_INDEX_REQUIREMENTS
+from database.batch_pipeline_indexes import (
+    BATCH_PIPELINE_INDEX_REQUIREMENTS,
+    BATCH_PIPELINE_JOB_FIELD_EXEMPTIONS,
+    BATCH_PIPELINE_JOB_FIELD_REQUIREMENTS,
+)
 from database.messaging_queries import MESSAGING_INDEX_REQUIREMENTS, MESSAGING_FIELD_REQUIREMENTS
-from database.lifecycle_metrics_indexes import INDEX_REQUIREMENTS as LIFECYCLE_METRICS_INDEX_REQUIREMENTS
+from database.lifecycle_metrics_indexes import INDEX_REQUIREMENTS as LIFECYCLE_METRICS_INDEX_REQUIREMENTS, RETAINED_AT
 from .firestore_query_types import (
     FieldIndexRequirement,
     FirestoreIndexField,
@@ -54,6 +58,23 @@ INDEX_ONLY_REQUIREMENTS = (
         'conversations',
         'COLLECTION',
         (_asc('recording'), _asc('client_device_id'), _desc('started_at'), _asc('__name__')),
+    ),
+    # Status-only Home count. The status/discarded prefix and any subset of
+    # hidden flags merge over the same duplicate-link range and document ID.
+    FirestoreIndexRequirement(
+        'conversations_count_status_duplicates',
+        'conversations',
+        'COLLECTION',
+        (_asc('discarded'), _asc('status'), _asc('dream_duplicate_of'), _asc('__name__')),
+    ),
+    *(
+        FirestoreIndexRequirement(
+            f'conversations_count_{field}_duplicates',
+            'conversations',
+            'COLLECTION',
+            (_asc(field), _asc('dream_duplicate_of'), _asc('__name__')),
+        )
+        for field in ('recording', 'deleted', 'pre_pairing_quarantined')
     ),
     # Per-folder counts in database.conversations and database.folders.
     FirestoreIndexRequirement(
@@ -322,7 +343,7 @@ INDEX_ONLY_REQUIREMENTS = (
         (_asc('status'), _asc('finished_at'), _asc('__name__')),
     ),
     # Several conversations.py serving reads filter by `status` alone and sort by
-    # `created_at` descending (get_in_progress_conversation, get_action_items,
+    # `created_at` descending (get_in_progress_conversation,
     # get_last_completed_conversation, and explicit `GET /v1/conversations`
     # calls with include_discarded=True). Production has this index only because
     # it was created by hand; a fresh self-host 400s with FailedPrecondition the
@@ -583,6 +604,13 @@ INDEX_ONLY_REQUIREMENTS = (
         'hourly_usage',
         'COLLECTION',
         (_asc('month'), _asc('year'), _asc('id'), _asc('__name__')),
+    ),
+    # caller: backend/scripts/finops/pull_hourly_usage.py
+    FirestoreIndexRequirement(
+        'hourly_usage_month_asc_year_asc_name_asc_collection_group',
+        'hourly_usage',
+        'COLLECTION_GROUP',
+        (_asc('month'), _asc('year'), _asc('__name__')),
     ),
     # caller: unmapped
     FirestoreIndexRequirement(
@@ -1352,6 +1380,16 @@ SYNC_RECORDING_LINEAGE_QUERY = FirestoreQuerySpec(
     ),
 )
 
+# Donors waiting on one live capture. The single equality rides the automatic
+# single-field index on the nested marker field.
+SYNC_BRIDGE_PENDING_WAITERS_QUERY = FirestoreQuerySpec(
+    identifier='conversations_sync_bridge_pending_target',
+    collection_group='conversations',
+    query_scope='COLLECTION',
+    filters=(FirestoreQueryFilter('sync_bridge_pending.target_id', '==', 'target_id'),),
+    index_fields=(_asc('sync_bridge_pending.target_id'),),
+)
+
 SCREEN_ACTIVITY_KEYWORD_RANGE_QUERY = FirestoreQuerySpec(
     identifier='screen_activity_keyword_timestamp_range',
     collection_group='screen_activity',
@@ -1661,6 +1699,18 @@ FINALIZATION_STALE_IN_PROGRESS_QUERY = FirestoreQuerySpec(
     index_fields=(_asc('status'), _asc('finished_at'), _asc('__name__')),
 )
 
+FINALIZATION_CLOSED_CAPTURE_STOCK_QUERY = FirestoreQuerySpec(
+    identifier='finalization_closed_capture_stock',
+    collection_group='conversations',
+    query_scope='COLLECTION_GROUP',
+    filters=(
+        FirestoreQueryFilter('status', '==', 'status'),
+        FirestoreQueryFilter('record_audio_closed', '==', 'audio_closed'),
+        FirestoreQueryFilter('finished_at', '<=', 'finished_before'),
+    ),
+    index_fields=(_asc('status'), _asc('record_audio_closed'), _asc('finished_at'), _asc('__name__')),
+)
+
 CONVERSATION_KEYFRAME_JOBS_DEVICE_STATE_QUERY = FirestoreQuerySpec(
     identifier='conversation_keyframe_jobs_device_state',
     collection_group='conversation_keyframe_jobs',
@@ -1915,6 +1965,7 @@ QUERY_SPECS = (
     *MCP_CONVERSATION_CARD_QUERY_SPECS.values(),
     MCP_CONVERSATION_INGEST_QUERY,
     SYNC_RECORDING_LINEAGE_QUERY,
+    SYNC_BRIDGE_PENDING_WAITERS_QUERY,
     FINALIZATION_OLDEST_NONTERMINAL_QUERY,
     FINALIZATION_DEAD_LETTER_STOCK_QUERY,
     FINALIZATION_OLDEST_DEAD_LETTER_QUERY,
@@ -1922,6 +1973,7 @@ QUERY_SPECS = (
     FINALIZATION_BYOK_ABANDONMENT_QUERY,
     FINALIZATION_BYOK_RECLAIM_QUERY,
     FINALIZATION_STALE_IN_PROGRESS_QUERY,
+    FINALIZATION_CLOSED_CAPTURE_STOCK_QUERY,
     CONVERSATION_KEYFRAME_JOBS_DEVICE_STATE_QUERY,
     SCREEN_ACTIVITY_KEYFRAME_QUERY,
     FRAME_VISION_OUTPUT_EXPIRY_QUERY,
@@ -2017,26 +2069,14 @@ INDEX_REQUIREMENTS = (
 )
 
 
-# Firestore auto-indexes every field of every document in both directions unless a field is
-# explicitly exempted. For text fields that no query ever filters or orders on, that index is pure
-# storage cost: measured on prod `screen_activity` (964,964 documents, mean 1,052 B), the four
-# originally declared fields carried roughly 2.75x the document bytes in index entries, matching
-# the earlier "about three times" estimate.
-#
-# Only the two text fields are exempted, and the split is deliberate. `ocrText` (mean 899 B, capped
-# at 1,000 characters on write) is ~71% of that index cost and `windowTitle` ~10%; both are only
-# ever read back and rendered, since semantic search runs on Pinecone vectors rather than Firestore.
-# `deviceName` (11 B) and `clientDeviceId` (14 B) are together ~19% of an already small number --
-# under ten cents a month at current volume -- and are the one plausible future filter here:
-# utils/memory/device_scope_filter.py already scopes by device in Python, and pushing that down to
-# a Firestore filter would fail with FAILED_PRECONDITION against a disabled index. Re-enabling has
-# no scripted path (the reconcile workflow is disable-only) and forces a full collection-group
-# backfill, so they stay indexed.
-#
-# Exempting a field only removes single-field indexes — composite indexes declared above are
-# unaffected, so a field named in a composite index can still appear here.
+# Single-field exemptions leave composite indexes intact. On 964,964 screen_activity docs
+# (mean 1,052 B), four fields cost ~2.75x document bytes in index entries. Render-only
+# ocrText and windowTitle accounted for ~71% and ~10%. Semantic search uses Pinecone.
+# Keep deviceName and clientDeviceId for device_scope_filter.py if filtering moves to
+# Firestore. Restoring indexes requires a collection-group backfill outside the reconciler.
 FIELD_INDEXING_EXEMPTIONS: tuple[tuple[str, str], ...] = (
     ('llm_gateway_attempts', 'keyed_notes_result'),
+    ('llm_gateway_attempts', 'ledger_expires_at'),
     # Gateway attempt payloads. Filter, order, and aggregation fields stay indexed.
     ('llm_gateway_attempts', 'actual_model_version'),
     ('llm_gateway_attempts', 'api_surface'),
@@ -2116,17 +2156,37 @@ FIELD_INDEXING_EXEMPTIONS: tuple[tuple[str, str], ...] = (
     ('transcript_parts', 'blob'),
     # Internal, bounded metadata read by document ID only; descendants inherit.
     ('conversations', 'owner_recognition_diagnostics'),
-    # Lease observations are projected from an existing owner index.
-    ('batch_pipeline_prod_jobs', 'packing_observation'),
-    ('batch_pipeline_dev_jobs', 'packing_observation'),
-    # Read by document ID or projection only. Keep projection_binding indexed for
-    # enrichment redrive's equality filter on projection_binding.target_conversation_id.
-    ('batch_pipeline_prod_jobs', 'policy'),
-    ('batch_pipeline_prod_jobs', 'policy_parts'),
+    # Route lookups use document ID, conversation_id (erase) or published_for (discovery).
+    # Playback projects path/receipt. No filter or sort uses these fields or receipt descendants.
+    ('raw_live_routes', 'bucket'),
+    ('raw_live_routes', 'path'),
+    ('raw_live_routes', 'receipt'),
+    *BATCH_PIPELINE_JOB_FIELD_EXEMPTIONS,
     ('batch_pipeline_prod_results', 'projection'),
+    # SCA-6847: conversation payloads are read by document ID or field mask only; no query filters,
+    # orders, or aggregates on them. Keep structured.category (category filters + composite),
+    # structured.emoji (backfill_notes_v2_default_emoji equality), structured.action_items
+    # (migration 004 `!=`), and the small enum subfields, which are plausible future filters.
+    ('conversations', 'transcript_segments'),
+    ('conversations', 'apps_results'),
+    ('conversations', 'audio_files'),
+    ('conversations', 'structured.title'),
+    ('conversations', 'structured.overview'),
+    ('conversations', 'structured.gist'),
+    ('conversations', 'structured.sections'),
+    ('conversations', 'structured.events'),
+    ('conversations', 'structured.participants'),
+    ('conversations', 'structured.insights'),
+    ('conversations', 'structured.note_claims'),
 )
 
 FIELD_INDEX_REQUIREMENTS: tuple[FieldIndexRequirement, ...] = MESSAGING_FIELD_REQUIREMENTS + (
+    FieldIndexRequirement(
+        'conversations_record_pushd_tokens_held_group_ascending',
+        'conversations',
+        'record_pushd_tokens_held',
+        ('ASCENDING',),
+    ),
     FieldIndexRequirement('conversations_v3_pending_sweep', 'conversations', 'v3_pending', ('ASCENDING',)),
     FieldIndexRequirement('conversations_v3_processing_sweep', 'conversations', 'v3_process_pending', ('ASCENDING',)),
     FieldIndexRequirement('conversations_v3_memory_sweep', 'conversations', 'v3_memory_pending', ('ASCENDING',)),
@@ -2156,6 +2216,10 @@ FIELD_INDEX_REQUIREMENTS: tuple[FieldIndexRequirement, ...] = MESSAGING_FIELD_RE
     FieldIndexRequirement('conversations_id_group_ascending', 'conversations', 'id', ('ASCENDING',)),
     FieldIndexRequirement('conversations_source_group_ascending', 'conversations', 'source', ('ASCENDING',)),
     FieldIndexRequirement('conversations_status_group_ascending', 'conversations', 'status', ('ASCENDING',)),
+    # Guard rollback counts every marker, including conversations with no status.
+    FieldIndexRequirement(
+        'conversations_retention_marker_group_ascending', 'conversations', RETAINED_AT, ('ASCENDING',)
+    ),
     FieldIndexRequirement(
         'fair_use_events_case_ref_group_both', 'fair_use_events', 'case_ref', ('ASCENDING', 'DESCENDING')
     ),
@@ -2206,6 +2270,7 @@ FIELD_INDEX_REQUIREMENTS: tuple[FieldIndexRequirement, ...] = MESSAGING_FIELD_RE
     FieldIndexRequirement(
         'task_recurrence_inbox_status_group_ascending', 'task_recurrence_inbox', 'status', ('ASCENDING',)
     ),
+    *BATCH_PIPELINE_JOB_FIELD_REQUIREMENTS,
 )
 
 _FIELD_MODES = {'ASCENDING', 'DESCENDING', 'CONTAINS'}
@@ -2245,7 +2310,12 @@ def firebase_index_manifest() -> dict[str, list[dict[str, Any]]]:
             {
                 'collectionGroup': collection_group,
                 'fieldPath': field_path,
-                'ttl': False,
+                # Release owns this TTL policy separately. Declare only the index change.
+                **(
+                    {}
+                    if (collection_group, field_path) == ('llm_gateway_attempts', 'ledger_expires_at')
+                    else {'ttl': False}
+                ),
                 'indexes': [],
             }
         )

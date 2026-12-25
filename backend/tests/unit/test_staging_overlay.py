@@ -66,6 +66,19 @@ def test_staging_enrichment_routes_to_its_queue_on_backend_sync(composer):
         assert env['ENRICHMENT_TASKS_OIDC_AUDIENCE']['value'] == handler
 
 
+def test_staging_import_jobs_routes_to_its_queue_on_backend_integration(composer):
+    services = composer.compose_staging(inputs=INPUTS)['cloud_run']['services']
+    for name in ('backend', 'backend-integration'):
+        env = services[name]['env']
+        assert env['IMPORT_JOBS_TASKS_QUEUE']['value'] == 'staging-import-jobs', name
+        handler = env['IMPORT_JOBS_HANDLER_URL']['value']
+        assert handler.startswith('https://backend-integration-staging-') and handler.endswith(
+            '/v2/internal/imports/limitless/run'
+        ), name
+    for name in ('backend-sync', 'backend-sync-backfill'):
+        assert 'IMPORT_JOBS_TASKS_QUEUE' not in services[name]['env'], name
+
+
 def test_staging_services_idle_at_min_zero_after_right_sizing(composer):
     # 2026-10-24 right-sizing (lead's live change, mirrored): staging idles at min 0
     # everywhere. The serving loop (reconcile, projection, recovery) still runs only

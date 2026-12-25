@@ -57,6 +57,12 @@ spec:
           env:
             {{- toYaml . | nindent 12 }}
           {{- end }}
+          # Keep serving while the Service, NEG and Gateway stop routing here;
+          # terminationGracePeriodSeconds covers this plus in-flight requests.
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", "15"]
           ports:
             - name: http
               containerPort: {{ .Values.service.port }}

@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "FC-recursive-delete-skips-missing-parent-subcollections",
+  "family": "vendor-platform-behavior",
+  "violated_contract": "Recursive Firestore collection deletion must discover and erase nested subcollections even when their intermediate parent document was previously deleted without cascading. Firestore collection queries (.stream()) omit missing parent references, so a recursive deleter built on .stream() silently leaves orphaned subcollection documents behind.",
+  "canonical_prevention": "Enumerate collection members with collection_ref.list_documents(page_size=batch_size) (Firestore showMissing=True), recurse into doc_ref.collections() for every listed reference (existing or missing), and batch-delete each reference. Cover single-level and multi-level missing parents plus multi-page deletion with unit and Firestore emulator regression tests.",
+  "canonical_prevention_artifact": [
+    "backend/tests/unit/test_delete_collection_recursive.py",
+    "backend/tests/integration/test_account_deletion_recheck_firestore.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend/database/_client.py",
+    "backend/database/user_data_deletion.py"
+  ],
+  "status": "open"
+}

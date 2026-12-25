@@ -518,10 +518,10 @@ def test_backend_can_compose_dev_gateway_with_immutable_backend_image_but_prod_s
         'IMAGE_TAG="${{ steps.image-tag.outputs.short_sha }}" "$DEPLOY_CONTROL_SCRIPTS/deploy-llm-gateway.sh"'
         in workflow
     )
-    # Both share the backend-stack lock; in prod both take the B5 prod-train lock instead.
+    # Development shares the stack lock. Production admits gateway only via the GKE workflows.
     shared_lock = "format('deploy-backend-stack-{0}', github.event.inputs.environment)"
-    assert shared_lock in workflow and "&& 'prod-train' ||" in workflow
-    assert shared_lock in standalone and "&& 'prod-train' ||" in standalone
+    assert shared_lock in workflow and "&& 'deploy-backend-cloud-run-prod' ||" in workflow
+    assert shared_lock in standalone and "&& 'deploy-gke-backend-prod' ||" in standalone
     assert 'IMAGE_TAG=$(git rev-parse --short=7 "$CHECKED_OUT_SHA")' in standalone
 
 
@@ -634,8 +634,12 @@ def test_auto_dev_revision_fence_targets_the_deployment_project_static_contract(
     promotion = _workflow_step(
         workflow, 'Shift Cloud Run traffic to validated revisions', workflow_name='gcp_backend_auto_dev.yml'
     )
-    assert str(fence['run']).count('--region=${{ inputs.region }}') == 4
-    assert str(promotion['run']).count('--project=${{ inputs.project_id }}') == 4
+    target = '--project=${{ inputs.project_id }} --region=${{ inputs.region }}'
+    for service in ('backend', 'backend-sync', 'backend-integration'):
+        assert f'gcloud run services describe {service} {target}' in fence['run']
+        assert f'gcloud run services update-traffic {service} {target}' in promotion['run']
+    assert 'backend-sync-backfill' not in fence['run']
+    assert 'backend-sync-backfill' not in promotion['run']
 
 
 def test_monitoring_scrapes_llm_gateway_with_shared_metrics_secret_contract():

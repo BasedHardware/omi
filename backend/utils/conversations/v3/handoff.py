@@ -10,12 +10,13 @@ now in the same task or is enqueued to its own queue:
     background   enqueue conversations-v3-summary     enqueue conversations-v3-memory
     user         run now, in the same task            enqueue conversations-v3-memory
 
-The ``user`` lane is a wake that carries a user's End; it travels on ``conversations-v3-user`` so it does
-not wait behind automatic work. Which queue an enqueued summary takes is ``summary_queue``: a user-ended
-conversation's goes to the user queue, the rewrite of an automatic conversation's summary (late speech
-joined a conversation that already had one) to the lowest-priority queue, ``conversations-v3-memory``,
-and a first summary to ``conversations-v3-summary``. Queue names are the builder queue's name (``CONVERSATIONS_V3_TASKS_QUEUE``)
-plus a suffix (``triggers.queue``), so no deployment needs a new setting.
+The ``user`` lane is a wake that carries a user's End; it travels on ``conversations-v3-user`` regardless of
+``stage_queues`` so it does not wait behind automatic work. Which queue an enqueued summary takes is
+``summary_queue``: a user-ended conversation's goes to the user queue, the rewrite of an automatic conversation's
+summary (late speech joined a conversation that already had one) to the lowest-priority queue,
+``conversations-v3-memory``, and a first summary to ``conversations-v3-summary``. Queue names are the builder
+queue's name (``CONVERSATIONS_V3_TASKS_QUEUE``) plus a suffix (``triggers.queue``), so no deployment needs a new
+setting.
 
 Rollout switch ``stage_queues`` (config/reliability_experiments.py), per account. It is read here and
 nowhere else. Off, every cell of the table is "run now", which is the behaviour before the split. The task
@@ -82,8 +83,9 @@ def summary_queue(*, user_ended, rewrite) -> str:
 
 
 def wake_lane(uid, *, user_end) -> str:
-    """The lane a builder wake travels on: ``USER`` for a user's End on a staged account."""
-    return USER if user_end and staged(uid) else BACKGROUND
+    """The lane a builder wake travels on: ``USER`` for a user's End, ``BACKGROUND`` otherwise."""
+    del uid
+    return USER if user_end else BACKGROUND
 
 
 def fell_back(what, error) -> None:

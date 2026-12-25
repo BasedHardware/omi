@@ -182,7 +182,7 @@ class ScriptedUploads {
 
   /// Sees each upload's files while they still exist (a completed upload may
   /// delete them), e.g. to follow audio custody into the server.
-  void Function(List<File> files)? onUploadFiles;
+  Future<void> Function(List<File> files)? onUploadFiles;
 
   /// When set, every attempt is forwarded to this uploader after it is
   /// recorded (for example the production multipart client against a loopback
@@ -214,12 +214,16 @@ class ScriptedUploads {
         claimLiveCapture = false,
         geolocation,
       }) async {
-        onUploadFiles?.call(files);
+        await onUploadFiles?.call(files);
+        var totalBytes = 0;
+        for (final file in files) {
+          totalBytes += await file.length();
+        }
         attempts.add(
           UploadAttempt(
             at: clock.now(),
             fileNames: files.map((f) => f.path.split(Platform.pathSeparator).last).toList(),
-            totalBytes: files.fold(0, (sum, f) => sum + f.lengthSync()),
+            totalBytes: totalBytes,
             conversationId: conversationId,
             claimLiveCapture: claimLiveCapture,
             captureEvidence: captureEvidence,
@@ -367,6 +371,7 @@ class CaptureReplayWorld {
   Future<void> Function(String, bool)? deviceMuteWriter;
   Future<bool?> Function(String)? deviceMuteReader;
   CaptureWedgeMonitor? captureWedgeMonitor;
+  ConversationLocationCapture? conversationLocationCapture;
 
   bool _disposed = false;
   bool _controllerDisposed = false;
@@ -383,6 +388,7 @@ class CaptureReplayWorld {
     Future<void> Function(String, bool)? deviceMuteWriter,
     Future<bool?> Function(String)? deviceMuteReader,
     CaptureWedgeMonitor? captureWedgeMonitor,
+    ConversationLocationCapture? conversationLocationCapture,
     Future<void> Function(List<Wal>)? phonePersistWals,
   }) async {
     TestWidgetsFlutterBinding.ensureInitialized();
@@ -398,6 +404,7 @@ class CaptureReplayWorld {
     world.deviceMuteWriter = deviceMuteWriter;
     world.deviceMuteReader = deviceMuteReader;
     world.captureWedgeMonitor = captureWedgeMonitor;
+    world.conversationLocationCapture = conversationLocationCapture;
     world.phonePersistWals = phonePersistWals;
     world.connected = initiallyConnected;
     await world._bootGeneration(initialPrefs: initialPrefs, firstBoot: true);
@@ -455,10 +462,10 @@ class CaptureReplayWorld {
 
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('plugins.flutter.io/path_provider'),
-      (MethodCall call) async {
-        if (call.method == 'getApplicationDocumentsDirectory') return tempDir.path;
-        return null;
-      },
+      (MethodCall call) async =>
+          const {'getApplicationDocumentsDirectory', 'getApplicationSupportDirectory'}.contains(call.method)
+              ? tempDir.path
+              : null,
     );
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('com.omi/live_wal_receipt_durability'),
@@ -476,6 +483,8 @@ class CaptureReplayWorld {
       phoneUploadGate: uploads.buildGate(),
       phoneNow: clock.now,
       phonePeriodic: scheduler.periodic,
+      // Preserve the callback Future so settle awaits the protected tail write.
+      phoneOnce: scheduler.once,
       phoneJobStatusFetcher: (jobId) async {
         jobPolls.add((jobId: jobId, at: clock.now()));
         return jobStatuses[jobId] ?? const SyncJobFetch(SyncJobFetchOutcome.notFound);
@@ -542,12 +551,13 @@ class CaptureReplayWorld {
         if (loader != null) return loader(deviceId);
         return (await audioCodecRead?.call(deviceId)) ?? pendantCodec;
       },
-      conversationLocationCapture: ConversationLocationCapture(
-        isLocationServiceEnabled: () async => false,
-        checkPermission: () async => LocationPermission.denied,
-        requestPermission: () async => LocationPermission.denied,
-        now: clock.now,
-      ),
+      conversationLocationCapture: conversationLocationCapture ??
+          ConversationLocationCapture(
+            isLocationServiceEnabled: () async => false,
+            checkPermission: () async => LocationPermission.denied,
+            requestPermission: () async => LocationPermission.denied,
+            now: clock.now,
+          ),
     );
     coordinator = RecordingTransferCoordinator(
       reconcile: () async {

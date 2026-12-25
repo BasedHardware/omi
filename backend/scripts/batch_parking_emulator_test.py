@@ -12,7 +12,6 @@ from tests.integration.test_store_conformance import admit_overflow_unit
 from tests.integration.test_store_conformance import h, vendor_overflow  # noqa: F401
 from utils.batch_pipeline import overflow_pump
 from utils.batch_pipeline.allowance_hold import (
-    GRANT_FIELD,
     SUPPORT_CREDIT_FIELD,
     AllowanceHolds,
     Entitlement,
@@ -81,7 +80,6 @@ def test_pl1023_overflow_progress_after_a_fenced_prefix_exceeds_one_pass(
         pytest.param('unlimited_v2', {}, True, False, id='matched-prior-month'),
         pytest.param('basic', {}, False, False, id='unmatched-plain-free'),
         pytest.param('unlimited_v2', {}, False, True, id='unmatched-paid'),
-        pytest.param('basic', {GRANT_FIELD: {'status': 'disabled'}}, False, True, id='unmatched-grant-on-record'),
         pytest.param(
             'basic', {SUPPORT_CREDIT_FIELD: {'status': 'expired'}}, False, True, id='unmatched-credit-on-record'
         ),

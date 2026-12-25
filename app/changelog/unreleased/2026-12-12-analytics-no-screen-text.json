@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Analytics only: rage-click context sends control roles instead of on-screen text. Nothing a person sees or does in the app changes."
+}

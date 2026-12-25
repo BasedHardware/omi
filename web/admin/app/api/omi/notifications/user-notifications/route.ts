@@ -2,83 +2,25 @@ import { NextRequest, NextResponse } from "next/server";
 import { getDb, getAdminAuth } from "@/lib/firebase/admin";
 import { requireScope } from "@/lib/auth";
 import { isSafeDocumentId } from "@/lib/firestore-doc-id.mjs";
-import crypto from "crypto";
+import { auditUserDataRead } from "@/lib/audit-user-read";
 import zlib from "zlib";
 
 export const dynamic = "force-dynamic";
 
-function deriveKey(uid: string): Buffer {
-  const secret = process.env.ENCRYPTION_SECRET;
-  if (!secret) throw new Error("ENCRYPTION_SECRET not set");
-  return Buffer.from(
-    crypto.hkdfSync(
-      "sha256",
-      Buffer.from(secret, "utf-8"),
-      Buffer.from(uid, "utf-8"),
-      Buffer.from("user-data-encryption"),
-      32
-    )
-  );
-}
-
-// Decrypt text encrypted by the backend (AES-256-GCM with HKDF-derived key)
-function decryptText(encryptedB64: string, uid: string): string {
-  const secret = process.env.ENCRYPTION_SECRET;
-  if (!secret || !encryptedB64) return encryptedB64;
-
-  try {
-    const key = deriveKey(uid);
-    const payload = Buffer.from(encryptedB64, "base64");
-    const nonce = payload.subarray(0, 12);
-    const tag = payload.subarray(payload.length - 16);
-    const ciphertext = payload.subarray(12, payload.length - 16);
-
-    const decipher = crypto.createDecipheriv("aes-256-gcm", key, nonce);
-    decipher.setAuthTag(tag);
-    const decrypted = Buffer.concat([
-      decipher.update(ciphertext),
-      decipher.final(),
-    ]);
-    return decrypted.toString("utf-8");
-  } catch {
-    return encryptedB64;
-  }
-}
-
-// Decompress/decrypt transcript_segments stored in Firestore
-// Backend stores them as: compressed bytes (standard), encrypted+compressed string (enhanced), or raw array (legacy)
-function extractTranscriptSegments(convo: any, uid: string): any[] {
+// Decompress transcript_segments stored in Firestore. The backend stores
+// them as compressed bytes (standard), a raw array (legacy) or, for
+// enhanced data protection, ciphertext this dashboard never decrypts.
+function extractTranscriptSegments(convo: any): any[] {
   const raw = convo.transcript_segments;
-  if (!raw) return [];
+  if (!raw || convo.data_protection_level === "enhanced") return [];
 
   // Legacy: already an array
   if (Array.isArray(raw)) return raw;
 
-  const isCompressed = convo.transcript_segments_compressed === true;
-  const isEncrypted = convo.data_protection_level === "enhanced";
-
+  if (convo.transcript_segments_compressed !== true) return [];
   try {
-    if (isEncrypted && typeof raw === "string") {
-      // Enhanced: base64(nonce + AES-GCM(hex(zlib(json))))
-      const decryptedHex = decryptText(raw, uid);
-      if (isCompressed) {
-        const compressedBytes = Buffer.from(decryptedHex, "hex");
-        const decompressed = zlib
-          .inflateSync(compressedBytes)
-          .toString("utf-8");
-        return JSON.parse(decompressed);
-      }
-      return JSON.parse(decryptedHex);
-    }
-
-    if (isCompressed && Buffer.isBuffer(raw)) {
-      // Standard: zlib-compressed bytes
-      const decompressed = zlib.inflateSync(raw).toString("utf-8");
-      return JSON.parse(decompressed);
-    }
-
-    // Firestore may also return Uint8Array for bytes fields
-    if (isCompressed && raw instanceof Uint8Array) {
+    // Firestore returns bytes fields as Buffer or Uint8Array
+    if (raw instanceof Uint8Array) {
       const decompressed = zlib.inflateSync(Buffer.from(raw)).toString("utf-8");
       return JSON.parse(decompressed);
     }
@@ -89,12 +31,15 @@ function extractTranscriptSegments(convo: any, uid: string): any[] {
   return [];
 }
 
-function buildConvoContext(convo: any, id: string, uid: string) {
+/** Placeholder for enhanced-protection text, which stays encrypted. */
+const ENCRYPTED_PLACEHOLDER = "[encrypted]";
+
+function buildConvoContext(convo: any, id: string) {
   const title = convo.structured?.title || convo.title || "";
   const overview = convo.structured?.overview || convo.overview || "";
 
   let transcript = "";
-  const segments = extractTranscriptSegments(convo, uid);
+  const segments = extractTranscriptSegments(convo);
   if (segments.length > 0) {
     const sampled =
       segments.length > 50
@@ -114,7 +59,7 @@ function buildConvoContext(convo: any, id: string, uid: string) {
 }
 
 export async function GET(request: NextRequest) {
-  const authResult = await requireScope(request, "users:read");
+  const authResult = await requireScope(request, "users:content:read");
   if (authResult instanceof NextResponse) return authResult;
 
   try {
@@ -130,6 +75,20 @@ export async function GET(request: NextRequest) {
     if (!isSafeDocumentId(uid)) {
       return authResult.json({ error: "Invalid uid" }, { status: 400 });
     }
+
+    const auditFailure = await auditUserDataRead(request, authResult, {
+      route: "GET /api/omi/notifications/user-notifications",
+      targetUid: uid,
+      fieldsAccessed: [
+        "messages",
+        "conversations",
+        "memories",
+        "goals",
+        "auth.displayName",
+        "mentor_notification_frequency",
+      ],
+    });
+    if (auditFailure) return auditFailure;
 
     const userRef = db.collection("users").doc(uid);
 
@@ -196,6 +155,8 @@ export async function GET(request: NextRequest) {
     for (const doc of memoriesSnap.docs) {
       const data = doc.data();
       if (data.deleted === true) continue;
+      // Enhanced-protection memories are ciphertext; never decrypted here.
+      if (data.data_protection_level === "enhanced") continue;
       const text = data.structured?.content || data.content || "";
       if (!text) continue;
       if (data.manually_added === true) {
@@ -250,21 +211,21 @@ export async function GET(request: NextRequest) {
     }
     userFacts += "\n";
 
-    // 7. Format notifications (decrypt if encrypted)
+    // 7. Format notifications (enhanced-protection text stays encrypted)
     const notifications = rawMessages.map((msg: any) => {
       const createdAt =
         msg.created_at?.toDate?.() ??
         (msg.created_at ? new Date(msg.created_at) : new Date());
 
-      let text = msg.text || "";
-      if (msg.data_protection_level === "enhanced" && text) {
-        text = decryptText(text, uid);
-      }
+      const text =
+        msg.data_protection_level === "enhanced"
+          ? ENCRYPTED_PLACEHOLDER
+          : msg.text || "";
 
       // Get linked conversation context with transcript
       let linkedConversations = (msg.memories_id || [])
         .filter((id: string) => conversations[id])
-        .map((id: string) => buildConvoContext(conversations[id], id, uid));
+        .map((id: string) => buildConvoContext(conversations[id], id));
 
       // If no linked conversations (memories_id empty), find by timestamp
       if (linkedConversations.length === 0 && allConversations.length > 0) {
@@ -287,7 +248,7 @@ export async function GET(request: NextRequest) {
         }
         if (bestMatch) {
           linkedConversations = [
-            buildConvoContext(bestMatch.data, bestMatch.id, uid),
+            buildConvoContext(bestMatch.data, bestMatch.id),
           ];
         }
       }

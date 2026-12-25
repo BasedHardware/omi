@@ -34,6 +34,10 @@ class AppLocalizationsSr extends AppLocalizations {
   String get deleteConversationTitle => 'Обрисати разговор?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'Копије у облаку бришу се са вашег налога и свих синхронизованих уређаја. Када истекне време за поништавање, брисање је трајно.';
+
+  @override
   String get deleteConversationMessage => 'Ово ће такође обрисати повезане успомене, задатке и аудио датотеке.';
 
   @override
@@ -291,7 +295,7 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Ово ће комбиновати $count разговора у један. Сав садржај ће бити спојен и регенерисан.';
+    return 'Ово ће комбиновати $count разговора у један. Оригинални разговори ће бити избрисани и не могу се вратити.';
   }
 
   @override
@@ -476,7 +480,7 @@ class AppLocalizationsSr extends AppLocalizations {
   String get integrations => 'Интеграције';
 
   @override
-  String get feedbackBug => 'Повратна информација / Грешка';
+  String get suggestFeature => 'Предложи функцију';
 
   @override
   String get helpCenter => 'Центар за помоћ';
@@ -957,16 +961,6 @@ class AppLocalizationsSr extends AppLocalizations {
   }
 
   @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used од $limit речи коришћено овог месеца';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used од $limit увида стечено овог месеца';
-  }
-
-  @override
   String get visibility => 'Видљивост';
 
   @override
@@ -979,10 +973,11 @@ class AppLocalizationsSr extends AppLocalizations {
   String get showShortConversationsDesc => 'Прикажи разговоре краће од прага';
 
   @override
-  String get showDiscardedConversations => 'Прикажи одбачене разговоре';
+  String get showDiscardedConversations => 'Прикажи филтриране разговоре';
 
   @override
-  String get showDiscardedConversationsDesc => 'Укључи разговоре означене као одбачени';
+  String get showDiscardedConversationsDesc =>
+      'Укључи филтриране разговоре и разговоре са позадинском буком на почетном екрану';
 
   @override
   String get shortConversationThreshold => 'Праг кратког разговора';
@@ -4588,9 +4583,6 @@ class AppLocalizationsSr extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Нема конфигурисаног специфичног приступа подаците.';
 
   @override
-  String get basicPlanDescription => '300 премиум минута + без ограничења на уређају';
-
-  @override
   String get minutes => 'минута';
 
   @override
@@ -5856,10 +5848,6 @@ class AppLocalizationsSr extends AppLocalizations {
   String get cloudProvider => 'Облачни провајдер';
 
   @override
-  String get premiumMinutesInfo =>
-      '300 премијум минута месечно. Изаберите „На уређају“ за неограничену бесплатну транскрипцију.';
-
-  @override
   String get viewUsage => 'Погледајте утрошак';
 
   @override
@@ -5936,10 +5924,6 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Исцрпљивање батерије ће се значајно повећати.';
-
-  @override
-  String get premiumMinutesMonth =>
-      '300 премијум минута месечно. Изаберите „На уређају“ за неограничену бесплатну транскрипцију. ';
 
   @override
   String get audioProcessedLocally =>
@@ -7664,6 +7648,9 @@ class AppLocalizationsSr extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'За ову везу потребна је нова пријава.';
+
+  @override
   String get mcpConnectionFailed => 'Неуспело повезивање на MCP сервер';
 
   @override
@@ -9087,7 +9074,7 @@ class AppLocalizationsSr extends AppLocalizations {
   String get syncStatusRetrying => 'Обрада није успела — нови покушај';
 
   @override
-  String get syncStatusFailed => 'Неуспело — додирните Покушај поново';
+  String get syncStatusFailed => 'Отпремање није успело';
 
   @override
   String get syncStatusFileUnavailable => 'Датотека није доступна';
@@ -9370,6 +9357,29 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get deviceOnboardingStatusTurningOff => 'Искључивање…';
+
+  @override
+  String get deviceRecordingAfterSetup =>
+      'Након подешавања двапут притисните дугме на уређају Omi да бисте почели снимање.';
+
+  @override
+  String get deviceRecordingAutomatic => 'Увек укључено';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi снима аутоматски.';
+
+  @override
+  String get deviceRecordingChoiceFailed => 'Није могуће потврдити стање снимања. Проверите везу и покушајте поново.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Када да Omi снима?';
+
+  @override
+  String get deviceRecordingOnDemand => 'По потреби';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Кад је телефон повезан, двапут притисните дугме на уређају Omi за почетак или паузу снимања.';
 
   @override
   String get deviceOnboardingDoubleTapTitle => 'Прилагодите двоструки додир';
@@ -10190,6 +10200,17 @@ class AppLocalizationsSr extends AppLocalizations {
       locale: localeName,
       other: 'Задатака: $count',
       one: '1 задатак',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Незавршени задаци: $count',
+      one: 'Имате 1 незавршен задатак',
     );
     return '$_temp0';
   }
@@ -12587,7 +12608,8 @@ class AppLocalizationsSr extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Још нема проласка';
 
   @override
-  String get dreamReportEmptyBody => 'Dream отприлике једном на сат прегледа шта се променило у вашем налогу.';
+  String get dreamReportEmptyBody =>
+      'Dream извршава пролаз у позадини када се накупи довољно нових активности, или кад год додирнете Покрени сада.';
 
   @override
   String get dreamReportScheduled => 'Заказано';
@@ -13103,7 +13125,7 @@ class AppLocalizationsSr extends AppLocalizations {
   String get firstCaptureDescription => 'Choose how you want to capture your first conversation.';
 
   @override
-  String get firstCaptureOmi => 'I Have an Omi';
+  String get firstCaptureOmi => 'Имам Omi';
 
   @override
   String get firstCapturePhone => 'This Phone';
@@ -13535,13 +13557,37 @@ class AppLocalizationsSr extends AppLocalizations {
   String get onboardingConnectTapToConnect => 'Додирните свој Omi да бисте се повезали.';
 
   @override
+  String get waitingRoomTitle => 'За почетак вам треба Omi';
+
+  @override
+  String get waitingRoomBody => 'То је мали привезак који носите. Ваше разговоре претвара у резимее и задатке.';
+
+  @override
+  String get waitingRoomOrderedTitle => 'Ваш Omi је на путу';
+
+  @override
+  String get waitingRoomOrderedBody => 'Када стигне, вратите се овде и повежите га. Траје око минут.';
+
+  @override
+  String get waitingRoomArrived => 'Мој Omi је стигао';
+
+  @override
+  String get waitingRoomStepOrdered => 'Наручено';
+
+  @override
+  String get waitingRoomTrackOrder => 'Прати поруџбину';
+
+  @override
+  String get waitingRoomTrackOrderDetail => 'Пријавите се е-поштом којом сте наручили';
+
+  @override
   String get onboardingNoOmiYet => 'Још немате Omi?';
 
   @override
-  String get onboardingOmiNotOrdered => 'Још нисам наручио/ла';
+  String get onboardingOmiNotOrdered => 'Још није наручен';
 
   @override
-  String get onboardingOmiOrdered => 'Наручио/ла сам га';
+  String get onboardingOmiOrdered => 'Већ је наручен';
 
   @override
   String get onboardingPermissionTapToFix => 'Додирните да поправите';
@@ -14108,16 +14154,6 @@ class AppLocalizationsSr extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Dostigli ste limit za ovaj mesec. Vaši snimci su sačuvani i biće transkribovani nakon što se limit resetuje $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Novi snimci će se transkribovati na ovom telefonu. Snimci na čekanju biće transkribovani nakon što se limit resetuje $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Snimak, $time';
   }
@@ -14139,18 +14175,8 @@ class AppLocalizationsSr extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Transkribuje se nakon što se limit resetuje $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration na čekanju';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Transkribuje se nakon što se limit resetuje $date';
   }
 
   @override
@@ -14439,7 +14465,7 @@ class AppLocalizationsSr extends AppLocalizations {
   String get syncRejectionTooLarge => 'Превелико';
 
   @override
-  String get syncCardUploadsPaused => 'Отпремање је кратко паузирано — аутоматски ће се наставити';
+  String get syncCardUploadsPaused => 'Отпремање је кратко паузирано. Аутоматски ће се наставити.';
 
   @override
   String episodeContinues(Object title) {
@@ -15243,6 +15269,19 @@ class AppLocalizationsSr extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Ваше годишње плаћање од $yearly није прошло. $date или касније пребацићемо вас на месечни план по цени од $monthly месечно. Ажурирајте картицу да останете на годишњем или откажите у $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Сада сте на месечном плану';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return '$date наплаћено је $price и план се обнавља месечно. Откажите у $settings. За повраћај новца пишите на $email.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Ваш Omi план није почео. Ажурирајте картицу да бисте га укључили.';
 
   @override
@@ -15332,12 +15371,7 @@ class AppLocalizationsSr extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Искористили сте $minutes минута за овај месец';
-  }
-
-  @override
-  String get freeCapBody => 'Omi и даље снима. Изаберите како да наставите са транскрипцијом.';
+  String get freeCapBody => 'Бесплатна транскрипција у облаку је паузирана.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15350,6 +15384,12 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Транскрибује ваше снимке на чекању';
+
+  @override
+  String get planChoiceRowTitle => 'Изаберите како да наставите са транскрипцијом';
+
+  @override
+  String get planChoiceRowSubtitle => 'Omi Pro или на овом телефону';
 
   @override
   String get freeCapPhoneSubtitle => 'Бесплатно. Остаје укључено док се не вратите.';
@@ -15428,6 +15468,9 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get deviceUploadsWaitingOnServer => 'Отпремања која чекају на серверу';
+
+  @override
+  String get syncSectionUploaded => 'Отпремљено';
 
   @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Ваш звук је безбедан на вашем уређају или телефону';
@@ -15606,6 +15649,19 @@ class AppLocalizationsSr extends AppLocalizations {
   String get playPurchasePending => 'Плаћање је на чекању. Omi Pro почиње када га Google Play потврди.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'Ваш Omi Pro је на другом налогу. Пријавите се налогом који сте користили за куповину или се обратите подршци.';
+
+  @override
+  String get playRestoreUnavailable => 'Нисмо могли да потврдимо куповину. Покушајте поново или се обратите подршци.';
+
+  @override
+  String get playRestoreSwitch => 'Промени налог';
+
+  @override
+  String get playRestoreSupport => 'Контактирај подршку';
+
+  @override
   String get playPurchaseOtherAccount => 'Ова куповина на Google Play-у припада другом Omi налогу.';
 
   @override
@@ -15705,19 +15761,6 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get batteryRestartToRefresh => 'Поново покрените Omi да освежите податке';
-
-  @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Обрадиће се $date када се обнове ваши минути';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Или их одмах обрадите уз надоградњу плана';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Обрадиће се $date';
-  }
 
   @override
   String get transcriptHoldLineHint => 'Притисните и држите ред да именујете ко говори.';
@@ -15944,7 +15987,7 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Оми тренутно снима разговор. Прво га завршите, па се вратите да научите Оми свом гласу.';
+      'Оми тренутно снима разговор. Отворите га на врху екрана Почетна и додирните „Заврши разговор“, па се вратите да научите Оми свом гласу.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16063,7 +16106,7 @@ class AppLocalizationsSr extends AppLocalizations {
   String get homeLockedSubtitle => 'Безбедно сачувано · откључајте да бисте прочитали';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Безбедно сачувани · надогради за обраду';
+  String get homeLockedSubtitleNoPlans => 'На сигурном · обрада је паузирана';
 
   @override
   String get homeTakingLonger => 'Траје дуже него обично';
@@ -16410,6 +16453,12 @@ class AppLocalizationsSr extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'Завршите разговор и научите Omi';
 
   @override
+  String get voiceProfileOmiPaused => 'Ваш Omi је паузиран. Наставите снимање да бисте научили Omi свом гласу.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Није могуће наставити снимање. Покушајте поново.';
+
+  @override
   String get voiceProfileCouldNotEnd => 'Није могуће завршити разговор. Покушајте поново.';
 
   @override
@@ -16439,7 +16488,7 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'Прекорачен је месечни лимит минута у облаку. Телефон бесплатно транскрибује снимке док се пуни.';
+      'Omi је ово задржао на вашем телефону. Ваш телефон га бесплатно преписује током пуњења.';
 
   @override
   String get phoneKeptAudioTranscribing => 'Транскрипција на овом телефону…';
@@ -16452,10 +16501,10 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get phoneKeptAudioUnsupported =>
-      'Овај телефон не може да транскрибује снимак. Искористите минуте за овај месец или надоградите план.';
+      'Овај телефон не може да преписује на уређају. Надоградите на Omi Pro за препис у облаку.';
 
   @override
-  String get processOnPhoneNow => 'Обради сада на телефону';
+  String get processOnPhoneNow => 'Препиши на овом телефону';
 
   @override
   String get useThisMonthsMinutes => 'Искористи минуте за овај месец';
@@ -16501,21 +16550,6 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'Ништа не чека на обраду';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Бесплатна обрада након обнове минута $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Бесплатна обрада након обнове минута $date. Обрадите снимак сада користећи минуте за овај месец или надоградите план.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'Бесплатна обрада после $date или надоградите план да бисте га обрадили сада';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Преузимај само док се телефон пуни';
@@ -17189,6 +17223,58 @@ class AppLocalizationsSr extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Може. Петак у 10 је слободан. Позовите до среде и задржаћемо га.';
 
   @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return 'Припрема $doneString од $totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return 'Сачувано: $savedString од $totalString датотека. Није могуће прочитати: $failedString.';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return 'Нема довољно слободног простора. За чување овог звука потребно је око $gigabytesString GB.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Снимци које није могуће повезати са вашим налогом: $count',
+      one: '1 снимак није могуће повезати са вашим налогом',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Можда потичу са другог налога који је коришћен на овом телефону.',
+      one: 'Можда потиче са другог налога који је коришћен на овом телефону.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'Преузми све';
 
   @override
@@ -17291,4 +17377,830 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get paywallPlanHeadline => 'Ево шта добијате уз Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Твој звук је сачуван на овом телефону. Omi ће и даље покушавати да га аутоматски отпреми.';
+
+  @override
+  String get syncBackupChecking => 'Omi проверава да ли је сервер примио сав звук снимљен уживо.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Ово ће обрисати све аудио датотеке у овом снимку ($count).';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration на овом телефону без потврђене транскрипције';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Прегледајте снимке';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Послати $duration снимака са овог телефона у Omi ради транскрипције? Ово користи минуте у облаку.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Пошаљите у облак';
+
+  @override
+  String get syncKeepOnPhone => 'Задржите на телефону';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Ови снимци тренутно нису доступни за транскрипцију у облаку. Молим вас, покушајте касније.';
+
+  @override
+  String get checkingRecording => 'Провера снимања…';
+
+  @override
+  String get noFailedRecordings => 'Нема неуспешних снимака';
+
+  @override
+  String get reprocessShort => 'Поново обради';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count извора',
+      one: '1 извор',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Пројекти';
+
+  @override
+  String get taskProjectUnknown => 'Пројекат није доступан';
+
+  @override
+  String get taskProjectNew => 'Нови пројекат';
+
+  @override
+  String get taskProjectRename => 'Преименуј пројекат';
+
+  @override
+  String get taskProjectArchive => 'Архивирај пројекат';
+
+  @override
+  String get taskProjectRestore => 'Обнови пројекат';
+
+  @override
+  String get taskProjectAnchor => 'Изаберите нераспоређен задатак да започнете овај пројекат.';
+
+  @override
+  String get taskProjectName => 'Назив пројекта';
+
+  @override
+  String get taskProjectMove => 'Премести у пројекат';
+
+  @override
+  String get taskProjectError => 'Ажурирање пројекта није успело. Покушајте поново.';
+
+  @override
+  String get taskProjectLoadError => 'Учитавање пројеката није успело.';
+
+  @override
+  String get taskProjectPartial =>
+      'Неки задаци нису могли бити премештени. Проверите да ли пројекат и задаци имају исти циљ.';
+
+  @override
+  String get taskProjectArchived => 'Архивиран';
+
+  @override
+  String get taskProjectMismatch => 'Изаберите отворени пројекат са истим циљем.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Додат у $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'Прављење новог пројекта није успело. Овај задатак можда већ има пројекат.';
+
+  @override
+  String get projectCreateAction => 'Направи пројекат';
+
+  @override
+  String get projectFirstTask => 'Први задатак';
+
+  @override
+  String get projectChooseTask => 'Изабери постојећи задатак';
+
+  @override
+  String get projectNoProjects => 'Још нема пројеката';
+
+  @override
+  String get projectEmptyHint => 'Групишите повезане задатке у пројекат да буду заједно.';
+
+  @override
+  String get projectAlreadyExists => 'Пројекат са овим називом већ постоји.';
+
+  @override
+  String get projectArchivedHint => 'Вратите овај пројекат пре додавања задатака.';
+
+  @override
+  String get projectSavedTaskRetry => 'Задатак је сачуван. Покушајте поново да бисте завршили прављење пројекта.';
+
+  @override
+  String get projectUseTask => 'Користи овај задатак';
+
+  @override
+  String get projectChooseTitle => 'Изабери задатак';
+
+  @override
+  String get projectCreatedFeedback => 'Пројекат је направљен';
+
+  @override
+  String get taskProjectPickerTitle => 'Пројекат';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Чека на отпремање';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Само на уређају';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream уређује ваш налог у позадини. Поправља куцачке грешке и погрешно чујена имена у вашим разговорима, спаја дупликате и оно о чему разговарате претвара у успомене и предложене задатке.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Свако покретање је један пролаз: једна провера шта се променило у вашем налогу од прошлог пута. Сваку измену коју Dream направи можете опозвати у Недавним изменама.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Ваши задаци се синхронизују са вашим Google Tasks налогом. Google Tasks задржава датум доспећа, али не и време, тако да сопствени подсетници Omi и даље обавештавају у време које сте задали.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Снимци на уређају';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'Изаберите снимке за преписивање у облаку. Док не потврдите, ништа се не шаље.';
+
+  @override
+  String get phoneRecordingsSearch => 'Претрага по дану или времену';
+
+  @override
+  String get phoneRecordingFromOmi => 'Са Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Изабраних снимака: $count',
+      one: 'Изабран 1 снимак',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Пошаљи $duration у облак';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Пошаљи снимке ($count) у облак?',
+      one: 'Пошаљи 1 снимак у облак?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Сачуване резервне копије разговора';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Ваши разговори су већ сачувани. Брисање ових копија на телефону ослобађа простор, али кратке празнине које препис на уређају није обухватио неће моћи да се врате.';
+
+  @override
+  String get storageDeleteBackups => 'Обриши резервне копије са овог телефона';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'Обрисати резервне копије разговора ($duration)?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Сачувани разговори остају. Кратке празнине које препис на уређају није обухватио касније неће моћи да се врате из ових копија. Синхронизација се привремено зауставља док се копије бришу.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Овиме се бришу и сачуване резервне копије разговора ($duration). Кратке празнине које препис на уређају није обухватио касније неће моћи да се врате.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Историја повезивања није доступна';
+
+  @override
+  String get beeAudioKeyTitle => 'Аудио кључ за Bee';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Bee фирмвер 0.6.1 и новији шифрује звук. Omi га дешифрује на овом телефону помоћу кључа ваше наруквице. Наруквица која већ има кључ неће прихватити нови, па је Omi потребан кључ који она већ користи. Преузмите га помоћу Bee пријаве или га налепите ако га имате. Кључ је потребно преузети само једном, а затим се поново користи.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'Нема сачуваног кључа за ову наруквицу';
+
+  @override
+  String get beeAudioKeyStoredToken => 'Сачувано: цео Bee токен кључа';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'Сачувано: аудио кључ од 16 бајтова';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'Последња веза: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'Преузмите кључ помоћу Bee пријаве';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi шаље исте захтеве као апликација Bee. Налепите токен сесије (заглавље x-bee-token из захтева апликације Bee) и фразу за опоравак, или вредности x-bee-proof и x-bee-secret из истог захтева. Шаљу се само на Bee сервере и не чувају се. Чува се само преузети кључ, у безбедном складишту овог телефона.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Прво повежите наруквицу како би Omi могао да прочита њен ID уређаја.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'Токен сесије (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'Фраза за опоравак';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'Или, уместо фразе за опоравак:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'Доказ (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'Тајна (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'Преузми кључ';
+
+  @override
+  String get beeAudioKeyFetching => 'Преузимање...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'Налепите кључ који већ имате';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      'Налепите аудио кључ од 16 бајтова или цео Bee токен кључа од 108 бајтова, као hex или base64. Може и цео оквир за инсталацију кључа, почетни 18 C0 се уклања аутоматски.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'Кључ или токен кључа';
+
+  @override
+  String get beeAudioKeyInvalid =>
+      'Очекује се кључ од 16 бајтова или Bee токен кључа од 108 бајтова, као hex или base64.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'Овај токен кључа је издат за другу наруквицу.';
+
+  @override
+  String get beeAudioKeySave => 'Сачувај кључ';
+
+  @override
+  String get beeAudioKeyReplace => 'Замени кључ';
+
+  @override
+  String get beeAudioKeyCopy => 'Копирај кључ';
+
+  @override
+  String get beeAudioKeyRemove => 'Уклони кључ';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Уклонити аудио кључ за Bee?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'Omi неће моћи да дешифрује звук са ове наруквице док поново не додате кључ. Кључ на наруквици се не мења. Прво копирајте кључ ако желите да га задржите.';
+
+  @override
+  String get beeAudioKeySaved =>
+      'Кључ је сачуван. Прекините везу са наруквицом и поново је повежите да бисте га користили.';
+
+  @override
+  String get beeAudioKeyCopied => 'Кључ је копиран. Чувајте га на приватном месту.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'Није могуће сачувати кључ.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'Није могуће преузети кључ. Покушајте поново.';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee није прихватио токен сесије. Копирајте нови и покушајте поново.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee није вратио кључ за опоравак за овај налог.';
+
+  @override
+  String get beeFetchWrongPassphrase => 'Фраза за опоравак се не поклапа. Проверите речи и покушајте поново.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee није прихватио доказ и тајну.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'Одговор од Bee није садржао токен кључа за ову наруквицу.';
+
+  @override
+  String get beeFetchNetwork => 'Није могуће повезати се са Bee серверима. Проверите везу и покушајте поново.';
+
+  @override
+  String get beeFetchServerError => 'Bee сервер је вратио грешку. Покушајте поново касније.';
+
+  @override
+  String get beeEncryptionReady => 'Шифровани звук ради.';
+
+  @override
+  String get beeEncryptionAwaitingAudio => 'Кључ је постављен. Чека се звук са наруквице да га потврди.';
+
+  @override
+  String get beeEncryptionOpus => 'Наруквица шаље Opus звук, који Omi још не декодира са Bee уређаја.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'Наруквица није одговорила на захтев за безбедни ID.';
+
+  @override
+  String get beeEncryptionSealedNoKey =>
+      'Наруквица већ има кључ. Преузмите га или налепите овде, а затим се поново повежите.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'Наруквица још нема кључ и потребан јој је цео Bee токен кључа од 108 бајтова. Преузмите га помоћу Bee пријаве.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'Наруквица није одговорила на инсталацију кључа.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'Наруквица је одбила токен кључа.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'Наруквица није послала nonce сесије.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'Звук стиже, али се не дешифрује. Сачувани кључ вероватно није од ове наруквице.';
+
+  @override
+  String get beeEncryptionSetupFailed =>
+      'Подешавање шифрованог звука није успело. Поново се повежите да бисте покушали опет.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return 'Ваш $name користи фирмвер v$version, који шифрује звук.\n\nOmi може да га декодира када добије аудио кључ наруквице: отворите Подешавања уређаја, додирните Аудио кључ за Bee, преузмите кључ помоћу Bee пријаве или налепите кључ који већ имате, а затим се поново повежите.\n\nДок се не дода кључ, снимање звука неће радити са овим фирмвером.';
+  }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Копирати кључ?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Свако ко има овај кључ може да дешифрује звук са ваше наруквице, а друге апликације могу да читају привремену меморију. Одмах га налепите на место које је доступно само вама. Omi брише привремену меморију након 1 минута.';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Није пронађен активан план. Да ли ваша куповина укључује Pro? Проверите линк или код у имејлу са поруџбином.';
+
+  @override
+  String get restoreEnterCode => 'Унесите код';
+
+  @override
+  String get shopifyClaimUsed => 'Ова понуда је већ искоришћена.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Већ имате активан план.';
+
+  @override
+  String get shopifyClaimRevoked => 'Ова понуда више није доступна.';
+
+  @override
+  String get shopifyClaimInvalid => 'Овај линк није важећи. Оригинални линк потражите у имејлу са поруџбином.';
+
+  @override
+  String get shopifyClaimFailed => 'Није успело активирање понуде Omi Pro. Молим вас, покушајте поново.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro је активан до $date.';
+  }
+
+  @override
+  String get playRestoreOtherSignInTitle => 'Пронашли смо ваш Omi Pro';
+
+  @override
+  String get playRestoreUnavailableTitle => 'Обнављање није завршено';
+
+  @override
+  String get freePlanPhoneOnlyDesc => 'Ваш бесплатни план преписује на телефону. Надоградите да преписујете у облаку.';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'Сваки притисак претвара један снимак у препис — без сажетка — користећи минуте за овај месец.';
+
+  @override
+  String get phoneKeptAudioLinkedSubtitle =>
+      'Овај звук припада сачуваним разговорима, тако да га ваш телефон не може преписати. Надоградите на Omi Pro за препис у облаку.';
+
+  @override
+  String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount) {
+    return 'Ваш телефон бесплатно преписује $freeAmount током пуњења. Остали $linkedAmount припадају сачуваним разговорима и захтевају Omi Pro.';
+  }
+
+  @override
+  String get continueOnThisPhone => 'Настави на овом телефону';
+
+  @override
+  String cloudTranscriptionEndsOn(String date) {
+    return 'Препис у облаку се завршава $date';
+  }
+
+  @override
+  String cloudTranscriptionThrough(String date) {
+    return 'Препис у облаку до $date';
+  }
+
+  @override
+  String get cloudWindowPaywallBody =>
+      'Задржите тренутне преписе у облаку са Omi Pro. У супротном, Omi прелази на неограничени бесплатни препис на уређају — аутоматски преко ноћи док се телефон пуни, или на захтев у било које доба (троши батерију).';
+
+  @override
+  String cloudWindowPaywallUnsupportedBody(String date) {
+    return 'Овај телефон не може да преписује на уређају. Надоградите на Omi Pro да бисте наставили са преписом после $date.';
+  }
+
+  @override
+  String get phoneHelpUnsupportedTitle => 'Зашто овај телефон не може да преписује';
+
+  @override
+  String get phoneHelpAndroid17Body =>
+      'Препис без интернета је привремено паузиран на Android 17 да би се спречили падови. Ваши снимци остају безбедно на телефону — или надоградите на Omi Pro за тренутни препис у облаку.';
+
+  @override
+  String get phoneHelpProcessorBody =>
+      'Препис на уређају захтева подржан 64-битни процесор телефона. Ваши снимци остају безбедно на телефону — или надоградите на Omi Pro за тренутни препис у облаку.';
+
+  @override
+  String get phoneHelpUnavailableBody =>
+      'Препис на уређају још није доступан за овај телефон или језик. Ваши снимци остају безбедно на телефону — или надоградите на Omi Pro за тренутни препис у облаку.';
+
+  @override
+  String get phoneHelpLinkedTitle => 'Зашто ваш телефон не може да препише ово';
+
+  @override
+  String get phoneHelpLinkedBody =>
+      'Овај звук је додатни говор разговора већ сачуваних у облаку. Његово преписивање на телефону би направило дуплиране разговоре. Надоградите на Omi Pro да би се аутоматски спојио са сачуваним разговорима.';
+
+  @override
+  String get phoneHelpHowTitle => 'Како функционише препис на телефону';
+
+  @override
+  String get phoneHelpChargingTitle => 'Бесплатно преко ноћи током пуњења';
+
+  @override
+  String get phoneHelpChargingBody =>
+      'Omi аутоматски преписује задржане снимке док је телефон прикључен на пуњач (једном потребан Wi-Fi за преузимање модела говора).';
+
+  @override
+  String get phoneHelpOnDemandTitle => 'На захтев, у свако доба';
+
+  @override
+  String phoneHelpOnDemandBody(String button) {
+    return 'Додирните $button за тренутну обраду (троши батерију).';
+  }
+
+  @override
+  String get phoneHelpProTitle => 'Тренутно са Omi Pro';
+
+  @override
+  String get phoneHelpProBody =>
+      'Надоградите за преписе у облаку у реалном времену и ознаке говорника без чекања на пуњач.';
+
+  @override
+  String get leadAgentTitle => 'Главни агент';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Додирните привесак и говорите. $name добија оно што кажете и одговара у свом разговору.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return 'Глас за $name још није подешен. Копирајте ово упутство и налепите га у разговор са $name. Све што кажете до тада сачекаће.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Копирај упутство за подешавање гласа';
+
+  @override
+  String get leadAgentStatusListening => 'Главни агент · Слуша';
+
+  @override
+  String get leadAgentStatusWebhook => 'Главни агент · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Главни агент · У реду ван мреже';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Спреман за пријем гласа';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Послато агенту $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Послато агенту $name · Достављено';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Послато агенту $name · У реду';
+  }
+
+  @override
+  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+
+  @override
+  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+
+  @override
+  String personaSourcesPublicBody(String name) {
+    return '“$name” is public. People who chat with it can learn from anything it uses.';
+  }
+
+  @override
+  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+
+  @override
+  String personaSourcesPublishBody(String name) {
+    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+  }
+
+  @override
+  String get personaSourcesPublicOnly => 'Use Public Data Only';
+
+  @override
+  String get personaSourcesPublicOnlyDetail =>
+      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+
+  @override
+  String get personaSourcesAllow => 'Allow Private Data';
+
+  @override
+  String get personaSourcesAllowDetail =>
+      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+
+  @override
+  String get personaSourcesLater =>
+      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+
+  @override
+  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+
+  @override
+  String get personaSourcesSetting => 'Public Persona';
+
+  @override
+  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+
+  @override
+  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+
+  @override
+  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+
+  @override
+  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+
+  @override
+  String get freshNoOmiGetOne => 'Немате Omi? Набавите га';
+
+  @override
+  String get freshKickerPrivacy => 'Приватност';
+
+  @override
+  String get freshDataEncrypted => 'Шифровано';
+
+  @override
+  String get freshDataEncryptedDetail => 'Током преноса и у складишту';
+
+  @override
+  String get freshDataOpenSource => 'Отворени код';
+
+  @override
+  String get freshDataOpenSourceDetail => 'Свако може да провери шта ради';
+
+  @override
+  String get freshDataDelete => 'Брисање у сваком тренутку';
+
+  @override
+  String get freshDataDeleteDetail => 'Било који разговор или сви подаци';
+
+  @override
+  String get freshKickerImportant => 'Важно';
+
+  @override
+  String get freshPermissionsTitle => 'Укључите обавештења и локацију';
+
+  @override
+  String get freshPermissionsNoteIphone => 'iPhone ће вас питати за свако посебно.';
+
+  @override
+  String get freshPermissionsNotePhone => 'Телефон ће вас питати за свако посебно.';
+
+  @override
+  String get freshSampleNotification => 'Разговор са Sam: 3 задатка';
+
+  @override
+  String get freshSamplePlace => 'Кафа са Sam';
+
+  @override
+  String get freshSamplePlaceDetail => 'Центар · 10:30';
+
+  @override
+  String get freshNotificationsOffTitle => 'Обавештења су искључена';
+
+  @override
+  String get freshNotificationsOffBody => 'Нећете знати када је резиме или задатак спреман.';
+
+  @override
+  String get freshLocationOffTitle => 'Локација је искључена';
+
+  @override
+  String get freshLocationOffBody => 'Уз разговоре се неће видети где су вођени.';
+
+  @override
+  String get freshTurnOnInSettings => 'Укључите у подешавањима';
+
+  @override
+  String get freshContinueWithout => 'Наставите без тога';
+
+  @override
+  String get freshMoreLanguages => 'Још језика';
+
+  @override
+  String get freshRedLightReady => 'Црвено светло значи да је спреман за повезивање.';
+
+  @override
+  String get freshKickerTour => 'Обилазак';
+
+  @override
+  String get freshTourBody => 'Кратак практичан обилазак. Око 2 минута.';
+
+  @override
+  String get freshKickerAsk => 'Питајте';
+
+  @override
+  String get freshAskTitle => 'Omi може да одговара на ваша питања';
+
+  @override
+  String get freshOneShortPress => 'Један кратак притисак';
+
+  @override
+  String get freshAskOutLoud => 'Питајте било шта наглас';
+
+  @override
+  String get freshPressAgain => 'Поново притисните дугме када завршите';
+
+  @override
+  String get freshVoiceOffDetail => 'Одговори остају на екрану';
+
+  @override
+  String get freshVoiceHeadphonesDetail => 'Приватно, само у вашим ушима';
+
+  @override
+  String get freshVoiceAlwaysDetail => 'Звучник телефона када нема слушалица';
+
+  @override
+  String get freshKickerPower => 'Укључивање и искључивање';
+
+  @override
+  String get freshTurnOffTitle => 'Показаћемо вам како да искључите Omi';
+
+  @override
+  String get freshTurnOffDetail => 'Светло се гаси и Omi се искључује';
+
+  @override
+  String get freshTurnOnTitle => 'Показаћемо вам како да укључите Omi';
+
+  @override
+  String get freshTurnOnPress => 'Притисните дугме једном';
+
+  @override
+  String get freshTurnOnDetail => 'Omi завибрира и поново почиње да снима';
+
+  @override
+  String get freshLightBlue => 'Плаво';
+
+  @override
+  String get freshLightRed => 'Црвено';
+
+  @override
+  String get freshLightNone => 'Без светла';
+
+  @override
+  String get freshLightReady => 'Спреман за повезивање';
+
+  @override
+  String get freshDoubleTapTitle => 'Изаберите шта ради дупли додир';
+
+  @override
+  String get freshMuteDetail => 'Паузирајте снимање када желите приватност';
+
+  @override
+  String get freshEndDetail => 'Сачувајте га и започните нови';
+
+  @override
+  String get freshStarDetail => 'Означите га као важан';
+
+  @override
+  String get freshAskSummary => 'Притисните, говорите, поново притисните';
+
+  @override
+  String get freshVoiceAnswers => 'Гласовни одговори';
+
+  @override
+  String get freshHoldButton => 'Држите дугме';
+
+  @override
+  String get freshReplay => 'Обилазак можете поновити било када у подешавањима.';
+
+  @override
+  String get freshKickerFirstRecording => 'Први снимак';
+
+  @override
+  String get freshWorkTitle => 'Чиме се бавите?';
+
+  @override
+  String get freshWorkFounder => 'Оснивач';
+
+  @override
+  String get freshWorkManager => 'Менаџер';
+
+  @override
+  String get freshWorkEngineer => 'Инжењер';
+
+  @override
+  String get freshWhyTitle => 'Зашто Omi?';
+
+  @override
+  String get freshChooseAny => 'Изаберите једно или више';
+
+  @override
+  String get freshWhyMeetings => 'Састанци';
+
+  @override
+  String get freshWhyStudying => 'Учење';
+
+  @override
+  String get freshKickerOneQuestion => 'Једно питање';
+
+  @override
+  String get freshKickerAiTools => 'AI алати';
+
+  @override
+  String get freshAiToolsTitle => 'Нека ваш AI и чује';
+
+  @override
+  String freshAiToolsConnect(String app) {
+    return 'Повежите $app';
+  }
+
+  @override
+  String get freshKickerAlmostThere => 'Још мало';
+
+  @override
+  String get freshUseOnMac => 'Користите Omi на Mac рачунару';
+
+  @override
+  String get freshWhileYouWait => 'Док чекате';
+
+  @override
+  String get freshTrialReminder => 'Подсетићемо вас пре него што пробни период истекне.';
 }

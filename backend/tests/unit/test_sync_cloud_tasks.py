@@ -380,7 +380,7 @@ class TestFencedJobMutations:
             {'job_id': job_id, 'status': 'queued', 'lane': 'fresh', 'result': None},
             owner='2:recovery-owner',
         )
-        result = {'total_segments': 1, 'failed_segments': 0, 'provider': 'deepgram', 'model': 'nova-3'}
+        result = {'total_segments': 1, 'failed_segments': 0, 'speech_detected_no_text': True}
 
         ordinary = sync_jobs.fenced_finalize_sync_job(job_id, '2:recovery-owner', result, now=101.0)
         assert ordinary.outcome is sync_jobs.FencedSyncJobMutationOutcome.INVALID_STATE
@@ -393,6 +393,7 @@ class TestFencedJobMutations:
         )
         assert converged.applied is True
         assert converged.job['status'] == 'completed'
+        assert converged.job['result']['speech_detected_no_text'] is True
 
     def test_fenced_update_reports_missing_owner_and_missing_job_without_writing(self):
         redis_client = fakeredis.FakeRedis()
@@ -984,13 +985,50 @@ class TestSyncRouterStructure:
         source = self._read('main.py')
         assert 'validate_account_deletion_dispatch_configuration()' in source
 
-    def test_timeout_override_wired(self):
-        main_src = self._read('main.py')
-        assert 'paths_timeout' in main_src
-        assert 'HTTP_SYNC_JOBS_RUN_TIMEOUT' in main_src
-        assert 'HTTP_ACCOUNT_DELETION_WIPE_RUN_TIMEOUT' in main_src
-        timeout_src = self._read(os.path.join('utils', 'other', 'timeout.py'))
-        assert 'paths_timeout' in timeout_src
+    async def test_timeout_override_wired(self, monkeypatch):
+        from starlette.applications import Starlette
+        from starlette.requests import Request
+        from starlette.responses import PlainTextResponse
+        from config.request_timeouts import sync_jobs_path_timeouts
+        from utils.other.timeout import TimeoutMiddleware
+
+        paths = ('/v2/sync-jobs/run', '/v2/batch-census/run')
+
+        async def route_statuses(path_timeouts, *, blocked):
+            statuses = []
+
+            async def handler(_request):
+                if blocked:
+                    await asyncio.Event().wait()
+                return PlainTextResponse('ok')
+
+            for path in paths:
+                middleware = TimeoutMiddleware(Starlette(), paths_timeout=path_timeouts)
+                request = Request(
+                    {
+                        'type': 'http',
+                        'method': 'POST',
+                        'path': path,
+                        'headers': [],
+                        'scheme': 'http',
+                        'server': ('testserver', 80),
+                        'client': ('testclient', 50000),
+                        'query_string': b'',
+                    }
+                )
+                response = await middleware.dispatch(request, handler)
+                statuses.append(response.status_code)
+            return statuses
+
+        monkeypatch.delenv('HTTP_SYNC_JOBS_RUN_TIMEOUT', raising=False)
+        default_timeouts = sync_jobs_path_timeouts()
+        assert default_timeouts == {path: 1_500 for path in paths}
+        assert await route_statuses(default_timeouts, blocked=False) == [200, 200]
+
+        monkeypatch.setenv('HTTP_SYNC_JOBS_RUN_TIMEOUT', '0.5')
+        configured_timeouts = sync_jobs_path_timeouts()
+        assert configured_timeouts == {path: '0.5' for path in paths}
+        assert await route_statuses(configured_timeouts, blocked=True) == [504, 504]
 
     def test_account_deletion_handler_exists_with_oidc(self):
         source = self._read(os.path.join('routers', 'users.py'))
@@ -1013,8 +1051,8 @@ class TestSyncRouterStructure:
 
 def _load_sync_router_for_fast_path():
     """Load routers/sync.py with heavy deps stubbed for fast-path behavioral tests."""
-    from services import summary_debt_repair  # noqa: F401 - load before flat database stubs
-
+    from database import conversation_disclosure, listen_audio_writers  # noqa: F401 - load before flat database stubs
+    from services import summary_debt_repair  # noqa: F401
     import contextvars
     import importlib.util
     from io import BytesIO
@@ -1116,6 +1154,7 @@ def _load_sync_router_for_fast_path():
         sys.modules[mod_name] = MagicMock()
 
     sys.modules['database.legal_holds'].DestructiveOperationInProgress = actual_destructive_operation_in_progress
+    sys.modules['utils.sync.capture_manifest'].RECOVERY_HEADER = 'X-Omi-Wal-Coverage-Recovery'
 
     # utils.conversations is a namespace package on disk (no __init__.py), so the
     # sync pipeline's submodule imports resolve only through a real __path__.

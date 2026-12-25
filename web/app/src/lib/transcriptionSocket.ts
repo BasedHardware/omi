@@ -14,6 +14,16 @@ export interface TranscriptSegment {
   timestamp: number;
 }
 
+/** What happened to the audio captured while the connection was down. */
+export interface OutageReport {
+  outcome: 'recovered' | 'expired' | 'refused' | 'stopped';
+  outageSeconds: number;
+  /** Held in memory and sent once the server was ready again. */
+  deliveredSeconds: number;
+  /** Never sent: past the memory limit, or still held when the recording ended. */
+  unsavedSeconds: number;
+}
+
 export interface TranscriptionSocketOptions {
   language?: string;
   sampleRate?: number;
@@ -27,9 +37,30 @@ export interface TranscriptionSocketOptions {
   onConversationSession?: (conversationId: string) => void;
   /** Explicit ready-event mode; absent on older servers means live. */
   onServerBatch?: (isBatch: boolean) => void;
+  /** Hold audio and keep retrying through a dropped connection. Off: three quick retries. */
+  surviveOutages?: boolean;
+  /** An established connection dropped; audio is being held. */
+  onReconnecting?: () => void;
+  /** Called once per outage, before onError when the outage ended the recording. */
+  onOutageEnd?: (report: OutageReport) => void;
 }
 
 type ConnectionState = 'disconnected' | 'connecting' | 'connected';
+
+/** Plain words for lost audio, or '' when nothing was lost. */
+export function unsavedAudioNotice(seconds: number): string {
+  const total = Math.round(seconds);
+  if (total < 1) return '';
+  const minutes = Math.floor(total / 60);
+  const parts = [minutes ? `${minutes} min` : '', total % 60 ? `${total % 60} sec` : ''];
+  return `About ${parts.filter(Boolean).join(' ')} of audio was not saved.`;
+}
+
+/** Closes that repeat on every attempt: sign-in, quota, policy, unsupported audio. */
+function isRefusal(event: CloseEvent): boolean {
+  if (event.code === 1008) return event.reason !== 'Auth timeout';
+  return event.code === 1003 || event.code >= 4000;
+}
 
 const WS_BASE_URL = process.env.NEXT_PUBLIC_WS_BASE_URL || 'wss://api.omi.me';
 
@@ -46,6 +77,27 @@ export class TranscriptionSocket {
   private isRefreshing = false; // Flag to indicate token refresh in progress
   private isAuthenticated = false; // Flag to indicate WebSocket auth completed
   private pendingToken: string | null = null; // Token for first-message auth
+  // connect() settles on auth_response, so capture never starts into an unauthenticated ring.
+  private pendingConnect: {
+    resolve: () => void;
+    reject: (error: Error) => void;
+  } | null = null;
+  // Set once audio was lost or the session failed for good; this instance never sends again.
+  private sendBlocked = false;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  // Outage handling (surviveOutages). `outage` is set from the drop until audio flows again.
+  private wasLive = false;
+  private ownerUid: string | null = null; // Audio only ever goes to the account that recorded it
+  private refused = false; // The server said the next attempt would fail too
+  private outage: { startedAt: number; deadline: ReturnType<typeof setTimeout> } | null =
+    null;
+  private refreshNotice: ReturnType<typeof setTimeout> | null = null;
+  private droppedSamples = 0;
+  // Chunks handed to the browser that may still be in its send buffer.
+  private inFlight: Int16Array[] = [];
+  private inFlightBytes = 0;
+  private static readonly MAX_HELD_SECONDS = 120;
+  private static readonly MAX_OUTAGE_MS = 5 * 60 * 1000;
   private static readonly CONNECTION_TIMEOUT_MS = 15000; // 15 seconds
   private static readonly TOKEN_REFRESH_INTERVAL_MS = 50 * 60 * 1000; // 50 minutes (tokens expire at 60 min)
 
@@ -55,6 +107,166 @@ export class TranscriptionSocket {
       sampleRate: 16000,
       ...options,
     };
+  }
+
+  private settleConnect(error?: Error): void {
+    const pending = this.pendingConnect;
+    this.pendingConnect = null;
+    if (!pending) return;
+    if (error) pending.reject(error);
+    else pending.resolve();
+  }
+
+  private fail(message: string): void {
+    this.isBuffering = false;
+    this.audioBuffer = [];
+    if (this.sendBlocked) return;
+    this.sendBlocked = true;
+    this.settleConnect(new Error(message));
+    this.options.onError(message);
+  }
+
+  /** True once an established recording must outlive a dropped connection. */
+  private get holdsAudio(): boolean {
+    return this.options.surviveOutages === true && this.wasLive;
+  }
+
+  private seconds(samples: number): number {
+    return samples / (this.options.sampleRate || 16000);
+  }
+
+  private heldSamples(): number {
+    return this.audioBuffer.reduce((total, chunk) => total + chunk.length, 0);
+  }
+
+  /** Keep the newest audio up to the limit and count what falls out. */
+  private trimHeldAudio(): void {
+    let held = this.heldSamples();
+    while (this.seconds(held) > TranscriptionSocket.MAX_HELD_SECONDS) {
+      const dropped = this.audioBuffer.shift()!;
+      held -= dropped.length;
+      this.droppedSamples += dropped.length;
+    }
+  }
+
+  /** Forget chunks the browser has already put on the network. */
+  private trimInFlight(socket: WebSocket): void {
+    while (
+      this.inFlight.length > 0 &&
+      this.inFlightBytes - this.inFlight[0].byteLength >= (socket.bufferedAmount || 0)
+    ) {
+      this.inFlightBytes -= this.inFlight.shift()!.byteLength;
+    }
+  }
+
+  private beginOutage(): void {
+    this.outage = {
+      startedAt: Date.now(),
+      deadline: setTimeout(() => {
+        // Already back and only waiting for `ready`: send rather than give up.
+        if (this.isAuthenticated) this.goLive();
+        else
+          this.giveUp('expired', 'Recording stopped. The connection did not come back.');
+      }, TranscriptionSocket.MAX_OUTAGE_MS),
+    };
+  }
+
+  private announceRefreshDelay(): void {
+    this.clearRefreshNotice();
+    this.options.onReconnecting?.();
+  }
+
+  private clearRefreshNotice(): void {
+    if (this.refreshNotice !== null) clearTimeout(this.refreshNotice);
+    this.refreshNotice = null;
+  }
+
+  /** The connection failed: hold audio and try again unless the server refused us. */
+  private handleOutage(refusal?: string): void {
+    this.state = 'disconnected';
+    this.isAuthenticated = false;
+    this.isRefreshing = false;
+    this.isBuffering = true;
+    this.audioBuffer = this.inFlight.concat(this.audioBuffer);
+    this.inFlight = [];
+    this.inFlightBytes = 0;
+    this.trimHeldAudio();
+    if (!this.outage) {
+      this.beginOutage();
+      this.options.onReconnecting?.();
+    } else if (this.refreshNotice !== null) {
+      this.announceRefreshDelay();
+    }
+    if (refusal) {
+      this.giveUp('refused', refusal);
+      return;
+    }
+    this.scheduleRetry();
+  }
+
+  private giveUp(outcome: 'expired' | 'refused', message: string): void {
+    const socket = this.ws;
+    this.ws = null;
+    this.state = 'disconnected';
+    this.isAuthenticated = false;
+    this.clearConnectionTimeout();
+    this.clearRetry();
+    socket?.close();
+    const unsavedSeconds = this.endOutage(outcome, this.heldSamples());
+    this.fail(`${message} ${unsavedAudioNotice(unsavedSeconds)}`.trim());
+  }
+
+  private endOutage(outcome: OutageReport['outcome'], unsentSamples: number): number {
+    if (!this.outage) return 0;
+    const { startedAt, deadline } = this.outage;
+    this.outage = null;
+    clearTimeout(deadline);
+    const unsavedSeconds = this.seconds(this.droppedSamples + unsentSamples);
+    this.droppedSamples = 0;
+    if (this.refreshNotice !== null) {
+      this.clearRefreshNotice();
+      if (!unsavedSeconds && outcome === 'recovered') return 0;
+    }
+    this.options.onOutageEnd?.({
+      outcome,
+      outageSeconds: (Date.now() - startedAt) / 1000,
+      deliveredSeconds: this.seconds(this.heldSamples() - unsentSamples),
+      unsavedSeconds,
+    });
+    return unsavedSeconds;
+  }
+
+  private scheduleRetry(): void {
+    this.reconnectAttempts++;
+    this.isBuffering = true;
+    // Failures surface through onError; the rejected promise has no other reader.
+    this.retryTimer = setTimeout(
+      () => this.connect().catch(() => {}),
+      1000 * this.reconnectAttempts,
+    );
+  }
+
+  private clearRetry(): void {
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+  }
+
+  /** Send everything held, in order, then stream directly. */
+  private goLive(): void {
+    // The account can change between sign-in and `ready`.
+    if (this.holdsAudio && auth.currentUser?.uid !== this.ownerUid) {
+      this.giveUp('refused', 'Recording stopped. You are signed out.');
+      return;
+    }
+    this.clearConnectionTimeout();
+    this.reconnectAttempts = 0;
+    this.isRefreshing = false;
+    this.isBuffering = false;
+    this.wasLive = true;
+    this.endOutage('recovered', 0);
+    const held = this.audioBuffer;
+    this.audioBuffer = [];
+    held.forEach((chunk) => this.sendAudio(chunk));
   }
 
   private clearConnectionTimeout(): void {
@@ -97,6 +309,16 @@ export class TranscriptionSocket {
     // Buffer audio during reconnection
     this.isBuffering = true;
 
+    // Token and device lookup happen before the socket timeout starts. Bound the
+    // entire gap, but keep a normal refresh silent unless audio was lost.
+    if (this.holdsAudio) {
+      this.beginOutage();
+      this.refreshNotice = setTimeout(
+        () => this.announceRefreshDelay(),
+        TranscriptionSocket.CONNECTION_TIMEOUT_MS,
+      );
+    }
+
     // Close current connection gracefully
     if (this.ws) {
       this.ws.close(1000, 'Token refresh');
@@ -105,15 +327,26 @@ export class TranscriptionSocket {
 
     this.state = 'disconnected';
     this.isAuthenticated = false;
+    // The browser delivers what it already buffered before that close completes.
+    this.inFlight = [];
+    this.inFlightBytes = 0;
 
     // Small delay to ensure clean disconnect
     await new Promise((resolve) => setTimeout(resolve, 100));
+    if (!this.isRefreshing) return; // Stopped while waiting
+
+    // A held recording retries through handleOutage, so there is nothing to report here.
+    if (this.holdsAudio) {
+      this.connect().catch(() => {});
+      return;
+    }
 
     // Reconnect with fresh token
     try {
       await this.connect();
     } catch (err) {
       console.error('TranscriptionSocket: Failed to refresh connection', err);
+      this.isBuffering = false;
       this.isRefreshing = false;
       this.options.onError('Failed to refresh connection - please restart recording');
     }
@@ -127,21 +360,62 @@ export class TranscriptionSocket {
 
     this.state = 'connecting';
 
+    let token: string | null;
+    let deviceIdHash: string | null;
+    let uid: string | undefined;
     try {
-      const token = await getIdToken();
+      token = await getIdToken();
       if (!token) {
         throw new Error('Not authenticated');
       }
-      const deviceIdHash = await getWebDeviceIdHash();
+      deviceIdHash = await getWebDeviceIdHash();
       if (!deviceIdHash) {
         throw new Error('Browser device identity is unavailable');
       }
 
-      const uid = auth.currentUser?.uid;
+      uid = auth.currentUser?.uid;
       if (!uid) {
         throw new Error('User ID not available');
       }
+      this.ownerUid ??= uid;
+      if (uid !== this.ownerUid) {
+        throw new Error('Signed in to a different account');
+      }
+    } catch (err) {
+      if ((this.state as ConnectionState) !== 'connecting') throw err; // Stopped meanwhile
+      this.clearConnectionTimeout();
+      this.state = 'disconnected';
+      const message = err instanceof Error ? err.message : 'Failed to connect';
+      if (this.holdsAudio) {
+        // Offline token reads fail too; only a missing or different account is a real sign-out.
+        this.handleOutage(
+          auth.currentUser?.uid === this.ownerUid
+            ? undefined
+            : 'Recording stopped. You are signed out.',
+        );
+      } else {
+        this.options.onError(message);
+      }
+      throw err;
+    }
+    // Stopped while reading the token: do not open a socket nobody owns.
+    if ((this.state as ConnectionState) !== 'connecting') {
+      throw new Error('Transcription disconnected');
+    }
 
+    // Resolve only once the server accepts auth; a reconnect inherits a caller still waiting.
+    const previous = this.pendingConnect;
+    return await new Promise<void>((resolve, reject) => {
+      this.pendingConnect = {
+        resolve: () => {
+          previous?.resolve();
+          resolve();
+        },
+        reject: (error) => {
+          previous?.reject(error);
+          reject(error);
+        },
+      };
       // Build WebSocket URL with query parameters (auth via first message)
       const params = new URLSearchParams({
         language: this.options.language || 'multi',
@@ -171,23 +445,27 @@ export class TranscriptionSocket {
       // minute refresh is why a long session loses its transcript (#5399).
       const socket = new WebSocket(wsUrl);
       this.ws = socket;
+      this.isAuthenticated = false;
 
       socket.binaryType = 'arraybuffer';
 
-      // Set connection timeout
+      // The timeout covers the open AND the auth_response: connect() waits for both.
       this.connectionTimeout = setTimeout(() => {
-        if (this.ws === socket && this.state === 'connecting') {
+        if (this.ws === socket && !this.isAuthenticated) {
           console.error('TranscriptionSocket: Connection timeout');
-          socket.close();
           this.ws = null;
+          socket.close();
           this.state = 'disconnected';
-          this.options.onError('Connection timeout - server unreachable');
+          if (this.holdsAudio) {
+            this.handleOutage();
+            return;
+          }
+          this.fail('Connection timeout - server unreachable');
         }
       }, TranscriptionSocket.CONNECTION_TIMEOUT_MS);
 
       socket.onopen = () => {
         if (this.ws !== socket) return;
-        this.clearConnectionTimeout();
         this.state = 'connected';
 
         // Send first-message authentication
@@ -226,7 +504,19 @@ export class TranscriptionSocket {
         if (this.ws !== socket) return;
         this.clearConnectionTimeout();
         this.state = 'disconnected';
+        this.isAuthenticated = false;
         this.ws = null;
+
+        if (this.holdsAudio) {
+          this.trimInFlight(socket);
+          if (!this.outage || this.isRefreshing) this.options.onDisconnected();
+          this.handleOutage(
+            this.refused || isRefusal(event)
+              ? 'Recording stopped. The server refused the connection.'
+              : undefined,
+          );
+          return;
+        }
 
         // Don't call onDisconnected during token refresh - it's a seamless reconnection
         if (!this.isRefreshing) {
@@ -234,23 +524,17 @@ export class TranscriptionSocket {
         }
 
         // Auto-reconnect on unexpected close (but not during token refresh)
-        if (
-          !this.isRefreshing &&
-          event.code !== 1000 &&
-          this.reconnectAttempts < this.maxReconnectAttempts
-        ) {
-          this.reconnectAttempts++;
-          this.isBuffering = true;
-          setTimeout(() => this.connect(), 1000 * this.reconnectAttempts);
+        if (!this.isRefreshing && event.code !== 1000) {
+          if (this.reconnectAttempts < this.maxReconnectAttempts) {
+            this.scheduleRetry();
+          } else {
+            this.fail('Transcription disconnected');
+          }
+        } else {
+          this.settleConnect(new Error('Transcription disconnected'));
         }
       };
-    } catch (err) {
-      this.clearConnectionTimeout();
-      this.state = 'disconnected';
-      const message = err instanceof Error ? err.message : 'Failed to connect';
-      this.options.onError(message);
-      throw err;
-    }
+    });
   }
 
   private handleMessage(event: MessageEvent): void {
@@ -309,28 +593,43 @@ export class TranscriptionSocket {
           }
         } else if (data.type === 'service_status' && data.status === 'ready') {
           this.options.onServerBatch?.(data.server_batch_only === true);
+          this.refused = false;
+          if (this.holdsAudio && this.isBuffering && this.isAuthenticated) this.goLive();
+        } else if (data.type === 'service_status' && data.status === 'stt_failed') {
+          this.refused = data.retryable === false;
         }
         // Handle auth response (first-message authentication)
         else if (data.type === 'auth_response') {
           if (data.success) {
+            if (this.sendBlocked) return;
+            this.clearConnectionTimeout();
             this.isAuthenticated = true;
             this.pendingToken = null;
-            this.reconnectAttempts = 0;
-            this.isRefreshing = false;
             this.options.onConnected();
 
             // Start token refresh timer for long recordings
             this.startTokenRefresh();
 
-            // Stop buffering and flush buffered audio
-            this.isBuffering = false;
-            if (this.audioBuffer.length > 0) {
-              this.audioBuffer.forEach((chunk) => this.sendAudio(chunk));
-              this.audioBuffer = [];
+            if (this.holdsAudio) {
+              // The server can still close between auth and `ready`, which would lose
+              // everything held. Wait for `ready`; if it never comes, send anyway.
+              this.connectionTimeout = setTimeout(
+                () => this.goLive(),
+                TranscriptionSocket.CONNECTION_TIMEOUT_MS,
+              );
+            } else {
+              this.goLive();
             }
+            this.settleConnect();
           } else {
             console.error('TranscriptionSocket: Auth failed');
-            this.options.onError('Authentication failed');
+            if (this.holdsAudio) {
+              this.handleOutage(
+                'Recording stopped. The server did not accept your sign-in.',
+              );
+              return;
+            }
+            this.fail('Authentication failed');
             this.ws?.close(1000, 'Auth failed');
           }
         } else if (
@@ -348,6 +647,7 @@ export class TranscriptionSocket {
   }
 
   sendAudio(pcmData: Int16Array): void {
+    if (this.sendBlocked) return;
     // Buffer if not connected or not authenticated yet
     if (
       this.isBuffering ||
@@ -355,23 +655,41 @@ export class TranscriptionSocket {
       !this.ws ||
       !this.isAuthenticated
     ) {
-      this.audioBuffer.push(pcmData);
-      // Limit buffer size to prevent memory issues
-      if (this.audioBuffer.length > 100) {
-        this.audioBuffer.shift();
+      if (this.holdsAudio) {
+        this.audioBuffer.push(pcmData);
+        this.trimHeldAudio();
+        return;
       }
+      // A full ring means audio is being lost: fail loudly instead of dropping the oldest chunk.
+      if (this.audioBuffer.length >= 100) {
+        this.fail('Audio stopped reaching transcription');
+        return;
+      }
+      this.audioBuffer.push(pcmData);
       return;
     }
 
     try {
       // Send as binary
       this.ws.send(pcmData.buffer);
+      if (this.options.surviveOutages) {
+        this.inFlight.push(pcmData);
+        this.inFlightBytes += pcmData.byteLength;
+        this.trimInFlight(this.ws);
+      }
     } catch (err) {
       console.error('TranscriptionSocket: Failed to send audio', err);
     }
   }
 
   disconnect(): void {
+    // Back online but still waiting for `ready`: hand over held audio before closing.
+    if (this.holdsAudio && this.isBuffering && this.isAuthenticated) this.goLive();
+    this.endOutage('stopped', this.heldSamples());
+    this.clearRetry();
+    this.isRefreshing = false;
+    this.inFlight = [];
+    this.inFlightBytes = 0;
     this.clearConnectionTimeout();
     this.stopTokenRefresh();
     this.isBuffering = false;
@@ -379,6 +697,7 @@ export class TranscriptionSocket {
     this.pendingToken = null;
     this.audioBuffer = [];
     this.reconnectAttempts = this.maxReconnectAttempts; // Prevent auto-reconnect
+    this.settleConnect(new Error('Transcription disconnected'));
 
     if (this.ws) {
       this.ws.close(1000, 'User stopped recording');

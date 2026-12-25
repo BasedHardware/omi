@@ -1,0 +1,24 @@
+{{- if and .Values.enabled (include "pushd.autoscaling" .) }}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    {{- include "pushd.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ .Release.Name }}
+  minReplicas: {{ int .Values.autoscaling.minReplicas }}
+  maxReplicas: {{ int .Values.autoscaling.maxReplicas }}
+  # CPU needs no adapter rule, so it cannot go blind. PUSHD_MAX_SESSIONS caps each pod's
+  # sockets (1013 past it); minReplicas × maxSessions carries the measured peak.
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ int .Values.autoscaling.targetCPUUtilizationPercentage }}
+{{- end }}

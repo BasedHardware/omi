@@ -76,15 +76,15 @@ class _Online extends ChangeNotifier implements ConnectivityProvider {
 }
 
 UsageProvider _usage(PlanType plan) {
-  final subscription = UserSubscriptionResponse(
-    subscription: Subscription(plan: plan, status: SubscriptionStatus.active),
-    transcriptionSecondsUsed: 0,
-    transcriptionSecondsLimit: 0,
-    wordsTranscribedUsed: 0,
-    wordsTranscribedLimit: 0,
-    insightsGainedUsed: 0,
-    insightsGainedLimit: 0,
-  );
+  final subscription = UserSubscriptionResponse.fromJson({
+    'subscription': {'plan': plan.wireName, 'status': 'active'},
+    'transcription_seconds_used': 0,
+    'transcription_seconds_limit': 0,
+    'words_transcribed_used': 0,
+    'words_transcribed_limit': 0,
+    'insights_gained_used': 0,
+    'insights_gained_limit': 0,
+  });
   return UsageProvider(subscriptionRequest: () async => subscription)..debugSetSubscription(subscription);
 }
 

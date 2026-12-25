@@ -34,6 +34,10 @@ class AppLocalizationsIt extends AppLocalizations {
   String get deleteConversationTitle => 'Eliminare Conversazione?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'Le copie nel cloud vengono eliminate dal tuo account e da tutti i dispositivi sincronizzati. L’eliminazione è definitiva quando scade il tempo per annullarla.';
+
+  @override
   String get deleteConversationMessage => 'Questo eliminerà anche i ricordi, le attività e i file audio associati.';
 
   @override
@@ -292,7 +296,7 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Questo combinerà $count conversazioni in una. Tutti i contenuti saranno uniti e rigenerati.';
+    return 'Questo combinerà $count conversazioni in una. Le conversazioni originali verranno eliminate e non potranno essere ripristinate.';
   }
 
   @override
@@ -480,7 +484,7 @@ class AppLocalizationsIt extends AppLocalizations {
   String get integrations => 'Integrazioni';
 
   @override
-  String get feedbackBug => 'Feedback / Bug';
+  String get suggestFeature => 'Suggerisci una funzione';
 
   @override
   String get helpCenter => 'Centro Assistenza';
@@ -963,16 +967,6 @@ class AppLocalizationsIt extends AppLocalizations {
   }
 
   @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used di $limit parole utilizzate questo mese';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used di $limit insight ottenuti questo mese';
-  }
-
-  @override
   String get visibility => 'Visibilità';
 
   @override
@@ -985,10 +979,11 @@ class AppLocalizationsIt extends AppLocalizations {
   String get showShortConversationsDesc => 'Visualizza conversazioni più brevi della soglia';
 
   @override
-  String get showDiscardedConversations => 'Mostra Conversazioni Scartate';
+  String get showDiscardedConversations => 'Mostra conversazioni filtrate';
 
   @override
-  String get showDiscardedConversationsDesc => 'Includi conversazioni contrassegnate come scartate';
+  String get showDiscardedConversationsDesc =>
+      'Includi nella Home le conversazioni filtrate e quelle con rumore di fondo';
 
   @override
   String get shortConversationThreshold => 'Soglia Conversazione Breve';
@@ -4612,9 +4607,6 @@ class AppLocalizationsIt extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Nessun accesso ai dati specifico configurato.';
 
   @override
-  String get basicPlanDescription => '300 minuti premium + illimitato sul dispositivo';
-
-  @override
   String get minutes => 'minuti';
 
   @override
@@ -5887,10 +5879,6 @@ class AppLocalizationsIt extends AppLocalizations {
   String get cloudProvider => 'Provider cloud';
 
   @override
-  String get premiumMinutesInfo =>
-      '300 minuti premium al mese. Scegli «Sul Dispositivo» per una trascrizione gratuita illimitata.';
-
-  @override
   String get viewUsage => 'Visualizza utilizzo';
 
   @override
@@ -5969,10 +5957,6 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Il consumo della batteria aumenterà significativamente.';
-
-  @override
-  String get premiumMinutesMonth =>
-      '300 minuti premium al mese. Scegli «Sul Dispositivo» per una trascrizione gratuita illimitata. ';
 
   @override
   String get audioProcessedLocally =>
@@ -7701,6 +7685,9 @@ class AppLocalizationsIt extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Questa connessione richiede un nuovo accesso.';
+
+  @override
   String get mcpConnectionFailed => 'Connessione al server MCP non riuscita';
 
   @override
@@ -9132,7 +9119,7 @@ class AppLocalizationsIt extends AppLocalizations {
   String get syncStatusRetrying => 'Elaborazione non riuscita — nuovo tentativo';
 
   @override
-  String get syncStatusFailed => 'Non riuscito — tocca Riprova';
+  String get syncStatusFailed => 'Caricamento non riuscito';
 
   @override
   String get syncStatusFileUnavailable => 'File non disponibile';
@@ -9415,6 +9402,29 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get deviceOnboardingStatusTurningOff => 'Spegnimento in corso…';
+
+  @override
+  String get deviceRecordingAfterSetup => 'Dopo la configurazione, premi due volte il pulsante di Omi per registrare.';
+
+  @override
+  String get deviceRecordingAutomatic => 'Sempre attivo';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi registra automaticamente.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'Impossibile confermare lo stato della registrazione. Controlla la connessione e riprova.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Quando deve registrare Omi?';
+
+  @override
+  String get deviceRecordingOnDemand => 'Su richiesta';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Con il telefono connesso, premi due volte il pulsante di Omi per avviare o mettere in pausa la registrazione.';
 
   @override
   String get deviceOnboardingDoubleTapTitle => 'Personalizza il doppio tocco';
@@ -10236,6 +10246,17 @@ class AppLocalizationsIt extends AppLocalizations {
       locale: localeName,
       other: '$count attività',
       one: '1 attività',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Hai $count attività in sospeso',
+      one: 'Hai 1 attività in sospeso',
     );
     return '$_temp0';
   }
@@ -12643,7 +12664,8 @@ class AppLocalizationsIt extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Ancora nessun passaggio';
 
   @override
-  String get dreamReportEmptyBody => 'Dream esamina ciò che è cambiato nel tuo account circa una volta all\'ora.';
+  String get dreamReportEmptyBody =>
+      'Dream esegue un passaggio in background quando si accumula nuova attività, oppure ogni volta che tocchi Esegui ora.';
 
   @override
   String get dreamReportScheduled => 'Pianificato';
@@ -13163,7 +13185,7 @@ class AppLocalizationsIt extends AppLocalizations {
   String get firstCaptureDescription => 'Choose how you want to capture your first conversation.';
 
   @override
-  String get firstCaptureOmi => 'I Have an Omi';
+  String get firstCaptureOmi => 'Ho un Omi';
 
   @override
   String get firstCapturePhone => 'This Phone';
@@ -13594,6 +13616,31 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get onboardingConnectTapToConnect => 'Tocca il tuo Omi per collegarlo.';
+
+  @override
+  String get waitingRoomTitle => 'Per iniziare ti serve un Omi';
+
+  @override
+  String get waitingRoomBody =>
+      'È un piccolo ciondolo che indossi. Trasforma le tue conversazioni in riepiloghi e attività.';
+
+  @override
+  String get waitingRoomOrderedTitle => 'Il tuo Omi è in arrivo';
+
+  @override
+  String get waitingRoomOrderedBody => 'Quando arriva, torna qui e collegalo. Ci vuole circa un minuto.';
+
+  @override
+  String get waitingRoomArrived => 'Il mio Omi è arrivato';
+
+  @override
+  String get waitingRoomStepOrdered => 'Ordinato';
+
+  @override
+  String get waitingRoomTrackOrder => 'Segui l\'ordine';
+
+  @override
+  String get waitingRoomTrackOrderDetail => 'Accedi con l\'email usata per l\'ordine';
 
   @override
   String get onboardingNoOmiYet => 'Non hai ancora il tuo Omi?';
@@ -14172,16 +14219,6 @@ class AppLocalizationsIt extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Hai raggiunto il limite di questo mese. Le registrazioni sono salvate e verranno trascritte dopo il ripristino del limite il $date.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Le nuove registrazioni verranno trascritte su questo telefono. Le registrazioni in attesa verranno trascritte dopo il ripristino del limite il $date.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Registrazione, $time';
   }
@@ -14203,18 +14240,8 @@ class AppLocalizationsIt extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Trascrizione dopo il ripristino del limite il $date';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration in attesa';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Trascritto dopo il ripristino del limite il $date';
   }
 
   @override
@@ -14505,7 +14532,7 @@ class AppLocalizationsIt extends AppLocalizations {
   String get syncRejectionTooLarge => 'Troppo grande';
 
   @override
-  String get syncCardUploadsPaused => 'Caricamenti in pausa per un momento — riprenderanno automaticamente';
+  String get syncCardUploadsPaused => 'Caricamenti in pausa per un momento. Riprenderanno automaticamente.';
 
   @override
   String episodeContinues(Object title) {
@@ -15311,6 +15338,19 @@ class AppLocalizationsIt extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Il tuo pagamento annuale di $yearly non è andato a buon fine. A partire dal $date ti passeremo al piano mensile a $monthly al mese. Aggiorna la carta per restare sul piano annuale, oppure annulla in $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Ora hai il piano mensile';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return 'Il $date sono stati addebitati $price e il piano si rinnova ogni mese. Annulla in $settings. Per un rimborso, scrivi a $email.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Il tuo piano Omi non è partito. Aggiorna la carta per attivarlo.';
 
   @override
@@ -15400,12 +15440,7 @@ class AppLocalizationsIt extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Hai usato i $minutes minuti di questo mese';
-  }
-
-  @override
-  String get freeCapBody => 'Omi continua a registrare. Scegli come continuare la trascrizione.';
+  String get freeCapBody => 'La trascrizione gratuita nel cloud è in pausa.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15418,6 +15453,12 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Trascrive le registrazioni in attesa';
+
+  @override
+  String get planChoiceRowTitle => 'Scegli come continuare la trascrizione';
+
+  @override
+  String get planChoiceRowSubtitle => 'Omi Pro o su questo telefono';
 
   @override
   String get freeCapPhoneSubtitle => 'Gratis. Resta attivo finché non torni indietro.';
@@ -15496,6 +15537,9 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get deviceUploadsWaitingOnServer => 'Caricamenti in attesa sul server';
+
+  @override
+  String get syncSectionUploaded => 'Caricate';
 
   @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Il tuo audio è al sicuro sul dispositivo o sul telefono';
@@ -15675,6 +15719,19 @@ class AppLocalizationsIt extends AppLocalizations {
   String get playPurchasePending => 'Il pagamento è in sospeso. Omi Pro inizia appena Google Play lo conferma.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'Il tuo Omi Pro è su un altro account. Accedi con l’account usato per l’acquisto o contatta l’assistenza.';
+
+  @override
+  String get playRestoreUnavailable => 'Non è stato possibile verificare l’acquisto. Riprova o contatta l’assistenza.';
+
+  @override
+  String get playRestoreSwitch => 'Cambia account';
+
+  @override
+  String get playRestoreSupport => 'Contatta l\'assistenza';
+
+  @override
   String get playPurchaseOtherAccount => 'Questo acquisto su Google Play appartiene a un altro account Omi.';
 
   @override
@@ -15774,19 +15831,6 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get batteryRestartToRefresh => 'Riavvia Omi per aggiornare';
-
-  @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Verranno elaborate il $date quando si rinnovano i tuoi minuti';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Oppure elaborale subito con un upgrade del piano';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return 'Elaborazione il $date';
-  }
 
   @override
   String get transcriptHoldLineHint => 'Tieni premuta una riga per dare un nome a chi parla.';
@@ -16016,7 +16060,7 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi sta registrando una conversazione. Termina prima la registrazione, poi torna per insegnare la tua voce a Omi.';
+      'Omi sta registrando una conversazione. Aprila in cima alla Home e tocca «Termina Conversazione», poi torna per insegnare la tua voce a Omi.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16136,7 +16180,7 @@ class AppLocalizationsIt extends AppLocalizations {
   String get homeLockedSubtitle => 'Conservate al sicuro · sblocca per leggere';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Al sicuro · passa a un piano superiore per elaborarle';
+  String get homeLockedSubtitleNoPlans => 'Al sicuro · elaborazione in pausa';
 
   @override
   String get homeTakingLonger => 'Richiede più tempo del solito';
@@ -16482,6 +16526,13 @@ class AppLocalizationsIt extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'Termina la conversazione e insegna';
 
   @override
+  String get voiceProfileOmiPaused =>
+      'Il tuo Omi è in pausa. Riprendi la registrazione per insegnare la tua voce a Omi.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Impossibile riprendere la registrazione. Riprova.';
+
+  @override
   String get voiceProfileCouldNotEnd => 'Impossibile terminare la conversazione. Riprova.';
 
   @override
@@ -16511,7 +16562,7 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'Oltre i minuti cloud di questo mese. Il telefono trascrive l’audio gratis mentre è in carica.';
+      'Omi ha conservato questo audio sul tuo telefono. Il tuo telefono lo trascrive gratis mentre si ricarica.';
 
   @override
   String get phoneKeptAudioTranscribing => 'Trascrizione in corso su questo telefono…';
@@ -16524,10 +16575,10 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get phoneKeptAudioUnsupported =>
-      'Questo telefono non può trascriverlo. Usa i minuti di questo mese o passa a un piano superiore.';
+      'Questo telefono non può trascrivere sul dispositivo. Passa a Omi Pro per la trascrizione nel cloud.';
 
   @override
-  String get processOnPhoneNow => 'Trascrivi subito sul telefono';
+  String get processOnPhoneNow => 'Trascrivi su questo telefono';
 
   @override
   String get useThisMonthsMinutes => 'Usa i minuti di questo mese';
@@ -16574,21 +16625,6 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get heldProcessNothingWaiting => 'Non c’è nulla in attesa di elaborazione';
-
-  @override
-  String cloudHeldAudioStatus(String date) {
-    return 'Elaborazione gratuita dopo il rinnovo dei minuti il $date';
-  }
-
-  @override
-  String heldConversationBody(String date) {
-    return 'Elaborazione gratuita dopo il rinnovo dei minuti il $date. Elaboralo ora usando i minuti di questo mese oppure passa a un piano superiore.';
-  }
-
-  @override
-  String onTheWayCloudHeldSubtitle(String date) {
-    return 'Elaborazione gratuita dopo il $date, oppure passa a un piano superiore per elaborarlo ora';
-  }
 
   @override
   String get onDeviceChargingOnly => 'Scarica solo durante la ricarica';
@@ -17274,6 +17310,58 @@ class AppLocalizationsIt extends AppLocalizations {
       'Certo. Venerdì alle 10 è libero. Ci chiami entro mercoledì e glielo teniamo.';
 
   @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return 'Preparazione $doneString di $totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return 'Salvati $savedString di $totalString file. Non leggibili: $failedString.';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return 'Spazio libero insufficiente. Per salvare questo audio servono circa $gigabytesString GB.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count registrazioni non possono essere associate al tuo account',
+      one: '1 registrazione non può essere associata al tuo account',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Potrebbero provenire da un altro account usato su questo telefono.',
+      one: 'Potrebbe provenire da un altro account usato su questo telefono.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'Scarica tutto';
 
   @override
@@ -17376,4 +17464,830 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get paywallPlanHeadline => 'Ecco cosa ottieni con Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Il tuo audio è salvato su questo telefono. Omi continuerà a provare a caricarlo automaticamente.';
+
+  @override
+  String get syncBackupChecking => 'Omi sta verificando se il server ha ricevuto tutto l\'audio registrato in diretta.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Questo eliminerà tutti i $count file audio di questa registrazione.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration su questo telefono senza trascrizione confermata';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Rivedi le registrazioni';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Inviare $duration di registrazioni da questo telefono a Omi per la trascrizione? Verranno usati minuti cloud.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Invia al cloud';
+
+  @override
+  String get syncKeepOnPhone => 'Mantieni sul telefono';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Queste registrazioni non sono al momento disponibili per la trascrizione nel cloud. Riprova più tardi.';
+
+  @override
+  String get checkingRecording => 'Verifica della registrazione…';
+
+  @override
+  String get noFailedRecordings => 'Nessuna registrazione non riuscita';
+
+  @override
+  String get reprocessShort => 'Rielabora';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count fonti',
+      one: '1 fonte',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Progetti';
+
+  @override
+  String get taskProjectUnknown => 'Progetto non disponibile';
+
+  @override
+  String get taskProjectNew => 'Nuovo progetto';
+
+  @override
+  String get taskProjectRename => 'Rinomina progetto';
+
+  @override
+  String get taskProjectArchive => 'Archivia progetto';
+
+  @override
+  String get taskProjectRestore => 'Ripristina progetto';
+
+  @override
+  String get taskProjectAnchor => 'Scegli un’attività non assegnata per avviare questo progetto.';
+
+  @override
+  String get taskProjectName => 'Nome progetto';
+
+  @override
+  String get taskProjectMove => 'Sposta nel progetto';
+
+  @override
+  String get taskProjectError => 'Impossibile aggiornare il progetto. Riprova.';
+
+  @override
+  String get taskProjectLoadError => 'Impossibile caricare i progetti.';
+
+  @override
+  String get taskProjectPartial =>
+      'Impossibile spostare alcune attività. Verifica che il progetto e le attività condividano lo stesso obiettivo.';
+
+  @override
+  String get taskProjectArchived => 'Archiviato';
+
+  @override
+  String get taskProjectMismatch => 'Scegli un progetto aperto con lo stesso obiettivo.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Aggiunta a $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed =>
+      'Impossibile creare un nuovo progetto. Questa attività potrebbe già avere un progetto.';
+
+  @override
+  String get projectCreateAction => 'Crea progetto';
+
+  @override
+  String get projectFirstTask => 'Prima attività';
+
+  @override
+  String get projectChooseTask => 'Scegli un\'attività esistente';
+
+  @override
+  String get projectNoProjects => 'Ancora nessun progetto';
+
+  @override
+  String get projectEmptyHint => 'Raggruppa le attività correlate in un progetto per tenerle insieme.';
+
+  @override
+  String get projectAlreadyExists => 'Esiste già un progetto con questo nome.';
+
+  @override
+  String get projectArchivedHint => 'Ripristina questo progetto prima di aggiungere attività.';
+
+  @override
+  String get projectSavedTaskRetry => 'Attività salvata. Riprova per completare la creazione del progetto.';
+
+  @override
+  String get projectUseTask => 'Usa questa attività';
+
+  @override
+  String get projectChooseTitle => 'Scegli un\'attività';
+
+  @override
+  String get projectCreatedFeedback => 'Progetto creato';
+
+  @override
+  String get taskProjectPickerTitle => 'Progetto';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'In attesa di caricamento';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Solo sul dispositivo';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream sistema il tuo account in background. Corregge refusi e nomi riconosciuti male nelle tue conversazioni, unisce i duplicati e trasforma gli argomenti di cui parli in ricordi e attività suggerite.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Ogni esecuzione è un passaggio: una verifica di cosa è cambiato nel tuo account dalla precedente. Puoi annullare qualsiasi modifica fatta da Dream in Modifiche recenti.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Le tue attività vengono sincronizzate con il tuo account Google Tasks. Google Tasks conserva la data di scadenza ma non l\'orario, quindi i promemoria di Omi ti avvisano comunque all\'orario che hai impostato.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Registrazioni sul dispositivo';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'Scegli le registrazioni da trascrivere nel cloud. Nulla viene inviato finché non confermi.';
+
+  @override
+  String get phoneRecordingsSearch => 'Cerca per giorno o ora';
+
+  @override
+  String get phoneRecordingFromOmi => 'Da Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count registrazioni selezionate',
+      one: '1 registrazione selezionata',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Invia $duration al cloud';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Inviare $count registrazioni al cloud?',
+      one: 'Inviare 1 registrazione al cloud?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Backup delle conversazioni salvate';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Le tue conversazioni sono già salvate. Eliminare queste copie sul telefono libera spazio, ma eventuali brevi intervalli tralasciati dalla trascrizione sul dispositivo non potranno essere recuperati.';
+
+  @override
+  String get storageDeleteBackups => 'Elimina i backup da questo telefono';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'Eliminare $duration di backup delle conversazioni?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Le conversazioni salvate restano disponibili. Gli eventuali brevi intervalli tralasciati dalla trascrizione sul dispositivo non potranno più essere recuperati da queste copie. La sincronizzazione va in pausa durante l\'eliminazione.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Elimina anche $duration di backup delle conversazioni salvate. Gli eventuali brevi intervalli tralasciati dalla trascrizione sul dispositivo non potranno più essere recuperati.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Cronologia delle connessioni non disponibile';
+
+  @override
+  String get beeAudioKeyTitle => 'Chiave audio Bee';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Il firmware Bee 0.6.1 e successivi cifra l\'audio. Omi lo decifra su questo telefono con la chiave del tuo braccialetto. Un braccialetto che ha già una chiave non ne accetta una nuova, quindi Omi ha bisogno della chiave che usa già. Recuperala con il tuo accesso Bee o incollala se ce l\'hai. La chiave va recuperata una sola volta e poi viene riutilizzata.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'Nessuna chiave salvata per questo braccialetto';
+
+  @override
+  String get beeAudioKeyStoredToken => 'Salvato: token chiave Bee completo';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'Salvato: chiave audio da 16 byte';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'Ultima connessione: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'Recupera la chiave con l\'accesso Bee';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi effettua le stesse richieste dell\'app Bee. Incolla il token di sessione (l\'header x-bee-token di una richiesta dell\'app Bee) e la passphrase di recupero, oppure i valori x-bee-proof e x-bee-secret della stessa richiesta. Vengono inviati solo ai server di Bee e non vengono salvati. Viene conservata solo la chiave recuperata, nell\'archivio sicuro di questo telefono.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Collega prima il braccialetto così Omi può leggerne l\'ID dispositivo.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'Token di sessione (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'Passphrase di recupero';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'Oppure, al posto della passphrase:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'Prova (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'Segreto (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'Recupera chiave';
+
+  @override
+  String get beeAudioKeyFetching => 'Recupero...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'Incolla una chiave che hai già';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      'Incolla la chiave audio da 16 byte o il token chiave Bee completo da 108 byte, in hex o base64. Va bene anche un intero frame di installazione della chiave: il prefisso 18 C0 viene rimosso automaticamente.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'Chiave o token chiave';
+
+  @override
+  String get beeAudioKeyInvalid =>
+      'È prevista una chiave da 16 byte o un token chiave Bee da 108 byte, in hex o base64.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'Questo token chiave è stato emesso per un altro braccialetto.';
+
+  @override
+  String get beeAudioKeySave => 'Salva chiave';
+
+  @override
+  String get beeAudioKeyReplace => 'Sostituisci chiave';
+
+  @override
+  String get beeAudioKeyCopy => 'Copia chiave';
+
+  @override
+  String get beeAudioKeyRemove => 'Rimuovi chiave';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Rimuovere la chiave audio Bee?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'Omi non potrà decifrare l\'audio di questo braccialetto finché non aggiungi di nuovo la chiave. La chiave sul braccialetto non cambia. Copia prima la chiave se vuoi conservarla.';
+
+  @override
+  String get beeAudioKeySaved => 'Chiave salvata. Disconnetti e ricollega il braccialetto per usarla.';
+
+  @override
+  String get beeAudioKeyCopied => 'Chiave copiata. Conservala in un posto privato.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'Impossibile salvare la chiave.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'Impossibile recuperare la chiave. Riprova.';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee non ha accettato il token di sessione. Copiane uno nuovo e riprova.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee non ha restituito una chiave di recupero per questo account.';
+
+  @override
+  String get beeFetchWrongPassphrase => 'La passphrase di recupero non corrisponde. Controlla le parole e riprova.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee non ha accettato prova e segreto.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'La risposta di Bee non conteneva un token chiave per questo braccialetto.';
+
+  @override
+  String get beeFetchNetwork => 'Impossibile raggiungere i server di Bee. Controlla la connessione e riprova.';
+
+  @override
+  String get beeFetchServerError => 'Il server di Bee ha restituito un errore. Riprova più tardi.';
+
+  @override
+  String get beeEncryptionReady => 'L\'audio cifrato funziona.';
+
+  @override
+  String get beeEncryptionAwaitingAudio => 'Chiave impostata. In attesa dell\'audio dal braccialetto per confermarla.';
+
+  @override
+  String get beeEncryptionOpus => 'Il braccialetto invia audio Opus, che Omi non decodifica ancora da Bee.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'Il braccialetto non ha risposto alla richiesta di ID sicuro.';
+
+  @override
+  String get beeEncryptionSealedNoKey =>
+      'Il braccialetto ha già una chiave. Recuperala o incollala qui, poi riconnettiti.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'Il braccialetto non ha ancora una chiave e richiede il token chiave Bee completo da 108 byte. Recuperalo con il tuo accesso Bee.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'Il braccialetto non ha risposto all\'installazione della chiave.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'Il braccialetto ha rifiutato il token chiave.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'Il braccialetto non ha inviato un nonce di sessione.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'L\'audio arriva ma non si decifra. Probabilmente la chiave salvata non è di questo braccialetto.';
+
+  @override
+  String get beeEncryptionSetupFailed => 'Configurazione dell\'audio cifrato non riuscita. Riconnettiti per riprovare.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return 'Il tuo $name usa il firmware v$version, che cifra l\'audio.\n\nOmi può decodificarlo quando ha la chiave audio del braccialetto: apri Impostazioni Dispositivo, tocca Chiave audio Bee, recupera la chiave con il tuo accesso Bee o incollane una che hai già, poi riconnettiti.\n\nFinché non viene aggiunta una chiave, l\'acquisizione audio non funzionerà con questo firmware.';
+  }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Copiare la chiave?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Chiunque abbia questa chiave può decifrare l\'audio del tuo braccialetto e altre app possono leggere gli appunti. Incollala subito in un posto privato. Omi cancella gli appunti dopo 1 minuto.';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Nessun piano attivo trovato. Il tuo acquisto include Pro? Controlla l\'email dell\'ordine per un link o un codice.';
+
+  @override
+  String get restoreEnterCode => 'Inserisci codice';
+
+  @override
+  String get shopifyClaimUsed => 'Questa offerta è già stata riscattata.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Hai già un piano attivo.';
+
+  @override
+  String get shopifyClaimRevoked => 'Questa offerta non è più disponibile.';
+
+  @override
+  String get shopifyClaimInvalid => 'Questo link non è valido. Controlla l\'email dell\'ordine per il link originale.';
+
+  @override
+  String get shopifyClaimFailed => 'Impossibile riscattare Omi Pro. Riprova.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro è attivo fino al $date.';
+  }
+
+  @override
+  String get playRestoreOtherSignInTitle => 'Abbiamo trovato il tuo Omi Pro';
+
+  @override
+  String get playRestoreUnavailableTitle => 'Il ripristino non è stato completato';
+
+  @override
+  String get freePlanPhoneOnlyDesc =>
+      'Il tuo piano gratuito trascrive sul telefono. Effettua l’upgrade per trascrivere nel cloud.';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'Ogni pressione trasforma una registrazione in una trascrizione, senza riepilogo, utilizzando i minuti di questo mese.';
+
+  @override
+  String get phoneKeptAudioLinkedSubtitle =>
+      'Questo audio appartiene a conversazioni salvate, quindi il telefono non può trascriverlo. Passa a Omi Pro per la trascrizione nel cloud.';
+
+  @override
+  String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount) {
+    return 'Il tuo telefono trascrive gratis $freeAmount mentre si ricarica. I restanti $linkedAmount appartengono a conversazioni salvate e richiedono Omi Pro.';
+  }
+
+  @override
+  String get continueOnThisPhone => 'Continua su questo telefono';
+
+  @override
+  String cloudTranscriptionEndsOn(String date) {
+    return 'La trascrizione nel cloud termina il $date';
+  }
+
+  @override
+  String cloudTranscriptionThrough(String date) {
+    return 'Trascrizione nel cloud fino al $date';
+  }
+
+  @override
+  String get cloudWindowPaywallBody =>
+      'Mantieni le trascrizioni cloud istantanee con Omi Pro. In alternativa Omi passa alla trascrizione illimitata e gratuita sul dispositivo — automaticamente di notte mentre il telefono si ricarica, oppure a richiesta in qualsiasi momento (consuma batteria).';
+
+  @override
+  String cloudWindowPaywallUnsupportedBody(String date) {
+    return 'Questo telefono non può trascrivere sul dispositivo. Passa a Omi Pro per continuare a trascrivere dopo il $date.';
+  }
+
+  @override
+  String get phoneHelpUnsupportedTitle => 'Perché questo telefono non può trascrivere';
+
+  @override
+  String get phoneHelpAndroid17Body =>
+      'La trascrizione offline è temporaneamente sospesa su Android 17 per evitare arresti anomali. Le tue registrazioni restano al sicuro sul telefono — oppure passa a Omi Pro per la trascrizione cloud istantanea.';
+
+  @override
+  String get phoneHelpProcessorBody =>
+      'La trascrizione sul dispositivo richiede un processore del telefono a 64 bit supportato. Le tue registrazioni restano al sicuro sul telefono — oppure passa a Omi Pro per la trascrizione cloud istantanea.';
+
+  @override
+  String get phoneHelpUnavailableBody =>
+      'La trascrizione sul dispositivo non è ancora disponibile per questo telefono o questa lingua. Le tue registrazioni restano al sicuro sul telefono — oppure passa a Omi Pro per la trascrizione cloud istantanea.';
+
+  @override
+  String get phoneHelpLinkedTitle => 'Perché il tuo telefono non può trascrivere questo audio';
+
+  @override
+  String get phoneHelpLinkedBody =>
+      'Questo audio è parlato aggiuntivo per conversazioni già salvate nel cloud. Trascriverlo sul telefono creerebbe conversazioni duplicate. Passa a Omi Pro per unirlo automaticamente alle tue conversazioni salvate.';
+
+  @override
+  String get phoneHelpHowTitle => 'Come funziona la trascrizione sul telefono';
+
+  @override
+  String get phoneHelpChargingTitle => 'Gratis di notte mentre si ricarica';
+
+  @override
+  String get phoneHelpChargingBody =>
+      'Omi trascrive automaticamente le registrazioni conservate mentre il telefono è in ricarica (serve il Wi-Fi una volta per scaricare il modello vocale).';
+
+  @override
+  String get phoneHelpOnDemandTitle => 'A richiesta, in qualsiasi momento';
+
+  @override
+  String phoneHelpOnDemandBody(String button) {
+    return 'Tocca $button per elaborare subito (consuma batteria).';
+  }
+
+  @override
+  String get phoneHelpProTitle => 'Istantaneo con Omi Pro';
+
+  @override
+  String get phoneHelpProBody =>
+      'Effettua l’upgrade per avere trascrizioni cloud in tempo reale e etichette dei parlanti, senza dover aspettare la ricarica.';
+
+  @override
+  String get leadAgentTitle => 'Agente principale';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Tocca il tuo pendente e parla. $name riceve ciò che dici e risponde nella sua chat.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name non ha ancora configurato la voce. Copia questo prompt e incollalo a $name. Tutto ciò che dici fino ad allora resta in attesa.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Copia prompt di configurazione vocale';
+
+  @override
+  String get leadAgentStatusListening => 'Principale · In ascolto';
+
+  @override
+  String get leadAgentStatusWebhook => 'Principale · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Principale · In coda offline';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Voce pronta';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Inviato a $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Inviato a $name · Consegnato';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Inviato a $name · In coda';
+  }
+
+  @override
+  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+
+  @override
+  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+
+  @override
+  String personaSourcesPublicBody(String name) {
+    return '“$name” is public. People who chat with it can learn from anything it uses.';
+  }
+
+  @override
+  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+
+  @override
+  String personaSourcesPublishBody(String name) {
+    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+  }
+
+  @override
+  String get personaSourcesPublicOnly => 'Use Public Data Only';
+
+  @override
+  String get personaSourcesPublicOnlyDetail =>
+      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+
+  @override
+  String get personaSourcesAllow => 'Allow Private Data';
+
+  @override
+  String get personaSourcesAllowDetail =>
+      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+
+  @override
+  String get personaSourcesLater =>
+      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+
+  @override
+  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+
+  @override
+  String get personaSourcesSetting => 'Public Persona';
+
+  @override
+  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+
+  @override
+  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+
+  @override
+  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+
+  @override
+  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+
+  @override
+  String get freshNoOmiGetOne => 'Non hai un Omi? Acquistane uno';
+
+  @override
+  String get freshKickerPrivacy => 'Privacy';
+
+  @override
+  String get freshDataEncrypted => 'Crittografati';
+
+  @override
+  String get freshDataEncryptedDetail => 'Durante il trasferimento e l\'archiviazione';
+
+  @override
+  String get freshDataOpenSource => 'Open source';
+
+  @override
+  String get freshDataOpenSourceDetail => 'Chiunque può verificare cosa fa';
+
+  @override
+  String get freshDataDelete => 'Eliminabili quando vuoi';
+
+  @override
+  String get freshDataDeleteDetail => 'Una conversazione o tutti i tuoi dati';
+
+  @override
+  String get freshKickerImportant => 'Importante';
+
+  @override
+  String get freshPermissionsTitle => 'Attiva notifiche e posizione';
+
+  @override
+  String get freshPermissionsNoteIphone => 'Il tuo iPhone ti chiederà il permesso per ciascuna.';
+
+  @override
+  String get freshPermissionsNotePhone => 'Il tuo telefono ti chiederà il permesso per ciascuna.';
+
+  @override
+  String get freshSampleNotification => 'Conversazione con Sam: 3 cose da fare';
+
+  @override
+  String get freshSamplePlace => 'Caffè con Sam';
+
+  @override
+  String get freshSamplePlaceDetail => 'Centro · 10:30';
+
+  @override
+  String get freshNotificationsOffTitle => 'Le notifiche sono disattivate';
+
+  @override
+  String get freshNotificationsOffBody => 'Non saprai quando un riepilogo o un\'attività è pronta.';
+
+  @override
+  String get freshLocationOffTitle => 'La posizione è disattivata';
+
+  @override
+  String get freshLocationOffBody => 'Le tue conversazioni non mostreranno dove sono avvenute.';
+
+  @override
+  String get freshTurnOnInSettings => 'Attiva nelle Impostazioni';
+
+  @override
+  String get freshContinueWithout => 'Continua senza';
+
+  @override
+  String get freshMoreLanguages => 'Altre lingue';
+
+  @override
+  String get freshRedLightReady => 'La luce rossa indica che è pronto per la connessione.';
+
+  @override
+  String get freshKickerTour => 'Tour';
+
+  @override
+  String get freshTourBody => 'Un breve tour pratico. Circa 2 minuti.';
+
+  @override
+  String get freshKickerAsk => 'Chiedi';
+
+  @override
+  String get freshAskTitle => 'Omi può rispondere alle tue domande';
+
+  @override
+  String get freshOneShortPress => 'Una pressione breve';
+
+  @override
+  String get freshAskOutLoud => 'Chiedi qualsiasi cosa ad alta voce';
+
+  @override
+  String get freshPressAgain => 'Premi di nuovo il pulsante quando hai finito';
+
+  @override
+  String get freshVoiceOffDetail => 'Le risposte restano sullo schermo';
+
+  @override
+  String get freshVoiceHeadphonesDetail => 'In privato, solo nelle tue orecchie';
+
+  @override
+  String get freshVoiceAlwaysDetail => 'Altoparlante del telefono quando non ci sono cuffie';
+
+  @override
+  String get freshKickerPower => 'Accensione';
+
+  @override
+  String get freshTurnOffTitle => 'Impariamo a spegnere il tuo Omi';
+
+  @override
+  String get freshTurnOffDetail => 'La luce si spegne e Omi si spegne';
+
+  @override
+  String get freshTurnOnTitle => 'Impariamo ad accendere il tuo Omi';
+
+  @override
+  String get freshTurnOnPress => 'Premi il pulsante una volta';
+
+  @override
+  String get freshTurnOnDetail => 'Omi vibra e ricomincia a registrare';
+
+  @override
+  String get freshLightBlue => 'Blu';
+
+  @override
+  String get freshLightRed => 'Rosso';
+
+  @override
+  String get freshLightNone => 'Luce spenta';
+
+  @override
+  String get freshLightReady => 'Pronto per la connessione';
+
+  @override
+  String get freshDoubleTapTitle => 'Scegli cosa fa il doppio tocco';
+
+  @override
+  String get freshMuteDetail => 'Metti in pausa la registrazione quando vuoi privacy';
+
+  @override
+  String get freshEndDetail => 'Salvala e iniziane una nuova';
+
+  @override
+  String get freshStarDetail => 'Segnala come importante';
+
+  @override
+  String get freshAskSummary => 'Premi, parla, premi di nuovo';
+
+  @override
+  String get freshVoiceAnswers => 'Risposte vocali';
+
+  @override
+  String get freshHoldButton => 'Tieni premuto il pulsante';
+
+  @override
+  String get freshReplay => 'Rivedi questo tour quando vuoi nelle Impostazioni.';
+
+  @override
+  String get freshKickerFirstRecording => 'Prima registrazione';
+
+  @override
+  String get freshWorkTitle => 'Che lavoro fai?';
+
+  @override
+  String get freshWorkFounder => 'Fondatore';
+
+  @override
+  String get freshWorkManager => 'Manager';
+
+  @override
+  String get freshWorkEngineer => 'Ingegnere';
+
+  @override
+  String get freshWhyTitle => 'Perché Omi?';
+
+  @override
+  String get freshChooseAny => 'Scegli quelle che vuoi';
+
+  @override
+  String get freshWhyMeetings => 'Riunioni';
+
+  @override
+  String get freshWhyStudying => 'Studio';
+
+  @override
+  String get freshKickerOneQuestion => 'Una domanda';
+
+  @override
+  String get freshKickerAiTools => 'Strumenti IA';
+
+  @override
+  String get freshAiToolsTitle => 'Dai un paio d\'orecchie alla tua IA';
+
+  @override
+  String freshAiToolsConnect(String app) {
+    return 'Connetti $app';
+  }
+
+  @override
+  String get freshKickerAlmostThere => 'Ci siamo quasi';
+
+  @override
+  String get freshUseOnMac => 'Usa Omi sul tuo Mac';
+
+  @override
+  String get freshWhileYouWait => 'Nell\'attesa';
+
+  @override
+  String get freshTrialReminder => 'Ti avviseremo prima che la prova finisca.';
 }

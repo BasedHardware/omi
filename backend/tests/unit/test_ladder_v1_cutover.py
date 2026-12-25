@@ -56,23 +56,8 @@ def test_flag_off_does_not_read_account_or_ledger(monkeypatch):
         pytest.fail('flag off performed a read')
 
     monkeypatch.setattr(ladder, 'account', forbidden)
-    assert ladder.enforce_budget('u') is False
     assert ladder.feature_allowed('u', 'screen_frame_judge') is None
     assert ladder.enforce_daily_cap('u') is None
-
-
-@pytest.mark.parametrize('percent,blocked', [(79.9, False), (80, False), (99.99, False), (100, True), (130, True)])
-def test_budget_hold_boundary(monkeypatch, percent, blocked):
-    snapshot = {'budget_percent': percent, 'plan_id': 'plus', 'period_id': '2026-10', 'reset_at': 1793491200}
-    monkeypatch.setattr(ladder, 'budget_snapshot', lambda *a, **k: snapshot)
-    if blocked:
-        with pytest.raises(HTTPException) as error:
-            ladder.enforce_budget('u')
-        assert error.value.status_code == 402
-        assert error.value.detail['state'] == 'held_pending_choice'
-        assert error.value.detail['choices'] == ['on_device', 'upgrade']
-    else:
-        assert ladder.enforce_budget('u') is True
 
 
 @pytest.mark.parametrize('plan,allowed', [('basic', False), ('plus', False), ('operator', True), ('architect', True)])
@@ -90,7 +75,6 @@ def test_legacy_price_bypasses_new_mechanics(monkeypatch):
         monkeypatch.setenv(flag, 'true')
     price = next(p for p, plan in catalog.RECOGNIZED_STRIPE_PRICE_PLAN_TYPES.items() if plan.value == 'plus')
     sub = subscription('plus', price)
-    assert ladder.budget_snapshot('u', sub) is None
     assert ladder.feature_allowed('u', 'proactive_agent', sub) is None
     assert catalog.resolve_price_entitlements(price) == catalog.get_entitlement_version('plus', 'legacy')
 
@@ -269,7 +253,7 @@ def choice_http(monkeypatch):
     monkeypatch.setattr(
         budget_choice,
         'resolve_transcription_allowance',
-        lambda *a: TranscriptionAllowance('on_device', 0, 'usage_budget_exhausted'),
+        lambda *a: TranscriptionAllowance('on_device', 0, 'plan_allowance_exhausted'),
     )
     monkeypatch.setattr(
         budget_choice.choices_db,
@@ -397,16 +381,5 @@ def test_flag_off_cold_import_never_resolves_database(monkeypatch):
     database.__getattr__ = forbidden
     with stub_modules({'database': database}):
         cold = load_module_fresh('utils.ladder_v1', str(Path(__file__).parents[2] / 'utils/ladder_v1.py'))
-        assert cold.budget_snapshot('u') is None
         assert cold.feature_allowed('u', 'screen_context') is None
         assert cold.enforce_daily_cap('u') is None
-
-
-@pytest.mark.parametrize('percent', [0, 80, 99.99])
-def test_chat_below_shared_budget_still_allowed(monkeypatch, percent):
-    monkeypatch.setattr(
-        ladder,
-        'budget_snapshot',
-        lambda *a, **k: {'budget_percent': percent, 'budget_units': 100, 'used_units': percent},
-    )
-    assert ladder.enforce_chat_budget('u') is True

@@ -161,6 +161,9 @@ class ExternalIntegration {
   String? chatToolsManifestUrl;
   String? mcpServerUrl;
 
+  /// The server's mark that the stored sign-in was refused.
+  bool mcpSignInRequired;
+
   ExternalIntegration({
     this.triggersOn,
     this.webhookUrl,
@@ -172,6 +175,7 @@ class ExternalIntegration {
     this.actions,
     this.chatToolsManifestUrl,
     this.mcpServerUrl,
+    this.mcpSignInRequired = false,
   });
 
   factory ExternalIntegration.fromJson(Map<String, dynamic> json) {
@@ -196,6 +200,7 @@ class ExternalIntegration {
       actions: generated.actions?.map(Action.fromGenerated).toList(),
       chatToolsManifestUrl: generated.chatToolsManifestUrl,
       mcpServerUrl: generated.mcpServerUrl,
+      mcpSignInRequired: generated.mcpSignInRequired,
     );
   }
 
@@ -224,6 +229,7 @@ class ExternalIntegration {
       'actions': actions?.map((e) => e.toJson()).toList(),
       'chat_tools_manifest_url': chatToolsManifestUrl,
       if (mcpServerUrl != null) 'mcp_server_url': mcpServerUrl,
+      if (mcpSignInRequired) 'mcp_sign_in_required': true,
     };
   }
 }
@@ -589,6 +595,8 @@ class App {
   bool isOwner(String uid) {
     return this.uid == uid;
   }
+
+  bool get needsMcpSignIn => externalIntegration?.mcpSignInRequired ?? false;
 
   bool isUnderReview() {
     return status == 'under-review';

@@ -105,9 +105,11 @@ def get_db_imports(source: str) -> Tuple[Set[str], Set[str]]:
                 for alias in node.names:
                     # Construction of an async Redis client is lazy. Socket I/O
                     # starts when the caller awaits a command or subscription.
-                    # The username helper only reads the environment.
+                    # The username and TLS helpers read the environment; the
+                    # TLS helper also loads its CA once, cached.
                     if node.module == 'database.redis_connection' and alias.name in (
                         'create_async_redis_client',
+                        'redis_tls_kwargs',
                         'redis_username_kwargs',
                     ):
                         continue

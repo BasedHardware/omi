@@ -82,6 +82,9 @@ These settings are part of the Release handoff and must be verified there.
    per owner and client process per UTC hour. The collector deduplicates across
    clients. Review the reporting-owner count by hour against expected rollout
    coverage. One positive heartbeat only proves some intake.
+   Desktop sends no heartbeat, so `reporting_owners` is mobile only. Read the
+   desktop shadow from `omi_client_device_signal_hourly_owners{signal="desktop_health_event"}`
+   against PostHog `desktop_health_event` distinct owners for the same cohort.
 3. Apply the eight `Device Signals Prometheus` rules via the approved Grafana
    provisioning path. Their UIDs end in `-prom` and use the existing
    `omi-tier-silent` mute. Keep the original eight active. Record the UTC hour

@@ -1,0 +1,18 @@
+{
+ "schema_version": 1,
+ "batch_id": "6f1e3f0a-58f4-4f5d-9a3f-2f4d3a1b7c01",
+ "observations": [
+  {
+   "event_id": "6f1e3f0a-58f4-4f5d-9a3f-2f4d3a1b7c02",
+   "occurred_at": "2026-12-10T12:00:00Z",
+   "platform": "ios",
+   "channel": "production",
+   "family": "conversation_processing",
+   "attributes": {
+    "operation_id": "6f1e3f0a-58f4-4f5d-9a3f-2f4d3a1b7c03",
+    "outcome": "completed",
+    "latency_ms": 1200
+   }
+  }
+ ]
+}

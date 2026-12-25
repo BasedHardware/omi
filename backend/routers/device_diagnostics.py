@@ -99,8 +99,9 @@ class ChunkDiagnosticsReceipt(BaseModel):
 def _admin_key(
     x_admin_key: str = Header(..., alias='X-Admin-Key'),
     x_admin_user: str | None = Header(None, alias='X-Admin-User'),
+    request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request; direct callers omit it
 ) -> str:
-    if not has_valid_admin_key(x_admin_key):
+    if not has_valid_admin_key(x_admin_key, request):
         raise HTTPException(status_code=403, detail='Invalid admin key')
     key_id = hashlib.sha256(x_admin_key.encode()).hexdigest()[:8]
     return f'admin:{key_id}/{x_admin_user[:64] if x_admin_user else "unattributed"}'

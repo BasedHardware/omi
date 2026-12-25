@@ -290,6 +290,36 @@ def test_backfilled_rows_take_the_live_trigger_and_floor(monkeypatch):
     assert triggers == [ProcessingTrigger.CAPTURE_END]
 
 
+@pytest.mark.parametrize('overview, covered', [('', False), ('Synthetic notes', True)])
+def test_custom_stt_budget_stop_leaves_notes_and_coverage_open(monkeypatch, overview, covered):
+    from utils.conversations import process_conversation as process
+
+    row = {
+        'id': 'w',
+        'v3_derived': True,
+        'backfilled': True,
+        'uses_custom_stt': True,
+        'kind': 'conversation',
+        'created_at': AT,
+        'started_at': AT,
+        'finished_at': AT,
+        'structured': {},
+        'transcript_segments': [{'text': 'word ' * 100, 'start': 0, 'end': 10, 'is_user': False}],
+    }
+    settled = []
+    monkeypatch.setattr(writers, 'begin_processing', lambda *a, **kw: True)
+    monkeypatch.setattr(writers, 'settle_processing', lambda *a, **kw: settled.append((a, kw)))
+
+    def budget_stop(uid, language, conversation, **kw):
+        kw['persistence_observer'](True)
+        return SimpleNamespace(status='completed', structured={'title': 'word word', 'overview': overview})
+
+    monkeypatch.setattr(process, 'process_conversation', budget_stop)
+    service._process('u', row, 'token')
+    ((args, kwargs),) = settled
+    assert (args[4] == AT, kwargs['notes']) == (covered, covered)
+
+
 # ---- partitions -----------------------------------------------------------------------------
 
 

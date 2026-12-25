@@ -113,6 +113,8 @@ _BATCH_PIPELINE_LISTEN_ONLY = frozenset(
         # Held expiry/requeue is owned by main.py maintenance/RPC and GPU workers;
         # pusher does not run the held maintenance loop or worker failure writer.
         'BATCH_HELD_DEAD_LETTER_ENABLED',
+        # Go usage is published by the enrichment route, which only main.py mounts.
+        'BATCH_GO_USAGE_PUBLISH_ENABLED',
         # The hourly census runs on the same main.py held maintenance lane.
         'BATCH_PARKED_JOB_SWEEPER_ENABLED',
         # main.py owns the record intake drain; pusher.main never starts it.
@@ -182,6 +184,9 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
         {
             # Listen mounts sync upload admission; pusher never accepts sync filenames.
             "SYNC_FUTURE_CAPTURE_CLAMP_ENABLED",
+            # SCA-3881: only backend-listen builds the 860-child STT zero baseline;
+            # pusher drops ~30k zero omi_fallback_total series.
+            "OMI_FALLBACK_STT_ZERO_BASELINE",
             # The unlimited_v2 backfill/import day cap is enforced by listen
             # admission and the Cloud Run sync/batch hosts through the shared
             # funded allowance; pusher never admits managed transcription
@@ -239,7 +244,6 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "GEMINI_API_KEY",
             "GROQ_API_KEY",
             "HOSTED_PUSHER_API_URL",
-            "HOSTED_TRANSLATION_API_URL",
             "HOSTED_VAD_API_URL",
             "LISTEN_FINALIZATION_BYOK_ABANDONMENT_ENABLED",
             "LISTEN_FINALIZATION_ORPHAN_STALE_SECONDS",
@@ -282,8 +286,31 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
     | _BATCH_PIPELINE_LISTEN_ONLY,
     "prod": frozenset(
         {
+            # Only Listen holds live socket audio while the deletion gate refuses writes.
+            "LIVE_AUDIO_HOLD_ENABLED",
+            # Listen admits listend peers on its WebSocket receiver.
+            "LISTEN_EDGE_ENABLED",
+            # Only Listen negotiates the desktop idle heartbeat on /v4/listen. Pusher never sees the control.
+            "LISTEN_IDLE_HEARTBEAT_ENABLED",
+            # SCA-3881: only backend-listen builds the 860-child STT zero baseline;
+            # pusher drops ~30k zero omi_fallback_total series.
+            "OMI_FALLBACK_STT_ZERO_BASELINE",
+            "LISTEN_EDGE_TRUSTED_CIDRS",
+            # SCA-8046: the listend promotion gate reads shadow VAD on the receiver.
+            "LISTEN_EDGE_SHADOW_VAD",
+            # Listen selects the pushd destination and shadow cohort at session start.
+            "LISTEN_PUSHD_ROUTE_MODE",
+            "LISTEN_PUSHD_MIRROR_PERCENT",
+            "HOSTED_PUSHD_API_URL",
             # SCA-6184 preserves the epoch on Listen during A4. Pusher does not run the late-sweep reconciler.
             "FIRESTORE_MIGRATION_EPOCH",
+            # SCA-4790: the first-week summary guarantee serves the listen server only.
+            # Pusher finalizes recordings in-process, but David's 2026-12-12 producer
+            # approval named listen and the main app server, so pusher stays off until
+            # its own decision. Listen carries its value in chart env, which overrides
+            # the shared prod-omi-backend-config envFrom (that map stays false).
+            "FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED",
+            "FIRST_WEEK_SUMMARY_DEADLINE_HOURS",
             # SCA-6392: Pusher leaves these unbound and defaults both behaviors
             # off at startup pending their scoped admission. Listen keeps its bindings.
             "BATCH_READY_COUNT_CAP_ENABLED",
@@ -298,16 +325,15 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED",
             # Listen mounts sync upload admission; pusher never accepts sync filenames.
             "SYNC_FUTURE_CAPTURE_CLAMP_ENABLED",
+            # SCA-3881: only backend-listen builds the 860-child STT zero baseline;
+            # pusher drops ~30k zero omi_fallback_total series.
+            "OMI_FALLBACK_STT_ZERO_BASELINE",
             # The unlimited_v2 backfill/import day cap is enforced by listen
             # admission and the Cloud Run sync/batch hosts through the shared
             # funded allowance; pusher never admits managed transcription
             # against a user-day.
             "UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED",
             "UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS",
-            # Only listen's runtime reads these to advertise mobile control-channel
-            # admission. Pusher never grants permission; sync archives unconditionally.
-            "MOBILE_STANDARD_BATCH_ENABLED",
-            "MOBILE_STANDARD_BATCH_PERCENT",
             # Only listen reads the mobile/web server-batch-only cohorts: server_batch.selected via
             # request_eligible and via eligible <- create_in_progress_conversation, both called only
             # from routers/listen. Pusher's finalizer uses owned/has_audio and never admits capture.
@@ -332,6 +358,7 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             # Listen-only Soniox idle-close treatment cohort; pusher opens no Soniox stream.
             "SONIOX_CIRCUIT_COOLDOWN_SECONDS",
             "SONIOX_CIRCUIT_FAILURE_THRESHOLD",
+            "SONIOX_IDLE_CLOSE_SECONDS",
             "STT_ACCOUNT_CIRCUIT_COOLDOWN_SECONDS",
             "STT_CIRCUIT_HALF_OPEN_PROBES",
             "STT_SHED_CONNECT_FAILURES",
@@ -420,7 +447,7 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
     | _FINALIZATION_REPLAY_LISTEN_ONLY,
 }
 
-# Pusher owns the process-local shadow worker; sync/backfill also runs the
+# Pusher and sync/backfill run the
 # authoritative final pass from stage B. Backend-listen must stay excluded. Validate
 # exact literals below as well as names, rather than exempting arbitrary values.
 PROD_FINAL_PASS_SHADOW_VALUES = {
@@ -467,19 +494,10 @@ PUSHER_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "AUDIO_ARCHIVE_REGIONAL_CHUNKS_PERCENT",
             "REDIS_DB_HOST",
             "TYPESENSE_HOST",
-            # Process-local final-pass shadow is admitted only on the prod pusher.
-            "TRANSCRIPTION_SHADOW_ENABLED",
-            "TRANSCRIPTION_SHADOW_KILL_SWITCH",
-            "TRANSCRIPTION_SHADOW_UID_ALLOWLIST",
-            "TRANSCRIPTION_SHADOW_PERCENT",
-            "TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS",
             # Listen reads its STT cap enforcement and fallback cohort from privateSecretEnv (Secret
             # Manager references, not env literals); pusher keeps its public observe-only values.
             "STT_CAP_DISPATCH_ENFORCEMENT",
             "STT_CAP_DISPATCH_COHORT",
-            # Retired speaker-grouping shadow (#26828): Listen dropped the empty selector (SCA-5315);
-            # pusher still binds it empty until its own values are cleaned up.
-            "SPEAKER_GROUPING_SHADOW_UID_ALLOWLIST",
         }
     )
     | frozenset(PROD_FINAL_PASS_SHADOW_VALUES),
@@ -493,16 +511,11 @@ LISTEN_ONLY_ZERO_OR_ABSENT = frozenset({"FSR_QUEUE_AGE_PUBLISHER"})
 # belong in the only-allowed sets above, not here.
 SHARED_VALUE_DIFF_ALLOWED: dict[str, frozenset[str]] = {
     # Live TDT is a listen-only experiment; pusher retains its existing STT route.
-    # Final-pass shadow runs on the dev pusher finalizer only. Backend-listen
-    # dispatches finalization but cannot own this process-local shadow worker.
     "dev": frozenset(
         {
             "DD_SERVICE",
             "STRIPE_ARCHITECT_MONTHLY_PRICE_ID",
             "STT_SERVICE_MODELS",
-            "TRANSCRIPTION_SHADOW_ENABLED",
-            "TRANSCRIPTION_SHADOW_UID_ALLOWLIST",
-            "TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS",
             # Backend-listen publishes queue age; pusher stays explicitly disabled.
             "FSR_QUEUE_AGE_PUBLISHER",
         }
@@ -510,47 +523,7 @@ SHARED_VALUE_DIFF_ALLOWED: dict[str, frozenset[str]] = {
     # The 1% windowed-TDT canary is listen-only. Pusher retains its streaming
     # and prerecorded policy while allocated listen sessions may lead with TDT.
     # Backend-listen also owns the queue-age publisher; pusher remains disabled.
-    "prod": frozenset({"BUCKET_SPEECH_PROFILES", "DD_SERVICE", "STT_SERVICE_MODELS", "FSR_QUEUE_AGE_PUBLISHER"}),
-}
-
-# Read levers listen may carry while pusher keeps the code default (absent or 0).
-# The rest of FIRESTORE_READ_LEVERS must still match exactly.
-# SCA-6348: late erasure runs only under the reconciler lease, which pusher never takes.
-LISTEN_ONLY_LEVERS: dict[str, frozenset[str]] = {
-    "dev": frozenset(),
-    "prod": frozenset({"bpp_late_erasure_execute"}),
-}
-
-
-def _levers_match_outside(pusher_value: str, listen_value: str, listen_only: frozenset[str]) -> bool:
-    """True when the lever maps differ only by listen-only levers pusher leaves at 0."""
-    try:
-        pusher, listen = json.loads(pusher_value), json.loads(listen_value)
-    except ValueError:
-        return False
-    if not isinstance(pusher, dict) or not isinstance(listen, dict):
-        return False
-    if any(pusher.get(name, 0) != 0 for name in listen_only):
-        return False
-    return {k: v for k, v in pusher.items() if k not in listen_only} == {
-        k: v for k, v in listen.items() if k not in listen_only
-    }
-
-
-DEV_SHADOW_VALUES = {
-    "TRANSCRIPTION_SHADOW_ENABLED": ("true", "false"),
-    "TRANSCRIPTION_SHADOW_KILL_SWITCH": ("false", "false"),
-    "TRANSCRIPTION_SHADOW_UID_ALLOWLIST": ("omi-release-probe", ""),
-    "TRANSCRIPTION_SHADOW_PERCENT": ("0", "0"),
-    "TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS": ("1", "0"),
-}
-
-PROD_SHADOW_VALUES = {
-    "TRANSCRIPTION_SHADOW_ENABLED": ("true", None),
-    "TRANSCRIPTION_SHADOW_KILL_SWITCH": ("false", None),
-    "TRANSCRIPTION_SHADOW_UID_ALLOWLIST": ("vi7SA9ckQCe4ccobWNxlbdcNdC23", None),
-    "TRANSCRIPTION_SHADOW_PERCENT": ("0", None),
-    "TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS": ("1", None),
+    "prod": frozenset({"DD_SERVICE", "STT_SERVICE_MODELS", "FSR_QUEUE_AGE_PUBLISHER"}),
 }
 
 
@@ -726,7 +699,7 @@ def validate_preflight(root: Path = ROOT) -> list[str]:
         allowed_value_diff = SHARED_VALUE_DIFF_ALLOWED[env]
         shared = set(pusher_env) & set(listen_env)
         # Accept only a complete reviewed stage, never independently widened flags.
-        prod_scope = {**PROD_SHADOW_VALUES, **PROD_FINAL_PASS_SHADOW_VALUES}
+        prod_scope = dict(PROD_FINAL_PASS_SHADOW_VALUES)
         if env == "prod":
             stages = json.loads((root / "config/diarization-cohort-stages.json").read_text())
             selected = next(
@@ -741,7 +714,7 @@ def validate_preflight(root: Path = ROOT) -> list[str]:
                 errors.append("[prod] shadow scope must match a complete reviewed stage")
             else:
                 prod_scope = {name: (value, prod_scope[name][1]) for name, value in selected.items()}
-        for name, (expected_pusher, expected_listen) in (DEV_SHADOW_VALUES if env == "dev" else prod_scope).items():
+        for name, (expected_pusher, expected_listen) in ({} if env == "dev" else prod_scope).items():
             actual_pusher = pusher_env[name].value if name in pusher_env else None
             actual_listen = listen_env[name].value if name in listen_env else None
             if (actual_pusher, actual_listen) != (expected_pusher, expected_listen):
@@ -759,10 +732,6 @@ def validate_preflight(root: Path = ROOT) -> list[str]:
                     errors.append(f"[{env}] SHARED_VALUE_DIFF_ALLOWED entry {name} now matches; remove it")
                 continue
             if name in REQUIRED_IDENTICAL_LITERALS:
-                continue
-            if name == "FIRESTORE_READ_LEVERS" and _levers_match_outside(
-                pusher_value, listen_value, LISTEN_ONLY_LEVERS[env]
-            ):
                 continue
             if name not in allowed_value_diff:
                 errors.append(

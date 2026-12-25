@@ -160,7 +160,7 @@ def test_pl194_overlapping_pull_cannot_clear_newer_cooldown(store_backend, monke
         batch_pipeline_policy, 'resolve_stage_policy', lambda uid, stage: resolve_stage_policy(uid, stage, flags={})
     )
     queue = Scheduler(h.store, worker_id='synthetic-worker')
-    item = WorkItem('one', uid, 1, 'gs://synthetic/one', 30, Priority.FRESH)
+    item = WorkItem('one', uid, 900, 'gs://synthetic/one', 30, Priority.FRESH)
     policy = resolve_batch_policy(uid, flags={}, now=1000)
     assert h.store.run(lambda tx: queue.enqueue_in_transaction(tx, item, 1000, policy=policy))
     candidate, candidates_hook, run = h.store.control_candidate, h.store.control_candidates, h.store.run

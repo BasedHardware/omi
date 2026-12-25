@@ -285,8 +285,12 @@ Listen `preStop` is `sleep 15`, termination grace 120s. Pusher calls local
 explicitly say the ALB/NEG path cuts existing WebSockets; reconnect is recovery,
 not a zero-drop drain. PDB 80% protects availability, not session continuity.
 Longer sleeps or a one-at-a-time `kubectl drain` cannot establish zero dropped
-sessions. **No evict/delete/Helm pod-template rollout on active sessions.** Cordon only
+sessions. **No evict/delete on active sessions during a node evacuation.** Cordon only
 prevents scheduling; it does not drain admission or migrate existing sessions.
+Routine Listen releases are separate: an image or pod-template roll through the
+deployer may run in place at any hour (R-20261101-08, David's 2026-12-18 decision on
+SCA-2225; roll 50361844434 at fb450eb35 showed zero LB 5xx and zero terminal audio
+loss). Clients reconnect, and that reconnect is the accepted recovery for a roll.
 
 Required sequence:
 

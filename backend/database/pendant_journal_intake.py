@@ -13,6 +13,7 @@ from google.cloud import firestore
 
 from database._client import run_transactional
 from database import pendant_journal_reads
+from utils.batch_pipeline.artifact_reads import status_read_budget
 from database.pendant_journal_page import IntakeDenied as IntakeDenied
 from database.pendant_journal_reservations import active_reservations, prepare_upload
 from database.pendant_journal_page import Key, PageConflict, admit, decisions, identity
@@ -45,7 +46,10 @@ def check_journal_generation(client, transaction, owner_id, generation):
     if generation is None:
         return None
     root = owners(client, stage_name()).document(privacy_owner_key(owner_id))
-    state = root.get(transaction=transaction).to_dict() or {}
+    # This fence can be the last read while flushing a status-poll redrive.
+    budget = status_read_budget.get()
+    options = {'timeout': budget.timeout(10), 'retry': None} if budget is not None else {}
+    state = root.get(transaction=transaction, **options).to_dict() or {}
     if state.get('generation') != generation or state.get('state') != 'open':
         raise BatchPrivacyBlocked('recording_privacy_changed')
     return root
@@ -93,6 +97,21 @@ class Intake:
         # Owner erasure installs a durable fence here before walking attempted
         # objects. A delayed writer cannot recreate an absent parent authority.
         self.authorize(tx, key)
+        return self._open_generation(tx, key)
+
+    def check_settlement(self, tx, uid, key):
+        """Accounting only, inside publication_fence. No authority to read or admit audio."""
+        from database.batch_pipeline_privacy import PRIVACY_COLLECTION, privacy_owner_key
+
+        if uid != self.processing_owner or privacy_owner_key(uid) != key.owner_key:
+            raise IntakeDenied('journal owner mismatch')
+        ref = self.client.collection(PRIVACY_COLLECTION).document(key.owner_key)
+        privacy = ref.get(transaction=tx).to_dict() or {}
+        if privacy.get('blocked') or privacy.get('purging') or privacy.get('generation', 0) != key.generation >> 24:
+            raise IntakeDenied('privacy generation changed')
+        return self._open_generation(tx, key)
+
+    def _open_generation(self, tx, key):
         snapshot = self._owner(key).get(transaction=tx)
         row = snapshot.to_dict() or {}
         if row.get('generation') != key.generation or row.get('state') != 'open':

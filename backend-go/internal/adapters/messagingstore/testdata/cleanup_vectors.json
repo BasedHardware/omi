@@ -1,0 +1,2147 @@
+{
+  "format": "messaging-cleanup-vectors/v1",
+  "python_commit": "e9e08bd04a0830f85bf77a0f7e02686989cde551",
+  "note": "given and when are authored; then is written only by record_python.py from MessagingStore.cleanup on the Firestore emulator; expect_go is set only by the captain.",
+  "vectors": [
+    {
+      "id": "mm-01-empty-store",
+      "rules": [
+        "receipt-of-zeros"
+      ],
+      "now": "2026-12-10T21:17:00Z",
+      "retention_days": 30,
+      "given": [],
+      "then": {
+        "counts": {
+          "proofs": 0,
+          "identities": 0,
+          "inbox": 0,
+          "waitlist": 0
+        },
+        "survivors": []
+      },
+      "expect_go": null
+    },
+    {
+      "id": "mm-02-proof-expiring-exactly-now-is-removed-with-its-mirror",
+      "rules": [
+        "proof-boundary-inclusive"
+      ],
+      "now": "2026-12-10T21:17:00Z",
+      "retention_days": 30,
+      "given": [
+        {
+          "path": "users/uid-test-a",
+          "fields": {
+            "name": "Synthetic contract user"
+          }
+        },
+        {
+          "path": "channel_link_proofs/proof-test-1",
+          "fields": {
+            "channel": "loopback",
+            "provider": "fake",
+            "kind": "token",
+            "expires_at": {
+              "$now": 0
+            },
+            "uid": "uid-test-a"
+          }
+        },
+        {
+          "path": "users/uid-test-a/channel_link_proofs/proof-test-1",
+          "fields": {
+            "expires_at": {
+              "$now": 0
+            }
+          }
+        }
+      ],
+      "then": {
+        "counts": {
+          "proofs": 1,
+          "identities": 0,
+          "inbox": 0,
+          "waitlist": 0
+        },
+        "survivors": [
+          "users/uid-test-a"
+        ]
+      },
+      "expect_go": null
+    },
+    {
+      "id": "mm-03-proof-one-second-from-expiry-is-kept",
+      "rules": [
+        "proof-boundary-inclusive"
+      ],
+      "now": "2026-12-10T21:17:00Z",
+      "retention_days": 30,
+      "given": [
+        {
+          "path": "users/uid-test-a",
+          "fields": {
+            "name": "Synthetic contract user"
+          }
+        },
+        {
+          "path": "channel_link_proofs/proof-test-1",
+          "fields": {
+            "channel": "loopback",
+            "provider": "fake",
+            "kind": "token",
+            "expires_at": {
+              "$now": 1
+            },
+            "uid": "uid-test-a"
+          }
+        },
+        {
+          "path": "users/uid-test-a/channel_link_proofs/proof-test-1",
+          "fields": {
+            "expires_at": {
+              "$now": 1
+            }
+          }
+        }
+      ],
+      "then": {
+        "counts": {
+          "proofs": 0,
+          "identities": 0,
+          "inbox": 0,
+          "waitlist": 0
+        },
+        "survivors": [
+          "channel_link_proofs/proof-test-1",
+          "users/uid-test-a",
+          "users/uid-test-a/channel_link_proofs/proof-test-1"
+        ]
+      },
+      "expect_go": null
+    },
+    {
+      "id": "mm-04-silent-unknown-identity-at-the-cutoff-is-purged-with-its-subtree",
+      "rules": [
+        "identity-boundary-inclusive",
+        "identity-subtree"
+      ],
+      "now": "2026-12-10T21:17:00Z",
+      "retention_days": 30,
+      "given": [
+        {
+          "path": "channel_identities/identity-test-1",
+          "fields": {
+            "channel": "loopback",
+            "provider": "fake",
+            "active": false,
+            "created_at": {
+              "$cutoff": -7776000
+            },
+            "last_inbound_at": {
+              "$cutoff": 0
+            }
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-1/inbox/row-test-pending",
+          "fields": {
+            "status": "pending",
+            "created_at": {
+              "$cutoff": -5184000
+            },
+            "channel": "loopback",
+            "provider": "fake",
+            "supersedes": true,
+            "chat": "chat-test",
+            "payload": "synthetic-ciphertext"
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-1/inbox/row-test-done",
+          "fields": {
+            "status": "done",
+            "created_at": {
+              "$cutoff": -5184000
+            },
+            "channel": "loopback",
+            "provider": "fake",
+            "supersedes": true,
+            "chat": "chat-test",
+            "done_at": {
+              "$cutoff": 5
+            }
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-1/inbox/row-test-expired",
+          "fields": {
+            "status": "expired",
+            "created_at": {
+              "$cutoff": -5184000
+            },
+            "channel": "loopback",
+            "provider": "fake",
+            "supersedes": true,
+            "chat": "chat-test",
+            "payload": "synthetic-ciphertext"
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-1/inbound_chat_heads/chat-test",
+          "fields": {
+            "provider_message_id": "message-test-1",
+            "received_at": {
+              "$cutoff": -5184000
+            }
+          }
+        }
+      ],
+      "then": {
+        "counts": {
+          "proofs": 0,
+          "identities": 1,
+          "inbox": 0,
+          "waitlist": 0
+        },
+        "survivors": []
+      },
+      "expect_go": null
+    },
+    {
+      "id": "mm-05-identity-heard-one-second-after-the-cutoff-is-kept",
+      "rules": [
+        "identity-boundary-inclusive"
+      ],
+      "now": "2026-12-10T21:17:00Z",
+      "retention_days": 30,
+      "given": [
+        {
+          "path": "channel_identities/identity-test-1",
+          "fields": {
+            "channel": "loopback",
+            "provider": "fake",
+            "active": false,
+            "created_at": {
+              "$cutoff": -7776000
+            },
+            "last_inbound_at": {
+              "$cutoff": 1
+            }
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-1/inbox/row-test-pending",
+          "fields": {
+            "status": "pending",
+            "created_at": {
+              "$cutoff": -5184000
+            },
+            "channel": "loopback",
+            "provider": "fake",
+            "supersedes": true,
+            "chat": "chat-test",
+            "payload": "synthetic-ciphertext"
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-1/inbound_chat_heads/chat-test",
+          "fields": {
+            "provider_message_id": "message-test-1",
+            "received_at": {
+              "$cutoff": -5184000
+            }
+          }
+        }
+      ],
+      "then": {
+        "counts": {
+          "proofs": 0,
+          "identities": 0,
+          "inbox": 0,
+          "waitlist": 0
+        },
+        "survivors": [
+          "channel_identities/identity-test-1",
+          "channel_identities/identity-test-1/inbound_chat_heads/chat-test",
+          "channel_identities/identity-test-1/inbox/row-test-pending"
+        ]
+      },
+      "expect_go": null
+    },
+    {
+      "id": "mm-06-inactive-identity-that-names-an-account-is-kept",
+      "rules": [
+        "identity-keep-linked"
+      ],
+      "now": "2026-12-10T21:17:00Z",
+      "retention_days": 30,
+      "given": [
+        {
+          "path": "users/uid-test-a",
+          "fields": {
+            "name": "Synthetic contract user"
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-1",
+          "fields": {
+            "channel": "loopback",
+            "provider": "fake",
+            "active": false,
+            "created_at": {
+              "$cutoff": -7776000
+            },
+            "last_inbound_at": {
+              "$cutoff": -864000
+            },
+            "uid": "uid-test-a",
+            "external_id": "ext-identity-test-1",
+            "generation": "gen-test",
+            "linked_at": {
+              "$cutoff": -6912000
+            }
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-1/inbox/row-test-pending",
+          "fields": {
+            "status": "pending",
+            "created_at": {
+              "$cutoff": -5184000
+            },
+            "channel": "loopback",
+            "provider": "fake",
+            "supersedes": true,
+            "chat": "chat-test",
+            "payload": "synthetic-ciphertext"
+          }
+        }
+      ],
+      "then": {
+        "counts": {
+          "proofs": 0,
+          "identities": 0,
+          "inbox": 0,
+          "waitlist": 0
+        },
+        "survivors": [
+          "channel_identities/identity-test-1",
+          "channel_identities/identity-test-1/inbox/row-test-pending",
+          "users/uid-test-a"
+        ]
+      },
+      "expect_go": null
+    },
+    {
+      "id": "mm-07-active-identity-is-kept-however-silent",
+      "rules": [
+        "identity-keep-active"
+      ],
+      "now": "2026-12-10T21:17:00Z",
+      "retention_days": 30,
+      "given": [
+        {
+          "path": "users/uid-test-a",
+          "fields": {
+            "name": "Synthetic contract user"
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-1",
+          "fields": {
+            "channel": "loopback",
+            "provider": "fake",
+            "active": true,
+            "created_at": {
+              "$cutoff": -7776000
+            },
+            "last_inbound_at": {
+              "$cutoff": -864000
+            },
+            "uid": "uid-test-a",
+            "external_id": "ext-identity-test-1",
+            "generation": "gen-test",
+            "linked_at": {
+              "$cutoff": -6912000
+            }
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-1/inbox/row-test-pending",
+          "fields": {
+            "status": "pending",
+            "created_at": {
+              "$cutoff": -5184000
+            },
+            "channel": "loopback",
+            "provider": "fake",
+            "supersedes": true,
+            "chat": "chat-test",
+            "payload": "synthetic-ciphertext"
+          }
+        }
+      ],
+      "then": {
+        "counts": {
+          "proofs": 0,
+          "identities": 0,
+          "inbox": 0,
+          "waitlist": 0
+        },
+        "survivors": [
+          "channel_identities/identity-test-1",
+          "channel_identities/identity-test-1/inbox/row-test-pending",
+          "users/uid-test-a"
+        ]
+      },
+      "expect_go": null
+    },
+    {
+      "id": "mm-08-identity-with-a-running-inbox-row-is-kept",
+      "rules": [
+        "identity-keep-running"
+      ],
+      "now": "2026-12-10T21:17:00Z",
+      "retention_days": 30,
+      "given": [
+        {
+          "path": "channel_identities/identity-test-1",
+          "fields": {
+            "channel": "loopback",
+            "provider": "fake",
+            "active": false,
+            "created_at": {
+              "$cutoff": -7776000
+            },
+            "last_inbound_at": {
+              "$cutoff": -864000
+            }
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-1/inbox/row-test-running",
+          "fields": {
+            "status": "running",
+            "created_at": {
+              "$cutoff": -5184000
+            },
+            "channel": "loopback",
+            "provider": "fake",
+            "supersedes": true,
+            "chat": "chat-test",
+            "payload": "synthetic-ciphertext",
+            "started_at": {
+              "$cutoff": -5184000
+            }
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-1/inbox/row-test-pending",
+          "fields": {
+            "status": "pending",
+            "created_at": {
+              "$cutoff": -5184000
+            },
+            "channel": "loopback",
+            "provider": "fake",
+            "supersedes": true,
+            "chat": "chat-test",
+            "payload": "synthetic-ciphertext"
+          }
+        }
+      ],
+      "then": {
+        "counts": {
+          "proofs": 0,
+          "identities": 0,
+          "inbox": 0,
+          "waitlist": 0
+        },
+        "survivors": [
+          "channel_identities/identity-test-1",
+          "channel_identities/identity-test-1/inbox/row-test-pending",
+          "channel_identities/identity-test-1/inbox/row-test-running"
+        ]
+      },
+      "expect_go": null
+    },
+    {
+      "id": "mm-09-identity-without-last-inbound-is-kept",
+      "rules": [
+        "identity-keep-missing-time"
+      ],
+      "now": "2026-12-10T21:17:00Z",
+      "retention_days": 30,
+      "given": [
+        {
+          "path": "channel_identities/identity-test-1",
+          "fields": {
+            "channel": "loopback",
+            "provider": "fake",
+            "active": false,
+            "created_at": {
+              "$cutoff": -7776000
+            }
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-1/inbox/row-test-pending",
+          "fields": {
+            "status": "pending",
+            "created_at": {
+              "$cutoff": -5184000
+            },
+            "channel": "loopback",
+            "provider": "fake",
+            "supersedes": true,
+            "chat": "chat-test",
+            "payload": "synthetic-ciphertext"
+          }
+        }
+      ],
+      "then": {
+        "counts": {
+          "proofs": 0,
+          "identities": 0,
+          "inbox": 0,
+          "waitlist": 0
+        },
+        "survivors": [
+          "channel_identities/identity-test-1",
+          "channel_identities/identity-test-1/inbox/row-test-pending"
+        ]
+      },
+      "expect_go": null
+    },
+    {
+      "id": "mm-10-done-inbox-row-at-the-cutoff-is-removed-and-its-identity-kept",
+      "rules": [
+        "inbox-boundary-inclusive"
+      ],
+      "now": "2026-12-10T21:17:00Z",
+      "retention_days": 30,
+      "given": [
+        {
+          "path": "users/uid-test-a",
+          "fields": {
+            "name": "Synthetic contract user"
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-1",
+          "fields": {
+            "channel": "loopback",
+            "provider": "fake",
+            "active": true,
+            "created_at": {
+              "$cutoff": -7776000
+            },
+            "last_inbound_at": {
+              "$now": -60
+            },
+            "uid": "uid-test-a",
+            "external_id": "ext-identity-test-1",
+            "generation": "gen-test",
+            "linked_at": {
+              "$cutoff": -6912000
+            }
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-1/inbox/row-test-at-cutoff",
+          "fields": {
+            "status": "done",
+            "created_at": {
+              "$cutoff": -5184000
+            },
+            "channel": "loopback",
+            "provider": "fake",
+            "supersedes": true,
+            "chat": "chat-test",
+            "done_at": {
+              "$cutoff": 0
+            }
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-1/inbox/row-test-after-cutoff",
+          "fields": {
+            "status": "done",
+            "created_at": {
+              "$cutoff": -5184000
+            },
+            "channel": "loopback",
+            "provider": "fake",
+            "supersedes": true,
+            "chat": "chat-test",
+            "done_at": {
+              "$cutoff": 1
+            }
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-1/inbox/row-test-long-done",
+          "fields": {
+            "status": "done",
+            "created_at": {
+              "$cutoff": -5184000
+            },
+            "channel": "loopback",
+            "provider": "fake",
+            "supersedes": true,
+            "chat": "chat-test",
+            "done_at": {
+              "$cutoff": -1728000
+            }
+          }
+        }
+      ],
+      "then": {
+        "counts": {
+          "proofs": 0,
+          "identities": 0,
+          "inbox": 2,
+          "waitlist": 0
+        },
+        "survivors": [
+          "channel_identities/identity-test-1",
+          "channel_identities/identity-test-1/inbox/row-test-after-cutoff",
+          "users/uid-test-a"
+        ]
+      },
+      "expect_go": null
+    },
+    {
+      "id": "mm-11-old-inbox-rows-that-are-not-done-are-kept",
+      "rules": [
+        "inbox-done-only"
+      ],
+      "now": "2026-12-10T21:17:00Z",
+      "retention_days": 30,
+      "given": [
+        {
+          "path": "users/uid-test-a",
+          "fields": {
+            "name": "Synthetic contract user"
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-1",
+          "fields": {
+            "channel": "loopback",
+            "provider": "fake",
+            "active": true,
+            "created_at": {
+              "$cutoff": -7776000
+            },
+            "last_inbound_at": {
+              "$now": -60
+            },
+            "uid": "uid-test-a",
+            "external_id": "ext-identity-test-1",
+            "generation": "gen-test",
+            "linked_at": {
+              "$cutoff": -6912000
+            }
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-1/inbox/row-test-pending",
+          "fields": {
+            "status": "pending",
+            "created_at": {
+              "$cutoff": -5184000
+            },
+            "channel": "loopback",
+            "provider": "fake",
+            "supersedes": true,
+            "chat": "chat-test",
+            "payload": "synthetic-ciphertext"
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-1/inbox/row-test-running",
+          "fields": {
+            "status": "running",
+            "created_at": {
+              "$cutoff": -5184000
+            },
+            "channel": "loopback",
+            "provider": "fake",
+            "supersedes": true,
+            "chat": "chat-test",
+            "payload": "synthetic-ciphertext",
+            "started_at": {
+              "$cutoff": -5184000
+            }
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-1/inbox/row-test-expired",
+          "fields": {
+            "status": "expired",
+            "created_at": {
+              "$cutoff": -5184000
+            },
+            "channel": "loopback",
+            "provider": "fake",
+            "supersedes": true,
+            "chat": "chat-test",
+            "payload": "synthetic-ciphertext",
+            "done_at": {
+              "$cutoff": -432000
+            }
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-1/inbox/row-test-done-no-time",
+          "fields": {
+            "status": "done",
+            "created_at": {
+              "$cutoff": -5184000
+            },
+            "channel": "loopback",
+            "provider": "fake",
+            "supersedes": true,
+            "chat": "chat-test"
+          }
+        }
+      ],
+      "then": {
+        "counts": {
+          "proofs": 0,
+          "identities": 0,
+          "inbox": 0,
+          "waitlist": 0
+        },
+        "survivors": [
+          "channel_identities/identity-test-1",
+          "channel_identities/identity-test-1/inbox/row-test-done-no-time",
+          "channel_identities/identity-test-1/inbox/row-test-expired",
+          "channel_identities/identity-test-1/inbox/row-test-pending",
+          "channel_identities/identity-test-1/inbox/row-test-running",
+          "users/uid-test-a"
+        ]
+      },
+      "expect_go": null
+    },
+    {
+      "id": "mm-12-inbox-collections-outside-channel-identities-are-kept",
+      "rules": [
+        "inbox-foreign"
+      ],
+      "now": "2026-12-10T21:17:00Z",
+      "retention_days": 30,
+      "given": [
+        {
+          "path": "users/uid-test-a",
+          "fields": {
+            "name": "Synthetic contract user"
+          }
+        },
+        {
+          "path": "users/uid-test-a/inbox/row-test-foreign",
+          "fields": {
+            "status": "done",
+            "created_at": {
+              "$cutoff": -5184000
+            },
+            "channel": "loopback",
+            "provider": "fake",
+            "supersedes": true,
+            "chat": "chat-test",
+            "done_at": {
+              "$cutoff": -432000
+            }
+          }
+        },
+        {
+          "path": "inbox/row-test-root",
+          "fields": {
+            "status": "done",
+            "done_at": {
+              "$cutoff": -432000
+            }
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-1",
+          "fields": {
+            "channel": "loopback",
+            "provider": "fake",
+            "active": true,
+            "created_at": {
+              "$cutoff": -7776000
+            },
+            "last_inbound_at": {
+              "$now": -60
+            },
+            "uid": "uid-test-a",
+            "external_id": "ext-identity-test-1",
+            "generation": "gen-test",
+            "linked_at": {
+              "$cutoff": -6912000
+            }
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-1/inbox/row-test-owned",
+          "fields": {
+            "status": "done",
+            "created_at": {
+              "$cutoff": -5184000
+            },
+            "channel": "loopback",
+            "provider": "fake",
+            "supersedes": true,
+            "chat": "chat-test",
+            "done_at": {
+              "$cutoff": -432000
+            }
+          }
+        }
+      ],
+      "then": {
+        "counts": {
+          "proofs": 0,
+          "identities": 0,
+          "inbox": 1,
+          "waitlist": 0
+        },
+        "survivors": [
+          "channel_identities/identity-test-1",
+          "inbox/row-test-root",
+          "users/uid-test-a",
+          "users/uid-test-a/inbox/row-test-foreign"
+        ]
+      },
+      "expect_go": null
+    },
+    {
+      "id": "mm-13-waitlist-entry-expiring-exactly-now-is-removed",
+      "rules": [
+        "waitlist-boundary-inclusive"
+      ],
+      "now": "2026-12-10T21:17:00Z",
+      "retention_days": 30,
+      "given": [
+        {
+          "path": "users/uid-test-a",
+          "fields": {
+            "name": "Synthetic contract user"
+          }
+        },
+        {
+          "path": "users/uid-test-b",
+          "fields": {
+            "name": "Synthetic contract user"
+          }
+        },
+        {
+          "path": "users/uid-test-a/channel_waitlist/imessage",
+          "fields": {
+            "channel": "imessage",
+            "updated_at": {
+              "$now": -2592000
+            },
+            "expires_at": {
+              "$now": 0
+            }
+          }
+        },
+        {
+          "path": "users/uid-test-b/channel_waitlist/imessage",
+          "fields": {
+            "channel": "imessage",
+            "updated_at": {
+              "$now": -2592000
+            },
+            "expires_at": {
+              "$now": 1
+            }
+          }
+        }
+      ],
+      "then": {
+        "counts": {
+          "proofs": 0,
+          "identities": 0,
+          "inbox": 0,
+          "waitlist": 1
+        },
+        "survivors": [
+          "users/uid-test-a",
+          "users/uid-test-b",
+          "users/uid-test-b/channel_waitlist/imessage"
+        ]
+      },
+      "expect_go": null
+    },
+    {
+      "id": "mm-14-retention-of-seven-days-removes-at-the-floor",
+      "rules": [
+        "floor",
+        "cutoff"
+      ],
+      "now": "2026-12-10T21:17:00Z",
+      "retention_days": 7,
+      "given": [
+        {
+          "path": "channel_identities/identity-test-old",
+          "fields": {
+            "channel": "loopback",
+            "provider": "fake",
+            "active": false,
+            "created_at": {
+              "$cutoff": -7776000
+            },
+            "last_inbound_at": {
+              "$now": -864000
+            }
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-new",
+          "fields": {
+            "channel": "loopback",
+            "provider": "fake",
+            "active": false,
+            "created_at": {
+              "$cutoff": -7776000
+            },
+            "last_inbound_at": {
+              "$now": -518400
+            }
+          }
+        },
+        {
+          "path": "users/uid-test-a",
+          "fields": {
+            "name": "Synthetic contract user"
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-linked",
+          "fields": {
+            "channel": "loopback",
+            "provider": "fake",
+            "active": true,
+            "created_at": {
+              "$cutoff": -7776000
+            },
+            "last_inbound_at": {
+              "$now": -60
+            },
+            "uid": "uid-test-a",
+            "external_id": "ext-identity-test-linked",
+            "generation": "gen-test",
+            "linked_at": {
+              "$cutoff": -6912000
+            }
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-linked/inbox/row-test-old",
+          "fields": {
+            "status": "done",
+            "created_at": {
+              "$cutoff": -5184000
+            },
+            "channel": "loopback",
+            "provider": "fake",
+            "supersedes": true,
+            "chat": "chat-test",
+            "done_at": {
+              "$now": -691200
+            }
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-linked/inbox/row-test-new",
+          "fields": {
+            "status": "done",
+            "created_at": {
+              "$cutoff": -5184000
+            },
+            "channel": "loopback",
+            "provider": "fake",
+            "supersedes": true,
+            "chat": "chat-test",
+            "done_at": {
+              "$now": -518400
+            }
+          }
+        }
+      ],
+      "then": {
+        "counts": {
+          "proofs": 0,
+          "identities": 1,
+          "inbox": 1,
+          "waitlist": 0
+        },
+        "survivors": [
+          "channel_identities/identity-test-linked",
+          "channel_identities/identity-test-linked/inbox/row-test-new",
+          "channel_identities/identity-test-new",
+          "users/uid-test-a"
+        ]
+      },
+      "expect_go": null
+    },
+    {
+      "id": "mm-15-retention-of-thirty-days-keeps-what-seven-removes",
+      "rules": [
+        "cutoff"
+      ],
+      "now": "2026-12-10T21:17:00Z",
+      "retention_days": 30,
+      "given": [
+        {
+          "path": "channel_identities/identity-test-old",
+          "fields": {
+            "channel": "loopback",
+            "provider": "fake",
+            "active": false,
+            "created_at": {
+              "$cutoff": -7776000
+            },
+            "last_inbound_at": {
+              "$now": -864000
+            }
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-new",
+          "fields": {
+            "channel": "loopback",
+            "provider": "fake",
+            "active": false,
+            "created_at": {
+              "$cutoff": -7776000
+            },
+            "last_inbound_at": {
+              "$now": -518400
+            }
+          }
+        },
+        {
+          "path": "users/uid-test-a",
+          "fields": {
+            "name": "Synthetic contract user"
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-linked",
+          "fields": {
+            "channel": "loopback",
+            "provider": "fake",
+            "active": true,
+            "created_at": {
+              "$cutoff": -7776000
+            },
+            "last_inbound_at": {
+              "$now": -60
+            },
+            "uid": "uid-test-a",
+            "external_id": "ext-identity-test-linked",
+            "generation": "gen-test",
+            "linked_at": {
+              "$cutoff": -6912000
+            }
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-linked/inbox/row-test-old",
+          "fields": {
+            "status": "done",
+            "created_at": {
+              "$cutoff": -5184000
+            },
+            "channel": "loopback",
+            "provider": "fake",
+            "supersedes": true,
+            "chat": "chat-test",
+            "done_at": {
+              "$now": -691200
+            }
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-linked/inbox/row-test-new",
+          "fields": {
+            "status": "done",
+            "created_at": {
+              "$cutoff": -5184000
+            },
+            "channel": "loopback",
+            "provider": "fake",
+            "supersedes": true,
+            "chat": "chat-test",
+            "done_at": {
+              "$now": -518400
+            }
+          }
+        }
+      ],
+      "then": {
+        "counts": {
+          "proofs": 0,
+          "identities": 0,
+          "inbox": 0,
+          "waitlist": 0
+        },
+        "survivors": [
+          "channel_identities/identity-test-linked",
+          "channel_identities/identity-test-linked/inbox/row-test-new",
+          "channel_identities/identity-test-linked/inbox/row-test-old",
+          "channel_identities/identity-test-new",
+          "channel_identities/identity-test-old",
+          "users/uid-test-a"
+        ]
+      },
+      "expect_go": null
+    },
+    {
+      "id": "mm-16-identity-already-marked-is-purged",
+      "rules": [
+        "identity-resume-marked",
+        "MM-D3"
+      ],
+      "now": "2026-12-10T21:17:00Z",
+      "retention_days": 30,
+      "given": [
+        {
+          "path": "channel_identities/identity-test-1",
+          "fields": {
+            "channel": "loopback",
+            "provider": "fake",
+            "active": false,
+            "created_at": {
+              "$cutoff": -7776000
+            },
+            "last_inbound_at": {
+              "$cutoff": -86400
+            },
+            "cleanup_pending": true
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-1/inbox/row-test-done",
+          "fields": {
+            "status": "done",
+            "created_at": {
+              "$cutoff": -5184000
+            },
+            "channel": "loopback",
+            "provider": "fake",
+            "supersedes": true,
+            "chat": "chat-test",
+            "done_at": {
+              "$cutoff": 5
+            }
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-1/inbound_chat_heads/chat-test",
+          "fields": {
+            "provider_message_id": "message-test-1",
+            "received_at": {
+              "$cutoff": -5184000
+            }
+          }
+        }
+      ],
+      "then": {
+        "counts": {
+          "proofs": 0,
+          "identities": 1,
+          "inbox": 0,
+          "waitlist": 0
+        },
+        "survivors": []
+      },
+      "expect_go": null
+    },
+    {
+      "id": "mm-17-mixed-store-removes-only-what-each-rule-allows",
+      "rules": [
+        "proof-boundary-inclusive",
+        "identity-subtree",
+        "inbox-boundary-inclusive",
+        "waitlist-boundary-inclusive"
+      ],
+      "now": "2026-12-10T21:17:00Z",
+      "retention_days": 30,
+      "given": [
+        {
+          "path": "users/uid-test-a",
+          "fields": {
+            "name": "Synthetic contract user"
+          }
+        },
+        {
+          "path": "users/uid-test-b",
+          "fields": {
+            "name": "Synthetic contract user"
+          }
+        },
+        {
+          "path": "channel_link_proofs/proof-test-expired",
+          "fields": {
+            "channel": "loopback",
+            "provider": "fake",
+            "kind": "token",
+            "expires_at": {
+              "$now": -3600
+            },
+            "uid": "uid-test-a"
+          }
+        },
+        {
+          "path": "users/uid-test-a/channel_link_proofs/proof-test-expired",
+          "fields": {
+            "expires_at": {
+              "$now": -3600
+            }
+          }
+        },
+        {
+          "path": "channel_link_proofs/proof-test-live",
+          "fields": {
+            "channel": "loopback",
+            "provider": "fake",
+            "kind": "token",
+            "expires_at": {
+              "$now": 300
+            },
+            "uid": "uid-test-b"
+          }
+        },
+        {
+          "path": "users/uid-test-b/channel_link_proofs/proof-test-live",
+          "fields": {
+            "expires_at": {
+              "$now": 300
+            }
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-silent",
+          "fields": {
+            "channel": "loopback",
+            "provider": "fake",
+            "active": false,
+            "created_at": {
+              "$cutoff": -7776000
+            },
+            "last_inbound_at": {
+              "$cutoff": -259200
+            }
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-silent/inbox/row-test-pending",
+          "fields": {
+            "status": "pending",
+            "created_at": {
+              "$cutoff": -5184000
+            },
+            "channel": "loopback",
+            "provider": "fake",
+            "supersedes": true,
+            "chat": "chat-test",
+            "payload": "synthetic-ciphertext"
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-silent/inbound_chat_heads/chat-test",
+          "fields": {
+            "provider_message_id": "message-test-1",
+            "received_at": {
+              "$cutoff": -5184000
+            }
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-recent",
+          "fields": {
+            "channel": "loopback",
+            "provider": "fake",
+            "active": false,
+            "created_at": {
+              "$cutoff": -7776000
+            },
+            "last_inbound_at": {
+              "$now": -86400
+            }
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-recent/inbox/row-test-pending",
+          "fields": {
+            "status": "pending",
+            "created_at": {
+              "$cutoff": -5184000
+            },
+            "channel": "loopback",
+            "provider": "fake",
+            "supersedes": true,
+            "chat": "chat-test",
+            "payload": "synthetic-ciphertext"
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-linked",
+          "fields": {
+            "channel": "loopback",
+            "provider": "fake",
+            "active": true,
+            "created_at": {
+              "$cutoff": -7776000
+            },
+            "last_inbound_at": {
+              "$now": -60
+            },
+            "uid": "uid-test-a",
+            "external_id": "ext-identity-test-linked",
+            "generation": "gen-test",
+            "linked_at": {
+              "$cutoff": -6912000
+            }
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-linked/inbox/row-test-old",
+          "fields": {
+            "status": "done",
+            "created_at": {
+              "$cutoff": -5184000
+            },
+            "channel": "loopback",
+            "provider": "fake",
+            "supersedes": true,
+            "chat": "chat-test",
+            "done_at": {
+              "$cutoff": -86400
+            }
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-linked/inbox/row-test-new",
+          "fields": {
+            "status": "done",
+            "created_at": {
+              "$cutoff": -5184000
+            },
+            "channel": "loopback",
+            "provider": "fake",
+            "supersedes": true,
+            "chat": "chat-test",
+            "done_at": {
+              "$now": -86400
+            }
+          }
+        },
+        {
+          "path": "users/uid-test-a/channel_waitlist/imessage",
+          "fields": {
+            "channel": "imessage",
+            "updated_at": {
+              "$now": -2592000
+            },
+            "expires_at": {
+              "$now": -86400
+            }
+          }
+        },
+        {
+          "path": "users/uid-test-b/channel_waitlist/imessage",
+          "fields": {
+            "channel": "imessage",
+            "updated_at": {
+              "$now": -2592000
+            },
+            "expires_at": {
+              "$now": 86400
+            }
+          }
+        }
+      ],
+      "then": {
+        "counts": {
+          "proofs": 1,
+          "identities": 1,
+          "inbox": 1,
+          "waitlist": 1
+        },
+        "survivors": [
+          "channel_identities/identity-test-linked",
+          "channel_identities/identity-test-linked/inbox/row-test-new",
+          "channel_identities/identity-test-recent",
+          "channel_identities/identity-test-recent/inbox/row-test-pending",
+          "channel_link_proofs/proof-test-live",
+          "users/uid-test-a",
+          "users/uid-test-b",
+          "users/uid-test-b/channel_link_proofs/proof-test-live",
+          "users/uid-test-b/channel_waitlist/imessage"
+        ]
+      },
+      "expect_go": null
+    },
+    {
+      "id": "mm-18-retention-below-the-floor-refuses-to-run",
+      "rules": [
+        "floor"
+      ],
+      "now": "2026-12-10T21:17:00Z",
+      "entry": {
+        "retention": "6"
+      },
+      "given": [
+        {
+          "path": "channel_identities/identity-test-old",
+          "fields": {
+            "channel": "loopback",
+            "provider": "fake",
+            "active": false,
+            "created_at": {
+              "$cutoff": -7776000
+            },
+            "last_inbound_at": {
+              "$now": -34560000
+            }
+          }
+        },
+        {
+          "path": "users/uid-test-a",
+          "fields": {
+            "name": "Synthetic contract user"
+          }
+        },
+        {
+          "path": "users/uid-test-a/channel_waitlist/imessage",
+          "fields": {
+            "channel": "imessage",
+            "updated_at": {
+              "$now": -2592000
+            },
+            "expires_at": {
+              "$now": -34560000
+            }
+          }
+        },
+        {
+          "path": "channel_link_proofs/proof-test-1",
+          "fields": {
+            "channel": "loopback",
+            "provider": "fake",
+            "kind": "token",
+            "expires_at": {
+              "$now": -34560000
+            },
+            "uid": "uid-test-a"
+          }
+        },
+        {
+          "path": "users/uid-test-a/channel_link_proofs/proof-test-1",
+          "fields": {
+            "expires_at": {
+              "$now": -34560000
+            }
+          }
+        }
+      ],
+      "then": {
+        "error": "ValueError",
+        "survivors": [
+          "channel_identities/identity-test-old",
+          "channel_link_proofs/proof-test-1",
+          "users/uid-test-a",
+          "users/uid-test-a/channel_link_proofs/proof-test-1",
+          "users/uid-test-a/channel_waitlist/imessage"
+        ]
+      },
+      "expect_go": null
+    },
+    {
+      "id": "mm-19-retention-that-is-not-a-number-refuses-to-run",
+      "rules": [
+        "floor"
+      ],
+      "now": "2026-12-10T21:17:00Z",
+      "entry": {
+        "retention": "thirty"
+      },
+      "given": [
+        {
+          "path": "channel_identities/identity-test-old",
+          "fields": {
+            "channel": "loopback",
+            "provider": "fake",
+            "active": false,
+            "created_at": {
+              "$cutoff": -7776000
+            },
+            "last_inbound_at": {
+              "$now": -34560000
+            }
+          }
+        },
+        {
+          "path": "users/uid-test-a",
+          "fields": {
+            "name": "Synthetic contract user"
+          }
+        },
+        {
+          "path": "users/uid-test-a/channel_waitlist/imessage",
+          "fields": {
+            "channel": "imessage",
+            "updated_at": {
+              "$now": -2592000
+            },
+            "expires_at": {
+              "$now": -34560000
+            }
+          }
+        },
+        {
+          "path": "channel_link_proofs/proof-test-1",
+          "fields": {
+            "channel": "loopback",
+            "provider": "fake",
+            "kind": "token",
+            "expires_at": {
+              "$now": -34560000
+            },
+            "uid": "uid-test-a"
+          }
+        },
+        {
+          "path": "users/uid-test-a/channel_link_proofs/proof-test-1",
+          "fields": {
+            "expires_at": {
+              "$now": -34560000
+            }
+          }
+        }
+      ],
+      "then": {
+        "error": "ValueError",
+        "survivors": [
+          "channel_identities/identity-test-old",
+          "channel_link_proofs/proof-test-1",
+          "users/uid-test-a",
+          "users/uid-test-a/channel_link_proofs/proof-test-1",
+          "users/uid-test-a/channel_waitlist/imessage"
+        ]
+      },
+      "expect_go": null
+    },
+    {
+      "id": "mm-20-retention-unset-defaults-to-thirty-days",
+      "rules": [
+        "default-retention"
+      ],
+      "now": "2026-12-10T21:17:00Z",
+      "entry": {
+        "retention": null
+      },
+      "given": [
+        {
+          "path": "channel_identities/identity-test-31",
+          "fields": {
+            "channel": "loopback",
+            "provider": "fake",
+            "active": false,
+            "created_at": {
+              "$cutoff": -7776000
+            },
+            "last_inbound_at": {
+              "$now": -2678400
+            }
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-29",
+          "fields": {
+            "channel": "loopback",
+            "provider": "fake",
+            "active": false,
+            "created_at": {
+              "$cutoff": -7776000
+            },
+            "last_inbound_at": {
+              "$now": -2505600
+            }
+          }
+        }
+      ],
+      "then": {
+        "counts": {
+          "proofs": 0,
+          "identities": 1,
+          "inbox": 0,
+          "waitlist": 0
+        },
+        "survivors": [
+          "channel_identities/identity-test-29"
+        ]
+      },
+      "expect_go": null
+    },
+    {
+      "id": "mm-21-retention-at-the-floor-through-the-entry-point",
+      "rules": [
+        "floor"
+      ],
+      "now": "2026-12-10T21:17:00Z",
+      "entry": {
+        "retention": "7"
+      },
+      "given": [
+        {
+          "path": "channel_identities/identity-test-8",
+          "fields": {
+            "channel": "loopback",
+            "provider": "fake",
+            "active": false,
+            "created_at": {
+              "$cutoff": -7776000
+            },
+            "last_inbound_at": {
+              "$now": -691200
+            }
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-6",
+          "fields": {
+            "channel": "loopback",
+            "provider": "fake",
+            "active": false,
+            "created_at": {
+              "$cutoff": -7776000
+            },
+            "last_inbound_at": {
+              "$now": -518400
+            }
+          }
+        }
+      ],
+      "then": {
+        "counts": {
+          "proofs": 0,
+          "identities": 1,
+          "inbox": 0,
+          "waitlist": 0
+        },
+        "survivors": [
+          "channel_identities/identity-test-6"
+        ]
+      },
+      "expect_go": null
+    },
+    {
+      "id": "mm-22-identity-with-an-empty-owner-field-counts-as-unlinked",
+      "rules": [
+        "identity-keep-linked"
+      ],
+      "now": "2026-12-10T21:17:00Z",
+      "retention_days": 30,
+      "given": [
+        {
+          "path": "channel_identities/identity-test-1",
+          "fields": {
+            "channel": "loopback",
+            "provider": "fake",
+            "active": false,
+            "uid": "",
+            "last_inbound_at": {
+              "$cutoff": -86400
+            }
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-2",
+          "fields": {
+            "channel": "loopback",
+            "provider": "fake",
+            "active": false,
+            "uid": null,
+            "last_inbound_at": {
+              "$cutoff": -86400
+            }
+          }
+        }
+      ],
+      "then": {
+        "counts": {
+          "proofs": 0,
+          "identities": 2,
+          "inbox": 0,
+          "waitlist": 0
+        },
+        "survivors": []
+      },
+      "expect_go": null
+    },
+    {
+      "id": "mm-d1-proof-owner-deleting",
+      "rules": [
+        "MM-D1"
+      ],
+      "departure": "MM-D1",
+      "now": "2026-12-10T21:17:00Z",
+      "retention_days": 30,
+      "given": [
+        {
+          "path": "users/uid-test-a",
+          "fields": {
+            "name": "Synthetic contract user"
+          }
+        },
+        {
+          "path": "users/uid-test-b",
+          "fields": {
+            "name": "Synthetic contract user"
+          }
+        },
+        {
+          "path": "account_deletions/uid-test-b",
+          "fields": {
+            "wipe_status": "running"
+          }
+        },
+        {
+          "path": "channel_link_proofs/proof-test-a",
+          "fields": {
+            "channel": "loopback",
+            "provider": "fake",
+            "kind": "token",
+            "expires_at": {
+              "$now": -60
+            },
+            "uid": "uid-test-a"
+          }
+        },
+        {
+          "path": "users/uid-test-a/channel_link_proofs/proof-test-a",
+          "fields": {
+            "expires_at": {
+              "$now": -60
+            }
+          }
+        },
+        {
+          "path": "channel_link_proofs/proof-test-b",
+          "fields": {
+            "channel": "loopback",
+            "provider": "fake",
+            "kind": "token",
+            "expires_at": {
+              "$now": -120
+            },
+            "uid": "uid-test-b"
+          }
+        },
+        {
+          "path": "users/uid-test-b/channel_link_proofs/proof-test-b",
+          "fields": {
+            "expires_at": {
+              "$now": -120
+            }
+          }
+        }
+      ],
+      "then": {
+        "counts": {
+          "proofs": 2,
+          "identities": 0,
+          "inbox": 0,
+          "waitlist": 0
+        },
+        "survivors": [
+          "account_deletions/uid-test-b",
+          "users/uid-test-a",
+          "users/uid-test-b"
+        ]
+      },
+      "expect_go": null
+    },
+    {
+      "id": "mm-d1-waitlist-owner-deleting",
+      "rules": [
+        "MM-D1"
+      ],
+      "departure": "MM-D1",
+      "now": "2026-12-10T21:17:00Z",
+      "retention_days": 30,
+      "given": [
+        {
+          "path": "users/uid-test-a",
+          "fields": {
+            "name": "Synthetic contract user"
+          }
+        },
+        {
+          "path": "users/uid-test-b",
+          "fields": {
+            "name": "Synthetic contract user"
+          }
+        },
+        {
+          "path": "account_deletions/uid-test-b",
+          "fields": {
+            "wipe_status": "running"
+          }
+        },
+        {
+          "path": "users/uid-test-a/channel_waitlist/imessage",
+          "fields": {
+            "channel": "imessage",
+            "updated_at": {
+              "$now": -2592000
+            },
+            "expires_at": {
+              "$now": -60
+            }
+          }
+        },
+        {
+          "path": "users/uid-test-b/channel_waitlist/imessage",
+          "fields": {
+            "channel": "imessage",
+            "updated_at": {
+              "$now": -2592000
+            },
+            "expires_at": {
+              "$now": -120
+            }
+          }
+        }
+      ],
+      "then": {
+        "counts": {
+          "proofs": 0,
+          "identities": 0,
+          "inbox": 0,
+          "waitlist": 2
+        },
+        "survivors": [
+          "account_deletions/uid-test-b",
+          "users/uid-test-a",
+          "users/uid-test-b"
+        ]
+      },
+      "expect_go": null
+    },
+    {
+      "id": "mm-d1-owner-whose-deletion-was-cancelled-is-cleaned",
+      "rules": [
+        "MM-D1"
+      ],
+      "now": "2026-12-10T21:17:00Z",
+      "retention_days": 30,
+      "given": [
+        {
+          "path": "users/uid-test-b",
+          "fields": {
+            "name": "Synthetic contract user"
+          }
+        },
+        {
+          "path": "account_deletions/uid-test-b",
+          "fields": {
+            "wipe_status": "cancelled"
+          }
+        },
+        {
+          "path": "channel_link_proofs/proof-test-b",
+          "fields": {
+            "channel": "loopback",
+            "provider": "fake",
+            "kind": "token",
+            "expires_at": {
+              "$now": -120
+            },
+            "uid": "uid-test-b"
+          }
+        },
+        {
+          "path": "users/uid-test-b/channel_link_proofs/proof-test-b",
+          "fields": {
+            "expires_at": {
+              "$now": -120
+            }
+          }
+        },
+        {
+          "path": "users/uid-test-b/channel_waitlist/imessage",
+          "fields": {
+            "channel": "imessage",
+            "updated_at": {
+              "$now": -2592000
+            },
+            "expires_at": {
+              "$now": -120
+            }
+          }
+        }
+      ],
+      "then": {
+        "counts": {
+          "proofs": 1,
+          "identities": 0,
+          "inbox": 0,
+          "waitlist": 1
+        },
+        "survivors": [
+          "account_deletions/uid-test-b",
+          "users/uid-test-b"
+        ]
+      },
+      "expect_go": null
+    },
+    {
+      "id": "mm-d2-proof-without-uid",
+      "rules": [
+        "MM-D2"
+      ],
+      "departure": "MM-D2",
+      "now": "2026-12-10T21:17:00Z",
+      "retention_days": 30,
+      "given": [
+        {
+          "path": "users/uid-test-a",
+          "fields": {
+            "name": "Synthetic contract user"
+          }
+        },
+        {
+          "path": "channel_link_proofs/proof-test-nouid",
+          "fields": {
+            "channel": "loopback",
+            "provider": "fake",
+            "kind": "token",
+            "expires_at": {
+              "$now": -600
+            }
+          }
+        },
+        {
+          "path": "channel_link_proofs/proof-test-a",
+          "fields": {
+            "channel": "loopback",
+            "provider": "fake",
+            "kind": "token",
+            "expires_at": {
+              "$now": -60
+            },
+            "uid": "uid-test-a"
+          }
+        },
+        {
+          "path": "users/uid-test-a/channel_link_proofs/proof-test-a",
+          "fields": {
+            "expires_at": {
+              "$now": -60
+            }
+          }
+        },
+        {
+          "path": "users/uid-test-a/channel_waitlist/imessage",
+          "fields": {
+            "channel": "imessage",
+            "updated_at": {
+              "$now": -2592000
+            },
+            "expires_at": {
+              "$now": -60
+            }
+          }
+        }
+      ],
+      "then": {
+        "error": "KeyError",
+        "survivors": [
+          "channel_link_proofs/proof-test-a",
+          "channel_link_proofs/proof-test-nouid",
+          "users/uid-test-a",
+          "users/uid-test-a/channel_link_proofs/proof-test-a",
+          "users/uid-test-a/channel_waitlist/imessage"
+        ]
+      },
+      "expect_go": null
+    },
+    {
+      "id": "mm-d4-kept-rows-at-the-head-of-the-order",
+      "rules": [
+        "MM-D4"
+      ],
+      "departure": "MM-D4",
+      "now": "2026-12-10T21:17:00Z",
+      "retention_days": 30,
+      "limit": 2,
+      "given": [
+        {
+          "path": "users/uid-test-a",
+          "fields": {
+            "name": "Synthetic contract user"
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-linked-1",
+          "fields": {
+            "channel": "loopback",
+            "provider": "fake",
+            "active": false,
+            "created_at": {
+              "$cutoff": -7776000
+            },
+            "last_inbound_at": {
+              "$cutoff": -777600
+            },
+            "uid": "uid-test-a",
+            "external_id": "ext-identity-test-linked-1",
+            "generation": "gen-test",
+            "linked_at": {
+              "$cutoff": -6912000
+            }
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-linked-2",
+          "fields": {
+            "channel": "loopback",
+            "provider": "fake",
+            "active": false,
+            "created_at": {
+              "$cutoff": -7776000
+            },
+            "last_inbound_at": {
+              "$cutoff": -691200
+            },
+            "uid": "uid-test-a",
+            "external_id": "ext-identity-test-linked-2",
+            "generation": "gen-test",
+            "linked_at": {
+              "$cutoff": -6912000
+            }
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-silent",
+          "fields": {
+            "channel": "loopback",
+            "provider": "fake",
+            "active": false,
+            "created_at": {
+              "$cutoff": -7776000
+            },
+            "last_inbound_at": {
+              "$cutoff": -86400
+            }
+          }
+        },
+        {
+          "path": "channel_identities/identity-test-silent/inbox/row-test-pending",
+          "fields": {
+            "status": "pending",
+            "created_at": {
+              "$cutoff": -5184000
+            },
+            "channel": "loopback",
+            "provider": "fake",
+            "supersedes": true,
+            "chat": "chat-test",
+            "payload": "synthetic-ciphertext"
+          }
+        }
+      ],
+      "then": {
+        "counts": {
+          "proofs": 0,
+          "identities": 0,
+          "inbox": 0,
+          "waitlist": 0
+        },
+        "survivors": [
+          "channel_identities/identity-test-linked-1",
+          "channel_identities/identity-test-linked-2",
+          "channel_identities/identity-test-silent",
+          "channel_identities/identity-test-silent/inbox/row-test-pending",
+          "users/uid-test-a"
+        ]
+      },
+      "expect_go": null
+    },
+    {
+      "id": "mm-d8-waitlist-entry-outside-a-user-document",
+      "rules": [
+        "MM-D8"
+      ],
+      "departure": "MM-D8",
+      "now": "2026-12-10T21:17:00Z",
+      "retention_days": 30,
+      "given": [
+        {
+          "path": "users/uid-test-a",
+          "fields": {
+            "name": "Synthetic contract user"
+          }
+        },
+        {
+          "path": "users/uid-test-a/channel_waitlist/imessage",
+          "fields": {
+            "channel": "imessage",
+            "updated_at": {
+              "$now": -2592000
+            },
+            "expires_at": {
+              "$now": -60
+            }
+          }
+        },
+        {
+          "path": "channel_waitlist/imessage",
+          "fields": {
+            "channel": "imessage",
+            "updated_at": {
+              "$now": -2592000
+            },
+            "expires_at": {
+              "$now": -120
+            }
+          }
+        },
+        {
+          "path": "teams/team-test-a/channel_waitlist/imessage",
+          "fields": {
+            "channel": "imessage",
+            "updated_at": {
+              "$now": -2592000
+            },
+            "expires_at": {
+              "$now": -180
+            }
+          }
+        }
+      ],
+      "then": {
+        "counts": {
+          "proofs": 0,
+          "identities": 0,
+          "inbox": 0,
+          "waitlist": 3
+        },
+        "survivors": [
+          "users/uid-test-a"
+        ]
+      },
+      "expect_go": null
+    }
+  ]
+}

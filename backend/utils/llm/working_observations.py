@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from pydantic.json_schema import SkipJsonSchema
 
 from config.llm_spend import memory_l1_prompt_schema_trim_enabled
+from config.memory_l1_admission import memory_biography_guard_enabled
 from database.memory_non_active_routes import (
     NonActiveRoute,
     NonActiveRouteOutcome,
@@ -191,7 +192,9 @@ def _l1_format_instructions() -> str:
     return PydanticOutputParser(pydantic_object=_L1PromptBatch).get_format_instructions()
 
 
-def _source_type_instructions(source_type: str, user_name: str, *, owner_neutral: bool = False) -> str:
+def _source_type_instructions(
+    source_type: str, user_name: str, *, owner_neutral: bool = False, infer_owner: bool = False
+) -> str:
     """Return source-type-specific guidance for the L1 archive extractor.
 
     ``owner_neutral`` keeps every rule but refers to the owner by role, so the
@@ -209,9 +212,13 @@ def _source_type_instructions(source_type: str, user_name: str, *, owner_neutral
             f"but do not assume every speaker is {who}. "
             f"Treat a statement as about {who} only when source role, first-person context, "
             f"or surrounding evidence supports that attribution. "
-            f"When the source header says owner identity is untrusted, first-person context "
-            f"does not attribute the statement to {who}. "
-            f"For named people or known roles, preserve the source-local speaker label and keep the item "
+            + (
+                ""
+                if infer_owner
+                else f"When the source header says owner identity is untrusted, first-person context "
+                f"does not attribute the statement to {who}. "
+            )
+            + f"For named people or known roles, preserve the source-local speaker label and keep the item "
             f"about that person or relationship context, not as a user fact. "
             f"Voice is not automatically stronger than OCR or another source: use explicit speaker and "
             f"owner evidence, and keep uncertainty unknown. "
@@ -242,6 +249,43 @@ def _source_type_instructions(source_type: str, user_name: str, *, owner_neutral
             f"but treat source ownership as unknown unless the content explicitly establishes it. "
             f"Do not default an assistant, media, or passive observation to primary_user."
         )
+
+
+def _who_is_who_rules(who: str, infer_owner: bool) -> str:
+    """How to tell which statements are the owner's. ``infer_owner``: no voice carries the owner label."""
+    if not infer_owner:
+        return (
+            f"- WHO IS WHO: the owner is only the segments the transcript marks as the owner. When the header says owner identity is untrusted, first-person statements are unattributed.\n"
+            f"- BYSTANDER: if {who} said little or nothing, the slice contributes nothing about {who}.\n"
+        )
+    return (
+        f"- WHO IS WHO: no voice is labelled, so judge from the conversation which speaker, if any, is {who}, who "
+        f"wears the recording device. Signs of {who}: a lone speaker noting their own plans or life; being addressed "
+        f"by that name or answering to it; asking others for help with {who}'s own work. It is not {who} when the "
+        f"speaker gives another name, talks to {who} by name, or the audio is a video, broadcast, lecture, reading or "
+        f"speech to an audience.\n"
+        f"- When you are confident, write that speaker's first-person statements as about the user. When you are in "
+        f"doubt, never write them as about the user: name the person they are about, or omit the item.\n"
+        f"- BYSTANDER: if {who} is not among the speakers, nothing in the slice is about {who}.\n"
+    )
+
+
+def _fidelity_rules(who: str, *, infer_owner: bool = False) -> str:
+    """Jokes, self-introductions, insurance and names (``MEMORY_BIOGRAPHY_GUARD_ENABLED``; '' when off)."""
+    if not memory_biography_guard_enabled():
+        return ''
+    speaker = f'a speaker other than {who}' if infer_owner else 'another or an unidentified speaker'
+    return (
+        f"- NOT LITERAL: never store jokes, sarcasm, banter, role-play or hypotheticals as facts. Example: people joke "
+        f"about {who} pulling up in a rusty old sedan — extract nothing about owning or driving one.\n"
+        f"- SELF-INTRODUCTIONS BELONG TO THE SPEAKER: when {speaker} says \"I went to Lakeside College\", "
+        f"\"I work at...\" or \"I'm from...\", that is never a fact about {who}.\n"
+        f"- COVERAGE AND BENEFITS: name the actual source. Credit-card, rental or employer coverage is not personal "
+        f"insurance; if the source is unclear, omit it.\n"
+        f"- NAMES: when a company, product or person sounds like an entry in Known spellings, write that spelling in "
+        f"the item text and keep evidence quotes verbatim. Do not state a company's legal name from one unclear "
+        f"mention.\n"
+    )
 
 
 def _rejection_feedback_block(rejected_memory_examples: Sequence[str]) -> str:
@@ -282,6 +326,7 @@ def _build_l1_messages(
     rejected_memory_examples: Sequence[str] = (),
     *,
     owner_neutral: bool = False,
+    infer_owner: bool = False,
 ) -> list[ChatMessage]:
     """Build L1 extraction messages with source-type-aware system prompt.
 
@@ -290,7 +335,9 @@ def _build_l1_messages(
     making the instruction prefix identical across accounts (and therefore
     prefix-cacheable). Off returns the exact legacy wording and placement.
     """
-    source_context = _source_type_instructions(source_type, user_name, owner_neutral=owner_neutral)
+    source_context = _source_type_instructions(
+        source_type, user_name, owner_neutral=owner_neutral, infer_owner=infer_owner
+    )
     rejection_feedback = _rejection_feedback_block(rejected_memory_examples)
     who = "the account owner" if owner_neutral else user_name
 
@@ -320,9 +367,9 @@ def _build_l1_messages(
         f"- Do NOT infer that every transcript speaker is the primary user.\n"
         f"- Speaker labels like speaker_0, speaker_1, ent_speaker_0, or human are source/session-local labels.\n"
         f"- Preserve the source-local label in `speaker_label` when present; keep `speaker_scope` as session-local/source-local.\n"
-        f"- WHO IS WHO: the owner is only the segments the transcript marks as the owner. When the header says owner identity is untrusted, first-person statements are unattributed.\n"
-        f"- BYSTANDER: if {who} said little or nothing, the slice contributes nothing about {who}.\n"
+        f"{_who_is_who_rules(who, infer_owner)}"
         f"- PARTICIPATING IS NOT A FACT: asking, debating, or expressing interest does not make a topic {who}'s work, job, or durable interest. Example: a guest introduces themselves as a marine biologist and {who} asks about funding — extract nothing about {who}.\n"
+        f"{_fidelity_rules(who, infer_owner=infer_owner)}"
         f"- NAME WHOSE FACT: every item names its subject in about; omit subject-less facts.\n"
         f"- BASIS: decided only for a commitment or decision on tape by the owner; proposed for suggestions or plans without a decision; observed otherwise. Phrase accordingly; do not upgrade interest into a decision.\n"
         f"- Use `about` = \"the user\" only for facts clearly about the primary user.\n"
@@ -452,6 +499,7 @@ def extract_l1_memory_archive_items_from_text(
     prompt_cache_enabled: bool = False,
     rejected_memory_examples: Sequence[str] = (),
     before_model_call: Callable[[], None] | None = None,
+    infer_owner: bool = False,
 ) -> List[WorkingObservationArchiveItem]:
     stripped_text = text.strip() if text else ""
     normalized_source_type = (source_type or "").casefold()
@@ -474,6 +522,7 @@ def extract_l1_memory_archive_items_from_text(
         language_instruction=language_instruction,
         rejected_memory_examples=rejected_memory_examples,
         owner_neutral=owner_neutral,
+        infer_owner=infer_owner,
     )
     static_system = prompt_messages[0][1]
     explicit_cache_requested = prompt_cache_enabled

@@ -238,6 +238,7 @@ participant lists, the speaker filter and every copied, shared or exported trans
   transcript heading omits its speaker count. A saved transcript names each speaker once per turn
   (consecutive lines from the same voice), so a change of voice is still visible.
 - When diarization splits into more than eight unnamed voices, group tiny-evidence voices as **Others** and omit exact counts in conversation headers and the transcript heading. `DiarizationLabel` keeps storage ids out of display text.
+- Speech the batch diarizer placed with no voice (`TranscriptSegment.isUnplacedSpeech`) is the plain **Speaker**: no number, no share of **Others**, and not one more speaker in a count. Naming one such line, or marking it "Not a Person", touches that line only, and it starts its own turn beside a voice whose speaker id it shares.
 - On-device overflow transcripts (`stt_provider=on_device:<engine>`) have one **unlabeled** voice: omit speaker names and the speaker count. Local engines never imply diarization or identity.
 - The speaker filter is "Filter by speaker" (`l10n.filterBySpeaker`), never the loudspeaker string
   `phoneSpeaker`.
@@ -299,11 +300,21 @@ for every locale (`hardcoded-text` counts `Text('…')` with letters in it).
 
 ## 12. Settings
 
+- At text scales of 1.6 and above, `OmiSettingsRow` wraps the value below the title and any subtitle.
+  The chevron stays at the trailing edge.
+
 - Everyday settings live in top-level Settings (D4): data & privacy, export/import, transcription,
   conversation display and timeout, payment methods, phone calls. Developer Settings keeps only
   developer tools (webhooks, MCP, API keys, firmware channels, experiments).
 - A setting applies when it changes. A page with a Save button is an editor (§2): it guards unsaved
-  edits.
+  edits. Developer webhook saves acknowledge only the values submitted; newer edits made during
+  the request remain unsaved and retain the Save/discard guard.
+- Saving an unrelated webhook leaves the cached audio URL and interval unchanged. The default
+  audio interval is applied only when the audio webhook itself is being saved.
+- Developer webhook loads, toggles and saves belong to the login session that opened the editor.
+  Account changes (including signing back into the same account) or page disposal stop new sends
+  and 401 replays; late responses cannot update cached fields, saved baselines or show a toast.
+  Verify this boundary with `test/providers/developer_mode_webhook_session_test.dart`.
 - Language is chosen in one place.
 
 ## 13. Page states
@@ -344,6 +355,24 @@ guidance.
   reader chose.
 - Permanently denied → the row says so and offers **Open Settings** (`l10n.openSettings`).
 - Ask when a feature needs the permission ("Always" location only when a feature requires it).
+
+### Connect-first onboarding
+
+`onboarding_connect_first` ([retention-tuning.md](retention-tuning.md)) puts an account in it (`DeviceGateFlow`).
+Everyone else keeps the previous order.
+
+- Order: permissions, language, Connect, the button training, the first recording, then what is not needed
+  to record (name, about you, how did you find us, AI tools). Back goes one page back and never out of the
+  flow; nothing after the first recording leads back into it.
+- A new account goes past Connect only with an Omi connected. **Don't have your Omi yet?** opens the waiting
+  room (get one, or wait for the parcel), kept across launches until an Omi connects.
+- **Not Now** there is only for a reader who already connected an Omi on this phone, for an account that
+  already uses Omi, and for everyone once the switch is off. A server that did not answer says nothing about
+  the account: the step asks again until it does.
+- A held reader keeps **Help** (plan, support, sign-out, deletion): Settings is behind Home.
+- A page that explains something waits for Continue ("What the light means"); only a page that watches the
+  Omi goes on by itself.
+- Its pages, sign-in and the data notice are drawn with `omi_fresh.dart` (`OmiFreshPage`), always light.
 
 ## 16. Accessibility
 
@@ -411,3 +440,16 @@ and add or tighten a rule in `check_mobile_ux_contract.py` (with a failing case 
 Closed episode headers use `OmiDateFormat.weekdayDate` with `timeRange` and `OmiDuration.compact`.
 
 Home's rows follow [home.md](home.md): one model (`buildHome`), one row shape (`HomeRowShell`), one swipe-delete.
+
+
+### Import cancellation
+
+Import history lets a pending/processing import be cancelled. The action is disabled while its
+request is pending. An accepted cancellation with `cancellation_pending=true` displays Cancelling
+until the owning worker acknowledges its final counters. Poll every three seconds, at most twenty
+settlement reads per visit; then retain Cancelling and the last known counts with an explicit Refresh
+control. A failed refresh never replaces history with an empty list. Once acknowledged, display
+Cancelled and stop polling. Old receipts without the additive field retain their legacy behavior.
+A stale read cannot restore Processing. If cancel fails, refresh to distinguish a worker that already
+finished; on an unsuccessful refresh or still-active job, retain the row and offer Try Again. Count
+badges wrap below the status so cancellation and refresh remain visible on narrow screens.

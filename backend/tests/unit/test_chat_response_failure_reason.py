@@ -28,10 +28,22 @@ def _reason_samples():
     [
         ('idle_timeout', ChatResponseFailureReason.IDLE_TIMEOUT),
         ('setup_timeout', ChatResponseFailureReason.SETUP_TIMEOUT),
+        ('setup_failure', ChatResponseFailureReason.SETUP_FAILURE),
+        ('setup_RuntimeError', ChatResponseFailureReason.SETUP_FAILURE),
+        ('setup_DeadlineExceeded', ChatResponseFailureReason.SETUP_TIMEOUT),
+        ('setup_TimeoutError', ChatResponseFailureReason.SETUP_TIMEOUT),
+        ('setup_free text', ChatResponseFailureReason.UNKNOWN),
         ('empty_answer', ChatResponseFailureReason.EMPTY_ANSWER),
         ('provider_refusal', ChatResponseFailureReason.PROVIDER_REFUSAL),
         ('stream_failure', ChatResponseFailureReason.STREAM_FAILURE),
+        ('stream_RuntimeError', ChatResponseFailureReason.STREAM_FAILURE),
+        ('stream_ValueError', ChatResponseFailureReason.STREAM_FAILURE),
+        ('stream_TimeoutError', ChatResponseFailureReason.TIMEOUT),
+        ('stream_HTTPStatusError', ChatResponseFailureReason.PROVIDER_ERROR),
+        ('stream_free text', ChatResponseFailureReason.UNKNOWN),
         ('TimeoutError', ChatResponseFailureReason.TIMEOUT),
+        ('DeadlineExceeded', ChatResponseFailureReason.TIMEOUT),
+        ('HTTPStatusError', ChatResponseFailureReason.PROVIDER_ERROR),
         ('APITimeoutError', ChatResponseFailureReason.TIMEOUT),
         ('APIConnectionError', ChatResponseFailureReason.PROVIDER_ERROR),
         ('InternalServerError', ChatResponseFailureReason.PROVIDER_ERROR),
@@ -58,7 +70,11 @@ def test_staged_chat_errors_fold_to_closed_reasons(staged, expected):
 def test_exception_class_name_passes_only_identifiers():
     assert exception_class_name('APIError') == 'APIError'
     assert exception_class_name('provider_BadRequestError') == 'BadRequestError'
+    assert exception_class_name('setup_ServiceUnavailable') == 'ServiceUnavailable'
+    assert exception_class_name('stream_RuntimeError') == 'RuntimeError'
     assert exception_class_name('provider_bad request') is None
+    assert exception_class_name('setup_bad request') is None
+    assert exception_class_name('stream_bad request') is None
     assert exception_class_name('idle_timeout') is None
     assert exception_class_name('has a space') is None
     assert exception_class_name('A' * 81) is None

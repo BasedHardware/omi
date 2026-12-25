@@ -19,7 +19,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
-from database import conversations, conversations_v3 as store, redis_db
+from database import conversation_headroom, conversations, conversations_v3 as store, redis_db
 from database.conversations_v3_fence import PersistenceDecline
 from database.transcript_pointer import run_preloaded_transaction_with_contention_retry
 from database.account_deletion_marker import account_deletion_document
@@ -36,6 +36,7 @@ from utils.conversations import quality_levers, summary_delivery, terminal_settl
 from utils.conversations.summary_delivery import present
 from utils.conversations.fragment_visibility import is_relevance_discarded
 from utils.encryption import encrypt, decrypt
+from utils.sync.custody_keep_metrics import record_custody_cohort_signal
 
 logger = logging.getLogger(__name__)
 
@@ -263,12 +264,18 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
             return False
         if snapshot.update_time != revision:
             raise Conflict('summary_source_changed')
+        end_repair = conversations.end_record_repair(uid, current)
+        if end_repair is None:
+            raise Conflict('summary_transcript_pending')
         if not permits_native_source(tx, client, uid, current, repairs=repairs):
             return _STALE_NATIVE_SOURCE
         if current.get('title_locked'):
             # A stale or compound locked title may take the first settling notes title (retitle.polishes).
             patch['structured']['title'] = quality_levers.synthesized_title(
-                current, (current.get('structured') or {}).get('title', ''), patch['structured'].get('title')
+                current,
+                (current.get('structured') or {}).get('title', ''),
+                patch['structured'].get('title'),
+                overview=patch['structured'].get('overview') or '',
             )
             patch['structured']['emoji'] = (current.get('structured') or {}).get('emoji', '')
         # The scoped reconcile may time out while its outline is still running.
@@ -304,28 +311,35 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
             settled
             and not clearing
             and policy.created_eligible(
-                {**current, **open_lock, 'v3_notes_written': True, 'v3_process_failed': False, 'tile_state': 'done'}
+                {
+                    **current,
+                    **open_lock,
+                    **end_repair,
+                    'v3_notes_written': True,
+                    'v3_process_failed': False,
+                    'tile_state': 'done',
+                }
             )
         )
-        tx.update(
-            ref,
-            {
-                **patch,
-                **open_lock,
-                'summary_covers_through': covers,
-                **({'tile_state': 'done', 'v3_process_failed': False, 'summary_retryable': False} if settled else {}),
-                **(
-                    {'title_locked': True}
-                    if current.get('v3_derived') and not current.get('home_hidden') and patch['structured'].get('title')
-                    else {}
-                ),
-                **({'v3_notes_written': True} if settled else {}),
-                **({policy.NATIVE_MANUAL_NOTES_VISIBILITY: visibility_receipt} if visibility_receipt else {}),
-                **({'v3_created_pending': True} if armed else {}),
-                **clearing,
-                **metrics.first_title_stamp(current, patch, datetime.now(timezone.utc)),
-            },
-        )
+        changes = {
+            **patch,
+            **open_lock,
+            **end_repair,
+            'summary_covers_through': covers,
+            **({'tile_state': 'done', 'v3_process_failed': False, 'summary_retryable': False} if settled else {}),
+            **(
+                {'title_locked': True}
+                if current.get('v3_derived') and not current.get('home_hidden') and patch['structured'].get('title')
+                else {}
+            ),
+            **({'v3_notes_written': True} if settled else {}),
+            **({policy.NATIVE_MANUAL_NOTES_VISIBILITY: visibility_receipt} if visibility_receipt else {}),
+            **({'v3_created_pending': True} if armed else {}),
+            **clearing,
+            **metrics.first_title_stamp(current, patch, datetime.now(timezone.utc)),
+        }
+        conversation_headroom.make_space(tx, ref, uid, current, changes)
+        tx.update(ref, changes)
         return armed
 
     with bump_conversation_epoch(uid, cid, writer=EpochWriter.V3_PROJECTION):
@@ -492,6 +506,8 @@ def settle_processing(
                     if not skipped and not row.get('home_hidden') and (row.get('structured') or {}).get('title')
                     else {}
                 ),
+                # A quiet repair writes only notes. Its memories come from their own stage, which sends nothing.
+                **(memory_patch(content_hash) if written and row.get('v3_quiet_repair') else {}),
                 **({'v3_notes_written': True} if written else {}),
                 **({'v3_created_pending': True} if armed else {}),
                 **(memory_patch(memory_hash) if memory_hash and not skipped and not row.get('deleted') else {}),
@@ -532,6 +548,7 @@ def settle_processing(
             metrics.safe_metric(lambda: summary_delivery.SETTLED_UNSUMMARIZED.labels(_lane(row), first).inc())
     if manual_visibility is not None:
         metrics.safe_metric(lambda: metrics.MANUAL_END_HOME.labels(*manual_visibility).inc())
+        record_custody_cohort_signal(uid, f'manual_end_home_{manual_visibility[0]}')
     if finish_settled:
         metrics.safe_metric(lambda: metrics.FINISH_NO_POINTER.labels('settled').inc())
     for row in done_rows:
@@ -1112,6 +1129,9 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
             raise Conflict('lease_lost')
         if not current or not python_owns_finalization(current) or current.get('deleted') or current.get('is_locked'):
             return False
+        # A queued worker may have read before repair or before a user explicitly retried.
+        if bool(current.get('v3_quiet_repair')) != bool(row.get('v3_quiet_repair')):
+            return False
         if (
             policy.NATIVE_MANUAL_BINDING in row
             and row.get(policy.NATIVE_MANUAL_BINDING) != current.get(policy.NATIVE_MANUAL_BINDING)
@@ -1123,6 +1143,8 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
             and not current.get('v3_backfill_process_pending')
             and not policy.processing_due(current, datetime.now(timezone.utc))
         ):
+            return False
+        if conversations.end_record_repair(uid, current) is None:
             return False
         attempts = (
             current.get('v3_process_attempts', 0)
@@ -1137,6 +1159,7 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
         patch = {
             'v3_process_fingerprint': fingerprint,
             'v3_process_attempts': attempts + 1,
+            **({'v3_unopened': False} if current.get('v3_unopened') else {}),
             **({'v3_process_retry_after': None} if current.get('v3_process_retry_after') else {}),
             'v3_process_failed': False,
             'v3_process_failure_reason': None,

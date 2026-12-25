@@ -13,7 +13,11 @@ import pytest
 from config import object_lake as config
 from database import transcript_pointer as pointer
 from testing.import_isolation import AutoMockModule, load_module_fresh, stub_modules
-from tests.support.account_deletion_import_stubs import account_deletion_holds_stub, account_deletion_policy_stub
+from tests.support.account_deletion_import_stubs import (
+    account_deletion_holds_stub,
+    account_deletion_plugin_holdback_stub,
+    account_deletion_policy_stub,
+)
 from tests.unit.fixtures.lake_firestore import LakeFirestore as StrictFirestore
 from utils.other import lake_wipe, object_lake as lake, space_keys
 from utils.other.local_storage import LocalStorageClient, LocalBlob
@@ -149,10 +153,12 @@ def ceremony(monkeypatch, world):
         utils.observability utils.observability.fallback utils.other utils.other.endpoints utils.other.storage
         utils.memory utils.memory.canonical_memory_adapter utils.memory.memory_service utils.memory.memory_system
         utils.retrieval utils.retrieval.frame_request_storage utils.twilio_service utils.integration_telemetry
-        utils.sync utils.sync.cap_hold services.users.agent_vm_account_cleanup'''.split()
+        utils.sync utils.sync.cap_hold services.users.agent_vm_account_cleanup
+        services.users.account_deletion_recheck'''.split()
     fakes = {name: AutoMockModule(name) for name in names}
     fakes['database.account_deletion_policy'] = account_deletion_policy_stub()
     fakes['database.account_deletion_operational_holds'] = account_deletion_holds_stub()
+    fakes['database.account_deletion_plugin_holdback'] = account_deletion_plugin_holdback_stub()
     for module in fakes.values():
         module.__path__ = []
     lake_steps = ModuleType('utils.other.lake_wipe')
@@ -333,7 +339,9 @@ def merge_modules():
     return conversations_db, review_overlay_merge, merge, notification_dispatch
 
 
-def test_merge_pointer_sources_get_independent_survivor_objects(world, monkeypatch, merge_modules):
+def test_merge_pointer_sources_get_independent_survivor_objects(
+    world, monkeypatch, merge_modules, no_regional_merge_routes
+):
     from datetime import datetime, timedelta, timezone
 
     conversations_db, review_overlay_merge, merge, notification_dispatch = merge_modules

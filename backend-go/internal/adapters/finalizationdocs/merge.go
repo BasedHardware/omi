@@ -112,15 +112,22 @@ func mergeSource(tx *docstore.Tx, owner, id, jobID string) (docstore.Ref, error)
 	if err != nil {
 		return ref, err
 	}
-	if !found || deleted || field[bool](row, "deleted") || field[bool](row, "is_locked") || field[string](row, "merge_job_id") != jobID {
+	if !found || deleted || field[bool](row, "deleted") || field[bool](row, "is_deleted") || field[bool](row, "is_locked") || field[string](row, "merge_job_id") != jobID {
 		return ref, finalization.ErrStale
 	}
 	status := field[string](row, "status")
-	if (jobID == "" && (status != string(rules.Completed) || receivedMerge(row))) ||
+	if (jobID == "" && (status != string(rules.Completed) || receivedMerge(row) || separateOriginal(row))) ||
 		(jobID != "" && status != string(rules.Merging)) {
 		return ref, finalization.ErrStale
 	}
 	return ref, nil
+}
+
+// separateOriginal reports phone audio archived under this conversation. Moving the
+// conversation would strand that audio beyond the reach of a later deletion.
+func separateOriginal(row document) bool {
+	return !emptyValue(row["record_wal_original_v1"]) || !emptyValue(row["record_wal_projected_original_ids_v1"]) ||
+		!emptyValue(row["record_wal_device_original_v1"])
 }
 
 func receivedMerge(row document) bool {

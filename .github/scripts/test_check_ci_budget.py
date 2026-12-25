@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from check_ci_budget import inventory, refresh, totals, validate
+from check_ci_budget import inventory, refresh, totals, trigger_widened, validate
 
 WORKFLOW = """name: Fixture
 on:
@@ -56,6 +56,113 @@ class BudgetTests(unittest.TestCase):
         self.assertIn("stale triggers", " ".join(validate(self.root, self.base)))
         refresh(self.root)
         self.assertIn("rationale change", " ".join(validate(self.root, self.base)))
+
+    def test_removing_only_optional_call_inputs_does_not_widen_triggers(self):
+        optional = {"type": "boolean", "default": "false"}
+        required = {"type": "string", "required": "true"}
+        before = {"workflow_call": {"inputs": {"flag": optional, "ref": required}}}
+        after = {"workflow_call": {"inputs": {"ref": required}}}
+        self.assertFalse(trigger_widened(before, after))
+        self.assertTrue(trigger_widened(after, before))
+        self.assertTrue(trigger_widened(before, {"workflow_call": {"inputs": {"flag": optional}}}))
+        self.assertTrue(trigger_widened(before, {"workflow_call": {"inputs": {"ref": optional}}}))
+        self.assertTrue(trigger_widened(before, {**after, "push": {}}))
+
+    def test_dispatch_help_refresh_keeps_reviewed_job_budget(self):
+        workflow = WORKFLOW.replace(
+            "  pull_request:\n    branches: main",
+            "  workflow_dispatch:\n    inputs:\n      flag:\n        description: Old help\n"
+            "        type: boolean\n        default: false",
+        )
+        self.path.write_text(workflow)
+        refresh(self.root)
+        inventory_path = self.root / ".github/ci-budget.yaml"
+        base = json.loads(inventory_path.read_text())
+        updated = workflow.replace("Old help", "New help")
+        self.path.write_text(updated)
+        self.assertIn("stale triggers", " ".join(validate(self.root, base)))
+
+        def check(source):
+            self.path.write_text(source)
+            refresh(self.root)
+            data = json.loads(inventory_path.read_text())
+            data["workflows"]["fixture.yml"]["rationale"] = "Updated help for the manual flag."
+            self.save(data)
+            return validate(self.root, base)
+
+        self.assertEqual(check(updated), [])
+        for change in (updated.replace("false", "true"), updated.replace("flag:", "other:")):
+            self.assertIn("trigger change needs explicit budget", " ".join(check(change)))
+
+    def test_dispatch_modes_only_charge_jobs_that_can_receive_the_new_mode(self):
+        workflow = """name: Fixture
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        default: standard
+        options: [standard, env, env-inverse]
+      dry_run:
+        type: boolean
+        default: 'false'
+jobs:
+  test:
+    if: inputs.mode == 'env' || inputs.mode == 'env-inverse'
+    runs-on: ubuntu-latest
+    steps: []
+  deploy:
+    if: inputs.mode != 'env' && inputs.mode != 'env-inverse'
+    runs-on: ubuntu-latest
+    steps: []
+"""
+        self.path.write_text(workflow)
+        refresh(self.root)
+        self.base = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        expanded = workflow.replace(
+            "options: [standard, env, env-inverse]",
+            "options: [standard, env, env-inverse, t4]\n      t4_operation:\n        type: choice\n        default: plan\n        options: [plan, apply]",
+        )
+
+        def check(source):
+            self.path.write_text(source)
+            refresh(self.root)
+            data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+            data["workflows"]["fixture.yml"]["rationale"] = "Manual T4 plan and apply use only the deploy job"
+            self.save(data)
+            return validate(self.root, self.base)
+
+        errors = check(expanded)
+        self.assertEqual(errors, ["fixture.yml/deploy: trigger change needs explicit budget or expected-runs change"])
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        data["jobs"]["fixture.yml/deploy"]["expected_runs_per_day"] += 2
+        data["jobs"]["fixture.yml/deploy"]["rationale"] = "Reserve manual T4 plan and apply"
+        self.save(data)
+        self.assertEqual(validate(self.root, self.base), [])
+
+        # Ambiguous or changed guards, input semantics and indirect input reads
+        # retain the existing numerical-budget requirement.
+        rejected = {
+            "changed guard": expanded.replace("inputs.mode == 'env-inverse'", "inputs.mode == 't4'"),
+            "negative guard": expanded.replace("inputs.mode == 'env' || inputs.mode == 'env-inverse'", "inputs.mode != 'standard'"),
+            "default changed": expanded.replace("default: standard", "default: t4"),
+            "other input semantics": expanded.replace("default: 'false'", "default: 'true'"),
+            "required input": expanded.replace("t4_operation:\n", "t4_operation:\n        required: true\n"),
+            "direct new input": expanded.replace("    steps: []", "    env:\n      OP: ${{ inputs.t4_operation }}\n    steps: []", 1),
+            "case-insensitive new input": expanded.replace("    steps: []", "    env:\n      OP: ${{ INPUTS.T4_OPERATION }}\n    steps: []", 1),
+            "unwrapped step condition": expanded.replace("    steps: []", "    steps:\n      - if: inputs.t4_operation == 'apply'\n        run: echo selected", 1),
+            "workflow env input": expanded.replace("jobs:\n", "env:\n  OP: ${{ inputs.t4_operation }}\njobs:\n"),
+            "indexed input": expanded.replace("    steps: []", "    env:\n      OP: ${{ inputs['t4_operation'] }}\n    steps: []", 1),
+            "serialized inputs": expanded.replace("    steps: []", "    env:\n      OP: ${{ toJSON(inputs) }}\n    steps: []", 1),
+            "serialized event": expanded.replace("    steps: []", "    env:\n      OP: ${{ tojson(github.event) }}\n    steps: []", 1),
+            "raw event file": expanded.replace("    steps: []", "    steps:\n      - run: cat \"$GITHUB_EVENT_PATH\"", 1),
+            "event path context": expanded.replace("    steps: []", "    env:\n      EVENT: ${{ github.event_path }}\n    steps: []", 1),
+            "additional event": expanded.replace("on:\n", "on:\n  push:\n    branches: [main]\n", 1),
+            "new mode matches case-insensitively": expanded.replace("options: [standard, env, env-inverse, t4]", "options: [standard, env, env-inverse, t4, ENV]"),
+        }
+        for name, source in rejected.items():
+            with self.subTest(name=name):
+                self.assertIn("fixture.yml/test: trigger change needs explicit budget or expected-runs change", check(source))
 
     def test_push_path_widening_does_not_raise_pr_day_budget(self):
         workflow = WORKFLOW.replace(
@@ -129,6 +236,32 @@ class BudgetTests(unittest.TestCase):
         data["jobs"]["fixture.yml/test"]["rationale"] = "The existing job explicitly excludes new push events"
         self.save(data)
         self.assertEqual(validate(self.root, self.base), [])
+
+    def test_push_trigger_skips_jobs_pinned_to_another_event(self):
+        baseline = MERGE_GROUP_WORKFLOW + """  pr-only:
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    steps: []
+  either:
+    if: github.event_name == 'pull_request' || github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps: []
+"""
+        self.path.write_text(baseline)
+        refresh(self.root)
+        self.base = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        self.path.write_text(baseline.replace(
+            "  merge_group:\n    types: [checks_requested]\n",
+            "  push:\n    branches: main\n",
+        ))
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        data["workflows"]["fixture.yml"]["rationale"] = "Push replaces the merge group"
+        self.save(data)
+        errors = validate(self.root, self.base)
+        self.assertIn("fixture.yml/test: trigger change needs explicit budget or expected-runs change", errors)
+        self.assertIn("fixture.yml/either: trigger change needs explicit budget or expected-runs change", errors)
+        self.assertNotIn("fixture.yml/pr-only: trigger change needs explicit budget or expected-runs change", errors)
 
     def test_draft_guard_defers_heavy_check_until_ready_without_budget_expansion(self):
         updated = WORKFLOW.replace(
@@ -362,6 +495,44 @@ jobs:
             " ".join(validate(self.root, self.base)),
         )
 
+    def test_emulator_proofs_gate_cancellation_guard_preserves_existing_run_forecast(self):
+        old_if = "${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}"
+        cancel_guard_if = "${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'merge_group' || !cancelled()) }}"
+        self.path = self.path.rename(self.path.with_name("backend-emulator-proofs.yml"))
+        job = "  test:\n    runs-on: ubuntu-latest\n"
+        old_workflow = MERGE_GROUP_WORKFLOW.replace(
+            job, f"  emulator-proofs-gate:\n    if: {old_if}\n    runs-on: ubuntu-latest\n"
+        )
+        self.path.write_text(old_workflow)
+        refresh(self.root)
+        base = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        key = "backend-emulator-proofs.yml/emulator-proofs-gate"
+        base["jobs"][key]["rationale"] = "Required gate runs once for each existing workflow event"
+        self.save(base)
+        self.base = copy.deepcopy(base)
+
+        guarded_workflow = old_workflow.replace(f"if: {old_if}", f"if: {cancel_guard_if}")
+        self.path.write_text(guarded_workflow)
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        data["jobs"][key]["rationale"] = (
+            "Superseded pull-request runs leave the gate skipped without adding workflow runs"
+        )
+        self.save(data)
+        self.assertEqual(validate(self.root, self.base), [])
+
+        # Keep the exception narrow: an unrelated always-on broadening still
+        # needs an explicit run or budget forecast.
+        self.path.write_text(guarded_workflow.replace(cancel_guard_if, "${{ always() }}"))
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        data["jobs"][key]["rationale"] = "Unconditionally active gate"
+        self.save(data)
+        self.assertIn(
+            "expanded job needs explicit budget or expected-runs change",
+            " ".join(validate(self.root, self.base)),
+        )
+
     def test_fail_fast_merge_group_budget_exception_does_not_cover_other_jobs(self):
         old_if = "${{ !cancelled() }}"
         fail_fast_if = "${{ always() && (github.event_name == 'merge_group' || !cancelled()) }}"
@@ -442,6 +613,23 @@ jobs:
         data["workflows"]["fixture.yml"]["rationale"] = "Fixture workflow forecasts one daily merge-group-only job"
         self.save(data)
         self.assertEqual(validate(self.root, self.base), [])
+
+    def test_pull_request_skipped_job_has_no_pr_run_budget(self):
+        self.path.write_text(MERGE_GROUP_WORKFLOW.replace(
+            "  test:\n", "  test:\n    if: github.event_name != 'pull_request'\n"
+        ))
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        row = data["jobs"]["fixture.yml/test"]
+        row["expected_runs_per_day"] = 0
+        row["expected_merge_group_runs_per_day"] = 60
+        row["rationale"] = "Skipped on pull requests; runs only in merge groups"
+        data["workflows"]["fixture.yml"]["rationale"] = "Fixture workflow skips its job on pull requests"
+        self.save(data)
+        self.assertEqual(validate(self.root, self.base), [])
+        row["if"] = "github.event_name != 'push'"
+        self.save(data)
+        self.assertIn("PR job needs nonzero expected runs/day", " ".join(validate(self.root, self.base)))
 
     def test_merge_group_noop_forecast_requires_nonnegative_runs_and_positive_p50(self):
         self.path.write_text(MERGE_GROUP_WORKFLOW)

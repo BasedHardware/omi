@@ -2,11 +2,13 @@
 
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+import json
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from google.api_core.exceptions import FailedPrecondition
+from google.api_core.exceptions import FailedPrecondition, PermissionDenied
+from google.rpc.error_details_pb2 import ErrorInfo
 
 from database import record_projection_rebuild as jobs
 from database.conversations import AudioFilesChanged
@@ -96,6 +98,52 @@ def consumer_client(monkeypatch, *, depth=1):
     monkeypatch.setattr(jobs, 'retire_terminal', MagicMock(return_value=False))
     monkeypatch.setattr(consumer, 'has_retained_raw_conversation_objects', MagicMock(return_value=False))
     return client
+
+
+@pytest.mark.parametrize('method', ['RunAggregationQuery', 'RunQuery'])
+def test_consumer_logs_only_safe_rpc_fields_and_reraises(monkeypatch, caplog, method):
+    client = consumer_client(monkeypatch)
+    client._credentials = SimpleNamespace(service_account_email='projection@worker.iam.gserviceaccount.com')
+    client._database_string = 'projects/customer/databases/projection'
+    error = PermissionDenied(
+        'private query payload',
+        error_info=ErrorInfo(
+            reason='IAM_PERMISSION_DENIED',
+            domain='firestore.googleapis.com',
+            metadata={
+                'permission': 'datastore.entities.list',
+                'policyName': 'organizations/123/policies/custom.firestoreAccess',
+                'resource': 'projects/customer/databases/projection/documents/users/private-uid',
+            },
+        ),
+    )
+    collection = client.collection.return_value
+    if method == 'RunAggregationQuery':
+        collection.limit.return_value.count.return_value.get.side_effect = error
+    else:
+        # Firestore can raise when the stream is consumed.
+        def failed_stream():
+            yield SimpleNamespace(id='private-marker')
+            raise error
+
+        collection.order_by.return_value.limit.return_value.stream.return_value = failed_stream()
+
+    with pytest.raises(PermissionDenied) as raised:
+        consumer.run(budget=SweepBudget(60), firestore_client=client)
+    assert raised.value is error
+    records = [record for record in caplog.records if record.name == consumer.__name__]
+    assert len(records) == 1 and records[0].exc_info is None
+    assert json.loads(records[0].getMessage()) == {
+        'event': 'record_projection_rebuild_rpc_failure',
+        'caller_service_account_email': 'projection@worker.iam.gserviceaccount.com',
+        'database': 'projects/customer/databases/projection',
+        'rpc_method': method,
+        'grpc_status_code': 'PERMISSION_DENIED',
+        'reason': 'IAM_PERMISSION_DENIED',
+        'domain': 'firestore.googleapis.com',
+        'permission': 'datastore.entities.list',
+        'policy': 'organizations/123/policies/custom.firestoreAccess',
+    }
 
 
 @pytest.mark.parametrize('result', [True, False, None, OSError('private path'), ValueError('private path')])

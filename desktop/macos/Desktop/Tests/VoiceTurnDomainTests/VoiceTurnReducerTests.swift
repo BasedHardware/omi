@@ -334,6 +334,91 @@ final class VoiceTurnReducerTests: XCTestCase {
     XCTAssertEqual(reducer.deadlines.providerReconnect, 3)
   }
 
+  /// `.hubWarm` defers to an in-flight replacement while the user holds PTT,
+  /// leaving `.bargeInReplacement` as the only fence. It must fire during the
+  /// hold; dropping it as stale left a later release waiting on a replacement
+  /// that never became ready, with no deadline left to rescue the turn.
+  func testBargeInReplacementDeadlineFiresWhileHoldingAfterDeferredHubWarm() {
+    let turnID = VoiceTurnID()
+    let captureID = VoiceCaptureID(11)
+    let replacementResponseID = VoiceResponseID("held-replacement")
+    var model = reduce(.idle, .start(turnID: turnID, ownerID: nil, intent: .hold)).model
+    model = reduce(model, .selectRoute(turnID: turnID, route: .hubWarmWait)).model
+    model = reduce(model, .captureStarted(turnID: turnID, captureID: captureID)).model
+    let reservation = reserveIdentity(model, turnID: turnID)
+    model =
+      reduce(
+        reservation.model,
+        .providerReplacementStarted(
+          turnID: turnID,
+          identity: reservation.identity,
+          previousResponseID: nil,
+          nextResponseID: replacementResponseID)
+      ).model
+    model = reduce(model, .deadlineFired(turnID: turnID, deadline: .hubWarm)).model
+    XCTAssertEqual(model.turn?.phase, .recording)
+    XCTAssertFalse(model.turn?.deadlines.contains(.hubWarm) == true)
+
+    let timedOut = reduce(
+      model, .deadlineFired(turnID: turnID, deadline: .bargeInReplacement))
+
+    XCTAssertEqual(timedOut.model.staleEventCount, model.staleEventCount)
+    XCTAssertEqual(timedOut.model.turn?.phase, .recording)
+    XCTAssertEqual(timedOut.model.turn?.route, .deepgramBatch)
+    XCTAssertEqual(timedOut.model.turn?.providerConnection, .ready)
+    XCTAssertFalse(timedOut.model.turn?.deadlines.contains(.bargeInReplacement) == true)
+    XCTAssertTrue(
+      timedOut.effects.contains(
+        .fallbackToTranscription(turnID: turnID, reason: .bargeInReplacementTimeout)))
+    XCTAssertFalse(timedOut.effects.contains(.stopCapture(turnID: turnID, captureID: captureID)))
+
+    let lateReady = reduce(
+      timedOut.model,
+      .providerReplacementReady(
+        turnID: turnID,
+        identity: reservation.identity,
+        sessionID: VoiceSessionID(),
+        responseID: replacementResponseID))
+    XCTAssertEqual(lateReady.model.turn?.route, .deepgramBatch)
+    XCTAssertEqual(lateReady.model.staleEventCount, timedOut.model.staleEventCount + 1)
+
+    let released = reduce(lateReady.model, .finalize(turnID: turnID))
+    XCTAssertEqual(released.model.turn?.phase, .finalizing)
+    XCTAssertTrue(released.effects.contains(.stopCapture(turnID: turnID, captureID: captureID)))
+    XCTAssertTrue(released.effects.contains(.finalizeCapturedInput(turnID: turnID)))
+  }
+
+  func testBargeInReplacementDeadlineFiresAfterReleaseBeforeCommitClaim() {
+    let turnID = VoiceTurnID()
+    let replacementResponseID = VoiceResponseID("released-replacement")
+    var model = reduce(.idle, .start(turnID: turnID, ownerID: nil, intent: .hold)).model
+    model = reduce(model, .selectRoute(turnID: turnID, route: .hubWarmWait)).model
+    let reservation = reserveIdentity(model, turnID: turnID)
+    model =
+      reduce(
+        reservation.model,
+        .providerReplacementStarted(
+          turnID: turnID,
+          identity: reservation.identity,
+          previousResponseID: nil,
+          nextResponseID: replacementResponseID)
+      ).model
+    model = reduce(model, .deadlineFired(turnID: turnID, deadline: .hubWarm)).model
+    model = reduce(model, .finalize(turnID: turnID)).model
+    XCTAssertEqual(model.turn?.phase, .finalizing)
+
+    let timedOut = reduce(
+      model, .deadlineFired(turnID: turnID, deadline: .bargeInReplacement))
+
+    XCTAssertEqual(timedOut.model.staleEventCount, model.staleEventCount)
+    XCTAssertEqual(timedOut.model.turn?.phase, .finalizing)
+    XCTAssertEqual(timedOut.model.turn?.route, .deepgramBatch)
+    XCTAssertTrue(timedOut.model.turn?.deadlines.contains(.transcription) == true)
+    XCTAssertTrue(
+      timedOut.effects.contains(
+        .fallbackToTranscription(turnID: turnID, reason: .bargeInReplacementTimeout)))
+  }
+
   func testLateReplacementReadyCannotReclaimHubWarmBatchFallback() {
     let turnID = VoiceTurnID()
     let replacementResponseID = VoiceResponseID("late-replacement")

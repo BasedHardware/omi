@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Adds the remote copy layer behind mobile-remote-copy. No rule exists, so every screen keeps its built-in text until a payload is written."
+}

@@ -250,39 +250,60 @@ mixin ChatHistoryState on ChangeNotifier {
     loadingOlderMessages = false;
     hasOlderMessages = false;
     notifyListeners();
-    if (chatSessionId case final id?) {
-      final result = await chatSessionsApi.messages(id);
+    final appScopedRead = chatSessionId == null && (dropdownSelected || (appId ?? '').isNotEmpty);
+    try {
+      if (chatSessionId case final id?) {
+        final result = await chatSessionsApi.messages(id);
+        if (_historyDisposed || epoch != _historyEpoch) return;
+        isLoadingMessages = false;
+        _pendingAppSwitch = false;
+        isSwitchingChatApp = false;
+        if (result is ApiFailure<List<ServerMessage>>) {
+          historyProblem = result.problem;
+        } else {
+          final loaded = result as ApiSuccess<List<ServerMessage>>;
+          messages = loaded.data.where((m) => !m.isAutomaticChatEntry).toList();
+          _messageOffset = loaded.data.length + loaded.rejectedRows;
+          hasOlderMessages = _messageOffset == 100;
+          historyProblem = loaded.rejectedRows > 0 ? const ApiProblem(ApiProblemKind.decode) : null;
+        }
+      } else {
+        final loaded = await (legacyMessagesLoader ?? getMessagesServer)(
+          appId: appId,
+          dropdownSelected: dropdownSelected,
+        );
+        if (_historyDisposed || epoch != _historyEpoch || appId != appProvider?.selectedChatAppId) return;
+        isLoadingMessages = false;
+        _pendingAppSwitch = false;
+        isSwitchingChatApp = false;
+        messages = loaded.where((m) => !m.isAutomaticChatEntry).toList();
+        historyProblem = null;
+        // The legacy cache has no session/app key. Never use it in an explicitly selected thread.
+        if ((appId ?? '').isEmpty && !dropdownSelected) {
+          if (messages.isEmpty) {
+            messages = SharedPreferencesUtil().cachedMessages.where((m) => !m.isAutomaticChatEntry).toList();
+          } else {
+            SharedPreferencesUtil().cachedMessages = messages;
+          }
+          hasCachedMessages = messages.isNotEmpty;
+        }
+      }
+    } catch (e) {
+      // A throwing read (e.g. a history decode TypeError) must still drop the
+      // loading/switch fence, or Send stays blocked until the app is killed.
+      Logger.debug('Failed to refresh chat messages: $e');
       if (_historyDisposed || epoch != _historyEpoch) return;
       isLoadingMessages = false;
       _pendingAppSwitch = false;
       isSwitchingChatApp = false;
-      if (result is ApiFailure<List<ServerMessage>>) {
-        historyProblem = result.problem;
-      } else {
-        final loaded = result as ApiSuccess<List<ServerMessage>>;
-        messages = loaded.data.where((m) => !m.isAutomaticChatEntry).toList();
-        _messageOffset = loaded.data.length + loaded.rejectedRows;
-        hasOlderMessages = _messageOffset == 100;
-        historyProblem = loaded.rejectedRows > 0 ? const ApiProblem(ApiProblemKind.decode) : null;
+      // The visible projection may belong to the previous app; never let Send append to it.
+      if (appScopedRead) {
+        messages = [];
+        hasCachedMessages = false;
       }
-    } else {
-      final loaded =
-          await (legacyMessagesLoader ?? getMessagesServer)(appId: appId, dropdownSelected: dropdownSelected);
-      if (_historyDisposed || epoch != _historyEpoch || appId != appProvider?.selectedChatAppId) return;
-      isLoadingMessages = false;
-      _pendingAppSwitch = false;
-      isSwitchingChatApp = false;
-      messages = loaded.where((m) => !m.isAutomaticChatEntry).toList();
-      historyProblem = null;
-      // The legacy cache has no session/app key. Never use it in an explicitly selected thread.
-      if ((appId ?? '').isEmpty && !dropdownSelected) {
-        if (messages.isEmpty) {
-          messages = SharedPreferencesUtil().cachedMessages.where((m) => !m.isAutomaticChatEntry).toList();
-        } else {
-          SharedPreferencesUtil().cachedMessages = messages;
-        }
-        hasCachedMessages = messages.isNotEmpty;
-      }
+      historyProblem = const ApiProblem(ApiProblemKind.decode);
+      notifyListeners();
+      return;
     }
     messages.sort((a, b) => a.createdAt.compareTo(b.createdAt));
     notifyListeners();

@@ -1,10 +1,13 @@
-"""Write a synthetic corpus day, production baseline and two runs into a store root.
+"""Write a synthetic corpus day, production baseline and two runs into a store root, plus a hill-climb experiment.
 
 Everything is fictional (a Saturday in the made-up town of Lumen Bay) and follows the DESIGN store
 contract, so tests and UI work never need private data. The day covers every inspector state:
 kept and discarded conversations, boundary shifts, a split and a merge, discard flips, new and
 missing conversations, changed summaries, tasks, memories and pushes, LLM calls with cache hits,
 two unknown audio gaps, and a generated tone WAV per audio clip so the player and transcript sync work.
+The experiment ``sample-climb`` (``experiments/sample-climb.json``) has three arms over the same day, as
+``experiment run`` writes them: ``s1`` and ``s2`` replay main (``s2`` drops one task, a noise sample), and
+``bc`` replays the summary variant.
 
     python -m testing.pipeline_lab.inspector.sample_run --root /Volumes/Ephemeral/pipeline-lab-sample [--verdicts DIR]
 """
@@ -40,6 +43,13 @@ UTC_OFFSET_H = -7  # PDT on this date
 RUN_ID = 'sample-20260314-summary-v7'
 MAIN_RUN_ID = 'sample-20260314-main'
 OWNER = 'Sam'
+EXPERIMENT = 'sample-climb'
+# arm -> (ref, replay mode, noise): s2 is a second sample of s1 that drops one task, so the noise floor is not zero.
+EXPERIMENT_ARMS = {
+    's1': ('main', 'main', False),
+    's2': ('main', 'main', True),
+    'bc': ('feat/summary-prompt-v7', 'variant', False),
+}
 GAPS = (('12:40', '13:30'), ('16:05', '16:50'))
 SPEAKER_TONES = {'Sam': 220.0, 'Juniper': 330.0, 'Captain Ferro': 262.0, 'Otto': 294.0, 'Mira': 392.0}
 DEFAULT_TONE = 349.0
@@ -1000,12 +1010,20 @@ def write_sample(root: Path, verdicts_root: Optional[Path] = None, *, audio_rate
     _write_jsonl(base_dir / 'notifications.jsonl', production_pushes)
     _write_json(base_dir / 'daily_summary.json', production_summary)
 
-    runs = []
-    for run_id, ref, commit, mode in (
-        (RUN_ID, 'feat/summary-prompt-v7', _hex('v7', 40), 'variant'),
-        (MAIN_RUN_ID, 'main', _hex('main', 40), 'main'),
+    runs, experiment_runs = [], {}
+    arm_runs = [
+        (f'{DAY_ID}-{arm}', ref, _hex(ref + arm, 40), mode, arm, noise)
+        for arm, (ref, mode, noise) in EXPERIMENT_ARMS.items()
+    ]
+    for run_id, ref, commit, mode, arm, noise in (
+        (RUN_ID, 'feat/summary-prompt-v7', _hex('v7', 40), 'variant', None, False),
+        (MAIN_RUN_ID, 'main', _hex('main', 40), 'main', None, False),
+        *arm_runs,
     ):
         conversations = _replay_conversations(run_id, mode)
+        if noise:  # one task fewer on the first card with two or more
+            card = next(c for c in conversations if len(c['action_items']) >= 2)
+            card['action_items'] = card['action_items'][:-1]
         twins = {b['id']: b for b in baseline}
         changed = {c['id'] for c in conversations if not c['baseline_id'] or _differs(c, twins.get(c['baseline_id']))}
         calls = _llm_calls(run_id, conversations, changed)
@@ -1086,7 +1104,19 @@ def write_sample(root: Path, verdicts_root: Optional[Path] = None, *, audio_rate
             record['overlay'] = {}
             record['warnings'] = record['warnings'][:1]
         _write_json(run_dir / 'run.json', record)
-        runs.append({'run_id': run_id, 'conversations': len(conversations), 'llm_calls': len(calls)})
+        row = {'run_id': run_id, 'conversations': len(conversations), 'llm_calls': len(calls)}
+        if arm:
+            experiment_runs[f'{DAY_ID}/{arm}'] = {
+                'status': 'ok',
+                'run_id': run_id,
+                'attempts': [{'run_id': run_id, 'exit_code': 0, 'non_200_calls': 0}],
+            }
+        else:
+            runs.append(row)
+    _write_json(
+        root / 'experiments' / f'{EXPERIMENT}.json',
+        {'name': EXPERIMENT, 'runs': experiment_runs, 'status': 'ok', 'days': [DAY_ID], 'arms': list(EXPERIMENT_ARMS)},
+    )
 
     verdict_count = 0
     if verdicts_root is not None:
@@ -1095,6 +1125,7 @@ def write_sample(root: Path, verdicts_root: Optional[Path] = None, *, audio_rate
         'root': str(root),
         'day_id': DAY_ID,
         'runs': runs,
+        'experiment': {'name': EXPERIMENT, 'runs': [entry['run_id'] for entry in experiment_runs.values()]},
         'baseline_conversations': len(baseline),
         'audio_clips': len(index),
         'verdicts': verdict_count,

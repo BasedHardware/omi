@@ -1,3 +1,4 @@
+import type { Conversation } from './omiApi.generated'
 import { readPersistedCache, writePersistedCache } from './persistentCache'
 
 export type ConversationRow = {
@@ -47,8 +48,74 @@ let hydratedConversations = false
 // surface observe the result instead of firing a second identical request.
 const cacheSubscribers = new Set<(rows: ConversationRow[]) => void>()
 
+// Outbox "done" only means the server accepted the upload. Never infer
+// transcription completion from that state or from a persisted list snapshot.
+// These list-only presentation fields are omitted from the generated schema.
+type CloudRow = Conversation & {
+  home_step?: string
+  transcription_wait?: string
+  transcription_admission?: string
+  audio_pending?: boolean
+  audio_processing?: boolean
+}
+const completedUploads = new Map<string, { session: string; text: string }>()
+
+export function isCompletedUpload(id: string, cloudId: string, transcript: string): boolean {
+  if (!conversationsCache.loaded || conversationsCache.error) return false
+  const peer = completedUploads.get(cloudId)
+  // The recorder includes interim words in the local copy. They may never
+  // have made it into the final segments the server accepted.
+  const text = transcript
+    .replace(/^(Microphone|System audio):\n/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return !!text && peer?.session === id && peer.text === text
+}
+
+export function clearCompletedUploads(): void {
+  completedUploads.clear()
+}
+
 /** Write the loaded rows and notify observers. The single write path for the cache. */
-export function publishConversationsCache(rows: ConversationRow[]): void {
+export function publishConversationsCache(rows: ConversationRow[], cloud?: CloudRow[]): void {
+  if (cloud) {
+    clearCompletedUploads()
+    for (const c of cloud) {
+      const session = c.external_data?.from_segments_client_session_id
+      if (
+        typeof session === 'string' &&
+        session &&
+        c.source === 'desktop' &&
+        c.status === 'completed' &&
+        c.client_platform === 'windows' &&
+        c.finished_at &&
+        c.started_at &&
+        Date.parse(c.finished_at) > Date.parse(c.started_at) &&
+        (c.tile_state == null || c.tile_state === 'done') &&
+        (c.home_step == null || c.home_step === 'ready' || c.home_step === 'noise') &&
+        c.transcription_wait == null &&
+        c.transcription_admission == null &&
+        !c.audio_pending &&
+        !c.audio_processing &&
+        !c.record_audio_partial &&
+        c.is_locked === false &&
+        !c.recording &&
+        !c.discarded &&
+        !c.deferred &&
+        !c.processing_deferred &&
+        (c.processing_state == null || c.processing_state === 'none') &&
+        Array.isArray(c.transcript_segments) &&
+        c.transcript_segments.every((s) => typeof s?.text === 'string')
+      ) {
+        const text = c.transcript_segments
+          .map((s) => s.text)
+          .join(' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+        if (text && text.split(' ').length < 5) completedUploads.set(c.id, { session, text })
+      }
+    }
+  }
   conversationsCache.rows = rows
   conversationsCache.loaded = true
   // Mirror the canonical default-view list to the per-uid cold-start snapshot so
@@ -92,6 +159,7 @@ export function subscribeConversations(cb: () => void): () => void {
 }
 
 export function invalidateConversationsCache(): void {
+  clearCompletedUploads()
   conversationsCache.loaded = false
   conversationsCache.rows = null
   conversationsCache.error = null

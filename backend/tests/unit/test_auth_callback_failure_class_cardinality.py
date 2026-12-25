@@ -67,10 +67,17 @@ async def _drive_google_callback(request, error_values):
 def _run(coro):
     # Match this test suite's established idiom (see test_auth_redirect_uri.py):
     # reuse/extend the current event loop rather than asyncio.run(), which closes
-    # its loop and clears the thread's "current loop" — that would break sibling
-    # test files that still call asyncio.get_event_loop().run_until_complete(...)
-    # after this module runs in the same pytest session.
-    return asyncio.get_event_loop().run_until_complete(coro)
+    # its loop and clears the thread's "current loop". If an earlier test in a
+    # shared chunk already cleared the thread's loop via asyncio.run(), install
+    # a fresh one so get_event_loop() succeeds without breaking sibling callers.
+    try:
+        loop = asyncio.get_event_loop()
+        if loop.is_closed():
+            raise RuntimeError("Event loop is closed")
+    except RuntimeError:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+    return loop.run_until_complete(coro)
 
 
 class TestGoogleCallbackFailureClassCardinality:

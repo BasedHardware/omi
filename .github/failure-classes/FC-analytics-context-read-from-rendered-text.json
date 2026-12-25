@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "FC-analytics-context-read-from-rendered-text",
+  "family": "security-privacy-boundary",
+  "violated_contract": "Analytics context (screen, control and target names) must come from names fixed in code, never from text the app renders. A resolver that reads a route title, a semantics label, a tooltip or button text ships whatever the screen shows, including a person's name, email or conversation title, and a value registered as a super property rides on every later event and survives app restarts.",
+  "canonical_prevention": "The iOS rage-click tracker reports only the control's role and never a screen name; screen comes only from code-defined page names, put back on route pop by ScreenContextObserver; the adapter clears the interaction-context super properties at launch so values an earlier build saved stop riding on events. The widget test taps a title, button, labelled control, tooltip, identifier and tap target that all show a name and email, with semantics on and off, and asserts the exact role list; the adapter test asserts launch unregisters the three keys before the first capture. The tests do not cover other event payloads or prove historical PostHog rows are gone.",
+  "canonical_prevention_artifact": [
+    "app/test/widgets/rage_click_context_tracker_test.dart",
+    "app/test/unit/posthog_interaction_context_test.dart"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "app/lib/utils/analytics/**"
+  ],
+  "status": "open"
+}

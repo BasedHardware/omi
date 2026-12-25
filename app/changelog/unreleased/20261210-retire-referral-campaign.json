@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "The referral campaign never launched in production, so the Referral Program page already opened the affiliate program; it now does so directly with no user-visible change."
+}

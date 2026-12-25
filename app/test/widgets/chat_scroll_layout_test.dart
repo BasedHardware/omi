@@ -133,6 +133,9 @@ void main() {
       );
       await tester.pump();
 
+      expect(find.byKey(const ValueKey('chat-citation-list')), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('chat-sources-toggle')).first);
+      await tester.pumpAndSettle();
       final citation = find.byKey(const ValueKey('chat-citation-conversation-1')).first;
       expect(citation, findsOneWidget);
       final before = tester.getSize(citation);

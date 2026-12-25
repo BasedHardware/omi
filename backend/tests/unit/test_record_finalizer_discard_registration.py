@@ -78,7 +78,6 @@ async def test_processing_registration_uses_persisted_discard_result(
 
     monkeypatch.setattr(finalizer, 'await_meeting_evidence', no_wait)
     monkeypatch.setattr(finalizer, 'warm_rollout_cohorts', no_wait)
-    monkeypatch.setattr(finalizer, '_maybe_start_shadow', lambda *_: None)
     monkeypatch.setattr(finalizer, 'smart_merge_step', absorbed)
     monkeypatch.setattr(finalizer, 'trigger_external_integrations', no_wait)
     monkeypatch.setattr(finalizer, 'schedule_person_voice_learning_retry', lambda *_: None)
@@ -306,7 +305,6 @@ async def test_concurrent_restore_before_fanout_retries_and_retains_obligation(h
 
     monkeypatch.setattr(finalizer, 'await_meeting_evidence', no_wait)
     monkeypatch.setattr(finalizer, 'warm_rollout_cohorts', no_wait)
-    monkeypatch.setattr(finalizer, '_maybe_start_shadow', lambda *_: None)
     monkeypatch.setattr(finalizer, 'smart_merge_step', absorbed)
     monkeypatch.setattr(finalizer, 'trigger_external_integrations', no_wait)
     monkeypatch.setattr(finalizer, 'schedule_person_voice_learning_retry', lambda *_: None)

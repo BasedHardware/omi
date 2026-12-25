@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "FC-fixture-evidence-on-machine-global-path",
+  "family": "test-fidelity",
+  "violated_contract": "A contract test that captures a command's output to assert on it later must capture it under a path unique to that invocation. A fixed machine-global path (a bare /tmp name) lets two runs sharing a machine truncate each other's evidence mid-write, so a run asserts on another run's output and reports the contract as broken. The same surface must also name the command when it aborts, so a silent non-zero exit is not reported as a bare warning with no failing check.",
+  "canonical_prevention": "Capture each invocation's output into its own per-run directory and remove it afterwards, never into a fixed shared path; read a producer out before matching it rather than closing the pipe early under `set -o pipefail`; and report the last command when the script exits non-zero without naming a check.",
+  "canonical_prevention_artifact": [
+    "desktop/macos/tests/test-signed-artifact-smoke.sh",
+    "desktop/macos/scripts/smoke-signed-desktop-artifact.sh"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "desktop/macos/tests/test-signed-artifact-smoke.sh",
+    "desktop/macos/scripts/smoke-signed-desktop-artifact.sh"
+  ],
+  "status": "open"
+}

@@ -10,6 +10,8 @@ import os
 from threading import Lock
 
 KILL_SWITCHES = {
+    'CLOUD_ADMISSION_GATE_ENABLED': False,
+    'GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED': False,
     'BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED': True,
     'BATCH_RESULT_PROTOCOL_GUARD_ENABLED': True,
     'BATCH_ALLOWANCE_PARK_ENABLED': True,
@@ -17,12 +19,20 @@ KILL_SWITCHES = {
     'BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED': True,
     'BATCH_IDLE_BACKLOG_OPEN_EXEMPT': True,
     'BATCH_ALLOWANCE_INTAKE_PARK_ENABLED': True,
+    # SCA-7612: a free owner's Go-held sync audio is bounded by the edge's monthly allowance, not parked.
+    'BATCH_FREE_MONTHLY_GRANT_ENABLED': True,
+    # SCA-7612: off makes the held-audio review a dry run; a paid save then releases as workerd's own plan read allows.
+    'BATCH_GO_COVER_RELEASE_ENABLED': True,
+    # SCA-7612: debit Go's ordinary sync speech to the usage ledger so every reader sees it.
+    'BATCH_GO_USAGE_PUBLISH_ENABLED': True,
     'BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED': True,
     'BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED': True,
+    'BATCH_ALLOWANCE_HELD_SUMMARY_ENABLED': True,
     'BATCH_PIPELINE_FRESH_GUARD_ENABLED': True,
     'BATCH_PIPELINE_DELIVERED_SHARE_ENABLED': True,
     'BATCH_PIPELINE_PROJECTION_HOLD_LOG_ENABLED': False,
     'BATCH_TIMELINESS_ALL_TIME_COUNTS_ENABLED': False,
+    'BATCH_WAL_PAIR_SAMPLE_ENABLED': False,
     'CONVERSATION_TERMINAL_FAMILY_MODE': True,
     'BATCH_HELD_DEAD_LETTER_ENABLED': True,
     'BATCH_PARKED_JOB_SWEEPER_ENABLED': True,
@@ -35,6 +45,7 @@ KILL_SWITCHES = {
     'BATCH_PIPELINE_RECOVERED_MERGE_RELEASE_ENABLED': True,
     'BATCH_PIPELINE_RECOVERY_OWNER_ONLY_ENABLED': True,
     'BATCH_PIPELINE_PROVIDER_MERGE_MEMBERSHIP_ENABLED': True,
+    'BATCH_PROVIDER_RUNNING_STABLE_WAKE_ENABLED': True,
     'BATCH_PIPELINE_MERGE_TX_FRESH_GATE_ENABLED': True,
     'BATCH_PIPELINE_MERGE_QUEUED_GPU_FRESH_BYPASS_ENABLED': True,
     'BATCH_PIPELINE_MERGE_STALE_HEAD_PROMOTE_ENABLED': True,
@@ -60,6 +71,8 @@ KILL_SWITCHES = {
     'PROJECTION_DRAIN_PRIVACY_BACKOFF': True,
     'PROJECTION_DRAIN_LIVE_TARGET_BACKOFF': True,
     'PROJECTION_PRIVACY_REFUSAL_RESUME': True,
+    # #28140: a gone-target chain head parks (quarantine_held) or aliases an empty canonical.
+    'BATCH_PIPELINE_PROJECTION_GONE_TARGET_HEAD_ENABLED': True,
     'BATCH_PIPELINE_PROJECTION_INDEX_DEFERRED_ENABLED': True,
     'PARAKEET_WINDOW_STRANDED_DRIFT_SETTLE_ENABLED': True,
     'BATCH_PIPELINE_HELD_TERMINAL_STATUS_ENABLED': True,
@@ -73,10 +86,13 @@ KILL_SWITCHES = {
     'BATCH_HELD_REDRIVE_COUNTER_ENABLED': True,
     'BATCH_HELD_REDRIVE_BUDGET_ENABLED': False,
     'BATCH_PIPELINE_RETAINED_DIGEST_HOLD_ENABLED': True,
+    'BATCH_PIPELINE_RETAINED_OPUS_DIGEST_TOLERANCE_ENABLED': True,
     # SCA-6158: racer aliases stop waiting on the canonical upload's other units.
     'BATCH_SOURCE_RACER_UNSETTLED_LEDGER_ENABLED': True,
     # SCA-3363: batch-arrival realtime webhook and app dispatch.
     'BATCH_REALTIME_WEBHOOK_DISPATCH_ENABLED': True,
+    # SCA-3664: native Finish in a Parakeet language stays on GPU; only unsupported languages use Soniox.
+    'BATCH_NATIVE_FINISH_PARAKEET_FIRST_ENABLED': True,
 }
 DISABLE_ONLY_SWITCHES = frozenset(
     {
@@ -87,8 +103,10 @@ DISABLE_ONLY_SWITCHES = frozenset(
 )
 # Trimmed, case-insensitive true means on; never use the capture-coverage
 # serve-mode parser, which treats an unset default-off switch as on.
-BACKLOG_STATE_MACHINE_SWITCHES = frozenset(
+TRUE_ONLY_SWITCHES = frozenset(
     {
+        'BATCH_GO_USAGE_PUBLISH_ENABLED',
+        'CLOUD_ADMISSION_GATE_ENABLED',
         'CAPTURE_RETRY_CAP_ENFORCED',
         'BATCH_HELD_REDRIVE_COUNTER_ENABLED',
         'BATCH_HELD_REDRIVE_BUDGET_ENABLED',
@@ -102,7 +120,8 @@ _log_lock = Lock()
 
 def _log_switch(env, policy_id: str, name: str, enabled: bool) -> None:
     message = 'event=batch_policy_kill_switch policy_id=%s switch=%s enabled=%s count=1'
-    if env.get('BATCH_POLICY_KILL_SWITCH_LOG_ON_CHANGE_ENABLED', '').strip().lower() != 'true':
+    # SCA-3664: change-only by default (per-read INFO was 20.4 GiB/d); explicit false restores per-read logs.
+    if env.get('BATCH_POLICY_KILL_SWITCH_LOG_ON_CHANGE_ENABLED', 'true').strip().lower() == 'false':
         logger.info(message, policy_id, name, enabled)
         return
     if not logger.isEnabledFor(logging.INFO):
@@ -118,11 +137,82 @@ def _log_switch(env, policy_id: str, name: str, enabled: bool) -> None:
             logger.info(message + ' changed=%s', policy_id, name, enabled, 'false' if previous is None else 'true')
 
 
+CLOUD_ADMISSION_ROLLOUT_KEY = 'cloud_admission_gate'
+CLOUD_ADMISSION_MAX_SNAPSHOT_AGE_SECONDS = 300.0
+
+
+def _cloud_admission_rule():
+    """The live ``cloud_admission_gate`` rule when the env master is on and the rule is active, else None.
+
+    Missing, inactive, unreadable or never-loaded all read as None, which is today's behaviour.
+    """
+    if not kill_switch('CLOUD_ADMISSION_GATE_ENABLED', log=False):
+        return None
+    try:
+        from utils import omi_flags
+
+        rule = omi_flags.snapshot().rules.get(CLOUD_ADMISSION_ROLLOUT_KEY)
+        # A failed refresh keeps the last good snapshot for other flags. Here it reads as off (age is inf).
+        if omi_flags.snapshot_age_seconds() > CLOUD_ADMISSION_MAX_SNAPSHOT_AGE_SECONDS:
+            return None
+    except Exception:
+        return None
+    return rule if rule is not None and rule.active else None
+
+
+def cloud_admission_enabled(uid: str) -> bool:
+    """Scope A, the full policy: env on, rule active and ``uid`` named in its allow list (not denied).
+
+    Allowance, funded processing, batch intake, listen and support credit all read this and nothing
+    else, so a named account gets one answer everywhere. The rollout percentage is never consulted.
+    """
+    if not uid:
+        return False
+    rule = _cloud_admission_rule()
+    return bool(rule and uid in rule.allow_uids and uid not in rule.deny_uids)
+
+
+def cloud_admission_upload_scope(uid: str, phone_first: bool) -> str | None:
+    """Scope B, read only by the sync upload gate: 'named', 'percent' or None.
+
+    A percentage user is enrolled for the upload gate alone, and only when the request proves the
+    phone can keep the audio (``X-Omi-Phone-First: 1``). Everything else stays as today for them.
+    """
+    if not uid:
+        return None
+    if cloud_admission_enabled(uid):
+        return 'named'
+    rule = _cloud_admission_rule()
+    if not (rule and phone_first) or uid in rule.deny_uids:
+        return None
+    try:
+        from dataclasses import replace
+
+        from utils import omi_flags
+
+        # A server read carries no platform, so the rule's platform limit is ignored.
+        return 'percent' if omi_flags.evaluate(replace(rule, platforms=()), uid).enabled else None
+    except Exception:
+        return None
+
+
 def kill_switch(name: str, *, policy_id: str = 'control', flags=None, log: bool = True) -> bool:
     if name not in KILL_SWITCHES:
         raise ValueError('unregistered live batch switch')
     env = os.environ if flags is None else flags
-    if name in BACKLOG_STATE_MACHINE_SWITCHES:
+    if name == 'BATCH_WAL_PAIR_SAMPLE_ENABLED':
+        # One-shot measurement requires literal opt-in even in capture-coverage serve mode.
+        enabled = env.get(name) == 'true'
+        if log:
+            _log_switch(env, policy_id, name, enabled)
+        return enabled
+    if name == 'GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED':
+        # This replay-only control must stay opt-in even in capture-coverage serve mode.
+        enabled = env.get(name, '').lower() in ('true', '1', 'on')
+        if log:
+            _log_switch(env, policy_id, name, enabled)
+        return enabled
+    if name in TRUE_ONLY_SWITCHES:
         # Match the other true-only switches: trim and case-fold; unknown
         # values fail closed and unset uses the registered default.
         raw = env.get(name)
@@ -156,6 +246,7 @@ def kill_switch(name: str, *, policy_id: str = 'control', flags=None, log: bool 
         'BATCH_PIPELINE_DELIVERED_SHARE_ENABLED',
         'BATCH_PROJECTION_OUTBOX',
         'BATCH_REALTIME_WEBHOOK_DISPATCH_ENABLED',
+        'BATCH_PIPELINE_RETAINED_OPUS_DIGEST_TOLERANCE_ENABLED',
     }:
         enabled = value not in {'false', '0', 'off', 'no'}
     elif name == 'CONVERSATION_BATCH_PURGE_COALESCING_ENABLED':

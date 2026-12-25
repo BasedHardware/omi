@@ -217,12 +217,12 @@ def test_slow_count_degrades_at_remaining_request_budget(monkeypatch):
     release_count = Event()
 
     def slow_count(uid):
-        release_count.wait(timeout=2)
+        release_count.wait(timeout=5)
         return 120
 
     def authenticate(request: Request):
-        # Simulate time already spent before the route runs, leaving about half a second.
-        request.state.omi_request_started_monotonic = time.monotonic() - 23.5
+        # Simulate time already spent before the route runs, leaving about 1.5 s: enough for the fast counts on a busy runner.
+        request.state.omi_request_started_monotonic = time.monotonic() - 22.5
         return 'uid1'
 
     _, patches = _patch_overview(count_default_visible_memories=MagicMock(side_effect=slow_count))

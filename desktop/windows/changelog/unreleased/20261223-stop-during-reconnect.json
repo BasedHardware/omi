@@ -1,0 +1,1 @@
+{ "changes": ["Stopping transcription now cancels a pending reconnect even during sign-in refresh."] }

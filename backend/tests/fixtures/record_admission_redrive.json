@@ -1,0 +1,20 @@
+{
+  "redrive_at": 1800000000,
+  "record": {
+    "state": "dead",
+    "enqueued_at": 1799740800,
+    "available_at": 1799996400,
+    "merge_pending": true,
+    "audio_uri": "gs://synthetic-retained/record#17",
+    "record_snapshot": {
+      "record_audio_closed": true,
+      "record_upload_sessions": {"synthetic-session": true},
+      "recording_ids": ["synthetic-recording"]
+    },
+    "policy_id": "synthetic-policy",
+    "policy_snapshot": {"storage_consent": true, "finite_allowance": 17},
+    "dead_letter_reason": "record_admission_refused",
+    "record_dead_letter_at": 1799996400,
+    "record_dead_letter_deadline_at": 1799996300
+  }
+}

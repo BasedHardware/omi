@@ -58,7 +58,7 @@ Future<void> showLedBrightnessSheet(
   BuildContext context, {
   required double initial,
   required ValueChanged<double> onChanged,
-  required ValueChanged<double> onChangeEnd,
+  required Future<double?> Function(double) onChangeEnd,
 }) {
   return showOmiSheet<void>(
     context: context,
@@ -81,7 +81,7 @@ Future<void> showMicGainSheet(
   BuildContext context, {
   required double initial,
   required ValueChanged<double> onChanged,
-  required ValueChanged<double> onChangeEnd,
+  required Future<double?> Function(double) onChangeEnd,
 }) {
   return showOmiSheet<void>(
     context: context,
@@ -122,14 +122,35 @@ class _LevelSheetBody extends StatefulWidget {
   final String Function(BuildContext context) minLabel;
   final List<(String, double)> Function(BuildContext context)? presets;
   final ValueChanged<double> onChanged;
-  final ValueChanged<double> onChangeEnd;
+  final Future<double?> Function(double) onChangeEnd;
 
   @override
   State<_LevelSheetBody> createState() => _LevelSheetBodyState();
 }
 
 class _LevelSheetBodyState extends State<_LevelSheetBody> {
-  late double _value = widget.initial;
+  late double _confirmed = widget.initial;
+  late double _value = _confirmed;
+  bool _saving = false;
+
+  Future<void> _commit(double value) async {
+    if (_saving) return;
+    setState(() {
+      _saving = true;
+      _value = value;
+    });
+    final actual = await widget.onChangeEnd(value);
+    if (!mounted) return;
+    if (actual == null) {
+      Navigator.of(context).pop();
+      return;
+    }
+    setState(() {
+      _saving = false;
+      _confirmed = actual;
+      _value = _confirmed;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -165,11 +186,13 @@ class _LevelSheetBodyState extends State<_LevelSheetBody> {
             max: widget.max,
             divisions: widget.divisions,
             label: widget.valueLabel(context, _value),
-            onChanged: (value) {
-              setState(() => _value = value);
-              widget.onChanged(value);
-            },
-            onChangeEnd: widget.onChangeEnd,
+            onChanged: _saving
+                ? null
+                : (value) {
+                    setState(() => _value = value);
+                    widget.onChanged(value);
+                  },
+            onChangeEnd: _commit,
           ),
         ),
         Row(
@@ -195,10 +218,7 @@ class _LevelSheetBodyState extends State<_LevelSheetBody> {
   }
 
   Widget _presetButton(String label, double level) {
-    void select() {
-      setState(() => _value = level);
-      widget.onChangeEnd(level);
-    }
+    final select = _saving ? null : () => _commit(level);
 
     final selected = _value.round() == level.round();
     return Semantics(

@@ -37,9 +37,11 @@ import 'package:omi/services/devices/discovery/device_locator.dart';
 import 'package:omi/services/devices/firmware_device_session.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/connectors/omi_connection.dart';
+import 'package:omi/services/devices/device_pairing_state.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/notifications.dart';
+import 'package:omi/services/retention_tuning.dart';
 import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/sync_health_watchdog.dart';
@@ -87,6 +89,24 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
 
   BtDevice? connectedDevice;
   BtDevice? pairedDevice;
+
+  /// The last connection of this run and who was signed in for it.
+  ({String id, String uid})? _connectedFor;
+
+  /// Who was signed in when [pairedDevice] was last read from storage. The saved device is the phone's and outlives
+  /// Sign Out, so a read says nothing about whose it is: it counts only when no account is known to have connected it.
+  String? _loadedFor;
+
+  /// [pairedDevice], only while it is the saved device and the signed-in account's to reconnect.
+  BtDevice? get accountPairedDevice {
+    final id = pairedDevice?.id ?? '';
+    if (id.isEmpty) return null;
+    final saved = SharedPreferencesUtil().savedDeviceOwnership;
+    if (saved == null || saved.id.toUpperCase() != id.toUpperCase()) return null;
+    final connected = _connectedFor?.id == id ? _connectedFor?.uid == saved.uid : null;
+    final offered = connected == true || (saved.paired ?? connected ?? _loadedFor == saved.uid);
+    return offered ? pairedDevice : null;
+  }
 
   /// Whether the app remembers any device, including before [getDeviceInfo] hydrates
   /// [pairedDevice] on the connect path. A cold start with a pendant that never reconnects
@@ -229,6 +249,17 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   // Latest stable firmware version (for rollback comparison)
   String _latestStableFirmwareVersion = '';
   String get latestStableFirmwareVersion => _latestStableFirmwareVersion;
+  String _latestStableFirmwareMinVersion = '';
+
+  /// Rollback is offered only when the stable release differs from the pendant's firmware and its
+  /// declared minimum lets it install there.
+  bool get offersStableFirmwareRollback {
+    final current = pairedDevice?.firmwareRevision ?? '';
+    return latestStableFirmwareVersion.isNotEmpty &&
+        DeviceUtils.normalizeFirmwareVersion(current) != latestStableFirmwareVersion &&
+        DeviceUtils.firmwareFloor(currentFirmware: current, minVersion: _latestStableFirmwareMinVersion) ==
+            FirmwareFloor.met;
+  }
 
   // OmiGlass firmware update details from GitHub releases
   Map<String, dynamic> _latestOmiGlassFirmwareDetails = {};
@@ -248,6 +279,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   bool _isDisposed = false;
   final Debouncer _disconnectDebouncer = Debouncer(delay: const Duration(milliseconds: 500));
   final Debouncer _connectDebouncer = Debouncer(delay: const Duration(milliseconds: 100));
+  final DateTime Function() _clock;
 
   void Function(BtDevice device)? onDeviceConnected;
   void Function(BtDevice device, int fileCount, int totalBytes)? onOfflineDataDetected;
@@ -296,9 +328,10 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
         _diagnosticsConnectionLookup =
             diagnosticsConnectionLookup ?? ((deviceId) => ServiceManager.instance().device.connectionFor(deviceId)),
         _chargingConnectionLoader = chargingConnectionLoader ?? ServiceManager.instance().device.ensureConnection,
-        _wedgeMonitor = captureWedgeMonitor ?? CaptureWedgeMonitor.instance {
+        _wedgeMonitor = captureWedgeMonitor ?? CaptureWedgeMonitor.instance,
+        _clock = clock ?? DateTime.now {
     _fullyChargedAlert = FullyChargedAlertGate(
-      now: clock ?? DateTime.now,
+      now: _clock,
       monotonicNow: monotonicNow,
       minimumDwell: fullyChargedMinimumDwell ?? FullyChargedAlertGate.minimumOnChargerDwell,
       onFullyCharged: (level) {
@@ -360,6 +393,21 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     captureProvider?.updateRecordingDevice(null);
   }
 
+  /// The live link was made for the account signed in now. [clearUserData] leaves a link up, and one from
+  /// before records for nobody.
+  bool get isConnectedForAccount =>
+      isConnected &&
+      connectedDevice != null &&
+      _admittedConnectGeneration == _sessionGeneration &&
+      _connectedFor?.uid == SharedPreferencesUtil().uid;
+
+  /// Drops a link that is not [isConnectedForAccount], so the device can be found and connected again.
+  Future<void> dropLinkOfPreviousAccount() async {
+    final device = connectedDevice;
+    if (device == null || isConnectedForAccount) return;
+    await ServiceManager.instance().device.disconnectDevice(device.id);
+  }
+
   /// Invalidates in-flight connect, firmware, and auto-sync work. The BLE link
   /// is hardware and is not torn down; WAL attach, coordinator wake, and other
   /// account publication from the retired generation must not land.
@@ -386,6 +434,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     _havingNewFirmware = false;
     _latestFirmwareVersion = '';
     _latestStableFirmwareVersion = '';
+    _latestStableFirmwareMinVersion = '';
     _latestOmiGlassFirmwareDetails = {};
     _ringStatus = null;
     _resetOfflineStorageCapability();
@@ -477,8 +526,14 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
       _resetBatteryState();
       _resetOfflineStorageCapability();
     }
+    if (device != null) {
+      SharedPreferencesUtil().recordPendantLink(device);
+    } else {
+      _recordPendantLoss();
+    }
     connectedDevice = device;
     pairedDevice = device;
+    if (device != null) _connectedFor = (id: device.id, uid: SharedPreferencesUtil().uid);
     _beginFirstChargeCheck();
     if (isNewConnection) {
       if (_firmwareUpdateDeviceId != null && _firmwareUpdateDeviceId != device.id) {
@@ -499,6 +554,14 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
       PlatformManager.instance.analytics.deviceConnected(pairedDevice ?? device);
     }
     if (device != null) {
+      if (isNewConnection) {
+        final prefs = SharedPreferencesUtil();
+        final uid = prefs.uid;
+        if (uid.isNotEmpty &&
+            prefs.getStringList('pairedDeviceIds:$uid').any((id) => id.toUpperCase() == device.id.toUpperCase())) {
+          DevicePairingStateTracker.shared.noteLocallyPairedBeforeConnect(uid: uid, deviceId: device.id);
+        }
+      }
       final firstPairedAt = await _markDevicePaired(device.id, generation);
       if (!_isCurrent(generation)) return;
       if (firstPairedAt != null) {
@@ -643,6 +706,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
         pairedDevice = BtDevice.empty();
       } else {
         pairedDevice = SharedPreferencesUtil().btDevice;
+        _loadedFor = SharedPreferencesUtil().uid;
       }
     }
     if (!_isCurrent(generation)) return;
@@ -707,10 +771,6 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
       },
     );
     return await connection?.playFindDevicePattern() ?? false;
-  }
-
-  Future _bleDisconnectDevice(BtDevice btDevice) async {
-    await ServiceManager.instance().device.disconnectDevice(btDevice.id);
   }
 
   Future<int> _retrieveBatteryLevel(String deviceId) async {
@@ -843,8 +903,8 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
       };
 
   void _noteLowBattery(int value) {
-    if (value > 20) _hasLowBatteryAlerted = false;
-    if (value >= 20 || _hasLowBatteryAlerted || _firstChargeDeviceId != null) return;
+    if (value > RetentionKnob.lowBatteryPercent.value) _hasLowBatteryAlerted = false;
+    if (value >= RetentionKnob.lowBatteryPercent.value || _hasLowBatteryAlerted || _firstChargeDeviceId != null) return;
     // A stuck, charging or not-yet-falling near-empty reading is not a low battery; a real one
     // falls, shows, and then alerts.
     if (batteryHideReason != null) return;
@@ -1132,9 +1192,16 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   /// Hardware connect is not account publication; `_handleDeviceConnected` is.
   Future<void> initiateConnection(String caller, {bool boundDeviceOnly = false}) async {
     if (_isDisposed) return;
-    final pairedDeviceId = SharedPreferencesUtil().btDevice.id;
+    final preferences = SharedPreferencesUtil();
+    final savedDevice = preferences.btDevice;
+    final pairedDeviceId = savedDevice.id;
+    // An older pairing may have no link history on this build. Begin the
+    // observation window now so a missing stamp cannot imply 72 hours away.
+    if (connectedDevice == null && !isConnected && preferences.savedDeviceOwnership?.paired == true) {
+      preferences.recordPendantLink(savedDevice, disconnectedAt: _clock());
+    }
     if (pairedDeviceId.isNotEmpty) {
-      unawaited(DeviceHealthTelemetry.maybeEmit(SharedPreferencesUtil().btDevice));
+      unawaited(DeviceHealthTelemetry.maybeEmit(savedDevice));
     }
 
     if (ServiceManager.instance().device.staleBondRecoveryRequired) {
@@ -1143,7 +1210,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     }
 
     // Arm recovery even if native restoration connected before the home frame.
-    if (pairedDeviceId.isNotEmpty && SharedPreferencesUtil().btDevice.locator?.kind == TransportKind.bluetooth) {
+    if (pairedDeviceId.isNotEmpty && savedDevice.locator?.kind == TransportKind.bluetooth) {
       await ServiceManager.instance().device.reconnectSavedDevice('launch');
       return;
     }
@@ -1301,17 +1368,43 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   /// migration declined or refused) cannot reconnect at all, so Connect first offers Apple's picker
   /// for it; picking it authorizes the saved identifier and the reconnect below then reaches it
   /// (SCA-6563).
+  ///
+  /// The picker can stay up while the account or the saved device changes, and the service reconnects whatever is
+  /// saved, so the request is dropped unless both are still the ones it was made for.
   Future<void> reconnectSavedDeviceFromUser(String trigger) async {
+    final generation = _sessionGeneration;
+    final request = ++_userReconnects;
+    final prefs = SharedPreferencesUtil();
+    final uid = prefs.uid;
+    final saved = prefs.btDevice;
     updateConnectingStatus(true);
     try {
-      await AccessorySetup.instance.authorizeSaved(SharedPreferencesUtil().btDevice);
+      await AccessorySetup.instance.authorizeSaved(saved);
+      if (!_isCurrent(generation) || prefs.uid != uid || prefs.btDevice.id != saved.id) return;
       await ServiceManager.instance().device.reconnectSavedDevice(trigger, userInitiated: true);
     } finally {
-      updateConnectingStatus(false);
+      // A later session or a newer Connect owns the state now.
+      if (_isCurrent(generation) && request == _userReconnects) updateConnectingStatus(false);
     }
   }
 
+  int _userReconnects = 0;
+
+  void _recordPendantLoss() {
+    final device = capabilityNormalizedDevice;
+    if (_isDisposed || device == null || connectedDevice?.id != device.id) return;
+    final prefs = SharedPreferencesUtil();
+    if (_connectedFor != null && _connectedFor!.uid != prefs.uid) return;
+    prefs.recordPendantLink(device, disconnectedAt: _clock());
+  }
+
   void setIsConnected(bool value) {
+    final device = capabilityNormalizedDevice;
+    if (value && device != null) {
+      SharedPreferencesUtil().recordPendantLink(device);
+    } else if (isConnected && !value) {
+      _recordPendantLoss();
+    }
     isConnected = value;
     // Every path that drops the mirror must allow the live link to be re-admitted.
     if (!value) {
@@ -1484,7 +1577,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
       currentFirmware: device.firmwareRevision,
       latestFirmwareDetails: latestFirmwareDetails,
     );
-    if (hasUpdate && await FirmwareUpdateHold.heldFor(device.id, version)) hasUpdate = false;
+    if (hasUpdate && await FirmwareUpdateHold.heldFor(device, version)) hasUpdate = false;
     return (message, hasUpdate, version, latestFirmwareDetails);
   }
 
@@ -1857,6 +1950,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
 
         // Fetch latest stable version for rollback comparison
         String? latestStableFirmwareVersion;
+        String latestStableFirmwareMinVersion = '';
         try {
           var stableDetails = await getStableFirmwareVersion(
                   deviceModelNumber: pairedDevice?.modelNumber ?? '',
@@ -1866,9 +1960,8 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
             Logger.debug('Discarding stable firmware result from a stale device session');
             return false;
           }
-          var stableVersion = stableDetails['version']?.toString() ?? '';
-          if (stableVersion.startsWith('v')) stableVersion = stableVersion.substring(1);
-          latestStableFirmwareVersion = stableVersion;
+          latestStableFirmwareVersion = DeviceUtils.normalizeFirmwareVersion(stableDetails['version']);
+          latestStableFirmwareMinVersion = stableDetails['min_version']?.toString() ?? '';
         } catch (e) {
           if (!_isCurrent(generation) || !_isCurrentFirmwareCheckSession(checkSession)) {
             Logger.debug('Discarding firmware update result from a stale device session');
@@ -1892,6 +1985,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
         }
         if (latestStableFirmwareVersion != null) {
           _latestStableFirmwareVersion = latestStableFirmwareVersion;
+          _latestStableFirmwareMinVersion = latestStableFirmwareMinVersion;
         }
         notifyListeners();
         return hasUpdate;
@@ -2070,6 +2164,8 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
         // Check if this is the paired device or currently connected device
         // Coz connectedDevice and pairedDevice are the same but connectedDevice becomes null after disconnect
         if (deviceId == connectedDevice?.id || deviceId == pairedDevice?.id) {
+          // Record when the live pendant link ended, before any UI debounce.
+          if (connectedDevice?.id == deviceId) _recordPendantLoss();
           // Capture sees the loss before a sub-500ms reconnect can cancel the
           // UI debounce. Native published its reason before this callback.
           _notifyCaptureLinkLost(deviceId);
@@ -2092,12 +2188,13 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   @override
   void onStatusChanged(DeviceServiceStatus status) {}
 
-  prepareDFU() {
-    if (!FirmwareUpdateBuildPolicy.current.allowsOmiFirmwareUpdate || connectedDevice == null) {
-      return;
+  Future<void> prepareDFU(String targetId) async {
+    if (!FirmwareUpdateBuildPolicy.current.allowsOmiFirmwareUpdate) return;
+    if (targetId.isEmpty || !isConnected || connectedDevice?.id != targetId) {
+      throw StateError('Firmware target is no longer connected');
     }
     setFirmwareUpdateInProgress(true);
-    _bleDisconnectDevice(connectedDevice!);
+    await ServiceManager.instance().device.disconnectDevice(targetId, requireNativeRelease: true);
   }
 
   // Reset firmware update state when update completes or fails

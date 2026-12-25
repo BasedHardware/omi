@@ -1,8 +1,49 @@
 """Low-cardinality audio custody signals shared by listen and pusher."""
 
 import time
+from dataclasses import dataclass
 
 from prometheus_client import Counter, Gauge
+
+UNRECEIPTED_SESSIONS = Counter(
+    'omi_live_audio_unreceipted_sessions_total',
+    'Live audio sessions ending with audio without a stored receipt',
+    ['reason', 'bucket_mode'],
+)
+for _reason in ('deletion_gate', 'write_error', 'overlap', 'other'):
+    for _mode in ('private', 'regional', 'unknown'):
+        UNRECEIPTED_SESSIONS.labels(_reason, _mode).inc(0)
+
+
+@dataclass
+class LiveAudioWindow:
+    """Receipt state independent of later ACK, projection and producer bookkeeping."""
+
+    bucket_mode: str = 'unknown'
+    reason: str = 'other'
+    stored: bool = False
+
+    def failed(self, error: BaseException) -> None:
+        # Match names: importing database.legal_holds here would pull Cloud Tasks
+        # into the GPU batch worker image, which shares this module.
+        names = {cls.__name__ for cls in type(error).__mro__}
+        if names & {'CaptureDeleted', 'DestructiveOperationInProgress'} or (
+            isinstance(error, ValueError) and error.args == ('raw-live reservation refused by conversation deletion',)
+        ):
+            self.reason = 'deletion_gate'
+        elif isinstance(error, ValueError) and error.args == ('capture frames overlap',):
+            self.reason = 'overlap'
+        elif isinstance(error, Exception):
+            self.reason = 'write_error'
+
+    def record_unreceipted(self) -> None:
+        if self.stored:
+            return
+        try:
+            UNRECEIPTED_SESSIONS.labels(self.reason, self.bucket_mode).inc()
+        except Exception:
+            pass  # Telemetry cannot interrupt shutdown or producer fencing.
+
 
 CUSTODY_COMMITS = Counter('omi_audio_custody_commits_total', 'Immutable media and manifest receipts committed')
 CUSTODY_FAILURES = Counter(
@@ -12,6 +53,11 @@ WOULD_DROP = Counter('omi_audio_custody_would_drop_total', 'Prevented pre-durabi
 BACKPRESSURE = Counter('omi_audio_custody_backpressure_total', 'Producer waits for custody capacity', ['stage'])
 LAST_RISK = Gauge(
     'omi_audio_custody_last_risk_timestamp_seconds', 'Latest custody refusal/failure, including before first scrape'
+)
+
+BACKGROUND_STT_LAST_RISK = Gauge(
+    'omi_listen_background_stt_last_risk_timestamp_seconds',
+    'Latest Listen custody risk on a receiver that retired a vendor for background capture',
 )
 
 # Failure class vocabulary: 'conflict' is a deterministic projection mismatch
@@ -54,6 +100,7 @@ for _stage in (
     'raw_pack',
     'raw_capacity',
     'raw_timeout',
+    'raw_held',
     'window_tail',
 ):
     WOULD_DROP.labels(stage=_stage).inc(0)

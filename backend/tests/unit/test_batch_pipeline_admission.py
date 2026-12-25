@@ -15,6 +15,7 @@ from tests.unit.fixtures.cap_rollout import full_cap_dispatch_rollout  # noqa: F
 from prometheus_client import CollectorRegistry
 import pytest
 
+from config.policy import resolve_batch_policy
 from database.batch_pipeline_intake import admit
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore, item
 from utils.batch_pipeline import admission
@@ -24,13 +25,18 @@ from utils.batch_pipeline.metrics import QueueMetrics
 from utils.batch_pipeline.scheduler import Scheduler
 
 
+def _spend_policy(binding: ProjectionBinding):
+    # Exercise spend authorization independently of the process-wide batch rollout.
+    return resolve_batch_policy(
+        binding.owner_id, flags={'BATCH_PIPELINE_ENABLED': 'true', 'BATCH_PIPELINE_PERCENT': '100'}
+    )
+
+
 def authorize(*args, **kwargs):
     return asyncio.run(admission.authorize(*args, **kwargs))
 
 
 def setup(monkeypatch, *, fresh=False, priority=None, lane=None):
-    monkeypatch.setenv('BATCH_PIPELINE_ENABLED', 'true')
-    monkeypatch.setenv('BATCH_PIPELINE_PERCENT', '100')
     store = MemoryStore()
     work = replace(
         item('segment', owner='synthetic-owner', priority=priority if priority is not None else 0 if fresh else 2),
@@ -44,6 +50,7 @@ def setup(monkeypatch, *, fresh=False, priority=None, lane=None):
         binding,
         0,
         namespace='batch_pipeline_test_spend',
+        policy=_spend_policy(binding),
         intake={
             'owner_id': work.owner_id,
             'total_audio_seconds': 3600,
@@ -217,6 +224,21 @@ def test_hold_window_knob_is_bounded_and_60_restores_the_short_cycle(monkeypatch
     assert authorize(store, tokens(lease), now=1)['retry_after']['segment'] == 60
     monkeypatch.setenv('BATCH_ALLOWANCE_HOLD_RETRY_SECONDS', '900')
     assert authorize(store, tokens(lease), now=1)['retry_after']['segment'] == 900
+
+
+def test_gpu_hold_key_overrides_the_shared_hold_for_gpu_admission_only(monkeypatch):
+    # SCA-5987 Track 1A: backend-integration serves GPU admission (2 h) beside its provider-STT lane (24 h).
+    from config.batch_pipeline import allowance_hold_retry_seconds
+
+    store, _, lease, _ = setup(monkeypatch)
+    monkeypatch.setattr(admission, 'cap_dispatch_enabled', lambda *a: True)
+    monkeypatch.setattr(admission, 'batch_admission', Mock(return_value=(False, 'allowance_exhausted')))
+    monkeypatch.setenv('BATCH_ALLOWANCE_HOLD_RETRY_SECONDS', '86400')
+    monkeypatch.setenv('BATCH_ALLOWANCE_GPU_HOLD_RETRY_SECONDS', '7200')
+    assert authorize(store, tokens(lease), now=1)['retry_after']['segment'] == 7200
+    assert allowance_hold_retry_seconds() == 86400
+    monkeypatch.setenv('BATCH_ALLOWANCE_GPU_HOLD_RETRY_SECONDS', '')
+    assert authorize(store, tokens(lease), now=1)['retry_after']['segment'] == 86400
 
 
 HOLD_CYCLE_HORIZON_SECONDS = 7200.0
@@ -714,8 +736,6 @@ def test_missing_intake_fresh_unit_without_a_duration_is_held_too(monkeypatch):
 def test_missing_intake_siblings_each_reserve_their_own_audio(monkeypatch):
     # The Redis guard charges a key once; two siblings under the shared content key would be
     # admitted while only the first one's length was reserved.
-    monkeypatch.setenv('BATCH_PIPELINE_ENABLED', 'true')
-    monkeypatch.setenv('BATCH_PIPELINE_PERCENT', '100')
     store = MemoryStore()
     units = [
         replace(
@@ -732,6 +752,7 @@ def test_missing_intake_siblings_each_reserve_their_own_audio(monkeypatch):
         binding,
         0,
         namespace='batch_pipeline_test_spend',
+        policy=_spend_policy(binding),
         intake={'owner_id': 'synthetic-owner', 'segment_ids': ['first', 'second'], 'total_audio_seconds': 65},
     )
     _drop_intake(store)
@@ -822,8 +843,6 @@ def test_surviving_unit_of_a_partially_purged_intake_passes_admission(monkeypatc
     """(c) After a conversation purge trims a shared intake, its other conversation's unit is admitted."""
     from database.batch_pipeline_purge import trimmed_intake
 
-    monkeypatch.setenv('BATCH_PIPELINE_ENABLED', 'true')
-    monkeypatch.setenv('BATCH_PIPELINE_PERCENT', '100')
     store = MemoryStore()
     units = [
         replace(
@@ -840,6 +859,7 @@ def test_surviving_unit_of_a_partially_purged_intake_passes_admission(monkeypatc
         binding,
         0,
         namespace='batch_pipeline_test_spend',
+        policy=_spend_policy(binding),
         intake={
             'owner_id': 'synthetic-owner',
             'segment_ids': ['purged', 'survivor'],
@@ -863,3 +883,53 @@ def test_surviving_unit_of_a_partially_purged_intake_passes_admission(monkeypatc
     assert receipt == {'allowed': ['survivor'], 'retry_after': {}, 'held_reason': {}}
     reserve.assert_called_once_with('synthetic-owner', 'content', 25_000)
     assert store.rows['jobs', 'survivor']['compute_admission_token'] == 'survivor-token'
+
+
+@pytest.mark.parametrize('outcome', ['allow', 'restricted', 'ceiling_error', 'revoked'])
+def test_fresh_policy_reads_overlap_but_both_precede_lease_seal(monkeypatch, outcome):
+    store, _, lease, reserve = setup(monkeypatch, fresh=True)
+    monkeypatch.setattr(admission, 'cap_dispatch_enabled', lambda *args: False)
+    reads = threading.Barrier(2)
+    finished = []
+
+    def restriction(uid):
+        reads.wait(timeout=3)
+        finished.append('restriction')
+        return outcome == 'restricted', 123
+
+    def ceiling(uid):
+        reads.wait(timeout=3)
+        assert 'compute_admission_token' not in store.rows['jobs', 'segment']
+        finished.append('ceiling')
+        if outcome == 'revoked':
+            store.rows['jobs', 'segment']['token'] = 'replacement'
+        if outcome in {'restricted', 'ceiling_error'}:
+            raise RuntimeError('meter unavailable')
+        return False
+
+    monkeypatch.setattr(admission, 'get_hard_restriction_status', restriction)
+    monkeypatch.setattr(admission, 'is_daily_audio_ceiling_exceeded', ceiling)
+    receipt = authorize(store, tokens(lease), now=1)
+    assert sorted(finished) == ['ceiling', 'restriction']
+    assert receipt['allowed'] == (['segment'] if outcome == 'allow' else [])
+    assert receipt['held_reason'] == ({'segment': 'fair_use_restricted'} if outcome == 'restricted' else {})
+    assert receipt['retry_after'] == ({} if outcome == 'allow' else {'segment': 123 if outcome == 'restricted' else 30})
+    assert ('compute_admission_token' in store.rows['jobs', 'segment']) == (outcome == 'allow')
+    reserve.assert_not_called()
+
+
+def test_retained_native_tag_after_policy_prevents_first_grant(monkeypatch):
+    store, _, lease, _ = setup(monkeypatch, fresh=True)
+    job = store.rows['jobs', 'segment']
+    job['projection_binding'].update(native_record=True, target_conversation_id='record')
+    monkeypatch.setattr(admission, 'cap_dispatch_enabled', lambda *_: True)
+
+    def tag(*args, **kwargs):
+        store.rows['conversations', 'synthetic-owner/record'] = {'retained_without_transcription_at': None}
+        return True, 'entitled'
+
+    monkeypatch.setattr(admission, 'batch_admission', tag)
+    receipt = authorize(store, tokens(lease), now=1)
+    assert receipt['allowed'] == []
+    assert receipt['held_reason'] == {'segment': 'retained_without_transcription'}
+    assert 'compute_admission_token' not in store.rows['jobs', 'segment']

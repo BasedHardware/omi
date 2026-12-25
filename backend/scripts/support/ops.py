@@ -25,7 +25,8 @@ Plan correction records its dry run in the private packet and creates a
 per-owner audit document atomically with each plan write.
 
 Runs with the operator's ADC (``prod-operator`` tier for production today; the
-support operator service account once provisioned). Runbook:
+support operator service account once provisioned). Production also needs the
+data-plane project and database variables the runbook lists. Runbook:
 ``backend/docs/runbooks/support-operator-cli.md``.
 """
 
@@ -47,6 +48,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from database import support_actions  # noqa: E402
+from utils.staging_fence import PROD_FIRESTORE_PROJECT, PROD_NAMED_DATABASES  # noqa: E402
 from utils.support import account, dsar_export, holds, plan_correction, retention, transcription_credit  # noqa: E402
 
 Handler = Callable[[argparse.Namespace, support_actions.ActionContext, support_actions.ActionRecord], dict[str, Any]]
@@ -101,9 +103,28 @@ def _hoist_apply(argv: list[str]) -> list[str]:
     return ["--apply", *(token for token in argv if token != "--apply")]
 
 
+def _refuse_fenced_database(firestore_client: Any | None) -> None:
+    """Stop before the audit write when the operator's client resolves to production's fenced database.
+
+    Production customer data lives in a named database and the default one denies reads
+    and writes (SCA-6184). An operator ADC without the data-plane variables still resolves
+    to the default database, so every command failed on its audit write with a bare 403.
+    """
+    client = support_actions.account_deletion_firestore_client(firestore_client=firestore_client)
+    database = getattr(client, "_database", None) or "(default)"
+    if getattr(client, "project", None) != PROD_FIRESTORE_PROJECT or database in PROD_NAMED_DATABASES:
+        return
+    raise SystemExit(
+        f"omi-support-ops: this shell resolves to {PROD_FIRESTORE_PROJECT} database {database}, which is fenced. "
+        f"Run: export OMI_FIRESTORE_DATA_PLANE_PROJECT={PROD_FIRESTORE_PROJECT} "
+        f"OMI_FIRESTORE_DATA_PLANE_DATABASE_ID={sorted(PROD_NAMED_DATABASES)[0]}"
+    )
+
+
 def main(argv: list[str] | None = None, *, firestore_client: Any | None = None) -> int:
     tokens = _hoist_apply(list(sys.argv[1:] if argv is None else argv))
     args = build_parser(private_arguments='correct-plan' in tokens).parse_args(tokens)
+    _refuse_fenced_database(firestore_client)
     if getattr(args, 'plan_correction', False):
         previous_log_level = logging.root.manager.disable
         logging.disable(logging.CRITICAL)

@@ -30,13 +30,18 @@ MEASURED_CPU_P99_CORES = 0.28
 MEASURED_CPU_MAX_CORES = 0.38
 
 
-def _render(*values: Path, release: str = 'prod-omi-diarizer') -> dict[str, list[dict]]:
+# SCA-5987 step 2 stops the live T4 with no HPA; its rollback brings this HPA back.
+T4_ROLLBACK = ('--set', 'replicaCount=1,autoscaling.enabled=true')
+
+
+def _render(*values: Path, release: str = 'prod-omi-diarizer', extra: tuple[str, ...] = ()) -> dict[str, list[dict]]:
     helm = shutil.which('helm')
     if helm is None:
         pytest.skip('helm is not installed')
     command = [helm, 'template', release, str(CHART_DIR), '--set-string', 'image.tag=live-hpa-contract-test']
     for path in values:
         command += ['-f', str(path)]
+    command += list(extra)
     output = subprocess.check_output(command, text=True, timeout=60)
     by_kind: dict[str, list[dict]] = {}
     for obj in yaml.safe_load_all(output):
@@ -50,7 +55,7 @@ def _values() -> dict:
 
 
 def test_live_hpa_scales_on_cpu_and_carries_no_unserved_metric():
-    (hpa,) = _render(PROD_VALUES)['HorizontalPodAutoscaler']
+    (hpa,) = _render(PROD_VALUES, extra=T4_ROLLBACK)['HorizontalPodAutoscaler']
     metrics = hpa['spec']['metrics']
     resources = [m['resource'] for m in metrics if m['type'] == 'Resource']
     assert resources == [{'name': 'cpu', 'target': {'type': 'Utilization', 'averageUtilization': 40}}]

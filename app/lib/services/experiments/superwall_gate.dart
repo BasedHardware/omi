@@ -35,16 +35,24 @@ abstract final class SuperwallGate {
 
   static bool _readCached(String key) => AnalyticsManager().isBooleanFeatureEnabledCached(key);
 
-  static Future<bool> _readFresh(String key) =>
-      AnalyticsManager().refreshBooleanFeatureFlag(key, requireSuccessfulReload: true);
+  static Future<bool?> _readResolvedFresh(String key) async {
+    final analytics = AnalyticsManager();
+    if (!await analytics.reloadFeatureFlags()) return null;
+    return analytics.isBooleanFeatureEnabledCached(key);
+  }
 
   static String? _freshUid;
   static Stopwatch? _sinceFresh;
+  static String? _confirmedOffUid;
+
+  /// Notifies listeners when [refresh] settles enrollment state for an account.
+  static final ValueNotifier<int> stateRevision = ValueNotifier<int>(0);
 
   @visibleForTesting
   static void resetForTesting() {
     _freshUid = null;
     _sinceFresh = null;
+    _confirmedOffUid = null;
   }
 
   /// One fresh read for [uid], whatever the cache holds: the launch read, made when the analytics
@@ -59,19 +67,55 @@ abstract final class SuperwallGate {
     if (debugOverrideActive) return true;
     final settled = identity ?? AnalyticsManager.settledIdentity;
     if (settled.value != uid) return false;
-    var on = false;
+    bool? resolved;
     try {
-      on = await (readFresh ?? _readFresh)(enabledFlag).timeout(readTimeout);
+      resolved = readFresh != null
+          ? await readFresh(enabledFlag).timeout(readTimeout)
+          : await _readResolvedFresh(enabledFlag).timeout(readTimeout);
     } catch (_) {
-      on = false;
+      resolved = null;
     }
-    if (on && settled.value == uid) {
+    if (resolved == true && settled.value == uid) {
       _freshUid = uid;
       _sinceFresh = (stopwatch ?? Stopwatch.new)()..start();
+      if (_confirmedOffUid == uid) _confirmedOffUid = null;
+      stateRevision.value++;
       return true;
     }
-    if (_freshUid == uid) resetForTesting();
+    if (_freshUid == uid) {
+      _freshUid = null;
+      _sinceFresh = null;
+    }
+    if (resolved == false && settled.value == uid) {
+      _confirmedOffUid = uid;
+    } else if (_confirmedOffUid == uid) {
+      _confirmedOffUid = null;
+    }
+    stateRevision.value++;
     return false;
+  }
+
+  /// Synchronous fail-closed check for whether [uid] may be routed to Superwall on the next
+  /// paywall open. True when the debug override is active, the cached flag is enabled, identity
+  /// has not settled, or [refresh] has not yet confirmed the rule is off for [uid].
+  ///
+  /// Pre-paywall surfaces (`FreeCapSheet`) use this to avoid claiming a `$0` `TrialPaywallPage`
+  /// offer when Upgrade may open a remotely configured Superwall paywall instead.
+  static bool mayRouteToSuperwall(
+    String uid, {
+    bool Function(String key)? readCached,
+    ValueListenable<String?>? identity,
+  }) {
+    if (uid.isEmpty) return false;
+    if (debugOverrideActive) return true;
+    final settled = identity ?? AnalyticsManager.settledIdentity;
+    if (settled.value != uid) return true;
+    try {
+      if ((readCached ?? _readCached)(enabledFlag)) return true;
+    } catch (_) {
+      return true;
+    }
+    return _confirmedOffUid != uid;
   }
 
   /// Whether [uid] gets Superwall right now. An account the cached flag leaves out is answered at

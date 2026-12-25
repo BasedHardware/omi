@@ -8,19 +8,39 @@ import os
 import re
 
 from datetime import datetime, timezone
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
-from utils.executors import db_executor, storage_executor, run_blocking, start_background_task, submit_with_context
+from utils.executors import (
+    cleanup_executor,
+    db_executor,
+    storage_executor,
+    run_blocking,
+    start_background_task,
+    submit_with_context,
+)
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Body, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel
 from redis.exceptions import RedisError
 
+import database.conversations as conversations_db
 import database.import_jobs as import_jobs_db
 import database.import_quotas as import_quotas_db
+import database.vector_db as vector_db
+from database.legal_holds import assert_account_deletion_permitted, destructive_operation_gate
 from models.import_job import ImportJobResponse, ImportJobStatus, ImportSourceType
+from utils import cloud_tasks
+from utils.observability.reasons import RetryReason
+from utils.workers.retry import retry_response
+from utils.conversations.typesense_index import delete_conversation_index_doc
 from utils.other import endpoints as auth
-from utils.imports.limitless import create_import_job, process_limitless_import
+from utils.other import storage
+from utils.imports.limitless import (
+    LimitlessTransientError,
+    create_import_job,
+    run_limitless_import_background,
+    run_limitless_import_chunk,
+)
 from utils.imports.transcript_files import (
     TRANSCRIPT_ORIGINS,
     UPLOAD_EXTENSIONS,
@@ -36,11 +56,13 @@ from utils.multipart import (
 )
 
 router = APIRouter(route_class=MultipartMaxPartSizeRoute)
+worker_router = APIRouter()
 
 logger = logging.getLogger(__name__)
 
 # Temp directory for uploaded files
 TEMP_DIR = '_temp'
+INLINE_POST_DELETE_CLEANUP_LIMIT = 25
 
 
 def _job_source_type(job: dict) -> Optional[ImportSourceType]:
@@ -62,10 +84,11 @@ class DeleteLimitlessConversationsResponse(BaseModel):
     tags=['import'],
 )
 @max_part_size(IMPORT_MAX_PART_SIZE)
+@multipart_limits(single_file_limits(IMPORT_MAX_PART_SIZE))
 async def import_limitless_data(
     file: UploadFile = File(...),
     language: str = 'en',
-    uid: str = Depends(auth.get_current_user_uid),
+    uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, 'import:upload', fail_closed=True)),
 ):
     """
     Start a Limitless data import from a ZIP file export.
@@ -79,37 +102,154 @@ async def import_limitless_data(
     Returns:
         ImportJobResponse with job_id and initial status
     """
-    # Validate file type
-    if not file.filename or not file.filename.endswith('.zip'):
+    filename = os.path.basename((file.filename or '').replace('\\', '/'))
+    if not filename.lower().endswith('.zip') or '\x00' in filename:
         raise HTTPException(status_code=400, detail="File must be a ZIP archive")
 
-    # Create import job
-    job = await run_blocking(db_executor, create_import_job, uid, ImportSourceType.limitless)
+    job = await run_blocking(db_executor, create_import_job, uid, ImportSourceType.limitless, language_code=language)
 
-    # Save uploaded file to temp directory
     os.makedirs(TEMP_DIR, exist_ok=True)
-    zip_path = os.path.join(TEMP_DIR, f"{job.id}_{file.filename}")
+    # Staged strictly under the job ID so user filenames cannot escape TEMP_DIR or hit name limits.
+    zip_path = os.path.join(TEMP_DIR, f"{job.id}.zip")
 
     try:
-        # Stream the file to disk to avoid loading it all into memory
-        f = await run_blocking(storage_executor, open, zip_path, 'wb')
+        f = await run_blocking(storage_executor, open, zip_path, 'xb')
         try:
-            while contents := await file.read(1024 * 1024):  # Read in 1MB chunks
+            while contents := await file.read(1024 * 1024):
                 await run_blocking(storage_executor, f.write, contents)
         finally:
             f.close()
+    except asyncio.CancelledError:
+        submit_with_context(
+            db_executor,
+            _abandon_limitless_import,
+            job.id,
+            zip_path,
+            'Failed to save uploaded file',
+            None,
+        )
+        raise
     except Exception as e:
-        # Clean up on error
+        logger.error('limitless import upload not staged job_id=%s error_class=%s', job.id, type(e).__name__)
         await run_blocking(
             db_executor,
-            import_jobs_db.update_import_job,
+            _abandon_limitless_import,
             job.id,
-            {'status': ImportJobStatus.failed.value, 'error': f"Failed to save uploaded file: {str(e)}"},
+            zip_path,
+            'Failed to save uploaded file',
+            None,
         )
         raise HTTPException(status_code=500, detail=f"Failed to save uploaded file: {str(e)}")
 
-    # Start background processing
-    storage_executor.submit(process_limitless_import, job.id, uid, zip_path, language)
+    staged: Optional[Tuple[str, str]] = None
+    try:
+        staged = await run_blocking(storage_executor, storage.upload_import_archive, uid, job.id, zip_path)
+    except asyncio.CancelledError:
+        submit_with_context(
+            db_executor,
+            _abandon_limitless_import,
+            job.id,
+            zip_path,
+            'The import could not be started. Please try again.',
+            None,
+        )
+        raise
+    except Exception as e:
+        logger.error('limitless import GCS staging failed job_id=%s error_class=%s', job.id, type(e).__name__)
+        await run_blocking(
+            db_executor,
+            _abandon_limitless_import,
+            job.id,
+            zip_path,
+            'The import could not be started. Please try again.',
+            None,
+        )
+        raise HTTPException(status_code=503, detail='The import could not be started. Try again shortly.') from e
+
+    if staged is not None:
+        upload_bucket, upload_blob = staged
+        try:
+            updated = await run_blocking(
+                db_executor,
+                import_jobs_db.update_import_job_unless_cancelled,
+                job.id,
+                {
+                    'upload_bucket': upload_bucket,
+                    'upload_blob': upload_blob,
+                    'heartbeat_at': datetime.now(timezone.utc).isoformat(),
+                },
+            )
+        except asyncio.CancelledError:
+            submit_with_context(
+                db_executor,
+                _abandon_limitless_import,
+                job.id,
+                zip_path,
+                'The import could not be started. Please try again.',
+                staged,
+            )
+            raise
+        except Exception as e:
+            logger.error('limitless import metadata update failed job_id=%s error_class=%s', job.id, type(e).__name__)
+            await run_blocking(
+                db_executor,
+                _abandon_limitless_import,
+                job.id,
+                zip_path,
+                'The import could not be started. Please try again.',
+                staged,
+            )
+            raise HTTPException(status_code=503, detail='The import could not be started. Try again shortly.') from e
+        if not updated:
+            await run_blocking(storage_executor, _discard_staged_upload, zip_path)
+            await run_blocking(storage_executor, storage.delete_import_archive, upload_bucket, upload_blob)
+            return ImportJobResponse(
+                job_id=job.id,
+                status=ImportJobStatus.cancelled,
+                source_type=ImportSourceType.limitless,
+            )
+
+    if cloud_tasks.is_import_jobs_dispatch_configured() and staged is not None:
+        try:
+            await run_blocking(db_executor, cloud_tasks.enqueue_limitless_import_task, job.id, 0)
+        except asyncio.CancelledError:
+            submit_with_context(
+                db_executor,
+                _abandon_limitless_import,
+                job.id,
+                zip_path,
+                'The import could not be started. Please try again.',
+                staged,
+            )
+            raise
+        except Exception as e:
+            logger.error('limitless import task enqueue failed job_id=%s error_class=%s', job.id, type(e).__name__)
+            await run_blocking(
+                db_executor,
+                _abandon_limitless_import,
+                job.id,
+                zip_path,
+                'The import could not be started. Please try again.',
+                staged,
+            )
+            raise HTTPException(status_code=503, detail='The import could not be started. Try again shortly.') from e
+        await run_blocking(storage_executor, _discard_staged_upload, zip_path)
+    else:
+        worker = run_limitless_import_background(job.id, uid, zip_path, language)
+        try:
+            start_background_task(worker, name=f'limitless_import:{job.id}')
+        except Exception as e:
+            worker.close()
+            logger.error('limitless import could not be queued job_id=%s error_class=%s', job.id, type(e).__name__)
+            await run_blocking(
+                db_executor,
+                _abandon_limitless_import,
+                job.id,
+                zip_path,
+                'The import could not be started. Please try again.',
+                staged,
+            )
+            raise HTTPException(status_code=503, detail='The import could not be started. Try again shortly.') from e
 
     return ImportJobResponse(
         job_id=job.id,
@@ -264,6 +404,46 @@ def _abandon_transcript_import(job_id: str, upload_path: str, error: str) -> Non
         _discard_staged_upload(upload_path)
 
 
+def _abandon_limitless_import(
+    job_id: str, upload_path: str, error: str, staged: Optional[Tuple[str, str]] = None
+) -> None:
+    """Fail a Limitless job that could not be dispatched and clean up local and staged GCS files."""
+    try:
+        now_iso = datetime.now(timezone.utc).isoformat()
+        import_jobs_db.update_import_job_unless_cancelled(
+            job_id,
+            {
+                'status': ImportJobStatus.failed.value,
+                'error': error,
+                'completed_at': now_iso,
+                'heartbeat_at': now_iso,
+            },
+        )
+    finally:
+        _discard_staged_upload(upload_path)
+        if staged is not None:
+            storage.delete_import_archive(*staged)
+
+
+def _maybe_reap_stale_job(job: dict) -> dict:
+    """Lazily transition a stale pending/processing job to failed on read."""
+    job_id = job.get('id')
+    if not job_id or import_jobs_db.is_import_job_stale(job) is not True:
+        return job
+    try:
+        reaped = import_jobs_db.reap_stale_import_job_if_stale(job_id)
+    except Exception as exc:
+        logger.warning('Failed to reap stale import job job_id=%s error_class=%s', job_id, type(exc).__name__)
+        return job
+    if not isinstance(reaped, dict):
+        return job
+    upload_bucket = reaped.get('upload_bucket') or job.get('upload_bucket')
+    upload_blob = reaped.get('upload_blob') or job.get('upload_blob')
+    if upload_bucket and upload_blob:
+        storage.delete_import_archive(upload_bucket, upload_blob)
+    return reaped
+
+
 @router.get(
     '/v1/import/jobs',
     response_model=List[ImportJobResponse],
@@ -288,12 +468,14 @@ def get_import_jobs(
     # the ImportJobStatus enum) doesn't fail the whole list with a 500.
     result: List[ImportJobResponse] = []
     for job in jobs:
+        job = _maybe_reap_stale_job(job)
         try:
             result.append(
                 ImportJobResponse(
                     job_id=job['id'],
                     status=ImportJobStatus(job['status']),
                     source_type=_job_source_type(job),
+                    cancellation_pending=job.get('cancellation_pending', False),
                     total_files=job.get('total_files'),
                     processed_files=job.get('processed_files'),
                     conversations_created=job.get('conversations_created'),
@@ -335,6 +517,8 @@ def get_import_job_status(
     if job['uid'] != uid:
         raise HTTPException(status_code=403, detail="Not authorized to view this import job")
 
+    job = _maybe_reap_stale_job(job)
+
     # Coerce an out-of-enum/missing stored status to failed instead of 500ing the request
     try:
         status_val = ImportJobStatus(job.get('status'))
@@ -345,6 +529,7 @@ def get_import_job_status(
         job_id=job['id'],
         status=status_val,
         source_type=_job_source_type(job),
+        cancellation_pending=job.get('cancellation_pending', False),
         total_files=job.get('total_files'),
         processed_files=job.get('processed_files'),
         conversations_created=job.get('conversations_created'),
@@ -366,17 +551,8 @@ def cancel_import_job(job_id: str, uid: str = Depends(auth.get_current_user_uid)
         if import_jobs_db.get_import_job(job_id) is None:
             raise HTTPException(status_code=404, detail='Import job not found')
         raise HTTPException(status_code=409, detail='Only a pending or processing import can be cancelled')
-    return ImportJobResponse(
-        job_id=job['id'],
-        status=ImportJobStatus.cancelled,
-        source_type=_job_source_type(job),
-        total_files=job.get('total_files'),
-        processed_files=job.get('processed_files'),
-        conversations_created=job.get('conversations_created'),
-        conversations_skipped=job.get('conversations_skipped'),
-        created_at=job.get('created_at'),
-        error='Cancelled by user',
-    )
+    # Re-read the transaction's result: the worker may already have settled its counters.
+    return get_import_job_status(job_id, uid)
 
 
 class DeleteImportJobResponse(BaseModel):
@@ -399,12 +575,57 @@ def delete_import_job(job_id: str, uid: str = Depends(auth.get_current_user_uid)
     return {'status': 'ok', 'job_id': job_id}
 
 
+def _cleanup_deleted_limitless_indexes(uid: str, deleted_ids: List[str], typesense_ids: List[str]) -> None:
+    """Best-effort Pinecone and Typesense cleanup after Limitless conversation deletion."""
+    if deleted_ids:
+        try:
+            vector_db.delete_conversation_vectors_batch(uid, deleted_ids)
+        except Exception as exc:
+            logger.warning(
+                'limitless delete summary vectors failed uid=%s count=%d error_class=%s',
+                uid,
+                len(deleted_ids),
+                type(exc).__name__,
+            )
+        for cid in deleted_ids:
+            try:
+                vector_db.delete_transcript_chunk_vectors(uid, cid)
+            except Exception as exc:
+                logger.warning(
+                    'limitless delete chunk vectors failed uid=%s cid=%s error_class=%s',
+                    uid,
+                    cid,
+                    type(exc).__name__,
+                )
+    for cid in typesense_ids:
+        try:
+            delete_conversation_index_doc(uid, cid)
+        except Exception as exc:
+            logger.warning(
+                'limitless delete search index failed uid=%s cid=%s error_class=%s',
+                uid,
+                cid,
+                type(exc).__name__,
+            )
+
+
+def _delete_limitless_conversations_under_gate(uid: str) -> dict:
+    assert_account_deletion_permitted(uid)
+    with destructive_operation_gate(
+        uid,
+        kind='audio_conversation_deletion',
+        wait_seconds=5.0,
+        peer_kinds=frozenset({'explicit_memory_deletion'}),
+    ):
+        return conversations_db.delete_imported_limitless_conversations(uid)
+
+
 @router.delete(
     '/v1/import/limitless/conversations',
     response_model=DeleteLimitlessConversationsResponse,
     tags=['import'],
 )
-def delete_limitless_conversations(
+async def delete_limitless_conversations(
     uid: str = Depends(auth.get_current_user_uid),
 ):
     """
@@ -413,9 +634,38 @@ def delete_limitless_conversations(
     Returns:
         Number of deleted conversations
     """
-    # Selective delete is not implemented here yet. Conversations created by the
-    # Limitless ZIP import path are stamped with imported=True (see Conversation
-    # and persist_imported_conversation). Do not delete by source=limitless alone —
-    # that also matches pendant/sync uploads.
+    result = await run_blocking(db_executor, _delete_limitless_conversations_under_gate, uid)
 
-    return {'deleted_count': 0, 'message': 'Successfully deleted 0 Limitless conversations'}
+    deleted_count = int(result.get('deleted_count', 0))
+    deleted_ids = list(result.get('deleted_ids') or [])
+    batch_deleted_ids = list(result.get('batch_deleted_ids') or [])
+
+    if deleted_ids or batch_deleted_ids:
+        if len(deleted_ids) <= INLINE_POST_DELETE_CLEANUP_LIMIT:
+            await run_blocking(db_executor, _cleanup_deleted_limitless_indexes, uid, deleted_ids, batch_deleted_ids)
+        else:
+            start_background_task(
+                run_blocking(cleanup_executor, _cleanup_deleted_limitless_indexes, uid, deleted_ids, batch_deleted_ids),
+                name=f'limitless_delete_cleanup:{uid}',
+            )
+
+    return {
+        'deleted_count': deleted_count,
+        'message': f'Successfully deleted {deleted_count} Limitless conversations',
+    }
+
+
+# Path must equal utils.cloud_tasks.IMPORT_JOBS_PATH.
+@worker_router.post('/v2/internal/imports/limitless/run', include_in_schema=False)
+async def run_limitless_import_task(
+    body: dict = Body(...),
+    _retry_count: int = Depends(cloud_tasks.verify_import_jobs_cloud_tasks_oidc),
+):
+    """Cloud Tasks: process one resumable chunk of a Limitless import job."""
+    job_id = body.get('job_id')
+    if not isinstance(job_id, str) or not job_id.strip():
+        return {'status': 'malformed'}
+    try:
+        return await run_limitless_import_chunk(job_id.strip())
+    except LimitlessTransientError:
+        return retry_response(RetryReason.DEPENDENCY_WARMING)

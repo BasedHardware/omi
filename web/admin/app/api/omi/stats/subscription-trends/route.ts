@@ -1,7 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireScope } from "@/lib/auth";
 import { getOptionalStripeRead } from "@/lib/stripe";
-import { getPayload, setPayload, withFreshness } from "@/lib/payload-cache";
+import {
+  getPayload,
+  MAX_PRECOMPUTED_AGE_MS,
+  setPayload,
+  withFreshness,
+} from "@/lib/payload-cache";
 import {
   AllSubscriptionSourcesFailedError,
   fetchOmiSubscriptions,
@@ -128,7 +133,7 @@ export async function GET(request: NextRequest) {
 
     const cached = await getPayload<
       Awaited<ReturnType<typeof computeSubscriptionTrends>>
-    >(key);
+    >(key, { maxAgeMs: MAX_PRECOMPUTED_AGE_MS });
     if (cached) {
       return authResult.json(withFreshness(cached.data, cached.freshAt));
     }

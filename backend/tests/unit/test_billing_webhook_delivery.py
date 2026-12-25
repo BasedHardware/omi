@@ -406,6 +406,8 @@ def recovery_lane(monkeypatch):
     monkeypatch.setattr(payment, 'set_credits_invalidation_signal', lambda uid: None)
     monkeypatch.setattr(payment, 'funded_processing_enabled', lambda uid: False)
     monkeypatch.setattr(payment.stripe.Invoice, 'retrieve', retrieve_invoice)
+    state.graces = []
+    monkeypatch.setattr(payment.cloud_admission_grace, 'stamp', lambda *args: state.graces.append(args))
     monkeypatch.setattr(payment, 'claim_payment_recovery_notification', claim)
 
     def add_pending(*args):
@@ -434,6 +436,7 @@ def test_payment_recovery_push_defaults_on_and_is_scheduled_after_persistence(re
     async def run():
         tasks = BackgroundTasks()
         await payment._handle_stripe_event(_recovery_event(), tasks)
+        assert recovery_lane.graces == []
         assert recovery_lane.calls == [
             ('write', 'user-fixture'),
             ('invoice', 'in-recovery'),
@@ -511,6 +514,7 @@ def test_failed_persistence_schedules_no_recovery_push(recovery_lane):
         tasks = BackgroundTasks()
         with pytest.raises(RuntimeError, match='fixture persistence failure'):
             await payment._handle_stripe_event(_recovery_event(), tasks)
+        assert recovery_lane.graces == []
         assert recovery_lane.calls == []
         await tasks()
         assert recovery_lane.notifications == []
@@ -525,6 +529,7 @@ def test_invoice_failure_after_persistence_remains_retryable(recovery_lane):
         tasks = BackgroundTasks()
         with pytest.raises(RuntimeError, match='fixture invoice failure'):
             await payment._handle_stripe_event(_recovery_event(), tasks)
+        assert recovery_lane.graces == []
         assert recovery_lane.calls == [('write', 'user-fixture'), ('invoice', 'in-recovery')]
         await tasks()
         assert recovery_lane.notifications == []
@@ -763,14 +768,15 @@ def test_trial_decline_push_is_off_by_default_and_for_unreadable_values(trial_la
     asyncio.run(run())
 
 
-def test_trial_decline_push_off_reads_nothing_when_the_renewal_push_is_off(trial_lane, monkeypatch):
+def test_trial_decline_stamps_grace_even_with_both_pushes_off(trial_lane, monkeypatch):
     monkeypatch.setenv('PAYMENT_RECOVERY_NOTIFICATION_ENABLED', 'off')
 
     async def run():
         tasks = BackgroundTasks()
         await payment._handle_stripe_event(_trial_decline_event(), tasks)
         await tasks()
-        assert trial_lane.calls == [('write', 'user-fixture')]
+        assert trial_lane.calls == [('write', 'user-fixture'), ('invoice', 'in-recovery')]
+        assert trial_lane.graces == [('user-fixture', 'in-recovery', 1758700800)]
         assert trial_lane.notifications == []
 
     asyncio.run(run())
@@ -1131,6 +1137,25 @@ def test_switch_off_still_records_while_markers_written_before_it_wait(trial_lan
     asyncio.run(run())
     assert [state[2:5] for state in trial_lane.owner_states] == [('past_due', True, None)]
     assert trial_lane.markers == []
+
+
+@pytest.mark.parametrize('rule_active, waiting, recorded', [(True, True, 1), (True, False, 0), (False, True, 0)])
+def test_switch_off_records_while_an_automatic_move_push_waits(trial_lane, monkeypatch, rule_active, waiting, recorded):
+    """Test yearly-decline-step-down: its 10:00 pass checks the same state. No rule, no extra read."""
+    monkeypatch.setenv('TRIAL_DECLINE_PUSH_MODE', 'off')
+    reads = []
+    monkeypatch.setattr(payment.auto_monthly_runner, 'rule_active', lambda: rule_active)
+    monkeypatch.setattr(payment.auto_monthly_store, 'pushes_exist', lambda: reads.append(1) or waiting)
+    event = _recovery_event(status='past_due', previous_status='past_due')
+
+    async def run():
+        tasks = BackgroundTasks()
+        await payment._handle_stripe_event(event, tasks)
+        await tasks()
+
+    asyncio.run(run())
+    assert len(trial_lane.owner_states) == recorded
+    assert len(reads) == (1 if rule_active else 0)
 
 
 def test_switch_off_with_redis_down_does_not_fail_the_webhook(trial_lane, monkeypatch, caplog):

@@ -31,6 +31,7 @@ class OmiRecordingAudioDevice : AudioDevice {
         private const val BYTES_PER_FRAME = CHANNELS * (BITS_PER_SAMPLE / 8)
         private const val BUFFER_SIZE_FRAMES = SAMPLE_RATE * CALLBACK_BUFFER_SIZE_MS / 1000
         private const val BUFFER_SIZE_BYTES = BUFFER_SIZE_FRAMES * BYTES_PER_FRAME
+        private const val THREAD_JOIN_TIMEOUT_MS = 500L
     }
 
     // Callback to stream captured audio data to Flutter
@@ -79,6 +80,7 @@ class OmiRecordingAudioDevice : AudioDevice {
 
         val bufferSize = maxOf(BUFFER_SIZE_BYTES, minBufferSize)
 
+        releaseRecord()
         audioRecord = AudioRecord(
             MediaRecorder.AudioSource.VOICE_COMMUNICATION,
             SAMPLE_RATE,
@@ -101,6 +103,8 @@ class OmiRecordingAudioDevice : AudioDevice {
     }
 
     override fun onStartCapturing(context: AudioDeviceContext): Boolean {
+        // The previous call's stop released the recorder; re-create it for this call.
+        if (audioRecord == null && !onInitCapturer()) return false
         capturingContext = context
 
         captureThread = HandlerThread("OmiAudioCapture").also { it.start() }
@@ -124,12 +128,19 @@ class OmiRecordingAudioDevice : AudioDevice {
             Log.e(TAG, "onStopCapturing: AudioRecord.stop() failed: ${e.message}")
         }
 
-        captureThread?.quitSafely()
+        // stop() unblocks a pending read; wait for the loop to exit before releasing.
+        captureThread?.let { it.quitSafely(); it.join(THREAD_JOIN_TIMEOUT_MS) }
         captureThread = null
         captureHandler = null
         capturingContext = null
+        releaseRecord()
 
         return true
+    }
+
+    private fun releaseRecord() {
+        audioRecord?.release()
+        audioRecord = null
     }
 
     private val captureRunnable = object : Runnable {
@@ -138,10 +149,14 @@ class OmiRecordingAudioDevice : AudioDevice {
             val buffer = captureBuffer ?: return
             val ctx = capturingContext ?: return
 
-            try {
+            val bytesRead = try {
                 buffer.clear()
-                val bytesRead = record.read(buffer, BUFFER_SIZE_BYTES)
-
+                record.read(buffer, BUFFER_SIZE_BYTES)
+            } catch (e: Exception) {
+                Log.e(TAG, "captureRunnable: read failed: ${e.message}")
+                AudioRecord.ERROR
+            }
+            try {
                 if (bytesRead > 0) {
                     // Send captured mic audio to Twilio's media engine
                     buffer.limit(bytesRead)
@@ -156,11 +171,16 @@ class OmiRecordingAudioDevice : AudioDevice {
                     }
                 }
             } catch (e: Exception) {
-                Log.e(TAG, "captureRunnable: read failed: ${e.message}")
+                Log.e(TAG, "captureRunnable: delivery failed: ${e.message}")
             }
 
-            // Schedule next capture
-            captureHandler?.post(this)
+            // A failed read returns at once; reposting it would spin a core until the call ends.
+            val delay = AudioPumpPolicy.nextDelayMs(bytesRead)
+            if (delay == null) {
+                Log.e(TAG, "captureRunnable: AudioRecord.read returned $bytesRead; capture stopped")
+                return
+            }
+            captureHandler?.postDelayed(this, delay)
         }
     }
 
@@ -183,6 +203,7 @@ class OmiRecordingAudioDevice : AudioDevice {
 
         val bufferSize = maxOf(BUFFER_SIZE_BYTES, minBufferSize)
 
+        releaseTrack()
         audioTrack = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             AudioTrack.Builder()
                 .setAudioAttributes(
@@ -227,6 +248,8 @@ class OmiRecordingAudioDevice : AudioDevice {
     }
 
     override fun onStartRendering(context: AudioDeviceContext): Boolean {
+        // The previous call's stop released the track; re-create it for this call.
+        if (audioTrack == null && !onInitRenderer()) return false
         renderingContext = context
 
         renderThread = HandlerThread("OmiAudioRender").also { it.start() }
@@ -250,12 +273,18 @@ class OmiRecordingAudioDevice : AudioDevice {
             Log.e(TAG, "onStopRendering: AudioTrack.stop() failed: ${e.message}")
         }
 
-        renderThread?.quitSafely()
+        renderThread?.let { it.quitSafely(); it.join(THREAD_JOIN_TIMEOUT_MS) }
         renderThread = null
         renderHandler = null
         renderingContext = null
+        releaseTrack()
 
         return true
+    }
+
+    private fun releaseTrack() {
+        audioTrack?.release()
+        audioTrack = null
     }
 
     private val renderRunnable = object : Runnable {
@@ -264,6 +293,7 @@ class OmiRecordingAudioDevice : AudioDevice {
             val buffer = renderBuffer ?: return
             val ctx = renderingContext ?: return
 
+            var result = 0
             try {
                 buffer.clear()
                 // Pull remote audio from Twilio's media engine
@@ -279,14 +309,20 @@ class OmiRecordingAudioDevice : AudioDevice {
 
                     // Play to speaker
                     buffer.rewind()
-                    track.write(buffer, bytesToWrite, AudioTrack.WRITE_BLOCKING)
+                    result = track.write(buffer, bytesToWrite, AudioTrack.WRITE_BLOCKING)
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "renderRunnable: render failed: ${e.message}")
+                result = AudioTrack.ERROR
             }
 
-            // Schedule next render
-            renderHandler?.post(this)
+            // A failed write returns at once; reposting it would spin a core until the call ends.
+            val delay = AudioPumpPolicy.nextDelayMs(result)
+            if (delay == null) {
+                Log.e(TAG, "renderRunnable: render returned $result; rendering stopped")
+                return
+            }
+            renderHandler?.postDelayed(this, delay)
         }
     }
 
@@ -298,12 +334,20 @@ class OmiRecordingAudioDevice : AudioDevice {
         onStopCapturing()
         onStopRendering()
 
-        audioRecord?.release()
-        audioRecord = null
-        audioTrack?.release()
-        audioTrack = null
-
         captureBuffer = null
         renderBuffer = null
+    }
+}
+
+/** Paces the capture/render loops from the last read or write result. */
+internal object AudioPumpPolicy {
+    /** Backoff when a pump moved no bytes, so an idle loop sleeps instead of spinning. */
+    const val IDLE_BACKOFF_MS = 10L
+
+    /** Delay before the next pass, or null when [result] is an error code and the loop must stop. */
+    fun nextDelayMs(result: Int): Long? = when {
+        result < 0 -> null
+        result == 0 -> IDLE_BACKOFF_MS
+        else -> 0L
     }
 }

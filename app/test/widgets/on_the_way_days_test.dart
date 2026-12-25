@@ -118,7 +118,7 @@ void main() {
 
     expect(find.text('Uploads by itself. Conversations fill in as it lands.'), findsOneWidget);
     expect(_dayTexts(tester, '2026-10-18'), ['Today', '2 recordings · 6m', 'Uploading']);
-    expect(_dayTexts(tester, '2026-10-17'), ['Yesterday', '1 recording · 20m', 'Transcribing']);
+    expect(_dayTexts(tester, '2026-10-17'), ['Yesterday', '1 recording · 20m', 'Uploaded']);
     // Uploads go oldest first: the oldest waiting day is next, the rest wait their turn.
     expect(_dayTexts(tester, '2026-10-16').last, 'Queued');
     expect(_dayTexts(tester, '2026-10-14').last, 'Next');
@@ -171,7 +171,7 @@ void main() {
           rejectionReason: WalUploadRejection.invalidCaptureTime),
       _wal(DateTime(2026, 10, 15, 9), 60, WalStatus.unsupportedAudio),
     ]);
-    expect(_dayTexts(tester, '2026-10-18'), ['Today', '1 recording · 4m', 'Transcribing']);
+    expect(_dayTexts(tester, '2026-10-18'), ['Today', '1 recording · 4m', 'Uploaded']);
     expect(_day('2026-10-15'), findsNothing);
     expect(find.textContaining('need attention'), findsNothing);
     expect(find.text('Try Again'), findsNothing);
@@ -202,7 +202,7 @@ void main() {
     expect(_day('2050-03-05'), findsNothing);
     expect(_day('2029-11-06'), findsNothing);
     expect(_dayTexts(tester, 'undated'), ['No date', '2 recordings · 5m', 'Next']);
-    expect(_dayTexts(tester, '2026-10-18'), ['Today', '1 recording · 4m', 'Transcribing']);
+    expect(_dayTexts(tester, '2026-10-18'), ['Today', '1 recording · 4m', 'Uploaded']);
   });
 
   testWidgets('a wearable source outlives its exhausted phone copy and is still counted', (tester) async {
@@ -256,6 +256,29 @@ void main() {
     expect(find.textContaining('catching up'), findsNothing);
   });
 
+  for (final kept in [false, true]) {
+    testWidgets('unmeasured phone audio stays visible without an upload promise (allowance held=$kept)',
+        (tester) async {
+      final phone = _wal(DateTime(2026, 10, 18, 8), 0, WalStatus.miss)
+        ..onDeviceOnly = true
+        ..keptForAllowance = kept;
+      await _pump(tester, [phone]);
+      expect(find.text('All recordings are synced'), findsNothing);
+      expect(find.textContaining('Uploads by itself'), findsNothing);
+      expect(find.text('Audio waiting on phone'), findsOneWidget);
+      expect(find.byKey(const Key('on_the_way_footnote')), findsNothing);
+    });
+  }
+
+  testWidgets('phone-only duration stays separate from the day’s cloud queue', (tester) async {
+    await _pump(tester, [
+      _wal(DateTime(2026, 10, 18, 8), 120, WalStatus.miss)..onDeviceOnly = true,
+      _wal(DateTime(2026, 10, 18, 7), 60, WalStatus.miss),
+    ]);
+    expect(find.textContaining('2m on this phone'), findsOneWidget);
+    expect(_dayTexts(tester, '2026-10-18')[1], '1 recording · 1m');
+  });
+
   testWidgets('a quiet failure alone is never all synced', (tester) async {
     await _pump(tester, [_wal(DateTime(2026, 10, 18, 8), 60, WalStatus.uploadRejected)]);
     expect(find.text('All recordings are synced'), findsNothing);
@@ -292,11 +315,19 @@ void _heldAllowanceGroup() {
     expect(_dayTexts(tester, '2026-10-17').last, isNot('Waiting to process'));
   });
 
-  testWidgets('a held date already past shows no allowance row', (tester) async {
+  testWidgets('a held date already past still waits, with the allowance row', (tester) async {
     await _pump(tester, [
       _wal(DateTime(2026, 10, 18, 8, 15), 60, WalStatus.uploaded)
         ..allowanceHeldUntil = _now.subtract(const Duration(hours: 1)).millisecondsSinceEpoch ~/ 1000,
     ]);
-    expect(find.byKey(const Key('on_the_way_allowance_held')), findsNothing);
+    expect(find.byKey(const Key('on_the_way_allowance_held')), findsOneWidget);
+    expect(_dayTexts(tester, '2026-10-18').last, 'Waiting to process');
+    expect(find.text('Processing'), findsNothing);
+  });
+
+  testWidgets('a hold the server reports without a date waits, with the allowance row', (tester) async {
+    await _pump(tester, [_wal(DateTime(2026, 10, 18, 8, 15), 60, WalStatus.uploaded)..allowanceHeld = true]);
+    expect(find.byKey(const Key('on_the_way_allowance_held')), findsOneWidget);
+    expect(_dayTexts(tester, '2026-10-18').last, 'Waiting to process');
   });
 }

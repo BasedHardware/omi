@@ -1,0 +1,16 @@
+{
+  "check": {
+    "accept_calls": 0,
+    "detail": "Staged task not found or already closed",
+    "firestore_writes": 0,
+    "http_status": 404
+  },
+  "given": {
+    "point_read_status": [
+      "rejected",
+      "expired"
+    ]
+  },
+  "phase": "2b",
+  "route": "POST /v1/staged-tasks/detail/promote"
+}

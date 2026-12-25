@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
 
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/paywall/outline_paywall_page.dart';
@@ -18,11 +21,20 @@ const _offer = PaywallOffer(
 
 typedef _Checkout = Future<PaywallCheckoutOutcome> Function(BuildContext context, PaywallPrice price, String tierId);
 
-Future<void> _open(WidgetTester tester, {required _Checkout checkout, required void Function(Object?) onClosed}) async {
+class _FreeUsage extends UsageProvider {
+  _FreeUsage(this.canRedeemPrepaidCode);
+  @override
+  final bool canRedeemPrepaidCode;
+  @override
+  Future<RestoreOutcome> restorePurchases() async => RestoreOutcome.free;
+}
+
+Future<void> _open(WidgetTester tester,
+    {UsageProvider? usage, required _Checkout checkout, required void Function(Object?) onClosed}) async {
   // The provider sits above the navigator: the page is a pushed route, not part of `home`.
   await tester.pumpWidget(
     ChangeNotifierProvider(
-      create: (_) => UsageProvider(),
+      create: (_) => usage ?? UsageProvider(),
       child: MaterialApp(
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
@@ -47,6 +59,31 @@ Future<void> _open(WidgetTester tester, {required _Checkout checkout, required v
 }
 
 void main() {
+  for (final enabled in [true, false]) {
+    testWidgets('empty restore points to order email, code entry enabled=$enabled', (tester) async {
+      // The order-email hint is for phones that paired an Omi.
+      SharedPreferences.setMockInitialValues({});
+      await SharedPreferencesUtil.init();
+      await SharedPreferencesUtil().btDeviceSet(BtDevice(id: 'AA:BB', name: 'Omi', type: DeviceType.omi, rssi: 0));
+      await _open(tester,
+          usage: _FreeUsage(enabled),
+          checkout: (_, __, ___) async => PaywallCheckoutOutcome.cancelled,
+          onClosed: (_) {});
+      final restore = find.byKey(const Key('outline_paywall_restore'));
+      await tester.ensureVisible(restore);
+      await tester.tap(restore);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Check your order email'), findsOneWidget);
+      expect(find.text('Enter code'), enabled ? findsOneWidget : findsNothing);
+      expect(find.byKey(const ValueKey('prepaid_code_redeem')), findsNothing);
+      if (enabled) {
+        await tester.tap(find.text('Enter code'));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('prepaid_code_redeem')), findsOneWidget);
+      }
+    });
+  }
+
   testWidgets('shows the catalog prices, the yearly saving and both exits', (tester) async {
     await _open(tester, checkout: (_, __, ___) async => PaywallCheckoutOutcome.cancelled, onClosed: (_) {});
     expect(find.text('Never miss a word again.'), findsOneWidget);

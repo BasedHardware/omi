@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock
 
@@ -213,6 +215,7 @@ def test_dispatcher_caps_in_flight_and_releases_slots():
         assert dispatcher._in_flight == 0
         assert dispatcher.submit(slow)
     finally:
+        asyncio.run(dispatcher.drain(timeout=5))
         dispatcher.shutdown()
 
 
@@ -225,6 +228,101 @@ def test_claim_fails_closed_on_redis_error(monkeypatch):
     redis.set.return_value = True
     assert claims.try_claim_batch_realtime_webhook_delivery('unit-1', 0) is True
     assert redis.set.call_args.kwargs == {'nx': True, 'ex': claims.CLAIM_TTL_SECONDS}
+
+
+# --- App shutdown drain ------------------------------------------------------------------------
+
+
+@pytest.fixture
+def dispatcher(monkeypatch):
+    fresh = rw._Dispatcher()
+    monkeypatch.setattr(rw, '_dispatcher', fresh)
+    yield fresh
+    fresh.shutdown()
+
+
+def _outcomes(outcome):
+    return rw.OMI_BATCH_REALTIME_WEBHOOK_DISPATCH_TOTAL.labels(outcome=outcome)._value.get()
+
+
+def _part_in_flight(monkeypatch):
+    """Queue one dev-webhook part whose app lookup holds a db_executor worker until released."""
+    _dev_webhook(monkeypatch)
+    monkeypatch.setattr(rw, 'get_enabled_apps', lambda uid: ['synthetic-app'])
+    entered, release = threading.Event(), threading.Event()
+
+    def lookup(uid):
+        entered.set()
+        assert release.wait(timeout=5)
+        return False
+
+    monkeypatch.setattr(rw, '_has_realtime_app', lookup)
+    pool = ThreadPoolExecutor(max_workers=2)
+    monkeypatch.setattr(rw, 'db_executor', pool)
+    assert _call() == 'queued'
+    assert entered.wait(timeout=5)
+    return pool, release
+
+
+def test_executor_shutdown_under_an_in_flight_part_loses_it(monkeypatch, sinks, dispatcher, caplog):
+    # Prod failure: interpreter exit shut the shared pools while the dispatcher loop still ran.
+    pool, release = _part_in_flight(monkeypatch)
+    pool.shutdown(wait=False)
+    release.set()
+    asyncio.run(dispatcher.drain(timeout=5))
+    sinks[0].assert_not_awaited()
+    assert 'batch realtime webhook task failed type=RuntimeError' in caplog.text
+
+
+def test_drain_delivers_in_flight_parts_before_executors_shut_down(monkeypatch, sinks, dispatcher):
+    pool, release = _part_in_flight(monkeypatch)
+    timer = threading.Timer(0.1, release.set)
+    timer.start()
+    try:
+        assert asyncio.run(rw.drain_batch_realtime_webhooks(timeout=5)) == 0
+        sinks[0].assert_awaited_once()
+    finally:
+        timer.join(timeout=5)
+        pool.shutdown(wait=True)  # what interpreter exit then does to the shared executors
+
+
+def test_parts_after_shutdown_began_are_dropped_not_raised(monkeypatch, sinks, dispatcher):
+    _dev_webhook(monkeypatch)
+    before = _outcomes('dropped_shutdown')
+    assert asyncio.run(rw.drain_batch_realtime_webhooks(timeout=1)) == 0
+    assert _call() == 'dropped_shutdown'
+    assert _outcomes('dropped_shutdown') == before + 1
+    assert dispatcher._loop is None and dispatcher._in_flight == 0  # no loop restarted for it
+    sinks[0].assert_not_awaited()
+
+
+def test_drain_is_bounded_and_cancels_a_stuck_part(monkeypatch, sinks, dispatcher):
+    _dev_webhook(monkeypatch)
+    started, cancelled = threading.Event(), threading.Event()
+
+    async def hang(*args, **kwargs):
+        started.set()
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    monkeypatch.setattr(rw, 'realtime_transcript_webhook', hang)
+    assert _call() == 'queued'
+    assert started.wait(timeout=5)
+    began = time.monotonic()
+    assert asyncio.run(rw.drain_batch_realtime_webhooks(timeout=0.5)) == 1
+    assert time.monotonic() - began < 2
+    assert cancelled.is_set() and dispatcher._in_flight == 0
+
+
+def test_app_shutdown_drains_after_serving_stops_and_before_clients_close():
+    source = (Path(rw.__file__).resolve().parents[2] / 'main.py').read_text()
+    handler = source[source.index('async def shutdown_event') :]
+    calls = ('await stop_serving(', 'await drain_batch_realtime_webhooks()', 'await close_all_clients()')
+    positions = [handler.index(call) for call in calls]
+    assert positions == sorted(positions)
 
 
 # --- Projector.assign_parts integration -------------------------------------------------------

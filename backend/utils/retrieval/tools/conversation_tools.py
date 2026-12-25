@@ -13,6 +13,8 @@ from langchain_core.tools import tool  # type: ignore[reportUnknownVariableType]
 import database.conversations as conversations_db
 import database.users as users_db
 import database.vector_db as vector_db
+from config.lexical_recall import lexical_recall_enabled
+from config.llm_spend import pinecone_enabled
 from database.auth import get_user_name
 from models.other import Person
 from utils.conversations.factory import deserialize_conversation
@@ -33,6 +35,7 @@ from utils.metrics import OMI_CHAT_SEARCH_TOOL_OUTCOMES_TOTAL
 from utils.observability.fallback import record_fallback
 from utils.retrieval.chat_scope import apply_chat_scope_dates, chat_scope_from_config
 from utils.retrieval.turn_refs import register_record_ref
+from utils.retrieval.lexical_recall import conversation_missing_words, keyword_result_header
 from utils.retrieval.tool_services.transcript_search import search_saved_transcripts_text
 from utils.retrieval.transcript_recall import begin_transcript_recall
 import logging
@@ -41,6 +44,7 @@ from utils.model_text import (
     ELAPSED_LEGEND,
     UNTRUSTED_LEGEND,
     format_date,
+    lookup_failed,
     none_found,
     truncation_note,
     untrusted_block,
@@ -553,10 +557,11 @@ def search_conversations_tool(
     transcript_cursor and unchanged query/dates until you find evidence or reach the end. A page with no match
     is not a complete search. Never guess a detail after pushback; cite the returned verbatim source.
 
-    This tool combines exact keyword matching on conversation titles/summaries (best for proper names
-    like people or places) with AI embeddings that find semantically similar conversations even if
-    they don't contain the exact keywords. Perfect for finding when specific events happened or
-    conversations with a specific person (e.g. "When did I talk to Steph?").
+    This tool matches words in conversation titles and summaries, with common synonyms, and ranks by how
+    much of the query matches. It may not match meaning. Put the distinctive words in query (names,
+    places, products, the thing itself), in the language the user speaks in recordings, and leave out
+    words like "what did I say about". Good for finding when specific events happened or conversations
+    with a specific person (e.g. "Steph").
 
     **CRITICAL: Use this tool for EVENT/INCIDENT questions:**
     - "When did a dog bite me?" → USE THIS TOOL
@@ -568,8 +573,7 @@ def search_conversations_tool(
 
     **When to use this tool:**
     - Questions about SPECIFIC EVENTS or INCIDENTS that happened to the user
-    - Searching for concepts, themes, or topics (e.g., "discussions about personal growth", "health-related talks")
-    - Finding similar conversations even without exact keyword matches
+    - Searching for topics (e.g., "knee injury", "salary raise")
     - Broad subject searches (e.g., "what have I talked about regarding relationships?")
     - Understanding overall themes or patterns in conversations
 
@@ -577,7 +581,8 @@ def search_conversations_tool(
     - Not for recency/latest questions; use get_conversations_tool for those.
     - For user preferences/facts (use get_memories_tool for "what's my favorite X?", "do I like Y?")
 
-    **Tip:** For best results, use descriptive phrases about the event or concept you're looking for.
+    **Tip:** On an empty or off-topic result, call again with other words for the same thing before
+    telling the user nothing was found.
     A no-match result may reflect an unavailable or incomplete transcript index. Never infer
     that a precise detail was absent from all recordings, and never guess an answer without
     transcript or other cited evidence, even if the user asks you to check again.
@@ -719,11 +724,14 @@ def search_conversations_tool(
     withheld_discarded = 0
     transcript_search = ChatTranscriptSearch([], False)
     keyword_degraded = False
+    vector_skipped = False
     active_path = 'firestore'
 
     def with_keyword_note(result: str) -> str:
         if keyword_degraded:
-            return result + '\n\n[Keyword index temporarily unavailable; results are semantic-only]'
+            result += '\n\n[Keyword index temporarily unavailable; results are semantic-only]'
+        if vector_skipped:
+            result += '\n\n[Summary-vector search did not run; results may be incomplete]'
         return result
 
     def record_path(path: str, count: int, degraded: bool = False) -> None:
@@ -783,29 +791,38 @@ def search_conversations_tool(
             if query.strip():
                 record_path('keyword', len(keyword_ids), keyword_degraded)
             active_path = 'vector'
-            index_available = getattr(vector_db, 'index', None) is not None
-            query_vector = vector_db.embeddings.embed_query(query) if index_available else None
-            vector_ids = vector_db.query_vectors(
-                query=query,
-                uid=uid,
-                starts_at=starts_at,
-                ends_at=ends_at,
-                k=limit,
-                **({'query_vector': query_vector} if query_vector is not None else {}),
-            )
-            record_path('vector', len(vector_ids), not index_available)
-            active_path = 'transcript'
-            transcript_search = search_chat_transcript_chunks(
-                uid,
-                query,
-                limit=limit,
-                starts_at=starts_at,
-                ends_at=ends_at,
-                query_vector=query_vector,
-                index_available=index_available,
-                search_transcript_chunks=vector_db.search_transcript_chunks,
-            )
-            record_path('transcript', len(transcript_search.conversation_ids), not transcript_search.searched)
+            index_available = getattr(vector_db, 'index', None) is not None and pinecone_enabled()
+            vector_skipped = not index_available
+            # Vector and transcript failures must not discard keyword hits already in hand.
+            try:
+                query_vector = vector_db.embeddings.embed_query(query) if index_available else None
+                vector_ids = vector_db.query_vectors(
+                    query=query,
+                    uid=uid,
+                    starts_at=starts_at,
+                    ends_at=ends_at,
+                    k=limit,
+                    **({'query_vector': query_vector} if query_vector is not None else {}),
+                )
+                record_path('vector', len(vector_ids), not index_available)
+                active_path = 'transcript'
+                transcript_search = search_chat_transcript_chunks(
+                    uid,
+                    query,
+                    limit=limit,
+                    starts_at=starts_at,
+                    ends_at=ends_at,
+                    query_vector=query_vector,
+                    index_available=index_available,
+                    search_transcript_chunks=vector_db.search_transcript_chunks,
+                )
+                record_path('transcript', len(transcript_search.conversation_ids), not transcript_search.searched)
+            except Exception as e:
+                if not keyword_ids and not vector_ids:
+                    raise
+                vector_skipped = vector_skipped or active_path == 'vector'
+                record_path(active_path, 0, degraded=True)
+                logger.warning("search_conversations_tool %s search failed (%s)", active_path, type(e).__name__)
             conversation_ids = merge_chat_conversation_ids(
                 keyword_ids, transcript_search.conversation_ids, vector_ids, limit
             )
@@ -927,6 +944,10 @@ def search_conversations_tool(
             result_header = f"Found {len(conversations)} conversations in the active chat scope '{query}':"
         elif exact_conversation_id:
             result_header = f"Found {len(conversations)} conversations matching exactly '{query}':"
+        elif vector_skipped and lexical_recall_enabled():
+            result_header = keyword_result_header(
+                query, len(conversations), conversation_missing_words(query, conversations_data)
+            )
         else:
             result_header = (
                 f"{len(conversations)} nearest conversations for '{query}' "
@@ -994,5 +1015,5 @@ def search_conversations_tool(
 
     except Exception as e:
         record_path(active_path, 0, degraded=True)
-        logger.warning("search_conversations_tool vector search failed (%s)", type(e).__name__)
-        return with_keyword_note("Found vector search results but encountered an error processing them.")
+        logger.warning("search_conversations_tool %s lookup failed (%s)", active_path, type(e).__name__)
+        return with_keyword_note(lookup_failed('conversations'))

@@ -205,3 +205,12 @@ func mustReadOracle(t *testing.T, path string) []byte {
 	}
 	return raw
 }
+
+func TestRecordOracleRejectsAmbiguousInput(t *testing.T) {
+	t.Parallel()
+	for _, raw := range []string{`[] [{"Name":"omitted"}]`, `[{"Steps":[{"Firestore":{"reads":20,"reads":22}}]}]`} {
+		if _, err := DecodeRecordCases([]byte(raw)); err == nil {
+			t.Errorf("accepted invalid oracle %s", raw)
+		}
+	}
+}

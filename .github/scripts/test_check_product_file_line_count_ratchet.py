@@ -360,8 +360,39 @@ class ProductFileLineCountRatchetTests(unittest.TestCase):
         failures = self.evaluate(base, {relative})
 
         self.assertEqual(len(failures), 1)
-        self.assertIn("grew from 0 to 1500", failures[0])
-        self.assertIn(f"Line-Count-Exception: {relative} | 0 -> 1500", failures[0])
+        self.assertIn("a new app/lib file has 1500 lines", failures[0])
+
+    def test_new_app_lib_file_is_capped_at_500_lines(self) -> None:
+        placeholder = "app/lib/main.dart"
+        self.write_source(placeholder, 1)
+        base = self.commit_base()
+        at_cap, over = "app/lib/services/wals/at_cap.dart", "app/lib/services/wals/over_cap.dart"
+        self.write_source(at_cap, 500)
+        self.write_source(over, 501)
+        body = f"Line-Count-Exception: {over} | 0 -> 501 | A declaration does not lift the new-file cap."
+
+        failures = self.evaluate(base, {at_cap, over}, body)
+
+        self.assertEqual(len(failures), 1)
+        self.assertIn(f"{over}: a new app/lib file has 501 lines", failures[0])
+        self.assertIn("at most 500", failures[0])
+
+    def test_existing_app_lib_file_keeps_the_threshold_regime(self) -> None:
+        relative = "app/lib/services/wals/grown.dart"
+        self.write_source(relative, 400)
+        base = self.commit_base()
+        self.write_source(relative, 900)
+
+        self.assertEqual(self.evaluate(base, {relative}), [])
+
+    def test_new_file_cap_is_app_lib_only(self) -> None:
+        placeholder = "backend/main.py"
+        self.write_source(placeholder, 1)
+        base = self.commit_base()
+        relative = "backend/utils/new_module.py"
+        self.write_source(relative, 900)
+
+        self.assertEqual(self.evaluate(base, {relative}), [])
 
     def test_dart_exception_approves_oversized_growth(self) -> None:
         relative = "app/lib/services/capture/capture_controller.dart"

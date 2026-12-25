@@ -231,6 +231,12 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
               title: l10n.connectAnAgent,
             ),
             _row(
+              SettingsDestination.getOmiForMac,
+              key: 'settings_row_get_omi_for_mac',
+              icon: FontAwesomeIcons.laptop,
+              title: l10n.getOmiForMac,
+            ),
+            _row(
               SettingsDestination.privacyGroup,
               key: 'settings_group_privacy',
               icon: FontAwesomeIcons.shield,
@@ -262,7 +268,7 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
               title: l10n.people,
             ),
             // The Activity page left Home (David, 2026-12-05): its log is one row here. Its orange dot is
-            // what lights Home's gear for a failed summary or a recording kept only on this phone.
+            // what lights Home's gear for a failed summary or recording, or one kept only on this phone.
             SettingsAttentionBuilder(
               builder: (context, _, activity) => _row(
                 SettingsDestination.activityLog,
@@ -297,8 +303,8 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
               _row(
                 SettingsDestination.feedback,
                 key: 'settings_row_feedback',
-                icon: FontAwesomeIcons.solidEnvelope,
-                title: l10n.feedbackBug,
+                icon: FontAwesomeIcons.solidLightbulb,
+                title: l10n.suggestFeature,
               ),
           ],
         ),

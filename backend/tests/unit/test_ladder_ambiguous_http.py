@@ -39,4 +39,3 @@ def test_standalone_shadow_usage_preserves_recorded_units(monkeypatch, retired_e
     snapshot = ladder.usage_snapshot('u', firestore_client=store)
     assert snapshot['used_units'] == 123456 / 1_000_000
     assert 'ambiguous_priced_transcription_seconds' not in snapshot['completeness']
-    assert ladder.budget_snapshot('u', firestore_client=store) is None

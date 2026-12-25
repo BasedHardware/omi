@@ -876,8 +876,8 @@ def _owner_metric(result: str) -> float:
     return held_metrics.OWNERS.labels(result=result)._value.get()
 
 
-async def test_paid_first_probe_advances_past_the_page_it_read(monkeypatch):
-    """Discovery keeps the first paid owners and resumes after the last row it read."""
+async def test_paid_first_probe_resumes_after_the_last_kept_owner(monkeypatch):
+    """Discovery keeps the first paid owners and resumes after the last one it kept."""
     page = [_choice(f'u{index}') for index in range(cap_hold_redrive.CHOICES_EXAMINE_CEILING)]
     written = []
     monkeypatch.setattr(
@@ -902,10 +902,58 @@ async def test_paid_first_probe_advances_past_the_page_it_read(monkeypatch):
     before = {result: _owner_metric(result) for result in ('eligible', 'not_paid')}
     kept = await cap_hold_redrive._paid_choices(2)
     assert kept == [page[1], page[2]]
-    # The cursor moves past every row the probe examined, never back to the last kept one.
-    assert written == [page[-1].reference.path]
+    # Paid owners remain past the kept prefix, so the next probe starts right after the last kept one.
+    assert written == [page[2].reference.path]
     assert _owner_metric('eligible') - before['eligible'] == 4
     assert _owner_metric('not_paid') - before['not_paid'] == cap_hold_redrive.CHOICES_EXAMINE_CEILING - 4
+
+
+async def test_paid_first_probe_advances_past_the_page_when_every_paid_owner_fit(monkeypatch):
+    page = [_choice(f'u{index}') for index in range(cap_hold_redrive.CHOICES_EXAMINE_CEILING)]
+    written = []
+    monkeypatch.setattr(cap_hold_redrive.store, 'choices_cursor', lambda firestore_client=None: None)
+    monkeypatch.setattr(
+        cap_hold_redrive.store, 'page', lambda kind, after=None, limit=None, firestore_client=None: page
+    )
+    monkeypatch.setattr(
+        cap_hold_redrive.store, 'set_choices_cursor', lambda after, firestore_client=None: written.append(after)
+    )
+
+    async def classify(snap):
+        return 'eligible' if snap.reference.path.split('/')[1] in {'u3', 'u9'} else 'not_paid'
+
+    monkeypatch.setattr(cap_hold_redrive, '_classify', classify)
+    assert await cap_hold_redrive._paid_choices(8) == [page[3], page[9]]
+    assert written == [page[-1].reference.path]
+
+
+async def test_every_paid_owner_on_a_crowded_page_gets_a_turn(monkeypatch):
+    """A stable, path-ordered population with more paid owners than slots: no owner waits a full rotation."""
+    rows = [_choice(f'u{index:03d}') for index in range(150)]
+    paid = {snap.reference.path for index, snap in enumerate(rows) if index % 3 != 2}  # 100 paid of 150
+    cursor = {'after': None}
+
+    def read_page(kind, after=None, limit=None, firestore_client=None):
+        paths = [snap.reference.path for snap in rows]
+        start = paths.index(after) + 1 if after else 0
+        return rows[start : start + limit]
+
+    def set_cursor(after, firestore_client=None):
+        cursor['after'] = after
+
+    monkeypatch.setattr(cap_hold_redrive.store, 'choices_cursor', lambda firestore_client=None: cursor['after'])
+    monkeypatch.setattr(cap_hold_redrive.store, 'page', read_page)
+    monkeypatch.setattr(cap_hold_redrive.store, 'set_choices_cursor', set_cursor)
+
+    async def classify(snap):
+        return 'eligible' if snap.reference.path in paid else 'not_paid'
+
+    monkeypatch.setattr(cap_hold_redrive, '_classify', classify)
+    visited = []
+    for _ in range(len(paid) // 8 + 1):
+        visited.extend(snap.reference.path for snap in await cap_hold_redrive._paid_choices(8))
+    assert visited == sorted(paid)  # in order, nobody twice before everyone once
+    assert cursor['after'] is None  # the rotation wrapped
 
 
 async def test_paid_first_probe_wraps_around_a_short_or_all_ineligible_page(monkeypatch):

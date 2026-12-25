@@ -1,0 +1,28 @@
+{
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {
+      "daily-summary:recap": "uid-test-users"
+    },
+    "redis_observe": [
+      "daily-summary:recap"
+    ]
+  },
+  "id": "user-content-b-recap-shared-after-delete",
+  "normalize": [],
+  "rules": [
+    "user-content.recap-delete"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "user-content",
+  "when": {
+    "headers": [],
+    "method": "GET",
+    "path": "/v1/daily-summaries/recap/shared",
+    "query": []
+  }
+}

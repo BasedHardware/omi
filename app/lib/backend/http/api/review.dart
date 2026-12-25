@@ -92,7 +92,8 @@ Future<ApiResult<List<EntityRef>>> getConversationEntities(String conversationId
       ),
     );
 
-Future<ApiResult<List<EntityRef>>> getProjectEntities() => executeApi(
+Future<ApiResult<List<EntityRef>>> getProjectEntities({ApiSend? send}) => executeApi(
+      send: send,
       request: ApiRequest(url: '${Env.apiBaseUrl}v1/entities?type=project', method: 'GET'),
       decode: (body) => EntityRef.listFrom(
         entity_wire.GeneratedEntitiesResponse.fromJson(

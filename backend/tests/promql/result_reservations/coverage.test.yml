@@ -1,0 +1,274 @@
+rule_files: [coverage.yml]
+evaluation_interval: 30s
+tests:
+  - interval: 30s
+    input_series:
+      - series: 'reservation_inventory_complete_targets'
+        values: '1+0x2892'
+      - series: 'reservation_writer_expected{writer="backend",instance="a"}'
+        values: '1+0x2892'
+      - series: 'omi_batch_pipeline_result_reservation_candidates_total{writer="backend",instance="a",stage="upload"}'
+        values: '0+0x2892'
+      - series: 'omi_batch_pipeline_result_reservation_candidates_total{writer="backend",instance="a",stage="recover"}'
+        values: '0+0x2892'
+      - series: 'omi_batch_pipeline_result_reservation_candidates_total{writer="backend",instance="a",stage="attach"}'
+        values: '0+0x2892'
+      - series: 'omi_batch_pipeline_result_reservation_reads_total{writer="backend",instance="a",stage="attach"}'
+        values: '0+0x2892'
+      - series: 'omi_batch_pipeline_result_reservation_reads_total{writer="backend",instance="a",stage="bind"}'
+        values: '0+0x2880 stale 0 _x10'
+    promql_expr_test:
+      - expr: &gross sum by (writer) (increase(omi_batch_pipeline_result_reservation_candidates_total[24h])) and on () reservation:day_complete
+        eval_time: 24h
+        exp_samples:
+          - labels: '{writer="backend"}'
+            value: 0
+      - expr: *gross
+        eval_time: 24h30s
+        exp_samples: []
+      - expr: *gross
+        eval_time: 24h1m
+        exp_samples: []
+      - expr: reservation:covered
+        eval_time: 24h5m
+        exp_samples: []
+  - interval: 30s
+    input_series:
+      - series: 'reservation_inventory_complete_targets'
+        values: '1+0x10'
+      - series: 'reservation_writer_expected{writer="worker",instance="missing"}'
+        values: '1+0x10'
+    promql_expr_test:
+      - expr: reservation:covered
+        eval_time: 5m
+        exp_samples: []
+  # Both children share the pod instance. Child 1 loses bind, then reports it twice.
+  - interval: 30s
+    input_series:
+      - series: 'reservation_inventory_complete_targets'
+        values: '2+0x6'
+      - series: 'reservation_writer_expected{writer="batch-pipeline-worker",instance="pod",worker_process="0"}'
+        values: '1+0x4'
+      - series: 'omi_batch_pipeline_result_reservation_candidates_total{writer="batch-pipeline-worker",instance="pod",worker_process="0",stage="upload"}'
+        values: '0+0x4'
+      - series: 'omi_batch_pipeline_result_reservation_candidates_total{writer="batch-pipeline-worker",instance="pod",worker_process="0",stage="recover"}'
+        values: '0+0x4'
+      - series: 'omi_batch_pipeline_result_reservation_candidates_total{writer="batch-pipeline-worker",instance="pod",worker_process="0",stage="attach"}'
+        values: '0+0x4'
+      - series: 'omi_batch_pipeline_result_reservation_reads_total{writer="batch-pipeline-worker",instance="pod",worker_process="0",stage="attach"}'
+        values: '0+0x4'
+      - series: 'omi_batch_pipeline_result_reservation_reads_total{writer="batch-pipeline-worker",instance="pod",worker_process="0",stage="bind"}'
+        values: '0+0x4'
+      - series: 'reservation_writer_expected{writer="batch-pipeline-worker",instance="pod",worker_process="1"}'
+        values: '1+0x4'
+      - series: 'omi_batch_pipeline_result_reservation_candidates_total{writer="batch-pipeline-worker",instance="pod",worker_process="1",stage="upload"}'
+        values: '0+0x4'
+      - series: 'omi_batch_pipeline_result_reservation_candidates_total{writer="batch-pipeline-worker",instance="pod",worker_process="1",stage="recover"}'
+        values: '0+0x4'
+      - series: 'omi_batch_pipeline_result_reservation_candidates_total{writer="batch-pipeline-worker",instance="pod",worker_process="1",stage="attach"}'
+        values: '0+0x4'
+      - series: 'omi_batch_pipeline_result_reservation_reads_total{writer="batch-pipeline-worker",instance="pod",worker_process="1",stage="attach"}'
+        values: '0+0x4'
+      - series: 'omi_batch_pipeline_result_reservation_reads_total{writer="batch-pipeline-worker",instance="pod",worker_process="1",stage="bind"}'
+        values: '0+0x2 stale 0'
+      - series: 'omi_batch_pipeline_result_reservation_reads_total{writer="batch-pipeline-worker",instance="pod",worker_process="1",stage="bind",job="duplicate"}'
+        values: '_ _ _ _ 0 stale'
+    promql_expr_test:
+      - expr: reservation:covered
+        eval_time: 1m
+        exp_samples:
+          - labels: 'reservation:covered{}'
+            value: 2
+      - expr: reservation:covered
+        eval_time: 1m30s
+        exp_samples: []
+      - expr: reservation:covered
+        eval_time: 2m
+        exp_samples: []
+      # After the duplicate disappears, inventory reaches the 60s cutoff at 3m.
+      - expr: reservation:covered
+        eval_time: 2m30s
+        exp_samples:
+          - labels: 'reservation:covered{}'
+            value: 2
+      - expr: reservation:covered
+        eval_time: 3m
+        exp_samples: []
+  # An operator without counters must still block a healthy backend when inventory ages out.
+  - interval: 30s
+    input_series:
+      - series: 'reservation_inventory_complete_targets'
+        values: '2+0x4'
+      - series: 'reservation_writer_expected{writer="backend",instance="a"}'
+        values: '1+0x4'
+      - series: 'omi_batch_pipeline_result_reservation_candidates_total{writer="backend",instance="a",stage="upload"}'
+        values: '0+0x4'
+      - series: 'omi_batch_pipeline_result_reservation_candidates_total{writer="backend",instance="a",stage="recover"}'
+        values: '0+0x4'
+      - series: 'omi_batch_pipeline_result_reservation_candidates_total{writer="backend",instance="a",stage="attach"}'
+        values: '0+0x4'
+      - series: 'omi_batch_pipeline_result_reservation_reads_total{writer="backend",instance="a",stage="attach"}'
+        values: '0+0x4'
+      - series: 'omi_batch_pipeline_result_reservation_reads_total{writer="backend",instance="a",stage="bind"}'
+        values: '0+0x4'
+      - series: 'reservation_writer_expected{writer="operator",instance="script"}'
+        values: '1 _ _ _ _'
+    promql_expr_test:
+      - expr: reservation:covered
+        eval_time: 1m
+        exp_samples: []
+      - expr: reservation:covered
+        eval_time: 2m
+        exp_samples: []
+  # Both feeds for b go stale together. Only confirmed retirement reduces the independent total.
+  - interval: 30s
+    input_series:
+      - series: 'reservation_inventory_complete_targets'
+        values: '2+0x2881 1'
+      - series: 'reservation_writer_expected{writer="backend",instance="a"}'
+        values: '1+0x2900'
+      - series: 'omi_batch_pipeline_result_reservation_candidates_total{writer="backend",instance="a",stage="upload"}'
+        values: '1+0x2900'
+      - series: 'omi_batch_pipeline_result_reservation_candidates_total{writer="backend",instance="a",stage="recover"}'
+        values: '1+0x2900'
+      - series: 'omi_batch_pipeline_result_reservation_candidates_total{writer="backend",instance="a",stage="attach"}'
+        values: '1+0x2900'
+      - series: 'omi_batch_pipeline_result_reservation_reads_total{writer="backend",instance="a",stage="attach"}'
+        values: '1+0x2900'
+      - series: 'omi_batch_pipeline_result_reservation_reads_total{writer="backend",instance="a",stage="bind"}'
+        values: '1+0x2900'
+      - series: 'reservation_writer_expected{writer="backend-sync",instance="b"}'
+        values: '1+0x2880 stale'
+      - series: 'omi_batch_pipeline_result_reservation_candidates_total{writer="backend-sync",instance="b",stage="upload"}'
+        values: '1+0x2880 stale'
+      - series: 'omi_batch_pipeline_result_reservation_candidates_total{writer="backend-sync",instance="b",stage="recover"}'
+        values: '1+0x2880 stale'
+      - series: 'omi_batch_pipeline_result_reservation_candidates_total{writer="backend-sync",instance="b",stage="attach"}'
+        values: '1+0x2880 stale'
+      - series: 'omi_batch_pipeline_result_reservation_reads_total{writer="backend-sync",instance="b",stage="attach"}'
+        values: '1+0x2880 stale'
+      - series: 'omi_batch_pipeline_result_reservation_reads_total{writer="backend-sync",instance="b",stage="bind"}'
+        values: '1+0x2880 stale'
+    promql_expr_test:
+      - expr: reservation:covered
+        eval_time: 24h
+        exp_samples:
+          - labels: 'reservation:covered{}'
+            value: 2
+      - expr: count(reservation:day_complete)
+        eval_time: 24h
+        exp_samples:
+          - labels: '{}'
+            value: 1
+      - expr: reservation:covered
+        eval_time: 24h30s
+        exp_samples: []
+      - expr: reservation:healthy
+        eval_time: 24h30s
+        exp_samples:
+          - labels: 'reservation:healthy{}'
+            value: 0
+      - expr: reservation:day_complete
+        eval_time: 24h30s
+        exp_samples: []
+      - expr: reservation:covered
+        eval_time: 24h1m
+        exp_samples:
+          - labels: 'reservation:covered{}'
+            value: 1
+      - expr: reservation:day_complete
+        eval_time: 24h1m
+        exp_samples: []
+  # No stale markers. The survivor and authority keep reporting beyond the five-minute lookback.
+  - interval: 30s
+    input_series:
+      - series: 'reservation_inventory_complete_targets'
+        values: '2+0x2892'
+      - series: 'reservation_writer_expected{writer="backend",instance="a"}'
+        values: '1+0x2900'
+      - series: 'omi_batch_pipeline_result_reservation_candidates_total{writer="backend",instance="a",stage="upload"}'
+        values: '1+0x2900'
+      - series: 'omi_batch_pipeline_result_reservation_candidates_total{writer="backend",instance="a",stage="recover"}'
+        values: '1+0x2900'
+      - series: 'omi_batch_pipeline_result_reservation_candidates_total{writer="backend",instance="a",stage="attach"}'
+        values: '1+0x2900'
+      - series: 'omi_batch_pipeline_result_reservation_reads_total{writer="backend",instance="a",stage="attach"}'
+        values: '1+0x2900'
+      - series: 'omi_batch_pipeline_result_reservation_reads_total{writer="backend",instance="a",stage="bind"}'
+        values: '1+0x2900'
+      - series: 'reservation_writer_expected{writer="backend-sync",instance="b"}'
+        values: '1+0x2'
+      - series: 'omi_batch_pipeline_result_reservation_candidates_total{writer="backend-sync",instance="b",stage="upload"}'
+        values: '1+0x2'
+      - series: 'omi_batch_pipeline_result_reservation_candidates_total{writer="backend-sync",instance="b",stage="recover"}'
+        values: '1+0x2'
+      - series: 'omi_batch_pipeline_result_reservation_candidates_total{writer="backend-sync",instance="b",stage="attach"}'
+        values: '1+0x2'
+      - series: 'omi_batch_pipeline_result_reservation_reads_total{writer="backend-sync",instance="b",stage="attach"}'
+        values: '1+0x2'
+      - series: 'omi_batch_pipeline_result_reservation_reads_total{writer="backend-sync",instance="b",stage="bind"}'
+        values: '1+0x2'
+    promql_expr_test:
+      - expr: reservation:covered
+        eval_time: 1m
+        exp_samples:
+          - labels: 'reservation:covered{}'
+            value: 2
+      - expr: reservation:covered
+        eval_time: 6m30s
+        exp_samples: []
+      # Even after the initial freshness failures leave the rolling window.
+      - expr: reservation:covered
+        eval_time: 24h6m
+        exp_samples: []
+      - expr: reservation:healthy
+        eval_time: 24h6m
+        exp_samples:
+          - labels: 'reservation:healthy{}'
+            value: 0
+      - expr: reservation:day_complete
+        eval_time: 24h6m
+        exp_samples: []
+  # Missing, incomplete (zero), complete, expired and explicitly stale fleet evidence.
+  - interval: 30s
+    input_series:
+      - series: 'reservation_inventory_complete_targets'
+        values: '_ 0 1 _ _ stale'
+      - series: 'reservation_writer_expected{writer="backend",instance="a"}'
+        values: '1+0x2900'
+      - series: 'omi_batch_pipeline_result_reservation_candidates_total{writer="backend",instance="a",stage="upload"}'
+        values: '1+0x2900'
+      - series: 'omi_batch_pipeline_result_reservation_candidates_total{writer="backend",instance="a",stage="recover"}'
+        values: '1+0x2900'
+      - series: 'omi_batch_pipeline_result_reservation_candidates_total{writer="backend",instance="a",stage="attach"}'
+        values: '1+0x2900'
+      - series: 'omi_batch_pipeline_result_reservation_reads_total{writer="backend",instance="a",stage="attach"}'
+        values: '1+0x2900'
+      - series: 'omi_batch_pipeline_result_reservation_reads_total{writer="backend",instance="a",stage="bind"}'
+        values: '1+0x2900'
+    promql_expr_test:
+      - expr: reservation:healthy
+        eval_time: 0s
+        exp_samples:
+          - labels: 'reservation:healthy{}'
+            value: 0
+      - expr: reservation:healthy
+        eval_time: 30s
+        exp_samples:
+          - labels: 'reservation:healthy{}'
+            value: 0
+      - expr: reservation:healthy
+        eval_time: 1m
+        exp_samples:
+          - labels: 'reservation:healthy{}'
+            value: 1
+      - expr: reservation:healthy
+        eval_time: 2m
+        exp_samples:
+          - labels: 'reservation:healthy{}'
+            value: 0
+      - expr: reservation:healthy
+        eval_time: 2m30s
+        exp_samples:
+          - labels: 'reservation:healthy{}'
+            value: 0

@@ -8,7 +8,6 @@ module owns allowance reads/caching and deliberately ignores request BYOK.
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from functools import wraps
 from typing import Any, Callable, Concatenate, Iterator, ParamSpec, TypeVar
 
@@ -122,16 +121,12 @@ def require_generated_compute(
     kwargs = {'firestore_client': firestore_client} if firestore_client is not None else {}
     if generated_compute_allowed(uid, feature, allow_byok=allow_byok, provider=provider, **kwargs):
         return
-    now = datetime.now(timezone.utc)
-    reset = datetime(now.year + (now.month == 12), now.month % 12 + 1, 1, tzinfo=timezone.utc)
     raise HTTPException(
         status_code=402,
         detail={
-            'error': 'usage_budget_exhausted',
+            'error': 'cloud_admission_refused',
             'trigger': 'usage_budget',
             'feature': feature,
-            'reset_at': int(reset.timestamp()),
-            'period_id': now.strftime('%Y-%m'),
             'choices': ['on_device', 'upgrade'],
         },
     )

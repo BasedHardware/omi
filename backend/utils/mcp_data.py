@@ -62,6 +62,7 @@ def clean_action_item(item: Dict[str, Any]) -> Dict[str, Any]:
         "completed_at": item.get("completed_at"),
         "conversation_id": item.get("conversation_id"),
         "source": action_item_source(item),
+        "owner": item.get("owner") if isinstance(item.get("owner"), str) else None,
     }
     for field in ("due", "reminder_origin", "creation_receipt"):
         if item.get(field) is not None:
@@ -71,13 +72,20 @@ def clean_action_item(item: Dict[str, Any]) -> Dict[str, Any]:
 
 def clean_chat_message(message: Dict[str, Any]) -> Dict[str, Any]:
     """Shape a chat message doc (drops file/conversation join noise)."""
-    return {
+    result = {
         "id": message.get("id", ""),
         "text": message.get("text", "") or "",
         "sender": message.get("sender", ""),
         "type": message.get("type"),
         "created_at": message.get("created_at"),
     }
+    if (
+        message.get("server_input_source") == "voice_upload"
+        and message.get("sender") == "human"
+        and not message.get("from_external_integration")
+    ):
+        result["input_source"] = "voice_upload"
+    return result
 
 
 def clean_person(person: Dict[str, Any]) -> Dict[str, Any]:

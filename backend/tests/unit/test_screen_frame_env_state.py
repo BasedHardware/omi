@@ -18,18 +18,48 @@ PROD = 'based-hardware-prod-screen-frames'
 
 
 class _Snapshot:
-    def __init__(self, data):
+    def __init__(self, data, exists=True):
         self._data = data
+        self.exists = exists
 
     def to_dict(self):
         return self._data
 
 
+class _Transaction:
+    """Just enough for @firestore.transactional: one attempt, merge-set straight onto the ref."""
+
+    _max_attempts = 1
+    _read_only = False
+
+    def __init__(self):
+        self._id = None
+
+    def _begin(self, retry_id=None):
+        self._id = retry_id or b'txn'
+
+    def _clean_up(self):
+        self._id = None
+
+    def _commit(self):
+        return None
+
+    def _rollback(self):
+        return None
+
+    def set(self, ref, payload, merge=False):
+        ref.set(payload, merge=merge)
+
+
 class _Ref:
-    """Just enough of a Firestore document ref: merge-set, Increment, field_paths get."""
+    """Just enough of a Firestore document ref: merge-set, Increment, field_paths get, transactions."""
 
     def __init__(self):
         self.data: dict = {}
+        self.exists = True
+
+    def transaction(self):
+        return _Transaction()
 
     def collection(self, _name):
         return self
@@ -51,8 +81,11 @@ class _Ref:
 
         apply(self.data, payload)
 
-    def get(self, field_paths=None, **rpc_bounds):
+    def get(self, field_paths=None, transaction=None, **rpc_bounds):
         self.rpc_bounds = rpc_bounds
+        if transaction is not None:
+            # The parent read: a live conversation has at least its id.
+            return _Snapshot({'id': 'c', **self.data} if self.exists else None, exists=self.exists)
         return _Snapshot({key: self.data[key] for key in (field_paths or self.data) if key in self.data})
 
 
@@ -181,3 +214,26 @@ def test_own_frames_is_silent_when_nothing_is_dropped(caplog):
         assert screen_frames_db.own_frames([{'id': 'a'}], None) == []
     assert _dropped('foreign_bucket') == foreign
     assert not [r for r in caplog.records if 'foreign-bucket' in r.getMessage()]
+
+
+def test_markers_never_recreate_a_deleted_conversation(monkeypatch):
+    ref = _ref(monkeypatch)
+    ref.exists = False
+
+    assert (
+        screen_frames_db.mark_conversation_screen_frames_adjudicated('u', 'c', selection_fingerprint='fp', bucket=PROD)
+        is None
+    )
+    assert screen_frames_db.bump_conversation_screen_frames_revision('u', 'c', bucket=PROD) == 0
+    assert ref.data == {}
+
+
+def test_markers_skip_a_soft_deleted_conversation(monkeypatch):
+    ref = _ref(monkeypatch, {'deleted': True})
+
+    assert (
+        screen_frames_db.mark_conversation_screen_frames_adjudicated('u', 'c', selection_fingerprint='fp', bucket=PROD)
+        is None
+    )
+    assert screen_frames_db.bump_conversation_screen_frames_revision('u', 'c', bucket=PROD) == 0
+    assert ref.data == {'deleted': True}

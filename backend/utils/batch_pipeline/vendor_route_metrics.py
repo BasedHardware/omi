@@ -22,6 +22,7 @@ from config.stt_provider_policy import (
 
 from utils.batch_pipeline import vendor_route_contracts as contracts
 from utils.observability.reasons import (
+    DispatchRefusalReason,
     ReasonFamily,
     VendorAttemptOutcome,
     VendorHealthReason,
@@ -55,6 +56,17 @@ ATTEMPT_AUDIO_BY_BUCKET = Counter(
     contracts.METRIC_ATTEMPT_AUDIO_BY_BUCKET,
     'Audio seconds sent to a vendor, by language bucket and admission provider reason',
     ['provider', 'language_bucket', 'provider_reason'],
+)
+VAD_AUDIO = Counter(
+    contracts.METRIC_VAD_AUDIO, 'Paid attempt audio with paired VAD measurements', ['provider', 'language_bucket']
+)
+VAD_SPEECH = Counter(
+    contracts.METRIC_VAD_SPEECH, 'Unpadded strict VAD speech in measured paid attempts', ['provider', 'language_bucket']
+)
+VAD_RETAINED = Counter(
+    contracts.METRIC_VAD_RETAINED,
+    'Candidate audio after union of speech spans padded by 250 ms on each side, without changing dispatch',
+    ['provider', 'language_bucket'],
 )
 FAILOVERS = Counter(contracts.METRIC_FAILOVERS, 'Batch units moved to another route', ['from_route', 'to_route'])
 LATE_RESULTS = Counter(
@@ -95,6 +107,9 @@ OVERFLOW_DIVERTED = Counter(
 SLOT_WAITS = Counter(
     contracts.METRIC_SLOT_WAITS, 'Provider-stage deliveries that waited for a vendor in-flight slot', ['provider']
 )
+DISPATCH_BLOCKED = Counter(
+    contracts.METRIC_DISPATCH_BLOCKED, 'Units refused before a vendor request because of deleted audio', ['outcome']
+)
 COLLECTORS = (
     ROUTE_DECISIONS,
     TABLE_LOADS,
@@ -103,6 +118,9 @@ COLLECTORS = (
     ATTEMPTS,
     ATTEMPT_AUDIO,
     ATTEMPT_AUDIO_BY_BUCKET,
+    VAD_AUDIO,
+    VAD_SPEECH,
+    VAD_RETAINED,
     FAILOVERS,
     LATE_RESULTS,
     PAID_INTENT_VIOLATIONS,
@@ -118,6 +136,7 @@ COLLECTORS = (
     SHORT_SPEECH_SKIPPED_AUDIO,
     OVERFLOW_DIVERTED,
     SLOT_WAITS,
+    DISPATCH_BLOCKED,
 )
 
 _EVAL_LANGUAGES = frozenset({'zh', 'ja', 'ko', 'hi', 'ar', 'he'})
@@ -131,7 +150,7 @@ def _language_bucket(language: object) -> str:
     if code == 'en':
         return 'en'
     if code in _EVAL_LANGUAGES:
-        return 'eval_unsupported'
+        return code
     if parakeet_supports_language(STTServingSurface.PRERECORDED, code):
         return 'gpu_supported'
     if code in MODULATE_SUPPORTED_LANGUAGES:
@@ -212,6 +231,36 @@ def overflow_diverted(provider: str, priority: int) -> None:
 def slot_wait(provider: str) -> None:
     try:
         SLOT_WAITS.labels(provider=_vendor(provider)).inc()
+    except Exception:
+        pass
+
+
+def dispatch_blocked(outcome: DispatchRefusalReason) -> None:
+    try:
+        DISPATCH_BLOCKED.labels(outcome=reason_label(ReasonFamily.VENDOR_ROUTE, outcome, DispatchRefusalReason)).inc()
+    except Exception:
+        pass
+
+
+def paid_vad(provider: str, intent: dict, language: object) -> None:
+    """Count the same measured population in all three series, including after a restart.
+
+    A legacy or malformed intent contributes to none of them. The caller owns the
+    winning settlement and excludes local silence and unbilled refusals.
+    """
+    try:
+        measurement = intent.get('attempt_vad')
+        if not measurement or intent.get('vendor_skipped'):
+            return
+        audio, speech, retained = (measurement[k] for k in ('audio', 'speech', 'retained'))
+        if any(type(value) not in (int, float) for value in (audio, speech, retained)):
+            return
+        if not 0 < speech <= retained <= audio <= 7200:
+            return
+        labels = (_vendor(provider), _language_bucket(language))
+        VAD_AUDIO.labels(*labels).inc(audio)
+        VAD_SPEECH.labels(*labels).inc(speech)
+        VAD_RETAINED.labels(*labels).inc(retained)
     except Exception:
         pass
 

@@ -1,0 +1,90 @@
+{
+  "note": "Trimmed on lane/apid-conv-read (SCA-9191) to the one unit recorded here, conversations-read, whose DESIGN note is docs/ports/conversations-read/DESIGN.md. The W1-corpus entries return with W1's own PR and their notes. The port_goldens recorder reads python_sources and routes from this file. conversations-count (SCA-9191) is the count and hidden-noise-counts routes of the same port, recorded apart so their cases carry no component taps.",
+  "units": {
+    "conversations-read": {
+      "case_floor": 50,
+      "go_paths": [
+        "internal/api/conversations/**",
+        "internal/adapters/conversationviews/**",
+        "cmd/apid/mount_conversations.go",
+        "docs/ports/conversations-read/**",
+        "parity/corpus/conversations-read/**",
+        "cmd/parityd/unit_conversations-read.go"
+      ],
+      "kind": "http",
+      "lane": "gp-21-conversations-read",
+      "python_sources": [
+        "backend/routers/conversations.py",
+        "backend/routers/recording_speakers.py",
+        "backend/database/conversations.py",
+        "backend/models/conversation.py",
+        "backend/utils/conversations/render.py",
+        "backend/utils/conversations/transcribing_hold.py",
+        "backend/utils/conversations/list_filters.py",
+        "backend/utils/conversations/projection_payload.py",
+        "backend/database/conversation_scan.py",
+        "backend/database/transcript_pointer.py",
+        "backend/database/transcript_multipart.py"
+      ],
+      "recoverable": false,
+      "routes": [],
+      "rules": []
+    },
+    "conversations-count": {
+      "case_floor": 14,
+      "go_paths": [
+        "internal/adapters/conversationviews/count.go",
+        "parity/corpus/conversations-count/**"
+      ],
+      "kind": "http",
+      "lane": "gp-21-conversations-read",
+      "python_sources": [
+        "backend/routers/conversations.py",
+        "backend/database/conversations.py",
+        "backend/database/conversation_visibility_counts.py",
+        "backend/database/hidden_noise_counts.py",
+        "backend/utils/sync/bridge_pending.py",
+        "backend/utils/conversations/fragment_visibility.py"
+      ],
+      "recoverable": false,
+      "routes": [],
+      "rules": []
+    },
+    "activity": {
+      "case_floor": 12,
+      "go_paths": [
+        "cmd/apid/activity.go",
+        "cmd/apidreplay/**",
+        "internal/adapters/usernotificationstore/activity.go",
+        "internal/platform/apix/admit.go"
+      ],
+      "kind": "http",
+      "lane": "apid-activity-hook",
+      "python_sources": [
+        "backend/utils/other/endpoints.py",
+        "backend/database/users.py",
+        "backend/database/redis_db.py",
+        "backend/utils/client_device.py"
+      ],
+      "routes": []
+    },
+    "updates-releases": {
+      "case_floor": 1,
+      "go_paths": [
+        "internal/api/updates/**",
+        "internal/adapters/updatesstore/**",
+        "internal/adapters/githubreleases/**"
+      ],
+      "kind": "http",
+      "lane": "apid-2a",
+      "python_sources": [
+        "backend/routers/firmware.py",
+        "backend/utils/github_releases.py"
+      ],
+      "recoverable": false,
+      "routes": [],
+      "rules": []
+    }
+  },
+  "version": 1
+}

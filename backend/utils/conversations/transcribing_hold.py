@@ -323,6 +323,10 @@ def project(
     empty = empty_capture.project(row, now=now)
     if empty is not row:
         return empty
+    receipt_failed = failed(row)
+    if receipt_failed and retry_pending(row):
+        # The retry guard also covers captures with owner-written titles.
+        row = {**row, 'transcription_wait': 'failed'}
     admission = admission if admission is not None and _pending_admission(row) else None
     if admission == 'processing':
         return {
@@ -342,7 +346,6 @@ def project(
             return {**wire, 'summary_retryable': False, 'transcription_admission': admission}
         return wire
     deadline_at = deadline(row)
-    receipt_failed = failed(row)
     title, status = transcription_presentation(
         deadline_at,
         failed=receipt_failed,
@@ -353,9 +356,6 @@ def project(
         'status': 'completed' if status == 'failed' else status,
         'structured': {**(row.get('structured') or {}), 'title': title},
         **({'summary_retryable': False} if home_transcription_queue_hold_enabled() and not receipt_failed else {}),
-        # The wait ran out with no failure receipt: the audio is kept and still waiting for
-        # transcription (for example held by the free allowance). Clients that know the owner's
-        # allowance is spent say so instead of offering a retry; older clients ignore the field.
         **({'transcription_wait': 'overdue'} if status == 'failed' and not receipt_failed else {}),
         **({'transcription_admission': admission} if admission is not None else {}),
     }

@@ -261,10 +261,18 @@ def test_mark_completed_refuses_outstanding_late_vm_cleanup():
 
 
 def test_mark_completed_commits_without_late_vm_cleanup():
+    from google.cloud.firestore_v1 import DELETE_FIELD
+
     result, sets = _run_mark_completed({'wipe_status': 'running'})
 
     assert result is True
-    assert sets[0][1]['wipe_status'] == 'completed'
+    payload = sets[0][1]
+    assert payload['wipe_status'] == 'completed'
+    assert payload['post_delete_t7_status'] == 'pending'
+    assert payload['post_delete_t7_attempts'] == 0
+    assert payload['post_delete_t7_due_at'] > payload['wipe_completed_at']
+    assert payload['post_delete_t0_check'] is DELETE_FIELD
+    assert payload['post_delete_t7_check'] is DELETE_FIELD
 
 
 def test_record_late_cleanup_persists_numeric_instance_fence():

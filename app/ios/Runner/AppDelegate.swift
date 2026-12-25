@@ -4,6 +4,8 @@ import UserNotifications
 import app_links
 import WatchConnectivity
 import AVFoundation
+import FirebaseAuth
+import FirebaseCore
 import Speech
 import WidgetKit
 import BackgroundTasks
@@ -12,6 +14,7 @@ import flutter_background_service_ios
 import klaviyo_flutter_sdk
 #endif
 import Darwin
+import os
 
 extension FlutterError: Error {}
 // MARK: - Quick Actions Icon Patcher
@@ -90,6 +93,8 @@ final class QuickActionsIconPatcher: NSObject {
   private static let unusedForegroundTaskRefreshIdentifier = "com.pravera.flutter_foreground_task.refresh"
   private var methodChannel: FlutterMethodChannel?
   private var capturePolicyChannel: FlutterMethodChannel?
+  private var phoneBatteryChannel: FlutterMethodChannel?
+  private var phoneBatteryState: UIDevice.BatteryState = .unknown
   private var syncTransferChannel: FlutterMethodChannel?
   private var ttsMp3DecoderChannel: FlutterMethodChannel?
   private var ttsPcmPlayerChannel: FlutterMethodChannel?
@@ -185,6 +190,19 @@ final class QuickActionsIconPatcher: NSObject {
     // creates its central through this session's gate). A no-op on iOS 17 and older.
     OmiAccessorySession.shared.activate()
     OmiBluetoothLaunchDiagnostics.start()
+    OmiLockedParkUploader.shared.tokenProvider = AppDelegate.lockedParkToken
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(phoneBatteryStateChanged),
+      name: UIDevice.batteryStateDidChangeNotification, object: nil
+    )
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(enableBackgroundBatteryMonitoring),
+      name: UIApplication.didEnterBackgroundNotification, object: nil
+    )
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(disableBackgroundBatteryMonitoring),
+      name: UIApplication.willEnterForegroundNotification, object: nil
+    )
     NotificationCenter.default.addObserver(
       self, selector: #selector(recordMemoryWarning),
       name: UIApplication.didReceiveMemoryWarningNotification, object: nil
@@ -233,9 +251,71 @@ final class QuickActionsIconPatcher: NSObject {
     return launched
   }
 
+  private static func processStartMicros() -> Int64? {
+    var mib = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+    var info = kinfo_proc()
+    var size = MemoryLayout<kinfo_proc>.size
+    guard sysctl(&mib, 4, &info, &size, nil, 0) == 0, size == MemoryLayout<kinfo_proc>.size else { return nil }
+    let start = info.kp_proc.p_un.__p_starttime
+    guard start.tv_sec > 0 else { return nil }
+    return Int64(start.tv_sec) * 1_000_000 + Int64(start.tv_usec)
+  }
+
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     let messenger = engineBridge.applicationRegistrar.messenger()
+    FlutterMethodChannel(name: "com.omi/launch", binaryMessenger: messenger).setMethodCallHandler { call, result in
+      switch call.method {
+      case "processStartMicros":
+        result(AppDelegate.processStartMicros())
+      case "clearLaunchBadge":
+        // iOS 15 only has a synchronous setter. Leave the existing badge alone there.
+        guard #available(iOS 16.0, *) else { return result(nil) }
+        DispatchQueue.global(qos: .utility).async {
+          UNUserNotificationCenter.current().setBadgeCount(0) { error in
+            DispatchQueue.main.async {
+              if error != nil {
+                result(FlutterError(code: "badge_clear_failed", message: nil, details: nil))
+              } else {
+                result(nil)
+              }
+            }
+          }
+        }
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    FlutterMethodChannel(name: "com.omi/bee_clipboard", binaryMessenger: messenger).setMethodCallHandler { call, result in
+      guard call.method == "copy", let key = call.arguments as? String else { return result(FlutterMethodNotImplemented) }
+      UIPasteboard.general.setItems([["public.utf8-plain-text": key]],
+                                    options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(60)])
+      result(nil)
+    }
+    FlutterMethodChannel(name: "com.omi/disk_space", binaryMessenger: messenger).setMethodCallHandler { call, result in
+      guard call.method == "getFreeDiskSpaceForPath" else { return result(FlutterMethodNotImplemented) }
+      guard let args = call.arguments as? [String: Any], let path = args["path"] as? String else { return result(nil) }
+      DispatchQueue.global(qos: .utility).async {
+        let bytes = OmiFreeDiskSpace.bytes(at: URL(fileURLWithPath: path))
+        DispatchQueue.main.async { result(bytes) }
+      }
+    }
+    FlutterMethodChannel(name: "com.omi/pendant_journal", binaryMessenger: messenger).setMethodCallHandler { call, result in
+      guard call.method == "directory" else { result(FlutterMethodNotImplemented); return }
+      do {
+        let files = FileManager.default
+        var dir = try files.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                appropriateFor: nil, create: true).appendingPathComponent("pendant-journal", isDirectory: true)
+        try files.createDirectory(at: dir, withIntermediateDirectories: true,
+                                  attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try dir.setResourceValues(values)
+        result(dir.path)
+      } catch {
+        result(FlutterError(code: "journal_directory", message: nil, details: nil))
+      }
+    }
     OmiPostHogSetup.register(messenger: messenger)
     FlutterMethodChannel(name: "com.omi/live_wal_receipt_durability", binaryMessenger: messenger)
       .setMethodCallHandler { call, result in
@@ -267,6 +347,17 @@ final class QuickActionsIconPatcher: NSObject {
           }
         }
       }
+    // Points of Interest in Power Profiler traces (SCA-9445): locked uplink park transitions and blocker
+    // changes, which a Dart Timeline event never reaches. Rare events only; nothing per packet.
+    let powerLog = OSLog(subsystem: "com.omi.power", category: .pointsOfInterest)
+    FlutterMethodChannel(name: "com.omi/power_signpost", binaryMessenger: messenger).setMethodCallHandler { call, result in
+      guard call.method == "event", let args = call.arguments as? [String: Any], let name = args["name"] as? String else {
+        result(FlutterMethodNotImplemented); return
+      }
+      let detail = args["detail"] as? String ?? ""
+      os_signpost(.event, log: powerLog, name: "omi", "%{public}@ %{public}@", name as NSString, detail as NSString)
+      result(nil)
+    }
     FlutterMethodChannel(name: "com.omi/device_health_policy", binaryMessenger: messenger).setMethodCallHandler { call, result in
       guard call.method == "setPolicy", let args = call.arguments as? [String: Any], let epoch = args["epoch"] as? NSNumber else {
         result(FlutterMethodNotImplemented); return
@@ -418,7 +509,34 @@ final class QuickActionsIconPatcher: NSObject {
           name: "com.omi/capture_policy",
           binaryMessenger: messenger
       )
-      capturePolicyChannel?.setMethodCallHandler { call, result in
+      capturePolicyChannel?.setMethodCallHandler { [weak self] call, result in
+          if call.method == "enterLockedPark" {
+              let parked = OmiBleManager.shared.enterLockedPark(call.arguments as? [String: Any] ?? [:])
+              // Hear the charger while Dart sleeps: a charging phone may drain its backlog.
+              if parked {
+                  UIDevice.current.isBatteryMonitoringEnabled = true
+                  self?.phoneBatteryState = UIDevice.current.batteryState
+              }
+              result(parked)
+              return
+          }
+          if call.method == "exitLockedPark" {
+              let files = OmiBleManager.shared.exitLockedPark()
+              if UIApplication.shared.applicationState != .background {
+                  UIDevice.current.isBatteryMonitoringEnabled = false
+                  self?.phoneBatteryState = .unknown
+              }
+              result(files.map { file in
+                  let receipt = file.appendingPathExtension("uploaded.json")
+                  return ["path": file.path, "receipt": (try? String(contentsOf: receipt, encoding: .utf8)) ?? ""]
+              })
+              return
+          }
+          if call.method == "claimLockedPark", let names = call.arguments as? [String] {
+              guard !OmiBatchAudioWriter.shared.lockedParkActive else { result(false); return }
+              OmiLockedParkUploader.shared.release(Set(names)) { result(true) }
+              return
+          }
           if call.method == "getRevision" {
               result(CaptureAdmissionPolicy.currentProcessRevision())
               return
@@ -533,10 +651,11 @@ final class QuickActionsIconPatcher: NSObject {
         speechHandler.handle(call, result: result)
     }
 
-    // Snapshot only: no battery observer or background work. Restore monitoring
-    // so this telemetry read cannot leave UIDevice battery monitoring enabled.
-    let phoneBatteryChannel = FlutterMethodChannel(name: "com.omi/phone_battery", binaryMessenger: messenger)
-    phoneBatteryChannel.setMethodCallHandler { call, result in
+    // `read` is a snapshot and restores monitoring, so foreground telemetry cannot leave it enabled.
+    // While backgrounded (or in native park), monitoring stays on so `onBatteryStateChanged` delivers
+    // both plug-in and unplug edges to BacklogPacing even if native park is disabled or refused.
+    phoneBatteryChannel = FlutterMethodChannel(name: "com.omi/phone_battery", binaryMessenger: messenger)
+    phoneBatteryChannel?.setMethodCallHandler { [weak self] call, result in
         if call.method == "cpuMillis" {
             var usage = rusage()
             guard getrusage(RUSAGE_SELF, &usage) == 0 else { result(nil); return }
@@ -575,6 +694,7 @@ final class QuickActionsIconPatcher: NSObject {
         defer { device.isBatteryMonitoringEnabled = wasMonitoring }
         let level = device.batteryLevel
         let state = device.batteryState
+        if !wasMonitoring { self?.phoneBatteryState = state }
         guard level >= 0, level <= 1, state != .unknown else {
             result(FlutterError(code: "battery_unavailable", message: "Phone battery unavailable", details: nil))
             return
@@ -596,6 +716,18 @@ final class QuickActionsIconPatcher: NSObject {
         result(snapshot)
     }
 
+    // Dart asks again when Firebase has no APNs token: under UIScene the launch-time
+    // delivery can precede Firebase setup or this engine's plugin, and is not repeated.
+    FlutterMethodChannel(name: "com.omi/push_registration", binaryMessenger: messenger)
+      .setMethodCallHandler { call, result in
+        guard call.method == "registerForRemoteNotifications" else {
+          result(FlutterMethodNotImplemented)
+          return
+        }
+        DispatchQueue.main.async { UIApplication.shared.registerForRemoteNotifications() }
+        result(nil)
+      }
+
     // TestFlight environment detection
     let envChannel = FlutterMethodChannel(name: "com.omi/environment", binaryMessenger: messenger)
     envChannel.setMethodCallHandler { (call, result) in
@@ -609,22 +741,33 @@ final class QuickActionsIconPatcher: NSObject {
 
     // Audio session configuration for Bluetooth microphone support
     let audioSessionChannel = FlutterMethodChannel(name: "com.omi.ios/audioSession", binaryMessenger: messenger)
+    // Voice notes switch the shared session to .playAndRecord + Bluetooth and put it
+    // back on release (left active, HFP keeps the app unsuspended). Calls and Ray-Ban
+    // capture share the session; OmiVoiceNoteAudioSession keeps a release off theirs.
+    let voiceNoteSession = OmiVoiceNoteAudioSession(
+        backend: OmiSharedAudioSessionBackend(),
+        isCallActive: { OmiCallAudioOwnership.isCallActive },
+        isGlassesCaptureRunning: { [weak self] in self?.rayBanMetaHostApi?.isAudioCaptureRunning == true }
+    )
+    OmiCallAudioOwnership.onCallEnded = {
+        let outcome = voiceNoteSession.callEnded()
+        if outcome == .released { NSLog("[AudioSession] released voice-note session deferred by a call") }
+    }
     audioSessionChannel.setMethodCallHandler { (call, result) in
-        if call.method == "configureForBluetooth" {
-            let audioSession = AVAudioSession.sharedInstance()
-            do {
-                try audioSession.setCategory(
-                    .playAndRecord,
-                    mode: .default,
-                    options: [.allowBluetooth, .allowBluetoothA2DP, .defaultToSpeaker]
-                )
-                try audioSession.setActive(true)
+        do {
+            switch call.method {
+            case "configureForBluetooth":
+                try voiceNoteSession.configure()
                 result(true)
-            } catch {
-                result(FlutterError(code: "AUDIO_SESSION_ERROR", message: error.localizedDescription, details: nil))
+            case "deactivate":
+                // A deferred release is done as far as Dart is concerned: it runs when the call ends.
+                _ = try voiceNoteSession.release()
+                result(true)
+            default:
+                result(FlutterMethodNotImplemented)
             }
-        } else {
-            result(FlutterMethodNotImplemented)
+        } catch {
+            result(FlutterError(code: "AUDIO_SESSION_ERROR", message: error.localizedDescription, details: nil))
         }
     }
 
@@ -768,6 +911,15 @@ final class QuickActionsIconPatcher: NSObject {
     sceneWindow?.makeKeyAndVisible()
   }
 
+  override func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
+                            completionHandler: @escaping () -> Void) {
+    guard identifier == OmiLockedParkUploader.identifier else {
+      super.application(application, handleEventsForBackgroundURLSession: identifier, completionHandler: completionHandler)
+      return
+    }
+    OmiLockedParkUploader.shared.reconnect(completionHandler)
+  }
+
   override func applicationDidEnterBackground(_ application: UIApplication) {
     OmiBluetoothLaunchDiagnostics.record("background")
     super.applicationDidEnterBackground(application)
@@ -899,14 +1051,73 @@ final class QuickActionsIconPatcher: NSObject {
     OmiBleManager.shared.reconnectStalePeripherals()
   }
 
+  @objc private func enableBackgroundBatteryMonitoring() {
+    let device = UIDevice.current
+    if !device.isBatteryMonitoringEnabled {
+      device.isBatteryMonitoringEnabled = true
+      phoneBatteryState = device.batteryState
+    }
+  }
+
+  @objc private func disableBackgroundBatteryMonitoring() {
+    UIDevice.current.isBatteryMonitoringEnabled = false
+    phoneBatteryState = .unknown
+  }
+
+  @objc private func phoneBatteryStateChanged() {
+    let device = UIDevice.current
+    let state = device.batteryState
+    // Turning monitoring on for a `read` also posts this; only a real change is news.
+    guard device.isBatteryMonitoringEnabled, state != .unknown, state != phoneBatteryState,
+          device.batteryLevel >= 0 else { return }
+    phoneBatteryState = state
+    phoneBatteryChannel?.invokeMethod("onBatteryStateChanged", arguments: [
+      "battery_charging": state == .charging || state == .full,
+      "battery_level": Int((device.batteryLevel * 100).rounded()),
+    ])
+  }
+
+  /// A Firebase ID token for a parked upload, refreshed by Firebase when it is about to expire.
+  /// Only reads the signed-in user: unlike `SiriSession.requireFirebaseOwner`, a mismatch signs
+  /// nobody out.
+  private static func lockedParkToken(uid: String, forceRefresh: Bool, completion: @escaping (String?) -> Void) {
+    DispatchQueue.main.async {
+      guard FirebaseApp.app() != nil, let user = Auth.auth().currentUser, user.uid == uid else {
+        completion(nil)
+        return
+      }
+      var task = UIBackgroundTaskIdentifier.invalid
+      var finished = false
+      func finish(_ token: String?) {
+        guard !finished else { return }
+        finished = true
+        completion(token)
+        if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
+      }
+      task = UIApplication.shared.beginBackgroundTask(withName: "omi-locked-park-token") { finish(nil) }
+      user.getIDTokenForcingRefresh(forceRefresh) { token, _ in
+        // The account may have changed while Firebase refreshed.
+        finish(Auth.auth().currentUser?.uid == uid ? token : nil)
+      }
+    }
+  }
+
   @objc private func recordMemoryWarning() {
     OmiBluetoothLaunchDiagnostics.record("memory_warning")
   }
 
+  func detachBleFromFlutter() {
+    guard watchRecoveryFlutterAPI != nil else { return }
+    OmiBleManager.shared.detachFlutterApi()
+    watchRecoveryFlutterAPI = nil
+  }
+
   override func applicationWillTerminate(_ application: UIApplication) {
+    detachBleFromFlutter()
     OmiBluetoothLaunchDiagnostics.record("terminate")
     QuickActionsIconPatcher.shared.stopObserving()
     OmiBleManager.shared.disconnectAllPeripherals()
+    OmiBatchAudioWriter.shared.finishForTermination()
     if #available(iOS 16.1, *) {
       LiveActivityManager.endAllBeforeTermination()
     }
@@ -1630,6 +1841,19 @@ enum OmiBluetoothLaunchDiagnostics {
     log("audio_dropped_before_flutter")
   }
 
+  /// Dart's SharedPreferences key ("flutter." prefix). A background relaunch has no Flutter scene; a
+  /// question native could not keep (no audio, or the file write failed) is counted here and Dart
+  /// reports the count once its engine runs.
+  static let buttonTapsBeforeFlutterKey = "flutter.pendantButtonTapsBeforeFlutter"
+
+  static func recordButtonTapBeforeFlutter() {
+    let defaults = UserDefaults.standard
+    let count = defaults.integer(forKey: buttonTapsBeforeFlutterKey)
+    guard count < 50 else { return }
+    try? SafeDefaults.store(.int(count + 1), forKey: buttonTapsBeforeFlutterKey, in: defaults)
+    if count == 0 { log("button_tap_dropped_before_flutter") }
+  }
+
   static func record(_ event: String) {
     guard enabled else { return }
     if ["launch", "restore_launch", "background", "foreground", "terminate"].contains(event) {
@@ -1665,4 +1889,29 @@ enum OmiBluetoothLaunchDiagnostics {
     let contents = previous.count + line.count <= 64 * 1024 ? previous + line : line
     try? contents.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
   }
+}
+
+/// `AVAudioSession.sharedInstance()` as the voice-note channel's backend.
+final class OmiSharedAudioSessionBackend: OmiVoiceNoteSessionBackend {
+    typealias Snapshot = (AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions)
+
+    private var session: AVAudioSession { AVAudioSession.sharedInstance() }
+
+    func snapshot() -> Snapshot { (session.category, session.mode, session.categoryOptions) }
+
+    var isPlayAndRecord: Bool { session.category == .playAndRecord }
+
+    func configureForBluetooth() throws {
+        try session.setCategory(
+            .playAndRecord,
+            mode: .default,
+            options: [.allowBluetooth, .allowBluetoothA2DP, .defaultToSpeaker]
+        )
+        try session.setActive(true)
+    }
+
+    func deactivate(restoring snapshot: Snapshot) throws {
+        try session.setActive(false, options: .notifyOthersOnDeactivation)
+        try session.setCategory(snapshot.0, mode: snapshot.1, options: snapshot.2)
+    }
 }

@@ -106,6 +106,7 @@ type Admitter interface {
 		"internal/queue/migrations/001_queue.sql": "SELECT 1;\n",
 	}
 	maps.Copy(files, cleanStream())
+	maps.Copy(files, cleanAPI())
 	return files
 }
 

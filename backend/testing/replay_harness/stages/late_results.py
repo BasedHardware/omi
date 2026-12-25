@@ -31,7 +31,8 @@ async def commit_late_result(case, environment):
     payload = json.loads(path.read_text())
     uid, cid = environment.replay_uid, environment.replay_cid
     row = environment.conversation_ref.get().to_dict()
-    now = environment.clock.time()
+    # Replay a fresh native result just after capture, independent of the harness epoch.
+    now = row['finished_at'].timestamp()
     sid = 'synthetic-late-result'
     item = WorkItem(
         sid,

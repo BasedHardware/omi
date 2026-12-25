@@ -66,3 +66,25 @@ func TestASecretShorterThanPythonAcceptsIsRefused(t *testing.T) {
 		t.Fatalf("a 32-byte secret of 16 two-byte characters was refused: %v", err)
 	}
 }
+
+func TestLiveProtectedJSON(t *testing.T) {
+	c := New(strings.Repeat("x", 32))
+	raw := []byte(`{"commits":[["word"]]}`)
+	sealed, err := c.ProtectJSON("owner", raw, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blob, ok := sealed.(string)
+	if !ok {
+		t.Fatal("plaintext receipt")
+	}
+	decoded, err := c.OpenProtectedJSON("owner", blob)
+	if err != nil || !bytes.Equal(decoded, raw) {
+		t.Fatal("receipt round trip")
+	}
+	for _, bad := range []string{string(raw), "", blob} {
+		if _, err = c.OpenProtectedJSON("different-owner", bad); !errors.Is(err, ErrUnreadable) {
+			t.Fatal("accepted unreadable receipt")
+		}
+	}
+}

@@ -1,0 +1,4 @@
+{
+  "change": "Fixed a startup freeze when loading text-to-speech voices",
+  "platforms": ["android"]
+}

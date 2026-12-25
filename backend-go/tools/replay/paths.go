@@ -222,36 +222,6 @@ func validateCorpusPath(backend, corpus, testKey string, includeValues bool, sel
 	return err
 }
 
-func ownerCorpusPath(dir string) (string, error) {
-	if policyErr := ownerCorpusHostAllowed(tailscaleSelfName, isCI()); policyErr != nil {
-		return "", policyErr
-	}
-	dir, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		return "", fmt.Errorf("resolve owner corpus directory: %w", err)
-	}
-	dir, err = filepath.Abs(dir)
-	if err != nil {
-		return "", fmt.Errorf("resolve owner corpus path: %w", err)
-	}
-	inGit, err := inWorktree(dir)
-	if err != nil {
-		return "", err
-	}
-	if inGit {
-		return "", errors.New("owner corpus directory must be outside Git worktrees")
-	}
-	corpus := filepath.Join(dir, "corpus.json")
-	resolved, err := filepath.EvalSymlinks(corpus)
-	if err != nil {
-		return "", fmt.Errorf("resolve owner corpus file: %w", err)
-	}
-	if filepath.Dir(resolved) != dir {
-		return "", errors.New("owner corpus file must remain inside its external directory")
-	}
-	return resolved, nil
-}
-
 func isCI() bool {
 	return isCIWith(os.Getenv)
 }

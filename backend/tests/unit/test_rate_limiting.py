@@ -4,7 +4,6 @@ import asyncio
 import ast
 import importlib
 import os
-import sys
 import threading
 import types
 import unittest
@@ -71,15 +70,12 @@ def _rate_limit_stubs():
         "database.redis_db": redis_db_stub,
         "database.auth": database_auth,
         "database.users": database_users,
+        # Re-import endpoints against the fake redis_db and restore both parent
+        # attributes and cached modules when the fixture exits.
+        "utils.other.endpoints": None,
+        "utils.other": None,
     }
     with stub_modules(fakes):
-        # ``utils.other.endpoints`` binds ``check_rate_limit`` / ``try_acquire_listen_lock``
-        # at import, so it must (re-)exec against the fake ``database.redis_db``.
-        for _cached in (
-            "utils.other.endpoints",
-            "utils.other",
-        ):
-            sys.modules.pop(_cached, None)
         import utils.other.endpoints  # noqa: F401  (re-exec'd against fakes above)
 
         yield

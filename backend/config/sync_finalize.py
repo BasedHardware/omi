@@ -1,5 +1,6 @@
 """Default-on stale-target recovery; explicit off restores strict bridge failures."""
 
+import hashlib
 import os
 
 from config.refactor_switches import default_on as rollout_default_on
@@ -10,3 +11,58 @@ def sync_finalize_target_recovery_enabled() -> bool:
     return rollout_default_on(
         'SYNC_FINALIZE_TARGET_RECOVERY_ENABLED', not raw or raw in {'1', 'true', 'on', 'yes', 'enabled'}
     )
+
+
+CUSTODY_KEEPS_SOURCE_OWNERS_ENV = 'SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS'
+
+
+def _in_percent_cohort(digest: str, entry: str) -> bool:
+    """``pct:<N>`` admits owners whose hash bucket is below N (0-100); anything else admits no one."""
+    raw = entry[len('pct:') :].strip()
+    if not raw.isascii() or not raw.isdigit():
+        return False
+    raw = raw.lstrip('0') or '0'
+    if len(raw) > 3 or int(raw) > 100:
+        return False
+    return int(digest[:8], 16) % 100 < int(raw)
+
+
+# Closed admission labels, most specific first: an owner listed by tag and also in the
+# hash bucket or under ``*`` counts as ``fixed_tag``; a bucket owner under ``*`` counts as
+# ``percent``. ``other`` is everyone the setting does not admit.
+FIXED_TAG, PERCENT, WILDCARD, OTHER = 'fixed_tag', 'percent', 'wildcard', 'other'
+ADMISSIONS = (FIXED_TAG, PERCENT, WILDCARD)
+COHORTS = (*ADMISSIONS, OTHER)
+
+
+def custody_keep_admission(uid: str) -> str | None:
+    """Which entry of the keep-source setting admits ``uid``, or None when none does.
+
+    The same rule as ``sync_bridge_custody_keeps_source``; the label only names the entry.
+    """
+    listed = {tag.strip().lower() for tag in os.getenv(CUSTODY_KEEPS_SOURCE_OWNERS_ENV, '').split(',')}
+    listed.discard('')
+    if not uid or not listed:
+        return None
+    digest = hashlib.sha256(str(uid).encode()).hexdigest()
+    if digest[:12] in listed:
+        return FIXED_TAG
+    if any(_in_percent_cohort(digest, entry) for entry in listed if entry.startswith('pct:')):
+        return PERCENT
+    return WILDCARD if '*' in listed else None
+
+
+def custody_keep_cohort(uid: str) -> str:
+    """Closed cohort label for aggregate guard counters; never an identifier."""
+    return custody_keep_admission(uid) or OTHER
+
+
+def sync_bridge_custody_keeps_source(uid: str) -> bool:
+    """Owners whose pending live bridge keeps the source when v3 custody refuses the fold.
+
+    Owner tags (sha256(uid)[:12]), ``pct:<N>`` (owners whose ``int(sha256(uid)[:8], 16) % 100``
+    is below N) or ``*``, read per call. A malformed ``pct`` entry admits no one. Default empty:
+    everyone keeps the re-raise until an owner is admitted, so old stuck receipts move only in
+    pilot steps.
+    """
+    return custody_keep_admission(uid) is not None

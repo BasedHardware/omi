@@ -1,0 +1,3209 @@
+[
+{
+"text": "{\"completed\": tru",
+"msg": "Expecting value",
+"pos": 14
+},
+{
+"text": "{\"a\": nope}",
+"msg": "Expecting value",
+"pos": 6
+},
+{
+"text": "{\"é\":1,}",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 7
+},
+{
+"text": "{\"é\":",
+"msg": "Expecting value",
+"pos": 5
+},
+{
+"text": "{",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 1
+},
+{
+"text": "{}{}",
+"msg": "Extra data",
+"pos": 2
+},
+{
+"text": "  ",
+"msg": "Expecting value",
+"pos": 2
+},
+{
+"text": "",
+"msg": "Expecting value",
+"pos": 0
+},
+{
+"text": "[",
+"msg": "Expecting value",
+"pos": 1
+},
+{
+"text": "[1,",
+"msg": "Expecting value",
+"pos": 3
+},
+{
+"text": "[1,]",
+"msg": "Expecting value",
+"pos": 3
+},
+{
+"text": "[1 2]",
+"msg": "Expecting ',' delimiter",
+"pos": 3
+},
+{
+"text": "{\"a\" 1}",
+"msg": "Expecting ':' delimiter",
+"pos": 5
+},
+{
+"text": "{\"a\":1 \"b\":2}",
+"msg": "Expecting ',' delimiter",
+"pos": 7
+},
+{
+"text": "{\"a\":1,",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 7
+},
+{
+"text": "{,}",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 1
+},
+{
+"text": "{\"a\":}",
+"msg": "Expecting value",
+"pos": 5
+},
+{
+"text": "\"abc",
+"msg": "Unterminated string starting at",
+"pos": 0
+},
+{
+"text": "\"a\\",
+"msg": "Unterminated string starting at",
+"pos": 0
+},
+{
+"text": "\"a\\x\"",
+"msg": "Invalid \\escape",
+"pos": 2
+},
+{
+"text": "\"\\u12\"",
+"msg": "Invalid \\uXXXX escape",
+"pos": 2
+},
+{
+"text": "\"\\u12G4\"",
+"msg": "Invalid \\uXXXX escape",
+"pos": 2
+},
+{
+"text": "\"\\ud800\\u12G4\"",
+"msg": "Invalid \\uXXXX escape",
+"pos": 8
+},
+{
+"text": "\"\\ud800\\u\"",
+"msg": "Invalid \\uXXXX escape",
+"pos": 8
+},
+{
+"text": "\"a\nb\"",
+"msg": "Invalid control character at",
+"pos": 2
+},
+{
+"text": "\"\t\"",
+"msg": "Invalid control character at",
+"pos": 1
+},
+{
+"text": "01",
+"msg": "Extra data",
+"pos": 1
+},
+{
+"text": "1.",
+"msg": "Extra data",
+"pos": 1
+},
+{
+"text": "1e",
+"msg": "Extra data",
+"pos": 1
+},
+{
+"text": "1e+",
+"msg": "Extra data",
+"pos": 1
+},
+{
+"text": "-",
+"msg": "Expecting value",
+"pos": 0
+},
+{
+"text": "-a",
+"msg": "Expecting value",
+"pos": 0
+},
+{
+"text": ".5",
+"msg": "Expecting value",
+"pos": 0
+},
+{
+"text": "+1",
+"msg": "Expecting value",
+"pos": 0
+},
+{
+"text": "nul",
+"msg": "Expecting value",
+"pos": 0
+},
+{
+"text": "True",
+"msg": "Expecting value",
+"pos": 0
+},
+{
+"text": "NaN",
+"ok": true
+},
+{
+"text": "[NaN]",
+"ok": true
+},
+{
+"text": "-Infinity",
+"ok": true
+},
+{
+"text": "Infinity x",
+"msg": "Extra data",
+"pos": 9
+},
+{
+"text": "[-]",
+"msg": "Expecting value",
+"pos": 1
+},
+{
+"text": "{\"a\":[1,{\"b\":}]}",
+"msg": "Expecting value",
+"pos": 13
+},
+{
+"text": "{\"a\":\"\\u00e9\\ud83d\\ude00\"} x",
+"msg": "Extra data",
+"pos": 27
+},
+{
+"text": "é",
+"msg": "Expecting value",
+"pos": 0
+},
+{
+"text": "\"é",
+"msg": "Unterminated string starting at",
+"pos": 0
+},
+{
+"text": "[1,2,3]]",
+"msg": "Extra data",
+"pos": 7
+},
+{
+"text": "{\"a\":1}}",
+"msg": "Extra data",
+"pos": 7
+},
+{
+"text": "null null",
+"msg": "Extra data",
+"pos": 5
+},
+{
+"text": "[1e5, 2.5E-3, -0]",
+"ok": true
+},
+{
+"text": " \t\n{ \"a\" : 1 } \r\n",
+"ok": true
+},
+{
+"text": "{\"a\":1, }",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 8
+},
+{
+"text": "[ , 1]",
+"msg": "Expecting value",
+"pos": 2
+},
+{
+"text": "[[[[",
+"msg": "Expecting value",
+"pos": 4
+},
+{
+"text": "{\"a\":{\"b\":",
+"msg": "Expecting value",
+"pos": 10
+},
+{
+"text": "tru",
+"msg": "Expecting value",
+"pos": 0
+},
+{
+"text": "fals",
+"msg": "Expecting value",
+"pos": 0
+},
+{
+"text": "\"\\",
+"msg": "Unterminated string starting at",
+"pos": 0
+},
+{
+"text": "\"\\u",
+"msg": "Invalid \\uXXXX escape",
+"pos": 2
+},
+{
+"text": "\"\\u0041",
+"msg": "Invalid \\uXXXX escape",
+"pos": 2
+},
+{
+"text": "",
+"msg": "Expecting value",
+"pos": 0
+},
+{
+"text": " [{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\"",
+"msg": "Expecting ',' delimiter",
+"pos": 36
+},
+{
+"text": "\"",
+"msg": "Unterminated string starting at",
+"pos": 0
+},
+{
+"text": "\"compl",
+"msg": "Unterminated string starting at",
+"pos": 0
+},
+{
+"text": "\"completed\": true, \"acqisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], s\": \"x\\u00e9\\n\"}",
+"msg": "Extra data",
+"pos": 11
+},
+{
+"text": "\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Extra data",
+"pos": 11
+},
+{
+"text": "\"ecompleted\": true, \"acquisition_source\": \"ads\", \"n\": [1",
+"msg": "Extra data",
+"pos": 12
+},
+{
+"text": ",[{\"a\": {\"b\" [1, {\"c\": \"d\"}]}}3, \"é\", 0, -0.5]",
+"msg": "Expecting value",
+"pos": 0
+},
+{
+"text": ".{\"com",
+"msg": "Expecting value",
+"pos": 0
+},
+{
+"text": ".{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 0
+},
+{
+"text": "[",
+"msg": "Expecting value",
+"pos": 1
+},
+{
+"text": "[ {\"a\": {\"b\": [, {\"c\": \"d\"}]}}, \"é\", 07, -0.5]",
+"msg": "Expecting value",
+"pos": 15
+},
+{
+"text": "[\"a\": t{\"b\": [1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 4
+},
+{
+"text": "[\"a\": {\"\": [1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 4
+},
+{
+"text": "[\"a\": {\"b\": [1, {\"",
+"msg": "Expecting ',' delimiter",
+"pos": 4
+},
+{
+"text": "[\"a\": {\"b\": [1, {\"c\"",
+"msg": "Expecting ',' delimiter",
+"pos": 4
+},
+{
+"text": "[\"a\": {\"b\": [1, {\"c\": \"d\"}]7}},\"é\", 0, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 4
+},
+{
+"text": "[\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, ",
+"msg": "Expecting ',' delimiter",
+"pos": 4
+},
+{
+"text": "[\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\", 0",
+"msg": "Expecting ',' delimiter",
+"pos": 4
+},
+{
+"text": "[\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 4
+},
+{
+"text": "[\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\", 0, 0-0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 4
+},
+{
+"text": "[\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\", 0,-0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 4
+},
+{
+"text": "[\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\",0, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 4
+},
+{
+"text": "[\"{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\", 0, -0.d5]",
+"msg": "Expecting ',' delimiter",
+"pos": 4
+},
+{
+"text": "[0\"a\": {\"",
+"msg": "Expecting ',' delimiter",
+"pos": 2
+},
+{
+"text": "[5{\"a\": {l\"b\": [1, {\"c\": ",
+"msg": "Expecting ',' delimiter",
+"pos": 2
+},
+{
+"text": "[7{\"a\":",
+"msg": "Expecting ',' delimiter",
+"pos": 2
+},
+{
+"text": "[:{\"a\": {\"b\": [1, {\"c\"\": \"d\"}]}},",
+"msg": "Expecting value",
+"pos": 1
+},
+{
+"text": "[E{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting value",
+"pos": 1
+},
+{
+"text": "[[{\"a\": {\"b\":",
+"msg": "Expecting value",
+"pos": 13
+},
+{
+"text": "[b{\"a\": {\"",
+"msg": "Expecting value",
+"pos": 1
+},
+{
+"text": "[n{\"a\": {\"b\": [1, {\"c\": \"d\"}]}, \"é\", 0, -0.5]",
+"msg": "Expecting value",
+"pos": 1
+},
+{
+"text": "[{",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 2
+},
+{
+"text": "[{ \"a\": {\"b\": [1, {\"c\": \"d\"}]]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 29
+},
+{
+"text": "[{ \"a\": {\"b\": [1,{\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"ok": true
+},
+{
+"text": "[{\"",
+"msg": "Unterminated string starting at",
+"pos": 2
+},
+{
+"text": "[{\"\": {\"b\": [1, {\"c\" \"d\"}]}}e, \"é\", 0, -0.5]",
+"msg": "Expecting ':' delimiter",
+"pos": 21
+},
+{
+"text": "[{\"\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"ok": true
+},
+{
+"text": "[{\".a\": {\"b\": [1, {\"c\": \"d\"b}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 27
+},
+{
+"text": "[{\"2a\": {\"b\": [1, E{\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting value",
+"pos": 18
+},
+{
+"text": "[{\"5a\"0: {\"b\": [1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ':' delimiter",
+"pos": 6
+},
+{
+"text": "[{\"8a\": {\"b\": [1, {\"-c\": \"d\"}]}}, \"é\",",
+"msg": "Expecting value",
+"pos": 38
+},
+{
+"text": "[{\"a",
+"msg": "Unterminated string starting at",
+"pos": 2
+},
+{
+"text": "[{\"a\n\": {\"b\": [1, {\"c\": \"d\"}]}} \"é\", 0, -0.5]",
+"msg": "Invalid control character at",
+"pos": 4
+},
+{
+"text": "[{\"a {\"b\": [1, {\"c\": \"d\"}]}}, \"é\", 0, -.5]",
+"msg": "Expecting ':' delimiter",
+"pos": 7
+},
+{
+"text": "[{\"a\"",
+"msg": "Expecting ':' delimiter",
+"pos": 5
+},
+{
+"text": "[{\"a\" {\"b\": [1, {\"\": \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ':' delimiter",
+"pos": 6
+},
+{
+"text": "[{\"a\"4: {\"b\": [1, ",
+"msg": "Expecting ':' delimiter",
+"pos": 5
+},
+{
+"text": "[{\"a\":\n {\"b\": [1, {\"",
+"msg": "Unterminated string starting at",
+"pos": 19
+},
+{
+"text": "[{\"a\": ",
+"msg": "Expecting value",
+"pos": 7
+},
+{
+"text": "[{\"a\": \"b\": [1, {\"c\": \"d\"}]}}, \"\", 0",
+"msg": "Expecting ',' delimiter",
+"pos": 10
+},
+{
+"text": "[{\"a\": \"b\": [1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 10
+},
+{
+"text": "[{\"a\": \"b\": [1, {\"c\": \"d\"}]}}, \"é\", 0, -05]",
+"msg": "Expecting ',' delimiter",
+"pos": 10
+},
+{
+"text": "[{\"a\": \"b\": [1, {\"c\":: \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 10
+},
+{
+"text": "[{\"a\": \"b\":4 [1, {\"c\":\"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 10
+},
+{
+"text": "[{\"a\": {",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 8
+},
+{
+"text": "[{\"a\": {\"",
+"msg": "Unterminated string starting at",
+"pos": 8
+},
+{
+"text": "[{\"a\": {\"\": [1, {\"4c\": \"d\"}]}}, \"é",
+"msg": "Unterminated string starting at",
+"pos": 32
+},
+{
+"text": "[{\"a\": {\"\": [1, {\"c\": \"d\"}]}}, \"é\", 0, -[0.5]",
+"msg": "Expecting value",
+"pos": 39
+},
+{
+"text": "[{\"a\": {\"\": [1, {\"c\": \"d\"}]}}, \"é\",e 0, -0.",
+"msg": "Expecting value",
+"pos": 35
+},
+{
+"text": "[{\"a\": {\"\": [1,{\"c\": \"\"}]}}, \"é\", 0, -0.5]",
+"ok": true
+},
+{
+"text": "[{\"a\": {\".b\": [1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"ok": true
+},
+{
+"text": "[{\"a\": {\"b\"",
+"msg": "Expecting ':' delimiter",
+"pos": 11
+},
+{
+"text": "[{\"a\": {\"b\" 1, {\"c\": \"d\"7}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ':' delimiter",
+"pos": 12
+},
+{
+"text": "[{\"a\": {\"b\" [1, \"c\": \"d\"}]}},",
+"msg": "Expecting ':' delimiter",
+"pos": 12
+},
+{
+"text": "[{\"a\": {\"b\" [1, {\"c\": \"d\"}]}} \"é\", 0, -0.5]",
+"msg": "Expecting ':' delimiter",
+"pos": 12
+},
+{
+"text": "[{\"a\": {\"b\" [1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ':' delimiter",
+"pos": 12
+},
+{
+"text": "[{\"a\": {\"b\" [1, {\"c: \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ':' delimiter",
+"pos": 12
+},
+{
+"text": "[{\"a\": {\"b\" [1,{\"c\": \"d\"}]}}u, \"é\", 0, -0.5]",
+"msg": "Expecting ':' delimiter",
+"pos": 12
+},
+{
+"text": "[{\"a\": {\"b\"3: [1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ':' delimiter",
+"pos": 11
+},
+{
+"text": "[{\"a\": {\"b\":",
+"msg": "Expecting value",
+"pos": 12
+},
+{
+"text": "[{\"a\": {\"b\":\n [1, {\"xc\": \"d\"}]}}, \"é\", 0, -0.5]",
+"ok": true
+},
+{
+"text": "[{\"a\": {\"b\": ",
+"msg": "Expecting value",
+"pos": 13
+},
+{
+"text": "[{\"a\": {\"b\": -[1, \"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting value",
+"pos": 13
+},
+{
+"text": "[{\"a\": {\"b\": 1, {\"c\": \"d\",}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 16
+},
+{
+"text": "[{\"a\": {\"b\": 1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 16
+},
+{
+"text": "[{\"a\": {\"b\": 1, {\"c\": \"d}]}}, \"é\", \"0, -0.5]",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 16
+},
+{
+"text": "[{\"a\": {\"b\": 5[1, {\"c\": \"d\"}]}}, \"é\",0, -0",
+"msg": "Expecting ',' delimiter",
+"pos": 14
+},
+{
+"text": "[{\"a\": {\"b\": :[1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting value",
+"pos": 13
+},
+{
+"text": "[{\"a\": {\"b\": [, {\"c\": \"d\"}]}}, \"é\", \n0, -0.5]",
+"msg": "Expecting value",
+"pos": 14
+},
+{
+"text": "[{\"a\": {\"b\": [1 {\"c\": \"d\"}]+}}}, \"é\", 0, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 16
+},
+{
+"text": "[{\"a\": {\"b\": [1 {\"c\": \"d\"}]}}, \"é\", 0, -0.5",
+"msg": "Expecting ',' delimiter",
+"pos": 16
+},
+{
+"text": "[{\"a\": {\"b\": [1 {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 16
+},
+{
+"text": "[{\"a\": {\"b\": [1 {\"c: \"d\"}]}}, \"é\", 0, -0.l5]",
+"msg": "Expecting ',' delimiter",
+"pos": 16
+},
+{
+"text": "[{\"a\": {\"b\": [1, e{9\"c\": \"d\"}]}}, \"é, 0, -0.5]",
+"msg": "Expecting value",
+"pos": 17
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\n\"c\": \"d\"}]}}, \"",
+"msg": "Unterminated string starting at",
+"pos": 33
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"\": \"\"}]}}, \"é\", 0, -0.5]",
+"ok": true
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"+c\": \"d\"}]}}, \"",
+"msg": "Unterminated string starting at",
+"pos": 33
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"1c\": \"d\"}]}}, \"é\", , -0.5]",
+"msg": "Expecting value",
+"pos": 38
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c",
+"msg": "Unterminated string starting at",
+"pos": 18
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\" \"d}]}}, \"é\", 0,\" -0.5]",
+"msg": "Expecting ':' delimiter",
+"pos": 22
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\" : \"d\"}]}}, \"éb\", 0, -0.5]",
+"ok": true
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\"0: \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ':' delimiter",
+"pos": 21
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\"5: \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ':' delimiter",
+"pos": 21
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": ",
+"msg": "Expecting value",
+"pos": 23
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\":  \"",
+"msg": "Unterminated string starting at",
+"pos": 24
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \" d\"}]}}, \"é\", 0, -0.5]",
+"ok": true
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"\"}]}}, \"é",
+"msg": "Unterminated string starting at",
+"pos": 31
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"\"}]}}, \"é\", 0, -0.5]",
+"ok": true
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"0d\"}]}}, \"é\", 0, -0.5]",
+"ok": true
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d",
+"msg": "Unterminated string starting at",
+"pos": 23
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"",
+"msg": "Expecting ',' delimiter",
+"pos": 26
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"\n}]}}, \"é\", 0, -0.5]",
+"ok": true
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"4}]}}E,",
+"msg": "Expecting ',' delimiter",
+"pos": 26
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}",
+"msg": "Expecting ',' delimiter",
+"pos": 27
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"} ]}}, \"é\", 0, -0.5]",
+"ok": true
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}-]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 27
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}E]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 27
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]l}}, \"é\", 0, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 28
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]n}}, \"é\", 0, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 28
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]u}, \"é\", 0, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 28
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]u}}, \"é\", 0, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 28
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}, \"é\", 0, -0.5]",
+"msg": "Expecting ':' delimiter",
+"pos": 34
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}, \"é\", 0, 0.5]",
+"msg": "Expecting ':' delimiter",
+"pos": 34
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}, \"é\", 0x, -0.5]",
+"msg": "Expecting ':' delimiter",
+"pos": 34
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}.}, \"é\", 0,",
+"msg": "Expecting ',' delimiter",
+"pos": 29
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}2}, \"é\",c 0, -0.]",
+"msg": "Expecting ',' delimiter",
+"pos": 29
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}u}e,n \"é\", 0, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 29
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}} \"é\", 0, -0.5",
+"msg": "Expecting ',' delimiter",
+"pos": 31
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}} \"é\", 0, -0.]",
+"msg": "Expecting ',' delimiter",
+"pos": 31
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}} \"é\",n , -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 31
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}\", \"é\", 0,-\n0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 30
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, ",
+"msg": "Expecting value",
+"pos": 32
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"\", 0, ",
+"msg": "Expecting value",
+"pos": 39
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"]é\" 0, -0.5]e",
+"msg": "Expecting ',' delimiter",
+"pos": 37
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é",
+"msg": "Unterminated string starting at",
+"pos": 32
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\"",
+"msg": "Expecting ',' delimiter",
+"pos": 35
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\",",
+"msg": "Expecting value",
+"pos": 36
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\", ",
+"msg": "Expecting value",
+"pos": 37
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\", , -0.5]",
+"msg": "Expecting value",
+"pos": 37
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\", 0, -",
+"msg": "Expecting value",
+"pos": 40
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\", 0, -0.35]",
+"ok": true
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5",
+"msg": "Expecting ',' delimiter",
+"pos": 44
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5[]",
+"msg": "Expecting ',' delimiter",
+"pos": 44
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]n",
+"msg": "Extra data",
+"pos": 45
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5{]",
+"msg": "Expecting ',' delimiter",
+"pos": 44
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\", 0, -05]",
+"msg": "Expecting ',' delimiter",
+"pos": 42
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\", 0, -0u.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 42
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\", 0, -a0.{5]",
+"msg": "Expecting value",
+"pos": 40
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\", 0, -{0.5]",
+"msg": "Expecting value",
+"pos": 40
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\", 0, 0.5]",
+"ok": true
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\", 0,4 -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 41
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\", 0,e-0.5]",
+"msg": "Expecting value",
+"pos": 39
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\", 0a -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 38
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\", 0n, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 38
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\", 80, -0.5]",
+"ok": true
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\", f0, -0.5]",
+"msg": "Expecting value",
+"pos": 37
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\",0, -d0.5]",
+"msg": "Expecting value",
+"pos": 39
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\",6 0, -5]",
+"msg": "Expecting ',' delimiter",
+"pos": 38
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\",80, -0.5:]",
+"msg": "Expecting ',' delimiter",
+"pos": 44
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\",E 0, -0.5]",
+"msg": "Expecting value",
+"pos": 36
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\"2, 0,-0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 35
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\"5, 0, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 35
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\"}, 0, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 35
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é, 0, -0.5]",
+"msg": "Unterminated string starting at",
+"pos": 32
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é9\", 0,0.5]",
+"ok": true
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é{\",",
+"msg": "Expecting value",
+"pos": 37
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, l\"]é\", 0, -0.5]",
+"msg": "Expecting value",
+"pos": 32
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}},\"é\", 0, -0.5]",
+"ok": true
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}1 \"é\", 0, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 30
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}8, \"é\", 0, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 30
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}}}, \"]é\", 0, -.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 27
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}}}, \"é\", 0, -0.5",
+"msg": "Expecting ',' delimiter",
+"pos": 27
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d\"}}}, b\"\", 0, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 27
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d,\"}]}, \"é\", 0, -0.5]",
+"msg": "Expecting ':' delimiter",
+"pos": 35
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d[\"]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 27
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d[\"}]}}, \"é\", , -0.5]",
+"msg": "Expecting value",
+"pos": 38
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"dn\"]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 27
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d}]}}, \"fé\", 0, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 32
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d}]}}, \"é\" 0, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 32
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"d}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 32
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": \"ud\"}]}}, \"é\", 0, -0.5]",
+"ok": true
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": 0\"d\"}]}}, \"é\", 0, 0-0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 24
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": d\"}]}",
+"msg": "Expecting value",
+"pos": 23
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting value",
+"pos": 23
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\": d\"}]}},\"é\", 0, -0.5]",
+"msg": "Expecting value",
+"pos": 23
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\":\"d\"}]}}, \"é\", ",
+"msg": "Expecting value",
+"pos": 36
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\":\"d\"}]}}, \"é\", 0, -0.5]",
+"ok": true
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\":\"d\"}]}}, \"é\", 0], -0.5]",
+"msg": "Extra data",
+"pos": 38
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\":[ \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 27
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\":} \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting value",
+"pos": 22
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\"b: \"d\"}]}}, \"é\", 0,+ -0.5]",
+"msg": "Expecting ':' delimiter",
+"pos": 21
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c\"f: \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ':' delimiter",
+"pos": 21
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c2\": \"d\"}]}, \"é\",0, -0.5]",
+"msg": "Expecting ':' delimiter",
+"pos": 35
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c5: d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ':' delimiter",
+"pos": 25
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"c: \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ':' delimiter",
+"pos": 23
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"cd\": \"d\"}]}}, \"é\", 0, -0.5]",
+"ok": true
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"cf\":\"d\"}]}}, \"é\", 0, -0.5]",
+"ok": true
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\"cx\": \"d\"}]}}, \"é\", 0, -0.5]",
+"ok": true
+},
+{
+"text": "[{\"a\": {\"b\": [1, {2\"c\": \"d\"}]}}, \"cé\", 0, -0.\\5]",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 18
+},
+{
+"text": "[{\"a\": {\"b\": [1, {3u\"c\": \"d",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 18
+},
+{
+"text": "[{\"a\": {\"b\": [1, {6\"c\": \"d\"}]}}, \"é\", 0, -.5]",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 18
+},
+{
+"text": "[{\"a\": {\"b\": [1, {7\"c\": \"d\"}]}}, \"é\", 0, -.5]",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 18
+},
+{
+"text": "[{\"a\": {\"b\": [1, {[\"c\": \"d\"}]}},\"é\", 0, -0.5]",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 18
+},
+{
+"text": "[{\"a\": {\"b\": [1, {\\\"c\": \"d\"}",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 18
+},
+{
+"text": "[{\"a\": {\"b\": [1, {c\":",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 18
+},
+{
+"text": "[{\"a\": {\"b\": [1, {c\": \"d\"}]}}, \"é\", 0 -0.5]",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 18
+},
+{
+"text": "[{\"a\": {\"b\": [1, {c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 18
+},
+{
+"text": "[{\"a\": {\"b\": [1, {}\"c\"6: \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 19
+},
+{
+"text": "[{\"a\": {\"b\": [1, {}\"c: \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 19
+},
+{
+"text": "[{\"a\": {\"b\": [1,\" {\"c\": \"d\"}]}}, \"é\", 0, 0",
+"msg": "Expecting ',' delimiter",
+"pos": 20
+},
+{
+"text": "[{\"a\": {\"b\": [1,3 {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 18
+},
+{
+"text": "[{\"a\": {\"b\": [1,{\"",
+"msg": "Unterminated string starting at",
+"pos": 17
+},
+{
+"text": "[{\"a\": {\"b\": [1,{\"c\"",
+"msg": "Expecting ':' delimiter",
+"pos": 20
+},
+{
+"text": "[{\"a\": {\"b\": [1,{\"c\": \"d\"}]}[}, \"é\", 0, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 28
+},
+{
+"text": "[{\"a\": {\"b\": [1,{\"c\": \"d\"}]}}, \"é\", ",
+"msg": "Expecting value",
+"pos": 36
+},
+{
+"text": "[{\"a\": {\"b\": [1,{\"c\": \"d\"}]}}, \"é\", 0, -.5]",
+"msg": "Expecting value",
+"pos": 39
+},
+{
+"text": "[{\"a\": {\"b\": [1,{\"c\": \"d\"}]}}, \"é\", 0, -0.",
+"msg": "Expecting ',' delimiter",
+"pos": 41
+},
+{
+"text": "[{\"a\": {\"b\": [1,{\"c\": \"d\"}]}}, \"é\", 0, -0.a5]",
+"msg": "Expecting ',' delimiter",
+"pos": 41
+},
+{
+"text": "[{\"a\": {\"b\": [1,{\"nc\": \"d\"}]}}, \"é\",0, -0.5]",
+"ok": true
+},
+{
+"text": "[{\"a\": {\"b\": [1.,",
+"msg": "Expecting ',' delimiter",
+"pos": 15
+},
+{
+"text": "[{\"a\": {\"b\": [10, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"ok": true
+},
+{
+"text": "[{\"a\": {\"b\": [11, ",
+"msg": "Expecting value",
+"pos": 18
+},
+{
+"text": "[{\"a\": {\"b\": [16, {\"\": \"d\"}]}}, \"é\", 0, -0.5]",
+"ok": true
+},
+{
+"text": "[{\"a\": {\"b\": [61, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"ok": true
+},
+{
+"text": "[{\"a\": {\"b\": [[1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 29
+},
+{
+"text": "[{\"a\": {\"b\": [a1, {\"c\": \"d\"}]}}, \"é\", , -05]",
+"msg": "Expecting value",
+"pos": 14
+},
+{
+"text": "[{\"a\": {\"b\": [u1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting value",
+"pos": 14
+},
+{
+"text": "[{\"a\": {\"b\": [uE1, {\"c\": \"d\"}]}} \"é\", 0, -0.5]",
+"msg": "Expecting value",
+"pos": 14
+},
+{
+"text": "[{\"a\": {\"b\": [x1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting value",
+"pos": 14
+},
+{
+"text": "[{\"a\": {\"b\": e[1, \"c\": \"d\"",
+"msg": "Expecting value",
+"pos": 13
+},
+{
+"text": "[{\"a\": {\"b\": n[}1, {\"c\":u \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting value",
+"pos": 13
+},
+{
+"text": "[{\"a\": {\"b\":1 [1, {\"c\": \"d\"}]}, \"é\"",
+"msg": "Expecting ',' delimiter",
+"pos": 14
+},
+{
+"text": "[{\"a\": {\"b\":5 [1, {\"c\": \"d\"}]}},\"é\", 0, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 14
+},
+{
+"text": "[{\"a\": {\"b\":[1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"ok": true
+},
+{
+"text": "[{\"a\": {\"b\":[1,{\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"ok": true
+},
+{
+"text": "[{\"a\": {\"b\":b 1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5",
+"msg": "Expecting value",
+"pos": 12
+},
+{
+"text": "[{\"a\": {\"b\":c [, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting value",
+"pos": 12
+},
+{
+"text": "[{\"a\": {\"b\":l[1, {\"c\": \"d\"}]}}, \"é, 0, -0.5]",
+"msg": "Expecting value",
+"pos": 12
+},
+{
+"text": "[{\"a\": {\"b\":u [1, {\"c\": \"d\"}]}}, \"ée\", 0, -0.]",
+"msg": "Expecting value",
+"pos": 12
+},
+{
+"text": "[{\"a\": {\"b\":é [1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting value",
+"pos": 12
+},
+{
+"text": "[{\"a\": {\"b\"[: [1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ':' delimiter",
+"pos": 11
+},
+{
+"text": "[{\"a\": {\"b\"[: [1, {\"c\": \"d\"}]}}, \"é\", 0, -c0.5]",
+"msg": "Expecting ':' delimiter",
+"pos": 11
+},
+{
+"text": "[{\"a\": {\"b\"e: [1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ':' delimiter",
+"pos": 11
+},
+{
+"text": "[{\"a\": {\"b\"f: [1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5\\]",
+"msg": "Expecting ':' delimiter",
+"pos": 11
+},
+{
+"text": "[{\"a\": {\"b2\": [1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"ok": true
+},
+{
+"text": "[{\"a\": {\"b2b\": [1 {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 18
+},
+{
+"text": "[{\"a\": {\"b7\"}: [1, {\"c\"e: \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ':' delimiter",
+"pos": 12
+},
+{
+"text": "[{\"a\": {\"b: 1, {\"c\": \"d\"}]}}, \"é\", 0, - 0.5]",
+"msg": "Expecting ':' delimiter",
+"pos": 17
+},
+{
+"text": "[{\"a\": {\"b: [1, \"c\": \"d\"}]}}, \"é\",\" 0, -0.5]",
+"msg": "Expecting ':' delimiter",
+"pos": 17
+},
+{
+"text": "[{\"a\": {\"b: [1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ':' delimiter",
+"pos": 18
+},
+{
+"text": "[{\"a\": {\"b: [1, {\"c\": d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ':' delimiter",
+"pos": 18
+},
+{
+"text": "[{\"a\": {\"ba\": [1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"ok": true
+},
+{
+"text": "[{\"a\": {\"be\": [1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"ok": true
+},
+{
+"text": "[{\"a\": {,c\"b\": [1, {\"c\": {\"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 8
+},
+{
+"text": "[{\"a\": {1\"b\": [1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 8
+},
+{
+"text": "[{\"a\": {1\"b\":[1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 8
+},
+{
+"text": "[{\"a\": {8\"b\": [1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 8
+},
+{
+"text": "[{\"a\": {:\"b\": [1, {\"c\": \"d\"}]f}},\"é\", 0, -0.5]",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 8
+},
+{
+"text": "[{\"a\": {b\": [1 {\"c\": \"d\"]}}, \"é\", 0, -0.5]",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 8
+},
+{
+"text": "[{\"a\": {b\": [1, {\"\": \"d\"}]}}, \"é\", 0 -0.5]",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 8
+},
+{
+"text": "[{\"a\": {b\": [1, {\"c\" \"d\"}]}}, \"é5\", 0, -0.5]",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 8
+},
+{
+"text": "[{\"a\": {b\": [1, {\"c\": \"d\"}]}}, \"é\", , -0.5]",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 8
+},
+{
+"text": "[{\"a\": {b\": [1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 8
+},
+{
+"text": "[{\"a\": {b\":0 [1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 8
+},
+{
+"text": "[{\"a\": {b\"b\": [",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 8
+},
+{
+"text": "[{\"a\": {l\"b\": [1, {\"c\": \"d\"}]}}, \"é, 0, -02.5]",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 8
+},
+{
+"text": "[{\"a\": {x\"b\": [1, f{\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 8
+},
+{
+"text": "[{\"a\":1 {\"b\": [1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 8
+},
+{
+"text": "[{\"a\":7 {\"b",
+"msg": "Expecting ',' delimiter",
+"pos": 8
+},
+{
+"text": "[{\"a\":[ {\"b\": [1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 30
+},
+{
+"text": "[{\"a\":[ {\"b8\": [1, {\"c\": \"d\"}]}}, \"é\", 0, ",
+"msg": "Expecting ',' delimiter",
+"pos": 31
+},
+{
+"text": "[{\"a\":] {\"b\": [1, {[u\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting value",
+"pos": 6
+},
+{
+"text": "[{\"a\":x {\"b\": ",
+"msg": "Expecting value",
+"pos": 6
+},
+{
+"text": "[{\"a\":{\"",
+"msg": "Unterminated string starting at",
+"pos": 7
+},
+{
+"text": "[{\"a\":{\"b\": [1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"ok": true
+},
+{
+"text": "[{\"a\"a: ",
+"msg": "Expecting ':' delimiter",
+"pos": 5
+},
+{
+"text": "[{\"a\"b: {b\": [1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ':' delimiter",
+"pos": 5
+},
+{
+"text": "[{\"a\"}: {\"b\": u[1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ':' delimiter",
+"pos": 5
+},
+{
+"text": "[{\"a.\": {",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 9
+},
+{
+"text": "[{\"a.\": {\"b\": [1 \"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 17
+},
+{
+"text": "[{\"a3\": ",
+"msg": "Expecting value",
+"pos": 8
+},
+{
+"text": "[{\"a: {\"b\": [1, {\"c\": \"d\"}]}}, \"\", 0, -0.5]",
+"msg": "Expecting ':' delimiter",
+"pos": 8
+},
+{
+"text": "[{\"a: {\"b\": [1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ':' delimiter",
+"pos": 8
+},
+{
+"text": "[{\"a: {\"b\": [1, {\"c\": \"d\"}]}}, \"é\"[, 0, -0.5]",
+"msg": "Expecting ':' delimiter",
+"pos": 8
+},
+{
+"text": "[{\"a: {\"b\": [1, {\"c\"E \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ':' delimiter",
+"pos": 8
+},
+{
+"text": "[{\"aE\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"ok": true
+},
+{
+"text": "[{\"ae\": {\"b\": [1, {\"c\": \"d\"}]}}, ",
+"msg": "Expecting value",
+"pos": 33
+},
+{
+"text": "[{\"at",
+"msg": "Unterminated string starting at",
+"pos": 2
+},
+{
+"text": "[{\"ea\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\", 00, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 39
+},
+{
+"text": "[{\"la\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"ok": true
+},
+{
+"text": "[{4\"a\": {\"b\": [1, \n{\"c\": \"d\"]}}, \"é\", 0, -0.5]",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 2
+},
+{
+"text": "[{a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 2
+},
+{
+"text": "[{a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]\\",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 2
+},
+{
+"text": "[{a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\", 0, :-0.5",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 2
+},
+{
+"text": "[{a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\",a 0, -0.5]",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 2
+},
+{
+"text": "[{a\": {\"b\": [1, {\"c\": \"d\"}]}},\"é\", 0, -0.5]",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 2
+},
+{
+"text": "[{a\": {\"b\": [1, {\"c\": \"d\"}}}, \"é\", 0, -0.",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 2
+},
+{
+"text": "[{a\": {\"b\": [1, {\"c\":\"d\"}]}}, 5\"é\", 0, -0.5]",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 2
+},
+{
+"text": "[{a\":{\"b",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 2
+},
+{
+"text": "[{b\"a: {\"b\": [1, {",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 2
+},
+{
+"text": "[{t\"a\" {b\": [1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 2
+},
+{
+"text": "[}{\"a\": ",
+"msg": "Expecting value",
+"pos": 1
+},
+{
+"text": "e[",
+"msg": "Expecting value",
+"pos": 0
+},
+{
+"text": "e{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 0
+},
+{
+"text": "f[{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\", 0, -0.",
+"msg": "Expecting value",
+"pos": 0
+},
+{
+"text": "t[{\"a\": {\"b\": ",
+"msg": "Expecting value",
+"pos": 0
+},
+{
+"text": "u",
+"msg": "Expecting value",
+"pos": 0
+},
+{
+"text": "u{\"a\": {\"b\" [1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting value",
+"pos": 0
+},
+{
+"text": "x",
+"msg": "Expecting value",
+"pos": 0
+},
+{
+"text": "{",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 1
+},
+{
+"text": "{\"",
+"msg": "Unterminated string starting at",
+"pos": 1
+},
+{
+"text": "{\"0completed",
+"msg": "Unterminated string starting at",
+"pos": 1
+},
+{
+"text": "{\"1completed\": true, \"acquisition_source\":\"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\" \"x\\u00e9\\n\"}",
+"msg": "Expecting ':' delimiter",
+"pos": 87
+},
+{
+"text": "{\"\\complet",
+"msg": "Invalid \\escape",
+"pos": 2
+},
+{
+"text": "{\"a\": 5{\"b\": [1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 7
+},
+{
+"text": "{\"a\": {\"b\": [1, {\" c\": \"d\"}]}}, \"é\", 0, -0.5]",
+"msg": "Extra data",
+"pos": 30
+},
+{
+"text": "{\"a\": {\"b\": [1, {\"c\": \"d\"}8]}}, \"é\",, 0, -0.5]",
+"msg": "Expecting ',' delimiter",
+"pos": 26
+},
+{
+"text": "{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\", 0, -0.5E]",
+"msg": "Extra data",
+"pos": 29
+},
+{
+"text": "{\"a\": {\"b\": [1, {\"c\": \"d\"}]}}, \"é\", 0,-0.5]",
+"msg": "Extra data",
+"pos": 29
+},
+{
+"text": "{\"a\": {\"b: [1, {\"c\": \"d\"}]}}, \"é\", n0, -0.5]",
+"msg": "Expecting ':' delimiter",
+"pos": 17
+},
+{
+"text": "{\"c",
+"msg": "Unterminated string starting at",
+"pos": 1
+},
+{
+"text": "{\"c[ompleted\": true, \"acquisition_source2\": \"ads\", \"n\": [1, 2.5, -3",
+"msg": "Expecting ',' delimiter",
+"pos": 67
+},
+{
+"text": "{\"cmplete\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"cmpleted",
+"msg": "Unterminated string starting at",
+"pos": 1
+},
+{
+"text": "{\"cmpleted\": true, \"accquisition_source\": \"ads\", \"n\": [1, 2.5 -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting ',' delimiter",
+"pos": 62
+},
+{
+"text": "{\"cmpleted\": true, \"acquisition_source\": \"ads\", \"n\": [",
+"msg": "Expecting value",
+"pos": 54
+},
+{
+"text": "{\"cmpleted\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e[9\\n\"}",
+"msg": "Invalid \\uXXXX escape",
+"pos": 90
+},
+{
+"text": "{\"cmpleted\": true, \"acquisition_source\": \"ads\"., \"n\": [1, 2.5, -3e2, null, ",
+"msg": "Expecting ',' delimiter",
+"pos": 46
+},
+{
+"text": "{\"co",
+"msg": "Unterminated string starting at",
+"pos": 1
+},
+{
+"text": "{\"co0mple,ted\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"co6mpleted\": true, \"acqui8sition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"-}",
+"msg": "Expecting ',' delimiter",
+"pos": 101
+},
+{
+"text": "{\"com",
+"msg": "Unterminated string starting at",
+"pos": 1
+},
+{
+"text": "{\"com+plete9d\": true, d\"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 22
+},
+{
+"text": "{\"com6pleted\": true, \"acquisition_source\": \"ds\", \"n\": [1, 2.5, -3e2, null",
+"msg": "Expecting ',' delimiter",
+"pos": 73
+},
+{
+"text": "{\"com7pleted\": t",
+"msg": "Expecting value",
+"pos": 15
+},
+{
+"text": "{\"com\\pleted\": true, \"-acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Invalid \\escape",
+"pos": 5
+},
+{
+"text": "{\"comlete\": true, \"acquisition_source\": \"ads\", \"n\": [1,",
+"msg": "Expecting value",
+"pos": 55
+},
+{
+"text": "{\"comleted\": true, \"acquisition_source\": \"ads\", \"n\": [x1, 2.5, -",
+"msg": "Expecting value",
+"pos": 54
+},
+{
+"text": "{\"comnpleted\": true, \"acquisit",
+"msg": "Unterminated string starting at",
+"pos": 21
+},
+{
+"text": "{\"comp",
+"msg": "Unterminated string starting at",
+"pos": 1
+},
+{
+"text": "{\"competed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting ',' delimiter",
+"pos": 73
+},
+{
+"text": "{\"competed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"compl+eted\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, 3e2, null, false], \"s\": \"x\\u0e9\\n\"}",
+"msg": "Invalid \\uXXXX escape",
+"pos": 91
+},
+{
+"text": "{\"compl[eted\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u0e\\n\"}",
+"msg": "Invalid \\uXXXX escape",
+"pos": 92
+},
+{
+"text": "{\"comple",
+"msg": "Unterminated string starting at",
+"pos": 1
+},
+{
+"text": "{\"comple\"te",
+"msg": "Expecting ':' delimiter",
+"pos": 9
+},
+{
+"text": "{\"comple7ted\": true, \"acquisition_source\": \"ads\", \"n\": [",
+"msg": "Expecting value",
+"pos": 56
+},
+{
+"text": "{\"comple]ted\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, nul, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 70
+},
+{
+"text": "{\"compleed\": true, \"acquisition_so5urce\": \"ads\", \"n\": [1, 2.5, -3e2, null, false],\"s\": \"x\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"compleed\": true, \"acquisition_source\":",
+"msg": "Expecting value",
+"pos": 40
+},
+{
+"text": "{\"compleed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"complet",
+"msg": "Unterminated string starting at",
+"pos": 1
+},
+{
+"text": "{\"complet1ed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"completEed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"complet[ed\": ",
+"msg": "Expecting value",
+"pos": 15
+},
+{
+"text": "{\"completbed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, 3e2, null\", false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting ',' delimiter",
+"pos": 73
+},
+{
+"text": "{\"completd\": true, \"acquisition_source\": \"ads",
+"msg": "Unterminated string starting at",
+"pos": 41
+},
+{
+"text": "{\"complete\": t",
+"msg": "Expecting value",
+"pos": 13
+},
+{
+"text": "{\"complete\": true, \"acquisition_source\": \"adls\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"complete1d\": true\", \"acuisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting ',' delimiter",
+"pos": 19
+},
+{
+"text": "{\"complete4d\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, falsfe]b, \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 76
+},
+{
+"text": "{\"complete5d\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false:], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting ',' delimiter",
+"pos": 81
+},
+{
+"text": "{\"completed\"",
+"msg": "Expecting ':' delimiter",
+"pos": 12
+},
+{
+"text": "{\"completed\" : true, \"acquisi",
+"msg": "Unterminated string starting at",
+"pos": 21
+},
+{
+"text": "{\"completed\" tru, \"acquisition_source\": \"ads\", \"n\"",
+"msg": "Expecting ':' delimiter",
+"pos": 13
+},
+{
+"text": "{\"completed\" true, \"acquisiti9on_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false, \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting ':' delimiter",
+"pos": 13
+},
+{
+"text": "{\"completed\"\": true, \"acquisiti",
+"msg": "Expecting ':' delimiter",
+"pos": 12
+},
+{
+"text": "{\"completed\"1: true, \"acquisitioxn_source\": \"ads\", \"fn\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting ':' delimiter",
+"pos": 12
+},
+{
+"text": "{\"completed\":  true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, f5alse], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 76
+},
+{
+"text": "{\"completed\": 9true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null,false], \"s\"1: \"x\\u00e9\\n\"}",
+"msg": "Expecting ',' delimiter",
+"pos": 15
+},
+{
+"text": "{\"completed\": rue, \"acquisition_source\":",
+"msg": "Expecting value",
+"pos": 14
+},
+{
+"text": "{\"completed\": rue, \"acquisition_source\": \"2ads\", \"n\": [1E, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 14
+},
+{
+"text": "{\"completed\": rue, \"acquisition_source\": \"ads\", \"n\": [1 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 14
+},
+{
+"text": "{\"completed\": rue, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u0e0e9\\n\"}",
+"msg": "Expecting value",
+"pos": 14
+},
+{
+"text": "{\"completed\": tr",
+"msg": "Expecting value",
+"pos": 14
+},
+{
+"text": "{\"completed\": trEue, \"acquisition_source\": \"ads\", \"n\"a: [1, 2.5, -3e2, null, false], \"s\": \"x \\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 14
+},
+{
+"text": "{\"completed\": tre, ",
+"msg": "Expecting value",
+"pos": 14
+},
+{
+"text": "{\"completed\": tre, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 14
+},
+{
+"text": "{\"completed\": tre, \"acquisition_sourcne\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 14
+},
+{
+"text": "{\"completed\": tru",
+"msg": "Expecting value",
+"pos": 14
+},
+{
+"text": "{\"completed\": true",
+"msg": "Expecting ',' delimiter",
+"pos": 18
+},
+{
+"text": "{\"completed\": true \"acquisitcion_ource\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting ',' delimiter",
+"pos": 19
+},
+{
+"text": "{\"completed\": true \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\0u00e9\\n\"}",
+"msg": "Expecting ',' delimiter",
+"pos": 19
+},
+{
+"text": "{\"completed\": true\", \"acquisition_sourtce\": \"ads\", \"n\" [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting ',' delimiter",
+"pos": 18
+},
+{
+"text": "{\"completed\": true, \"",
+"msg": "Unterminated string starting at",
+"pos": 20
+},
+{
+"text": "{\"completed\": true, \",acquisition_source\": \"ads\", \"n\"b: [1",
+"msg": "Expecting ':' delimiter",
+"pos": 53
+},
+{
+"text": "{\"completed\": true, \"a6quisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"completed\": true, \"ac",
+"msg": "Unterminated string starting at",
+"pos": 20
+},
+{
+"text": "{\"completed\": true, \"ac\"quisition_source\": ",
+"msg": "Expecting ':' delimiter",
+"pos": 24
+},
+{
+"text": "{\"completed\": true, \"acEquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"completed\": true, \"acqtuisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, fals8e], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 76
+},
+{
+"text": "{\"completed\": true, \"acqu:isition",
+"msg": "Unterminated string starting at",
+"pos": 20
+},
+{
+"text": "{\"completed\": true, \"acqui",
+"msg": "Unterminated string starting at",
+"pos": 20
+},
+{
+"text": "{\"completed\": true, \"acqui0sition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u",
+"msg": "Invalid \\uXXXX escape",
+"pos": 92
+},
+{
+"text": "{\"completed\": true, \"acquiition_sour",
+"msg": "Unterminated string starting at",
+"pos": 20
+},
+{
+"text": "{\"completed\": true, \"acquinsition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, fle], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 76
+},
+{
+"text": "{\"completed\": true, \"acquis",
+"msg": "Unterminated string starting at",
+"pos": 20
+},
+{
+"text": "{\"completed\": true, \"acquisi",
+"msg": "Unterminated string starting at",
+"pos": 20
+},
+{
+"text": "{\"completed\": true, \"acquisiion_sourceb\": \"ads\", \"n\": [, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 55
+},
+{
+"text": "{\"completed\": true, \"acquisit",
+"msg": "Unterminated string starting at",
+"pos": 20
+},
+{
+"text": "{\"completed\": true, \"acquisit1ion_source\": \"ads\", \"n\": [1, 25, -3e2, null, false], \"s\": \"x\\ux00e9\\n\"}",
+"msg": "Invalid \\uXXXX escape",
+"pos": 91
+},
+{
+"text": "{\"completed\": true, \"acquisitfion_source\": \"ads\", \"n\": [1, 2.5, -3e2, nullf, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting ',' delimiter",
+"pos": 74
+},
+{
+"text": "{\"completed\": true, \"acquisiti",
+"msg": "Unterminated string starting at",
+"pos": 20
+},
+{
+"text": "{\"completed\": true, \"acquisiti\non_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Invalid control character at",
+"pos": 30
+},
+{
+"text": "{\"completed\": true, \"acquisitifon_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u",
+"msg": "Invalid \\uXXXX escape",
+"pos": 92
+},
+{
+"text": "{\"completed\": true, \"acquisitioEn_source\": \"ads\", \"n\": [1",
+"msg": "Expecting ',' delimiter",
+"pos": 57
+},
+{
+"text": "{\"completed\": true, \"acquisitio_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"completed\": true, \"acquisitio_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, flse], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 74
+},
+{
+"text": "{\"completed\": true, \"acquisitio_source\": \"ads\", \"n\": [1, 2.5, 3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"completed\": true, \"acquisition",
+"msg": "Unterminated string starting at",
+"pos": 20
+},
+{
+"text": "{\"completed\": true, \"acquisition_ource\": \"ads\", \"n\" [",
+"msg": "Expecting ':' delimiter",
+"pos": 52
+},
+{
+"text": "{\"completed\": true, \"acquisition_ource\": \"ads\", \"n\": [1, 2.5, -3e2, null, false] \"s\": \"x\\u00e9\\n\"",
+"msg": "Expecting ',' delimiter",
+"pos": 81
+},
+{
+"text": "{\"completed\": true, \"acquisition_ource\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"completed\": true, \"acquisition_slo",
+"msg": "Unterminated string starting at",
+"pos": 20
+},
+{
+"text": "{\"completed\": true, \"acquisition_so7urce\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"",
+"msg": "Expecting ',' delimiter",
+"pos": 100
+},
+{
+"text": "{\"completed\": true, \"acquisition_so:urce\": \"ads\", \"n\": [1, 2.5, -3ex2, null, false, \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting ',' delimiter",
+"pos": 66
+},
+{
+"text": "{\"completed\": true, \"acquisition_soubrce\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"completed\": true, \"acquisition_souce\": \"a",
+"msg": "Unterminated string starting at",
+"pos": 41
+},
+{
+"text": "{\"completed\": true, \"acquisition_sourc\": \"ads\" \"n\": [1, 2.5, -3e2, null, ",
+"msg": "Expecting ',' delimiter",
+"pos": 47
+},
+{
+"text": "{\"completed\": true, \"acquisition_sourc\": \"ads\", \"n\": [1, 2.5, -3e2, nufll, false], \"s\": \"cx\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 68
+},
+{
+"text": "{\"completed\": true, \"acquisition_sourc\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"completed\": true, \"acquisition_sourcce\": \"ads\", \"n\": [1, 2.5, -3e2, ull, false], \"",
+"msg": "Expecting value",
+"pos": 70
+},
+{
+"text": "{\"completed\": true, \"acquisition_source \"ads\", \"n\": [1, 2.5, -3e2, null, false], s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting ':' delimiter",
+"pos": 41
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\" \"Eads\",\"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting ':' delimiter",
+"pos": 41
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\" \"ads\", \"n\": [1, 2.5, -E3e2, null, fals",
+"msg": "Expecting ':' delimiter",
+"pos": 41
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\"\": \"ads\", \"n\": [1, .5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting ':' delimiter",
+"pos": 40
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"0ads\", \"n\": [1, 2.5, -3e2, nul9l, fals",
+"msg": "Expecting value",
+"pos": 70
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"a8ds\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ad",
+"msg": "Unterminated string starting at",
+"pos": 42
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ad3s\", \"n\": [1, 2.5, -3e2, nul l, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 70
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\",",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 48
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", ",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 49
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\"",
+"msg": "Expecting ':' delimiter",
+"pos": 52
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\" [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting ':' delimiter",
+"pos": 53
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\" [1, 2.5, -3e2,null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting ':' delimiter",
+"pos": 53
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\"-: [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting ':' delimiter",
+"pos": 52
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\"6: [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting ':' delimiter",
+"pos": 52
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\"7: [1, 2.5, -3e2, null, fase], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting ':' delimiter",
+"pos": 52
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": ",
+"msg": "Expecting value",
+"pos": 54
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\":  [1, 2.5, -3e2, null, fase], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 76
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [",
+"msg": "Expecting value",
+"pos": 55
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1",
+"msg": "Expecting ',' delimiter",
+"pos": 56
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1 2.5, -3e2, null, false],\"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting ',' delimiter",
+"pos": 57
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, ",
+"msg": "Expecting value",
+"pos": 58
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2",
+"msg": "Expecting ',' delimiter",
+"pos": 59
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.",
+"msg": "Expecting ',' delimiter",
+"pos": 59
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -39e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3ae2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting ',' delimiter",
+"pos": 65
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e\"2, null,false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting ',' delimiter",
+"pos": 65
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e+2, null, false],\"s\": \"x\\1u00e9\\n\"}",
+"msg": "Invalid \\escape",
+"pos": 90
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, 2null, false], \"s\": \"x\\u00 e9\\n\"}",
+"msg": "Expecting ',' delimiter",
+"pos": 70
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, nll, fa",
+"msg": "Expecting value",
+"pos": 69
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, nll, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 69
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, nlull, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 69
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, nu[ll, false], \"s\": x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 69
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, nufll, fals7e], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 69
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, nul l, falsex], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 69
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, nul, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 69
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null",
+"msg": "Expecting ',' delimiter",
+"pos": 73
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, ",
+"msg": "Expecting value",
+"pos": 75
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, als0e], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 75
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, alse] \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 75
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, f4alse], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 75
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, fal",
+"msg": "Expecting value",
+"pos": 75
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, fal6se], \"s\": \"x\\u00e9n\"}",
+"msg": "Expecting value",
+"pos": 75
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, fale6], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 75
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, fale], \"s\":0 \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 75
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false ], \"s\": \"x\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false]",
+"msg": "Expecting ',' delimiter",
+"pos": 81
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"",
+"msg": "Unterminated string starting at",
+"pos": 83
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"fs\": \"x\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\" \"x\\u00e9\\n\"}",
+"msg": "Expecting ':' delimiter",
+"pos": 87
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"",
+"msg": "Unterminated string starting at",
+"pos": 88
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\00e9\\n\"}",
+"msg": "Invalid \\escape",
+"pos": 90
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u0+0e9\\n\"}",
+"msg": "Invalid \\uXXXX escape",
+"pos": 91
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9+\\n\"}",
+"ok": true
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"",
+"msg": "Expecting ',' delimiter",
+"pos": 99
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\nu\"}",
+"ok": true
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n}",
+"msg": "Unterminated string starting at",
+"pos": 88
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9n\"}",
+"ok": true
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u0e9\\n\"",
+"msg": "Invalid \\uXXXX escape",
+"pos": 91
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\":d \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 87
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\"}: \"x\\u00e9\\n\"}",
+"msg": "Expecting ':' delimiter",
+"pos": 86
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s: \"x\\0e9\\n\"}",
+"msg": "Expecting ':' delimiter",
+"pos": 88
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s: \"x\\u00e9\\n\"}",
+"msg": "Expecting ':' delimiter",
+"pos": 88
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 83
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false]4, \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting ',' delimiter",
+"pos": 81
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, falsed, \"s\": \"x\\u00e9\\",
+"msg": "Expecting ',' delimiter",
+"pos": 80
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, fase], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 75
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, fase], \"s\":4 \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 75
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, ffalse], \"s\" \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 75
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, flse], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 75
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, fnalse], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 75
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, ull, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 69
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2,] null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 68
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e26, null, false], \"s\": \"x\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3}e2, nul, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting ',' delimiter",
+"pos": 65
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -e",
+"msg": "Expecting value",
+"pos": 63
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5,-3e2, null, ffalse], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 74
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5E, -3e2, null, false], \"s\": \"x\\u00e9n\"}",
+"msg": "Expecting ',' delimiter",
+"pos": 61
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.b5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting ',' delimiter",
+"pos": 59
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.f5, 3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting ',' delimiter",
+"pos": 59
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 25, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 28.5,2 -3e2, null, false], \"s\": \"x\\u00e9\\n\"}u",
+"msg": "Expecting ',' delimiter",
+"pos": 65
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1,2.5, -3e2, nul, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 68
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1,2.5, -3e2, null, false], \"s\":",
+"msg": "Expecting value",
+"pos": 86
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1,E 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 57
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [1,} 2.5, -32, null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 57
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [10, 2.5, -3e2, null, false], \"s\"",
+"msg": "Expecting ':' delimiter",
+"pos": 87
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [18, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\": [61, 2.5, -3e2, null, false",
+"msg": "Expecting ',' delimiter",
+"pos": 81
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n\":é [1, 2.5,",
+"msg": "Expecting value",
+"pos": 53
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n0\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u0]0e9\\n\"}",
+"msg": "Invalid \\uXXXX escape",
+"pos": 92
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n3\": [1, 2.5, -3e2, null, false], \"\": \"x\\\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", \"n: [1, 2.5, -e2, null, fals7e], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting ':' delimiter",
+"pos": 83
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", 3\"n\":\" [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 49
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\", n\": [1, 2.5, -3e2, nu",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 49
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\",\"n\": +[1, 2.5,t -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 53
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\",\"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads\"5, \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting ',' delimiter",
+"pos": 47
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads, \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"e}",
+"msg": "Expecting ',' delimiter",
+"pos": 49
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"ads6\", \"n3\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"adus\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"as\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"auds\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\00e9\\n\"}",
+"msg": "Invalid \\escape",
+"pos": 91
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": \"dads\", \"n\": [1, 2.5, -3e2, null, false], \"s\"",
+"msg": "Expecting ':' delimiter",
+"pos": 87
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": 4\"ads\", \"n\": [1{, 2.5, -3e2, null, false]",
+"msg": "Expecting ',' delimiter",
+"pos": 43
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\": a\"ads\", \\\"n\": [1, 2.5, -3e2, null, false],l \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 42
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\":\"ads\"3, \"n\": [1, 2.5, -3e2, null, false] \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting ',' delimiter",
+"pos": 46
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\":, \"ads\", \"n\": [1, 2.5, -3e2, nll, fals], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 41
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\":e \"ads\",\"n\": [1, 2.5, -36e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 41
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\":u \"ads\", \"n\":[1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 41
+},
+{
+"text": "{\"completed\": true, \"acquisition_source\"u: \"ads\", \"n\": [1, 2.5, -3e2, nul1l, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting ':' delimiter",
+"pos": 40
+},
+{
+"text": "{\"completed\": true, \"acquisition_source: \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u\n00e9\\n\"}",
+"msg": "Expecting ':' delimiter",
+"pos": 42
+},
+{
+"text": "{\"completed\": true, \"acquisition_sourcfe\": \"ads\", \"n\": [1, 2.5, -3e2",
+"msg": "Expecting ',' delimiter",
+"pos": 68
+},
+{
+"text": "{\"completed\": true, \"acquisition_soure\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"completed\": true, \"acquisition_soure\": \"ads\", \"n\": [1, 2.5, -3e2, ull, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 68
+},
+{
+"text": "{\"completed\": true, \"acquisition_sou{rce\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"completed\": true, \"acquisition_surce\": \"ads\",\"\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"completed\": true, \"acquisiton_sourc\": \"ads\", \"n\": [1, 2.5, -3e2, null, false\\], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting ',' delimiter",
+"pos": 78
+},
+{
+"text": "{\"completed\": true, \"acquistion_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"completed\": true, \"acquistion_source\": \"ads\", \"n\": [1, 2.5, -3e2, ull, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 68
+},
+{
+"text": "{\"completed\": true, \"acquistion_source\": \"ads\", :\"n\": ",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 48
+},
+{
+"text": "{\"completed\": true, \"acquisuition_source\": \"ads\", ",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 50
+},
+{
+"text": "{\"completed\": true, \"acqusition+_source\": \"ads\", \"n\"e: [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting ':' delimiter",
+"pos": 52
+},
+{
+"text": "{\"completed\": true, \"acqusition_source\"",
+"msg": "Expecting ':' delimiter",
+"pos": 39
+},
+{
+"text": "{\"completed\": true, \"acqusition_source\": \"ads\", \"\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"",
+"msg": "Expecting ',' delimiter",
+"pos": 97
+},
+{
+"text": "{\"completed\": true, \"acqusition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u0e9\\n\"}",
+"msg": "Invalid \\uXXXX escape",
+"pos": 90
+},
+{
+"text": "{\"completed\": true, \"acqusitionu_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"completed\": true, \"acquuisition_souxrce\": \"ads\", \"n\": [1, 2.5, ",
+"msg": "Expecting value",
+"pos": 65
+},
+{
+"text": "{\"completed\": true, \"acq{uisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"xc\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"completed\": true, \"ac{quisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"completed\": true, \"aquisition_source\": \"ads\", n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 48
+},
+{
+"text": "{\"completed\": true, \"aquisition_source\": \"ads\"1, \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting ',' delimiter",
+"pos": 46
+},
+{
+"text": "{\"completed\": true, \"axcquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"completed\": true, \"cquisition_source\": \"ads\"",
+"msg": "Expecting ',' delimiter",
+"pos": 46
+},
+{
+"text": "{\"completed\": true, \"cquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"completed\": true, \"cquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2], nulnl, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 69
+},
+{
+"text": "{\"completed\": true, \"lacquisition_source",
+"msg": "Unterminated string starting at",
+"pos": 20
+},
+{
+"text": "{\"completed\": true, \"u",
+"msg": "Unterminated string starting at",
+"pos": 20
+},
+{
+"text": "{\"completed\": true, \"{acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, nu5ll, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 70
+},
+{
+"text": "{\"completed\": true, \"}cquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s: \"x\\u00e9\\n\"}",
+"msg": "Expecting ':' delimiter",
+"pos": 88
+},
+{
+"text": "{\"completed\": true, -\"acquisition_surce\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 20
+},
+{
+"text": "{\"completed\": true, .\"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 20
+},
+{
+"text": "{\"completed\": true, acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 20
+},
+{
+"text": "{\"completed\": true,\"acquisition_source\": \"ad\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"completed\": true,\"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\"",
+"msg": "Expecting ':' delimiter",
+"pos": 85
+},
+{
+"text": "{\"completed\": true,\"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"completed\": true3, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e29, null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting ',' delimiter",
+"pos": 18
+},
+{
+"text": "{\"completed\": truee, \"acquisition_source\": \"ads\", 3\"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u009\\n\"}",
+"msg": "Expecting ',' delimiter",
+"pos": 18
+},
+{
+"text": "{\"completed\": truée, \"acquisition_sourc\\e\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n",
+"msg": "Expecting value",
+"pos": 14
+},
+{
+"text": "{\"completed\": tu",
+"msg": "Expecting value",
+"pos": 14
+},
+{
+"text": "{\"completed\": tue, \"acquisition_source\": \"ads\", \"n\" [1, 25.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 14
+},
+{
+"text": "{\"completed\":9 true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting ',' delimiter",
+"pos": 15
+},
+{
+"text": "{\"completed\":n true, \"acqu",
+"msg": "Expecting value",
+"pos": 13
+},
+{
+"text": "{\"completed\":true, \"acqui-sition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, ",
+"msg": "Expecting value",
+"pos": 75
+},
+{
+"text": "{\"completed\":true, \"acquisiti",
+"msg": "Unterminated string starting at",
+"pos": 19
+},
+{
+"text": "{\"completed\"f: true, \"ac",
+"msg": "Expecting ':' delimiter",
+"pos": 12
+},
+{
+"text": "{\"completed0\": true, \"acq",
+"msg": "Unterminated string starting at",
+"pos": 21
+},
+{
+"text": "{\"completed2\": true, \"aaxcquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"completed: true \"a",
+"msg": "Expecting ':' delimiter",
+"pos": 19
+},
+{
+"text": "{\"completed: true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"",
+"msg": "Expecting ':' delimiter",
+"pos": 20
+},
+{
+"text": "{\"completed: true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], d\"s\": \"x\\u009\\n\"}",
+"msg": "Expecting ':' delimiter",
+"pos": 20
+},
+{
+"text": "{\"completedé\": true, \"acquisition_source\": \"ads\", \"n",
+"msg": "Unterminated string starting at",
+"pos": 50
+},
+{
+"text": "{\"completeed\": true, \"acquisition_source\": \"ds\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"completefd\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"sl\": \"x\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"completetd\": true, \"acquisition_source\": \"ads\", \"nn\": [1, 2.e5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting ',' delimiter",
+"pos": 61
+},
+{
+"text": "{\"complted\": true, \"acquisitio",
+"msg": "Unterminated string starting at",
+"pos": 19
+},
+{
+"text": "{\"complted\": true, \"acquisition_source\": \"ads\", \"n\" [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting ':' delimiter",
+"pos": 52
+},
+{
+"text": "{\"complted\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2,] ntull, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 67
+},
+{
+"text": "{\"complted\": true, \"acquisition_source\":n \"ads\", \"n\": [1, 2.5, -3e2, nll, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 40
+},
+{
+"text": "{\"comptleted\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u",
+"msg": "Invalid \\uXXXX escape",
+"pos": 92
+},
+{
+"text": "{\"com}pleted\": true, \"acquisition_source\": \"ad-s\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"copleted\": true",
+"msg": "Expecting ',' delimiter",
+"pos": 17
+},
+{
+"text": "{\"copleted\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -36e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"copleted\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"coxmpleted\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, fale], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting value",
+"pos": 76
+},
+{
+"text": "{\"ecompleted\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"ok": true
+},
+{
+"text": "{\"o",
+"msg": "Unterminated string starting at",
+"pos": 1
+},
+{
+"text": "{\"ompleted\": true, \"a:cquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"",
+"msg": "Expecting ',' delimiter",
+"pos": 99
+},
+{
+"text": "{8\"complet",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 1
+},
+{
+"text": "{E\"completed\": tr",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 1
+},
+{
+"text": "{comple8te",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 1
+},
+{
+"text": "{completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e9\\n\"}",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 1
+},
+{
+"text": "{completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u0e9\\n\"}",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 1
+},
+{
+"text": "{completed\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": n\"x\\u00e9\\n\"}",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 1
+},
+{
+"text": "{complted\": true, \"acquisition_source\": \"ads\", \"n\": [1, 2.5, -3e2, null, false], \"s\": \"x\\u00e",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 1
+},
+{
+"text": "{x",
+"msg": "Expecting property name enclosed in double quotes",
+"pos": 1
+}
+]

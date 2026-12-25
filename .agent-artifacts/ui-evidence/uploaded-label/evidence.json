@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-uploaded-label-all-screens.png",
+      "platform": "mobile-ios",
+      "description": "On the Way, both Offline Sync layouts and Sync details, before on the left and after on the right, dark then light. Uploaded recordings read Uploaded instead of Transcribing.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

@@ -1,8 +1,14 @@
 package finalization
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"testing"
+
+	"github.com/BasedHardware/omi/backend-go/internal/finalization/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 func TestF10NotesReuseRequiresEnabledMatchingInputAndIntactOutput(t *testing.T) {
@@ -64,5 +70,39 @@ func TestServingNotesDropUnknownAndDuplicateSourceIDs(t *testing.T) {
 	got := notes.Sections[0].SourceSegmentIDs
 	if len(got) != 1 || got[0] != "s1" {
 		t.Fatalf("unexpected source IDs %v", got)
+	}
+}
+
+type inlinePrompt struct{}
+
+func (inlinePrompt) PrepareNotes(context.Context, queue.Guarded, Claim, Conversation) (NotesPlan, error) {
+	return NotesPlan{InlineFanout: true}, nil
+}
+
+type inlineReplay struct {
+	*Service
+	result chan error
+}
+
+func (r inlineReplay) Work(ctx context.Context, run *queue.Run) queue.Outcome {
+	claim := Claim{Intent: Intent{Trigger: rules.SyncUpdate}}
+	_, _, _, err := r.prepareNotes(ctx, run, claim, &Conversation{})
+	r.result <- err
+	r.result <- r.persist(ctx, run, claim, Conversation{InlineFanout: true, Comparison: "initial"}, nil, "", "", &Fanout{})
+	return queue.Done()
+}
+
+func TestInlineReplayRefusesOrdinaryDocuments(t *testing.T) {
+	p, req := fixture()
+	s, h := setup(t, p, queuetest.Policy())
+	intent := admit(t, s, req)
+	s.NotesPrompt = inlinePrompt{}
+	handler := inlineReplay{s, make(chan error, 2)}
+	h.Start(map[string]queue.Handler{Kind: handler})
+	settled(t, h, intent, queue.TerminalSuccess)
+	for _, step := range []string{"prepare", "persist"} {
+		if err := <-handler.result; !errors.Is(err, ErrAtomicFanoutRequired) || p.applied != 0 {
+			t.Fatalf("%s returned %v with %d ordinary writes", step, err, p.applied)
+		}
 	}
 }

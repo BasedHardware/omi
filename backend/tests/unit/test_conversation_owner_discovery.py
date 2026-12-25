@@ -87,11 +87,15 @@ def test_missing_owner_is_unavailable(store):
 
 
 def test_soft_deleted_bounded_chat_does_not_decode(store, monkeypatch):
-    store.doc.get.return_value = snapshot(deleted=True, transcript_segments='secret')
+    marker_ref = store.client.collection.return_value.document.return_value
+    marker_ref.path = 'account_deletions/owner'
+    store.doc.path = 'users/owner/conversations/cid'
+    absent = SimpleNamespace(reference=marker_ref, exists=False, to_dict=lambda: None)
+    store.client.get_all.return_value = [snapshot(deleted=True, transcript_segments='secret'), absent]
     decode = MagicMock(side_effect=AssertionError('must not decode deleted data'))
     monkeypatch.setattr(conversations, '_decode_public_transcript_segments_bounded', decode)
     assert conversations.get_public_shared_conversation_bounded('owner', 'cid', firestore_client=store.client) is None
-    assert 'deleted' in store.doc.get.call_args.kwargs['field_paths']
+    assert 'deleted' in store.client.get_all.call_args.kwargs['field_paths']
     decode.assert_not_called()
 
 

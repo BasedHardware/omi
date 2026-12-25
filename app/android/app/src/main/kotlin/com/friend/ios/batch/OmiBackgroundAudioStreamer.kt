@@ -492,11 +492,11 @@ class OmiBackgroundAudioStreamer internal constructor(
 }
 
 /** Expiry of a JWT in epoch millis, or null when the token is not a readable JWT. */
-internal fun jwtExpiryMs(token: String): Long? = try {
+internal fun jwtExpiryMs(token: String, owner: String? = null): Long? = try {
     val parts = token.split('.')
     if (parts.size != 3) null else {
         val claims = JSONObject(String(Base64.getUrlDecoder().decode(parts[1]), Charsets.UTF_8))
-        if (claims.has("exp")) claims.getLong("exp") * 1000 else null
+        if (claims.has("exp") && (owner == null || claims.optString("sub") == owner)) claims.getLong("exp") * 1000 else null
     }
 } catch (_: Exception) {
     null

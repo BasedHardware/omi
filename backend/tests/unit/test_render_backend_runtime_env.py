@@ -574,10 +574,10 @@ def test_backend_integration_deploy_pins_mcp_serving_capacity():
     integration_min = "--min-instances=${{ inputs.runtime_env == 'prod' && '3' || '0' }}"
     # 2026-11-01 packing: enrichment (/v2/enrichment/run) holds LLM-bound requests at ~27% CPU,
     # so concurrency 40 scaled integration 3 -> 8.3 instances. 80 per instance with 64 postprocess
-    # threads (prod overlay) and 4Gi packs them; 80 x 35 also widens MCP's slot ceiling. Dev keeps
+    # threads (prod overlay) and ops-owned memory packs them; 80 x 35 also widens MCP's slot ceiling. Dev keeps
     # 40/2Gi with the default 24 threads.
     for flag in (
-        "--memory=${{ inputs.runtime_env == 'prod' && '4Gi' || '2Gi' }}",
+        "--memory=${{ inputs.runtime_env == 'prod' && steps.ops-memory.outputs.backend_integration || '2Gi' }}",
         "--concurrency=${{ inputs.runtime_env == 'prod' && '80' || '40' }}",
         integration_min,
         # 2026-11-20: the cap is live-resolved (prod fresh-service default 35) so a capacity
@@ -951,6 +951,11 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
         'MODULATE_API_KEY',
         'OMI_LLM_GATEWAY_SERVICE_TOKEN',
         'SONIOX_API_KEY',
+        # Task export renews Google Tasks and Asana sign-ins on every role that can export a task.
+        'GOOGLE_TASKS_CLIENT_ID',
+        'GOOGLE_TASKS_CLIENT_SECRET',
+        'ASANA_CLIENT_ID',
+        'ASANA_CLIENT_SECRET',
     }
     # Plugin Transport v2 backend issuer secrets (David, 2026-12-07: wire v2 Ed25519 keys + registry).
     plugin_transport = {
@@ -979,12 +984,16 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
             'KEIKI_WHATSAPP_SIGNING_SECRET',
             # Google Play Billing account-id HMAC key (purchase binding; backend serves the Play routes).
             'PLAY_ACCOUNT_ID_HMAC_KEY',
+            # SCA-9589 Shopify prepaid grants: webhook HMAC secret and the shared Resend key for the claim email
+            # (David, 2026-12-17: backend-runtime secretAccessor on both).
+            'SHOPIFY_WEBHOOK_SECRET',
         },
         'backend-sync': common
         | plugin_transport
         | {'GOOGLE_MAPS_API_KEY', 'DREAM_AGENT_FEEDBACK_SALT', 'TYPESENSE_HOST', 'TYPESENSE_API_KEY'},
         'backend-sync-backfill': common | plugin_transport,
-        'backend-integration': common | plugin_transport | {'POSTHOG_EVENTS_API_KEY'},
+        # Hosted MCP runs here; get_memories pages through MemoryService.read_page, which signs its cursor.
+        'backend-integration': common | plugin_transport | {'POSTHOG_EVENTS_API_KEY', 'MEMORY_V3_CURSOR_SECRET'},
     }
     job_baseline = {
         'notifications-job': {
@@ -1018,27 +1027,55 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
     # Nik 2026-12-01 (#26771): the settle-older owner list (his own owner tag only) mounts version 1 on every
     # builder runner.
     settle_older = ('CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', 'CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', '1')
-    # David 2026-12-09 (#27655, SCA-2918): the locked-closure owner list mounts version 2 (the first measured owner)
-    # on every closure loader.
-    locked_owners = ('CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS', 'CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS', '2')
+    # David 2026-12-09 (#27655, SCA-2918): the locked-closure owner list mounts one version on every closure loader;
+    # version 3 is version 2 plus one watch-high parked owner (David 2026-12-15, SCA-9095); version 4 is version 3
+    # plus Support's parked account (Chief of Staff 2026-12-15 after #28497 24h clean check).
+    locked_owners = ('CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS', 'CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS', '4')
     recovery_dsn = ('GO_QUEUE_ERASE_RECOVERY_DATABASE_URL', 'GO_QUEUE_ERASE_RECOVERY_DATABASE_URL', '2')
     # SCA-4373: Step 0 mounts both versioned secrets on the four managed API/sync roles.
     batch_step0 = {
         ('GO_BATCH_SESSION_EDGE_KEY', 'go-batch-session-edge-key', '1'),
         ('GO_BATCH_SESSION_UID_ALLOWLIST', 'go-batch-session-uid-allowlist', '1'),
     }
+    # #28052: the Superwall custom store events key, version 1, on the roles that report Stripe lifecycle
+    # events (the API webhook, the first-report task handler); the projection pump inherits it from integration.
+    superwall_key = ('SUPERWALL_CUSTOM_STORE_API_KEY', 'SUPERWALL_CUSTOM_STORE_API_KEY', '1')
+    # #28412 parked language pilot (Chief of Staff acting for Nik, 2026-12-17): one owner uid, version 1, on the
+    # recovery role only.
+    parked_language_owners = (
+        'BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_OWNERS',
+        'BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_OWNERS',
+        '1',
+    )
     pinned = {
         ('services', 'backend'): {
             (_LIVE_RECAP_COHORT, _LIVE_RECAP_COHORT, '1'),
+            # SCA-9589: the shared Resend key under a grant-only name (David, 2026-12-17).
+            ('SHOPIFY_GRANT_RESEND_API_KEY', 'RESEND_API_KEY', 'latest'),
             settle_older,
             locked_owners,
             recovery_dsn,
+            superwall_key,
         }
         | batch_step0,
-        **{
-            ('services', name): {settle_older, locked_owners, recovery_dsn} | batch_step0
-            for name in ('backend-sync', 'backend-sync-backfill', 'backend-integration')
-        },
+        ('services', 'backend-sync'): {
+            settle_older,
+            locked_owners,
+            recovery_dsn,
+            ('RECORD_WAL_RETAIN_ORIGINAL_OWNER_KEY', 'RECORD_WAL_ROLLOVER_S1_OWNER_KEY', '2'),
+            ('RECORD_WAL_ROLLOVER_S1_OWNER_KEY', 'RECORD_WAL_ROLLOVER_S1_OWNER_KEY', '2'),
+        }
+        | batch_step0,
+        ('services', 'backend-sync-backfill'): {settle_older, locked_owners, recovery_dsn} | batch_step0,
+        ('services', 'backend-integration'): {
+            settle_older,
+            locked_owners,
+            recovery_dsn,
+            superwall_key,
+            parked_language_owners,
+        }
+        | batch_step0,
+        ('services', 'backend-projection-pump'): {settle_older, locked_owners, superwall_key},
     }
     prod = _MANIFEST['environments']['prod']
     for kind, baseline in (('services', service_baseline), ('jobs', job_baseline)):
@@ -1561,7 +1598,7 @@ def test_firestore_cut_switches_preserve_operator_next_roll_policy(environment):
         assert not retired.intersection(service.get('secrets', {}))
         assert retired.intersection(service.get('forbidden_env', [])) == (retired if environment == 'prod' else set())
         if environment == 'prod' and name in ('backend-sync', 'backend-integration'):
-            assert env['BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED'] == {'value': 'true', 'category': 'ops_kill'}
+            assert env['BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED'] == {'value': 'false', 'category': 'ops_kill'}
         else:
             assert 'BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED' not in env
 
@@ -1640,8 +1677,7 @@ def test_firestore_train_preserves_monthly_reader_scope_and_cloud_run_overrides(
                 # SCA-6364: count-verified list bookmarks serve on the list-serving API roles; shadow off.
                 wanted.update(conversation_list_bookmark=100, conversation_list_bookmark_shadow=0)
         if environment == 'prod' and (enabled or name == 'gke/backend-listen'):
-            # SCA-6348: the late-erasure owner share on every reconciler and purge-consumer host.
-            wanted['bpp_late_erasure_execute'] = 10
+            assert env['BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS']['value'] == 'account_deleted', name
         assert json.loads(literal['value']) == wanted, name
         monkeypatch.setenv('FIRESTORE_READ_LEVERS', literal['value'])
         # SCA-1750: prod listen/pusher read the same monthly doc as the Cloud Run billing
@@ -1663,10 +1699,9 @@ def test_firestore_train_preserves_monthly_reader_scope_and_cloud_run_overrides(
         values_path = _SCRIPT.parents[1] / 'charts' / chart / f'{environment}_omi_{chart.replace("-", "_")}_values.yaml'
         values = yaml.safe_load(values_path.read_text())
         chart_env = {entry['name']: entry.get('value') for entry in values['env']}
-        chart_wanted = {**expected}
         if environment == 'prod' and chart == 'backend-listen':
-            chart_wanted['bpp_late_erasure_execute'] = 10  # SCA-6348 owner share
-        assert json.loads(chart_env['FIRESTORE_READ_LEVERS']) == chart_wanted
+            assert chart_env['BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS'] == 'account_deleted'
+        assert json.loads(chart_env['FIRESTORE_READ_LEVERS']) == expected
         monkeypatch.setenv('FIRESTORE_READ_LEVERS', chart_env['FIRESTORE_READ_LEVERS'])
         assert chart_env['FSR_USAGE_MONTH_TOTAL_EPOCH'] == ('c2fs_20261026_r1' if environment == 'prod' else 'v1')
 
@@ -1926,3 +1961,28 @@ def test_retired_job_status_poll_settings_are_absent(monkeypatch, environment):
     for service in config['cloud_run']['services'].values():
         rendered = _MODULE['_render_env_vars'](service['env'])
         assert retired.isdisjoint(dict(_MODULE['_parse_deploy_cloud_run_env_vars'](rendered)))
+
+
+@pytest.mark.parametrize('service', ['backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'])
+def test_prod_record_routing_and_settlement_settings(service):
+    env = _MANIFEST['environments']['prod']['cloud_run']['services'][service]['env']
+    assert env['GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED'] == {'value': 'false', 'category': 'rollout'}
+    assert env['GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED'] == {'value': 'true', 'category': 'rollout'}
+
+
+def test_prod_import_jobs_tasks_queue_binds_on_backend_and_integration(monkeypatch):
+    prod = _MANIFEST['environments']['prod']
+    _set_workflow_bound_env(monkeypatch, prod)
+    expected = {
+        'IMPORT_JOBS_TASKS_QUEUE': 'import-jobs',
+        'IMPORT_JOBS_HANDLER_URL': 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/internal/imports/limitless/run',
+    }
+    for name, service in prod['cloud_run']['services'].items():
+        rendered = dict(_MODULE['_parse_deploy_cloud_run_env_vars'](_MODULE['_render_env_vars'](service['env'])))
+        actual = {key: rendered[key] for key in expected if key in rendered}
+        if name in {'backend', 'backend-integration'}:
+            assert actual == expected, name
+            for key, value in expected.items():
+                assert service['env'][key] == {'value': value, 'category': 'reliability'}, (name, key)
+        else:
+            assert actual == {}, name

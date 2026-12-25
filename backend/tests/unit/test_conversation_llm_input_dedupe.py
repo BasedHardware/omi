@@ -8,6 +8,7 @@ import pytest
 
 from utils.conversations import llm_input_dedupe as dedupe
 from utils.llm import margin_attribution
+from models.transcript_segment import TranscriptSegment, Translation
 
 
 @pytest.fixture
@@ -431,29 +432,19 @@ def test_empty_notes_checkpoint_is_not_first_summary_success(monkeypatch):
     assert output.overview == rich.overview
 
 
-def test_effective_packet_cohort_and_version_invalidate_notes_checkpoint(enabled, monkeypatch):
-    from utils.llm import notes_packet
-    from config.refactor_modes import uid_digest
+def test_notes_checkpoint_keeps_the_legacy_packet_identity(enabled, monkeypatch):
+    # The retired packet-v2 arm keyed reuse on this pair; every account carried
+    # the legacy value, so existing notes fingerprints must keep matching.
+    seen = []
+    real = dedupe.fingerprint
 
-    owner = 'synthetic-packet-account'
-    monkeypatch.setenv('NOTES_PACKET_V2_MODE', 'shadow')
-    monkeypatch.delenv('NOTES_PACKET_V2_MODE_SERVE_UID_SHA256S', raising=False)
-    monkeypatch.delenv('NOTES_PACKET_V2_MODE_SERVE_PERCENT', raising=False)
-    generate = Mock(return_value='synthetic output')
+    def capture(feature, inputs):
+        seen.append(inputs)
+        return real(feature, inputs)
 
-    def digest():
-        hashes = {}
-        dedupe.notes(owner, enabled, 'synthetic prefix', generate, hashes)
-        return hashes[dedupe.NOTES_HASH]
-
-    legacy = digest()
-    monkeypatch.setenv('NOTES_PACKET_V2_MODE_SERVE_UID_SHA256S', uid_digest(owner))
-    serving = digest()
-    assert serving != legacy
-    monkeypatch.setattr(notes_packet, 'PACKET_VERSION', notes_packet.PACKET_VERSION + 1)
-    assert digest() != serving
-    monkeypatch.setenv('NOTES_PACKET_V2_MODE', 'off')
-    assert digest() == legacy
+    monkeypatch.setattr(dedupe, 'fingerprint', capture)
+    dedupe.notes('synthetic-packet-account', enabled, 'synthetic prefix', Mock(return_value='out'), {})
+    assert seen and seen[0]['notes_packet'] == {'mode': 'legacy', 'version': 1}
 
 
 def test_implementation_digest_is_the_explicit_prompt_version():
@@ -667,6 +658,12 @@ def test_key_modes_do_not_read_dependency_metadata_per_call(enabled, monkeypatch
         ('notes-10', 6000),
         ('notes-11', 200),
         ('notes-11', 6000),
+        ('notes-14', 200),
+        ('notes-14', 6000),
+        ('notes-15', 200),
+        ('notes-15', 6000),
+        ('notes-16', 200),
+        ('notes-16', 6000),
     ],
 )
 def test_quality_contract_reuses_clean_old_checkpoint_without_a_paid_call(enabled, monkeypatch, version, words):
@@ -810,3 +807,77 @@ def test_repair_reservation_error_reuses_filtered_output_without_spending(enable
     output = dedupe.notes('u', enabled, 'unchanged', generate, {})
     assert output.overview == 'Approval Friday.'
     generate.assert_not_called()
+
+
+def test_l1_translation_reuses_only_same_owner_source_and_feedback(memory_stack, monkeypatch):
+    from database import conversations
+
+    _, conversation, _ = memory_stack
+    monkeypatch.setenv('CONVERSATION_LLM_INPUT_DEDUPE_ENABLED', 'true')
+    segments = conversation.transcript_segments
+    inputs = {'prefix': 'voice', 'segments': segments, 'rejected_examples': ()}
+    row = {
+        'sync_content_revision': conversation.sync_content_revision,
+        dedupe.L1_HASH: dedupe.fingerprint('l1', inputs),
+    }
+    monkeypatch.setattr(
+        conversations,
+        'get_conversation_raw_snapshot',
+        lambda uid, cid, **kw: row if uid == 'u' and cid == 'memory-input' else {},
+    )
+    segments[0].translations = [Translation(lang='fr', text='Vendredi')]
+
+    def matches(uid='u', **changes):
+        return dedupe.l1_input(uid, conversation, {**inputs, **changes}, db_client=Mock())[1]
+
+    assert matches()
+    assert segments[0].translations[0].lang == 'fr'
+    assert not matches('other')
+    assert not matches(rejected_examples=('old fact',))
+    for field, value in [
+        ('text', 'Saturday'),
+        ('person_id', 'person'),
+        ('id', 'other'),
+        ('start', 1),
+        ('is_user', True),
+    ]:
+        assert not matches(segments=[segments[0].model_copy(update={field: value})])
+    row['deleted'] = True
+    assert not matches()
+    row.update(deleted=False, sync_content_revision=2)
+    assert not matches()
+
+
+@pytest.mark.parametrize('stable', [False, True])
+def test_translation_across_compatible_checkpoints(enabled, monkeypatch, stable):
+    segment = TranscriptSegment(id='s', text='Friday', is_user=True, start=0, end=1)
+    inputs = {'prefix': 'voice', 'segments': [segment], 'rejected_examples': ()}
+    row = {}
+    monkeypatch.setattr(dedupe, '_stored', lambda *args, **kwargs: row)
+    monkeypatch.setattr(dedupe, 'noise_skip_enabled', lambda: stable)
+    monkeypatch.setenv('MEMORY_MODEL_CALL_REUSE_ENABLED', 'true')
+    metrics = dedupe.memory_call_reuse
+    skips = metrics.SKIPPED.labels('memory-l1', 'translations_added')
+    before = skips._value.get()
+
+    def check(outcome, expected, **changes):
+        counter = metrics.DECISIONS.labels('memory-l1', outcome)
+        start = counter._value.get()
+        current = {**inputs, **changes}
+        digest, hit = dedupe.l1_input('u', enabled, current)
+        assert digest == dedupe.fingerprint('l1', current)
+        assert hit is expected
+        assert counter._value.get() == start + 1
+        return digest
+
+    row[dedupe.L1_HASH] = check('no_checkpoint', False)
+    monkeypatch.setattr(dedupe, 'noise_skip_enabled', lambda: not stable)
+    check('exact_checkpoint', True)
+    check('no_translation', False, prefix='different')
+    segment.translations = [Translation(lang='fr', text='Vendredi')]
+    check('compatible_reuse', True)
+    check('input_changed', False, rejected_examples=('new rejection',))
+    check('input_changed', False, segments=[segment.model_copy(update={'is_user': False})])
+    monkeypatch.setenv('MEMORY_MODEL_CALL_REUSE_ENABLED', 'false')
+    check('disabled', False)
+    assert skips._value.get() == before + 1

@@ -169,8 +169,8 @@ final class RatingPromptManager: ObservableObject {
     RemotePromptEngine.shared.recordQuestionAsked()
   }
 
-  /// Rating just submitted this session — drives the thank-you state. 4-5
-  /// star raters get a refer-a-friend proposal; lower ratings auto-hide.
+  /// Rating just submitted this session — drives the thank-you state, which
+  /// auto-hides so the built-in ask releases the bottom slot on its own.
   @Published private(set) var thankYouRating: Int?
 
   func submit(rating: Int) {
@@ -204,11 +204,9 @@ final class RatingPromptManager: ObservableObject {
     thankYouRating = clamped
     refresh()
     submitToBackend(rating: clamped, comment: comment)
-    if clamped < 4 {
-      Task { @MainActor in
-        try? await Task.sleep(nanoseconds: 6_000_000_000)
-        if self.thankYouRating == clamped { self.closeThankYou() }
-      }
+    Task { @MainActor in
+      try? await Task.sleep(nanoseconds: 6_000_000_000)
+      if self.thankYouRating == clamped { self.closeThankYou() }
     }
   }
 
@@ -240,12 +238,6 @@ final class RatingPromptManager: ObservableObject {
 
   func closeThankYou() {
     thankYouRating = nil
-    RemotePromptEngine.shared.builtInAskChanged()
-  }
-
-  func referFriend() {
-    thankYouRating = nil
-    NotificationCenter.default.post(name: .openReferralSheet, object: nil)
     RemotePromptEngine.shared.builtInAskChanged()
   }
 
@@ -431,8 +423,8 @@ enum RatingPromptLayout {
 }
 
 enum RatingPromptButtonStyle {
-  static let referralKind: OmiButtonStyle.Kind = .primary
-  static let referralSize: OmiButtonStyle.Size = .compact
+  static let primaryKind: OmiButtonStyle.Kind = .primary
+  static let primarySize: OmiButtonStyle.Size = .compact
 }
 
 /// Closable sticky bar pinned to the bottom of the main window asking
@@ -443,8 +435,8 @@ struct RatingPromptBar: View {
   @State private var commentDraft = ""
 
   var body: some View {
-    if let rating = manager.thankYouRating {
-      thankYouContent(rating: rating)
+    if manager.thankYouRating != nil {
+      thankYouContent
     } else if manager.commentPendingScore != nil {
       // Low score awaiting an optional comment: the bar stays up so the
       // built-in ask keeps right of way in RemotePromptEngine.
@@ -491,24 +483,11 @@ struct RatingPromptBar: View {
     }
   }
 
-  private func thankYouContent(rating: Int) -> some View {
+  private var thankYouContent: some View {
     barChrome {
       Text(manager.config.thankYouText)
         .font(.system(size: 13, weight: .semibold))
         .foregroundColor(.primary)
-
-      if rating >= 4 {
-        Text(manager.config.referCtaText)
-          .font(.system(size: 13))
-          .foregroundColor(.secondary)
-        Button("Refer a friend") {
-          manager.referFriend()
-        }
-        .buttonStyle(
-          OmiButtonStyle(
-            RatingPromptButtonStyle.referralKind,
-            size: RatingPromptButtonStyle.referralSize))
-      }
 
       closeButton { manager.closeThankYou() }
     }
@@ -546,8 +525,8 @@ struct RatingPromptBar: View {
       }
       .buttonStyle(
         OmiButtonStyle(
-          RatingPromptButtonStyle.referralKind,
-          size: RatingPromptButtonStyle.referralSize))
+          RatingPromptButtonStyle.primaryKind,
+          size: RatingPromptButtonStyle.primarySize))
 
       Button("Skip") {
         manager.skipPendingComment()

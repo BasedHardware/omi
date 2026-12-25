@@ -1,0 +1,8 @@
+{
+  "path": "/v1/mcp/goals",
+  "scopes": [],
+  "status": 403,
+  "body": {
+    "detail": "Insufficient permissions. Required scope: goals.read"
+  }
+}

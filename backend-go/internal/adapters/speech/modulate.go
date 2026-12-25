@@ -36,11 +36,13 @@ type Config struct {
 
 // Modulate sends Velma-2 batch requests. Its instances can share an operation store.
 type Modulate struct {
-	endpoint string
-	key      string
-	docs     *docstore.Store
-	codec    crypt.Codec
-	http     *http.Client
+	// observe429 counts each reserved HTTP rejection before any retry.
+	observe429 func()
+	endpoint   string
+	key        string
+	docs       *docstore.Store
+	codec      crypt.Codec
+	http       *http.Client
 }
 
 // NewModulate builds the adapter without making a network request.
@@ -104,18 +106,27 @@ func modulateTransport() *http.Transport {
 type Request struct {
 	Audio    []byte
 	Language string
+	// LanguageHint is set only by a caller that gated it on the owner's
+	// single-language mode. Velma-2 receives ModulateLanguageHint(LanguageHint) as
+	// its language field. Language is never sent; an empty hint keeps auto-detection.
+	LanguageHint string
 	// DisableDiarization opts out of Python's default speaker diarization.
 	DisableDiarization bool
 	// UseOwnerKey selects an explicitly supported owner-key route. The Python
 	// Modulate route uses the managed credential even for enrolled BYOK owners.
 	UseOwnerKey bool
 	OwnerKey    string
+	// Job resumes a Soniox job this chunk already paid for. ChunkKey and Reservation
+	// name the grant a new job is saved under, so that a lost worker's can be resumed.
+	Job, ChunkKey, Reservation string
 }
 
 // Transcript is the vendor-normalized result in memory.
 type Transcript struct {
 	Utterances []Utterance
 	Language   string
+	// Release removes reserved vendor staging only after a durable receipt.
+	Release func() `json:"-"`
 }
 
 // Utterance is one non-blank vendor turn in capture-relative seconds.

@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "FC-cancel-ends-prepaid-term-at-trial-end",
+  "family": "vendor-platform-behavior",
+  "violated_contract": "A cancel of a subscription whose discount prepays a fixed term (the Shopify prepaid year: a 100%-off coupon for 12 months, redeemed behind a 7-day trial) must keep the plan until that term ends and then stop renewing. Stripe's cancel_at_period_end ends a subscription at its current period, which during a trial is the trial end, not the end of the prepaid discount, so a buyer who cancelled in the trial to stop the renewal lost the paid year at day 7 (Dec 2026: 26 such subscriptions in 45 days, cancelled from the app, the customer portal and Support).",
+  "canonical_prevention": "Identify the prepaid term from the subscription's own discount (coupon id, discount end) in one pure module, and route every period-end cancel through it: the app cancel endpoint sets Stripe cancel_at to the discount's end, and the customer.subscription.updated webhook moves a period-end cancel made in the portal, by Support or in the Dashboard after a live re-read. Project the kept end as the plan's end with no renewal, and leave immediate cancels alone.",
+  "canonical_prevention_artifact": [
+    "backend/config/prepaid_year.py",
+    "backend/tests/unit/test_prepaid_year_cancel.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend/config/prepaid_year.py",
+    "backend/routers/payment.py",
+    "backend/utils/stripe.py"
+  ],
+  "status": "open"
+}

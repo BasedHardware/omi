@@ -38,7 +38,8 @@ class Cv1WalRepairReport {
 /// the rest: only files holding a frame that is not CV1 Opus are repaired.
 bool cv1RepairCandidate(Wal wal) =>
     wal.status == WalStatus.uploadRejected &&
-    wal.uploadRejectionReason == WalUploadRejection.serverRefused &&
+    (wal.uploadRejectionReason == WalUploadRejection.serverRefused ||
+        wal.uploadRejectionReason == WalUploadRejection.audioDecodeFailed) &&
     wal.uploadRejectionStatusCode == 400 &&
     wal.storage == WalStorage.disk &&
     wal.originalStorage == WalStorage.sdcard &&

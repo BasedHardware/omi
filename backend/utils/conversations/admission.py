@@ -17,6 +17,7 @@ from datetime import datetime
 from typing import Any
 
 from config.conversations_v3 import quality_guards_enabled, r20261026_02_gate_enabled
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversations.user_authority import protected_from_stored_media
 from utils.conversations.v3.word_floor import MIN_HOME_WORDS, has_unspaced_script, text_word_count
 
@@ -63,6 +64,8 @@ def excluded_by_r20261026_02(conversation: Any) -> bool:
     Current user authority (kept or restored, a user title, photos, manually labelled owner speech) outranks a
     passive classification, exactly as it outranks a stored media kind in ``relevance_content``.
     """
+    if is_pre_pairing_quarantined(conversation):
+        return True
     if conversation is None or not r20261026_02_gate_enabled():
         return False
     passive = bool(
@@ -103,13 +106,37 @@ def owner_absence_conclusive(segments: Any, resolution: Any = None) -> bool:
     return True
 
 
+def short_manual_self_note(conversation: Any) -> bool:
+    """A short manual Finish with one voice and no explicit non-owner label: the owner's own voice note."""
+    if _field(conversation, 'manual_end') is not True:
+        return False
+    segments = list(_field(conversation, 'transcript_segments') or ())
+    if not segments or any(_field(s, 'speaker_identity_status') in NON_OWNER_STATUSES for s in segments):
+        return False
+    voices = {
+        _field(s, 'speaker_id') if _field(s, 'speaker_id') is not None else _field(s, 'speaker') for s in segments
+    }
+    words = sum(text_word_count(str(_field(s, 'text') or '')) for s in segments)
+    return len(voices) == 1 and words < MIN_HOME_WORDS
+
+
 def blocks_personal_extraction(conversation: Any, consumer: str) -> bool:
-    """Memories / action items / short tasks: R-20261026-02 plus a conclusive zero-owner card."""
+    """Memories / action items / short tasks: R-20261026-02 plus a conclusive zero-owner card.
+
+    A short single-voice manual note (``short_manual_self_note``) abstains from the zero-owner guard only: the owner
+    chose to capture it, and a voiceprint ``no_match`` on a seconds-long note is a likely false reject, not proof the
+    owner was absent. A long or multi-voice manual capture keeps the guard, and a manual-end card the gate calls
+    media, background or hidden stays excluded by R-20261026-02 above.
+    """
     if excluded_by_r20261026_02(conversation):
         return True
     if consumer not in PERSONAL_CONSUMERS or not quality_guards_enabled() or conversation is None:
         return False
-    if _field(conversation, 'source') == 'external_integration' or _user_authority(conversation):
+    if (
+        _field(conversation, 'source') == 'external_integration'
+        or short_manual_self_note(conversation)
+        or _user_authority(conversation)
+    ):
         return False
     return owner_absence_conclusive(
         _field(conversation, 'transcript_segments'), _field(conversation, 'speaker_resolution')
@@ -189,6 +216,8 @@ def user_curated(conversation: Any) -> bool:
     """Durable user authority the Home quality guard never overrides: the life-graph authority (kept or restored,
     a user title, photos, manually labelled owner speech, as ``relevance_salience.finalize_salience`` keeps photos
     and a user title on Home) or a star."""
+    if is_pre_pairing_quarantined(conversation):
+        return False
     return _field(conversation, 'starred') is True or _user_authority(conversation)
 
 

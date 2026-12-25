@@ -7,7 +7,7 @@ the transport itself.
 
 import json
 from datetime import datetime
-from typing import Any, Dict
+from typing import Any, Callable, Dict, List
 
 from utils.mcp_server.versions import JSONRPC_VERSION, META_SERVER_INFO, PROTOCOL_VERSION_2026, SERVER_INFO
 
@@ -71,3 +71,43 @@ def tool_response_serialized_chars(result: Dict[str, Any]) -> int:
         "result": complete_result(tool_result_payload(result), PROTOCOL_VERSION_2026),
     }
     return len(f"event: message\ndata: {json.dumps(response, default=str)}\n\n")
+
+
+def admitted_row_count(count: int, build: Callable[[int], Dict[str, Any]], max_chars: int) -> int:
+    """How many leading rows fit in one tool response of at most ``max_chars``.
+
+    ``build(n)`` returns the complete result the handler would emit for its
+    first ``n`` rows — including the continuation fields (``has_more``,
+    ``next_cursor``, ``truncated_by``) it adds when ``n < count`` — so the
+    measurement is exactly what the transport sends. The size grows with
+    ``n``, so a binary search needs O(log count) builds. A first row too large
+    on its own is still admitted: dropping it would page forever on the same
+    row, and the caller always resumes after the rows it emitted.
+    """
+    if count <= 0 or tool_response_serialized_chars(build(count)) <= max_chars:
+        return count
+    low, high = 1, count - 1
+    while low < high:
+        middle = (low + high + 1) // 2
+        if tool_response_serialized_chars(build(middle)) <= max_chars:
+            low = middle
+        else:
+            high = middle - 1
+    return low
+
+
+def admitted_prefix_count(items: List[Any], list_key: str, max_chars: int, *, per_item_reserve: int = 0) -> int:
+    """How many leading ``items`` fit in ``max_chars`` serialized as ``{list_key: items}``.
+
+    Measures one item at a time instead of the whole list. Always admits the first item, so a
+    caller that pages from the admitted count makes progress.
+    """
+    empty = tool_response_serialized_chars({list_key: []})
+    remaining = max_chars - empty
+    for index, item in enumerate(items):
+        # Each extra item adds a comma in text and a comma plus space in structuredContent.
+        remaining -= tool_response_serialized_chars({list_key: [item]}) - empty + (3 if index else 0)
+        remaining -= per_item_reserve
+        if remaining < 0:
+            return max(1, index)
+    return len(items)

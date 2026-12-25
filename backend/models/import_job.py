@@ -30,6 +30,17 @@ class ImportJob(BaseModel):
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     started_at: Optional[datetime] = Field(default=None, description="When processing started")
     completed_at: Optional[datetime] = Field(default=None, description="When processing completed")
+    heartbeat_at: Optional[datetime] = Field(
+        default_factory=lambda: datetime.now(timezone.utc), description="Last worker heartbeat timestamp"
+    )
+    lease_expires_at: Optional[datetime] = Field(default=None, description="Current chunk worker lease expiry")
+    worker_id: Optional[str] = Field(default=None, description="Owning worker identifier")
+    language_code: str = Field(default='en', description="Language code for imported conversations")
+    upload_bucket: Optional[str] = Field(default=None, description="GCS bucket holding staged import archive")
+    upload_blob: Optional[str] = Field(default=None, description="GCS object path holding staged import archive")
+    cursor_index: int = Field(default=0, description="Next file index for resumable chunk processing")
+    error_count: int = Field(default=0, description="Number of files that failed to process")
+    first_error: Optional[str] = Field(default=None, description="First per-file error encountered")
     error: Optional[str] = Field(default=None, description="Error message if failed")
 
     def model_dump(self, **kwargs):
@@ -37,7 +48,7 @@ class ImportJob(BaseModel):
         # Convert datetime objects to ISO format strings for Firestore.
         # Guard against mode='json', which already serializes datetimes to
         # strings (Pydantic v2), so .isoformat() would raise AttributeError.
-        for field in ('created_at', 'started_at', 'completed_at'):
+        for field in ('created_at', 'started_at', 'completed_at', 'heartbeat_at', 'lease_expires_at'):
             if isinstance(d.get(field), datetime):
                 d[field] = d[field].isoformat()
         return d
@@ -46,6 +57,9 @@ class ImportJob(BaseModel):
 class ImportJobResponse(BaseModel):
     job_id: str
     status: ImportJobStatus
+    cancellation_pending: bool = Field(
+        default=False, description="Cancellation accepted; worker has not yet acknowledged its final counters"
+    )
     source_type: Optional[ImportSourceType] = Field(default=None, description="Which importer created the job")
     total_files: Optional[int] = None
     processed_files: Optional[int] = None

@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "FC-unmatched-local-audio-handed-to-signed-in-account",
+  "family": "identity-qualifier",
+  "violated_contract": "A surface that hands audio stored on the phone to whoever is signed in must decide per file from the owner the phone recorded for that file, never from the fact that the file is on this phone. Audio a record names for another account is never handed over; audio a record names for the signed-in account is theirs; audio no record names (owner_unknown orphans, unadopted batch files, unowned rows of a damaged index) may be another account's on a shared, resold or handed-down phone, so the reader must be told and agree before it leaves the app. Download all exported every owner_unknown file as part of the signed-in account's audio: the 2026-12-13 device check offered the QA account 775 recordings an earlier account left on the phone, and only the damaged-index path checked an owner at all.",
+  "canonical_prevention": "Carry the per-file ownership verdict (another account / this account / unknown) from the read-only census to the export list, drop another account's files there, and make the export entry point require a confirmation callback that receives the count of unmatched files and runs before any copy is built, so a new caller cannot hand unknown-owner audio over silently. Prove each verdict with a real census over a damaged index whose rows name this account, another account and no account.",
+  "canonical_prevention_artifact": [
+    "app/test/unit/local_recordings_save_audio_test.dart"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "app/lib/services/wals/orphan_audio_export.dart",
+    "app/lib/providers/local_recordings_provider.dart",
+    "app/lib/pages/activity/save_phone_audio.dart"
+  ],
+  "status": "open"
+}

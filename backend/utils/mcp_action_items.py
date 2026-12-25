@@ -16,12 +16,14 @@ from typing import Any, Dict, List, Optional, Union
 
 import database.action_items as action_items_db
 from config.action_item_reminder_triggers import action_item_write_affects_reminder
+from config.llm_spend import pinecone_enabled
 from database.vector_db import (
     upsert_action_item_vector,
     delete_action_item_vector,
     search_action_items_by_vector,
 )
 from utils.mcp_data import clean_action_item
+from utils.retrieval.action_item_lexical_search import lexical_search_action_item_ids
 from utils.notifications import sync_action_item_reminder
 
 logger = logging.getLogger(__name__)
@@ -262,7 +264,10 @@ def search_action_items(uid: str, query: Optional[str], limit: int = 10) -> List
         raise ValueError("limit must be an integer")
     limit = max(1, min(limit, MAX_SEARCH_LIMIT))
 
-    ids = search_action_items_by_vector(uid, query, limit=limit)
+    if pinecone_enabled():
+        ids = search_action_items_by_vector(uid, query, limit=limit)
+    else:
+        ids = lexical_search_action_item_ids(uid, query, limit=limit)
     if not ids:
         return []
     items: List[Dict[str, Any]] = action_items_db.get_action_items_by_ids(uid, ids)

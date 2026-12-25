@@ -566,7 +566,12 @@ def undo_run(uid, run_id, *, firestore_client=None):
     held = []
     try:
         for key, reason in ((store.BACKFILL_LEASE, 'backfill_pass_in_flight'), ('builder', 'live_builder_in_flight')):
-            token = leases.acquire(uid, key, firestore_client=firestore_client)
+            try:
+                token = leases.acquire(uid, key, firestore_client=firestore_client)
+            except store.Conflict as error:
+                if str(error) != 'account_deletion':
+                    raise
+                return _undo_refused(uid, run_id, 'account_deletion', firestore_client, run.get('undo'))
             if token is None:
                 return _undo_refused(uid, run_id, reason, firestore_client, run.get('undo'))
             held.append((key, token))

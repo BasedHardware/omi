@@ -20,7 +20,7 @@ KINDS = {
     'staging': ('stt_cap_holds', ['staging', 'sealing']),
     'cleanup': ('stt_cap_holds', True),
     # Batch hand-offs keep their audio until batch projects it (same `state` group index).
-    'handoff': ('stt_cap_holds', 'batch_admitted'),
+    'handoff': ('stt_cap_holds', ['batch_admitted', 'completed']),
 }
 # Hand-offs arrive at held-recovery volume (~6.6k/day measured 11-01); 5 per 2-minute sweep is 3.6k/day.
 HANDOFF_PAGE = 50
@@ -41,7 +41,7 @@ def page(kind: str, *, after: str | None = None, firestore_client=None, limit: i
     collection, state = KINDS[kind]
     field = 'staging_cleanup' if kind == 'cleanup' else 'state'
     query = client.collection_group(collection).where(
-        filter=firestore.FieldFilter(field, 'in' if kind == 'staging' else '==', state)
+        filter=firestore.FieldFilter(field, 'in' if isinstance(state, list) else '==', state)
     )
     query = query.order_by('__name__')
     if after:

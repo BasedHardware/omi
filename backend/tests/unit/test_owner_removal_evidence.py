@@ -17,12 +17,12 @@ from tests.unit.test_conversation_speaker_resolution_stage import (
     VOICES,
 )
 from tests.unit.test_owner_repair_committed import _commit_store, _counter
-from utils.conversations import speaker_resolution as stage, speaker_grouping_shadow as shadow
+from utils.conversations import speaker_resolution as stage
 from utils.manual_speaker_assignments import apply_manual_assignments
 from utils.observability import owner_recognition as metrics
+from utils.speakers.provider_partition import provider_key
 from utils.stt.conversation_speakers import resolve_conversation_speakers
 
-MODES = ['incumbent', 'provider_strict', 'provider_cannot_link']
 LABEL_FIELDS = ('is_user', 'person_id', 'speaker_identity_status', 'speaker_match_source', 'speaker_label_source')
 
 
@@ -38,10 +38,8 @@ def _labels(segment):
     return {field: segment.get(field) for field in LABEL_FIELDS}
 
 
-def _partial(monkeypatch, mode):
+def _partial(monkeypatch):
     _span_flags(monkeypatch)
-    monkeypatch.setenv('SPEAKER_GROUPING_MODE', mode)
-    monkeypatch.setenv('SPEAKER_GROUPING_SHADOW', 'off')
     _install_audio(monkeypatch, [0, 0, 1], offset=180.0)
     c = _capture_shifted_conversation([0, 0, 1])
     for s in c.transcript_segments[:2]:
@@ -52,12 +50,11 @@ def _partial(monkeypatch, mode):
     return c
 
 
-@pytest.mark.parametrize('mode', MODES)
 @pytest.mark.parametrize('level', ['standard', 'enhanced'])
 @pytest.mark.parametrize('missing', ['duration', 'prints'])
-def test_partial_conversation_owner_survives_unknown_committed_pass(env, monkeypatch, mode, level, missing):
+def test_partial_conversation_owner_survives_unknown_committed_pass(env, monkeypatch, level, missing):
     cache, diarizer = env
-    c = _partial(monkeypatch, mode)
+    c = _partial(monkeypatch)
     entries = {s.id: (s.end - s.start, VOICES[0]) for s in c.transcript_segments[:2]}
     seconds = None if missing == 'duration' else {sid: 3.8 for sid in entries}
     cache['c1'] = stage.encode_cache(entries, seconds)
@@ -76,15 +73,14 @@ def test_partial_conversation_owner_survives_unknown_committed_pass(env, monkeyp
     assert diarizer.calls == (2 if missing == 'duration' else 0)
 
 
-@pytest.mark.parametrize('mode', MODES)
 @pytest.mark.parametrize('level', ['standard', 'enhanced'])
 @pytest.mark.parametrize('source', ['live_embedding', 'conversation_voice'])
 @pytest.mark.parametrize('owner_read', ['error', 'missing', 'invalid'])
 @pytest.mark.parametrize('person_voice', [0, 1])
 def test_unavailable_owner_with_paid_roster_preserves_existing_owner(
-    env, monkeypatch, mode, level, source, owner_read, person_voice
+    env, monkeypatch, level, source, owner_read, person_voice
 ):
-    c = _partial(monkeypatch, mode)
+    c = _partial(monkeypatch)
     for s in c.transcript_segments[:2]:
         _owner(s, source)
 
@@ -115,12 +111,11 @@ def test_unavailable_owner_with_paid_roster_preserves_existing_owner(
     assert env[1].calls == 2
 
 
-def _resolve_project(c, vectors, *, mode, prints, seconds=None, abstained=None, manual=None):
+def _resolve_project(c, vectors, *, prints, seconds=None, abstained=None, manual=None):
     result = resolve_conversation_speakers(
         c.transcript_segments,
         vectors,
-        grouping=mode,
-        provider_keys={s.id: shadow.provider_key(s) for s in c.transcript_segments},
+        provider_keys={s.id: provider_key(s) for s in c.transcript_segments},
         voiceprints=prints,
         embedding_seconds=seconds,
         abstained_segment_ids=abstained,
@@ -138,15 +133,12 @@ def _resolve_project(c, vectors, *, mode, prints, seconds=None, abstained=None, 
     return result
 
 
-@pytest.mark.parametrize('mode', MODES)
 @pytest.mark.parametrize('level', ['standard', 'enhanced'])
 @pytest.mark.parametrize('person_voice', [0, 1])
 def test_reduced_roster_preserves_entire_mixed_voice_without_labeling_unknown_members(
-    env, monkeypatch, mode, level, person_voice
+    env, monkeypatch, level, person_voice
 ):
     _span_flags(monkeypatch)
-    monkeypatch.setenv('SPEAKER_GROUPING_MODE', mode)
-    monkeypatch.setenv('SPEAKER_GROUPING_SHADOW', 'off')
     _install_audio(monkeypatch, [0, 0, 0], offset=180.0)
     c = _capture_shifted_conversation([0, 0, 0])
     # Both transcript orders must preserve the same voice, including an
@@ -174,24 +166,22 @@ def test_reduced_roster_preserves_entire_mixed_voice_without_labeling_unknown_me
     assert _counter('owner_removed') == removed
 
 
-@pytest.mark.parametrize('mode', MODES)
 @pytest.mark.parametrize('existing_owner', [False, True])
-def test_no_vote_short_live_owner_survives_without_promoting_unlabeled_fragment(mode, existing_owner):
+def test_no_vote_short_live_owner_survives_without_promoting_unlabeled_fragment(existing_owner):
     c = _capture_shifted_conversation([1, 0], seconds=8)
     short = c.transcript_segments[-1]
     short.end = short.start + 0.5
     if existing_owner:
         _owner(short, 'live_embedding')
     before = _labels(short.model_dump())
-    result = _resolve_project(c, {'s0': VOICES[1]}, mode=mode, prints={'user': VOICES[0]}, seconds={'s0': 6})
+    result = _resolve_project(c, {'s0': VOICES[1]}, prints={'user': VOICES[0]}, seconds={'s0': 6})
     assert short.id not in result.speaker_ids
     assert (short.id in result.contradicted_segment_ids) is (not existing_owner)
     assert _labels(c.model_dump()['transcript_segments'][-1]) == before
 
 
-@pytest.mark.parametrize('mode', MODES)
 @pytest.mark.parametrize('decision', ['no_match', 'person', 'contention'])
-def test_owner_inclusive_evidence_still_withdraws_automatic_owner(env, monkeypatch, mode, decision):
+def test_owner_inclusive_evidence_still_withdraws_automatic_owner(env, monkeypatch, decision):
     c = _capture_shifted_conversation([1, 1], seconds=8)
     for s in c.transcript_segments:
         _owner(s, 'live_embedding')
@@ -206,7 +196,7 @@ def test_owner_inclusive_evidence_still_withdraws_automatic_owner(env, monkeypat
         a[:2] = [0.7, np.sqrt(0.51)]
         b[:2] = [0.7, -np.sqrt(0.51)]
         vectors = {'s0': a, 's1': b}
-    result = _resolve_project(c, vectors, mode=mode, prints=prints, seconds={s.id: 6 for s in c.transcript_segments})
+    result = _resolve_project(c, vectors, prints=prints, seconds={s.id: 6 for s in c.transcript_segments})
     assert result.owner_voiceprint_available
     assert all(not s.is_user for s in c.transcript_segments)
     if decision == 'person':
@@ -218,9 +208,8 @@ def test_owner_inclusive_evidence_still_withdraws_automatic_owner(env, monkeypat
         )
 
 
-@pytest.mark.parametrize('mode', MODES)
 @pytest.mark.parametrize('votes', ['single', 'multiple', 'none', 'abstained'])
-def test_unembedded_owner_uses_scoped_evidence_only(mode, votes):
+def test_unembedded_owner_uses_scoped_evidence_only(votes):
     c = _capture_shifted_conversation([1, 2, 0], seconds=8)
     target = c.transcript_segments[-1]
     _owner(target, 'live_embedding')
@@ -231,14 +220,10 @@ def test_unembedded_owner_uses_scoped_evidence_only(mode, votes):
     if votes == 'none':
         target.speaker_id = 9
     abstained = {target.id} if votes == 'abstained' else set()
-    # provider_strict must-links the provider voice; only the incumbent and
-    # cannot-link mode can expose its internal acoustic contradiction.
     vectors = {'s0': VOICES[1], 's1': VOICES[2] if votes == 'multiple' else VOICES[1]}
-    result = _resolve_project(
-        c, vectors, mode=mode, prints={'user': VOICES[0]}, seconds={'s0': 6, 's1': 6}, abstained=abstained
-    )
+    result = _resolve_project(c, vectors, prints={'user': VOICES[0]}, seconds={'s0': 6, 's1': 6}, abstained=abstained)
     assert target.is_user is (votes in ('none', 'abstained'))
-    if votes == 'multiple' and mode != 'provider_strict':
+    if votes == 'multiple':
         assert target.id in result.contradicted_segment_ids
     if votes in ('none', 'abstained'):
         assert target.id not in result.speaker_ids
@@ -267,11 +252,10 @@ def test_global_refusal_keeps_live_owner_but_retains_sync_conflict_policy(env, m
     assert _counter('owner_removed') == removed + 1
 
 
-@pytest.mark.parametrize('mode', MODES)
 @pytest.mark.parametrize('level', ['standard', 'enhanced'])
 @pytest.mark.parametrize('kind', ['speaker', 'segment'])
-def test_manual_owner_receipt_survives_committed_renumbering_and_abstention(env, monkeypatch, mode, level, kind):
-    c = _partial(monkeypatch, mode)
+def test_manual_owner_receipt_survives_committed_renumbering_and_abstention(env, monkeypatch, level, kind):
+    c = _partial(monkeypatch)
     for s in c.transcript_segments:
         s.is_user = False
         s.speaker_label_source = None
@@ -294,7 +278,7 @@ def test_manual_owner_receipt_survives_committed_renumbering_and_abstention(env,
 
 @pytest.mark.parametrize('level', ['standard', 'enhanced'])
 def test_concurrent_manual_edit_refuses_cas(env, monkeypatch, level):
-    c = _partial(monkeypatch, 'incumbent')
+    c = _partial(monkeypatch)
     store, path, read = _commit_store(monkeypatch, c, level)
     candidate = read()
     edited = deepcopy(candidate)
@@ -314,7 +298,7 @@ def test_concurrent_manual_edit_refuses_cas(env, monkeypatch, level):
 
 @pytest.mark.parametrize('level', ['standard', 'enhanced'])
 def test_newer_manual_negative_still_overrides_owner(env, monkeypatch, level):
-    c = _partial(monkeypatch, 'incumbent')
+    c = _partial(monkeypatch)
     receipt = {
         'speakers': {'0': {'generation': 1, 'is_user': True}},
         'segments': {'s0': {'generation': 2, 'is_user': False, 'segment_only': True, 'rejection': {'kind': 'not_me'}}},

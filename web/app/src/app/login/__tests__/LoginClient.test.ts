@@ -4,17 +4,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 let query = '';
-let authUser: {
-  uid: string;
-  email?: string;
-  providerData?: { providerId: string }[];
-} | null = null;
+let authUser: { uid: string } | null = null;
 const signInHarness = vi.hoisted(() => ({ google: vi.fn(), apple: vi.fn() }));
 const routerHarness = vi.hoisted(() => ({ push: vi.fn() }));
-const referralHarness = vi.hoisted(() => ({
-  claim: vi.fn(),
-  navigate: vi.fn(),
-}));
 
 vi.mock('@tschk/moonshine-next/navigation', () => ({
   useRouter: () => ({ push: routerHarness.push }),
@@ -43,36 +35,18 @@ vi.mock('@/components/auth/AuthProvider', () => ({
 
 vi.mock('@/lib/firebase', () => ({
   isFirebaseAuthConfigured: true,
-  auth: {
-    get currentUser() {
-      return authUser;
-    },
-  },
-}));
-
-vi.mock('@/lib/referrals', async () => ({
-  ...(await vi.importActual<typeof import('@/lib/referrals')>('@/lib/referrals')),
-  claimReferralTrial: referralHarness.claim,
-  navigateToDesktopDownload: referralHarness.navigate,
-  parseReferralEnvironment: (value: string | null) =>
-    value === 'dev' || value === 'prod' ? value : null,
 }));
 
 vi.mock('@/lib/analytics/posthog', () => ({
   PostHogManager: { pageView: vi.fn(), track: vi.fn() },
 }));
 
-import { ReferralClaimError } from '@/lib/referrals';
-
 import { LoginClient } from '@/app/login/LoginClient';
 
 describe('LoginClient geometry', () => {
   beforeEach(() => {
-    vi.stubGlobal('navigator', { userAgent: 'desktop' });
     query = '';
     authUser = null;
-    referralHarness.claim.mockReset();
-    referralHarness.navigate.mockReset();
   });
 
   afterEach(cleanup);
@@ -87,149 +61,6 @@ describe('LoginClient geometry', () => {
       'aria-hidden="true" class="mb-16 hidden h-16 w-16 sm:block"',
     );
     expect(markup).not.toContain('min-h-[52px]');
-  });
-
-  it('shows the promised free month before a referred user signs up', () => {
-    query = 'referral=ref1.test.code&environment=prod';
-
-    const markup = renderToStaticMarkup(createElement(LoginClient));
-
-    expect(markup).toContain('One free month of Omi Pro');
-    expect(markup).toContain('Create your account through this link to claim it');
-    expect(markup).toContain('text-center font-display text-2xl');
-    expect(markup).toContain('Continue with Apple');
-    expect(markup).toContain('Continue with Google');
-  });
-
-  it('claims once and downloads after authentication succeeds', async () => {
-    query = 'referral=ref1.test.code&environment=prod';
-    authUser = { uid: 'new-user' };
-    referralHarness.claim.mockResolvedValue({ claimed: true, trial_days: 30 });
-
-    const view = render(createElement(LoginClient));
-    view.rerender(createElement(LoginClient));
-
-    await waitFor(() => expect(referralHarness.claim).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(referralHarness.navigate).toHaveBeenCalledTimes(1));
-  });
-
-  it.each([
-    [
-      'iPhone',
-      'apple.com',
-      'Get Omi for iPhone',
-      'https://apps.apple.com/app/id6502156163',
-    ],
-    [
-      'Android',
-      'google.com',
-      'Get Omi for Android',
-      'https://play.google.com/store/apps/details?id=com.friend.ios',
-    ],
-  ])(
-    'keeps a %s recipient on a confirmed account-bound mobile destination',
-    async (ua, providerId, label, href) => {
-      vi.stubGlobal('navigator', { userAgent: ua });
-      query = 'referral=ref1.test.code&environment=prod';
-      authUser = {
-        uid: 'phone-user',
-        email: 'friend@example.com',
-        providerData: [{ providerId }],
-      };
-      referralHarness.claim.mockResolvedValue({ claimed: true, trial_days: 30 });
-      const view = render(createElement(LoginClient));
-      expect((await view.findByRole('link', { name: label })).getAttribute('href')).toBe(
-        href,
-      );
-      expect(view.getByText(/friend@example.com/)).toBeTruthy();
-      expect(view.getByText('Your free month is active')).toBeTruthy();
-      for (let i = 0; i < 3; i++) view.rerender(createElement(LoginClient));
-      expect(referralHarness.claim).toHaveBeenCalledTimes(1);
-      expect(referralHarness.navigate).not.toHaveBeenCalled();
-      authUser = { uid: 'other-user' };
-      referralHarness.claim.mockResolvedValue({ claimed: false, trial_days: 30 });
-      view.rerender(createElement(LoginClient));
-      await view.findByText(/We could not confirm a new activation/);
-      expect(view.queryByText('Your free month is active')).toBeNull();
-    },
-  );
-
-  it('does not call a repeated claim success on a phone', async () => {
-    vi.stubGlobal('navigator', { userAgent: 'iPhone' });
-    query = 'referral=ref1.test.code&environment=prod';
-    authUser = { uid: 'phone-user' };
-    referralHarness.claim.mockResolvedValue({ claimed: false, trial_days: 30 });
-    const view = render(createElement(LoginClient));
-    await view.findByText(/may already have been used/);
-    expect(view.queryByText('Your free month is active')).toBeNull();
-    expect(
-      view.getByRole('link', { name: 'Get Omi for iPhone' }).getAttribute('href'),
-    ).toBe('https://apps.apple.com/app/id6502156163');
-  });
-
-  it('a failed claim exposes a working retry without an automatic retry loop', async () => {
-    query = 'referral=ref1.test.code&environment=prod';
-    authUser = { uid: 'synthetic-user' };
-    referralHarness.claim
-      .mockRejectedValueOnce(new Error('fixture transport failed'))
-      .mockResolvedValueOnce({ claimed: true, trial_days: 30 });
-    const view = render(createElement(LoginClient));
-    const retry = await view.findByRole('button', { name: 'Try again' });
-    expect(referralHarness.claim).toHaveBeenCalledTimes(1);
-    fireEvent.click(retry);
-    await waitFor(() => expect(referralHarness.navigate).toHaveBeenCalledTimes(1));
-    expect(referralHarness.claim).toHaveBeenCalledTimes(2);
-  });
-
-  it('a terminal claim rejection provides continuation without a misleading retry', async () => {
-    query = 'referral=ref1.test.code&environment=prod';
-    authUser = { uid: 'synthetic-user' };
-    referralHarness.claim.mockRejectedValue(new ReferralClaimError('Rejected', false));
-    const view = render(createElement(LoginClient));
-    await view.findByText(
-      'We could not confirm activation for this account. Check your plan in Omi using this same account.',
-    );
-    expect(view.queryByRole('button', { name: 'Try again' })).toBeNull();
-    expect(referralHarness.claim).toHaveBeenCalledTimes(1);
-  });
-
-  it('a late claim for an old account cannot redirect the new signed-in account', async () => {
-    query = 'referral=ref1.test.code&environment=prod';
-    let finish!: (value: { claimed: boolean; trial_days: number }) => void;
-    authUser = { uid: 'synthetic-old-user' };
-    referralHarness.claim
-      .mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            finish = resolve;
-          }),
-      )
-      .mockResolvedValueOnce({ claimed: false, trial_days: 0 });
-    const view = render(createElement(LoginClient));
-    await waitFor(() => expect(referralHarness.claim).toHaveBeenCalledTimes(1));
-    authUser = { uid: 'synthetic-new-user' };
-    view.rerender(createElement(LoginClient));
-    await waitFor(() => expect(referralHarness.claim).toHaveBeenCalledTimes(2));
-    finish({ claimed: true, trial_days: 30 });
-    await Promise.resolve();
-    expect(referralHarness.navigate).not.toHaveBeenCalled();
-  });
-
-  it('does not download for an ineligible existing account', async () => {
-    query = 'referral=ref1.test.code&environment=prod';
-    authUser = { uid: 'existing-user' };
-    referralHarness.claim.mockResolvedValue({ claimed: false, trial_days: 30 });
-
-    const view = render(createElement(LoginClient));
-
-    await waitFor(() =>
-      expect(
-        view.getByText(
-          'We could not confirm a new activation. This link is for new accounts and may already have been used. Check your plan in Omi using this same account.',
-        ),
-      ).toBeTruthy(),
-    );
-    expect(referralHarness.navigate).not.toHaveBeenCalled();
   });
 });
 
@@ -263,6 +94,13 @@ describe('LoginClient return path', () => {
     query = 'next=%2F.%2F%2Fevil.example';
     render(createElement(LoginClient));
     await waitFor(() => expect(routerHarness.push).toHaveBeenCalledWith('/home'));
+  });
+
+  it('treats a retired referral link as a plain sign-in', async () => {
+    query = 'referral=ref1.test.code&environment=prod';
+    const view = render(createElement(LoginClient));
+    await waitFor(() => expect(routerHarness.push).toHaveBeenCalledWith('/home'));
+    expect(view.container.innerHTML).toBe('');
   });
 });
 

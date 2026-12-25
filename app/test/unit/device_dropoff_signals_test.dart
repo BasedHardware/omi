@@ -304,6 +304,7 @@ void main() {
     };
     final result = DeviceHealthTelemetry.rollup(diagnostics, day);
     expect(result['connected_seconds'], 2 * 3600);
+    expect(result['connected_hours'], 2);
     expect(result['disconnected_seconds'], 22 * 3600);
     expect(result['audio_packets_per_connected_minute'], 45);
     expect(result['connected_no_audio_seconds'], 0);

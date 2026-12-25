@@ -18,11 +18,15 @@ if _PLUGIN_DIR not in sys.path:
     sys.path.insert(0, _PLUGIN_DIR)
 from omi_plugin_auth import (
     auth_ready,
+    clear_oauth,
+    finish_oauth,
     page_account,
     require_query_delivery,
     require_status,
     require_tool_call,
+    session_uid,
     signin_required_page,
+    start_oauth,
     start_session,
 )
 from slack_settings_auth import (
@@ -54,9 +58,6 @@ app = FastAPI(
     description="Voice-activated Slack messaging via OMI",
     version="1.0.0"
 )
-
-# Store OAuth states temporarily (in production, use Redis or similar)
-oauth_states = {}
 
 # Background task for timeout monitoring
 background_task = None
@@ -457,14 +458,12 @@ async def auth_start(
     redirect_uri = os.getenv("OAUTH_REDIRECT_URL", "http://localhost:8000/auth/callback")
     
     try:
-        # Generate state parameter for CSRF protection
+        # A random state bound to this browser and account by a signed cookie.
         state = secrets.token_urlsafe(32)
-        oauth_states[state] = uid
-        
-        # Get authorization URL
         auth_url = slack_client.get_authorization_url(redirect_uri, state)
-        
-        return start_session(RedirectResponse(url=auth_url), uid)
+        response = RedirectResponse(url=auth_url)
+        start_oauth(response, uid, state)
+        return start_session(response, uid)
     except Exception as e:
         import traceback
         traceback.print_exc()
@@ -524,10 +523,11 @@ async def auth_callback(
             status_code=400
         )
     
-    # Verify state and get uid
-    uid = oauth_states.get(state)
+    # The account comes from the signed state cookie of the browser that started
+    # this flow, never from the state value or the query.
+    uid = finish_oauth(request, state)
     if not uid:
-        return HTMLResponse(
+        return clear_oauth(HTMLResponse(
             content=f"""
             <html>
                 <head>
@@ -546,7 +546,7 @@ async def auth_callback(
             </html>
             """,
             status_code=400
-        )
+        ))
     
     try:
         redirect_uri = os.getenv("OAUTH_REDIRECT_URL", "http://localhost:8000/auth/callback")
@@ -557,15 +557,12 @@ async def auth_callback(
         team_id = token_data.get("team_id")
         team_name = token_data.get("team_name")
 
+        # Rebinding a linked account needs this browser's signed-in session for it;
+        # a matching workspace alone proves nothing about who is connecting.
         existing_user = SimpleUserStorage.get_user(uid)
         if isinstance(existing_user, dict) and existing_user.get("access_token"):
-            stored_team_id = str(existing_user.get("team_id") or "").strip()
-            new_team_id = str(team_id or "").strip()
-            same_workspace = bool(stored_team_id) and stored_team_id == new_team_id
-            if not session_matches(request, uid) and not same_workspace:
-                if state in oauth_states:
-                    del oauth_states[state]
-                return HTMLResponse(
+            if not session_matches(request, uid) and session_uid(request) != uid:
+                return clear_oauth(HTMLResponse(
                     content=f"""
                     <html>
                         <head>
@@ -584,7 +581,7 @@ async def auth_callback(
                     </html>
                     """,
                     status_code=403,
-                )
+                ))
 
         # Get workspace channels
         channels = slack_client.list_channels(access_token)
@@ -600,10 +597,6 @@ async def auth_callback(
             selected_channel=channels[0]["id"] if channels else None,
             available_channels=channels
         )
-        
-        # Clean up state
-        if state in oauth_states:
-            del oauth_states[state]
         
         team_name_escaped = html.escape(str(team_name or "Unknown"), quote=True)
         uid_q = quote(str(uid), safe="")
@@ -658,7 +651,7 @@ async def auth_callback(
             samesite="lax",
             secure=getattr(getattr(request, "url", None), "scheme", "") == "https",
         )
-        return response
+        return clear_oauth(response)
 
     except HTTPException:
         raise

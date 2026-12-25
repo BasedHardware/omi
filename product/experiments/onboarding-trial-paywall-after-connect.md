@@ -1,9 +1,7 @@
 # Pre-registration: where onboarding offers the trial (`onboarding-trial-paywall-after-connect`)
 
-**Status: built, not enrolling.** No rule exists. The split and the screens are Nik's; the rule is
-created only after he approves them and the open preconditions at the end of this page are
-accepted or closed. The Dec 2 money review (NO-GO for exposure) still applies to the items marked
-open.
+**Status: ended 2026-12-23 22:38 UTC**, Omi rule v324 inactive, PostHog 708395 ended. Numbers are in
+the [registry](README.md#ended-tests). The pre-registration below is kept as written.
 
 **Question.** Does offering the 7-day trial after the Connect step, or at sign-up and again after
 Connect, earn more paid subscribers per onboarding entrant than offering it only at sign-up?
@@ -93,9 +91,14 @@ confirmed trial starts per exposed entrant are lower than `signup` by more than 
 `Onboarding Completed` per exposed entrant is lower by more than 5% relative.
 
 **Kill switch / rollback.** Deactivate the rule. The server then returns no arm to new and stored
-readers; before each deferred offer (`after_connect`) and before the second paywall (`both`) the
-phone asks again, and an inactive rule or a failed read drops that offer without replaying the
-sign-up one. No app release needed.
+readers. Before the second paywall (`both`) the phone asks again, and an inactive rule or a failed
+read drops it. An `after_connect` reader already past sign-up has seen no paywall yet, so with the
+rule off they still get the deferred paywall once, after Connect (builds with
+`onboarding-paywall-hard-position`; earlier builds drop it); only a failed read drops it. The
+sign-up paywall is never replayed. No app release needed.
+
+**Superseded by `onboarding-paywall-hard-position`.** An account in that test gets no arm here and
+no new assignment; this rule is switched off when that test launches.
 
 **Preconditions** (from the Dec 2 money review and #27039):
 1. Account-level arm: **done**, stored server-side per account. Offer answers (presented,

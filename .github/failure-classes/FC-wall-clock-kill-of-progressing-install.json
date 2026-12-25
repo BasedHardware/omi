@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "FC-wall-clock-kill-of-progressing-install",
+  "family": "deadline-budget",
+  "violated_contract": "A fixed per-attempt wall clock must not be the liveness signal for a download-and-extract step whose cost is set by runner disk throughput. Android Compile Smoke in Mobile PR Checks run 49152664502 attempt 1 (job 151207876125) failed with 'Android NDK 28.2.13676358 did not install after retry': the 740 MB download finished in 6-13 s and the extract advanced 33% -> 41% inside the first 240 s window and 33% -> 51% inside the second, so both attempts were killed while still producing bytes. A healthy install on the same commit took 17 s (job 151223001414) and 24 s (job 151207876096), and attempt 2 of the same commit passed. The retry could not recover because it repeated the same disk-bound work under the same clock, which made a transient runner slowdown look exactly like a wedged transfer and turn it terminal.",
+  "canonical_prevention": "Judge liveness by progress, not elapsed time: sample the bytes the installer actually produces (sdkmanager's download temp plus the destination tree) and abort only after a stall window with no growth, then purge and retry once. Keep any hard bound explicit and end-to-end (the calling job's timeout-minutes), not a per-phase clock that fires while the work is advancing, and purge partial state before every attempt so a half-restored cache cannot mask a stall. A behavior test needs a fake producer that is slow yet always growing: it must finish on the first attempt with no kill, while a producer that never grows is killed and retried.",
+  "canonical_prevention_artifact": [
+    ".github/scripts/install_android_ndk.py",
+    ".github/scripts/test_install_android_ndk.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    ".github/scripts/install_android_ndk.py",
+    ".github/scripts/test_install_android_ndk.py",
+    ".github/workflows/mobile-app-checks.yml"
+  ],
+  "status": "open"
+}

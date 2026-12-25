@@ -1,5 +1,8 @@
 -- Capture-stall prevalence (SCA-6567). Substitute one app namespace, one build number and a UTC
--- window [start, end). Restrict to builds that carry the event.
+-- window [start, end). Restrict to builds that carry the event. The build number is the event's
+-- chain build ($app_build, read 2026-12-13: set on every mobile event); properties.build_number is
+-- only attached by the events that add BuildProvenance and is absent on this one, so filtering on
+-- it matches nothing.
 -- The event is sampled at 2% by the keep-list default (contracts/analytics/posthog.json), so
 -- sampled_* columns are raw stored counts and *_est reweights by 100 / omi_sample_pct, an estimate.
 -- Do not report a cell with fewer than 10 sampled rows.
@@ -22,7 +25,7 @@ SELECT
 FROM events
 WHERE event = 'Capture Stall Episode'
     AND properties['$app_namespace'] = '{app_namespace}'
-    AND toString(properties.build_number) = '{build_number}'
+    AND toString(coalesce(properties['$app_build'], properties.build_number)) = '{build_number}'
     AND timestamp >= toDateTime('{start_utc}', 'UTC')
     AND timestamp < toDateTime('{end_utc}', 'UTC')
 GROUP BY day_utc, transition, condition
@@ -40,7 +43,7 @@ FROM events
 WHERE event = 'Capture Stall Episode'
     AND properties.transition = 'entered'
     AND properties['$app_namespace'] = '{app_namespace}'
-    AND toString(properties.build_number) = '{build_number}'
+    AND toString(coalesce(properties['$app_build'], properties.build_number)) = '{build_number}'
     AND timestamp >= toDateTime('{start_utc}', 'UTC')
     AND timestamp < toDateTime('{end_utc}', 'UTC')
 GROUP BY day_utc, condition, pending_seconds_bucket
@@ -57,7 +60,7 @@ FROM events
 WHERE event = 'Capture Stall Episode'
     AND properties.transition = 'entered'
     AND properties['$app_namespace'] = '{app_namespace}'
-    AND toString(properties.build_number) = '{build_number}'
+    AND toString(coalesce(properties['$app_build'], properties.build_number)) = '{build_number}'
     AND timestamp >= toDateTime('{start_utc}', 'UTC')
     AND timestamp < toDateTime('{end_utc}', 'UTC')
 GROUP BY day_utc, condition, stalled_hours
@@ -77,7 +80,7 @@ SELECT
 FROM events
 WHERE event = 'Capture Stall Episode'
     AND properties['$app_namespace'] = '{app_namespace}'
-    AND toString(properties.build_number) = '{build_number}'
+    AND toString(coalesce(properties['$app_build'], properties.build_number)) = '{build_number}'
     AND timestamp >= toDateTime('{start_utc}', 'UTC')
     AND timestamp < toDateTime('{end_utc}', 'UTC')
 GROUP BY day_utc, transition, condition, network_up, device_connected

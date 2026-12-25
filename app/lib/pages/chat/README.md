@@ -42,20 +42,7 @@ rebuilds never restart it or replace the text controller. Suggestions stay edita
 Reduce Motion renders the popup and entrance in their final position and stops the typing
 indicator's repeating ticker. Enabling it mid-animation completes the entrance immediately;
 turning it off does not replay the greeting. Controls retain shared 44-point minimum touch
-targets and localized semantics. Starter questions scroll horizontally. The latest follow-up
-stays within the available width, wraps to two lines and uses an ellipsis for longer text.
-When the keyboard leaves less than 400 points of visible height, it uses one line to preserve reading space.
-Generated whitespace is collapsed for display; tapping still sends the complete original
-question. Text scaling remains enabled. The greeting can scroll independently above the composer.
-
-Follow-up suggestions match the starter questions: an unfilled, rounded outline and regular
-callout text, distinct from the user's filled message bubble. They retain a
-44-point minimum touch target and the existing send callback and analytics.
-Only the latest completed AI reply can supply that suggestion, in the fixed area above the
-composer and keyboard. Historical answers never render their own chips. Sending a new turn
-hides the old suggestion immediately; a newer answer without one leaves the area empty.
-Reloading the current conversation derives its suggestion from the latest reply without changing
-stored content blocks. Suggestions are hidden during loading, streaming, voice work and offline use.
+targets and localized semantics. Starter questions scroll horizontally. Saved follow-up blocks are ignored. Sources expand from a compact count below the answer. A removable day scope floats above the end of the transcript, which has extra bottom padding while scoped.
 
 The top handle drives the route position directly while dragging. A short or cancelled pull
 settles back with its draft and focus intact. A pull past 22% of the screen or a downward

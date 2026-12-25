@@ -14,6 +14,10 @@ Routes (all JSON unless noted):
     GET  /api/runs/<run>/production/<id>             a production conversation the replay is missing
     GET  /api/runs/<run>/llm_calls[?conversation_id=]
     GET  /api/days/<day>/baseline                    the raw production baseline for the day
+    GET  /api/experiments                            hill-climb manifests under <root>/experiments/, newest first
+    GET  /api/experiments/<name>[?baseline&noise&arms=a,b]
+                                                     arms, days, run coverage, gaps and the ``experiment compare
+                                                     --json`` scorecard (``experiments.py``)
     GET  /api/verdicts[?run_id&day_id&item_kind&mark&history=1]
     GET  /api/verdicts/export[?...]                  latest verdicts as JSONL (download)
     POST /api/verdicts                               {run_id, conversation_id, item_kind, item_key, mark, note}
@@ -36,7 +40,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from testing.pipeline_lab.inspector import views
+from testing.pipeline_lab.inspector import experiments, views
 from testing.pipeline_lab.inspector.reader import BadRequest, NotFound, Reader, safe_id
 
 ROOT_ENV = 'OMI_PIPELINE_LAB_ROOT'
@@ -253,6 +257,19 @@ class InspectorHandler(BaseHTTPRequestHandler):
                 return self._json(views.production_detail(reader, run_id, safe_id(tail[1])))
         if rest[0] == 'days' and len(rest) == 3 and rest[2] == 'baseline':
             return self._json(views.baseline_view(reader, rest[1]))
+        if rest == ['experiments']:
+            return self._json({'experiments': experiments.experiments_list(reader)})
+        if rest[0] == 'experiments' and len(rest) == 2:
+            arms = query.get('arms')
+            return self._json(
+                experiments.experiment_view(
+                    reader,
+                    rest[1],
+                    baseline=query.get('baseline') or None,
+                    noise_arm=query.get('noise') or None,
+                    arms=[arm for arm in arms.split(',') if arm.strip()] if arms is not None else None,
+                )
+            )
         if rest[0] == 'verdicts' and len(rest) <= 2:
             filters = {k: query.get(k) for k in ('run_id', 'day_id', 'item_kind', 'mark', 'conversation_id')}
             rows = reader.verdicts(latest=query.get('history') != '1', **filters)

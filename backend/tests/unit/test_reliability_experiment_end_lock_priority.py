@@ -76,6 +76,9 @@ class Untouched:
 @pytest.fixture(autouse=True)
 def stage(monkeypatch):
     monkeypatch.setenv('OMI_ENV_STAGE', 'local')
+    # Background passes here exercise the End lock on the Standard outline path; outline Flex (default on)
+    # is covered by the Flex-specific test below, which patches its own route.
+    monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', 'off')
 
 
 @pytest.fixture

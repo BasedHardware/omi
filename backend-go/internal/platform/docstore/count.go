@@ -17,7 +17,7 @@ func NewCounter(r *Reader) *Counter { return &Counter{r: r} }
 
 // Count counts the documents of a root collection that match every filter, with one
 // aggregation query and no document transfer. Firestore bills one read per batch of up to
-// 1000 matched index entries.
+// 1000 scanned index entries.
 func (c *Counter) Count(ctx context.Context, collection string, filters ...Filter) (int64, error) {
 	c.r.recordRead("count")
 	if collection == "" || strings.Contains(collection, "/") || collection == "." || collection == ".." {

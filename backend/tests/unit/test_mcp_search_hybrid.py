@@ -76,6 +76,19 @@ def test_merge_ranks_shared_hits_first_then_alternates_the_two_indexes():
     assert search_views.merge_search_ids(['v1', 'v2'], ['k1'], 2) == ['v1', 'k1']
 
 
+def test_marker_error_during_search_is_retryable(indexes, monkeypatch):
+    from database.conversation_markers import ConversationMarkersUnavailable
+
+    def unavailable(*args, **kwargs):
+        raise ConversationMarkersUnavailable()
+
+    indexes['keyword'] = ['k1']
+    monkeypatch.setattr(conversations.conversations_db, 'get_mcp_conversations_by_id', unavailable)
+    with pytest.raises(ToolExecutionError) as error:
+        search()
+    assert error.value.http_status == 503
+
+
 def test_a_semantic_hit_no_longer_hides_exact_title_matches(indexes):
     indexes['vector'] = ['v1', 'both']
     indexes['keyword'] = ['both', 'k1']
@@ -166,7 +179,7 @@ def test_a_snippet_segment_index_is_where_an_offset_read_starts(indexes, monkeyp
     assert snippet['segment_index'] == 640
     monkeypatch.setattr(conversations, 'fetch_conversation_for_detail', lambda *a, **k: dict(long_row))
     page = conversations.get_conversation_by_id(
-        OWNER, {'conversation_id': 'long', 'offset': snippet['segment_index'], 'max_segments': 1}
+        OWNER, {'conversation_id': 'long', 'offset': snippet['segment_index'], 'max_segments': 1, 'format': 'segments'}
     )
     assert page['conversation']['transcript_segments'][0]['text'] == 'we agreed the budget at last'
 

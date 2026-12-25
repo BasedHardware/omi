@@ -97,6 +97,8 @@ def replay_environment(runtime_env=None):
             'BUCKET_BATCH_PIPELINE': 'replay-staged',
             'BUCKET_PRIVATE_CLOUD_SYNC': 'replay-chunks',
             'BUCKET_AUDIO_DERIVED': 'replay-derived',
+            # Replay fixtures seed and list the regional chunk route; rollback mode (SCA-6215).
+            'AUDIO_DERIVED_CHUNKS_SKIP_ENABLED': 'false',
             'BATCH_PIPELINE_RECORD_PROTOCOL_READY': 'true',
             'RECORD_DRAIN_BATCH': '100',
             'RECORD_DRAIN_CONCURRENCY': '16',

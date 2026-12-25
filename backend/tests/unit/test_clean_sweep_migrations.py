@@ -58,9 +58,13 @@ class TestImportsExecutorMigration:
     """Verify imports router uses storage_executor for batch import work."""
 
     def test_import_uses_storage_executor(self):
-        """Limitless import dispatched to storage_executor (batch I/O, not latency-sensitive)."""
-        src = _read_source('routers/imports.py')
-        assert 'storage_executor.submit(process_limitless_import' in src
+        """Limitless import uses async coordinator/Cloud Tasks and borrows storage_executor per step."""
+        router_src = _read_source('routers/imports.py')
+        worker_src = _read_source('utils/imports/limitless.py')
+        assert 'run_limitless_import_background' in router_src
+        assert 'storage_executor' in router_src
+        assert 'storage_executor' in worker_src
+        assert 'storage_executor.submit(process_limitless_import' not in router_src
 
     def test_import_does_not_use_critical_executor(self):
         """Long-running import must not use critical_executor (would starve request-path)."""

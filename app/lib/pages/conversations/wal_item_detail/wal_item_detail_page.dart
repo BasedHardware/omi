@@ -15,6 +15,7 @@ import 'package:omi/widgets/waveform_section.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/pages/conversations/wal_delete_confirmation.dart';
 import 'package:omi/pages/conversations/wal_server_delete_copy.dart';
+import 'package:omi/pages/conversations/widgets/phone_recordings_picker.dart';
 
 class WalItemDetailPage extends StatefulWidget {
   final Wal wal;
@@ -440,6 +441,20 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
                 ],
               ),
             ),
+
+            // Listen first, then send just this recording (on-device audio never transcribed).
+            if (syncProvider.phoneReviewCandidate(widget.wal.id) case final candidate?)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 40),
+                child: OmiButton.secondary(
+                  key: const Key('wal_send_to_cloud'),
+                  label: context.l10n.syncSendToCloud,
+                  icon: Icons.cloud_upload_outlined,
+                  expand: true,
+                  onPressed: () =>
+                      unawaited(sendPhoneRecordingsToCloud(context, syncProvider, [candidate], recordings: 1)),
+                ),
+              ),
 
             const SizedBox(height: 32),
           ],

@@ -343,6 +343,15 @@ def disable_app_in_firestore(app_id: str, error: str, failure_hours: int):
             }
         )
         logger.info(f'Auto-disabled app {app_id} in Firestore after {failure_hours}h of webhook failures')
+        try:
+            from database.apps import invalidate_popular_apps_cache_db, invalidate_public_approved_apps_cache
+            from database.redis_db import delete_app_cache_by_id
+
+            delete_app_cache_by_id(app_id)
+            invalidate_public_approved_apps_cache()
+            invalidate_popular_apps_cache_db()
+        except Exception as cache_err:
+            logger.warning(f'Catalog cache invalidation failed after auto-disabling app {app_id}: {cache_err}')
     except Exception as e:
         logger.error(f'Failed to disable app {app_id} in Firestore: {e}')
 

@@ -1,0 +1,162 @@
+{
+  "name": "home_settled_card_keeps_its_place",
+  "description": "A short talk has been on Home for more than a day when late audio from the same device lands beside it and its window is rebuilt. It keeps its place and its title. A short talk of the same shape that ended minutes before its full neighbour landed leaves Home, as before.",
+  "origins": [
+    {
+      "id": "Device",
+      "source": "omi"
+    }
+  ],
+  "recordings": [
+    {
+      "id": "Old",
+      "origin": "Device",
+      "audio": [
+        0,
+        32
+      ],
+      "transcript_at": 47,
+      "speech": [
+        {
+          "fill": [
+            1,
+            28
+          ],
+          "every": 4,
+          "words": 11,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Fresh",
+      "origin": "Device",
+      "audio": [
+        100000,
+        100032
+      ],
+      "transcript_at": 100047,
+      "speech": [
+        {
+          "fill": [
+            100001,
+            100028
+          ],
+          "every": 4,
+          "words": 11,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    }
+  ],
+  "sync": [
+    {
+      "id": "OldFull",
+      "origin": "Device",
+      "audio": [
+        180,
+        310
+      ],
+      "arrives_at": 98000,
+      "speech": [
+        {
+          "fill": [
+            181,
+            309
+          ],
+          "every": 4,
+          "words": 11,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "OldMore",
+      "origin": "Device",
+      "audio": [
+        400,
+        430
+      ],
+      "arrives_at": 99000,
+      "speech": [
+        {
+          "fill": [
+            401,
+            429
+          ],
+          "every": 4,
+          "words": 11,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "FreshFull",
+      "origin": "Device",
+      "audio": [
+        100180,
+        100310
+      ],
+      "arrives_at": 101700,
+      "speech": [
+        {
+          "fill": [
+            100181,
+            100309
+          ],
+          "every": 4,
+          "words": 11,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "conversation_of": "Old",
+      "at": 1600,
+      "on_home": true,
+      "titled": true
+    },
+    {
+      "conversation_of": "OldFull",
+      "on_home": true
+    },
+    {
+      "conversation_of": "Old",
+      "on_home": true,
+      "home_titled": true,
+      "holders": 1,
+      "hidden_reason": "below_word_minimum"
+    },
+    {
+      "conversation_of": "Fresh",
+      "at": 101600,
+      "on_home": true
+    },
+    {
+      "conversation_of": "FreshFull",
+      "on_home": true
+    },
+    {
+      "conversation_of": "Fresh",
+      "on_home": false,
+      "hidden_reason": "below_word_minimum"
+    }
+  ]
+}

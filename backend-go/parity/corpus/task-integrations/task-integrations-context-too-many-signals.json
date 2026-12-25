@@ -1,0 +1,114 @@
+{
+  "given": {
+    "clock": "2026-12-01T12:00:00Z",
+    "firestore": {},
+    "id_seed": 38040,
+    "providers": [],
+    "redis": {
+      "users:uid-test-1:client_device_write:macos_abcdef12": "1",
+      "users:uid-test-1:platform_write:desktop": "1"
+    }
+  },
+  "id": "task-integrations-context-too-many-signals",
+  "normalize": [
+    "validation-message"
+  ],
+  "python": {
+    "commit": "d757bc0be5b0ccdaa69d4be961b102379375c0ad",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "snapshot-receipt",
+    "request-validation"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": [
+        {
+          "ctx": {
+            "actual_length": 5,
+            "field_type": "List",
+            "max_length": 4
+          },
+          "input": [
+            "app",
+            "person",
+            "document",
+            "meeting",
+            "free_time"
+          ],
+          "loc": [
+            "body",
+            "matches",
+            0,
+            "signals"
+          ],
+          "msg": "List should have at most 4 items after validation, not 5",
+          "type": "too_long"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 422
+  },
+  "unit": "task-integrations",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ],
+      [
+        "Idempotency-Key",
+        "new-receipt"
+      ],
+      [
+        "X-Account-Generation",
+        "0"
+      ],
+      [
+        "X-App-Platform",
+        "macos"
+      ],
+      [
+        "X-Device-Id-Hash",
+        "abcdef12"
+      ]
+    ],
+    "json": {
+      "device_id": "abcdef12",
+      "expires_at": "2026-12-01T12:20:00Z",
+      "generated_at": "2026-12-01T11:50:00Z",
+      "matches": [
+        {
+          "signals": [
+            "app",
+            "person",
+            "document",
+            "meeting",
+            "free_time"
+          ],
+          "subject_id": "a",
+          "subject_kind": "task"
+        }
+      ],
+      "schema_version": 1,
+      "snapshot_id": "snapshot-1"
+    },
+    "method": "PUT",
+    "path": "/v1/task-intelligence/context-snapshot",
+    "query": []
+  }
+}

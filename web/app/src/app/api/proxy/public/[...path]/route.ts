@@ -37,6 +37,9 @@ export function isPublicProxyPath(path: string): boolean {
  * limit here.
  */
 const UPSTREAM_TIMEOUT_MS = 10_000;
+// The public catalog checks the full approved list before paginating. Even
+// successful reads can take 15s. Keep the shorter bound on all other paths.
+const CATALOG_TIMEOUT_MS = 30_000;
 
 /**
  * Public catalogue data changes rarely, and every uncached request is a backend
@@ -68,7 +71,9 @@ export async function GET(request: Request) {
   try {
     const response = await fetch(url, {
       headers: { Accept: 'application/json' },
-      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+      signal: AbortSignal.timeout(
+        path === 'v2/apps' ? CATALOG_TIMEOUT_MS : UPSTREAM_TIMEOUT_MS,
+      ),
     });
     const body = await response.text();
     const headers: Record<string, string> = {

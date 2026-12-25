@@ -8,8 +8,6 @@ from uuid import uuid4
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from utils.encryption import derive_key
-
 _MAX_AUDIO = 256 << 20
 
 
@@ -35,6 +33,9 @@ def fetch_session_audio(artifacts, item):
     if len(sealed) > _MAX_AUDIO:
         raise ValueError('session audio exceeds the size limit')
     raw = base64.b64decode(sealed, validate=True)
+    # Model-only consumers import startup without any storage credentials.
+    from utils.encryption import derive_key
+
     opened = AESGCM(derive_key(item.owner_id)).decrypt(raw[:12], raw[12:], None)
     binding = f'audio:{item.segment_id}:'.encode()
     if not opened.startswith(binding):

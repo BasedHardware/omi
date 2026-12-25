@@ -17,7 +17,7 @@ export const WALL_LABELS: Partial<Record<Metric["id"], string>> = {
   "revenue.plan_prepay_usd_week": "Plan prepay · Shopify",
   "cost.net_day": "All-in cost / day",
   "cost.per_mau_month": "All-in cost / MAU · 30d",
-  "cost.gross_margin_pct": "Gross margin · goal 60%",
+  "cost.gross_margin_pct": "Blended gross margin · diagnostic",
   "health.crash_free": "Crash-free",
   "health.thumbs_positive": "Positive answers",
   "activation.capture_week1_share": "Saved capture · week one",

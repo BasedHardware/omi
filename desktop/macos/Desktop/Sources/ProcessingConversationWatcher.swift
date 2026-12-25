@@ -33,7 +33,8 @@ final class ProcessingConversationWatcher: ObservableObject {
     var attempt = 0
     while !Task.isCancelled {
       guard let response = await fetch(attempt > 0), !Task.isCancelled else { return }
-      let isProcessing = response.status == .processing && response.homeStep != "failed"
+      let isProcessing =
+        (response.status == .processing || response.tileState == "writing") && response.homeStep != "failed"
       onResponse(response, isProcessing)
       guard isProcessing else { return }
       let delay = pollDelay(attempt: attempt)

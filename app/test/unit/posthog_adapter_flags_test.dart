@@ -44,6 +44,10 @@ void main() {
     await adapter.init();
     expect(await adapter.reloadFeatureFlags(), isTrue);
     expect(refreshes, 1);
+    expect(adapter.cachedBoolean('on'), isTrue);
+    expect(adapter.cachedBoolean('off'), isFalse);
+    expect(adapter.cachedBoolean('variant'), isNull);
+    expect(adapter.cachedBoolean('missing'), isNull);
     expect(adapter.isBooleanFeatureEnabledCached('on'), isTrue);
     expect(await adapter.isBooleanFeatureEnabled('variant'), isFalse);
     expect(await adapter.isFeatureEnabled('on'), isTrue);

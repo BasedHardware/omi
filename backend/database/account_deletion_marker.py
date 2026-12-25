@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from database.batch_account_authority_schema import ACCOUNT_DELETION_COLLECTION as ACCOUNT_DELETION_COLLECTION
+from database.mcp_auth_read import mcp_auth_client, mcp_auth_rpc_options
 
 
 def account_deletion_firestore_client(*, firestore_client: Any | None = None) -> Any:
@@ -48,8 +49,14 @@ def get_user_deletion_wipe_status(uid: str, *, firestore_client: Any | None = No
     metrics.called('deletion_marker')
     try:
         client = account_deletion_firestore_client(firestore_client=firestore_client)
+
+        def fetch() -> str | None:
+            # Keep the cache key on the original plane. Only a miss needs a channel.
+            reader = client if firestore_client is not None else mcp_auth_client() or client
+            return _s4_read_deletion_status(uid, firestore_client=reader)
+
         if fresh:
-            status = _s4_read_deletion_status(uid, firestore_client=client)
+            status = fetch()
         else:
             keep_found = found_status_cache_enabled()
             # The variant keeps its historical name so revisions share entries: a revision with the
@@ -58,7 +65,7 @@ def get_user_deletion_wipe_status(uid: str, *, firestore_client: Any | None = No
                 'deletion_marker_cache',
                 uid,
                 'absent:' + plane_id(client),
-                lambda: _s4_read_deletion_status(uid, firestore_client=client),
+                fetch,
                 seconds=ttl('FSR_DELETION_NEGATIVE_TTL_SECONDS', 30),
                 cacheable=lambda status: status is None or (keep_found and _is_status(status)),
             )
@@ -99,7 +106,9 @@ def _s4_read_deletion_status(uid: str, *, firestore_client: Any | None = None) -
     from database.firestore_read_metrics import FirestoreReadOutcome, FirestoreReadSite, record_document_read
 
     client = account_deletion_firestore_client(firestore_client=firestore_client)
-    snapshot = read_snapshot('deletion_marker', account_deletion_document(uid, firestore_client=client), uid=uid)
+    snapshot = read_snapshot(
+        'deletion_marker', account_deletion_document(uid, firestore_client=client), uid=uid, **mcp_auth_rpc_options()
+    )
     record_document_read(
         FirestoreReadSite.USER_DELETION_WIPE_STATUS,
         FirestoreReadOutcome.HIT if snapshot.exists else FirestoreReadOutcome.MISS,

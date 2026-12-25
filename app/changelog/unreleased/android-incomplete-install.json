@@ -1,0 +1,4 @@
+{
+  "change": "If part of the Android app is missing, Omi now offers to open Google Play for an update.",
+  "platforms": ["android"]
+}

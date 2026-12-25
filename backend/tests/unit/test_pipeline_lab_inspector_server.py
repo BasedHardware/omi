@@ -7,7 +7,9 @@ import stat
 
 import pytest
 
-from testing.pipeline_lab.inspector import sample_run, server
+from testing.pipeline_lab import experiment, quality_metrics
+from testing.pipeline_lab.cli import main as cli_main
+from testing.pipeline_lab.inspector import experiments, sample_run, server
 from testing.pipeline_lab.inspector.reader import Reader, content_key, pair_items, task_key
 
 DAY = sample_run.DAY_ID
@@ -54,7 +56,8 @@ def first_clip(lab):
 def test_runs_and_overview(lab):
     status, body = get_json(lab, '/api/runs')
     assert status == 200
-    assert {r['run_id'] for r in body['runs']} == {RUN, sample_run.MAIN_RUN_ID}
+    arm_runs = {f'{DAY}-{arm}' for arm in sample_run.EXPERIMENT_ARMS}
+    assert {r['run_id'] for r in body['runs']} == {RUN, sample_run.MAIN_RUN_ID, *arm_runs}
     assert next(r for r in body['runs'] if r['run_id'] == RUN)['statuses']['missing'] == 2
     status, ov = get_json(lab, f'/api/runs/{RUN}')
     assert status == 200
@@ -399,3 +402,113 @@ def test_pair_items_prefers_exact_keys_then_near_matches():
     assert [p['state'] for p in pairs] == ['same', 'changed', 'added', 'removed']
     assert by_state['changed']['baseline']['description'].endswith('stew')
     assert by_state['removed']['baseline']['description'] == 'Water plants'
+
+
+# ---- experiments ---------------------------------------------------------------------------
+
+EXP = sample_run.EXPERIMENT
+
+
+def test_experiments_list_names_the_sample_manifest(lab):
+    status, body = get_json(lab, '/api/experiments')
+    assert status == 200
+    [row] = body['experiments']
+    assert row['name'] == EXP and row['arms'] == ['s1', 's2', 'bc'] and row['days'] == [DAY]
+    assert (row['runs'], row['runs_ok'], row['status']) == (3, 3, 'ok')
+
+
+def test_experiment_scorecard_is_the_cli_compare_json(lab, capsys):
+    status, view = get_json(lab, f'/api/experiments/{EXP}?noise=s2')
+    assert status == 200 and view['error'] is None
+    assert view['selection'] == {'baseline': 's1', 'noise_arm': 's2', 'arms': ['bc'], 'days': [DAY]}
+    root = str(lab['base'] / 'store')
+    code = cli_main(['--root', root, 'experiment', 'compare', '--name', EXP, '--arms', 's1,s2,bc', '--baseline', 's1',
+                     '--noise-arm', 's2', '--days', DAY, '--json'])  # fmt: skip
+    assert code == 0
+    assert view['card'] == json.loads(capsys.readouterr().out)
+    assert any(d['beyond_noise'] for d in view['card']['deltas']['bc'].values())
+    assert view['gaps'] == [experiments.GROUND_TRUTH_GAP]
+    assert view['coverage']['bc'] == {DAY: f'{DAY}-bc'}
+
+
+def test_experiment_default_is_the_first_arm_without_a_noise_band(lab):
+    status, view = get_json(lab, f'/api/experiments/{EXP}')
+    assert status == 200
+    assert view['selection']['baseline'] == 's1' and view['selection']['noise_arm'] is None
+    assert view['selection']['arms'] == ['s2', 'bc']
+    assert view['card']['noise'] == {} and view['card']['deltas']['bc']['live_cards']['beyond_noise'] is None
+    assert any('no noise arm' in gap for gap in view['gaps'])
+
+
+def test_experiment_missing_noise_arm_scores_without_a_band_and_names_the_gap(lab):
+    status, view = get_json(lab, f'/api/experiments/{EXP}?noise=s9&arms=bc')
+    assert status == 200 and view['error'] is None
+    assert view['selection']['noise_arm'] is None and view['card']['noise_arm'] is None
+    assert view['coverage']['s9'] == {DAY: None}
+    [gap] = [gap for gap in view['gaps'] if gap.startswith('noise arm s9')]
+    assert DAY in gap and '--root-for' in gap
+    assert set(view['card']['totals']) == {'s1', 'bc'}
+
+
+def test_experiment_arm_without_runs_is_dropped_with_its_days(lab):
+    status, view = get_json(lab, f'/api/experiments/{EXP}?baseline=s9')
+    assert status == 200 and view['card'] is None
+    assert view['error'] == 'no day has a scorable run for every picked arm'
+    assert view['gaps'][0].startswith('baseline s9: no scorable run for ' + DAY)
+
+
+def test_experiment_renders_an_unknown_metric_key(lab, monkeypatch):
+    real = quality_metrics.experiment_metrics
+    monkeypatch.setattr(experiment, 'SCORECARD', (*experiment.SCORECARD, 'zz_new_metric'))
+    monkeypatch.setattr(
+        quality_metrics, 'experiment_metrics', lambda run_dir, **kw: {**real(run_dir, **kw), 'zz_new_metric': 7}
+    )
+    reader = Reader(lab['base'] / 'store', lab['base'] / 'verdicts')  # a fresh cache
+    view = experiments.experiment_view(reader, EXP, noise_arm='s2')
+    card = view['card']
+    assert card['metrics'][-1] == 'zz_new_metric'
+    assert card['totals']['bc']['zz_new_metric'] == 7 and card['noise']['zz_new_metric'] == 0
+    assert card['deltas']['bc']['zz_new_metric'] == {'delta': 0, 'pct': 0.0, 'beyond_noise': False}
+
+
+def test_experiment_scorecard_is_cached_until_a_scored_file_changes(lab, monkeypatch):
+    reader = Reader(lab['base'] / 'store', lab['base'] / 'verdicts')
+    calls = []
+    real = experiment.compare
+    monkeypatch.setattr(experiment, 'compare', lambda **kw: calls.append(kw) or real(**kw))
+    first = experiments.experiment_view(reader, EXP, noise_arm='s2')
+    assert experiments.experiment_view(reader, EXP, noise_arm='s2') == first and len(calls) == 1
+    path = reader.root / 'runs' / f'{DAY}-bc' / 'llm_calls.jsonl'
+    stat_ = path.stat()
+    os.utime(path, ns=(stat_.st_atime_ns, stat_.st_mtime_ns + 1_000_000))
+    experiments.experiment_view(reader, EXP, noise_arm='s2')
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize(
+    'path',
+    ['/api/experiments/..%2Fruns', '/api/experiments/.hidden', '/api/experiments/nope', '/api/experiments/a%2Fb'],
+)
+def test_experiment_names_are_checked(lab, path):
+    assert call(lab, 'GET', path)[0] == 404
+
+
+def test_manifest_run_ids_never_leave_the_store(tmp_path):
+    store = tmp_path / 'store'
+    (store / 'experiments').mkdir(parents=True)
+    (store / 'runs').mkdir()
+    (tmp_path / 'outside' / 'conversations').mkdir(parents=True)
+    (store / 'runs' / 'linked').symlink_to(tmp_path / 'outside')
+    runs = {
+        'd1/s1': {'status': 'ok', 'run_id': '../../outside'},
+        'd1/s2': {'status': 'ok', 'run_id': 'linked'},
+        'd1/bc': {'status': 'failed', 'run_id': 'd1-bc'},
+    }
+    (store / 'experiments' / 'x.json').write_text(
+        json.dumps({'name': 'x', 'runs': runs, 'arms': ['s1'], 'days': ['d1']})
+    )
+    view = experiments.experiment_view(Reader(store, tmp_path / 'verdicts'), 'x', noise_arm='s2')
+    assert view['coverage'] == {'s1': {'d1': None}, 's2': {'d1': None}, 'bc': {'d1': None}}
+    assert view['card'] is None and view['error']
+    text = ' '.join(view['gaps'])
+    assert 'invalid run id' in text and 'run failed' not in text  # bc is not picked once the baseline has no day

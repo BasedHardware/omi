@@ -26,11 +26,16 @@ abstract final class OnDeviceSttPreparer {
   @visibleForTesting
   static Future<void> Function({String? language})? debugOverride;
 
+  /// The server's reason while a credit pays for cloud minutes after the plan's own are spent.
+  static const creditReason = 'support_credit';
+
   /// True when [allowance] says the cloud minutes are spent or nearly spent.
   static bool shouldPrepareFor(TranscriptionAllowanceSnapshot? allowance) {
     if (allowance == null) return false;
     if (allowance.isOnDevice) return !SttModeResolver.transientAllowanceReasons.contains(allowance.reason);
     if (!allowance.isManaged) return false;
+    // A credit ends on a date, whatever is left of it: the phone must be ready by then.
+    if (allowance.reason == creditReason) return true;
     final remaining = allowance.remainingSeconds;
     return remaining != null && remaining <= prepareBelowRemainingSeconds;
   }

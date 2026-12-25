@@ -1,6 +1,7 @@
 """Current staging-input age; legacy admission uses enqueue time, never GCS metadata."""
 
 import math
+from urllib.parse import urlsplit
 
 from config.batch_pipeline_retention import (
     LIFECYCLE_DAYS as LIFECYCLE_DAYS,
@@ -45,6 +46,30 @@ def staged_enqueue(job: dict) -> float | None:
         return None
     # Corrupt replacement metadata must not hide the older admission clock.
     return staged_at(job) or _clock(job.get('enqueued_at'))
+
+
+INPUT_AGE_DELETED_FIELD = 'input_age_deleted'
+
+
+def age_deleted(job: dict) -> bool:
+    """Whether the staging bucket still deletes this input by age.
+
+    Only ``session-staging/`` has an age Delete. Every other staged input moves to Coldline and is kept,
+    so age alone never ends a piece we hold or parked (#27930).
+    """
+    uri = job.get('audio_uri')
+    return (
+        isinstance(uri, str) and uri.startswith(f'gs://{STAGING_BUCKET}/') and '/session-staging/' in urlsplit(uri).path
+    )
+
+
+def sync_input_age_deleted(job: dict) -> dict:
+    """Keep the sparse indexed age-deletion marker aligned with ``audio_uri``."""
+    if age_deleted(job):
+        job[INPUT_AGE_DELETED_FIELD] = True
+    else:
+        job.pop(INPUT_AGE_DELETED_FIELD, None)
+    return job
 
 
 def invalid_staged_clock(job: dict) -> bool:

@@ -1,0 +1,3 @@
+# Conversation mutations
+
+The dark unit declares 15 authenticated mutation policies. See `TestPolicies` for registration and `TestValidation` for query and body constraints. The store package runs the mounted routes against the emulators. The side-effect inventory is in [DESIGN.md](../../../docs/ports/convwrite/DESIGN.md).

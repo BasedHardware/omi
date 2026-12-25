@@ -14,11 +14,11 @@
           "from": 300,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
           "expr": "(sum(increase(omi_vertex_managed_25_attempts_total{traffic_type=~\"shared|on_demand\"}[5m])) or vector(0)) + (sum(increase(omi_vertex_managed_25_on_demand_responses_total[5m])) or vector(0)) + (sum(increase(omi_vertex_non_dream_flash_after_cutover_attempts_total[5m])) or vector(0)) > bool 0",
           "instant": true,

@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "FC-stored-record-decoded-by-current-firmware",
+  "family": "cross-boundary-contract",
+  "violated_contract": "Data stored on a device must be decoded by the rules of the version that wrote it, not of the version the device runs now. A firmware update changes the version and keeps the stored records, so a decoder picked from the reported version refuses valid older records, and a reader that must not skip then waits on the first one for ever.",
+  "canonical_prevention": "Decide the format per stored record from evidence in the record and its neighbours, keep the strict decoder first, and leave anything unproven on the device. Test the real reader with a store that holds records of both writers, and test damaged records of the new writer against the rule for the old one.",
+  "canonical_prevention_artifact": [
+    "app/test/unit/ring_after_update_test.dart",
+    "app/test/unit/legacy_framed_records_test.dart"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "app/lib/services/wals/legacy_framed_records.dart",
+    "app/lib/services/wals/ring_storage_sync.dart",
+    "app/lib/services/wals/ring_drain_policy.dart"
+  ],
+  "status": "open"
+}

@@ -1,5 +1,7 @@
 'use client';
 
+import { startConversationLink } from '@/lib/conversationOpen';
+
 import { useEffect, useMemo, useState } from 'react';
 import Link from '@tschk/moonshine-next/link';
 import { useSearchParams } from '@tschk/moonshine-next/navigation';
@@ -214,6 +216,9 @@ function ItemListRow({
   return (
     <Link
       href={itemListHref(item)}
+      onClick={(event) => {
+        if (item.kind === 'conversation') startConversationLink(item.id, event);
+      }}
       data-testid={`item-list-row-${index}`}
       className={cn(card, 'transition-colors hover:bg-bg-tertiary')}
     >

@@ -145,8 +145,8 @@ func (c *keyCache) fetch(ctx context.Context) (map[string]any, time.Duration, er
 		return nil, 0, fmt.Errorf("jwks request: %w", err)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, c.maxBytes+1))
-	if closeErr := resp.Body.Close(); err == nil && closeErr != nil {
-		err = closeErr
+	if closeErr := resp.Body.Close(); err != nil && closeErr != nil {
+		err = errors.Join(err, closeErr)
 	}
 	if err != nil {
 		return nil, 0, fmt.Errorf("read jwks: %w", err)

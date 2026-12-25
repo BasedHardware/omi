@@ -1,0 +1,297 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-12T22:00:00Z",
+    "faults": [],
+    "firestore": {
+      "users/uid-test-1/action_items/ai-live": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "completed": {
+            "booleanValue": false
+          },
+          "created_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "description": {
+            "stringValue": "Buy oat milk"
+          },
+          "due_at": {
+            "timestampValue": "2026-12-24T08:00:00Z"
+          },
+          "exported": {
+            "booleanValue": false
+          },
+          "indent_level": {
+            "integerValue": "0"
+          },
+          "is_locked": {
+            "booleanValue": false
+          },
+          "owner": {
+            "stringValue": "user"
+          },
+          "provenance": {
+            "arrayValue": {
+              "values": []
+            }
+          },
+          "sort_order": {
+            "integerValue": "0"
+          },
+          "source": {
+            "stringValue": "manual"
+          },
+          "status": {
+            "stringValue": "active"
+          },
+          "sync_requested": {
+            "booleanValue": true
+          },
+          "updated_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-1/action_items/ai-locked": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "completed": {
+            "booleanValue": false
+          },
+          "created_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "description": {
+            "stringValue": "Buy oat milk"
+          },
+          "due_at": {
+            "timestampValue": "2026-12-24T08:00:00Z"
+          },
+          "exported": {
+            "booleanValue": false
+          },
+          "indent_level": {
+            "integerValue": "0"
+          },
+          "is_locked": {
+            "booleanValue": true
+          },
+          "owner": {
+            "stringValue": "user"
+          },
+          "provenance": {
+            "arrayValue": {
+              "values": []
+            }
+          },
+          "sort_order": {
+            "integerValue": "0"
+          },
+          "source": {
+            "stringValue": "manual"
+          },
+          "status": {
+            "stringValue": "active"
+          },
+          "updated_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-1/action_items/ai-removed": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "completed": {
+            "booleanValue": false
+          },
+          "created_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "deleted": {
+            "booleanValue": true
+          },
+          "description": {
+            "stringValue": "Buy oat milk"
+          },
+          "due_at": {
+            "timestampValue": "2026-12-24T08:00:00Z"
+          },
+          "exported": {
+            "booleanValue": false
+          },
+          "indent_level": {
+            "integerValue": "0"
+          },
+          "is_locked": {
+            "booleanValue": false
+          },
+          "owner": {
+            "stringValue": "user"
+          },
+          "provenance": {
+            "arrayValue": {
+              "values": []
+            }
+          },
+          "sort_order": {
+            "integerValue": "0"
+          },
+          "source": {
+            "stringValue": "manual"
+          },
+          "status": {
+            "stringValue": "active"
+          },
+          "updated_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          }
+        }
+      }
+    },
+    "id_seed": 16,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "action-items-sync-batch-mixed",
+  "normalize": [],
+  "python": {
+    "commit": "455c07b9e7d746b74086d57bd669256db37da279",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "action-items.sync"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "locked_ids": [
+        "ai-locked"
+      ],
+      "missing_ids": [
+        "ai-never",
+        "ai-removed"
+      ],
+      "noop_ids": [],
+      "status": "ok",
+      "updated_count": 1,
+      "updated_ids": [
+        "ai-live"
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 13,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-1/action_items/ai-live": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "apple_reminder_id": {
+            "stringValue": "r-1"
+          },
+          "completed": {
+            "booleanValue": true
+          },
+          "completed_at": {
+            "timestampValue": "2026-12-12T22:00:00Z"
+          },
+          "created_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "description": {
+            "stringValue": "Buy oat milk"
+          },
+          "due_at": {
+            "timestampValue": "2026-12-24T08:00:00Z"
+          },
+          "export_platform": {
+            "stringValue": "apple_reminders"
+          },
+          "exported": {
+            "booleanValue": true
+          },
+          "indent_level": {
+            "integerValue": "0"
+          },
+          "is_locked": {
+            "booleanValue": false
+          },
+          "owner": {
+            "stringValue": "user"
+          },
+          "provenance": {
+            "arrayValue": {}
+          },
+          "sort_order": {
+            "integerValue": "0"
+          },
+          "source": {
+            "stringValue": "manual"
+          },
+          "status": {
+            "stringValue": "completed"
+          },
+          "sync_requested": {
+            "booleanValue": false
+          },
+          "updated_at": {
+            "timestampValue": "2026-12-12T22:00:00Z"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "action-items",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ]
+    ],
+    "json": {
+      "items": [
+        {
+          "apple_reminder_id": "r-1",
+          "completed": true,
+          "export_platform": "apple_reminders",
+          "exported": true,
+          "id": "ai-live"
+        },
+        {
+          "description": "x",
+          "id": "ai-locked"
+        },
+        {
+          "description": "x",
+          "id": "ai-removed"
+        },
+        {
+          "completed": true,
+          "id": "ai-never"
+        }
+      ]
+    },
+    "method": "PATCH",
+    "path": "/v1/action-items/sync-batch",
+    "query": []
+  }
+}

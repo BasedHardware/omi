@@ -55,3 +55,28 @@ def test_traverse_knowledge_graph_tool_missing_uid():
         config={},
     )
     assert result == "Error: User ID not found in configuration"
+
+
+def test_traverse_knowledge_graph_tool_fails_closed_under_conversation_scope():
+    with patch("utils.retrieval.tools.graph_tools.traverse_knowledge_graph") as traverse:
+        result = traverse_knowledge_graph_tool.func(
+            entity="Project Orion",
+            config={"configurable": {"user_id": "u1", "chat_scope": {"conversation_id": "c1"}}},
+        )
+
+    assert result.startswith("Error: Chat is scoped to a single conversation.")
+    traverse.assert_not_called()
+
+
+def test_traverse_knowledge_graph_tool_date_scope_still_reads():
+    with (
+        patch("utils.retrieval.tools.graph_tools.traverse_knowledge_graph", return_value={}) as traverse,
+        patch("utils.retrieval.tools.graph_tools.format_traversal_result", return_value="graph"),
+    ):
+        result = traverse_knowledge_graph_tool.func(
+            entity="Project Orion",
+            config={"configurable": {"user_id": "u1", "chat_scope": {"start_date": "2026-09-01T00:00:00+00:00"}}},
+        )
+
+    assert result == "graph"
+    traverse.assert_called_once()

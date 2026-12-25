@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from importlib.machinery import PathFinder
+from itertools import repeat
 import os
 import subprocess
 import sys
@@ -22,6 +23,9 @@ os.environ.setdefault(
 # Product tests exercise the normal universal write-enabled deployment. Tests
 # for the global incident fence override this explicitly to ``off``.
 os.environ.setdefault('MEMORY_ENABLED', 'on')
+# Legacy vector-path tests run with Pinecone on; Pinecone Exit tests set
+# OMI_PINECONE_ENABLED=false explicitly (the production default).
+os.environ.setdefault('OMI_PINECONE_ENABLED', 'true')
 
 # Some unit tests exercise canonical-memory LLM call paths. Provide a fake key
 # so client construction remains hermetic when those tests invoke it.
@@ -40,7 +44,9 @@ if 'tiktoken' not in sys.modules:
     _tiktoken_stub.get_encoding = lambda name: _Encoding()
     sys.modules['tiktoken'] = _tiktoken_stub
 
+from testing.fast_collect import pytest_collect_directory  # noqa: F401
 from testing.hermetic_network import block_local_redis, block_outbound_network
+from testing.import_isolation import same_module_entries
 
 
 @pytest.fixture
@@ -61,6 +67,7 @@ _import_call = local()
 _cpu_time = time.process_time
 _timing_recheck_dir = None
 _timing_result = None
+_file_failed_marker = None
 _rechecked_node = None
 _failed_timing_nodes = set()
 _collected_unit_files = set()
@@ -108,6 +115,32 @@ def _read_duration_allowlist():
     return entries
 
 
+_namespace_modules = {}
+_plain_namespaces = []
+_other_namespaces = []
+
+
+def _account_deletion_predicates():
+    """Every loaded module's current ``account_deletion_blocks_user_work``.
+
+    The namespaces to read are listed again only when ``sys.modules`` changes. The name
+    is read from each of them for every test, so a rebinding is never missed.
+    """
+    global _namespace_modules, _plain_namespaces, _other_namespaces
+    modules = dict(sys.modules)
+    if not same_module_entries(_namespace_modules, modules):
+        namespaces = [getattr(module, '__dict__', None) for module in modules.values()]
+        _plain_namespaces = [namespace for namespace in namespaces if type(namespace) is dict]
+        # For example a class, whose __dict__ is a mappingproxy.
+        _other_namespaces = [
+            namespace for namespace in namespaces if namespace is not None and type(namespace) is not dict
+        ]
+        _namespace_modules = modules
+    name = 'account_deletion_blocks_user_work'
+    found = [predicate for predicate in map(dict.get, _plain_namespaces, repeat(name)) if predicate is not None]
+    return found + [namespace.get(name) for namespace in _other_namespaces]
+
+
 def _stub_unrelated_account_deletion_reads(item):
     """Keep unrelated unit tests hermetic while worker fences default to active users.
 
@@ -122,11 +155,7 @@ def _stub_unrelated_account_deletion_reads(item):
 
     originals = []
     seen = set()
-    for module in tuple(sys.modules.values()):
-        namespace = getattr(module, '__dict__', None)
-        if namespace is None:
-            continue
-        predicate = namespace.get('account_deletion_blocks_user_work')
+    for predicate in _account_deletion_predicates():
         if getattr(predicate, '__module__', None) != 'database.account_deletion_marker':
             continue
         function_globals = getattr(predicate, '__globals__', None)
@@ -224,11 +253,16 @@ def pytest_unconfigure(config):
 
 
 def pytest_sessionstart(session):
-    global _network_guard, _timing_recheck_dir, _timing_result, _rechecked_node
+    global _network_guard, _timing_recheck_dir, _timing_result, _file_failed_marker, _rechecked_node
     # These files belong to this pytest session. Child test subprocesses must
     # not register unrelated timings with the enclosing CI shard.
     _timing_recheck_dir = os.environ.pop('BACKEND_UNIT_TIMING_RECHECK_DIR', None)
     _timing_result = os.environ.pop('BACKEND_UNIT_TIMING_RESULT', None)
+    # test.sh lets a file killed at the wall pass on merge_group/main push only
+    # if no test in it had failed first; this marker records that failure.
+    _file_failed_marker = os.environ.pop('BACKEND_UNIT_FILE_FAILED_MARKER', None)
+    # The CI event's timing policy is the shard's, never a runner test's child.
+    os.environ.pop('BACKEND_UNIT_TIMING_ENFORCE', None)
     _rechecked_node = None
     _failed_timing_nodes.clear()
     _network_guard = block_outbound_network()
@@ -262,6 +296,8 @@ def pytest_runtest_logreport(report):
     global _rechecked_node
     if report.failed and _timing_recheck_dir:
         _failed_timing_nodes.add(report.nodeid)
+    if report.failed and _file_failed_marker:
+        Path(_file_failed_marker).touch()
     if report.when == 'call' and report.passed and _timing_result:
         _rechecked_node = report.nodeid
     test_file = _backend_relative(report.fspath)

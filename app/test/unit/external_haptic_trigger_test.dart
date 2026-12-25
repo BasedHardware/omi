@@ -22,12 +22,26 @@ void main() {
   });
 
   group('runExternalHapticTrigger', () {
+    test('an untrusted link is not handled and never reaches the device', () async {
+      var played = false;
+      final result = await runExternalHapticTrigger(
+        Uri.parse('omi://device/haptic?level=2'),
+        deviceId: 'device-1',
+        trusted: false,
+        rateLimiter: freshLimiter(),
+        playHaptic: (_, __) async => played = true,
+      );
+      expect(result, ExternalHapticTriggerResult.notHandled);
+      expect(played, isFalse);
+    });
+
     test('dispatches supported production, dev, and beta links', () async {
       for (final scheme in ['omi', 'omi-dev', 'omi-beta']) {
         String? observedDeviceId;
         int? observedLevel;
 
         final result = await runExternalHapticTrigger(
+          trusted: true,
           Uri.parse('$scheme://device/haptic?level=2'),
           deviceId: 'device-123',
           rateLimiter: freshLimiter(),
@@ -48,6 +62,7 @@ void main() {
       var called = false;
 
       final result = await runExternalHapticTrigger(
+        trusted: true,
         Uri.parse('https://device/haptic?level=2'),
         deviceId: 'device-123',
         rateLimiter: freshLimiter(),
@@ -75,6 +90,7 @@ void main() {
         var called = false;
 
         final result = await runExternalHapticTrigger(
+          trusted: true,
           uri,
           deviceId: 'device-123',
           rateLimiter: freshLimiter(),
@@ -93,6 +109,7 @@ void main() {
       var called = false;
 
       final result = await runExternalHapticTrigger(
+        trusted: true,
         Uri.parse('omi://device/haptic?level=1'),
         deviceId: '',
         rateLimiter: freshLimiter(),
@@ -108,6 +125,7 @@ void main() {
 
     test('surfaces an unavailable device or unsupported haptic transport', () async {
       final result = await runExternalHapticTrigger(
+        trusted: true,
         Uri.parse('omi://device/haptic?level=3'),
         deviceId: 'device-123',
         rateLimiter: freshLimiter(),
@@ -133,6 +151,7 @@ void main() {
       }
 
       final first = runExternalHapticTrigger(
+        trusted: true,
         Uri.parse('omi://device/haptic?level=3'),
         deviceId: 'device-123',
         rateLimiter: limiter,
@@ -143,6 +162,7 @@ void main() {
       // reconnect/write remains single-flight for this device.
       elapsed = const Duration(seconds: 2);
       final whilePending = await runExternalHapticTrigger(
+        trusted: true,
         Uri.parse('omi://device/haptic?level=3'),
         deviceId: 'device-123',
         rateLimiter: limiter,
@@ -157,6 +177,7 @@ void main() {
       // The original admission was two seconds ago, so once the in-flight
       // operation releases, the next dispatch may use the new slot.
       final afterCompletion = await runExternalHapticTrigger(
+        trusted: true,
         Uri.parse('omi://device/haptic?level=3'),
         deviceId: 'device-123',
         rateLimiter: limiter,
@@ -180,12 +201,14 @@ void main() {
       }
 
       final first = await runExternalHapticTrigger(
+        trusted: true,
         Uri.parse('omi://device/haptic?level=1'),
         deviceId: 'device-123',
         rateLimiter: limiter,
         playHaptic: unavailable,
       );
       final immediateRetry = await runExternalHapticTrigger(
+        trusted: true,
         Uri.parse('omi://device/haptic?level=1'),
         deviceId: 'device-123',
         rateLimiter: limiter,
@@ -198,6 +221,7 @@ void main() {
 
       elapsed = const Duration(seconds: 2);
       final laterRetry = await runExternalHapticTrigger(
+        trusted: true,
         Uri.parse('omi://device/haptic?level=1'),
         deviceId: 'device-123',
         rateLimiter: limiter,
@@ -222,6 +246,7 @@ void main() {
 
       await expectLater(
         runExternalHapticTrigger(
+          trusted: true,
           Uri.parse('omi://device/haptic?level=2'),
           deviceId: 'device-123',
           rateLimiter: limiter,
@@ -231,6 +256,7 @@ void main() {
       );
 
       final duringCooldown = await runExternalHapticTrigger(
+        trusted: true,
         Uri.parse('omi://device/haptic?level=2'),
         deviceId: 'device-123',
         rateLimiter: limiter,
@@ -242,6 +268,7 @@ void main() {
       elapsed = const Duration(seconds: 2);
       await expectLater(
         runExternalHapticTrigger(
+          trusted: true,
           Uri.parse('omi://device/haptic?level=2'),
           deviceId: 'device-123',
           rateLimiter: limiter,

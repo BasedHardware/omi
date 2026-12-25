@@ -10,6 +10,7 @@ spec:
     matchLabels:
       app.kubernetes.io/name: neg-coverage-exporter
       app.kubernetes.io/instance: prod-omi-neg-coverage-exporter
+  targetLabels: [listen_slot]
   endpoints:
     - port: metrics
       path: /metrics

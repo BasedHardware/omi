@@ -27,7 +27,13 @@ import pytest
 from config.policy import BatchUnitPolicy
 from database.batch_pipeline_intake import admit
 from testing.store_fixtures import store_backend  # noqa: F401
-from utils.batch_pipeline import provider_stt, route_selection, vendor_health, vendor_route_metrics
+from utils.batch_pipeline import (
+    provider_stt,
+    route_selection,
+    vendor_admission,
+    vendor_health,
+    vendor_route_metrics,
+)
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
 from utils.batch_pipeline.provider_stt_admission import SttRoute, enqueue_in_transaction
 from utils.batch_pipeline.vendor_route_contracts import VendorAttempt
@@ -206,18 +212,22 @@ def test_pl426_positive_speech_abandonment_keeps_its_paid_attempt_and_health_fai
     (unit,) = seed(h)
     artifacts = Artifacts()
     service = health(lambda: T0)
-    vendor = Mock(
-        return_value={
-            'audio_seconds': 5.0,
-            'speech_seconds': 1.0,
-            'speech_spans': [{'start': 0, 'end': 1}],
-            'words': [{'word': 'synthetic', 'timestamp': [0, 1], 'speaker': 'SPEAKER_00'}],
-            'diarization': {'turns': []},
-            'words_provider': 'modulate',
-            'language': 'ja',
-            'recovery_version': 1,
-        }
-    )
+    answer = {
+        'audio_seconds': 5.0,
+        'speech_seconds': 1.0,
+        'speech_spans': [{'start': 0, 'end': 1}],
+        'words': [{'word': 'synthetic', 'timestamp': [0, 1], 'speaker': 'SPEAKER_00'}],
+        'diarization': {'turns': []},
+        'words_provider': 'modulate',
+        'language': 'ja',
+        'recovery_version': 1,
+    }
+
+    def send(*_args, **_kwargs):
+        next(vendor_admission.AudioDispatch().sync_auth_flow(None))  # where the real clients mark the send
+        return answer
+
+    vendor = Mock(side_effect=send)
     first = provider_stt.ProviderSttStage(
         h.store,
         artifacts,

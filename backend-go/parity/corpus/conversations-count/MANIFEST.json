@@ -1,0 +1,74 @@
+{
+  "cases": [
+    {
+      "id": "conversations-count-10001-recordings-completed",
+      "sha256": "1dbd00edd3a1a2cfe67186424403f995c7453801a99691673694d6784a3bb15c"
+    },
+    {
+      "id": "conversations-count-10001-recordings",
+      "sha256": "118c1cff58f2c5c764f590a6924561e67dd88b96d514cb990fc5af9751b02aa3"
+    },
+    {
+      "id": "conversations-count-2050-completed",
+      "sha256": "d1096d8e88cb4dbcda6d152f8965ca1953e08f40af025d2c6e77ba37193839b3"
+    },
+    {
+      "id": "conversations-count-noise-tombstones-fractional",
+      "sha256": "ae15c295e0c784a8d533e7306e59c43c6ec1ed7d4a61b44a8a891e4e17e9ce31"
+    },
+    {
+      "id": "conversations-count-noise-tombstones",
+      "sha256": "e5d58b5b865680ceea1bcf7afb8731fc28512290941a97be9d8bdfaf0abfc713"
+    },
+    {
+      "id": "conversations-count-noise-truncated",
+      "sha256": "856003761a369ec7d11fa75354f6a0b77ce1cec4b15450ecb7f8330b2caaeb69"
+    },
+    {
+      "id": "conversations-count-shape-archive",
+      "sha256": "1a595b29b85d9f49c694b52a436397b453f8560e46d5ab4327634a8484be3dce"
+    },
+    {
+      "id": "conversations-count-shape-aware-start",
+      "sha256": "e6d072a3b58c62195c545b10eecb0ae120eb1ab075b83021ea42c41ef48f9401"
+    },
+    {
+      "id": "conversations-count-shape-completed",
+      "sha256": "2bbcda1e1e11aa7a68ebd95136a94e48a43fb830f66ca83f37fd8d645a558367"
+    },
+    {
+      "id": "conversations-count-shape-default",
+      "sha256": "aec173dd2e5728c346894186bf78b1b13e92898a34507df72dd791d4012ea0cb"
+    },
+    {
+      "id": "conversations-count-shape-empty-folder",
+      "sha256": "8107c6d28f2e27ce691ad1db296abc254e96d3bab51160ef05dc4a24a39d38b2"
+    },
+    {
+      "id": "conversations-count-shape-naive-start",
+      "sha256": "07270288d7a5e4bc46acd24ad473cbaa6c29da6b9cdba4db1ec95b26cd995a3a"
+    },
+    {
+      "id": "conversations-count-shape-source",
+      "sha256": "09b955c4a2fc92df6218cc13e08ba73adddd09b600e55e2c250702deb780d6f9"
+    },
+    {
+      "id": "conversations-count-shape-sources-statuses",
+      "sha256": "cc39c11402b0c7ab7ab9a31b50f844e8d7bb1a4462cfec94b8df92657223893a"
+    }
+  ],
+  "python": {
+    "commit": "79afbb481ffd9e47def3c25903b5786c6a10c05d",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/conversation_visibility_counts.py": "d9586576df6dc6d1e4638ccd0a25727ebe423132439b3aa7f844fb9ba16e090d",
+    "backend/database/conversations.py": "c400977d55d89b13c8d9cdcca5b1943344e0d835672a7bd12a89578c00cdb4ec",
+    "backend/database/hidden_noise_counts.py": "6b96a397a8933911c002c014db80648ddce4b6f683eb36d3b7b77ac530dbf767",
+    "backend/routers/conversations.py": "af79570a146f9470bdc20e63c950305f021fe9decefc9a4100b79ea649b51ee5",
+    "backend/utils/conversations/fragment_visibility.py": "82f1022f5da42b3f4e2a2b7d2a975ed547c3af6523887d82d9734e845f85bf1d",
+    "backend/utils/sync/bridge_pending.py": "4651002a9607158e867f9dc2a055a51291c4ad77e6a98025657faa2b5698eb10"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "conversations-count"
+}

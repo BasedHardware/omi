@@ -26,7 +26,9 @@ func finalizerMinimum(row, structured map[string]any, sections []finalization.No
 		Deleted:   field[bool](row, "deleted") || field[bool](row, "is_deleted") || field[string](row, "sync_merged_into") != "",
 		Discarded: field[bool](row, "discarded"),
 		LocalOnly: field[bool](row, "deferred") || field[bool](row, "is_locked") ||
-			field[bool](row, "terminal_no_derived_effects") || field[string](row, "processing_state") == "local_pending" ||
+			field[bool](row, "terminal_no_derived_effects") || field[bool](row, "pre_pairing_quarantined") ||
+			field[string](row, "home_hidden_reason") == "pre_account_untrusted_capture" ||
+			field[string](row, "processing_state") == "local_pending" ||
 			len(field[map[string]any](row, "client_processing")) > 0,
 		Protected: level != "" && level != "standard" && level != "enhanced",
 		Manual:    row["user_title"] != nil || row["user_overview"] != nil,

@@ -79,11 +79,12 @@ function formatDuration(minutes: number): string {
 }
 
 export async function generateMetadata(
-  { params }: { params: ParamsTypes },
+  { params }: { params: Promise<ParamsTypes> },
   parent: ResolvingMetadata,
 ): Promise<Metadata> {
+  const { id } = await params;
   const prevData = (await parent) as Metadata;
-  const recap = await getSharedRecap(params.id);
+  const recap = await getSharedRecap(id);
 
   const title = recap ? `${recap.day_emoji} ${recap.headline}` : 'Daily Recap';
   const description = markdownToPlainText(recap?.overview) || 'A daily recap from Omi.';
@@ -97,14 +98,15 @@ export async function generateMetadata(
       ...prevData.openGraph,
       title,
       type: 'website',
-      url: `${prevData.metadataBase}/recaps/${params.id}`,
+      url: `${prevData.metadataBase}/recaps/${id}`,
       description,
     },
   };
 }
 
-export default async function RecapPage({ params }: { params: ParamsTypes }) {
-  const recap = await getSharedRecap(params.id);
+export default async function RecapPage({ params }: { params: Promise<ParamsTypes> }) {
+  const { id } = await params;
+  const recap = await getSharedRecap(id);
   if (!recap) notFound();
 
   const pendingTasks = recap.action_items.filter((i) => !i.completed);

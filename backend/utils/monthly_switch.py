@@ -25,10 +25,11 @@ PAYMENT_ISSUE_MONTHLY_SWITCH_ENABLED=false turns the offer and the switch off.
 import logging
 import time
 from dataclasses import dataclass
-from typing import Any, Mapping, Optional
+from typing import Any, Callable, Mapping, Optional
 
 import stripe
 
+from database import redis_db
 from utils.billing_reads import stripe_read
 
 from models.users import PaymentIssueMonthlySwitch
@@ -42,6 +43,84 @@ SWITCH_PLAN_IDS = frozenset({'unlimited', 'unlimited_v2', 'plus'})
 SWITCH_CURRENCIES = frozenset({'usd'})
 # Subscription metadata: the unpaid yearly invoice the switch replaced (voided after the charge).
 SUPERSEDED_INVOICE_KEY = 'omi_monthly_switch_from_invoice'
+# Outlives Stripe's request timeout, so a slow charge still holds the lock.
+LOCK_TTL_SECONDS = 120
+# Invoice metadata: when the invoice's one automatic monthly charge (utils/auto_monthly.py) was started.
+# Written with that path's pause of the invoice, so it outlives Redis.
+AUTO_ATTEMPT_KEY = 'omi_auto_monthly_attempt'
+# While the invoice is paused, a mark this young means the automatic charge may still be running or
+# waiting to be reconciled: a tap must not charge on top of it.
+AUTO_ATTEMPT_HOLD_SECONDS = 60 * 60
+# (connect, read) seconds for the Stripe writes of the automatic move. Never retried, so one call ends
+# well inside the lock that ``hold_lock`` renewed right before it.
+BOUNDED_TIMEOUT_SECONDS = (5, 30)
+
+# The caller's lock, renewed; or taken again when it had expired and nobody else holds it.
+_HOLD_LUA = """
+local owner = redis.call('GET', KEYS[1])
+if owner == ARGV[1] then
+  redis.call('EXPIRE', KEYS[1], ARGV[2])
+  return 1
+end
+if owner then return 0 end
+redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
+return 1
+"""
+
+
+def lock_key(uid: str) -> str:
+    return f'users:{uid}:monthly_switch_lock'
+
+
+def try_acquire_lock(uid: str, token: str) -> bool:
+    """One switch per user at a time, by a tap or by the server (utils/auto_monthly.py): two never
+    charge twice. Redis errors propagate (no lock, no charge)."""
+    return redis_db.r.set(lock_key(uid), token, ex=LOCK_TTL_SECONDS, nx=True) is not None
+
+
+def hold_lock(uid: str, token: str) -> bool:
+    """Asked right before the charge: this caller still owns the user's lock for a full TTL from now.
+
+    False when another switch took the lock while Stripe was slow: that one owns the charge and this
+    caller must not charge. Redis errors propagate (no lock, no charge).
+    """
+    return bool(redis_db.r.eval(_HOLD_LUA, 1, lock_key(uid), token, LOCK_TTL_SECONDS))
+
+
+def auto_attempt_in_flight(invoice: Any, now: Optional[float] = None) -> bool:
+    """The automatic move paused this invoice for its charge and has not put collection back yet."""
+    started = _get(_get(invoice, 'metadata') or {}, AUTO_ATTEMPT_KEY)
+    if not started or _get(invoice, 'auto_advance') is not False:
+        return False
+    try:
+        age = (now if now is not None else time.time()) - int(started)
+    except (TypeError, ValueError):
+        return True
+    return age < AUTO_ATTEMPT_HOLD_SECONDS
+
+
+def bounded_stripe() -> stripe.StripeClient:
+    """A Stripe client whose calls give up after ``BOUNDED_TIMEOUT_SECONDS`` and are never retried."""
+    http_client = stripe.RequestsClient(
+        # Stripe 11.3 annotates an int but forwards the tuple directly to Requests.
+        timeout=BOUNDED_TIMEOUT_SECONDS,  # pyright: ignore[reportArgumentType]
+        proxy=stripe.proxy,
+        verify_ssl_certs=stripe.verify_ssl_certs,
+    )
+    return stripe.StripeClient(
+        stripe.api_key or '',
+        stripe_version=stripe.api_version,
+        base_addresses={'api': stripe.api_base},
+        max_network_retries=0,
+        http_client=http_client,
+    )
+
+
+def release_lock(uid: str, token: str) -> None:
+    try:
+        redis_db.release_token_lock(lock_key(uid), token)
+    except Exception:
+        pass  # The TTL releases it; never delete a successor's lock.
 
 
 class Refused(Exception):
@@ -84,6 +163,36 @@ def _plan_definitions() -> list[dict]:
     from utils.subscription import get_paid_plan_definitions
 
     return get_paid_plan_definitions()
+
+
+def item_of(sub: Any) -> Any:
+    """The subscription's first item."""
+    return _item(sub)
+
+
+def price_id_of(sub: Any) -> Optional[str]:
+    """The price id of the subscription's first item."""
+    return _price_id(sub)
+
+
+def is_target_monthly(price_id: Optional[str]) -> bool:
+    """``price_id`` is a switchable plan's configured monthly price."""
+    return _is_target_monthly(price_id)
+
+
+def restore_collection(invoice_id: str, resume: Optional[Callable[[], Any]] = None) -> bool:
+    """Put Stripe's automatic collection of the yearly invoice back. False when it could not."""
+    return _restore_collection(invoice_id, resume)
+
+
+def prices_configured() -> bool:
+    """This service knows a switchable plan's yearly and monthly price: only such a service can tell a move."""
+    return any(
+        getattr(d['plan_type'], 'value', d['plan_type']) in SWITCH_PLAN_IDS
+        and d.get('monthly_price_id')
+        and d.get('annual_price_id')
+        for d in _plan_definitions()
+    )
 
 
 def target_for(yearly_price_id: Optional[str]) -> Optional[Target]:
@@ -279,10 +388,18 @@ def _set_collection(invoice_id: str, paused: bool) -> None:
     stripe.Invoice.modify(invoice_id, auto_advance=not paused)
 
 
-def _restore_collection(invoice_id: str) -> None:
-    """Resume Stripe's automatic collection of the yearly invoice after a switch that did not happen."""
+def _restore_collection(invoice_id: str, resume: Optional[Callable[[], Any]] = None) -> bool:
+    """Resume Stripe's automatic collection of the yearly invoice after a switch that did not happen.
+
+    True once Stripe accepted it. False (reported) when the call failed and the invoice may still be
+    paused: the automatic move keeps its attempt open and tries again; a reader can still pay with Update.
+    """
     try:
-        _set_collection(invoice_id, paused=False)
+        if resume is not None:
+            resume()
+        else:
+            _set_collection(invoice_id, paused=False)
+        return True
     except Exception as error:  # noqa: BLE001 - reported; the reader can still pay it with Update
         logger.error('monthly switch could not resume collection of %s error_type=%s', invoice_id, type(error).__name__)
         record_fallback(
@@ -292,6 +409,7 @@ def _restore_collection(invoice_id: str) -> None:
             reason='unavailable',
             outcome='degraded',
         )
+        return False
 
 
 def _switch_landed(subscription_id: str, invoice_id: str) -> bool:
@@ -305,12 +423,22 @@ def _switch_landed(subscription_id: str, invoice_id: str) -> bool:
     )
 
 
-def switch(uid: str, subscription_id: str, price_id: str, expected_amount: int, attempt: str) -> dict:
+def switch(
+    uid: str,
+    subscription_id: str,
+    price_id: str,
+    expected_amount: int,
+    attempt: str,
+    allow_trial_charge: Optional[Callable[[Any, Any, Any], bool]] = None,
+) -> dict:
     """Move a declined yearly renewal to monthly. Returns the updated Stripe subscription.
 
     Raises Refused (nothing changed), stripe.CardError (declined, nothing changed), Incomplete,
     or another Stripe error (unknown: a repeated request replays or refuses, it never charges twice).
     The yearly invoice's automatic collection is paused for the charge and restored unless it switched.
+    ``allow_trial_charge(sub, invoice, issue)`` may admit a declined first charge after a trial (the
+    ``auto_monthly`` arm of utils/auto_monthly.py); without it that kind is always refused.
+    ``attempt`` is the token of the user's lock the caller holds; it is renewed right before the charge.
     """
     from utils.billing_recovery import payment_issue_from_stripe
 
@@ -329,12 +457,18 @@ def switch(uid: str, subscription_id: str, price_id: str, expected_amount: int, 
         raise Refused('no_open_invoice')
     invoice = stripe.Invoice.retrieve(invoice_id).to_dict()
     issue = payment_issue_from_stripe(uid, sub, invoice)
-    # A declined first charge after a trial is fixed by updating the card, never by a switch.
-    if issue is None or issue.kind != 'renewal_declined':
+    # A declined first charge after a trial is fixed by updating the card, never by a switch,
+    # unless the caller's test admits it.
+    if issue is None or (
+        issue.kind != 'renewal_declined' and not (allow_trial_charge and allow_trial_charge(sub, invoice, issue))
+    ):
         raise Refused('no_payment_issue')
     reason = refusal(sub, invoice)
     if reason:
         raise Refused(reason)
+    if auto_attempt_in_flight(invoice):
+        # The server's own monthly charge for this invoice may still be running: never charge on top of it.
+        raise Refused('auto_attempt_in_flight')
     target = target_for(_price_id(sub))
     if target is None or price_id != target.price_id:
         raise Refused('not_monthly_of_plan')
@@ -352,6 +486,21 @@ def switch(uid: str, subscription_id: str, price_id: str, expected_amount: int, 
     except BaseException:
         _restore_collection(invoice_id)  # a timed-out pause may still have landed
         raise
+    try:
+        held = hold_lock(uid, attempt)
+    except BaseException:
+        _restore_collection(invoice_id)  # the lock store failed after the pause: never leave it paused
+        raise
+    if not held:
+        # Stripe was slow enough for the lock to pass to another switch: that one owns the charge. Its
+        # pause is left alone when it is the server's; otherwise collection goes back as it was.
+        try:
+            servers = auto_attempt_in_flight(stripe.Invoice.retrieve(invoice_id))
+        except Exception:  # noqa: BLE001 - unreadable: put back this caller's own pause
+            servers = False
+        if not servers:
+            _restore_collection(invoice_id)
+        raise Refused('lock_lost')
     try:
         updated = stripe.Subscription.modify(
             _get(sub, 'id'),

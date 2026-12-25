@@ -45,7 +45,6 @@ tests/unit/test_user_speaker_embedding.py
 tests/unit/test_speech_profile_existence.py
 tests/unit/test_llm_usage_db.py
 tests/unit/test_llm_usage_tracker.py
-tests/unit/test_mcp_api_key_auth_context.py
 tests/unit/test_mcp_api_key_full_access.py
 tests/unit/test_mcp_oauth.py
 tests/unit/test_async_webhooks.py
@@ -71,7 +70,6 @@ tests/unit/test_batch_upload_storage.py
 tests/unit/test_geocoding_cache.py
 tests/unit/test_tts.py
 tests/unit/test_notification_token_cleanup.py
-tests/unit/test_proactive_notification_language.py
 tests/unit/test_apps_review_reply_validation.py
 tests/unit/test_create_persona_user_none.py
 tests/unit/test_billable_transcription_seconds.py

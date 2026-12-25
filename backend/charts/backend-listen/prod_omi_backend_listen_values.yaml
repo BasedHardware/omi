@@ -70,6 +70,9 @@ service:
   type: ClusterIP
   # This sets the ports more information can be found here: https://kubernetes.io/docs/concepts/services-networking/service/#field-spec-ports
   port: 8080
+  # SCA-5987: "PreferClose" keeps in-cluster ClusterIP traffic in the caller's zone when that
+  # zone has ready endpoints. Empty leaves the field unset (cluster-wide spread).
+  trafficDistribution: PreferClose
   annotations:
     cloud.google.com/neg: '{"exposed_ports": {"8080":{"name": "prod-backend-listen-neg"}}}'
 
@@ -111,6 +114,27 @@ privateSecretEnv:
     - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
 
 env:
+  - name: CONVERSATIONS_V3_WAKE_COALESCE
+    value: "passes"
+  - name: CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT
+    value: "0"
+  # listend receiver admission uses the prod-omi-gke pod CIDR.
+  - name: LISTEN_EDGE_ENABLED
+    value: "1"
+  - name: LISTEN_EDGE_TRUSTED_CIDRS
+    value: "10.28.0.0/14"
+  # SCA-8046 listend promotion gate: compare edge VAD with local Silero on LEP1
+  # sessions only. No edge sessions (edgePercent=0) means no extra VAD work.
+  - name: LISTEN_EDGE_SHADOW_VAD
+    value: "1"
+  # Release only after verified private-cloud mirror readiness. Python remains primary.
+  # Stop at 0 and clear the URL before removing the Service.
+  - name: LISTEN_PUSHD_ROUTE_MODE
+    value: "shadow"
+  - name: LISTEN_PUSHD_MIRROR_PERCENT
+    value: "0"
+  - name: HOSTED_PUSHD_API_URL
+    value: "http://prod-omi-pushd.prod-omi-backend.svc.cluster.local:8080"
   # SCA-6184 cutover (matches the runtime_env overlay). Rollback: set "(default)", never delete.
   - name: FIRESTORE_DATABASE_ID
     value: "omi-uc1"
@@ -119,6 +143,9 @@ env:
     value: "2026-12-05T23:37:00Z"
   - name: PUSHER_RECORD_CLOSE_NOTIFY_ENABLED
     value: "false"
+  # CR-2 (SCA-9678): register_recording() runs here; mirrors runtime_env prod.overlay.yaml. Rollback: "off".
+  - name: GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE
+    value: "on"
   - name: PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT
     value: "100"
   - name: PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S
@@ -207,6 +234,8 @@ env:
   # STT_CAP_DISPATCH_ENFORCEMENT and STT_CAP_DISPATCH_COHORT are private (privateSecretEnv above;
   # enforcement by ruling, lead2 4e5e71/45689e, b2cf73): no public literal, so none can be mistaken
   # for the live value.
+  - name: CLOUD_ADMISSION_GATE_ENABLED
+    value: "false"
   - name: STT_CAP_DISPATCH_LANES
     value: "live"
   # Media/noise classifier: live shadow/0 (folded 2026-11-18, unchanged). The digest serve list is
@@ -247,6 +276,8 @@ env:
     value: "true"
   - name: BATCH_HELD_DEAD_LETTER_ENABLED
     value: "true"
+  - name: BATCH_GO_USAGE_PUBLISH_ENABLED
+    value: "true"
   - name: BATCH_PARKED_JOB_SWEEPER_ENABLED
     value: "true"
   - name: RECORD_INTAKE_AGE_PRIORITY_ENABLED
@@ -274,7 +305,7 @@ env:
   - name: BATCH_PIPELINE_SILENCE_READ_SKIP_ENABLED
     value: "false"
   - name: BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED
-    value: "off"
+    value: "true"
   - name: BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED
     value: "off"
   - name: BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED
@@ -309,7 +340,7 @@ env:
   - name: BATCH_PIPELINE_AUTHORITATIVE_LABELS_ENABLED
     value: "false"
   - name: BATCH_PIPELINE_LIVE_ADMISSION_ENABLED
-    value: 'false'
+    value: "true"
   - name: BATCH_PIPELINE_REQUIRE_LIVE_TARGET_ENABLED
     value: "false"
   - name: BATCH_PIPELINE_EMPTY_ASR_DISPOSITION_ENABLED
@@ -351,11 +382,13 @@ env:
   - name: BUCKET_AUDIO_CANONICAL_REGIONAL
     value: "omi-audio-canonical-uc1"
   - name: AUDIO_CANONICAL_REGIONAL_WAL_PERCENT
-    value: "0"
+    value: "1"
   - name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT
-    value: "0"
+    value: "25"
   - name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED
-    value: "false"
+    value: "true"
+  - name: PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED
+    value: "true"
   - name: BUCKET_AUDIO_DERIVED
     value: "omi-audio-derived-uc1"
   # Public client token for v2 cohort reads only; shared backend PostHog stays disabled.
@@ -372,7 +405,7 @@ env:
   - name: FIRESTORE_READ_LEDGER
     value: "1"
   - name: FIRESTORE_READ_LEVERS
-    value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"bpp_late_erasure_execute":10,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":5,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":0,"usage_month_total":0}'
+    value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":5,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":0,"usage_month_total":0}'
   - name: FSR_QUEUE_AGE_PUBLISHER
     value: "1"
   - name: FSR_QUEUE_AGE_LEASE_SECONDS
@@ -421,17 +454,16 @@ env:
       configMapKeyRef:
         name: prod-omi-backend-config
         key: BATCH_FINAL_PASS_ENABLED
+  - name: LIVE_AUDIO_HOLD_ENABLED
+    valueFrom:
+      configMapKeyRef:
+        name: prod-omi-backend-config
+        key: LIVE_AUDIO_HOLD_ENABLED
   - name: CONVERSATION_SMART_MERGE_FLATTEN_ENABLED
     value: "true"
   - name: SYNC_FINALIZE_TARGET_RECOVERY_ENABLED
     value: "true"
   - name: SYNC_BRIDGE_CONTAINED_DONOR_MERGE_ENABLED
-    value: "off"
-  - name: CAPTURE_GROUP_CONTAINMENT_MODE
-    value: "off"
-  - name: NOTES_PACKET_V2_MODE
-    value: "off"
-  - name: CALLS_RECAP_MODE
     value: "off"
   - name: LIFECYCLE_V2_MODE
     value: "shadow"
@@ -503,13 +535,12 @@ env:
     value: "http://prod-omi-llm-gateway.prod-omi-backend.svc.cluster.local:8080"
   - name: OMI_ENV_STAGE
     value: "prod"
+  # Zero-baseline omi_fallback_total STT matrix for the listen alerts; only listen
+  # builds it (utils/observability/fallback.py). Remove to drop it here too.
+  - name: OMI_FALLBACK_STT_ZERO_BASELINE
+    value: "1"
   - name: OMI_LLM_GATEWAY_FEATURE_MODE
     value: "gateway"
-  # Cached-evidence shadow only; authoritative grouping stays incumbent.
-  - name: SPEAKER_GROUPING_SHADOW
-    value: "off"
-  - name: SPEAKER_GROUPING_SHADOW_PERCENT
-    value: "0"
   - name: OMI_SHAPED_AGENT_MODE
     value: "on"
   - name: DREAM_AGENT_ENABLED
@@ -559,10 +590,11 @@ env:
   # folded 2026-11-18 so a chart roll keeps it.
   - name: NOTES_SHORT_CLIP_FLOOR
     value: "true"
-  # Staged sync-lineage rollout (omi#19947); keep identical to the Cloud Run services in
-  # backend/deploy/runtime_env/prod.overlay.yaml. Empty admits every user.
+  # Sync-lineage rollout (omi#19947) widened to every user (SCA-10037, DEC-SYN-003); keep identical to
+  # backend/deploy/runtime_env/prod.overlay.yaml. Empty admits every user; kept declared (not removed) so the
+  # roll does not drop a key the image still reads. Kill switch: SYNC_LINEAGE_RESOLVE_ENABLED=false.
   - name: SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST
-    value: "vi7SA9ckQCe4ccobWNxlbdcNdC23"
+    value: ""
   - name: WAKE_WORD_ADJUDICATION_ENABLED
     value: "true"
   - name: OMI_LLM_CHAT_AGENT_ROUTE
@@ -610,6 +642,9 @@ env:
         key: PINECONE_API_KEY
   - name: PINECONE_INDEX_NAME
     value: "memories-backend"
+  # SCA-8262: "off" registers every new owner legacy; opt in with "ns2,ns4".
+  - name: PINECONE_NEW_OWNER_PARTITION_FAMILIES
+    value: "off"
   - name: REDIS_DB_PORT
     value: "13151"
   - name: REDIS_DB_PASSWORD
@@ -632,6 +667,15 @@ env:
       secretKeyRef:
         name: prod-omi-backend-secrets
         key: SONIOX_API_KEY
+        optional: true
+  # Trigger-stream shared secret (SCA-8182), mounted identically on backend-listen
+  # (sends X-Pusher-Secret) and pusher (verifies it). Optional until the Secret
+  # Manager key exists and is synced; PUSHER_SHARED_SECRET_REQUIRED gates refusal.
+  - name: PUSHER_SHARED_SECRET
+    valueFrom:
+      secretKeyRef:
+        name: prod-omi-backend-secrets
+        key: PUSHER_SHARED_SECRET
         optional: true
   - name: GOOGLE_MAPS_API_KEY
     valueFrom:
@@ -748,10 +792,6 @@ env:
     value: "vi7SA9ckQCe4ccobWNxlbdcNdC23"
   - name: STT_LIVE_DEMAND_MIN_DWELL_SECONDS
     value: "15"
-  - name: MOBILE_STANDARD_BATCH_ENABLED
-    value: "true"
-  - name: MOBILE_STANDARD_BATCH_PERCENT
-    value: "0"
   - name: STT_FAILOVER_RECOVERY_ENABLED
     value: "true"
   - name: STT_ROUTING_MODE
@@ -772,6 +812,8 @@ env:
     value: "true"
   - name: STT_NON_EN_MULTI_PREFER_HINTABLE_PERCENT
     value: "0"
+  - name: SONIOX_IDLE_CLOSE_SECONDS
+    value: "20"
   - name: PARAKEET_WINDOW_ALLOCATION_PERCENT
     value: "100"
   - name: PARAKEET_WINDOW_MAX_SESSIONS
@@ -954,8 +996,21 @@ env:
   # seals at the deadline. Rollback: 'false' here and on backend-sync in one config train.
   - name: LISTEN_BATCH_RECONNECT_ENABLED
     value: 'true'
+  # SCA-10916. Keep the capability disabled pending pre-live approval.
+  - name: LISTEN_IDLE_HEARTBEAT_ENABLED
+    value: 'false'
   - name: LISTEN_FINALIZATION_ORPHAN_STALE_SECONDS
     value: "900"
+  # SCA-4790 PR1 producer activation (David 2026-12-12, confirmed 2026-12-14): listen
+  # creates the conversations that carry the stored first-week window, so it serves the
+  # guarantee. Explicit env overrides envFrom, which keeps the shared
+  # prod-omi-backend-config value false for pusher (not approved). Rollback: 'false'.
+  - name: FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED
+    value: 'true'
+  # The window length is stated here too so the documented '0 disables stamping' lever
+  # reaches every host that serves the guarantee, not only the Cloud Run producers.
+  - name: FIRST_WEEK_SUMMARY_DEADLINE_HOURS
+    value: "168"
 
 resources:
   # We usually recommend not to specify default resources and to leave this as a conscious
@@ -978,9 +1033,11 @@ livenessProbe:
   periodSeconds: 10
   timeoutSeconds: 5
 
+# /v1/ready answers 503 once the pod drains; liveness and the LB health check
+# stay on /v1/health so a drain never looks like a crash.
 readinessProbe:
   httpGet:
-    path: /v1/health
+    path: /v1/ready
     port: 8080
   failureThreshold: 3
   periodSeconds: 10
@@ -1040,27 +1097,40 @@ podDisruptionBudget:
   minAvailable: "80%"
   # maxUnavailable: "20%"
 
+# Zero-drop rolls: never take a serving pod away before its replacement is
+# Ready, and surge four at a time because each old pod now drains for ~4.5 min.
 strategy:
   type: RollingUpdate
   rollingUpdate:
-    maxUnavailable: 1
-    maxSurge: 2
+    maxUnavailable: 0
+    maxSurge: 4
 
-terminationGracePeriodSeconds: 120
+# Ready -> 503, then 20s removal + <=180s jitter + <=10s parallel closes.
+# curl has 10s slack. On failure let TERM run immediately (up to 35s for
+# removal, compressed jitter and close). 220 + 35 + 60s Uvicorn leaves
+# 45s for lifespan cleanup. Keep LB connectionDraining.drainingTimeoutSec >= 300.
+terminationGracePeriodSeconds: 360
 lifecycle:
   preStop:
     exec:
-      command: ["sh", "-c", "sleep 15"]
+      command: ["curl", "-sf", "-m", "220", "-X", "POST", "http://127.0.0.1:8080/__internal/drain?wait=true"]
 
 # Additional volumes on the output Deployment definition.
-volumes: []
+volumes:
+  - name: pushd-route
+    configMap:
+      name: prod-omi-pushd-route
+      optional: true
 # - name: foo
 #   secret:
 #     secretName: mysecret
 #     optional: false
 
 # Additional volumeMounts on the output Deployment definition.
-volumeMounts: []
+volumeMounts:
+  - name: pushd-route
+    mountPath: /var/run/omi-pushd
+    readOnly: true
 # - name: foo
 #   mountPath: "/etc/foo"
 #   readOnly: true
@@ -1088,6 +1158,13 @@ affinity:
               operator: In
               values:
                 - high-cpu
+            # SCA-5987: us-central1-f has no pusher, workerd or batch nodes, so every hop
+            # from it crosses zones. Required, unlike the n4 preference below, because the
+            # autoscaler ignores soft affinity. Rollback: delete this expression.
+            - key: topology.kubernetes.io/zone
+              operator: NotIn
+              values:
+                - us-central1-f
     # Soft preference only: the required labels above still admit the N2
     # fallback/rescue pools, so peak capacity and availability cannot
     # regress. Without this term the scheduler spreads evenly across every
@@ -1099,7 +1176,7 @@ affinity:
     # backend/docs/runbooks/audio-fleet.md it must NOT be rolled onto active
     # sessions — only a verified traffic-free window or a qualified
     # admission drain (audio-fleet.md "Retire one node/pool" steps) makes
-    # the reschedule safe; a plain off-peak window is not sufficient.
+    # the reschedule safe.
     preferredDuringSchedulingIgnoredDuringExecution:
       - weight: 100
         preference:
@@ -1111,9 +1188,111 @@ affinity:
                 - backend-listen-pool-v2-b
 
 # GMP only: local Prometheus still scrapes every family at 15s for HPA/pages.
-# Keep job-pinned custody guards, privacy, GMP paging and freshness at 15s.
+# Keep job-pinned custody guards, privacy, GMP paging and freshness on the fast job.
 # Complementary filters export all remaining families once per 120s.
 # Set bulkInterval to 60s to restore the prior bulk cadence.
 podMonitoring:
+  # SCA-3881 W2A-2: fast families scrape at 60s in GMP (was 15s). Every GMP reader uses a
+  # >=5m window or a >=600s freshness bound; HPA and in-cluster pages read local Prometheus
+  # (15s, unchanged). Rollback: interval 15s.
+  interval: 60s
   bulkInterval: 120s
-  fastMetrics: 'omi_usage_month_total_shadow_total|omi_log_exception_events_total|omi_scan_loop_rows_total|backend_listen_active_ws_connections|pusher_active_ws_connections|privacy_.*|omi_audio_.*|omi_record_.*|omi_firestore_billed_reads_by_caller_total|omi_firestore_billed_writes_by_(caller|origin)_total|omi_firestore_caller_label_overflow_total|omi_batch_pipeline_(completed_audio_seconds|privacy_post_window_dead_letters|backlog_refused)_total|omi_batch_pipeline_delivered_share_(ratio|admitted_units)|omi_batch_pipeline_privacy_post_window_(account_deleted_oldest_age_seconds|dead_letter_units|execution_due|outcomes_total|pending|proof_due)|.*_(timestamp|refreshed_at|observed_at)_seconds'
+  # Keep read attribution and overflow on the fast job for the 5m alert. Writes use bulk.
+  dropMetrics: 'privacy_session_cycle_operations(_(bucket|sum|count|created))?|omi_stt_cost_routing_ignored_deaths_(total|created)|omi_batch_pipeline_inter_upload_gap_seconds(_(bucket|sum|count|created))?'
+  fastMetrics: 'omi_usage_month_total_shadow_total|omi_log_exception_events_total|omi_scan_loop_rows_total|omi_go_session_audio_purge_passes_total|backend_listen_active_ws_connections|pusher_active_ws_connections|privacy_.*|omi_audio_.*|omi_record_.*|omi_firestore_billed_reads_by_caller_total|omi_firestore_caller_label_overflow_total|omi_batch_pipeline_(completed_audio_seconds|privacy_post_window_dead_letters|backlog_refused)_total|omi_batch_pipeline_delivered_share_(ratio|admitted_units|sample_age_seconds)|omi_recovery_(attempted|failed)_total|omi_summary_auto_retry_total|omi_batch_pipeline_privacy_post_window_(account_deleted_oldest_age_seconds|dead_letter_units|execution_due|outcomes_total|pending|proof_due)|.*_(timestamp|refreshed_at|observed_at)_seconds'
+  # SCA-3881 W2A-2: families with no GMP reader (no gmp-cloud-run query, GMP rule, deploy
+  # script or workspace tool reads them, checked 2026-12-17). They stay in local Prometheus
+  # at 15s for alerts and HPA; only the GMP copy stops (~256M samples/d measured on
+  # listen+pusher bulk). Remove a family here before pointing a gmp-cloud-run reader at it.
+  # Names are bases: the template appends _total/_created/_bucket/_sum/_count.
+  unreadFamilies:
+    - async_drain_duration_seconds
+    - bpp_cert_precall_observed
+    - bpp_full_walk_docs
+    - firestore_cache_fetch_seconds
+    - firestore_cache_requests
+    - listen_finalization_replay_outcomes
+    - omi_app_review_config_alert
+    - omi_batch_live_stt_provider_wire_audio_seconds
+    - omi_batch_pipeline_admitted_to_text_seconds
+    - omi_batch_pipeline_dispatch_grant_age_seconds
+    - omi_batch_pipeline_followup_push
+    - omi_batch_pipeline_fresh_journal_seal_to_transcript_seconds
+    - omi_batch_pipeline_go_native_record
+    - omi_batch_pipeline_projection_followup_targeted_start_seconds
+    - omi_batch_pipeline_ready_to_text_seconds
+    - omi_batch_pipeline_strict_vad_shadow_cpu_seconds
+    - omi_batch_pipeline_sweep_shadow_rows
+    - omi_batch_pipeline_text_to_closed_seconds
+    - omi_batch_python_sweep_reads
+    - omi_candidate_integration_sweep
+    - omi_conversation_finalization_budget_requeues
+    - omi_conversation_segments
+    - omi_conversation_speech_seconds
+    - omi_conversations_v3_finish_landing_to_release_by_arm_seconds
+    - omi_conversations_v3_finish_no_pointer
+    - omi_conversations_v3_finish_to_visible_seconds
+    - omi_conversations_v3_projection_rows
+    - omi_executor_max_workers
+    - omi_executor_task_active
+    - omi_executor_task_queued
+    - omi_firestore_billed_writes
+    - omi_firestore_document_reads
+    - omi_firestore_document_reads_by_site
+    - omi_firestore_documents_per_operation
+    - omi_firestore_noop_writes_by_caller
+    - omi_firestore_query_operations
+    - omi_firestore_transaction_attempts
+    - omi_fsr_leader_lease
+    - omi_held_content_choice_latency_seconds
+    - omi_held_content_publication_retry
+    - omi_journey_failure_reason
+    - omi_listen_audio_decode_failures
+    - omi_listen_client_background_reconnect_gap_seconds
+    - omi_listen_demand_exhausted_sessions
+    - omi_listen_demand_failure_detail
+    - omi_listen_demand_output_events
+    - omi_listen_demand_output_seconds
+    - omi_listen_epoch_bump
+    - omi_listen_epoch_commit_seconds
+    - omi_listen_frame_processing_seconds
+    - omi_listen_no_audio_close_reason
+    - omi_live_session_terminal_after_text
+    - omi_owner_recognition_proof_refusals
+    - omi_parity_pack_capture_events
+    - omi_person_voice_learning
+    - omi_pipeline_ledger_stage_seconds
+    - omi_processing_backlog_choice
+    - omi_product_event
+    - omi_product_event_user_daily_over
+    - omi_reason
+    - omi_reason_unknown
+    - omi_soniox_idle_silence_gap_seconds
+    - omi_speaker_evidence_verification
+    - omi_stt_connect_backoff
+    - omi_stt_cost_routing_canary_outcome
+    - omi_stt_cost_routing_events
+    - omi_stt_cost_routing_observations
+    - omi_stt_cost_routing_settlements
+    - omi_stt_cost_routing_votes
+    - omi_stt_provider_circuit_open
+    - omi_stt_provider_circuit_trip
+    - omi_stt_provider_connect_seconds
+    - omi_stt_provider_first_text_seconds
+    - omi_stt_provider_stream_end
+    - omi_stt_recovery_attempts
+    - omi_stt_replay_audio_seconds
+    - omi_stt_replay_queue_high_water
+    - omi_stt_replay_skipped_seconds
+    - omi_stt_replay_successor_closed
+    - omi_stt_replay_wall_seconds
+    - omi_stt_routing_cohort_outcomes
+    - omi_stt_routing_cohort_paid_audio_seconds
+    - omi_stt_routing_cohort_window_first_text_seconds
+    - omi_stt_stream_close
+    - omi_stt_window_first_text_seconds
+    - omi_sync_bridge_absorbed
+    - omi_sync_bridge_kept_source
+    - omi_sync_custody_cohort_signals
+    - omi_sync_custody_telemetry_errors
+    - omi_sync_published_rows

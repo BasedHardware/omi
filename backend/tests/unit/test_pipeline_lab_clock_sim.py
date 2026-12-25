@@ -96,6 +96,16 @@ def test_product_monotonic_follows_the_replay_across_events(product_module):
         assert abs(time.monotonic() - clock_module._REAL_MONOTONIC()) < 1
 
 
+def test_sim_lease_expires_exactly_on_schedule_with_fractional_host_uptime(monkeypatch):
+    # At this uptime, (uptime + 240) + 300 rounds above uptime + 540.
+    monkeypatch.setattr(clock_module, '_REAL_MONOTONIC', lambda: 100.000000015)
+    clock = LabClock.for_mode(T0, 'sim')
+    clock.set(T0 + dt.timedelta(seconds=240))
+    deadline = clock.monotonic() + 300
+    clock.set(T0 + dt.timedelta(seconds=540))
+    assert clock.monotonic() == deadline
+
+
 def test_product_monotonic_is_frozen_within_the_grace(product_module):
     clock = LabClock.for_mode(T0, 'sim')
     with installed_clock(clock, product_monotonic=True):

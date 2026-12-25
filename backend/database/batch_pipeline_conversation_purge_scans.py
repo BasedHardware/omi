@@ -139,7 +139,12 @@ def handback(client: Any, leader: str, epoch: str, token: str) -> bool:
             if job == leader:
                 changes['owner_scan'] = None
             if owned:
-                changes.update(run_token=None, lease_generation=None, lease_until=None, due_at=_now())
+                changes.update(run_token=None, lease_generation=None)
+                # Switching off invalidates the scan proof but must not admit
+                # an early delivery through the legacy worker during cooldown.
+                cooling = current.get('last_outcome') == 'throttled' and current.get('lease_generation') is None
+                if not (cooling and jobs.lease_held(current)):
+                    changes.update(lease_until=None, due_at=_now())
             transaction.update(_ref(client, job), changes)
         return len(scan['members'])
 
@@ -232,7 +237,7 @@ def _claim(client: Any, job: str, generation: int) -> tuple[str, dict[str, Any] 
         members = {
             key: {
                 'conversation_id': value['conversation_id'],
-                'generation': generation if key == job else int(value.get('generation') or 0) + 1,
+                'generation': generation if key == job else jobs.next_purge_generation(snapshots[key], value),
                 'armed_at': value.get('armed_at'),
                 'arm_revision': value.get('arm_revision'),
             }

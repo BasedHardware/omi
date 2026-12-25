@@ -4,6 +4,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from google.cloud.firestore_v1.batch import WriteBatch
+from redis.exceptions import TimeoutError as RedisTimeoutError
 
 import database.api_key_cache as fences
 import database.dev_api_key as dev
@@ -168,7 +169,7 @@ def test_unconfirmed_marker_never_purges_cache_or_deletes_key(key, monkeypatch, 
 
 
 @pytest.mark.parametrize("deleted", [False, True])
-@pytest.mark.parametrize("failure", [RuntimeError("read unavailable"), False, b""])
+@pytest.mark.parametrize("failure", [RuntimeError("read unavailable"), RedisTimeoutError("read timed out"), False, b""])
 def test_marker_read_failure_uses_authoritative_record_without_cache(key, monkeypatch, deleted, failure):
     kind, module, raw, _hashed, db, store, _revoke = key
     assert module.get_user_id_by_api_key(raw) == "user-1"

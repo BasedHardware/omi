@@ -14,7 +14,7 @@ RESTORED_DEFAULTS = {
     'BATCH_PIPELINE_SERVING_SWEEP_PAGE_ROWS': '200',
     'BATCH_PIPELINE_SERVING_TICK_SECONDS': '10',
 }
-SERVICES = ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration')
+SERVICES = ('backend', 'backend-sync', 'backend-integration')
 # Existing native ops_env fold ownership, carried forward before the candidate
 # instead of restoring these keys after its first traffic move.
 PREFIXES = (

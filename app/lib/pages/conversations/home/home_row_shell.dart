@@ -19,7 +19,7 @@ class HomePromptHeading extends InheritedWidget {
 class HomeRowShell extends StatelessWidget {
   const HomeRowShell({
     super.key,
-    required this.tile,
+    this.tile,
     required this.title,
     this.subtitle,
     this.subtitleWidget,
@@ -45,7 +45,7 @@ class HomeRowShell extends StatelessWidget {
   /// Inside a list that already has its sides (Activity): the gap above only.
   static const EdgeInsets listMargin = EdgeInsets.only(top: 8);
 
-  final Widget tile;
+  final Widget? tile;
   final String title;
   final String? subtitle;
 
@@ -76,7 +76,7 @@ class HomeRowShell extends StatelessWidget {
   final bool alignContentToTop;
 
   /// A prompt whose subtitle says what to do may wrap to two lines; list rows keep one.
-  final int subtitleMaxLines;
+  final int? subtitleMaxLines;
 
   /// Makes the row dismissible: swiping it toward the start retires it (screen readers get a
   /// Dismiss action). Null for a row that leaves only once it is resolved.
@@ -106,6 +106,7 @@ class HomeRowShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final stackAction = trailing is HomeRowAction && MediaQuery.textScalerOf(context).scale(1) > 1.6;
     final line = subtitleWidget ??
         (subtitle == null || subtitle!.isEmpty
             ? null
@@ -115,7 +116,7 @@ class HomeRowShell extends StatelessWidget {
                   color: subtitleColor ?? (inverted ? OmiColors.onAccent.withValues(alpha: 0.65) : null),
                 ),
                 maxLines: subtitleMaxLines,
-                overflow: TextOverflow.ellipsis,
+                overflow: subtitleMaxLines == null ? null : TextOverflow.ellipsis,
               ));
     final onDismiss = this.onDismiss;
     final dismissName = dismissLabel ?? MaterialLocalizations.of(context).modalBarrierDismissLabel;
@@ -142,8 +143,10 @@ class HomeRowShell extends StatelessWidget {
                 child: Row(
                   crossAxisAlignment: alignContentToTop ? CrossAxisAlignment.start : CrossAxisAlignment.center,
                   children: [
-                    tile,
-                    const SizedBox(width: 12),
+                    if (tile != null) ...[
+                      tile!,
+                      const SizedBox(width: 12),
+                    ],
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -156,10 +159,11 @@ class HomeRowShell extends StatelessWidget {
                               maxLines: titleMaxLines,
                               overflow: titleMaxLines == null ? null : TextOverflow.ellipsis),
                           if (line != null) ...[const SizedBox(height: 3), line],
+                          if (stackAction) ...[const SizedBox(height: OmiSpacing.sm), trailing!],
                         ],
                       ),
                     ),
-                    if (trailing != null) ...[const SizedBox(width: 8), trailing!],
+                    if (trailing != null && !stackAction) ...[const SizedBox(width: 8), trailing!],
                   ],
                 ),
               ),
@@ -270,16 +274,24 @@ class HomeRowAction extends StatelessWidget {
   final bool busy;
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-        height: HomeRowShell.contentExtent,
-        child: OmiButton.secondary(
-          label: label,
-          size: OmiButtonSize.compact,
-          pill: true,
-          isLoading: busy,
-          onPressed: busy ? null : onPressed,
-        ),
+  Widget build(BuildContext context) {
+    final largeText = MediaQuery.textScalerOf(context).scale(1) > 1.6;
+    final button = OmiButton.secondary(
+      label: label,
+      size: OmiButtonSize.compact,
+      pill: true,
+      isLoading: busy,
+      maxLines: largeText ? null : 1,
+      onPressed: busy ? null : onPressed,
+    );
+    if (largeText) {
+      return ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: HomeRowShell.contentExtent),
+        child: button,
       );
+    }
+    return SizedBox(height: HomeRowShell.contentExtent, child: button);
+  }
 }
 
 /// Home's second prompt shape, for a prompt that needs a sentence and a button rather than one tap:

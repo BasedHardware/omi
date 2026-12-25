@@ -98,6 +98,7 @@ class _DreamReportPageState extends State<DreamReportPage> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.xs, OmiSpacing.md, OmiSpacing.xxl),
           children: [
+            const _Explainer(),
             _StatusCard(report: report, running: _running, onRunNow: _runNow),
             if (report.runs.isEmpty)
               Padding(
@@ -123,6 +124,28 @@ class _DreamReportPageState extends State<DreamReportPage> {
     return Scaffold(
       appBar: AppBar(leading: const OmiBackButton(), title: Text(l10n.dreamReportTitle)),
       body: body,
+    );
+  }
+}
+
+/// What Dream is and what one pass means, in plain words, above the passes it explains.
+class _Explainer extends StatelessWidget {
+  const _Explainer();
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return Padding(
+      key: const Key('dream_report_explainer'),
+      padding: const EdgeInsets.fromLTRB(OmiSpacing.xxs, 0, OmiSpacing.xxs, OmiSpacing.md),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(l10n.dreamReportExplainer, style: OmiType.subhead),
+          const SizedBox(height: OmiSpacing.xs),
+          Text(l10n.dreamReportPassExplainer, style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
+        ],
+      ),
     );
   }
 }

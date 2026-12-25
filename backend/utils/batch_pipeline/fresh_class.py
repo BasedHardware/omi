@@ -1,15 +1,15 @@
-"""Experiment ``fresh_class_for_new_audio``: a just-recorded phone upload is served with the fresh class.
+"""A just-recorded phone upload is served with the fresh class by default.
 
 A phone upload without server capture proof lands in the ``backfill`` sync lane, and that lane is queued as
 RECENT while its audio is at most seven days old (DEEP when older or of unknown age;
 ``config.batch_pipeline.priority_for``). At a peak the scheduler serves FRESH strictly first, so audio
 recorded seconds ago waits behind hours of catch-up audio.
 
-With the experiment on for the owner, such an upload whose audio is at most ``FRESH_CAPTURE_LAG_SECONDS``
+With fresh GPU priority on, such an upload whose audio is at most ``FRESH_CAPTURE_LAG_SECONDS``
 old joins the fresh ring. Only the class the scheduler serves changes (the job row's ``priority``); the row
 keeps the class it was admitted with in ``admitted_priority``, which is what spending, fair-use metering
-and the enrichment queue binding read. The sync lane on the intake row is untouched. The promotion covers
-the first wait only: a unit that is held, deferred or retried rejoins at its admitted class
+and the enrichment queue binding read. The sync lane on the intake row is untouched. A fresh-capture promotion
+survives a hold, deferral or retry while the fresh GPU priority switch is on
 (``scheduler._append``).
 
 The upload route measures that age from the start of the upload's oldest file, so one long file, or a file
@@ -17,7 +17,7 @@ that ended seconds ago sent together with older ones, is past the bar as a whole
 units whose own audio ended inside the bar join the fresh ring (``ended_inside_bar``); its older units are
 served as admitted.
 
-The promotion pauses while the fresh ring already holds a queue. That bounds what the experiment adds to the
+On rollback to the legacy experiment the promotion pauses while the fresh ring already holds a queue. That bounds what the experiment adds to the
 ring; it reserves nothing for the units that are fresh without it, which share the ring with the promoted ones
 and can wait behind them. The signal is the autoscaler's own count of admissible ready units
 (``Store.ready_for_capacity``), read at most once per ``REFRESH_SECONDS`` per process. An unreadable count
@@ -35,7 +35,7 @@ from typing import Any, Callable, TypeVar
 from prometheus_client import Counter
 
 from config import reliability_experiments
-from config.batch_pipeline import FRESH_CAPTURE_LAG_SECONDS, Priority
+from config.batch_pipeline import FRESH_CAPTURE_LAG_SECONDS, Priority, fresh_gpu_priority_enabled
 from config.batch_ready_count_cap import above
 
 logger = logging.getLogger(__name__)
@@ -151,6 +151,11 @@ def ended_inside_bar(item: Any, now: Any) -> bool:
 
 
 def _decide(store: Any, uid: str, now: float | None, gate: Gate | None) -> Priority | None:
+    # Queue pressure must never demote on-time speech. Keep the legacy
+    # experiment and its 600-unit gate for rollback only.
+    if fresh_gpu_priority_enabled():
+        PROMOTIONS.labels('promoted').inc()
+        return Priority.FRESH
     if not reliability_experiments.enabled(EXPERIMENT, uid):
         return None
     answer = (gate or _gate).open(store, time.time() if now is None else now)

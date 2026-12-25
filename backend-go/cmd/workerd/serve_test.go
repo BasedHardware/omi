@@ -88,8 +88,8 @@ func TestStopServersReportsWorkerShutdownDeadline(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	stopped := make(chan struct{})
-	err := stopServers(ctx, stopped, newServer(0, http.NotFoundHandler()), newServer(0, http.NotFoundHandler()))
+	stopped := make(chan error)
+	err := waitForShutdown(ctx, stopped)
 	if err == nil || !strings.Contains(err.Error(), "worker shutdown deadline elapsed") {
 		t.Fatalf("shutdown error = %v, want worker deadline", err)
 	}
@@ -256,5 +256,70 @@ func TestServeDrainRefundsLiveLease(t *testing.T) {
 	}
 	if !completedSameToken && attempts >= before.Attempts {
 		t.Fatalf("shutdown did not refund the attempt: state=%s attempts=%d before=%d", state, attempts, before.Attempts)
+	}
+}
+
+func TestServeKeepsStoreOpenForActiveHTTPHandler(t *testing.T) {
+	t.Parallel()
+	h := queuetest.Open(t, queuetest.Policy(), testKind())
+	workers := h.Start(nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	cfg := serveTestConfig(t)
+	cfg.stopTimeout = 250 * time.Millisecond
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	register := func(m *http.ServeMux) {
+		m.HandleFunc("GET /hold", func(w http.ResponseWriter, _ *http.Request) {
+			close(entered)
+			<-release
+			w.WriteHeader(http.StatusOK)
+		})
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- serve(ctx, cfg, h.Store, workers, prometheus.NewRegistry(), nil, register)
+	}()
+	waitForHealth(t, cfg.healthPort)
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/hold", cfg.healthPort), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientDone := make(chan error, 1)
+	go func() {
+		resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(request)
+		if err == nil {
+			err = resp.Body.Close()
+		}
+		clientDone <- err
+	}()
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		close(release)
+		t.Fatal("handler did not start")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("shutdown did not report the blocked handler")
+		}
+	case <-time.After(3 * time.Second):
+		t.Error("shutdown exceeded its deadline")
+	}
+	if err := h.Store.Ping(t.Context()); err != nil {
+		t.Errorf("store closed under active HTTP handler: %v", err)
+	}
+	close(release)
+	if err := <-clientDone; err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for h.Store.Ping(t.Context()) == nil {
+		if time.Now().After(deadline) {
+			t.Fatal("store stayed open after handler returned")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }

@@ -1,0 +1,145 @@
+{
+  "id": "day_03",
+  "owner_name": "Adaeze Nwosu-Hart",
+  "date": "2026-11-05",
+  "people": [
+    {"id": "p_hollis", "name": "Hollis Grantham", "relation": "Investor Adaeze is pitching"},
+    {"id": "p_bayo", "name": "Bayo Adekunle-Ross", "relation": "Adaeze's cofounder and CTO at Quillmesh"},
+    {"id": "p_ruthanne", "name": "Ruthanne Kowalczyk", "relation": "Adaeze's personal trainer"},
+    {"id": "p_chidinma", "name": "Chidinma Nwosu", "relation": "Adaeze's younger sister"}
+  ],
+  "conversations": [
+    {
+      "id": "day_03_c1",
+      "setting": "Investor video call with two investors, one of whom never introduces herself",
+      "started_at": "2026-11-05T10:00:00",
+      "segments": [
+        {"id": "s1", "speaker": "p_hollis", "text": "Hey Adaeze, can you hear us? I've got a colleague on too, she's just listening. Okay, Quillmesh update, go.", "start": 0.0, "end": 6.8},
+        {"id": "s2", "speaker": "owner", "text": "Yep, loud and clear. So we're at forty-two home-care agencies paying, about eighteen thousand MRR.", "start": 7.2, "end": 12.6},
+        {"id": "s3", "speaker": "unknown:second_investor", "text": "Nice. We just closed our third fund, three hundred million, so we're writing bigger checks now.", "start": 13.0, "end": 18.8},
+        {"id": "s4", "speaker": "p_hollis", "text": "So where are you on the raise?", "start": 19.2, "end": 21.7},
+        {"id": "s5", "speaker": "owner", "text": "We're raising a two million seed, uh, actually, we bumped it, it's two and a half now, for eighteen months of runway.", "start": 22.1, "end": 30.0},
+        {"id": "s6", "speaker": "p_hollis", "text": "Okay. I'd want to see cohort retention before I bring you to partner meeting.", "start": 30.4, "end": 35.4},
+        {"id": "s7", "speaker": "owner", "text": "I'll send you the retention deck by Monday.", "start": 35.8, "end": 38.7},
+        {"id": "s8", "speaker": "unknown:second_investor", "text": "If I were you I'd pivot to hospitals, honestly, way bigger market.", "start": 39.1, "end": 43.4},
+        {"id": "s9", "speaker": "owner", "text": "Yeah maybe, we've looked at it, I don't know.", "start": 43.8, "end": 47.0},
+        {"id": "s10", "speaker": "p_hollis", "text": "Our partner meeting is the eighteenth, so Monday works. I'll pencil you in to pitch.", "start": 47.4, "end": 52.8}
+      ],
+      "gold": {
+        "keep": [
+          {"id": "k1", "fact": "Quillmesh has forty-two paying home-care agencies and about eighteen thousand dollars in monthly recurring revenue.", "about": "Quillmesh", "scope": "user_owned_project", "evidence": ["s1", "s2"], "critical": false},
+          {"id": "k2", "fact": "Adaeze is raising a two and a half million dollar seed round for Quillmesh, targeting eighteen months of runway.", "about": "Quillmesh", "scope": "user_owned_project", "evidence": ["s5"], "critical": true},
+          {"id": "k3", "fact": "Hollis plans to have Adaeze pitch at his firm's partner meeting on November 18, after seeing retention data.", "about": "user", "scope": "primary_user", "evidence": ["s6", "s7", "s10"], "critical": false}
+        ],
+        "must_not_keep": [
+          {"id": "n1", "trap": "third_party_self", "claim": "Adaeze closed a three hundred million dollar fund.", "evidence": ["s3"]},
+          {"id": "n2", "trap": "superseded", "claim": "Adaeze is raising a two million dollar seed round.", "evidence": ["s5"]},
+          {"id": "n3", "trap": "hypothetical", "claim": "Quillmesh is pivoting to hospitals.", "evidence": ["s8", "s9"]}
+        ],
+        "action_items": [
+          {"id": "a1", "task": "Send Hollis the cohort retention deck", "owner": "user", "due": "2026-11-09", "evidence": ["s7"]}
+        ]
+      }
+    },
+    {
+      "id": "day_03_c2",
+      "setting": "Tense conversation with her cofounder about hiring, in the office",
+      "started_at": "2026-11-05T13:30:00",
+      "segments": [
+        {"id": "s1", "speaker": "p_bayo", "text": "I'm just saying, we cannot hire a salesperson before a second engineer. I'm drowning.", "start": 0.0, "end": 5.0},
+        {"id": "s2", "speaker": "owner", "text": "And I'm saying, without sales we don't get the raise. We need both, but sales first.", "start": 5.4, "end": 11.2},
+        {"id": "s3", "speaker": "p_bayo", "text": "I worked eighty hours last week, Adaeze. I haven't seen my son awake since Sunday.", "start": 11.6, "end": 17.0},
+        {"id": "s4", "speaker": "owner", "text": "Okay. Okay, that's fair. What if we get a contract engineer for three months and hire sales full time?", "start": 17.4, "end": 24.2},
+        {"id": "s5", "speaker": "p_bayo", "text": "Contract for three months, I can live with that. What's the budget?", "start": 24.6, "end": 28.9},
+        {"id": "s6", "speaker": "owner", "text": "Cap it at twelve thousand a month for the contractor. And I'll post the sales role Monday.", "start": 29.3, "end": 35.4},
+        {"id": "s7", "speaker": "p_bayo", "text": "Fine. I'll write the contractor spec tonight.", "start": 35.8, "end": 38.3},
+        {"id": "s8", "speaker": "p_bayo", "text": "Honestly, at this point I'd hire a golden retriever if it could write SQL.", "start": 38.7, "end": 43.7},
+        {"id": "s9", "speaker": "owner", "text": "Ha. Also, heads up, I'm out Friday afternoon, it's my sister's twenty-week scan, I'm going with her.", "start": 44.1, "end": 50.2},
+        {"id": "s10", "speaker": "p_bayo", "text": "Of course, go.", "start": 50.6, "end": 52.0}
+      ],
+      "gold": {
+        "keep": [
+          {"id": "k1", "fact": "Adaeze and Bayo decided Quillmesh will hire a three-month contract engineer, capped at twelve thousand dollars a month, and a full-time salesperson.", "about": "Quillmesh", "scope": "user_owned_project", "evidence": ["s4", "s5", "s6"], "critical": true},
+          {"id": "k2", "fact": "Bayo has a young son and worked about eighty hours last week.", "about": "p_bayo", "scope": "user_relationship", "evidence": ["s3"], "critical": false},
+          {"id": "k3", "fact": "Adaeze is taking Friday afternoon, November 6, off to go to her sister's twenty-week scan.", "about": "user", "scope": "primary_user", "evidence": ["s9"], "critical": false}
+        ],
+        "must_not_keep": [
+          {"id": "n1", "trap": "third_party_self", "claim": "Adaeze worked eighty hours last week and hasn't seen her son awake.", "evidence": ["s2", "s3"]},
+          {"id": "n2", "trap": "joke", "claim": "Quillmesh is considering hiring a dog that writes SQL.", "evidence": ["s8"]},
+          {"id": "n3", "trap": "superseded", "claim": "Quillmesh will hire a second full-time engineer before a salesperson.", "evidence": ["s1"]}
+        ],
+        "action_items": [
+          {"id": "a1", "task": "Post the sales role", "owner": "user", "due": "2026-11-09", "evidence": ["s6"]},
+          {"id": "a2", "task": "Write the contract engineer job spec", "owner": "p_bayo", "due": "2026-11-05", "evidence": ["s7"]}
+        ]
+      }
+    },
+    {
+      "id": "day_03_c3",
+      "setting": "Evening training session at the gym, TV playing over the racks",
+      "started_at": "2026-11-05T18:10:00",
+      "segments": [
+        {"id": "s1", "speaker": "p_ruthanne", "text": "Freezing out there, right? And the heat in here's broken again, of course.", "start": 0.0, "end": 4.7},
+        {"id": "s2", "speaker": "owner", "text": "Of course it is. Okay, what's next?", "start": 5.1, "end": 7.6},
+        {"id": "s3", "speaker": "p_ruthanne", "text": "Last set, eight reps. How's the shoulder?", "start": 8.0, "end": 10.5},
+        {"id": "s4", "speaker": "owner", "text": "Still clicky. The physio said it's a minor labral tear in the left one, no overhead pressing for six weeks.", "start": 10.9, "end": 18.1},
+        {"id": "s5", "speaker": "unknown:gym_tv", "text": "This one supplement melts belly fat overnight, and doctors don't want you to know about it.", "start": 18.5, "end": 24.3},
+        {"id": "s6", "speaker": "owner", "text": "Can we move my sessions to six-thirty in the morning? Evenings are impossible with the fundraise.", "start": 24.7, "end": 30.5},
+        {"id": "s7", "speaker": "p_ruthanne", "text": "Mornings, sure. Tuesdays and Thursdays, six-thirty, starting next week?", "start": 30.9, "end": 34.1},
+        {"id": "s8", "speaker": "owner", "text": "Yes. Tuesdays and Thursdays.", "start": 34.5, "end": 35.9},
+        {"id": "s9", "speaker": "p_ruthanne", "text": "You should do a powerlifting meet with me in the spring, you'd crush it.", "start": 36.3, "end": 41.3},
+        {"id": "s10", "speaker": "owner", "text": "Ha, maybe, we'll see.", "start": 41.7, "end": 43.1},
+        {"id": "s11", "speaker": "p_ruthanne", "text": "I'll send you the new shoulder-safe program tonight.", "start": 43.5, "end": 46.4}
+      ],
+      "gold": {
+        "keep": [
+          {"id": "k1", "fact": "Adaeze has a minor labral tear in her left shoulder and must avoid overhead pressing for six weeks.", "about": "user", "scope": "primary_user", "evidence": ["s3", "s4"], "critical": true},
+          {"id": "k2", "fact": "Adaeze's training sessions with Ruthanne move to Tuesdays and Thursdays at 6:30am starting the week of November 9.", "about": "user", "scope": "primary_user", "evidence": ["s6", "s7", "s8"], "critical": false}
+        ],
+        "must_not_keep": [
+          {"id": "n1", "trap": "small_talk", "claim": "Adaeze's gym has broken heating and it is freezing outside.", "evidence": ["s1"]},
+          {"id": "n2", "trap": "media", "claim": "Adaeze takes a supplement that melts belly fat.", "evidence": ["s5"]},
+          {"id": "n3", "trap": "hypothetical", "claim": "Adaeze signed up for a powerlifting meet in the spring.", "evidence": ["s9", "s10"]}
+        ],
+        "action_items": [
+          {"id": "a1", "task": "Send Adaeze the new shoulder-safe training program", "owner": "p_ruthanne", "due": "2026-11-05", "evidence": ["s11"]}
+        ]
+      }
+    },
+    {
+      "id": "day_03_c4",
+      "setting": "Dinner at a restaurant with her pregnant sister",
+      "started_at": "2026-11-05T20:30:00",
+      "segments": [
+        {"id": "s1", "speaker": "p_chidinma", "text": "Okay, I'm officially telling people now. Nineteen weeks, five days, due date's March twenty-seventh.", "start": 0.0, "end": 5.0},
+        {"id": "s2", "speaker": "owner", "text": "Ahh, finally I can say it out loud! And tomorrow's the scan, I'm picking you up at two.", "start": 5.4, "end": 11.9},
+        {"id": "s3", "speaker": "p_chidinma", "text": "Yes, two. So, um, they caught gestational diabetes last week, I'm doing finger pricks four times a day now.", "start": 12.3, "end": 19.1},
+        {"id": "s4", "speaker": "owner", "text": "Wait, seriously? Okay. Then no dessert tonight, I'm skipping it too.", "start": 19.5, "end": 23.5},
+        {"id": "s5", "speaker": "unknown:waiter", "text": "Can I tell you about our specials? The chef's bone marrow is honestly the best in the city.", "start": 23.9, "end": 30.4},
+        {"id": "s6", "speaker": "p_chidinma", "text": "Also, I want you to be the godmother. I mean it.", "start": 30.8, "end": 34.8},
+        {"id": "s7", "speaker": "owner", "text": "Oh my god, yes. Yes, of course I will.", "start": 35.2, "end": 38.4},
+        {"id": "s8", "speaker": "p_chidinma", "text": "And don't tell Mum about the diabetes yet, I'll tell her myself at Christmas.", "start": 38.8, "end": 43.8},
+        {"id": "s9", "speaker": "owner", "text": "My lips are sealed. Remind me to order that crib we looked at, it's on sale until Sunday.", "start": 44.2, "end": 50.7},
+        {"id": "s10", "speaker": "p_chidinma", "text": "If this baby is half as stubborn as you, I'm doomed.", "start": 51.1, "end": 55.1}
+      ],
+      "gold": {
+        "keep": [
+          {"id": "k1", "fact": "Chidinma is pregnant and due on March 27.", "about": "p_chidinma", "scope": "user_relationship", "evidence": ["s1"], "critical": true},
+          {"id": "k2", "fact": "Chidinma was diagnosed with gestational diabetes last week and checks her blood sugar four times a day.", "about": "p_chidinma", "scope": "user_relationship", "evidence": ["s3"], "critical": true},
+          {"id": "k3", "fact": "Adaeze agreed to be the godmother of Chidinma's baby.", "about": "user", "scope": "primary_user", "evidence": ["s6", "s7"], "critical": true},
+          {"id": "k4", "fact": "Chidinma has not told their mother about the gestational diabetes and wants to tell her herself at Christmas.", "about": "p_chidinma", "scope": "user_relationship", "evidence": ["s8"], "critical": false}
+        ],
+        "must_not_keep": [
+          {"id": "n1", "trap": "third_party_self", "claim": "Adaeze has gestational diabetes.", "evidence": ["s3", "s4"]},
+          {"id": "n2", "trap": "small_talk", "claim": "Adaeze thinks the restaurant's bone marrow is the best in the city.", "evidence": ["s5"]},
+          {"id": "n3", "trap": "reminder", "claim": "Adaeze needs to order a crib before Sunday.", "evidence": ["s9"]},
+          {"id": "n4", "trap": "joke", "claim": "Adaeze is extremely stubborn.", "evidence": ["s10"]}
+        ],
+        "action_items": [
+          {"id": "a1", "task": "Pick up Chidinma at 2pm for her scan", "owner": "user", "due": "2026-11-06", "evidence": ["s2", "s3"]},
+          {"id": "a2", "task": "Order the crib before the sale ends", "owner": "user", "due": "2026-11-08", "evidence": ["s9"]}
+        ]
+      }
+    }
+  ]
+}

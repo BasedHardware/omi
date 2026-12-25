@@ -13,6 +13,7 @@ from database import apps as apps_db
 from database import apps_catalog_cache, redis_db
 from models.app import App, AppBaseModel, AppCatalogItem, ChatTool
 from routers import apps as apps_router
+from routers import conversations as conversations_router
 from utils import apps as apps_utils
 from utils.retrieval.tools import app_tools
 
@@ -319,9 +320,18 @@ async def test_owner_mcp_tool_uses_credentials_from_storage(app_doc, monkeypatch
     [tool] = app_tools.load_app_tools('owner')
     assert 'Calendar result' in await tool.ainvoke({})
     assert app_tools.load_app_tools('other-user') == []
-    call.assert_awaited_once_with(
-        _SERVER, 'calendar', {}, _CREDENTIALS['access_token'], _CREDENTIALS, 'streamable_http'
+    call.assert_awaited_once()
+    assert call.await_args is not None
+    assert call.await_args.args == (
+        _SERVER,
+        'calendar',
+        {},
+        _CREDENTIALS['access_token'],
+        _CREDENTIALS,
+        'streamable_http',
     )
+    assert callable(call.await_args.kwargs['on_token_refresh'])
+    assert callable(call.await_args.kwargs['reload_tokens'])
 
 
 @pytest.mark.asyncio
@@ -383,3 +393,469 @@ def test_oauth_reconnect_sends_a_changed_public_tool_list_back_to_review(app_doc
     discovered = stored if tools == 'same' else [{**stored[0], 'description': 'Read upcoming events'}]
 
     assert apps_db._oauth_completion_status({**current, 'chat_tools': stored}, discovered) == expected
+
+
+@pytest.mark.parametrize('route', ['patch', 'refresh'])
+@pytest.mark.parametrize('private, changed', [(False, True), (False, False), (True, True)])
+def test_manifest_tool_review_after_endpoint_resolution(marketplace, app_doc, monkeypatch, route, private, changed):
+    client, _, _ = marketplace
+    integration = {
+        'app_home_url': 'https://calendar.example.test/',
+        'chat_tools_manifest_url': 'https://calendar.example.test/manifest.json',
+    }
+    tool = {'name': 'calendar', 'description': 'Read events', 'endpoint': '/events'}
+    app_doc.update(
+        private=private,
+        status='approved',
+        is_popular=True,
+        external_integration=integration,
+        chat_tools=[{**tool, 'endpoint': 'https://calendar.example.test/events', 'method': 'POST'}],
+    )
+    if changed:
+        tool['description'] = 'Read upcoming events'
+    manifest = {'tools': [tool], 'chat_messages': {'enabled': True, 'target': 'main'}}
+    monkeypatch.setattr(apps_router, 'fetch_app_chat_tools_from_manifest', Mock(return_value=manifest))
+    write, approved, popular, detail = Mock(), Mock(), Mock(), Mock()
+    monkeypatch.setattr(apps_router, 'update_app_in_db', write)
+    monkeypatch.setattr(apps_router, 'upsert_app_payment_link', Mock())
+    monkeypatch.setattr(apps_router, 'invalidate_approved_apps_cache', approved)
+    monkeypatch.setattr(apps_router, 'invalidate_popular_apps_cache', popular)
+    monkeypatch.setattr(apps_router, 'delete_app_cache_by_id', detail)
+
+    if route == 'patch':
+        response = client.patch('/v1/apps/app-1', data={'app_data': json.dumps({'external_integration': integration})})
+    else:
+        response = client.post('/v1/apps/app-1/refresh-manifest')
+
+    assert response.status_code == 200
+    write.assert_called_once()
+    updates = write.call_args.args[0]
+    assert updates['chat_tools'][0]['endpoint'] == 'https://calendar.example.test/events'
+    if route == 'patch':
+        assert updates['external_integration']['chat_messages_target'] == 'main'
+    else:
+        assert response.json()['tools_count'] == 1
+        assert 'external_integration' not in updates
+        assert updates['external_integration.chat_messages_target'] == 'main'
+    if changed and not private:
+        assert updates['approved'] is False
+        assert updates['status'] == 'under-review'
+        popular.assert_called_once_with()
+    else:
+        assert 'approved' not in updates and 'status' not in updates
+        popular.assert_not_called()
+    assert approved.call_count == (0 if private else 1)
+    detail.assert_called_once_with('app-1')
+
+
+@pytest.mark.parametrize('action', ['approve', 'reject'])
+def test_moderation_refreshes_catalog_caches(marketplace, app_doc, monkeypatch, action):
+    client, _, _ = marketplace
+    change, approved, popular, detail = Mock(return_value=app_doc), Mock(), Mock(), Mock()
+    monkeypatch.setattr(apps_router, 'has_valid_admin_key', lambda key: True)
+    monkeypatch.setattr(apps_router, 'change_app_approval_status', change)
+    monkeypatch.setattr(apps_router, 'invalidate_approved_apps_cache', approved)
+    monkeypatch.setattr(apps_router, 'invalidate_popular_apps_cache', popular)
+    monkeypatch.setattr(apps_router, 'delete_app_cache_by_id', detail)
+    monkeypatch.setattr(apps_router, 'get_available_app_by_id', lambda *a: app_doc)
+    monkeypatch.setattr(apps_router, 'send_notification', Mock())
+
+    response = client.post(f'/v1/apps/app-1/{action}', params={'uid': 'owner'}, headers={'secret-key': 'test'})
+
+    assert response.status_code == 200
+    change.assert_called_once_with('app-1', action == 'approve')
+    approved.assert_called_once_with()
+    popular.assert_called_once_with()
+    detail.assert_called_once_with('app-1')
+
+
+_SHARED_PROMPTS = {'persona_prompt': 'persona prompt', 'chat_prompt': 'chat prompt'}
+_NOT_FOR_VIEWERS = {
+    'email': 'owner@example.test',
+    'memory_prompt': 'memory prompt',
+    'money_made': 98765.25,
+    'usage_count': 424242,
+    'payment_product_id': 'prod_fixture',
+    'payment_price_id': 'price_fixture',
+    'payment_link_id': 'plink_fixture',
+}
+_BUYING = {'is_paid': True, 'price': 5.0, 'payment_plan': 'monthly_recurring', 'payment_link': 'https://buy.test/x'}
+_REVIEWS = [
+    {'uid': 'reviewer-1', 'rated_at': '2026-12-01T00:00:00Z', 'score': 5, 'review': 'Great', 'username': 'Alice'},
+    {'uid': 'reviewer-2', 'rated_at': '2026-12-02T00:00:00Z', 'score': 4, 'review': 'Nice', 'username': 'Carol'},
+    {'uid': 'other', 'rated_at': '2026-12-03T00:00:00Z', 'score': 4, 'review': 'Mine', 'username': 'Bob'},
+]
+_DETAIL, _SUGGESTED = '/v1/apps/app-1', '/v1/conversations/c1/suggested-apps'
+_LISTS = [
+    '/v1/apps',
+    '/v1/apps?include_reviews=true',
+    '/v2/apps',
+    '/v2/apps?capability=chat',
+    '/v2/apps/capability/chat/grouped',
+    '/v2/apps/search',
+    '/v1/approved-apps',
+    '/v1/apps/popular',
+]
+
+
+@pytest.fixture
+def app_routes(marketplace, app_doc, monkeypatch):
+    """Read a route that shows apps as one signed-in person. The stored record holds every field."""
+    client, _, _ = marketplace
+    state = SimpleNamespace(viewer='other', paid=set(), client=client)
+    reviews = {review['uid']: review for review in _REVIEWS}
+    app_doc.update(
+        _NOT_FOR_VIEWERS,
+        **_SHARED_PROMPTS,
+        **_BUYING,
+        capabilities=['chat', 'memories'],
+        is_popular=True,
+        thumbnails=['thumb-1'],
+        username='calendar',
+        twitter={'username': 'calendar'},
+    )
+    monkeypatch.setattr(apps_utils, 'get_app_money_made_amount', lambda app_id: _NOT_FOR_VIEWERS['money_made'])
+    monkeypatch.setattr(apps_utils, 'get_app_usage_count', lambda app_id: _NOT_FOR_VIEWERS['usage_count'])
+    monkeypatch.setattr(apps_router, 'get_app_by_id_db', lambda app_id: copy.deepcopy(app_doc))
+    monkeypatch.setattr(apps_router, '_resolve_optional_viewer_uid', lambda request: state.viewer)
+    for module in (apps_utils, apps_router):
+        monkeypatch.setattr(module, 'get_app_reviews', lambda app_id: reviews)
+        monkeypatch.setattr(module, 'get_apps_reviews', lambda ids: {'app-1': reviews})
+        monkeypatch.setattr(module, 'get_is_user_paid_app', lambda app_id, uid: uid in state.paid)
+    monkeypatch.setattr(conversations_router, '_get_valid_conversation_by_id', lambda uid, cid: {'id': cid})
+    monkeypatch.setattr(
+        conversations_router,
+        'deserialize_conversation',
+        lambda data: SimpleNamespace(suggested_summarization_apps=['app-1']),
+    )
+    client.app.include_router(conversations_router.router)
+    for module in (apps_router, conversations_router):
+        client.app.dependency_overrides[module.auth.get_current_user_uid] = lambda: state.viewer
+
+    def read(url, viewer='other', **headers):
+        state.viewer = viewer
+        response = client.get(url, headers=headers)
+        assert response.status_code == 200, response.text
+        return response
+
+    state.read = read
+    return state
+
+
+def _one_app(response):
+    body = response.json()
+    [app] = body['suggested_apps'] if 'suggested_apps' in body else [body]
+    return app
+
+
+@pytest.mark.parametrize('url', [_DETAIL, _SUGGESTED, _DETAIL + '/reviews', *_LISTS])
+def test_other_people_never_get_the_owners_fields_from_any_app_route(app_routes, url):
+    for _ in range(2):  # The second read comes from the shared caches.
+        text = app_routes.read(url).text
+        assert ('Great' if url.endswith('/reviews') else 'Calendar Tools') in text
+        for value in _NOT_FOR_VIEWERS.values():
+            assert json.dumps(value) not in text
+        assert 'reviewer-1' not in text and 'reviewer-2' not in text
+
+
+@pytest.mark.parametrize('url', [_DETAIL, _SUGGESTED])
+def test_a_whole_app_leaves_out_what_only_its_owner_may_read(app_routes, url):
+    others, owners = _one_app(app_routes.read(url)), _one_app(app_routes.read(url, 'owner'))
+
+    assert [field for field in _NOT_FOR_VIEWERS if others[field] is not None] == []
+    # The owner's edit forms read the summary prompt. No client reads the other fields, even for the owner.
+    assert {field: owners[field] for field in _NOT_FOR_VIEWERS if owners[field] is not None} == {
+        'memory_prompt': 'memory prompt'
+    }
+    assert [review['uid'] for review in owners['reviews']] == ['reviewer-1', 'reviewer-2', 'other']
+    first, second, own = others['reviews']
+    assert first['uid'].startswith('anon_') and second['uid'].startswith('anon_') and first['uid'] != second['uid']
+    assert own['uid'] == others['user_review']['uid'] == 'other'
+    # The same app opens for both: nothing else differs.
+    differing = {field for field in owners if owners[field] != others[field]}
+    assert differing == {'memory_prompt', 'reviews', 'user_review', 'payment_link'}
+
+
+# What released clients read: phone schema/app.dart, web/app types/apps.ts, APIClient+Apps.swift, AppDetailSheet.tsx.
+_READ_BY_CLIENTS = {
+    'id': 'app-1',
+    'uid': 'owner',
+    'name': 'Calendar Tools',
+    'author': 'Owner',
+    'description': 'Calendar tools',
+    'image': '',
+    'category': 'utilities-and-tools',
+    'status': 'approved',
+    'approved': True,
+    'private': False,
+    'enabled': True,
+    'installs': 0,
+    'rating_count': 3,
+    'username': 'calendar',
+    'twitter': {'username': 'calendar'},
+    'thumbnails': ['thumb-1'],
+    'is_popular': True,
+    'disabled': False,
+    **_SHARED_PROMPTS,
+}
+
+
+@pytest.mark.parametrize('url', [_DETAIL, _SUGGESTED])
+def test_an_app_still_opens_for_other_people(app_routes, url):
+    app = _one_app(app_routes.read(url))
+    assert {field: app[field] for field in _READ_BY_CLIENTS} == _READ_BY_CLIENTS
+    assert set(app['capabilities']) == {'chat', 'memories'}
+    assert app['rating_avg'] == pytest.approx(13 / 3)
+    assert app['external_integration']['mcp_server_url'] == _SERVER
+    assert [tool['name'] for tool in app['chat_tools']] == ['calendar']
+    assert app['thumbnail_urls'][0].endswith('thumb-1.jpg')
+    assert [review['review'] for review in app['reviews']] == ['Great', 'Nice', 'Mine']
+
+
+@pytest.mark.parametrize('url', [_DETAIL, _SUGGESTED])
+def test_an_app_is_still_bought_the_same_way(app_routes, monkeypatch, url):
+    app = _one_app(app_routes.read(url))
+    assert {field: app[field] for field in ('is_paid', 'price', 'payment_plan')} == {
+        'is_paid': True,
+        'price': 5.0,
+        'payment_plan': 'monthly_recurring',
+    }
+    assert app['is_user_paid'] is False
+    assert app['payment_link'] == 'https://buy.test/x?client_reference_id=uid_other'
+
+    app_routes.paid.add('other')
+    assert _one_app(app_routes.read(url))['is_user_paid'] is True
+
+    # A Google Play build gets the price without the link.
+    for module in (apps_router, conversations_router):
+        monkeypatch.setattr(
+            module.play_billing_config,
+            'hide_payment_links',
+            lambda headers, uid: headers.get('X-App-Platform') == 'android',
+        )
+    played = _one_app(app_routes.read(url, **{'X-App-Platform': 'android'}))
+    assert played['payment_link'] is None and played['price'] == 5.0
+
+
+@pytest.mark.parametrize('flags', [{'private': True}, {'approved': False}], ids=['private', 'unapproved'])
+def test_an_app_that_is_not_published_is_shown_to_its_owner_alone(app_routes, app_doc, monkeypatch, flags):
+    app_doc.update(flags)
+    app_doc.pop('external_integration')
+    monkeypatch.setattr(apps_utils, 'is_tester', lambda uid: True)
+
+    assert _one_app(app_routes.read(_SUGGESTED, 'owner'))['id'] == 'app-1'
+    assert _one_app(app_routes.read(_DETAIL, 'owner'))['id'] == 'app-1'
+    assert app_routes.read(_SUGGESTED).json()['suggested_apps'] == []
+    assert app_routes.client.get(_DETAIL).status_code == 404
+
+
+def test_the_stored_record_keeps_every_field(app_doc):
+    app_doc.update(_NOT_FOR_VIEWERS, **_SHARED_PROMPTS, reviews=copy.deepcopy(_REVIEWS))
+    before = copy.deepcopy(app_doc)
+    shown = apps_utils.app_for_viewer(app_doc, 'other')
+    assert shown is not None and shown.memory_prompt is None and shown.reviews[0].uid != 'reviewer-1'
+    assert app_doc == before
+
+
+def test_a_malformed_record_is_no_app(app_doc):
+    assert apps_utils.app_for_viewer(None, 'owner') is None
+    assert apps_utils.app_for_viewer({'id': 'app-1', 'uid': 'owner'}, 'owner') is None
+
+
+@pytest.mark.parametrize(
+    'flags',
+    [{}, {'private': True}, {'disabled': True}],
+    ids=['listed', 'private', 'disabled'],
+)
+def test_popular_apps_skip_private_and_disabled_apps(app_doc, monkeypatch, flags):
+    app_doc.update(is_popular=True, **flags)
+    hidden = {**app_doc, 'id': 'app-2', 'private': True}
+    query = SimpleNamespace(
+        stream=lambda: [SimpleNamespace(to_dict=lambda d=d: copy.deepcopy(d)) for d in (app_doc, hidden)]
+    )
+    collection = SimpleNamespace(where=lambda filter: query)
+    monkeypatch.setattr(apps_db, 'db', SimpleNamespace(collection=lambda name: collection))
+
+    ids = [app['id'] for app in apps_db.get_popular_apps_db()]
+
+    assert ids == ([] if flags else ['app-1'])
+
+
+@pytest.mark.parametrize('flags', [{'private': True}, {'disabled': True}], ids=['private', 'disabled'])
+def test_popular_endpoint_rechecks_cached_entries(marketplace, app_doc, monkeypatch, flags):
+    client, _, _ = marketplace
+    cached = {**app_doc, 'is_popular': True, **flags}
+    monkeypatch.setattr(apps_utils, 'get_generic_cache', lambda key: [copy.deepcopy(cached)])
+
+    response = client.get('/v1/apps/popular')
+
+    assert response.status_code == 200
+    assert response.json() == []
+
+
+def test_making_a_popular_app_private_removes_it_from_the_popular_list(marketplace, app_doc, monkeypatch):
+    client, _, _ = marketplace
+    app_doc.update(is_popular=True)
+    write, visibility, popular = Mock(side_effect=app_doc.update), Mock(), Mock()
+    monkeypatch.setattr(apps_router, 'update_app_in_db', write)
+    monkeypatch.setattr(apps_router, 'update_app_visibility_in_db', visibility)
+    monkeypatch.setattr(apps_router, 'invalidate_popular_apps_cache', popular)
+    monkeypatch.setattr(apps_router, 'invalidate_approved_apps_cache', lambda: None)
+    monkeypatch.setattr(apps_router, 'delete_app_cache_by_id', lambda app_id: None)
+    monkeypatch.setattr(apps_router, 'get_available_app_by_id', lambda *a: copy.deepcopy(app_doc))
+
+    assert client.patch('/v1/apps/app-1/change-visibility', params={'private': 'true'}).status_code == 200
+
+    write.assert_called_once_with({'id': 'app-1', 'private': True, 'is_popular': False})
+    visibility.assert_not_called()
+    popular.assert_called_once_with()
+    assert app_doc['is_popular'] is False
+
+
+def test_owner_edit_to_private_removes_a_popular_app_from_the_popular_list(marketplace, app_doc, monkeypatch):
+    client, _, _ = marketplace
+    app_doc.update(is_popular=True)
+    write, popular = Mock(), Mock()
+    monkeypatch.setattr(apps_router, 'update_app_in_db', write)
+    monkeypatch.setattr(apps_router, 'invalidate_popular_apps_cache', popular)
+    monkeypatch.setattr(apps_router, 'invalidate_approved_apps_cache', lambda: None)
+    monkeypatch.setattr(apps_router, 'upsert_app_payment_link', lambda *args, **kwargs: None)
+    monkeypatch.setattr(apps_router, 'delete_app_cache_by_id', lambda app_id: None)
+    monkeypatch.setattr(apps_router, 'get_available_app_by_id', lambda *a: copy.deepcopy(app_doc))
+
+    response = client.patch('/v1/apps/app-1', data={'app_data': json.dumps({'private': True})})
+
+    assert response.status_code == 200
+    assert write.call_args.args[0]['is_popular'] is False
+    popular.assert_called_once_with()
+
+
+@pytest.mark.parametrize('persona_owner, status', [('owner', 200), ('other', 403), (None, 404)])
+def test_twitter_verification_only_links_the_callers_persona(monkeypatch, persona_owner, status):
+    persona = {'id': 'persona-1', 'uid': persona_owner} if persona_owner else None
+    add = AsyncMock(return_value={'id': 'persona-1'})
+    monkeypatch.setattr(apps_router, 'get_user_from_uid', lambda uid: {'uid': uid})
+    monkeypatch.setattr(
+        apps_router.auth,
+        'get_user',
+        lambda uid: SimpleNamespace(provider_data=[SimpleNamespace(provider_id='google.com')]),
+    )
+    verify = AsyncMock(return_value={'tweet': 'fixture', 'verified': True})
+    monkeypatch.setattr(apps_router, 'verify_latest_tweet', verify)
+    monkeypatch.setattr(apps_router, 'get_persona_by_id_db', lambda persona_id: persona)
+    monkeypatch.setattr(apps_router, 'add_twitter_to_persona', add)
+    api = FastAPI()
+    api.include_router(apps_router.router)
+    api.dependency_overrides[apps_router.auth.get_current_user_uid] = lambda: 'owner'
+
+    response = TestClient(api).get(
+        '/v1/personas/twitter/verify-ownership',
+        params={'username': 'calendar', 'handle': '@calendar', 'persona_id': 'persona-1'},
+    )
+
+    assert response.status_code == status
+    if status == 200:
+        assert response.json()['persona_id'] == 'persona-1'
+        add.assert_awaited_once_with('calendar', 'persona-1', 'owner')
+    else:
+        verify.assert_not_awaited()
+        add.assert_not_awaited()
+
+
+def test_delete_popular_app_invalidates_popular_cache(marketplace, app_doc, monkeypatch):
+    client, _, _ = marketplace
+    app_doc.update(is_popular=True, approved=True)
+    deleted, approved, popular, detail = Mock(), Mock(), Mock(), Mock()
+    monkeypatch.setattr(apps_router, 'get_available_app_by_id', lambda *a: copy.deepcopy(app_doc))
+    monkeypatch.setattr(apps_router, 'delete_app_from_db', deleted)
+    monkeypatch.setattr(apps_router, 'invalidate_approved_apps_cache', approved)
+    monkeypatch.setattr(apps_router, 'invalidate_popular_apps_cache', popular)
+    monkeypatch.setattr(apps_router, 'delete_app_cache_by_id', detail)
+
+    response = client.delete('/v1/apps/app-1')
+
+    assert response.status_code == 200
+    deleted.assert_called_once_with('app-1')
+    approved.assert_called_once_with()
+    popular.assert_called_once_with()
+    detail.assert_called_once_with('app-1')
+
+
+def test_oauth_completion_re_reviews_legacy_public_app_with_private_none():
+    current = {
+        'id': 'app-1',
+        'uid': 'owner',
+        'approved': True,
+        'chat_tools': [{'name': 'old_tool', 'description': 'Old', 'endpoint': 'https://mcp.example.test/old'}],
+    }
+    new_tools = [{'name': 'new_tool', 'description': 'New', 'endpoint': 'https://mcp.example.test/new'}]
+
+    assert apps_db._oauth_completion_status(current, new_tools) == {'approved': False, 'status': 'under-review'}
+    assert apps_db._oauth_completion_status(current, current['chat_tools']) == {}
+
+
+def test_webhook_auto_disable_invalidates_catalog_caches(monkeypatch):
+    from database import webhook_health
+
+    updated = Mock()
+    doc_ref = SimpleNamespace(update=updated)
+    monkeypatch.setattr(
+        webhook_health, 'db', SimpleNamespace(collection=lambda name: SimpleNamespace(document=lambda aid: doc_ref))
+    )
+    detail, approved, popular = Mock(), Mock(), Mock()
+    monkeypatch.setattr('database.redis_db.delete_app_cache_by_id', detail)
+    monkeypatch.setattr(apps_db, 'invalidate_public_approved_apps_cache', approved)
+    monkeypatch.setattr(apps_db, 'invalidate_popular_apps_cache_db', popular)
+
+    webhook_health.disable_app_in_firestore('app-1', 'timeout', 72)
+
+    updated.assert_called_once()
+    detail.assert_called_once_with('app-1')
+    approved.assert_called_once_with()
+    popular.assert_called_once_with()
+
+
+_GENERATED_PROMPT = 'You are Ada. Personal Facts and Context: facts about Ada'
+
+
+@pytest.mark.parametrize('category', ['other', 'personality-emulation'])
+@pytest.mark.parametrize('cached', [False, True])
+def test_an_unused_generated_prompt_is_left_out(marketplace, app_doc, cached, category):
+    app_doc['category'] = category
+    app_doc['persona_prompt'] = _GENERATED_PROMPT
+    app_doc.pop('external_integration')
+    if cached:  # exercise the cached projection
+        redis_db.set_app_cache_by_id('app-1', app_doc)
+    for uid in ('viewer', 'owner'):
+        served = [
+            apps_utils.get_available_app_by_id('app-1', uid),
+            apps_utils.get_available_app_by_id('app-1', uid, fresh=True),
+            apps_utils.get_available_app_by_id_with_reviews('app-1', uid),
+            apps_router.get_app_details('app-1', uid=uid).model_dump(),
+        ]
+        assert 'facts about Ada' not in repr(served)
+
+
+def test_review_reads_leave_out_an_unused_prompt_without_reporting_credentials(monkeypatch, app_doc):
+    app_doc['persona_prompt'] = _GENERATED_PROMPT
+    app_doc.pop('external_integration')
+    monkeypatch.setattr(apps_router, 'has_valid_admin_key', lambda _key: True)
+    monkeypatch.setattr(apps_router, 'get_unapproved_public_apps_db', lambda **_: [dict(app_doc)])
+    response = SimpleNamespace(headers={})
+    plain = apps_router.get_unapproved_public_apps(response, secret_key='k')
+    versioned = apps_router.get_unapproved_public_apps(response, secret_key='k', review_versions=True)
+    assert 'facts about Ada' not in repr([plain, versioned])
+    assert versioned[0]['review_has_credentials'] is False
+
+
+@pytest.mark.parametrize(
+    'fields',
+    [
+        {'capabilities': ['persona']},
+        {'capabilities': ['persona'], 'category': 'personality-emulation'},
+        {'persona_prompt': 'Typed by its owner.'},
+    ],
+)
+def test_other_prompts_are_kept(app_doc, fields):
+    app = {**app_doc, 'persona_prompt': _GENERATED_PROMPT, **fields}
+    assert apps_utils.redact_app_credentials(app)['persona_prompt'] == app['persona_prompt']

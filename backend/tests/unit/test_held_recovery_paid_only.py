@@ -171,7 +171,7 @@ def test_free_process_route_returns_the_existing_402_and_keeps_holds(free, monke
     with TestClient(app) as client:
         response = client.post('/v1/users/processing-backlog/process', headers={'Idempotency-Key': 'synthetic-tap'})
     assert response.status_code == 402
-    assert response.json()['detail'] == {'error': 'usage_budget_exhausted', 'trigger': 'usage_budget'}
+    assert response.json()['detail'] == {'error': 'cloud_admission_refused', 'trigger': 'usage_budget'}
 
 
 def test_a_lapse_between_pieces_stops_the_next_provider_request(prod_scope, monkeypatch):

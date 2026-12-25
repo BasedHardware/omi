@@ -50,6 +50,8 @@ from utils.stt.live_metrics import (
     WINDOW_DECODER_LOOPS,
     WINDOW_EMISSION_DROPS,
     WINDOW_FORCED_CUTS,
+    EDGE_FIRST_TEXT,
+    current_listen_edge,
     WINDOW_FIRST_TEXT,
     WINDOW_HEAD_RECOVERIES,
     WINDOW_LATENCY,
@@ -317,9 +319,9 @@ class WindowedParakeetSocket(ParakeetStreamingSocket):
         self._health_close: Callable[[], None] = lambda: None
         self._first_speech_at: float | None = None
         self._first_text_recorded = False
+        self._listen_edge = current_listen_edge.get()
         self._demand_cohort = demand_cohort()
-        # Pin intent-to-treat identity before any POST/background callback. A
-        # fallback leg keeps the session arm even if task context later changes.
+        # Pin the session arm before POSTs and fallback tasks can change context.
         self._routing_cohort = current_routing_cohort.get()
         self._shape_route = (
             self._routing_cohort.parakeet_shape_route if self._routing_cohort else ShapeRoute(initialized=True)
@@ -920,10 +922,11 @@ class WindowedParakeetSocket(ParakeetStreamingSocket):
                     self._cancel_first_text_timer()
                     if self._first_speech_at is not None:
                         first_text_seconds = max(0.0, time.monotonic() - self._first_speech_at)
-                        # A leg that crossed a kill/identity boundary cannot
-                        # populate the next experiment's fresh lookback.
+                        # Exclude legs crossing a kill or identity boundary from the next lookback.
                         if self._routing_cohort is not None and self._shape_route.measured:
                             SHAPE_FIRST_TEXT.labels(arm=self._shape_route.arm).observe(first_text_seconds)
+                        if getattr(self, '_listen_edge', False):
+                            EDGE_FIRST_TEXT.observe(first_text_seconds)
                         record_metric(
                             WINDOW_FIRST_TEXT,
                             {'demand_cohort': getattr(self, '_demand_cohort', 'ineligible')},
@@ -933,12 +936,8 @@ class WindowedParakeetSocket(ParakeetStreamingSocket):
                         cohort = getattr(self, '_routing_cohort', None)
                         if cohort is not None:
                             cohort.window_first_text(first_text_seconds)
-            # Snapshot the emission boundary in this socket's stream seconds
-            # BEFORE the callback: downstream rewrites start/end in place onto
-            # other clocks (the epoch translator projects wall-epoch seconds,
-            # the legacy chain rebases by its own offset), and comparing
-            # those against stream seconds made every later window clamp onto
-            # its own edge as zero-length segments (dev 2026-09-26 v2 collapse).
+            # Save stream seconds before the callback rewrites timestamps to epoch
+            # or rebased time. Mixing clocks collapsed later segments to zero length.
             self._last_emitted_end = max(self._last_emitted_end, max(float(item['end']) for item in emitted))
             self._last_text_at = time.monotonic()
             self._stream_transcript(emitted)

@@ -18,4 +18,5 @@ def get_user_profile(
         "profile_text": profile.get("profile_text"),
         "generated_at": profile.get("generated_at"),
         "data_sources_used": profile.get("data_sources_used"),
+        "source_memory_ids": profile.get("source_memory_ids") or [],
     }

@@ -131,6 +131,11 @@ class MainActivity: FlutterActivity() {
         super.onPause()
     }
 
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        SyncTransferPlugin.unregister(flutterEngine)
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
     override fun onDestroy() {
         // The engine dies with the activity whether or not it is finishing, so these flags
         // must clear outside the isFinishing guard — a system-initiated destroy otherwise

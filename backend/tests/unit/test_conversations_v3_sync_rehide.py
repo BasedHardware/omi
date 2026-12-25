@@ -121,3 +121,42 @@ def test_all_live_segments_deleted_still_hides_their_stored_sync_copies():
     live_deleted['deleted_spans'] = [{'start': T0, 'end': T0 + timedelta(seconds=25)}]
     rebuilt = planner.build('synthetic', window_of(live_deleted, COPY), {'copy': COPY, 'live': live_deleted}, stored)
     assert texts(rebuilt) == [('copy', ONLY_COPY)]
+
+
+def test_batch_sync_and_japanese_stored_card_rehide_and_switch_off(monkeypatch):
+    ja_first = '港の近くにある小さな灯台では毎朝みんなが集まって今日の天気と海の様子について話しています'
+    ja_second = '来週の遠足では森の中をゆっくり歩いて途中の小川でお弁当を食べてから博物館へ行く予定です'
+    ja_only = '雨が降ったときは体育館で折り紙と歌の練習をすることにしましょう'
+    batch_copy = {
+        **rec(
+            'copy',
+            'final:batch:sync-ja',
+            [(0.5, 6.5, ja_first), (7.0, 13.0, ja_second), (13.5, 19.5, ja_only)],
+            T0 + timedelta(seconds=30),
+        ),
+        'record_lane_owner': None,
+        'sync_content_revision': 1,
+        'sync_live_target': False,
+    }
+    ja_live = rec('live', 'socket:0', [(0.0, 6.0, ja_first), (6.5, 12.5, ja_second)])
+
+    card = planner.build('synthetic', window_of(batch_copy), {'copy': batch_copy})
+    stored = {
+        **card,
+        'structured': ENTRY,
+        'v3_recording_ids': ['copy'],
+        'v3_unlocked': False,
+        'status': 'completed',
+    }
+    rebuilt = planner.build('synthetic', window_of(ja_live, batch_copy), {'copy': batch_copy, 'live': ja_live}, stored)
+    assert texts(rebuilt) == [('live', ja_first), ('live', ja_second), ('copy', ja_only)]
+
+    monkeypatch.setenv(sync_repeats.SYNC_REPEAT_DEDUPE_ENV, 'off')
+    unhidden = planner.build('synthetic', window_of(ja_live, batch_copy), {'copy': batch_copy, 'live': ja_live}, stored)
+    assert texts(unhidden) == [
+        ('live', ja_first),
+        ('live', ja_second),
+        ('copy', ja_first),
+        ('copy', ja_second),
+        ('copy', ja_only),
+    ]

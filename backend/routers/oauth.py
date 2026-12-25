@@ -277,9 +277,9 @@ async def oauth_token(
 
     redirect_url = app.external_integration.app_home_url
     if transport:
-        # A registered plugin's home page needs a setup grant for this account.
+        # A home page on the registered plugin needs a setup grant for this account.
         try:
-            redirect_url = transport.setup_url(redirect_url, uid)
+            redirect_url = transport.launch_url(redirect_url, uid)
         except ValueError:
             raise HTTPException(
                 status_code=503, detail='This app connection is not configured correctly. Please try later.'

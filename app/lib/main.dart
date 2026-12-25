@@ -5,7 +5,9 @@
 // renders a retry surface rather than exiting -- and background entry points
 // (Firebase messaging, on-device overflow) initialize only their own slice of
 // the app instead of the full UI tree.
+import 'package:omi/services/experiments/server_experiments.dart';
 import 'package:omi/services/live_preview/live_preview_setup.dart';
+import 'package:omi/services/app_update/patch_updates.dart';
 import 'package:omi/services/on_device/on_device_background.dart';
 import 'package:omi/services/onboarding_sync_runtime.dart';
 import 'package:omi/env/physical_qualification.dart';
@@ -28,6 +30,7 @@ import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
+import 'package:omi/services/remote_copy/remote_copy_store.dart';
 import 'package:omi/services/sync_health_watchdog.dart';
 import 'package:omi/utils/first_run_launch.dart';
 import 'package:omi/utils/reliability_experiments.dart';
@@ -39,6 +42,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:opus_dart/opus_dart.dart';
 import 'package:opus_flutter/opus_flutter.dart' as opus_flutter;
 import 'package:provider/provider.dart';
+import 'package:provider/single_child_widget.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:talker_flutter/talker_flutter.dart';
 
@@ -48,6 +52,7 @@ import 'package:omi/backend/http/shared.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/coordinators/provider_capture_external_actions.dart';
 import 'package:omi/core/app_shell.dart';
+import 'package:omi/core/primary_language_sync.dart';
 import 'package:omi/env/backend_url_override.dart';
 import 'package:omi/env/dev_env.dart';
 import 'package:omi/env/env.dart';
@@ -116,6 +121,7 @@ import 'package:omi/services/notifications/important_conversation_notification_h
 import 'package:omi/services/notifications/merge_notification_handler.dart';
 import 'package:omi/services/devices/connectors/limitless_connection.dart';
 import 'package:omi/services/services.dart';
+import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:omi/services/wals.dart';
 import 'package:omi/utils/analytics/app_session_telemetry.dart';
 import 'package:omi/utils/analytics/phone_battery_sample_telemetry.dart';
@@ -123,6 +129,7 @@ import 'package:omi/utils/analytics/mobile_performance_telemetry.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/debugging/crashlytics_manager.dart';
+import 'package:omi/utils/debugging/non_fatal_reporter.dart';
 import 'package:omi/utils/environment_detector.dart';
 import 'package:omi/utils/analytics/rage_click_context_tracker.dart';
 import 'package:omi/utils/analytics/session_replay.dart';
@@ -223,7 +230,6 @@ Future<void> _reportBootCrash(
   String kind,
   Object error,
   StackTrace? stack, {
-  FlutterErrorDetails? details,
   bool fatal = true,
   String errorOrigin = 'boot',
 }) async {
@@ -242,14 +248,11 @@ Future<void> _reportBootCrash(
     } catch (_) {
       // A breadcrumb transport failure must not suppress the crash report.
     }
-    if (details != null) {
-      await crashlytics.recordFlutterError(details);
-    } else {
-      try {
-        await crashlytics.setCustomKey('error_origin', errorOrigin);
-      } catch (_) {}
-      await crashlytics.recordError(error, stack, fatal: fatal);
-    }
+    try {
+      await crashlytics.setCustomKey('error_origin', errorOrigin);
+    } catch (_) {}
+    // FlutterErrorDetails can include widget diagnostics and user input.
+    await crashlytics.recordError(crashDiagnostic(error), stack, fatal: fatal);
   } catch (_) {
     // Reporting must not recursively fail startup or the global error handler.
   }
@@ -281,17 +284,21 @@ Future _init() async {
     await BootCrashHandlers.install(
       initialize: CrashlyticsManager.init,
       flutterError: (details) {
+        if (kDebugMode) FlutterError.presentError(details);
         if (PhysicalQualification.enabled) {
           unawaited(
             PhysicalQualification.runtimeEvent('flutter_error', error: details.exception, stack: details.stack),
           );
           return;
         }
-        unawaited(_reportBootCrash('flutter_error', details.exception, details.stack, details: details));
+        unawaited(
+            _reportBootCrash('flutter_error', details.exception, details.stack, fatal: false, errorOrigin: 'flutter'));
         try {
           AnalyticsManager().recordProductError(ProductErrorKind.flutterFramework);
-          Logger.instance.talker.handle(details.exception, details.stack);
-          DebugLogManager.logError(details.exception, details.stack, 'FlutterError');
+          final errorType = details.exception.runtimeType.toString();
+          // Already reported above, so keep this one on the device.
+          Logger.instance.talker.error(errorType, null, details.stack);
+          DebugLogManager.logError(errorType, details.stack, 'FlutterError');
         } catch (_) {}
       },
       platformError: (error, stack) {
@@ -316,6 +323,8 @@ Future _init() async {
   }
 
   await PhysicalQualification.startupStage('platform_services', PlatformManager.initializeServices);
+  // Let the patch number reach the first session event without delaying startup.
+  if (_patchesEnabled) unawaited(_preparedUpdates);
   await PhysicalQualification.startupStage('notification_locale', NotificationChannelStrings.loadAppLocale);
   await PhysicalQualification.startupStage('notification_service', NotificationService.instance.initialize);
 
@@ -329,6 +338,8 @@ Future _init() async {
   SharedPreferencesUtil().retireTranscribeLater();
   // The saved Developer Settings choice now; the account's flag once analytics knows who this is.
   ExperimentalDesign.start();
+  // The saved copy overrides now; the account's payload once the flag snapshot answers.
+  if (!PhysicalQualification.enabled) RemoteCopyStore.start();
   // Persisted override must be live before auth resolution and product traffic.
   BackendUrlOverride.restore(SharedPreferencesUtil().customBackendUrl);
   FirstRunLaunch.captureAtLaunch(onboardingCompleted: SharedPreferencesUtil().onboardingCompleted);
@@ -440,12 +451,9 @@ Future _init() async {
   if (PhysicalQualification.enabled) {
     await PhysicalQualification.startupStage('crash_reporter', CrashlyticsManager.init);
   }
+  ServerExperiments.instance.refreshIfDue();
   if (isAuth) {
-    PlatformManager.instance.crashReporter.identifyUser(
-      FirebaseAuth.instance.currentUser?.email ?? '',
-      SharedPreferencesUtil().fullName,
-      SharedPreferencesUtil().uid,
-    );
+    PlatformManager.instance.crashReporter.identifyUser(SharedPreferencesUtil().uid);
   }
   if (!PhysicalQualification.enabled) {
     AnalyticsManager().bindIdentity(FirebaseAuth.instance.currentUser?.uid);
@@ -576,13 +584,24 @@ void main() {
       } else {
         _startupErrorRouter.handleZoneError(error, stack);
         try {
-          debugPrint('Uncaught error: $error\n$stack');
+          debugPrint('Uncaught error: ${error.runtimeType}\n$stack');
           AnalyticsManager().recordProductError(ProductErrorKind.uncaughtDart);
         } catch (_) {}
       }
     },
   );
 }
+
+const _patchesEnabled = kReleaseMode && bool.fromEnvironment('OMI_SHOREBIRD') && !PhysicalQualification.enabled;
+
+final _preparedUpdates = PatchUpdates.prepare(
+  onRunningPatch: (number) {
+    AnalyticsManager().setRunningPatch(number);
+    CrashlyticsManager.instance.setUserAttribute('shorebird_patch', '$number');
+    Logger.debug('Running Shorebird patch $number');
+  },
+  onError: (error) => Logger.warning('Patch check failed: ${error.runtimeType}'),
+);
 
 class MyApp extends StatefulWidget {
   const MyApp({super.key});
@@ -599,6 +618,7 @@ class MyApp extends StatefulWidget {
 
 class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
   Timer? _deviceSignalHeartbeat;
+  PatchUpdates? _patchUpdates;
   final AppSessionTelemetry _appSessionTelemetry = AppSessionTelemetry();
   late final PhoneBatterySampleTelemetry _phoneBatteryTelemetry = PhoneBatterySampleTelemetry(
     captureContext: () {
@@ -622,6 +642,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     identityEpoch: () => AnalyticsManager.identityEpoch,
     diagnosticsEnabled: () => SharedPreferencesUtil().devLogsToFileEnabled,
   );
+  final ScreenContextObserver _screenContext = ScreenContextObserver();
 
   @override
   void initState() {
@@ -629,8 +650,22 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     NotificationUtil.initializeNotificationsEventListeners();
     NotificationUtil.initializeIsolateReceivePort();
     WidgetsBinding.instance.addObserver(this);
+    // From launch on, before any listen socket opens: Home may never mount on a background launch.
+    ListenClientState.instance.onLifecycle(WidgetsBinding.instance.lifecycleState);
     if (!PhysicalQualification.enabled) {
-      _appSessionTelemetry.recordColdStart();
+      _appSessionTelemetry.recordColdStart(
+        firstFrameMs: !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS && AnalyticsManager.trackingEnabled
+            ? AppSessionTelemetry.iosFirstFrameMs()
+            : null,
+      );
+      if (_patchesEnabled) {
+        WidgetsBinding.instance.addPostFrameCallback((_) async {
+          final updates = await _preparedUpdates;
+          if (!mounted) return;
+          _patchUpdates = updates;
+          if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) updates?.resume();
+        });
+      }
       _performanceTelemetry.attach();
       unawaited(_phoneBatteryTelemetry.start());
       PlatformManager.instance.analytics.recordTelemetryHealth();
@@ -648,6 +683,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _patchUpdates?.pause();
     _stopDeviceSignalHeartbeat();
     WidgetsBinding.instance.removeObserver(this);
     if (!PhysicalQualification.enabled) _performanceTelemetry.dispose();
@@ -701,8 +737,11 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
+    ListenClientState.instance.onLifecycle(state);
 
     if (state == AppLifecycleState.resumed) {
+      ServerExperiments.instance.refreshIfDue();
+      _patchUpdates?.resume();
       if (!PhysicalQualification.enabled) _startDeviceSignalHeartbeat();
       OnboardingSyncRuntime.setActive(true);
       unawaited(LivePreviewSetup.instance.resumePendingAsset());
@@ -713,6 +752,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
       }
       unawaited(_refreshAccountCutoverThenWakeUploads());
     } else if (state == AppLifecycleState.inactive || state == AppLifecycleState.hidden) {
+      _patchUpdates?.pause();
       // Dart timers are throttled before `paused` arrives, so the lag
       // watchdog must already be stopped here or the background gap reads as
       // UI stalls on the last visible surface.
@@ -720,6 +760,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
         _performanceTelemetry.onLifecycleState(state);
       }
     } else if (state == AppLifecycleState.paused) {
+      _patchUpdates?.pause();
       _stopDeviceSignalHeartbeat();
       OnboardingSyncRuntime.setActive(false);
       ClientTelemetry.instance.onBackground();
@@ -730,6 +771,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
       SyncReconciler.instance.onBackground();
       _onAppPaused();
     } else if (state == AppLifecycleState.detached) {
+      _patchUpdates?.pause();
       _stopDeviceSignalHeartbeat();
       ClientTelemetry.instance.onBackground();
       _deinit();
@@ -744,73 +786,163 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     return MultiProvider(
+      providers: appProviders(),
+      builder: (context, child) {
+        final appearance = context.watch<AppearanceProvider>();
+        final mode = appearance.shown;
+        final platformBrightness = WidgetsBinding.instance.platformDispatcher.platformBrightness;
+        final brightness = resolveAppearanceBrightness(mode, platformBrightness);
+        OmiColors.active = OmiColors.forBrightness(brightness, fresh: appearance.fresh);
+        return WithForegroundTask(
+          child: MaterialApp(
+            debugShowCheckedModeBanner: F.env == Environment.dev,
+            title: F.title,
+            navigatorKey: MyApp.navigatorKey,
+            navigatorObservers: [if (!PhysicalQualification.enabled) _performanceTelemetry, _screenContext],
+            locale: context.watch<LocaleProvider>().locale,
+            localizationsDelegates: const [
+              RemoteCopyLocalizationsDelegate(),
+              GlobalMaterialLocalizations.delegate,
+              GlobalWidgetsLocalizations.delegate,
+              GlobalCupertinoLocalizations.delegate,
+            ],
+            supportedLocales: AppLocalizations.supportedLocales,
+            theme: buildOmiTheme(brightness: Brightness.light, fresh: appearance.fresh),
+            darkTheme: buildOmiTheme(brightness: Brightness.dark),
+            themeMode: mode,
+            builder: (context, child) {
+              syncIntlDefaultLocale(Localizations.localeOf(context));
+              ErrorWidget.builder = (errorDetails) {
+                return CustomErrorWidget(errorMessage: errorDetails.exceptionAsString());
+              };
+              final content = AnnotatedRegion<SystemUiOverlayStyle>(
+                value: brightness == Brightness.dark
+                    ? SystemUiOverlayStyle.light
+                    : appearance.fresh
+                        ? OmiFresh.systemBars
+                        : SystemUiOverlayStyle.dark,
+                child: KeyedSubtree(key: ValueKey(OmiColors.active), child: child!),
+              );
+              final guidedContent = BluetoothGuidanceListener(child: content);
+              return PrimaryLanguageSync(
+                child: ExperimentalDesignScope(
+                  child: SessionReplayScope(
+                    child: PlatformService.isIOS && Env.posthogApiKey != null
+                        ? RageClickContextTracker(child: guidedContent)
+                        : guidedContent,
+                  ),
+                ),
+              );
+            },
+            home: TalkerWrapper(
+              talker: Logger.instance.talker,
+              options: const TalkerWrapperOptions(enableErrorAlerts: false, enableExceptionAlerts: false),
+              child: const AppShell(),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Only device services, authentication and providers with explicit retirement
+/// belong above the account boundary. Keep account data in [AccountProviders].
+List<SingleChildWidget> appProviders() => [
+      ListenableProvider(create: (context) => ConnectivityProvider()),
+      ChangeNotifierProvider(create: (context) => AuthenticationProvider()),
+      ChangeNotifierProvider(create: (context) => createProductionConversationProvider()),
+      // Recordings and conversations (v3): the conversation in progress and the finish row.
+      ChangeNotifierProvider(create: (context) => ConversationsV3Provider()),
+      ListenableProvider(create: (context) => AppProvider()),
+      ChangeNotifierProvider(create: (context) => PeopleProvider()),
+      // Live episodes overlay; reads the server capability on first use (Home's live row). Silent
+      // for a v3 account, which has no episodes.
+      ChangeNotifierProvider(
+        create: (context) {
+          final v3 = context.read<ConversationsV3Provider>();
+          return EpisodeProvider()..suppressed = (() => v3.suppressesLegacy);
+        },
+      ),
+      ChangeNotifierProvider(
+        create: (context) {
+          final usage = UsageProvider();
+          // Superwall follows the account and its plan; only for accounts its flag enrolls.
+          SuperwallSession.start(usage);
+          return usage;
+        },
+      ),
+      ChangeNotifierProxyProvider<AppProvider, MessageProvider>(
+        create: (context) => MessageProvider(),
+        update: (BuildContext context, value, MessageProvider? previous) =>
+            (previous?..updateAppProvider(value)) ?? MessageProvider(),
+      ),
+      ChangeNotifierProxyProvider5<ConversationProvider, MessageProvider, PeopleProvider, UsageProvider,
+          EpisodeProvider, CaptureProvider>(
+        create: (context) => composeProductionCaptureProvider(localSegmentStore: LocalSegmentStore.appSupport()),
+        update: (BuildContext context, conversation, message, people, usage, episodes, CaptureProvider? previous) {
+          final externalActions = ProviderCaptureExternalActions(
+            conversationProvider: conversation,
+            messageProvider: message,
+            peopleProvider: people,
+            usageProvider: usage,
+            episodeProvider: episodes,
+            conversationsV3: context.read<ConversationsV3Provider>(),
+          );
+          return (previous?..updateExternalActions(externalActions)) ??
+              composeProductionCaptureProvider(
+                externalActions: externalActions,
+                localSegmentStore: LocalSegmentStore.appSupport(),
+              );
+        },
+      ),
+      ChangeNotifierProxyProvider<ConversationProvider, LocalRecordingsProvider>(
+        create: (context) => LocalRecordingsProvider(),
+        update: (BuildContext context, conversation, LocalRecordingsProvider? previous) =>
+            (previous?..setConversationProvider(conversation)) ?? LocalRecordingsProvider(),
+      ),
+      ChangeNotifierProxyProvider2<CaptureProvider, LocalRecordingsProvider, DeviceProvider>(
+        create: (context) => DeviceProvider()..nativeLink.bindAppLifecycle(),
+        update: (BuildContext context, captureProvider, localRecordings, DeviceProvider? previous) =>
+            (previous?..setProviders(captureProvider, localRecordings)) ??
+            (DeviceProvider()..nativeLink.bindAppLifecycle()),
+      ),
+      ChangeNotifierProxyProvider<DeviceProvider, OnboardingProvider>(
+        create: (context) => OnboardingProvider(),
+        update: (BuildContext context, value, OnboardingProvider? previous) =>
+            (previous?..setDeviceProvider(value)) ?? OnboardingProvider(),
+      ),
+      ChangeNotifierProvider(lazy: true, create: (context) => createProductionActionItemsProvider()),
+      ChangeNotifierProvider(create: (context) {
+        final sync = SyncProvider();
+        context.read<UsageProvider>().onUpgradeMinutes = sync.uploadLinkedAudioAfterUpgrade;
+        return sync;
+      }),
+      ChangeNotifierProvider(lazy: true, create: (context) => TaskIntegrationProvider()),
+      ChangeNotifierProvider(lazy: true, create: (context) => IntegrationProvider()),
+      ChangeNotifierProvider(create: (context) => VoiceRecorderProvider()..checkPendingRecording()),
+      ChangeNotifierProvider(create: (context) => LocaleProvider()),
+      ChangeNotifierProvider(create: (context) => AppearanceProvider()),
+      ChangeNotifierProvider(lazy: true, create: (context) => PhoneCallProvider()),
+      const AccountProviders(),
+    ];
+
+/// A new tree also drops fields added later and never creates unused lazy
+/// providers just to clear them. Capture and its dependencies stay mounted
+/// above this tree until the last accepted audio has been sealed.
+class AccountProviders extends SingleChildStatelessWidget {
+  const AccountProviders({super.key, super.child});
+
+  @override
+  Widget buildWithChild(BuildContext context, Widget? child) {
+    final generation = context.select<AuthenticationProvider, int?>((auth) => auth.accountGeneration);
+    if (generation == null) return const SizedBox.shrink();
+    return MultiProvider(
+      key: ValueKey(generation),
       providers: [
-        ListenableProvider(create: (context) => ConnectivityProvider()),
-        ChangeNotifierProvider(create: (context) => AuthenticationProvider()),
-        ChangeNotifierProvider(create: (context) => createProductionConversationProvider()),
-        // Recordings and conversations (v3): the conversation in progress and the finish row.
-        ChangeNotifierProvider(create: (context) => ConversationsV3Provider()),
-        ListenableProvider(create: (context) => AppProvider()),
-        ChangeNotifierProvider(create: (context) => PeopleProvider()),
         ChangeNotifierProvider(create: (context) => SpeakerTagPromptsProvider()),
         ChangeNotifierProvider(create: (context) => ReviewProvider()),
-        // Live episodes overlay; reads the server capability on first use (Home's live row). Silent
-        // for a v3 account, which has no episodes.
-        ChangeNotifierProvider(
-          create: (context) {
-            final v3 = context.read<ConversationsV3Provider>();
-            return EpisodeProvider()..suppressed = (() => v3.suppressesLegacy);
-          },
-        ),
-        ChangeNotifierProvider(
-          create: (context) {
-            final usage = UsageProvider();
-            // Superwall follows the account and its plan; only for accounts its flag enrolls.
-            SuperwallSession.start(usage);
-            return usage;
-          },
-        ),
-        ChangeNotifierProxyProvider<AppProvider, MessageProvider>(
-          create: (context) => MessageProvider(),
-          update: (BuildContext context, value, MessageProvider? previous) =>
-              (previous?..updateAppProvider(value)) ?? MessageProvider(),
-        ),
-        ChangeNotifierProxyProvider5<ConversationProvider, MessageProvider, PeopleProvider, UsageProvider,
-            EpisodeProvider, CaptureProvider>(
-          create: (context) => composeProductionCaptureProvider(localSegmentStore: LocalSegmentStore.appSupport()),
-          update: (BuildContext context, conversation, message, people, usage, episodes, CaptureProvider? previous) {
-            final externalActions = ProviderCaptureExternalActions(
-              conversationProvider: conversation,
-              messageProvider: message,
-              peopleProvider: people,
-              usageProvider: usage,
-              episodeProvider: episodes,
-              conversationsV3: context.read<ConversationsV3Provider>(),
-            );
-            return (previous?..updateExternalActions(externalActions)) ??
-                composeProductionCaptureProvider(
-                  externalActions: externalActions,
-                  localSegmentStore: LocalSegmentStore.appSupport(),
-                );
-          },
-        ),
-        ChangeNotifierProxyProvider<ConversationProvider, LocalRecordingsProvider>(
-          create: (context) => LocalRecordingsProvider(),
-          update: (BuildContext context, conversation, LocalRecordingsProvider? previous) =>
-              (previous?..setConversationProvider(conversation)) ?? LocalRecordingsProvider(),
-        ),
-        ChangeNotifierProxyProvider2<CaptureProvider, LocalRecordingsProvider, DeviceProvider>(
-          create: (context) => DeviceProvider()..nativeLink.bindAppLifecycle(),
-          update: (BuildContext context, captureProvider, localRecordings, DeviceProvider? previous) =>
-              (previous?..setProviders(captureProvider, localRecordings)) ??
-              (DeviceProvider()..nativeLink.bindAppLifecycle()),
-        ),
-        ChangeNotifierProxyProvider<DeviceProvider, OnboardingProvider>(
-          create: (context) => OnboardingProvider(),
-          update: (BuildContext context, value, OnboardingProvider? previous) =>
-              (previous?..setDeviceProvider(value)) ?? OnboardingProvider(),
-        ),
-        ListenableProvider(create: (context) => HomeProvider()),
+        ChangeNotifierProvider(create: (context) => HomeProvider()),
         ChangeNotifierProxyProvider2<AppProvider, ConversationProvider, ConversationDetailProvider>(
           create: (context) => ConversationDetailProvider(),
           update: (BuildContext context, app, conversation, ConversationDetailProvider? previous) =>
@@ -827,73 +959,18 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
               (previous?..setConnectivityProvider(connectivity)) ?? MemoriesProvider(),
         ),
         ChangeNotifierProvider(create: (context) => UserProvider()),
-        ChangeNotifierProvider(lazy: true, create: (context) => createProductionActionItemsProvider()),
         ChangeNotifierProxyProvider2<ConversationProvider, ActionItemsProvider, ConversationTaskPresenceProvider>(
           create: (_) => ConversationTaskPresenceProvider(),
           update: (_, conversations, tasks, previous) => previous!..bind(conversations, tasks),
         ),
         ChangeNotifierProvider(lazy: true, create: (context) => GoalsProvider()..init()),
-        ChangeNotifierProvider(create: (context) => SyncProvider()),
-        ChangeNotifierProvider(lazy: true, create: (context) => TaskIntegrationProvider()),
-        ChangeNotifierProvider(lazy: true, create: (context) => IntegrationProvider()),
         ChangeNotifierProvider(lazy: true, create: (context) => MessagingChannelsProvider()),
         ChangeNotifierProvider(lazy: true, create: (context) => FolderProvider()),
         ChangeNotifierProvider(lazy: true, create: (context) => McpProvider()),
         ChangeNotifierProvider(lazy: true, create: (context) => PaymentMethodProvider()),
-        ChangeNotifierProvider(create: (context) => VoiceRecorderProvider()..checkPendingRecording()),
-        ChangeNotifierProvider(create: (context) => LocaleProvider()),
-        ChangeNotifierProvider(create: (context) => AppearanceProvider()),
         ChangeNotifierProvider(create: (context) => AnnouncementProvider()),
-        ChangeNotifierProvider(lazy: true, create: (context) => PhoneCallProvider()),
       ],
-      builder: (context, child) {
-        final mode = context.watch<AppearanceProvider>().mode;
-        final platformBrightness = WidgetsBinding.instance.platformDispatcher.platformBrightness;
-        final brightness = resolveAppearanceBrightness(mode, platformBrightness);
-        OmiColors.active = OmiColors.forBrightness(brightness);
-        return WithForegroundTask(
-          child: MaterialApp(
-            debugShowCheckedModeBanner: F.env == Environment.dev,
-            title: F.title,
-            navigatorKey: MyApp.navigatorKey,
-            navigatorObservers: [if (!PhysicalQualification.enabled) _performanceTelemetry],
-            locale: context.watch<LocaleProvider>().locale,
-            localizationsDelegates: const [
-              AppLocalizations.delegate,
-              GlobalMaterialLocalizations.delegate,
-              GlobalWidgetsLocalizations.delegate,
-              GlobalCupertinoLocalizations.delegate,
-            ],
-            supportedLocales: AppLocalizations.supportedLocales,
-            theme: buildOmiTheme(brightness: Brightness.light),
-            darkTheme: buildOmiTheme(brightness: Brightness.dark),
-            themeMode: mode,
-            builder: (context, child) {
-              syncIntlDefaultLocale(Localizations.localeOf(context));
-              ErrorWidget.builder = (errorDetails) {
-                return CustomErrorWidget(errorMessage: errorDetails.exceptionAsString());
-              };
-              final content = AnnotatedRegion<SystemUiOverlayStyle>(
-                value: brightness == Brightness.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
-                child: KeyedSubtree(key: ValueKey(brightness), child: child!),
-              );
-              final guidedContent = BluetoothGuidanceListener(child: content);
-              return ExperimentalDesignScope(
-                child: SessionReplayScope(
-                  child: PlatformService.isIOS && Env.posthogApiKey != null
-                      ? RageClickContextTracker(child: guidedContent)
-                      : guidedContent,
-                ),
-              );
-            },
-            home: TalkerWrapper(
-              talker: Logger.instance.talker,
-              options: const TalkerWrapperOptions(enableErrorAlerts: false, enableExceptionAlerts: false),
-              child: const AppShell(),
-            ),
-          ),
-        );
-      },
+      child: child,
     );
   }
 }

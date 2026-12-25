@@ -1,17 +1,18 @@
 # Contributing to Omi
 
-Start here:
+## Choose your path
 
-1. **Product fit**: read [`PRODUCT.md`](PRODUCT.md) and the
-   [product invariant registry](product/invariants/).
-2. **How to contribute**: follow the full guide:
-   [Contribution Guide](https://docs.omi.me/doc/developer/Contribution)
-   (source: [`docs/doc/developer/Contribution.mdx`](docs/doc/developer/Contribution.mdx)).
-3. **Engineering bar**: [`AGENTS.md`](AGENTS.md) Definition of Done applies to
-   every PR (humans and AI agents).
+**OSS Extension Surface** covers apps, plugins, SDKs, firmware, client UI and docs.
+Run the public CI checks from the repository root with
+`python3 .github/scripts/run_checks.py --lane ci --base origin/main --head HEAD`.
+Include a reproduction or a focused test. No private tools, rollout flags or
+internal receipts are required. Existing hardware and UI review gates still apply.
 
-Large or ambiguous features should start as a GitHub issue so maintainers can
-align on scope and direction before major implementation work begins.
+**Maintainer-Run Core Interior** covers `backend/utils/batch_pipeline/`,
+`backend-go/` and production deploy overlays. Open an issue first and agree on
+one maintainer to own the contract, rollout and rollback. Keep changes to that
+contract in one PR. See [AGENTS.md](AGENTS.md) and the
+[contribution guide](https://docs.omi.me/doc/developer/Contribution).
 
 ## What we want most
 

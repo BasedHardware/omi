@@ -111,15 +111,19 @@ explicit negative owner-speech evidence to include a row. The day drill-in
 continues to request full rows.
 
 Projection requires the serving switch, the client header
-`X-Omi-Home-List-Transcript: 1`, and Release certification for that account in
-`OMI_HOME_LIST_TRANSCRIPT_V1_CERTIFIED_OWNERS`. This setting takes a comma-separated
-list of full lowercase SHA-256 hex digests of authenticated UIDs (UTF-8). Empty,
-unset, and unmatched entries serve the full reader without a projection probe
-or compact hydration. Account certification is independent of the Home
-visibility-index cutoff.
+`X-Omi-Home-List-Transcript: 1`, and account admission by either setting below.
+
+- `OMI_HOME_LIST_TRANSCRIPT_V1_CERTIFIED_OWNERS` takes a comma-separated list
+  of full lowercase SHA-256 hex digests of authenticated UIDs (UTF-8).
+- `OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT` admits accounts whose stable, independently
+  salted UID bucket falls below the percentage. Unset, malformed or out-of-range
+  values add no accounts. At 100 every account qualifies.
+
+Other accounts use the full reader without a projection probe or compact
+hydration. Admission is independent of the Home visibility-index cutoff.
 
 A compact row omits `transcript_segments` and includes `home_list_transcript_evidence`.
-For a certified account, missing, stale, or ineligible rows use full-document
+For an admitted account, missing, stale, or ineligible rows use full-document
 hydration by ID. A newer snapshot can keep its place if its ordering and query
 fields match and it still passes visibility. If that cannot be established,
 the reader replays the full scan for that page (or the affected branch of a
@@ -147,26 +151,28 @@ and Play Console receipts before graduating the rollout.
 
 1. Apply the generated index manifest through the repository's schema workflow;
    require both new composites READY before enabling the switch.
-2. Ship with the switch unset. Before certifying accounts, verify the serving SHA
-   on the list reader and confirm that writers for the cohort produce current
-   receipts. Start with consenting test accounts whose Home history was generated
-   by those writers. Use a confirmed capability build and audit the stored rows
-   against `list_transcript.evidence`, which checks the source version and the
-   row's presentation and retention fields. Check first pages, older cursor and
-   offset pages, and filtered views used by those builds. Include discarded and
-   deferred receipts and verify an owner-spoken background row remains visible.
-   Keep accounts with unaudited legacy history out of the cohort until their
-   rows have been verified or backfilled and re-audited.
-3. Record the serving and writer SHAs, candidate build IDs, the pages audited,
-   and compact coverage. Configure only the audited account digests on the
-   serving canary revision. Keep the live setting in Release-managed runtime
-   configuration. Verify an uncertified account with a capable build still reads
-   full rows. During the 5% canary, compare list latency, 504/500 counts,
-   truncation, `docs`, `storage_rows`, and `compact_rows` for first pages, legacy
-   offsets, and cursor pages. Remove accounts whose receipt coverage regresses.
-4. Keep the global 100% gate and legacy-path retirement tied to supported-client
-   and receipt coverage. Clear the certified accounts to roll back conversation
-   projection alone, or unset the serving switch to restore the full list path.
+2. Ship with the switch unset. David approved the guarded ramp to 100% on
+   2026-12-12 and 2026-12-16 (SCA-4128). R-20261215-01 shortens longer holds
+   to 60 minutes.
+
+   **2a. Enable indexed reads alone.** Release sets `OMI_INDEXED_LIST_READS_ENABLED=true`
+   through the omi-deployer guarded canary and leaves `OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT`
+   unset. A `guard_eval` TRIP restores traffic to the previous revision. For
+   60 minutes on the serving revision, Release compares latency, 5xx errors
+   (including 504s), truncation and `docs` against baseline for both memories
+   and conversation lists.
+
+   **2b. Expand transcript projection.** Only after a clean 2a, Release sets
+   `OMI_HOME_LIST_TRANSCRIPT_V1_PERCENT` to 5, then 25, then 100. Repeat the
+   same guarded canary and 60-minute readback at each step. Advance only
+   after a clean readback. To roll back, unset the percentage or the switch
+   as described in step 4.
+
+3. Compare list latency, 504/500 counts, truncation, `docs`, `storage_rows`,
+   and `compact_rows` for first pages, legacy offsets, and cursor pages.
+   Check that clients without the capability still receive full rows.
+4. Unset the percentage to restore digest-only admission. Unset the serving
+   switch to restore the full list path for everyone.
 
 This implementation provides hermetic query/route evidence, not production
 latency or deployment acceptance. No production reads, writes, index creation,

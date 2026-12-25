@@ -13,8 +13,9 @@ import logging
 from collections import Counter
 from typing import Any, Callable, cast
 
-from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
+from utils.observability import batch_rollout
 from utils.observability.queue_flow import record_queue_rows
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
 from google.api_core.exceptions import FailedPrecondition
 from config.summary_guarantee import (
@@ -85,12 +86,16 @@ def redrive(client: Any, uid: str, conversation_id: str, *, now: float) -> bool:
                 return {}, True
             if old and (old.get('lease_until', 0) > now or old.get('summary_seen')):
                 return {}, True
+            batch_source = None
             if old and old.get('summary_blocked_reason') == 'empty_output_exhausted':
                 # The conversation's transactional revision writer reopened its
                 # debt. Its current eligibility is authoritative; reopen the
                 # matching dormant outbox in this same admission transaction.
+                batch_source = batch_rollout.summary_source(old)
                 old = {**old, 'summary_blocked_reason': None, 'summary_empty_failures': 0}
             new, _ = operation(old)
+            if batch_source is not None:
+                new['batch_rollout_engine'], new['batch_rollout_accepted_at'] = batch_source
             # With the age gate off, legacy due-only debt may lack pending
             # metadata. Its existing due time conservatively bounds the wake.
             if max_age_seconds():

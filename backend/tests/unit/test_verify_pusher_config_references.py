@@ -54,6 +54,21 @@ def test_extracts_object_and_key_names_without_values(preflight: SimpleNamespace
     assert refs == {("secret", "safe-name", "KEY")}
 
 
+def test_optional_secret_key_requires_only_the_secret_object(preflight: SimpleNamespace):
+    # SCA-8182: PUSHER_SHARED_SECRET is mounted optional before its key exists.
+    refs = preflight.references(
+        {"env": [{"valueFrom": {"secretKeyRef": {"name": "safe-name", "key": "LATER", "optional": True}}}]}
+    )
+    assert refs == {("secret", "safe-name", None)}
+
+
+@pytest.mark.parametrize("environment", ["dev", "prod"])
+def test_rendered_pusher_shared_secret_key_is_not_a_required_key(preflight: SimpleNamespace, environment: str):
+    refs = preflight.pusher_references(environment)
+    assert not any(key == "PUSHER_SHARED_SECRET" for _kind, _name, key in refs)
+    assert ("secret", f"{environment}-omi-backend-secrets", None) in refs
+
+
 def test_rejects_missing_required_configmap_fixture(monkeypatch, preflight: SimpleNamespace):
     monkeypatch.setitem(
         preflight.pusher_references.__globals__,
@@ -220,6 +235,7 @@ def test_rendered_dev_pusher_direct_bindings_match_source_contract(preflight: Si
     assert preflight.direct_pusher_bindings(deployment) == expected
     assert {name: preflight.literal_pusher_values(deployment)[name] for name in literals} == literals
     assert literals == {
+        "CLOUD_ADMISSION_GATE_ENABLED": "false",
         "EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED": "true",
         "HOME_SETTLED_EMPTY_WIRE_ENABLED": "true",
         "CONVERSATION_NOTES_SCALED_DETAIL_ENABLED": "true",
@@ -291,9 +307,6 @@ def test_rendered_dev_pusher_direct_bindings_match_source_contract(preflight: Si
         "DREAM_ON_DEMAND_ENABLED": "true",
         "CONVERSATION_SMART_MERGE_FLATTEN_ENABLED": "true",
         "OMI_SHAPED_AGENT_MODE": "on",
-        "CAPTURE_GROUP_CONTAINMENT_MODE": "off",
-        "NOTES_PACKET_V2_MODE": "off",
-        "CALLS_RECAP_MODE": "off",
         "CLIENT_SUMMARIES_AT_CAP_ENABLED": "true",
         "FIRESTORE_READ_LEVERS": '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":5,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":0,"usage_month_total":0}',
         "FSR_QUEUE_AGE_PUBLISHER": "0",
@@ -331,11 +344,6 @@ def test_rendered_dev_pusher_direct_bindings_match_source_contract(preflight: Si
         "STT_PRERECORDED_MODEL": "parakeet,modulate-velma-2",
         "PRERECORDED_SONIOX_FAILOVER_ENABLED": "true",
         "STT_SERVICE_MODELS": "modulate-velma-2,soniox",
-        "TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS": "1",
-        "TRANSCRIPTION_SHADOW_ENABLED": "true",
-        "TRANSCRIPTION_SHADOW_KILL_SWITCH": "false",
-        "TRANSCRIPTION_SHADOW_PERCENT": "0",
-        "TRANSCRIPTION_SHADOW_UID_ALLOWLIST": "omi-release-probe",
     }
     assert clear_historical_secret == {"REDIS_DB_HOST", "GOOGLE_CLIENT_ID", "TYPESENSE_HOST"}
     assert preflight.validate_dev_pusher_binding_contract(deployment) == []

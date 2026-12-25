@@ -1,5 +1,6 @@
 """Select eligible scheduler write evidence and keep shadow observational."""
 
+from collections.abc import Mapping
 from math import isfinite
 import time
 from typing import Any
@@ -311,6 +312,15 @@ def _only_existing_leases(view) -> bool:
     return True
 
 
+def job_privacy_conversation_ids(job: Mapping[str, Any]) -> tuple[str, ...]:
+    """Conversation identities checked by the batch write-authority fence on one job row."""
+    return tuple(
+        dict.fromkeys(
+            value for value in (job.get('conversation_id'), job.get('capture_source_conversation_id')) if value
+        )
+    )
+
+
 def authorize_buffered_writes(view) -> None:
     lease_mode = lever_percent('bpp_tokenless_write_cache') or lever_percent('bpp_tokenless_write_shadow')
     lease_only = lease_mode > 0 and _only_existing_leases(view)
@@ -331,9 +341,7 @@ def authorize_buffered_writes(view) -> None:
         guarded.add(identity)
         generation = view._check_privacy(
             job['owner_id'],
-            conversation_ids=tuple(
-                value for value in (job.get('conversation_id'), job.get('capture_source_conversation_id')) if value
-            ),
+            conversation_ids=job_privacy_conversation_ids(job),
             expected_generation=job.get('privacy_generation'),
             site='lease' if lease_only else None,
         )

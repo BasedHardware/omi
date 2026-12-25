@@ -58,7 +58,6 @@ class MemoriesProvider extends ChangeNotifier {
   MemoryCollectionView _collectionView = MemoryCollectionView.usefulNow;
   bool _loadFailed = false;
   bool _hasLoaded = false;
-  Future<void>? _clientDeviceInitialization;
   List<Tuple2<MemoryCategory, int>> categories = [];
   MemoryCategory? selectedCategory;
 
@@ -304,14 +303,6 @@ class MemoriesProvider extends ChangeNotifier {
     loadMemories();
   }
 
-  Future<void> _ensureClientDeviceInitialized() {
-    if (ClientDeviceService.instance.deviceIdHash.isNotEmpty) {
-      return Future.value();
-    }
-    _clientDeviceInitialization ??= ClientDeviceService.instance.initialize();
-    return _clientDeviceInitialization!;
-  }
-
   void setShowOnlyManual(bool showOnly) {
     _showOnlyManual = showOnly;
     notifyListeners();
@@ -421,16 +412,10 @@ class MemoriesProvider extends ChangeNotifier {
 
   Future<void> init() async {
     final generation = _sessionGeneration;
-    // Device-id hydration and saved-filter loading are best-effort. A failure
-    // here (secure storage / SharedPreferences hiccup) must NOT abort init
-    // before loadMemories() runs, or _loading stays at its constructor default
-    // `true` and the screen is stuck on the loading skeleton forever.
-    try {
-      await _ensureClientDeviceInitialized();
-    } catch (e) {
-      Logger.error('MemoriesProvider: client-device init failed (non-fatal): $e');
-    }
-    if (generation != _sessionGeneration) return;
+    // Saved-filter loading is best-effort. A failure here (SharedPreferences
+    // hiccup) must NOT abort init before loadMemories() runs, or _loading stays
+    // at its constructor default `true` and the screen is stuck on the loading
+    // skeleton forever.
     try {
       await _loadFilter();
     } catch (e) {
@@ -534,7 +519,9 @@ class MemoriesProvider extends ChangeNotifier {
   }
 
   Future<void> _loadFilter() async {
+    final generation = _sessionGeneration;
     final prefs = await SharedPreferences.getInstance();
+    if (generation != _sessionGeneration) return;
 
     final filterList = prefs.getStringList('memories_filter_categories');
 

@@ -11,7 +11,8 @@ writes, never charges and never returns a payment URL: the client opens a
 Stripe-hosted page through POST /v1/payments/customer-portal. A declined yearly
 renewal also carries the plan's monthly price as ``monthly_switch``
 (utils/monthly_switch.py), applied by POST /v1/payments/payment-issue/monthly-switch;
-a declined first trial charge never does.
+a declined first trial charge never does, except for an account in the ``auto_monthly`` arm of the
+yearly-decline-step-down test (utils/auto_monthly.py), whose issue also carries ``auto_monthly``.
 """
 
 import logging
@@ -22,7 +23,7 @@ import stripe
 from utils.billing_reads import stripe_read
 
 from models.users import PaymentIssue, PlanType, Subscription
-from utils import monthly_switch
+from utils import auto_monthly, monthly_switch
 from utils.observability.fallback import record_fallback
 from utils.subscription import get_plan_type_from_price_id, is_paid_plan
 
@@ -51,7 +52,7 @@ def payment_recovery_transition(
     )
 
 
-def payment_recovery_notification_issue(
+def payment_recovery_issue(
     uid: str,
     subscription: Mapping[str, Any],
     previous_attributes: Optional[Mapping[str, Any]],
@@ -62,12 +63,12 @@ def payment_recovery_notification_issue(
         return None
     if (subscription.get('metadata') or {}).get('app_id'):
         return None
-    issue = payment_issue_from_stripe(uid, subscription, invoice)
-    # The Home row stays payable after retries end. Trial pushes require an upcoming retry.
-    if issue and issue.kind == TRIAL_CHARGE_DECLINED:
-        if issue.status != 'past_due' or not _trial_retry_coming(invoice):
-            return None
-    return issue
+    return payment_issue_from_stripe(uid, subscription, invoice)
+
+
+def can_notify(issue: PaymentIssue, invoice: Optional[Mapping[str, Any]]) -> bool:
+    # A trial decline grants grace even after Stripe stops retrying. Only the push needs a retry.
+    return issue.kind != TRIAL_CHARGE_DECLINED or (issue.status == 'past_due' and _trial_retry_coming(invoice))
 
 
 def _trial_retry_coming(invoice: Optional[Mapping[str, Any]]) -> bool:
@@ -187,6 +188,11 @@ def payment_issue_for(
         )
         return None
     issue = payment_issue_from_stripe(uid, stripe_subscription, invoice)
-    if issue is not None and issue.kind == RENEWAL_DECLINED:
+    if issue is None:
+        return None
+    # Nothing is read for the test unless its rule enrolls this uid.
+    issue.auto_monthly = auto_monthly.row_state(uid, stripe_subscription, invoice, issue)
+    in_arm = issue.auto_monthly is not None and issue.auto_monthly.arm == auto_monthly.AUTO_MONTHLY
+    if issue.kind == RENEWAL_DECLINED or in_arm:
         issue.monthly_switch = monthly_switch.offer(stripe_subscription, invoice)
     return issue

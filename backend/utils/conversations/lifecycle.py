@@ -10,7 +10,8 @@ from __future__ import annotations
 
 from utils.observability.sync_phases import sync_phase
 from config.batch_pipeline import live_record_enabled_for, record_capture_eligible
-from config import server_batch
+from config import listen_reconnect, record_partial, server_batch
+from config.refactor_modes import default_on
 from config.home import home_transcription_deadline_seconds
 from config.policy import resolve_batch_policy
 from database.batch_ramp import ramp_admission_policy
@@ -55,6 +56,7 @@ from utils.conversations.finalization_decision import (
 )
 from utils.conversations.processing_trigger import is_recovery_trigger
 from utils.conversations.processing_trigger import ProcessingTrigger
+from utils.sync import bridge_wake
 from utils.conversations.terminal_relevance import stamp_terminal_decision
 from utils.conversations import terminal_settled
 from utils.llm.gateway_error_contract import (
@@ -202,6 +204,12 @@ def create_processing_conversation(uid: str, conversation_data: dict[str, Any], 
     return True
 
 
+def create_unadmitted_conversation(uid: str, conversation_data: dict[str, Any]) -> bool:
+    """Store a finished recording before its finalization job is admitted; False if the row exists."""
+    _require_status(conversation_data, ConversationStatus.in_progress)
+    return conversations_db.create_conversation_if_absent_with_lifecycle(uid, conversation_data)
+
+
 def create_completed_conversation(uid: str, conversation_data: dict[str, Any], *, idempotent: bool = False) -> bool:
     """Create a terminal intake or processing result without granting processors recreate authority."""
     _require_status(conversation_data, ConversationStatus.completed)
@@ -276,6 +284,7 @@ def persist_processed_conversation(
     def _observe_first_completion() -> None:
         if not conversation_data.get('deferred'):
             observe_completed_conversation_shape(uid, conversation_data)
+        bridge_wake.wake_waiters(uid, conversation_data['id'])
 
     kwargs: dict[str, Any] = {
         'on_first_completion': _observe_first_completion,
@@ -423,7 +432,7 @@ def complete_orphan_batch_capture(
     Home-pending terminal metadata as normal server-batch finalization, without
     finalization fanout or a second job. Exit: the canonical batch pipeline.
     """
-    terminal = {**current, **retained_patch, 'status': 'completed'}
+    terminal = {**current, **retained_patch}
     if (
         current.get('status') != 'in_progress'
         or not server_batch.owned(current)
@@ -436,6 +445,56 @@ def complete_orphan_batch_capture(
         or not server_batch.has_audio(terminal)
     ):
         raise LifecycleTransitionError('orphan capture completion fenced')
+    _finish_registered_capture(transaction, conversation_ref, current, retained_patch, terminal, now)
+
+
+def complete_retry_partial(
+    transaction: Any,
+    conversation_ref: Any,
+    current: Mapping[str, Any],
+    retained_patch: dict[str, Any],
+    *,
+    now: datetime,
+    create: bool = False,
+) -> None:
+    """Publish only the partial generation joined to a fenced retry coordinator."""
+    terminal = {**current, **retained_patch}
+    producer = listen_reconnect.producer(current)
+    if (
+        current.get('status') != 'in_progress'
+        or not server_batch.owned(current)
+        or producer.get('phase') != 'active'
+        or producer.get('drained') is not False
+        or not record_partial.enabled()
+        or not record_partial.partial_barrier(terminal)
+        or any(
+            current.get(k)
+            for k in (
+                'deleted',
+                'discarded',
+                'is_locked',
+                'finalization_job_id',
+                'record_upload_sessions',
+                'record_upload_failed',
+                'record_audio_partial',
+                'record_audio_closed',
+                'server_batch_audio_closed',
+            )
+        )
+        or terminal.get('record_audio_closed') is not False
+        or terminal.get('server_batch_audio_closed')
+        or not server_batch.has_audio(terminal)
+    ):
+        raise LifecycleTransitionError('partial retry completion fenced')
+    retained_patch = {
+        **retained_patch,
+        listen_reconnect.FIELD: {**producer, 'phase': 'ended', 'deadline_at': now, 'lease_expires_at': now},
+    }
+    _finish_registered_capture(transaction, conversation_ref, current, retained_patch, terminal, now, create=create)
+
+
+def _finish_registered_capture(transaction, conversation_ref, current, retained_patch, terminal, now, *, create=False):
+    terminal = {**terminal, 'status': 'completed'}
     stamp_terminal_decision(terminal, path='lifecycle_terminal')
     updates = {
         **retained_patch,
@@ -451,7 +510,10 @@ def complete_orphan_batch_capture(
             ),
         ),
     }
-    transaction.update(conversation_ref, updates)
+    if create:
+        transaction.create(conversation_ref, {**current, **updates})
+    else:
+        transaction.update(conversation_ref, updates)
 
 
 def complete(uid: str, conversation_id: str) -> bool:
@@ -462,6 +524,7 @@ def complete(uid: str, conversation_id: str) -> bool:
         ConversationStatus.processing,
         ConversationStatus.completed,
     ):
+        bridge_wake.wake_waiters(uid, conversation_id)
         return True
     return conversations_db.claim_conversation_status(
         uid,
@@ -1035,6 +1098,9 @@ def delete_empty_recording_conversation(
 
 def _log_retained_empty_recording_audio(uid: str, conversation_id: str) -> None:
     """System-initiated teardown preserves audio independently of row contents."""
+    if default_on('RECORD_READ_CUT_ENABLED'):
+        logger.info('Retained audio for empty conversation retained_raw_objects=unmeasured count_error=none')
+        return
     count: int | str = 'unknown'
     count_error = 'none'
     try:
@@ -1204,6 +1270,7 @@ def request_finalization(
     conversation_id: str,
     *,
     has_byok_keys: bool,
+    listen_local_byok: bool = False,
     trigger: ProcessingTrigger = ProcessingTrigger.CAPTURE_END,
     extra_updates: Mapping[str, Any] | None = None,
     require_cloud_tasks: bool = False,
@@ -1215,6 +1282,8 @@ def request_finalization(
     expected_update_time: datetime | None = None,
     backfill_run_id: str | None = None,
     expected_session_revision: str | None = None,
+    allow_pilot_clock_fallback: bool = False,
+    selfheal_pilot_id: str | None = None,
 ) -> dict[str, Any]:
     """Atomically admit finalization and choose its sole durable handoff route."""
     if trigger is ProcessingTrigger.SILENT_BACKFILL and not require_cloud_tasks:
@@ -1246,6 +1315,8 @@ def request_finalization(
             firestore_client=firestore_client,
             **backfill_fence,
             require_expired_recording_lease=require_expired_recording_lease,
+            allow_pilot_clock_fallback=allow_pilot_clock_fallback,
+            selfheal_pilot_id=selfheal_pilot_id,
         )
     except FirestoreContentionExhausted as error:
         # An exhausted contention budget is a clean retry boundary: no outbox
@@ -1282,6 +1353,9 @@ def request_finalization(
             )
             return dict(intent) | {'route': 'blocked_byok'}
         resumed = jobs_db.resume_blocked_byok_job_for_live_session(intent['job_id'], firestore_client=firestore_client)
+        if listen_local_byok:
+            route = 'listen_local' if resumed['job_id'] and resumed['dispatch_generation'] is not None else 'noop'
+            return dict(resumed) | {'route': route}
         return dict(resumed) | {'route': 'pusher'}
 
     if not is_listen_finalization_dispatch_enabled():

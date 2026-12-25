@@ -77,7 +77,7 @@ def get_uploaded_audio_chunks(uid: str, conversation_id: str, paths: List[str]) 
     prefix = f'chunks/{uid}/{conversation_id}/'
     names = list(
         dict.fromkeys(
-            name for name in (storage.private_cloud_sync_bucket, os.getenv('BUCKET_AUDIO_DERIVED', '').strip()) if name
+            name for name in (storage.private_cloud_sync_bucket, audio_archive.derived_chunk_bucket()) if name
         )
     )
     chunks = []

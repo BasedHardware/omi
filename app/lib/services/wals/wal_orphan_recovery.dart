@@ -4,6 +4,7 @@ part of 'local_wal_sync.dart';
 
 const orphanRecoveryPassCap = 200;
 const orphanRecoveryDailyCap = 400;
+const _orphanPressureStatuses = {WalStatus.inProgress, WalStatus.miss, WalStatus.uploadRejected};
 
 // Validate the current serialized CustomSttConfig shape, without coercing or
 // repairing any value. Future keys/types cannot silently become cloud consent.
@@ -56,6 +57,12 @@ bool _orphanCloudConfigKnown(Object? value) {
 const orphanRecoveryStreamingInterval = Duration(hours: 2);
 const _orphanRecoveryWakePrefKey = 'lastOrphanRecoveryWakeMs';
 
+/// A census neither starts nor advances while the user touched the screen this recently.
+const orphanCensusTouchQuiet = Duration(seconds: 2);
+
+/// A census does not start until the user has left the screen alone this long.
+const orphanCensusStartQuiet = Duration(seconds: 10);
+
 bool _liveCaptureStreaming(DateTime now, DateTime? lastLiveFrame) =>
     lastLiveFrame != null && now.difference(lastLiveFrame) < const Duration(minutes: 1);
 
@@ -98,6 +105,7 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
 
   RecordingCensusCancellation _beginOrphanCensus() {
     final cancellation = RecordingCensusCancellation();
+    if (_lastUserTouchAt case final touched?) cancellation.holdUntil(touched.add(orphanCensusTouchQuiet));
     _orphanCensusCancellations.add(cancellation);
     return cancellation;
   }
@@ -114,6 +122,26 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
     }
   }
 
+  /// A pointer down or move: hold every census in flight until the user has
+  /// left the screen alone for [orphanCensusTouchQuiet]. The census stats every
+  /// recording file; beside a scroll it competes for the disk, CPU and GC.
+  void _noteUserTouch(PointerEvent event) {
+    if (event is! PointerDownEvent && event is! PointerMoveEvent) return;
+    final now = _now();
+    _lastUserTouchAt = now;
+    for (final cancellation in _orphanCensusCancellations) {
+      cancellation.holdUntil(now.add(orphanCensusTouchQuiet));
+    }
+  }
+
+  @visibleForTesting
+  void testNoteUserTouch(PointerEvent event) => _noteUserTouch(event);
+
+  bool _userTouchedRecently(DateTime now) {
+    final touched = _lastUserTouchAt;
+    return touched != null && now.difference(touched) < orphanCensusStartQuiet;
+  }
+
   bool get _orphanForeground =>
       (_flushingTimer?.isActive ?? false) &&
       (_orphanForegroundOverride?.call() ?? WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed);
@@ -121,6 +149,19 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
   void _maybeRecoverOrphanAudio() {
     if (!_orphanForeground || _headlessIndexLoad || _initialIndexAdmissionPending || !_walReady.isCompleted) return;
     final now = _now();
+    if (_orphanReclaimInFlight != null) return;
+    // The ten-second pendant tick retries once the user stops scrolling.
+    if (_userTouchedRecently(now)) return;
+    if (_orphanReclaimDue case final due?) {
+      if (!now.isBefore(due) &&
+          !_liveCaptureStreaming(now, _lastLiveFrameAt) &&
+          _audioExportHolds == 0 &&
+          _orphanRecoveryInFlight == null) {
+        _orphanReclaimDue = null;
+        unawaited(reclaimOrphanAudio());
+        return;
+      }
+    }
     if (!orphanRecoveryDueNow) {
       // Anchor the two-hour clock durably without a directory walk. Orphans are
       // old unreferenced files; live frames never depend on this census, and
@@ -161,6 +202,9 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
     SharedPreferences? auditPrefs;
     final counts = <String, int>{};
     var result = 'completed', published = false;
+    // Rows this pass put on disk; null while a save's outcome is unknown.
+    int? returned = 0;
+    Future<void> Function(int rows)? settleBudget;
     _lastOrphanRecoveryCancelled = false;
     final cancellation = _beginOrphanCensus();
     String? fence() {
@@ -249,6 +293,7 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
         if (result != 'completed') return;
         // Reserve before publishing any row. A crash/save failure spends the
         // reservation conservatively, so restart cannot reset the daily cap.
+        // Every other pass is settled to the rows it returned.
         final budgetKey = sha256.convert(utf8.encode(uid)).toString();
         final now = _now().millisecondsSinceEpoch ~/ 1000;
         var spent = 0;
@@ -292,11 +337,28 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
         counts['passCap'] = max(0, min(candidates.length, min(dailyRoom, pressureRoom)) - orphanRecoveryPassCap);
         if (limit <= 0 || candidates.isEmpty) return;
         final reserved = min(limit, candidates.length);
-        budget[budgetKey] = [
-          ...reservations,
-          {'at': now, 'count': reserved}
-        ];
-        await budgetFile.writeAsString(jsonEncode(budget), flush: true);
+        Future<void> spend(int rows) async {
+          budget[budgetKey] = [
+            ...reservations,
+            if (rows > 0) {'at': now, 'count': rows}
+          ];
+          // Overwrite in place and pad to the old length. Truncating first could
+          // leave a torn budget, which blocks every later pass.
+          final file = await budgetFile.open(mode: FileMode.append);
+          try {
+            final length = await file.length();
+            await file.setPosition(0);
+            await file.writeString(jsonEncode(budget).padRight(length));
+            await file.flush();
+          } finally {
+            await file.close();
+          }
+        }
+
+        await spend(reserved);
+        settleBudget = (rows) async {
+          if (rows < reserved) await spend(rows);
+        };
         result = fence() ?? 'completed';
         if (result != 'completed') return;
         // A flag response can settle while the durable budget write awaits.
@@ -378,6 +440,7 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
           room--;
         }
         if ((counts['adopted'] ?? 0) == 0) return;
+        returned = null;
         try {
           if (!await _saveWalsToFile(generation)) {
             rollbackUnpublished();
@@ -391,6 +454,7 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
           rollbackUnpublished();
           rethrow;
         }
+        returned = admitted.length;
         if (!_isCurrent(generation) || uid != SharedPreferencesUtil().uid) {
           result = 'generation_changed';
           return;
@@ -411,6 +475,11 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
     } finally {
       _endOrphanCensus(cancellation);
       if (published) result = 'completed';
+      if (returned case final rows?) {
+        try {
+          await settleBudget?.call(rows);
+        } catch (_) {/* The larger reservation stays and only slows recovery. */}
+      }
       _emitOrphanRecovery(census, counts, result);
       // Publishing into Documents changes its directory stamp. Finish all
       // recovery decisions using the snapshot before writing the report.
@@ -453,8 +522,14 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
     return LocalSttCustody.keepsPhoneAudio || OnDeviceTranscriptionController.instance.shouldKeepAudioLocal;
   }
 
-  int _orphanPendingCount() =>
-      [..._wals, ..._foreignWals, ..._retiredWals].where((w) => w.status != WalStatus.synced).length;
+  /// Rows this phone may still upload. An `uploaded` row's bytes are already on the
+  /// server, which owes only a verdict; corrupted and terminal rows never upload again.
+  /// Counting them let a server-side processing backlog stop adoption for weeks.
+  /// Phone-only and user-held rows never upload on their own either: thousands of
+  /// on-device backups held the count at the cap and starved adoption.
+  int _orphanPendingCount() => [..._wals, ..._foreignWals, ..._retiredWals]
+      .where((w) => _orphanPressureStatuses.contains(w.status) && !w.onDeviceOnly && !w.holdForUser)
+      .length;
 
   void _emitOrphanRecovery(RecordingOrphanCensus? census, Map<String, int> skips, String result) {
     final summary = census?.summary['orphan_classification'] as Map?;

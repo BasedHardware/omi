@@ -158,20 +158,26 @@ final class DesktopDiagnosticsManager {
       ])
   }
 
-  func recordWalWriteFailed(walId: String, reason: String) {
+  func recordWalWriteFailed(walId: String, reason: String, droppedBytes: Int? = nil) {
+    var properties: [String: Any] = [
+      "failure_class": "wal_write_failed",
+      "recovery_action": "retain_frames",
+      "recovery_result": "degraded",
+    ]
+    if let droppedBytes {
+      properties["recovery_action"] = "drop_frames"
+      properties["dropped_bytes"] = droppedBytes
+      properties["wal_drop_reason"] = reason
+    } else {
+      properties["wal_id"] = walId
+    }
     recordFallback(
       area: "wal_persistence",
       from: "disk",
-      to: "memory",
+      to: droppedBytes == nil ? "memory" : "none",
       reason: "wal_write_failed",
       outcome: .degraded,
-      extra: [
-        "wal_id": walId,
-        "detail_reason": reason,
-        "failure_class": "wal_write_failed",
-        "recovery_action": "retain_frames",
-        "recovery_result": "degraded",
-      ])
+      extra: properties)
   }
 
   func recordWalUploadFailed(walId: String, reason: String) {

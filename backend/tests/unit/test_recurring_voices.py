@@ -158,7 +158,7 @@ def test_transaction_fences_concurrent_optout_source_change_and_deletion(store):
     assert store.rows == previous
     store.rows[('users', 'u', 'conversations', 'c1')].pop('deleted')
     speaker_auto_enroll.update_privacy('u', {'save_other_voice_profiles': False}, firestore_client=store)
-    assert store.rows[('users', 'u')][db.INDEX] == {}
+    assert store.rows[('users', 'u')][db.INDEX] is None
     assert ('users', 'u', db.COLLECTION, next(iter(previous[('users', 'u')][db.INDEX]))) not in store.rows
     assert db.learn('u', conversation, CENTROIDS, PRINTS, expected, firestore_client=store) == {}
 

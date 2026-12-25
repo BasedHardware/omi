@@ -1,0 +1,99 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-12T22:00:00Z",
+    "faults": [],
+    "firestore": {
+      "users/uid-test-1/action_items/ai-s": {
+        "fields": {
+          "completed": {
+            "booleanValue": true
+          },
+          "created_at": {
+            "stringValue": "2026-01-02T03:04:05"
+          },
+          "description": {
+            "stringValue": "String times"
+          },
+          "due_at": {
+            "stringValue": "2026-02-03T04:05:06.120000+02:00"
+          }
+        }
+      }
+    },
+    "id_seed": 16,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "action-items-get-string-timestamps",
+  "normalize": [],
+  "python": {
+    "commit": "455c07b9e7d746b74086d57bd669256db37da279",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "action-items.get",
+    "action-items.normalize"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "apple_reminder_id": null,
+      "completed": true,
+      "completed_at": null,
+      "conversation_id": null,
+      "created_at": "2026-01-02T03:04:05Z",
+      "creation_receipt": null,
+      "description": "String times",
+      "due": null,
+      "due_at": "2026-02-03T02:05:06.120000Z",
+      "due_confidence": null,
+      "export_date": null,
+      "export_platform": null,
+      "exported": false,
+      "goal_id": null,
+      "id": "ai-s",
+      "indent_level": 0,
+      "is_locked": false,
+      "owner": "unknown",
+      "priority": null,
+      "provenance": [],
+      "recurrence_parent_id": null,
+      "recurrence_rule": null,
+      "reminder_origin": null,
+      "sort_order": 0,
+      "source": "legacy",
+      "status": "completed",
+      "superseded_by": null,
+      "task_id": "ai-s",
+      "updated_at": null,
+      "workstream_id": null
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "action-items",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/action-items/ai-s",
+    "query": []
+  }
+}

@@ -9,6 +9,8 @@ import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import 'package:omi/pages/episodes/live_preview_setup_row.dart' show openLivePreviewSettings;
+import 'package:omi/pages/onboarding/permissions/onboarding_permission_decision.dart'
+    show requestNearbyDevicesPermission;
 import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/services/live_preview/live_preview_setup.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -116,12 +118,8 @@ class _PermissionsPageState extends State<PermissionsPage> with WidgetsBindingOb
         if (status.isPermanentlyDenied) {
           await openAppSettings();
         }
-      } else {
-        final scan = await Permission.bluetoothScan.request();
-        final connect = await Permission.bluetoothConnect.request();
-        if (scan.isPermanentlyDenied || connect.isPermanentlyDenied) {
-          await openAppSettings();
-        }
+      } else if ((await requestNearbyDevicesPermission()).needsSettings) {
+        await openAppSettings();
       }
       await _checkPermissions();
       PlatformManager.instance.analytics.permissionChanged(permission: 'bluetooth', granted: _bluetoothGranted);

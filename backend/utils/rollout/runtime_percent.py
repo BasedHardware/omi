@@ -69,7 +69,7 @@ RUNTIME_PERCENT_ERROR_SECONDS = Gauge(
 )
 RUNTIME_PERCENT_VALUE = Gauge(
     'omi_runtime_percent',
-    'Effective runtime rollout percent after the TTL read and nesting clamp, including environment fallback.',
+    'Runtime rollout control after nesting clamp. Go Batch reports the cached control, not admission eligibility.',
     ['name', 'revision', 'revision_name'],
     registry=None,
     multiprocess_mode='liveall',
@@ -141,6 +141,9 @@ class _RampCache:
         self.error_since: float | None = None
 
     def _refresh(self, done: Future) -> None:
+        # Expiry runs from the read's start: a read that returns, or is installed,
+        # late never extends the life of the value it saw (SCA-9064).
+        started = time.monotonic()
         try:
             env = deployment_env()
             document = self.reader()
@@ -150,10 +153,9 @@ class _RampCache:
             # SDK errors can carry paths and payloads; keep the line content-free.
             logger.warning('event=runtime_percent_read outcome=error served=lkg_or_env_default')
             with self.lock:
-                now = time.monotonic()
                 if self.error_since is None:
-                    self.error_since = now
-                self.expires = now + TTL_SECONDS
+                    self.error_since = time.monotonic()
+                self.expires = started + TTL_SECONDS
                 self.inflight = None
             _export(self.snapshot_now())
             done.set_result(None)
@@ -161,7 +163,7 @@ class _RampCache:
         with self.lock:
             self.loaded = loaded
             self.error_since = None
-            self.expires = time.monotonic() + TTL_SECONDS
+            self.expires = started + TTL_SECONDS
             self.inflight = None
         _export(self.snapshot_now())
         done.set_result(None)
@@ -262,7 +264,7 @@ def runtime_revision() -> str:
 
 
 def effective_percents(snapshot: RampSnapshot) -> dict[str, float]:
-    """The same runtime read and env parsers as the consuming config predicates.
+    """Export numeric controls using the consuming config parsers.
 
     Export the numeric controls even when a UID cohort/enable switch prevents a
     particular request from using them. Invalid summary config stays NaN so a
@@ -281,8 +283,12 @@ def effective_percents(snapshot: RampSnapshot) -> dict[str, float]:
     except ValueError:
         owner_default = math.nan
     return {
-        store.GO_BATCH_BUCKET_PERCENT: percent(
-            store.GO_BATCH_BUCKET_PERCENT, math.nan if snapshot.source in ('firestore', 'lkg') else 0.0
+        # Idle scrapes can be 60s apart. Report the last Firestore control while
+        # refreshing; only admission needs a grant younger than the 30s TTL.
+        store.GO_BATCH_BUCKET_PERCENT: (
+            snapshot.percents.get(store.GO_BATCH_BUCKET_PERCENT, math.nan)
+            if snapshot.source == 'firestore'
+            else percent(store.GO_BATCH_BUCKET_PERCENT, math.nan if snapshot.source == 'lkg' else 0.0)
         ),
         'batch-pipeline': batch,
         # First-summary deadlines graduated to every owner on 2026-11-09.
@@ -369,6 +375,109 @@ def _read_ramp_document() -> dict[str, Any] | None:
 
 
 _cache = _RampCache(_read_ramp_document)
+
+# A read failure serves the last observed value for at most this long, then pauses.
+GO_INTAKE_FAIL_CLOSED_SECONDS = 120.0
+
+
+class _GoIntakeCache:
+    """Process-wide Go intake pause. Fail safe: only a recent successful read of an explicit open document opens."""
+
+    def __init__(self, reader: Callable[[], dict[str, Any] | None], clock: Callable[[], float] = time.monotonic):
+        self.reader = reader
+        self.clock = clock
+        self.lock = RLock()
+        self.open = False
+        self.valid_until = float('-inf')
+        self.expires = float('-inf')
+        self.inflight: Future | None = None
+
+    def _refresh(self, done: Future) -> None:
+        started = self.clock()
+        try:
+            opened = store.go_batch_intake_open(self.reader())
+        except Exception:
+            logger.warning('event=go_intake_read outcome=error served=last_or_paused')
+            with self.lock:
+                self.expires = started + TTL_SECONDS
+                self.inflight = None
+            done.set_result(None)
+            return
+        with self.lock:
+            self.open = opened
+            self.valid_until = started + GO_INTAKE_FAIL_CLOSED_SECONDS
+            self.expires = started + TTL_SECONDS
+            self.inflight = None
+        done.set_result(None)
+
+    def _start(self) -> Future | None:
+        with self.lock:
+            if self.inflight is not None:
+                return self.inflight
+            if self.clock() < self.expires:
+                return None
+            done: Future = Future()
+            self.inflight = done
+        try:
+            if _background_submitter is None:
+                raise RuntimeError('rollout executor not configured')
+            _background_submitter(lambda: self._refresh(done))
+        except Exception:
+            logger.warning('event=go_intake_read outcome=not_scheduled served=last_or_paused')
+            with self.lock:
+                self.expires = self.clock() + TTL_SECONDS
+                self.inflight = None
+            done.set_result(None)
+        return done
+
+    def stale(self) -> bool:
+        """Cold, or idle past the fail-closed window: a refresh, not a closed document, explains a closed answer."""
+        with self.lock:
+            return self.clock() >= self.valid_until
+
+    def is_open(self) -> bool:
+        pending = self._start()
+        if pending is not None and self.stale() and not _on_event_loop():
+            try:
+                pending.result(timeout=COLD_READ_WAIT_SECONDS)
+            except Exception:
+                pass
+        with self.lock:
+            return self.open and self.clock() < self.valid_until
+
+    async def warm(self) -> None:
+        """Await one bounded refresh when the cached value has expired. Never waits while it is fresh."""
+        pending = self._start()
+        if pending is None or pending.done() or not self.stale():
+            return
+        try:
+            await asyncio.wait_for(asyncio.shield(asyncio.wrap_future(pending)), timeout=COLD_READ_WAIT_SECONDS)
+        except asyncio.TimeoutError:
+            pass
+
+
+def _read_go_intake_document() -> dict[str, Any] | None:
+    return store.read_go_batch_intake()
+
+
+_go_intake = _GoIntakeCache(_read_go_intake_document)
+
+
+async def warm_go_intake() -> None:
+    """Call from async intake before the synchronous pause check, so a quiet instance reads once, bounded."""
+    try:
+        await _go_intake.warm()
+    except Exception:
+        logger.warning('event=go_intake_read outcome=warm_failed served=last_or_paused')
+
+
+def go_intake_open() -> bool:
+    """True only while an operator has opened Go intake. Never raises on a serving path."""
+    try:
+        return _go_intake.is_open()
+    except Exception:
+        logger.warning('event=go_intake_read outcome=snapshot_failed served=paused')
+        return False
 
 
 def ramp_snapshot() -> RampSnapshot:
@@ -506,6 +615,6 @@ def write_ramp(
 def configure_runtime_percent() -> None:
     """Bind the config-layer percent and legacy_sync seams to this runtime reader."""
     policy.configure_runtime_percent(
-        lambda name, env_default: runtime_percent(name, env_default=env_default), legacy_sync_mode
+        lambda name, env_default: runtime_percent(name, env_default=env_default), legacy_sync_mode, go_intake_open
     )
     register_runtime_percent()

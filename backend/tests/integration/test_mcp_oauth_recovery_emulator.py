@@ -16,6 +16,7 @@ import tempfile
 import threading
 import time
 from typing import Any
+from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlencode, urlsplit
@@ -30,6 +31,8 @@ from google.cloud import firestore
 
 from database import apps as apps_db, redis_db
 from routers import apps as apps_router
+from utils import http_client
+from utils.retrieval.tools import app_tools
 
 pytestmark = pytest.mark.integration
 
@@ -66,7 +69,15 @@ def local_redis():
 
 @pytest.fixture
 def oauth_provider():
-    state: dict[str, Any] = {'codes': {}, 'tokens': set(), 'hold': None}
+    state: dict[str, Any] = {
+        'codes': {},
+        'tokens': set(),
+        'refresh_tokens': set(),
+        'refresh_count': 0,
+        'fail_mcp_with_500': False,
+        'hold': None,
+    }
+    lock = threading.Lock()
     entered, release = threading.Event(), threading.Event()
 
     class Handler(BaseHTTPRequestHandler):
@@ -108,6 +119,29 @@ def oauth_provider():
             body = self.rfile.read(int(self.headers.get('Content-Length', '0')))
             if self.path == '/token':
                 form = parse_qs(body.decode())
+                if form.get('grant_type') == ['refresh_token']:
+                    incoming_rt = (form.get('refresh_token') or [''])[0]
+                    with lock:
+                        if incoming_rt not in state['refresh_tokens']:
+                            self.send_json(400, {'error': 'invalid_grant'})
+                            return
+                        state['refresh_tokens'].remove(incoming_rt)
+                        state['refresh_count'] += 1
+                        seq = state['refresh_count']
+                        access = f'synthetic-refreshed-access-{seq}'
+                        new_rt = f'synthetic-refreshed-rt-{seq}'
+                        state['tokens'].add(access)
+                        state['refresh_tokens'].add(new_rt)
+                    self.send_json(
+                        200,
+                        {
+                            'access_token': access,
+                            'refresh_token': new_rt,
+                            'expires_in': 3600,
+                            'token_type': 'Bearer',
+                        },
+                    )
+                    return
                 code = form['code'][0]
                 challenge = state['codes'].pop(code, None)
                 actual = base64.urlsafe_b64encode(hashlib.sha256(form['code_verifier'][0].encode()).digest())
@@ -118,21 +152,30 @@ def oauth_provider():
                     entered.set()
                     assert release.wait(10), 'Held token exchange was not released'
                 access = 'synthetic-access-' + code
-                state['tokens'].add(access)
-                self.send_json(200, {'access_token': access, 'refresh_token': 'synthetic-refresh-' + code})
+                refresh = 'synthetic-refresh-' + code
+                with lock:
+                    state['tokens'].add(access)
+                    state['refresh_tokens'].add(refresh)
+                self.send_json(200, {'access_token': access, 'refresh_token': refresh})
                 return
             if self.path == '/mcp':
                 if self.headers.get('Authorization', '').removeprefix('Bearer ') not in state['tokens']:
                     self.send_json(401, {'error': 'unauthorized'})
+                    return
+                if state['fail_mcp_with_500']:
+                    self.send_json(500, {'error': 'upstream_unavailable'})
                     return
                 rpc = json.loads(body)
                 if rpc['method'] == 'notifications/initialized':
                     self.send_response(202)
                     self.end_headers()
                     return
-                result = {'protocolVersion': '2025-03-26', 'capabilities': {}}
+                result: dict[str, Any] = {'protocolVersion': '2025-03-26', 'capabilities': {}}
                 if rpc['method'] == 'tools/list':
                     result = {'tools': [{'name': 'synthetic_read', 'description': 'Local QA', 'inputSchema': {}}]}
+                elif rpc['method'] == 'tools/call':
+                    tool_name = rpc.get('params', {}).get('name', 'unknown')
+                    result = {'content': [{'type': 'text', 'text': f'ok:{tool_name}'}]}
                 self.send_json(200, {'jsonrpc': '2.0', 'id': rpc['id'], 'result': result})
                 return
             self.send_error(404)
@@ -286,6 +329,190 @@ def test_retry_callback_pkce_replay_and_supersession_on_local_services(local_red
             assert (await client.post(f'/v1/apps/{app_id}/mcp/authorize')).status_code == 403
 
     try:
+        asyncio.run(scenario())
+    finally:
+        database.close()
+
+
+def test_refresh_cas_persistence_and_concurrent_conflict_on_local_services(local_redis, oauth_provider, monkeypatch):
+    """Real Firestore emulator CAS transactions + local Redis + synthetic rotating OAuth provider."""
+    assert os.environ.get('FIRESTORE_EMULATOR_HOST', '').startswith(('127.0.0.1:', 'localhost:'))
+    database = firestore.Client(project='demo-mcp-refresh-' + uuid4().hex[:12], credentials=AnonymousCredentials())
+    provider, _, _ = oauth_provider
+    app_id, uid = 'synthetic-refresh-app', 'synthetic-owner'
+    ref = database.collection(apps_db.apps_collection).document(app_id)
+    ref.set(
+        {
+            'id': app_id,
+            'name': 'Synthetic MCP',
+            'description': 'Emulator test app',
+            'image': 'https://example.test/logo.png',
+            'uid': uid,
+            'author': 'Synthetic',
+            'email': 'synthetic@example.test',
+            'private': True,
+            'approved': False,
+            'status': 'approved',
+            'category': 'utilities-and-tools',
+            'capabilities': ['chat'],
+            'external_integration': {
+                'mcp_server_url': provider['origin'] + '/mcp',
+                'setup_completed_url': 'https://example.test/unchanged',
+                'mcp_oauth_tokens': {
+                    'client_id': 'synthetic-client',
+                    'redirect_uri': SYNTHETIC_CALLBACK,
+                    'token_endpoint': provider['origin'] + '/token',
+                    'access_token': 'stale-access-0',
+                    'refresh_token': 'rt-0',
+                    'code_verifier': 'spent-verifier-0',
+                },
+            },
+            'chat_tools': [
+                {
+                    'name': 'synthetic_read',
+                    'description': 'Local QA',
+                    'endpoint': provider['origin'] + '/mcp',
+                    'method': 'POST',
+                    'auth_required': False,
+                    'is_mcp': True,
+                    'transport': 'streamable_http',
+                }
+            ],
+        }
+    )
+
+    # Allow only the local synthetic test provider origin through pinned_request.
+    real_safe_targets = http_client.safe_request_targets
+
+    def _allow_local_provider(url: str):
+        if url.startswith(provider['origin'] + '/'):
+            parsed = urlsplit(url)
+            return [(url, {'headers': {'Host': parsed.netloc}, 'extensions': {}})]
+        return real_safe_targets(url)
+
+    monkeypatch.setattr(http_client, 'safe_request_targets', _allow_local_provider)
+    monkeypatch.setattr(redis_db, 'r', local_redis)
+    monkeypatch.setattr(apps_router, 'get_app_by_id_db', lambda _app_id: ref.get().to_dict())
+    monkeypatch.setattr(
+        apps_router,
+        'commit_mcp_oauth_token_refresh',
+        partial(apps_db.commit_mcp_oauth_token_refresh, firestore_client=database),
+    )
+    monkeypatch.setattr(
+        apps_router,
+        'update_app_in_db',
+        lambda update_dict: ref.update({k: v for k, v in update_dict.items()}),
+    )
+    monkeypatch.setattr(app_tools, 'get_app_by_id_db', lambda _app_id: ref.get().to_dict())
+    monkeypatch.setattr(
+        app_tools,
+        'commit_mcp_oauth_token_refresh',
+        partial(apps_db.commit_mcp_oauth_token_refresh, firestore_client=database),
+    )
+    monkeypatch.setattr(app_tools, 'is_app_webhook_disabled', lambda _app_id: False)
+    monkeypatch.setattr(app_tools, 'record_app_webhook_success', lambda *_args: None)
+
+    try:
+        # 1. Real Firestore transaction contention: two concurrent CAS commits racing on rt-0.
+        barrier = threading.Barrier(2)
+
+        def _compete(label: str):
+            barrier.wait(timeout=5)
+            return apps_db.commit_mcp_oauth_token_refresh(
+                app_id,
+                'rt-0',
+                {
+                    'access_token': f'access-{label}',
+                    'refresh_token': f'rt-{label}',
+                    'expires_at': 1234567890.0,
+                },
+                expected_uid=uid,
+                firestore_client=database,
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f1 = pool.submit(_compete, 'A')
+            f2 = pool.submit(_compete, 'B')
+            results = [f1.result(timeout=15), f2.result(timeout=15)]
+
+        winners = [r for r in results if r[0] is True]
+        losers = [r for r in results if r[0] is False]
+        assert len(winners) == 1 and len(losers) == 1
+        winner_tokens = winners[0][1]
+        loser_observed = losers[0][1]
+        assert winner_tokens is not None
+        assert loser_observed == winner_tokens
+        assert 'code_verifier' not in winner_tokens
+
+        saved = ref.get().to_dict()
+        assert saved['external_integration']['mcp_oauth_tokens'] == winner_tokens
+        assert saved['external_integration']['setup_completed_url'] == 'https://example.test/unchanged'
+        assert saved['status'] == 'approved'
+
+        # Register the winning refresh token with the local provider (its access token is NOT
+        # in provider['tokens'], so the first MCP call returns 401 and triggers refresh).
+        provider['refresh_tokens'].add(winner_tokens['refresh_token'])
+
+        # Seed a cached app entry in local Redis to verify invalidation.
+        redis_db.set_app_cache_by_id(app_id, {'stale': True})
+
+        api = FastAPI()
+        api.include_router(apps_router.router)
+        api.dependency_overrides[apps_router.auth.get_current_user_uid] = lambda: uid
+
+        async def scenario():
+            # 2. POST /v1/apps/{app_id}/mcp/refresh commits rotated tokens + invalidates cache.
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api), base_url='http://omi.test') as client:
+                resp = await client.post(f'/v1/apps/{app_id}/mcp/refresh')
+                assert resp.status_code == 200
+                assert resp.json() == {'tools_count': 1, 'tool_names': ['synthetic_read']}
+
+            after_refresh = ref.get().to_dict()
+            rt_after_route = after_refresh['external_integration']['mcp_oauth_tokens']['refresh_token']
+            at_after_route = after_refresh['external_integration']['mcp_oauth_tokens']['access_token']
+            assert rt_after_route == 'synthetic-refreshed-rt-1'
+            assert at_after_route == 'synthetic-refreshed-access-1'
+            assert after_refresh['external_integration']['setup_completed_url'] == 'https://example.test/unchanged'
+            assert redis_db.get_app_cache_by_id(app_id) is None
+
+            # 3. Rotated refresh token is persisted even if retry tool discovery fails with 500 -> 502.
+            provider['tokens'].discard(at_after_route)
+            provider['fail_mcp_with_500'] = True
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api), base_url='http://omi.test') as client:
+                resp_502 = await client.post(f'/v1/apps/{app_id}/mcp/refresh')
+                assert resp_502.status_code == 502
+            provider['fail_mcp_with_500'] = False
+
+            after_failed_discovery = ref.get().to_dict()
+            rt_after_502 = after_failed_discovery['external_integration']['mcp_oauth_tokens']['refresh_token']
+            at_after_502 = after_failed_discovery['external_integration']['mcp_oauth_tokens']['access_token']
+            assert rt_after_502 == 'synthetic-refreshed-rt-2'
+            assert at_after_502 == 'synthetic-refreshed-access-2'
+
+            # 4. Live chat tool 401 persists rotated token to Firestore emulator, clears Redis cache,
+            #    and subsequent invocations in the same session reuse the refreshed access token.
+            provider['tokens'].discard(at_after_502)
+            redis_db.enable_app(uid, app_id)
+            redis_db.set_app_cache_by_id(app_id, {'stale': True})
+            tools = app_tools.load_app_tools(uid)
+            assert len(tools) == 1
+
+            out1 = await tools[0].ainvoke({})
+            assert 'ok:synthetic_read' in out1
+            assert provider['refresh_count'] == 3
+            assert redis_db.get_app_cache_by_id(app_id) is None
+
+            after_live = ref.get().to_dict()
+            assert after_live['external_integration']['mcp_oauth_tokens']['refresh_token'] == 'synthetic-refreshed-rt-3'
+            assert (
+                after_live['external_integration']['mcp_oauth_tokens']['access_token'] == 'synthetic-refreshed-access-3'
+            )
+
+            # Second invocation reuses the refreshed access token with zero extra token refreshes.
+            out2 = await tools[0].ainvoke({})
+            assert 'ok:synthetic_read' in out2
+            assert provider['refresh_count'] == 3
+
         asyncio.run(scenario())
     finally:
         database.close()

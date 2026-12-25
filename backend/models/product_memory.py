@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
 from models.memory_evidence import MemoryEvidence, SourceState
+from models.pre_pairing_quarantine import QUARANTINE_FIELD, QUARANTINE_REASON
 
 DEFAULT_SHORT_TERM_TTL = timedelta(hours=48)
 DEFAULT_SHORT_TERM_TTL_DAYS = 2
@@ -392,9 +393,17 @@ def effective_short_term_expiry(item: MemoryItem) -> datetime:
 
 
 def _base_policy_checks(item: MemoryItem, policy: MemoryAccessPolicy, now: datetime) -> Optional[AccessDecision]:
-    if (item.promotion or {}).get('chat_deleted') is True:
+    promotion = item.promotion or {}
+    if (
+        promotion.get(QUARANTINE_FIELD) is True
+        or promotion.get('home_hidden_reason') == QUARANTINE_REASON
+        or promotion.get('suppressed') is True
+        or promotion.get('hidden') is True
+    ):
+        return AccessDecision(False, 'pre_pairing_quarantined')
+    if promotion.get('chat_deleted') is True:
         return AccessDecision(False, 'owner_removed_from_chat')
-    if (item.promotion or {}).get('user_review') is False:
+    if promotion.get('user_review') is False:
         return AccessDecision(False, 'owner_rejected')
     if item.status != MemoryItemStatus.active:
         return AccessDecision(False, "not_active")

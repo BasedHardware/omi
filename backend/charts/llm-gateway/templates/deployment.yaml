@@ -8,6 +8,13 @@ spec:
   {{- if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.replicaCount }}
   {{- end }}
+  # Never drop below the serving count during a roll: bring the new pod up
+  # first, then drain the old one.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
   selector:
     matchLabels:
       {{- include "llm-gateway.selectorLabels" . | nindent 6 }}
@@ -28,6 +35,9 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       serviceAccountName: {{ include "llm-gateway.serviceAccountName" . }}
+      # preStop (15s) lets the NEG and Service endpoints stop routing here, then
+      # uvicorn gets 90s to finish in-flight requests; 120s covers both.
+      terminationGracePeriodSeconds: 120
       {{- with .Values.podSecurityContext }}
       securityContext:
         {{- toYaml . | nindent 8 }}
@@ -41,11 +51,15 @@ spec:
           image: "{{ required "image.repository is required" .Values.image.repository }}{{ if .Values.image.digest }}@{{ .Values.image.digest }}{{ else }}:{{ required "image.tag is required" .Values.image.tag }}{{ end }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           command: ["uvicorn"]
-          args: ["llm_gateway.main:app", "--host", "0.0.0.0", "--port", "{{ .Values.service.port }}", "--loop", "uvloop"]
+          args: ["llm_gateway.main:app", "--host", "0.0.0.0", "--port", "{{ .Values.service.port }}", "--loop", "uvloop", "--timeout-graceful-shutdown", "90"]
           env:
             - name: OMI_LLM_GATEWAY_BUILD_IDENTITY
               value: {{ required "image.tag is required" .Values.image.tag | quote }}
             {{- toYaml .Values.env | nindent 12 }}
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", "15"]
           ports:
             - name: http
               containerPort: {{ .Values.service.port }}

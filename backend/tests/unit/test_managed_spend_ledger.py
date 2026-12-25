@@ -10,6 +10,7 @@ import re
 from pathlib import Path
 from datetime import datetime, timezone
 from typing import Any
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -525,6 +526,7 @@ class _FakeUpstream:
 
     def __init__(self, frames: list[str | bytes], drained: asyncio.Event) -> None:
         self.frames = frames
+        self.url: str | None = None
         self.sent: list[str | bytes] = []
         self._drained = drained
 
@@ -556,7 +558,7 @@ def _client_socket(
     provider: str,
     *,
     model: str | None,
-    client_frames: list[str],
+    client_frames: list[str | bytes],
     drained: asyncio.Event,
     fail_downstream_send: bool = False,
 ):
@@ -566,14 +568,15 @@ def _client_socket(
 
         def __init__(self) -> None:
             self.sent: list[Any] = []
+            self.closed = {}
             self._pending = list(client_frames)
             self._fail_downstream_send = fail_downstream_send
 
         async def accept(self) -> None:
             return None
 
-        async def close(self, **_: Any) -> None:
-            return None
+        async def close(self, **kwargs: Any) -> None:
+            self.closed = kwargs
 
         async def send_text(self, text: str) -> None:
             if self._fail_downstream_send:
@@ -587,7 +590,8 @@ def _client_socket(
 
         async def receive(self) -> dict[str, Any]:
             if self._pending:
-                return {'type': 'websocket.receive', 'text': self._pending.pop(0)}
+                frame = self._pending.pop(0)
+                return {'type': 'websocket.receive', 'text' if isinstance(frame, str) else 'bytes': frame}
             await drained.wait()
             return {'type': 'websocket.disconnect'}
 
@@ -603,7 +607,7 @@ async def _run_relay(
     *,
     provider: str,
     model: str | None,
-    client_frames: list[str],
+    client_frames: list[str | bytes],
     upstream_frames: list[str | bytes],
     byok: bool = False,
     byok_enrolled: bool | None = None,
@@ -616,10 +620,8 @@ async def _run_relay(
     validated = {provider: 'sk-user'} if byok else {}
     monkeypatch.setattr(omni_relay, 'raise_if_gateway_feature_mode_blocks_direct_model_surface', lambda _surface: None)
     monkeypatch.setattr(omni_relay, 'run_blocking', _passthrough)
-    monkeypatch.setattr(omni_relay, '_verify_ws_auth', lambda _authz: UID)
-    monkeypatch.setattr(omni_relay, 'extract_byok_from_websocket', lambda _ws: dict(validated))
-    monkeypatch.setattr(omni_relay, 'validate_byok_websocket_keys', lambda _uid, keys: (dict(keys), None))
-    monkeypatch.setattr(omni_relay, 'set_validated_byok_keys', lambda _keys, _uid: None)
+    monkeypatch.setattr(omni_relay, 'get_current_user_uid_ws_listen', AsyncMock(return_value=UID))
+    monkeypatch.setattr(omni_relay, 'get_byok_keys', lambda: dict(validated))
     monkeypatch.setattr(
         omni_relay.users_db, 'is_byok_active', lambda _uid: byok if byok_enrolled is None else byok_enrolled
     )
@@ -634,8 +636,15 @@ async def _run_relay(
         '_count_relay_response',
         lambda _uid: (0, {'plan': PlanType.basic, 'allowed': True, 'unit': 'questions', 'used': 0.0, 'limit': 30.0}),
     )
-    monkeypatch.setattr(omni_relay, '_upstream', lambda _provider, _model: (('wss://upstream.invalid', {}), None))
-    monkeypatch.setattr(omni_relay.websockets, 'connect', lambda *_a, **_k: _FakeConnect(upstream))
+    monkeypatch.setattr(omni_relay, 'get_byok_key', validated.get)
+    monkeypatch.setenv('OPENAI_API_KEY', 'test-platform')
+    monkeypatch.setenv('GEMINI_API_KEY', 'test-platform')
+
+    def connect(url, **kwargs):
+        upstream.url = url
+        return _FakeConnect(upstream)
+
+    monkeypatch.setattr(omni_relay.websockets, 'connect', connect)
     socket = _client_socket(
         provider,
         model=model,
@@ -684,6 +693,7 @@ async def test_synthetic_relay_turn_lands_in_the_per_uid_per_feature_query(monke
     # The relay still relayed: both frames reached the client, the setup reached the provider.
     assert len(socket.sent) == 2
     assert len(upstream.sent) == 1
+    assert upstream.url == 'wss://api.openai.com/v1/realtime?model=gpt-realtime-2'
 
     rows = ledger_client.spend_rows(uid=UID, feature=DESKTOP_REALTIME_FEATURE)
     assert len(rows) == 1
@@ -885,15 +895,104 @@ async def test_a_turn_without_usage_stays_unpriced(monkeypatch, ledger_client) -
 
 
 @pytest.mark.asyncio
-async def test_an_unknown_model_stays_unpriced_but_attributed(monkeypatch, ledger_client) -> None:
+@pytest.mark.parametrize('provider, model', [('openai', 'gpt-realtime-mini'), ('gemini', 'gpt-realtime-2')])
+async def test_managed_relay_rejects_unknown_or_wrong_provider_model(monkeypatch, provider, model):
+    socket, upstream = await _run_relay(
+        monkeypatch, provider=provider, model=model, client_frames=[], upstream_frames=[]
+    )
+    assert socket.closed == {'code': 1008, 'reason': 'unsupported_model'}
+    assert upstream.url is None
+
+
+@pytest.mark.asyncio
+async def test_byok_keeps_custom_model(monkeypatch, ledger_client):
+    _, upstream = await _run_relay(
+        monkeypatch,
+        provider='openai',
+        model='gpt-realtime-mini',
+        byok=True,
+        client_frames=[],
+        upstream_frames=[_OPENAI_DONE],
+    )
+    assert upstream.url.endswith('?model=gpt-realtime-mini')
+    await ledger.drain_pending_writes()
+    rows = ledger_client.spend_rows(uid=UID, feature=DESKTOP_REALTIME_FEATURE)
+    assert [(r['configured_model'], r['cost_status']) for r in rows] == [('gpt-realtime-mini', 'not_omi_cost')]
+
+
+@pytest.mark.asyncio
+async def test_managed_relay_uses_url_model_for_pricing(monkeypatch, ledger_client):
     await _run_relay(
-        monkeypatch, provider='openai', model='gpt-realtime-mini', client_frames=[], upstream_frames=[_OPENAI_DONE]
+        monkeypatch,
+        provider='openai',
+        model='gpt-realtime-2',
+        client_frames=[json.dumps({'session': {'model': 'unrelated'}})],
+        upstream_frames=[_OPENAI_DONE],
+    )
+    await ledger.drain_pending_writes()
+    rows = ledger_client.spend_rows(uid=UID, feature=DESKTOP_REALTIME_FEATURE)
+    assert [(r['configured_model'], r['cost_status']) for r in rows] == [('gpt-realtime-2', 'estimated')]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'frame',
+    [
+        '{"setup":{"model":"models/other"}}',
+        b'{"setup":{"model":"models/gemini-2.5-flash-native-audio-preview-12-2025"}}',
+        'not json',
+    ],
+)
+async def test_managed_gemini_rejects_invalid_or_mismatched_setup_before_forwarding(monkeypatch, frame):
+    socket, upstream = await _run_relay(
+        monkeypatch,
+        provider='gemini',
+        model='gemini-3.1-flash-live-preview',
+        client_frames=[frame],
+        upstream_frames=[],
+    )
+    assert socket.closed == {'code': 1008, 'reason': 'unsupported_model'}
+    assert upstream.sent == []
+
+
+@pytest.mark.asyncio
+async def test_managed_gemini_uses_binary_setup_model_when_query_omitted(monkeypatch, ledger_client):
+    model = 'gemini-2.5-flash-native-audio-preview-12-2025'
+    setup = {'setup': {'model': f'models/{model}'}}
+    _, upstream = await _run_relay(
+        monkeypatch,
+        provider='gemini',
+        model=None,
+        client_frames=[json.dumps(setup).encode()],
+        upstream_frames=[
+            json.dumps(
+                {
+                    'serverContent': {'turnComplete': True},
+                    'usageMetadata': {
+                        'promptTokenCount': 12,
+                        'promptTokensDetails': [{'modality': 'AUDIO', 'tokenCount': 12}],
+                    },
+                }
+            )
+        ],
+    )
+    assert json.loads(upstream.sent[0]) == setup
+    await ledger.drain_pending_writes()
+    rows = ledger_client.spend_rows(uid=UID, feature=DESKTOP_REALTIME_FEATURE)
+    assert [(r['configured_model'], r['cost_status']) for r in rows] == [(model, 'estimated')]
+
+
+@pytest.mark.asyncio
+async def test_a_missing_rate_stays_unpriced_but_attributed(monkeypatch, ledger_client) -> None:
+    monkeypatch.setattr(omni_relay, 'price_realtime_turn', lambda *_: None)
+    await _run_relay(
+        monkeypatch, provider='openai', model='gpt-realtime-2', client_frames=[], upstream_frames=[_OPENAI_DONE]
     )
     await ledger.drain_pending_writes()
 
     rows = ledger_client.spend_rows(uid=UID, feature=DESKTOP_REALTIME_FEATURE)
     assert [(r['configured_model'], r['usage_status'], r['cost_status'], r['prompt_tokens']) for r in rows] == [
-        ('gpt-realtime-mini', 'confirmed', 'unpriced', 300)
+        ('gpt-realtime-2', 'confirmed', 'unpriced', 300)
     ]
 
 

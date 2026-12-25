@@ -54,6 +54,10 @@ enum ConversationTab { transcript, summary }
 /// Bars in the detail player's waveform.
 const int _waveformBars = 36;
 
+/// Longest a server playback source may take to load before the bar reports Couldn't Load Audio.
+@visibleForTesting
+const Duration serverAudioLoadTimeout = Duration(seconds: 30);
+
 /// How much taller the detail player grows while audio plays: a second row (back 15 s, pause,
 /// forward 15 s, speed) under the waveform. The transcript's foot and the page's fade grow by the
 /// same amount while it is expanded, so the last line stays clear of the bar.
@@ -824,7 +828,8 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     while (urls != null && !urls.playbackReady) {
       if (!mounted || superseded()) return null;
       _pendingPolls++;
-      if (urls.files.isNotEmpty) _updateMissingRanges(urls, conversation);
+      // Repaint so "Preparing Audio… n/N" counts up while parts are prepared.
+      if (urls.files.isNotEmpty) setState(() => _updateMissingRanges(urls!, conversation));
       final remaining = deadline.difference(DateTime.now());
       if (remaining.isNegative) break;
       final cancel = _loadCancel!.future;
@@ -912,15 +917,18 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
 
     final player = AudioPlayer();
     try {
-      await player.setAudioSource(
-        plan.singleUrl != null
-            ? AudioSource.uri(Uri.parse(plan.singleUrl!))
-            : ConcatenatingAudioSource(
-                useLazyPreparation: true,
-                children: [for (final part in plan.parts) AudioSource.uri(Uri.parse(part.url))],
-              ),
-        preload: true,
-      );
+      // A URL that never answers would leave the bar loading for good; time out into Couldn't Load Audio.
+      await player
+          .setAudioSource(
+            plan.singleUrl != null
+                ? AudioSource.uri(Uri.parse(plan.singleUrl!))
+                : ConcatenatingAudioSource(
+                    useLazyPreparation: true,
+                    children: [for (final part in plan.parts) AudioSource.uri(Uri.parse(part.url))],
+                  ),
+            preload: true,
+          )
+          .timeout(serverAudioLoadTimeout);
     } catch (e) {
       Logger.debug('Audio load failed for ${conversation.id}: $e');
       if (mounted && generation == _loadGeneration) {

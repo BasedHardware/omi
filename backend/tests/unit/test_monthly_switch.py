@@ -3,6 +3,9 @@ that a decline, a replay or a failed void never charges twice or changes the pla
 
 import os
 
+import time
+
+import fakeredis
 import pytest
 import stripe
 
@@ -45,6 +48,14 @@ class _Obj(dict):
 @pytest.fixture(autouse=True)
 def _catalog(monkeypatch):
     monkeypatch.setattr(ms, '_plan_definitions', lambda: DEFINITIONS)
+
+
+@pytest.fixture(autouse=True)
+def lock(monkeypatch):
+    """The user's switch lock on a private Redis; switch() renews it right before the charge."""
+    redis = fakeredis.FakeRedis()
+    monkeypatch.setattr(ms.redis_db, 'r', redis)
+    return redis
 
 
 @pytest.fixture(scope='module', autouse=True)
@@ -349,6 +360,33 @@ def test_refusals_happen_before_any_charge(monkeypatch, kwargs, expected_amount,
     assert 'modify' not in fake.names() and 'void' not in fake.names() and 'collection' not in fake.names()
 
 
+def test_a_declined_first_charge_after_a_trial_switches_only_when_the_callers_test_admits_it(monkeypatch):
+    trial_first_charge = _sub(trial_end=NOW - 2 * DAY, trial_start=NOW - 367 * DAY)
+    asked = []
+
+    def hook(admit):
+        def allow(sub, invoice, issue):
+            asked.append((sub['id'], invoice['id'], issue.kind))
+            return admit
+
+        return allow
+
+    fake = _Stripe(monkeypatch, sub=trial_first_charge, invoice=_invoice(next_payment_attempt=NOW + DAY))
+    with pytest.raises(ms.Refused) as refused:
+        ms.switch(UID, 'sub_1', NEO_MONTHLY, 1999, 'attempt-1', hook(False))
+    assert refused.value.reason == 'no_payment_issue'
+    assert not any(call[0] in ('modify', 'void', 'collection') for call in fake.calls)
+
+    updated = ms.switch(UID, 'sub_1', NEO_MONTHLY, 1999, 'attempt-2', hook(True))
+    assert updated['status'] == 'active'
+    assert asked == [('sub_1', 'in_yearly', 'trial_charge_declined')] * 2
+
+
+def test_the_hook_is_not_asked_for_a_renewal(monkeypatch):
+    _Stripe(monkeypatch)
+    ms.switch(UID, 'sub_1', NEO_MONTHLY, 1999, 'attempt-1', lambda *args: pytest.fail('a renewal needs no admission'))
+
+
 def test_a_declined_first_charge_after_a_trial_is_never_switched(monkeypatch):
     trial_first_charge = _sub(trial_end=NOW - 2 * DAY, trial_start=NOW - 367 * DAY)
     fake = _Stripe(monkeypatch, sub=trial_first_charge, invoice=_invoice(next_payment_attempt=NOW + DAY))
@@ -469,6 +507,96 @@ def test_unknown_failure_after_the_switch_landed_keeps_collection_paused(monkeyp
     assert fake.names().count('modify') == 1
 
 
+# --- one charge per invoice: the lock and the server's own attempt ---------------------------------
+
+
+def test_the_lock_is_renewed_by_its_owner_retaken_when_free_and_never_taken_from_another(lock):
+    assert ms.try_acquire_lock(UID, 'mine')
+    lock.expire(ms.lock_key(UID), 3)
+    assert ms.hold_lock(UID, 'mine') is True
+    assert lock.ttl(ms.lock_key(UID)) > ms.LOCK_TTL_SECONDS - 5  # a full TTL again
+
+    lock.delete(ms.lock_key(UID))  # it expired while Stripe was slow, and nobody took it
+    assert ms.hold_lock(UID, 'mine') is True and lock.get(ms.lock_key(UID)) == b'mine'
+
+    lock.set(ms.lock_key(UID), 'theirs', ex=ms.LOCK_TTL_SECONDS)
+    assert ms.hold_lock(UID, 'mine') is False and lock.get(ms.lock_key(UID)) == b'theirs'
+
+
+def test_the_tap_renews_its_lock_right_before_the_charge(monkeypatch, lock):
+    _Stripe(monkeypatch)
+    lock.set(ms.lock_key(UID), 'attempt-1', ex=3)  # nearly expired after slow reads
+
+    ms.switch(UID, 'sub_1', NEO_MONTHLY, 1999, 'attempt-1')
+
+    assert lock.ttl(ms.lock_key(UID)) > ms.LOCK_TTL_SECONDS - 5
+
+
+def test_a_tap_whose_lock_passed_to_another_switch_charges_nothing(monkeypatch, lock):
+    fake = _Stripe(monkeypatch)
+    lock.set(ms.lock_key(UID), 'the-other-switch', ex=ms.LOCK_TTL_SECONDS)
+
+    with pytest.raises(ms.Refused) as refused:
+        ms.switch(UID, 'sub_1', NEO_MONTHLY, 1999, 'attempt-1')
+
+    assert refused.value.reason == 'lock_lost'
+    assert 'modify' not in fake.names()
+    assert fake.auto_advance() is True  # its own pause is put back
+    assert lock.get(ms.lock_key(UID)) == b'the-other-switch'
+
+
+def test_a_tap_that_lost_its_lock_to_the_servers_charge_leaves_that_pause_alone(monkeypatch):
+    fake = _Stripe(monkeypatch)
+
+    def taken_over(uid, token):
+        # The automatic move took the lock and paused the invoice for its own charge.
+        fake.invoices['in_yearly'] = dict(
+            fake.invoices['in_yearly'], auto_advance=False, metadata={ms.AUTO_ATTEMPT_KEY: str(int(time.time()))}
+        )
+        return False
+
+    monkeypatch.setattr(ms, 'hold_lock', taken_over)
+    with pytest.raises(ms.Refused):
+        ms.switch(UID, 'sub_1', NEO_MONTHLY, 1999, 'attempt-1')
+
+    assert 'modify' not in fake.names()
+    assert fake.auto_advance() is False  # a yearly retry must not collect during the server's charge
+
+
+def test_a_tap_never_charges_on_top_of_the_servers_own_charge(monkeypatch):
+    now = int(time.time())
+    fake = _Stripe(monkeypatch, invoice=_invoice(auto_advance=False, metadata={ms.AUTO_ATTEMPT_KEY: str(now - 60)}))
+
+    with pytest.raises(ms.Refused) as refused:
+        ms.switch(UID, 'sub_1', NEO_MONTHLY, 1999, 'attempt-1')
+
+    assert refused.value.reason == 'auto_attempt_in_flight'
+    assert not any(call[0] in ('modify', 'void', 'collection') for call in fake.calls)
+
+
+@pytest.mark.parametrize(
+    'invoice_over',
+    [
+        # The server's charge was declined and collection is back: the reader may still switch by hand.
+        {'auto_advance': True, 'metadata': {ms.AUTO_ATTEMPT_KEY: str(int(time.time()) - 60)}},
+        # A mark older than the hold on a paused invoice no longer blocks a tap.
+        {'auto_advance': False, 'metadata': {ms.AUTO_ATTEMPT_KEY: str(int(time.time()) - 2 * 3600)}},
+        {'auto_advance': False, 'metadata': {}},
+    ],
+)
+def test_a_tap_still_works_once_the_servers_attempt_is_over(monkeypatch, invoice_over):
+    fake = _Stripe(monkeypatch, invoice=_invoice(**invoice_over))
+
+    assert ms.switch(UID, 'sub_1', NEO_MONTHLY, 1999, 'attempt-1')['status'] == 'active'
+    assert fake.names().count('modify') == 1
+
+
+def test_restore_collection_says_whether_stripe_accepted_it(monkeypatch):
+    fake = _Stripe(monkeypatch, collection_errors=[stripe.error.APIConnectionError('down')])
+    assert ms._restore_collection('in_yearly') is False
+    assert ms._restore_collection('in_yearly') is True and fake.auto_advance() is True
+
+
 def test_a_failed_pause_never_charges(monkeypatch):
     fake = _Stripe(monkeypatch, collection_errors=[stripe.error.APIConnectionError('down')])
 
@@ -518,3 +646,19 @@ def test_a_voided_superseded_invoice_raises_no_alarm(monkeypatch):
 
     assert ms.void_superseded(switched) is True
     assert fallbacks.events == []
+
+
+def test_a_lock_store_failure_after_the_pause_puts_collection_back(monkeypatch):
+    # The lock is renewed between the pause and the charge. When that store fails, nothing was charged
+    # and Stripe must go on retrying the yearly invoice as before.
+    fake = _Stripe(monkeypatch)
+
+    def unavailable(uid, token):
+        raise ConnectionError('redis down')
+
+    monkeypatch.setattr(ms, 'hold_lock', unavailable)
+    with pytest.raises(ConnectionError):
+        ms.switch(UID, 'sub_1', NEO_MONTHLY, 1999, 'attempt-1')
+
+    assert 'modify' not in fake.names()
+    assert fake.auto_advance() is True

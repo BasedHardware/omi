@@ -1,0 +1,21 @@
+{
+  "check": {
+    "detail": "Staged task Candidate cannot be promoted",
+    "http_status": 409,
+    "task_written": false
+  },
+  "given": {
+    "accept_error": [
+      "CandidateConflictError",
+      "CandidateStoreError"
+    ],
+    "point_read_status": "pending"
+  },
+  "phase": "2b",
+  "route": "POST /v1/staged-tasks/detail/promote",
+  "schedule": [
+    "Read pending Candidate",
+    "Resolve it via a different request",
+    "Attempt accept"
+  ]
+}

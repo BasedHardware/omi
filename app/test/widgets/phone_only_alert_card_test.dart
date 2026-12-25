@@ -61,7 +61,8 @@ class _Recordings extends ChangeNotifier implements LocalRecordingsProvider {
   /// Save All goes through the unified export (also owner_unknown files); same record, same gate.
   @override
   Future<({ShareResultStatus status, int saved, int skipped})> saveAllAudio(List<LocalRecording> recordings,
-          {void Function(int skipped)? onPartial}) async =>
+          {required Future<bool> Function(int count) confirmUnmatched,
+          void Function(int done, int total)? onProgress}) async =>
       (status: await saveAudio(recordings), saved: recordings.length, skipped: 0);
 
   @override

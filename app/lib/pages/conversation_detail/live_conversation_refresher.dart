@@ -2,6 +2,8 @@
 
 import 'dart:async';
 
+import 'package:flutter/widgets.dart';
+
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_v3.dart';
 
@@ -9,8 +11,9 @@ import 'package:omi/backend/schema/conversation_v3.dart';
 /// arriving (tile state live or transcribing), so its transcript stays current and the page sees it
 /// move on to writing its summary. The detail page owns it, so it runs whichever tab is selected: a
 /// live conversation opens on Transcript, where the Summary tab is not built. One read at a time, and
-/// none while another route covers the page.
-class LiveConversationRefresher {
+/// none while another route covers the page. Nothing runs while the app is in the background: a locked
+/// phone keeps the route current, and the page re-reads once itself on resume.
+class LiveConversationRefresher with WidgetsBindingObserver {
   LiveConversationRefresher({
     required this.read,
     required this.refresh,
@@ -32,7 +35,30 @@ class LiveConversationRefresher {
     return state == ConversationTileState.live || state == ConversationTileState.transcribing;
   }
 
-  void start() => _timer ??= Timer.periodic(every, (_) => _tick());
+  bool _observing = false;
+
+  /// Runs while the app is in front; leaving it stops the timer and coming back restarts it.
+  void start() {
+    if (!_observing) {
+      _observing = true;
+      WidgetsBinding.instance.addObserver(this);
+    }
+    final state = WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed;
+    if (state == AppLifecycleState.resumed) _timer ??= Timer.periodic(every, (_) => _tick());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _timer ??= Timer.periodic(every, (_) => _tick());
+    } else {
+      _timer?.cancel();
+      _timer = null;
+    }
+  }
+
+  @visibleForTesting
+  bool get running => _timer != null;
 
   void _tick() {
     if (_reading || !inFront() || !awaitsSummary(read())) return;
@@ -41,6 +67,8 @@ class LiveConversationRefresher {
   }
 
   void dispose() {
+    if (_observing) WidgetsBinding.instance.removeObserver(this);
+    _observing = false;
     _timer?.cancel();
     _timer = null;
   }

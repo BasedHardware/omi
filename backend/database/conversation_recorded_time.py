@@ -6,7 +6,7 @@ from utils.observability.queue_flow_transaction import track_queue_transaction
 from google.cloud import firestore
 
 from config.recording_speakers import with_creation_scope_index
-from database import home_visibility_index
+from database import conversation_headroom, home_visibility_index
 from database._client import run_transactional
 from utils.conversations.recorded_time import SPAN_FIELDS, span_fields, write_span
 
@@ -26,6 +26,9 @@ def create_if_absent(uid, payload, *, firestore_client, stage_identity=None):
     def create(transaction):
         if ref.get(transaction=transaction).exists:
             return False, False
+        integration = payload.get('source') == 'external_integration' and conversation_headroom.enabled()
+        if integration:
+            conversation_headroom.check_owner(transaction, firestore_client, uid)
         data = with_creation_scope_index(payload)
         if stage_identity is not None:
             # Screen/calendar evidence may name people before the conversation
@@ -38,7 +41,10 @@ def create_if_absent(uid, payload, *, firestore_client, stage_identity=None):
             changed = processing_backlog.stage_transition(
                 transaction, uid, data['id'], {}, data, firestore_client=firestore_client
             )
-        transaction.create(ref, home_visibility_index.stamp(data))
+        stamped = home_visibility_index.stamp(data)
+        if integration:
+            conversation_headroom.make_space(transaction, ref, uid, {}, stamped)
+        transaction.create(ref, stamped)
         return True, changed
 
     return run_transactional(firestore_client, create)

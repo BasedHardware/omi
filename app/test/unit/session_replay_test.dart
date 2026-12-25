@@ -15,7 +15,13 @@ import 'package:omi/utils/analytics/session_replay.dart';
 // after the flag resolves true for a settled identity.
 
 class _Replay {
-  _Replay({this.flag = true, this.flagError, bool sandbox = false, bool forceFlag = false}) {
+  _Replay({
+    this.flag = true,
+    this.flagError,
+    bool sandbox = false,
+    bool forceFlag = false,
+    bool? hardDisabledForTesting = false,
+  }) {
     replay = SessionReplay(
       consent: consent,
       identity: identity,
@@ -31,6 +37,7 @@ class _Replay {
       },
       sandboxInstall: () => sandbox,
       forceFlag: forceFlag,
+      hardDisabledForTesting: hardDisabledForTesting,
       start: () async => calls.add('start'),
       stop: () async => calls.add('stop'),
       isRecording: () async => nativeActive,
@@ -66,6 +73,17 @@ void main() {
     expect(allowed(review: null, sandbox: true), isFalse, reason: 'App Review installs carry a sandbox receipt');
     expect(allowed(review: false, sandbox: true), isTrue, reason: 'TestFlight records once the server says no');
     expect(allowed(review: true, sandbox: true), isFalse);
+  });
+
+  test('this build never starts recording even when the flag resolves true', () {
+    fakeAsync((async) {
+      final r = _Replay(hardDisabledForTesting: null)..replay.attach();
+      r.identity.value = 'u1';
+      async.elapse(const Duration(seconds: 30));
+      expect(r.reads, [SessionReplayGate.enabledFlag]);
+      expect(r.calls, isEmpty);
+      expect(r.frames, 0);
+    });
   });
 
   test('flag on: records only after the identity settles and the flag resolves true', () {

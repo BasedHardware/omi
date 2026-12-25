@@ -10,6 +10,8 @@
     python scripts/omi_flags.py delete KEY --reason "hand back to PostHog"
     python scripts/omi_flags.py history KEY
     python scripts/omi_flags.py import-posthog [--keys a,b] [--apply]
+    python scripts/omi_flags.py experiment-preview KEY --audience wearers --days 7
+    python scripts/omi_flags.py experiment-start KEY --arms control=50 test=50 --audience wearers --reason "start"
 
 Target: ``--project``/``--database`` or ``OMI_FLAGS_FIRESTORE_PROJECT``/``OMI_FLAGS_FIRESTORE_DATABASE``.
 Writes need the flag project's writer identity (``prod-operator`` tier for prod).
@@ -30,20 +32,25 @@ import json
 import os
 import socket
 import sys
+import time
 import urllib.request
 from contextlib import nullcontext, redirect_stdout
 from pathlib import Path
 from typing import Any
 
 import yaml
+from datetime import datetime, timezone
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'backend'))
 sys.path.insert(0, str(ROOT / 'scripts'))
 
 from database import omi_flags as store  # noqa: E402
+from scripts import flag_experiment_preview  # noqa: E402
 from scripts.rollout import live_preflight  # noqa: E402
+from utils import flag_experiments  # noqa: E402
 from utils.omi_flags import FlagRule, evaluate  # noqa: E402
+from utils.other import retention_push_config as sequence_config  # noqa: E402
 from posthog_flag_sync import list_feature_flags  # noqa: E402
 
 REGISTRY_PATH = ROOT / 'config' / 'feature-flags.yaml'
@@ -213,6 +220,7 @@ def _print_set_receipt(
     reason: str,
     current: dict[str, Any] | None,
     mirror: tuple[int, dict[str, Any]] | None,
+    payload_reading: dict[str, Any] | None = None,
 ) -> None:
     target = store.store_target()
     if target is None:
@@ -241,6 +249,18 @@ def _print_set_receipt(
     }
     if mirror is not None:
         receipt['posthog_patch'] = {'path': f'feature_flags/{mirror[0]}/', 'body': mirror[1]}
+    if payload_reading is not None:
+        # A wear sequence or retention push: how its pass would read this payload, and who
+        # stands where (counts only).
+        from utils.other import wear_sequence_preview
+
+        receipt['payload_reading'] = payload_reading
+        switch = sequence_config.switch(key, bool(rule.get('active')), rule.get('variant'))
+        if switch is not None:
+            receipt['push_switch'] = switch
+        receipt['next_pass'] = wear_sequence_preview.next_pass(
+            key, (current or {}).get('payload'), rule.get('payload'), client, int(time.time())
+        )
     _print(receipt)
 
 
@@ -296,19 +316,52 @@ def cmd_set(args: argparse.Namespace) -> None:
         rule['payload'] = None
     rule['allow_uids'] = sorted((set(rule['allow_uids']) | set(args.allow or ())) - set(args.unallow or ()))
     rule['deny_uids'] = sorted((set(rule['deny_uids']) | set(args.deny or ())) - set(args.undeny or ()))
+    if args.key in sequence_config.SWITCH_KEYS and current is None and not (args.active or args.inactive):
+        # A new rule is inactive unless told otherwise, and inactive turns this push off.
+        raise FlagCliError(f'{args.key}: this rule is its push\'s switch; say --active or --inactive')
+    try:
+        # A wear sequence or retention push reads its payload whole or runs on its built-in
+        # values: one it would refuse is not written (backend/docs/runbooks/wear-sequences.md).
+        payload_reading = sequence_config.reading(args.key, rule.get('payload'))
+    except sequence_config.PayloadError as problem:
+        raise FlagCliError(f'{args.key}: its sequence would refuse this payload; nothing written ({problem})') from None
     if args.mirror_posthog and rule['platforms']:
         raise FlagCliError('platform targeting cannot be mirrored to PostHog')
     if args.mirror_posthog and (entry.get('posthog') or {}).get('role') == 'readout':
         raise FlagCliError(f'{args.key}: its PostHog row is a results view that stays at 0%; nothing to mirror')
+    _apply_set(
+        args, client, current, rule, args.reason, mirror_posthog=args.mirror_posthog, payload_reading=payload_reading
+    )
+
+
+def _sequence_reading(key: str, rule: dict[str, Any]) -> dict[str, Any] | None:
+    """The check ``set`` runs, for ``experiment-start``: a payload the key's sequence would refuse is not written."""
+    try:
+        return sequence_config.reading(key, rule.get('payload'))
+    except sequence_config.PayloadError as problem:
+        raise FlagCliError(f'{key}: its sequence would refuse this payload; nothing written ({problem})') from None
+
+
+def _apply_set(
+    args: argparse.Namespace,
+    client: Any,
+    current: dict[str, Any] | None,
+    rule: dict[str, Any],
+    reason: str,
+    *,
+    mirror_posthog: bool = False,
+    payload_reading: dict[str, Any] | None = None,
+) -> None:
+    """The write boundary of ``set`` and ``experiment-start``: live preflight on a raise, then the receipt or the write."""
     widening = live_preflight.widens_exposure(current, rule)
-    reason = live_preflight.override_reason(args.reason, args.accept_not_live)
+    reason = live_preflight.override_reason(reason, args.accept_not_live)
     if widening:
         with redirect_stdout(sys.stderr) if args.dry_run else nullcontext():
             live_preflight.require(args.key, rule['rollout_percentage'], args.accept_not_live)
     if not args.dry_run:
         _print({'before': current, 'after': rule})
     mirror = None
-    if args.mirror_posthog:
+    if mirror_posthog:
         row = posthog_rows().get(args.key)
         if row is None:
             raise FlagCliError(f'{args.key}: no PostHog row to mirror')
@@ -316,7 +369,7 @@ def cmd_set(args: argparse.Namespace) -> None:
         if not args.dry_run:
             _print({'posthog_patch': mirror[1]})
     if args.dry_run:
-        _print_set_receipt(client, args.key, rule, reason, current, mirror)
+        _print_set_receipt(client, args.key, rule, reason, current, mirror, payload_reading)
         return
     if not args.yes and input('write? [y/N] ').strip().lower() != 'y':
         print('aborted')
@@ -325,6 +378,170 @@ def cmd_set(args: argparse.Namespace) -> None:
     if mirror is not None:
         _posthog_request('PATCH', f'feature_flags/{mirror[0]}/', mirror[1])
         print(f'{args.key}: PostHog row mirrored')
+
+
+# ------------------------------------------------------------------ experiments (utils/flag_experiments.py)
+
+AUDIENCES = ('all', 'owners', 'wearers', 'new-owners')
+DEFAULT_AUDIENCE_DAYS = 7
+
+
+def _pairs(values: list[str] | None, option: str) -> dict[str, str]:
+    pairs = {}
+    for value in values or ():
+        name, separator, rest = value.partition('=')
+        if not separator or not name or not rest:
+            raise FlagCliError(f'{option} takes NAME=VALUE, got {value!r}')
+        pairs[name] = rest
+    return pairs
+
+
+def _number(text: str, option: str) -> float:
+    try:
+        return float(text)
+    except ValueError:
+        raise FlagCliError(f'{option}: {text!r} is not a number') from None
+
+
+def experiment_config(stored_payload: str | None, args: argparse.Namespace, now: datetime) -> dict[str, Any]:
+    """The rule's ``experiment`` object with this command's options applied; options not given keep the stored value."""
+    payload = json.loads(stored_payload) if stored_payload else {}
+    stored = payload.get(flag_experiments.CONFIG_FIELD) if isinstance(payload, dict) else None
+    config: dict[str, Any] = dict(stored) if isinstance(stored, dict) else {}
+    if args.arms:
+        config['arms'] = {arm: _number(weight, '--arms') for arm, weight in _pairs(args.arms, '--arms').items()}
+        if len(config['arms']) != len(args.arms):
+            raise FlagCliError('--arms names an arm twice')
+    if args.arm_payload:
+        try:
+            given = {arm: json.loads(text) for arm, text in _pairs(args.arm_payload, '--arm-payload').items()}
+        except ValueError:
+            raise FlagCliError('--arm-payload takes ARM=JSON') from None
+        config['payloads'] = {**(config.get('payloads') or {}), **given}
+    audience: dict[str, Any] = dict(config.get('audience') or {})
+    if args.days is not None and (args.audience not in ('wearers', 'new-owners') or args.days < 1):
+        raise FlagCliError('--days is a number of days, 1 or more, with --audience wearers or new-owners')
+    if args.audience is not None:
+        for condition in ('owner', 'wore_within_days', 'first_connection_within_days'):
+            audience.pop(condition, None)
+        days = args.days if args.days is not None else DEFAULT_AUDIENCE_DAYS
+        if args.audience == 'owners':
+            audience['owner'] = True
+        elif args.audience == 'wearers':
+            audience['wore_within_days'] = days
+        elif args.audience == 'new-owners':
+            audience['first_connection_within_days'] = days
+    if args.plans is not None:
+        audience['plans'] = args.plans
+    if args.min_build is not None:
+        audience['min_build'] = {
+            platform: int(_number(build, '--min-build'))
+            for platform, build in _pairs(args.min_build, '--min-build').items()
+        }
+    config['audience'] = {name: value for name, value in audience.items() if value not in (None, [], {}, False)}
+    if args.start is not None:
+        config['start'] = now.replace(microsecond=0).isoformat() if args.start == 'now' else args.start
+    if args.override:
+        config['overrides'] = {**(config.get('overrides') or {}), **_pairs(args.override, '--override')}
+    try:
+        flag_experiments.config_from(config)
+    except flag_experiments.InvalidExperimentConfig as error:
+        raise FlagCliError(f'experiment: {error}') from None
+    return config
+
+
+def _experiment_rule(
+    current: dict[str, Any] | None, surfaces: list[str], args: argparse.Namespace, now: datetime
+) -> dict[str, Any]:
+    config = experiment_config((current or {}).get('payload'), args, now)
+    stored_payload = json.loads(current['payload']) if current and current.get('payload') else {}
+    payload = {**(stored_payload if isinstance(stored_payload, dict) else {}), flag_experiments.CONFIG_FIELD: config}
+    rollout = args.rollout if args.rollout is not None else (current or {}).get('rollout_percentage', 100.0)
+    changes = {
+        'active': not args.inactive,
+        'rollout_percentage': rollout,
+        'platforms': args.platforms,
+        'payload': json.dumps(payload, sort_keys=True),
+    }
+    rule = merge_rule(current, {'surfaces': surfaces}, changes)
+    rule['variant'] = None
+    return rule
+
+
+def _data_store(args: argparse.Namespace) -> None:
+    """Point the account reads of the enrolment preview at the customer database."""
+    if args.data_project:
+        os.environ['GOOGLE_CLOUD_PROJECT'] = args.data_project
+    if args.data_database:
+        os.environ['FIRESTORE_DATABASE_ID'] = args.data_database
+
+
+def _enrolment(key: str, rule: dict[str, Any], args: argparse.Namespace, now: datetime) -> dict[str, Any]:
+    _data_store(args)
+    parsed = FlagRule.from_doc(key, rule)
+    config = flag_experiments.parse_payload(parsed.payload)
+    assert config is not None
+    return flag_experiment_preview.estimate(parsed, config, now=now, sample=args.sample)
+
+
+def _public_rule(rule: dict[str, Any]) -> dict[str, Any]:
+    shown = {name: value for name, value in rule.items() if name not in ('allow_uids', 'deny_uids', 'payload')}
+    experiment = dict(json.loads(rule['payload'])[flag_experiments.CONFIG_FIELD])
+    experiment['overrides'] = len(experiment.get('overrides') or {})
+    return {
+        **shown,
+        'experiment': experiment,
+        'allow_count': len(rule['allow_uids']),
+        'deny_count': len(rule['deny_uids']),
+    }
+
+
+def cmd_experiment_preview(args: argparse.Namespace) -> None:
+    now = datetime.now(timezone.utc)
+    current = store.read_all(_client(args))[1].get(args.key)
+    rule = _experiment_rule(current, list((current or {}).get('surfaces') or ['backend']), args, now)
+    # Account ids never leave the store: the preview shows counts.
+    _print({'rule': _public_rule(rule), 'enrolment': _enrolment(args.key, rule, args, now)})
+
+
+def _enrols_differently(current: dict[str, Any] | None, rule: dict[str, Any]) -> bool:
+    """Whether this write can change who is enrolled: a first start, or another audience, rollout or platform."""
+    if not current or current.get('active') is not True:
+        return True
+
+    def enrolment(doc: dict[str, Any]) -> tuple[Any, ...]:
+        try:
+            config = flag_experiments.parse_payload(doc.get('payload'))
+        except flag_experiments.InvalidExperimentConfig:
+            config = None
+        return (config and config.audience, doc.get('rollout_percentage'), tuple(doc.get('platforms') or ()))
+
+    return enrolment(current) != enrolment(rule)
+
+
+def cmd_experiment_start(args: argparse.Namespace) -> None:
+    entry = registry_entry(load_registry(), args.key)
+    now = datetime.now(timezone.utc)
+    client = _client(args)
+    current = store.read_all(client)[1].get(args.key)
+    rule = _experiment_rule(current, list(entry['surfaces']), args, now)
+    reason = args.reason
+    if args.accept_low_enrolment is not None:
+        if len(args.accept_low_enrolment.strip()) < 15:
+            raise FlagCliError('--accept-low-enrolment needs the reason, at least 15 characters')
+        reason += ' accept_low_enrolment:' + args.accept_low_enrolment.strip()
+    elif rule['active'] and rule['rollout_percentage'] > 0 and _enrols_differently(current, rule):
+        with redirect_stdout(sys.stderr) if args.dry_run else nullcontext():
+            found = _enrolment(args.key, rule, args, now)
+            _print({'enrolment': found})
+        per_day = found['expected']['per_day']
+        if per_day < flag_experiment_preview.MIN_PER_DAY:
+            raise FlagCliError(
+                f'{args.key}: about {per_day} people a day would be enrolled, under '
+                f'{flag_experiment_preview.MIN_PER_DAY}; widen the audience, or pass '
+                '--accept-low-enrolment "<why this size is enough>"'
+            )
+    _apply_set(args, client, current, rule, reason, payload_reading=_sequence_reading(args.key, rule))
 
 
 def cmd_delete(args: argparse.Namespace) -> None:
@@ -405,6 +622,32 @@ def main(argv: list[str] | None = None) -> int:
     p_set.add_argument('--reason', required=True)
     p_set.add_argument('--yes', action='store_true')
     p_set.add_argument('--dry-run', action='store_true', help='print a JSON write receipt without writing or prompting')
+    p_start = sub.add_parser('experiment-start', help='start or change a server-assigned experiment')
+    p_look = sub.add_parser('experiment-preview', help='expected enrolment a day for an audience; writes nothing')
+    for command in (p_start, p_look):
+        command.add_argument('key')
+        command.add_argument('--arms', nargs='+', metavar='ARM=WEIGHT', help='default control=50 test=50')
+        command.add_argument('--arm-payload', action='append', metavar='ARM=JSON', help='served with that arm')
+        command.add_argument('--audience', choices=AUDIENCES, help='default all: every account that asks')
+        command.add_argument('--days', type=int, help='wearers: recorded within N days; new-owners: first N days')
+        command.add_argument('--plans', nargs='*', choices=flag_experiments.PLANS)
+        command.add_argument('--min-build', nargs='*', metavar='PLATFORM=BUILD')
+        command.add_argument('--start', metavar='now|ISO-8601', help='nobody is enrolled before it')
+        command.add_argument('--override', nargs='+', metavar='UID=ARM', help='QA: shown that arm, never counted')
+        command.add_argument('--rollout', type=float, help='share of the audience enrolled; default 100')
+        platforms = command.add_mutually_exclusive_group()
+        platforms.add_argument('--platforms', nargs='+', choices=store.FLAG_PLATFORMS)
+        platforms.add_argument('--all-platforms', dest='platforms', action='store_const', const=[])
+        command.add_argument('--data-project', help='customer Firestore project the enrolment is counted in')
+        command.add_argument('--data-database')
+        command.add_argument('--sample', type=int, default=flag_experiment_preview.DEFAULT_SAMPLE)
+    p_look.set_defaults(inactive=False)
+    p_start.add_argument('--inactive', action='store_true', help='write the experiment switched off')
+    p_start.add_argument('--accept-low-enrolment', metavar='WHY')
+    p_start.add_argument('--accept-not-live')
+    p_start.add_argument('--reason', required=True)
+    p_start.add_argument('--yes', action='store_true')
+    p_start.add_argument('--dry-run', action='store_true', help='print a JSON write receipt without writing')
     p_del = sub.add_parser('delete')
     p_del.add_argument('key')
     p_del.add_argument('--reason', required=True)
@@ -426,6 +669,10 @@ def main(argv: list[str] | None = None) -> int:
             cmd_preview(args)
         elif args.command == 'set':
             cmd_set(args)
+        elif args.command == 'experiment-preview':
+            cmd_experiment_preview(args)
+        elif args.command == 'experiment-start':
+            cmd_experiment_start(args)
         elif args.command == 'delete':
             cmd_delete(args)
         else:

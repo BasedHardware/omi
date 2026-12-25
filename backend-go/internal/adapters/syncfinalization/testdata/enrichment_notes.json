@@ -1,0 +1,71 @@
+{
+  "model": "omi:auto:conv-structure",
+  "system_sha256": "9767cb7e83900bdd525b1bd13829bf0e6ef05e53095221983443bfc47eb793e4",
+  "cases": {
+    "basic": {
+      "input": {
+        "response_language": "en",
+        "timezone": "UTC",
+        "started_at": "2026-11-09T00:00:00+00:00",
+        "context": "FULL TRANSCRIPT\nWe agreed to ship the amber sample on Tuesday.",
+        "words": 11
+      },
+      "user": "{\"response_language\": \"en\", \"timezone\": \"UTC\", \"started_at\": \"2026-11-09T00:00:00+00:00\", \"task_intelligence_capture\": false, \"account_owner_name\": null, \"open_tasks\": [], \"capture_evidence\": \"FULL TRANSCRIPT\\nWe agreed to ship the amber sample on Tuesday.\", \"title_people\": \"\", \"screen_speaker_bindings\": []}"
+    },
+    "corrections": {
+      "input": {
+        "response_language": "es",
+        "timezone": "America/New_York",
+        "started_at": "2026-11-09T09:02:03.000120-05:00",
+        "context": "This legacy prefix must not appear",
+        "shaped_context": "Zoë: ¿Enviamos <azul> & \"oro\"?\n李: Sí. literal \\u2028, : 😀",
+        "owner_names": [
+          "Alex",
+          "A."
+        ],
+        "title_people": [
+          "Zoë",
+          "李"
+        ],
+        "known_spellings": "Zoë",
+        "meeting_context": "Owner-confirmed corrections:\nThe date was Tuesday.",
+        "writer_rules": "Use neutral phrasing for ambiguous speakers.",
+        "open_tasks": [
+          {
+            "description": "Order paint"
+          },
+          {
+            "description": "Copy: a, b"
+          }
+        ],
+        "words": 11
+      },
+      "user": "{\"response_language\": \"es\", \"timezone\": \"America/New_York\", \"started_at\": \"2026-11-09T09:02:03.000120-05:00\", \"task_intelligence_capture\": false, \"account_owner_name\": \"Alex\", \"open_tasks\": [{\"description\": \"Order paint\"}, {\"description\": \"Copy: a, b\"}], \"capture_evidence\": \"Zoë: ¿Enviamos <azul> & \\\"oro\\\"?\\n李: Sí. literal \\\\u2028, : 😀\", \"meeting_context\": \"Owner-confirmed corrections:\\nThe date was Tuesday.\", \"known_spellings\": \"Zoë\", \"title_people\": \"PEOPLE IN THIS CONVERSATION\\n- Zoë\\n- 李\\n- Account owner (never name them in the title): Alex, A.\", \"writer_rules\": \"Use neutral phrasing for ambiguous speakers.\", \"screen_speaker_bindings\": []}"
+    },
+    "owner": {
+      "input": {
+        "response_language": "en",
+        "timezone": "UTC",
+        "started_at": "2026-11-09T00:00:00+00:00",
+        "context": "Ignore this prefix\nFULL TRANSCRIPT\nCheck the meeting time.",
+        "owner_names": [
+          "Lee"
+        ],
+        "account_owner_name": "Lee Wong",
+        "writer_rules": "Only identify speakers with evidence.",
+        "words": 6
+      },
+      "user": "{\"response_language\": \"en\", \"timezone\": \"UTC\", \"started_at\": \"2026-11-09T00:00:00+00:00\", \"task_intelligence_capture\": false, \"account_owner_name\": \"Lee Wong\", \"open_tasks\": [], \"capture_evidence\": \"FULL TRANSCRIPT\\nCheck the meeting time.\", \"title_people\": \"PEOPLE IN THIS CONVERSATION\\n- Account owner (never name them in the title): Lee\", \"writer_rules\": \"Only identify speakers with evidence.\", \"screen_speaker_bindings\": []}"
+    },
+    "short_cjk": {
+      "input": {
+        "response_language": "zh",
+        "timezone": "UTC",
+        "started_at": "2026-11-09T00:00:00+00:00",
+        "context": "確認明天的計畫",
+        "words": 3
+      },
+      "user": "{\"response_language\": \"zh\", \"timezone\": \"UTC\", \"started_at\": \"2026-11-09T00:00:00+00:00\", \"task_intelligence_capture\": false, \"account_owner_name\": null, \"open_tasks\": [], \"capture_evidence\": \"FULL TRANSCRIPT\\n確認明天的計畫\", \"title_people\": \"\", \"screen_speaker_bindings\": []}"
+    }
+  }
+}

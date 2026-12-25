@@ -1,0 +1,5 @@
+apiVersion: v2
+name: apid
+description: Private dark deployment of the Omi Go apid service
+type: application
+version: 0.1.0

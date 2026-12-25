@@ -1,0 +1,135 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-01T12:00:00Z",
+    "firestore": {},
+    "id_seed": 38003,
+    "providers": [],
+    "redis": {
+      "users:uid-test-1:client_device_write:macos_abcdef12": "1",
+      "users:uid-test-1:platform_write:desktop": "1"
+    }
+  },
+  "id": "task-integrations-context-new-device-bound",
+  "normalize": [],
+  "python": {
+    "commit": "d757bc0be5b0ccdaa69d4be961b102379375c0ad",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "snapshot-receipt"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "expires_at": "2026-12-01T12:20:00Z",
+      "replaced": false,
+      "snapshot_id": "snapshot-1"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 8,
+      "firestore_writes": 2,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-1/task_context_snapshots/context_388d7f4ca069feae30876c47d985e4c0": {
+        "fields": {
+          "_receipt_id": {
+            "stringValue": "snapshot-receipt_ceac3a8cdcfd4d27d987deab9e8b8277"
+          },
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "device_id": {
+            "stringValue": "macos_abcdef12"
+          },
+          "expires_at": {
+            "timestampValue": "2026-12-01T12:20:00Z"
+          },
+          "generated_at": {
+            "timestampValue": "2026-12-01T11:50:00Z"
+          },
+          "matches": {
+            "arrayValue": {}
+          },
+          "schema_version": {
+            "integerValue": "1"
+          },
+          "snapshot_id": {
+            "stringValue": "snapshot-1"
+          }
+        }
+      },
+      "users/uid-test-1/task_snapshot_receipts/snapshot-receipt_ceac3a8cdcfd4d27d987deab9e8b8277": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "expires_at": {
+            "timestampValue": "2026-12-01T12:20:00Z"
+          },
+          "receipt": {
+            "mapValue": {
+              "fields": {
+                "expires_at": {
+                  "timestampValue": "2026-12-01T12:20:00Z"
+                },
+                "replaced": {
+                  "booleanValue": false
+                },
+                "snapshot_id": {
+                  "stringValue": "snapshot-1"
+                }
+              }
+            }
+          },
+          "request_hash": {
+            "stringValue": "a1211049ad7442a7b2895fea1de2e0a9a905a45c46bab15658c95d6b6d2c1672"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "task-integrations",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ],
+      [
+        "Idempotency-Key",
+        "new-receipt"
+      ],
+      [
+        "X-Account-Generation",
+        "0"
+      ],
+      [
+        "X-App-Platform",
+        "macos"
+      ],
+      [
+        "X-Device-Id-Hash",
+        "abcdef12"
+      ]
+    ],
+    "json": {
+      "device_id": "abcdef12",
+      "expires_at": "2026-12-01T12:20:00Z",
+      "generated_at": "2026-12-01T11:50:00Z",
+      "matches": [],
+      "snapshot_id": "snapshot-1"
+    },
+    "method": "PUT",
+    "path": "/v1/task-intelligence/context-snapshot",
+    "query": []
+  }
+}

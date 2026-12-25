@@ -1,0 +1,51 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 34,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "developer-api-mcp-keys",
+  "normalize": [],
+  "python": {
+    "commit": "428ff7a588aaa7ec03f9255dfdb43cd52c6ed636",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "developer-api.key-inventory"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "Invalid authentication credentials"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 0,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 401
+  },
+  "unit": "developer-api",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-developer"
+      ]
+    ],
+    "json": null,
+    "method": "GET",
+    "path": "/v1/mcp/keys",
+    "query": []
+  }
+}

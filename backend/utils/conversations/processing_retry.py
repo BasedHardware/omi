@@ -11,7 +11,11 @@ from google.api_core.exceptions import (
     TooManyRequests,
 )
 
-from config.conversation_processing_retry import DETERMINISTIC_PROCESSING_FAILURE, TRANSIENT_PROCESSING_FAILURE
+from config.conversation_processing_retry import (
+    DETERMINISTIC_PROCESSING_FAILURE,
+    TRANSIENT_PROCESSING_FAILURE,
+    RetryableDependencyFailure,
+)
 
 
 class ProcessingNotCompleted(RuntimeError):
@@ -75,6 +79,7 @@ def processing_failure_code(error: BaseException) -> str:
                 DeadlineExceeded,
                 ServiceUnavailable,
                 TooManyRequests,
+                RetryableDependencyFailure,
             ),
         ):
             return TRANSIENT_PROCESSING_FAILURE

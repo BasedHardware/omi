@@ -166,6 +166,54 @@ async def test_non_admission_answers_never_hand_the_hold_off(held, response, exp
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'branch,retry_owner',
+    [
+        ('conversation_deleted', False),
+        ('recording_privacy_changed', False),
+        ('owner_cancelled', False),
+        (None, False),
+        ('account_deleted', True),
+        ('account_missing', True),
+        ('data_protection_changed', True),
+        ('privacy_generation_changed', True),
+        ('recording_policy_changed', True),
+        ('privacy_epoch_frozen', True),
+        ('privacy_epoch_unavailable', True),
+    ],
+)
+async def test_privacy_blocked_distinguishes_owner_wide_from_per_hold_branches(held, branch, retry_owner):
+    from utils.sync import capture_receipt_telemetry
+
+    response = JSONResponse(status_code=409, content={'code': 'sync_batch_privacy_blocked'})
+    if branch is not None:
+        capture_receipt_telemetry.mark(response, reason='sync_batch_privacy_blocked', branch=branch)
+    held.answer['response'] = response
+    result = await adapter.admit_held(UID, held.snapshot, {'state': 'held'})
+    assert result == adapter.HeldAdmission('privacy_blocked', retry_owner=retry_owner)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'branch,expected',
+    [
+        ('go_missing_target', 'deferred'),
+        ('python_intake_refused', 'deferred'),
+        ('go_record_target', 'retry'),
+        ('intake_error', 'retry'),
+    ],
+)
+async def test_go_missing_target_is_deferred_while_other_unavailable_branches_retry(held, branch, expected):
+    from utils.sync import capture_receipt_telemetry
+
+    response = JSONResponse(status_code=503, content={'code': 'sync_batch_unavailable'})
+    capture_receipt_telemetry.mark(response, reason='sync_batch_unavailable', branch=branch)
+    held.answer['response'] = response
+    result = await adapter.admit_held(UID, held.snapshot, {'state': 'held'})
+    assert result.outcome == expected
+
+
+@pytest.mark.asyncio
 async def test_holds_with_legacy_spend_are_refused(held):
     with pytest.raises(ValueError):
         await adapter.admit_held(UID, held.snapshot, {'state': 'held', 'piece_receipts': {'a': {}}})
@@ -241,6 +289,40 @@ async def test_unadmitted_hold_stays_held_for_the_next_sweep(hook, monkeypatch):
 
     async def admit(uid, snapshot, row):
         return adapter.HeldAdmission('retry')
+
+    monkeypatch.setattr(adapter, 'admit_held', admit)
+    assert await cap_hold_recovery.recover_selected(UID, hook.snapshot) is False
+    assert hook.events == [('release', 'lease')]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'result',
+    [
+        adapter.HeldAdmission('privacy_blocked'),
+        adapter.HeldAdmission('deferred'),
+    ],
+    ids=['per-hold-privacy', 'go-missing-target'],
+)
+async def test_per_hold_privacy_or_deferred_raises_and_releases_lease_without_erasing(hook, monkeypatch, result):
+    monkeypatch.setattr(adapter, 'enabled_for', lambda row, mode=None, uid=None: True)
+
+    async def admit(uid, snapshot, row):
+        return result
+
+    monkeypatch.setattr(adapter, 'admit_held', admit)
+    with pytest.raises(cap_hold_recovery.HeldAdmissionDeferred) as caught:
+        await cap_hold_recovery.recover_selected(UID, hook.snapshot)
+    assert caught.value.reason == result.outcome
+    assert hook.events == [('release', 'lease')]
+
+
+@pytest.mark.asyncio
+async def test_owner_wide_privacy_blocked_returns_false_to_park_owner(hook, monkeypatch):
+    monkeypatch.setattr(adapter, 'enabled_for', lambda row, mode=None, uid=None: True)
+
+    async def admit(uid, snapshot, row):
+        return adapter.HeldAdmission('privacy_blocked', retry_owner=True)
 
     monkeypatch.setattr(adapter, 'admit_held', admit)
     assert await cap_hold_recovery.recover_selected(UID, hook.snapshot) is False
@@ -443,3 +525,88 @@ def test_checkpoint_decrements_the_held_summary_once_on_batch_admitted(monkeypat
     assert client.rows[summary] == {'version': 2, 'seconds': 0.0, 'count': 0}
     assert cap_hold.checkpoint(UID, ref, token, handoff)  # a retried save never double-decrements
     assert client.rows[summary] == {'version': 2, 'seconds': 0.0, 'count': 0}
+
+
+@pytest.mark.asyncio
+async def test_go_handoff_keeps_real_handle_and_requires_matching_projection_after_rollback(held, monkeypatch):
+    from utils.batch_pipeline import go_session
+
+    handle = 'bp_go_' + 'b' * 64
+    content = adapter.held_content_id(UID, held.snapshot.id)
+    held.answer['response'] = JSONResponse(status_code=202, content={'job_id': handle})
+    assert await adapter.admit_held(UID, held.snapshot, {'state': 'held'}) == adapter.HeldAdmission('admitted', handle)
+    monkeypatch.delenv('GO_BATCH_BACKFILL_ROUTE', raising=False)
+    row = {'state': 'batch_admitted', 'batch_job_id': handle}
+    receipt = dict(content_id=content, job_id=handle, found=True, projected=True, seconds=2)
+    calls = []
+    monkeypatch.setattr(
+        cap_hold_recovery.cap_hold_reservations, 'settle_go', lambda *args: calls.append('debit') or True
+    )
+    monkeypatch.setattr(cap_hold_recovery, '_erase', lambda *args: calls.append('erase'))
+    for reply in (
+        None,
+        {},
+        dict(receipt, projected=False),
+        dict(receipt, content_id='a' * 64),
+        dict(receipt, job_id='bp_go_' + '1' * 64),
+        dict(receipt, seconds=-1),
+    ):
+        monkeypatch.setattr(go_session, '_call', lambda *args: reply)
+        assert not await cap_hold_recovery.finish_handoff(UID, held.snapshot, row)
+        assert calls == []
+    monkeypatch.setattr(go_session, '_call', lambda *args: receipt)
+    assert await cap_hold_recovery.finish_handoff(UID, held.snapshot, row)
+    assert calls == ['debit', 'erase']
+
+
+@pytest.mark.asyncio
+async def test_go_all_failed_releases_capacity_and_marks_hold_retained(held, monkeypatch):
+    from utils.batch_pipeline import go_session
+
+    handle = 'bp_go_' + 'd' * 64
+    content = adapter.held_content_id(UID, held.snapshot.id)
+    row = {'state': 'batch_admitted', 'batch_job_id': handle}
+    receipt = dict(content_id=content, job_id=handle, found=True, projected=False, failed=True, seconds=0)
+    settled = []
+    monkeypatch.setattr(go_session, '_call', lambda *args: receipt)
+    monkeypatch.setattr(
+        cap_hold_recovery.cap_hold_reservations, 'settle_go', lambda *args: settled.append(args) or True
+    )
+    monkeypatch.setattr(cap_hold_recovery, '_erase', lambda *args: pytest.fail('erased failed hold'))
+    assert not await cap_hold_recovery.finish_handoff(UID, held.snapshot, row)
+    assert settled == [(UID, held.snapshot, handle, receipt)]
+
+
+def test_settle_go_failed_receipt_marks_hold_retained_without_charging(monkeypatch):
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+    import database.batch_pipeline_backfill_usage as backfill_usage
+    from utils.sync import cap_hold_reservations
+
+    handle = 'bp_go_' + 'f' * 64
+    hold_id = 'hold-failed-1'
+    hold_key = ('users', UID, 'sync_cap_holds', hold_id)
+    res_key = ('users', UID, 'sync_cap_hold_reservations', 'active')
+    client = StrictFirestore(
+        {
+            hold_key: {'state': 'batch_admitted', 'batch_job_id': handle},
+            res_key: {'entries': {hold_id: {'batch_job_id': handle, 'period': '2026-12', 'seconds': 120}}},
+        }
+    )
+    monkeypatch.setattr(cap_hold_reservations, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(
+        cap_hold_reservations,
+        '_ref',
+        lambda uid, c: c.collection('users').document(uid).collection('sync_cap_hold_reservations').document('active'),
+    )
+    monkeypatch.setattr(backfill_usage, 'publish', lambda c, u, write: write(c.transaction()))
+
+    snap = SimpleNamespace(
+        id=hold_id, reference=client.collection('users').document(UID).collection('sync_cap_holds').document(hold_id)
+    )
+    receipt = {'job_id': handle, 'projected': False, 'failed': True, 'seconds': 0}
+    assert cap_hold_reservations.settle_go(UID, snap, handle, receipt) is True
+    assert client.rows[res_key] == {'entries': {}}
+    assert client.rows[hold_key]['state'] == 'retained'
+    assert client.rows[hold_key]['next_attempt_at'] == cap_hold_reservations.RETAINED_NEXT_ATTEMPT_AT
+    assert client.rows[hold_key]['go_usage_job'] == handle
+    assert not any(k[2] == 'hourly_usage' for k in client.rows if len(k) > 2)

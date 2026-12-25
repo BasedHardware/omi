@@ -688,6 +688,8 @@ def test_llm_gateway_headers_never_forward_client_supplied_junk_platform() -> No
         ('conv_structure', 'on', background_flex.BUDGET_HEADER),
         ('conversation_v3_summary', 'off', background_flex.BUDGET_HEADER),
         ('conversation_v3_summary', 'on', background_flex.SUMMARY_BUDGET_HEADER),
+        ('memories', 'on', background_flex.BUDGET_HEADER),
+        ('memory_l2', 'on', background_flex.BUDGET_HEADER),
     ],
 )
 def test_gateway_client_sends_budget_only_for_live_eligible_scope(monkeypatch, feature_name, flex, header):

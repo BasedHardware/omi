@@ -41,39 +41,13 @@ func EdgeOutcomeOf(err error) EdgeOutcome {
 // PythonOutcome is Python's handshake verdict on the same socket.
 type PythonOutcome uint8
 
-// The Python verdicts on the token. Map a handshake close with PythonOutcomeOfClose.
+// The Python verdicts on the token.
 const (
-	// PythonAccepted: Python verified the token (the session started, or it refused the
-	// account afterwards).
+	// PythonAccepted: Python accepted the WebSocket handshake.
 	PythonAccepted PythonOutcome = iota + 1
 	// PythonRejected: Python refused the token itself.
 	PythonRejected
 )
-
-// Python's handshake close codes (backend/utils/other/endpoints.py).
-const (
-	closePolicyViolation = 1008 // invalid token, or any other auth error
-	closeTokenRefresh    = 4001 // expired token, or Python could not fetch certificates
-	closeByokInvalid     = 4003 // token verified; BYOK headers refused
-	closeReloginRequired = 4004 // revoked token
-	closeAccountDeletion = 4005 // token verified; account being deleted
-	closeAccountCutover  = 4006 // token verified; account cut over
-)
-
-// PythonOutcomeOfClose maps the close code of a socket Python refused during its handshake.
-// 1008, 4001 and 4004 refuse the token. 4003, 4005 and 4006 come after Python verified the
-// token, so they count as accepted. Any other code says nothing about the token and returns
-// false: the caller does not record it. A 4001 also covers Python failing to fetch Google's
-// certificates; that rare case counts as a refusal.
-func PythonOutcomeOfClose(code int) (PythonOutcome, bool) {
-	switch code {
-	case closePolicyViolation, closeTokenRefresh, closeReloginRequired:
-		return PythonRejected, true
-	case closeByokInvalid, closeAccountDeletion, closeAccountCutover:
-		return PythonAccepted, true
-	}
-	return 0, false
-}
 
 // ShadowResult is how the two verdicts compare. The set is closed and is the metric label.
 type ShadowResult uint8

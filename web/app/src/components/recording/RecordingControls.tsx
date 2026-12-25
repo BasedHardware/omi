@@ -11,6 +11,7 @@ interface RecordingControlsProps {
   micLevel: number;
   systemLevel: number;
   audioMode: AudioMode;
+  isReconnecting?: boolean;
   onPause: () => void;
   onResume: () => void;
   onStop: () => void;
@@ -51,6 +52,7 @@ export function RecordingControls({
   micLevel,
   systemLevel,
   audioMode,
+  isReconnecting = false,
   onPause,
   onResume,
   onStop,
@@ -133,12 +135,18 @@ export function RecordingControls({
       </div>
 
       {/* Status text */}
-      <p className="text-sm text-text-tertiary">
+      <p className="text-sm text-text-tertiary" role="status">
         {isInitializing && 'Initializing...'}
-        {isRecording && 'Recording'}
-        {isPaused && 'Paused'}
+        {isRecording && (isReconnecting ? 'Reconnecting' : 'Recording')}
+        {isPaused && (isReconnecting ? 'Paused, reconnecting' : 'Paused')}
         {isProcessing && 'Processing...'}
       </p>
+      {isReconnecting && (
+        <p className="-mt-4 max-w-sm text-center text-xs text-text-tertiary">
+          {isRecording && 'The microphone is still on. '}
+          Omi keeps the last 2 minutes and sends them when you are back online.
+        </p>
+      )}
 
       {/* Level meters */}
       {(isRecording || isPaused) && (

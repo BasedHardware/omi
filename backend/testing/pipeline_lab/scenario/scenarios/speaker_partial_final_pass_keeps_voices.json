@@ -69,6 +69,7 @@
     "note": "Measured 2026-11-26 on the lab host, --stt replay --speakers replay (159 reads, 55 writes, 1 delete(s), 4 no-op, 1 STT cassette play, 5 LLM; caps about +10%). Gallery enrollment runs before the first event and is not counted. noop_writes=4 is the current count, the same two sites as speaker_owner_and_person_finish: 2 database/conversations_v3_leases.py renew (lab-clock repeat), 2 database/dream_store.py:126 mark_dirty."
   },
   "env": {
+    "BATCH_FINAL_PASS_ENABLED": "true",
     "BATCH_FINAL_PASS_V3_SOURCES_ENABLED": "true",
     "BATCH_FINAL_PASS_APPEND_CONFLICTING_UNITS_ENABLED": "true",
     "BATCH_FINAL_PASS_KEEP_RESOLVED_ON_PARTIAL_ENABLED": "true"

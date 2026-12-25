@@ -1,0 +1,48 @@
+-- Rows with no_link_evidence = true (0 h days with no pendant link) count as reporting days, so on
+-- builds that send them accounts_without_a_daily_report means rows lost, not days unworn.
+WITH exposure AS (
+  SELECT
+    person_id AS participant,
+    toString(properties.$feature_flag) AS experiment_key,
+    min(timestamp) AS exposed_at,
+    argMin(toString(properties.$feature_flag_response), timestamp) AS arm
+  FROM events
+  WHERE event = '$experiment_exposure'
+    AND timestamp >= toDateTime('2026-12-12 23:10:50')
+    AND toString(properties.$feature_flag) IN ('mobile-home-ai-card', 'mobile-home-mac-card', 'mobile-home-tasks-card')
+    AND toString(properties.$feature_flag_response) IN ('control', 'test')
+  GROUP BY participant, experiment_key
+  HAVING uniqExact(toString(properties.$feature_flag_response)) = 1
+    AND toDate(exposed_at) + 16 <= today()
+), device_days AS (
+  SELECT
+    person_id AS participant,
+    toDateOrNull(toString(properties.day)) AS device_day,
+    argMax(toFloat(properties.connected_hours), timestamp) AS hours
+  FROM events
+  WHERE event = 'Mobile Device Health Daily'
+    AND timestamp >= toDateTime('2026-12-12 23:10:50')
+    AND properties.connected_hours IS NOT NULL
+  GROUP BY participant, device_day
+), account_outcomes AS (
+  SELECT
+    e.participant AS participant,
+    e.experiment_key AS experiment_key,
+    e.arm AS arm,
+    coalesce(sumIf(d.hours, d.device_day > toDate(e.exposed_at) AND d.device_day <= toDate(e.exposed_at) + 14), 0) AS observed_hours,
+    countIf(d.device_day > toDate(e.exposed_at) AND d.device_day <= toDate(e.exposed_at) + 14) AS reporting_days
+  FROM exposure e
+  LEFT JOIN device_days d ON d.participant = e.participant
+  GROUP BY e.participant, e.experiment_key, e.arm
+)
+SELECT
+  experiment_key,
+  arm,
+  count() AS exposed_accounts,
+  avg(observed_hours) AS mean_observed_hours_per_exposed_account,
+  countIf(reporting_days > 0 AND observed_hours = 0) AS reporting_accounts_with_zero_hours,
+  countIf(reporting_days = 0) AS accounts_without_a_daily_report,
+  avg(reporting_days) AS mean_days_reported
+FROM account_outcomes
+GROUP BY experiment_key, arm
+ORDER BY experiment_key, arm

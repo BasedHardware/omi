@@ -24,6 +24,7 @@ describe("admin omi_finops reads need table-level grants", () => {
     for (const file of [
       ...sources(path.join(root, "lib")),
       ...sources(path.join(root, "app")),
+      path.join(root, "lib/vendor-balance-query.json"),
     ])
       for (const m of Array.from(
         readFileSync(file, "utf8").matchAll(/omi_finops\.([a-z_0-9]+)/g)

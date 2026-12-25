@@ -63,13 +63,13 @@ const externalCandidate = `
  CROSS JOIN LATERAL (
    SELECT ` + rawColumns + `
    FROM (
-     (SELECT u.job_key,u.ready_at FROM queue_jobs u
+     SELECT job_key,ready_at FROM (SELECT u.job_key,u.ready_at FROM queue_jobs u
        WHERE u.uid=t.uid AND u.ready_at <= statement_timestamp()
          AND (u.order_key IS NULL OR u.state='parked') AND (u.kind,u.format)` + inSupported + `
          AND u.audio_seconds > 0 AND u.audio_seconds <= $3
-       ORDER BY u.ready_at,u.job_key LIMIT 1)
+       ORDER BY u.ready_at,u.job_key LIMIT 1 FOR UPDATE OF u SKIP LOCKED) unordered
      UNION ALL
-     (SELECT o.job_key,o.ready_at FROM queue_lanes l
+     SELECT job_key,ready_at FROM (SELECT o.job_key,o.ready_at FROM queue_lanes l
        JOIN queue_jobs o ON o.job_key=COALESCE(
          (SELECT h.job_key FROM queue_jobs h
            WHERE h.uid=l.uid AND h.kind=l.kind AND h.order_key=l.order_key AND h.lane_head),
@@ -81,7 +81,7 @@ const externalCandidate = `
        WHERE l.uid=t.uid AND l.kind=ANY($1) AND o.ready_at <= statement_timestamp()
          AND (o.kind,o.format)` + inSupported + `
          AND o.audio_seconds > 0 AND o.audio_seconds <= $3
-       ORDER BY o.ready_at,o.job_key LIMIT 1)
+       ORDER BY o.ready_at,o.job_key LIMIT 1 FOR UPDATE OF o SKIP LOCKED) ordered
    ) available JOIN queue_jobs q USING (job_key)
    WHERE q.ready_at <= statement_timestamp()
    ORDER BY available.ready_at,available.job_key LIMIT 1 FOR UPDATE OF q SKIP LOCKED

@@ -302,6 +302,21 @@ void main() {
     expect(store.attention.map((i) => i.retryState), [AttentionRetryState.inProgress, AttentionRetryState.succeeded]);
   });
 
+  test('Retry all leaves rows outside the bounded batch retryable for the next tap', () async {
+    final calls = _Calls();
+    final store = _store(
+      calls,
+      attention: ApiSuccess(AttentionItemsPage(enabled: true, items: [_item('x'), _item('y')], unseenCount: 2)),
+      retryAll: () => const ApiSuccess([AttentionRetryResult(itemId: 'x', state: AttentionRetryState.inProgress)]),
+    );
+    await store.refresh();
+    expect(await store.retryAll(), isTrue);
+    expect(store.attention.map((i) => i.retryState), [AttentionRetryState.inProgress, AttentionRetryState.none]);
+    expect(store.attention.last.canRetry, isTrue);
+    expect(await store.retryAll(), isTrue);
+    expect(calls.retryAllKeys, ['key-0', 'key-1']);
+  });
+
   test('markSeen sends only unseen ids once and darkens the bell', () async {
     final calls = _Calls();
     final store = _store(

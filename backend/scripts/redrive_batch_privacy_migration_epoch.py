@@ -23,8 +23,7 @@ Exit 0 means custody is complete: nothing eligible and nothing unresolved.
 Exit 2 means rerun; exit 3 means the drive is done but unresolved rows remain
 for reconciliation (an intent relabelled with another cause is never done).
 
-Run with the backend runtime env (``JOBSTORE_PG_*``, ``BUCKET_*``,
-``FIRESTORE_READ_LEVERS`` with ``bpp_late_erasure_execute``) and an identity
+Run with the backend runtime env (``JOBSTORE_PG_*``, ``BUCKET_*``) and an identity
 that can write the target and read the source. Output is counts only.
 
   python scripts/redrive_batch_privacy_migration_epoch.py --project based-hardware \\
@@ -38,8 +37,10 @@ from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+import hashlib
 import json
 import logging
+import os
 from pathlib import Path
 import sys
 import threading
@@ -80,9 +81,87 @@ EARLIEST = datetime.min.replace(tzinfo=timezone.utc)
 TERMINAL = {'completed', 'superseded', 'gone'}
 STOP_FOR_NOW = {'early', 'waiting_for_upload', 'held'}
 
+# David's SCA-6348 ruling (2026-12-12): these intents dead-lettered receipt_history_unavailable
+# after nam5 PITR was disabled (2026-12-07), so no read at the epoch can date their copied
+# receipts. Erase every candidate: a copied receipt the source no longer has counts as created
+# before the policy change. The set holds sha256(intent id) of exactly those 36 recording_policy
+# intents; nothing else is admitted.
+HISTORY_LOST_CAUSE = 'receipt_history_unavailable'
+HISTORY_LOST_ERASE = frozenset(
+    {
+        '02627d30fd4a5e5ae08cc7e7f7e59b18a5e3f588fd05581a864a48ddeb620635',
+        '0b241068447890a97ad543f11ac01abdd8d1d4648b2d4e346abfebe0bff6b8b9',
+        '21a3551dac7a15efddf759f1c24e1dfe4ce518722d9e3011d39a6bd8668955f8',
+        '3c157857437127974dd84653faca5d3923aad31e69ac1af1cf51a9f516d98fd3',
+        '4f19cf7cca63873640994956869a9d1989473bb0375d27b4fd4bbedabc2dd27e',
+        '4f2b56eaf2fcb6b0b9751d781a8b8aeb7d0e7d750a05881d5ceda39c637ad5b4',
+        '53570aa43790be5470a208425fe18647fa28125e54658c2579ce3092966c568e',
+        '5eaf74aac5825e8bfeaaac748b570da173ff2fbb4f6ec5feb7b98c21b6675dc8',
+        '71c9943bb017d670b70d48194b93e462733c5d213788330e94b2a39af25ee901',
+        '72d725f2feeaa0b8a826602905f3518ba64eb56e0b2bc52c430bef1e117ff34c',
+        '7e17fc324d4158022b4fec25e9083ca7c4e13012d8f210835da0f20a266b00f3',
+        '7f95dda706b6c79d66af925d5c16dfee9ef0ab3cff9aef232fcb3e750aa4f002',
+        '89e7aeae8ee5ae5427c3e71a31c797f3b25eee05a9fed77c3360ce5b56795729',
+        '8cb9e2bdfd50c37590271bfca54943189cab1fec322f169c14e1bed1c5aec008',
+        '93125f1c011f9378a0aa59dd31978c344c737eca6aa216d444b44be486a6b5fb',
+        '934fcb3632e179e3f70ec3e4ea7c2174bafdcfabcf7b7db34d63ffc0acd79a05',
+        '9be1a92d5badc4a04d808af04db2ba45b01604a544bfda60957c77d751541bcb',
+        '9d7c6b187dafe0742e866d0c9f9cc4daf1554d8f3866ca823968b5b3f9e964cc',
+        '9d8290e003b1b7f7096c67c735b662ac8d22bb3813f4a795484b3911dcdc0131',
+        '9e099ee37a02130306b0ce90af8215aaaaed6740db3c5bb8f9b5c0603ec5f435',
+        '9e1b2ad27b057c6f952eaed4cbbff29f69d008e9a5ac74f2c13ea4b62f4b88ba',
+        'a77e86a7554ffaf025ce2e1eeafb56c64cc6be883f97237bf1ba68a6d43e66c4',
+        'ae97c3b568f2f8eda6238f5769a57ae25f4528089c4bbc1244bcbe971c53cdd2',
+        'b333d0b663e6bef0826d519b7a1a79a0d93b808947eff114750b4481cc9242c8',
+        'b9db57073718f47521a06acba5829b6aa367a6ba0c5e08616c575ee16b9dc2c3',
+        'bbba21a2a1c08bf4a427186476fc66b02ea22a1afa99275709a0b666cafe3350',
+        'c2ec66b8b141ea6979c5310150358737c3c427a7778d18bcd363755e28b9a1ce',
+        'c461689862c30d5d90e3aeb8df63569dd1a8bf7f5fd6158b203a3ee081db3151',
+        'ce4e57cfd261b1676152f10da1d5c3d508f02dece081ec0211f4ddb4b630f278',
+        'd2bf2f6d78600f76438fb77391ccbbe1909d89213d3da6e261686df393a528e4',
+        'd2f78f41af677e494adc18757e1903cbefc5d9eaf2e1fbdddab4bc6b854c00de',
+        'd669b668e49faaaff6452a68504cb57d56526936d034ff0c55f2d63bc2e96c6d',
+        'dac1a82240fcffde81e386d90f84cb7cb558369d76cf0a08133686102dba9f92',
+        'e8e3e0178b2ceaec6148fe1293245092e38bd7843f9fa38002ec0820fa15e20e',
+        'eb33221e1075cee881328f970b09ea09c9636c9c0a485a7ac5579e7e470e71cb',
+        'f5664599db23356b559a8195ae39172151b6454fd06f29843f5217a7a4cf2ed4',
+    }
+)
 
-class Paused(Exception):
-    """The bpp_late_erasure_execute kill switch is off."""
+
+def history_lost_approved(intent_id: str, data: dict) -> bool:
+    return (
+        data.get('reason') == 'recording_policy'
+        and 'artifact_id' not in data
+        and hashlib.sha256(intent_id.encode()).hexdigest() in HISTORY_LOST_ERASE
+    )
+
+
+class HistoryLostOrigin(sweeps.MigrationOrigin):
+    """An approved intent whose receipt history at the epoch is gone (HISTORY_LOST_ERASE).
+
+    The ruling erases every uncertain candidate, including a receipt whose recording lane is unproven.
+    """
+
+    erase_unproven_lane = True
+
+    def receipt_create_times(self, page: list) -> dict[str, datetime]:
+        try:
+            return super().receipt_create_times(page)
+        except sweeps.PermanentSweepError as error:
+            if str(error) != HISTORY_LOST_CAUSE:
+                raise
+        times: dict[str, datetime] = {}
+        references = [self.client.document(snapshot.reference.path) for snapshot in page]
+        for snapshot in self.client.get_all(references, field_paths=['owner_id']):
+            self.reads += 1
+            if snapshot.exists and self.epoch is not None and snapshot.create_time < self.epoch:
+                times[snapshot.reference.path] = snapshot.create_time
+        for snapshot in page:
+            # A receipt written on the target after the epoch keeps its genuine create time.
+            if snapshot.reference.path not in times and self.epoch is not None and snapshot.create_time < self.epoch:
+                times[snapshot.reference.path] = EARLIEST
+        return times
 
 
 class BudgetExceededError(RuntimeError):
@@ -458,6 +537,8 @@ def classify(snapshot: Any, verification: CustodyVerification | None = None) -> 
         ):
             return f'resolved:{cause}'
         return f'skip_dead_letter:{cause}:unverified'
+    if cause == HISTORY_LOST_CAUSE and history_lost_approved(snapshot.id, data):
+        return 'eligible'
     if cause is not None and cause != sweeps.MIGRATION_EPOCH_CAUSE:
         return f'skip_dead_letter:{cause}'
     return 'eligible'
@@ -496,6 +577,21 @@ def claim_row(snapshot: Any, now: datetime, report: Report) -> str:
 def claim(snapshot: Any, now: datetime, report: Report) -> bool:
     """Take a still-queued pre-epoch intent off the live queues, as the live guard would."""
     data = snapshot.to_dict() or {}
+    if data.get('dead_letter_error') == HISTORY_LOST_CAUSE and history_lost_approved(snapshot.id, data):
+        try:
+            snapshot.reference.update(
+                {
+                    'dead_letter_error': sweeps.MIGRATION_EPOCH_CAUSE,
+                    'dead_lettered_at': now,
+                    'due_at': firestore.DELETE_FIELD,
+                    'execute_at': firestore.DELETE_FIELD,
+                },
+                option=firestore.LastUpdateOption(snapshot.update_time),
+            )
+        except (FailedPrecondition, NotFound):
+            return False
+        report.wrote()
+        return True
     if 'due_at' not in data and 'execute_at' not in data:
         return True
     try:
@@ -527,7 +623,8 @@ def origin_for(source: Any, event: Any, epoch: datetime, report: Report) -> swee
     kept = original.to_dict() or {}
     if any(kept.get(name) != data.get(name) for name in ('uid', 'reason', 'changed_at')):
         return 'origin_mismatch'
-    return sweeps.MigrationOrigin(source, original.create_time, epoch)
+    origin = HistoryLostOrigin if history_lost_approved(event.id, data) else sweeps.MigrationOrigin
+    return origin(source, original.create_time, epoch)
 
 
 def dead_letter(event: Any, error: Exception, now: datetime, report: Report) -> str:
@@ -590,8 +687,6 @@ def drive(target: Any, source: Any, reference: Any, epoch: datetime, report: Rep
         finally:
             report.read('source', origin.reads - before)
             report.read('receipts', origin.receipts - receipts)
-        if last == 'paused':
-            raise Paused()
         if last in TERMINAL or last in STOP_FOR_NOW:
             return last
     return 'step_limit'
@@ -668,6 +763,8 @@ def main(argv: list[str] | None = None) -> int:
         '--custody-manifest', type=Path, help='optional custody manifest to reconcile verified dispositions'
     )
     args = parser.parse_args(argv)
+    if args.apply and (os.getenv('GCP_AGENT_TIER') != 'prod-operator' or sweeps.migration_epoch() != args.epoch):
+        parser.error('apply requires the operator tier and exact runtime epoch')
     if args.claim_only and not args.apply:
         parser.error('--claim-only needs --apply')
     if not 1 <= args.workers <= 128:
@@ -727,8 +824,6 @@ def main(argv: list[str] | None = None) -> int:
                     outcome = drive(target, source, row.reference, args.epoch, report, args.max_steps)
                 else:
                     outcome = plan(target, source, row, args.epoch, report)
-            except Paused:
-                raise
             except Exception as error:  # noqa: BLE001 - count, keep going with other owners
                 outcome = f'error:{type(error).__name__}'
             report.outcome(outcome)
@@ -738,13 +833,7 @@ def main(argv: list[str] | None = None) -> int:
         with ThreadPoolExecutor(args.workers) as pool:
             futures = [pool.submit(run_uid, group) for group in eligible]
             for done, future in enumerate(as_completed(futures), 1):
-                try:
-                    future.result()
-                except Paused:
-                    status = 'paused_bpp_late_erasure_execute_off'
-                    for pending in futures:
-                        pending.cancel()
-                    break
+                future.result()
                 if done % 500 == 0:
                     progress = {'progress_owners': done, 'of': len(futures), 'rows_scanned': sum(report.reads.values())}
                     print(json.dumps(progress), file=sys.stderr, flush=True)

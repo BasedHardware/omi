@@ -36,6 +36,8 @@ test:
 	python3 ../omi/sim/test_power_model.py
 	$(CC) $(CFLAGS) -iquote ../omi/src/lib/core ../omi/src/lib/core/audio_packet_logic.c ../omi/tests/host/audio_packet_logic_test.c -o $(BUILD_DIR)/test_audio_packet_logic
 	$(BUILD_DIR)/test_audio_packet_logic
+	$(CC) $(CFLAGS) -fsanitize=undefined -fno-sanitize-recover=all -I../omi/tests/settings_stubs -iquote ../omi/src -iquote ../omi/src/lib/core -Wno-unused-parameter -Wno-unused-variable ../omi/tests/host/ever_synced_time_test.c -o $(BUILD_DIR)/test_ever_synced_time
+	$(BUILD_DIR)/test_ever_synced_time
 	$(CC) $(CPPFLAGS) $(CFLAGS) test_boot_telemetry.c ../omi/src/boot_telemetry_logic.c ../omi/src/diagnostics_packet.c -o $(BUILD_DIR)/test_boot_telemetry
 	$(BUILD_DIR)/test_boot_telemetry
 	$(CC) $(CFLAGS) -I../omi/src ../omi/tests/diagnostics_packet_test.c ../omi/src/diagnostics_packet.c -o $(BUILD_DIR)/test_diagnostics_packet

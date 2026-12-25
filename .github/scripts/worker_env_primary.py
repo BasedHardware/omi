@@ -17,7 +17,18 @@ import subprocess
 import sys
 
 from worker_depth_only import ALLOWED_MAX_UNAVAILABLE, ROLLOUT_TIMEOUT, SIBLINGS, sibling_specs
-from worker_image_only import NAMESPACE, REPOSITORY, TARGET, digest, kubectl, pod_spec, require, target_state
+from worker_image_only import (
+    NAMESPACE,
+    PB_LIST,
+    REPOSITORY,
+    TARGET,
+    digest,
+    kubectl,
+    pod_spec,
+    require,
+    require_pb_inactive,
+    target_state,
+)
 
 T4 = f"{TARGET}-t4"
 CHART = "backend/charts/batch-pipeline-worker"
@@ -30,6 +41,26 @@ ALLOWLIST = {
         "audioDerivedBucket",
         "- {name: BUCKET_AUDIO_DERIVED, value: {{ .Values.audioDerivedBucket | quote }}}",
         re.compile(r"[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]"),
+    ),
+    # SCA-5987 Track 1A: GPU spend admission host; only backend-integration or backend-sync.
+    "BATCH_PIPELINE_ADMISSION_API_URL": (
+        "admissionApiUrl",
+        "- {name: BATCH_PIPELINE_ADMISSION_API_URL, value: {{ .Values.admissionApiUrl | quote }}}",
+        re.compile(r"https://backend-(?:integration|sync)-hhibjajaja-uc\.a\.run\.app"),
+    ),
+    # SCA-5987 PR C: lease-grant validity window for the GPU submit recheck. Only 0, 15 and 60; the
+    # reviewed production value is David's 60 (2026-12-16). Activation and rollback without an image roll.
+    "BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS": (
+        "dispatchGrantMaxAgeSeconds",
+        "- {name: BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS, value: {{ .Values.dispatchGrantMaxAgeSeconds | quote }}}",
+        re.compile(r"0|15|60"),
+    ),
+    # SCA-9157: arms per-owner Parakeet phrase boosting on the primary; unset is off. Safe only once
+    # backend-integration serves the batch_parakeet_phrase_boost owner cohort (boosts nobody until it admits).
+    "BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED": (
+        "parakeetPhraseBoostingEnabled",
+        "- {name: BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED, value: {{ .Values.parakeetPhraseBoostingEnabled | quote }}}",
+        re.compile(r"true"),
     ),
 }
 # Budget left in the 115-minute workflow step after a full forward wait: the inverse is written under CAS
@@ -247,6 +278,7 @@ def execute(operation, change, digest_value, uid, version, emit, *, read, run=ku
     require(live["metadata"]["resourceVersion"] == version, "Deployment resourceVersion changed")
     require(state["image"] == image, "worker image does not match expected digest")
     require(value == before, f"live {key} is {json.dumps(value)}, not the expected {json.dumps(before)}")
+    require_pb_inactive(run(*PB_LIST)["items"], key)
     t4 = t4_identity(run)
     siblings = sibling_specs(run)
 

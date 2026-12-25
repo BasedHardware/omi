@@ -1,0 +1,11 @@
+{
+  "path": "/v1/mcp/action-items?cursor=x&offset=2",
+  "scopes": [
+    "goals.read",
+    "action_items.read"
+  ],
+  "status": 400,
+  "body": {
+    "detail": "cursor and offset are mutually exclusive."
+  }
+}

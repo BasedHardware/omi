@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "FC-native-library-requires-optional-cpu-instructions",
+  "family": "vendor-platform-behavior",
+  "violated_contract": "A native library must run on the baseline CPU for its advertised ABI. Compiling every arm64-v8a Whisper kernel for Armv8.2 emitted an unconditional LSE atomic instruction that crashes on older Armv8-A cores.",
+  "canonical_prevention": "Build the common path for the ABI baseline and dispatch optional instructions only after a CPU feature check. Verify the NDK compilation database and exercise the release library on a CPU without the optional feature.",
+  "canonical_prevention_artifact": [
+    "app/scripts/test_whisper_arm64.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "app/android/build.gradle",
+    "app/android/whisper-arm64.cmake"
+  ],
+  "status": "open"
+}

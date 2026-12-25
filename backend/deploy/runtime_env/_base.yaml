@@ -21,6 +21,7 @@ environment_shared:
       - conversation.finalize.persisted
       - memory.canonical.mutate
       env:
+        OMI_FALLBACK_STT_ZERO_BASELINE: {value: '1', category: ops_kill}
         LIVE_PRIVACY_LEASE: {value: 'shadow', category: ops_kill}
         LIVE_PRIVACY_LEASE_SERVE_PERCENT: {value: '0', category: rollout}
         LIVE_PRIVACY_LEASE_TOMBSTONES: {value: 'false', category: rollout}
@@ -41,6 +42,7 @@ environment_shared:
         # STT_CAP_DISPATCH_ENFORCEMENT and STT_CAP_DISPATCH_COHORT are per environment:
         # dev literals (dev overlay), prod Secret Manager references (prod overlay; private
         # listen values, never in Git).
+        CLOUD_ADMISSION_GATE_ENABLED: {value: 'false', category: rollout}
         STT_CAP_DISPATCH_LANES: {value: 'live', category: rollout}
         UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'false', category: rollout}
         UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
@@ -88,6 +90,8 @@ environment_shared:
         BATCH_ADMISSION_PARALLEL_CALLS: {value: 'true', category: rollout}
         BATCH_PIPELINE_IDLE_POLL_MAX_SECONDS: {value: '10', category: rollout}
         BATCH_HELD_DEAD_LETTER_ENABLED: {value: 'true', category: ops_kill}
+        # SCA-7612: on or off on every host in one change, never on some of them.
+        BATCH_GO_USAGE_PUBLISH_ENABLED: {value: 'true', category: ops_kill}
         BATCH_PARKED_JOB_SWEEPER_ENABLED: {value: 'true', category: ops_kill}
         BATCH_INPUT_EXPIRING_ENABLED: {value: 'true', category: ops_kill}
         BATCH_PIPELINE_PROJECTION_GHOST_SETTLE_COHORT: {value: 'g1', category: config}
@@ -118,7 +122,7 @@ environment_shared:
             name: '{env}-omi-backend-config'
             key: RECORD_TOKEN_LEASE_DEPLOYED_AT
           category: rollout
-        BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED: {value: 'off', category: ops_kill}
+        BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED: {value: 'true', category: ops_kill}
         BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED: {value: 'off', category: ops_kill}
         BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED: {value: 'off', category: ops_kill}
         BATCH_PIPELINE_SERVING_ENABLED:
@@ -176,15 +180,6 @@ environment_shared:
         SYNC_BRIDGE_CONTAINED_DONOR_MERGE_ENABLED:
           value: 'off'
           category: ops_kill
-        CAPTURE_GROUP_CONTAINMENT_MODE:
-          value: 'off'
-          category: rollout
-        NOTES_PACKET_V2_MODE:
-          value: 'off'
-          category: rollout
-        CALLS_RECAP_MODE:
-          value: 'off'
-          category: rollout
         TRANSLATION_DEMAND_GATE_ENABLED:
           value: 'true'
           category: rollout
@@ -582,6 +577,7 @@ environment_shared:
         LISTEN_QUIET_FINALIZATION_ENABLED: {value: 'true', category: ops_kill}
         STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
         STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
+        CLOUD_ADMISSION_GATE_ENABLED: {value: 'false', category: rollout}
         STT_CAP_DISPATCH_LANES: {value: 'live', category: rollout}
         FIRST_SUMMARY_PRESERVE_ADMITTED_ENABLED: {value: 'false', category: rollout}
         BATCH_PIPELINE_READ_ONLY_METRICS_ENABLED: {value: 'false', category: rollout}
@@ -658,15 +654,6 @@ environment_shared:
         CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
           value: 'true'
           category: ops_kill
-        CAPTURE_GROUP_CONTAINMENT_MODE:
-          value: 'off'
-          category: rollout
-        NOTES_PACKET_V2_MODE:
-          value: 'off'
-          category: rollout
-        CALLS_RECAP_MODE:
-          value: 'off'
-          category: rollout
         CLIENT_SUMMARIES_AT_CAP_ENABLED:
           value: 'true'
           category: rollout
@@ -799,6 +786,7 @@ environment_shared:
       DELETION_MARKER_FOUND_CACHE: {value: 'false', category: ops_kill}
       STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
       STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
+      CLOUD_ADMISSION_GATE_ENABLED: {value: 'false', category: rollout}
       STT_CAP_DISPATCH_LANES: {value: 'live', category: rollout}
       LADDER_V1_PLUS_MONTH_PRICE_ID:
         env_var: LADDER_V1_PLUS_MONTH_PRICE_ID
@@ -966,11 +954,12 @@ environment_shared:
           LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
           PUSHER_CREATOR_FILTER_FIRST: {value: 'true', category: ops_kill}
           BATCH_READY_COUNT_CAP_ENABLED: {value: 'true', category: ops_kill}
-          BPP_CERT_MODE: {value: 'shadow', category: rollout}
+          BPP_CERT_MODE: {value: 'off', category: rollout}
           CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'true', category: ops_kill}
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED: {value: 'true', category: ops_kill}
           STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
           STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
+          CLOUD_ADMISSION_GATE_ENABLED: {value: 'false', category: rollout}
           STT_CAP_DISPATCH_LANES: {value: 'live', category: rollout}
           UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'false', category: rollout}
           UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
@@ -1005,6 +994,7 @@ environment_shared:
           BATCH_ADMISSION_PARALLEL_CALLS: {value: 'true', category: rollout}
           BATCH_PIPELINE_IDLE_POLL_MAX_SECONDS: {value: '10', category: rollout}
           BATCH_HELD_DEAD_LETTER_ENABLED: {value: 'true', category: ops_kill}
+          BATCH_GO_USAGE_PUBLISH_ENABLED: {value: 'true', category: ops_kill}
           BATCH_PARKED_JOB_SWEEPER_ENABLED: {value: 'true', category: ops_kill}
           BATCH_ALLOWANCE_INTAKE_PARK_ENABLED: {value: 'false', category: ops_kill}
           # SCA-6157 legacy-month billing (#26997) merges dark: the code default is on. Activation is
@@ -1036,7 +1026,7 @@ environment_shared:
             default: '0'
             category: rollout
           BATCH_PROJECTION_OUTBOX: {value: 'true', category: ops_kill}
-          BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED: {value: 'off', category: ops_kill}
+          BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED: {value: 'true', category: ops_kill}
           BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED: {value: 'off', category: ops_kill}
           BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED: {value: 'off', category: ops_kill}
           BATCH_PIPELINE_SERVING_ENABLED:
@@ -1140,15 +1130,6 @@ environment_shared:
           CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
             value: 'true'
             category: ops_kill
-          CAPTURE_GROUP_CONTAINMENT_MODE:
-            value: 'off'
-            category: rollout
-          NOTES_PACKET_V2_MODE:
-            value: 'off'
-            category: rollout
-          CALLS_RECAP_MODE:
-            value: 'off'
-            category: rollout
           SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
             value: 'true'
             category: ops_kill
@@ -1276,6 +1257,12 @@ environment_shared:
           ACCOUNT_CUTOVER_ENFORCEMENT:
             value: 'off'
             category: rollout
+          LOCKED_CONTENT_RESET_RECOVERY_ENABLED:
+            value: 'false'
+            category: rollout
+          DIRECTORY_ROUTING_MODE:
+            value: 'off'
+            category: rollout
           DESKTOP_UPDATE_RECONCILE_SAMPLE_RATE:
             value: '0.01'
             category: rollout
@@ -1400,11 +1387,12 @@ environment_shared:
           LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
           PUSHER_CREATOR_FILTER_FIRST: {value: 'true', category: ops_kill}
           BATCH_READY_COUNT_CAP_ENABLED: {value: 'true', category: ops_kill}
-          BPP_CERT_MODE: {value: 'shadow', category: rollout}
+          BPP_CERT_MODE: {value: 'off', category: rollout}
           CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'true', category: ops_kill}
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED: {value: 'true', category: ops_kill}
           STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
           STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
+          CLOUD_ADMISSION_GATE_ENABLED: {value: 'false', category: rollout}
           STT_CAP_DISPATCH_LANES: {value: 'live', category: rollout}
           UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'false', category: rollout}
           UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
@@ -1419,6 +1407,7 @@ environment_shared:
           BATCH_ADMISSION_PARALLEL_CALLS: {value: 'true', category: rollout}
           BATCH_PIPELINE_IDLE_POLL_MAX_SECONDS: {value: '10', category: rollout}
           BATCH_HELD_DEAD_LETTER_ENABLED: {value: 'true', category: ops_kill}
+          BATCH_GO_USAGE_PUBLISH_ENABLED: {value: 'true', category: ops_kill}
           BATCH_PARKED_JOB_SWEEPER_ENABLED: {value: 'true', category: ops_kill}
           BATCH_ALLOWANCE_INTAKE_PARK_ENABLED: {value: 'true', category: ops_kill}
           # SCA-6157 legacy-month billing (#26997) merges dark: the code default is on. Activation is
@@ -1450,7 +1439,7 @@ environment_shared:
             default: '0'
             category: rollout
           BATCH_PROJECTION_OUTBOX: {value: 'true', category: ops_kill}
-          BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED: {value: 'off', category: ops_kill}
+          BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED: {value: 'true', category: ops_kill}
           BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED: {value: 'off', category: ops_kill}
           BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED: {value: 'off', category: ops_kill}
           BATCH_PIPELINE_SERVING_ENABLED:
@@ -1562,15 +1551,6 @@ environment_shared:
           CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
             value: 'true'
             category: ops_kill
-          CAPTURE_GROUP_CONTAINMENT_MODE:
-            value: 'off'
-            category: rollout
-          NOTES_PACKET_V2_MODE:
-            value: 'off'
-            category: rollout
-          CALLS_RECAP_MODE:
-            value: 'off'
-            category: rollout
           SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
             value: 'true'
             category: ops_kill
@@ -1647,6 +1627,12 @@ environment_shared:
           ACCOUNT_CUTOVER_ENFORCEMENT:
             value: 'off'
             category: rollout
+          LOCKED_CONTENT_RESET_RECOVERY_ENABLED:
+            value: 'false'
+            category: rollout
+          DIRECTORY_ROUTING_MODE:
+            value: 'off'
+            category: rollout
           SYNC_BACKFILL_MAX_AGE_SECONDS:
             provisional: true
             value: '2592000'
@@ -1719,6 +1705,12 @@ environment_shared:
             category: rollout
           BUCKET_SCREEN_FRAMES:
             category: storage_retention
+          BUCKET_CHAT_FILES:
+            category: storage_retention
+          BUCKET_MEMORIES_RECORDINGS:
+            category: storage_retention
+          BUCKET_OMIGLASS:
+            category: storage_retention
           CONVERSATION_RELEVANCE_JEV_PERCENT:
             category: ops_kill
           BATCH_PIPELINE_AUTHORITATIVE_LABELS_ENABLED:
@@ -1778,11 +1770,12 @@ environment_shared:
           LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
           PUSHER_CREATOR_FILTER_FIRST: {value: 'true', category: ops_kill}
           BATCH_READY_COUNT_CAP_ENABLED: {value: 'true', category: ops_kill}
-          BPP_CERT_MODE: {value: 'shadow', category: rollout}
+          BPP_CERT_MODE: {value: 'off', category: rollout}
           CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'true', category: ops_kill}
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED: {value: 'true', category: ops_kill}
           STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
           STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
+          CLOUD_ADMISSION_GATE_ENABLED: {value: 'false', category: rollout}
           STT_CAP_DISPATCH_LANES: {value: 'live', category: rollout}
           UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'false', category: rollout}
           UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
@@ -1797,6 +1790,7 @@ environment_shared:
           BATCH_ADMISSION_PARALLEL_CALLS: {value: 'true', category: rollout}
           BATCH_PIPELINE_IDLE_POLL_MAX_SECONDS: {value: '10', category: rollout}
           BATCH_HELD_DEAD_LETTER_ENABLED: {value: 'true', category: ops_kill}
+          BATCH_GO_USAGE_PUBLISH_ENABLED: {value: 'true', category: ops_kill}
           BATCH_PARKED_JOB_SWEEPER_ENABLED: {value: 'true', category: ops_kill}
           BATCH_ALLOWANCE_INTAKE_PARK_ENABLED: {value: 'false', category: ops_kill}
           # SCA-6157 legacy-month billing (#26997) merges dark: the code default is on. Activation is
@@ -1828,7 +1822,7 @@ environment_shared:
             default: '0'
             category: rollout
           BATCH_PROJECTION_OUTBOX: {value: 'true', category: ops_kill}
-          BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED: {value: 'off', category: ops_kill}
+          BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED: {value: 'true', category: ops_kill}
           BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED: {value: 'off', category: ops_kill}
           BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED: {value: 'off', category: ops_kill}
           BATCH_PIPELINE_SERVING_ENABLED:
@@ -1936,15 +1930,6 @@ environment_shared:
           CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
             value: 'true'
             category: ops_kill
-          CAPTURE_GROUP_CONTAINMENT_MODE:
-            value: 'off'
-            category: rollout
-          NOTES_PACKET_V2_MODE:
-            value: 'off'
-            category: rollout
-          CALLS_RECAP_MODE:
-            value: 'off'
-            category: rollout
           SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
             value: 'true'
             category: ops_kill
@@ -2019,6 +2004,12 @@ environment_shared:
             value: gateway
             category: rollout
           ACCOUNT_CUTOVER_ENFORCEMENT:
+            value: 'off'
+            category: rollout
+          LOCKED_CONTENT_RESET_RECOVERY_ENABLED:
+            value: 'false'
+            category: rollout
+          DIRECTORY_ROUTING_MODE:
             value: 'off'
             category: rollout
           SYNC_BACKFILL_MAX_AGE_SECONDS:
@@ -2126,6 +2117,9 @@ environment_shared:
           OMI_LLM_GATEWAY_SERVICE_TOKEN:
             secret: OMI_LLM_GATEWAY_SERVICE_TOKEN
             version: latest
+          MEMORY_V3_CURSOR_SECRET:
+            secret: MEMORY_V3_CURSOR_SECRET
+            version: latest
         env:
           TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
           CONVERSATION_TERMINAL_FAMILY_MODE: {value: 'on', category: ops_kill}
@@ -2135,11 +2129,12 @@ environment_shared:
           LISTEN_LIFECYCLE_EPOCH: {value: 'on', category: rollout}
           PUSHER_CREATOR_FILTER_FIRST: {value: 'true', category: ops_kill}
           BATCH_READY_COUNT_CAP_ENABLED: {value: 'true', category: ops_kill}
-          BPP_CERT_MODE: {value: 'shadow', category: rollout}
+          BPP_CERT_MODE: {value: 'off', category: rollout}
           CAPTURE_CLOCK_PREFIX_PROBE_ENABLED: {value: 'true', category: ops_kill}
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED: {value: 'true', category: ops_kill}
           STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
           STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
+          CLOUD_ADMISSION_GATE_ENABLED: {value: 'false', category: rollout}
           STT_CAP_DISPATCH_LANES: {value: 'live', category: rollout}
           UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'false', category: rollout}
           UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
@@ -2153,6 +2148,7 @@ environment_shared:
           BATCH_ADMISSION_PARALLEL_CALLS: {value: 'true', category: rollout}
           BATCH_PIPELINE_IDLE_POLL_MAX_SECONDS: {value: '10', category: rollout}
           BATCH_HELD_DEAD_LETTER_ENABLED: {value: 'true', category: ops_kill}
+          BATCH_GO_USAGE_PUBLISH_ENABLED: {value: 'true', category: ops_kill}
           BATCH_PARKED_JOB_SWEEPER_ENABLED: {value: 'true', category: ops_kill}
           BATCH_ALLOWANCE_INTAKE_PARK_ENABLED: {value: 'true', category: ops_kill}
           # SCA-6157 legacy-month billing (#26997) merges dark: the code default is on. Activation is
@@ -2184,11 +2180,13 @@ environment_shared:
             default: '0'
             category: rollout
           BATCH_PROJECTION_OUTBOX: {value: 'true', category: ops_kill}
-          BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED: {value: 'off', category: ops_kill}
+          BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED: {value: 'true', category: ops_kill}
           BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED: {value: 'off', category: ops_kill}
           BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED: {value: 'off', category: ops_kill}
           BATCH_PIPELINE_SERVING_ENABLED:
             category: rollout
+          # SCA-7495: keep artifact cleanup and the Go-only Record drain when serving is off; ops_kill, false = nothing starts.
+          BATCH_PIPELINE_RESIDUAL_LOOPS_WHEN_SERVING_OFF: {value: 'true', category: ops_kill}
           BATCH_PIPELINE_WORKER_ENABLED:
             value: 'false'
             category: ops_kill
@@ -2291,15 +2289,6 @@ environment_shared:
           CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
             value: 'true'
             category: ops_kill
-          CAPTURE_GROUP_CONTAINMENT_MODE:
-            value: 'off'
-            category: rollout
-          NOTES_PACKET_V2_MODE:
-            value: 'off'
-            category: rollout
-          CALLS_RECAP_MODE:
-            value: 'off'
-            category: rollout
           SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
             value: 'true'
             category: ops_kill
@@ -2368,8 +2357,17 @@ environment_shared:
           ACCOUNT_CUTOVER_ENFORCEMENT:
             value: 'off'
             category: rollout
+          LOCKED_CONTENT_RESET_RECOVERY_ENABLED:
+            value: 'false'
+            category: rollout
+          DIRECTORY_ROUTING_MODE:
+            value: 'off'
+            category: rollout
           MEMORY_TYPESENSE_COLLECTION:
             value: canonical_memory_atoms
+            category: memory_rollout
+          MEMORY_V3_CURSOR_SECRET_VERSION:
+            value: '{env}-v1'
             category: memory_rollout
           POSTHOG_HOST:
             category: telemetry
@@ -2502,6 +2500,8 @@ environment_shared:
             category: memory_rollout
           PINECONE_INDEX_NAME:
             category: integrations
+          # SCA-8262: off until the post-cutoff new-owner gate is reviewed; opt in with 'ns2,ns4'.
+          PINECONE_NEW_OWNER_PARTITION_FAMILIES: {value: 'off', category: ops_kill}
           OMI_ENV_STAGE:
             value: '{env}'
             category: runtime_identity
@@ -2510,10 +2510,10 @@ environment_shared:
           DEMAND_PROCESSING_TOOL_ENABLED: {value: 'false', category: rollout}
           DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED: {value: 'false', category: rollout}
           DEMAND_PROCESSING_PERCENT: {value: '0', category: rollout}
-          NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
-          CALLS_RECAP_MODE: {value: 'off', category: rollout}
           SILENT_DEVICE_PUSH_MODE: {value: 'off', category: rollout}
           SUMMARY_READY_PUSH_MODE: {value: 'off', category: rollout}
+          FIRST_WEEK_SILENCE_PUSH_MODE: {value: 'off', category: rollout}
+          SKIP_DAY_SILENCE_PUSH_MODE: {value: 'off', category: rollout}
           TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
       x-connector-sync-job:
         flags:
@@ -2589,6 +2589,8 @@ environment_shared:
             category: memory_rollout
           PINECONE_INDEX_NAME:
             category: integrations
+          # SCA-8262: off until the post-cutoff new-owner gate is reviewed; opt in with 'ns2,ns4'.
+          PINECONE_NEW_OWNER_PARTITION_FAMILIES: {value: 'off', category: ops_kill}
           X_OAUTH_CLIENT_ID:
             env_var: X_OAUTH_CLIENT_ID
             category: oauth_metadata
@@ -2744,38 +2746,6 @@ environment_shared:
 # Offline read-lever evidence only: no rollout value authority.
 firestore_read_lever_policy:
   lever_expiry:
-    # SCA-6348: first late-erasure share. David decides the step to 100; expiry forces that decision.
-    overlay/prod/gke/backend-listen:
-      bpp_late_erasure_execute:
-        value: 10
-        expires: '2026-12-14'
-      lifecycle_record_pending_head:
-        value: 5
-        expires: '2026-12-12'
-    overlay/prod/cloud_run/services/backend:
-      bpp_late_erasure_execute:
-        value: 10
-        expires: '2026-12-14'
-    overlay/prod/cloud_run/services/backend-sync:
-      bpp_late_erasure_execute:
-        value: 10
-        expires: '2026-12-14'
-    overlay/prod/cloud_run/services/backend-integration:
-      bpp_late_erasure_execute:
-        value: 10
-        expires: '2026-12-14'
-    runtime/prod/cloud_run/services/backend:
-      bpp_late_erasure_execute:
-        value: 10
-        expires: '2026-12-14'
-    runtime/prod/cloud_run/services/backend-sync:
-      bpp_late_erasure_execute:
-        value: 10
-        expires: '2026-12-14'
-    runtime/prod/cloud_run/services/backend-integration:
-      bpp_late_erasure_execute:
-        value: 10
-        expires: '2026-12-14'
     base/gke/backend-listen:
       lifecycle_record_pending_head:
         value: 5
@@ -2865,20 +2835,14 @@ firestore_read_lever_policy:
         value: 5
         expires: '2026-12-12'
     overlay/prod/cloud_run/services/backend-sync-backfill:
-      bpp_late_erasure_execute:
-        value: 10
-        expires: '2026-12-14'
       lifecycle_record_pending_head:
         value: 5
         expires: '2026-12-12'
       privacy_checks_shadow:
         value: 10
         # Margin-40 panel F3: retain excluded backfill/worker shadow scope; no rollout expansion.
-        expires: '2026-12-12'
+        expires: '2026-12-19'
     runtime/prod/gke/backend-listen:
-      bpp_late_erasure_execute:
-        value: 10
-        expires: '2026-12-14'
       lifecycle_record_pending_head:
         value: 5
         expires: '2026-12-12'
@@ -2891,16 +2855,13 @@ firestore_read_lever_policy:
         value: 5
         expires: '2026-12-12'
     runtime/prod/cloud_run/services/backend-sync-backfill:
-      bpp_late_erasure_execute:
-        value: 10
-        expires: '2026-12-14'
       lifecycle_record_pending_head:
         value: 5
         expires: '2026-12-12'
       privacy_checks_shadow:
         value: 10
         # Margin-40 panel F3: retain excluded backfill/worker shadow scope; no rollout expansion.
-        expires: '2026-12-12'
+        expires: '2026-12-19'
     runtime/prod/cloud_run/jobs/notifications-job:
       lifecycle_record_pending_head:
         value: 5
@@ -2922,9 +2883,6 @@ firestore_read_lever_policy:
         value: 5
         expires: '2026-12-12'
     chart/prod/backend-listen:
-      bpp_late_erasure_execute:
-        value: 10
-        expires: '2026-12-14'
       lifecycle_record_pending_head:
         value: 5
         expires: '2026-12-12'

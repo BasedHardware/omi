@@ -14,6 +14,8 @@ SECONDS = Counter(
 def observe(event: str, seconds: float = 0.0) -> None:
     if event not in {
         'reused',
+        # A racer with no transcript aliased a no_recoverable_speech canonical (#28140).
+        'empty_alias',
         'avoided_asr_input',
         'alias_wait',
         'alias_refusal',

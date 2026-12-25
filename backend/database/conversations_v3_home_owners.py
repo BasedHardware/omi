@@ -1,5 +1,7 @@
 """A continuation's owner the pass did not load, read by id for just its End cut and Home visibility."""
 
+from datetime import datetime, timezone
+
 
 def attach(client, coll, existing):
     """A continuation's owner (``planner.HOME_OWNER_FIELD``) this pass did not load, read by id for just its End cut
@@ -48,11 +50,15 @@ def validate_final_patches(rows, existing, key, retire, remove, settle):
 class NeighbourUpdates:
     """Visibility-only updates that fit alongside the final batch. Overflow keeps the full sources pending."""
 
-    def __init__(self, rows, existing, *, key, clear_pending, retire, remove, settle):
+    def __init__(self, rows, existing, *, key, clear_pending, retire, remove, settle, now=None):
         from utils.conversations.v3.visibility import neighbour_patches
 
         enabled = key == 'builder' and clear_pending and not (retire or remove)
-        self.all = neighbour_patches(rows, existing, exclude=settle) if enabled else {}
+        self.all = (
+            neighbour_patches(rows, existing, datetime.now(timezone.utc) if now is None else now, exclude=settle)
+            if enabled
+            else {}
+        )
         self.fitted = {}
 
     def fit(self, writes, size):

@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "id": "FC-creator-subscription-writes-consumer-plan",
+  "family": "identity-qualifier",
+  "violated_contract": "A Stripe subscription that carries a creator-app metadata app_id is a marketplace purchase, not the owner's Omi plan. Its customer.subscription.created/updated/deleted snapshot must not read or write users/{uid}.subscription: a canceled or past_due creator snapshot otherwise reads as a payment lapse and revokes the paid consumer plan, and an active one can grant it.",
+  "canonical_prevention": "Qualify every Stripe subscription by metadata app_id before projecting it onto the consumer row: creator-app snapshots return success before any invoice read or entitlement write, exactly like the invoice handlers, and only invoice.paid renews the app entitlement (paid_app). CREATOR_APP_SUBSCRIPTION_ISOLATION_ENABLED=false restores the old write.",
+  "canonical_prevention_artifact": [
+    "backend/tests/unit/test_subscription_ingestion_characterization.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend/routers/payment.py"
+  ],
+  "status": "open"
+}

@@ -1108,10 +1108,14 @@ def job(monkeypatch):
         reads.append(dict(state))
         return None if deleted else dict(state)
 
-    def update_unless_cancelled(job_id, fields):
+    def update_unless_cancelled(job_id, fields, *, worker_id=None):
         """The Firestore transaction's read-check-write, atomic here as there."""
         reads.append(dict(state))
         if deleted or state.get('status') == ImportJobStatus.cancelled.value:
+            return False
+        if worker_id is not None and state.get('worker_id') != worker_id:
+            return False
+        if fields.get('status') == 'processing' and state.get('status') != 'pending':
             return False
         tf.import_jobs_db.update_import_job(job_id, fields)
         return True
@@ -1126,6 +1130,19 @@ def job(monkeypatch):
         state.update(fields)
         return True
 
+    def settle(job_id, worker_id, fields):
+        if (
+            deleted
+            or state.get('status') != 'cancelled'
+            or state.get('worker_id') != worker_id
+            or not state.get('cancellation_pending')
+        ):
+            return False
+        updates.append({**fields, 'cancellation_pending': False})
+        state.update(updates[-1])
+        return True
+
+    monkeypatch.setattr(tf.import_jobs_db, 'settle_import_job_cancellation', settle)
     monkeypatch.setattr(tf.lifecycle_service, 'persist_imported_conversation', store.persist)
     monkeypatch.setattr(tf.import_jobs_db, 'update_import_job', update)
     monkeypatch.setattr(tf.import_jobs_db, 'update_import_job_unless_cancelled', update_unless_cancelled)
@@ -1154,6 +1171,7 @@ class SimpleJob:
         self._deleted = deleted
 
     def cancel(self):
+        self.state['cancellation_pending'] = self.state['status'] == 'processing'
         self.state['status'] = ImportJobStatus.cancelled.value
 
     def delete(self):
@@ -1251,6 +1269,7 @@ def test_reimport_skips_conversations_already_imported(tmp_path, job):
     data = _zip({'a.srt': SRT, 'b.txt': INLINE_TXT})
 
     _run(tmp_path, 'first.zip', data)
+    job.state.update(status='pending')  # A new upload creates a fresh job.
     _run(tmp_path, 'second.zip', data)
 
     assert len(job.store.docs) == 2
@@ -1414,6 +1433,7 @@ def test_a_cancelled_import_records_the_counts_it_reached(tmp_path, job, monkeyp
     assert job.state['status'] == ImportJobStatus.cancelled.value
     counts = [job.state.get(key) for key in ('processed_files', 'conversations_created', 'conversations_skipped')]
     assert counts == [cancel_after, cancel_after, 0]
+    assert job.state['cancellation_pending'] is False
     assert job.final_status_writes() == []
     assert job.notifications == []
 
@@ -1441,10 +1461,10 @@ def test_every_status_write_is_conditional_on_the_job_not_being_cancelled(tmp_pa
     inside, bare = [False], []
     update, conditional = tf.import_jobs_db.update_import_job, tf.import_jobs_db.update_import_job_unless_cancelled
 
-    def guarded(job_id, fields):
+    def guarded(job_id, fields, **kwargs):
         inside[0] = True
         try:
-            return conditional(job_id, fields)
+            return conditional(job_id, fields, **kwargs)
         finally:
             inside[0] = False
 
@@ -1482,7 +1502,7 @@ def test_a_deleted_job_is_treated_as_cancelled(tmp_path, job):
     assert job.updates == []
     assert job.store.docs == {}
     assert job.notifications == []
-    assert not upload.exists()
+    assert upload.exists(), 'a missing job cannot prove this invocation owns the upload'
 
 
 @pytest.mark.parametrize(
@@ -1685,11 +1705,11 @@ def test_a_shutdown_while_the_final_write_is_still_queued_fails_the_job(tmp_path
     occupied, release = threading.Event(), threading.Event()
     update_unless_cancelled = tf.import_jobs_db.update_import_job_unless_cancelled
 
-    def last_progress_write(job_id, fields):
+    def last_progress_write(job_id, fields, **kwargs):
         if fields.get('processed_files') == len(files):
             # Another request takes the pool's only thread right after this write.
             pool.submit(lambda: (occupied.set(), release.wait(5)))
-        return update_unless_cancelled(job_id, fields)
+        return update_unless_cancelled(job_id, fields, **kwargs)
 
     monkeypatch.setattr(tf.import_jobs_db, 'update_import_job_unless_cancelled', last_progress_write)
     path = tmp_path / 'export.zip'
@@ -1778,10 +1798,10 @@ def test_a_final_write_that_raises_is_still_followed_by_a_failure(tmp_path, job,
     """A raising write settled nothing: the generic failure after it is still recorded."""
     update_unless_cancelled = tf.import_jobs_db.update_import_job_unless_cancelled
 
-    def completed_write_fails(job_id, fields):
+    def completed_write_fails(job_id, fields, **kwargs):
         if fields.get('status') == ImportJobStatus.completed.value:
             raise RuntimeError('firestore down')
-        return update_unless_cancelled(job_id, fields)
+        return update_unless_cancelled(job_id, fields, **kwargs)
 
     monkeypatch.setattr(tf.import_jobs_db, 'update_import_job_unless_cancelled', completed_write_fails)
 
@@ -2505,6 +2525,7 @@ def test_byte_quota_charges_only_new_conversations(tmp_path, job, monkeypatch):
     reserve.assert_called_once_with(UID, 'byte', len(SRT.encode('utf-8')))
     release.assert_not_called()
     reserve.reset_mock()
+    job.state.update(status='pending')  # A new upload creates a fresh job.
     _run(tmp_path, 'call.srt', SRT.encode('utf-8'))
     reserve.assert_called_once_with(UID, 'byte', len(SRT.encode('utf-8')))
     release.assert_called_once_with(UID, 'byte', 'bytes-1')
@@ -2528,6 +2549,7 @@ def test_duplicate_stays_skipped_when_releasing_its_byte_reservation_fails(tmp_p
     monkeypatch.setattr(tf.import_quotas_db, 'release_import_quota', MagicMock(side_effect=RuntimeError('redis down')))
 
     _run(tmp_path, 'call.srt', SRT.encode('utf-8'))
+    job.state.update(status='pending')  # A new upload creates a fresh job.
     _run(tmp_path, 'call.srt', SRT.encode('utf-8'))
 
     assert job.final()['status'] == 'completed'
@@ -2560,7 +2582,9 @@ def test_cancel_transaction_only_applies_to_active_jobs(status):
 
     assert applied == (status in ('pending', 'processing'))
     assert ref.get().to_dict() == (
-        {'status': 'cancelled', 'error': 'Cancelled by user'} if applied else {'status': status} if status else None
+        {'status': 'cancelled', 'error': 'Cancelled by user', 'cancellation_pending': status == 'processing'}
+        if applied
+        else {'status': status} if status else None
     )
 
 
@@ -2653,3 +2677,183 @@ def test_paragraph_no_labels_whole_block():
 
     cues = _paragraph_cues(['just', 'a', 'paragraph'])
     assert [c.text for c in cues] == ['just a paragraph']
+
+
+@pytest.mark.parametrize('status', ['pending', 'processing', 'completed', 'failed', 'cancelled'])
+def test_only_one_pending_worker_can_claim_an_import(monkeypatch, status):
+    client = StrictFirestore()
+    ref = client.collection('import_jobs').document('job-1')
+    ref.create({'status': status, 'worker_id': 'old'})
+    monkeypatch.setattr(tf.import_jobs_db, 'db', client)
+    started = {'status': 'processing', 'worker_id': 'new'}
+    assert tf.import_jobs_db.update_import_job_unless_cancelled('job-1', started) == (status == 'pending')
+    assert not tf.import_jobs_db.update_import_job_unless_cancelled('job-1', started)
+    assert ref.get().to_dict()['worker_id'] == ('new' if status == 'pending' else 'old')
+
+
+@pytest.mark.parametrize(
+    'worker,status,pending,exists',
+    [
+        ('owner', 'cancelled', True, True),
+        ('stale', 'cancelled', True, True),
+        ('owner', 'processing', True, True),
+        ('owner', 'cancelled', False, True),
+        ('owner', 'cancelled', True, False),
+    ],
+)
+def test_cancel_settlement_is_atomic_and_only_the_owning_worker_can_ack(monkeypatch, worker, status, pending, exists):
+    client = StrictFirestore()
+    ref = client.collection('import_jobs').document('job-1')
+    original = {'status': status, 'worker_id': 'owner', 'cancellation_pending': pending, 'processed_files': 0}
+    if exists:
+        ref.create(original)
+    monkeypatch.setattr(tf.import_jobs_db, 'db', client)
+    progress = {'processed_files': 3, 'conversations_created': 2, 'conversations_skipped': 1}
+    expected = exists and worker == 'owner' and status == 'cancelled' and pending
+    assert tf.import_jobs_db.settle_import_job_cancellation('job-1', worker, progress) == expected
+    assert ref.get().to_dict() == (
+        {**original, **progress, 'cancellation_pending': False} if expected else original if exists else None
+    )
+
+
+def test_failed_worker_ack_keeps_cancel_pending(tmp_path, job, monkeypatch):
+    persist = job.store.persist
+
+    def cancel_during_save(uid, data):
+        job.cancel()
+        return persist(uid, data)
+
+    monkeypatch.setattr(tf.lifecycle_service, 'persist_imported_conversation', cancel_during_save)
+    monkeypatch.setattr(
+        tf.import_jobs_db, 'settle_import_job_cancellation', MagicMock(side_effect=RuntimeError('offline'))
+    )
+    _run(tmp_path, 'export.zip', _zip(_numbered_srts(3)))
+    assert len(job.store.docs) == 1
+    assert job.state['status'] == 'cancelled'
+    assert job.state['cancellation_pending'] is True
+
+
+def test_shutdown_with_an_inflight_file_does_not_ack_cancellation(tmp_path, job, monkeypatch):
+    entered, release = threading.Event(), threading.Event()
+    pool = ThreadPoolExecutor(max_workers=1)
+    monkeypatch.setattr(tf, 'storage_executor', pool)
+
+    def file_still_running(*args, **kwargs):
+        entered.set()
+        release.wait(5)
+        return True
+
+    monkeypatch.setattr(tf, '_import_file', file_still_running)
+    path = tmp_path / 'one.srt'
+    path.write_text(SRT)
+
+    async def run():
+        task = asyncio.create_task(tf.process_transcript_import('job-1', UID, str(path), original_filename='one.srt'))
+        while not entered.is_set():
+            await asyncio.sleep(0.01)
+        job.cancel()
+        task.cancel()
+        await asyncio.sleep(0.03)
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    try:
+        asyncio.run(run())
+    finally:
+        release.set()
+        pool.shutdown(wait=True)
+    assert job.state['status'] == 'cancelled'
+    assert job.state['cancellation_pending'] is True
+    assert 'processed_files' not in job.state
+
+
+@pytest.mark.parametrize('cancel_duplicate', [False, True, 'timeout'])
+def test_duplicate_worker_cannot_delete_upload_or_fail_active_owner(tmp_path, job, monkeypatch, cancel_duplicate):
+    first_entered, first_release = threading.Event(), threading.Event()
+    second_entered, second_release = threading.Event(), threading.Event()
+    pool = ThreadPoolExecutor(max_workers=3)
+    monkeypatch.setattr(tf, 'db_executor', pool)
+    if cancel_duplicate == 'timeout':
+        wait_for = asyncio.wait_for
+
+        async def expire_claim_drain(awaitable, timeout):
+            if timeout == tf._CLAIM_DRAIN_TIMEOUT_SECONDS:
+                assert second_entered.is_set() and not second_release.is_set()
+                # Expire only the shielded claim wait, just as wait_for would;
+                # the underlying database claim remains blocked and alive.
+                awaitable.cancel()
+                raise asyncio.TimeoutError
+            return await wait_for(awaitable, timeout=timeout)
+
+        monkeypatch.setattr(tf.asyncio, 'wait_for', expire_claim_drain)
+
+    def first_waits_before_open(uid):
+        first_entered.set()
+        first_release.wait(5)
+        return 'Jane Doe'
+
+    monkeypatch.setattr(tf, 'get_user_full_name', first_waits_before_open)
+    conditional = tf.import_jobs_db.update_import_job_unless_cancelled
+    claims = 0
+
+    def claim_interleave(job_id, fields, **kwargs):
+        nonlocal claims
+        if fields.get('status') == 'processing':
+            claims += 1
+            if claims == 2 and cancel_duplicate:
+                second_entered.set()
+                second_release.wait(5)
+        return conditional(job_id, fields, **kwargs)
+
+    monkeypatch.setattr(tf.import_jobs_db, 'update_import_job_unless_cancelled', claim_interleave)
+    path = tmp_path / 'upload.srt'
+    path.write_text(SRT)
+
+    async def run():
+        first = asyncio.create_task(
+            tf.process_transcript_import('job-1', UID, str(path), original_filename='upload.srt')
+        )
+        while not first_entered.is_set():
+            await asyncio.sleep(0.01)
+        owner = job.state['worker_id']
+        second = asyncio.create_task(
+            tf.process_transcript_import('job-1', UID, str(path), original_filename='upload.srt')
+        )
+        if cancel_duplicate:
+            while not second_entered.is_set():
+                await asyncio.sleep(0.01)
+            second.cancel()
+            if cancel_duplicate != 'timeout':
+                second_release.set()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(second, 1)
+            second_release.set()
+            await asyncio.sleep(0.03)
+        else:
+            await second
+        assert path.exists(), 'rejected invocation must leave the claimed upload intact'
+        assert job.state['status'] == 'processing'
+        assert job.state['worker_id'] == owner
+        first_release.set()
+        await first
+
+    try:
+        asyncio.run(run())
+    finally:
+        first_release.set()
+        second_release.set()
+        pool.shutdown(wait=True)
+    assert job.state['status'] == 'completed'
+    assert len(job.store.docs) == 1
+    assert not path.exists()
+
+
+def test_worker_failure_write_rejects_a_different_owner_atomically(monkeypatch):
+    client = StrictFirestore()
+    ref = client.collection('import_jobs').document('job-1')
+    original = {'status': 'processing', 'worker_id': 'active'}
+    ref.create(original)
+    monkeypatch.setattr(tf.import_jobs_db, 'db', client)
+    assert not tf.import_jobs_db.update_import_job_unless_cancelled('job-1', {'status': 'failed'}, worker_id='stale')
+    assert ref.get().to_dict() == original

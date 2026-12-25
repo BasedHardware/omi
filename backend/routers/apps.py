@@ -11,18 +11,20 @@ import json
 import logging
 import os
 import time
+import uuid
 from html import escape
 from datetime import datetime, timezone
+from functools import partial
 
 import httpx
 import jwt
-from typing import List, Mapping, Optional
+from typing import Annotated, Any, List, Literal, Mapping, Optional
 from urllib.parse import urlparse
 from redis.exceptions import RedisError
 from pydantic import BaseModel as PydanticBaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 from ulid import ULID
 from fastapi import APIRouter, Body, Depends, Form, UploadFile, File, HTTPException, Header, Query, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 from config import play_billing as play_billing_config
 from config.refactor_modes import default_off
@@ -34,9 +36,11 @@ from utils.executors import (
     critical_executor,
     db_executor,
     llm_executor,
+    postprocess_executor,
     storage_executor,
     run_blocking,
     start_background_task,
+    submit_with_context,
 )
 from utils.http_client import (
     UnsafeWebhookURLError,
@@ -55,8 +59,10 @@ from utils.plugin_transport import (
 )
 from utils.plugin_transport_wire import nonce_key, nonce_ttl, single_header
 from utils.plugin_backup_audio import backup_audio_manifest
+from utils.log_sanitizer import sanitize
 from utils.mcp_client import (
     McpAuthenticationRequired,
+    build_refreshed_oauth_payload,
     discover_oauth_metadata,
     register_oauth_client,
     build_authorization_url,
@@ -70,7 +76,9 @@ from utils.mcp_client import (
 )
 
 from database.apps import (
+    apply_versioned_app_review,
     change_app_approval_status,
+    commit_mcp_oauth_token_refresh,
     get_unapproved_public_apps_db,
     get_app_by_id_db,
     add_app_to_db,
@@ -80,6 +88,7 @@ from database.apps import (
     delete_app_from_db,
     update_app_visibility_in_db,
     get_personas_by_username_db,
+    claim_username,
     get_persona_by_id_db,
     delete_persona_db,
     get_persona_by_twitter_handle_db,
@@ -87,11 +96,22 @@ from database.apps import (
     migrate_app_owner_id_db,
     get_user_persona_by_uid,
     get_omi_persona_apps_by_uid_db,
+    get_personas_by_uid_db,
     create_api_key_db,
     list_api_keys_db,
     delete_api_key_db,
     set_app_popular_db,
     search_apps_db,
+)
+from database.persona_sources import save_persona_edit
+from models.persona_sources import (
+    EditRefused,
+    built_from_omi,
+    edit_sources,
+    keep_kind,
+    prompt_locked,
+    sources_updates,
+    text_key,
 )
 from database.webhook_health import clear_app_webhook_health
 from database.auth import get_user_from_uid
@@ -99,23 +119,22 @@ from database.redis_db import (
     request_deadline_redis_client,
     get_generic_cache,
     set_generic_cache,
-    get_specific_user_review,
     increase_app_installs_count,
     decrease_app_installs_count,
     enable_app,
     disable_app,
-    is_app_enabled,
     delete_app_cache_by_id,
-    save_username,
     get_enabled_apps,
     get_conversation_summary_app_ids,
     add_conversation_summary_app_id,
     remove_conversation_summary_app_id,
     get_apps_installs_count,
-    get_apps_reviews,
 )
 from utils.apps import (
+    get_apps_reviews,
+    get_specific_user_review,
     active_app_creator_records,
+    app_for_viewer,
     get_available_apps,
     get_available_app_by_id,
     get_approved_available_apps,
@@ -124,6 +143,7 @@ from utils.apps import (
     get_available_app_by_id_with_reviews,
     set_app_review,
     get_app_reviews,
+    reviews_for_viewer,
     add_tester,
     is_tester,
     add_app_access_for_tester,
@@ -133,6 +153,7 @@ from utils.apps import (
     is_permit_payment_plan_get,
     generate_persona_prompt,
     generate_persona_desc,
+    rebuild_persona,
     get_persona_by_uid,
     increment_username,
     generate_api_key,
@@ -166,6 +187,7 @@ from utils.request_validation import (
     parse_form_json,
 )
 from models.app import (
+    PrivateSources,
     App,
     ActionType,
     AppCreate,
@@ -175,7 +197,11 @@ from models.app import (
     AppCatalogItem,
     ChatTool,
     has_mcp_integration,
+    is_persona,
     redact_app_credentials,
+    runs_as_persona,
+    sent_app_fields,
+    without_unused_persona_prompt,
 )
 from utils.other.storage import upload_app_logo, delete_app_logo, upload_app_thumbnail, get_app_thumbnail_url
 from utils.social import (
@@ -189,7 +215,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(route_class=MultipartMaxPartSizeRoute)
 
-_MCP_PUBLICATION_REVIEW = {'approved': False, 'status': 'under-review'}
+_PUBLICATION_REVIEW = {'approved': False, 'status': 'under-review'}
 _CHAT_TOOL_LIST = TypeAdapter(List[ChatTool])
 
 
@@ -225,16 +251,81 @@ def _prepare_owner_app_update(app: dict, updates: dict) -> None:
             updates.pop('private', None)
             private = app.get('private')
         if not private and (app.get('private') or _chat_tools_changed(app, updates)):
-            updates.update(_MCP_PUBLICATION_REVIEW)
+            updates.update(_PUBLICATION_REVIEW)
     elif has_mcp_integration(updates):
-        updates.update(_MCP_PUBLICATION_REVIEW)
+        updates.update(_PUBLICATION_REVIEW)
+
+
+def _requested_sources(data: dict) -> Optional[PrivateSources]:
+    """The owner's answer sent while creating or publishing a persona. Clients that cannot ask omit it."""
+    requested = data.pop('private_sources', None)
+    if requested is not None and requested not in ('allowed', 'public_only'):
+        raise HTTPException(status_code=422, detail='private_sources must be allowed or public_only')
+    return requested
+
+
+def _new_persona_sources(data: dict, requested: Optional[PrivateSources]) -> dict:
+    """The stored answer for a persona created public. A private one is asked when it is published."""
+    return {} if data.get('private') is True else sources_updates({}, requested)
+
+
+def _save_owner_edit(*args, **kwargs) -> dict | None:
+    try:
+        return save_persona_edit(*args, **kwargs)
+    except EditRefused as e:
+        raise HTTPException(status_code=409, detail=str(e))
+
+
+def _keep_app_kind(app: dict, updates: dict) -> None:
+    """Keep the app a persona, or refuse to make it one before the edit uploads or claims anything."""
+    try:
+        keep_kind(app, updates)
+    except EditRefused as e:
+        raise HTTPException(status_code=409, detail=str(e))
+
+
+def _limit_source_choice(uid: str, requested: Optional[PrivateSources]) -> None:
+    """An answer can start a rebuild, so every route that takes one shares the same hourly limit."""
+    if requested:
+        auth.check_rate_limit_inline(uid, 'apps:persona_sources')
+
+
+def _start_rebuild(persona: dict, was: dict) -> None:
+    """Rebuild what this write left waiting. An unchanged answer leaves the rebuild already started to finish;
+    the daily refresh retries one that failed."""
+    if persona.get('persona_rebuild') and any(
+        persona.get(field) != was.get(field) for field in ('private_sources', 'persona_rebuild')
+    ):
+        submit_with_context(postprocess_executor, rebuild_persona, persona)
+
+
+def _prepare_catalog_tool_review(app: dict, updates: dict) -> None:
+    """Compare the final tool definitions after resolving any manifest endpoints."""
+    if not app.get('approved') or updates.get('private', app.get('private')) or 'approved' in updates:
+        return
+    if _chat_tools_changed(app, updates):
+        updates.update(_PUBLICATION_REVIEW)
+
+
+def _invalidate_catalog_update(app: dict, updates: dict) -> None:
+    if app.get('approved') and not app.get('private'):
+        invalidate_approved_apps_cache()
+    if app.get('is_popular') and ('approved' in updates or 'is_popular' in updates or 'private' in updates):
+        invalidate_popular_apps_cache()
+    delete_app_cache_by_id(updates['id'])
+
+
+def _unlist_private_popular(app: dict, updates: dict) -> None:
+    """A popular app that becomes private leaves the popular list."""
+    if updates.get('private') is True and app.get('is_popular'):
+        updates['is_popular'] = False
 
 
 async def _apply_discovered_tools(app_data: dict, update_dict: dict) -> None:
     """Write re-discovered tools; a changed list on a public app goes back to review."""
     review = not app_data.get('private') and _chat_tools_changed(app_data, update_dict)
     if review:
-        update_dict.update(_MCP_PUBLICATION_REVIEW)
+        update_dict.update(_PUBLICATION_REVIEW)
     await run_blocking(db_executor, update_app_in_db, update_dict)
     await run_blocking(db_executor, delete_app_cache_by_id, update_dict['id'])
     if review:
@@ -517,6 +608,31 @@ def _write_file(path: str, data: bytes):
         f.write(data)
 
 
+def _upload_logo(app_id: str, contents: bytes) -> str:
+    """Stage the logo only for the upload; the staging file never outlives the call."""
+    os.makedirs('_temp/apps', exist_ok=True)
+    # Unique per call: concurrent uploads for one app must not unlink each other's staging file.
+    file_path = f"{_logo_temp_path(app_id)[:-len('.png')]}-{uuid.uuid4().hex}.png"
+    try:
+        _write_file(file_path, contents)
+        return upload_app_logo(file_path, app_id)
+    finally:
+        try:
+            os.unlink(file_path)
+        except FileNotFoundError:
+            pass
+
+
+def _delete_replaced_logo(old_url: Optional[str], new_url: str) -> None:
+    """Drop the previous GCS logo once the record points at the new one; same URL means it was overwritten."""
+    if not old_url or old_url == new_url or not old_url.startswith('https://storage.googleapis.com/'):
+        return
+    try:
+        delete_app_logo(old_url)
+    except Exception as e:
+        logger.warning('delete_replaced_logo failed: %s', type(e).__name__)
+
+
 def _set_instructions_url_flag(external_integration: dict) -> None:
     if path := (external_integration.get('setup_instructions_file_path') or '').strip():
         external_integration['setup_instructions_file_path'] = path
@@ -544,32 +660,31 @@ def _process_chat_tools_manifest(external_integration: dict, app_dict: dict) -> 
     if not manifest_result:
         return app_dict
 
-    fetched_tools = manifest_result.get('tools')
-    if fetched_tools:
-        # Resolve relative endpoints to absolute URLs
-        base_url = (external_integration.get('app_home_url') or '').rstrip('/')
-        if base_url:
-            for tool in fetched_tools:
-                endpoint = tool.get('endpoint', '')
-                if endpoint.startswith('/') and not endpoint.startswith('//'):
-                    tool['endpoint'] = f"{base_url}{endpoint}"
-        app_dict['chat_tools'] = fetched_tools
-
-    # Store chat_messages config in external_integration
-    chat_messages = manifest_result.get('chat_messages')
-    if 'external_integration' not in app_dict:
-        app_dict['external_integration'] = {}
-    if chat_messages:
-        app_dict['external_integration']['chat_messages_enabled'] = chat_messages.get('enabled', False)
-        app_dict['external_integration']['chat_messages_target'] = chat_messages.get('target', 'app')
-        app_dict['external_integration']['chat_messages_notify'] = chat_messages.get('notify', False)
-    else:
-        # Reset all chat_messages fields to defaults when not in manifest
-        app_dict['external_integration']['chat_messages_enabled'] = False
-        app_dict['external_integration']['chat_messages_target'] = 'app'
-        app_dict['external_integration']['chat_messages_notify'] = False
-
+    _apply_manifest_tools(external_integration, manifest_result, app_dict)
+    app_dict.setdefault('external_integration', {}).update(_manifest_message_settings(manifest_result))
     return app_dict
+
+
+def _apply_manifest_tools(external_integration: dict, manifest_result: dict, updates: dict) -> None:
+    tools = manifest_result.get('tools')
+    if not tools:
+        return
+    base_url = (external_integration.get('app_home_url') or '').rstrip('/')
+    if base_url:
+        for tool in tools:
+            endpoint = tool.get('endpoint', '')
+            if endpoint.startswith('/') and not endpoint.startswith('//'):
+                tool['endpoint'] = f"{base_url}{endpoint}"
+    updates['chat_tools'] = tools
+
+
+def _manifest_message_settings(manifest_result: dict) -> dict:
+    messages = manifest_result.get('chat_messages') or {}
+    return {
+        'chat_messages_enabled': messages.get('enabled', False),
+        'chat_messages_target': messages.get('target', 'app'),
+        'chat_messages_notify': messages.get('notify', False),
+    }
 
 
 def _get_categories():
@@ -943,6 +1058,7 @@ def get_popular_apps_endpoint(
 @max_part_size(APP_IMAGE_MAX_PART_SIZE)
 def create_app(app_data: str = Form(...), file: UploadFile = File(...), uid=Depends(auth.get_current_user_uid)):
     data = parse_form_json(dict, app_data, 'app_data')
+    requested_sources = _requested_sources(data)
     data['approved'] = False
     data['status'] = 'under-review'
     data['name'] = (data.get('name') or '').strip()
@@ -983,12 +1099,7 @@ def create_app(app_data: str = Form(...), file: UploadFile = File(...), uid=Depe
                         status_code=422,
                         detail=f'Unsupported action type. Supported types: {", ".join([action_type.value for action_type in ActionType])}',
                     )
-    os.makedirs('_temp/apps', exist_ok=True)
-    file_path = _logo_temp_path(data['id'])
-    with open(file_path, 'wb') as f:
-        f.write(file.file.read())
-    img_url = upload_app_logo(file_path, data['id'])
-    data['image'] = img_url
+    data['image'] = _upload_logo(data['id'], file.file.read())
     data['created_at'] = datetime.now(timezone.utc)
     # Backward compatibility: Set app_home_url from first auth step if not provided
     if isinstance(data.get('external_integration'), dict):
@@ -1006,12 +1117,24 @@ def create_app(app_data: str = Form(...), file: UploadFile = File(...), uid=Depe
     if external_integration := data.get('external_integration'):
         app_dict = _process_chat_tools_manifest(external_integration, app_dict)
 
+    if is_persona(app_dict):
+        app_dict.update(_new_persona_sources(app_dict, requested_sources))
+        app_dict['safe_description'] = text_key(app_dict['description'])
     add_app_to_db(app_dict)
 
     # payment link
     upsert_app_payment_link(app.id, app.is_paid, app.price, app.payment_plan, app.uid)
 
     return {'status': 'ok', 'app_id': app.id}
+
+
+async def _claim_username(username: str, uid: str) -> None:
+    try:
+        await run_blocking(db_executor, claim_username, username, uid)
+    except ValueError as error:
+        if str(error) != 'username_taken':
+            raise
+        raise HTTPException(status_code=409, detail='Username is already taken') from error
 
 
 @router.post('/v1/personas', tags=['v1'], response_model=PersonaMutationResponse)
@@ -1022,6 +1145,7 @@ async def create_persona(
     if generated_compute_configured():
         await run_blocking(db_executor, require_generated_compute, uid, 'persona_clone')
     data = parse_form_json(dict, persona_data, 'persona_data')
+    requested_sources = _requested_sources(data)
     data['approved'] = False
     data['status'] = 'under-review'
     data['category'] = 'personality-emulation'
@@ -1036,18 +1160,18 @@ async def create_persona(
     if 'username' not in data or data['username'] == '' or data['username'] is None:
         data['username'] = data['name'].replace(' ', '').lower()
         data['username'] = await run_blocking(db_executor, increment_username, data['username'])
-    await run_blocking(db_executor, save_username, data['username'], uid)
+    await _claim_username(data['username'], uid)
 
     if 'connected_accounts' not in data or data['connected_accounts'] is None:
         data['connected_accounts'] = ['omi']
-    data['persona_prompt'] = await generate_persona_prompt(uid, data)
-    data['description'] = await run_blocking(llm_executor, generate_persona_desc, uid, data['name'])
-    os.makedirs('_temp/apps', exist_ok=True)
-    file_path = _logo_temp_path(data['id'])
-    contents = await file.read()
-    await run_blocking(storage_executor, _write_file, file_path, contents)
-    img_url = await run_blocking(storage_executor, upload_app_logo, file_path, data['id'])
-    data['image'] = img_url
+    sources = _new_persona_sources(data, requested_sources)
+    data['persona_prompt'] = await generate_persona_prompt(uid, {**data, **sources})
+    data['description'] = await run_blocking(
+        llm_executor, generate_persona_desc, uid, data['name'], sources.get('private_sources')
+    )
+    if sources.get('private_sources') == 'public_only':
+        sources['safe_description'] = text_key(data['description'])
+    data['image'] = await run_blocking(storage_executor, _upload_logo, data['id'], await file.read())
     data['created_at'] = datetime.now(timezone.utc)
 
     try:
@@ -1055,7 +1179,7 @@ async def create_persona(
     except ValidationError as e:
         raise HTTPException(status_code=422, detail=e.errors(include_input=False))
 
-    await run_blocking(db_executor, add_app_to_db, app_create.model_dump(exclude_unset=True))
+    await run_blocking(db_executor, add_app_to_db, {**app_create.model_dump(exclude_unset=True), **sources})
 
     return {'status': 'ok', 'app_id': data['id'], 'username': data['username']}
 
@@ -1068,6 +1192,7 @@ async def update_persona(
     file: UploadFile = File(None),
     uid=Depends(auth.get_current_user_uid),
 ):
+    asked_at = datetime.now(timezone.utc)
     data = parse_form_json(dict, persona_data, 'persona_data')
     # Released clients serialize an omitted field as null, not absent. For these two, null
     # must mean "not sent": `'omi' in data.get('connected_accounts', [])` raised TypeError on
@@ -1076,72 +1201,144 @@ async def update_persona(
     for field in ('username', 'connected_accounts'):
         if data.get(field) is None:
             data.pop(field, None)
+    requested_sources = _requested_sources(data)
+    await run_blocking(db_executor, _limit_source_choice, uid, requested_sources)
 
-    persona = await run_blocking(db_executor, get_available_app_by_id, persona_id, uid)
+    persona = await run_blocking(db_executor, partial(get_available_app_by_id, persona_id, uid, fresh=True))
     if not persona:
         raise HTTPException(status_code=404, detail='Persona not found')
     if persona['uid'] != uid:
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
 
-    needs_generation = (
-        'name' in data and data['name'] and data['name'] != persona.get('name') and 'description' not in data
-    ) or ('omi' in data.get('connected_accounts', []) and 'omi' not in persona.get('connected_accounts', []))
-    if needs_generation:
-        if generated_compute_configured():
-            await run_blocking(db_executor, require_generated_compute, uid, 'persona_clone')
-
-    # Image
-    if file:
-        if (
-            'image' in persona
-            and len(persona['image']) > 0
-            and persona['image'].startswith('https://storage.googleapis.com/')
-        ):
-            await run_blocking(storage_executor, delete_app_logo, persona['image'])
-        os.makedirs('_temp/apps', exist_ok=True)
-        file_path = _logo_temp_path(persona_id)
-        contents = await file.read()
-        await run_blocking(storage_executor, _write_file, file_path, contents)
-        img_url = await run_blocking(storage_executor, upload_app_logo, file_path, persona_id)
-        data['image'] = img_url
+    # AppUpdate needs the identity fields even when the caller omitted them.
+    data['id'] = persona_id
+    data['updated_at'] = datetime.now(timezone.utc)
+    try:
+        update_app = AppUpdate.model_validate(data)
+    except ValidationError as e:
+        raise HTTPException(status_code=422, detail=e.errors(include_input=False))
+    # Every decision below reads the validated values, as they will be stored.
+    update_dict = sent_app_fields(update_app.model_dump(exclude_unset=True))
+    _keep_app_kind(persona, update_dict)
 
     # Partial update: released clients PATCH the whole persona, but a client that
     # sends only the fields it changed must not have the rest silently rewritten.
     # `username` claims the handle, and `name` drives an LLM description rewrite —
     # both are destructive to do on a field the caller never mentioned.
-    if 'username' in data and data['username'] and data['username'] != persona.get('username'):
-        await run_blocking(db_executor, save_username, data['username'], uid)
+    # A changed name leaves the generated description out of date, unless the caller supplied its own.
+    renames = bool(update_dict.get('name')) and update_dict['name'] != persona.get('name')
+    # An app without the persona capability has no use for generated text.
+    describe = runs_as_persona(persona) and renames and 'description' not in data
+    connects_omi = (
+        runs_as_persona(persona)
+        and 'omi' in (update_dict.get('connected_accounts') or [])
+        and 'omi' not in (persona.get('connected_accounts') or [])
+    )
+    if (describe or connects_omi) and generated_compute_configured():
+        await run_blocking(db_executor, require_generated_compute, uid, 'persona_clone')
 
-    if 'name' in data and data['name'] and data['name'] != persona.get('name'):
-        # The name changed, so the generated description no longer matches it,
-        # unless the caller supplied its own.
-        if 'description' not in data:
-            data['description'] = await run_blocking(llm_executor, generate_persona_desc, uid, data['name'])
+    # Image: upload first, and delete the old logo only after the record points at the new one.
+    if file:
+        update_dict['image'] = await run_blocking(storage_executor, _upload_logo, persona_id, await file.read())
 
-    # AppUpdate needs the identity fields even when the caller omitted them.
-    data['id'] = persona_id
-    data['updated_at'] = datetime.now(timezone.utc)
+    if update_dict.get('username') and update_dict['username'] != persona.get('username'):
+        await _claim_username(update_dict['username'], uid)
 
-    # Update 'omi' connected_accounts
-    if 'omi' in data.get('connected_accounts', []) and 'omi' not in persona.get('connected_accounts', []):
-        data['persona_prompt'] = await generate_persona_prompt(uid, persona)
-
-    try:
-        update_app = AppUpdate.model_validate(data)
-    except ValidationError as e:
-        raise HTTPException(status_code=422, detail=e.errors(include_input=False))
-
-    update_dict = update_app.model_dump(exclude_unset=True)
     _prepare_owner_app_update(persona, update_dict)
-    await run_blocking(db_executor, update_app_in_db, update_dict)
+    # What the owner allows may change while the models run: the write checks again.
+    built_from = {**persona, **edit_sources(persona, update_dict, requested_sources)}
+    choice = built_from.get('private_sources')
+    generated: dict[str, str] = {}
+    if describe:
+        generated['description'] = await run_blocking(
+            llm_executor, generate_persona_desc, uid, update_dict['name'], choice
+        )
+    if connects_omi:
+        generated['persona_prompt'] = await generate_persona_prompt(uid, built_from)
+
+    saved = await run_blocking(
+        db_executor,
+        partial(
+            _save_owner_edit,
+            persona_id,
+            uid,
+            update_dict,
+            requested=requested_sources,
+            asked_at=asked_at,
+            generated=generated,
+            built_with=choice,
+        ),
+    )
+    if saved is None:
+        raise HTTPException(status_code=404, detail='Persona not found')
+    _start_rebuild(saved, persona)
+    if file:
+        await run_blocking(storage_executor, _delete_replaced_logo, persona.get('image'), update_dict['image'])
 
     if persona['approved'] and (persona['private'] is None or persona['private'] is False):
         await run_blocking(db_executor, invalidate_approved_apps_cache)
-        if 'approved' in update_dict and persona.get('is_popular') and has_mcp_integration(persona):
+        if persona.get('is_popular'):
             await run_blocking(db_executor, invalidate_popular_apps_cache)
     await run_blocking(db_executor, delete_app_cache_by_id, persona_id)
-    username = data.get('username', persona.get('username'))
+    username = update_dict.get('username', persona.get('username'))
     return {'status': 'ok', 'app_id': persona_id, 'username': username}
+
+
+class PersonaSources(PydanticBaseModel):
+    id: str
+    name: str
+    private: bool
+    private_sources: Optional[PrivateSources] = None
+    # Whether the owner chose this themselves. A public persona can still be asked about when not.
+    answered: bool
+    rebuilding: bool
+    prompt_locked: bool = False
+    prompt_locked_if_public: bool = False
+
+
+class PersonaSourcesUpdate(PydanticBaseModel):
+    private_sources: PrivateSources
+
+
+def _persona_sources_view(persona: dict) -> PersonaSources:
+    return PersonaSources(
+        id=persona['id'],
+        name=persona.get('name') or '',
+        private=bool(persona.get('private')),
+        private_sources=persona.get('private_sources'),
+        answered=bool(persona.get('private_sources_answered_at')),
+        rebuilding=bool(persona.get('persona_rebuild')),
+        prompt_locked=prompt_locked(persona, persona.get('private_sources')),
+        prompt_locked_if_public=prompt_locked(persona, persona.get('private_sources') or 'public_only'),
+    )
+
+
+@router.get('/v1/apps/persona-sources', tags=['v1'], response_model=List[PersonaSources])
+def get_persona_sources(uid: str = Depends(auth.get_current_user_uid)):
+    """The owner's personas that Omi builds from their data, and what each may use."""
+    personas = {p['id']: p for p in [*get_omi_persona_apps_by_uid_db(uid), *get_personas_by_uid_db(uid)]}
+    return [_persona_sources_view(persona) for persona in personas.values() if built_from_omi(persona)]
+
+
+@router.put('/v1/apps/{app_id}/persona-sources', tags=['v1'], response_model=PersonaSources)
+def set_persona_sources(
+    app_id: str,
+    data: PersonaSourcesUpdate,
+    uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, 'apps:persona_sources')),
+):
+    """Store the owner's answer. It applies at once; any rebuild follows in the background."""
+    asked_at = datetime.now(timezone.utc)
+    persona = save_persona_edit(app_id, uid, {}, requested=data.private_sources, asked_at=asked_at)
+    if persona is None:
+        raise HTTPException(status_code=404, detail='Persona not found')
+    delete_app_cache_by_id(app_id)
+    if persona.get('approved') and not persona.get('private'):
+        invalidate_approved_apps_cache()
+    if persona.get('is_popular'):
+        invalidate_popular_apps_cache()
+    # This route is already limited, and answering again here is how an owner retries.
+    _start_rebuild(persona, {})
+    return _persona_sources_view(persona)
 
 
 @router.get('/v1/personas', tags=['v1'], response_model=App)
@@ -1213,7 +1410,7 @@ async def get_or_create_user_persona(uid: str = Depends(auth.get_current_user_ui
         raise HTTPException(status_code=422, detail=e.errors(include_input=False))
 
     # Save username
-    await run_blocking(db_executor, save_username, persona_data['username'], uid)
+    await _claim_username(persona_data['username'], uid)
 
     # Add persona to database
     await run_blocking(db_executor, add_app_to_db, persona_create.model_dump(exclude_unset=True))
@@ -1226,21 +1423,15 @@ async def get_or_create_user_persona(uid: str = Depends(auth.get_current_user_ui
 def update_app(
     app_id: str, app_data: str = Form(...), file: UploadFile = File(None), uid=Depends(auth.get_current_user_uid)
 ):
+    asked_at = datetime.now(timezone.utc)
     data = parse_form_json(dict, app_data, 'app_data')
+    requested_sources = _requested_sources(data)
+    _limit_source_choice(uid, requested_sources)
     app = get_available_app_by_id(app_id, uid)
     if not app:
         raise HTTPException(status_code=404, detail='App not found')
     if app['uid'] != uid:
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
-    if file:
-        if 'image' in app and len(app['image']) > 0 and app['image'].startswith('https://storage.googleapis.com/'):
-            delete_app_logo(app['image'])
-        os.makedirs('_temp/apps', exist_ok=True)
-        file_path = _logo_temp_path(app_id)
-        with open(file_path, 'wb') as f:
-            f.write(file.file.read())
-        img_url = upload_app_logo(file_path, app_id)
-        data['image'] = img_url
     # Ownership was checked on the path id; a body `id` must not retarget the write to another app.
     data['id'] = app_id
     data['updated_at'] = datetime.now(timezone.utc)
@@ -1262,6 +1453,10 @@ def update_app(
 
     # Build update dict
     update_dict = update_app.model_dump(exclude_unset=True)
+    _keep_app_kind(app, update_dict)
+    new_logo = _upload_logo(app_id, file.file.read()) if file else None
+    if new_logo:
+        update_dict['image'] = new_logo
     _prepare_owner_app_update(app, update_dict)
 
     # Fetch chat tools from manifest (only way to add/update chat tools)
@@ -1276,23 +1471,31 @@ def update_app(
         update_dict.setdefault('disabled_at', '')
         update_dict.setdefault('disabled_failure_duration_hours', 0)
 
-    update_app_in_db(update_dict)
+    _prepare_catalog_tool_review(app, update_dict)
+    _unlist_private_popular(app, update_dict)
+    if is_persona(app):
+        saved = _save_owner_edit(app_id, uid, update_dict, requested=requested_sources, asked_at=asked_at)
+        if saved is None:
+            raise HTTPException(status_code=404, detail='App not found')
+        _start_rebuild(saved, app)
+        if app.get('is_popular'):
+            invalidate_popular_apps_cache()
+    else:
+        update_app_in_db(update_dict)
+    if new_logo:
+        _delete_replaced_logo(app.get('image'), new_logo)
+    try:
+        upsert_app_payment_link(
+            app_id,
+            data.get('is_paid', False),
+            data.get('price'),
+            data.get('payment_plan'),
+            uid,
+            previous_price=app.get("price", 0),
+        )
+    finally:
+        _invalidate_catalog_update(app, update_dict)
 
-    # payment link
-    upsert_app_payment_link(
-        app_id,
-        data.get('is_paid', False),
-        data.get('price'),
-        data.get('payment_plan'),
-        uid,
-        previous_price=app.get("price", 0),
-    )
-
-    if app['approved'] and (app['private'] is None or app['private'] is False):
-        invalidate_approved_apps_cache()
-    if ('private' in update_dict or 'approved' in update_dict) and app.get('is_popular') and has_mcp_integration(app):
-        invalidate_popular_apps_cache()
-    delete_app_cache_by_id(app_id)
     return {'status': 'ok'}
 
 
@@ -1323,37 +1526,15 @@ def refresh_app_manifest(app_id: str, uid: str = Depends(auth.get_current_user_u
         raise HTTPException(status_code=502, detail='Failed to fetch manifest from external URL')
 
     update_dict = {'id': app_id, 'updated_at': datetime.now(timezone.utc)}
+    _apply_manifest_tools(external_integration, manifest_result, update_dict)
+    for key, value in _manifest_message_settings(manifest_result).items():
+        update_dict[f'external_integration.{key}'] = value
 
-    fetched_tools = manifest_result.get('tools')
-    if fetched_tools:
-        base_url = (external_integration.get('app_home_url') or '').rstrip('/')
-        if base_url:
-            for tool in fetched_tools:
-                endpoint = tool.get('endpoint', '')
-                if endpoint.startswith('/') and not endpoint.startswith('//'):
-                    tool['endpoint'] = f"{base_url}{endpoint}"
-        update_dict['chat_tools'] = fetched_tools
-
-    chat_messages = manifest_result.get('chat_messages')
-    ext_int_update = {}
-    if chat_messages:
-        ext_int_update['chat_messages_enabled'] = chat_messages.get('enabled', False)
-        ext_int_update['chat_messages_target'] = chat_messages.get('target', 'app')
-        ext_int_update['chat_messages_notify'] = chat_messages.get('notify', False)
-    else:
-        ext_int_update['chat_messages_enabled'] = False
-        ext_int_update['chat_messages_target'] = 'app'
-        ext_int_update['chat_messages_notify'] = False
-    update_dict.update({f'external_integration.{key}': value for key, value in ext_int_update.items()})
-
+    _prepare_catalog_tool_review(app, update_dict)
     update_app_in_db(update_dict)
+    _invalidate_catalog_update(app, update_dict)
 
-    if app['approved'] and (app['private'] is None or app['private'] is False):
-        invalidate_approved_apps_cache()
-    delete_app_cache_by_id(app_id)
-
-    tools_count = len(fetched_tools) if fetched_tools else 0
-    return {'status': 'ok', 'tools_count': tools_count}
+    return {'status': 'ok', 'tools_count': len(update_dict.get('chat_tools', []))}
 
 
 @router.delete('/v1/apps/{app_id}', tags=['v1'], response_model=AppMutationResponse)
@@ -1366,6 +1547,8 @@ def delete_app(app_id: str, uid: str = Depends(auth.get_current_user_uid)):
     delete_app_from_db(app_id)
     if app['approved']:
         invalidate_approved_apps_cache()
+    if app.get('is_popular'):
+        invalidate_popular_apps_cache()
     delete_app_cache_by_id(app_id)
     return {'status': 'ok'}
 
@@ -1376,15 +1559,9 @@ def get_app_details(
     uid: str = Depends(auth.get_current_user_uid),
     http_request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request; direct callers omit it
 ):
-    app = get_available_app_by_id_with_reviews(app_id, uid)
-    app = _safe_app_from_dict(app)
+    app = app_for_viewer(get_available_app_by_id_with_reviews(app_id, uid), uid)
     if not app:
         raise HTTPException(status_code=404, detail='App not found')
-    if not app.approved and app.uid != uid:
-        raise HTTPException(status_code=404, detail='App not found')
-    if app.private is not None:
-        if app.private and app.uid != uid:
-            raise HTTPException(status_code=403, detail='You are not authorized to view this app')
 
     # is user paid
     app.is_user_paid = get_is_user_paid_app(app.id, uid)
@@ -1449,7 +1626,7 @@ def issue_zapier_connection(app_id: str, request: Request):
             integration.get('app_home_url'),
             *(step.get('url') for step in integration.get('auth_steps') or [] if isinstance(step, dict)),
         ]
-        if not any(url and all(claims.get(k) == v for k, v in transport.launch_binding(url).items()) for url in urls):
+        if not transport.grant_matches(claims, urls):
             raise ValueError('Grant does not match the app setup URL')
     except (ValueError, jwt.PyJWTError):
         raise HTTPException(status_code=401, detail='Invalid or expired Zapier setup credential') from None
@@ -1607,25 +1784,60 @@ def reply_to_review(app_id: str, data: ReplyToReviewRequest, uid: str = Depends(
     return {'status': 'ok'}
 
 
+def _resolve_optional_viewer_uid(http_request: Optional[Request]) -> Optional[str]:
+    if http_request is None:
+        return None
+    authorization = http_request.headers.get('authorization')
+    if not authorization:
+        return None
+    return auth.get_current_user_uid_readonly(authorization=authorization, request=http_request)
+
+
 @router.get('/v1/apps/{app_id}/reviews', tags=['v1'], response_model=List[AppReview])
-def app_reviews(app_id: str):
+def app_reviews(
+    app_id: str,
+    http_request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request; direct callers omit it
+):
+    viewer_uid = _resolve_optional_viewer_uid(http_request)
+    app = get_app_by_id_db(app_id)
+    if not app:
+        return []
+    is_owner = viewer_uid is not None and app.get('uid') == viewer_uid
+    if not is_owner and (app.get('private') or not app.get('approved')):
+        return []
     reviews = get_app_reviews(app_id)
     reviews = [details for details in reviews.values() if details.get('review')]
-    return reviews
+    return reviews_for_viewer(reviews, app_id=app_id, app_owner_uid=app.get('uid'), viewer_uid=viewer_uid)
 
 
 @router.patch('/v1/apps/{app_id}/change-visibility', tags=['v1'], response_model=AppMutationResponse)
-def change_app_visibility(app_id: str, private: bool, uid: str = Depends(auth.get_current_user_uid)):
+def change_app_visibility(
+    app_id: str,
+    private: bool,
+    uid: str = Depends(auth.get_current_user_uid),
+    private_sources: Optional[PrivateSources] = None,
+):
+    asked_at = datetime.now(timezone.utc)
     app_data = get_available_app_by_id(app_id, uid)
     app = _safe_app_from_dict(app_data)
     if not app:
         raise HTTPException(status_code=404, detail='App not found')
     if app.uid != uid:
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
-    if app_data and has_mcp_integration(app_data) and app.private and not private:
+    if app_data and is_persona(app_data) and not private:
+        auth.check_rate_limit_inline(uid, 'apps:persona_sources')  # publishing can start a rebuild
+        review = _PUBLICATION_REVIEW if has_mcp_integration(app_data) and app.private else None
+        edit = {**(review or {}), 'private': False}
+        persona = save_persona_edit(app_id, uid, edit, requested=private_sources, asked_at=asked_at)
+        if persona is None:
+            raise HTTPException(status_code=404, detail='App not found')
+        _start_rebuild(persona, app_data)
+    elif app_data and has_mcp_integration(app_data) and app.private and not private:
         # Older registrations marked private connections approved. Submit those
         # connections for review in the same write that changes their visibility.
-        update_app_in_db({'id': app_id, 'private': False, **_MCP_PUBLICATION_REVIEW})
+        update_app_in_db({'id': app_id, 'private': False, **_PUBLICATION_REVIEW})
+    elif private and app.is_popular is True:
+        update_app_in_db({'id': app_id, 'private': True, 'is_popular': False})
     else:
         update_app_visibility_in_db(app_id, private)
     # Toggling visibility of an approved app changes whether it appears in the public marketplace
@@ -1634,7 +1846,7 @@ def change_app_visibility(app_id: str, private: bool, uid: str = Depends(auth.ge
     # (issue #3783).
     if app.approved:
         invalidate_approved_apps_cache()
-    if app.is_popular and app_data and has_mcp_integration(app_data):
+    if app.is_popular is True:
         invalidate_popular_apps_cache()
     delete_app_cache_by_id(app_id)
     return {'status': 'ok'}
@@ -1986,22 +2198,37 @@ async def verify_twitter_ownership_tweet(
     user_info = auth.get_user(uid)
     provider_data = [p.provider_id for p in user_info.provider_data]
 
+    uses_existing_persona = 'google.com' in provider_data or 'apple.com' in provider_data
+    if uses_existing_persona and persona_id:
+        if '/' in persona_id:
+            raise HTTPException(status_code=404, detail='Persona not found')
+        existing = await run_blocking(db_executor, get_persona_by_id_db, persona_id)
+        if not existing:
+            raise HTTPException(status_code=404, detail='Persona not found')
+        if existing.get('uid') != uid:
+            raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
+
     # Verify handle
     if handle.startswith('@'):
         handle = handle[1:]
     if username.startswith('@'):
         username = username[1:]
-    persona = None
     res = await verify_latest_tweet(username, handle)
     if res['verified']:
-        if not ('google.com' in provider_data or 'apple.com' in provider_data):
-            persona = await upsert_persona_from_twitter_profile(username, handle, uid)
-        else:
-            if persona_id:
-                persona = await add_twitter_to_persona(handle, persona_id)
-
-    if persona:
-        res['persona_id'] = persona['id']
+        if not uses_existing_persona:
+            try:
+                persona = await upsert_persona_from_twitter_profile(username, handle, uid)
+            except ValueError as error:
+                if str(error) != 'username_taken':
+                    raise
+                raise HTTPException(status_code=409, detail='Username is already taken') from error
+            if persona is None:
+                raise HTTPException(status_code=404, detail='Persona not found')
+            res['persona_id'] = persona['id']
+        elif persona_id:
+            if not await add_twitter_to_persona(handle, persona_id, uid):
+                raise HTTPException(status_code=404, detail='Persona not found')
+            res['persona_id'] = persona_id
 
     return res
 
@@ -2077,20 +2304,39 @@ async def update_omi_persona_connected_accounts(uid: str):
         personas = await run_blocking(db_executor, get_omi_persona_apps_by_uid_db, uid)
 
         for persona in personas:
-            connected_accounts = persona.get('connected_accounts', [])
-            if 'omi' not in connected_accounts:
-                connected_accounts.append('omi')
-
-                update_data = persona
-                update_data['connected_accounts'] = connected_accounts
-                update_data['updated_at'] = datetime.now(timezone.utc)
-                update_data['persona_prompt'] = await generate_persona_prompt(uid, update_data)
-                update_data['description'] = await run_blocking(
-                    llm_executor, generate_persona_desc, uid, update_data['name']
+            connected_accounts = persona.get('connected_accounts') or []
+            if 'omi' in connected_accounts or not runs_as_persona(persona):
+                continue
+            try:
+                # Connecting Omi to a persona that is already public adds new content to it, so without an
+                # answer it gets public content only.
+                accounts = {'connected_accounts': [*connected_accounts, 'omi']}
+                built_from = {**persona, **accounts, **edit_sources(persona, accounts)}
+                choice = built_from.get('private_sources')
+                generated = {
+                    'persona_prompt': await generate_persona_prompt(uid, built_from),
+                    'description': await run_blocking(
+                        llm_executor, generate_persona_desc, uid, persona['name'], choice
+                    ),
+                }
+                saved = await run_blocking(
+                    db_executor,
+                    partial(
+                        save_persona_edit,
+                        persona['id'],
+                        uid,
+                        {'updated_at': datetime.now(timezone.utc)},
+                        generated=generated,
+                        built_with=choice,
+                        connect='omi',
+                    ),
                 )
-
-                await run_blocking(db_executor, update_app_in_db, update_data)
+                if saved is not None:
+                    _start_rebuild(saved, persona)
                 await run_blocking(db_executor, delete_app_cache_by_id, persona['id'])
+            except Exception as e:
+                # One bad persona must not stop the rest of the migration.
+                logger.error(f"Error updating persona connected accounts for {persona.get('id')}: {type(e).__name__}")
     except Exception as e:
         logger.error(f"Error updating persona connected accounts: {e}")
 
@@ -2195,7 +2441,6 @@ async def add_mcp_server(data: McpServerRequest, uid: str = Depends(auth.get_cur
             code_challenge=code_challenge,
         )
         logger.info(f"[MCP OAuth] client_id={client_info['client_id']}, redirect_uri={redirect_uri}")
-        logger.info(f"[MCP OAuth] auth_url={auth_url}")
 
         # Create app in pending state (no tools yet)
         app_dict = {
@@ -2441,47 +2686,107 @@ async def refresh_mcp_tools(app_id: str, uid: str = Depends(auth.get_current_use
     if app_data.get('uid') != uid:
         raise HTTPException(status_code=403, detail='Not authorized')
 
-    ext = app_data.get('external_integration', {})
+    ext = app_data.get('external_integration') or {}
     server_url = ext.get('mcp_server_url')
     if not server_url:
         raise HTTPException(status_code=422, detail='App is not an MCP server app')
 
-    oauth_tokens = ext.get('mcp_oauth_tokens')
+    raw_oauth_tokens = ext.get('mcp_oauth_tokens')
+    oauth_tokens = raw_oauth_tokens if isinstance(raw_oauth_tokens, dict) else None
     access_token = oauth_tokens.get('access_token') if oauth_tokens else None
 
     try:
         tools = await discover_mcp_tools(server_url, access_token)
     except PermissionError:
         # Try token refresh
-        if oauth_tokens and oauth_tokens.get('refresh_token'):
-            new_tokens = await refresh_oauth_token(
-                oauth_tokens['token_endpoint'],
-                oauth_tokens['refresh_token'],
-                oauth_tokens['client_id'],
-                oauth_tokens.get('client_secret'),
-            )
-            oauth_tokens['access_token'] = new_tokens['access_token']
-            if new_tokens.get('refresh_token'):
-                oauth_tokens['refresh_token'] = new_tokens['refresh_token']
+        if (
+            oauth_tokens
+            and isinstance(oauth_tokens.get('refresh_token'), str)
+            and oauth_tokens['refresh_token'].strip()
+            and oauth_tokens.get('token_endpoint')
+            and oauth_tokens.get('client_id')
+        ):
+            old_refresh_token = oauth_tokens['refresh_token']
+            effective_access_token: Optional[str] = None
+            try:
+                new_tokens = await refresh_oauth_token(
+                    oauth_tokens['token_endpoint'],
+                    old_refresh_token,
+                    oauth_tokens['client_id'],
+                    oauth_tokens.get('client_secret'),
+                )
+            except (httpx.HTTPError, UnsafeWebhookURLError, ValueError, KeyError) as refresh_err:
+                status_part = (
+                    f' status={refresh_err.response.status_code}'
+                    if isinstance(refresh_err, httpx.HTTPStatusError)
+                    else ''
+                )
+                logger.warning(
+                    '[MCP OAuth] Token refresh failed during tool refresh for app %s: %s%s',
+                    app_id,
+                    type(refresh_err).__name__,
+                    status_part,
+                )
+                fresh_app = await run_blocking(db_executor, get_app_by_id_db, app_id)
+                fresh_ext = fresh_app.get('external_integration') if isinstance(fresh_app, dict) else None
+                raw_fresh_tokens = (
+                    fresh_ext.get('mcp_oauth_tokens')
+                    if isinstance(fresh_app, dict) and fresh_app.get('uid') == uid and isinstance(fresh_ext, dict)
+                    else None
+                )
+                fresh_tokens = raw_fresh_tokens if isinstance(raw_fresh_tokens, dict) else {}
+                fresh_access = fresh_tokens.get('access_token')
+                fresh_refresh = fresh_tokens.get('refresh_token')
+                if (
+                    isinstance(fresh_access, str)
+                    and fresh_access
+                    and (
+                        fresh_access != access_token
+                        or (isinstance(fresh_refresh, str) and fresh_refresh and fresh_refresh != old_refresh_token)
+                    )
+                ):
+                    effective_access_token = fresh_access
+                else:
+                    raise HTTPException(status_code=401, detail='MCP server requires re-authorization')
+            else:
+                refresh_payload = build_refreshed_oauth_payload(new_tokens)
+                committed, persisted_tokens = await run_blocking(
+                    db_executor,
+                    commit_mcp_oauth_token_refresh,
+                    app_id,
+                    old_refresh_token,
+                    refresh_payload,
+                    expected_uid=uid,
+                )
+                await run_blocking(db_executor, delete_app_cache_by_id, app_id)
+                if committed:
+                    effective_access_token = (
+                        persisted_tokens.get('access_token')
+                        if isinstance(persisted_tokens, dict) and persisted_tokens.get('access_token')
+                        else refresh_payload['access_token']
+                    )
+                elif persisted_tokens is None:
+                    raise HTTPException(status_code=409, detail='Authorization superseded')
+                elif isinstance(persisted_tokens.get('access_token'), str) and persisted_tokens['access_token']:
+                    effective_access_token = persisted_tokens['access_token']
+                else:
+                    raise HTTPException(status_code=401, detail='MCP server requires re-authorization')
 
-            tools = await discover_mcp_tools(server_url, new_tokens['access_token'])
-
-            update_dict = {
-                'id': app_id,
-                'external_integration': {
-                    'mcp_server_url': server_url,
-                    'mcp_oauth_tokens': oauth_tokens,
-                },
-                'chat_tools': _serialize_chat_tools_for_firestore(tools),
-            }
-            await _apply_discovered_tools(app_data, update_dict)
-
-            return {'tools_count': len(tools), 'tool_names': [t.name for t in tools]}
-        raise HTTPException(status_code=401, detail='MCP server requires re-authorization')
+            try:
+                tools = await discover_mcp_tools(server_url, effective_access_token)
+            except PermissionError:
+                raise HTTPException(status_code=401, detail='MCP server requires re-authorization')
+            except HTTPException:
+                raise
+            except Exception as e:
+                logger.error(f'Failed to discover tools after token refresh: {sanitize(str(e))}')
+                raise HTTPException(status_code=502, detail='Failed to discover tools')
+        else:
+            raise HTTPException(status_code=401, detail='MCP server requires re-authorization')
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Failed to discover tools: {e}")
+        logger.error(f'Failed to discover tools: {sanitize(str(e))}')
         raise HTTPException(status_code=502, detail='Failed to discover tools')
 
     update_dict = {
@@ -2662,8 +2967,7 @@ async def enable_app_endpoint(app_id: str, request: Request, uid: str = Depends(
 def disable_app_endpoint(app_id: str, request: Request, uid: str = Depends(auth.get_current_user_uid)):
     # Allow users to always disable apps they have installed, even if the app
     # was made private after installation (see issue #4886).
-    if is_app_enabled(uid, app_id):
-        disable_app(uid, app_id)
+    if disable_app(uid, app_id):
         app = get_available_app_by_id(app_id, uid)
         if app:
             app = _safe_app_from_dict(app)
@@ -2725,10 +3029,23 @@ def check_is_tester(uid: str = Depends(auth.get_current_user_uid)):
 
 
 @router.get('/v1/apps/public/unapproved', tags=['v1'], response_model=List[UnapprovedPublicAppResponse])
-def get_unapproved_public_apps(secret_key: str = Header(...)):
+def get_unapproved_public_apps(
+    response: Response,
+    secret_key: str = Header(...),
+    review_versions: Annotated[bool, Query(include_in_schema=False)] = False,
+):
     if not has_valid_admin_key(secret_key):
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
-    return [redact_app_credentials(app) for app in get_unapproved_public_apps_db()]
+    rows = get_unapproved_public_apps_db(review_versions=review_versions)
+    if not review_versions:
+        return [redact_app_credentials(app) for app in rows]
+    response.headers['X-Omi-App-Review-Versioning'] = '1'
+    results = []
+    for app in rows:
+        redacted = redact_app_credentials(app)
+        redacted['review_has_credentials'] = redacted != without_unused_persona_prompt(app)
+        results.append(redacted)
+    return results
 
 
 @router.patch('/v1/apps/{app_id}/popular', tags=['v1'], response_model=AppMutationResponse)
@@ -2741,36 +3058,79 @@ def set_app_popular(app_id: str, value: bool = Query(...), secret_key: str = Hea
     return {'status': 'ok'}
 
 
+_REVIEW_REJECTION_REASONS = {
+    'prompt': 'Please replace the placeholder with a complete prompt.',
+    'duplicate': 'This submission duplicates another app in the review queue.',
+    'endpoint': 'Please fix the unavailable endpoint or invalid tools manifest.',
+}
+
+
+def _moderate_app(app_id: str, uid: str, approved: bool, review_version: Optional[str]) -> Optional[tuple[str, str]]:
+    """Apply one moderation decision; return the stored owner and app name to notify, if any."""
+    if review_version is None:
+        app = change_app_approval_status(app_id, approved)
+        if app is None:
+            raise HTTPException(status_code=404, detail='App not found')
+        owner, name = app.get('uid'), app.get('name') or 'your app'
+    else:
+        # The versioned write only matches a submission whose stored owner is ``uid``.
+        owner = uid
+        name = apply_versioned_app_review(app_id, uid, approved, review_version)
+        if name is None:
+            raise HTTPException(status_code=409, detail='App submission changed')
+    invalidate_approved_apps_cache()
+    invalidate_popular_apps_cache()
+    delete_app_cache_by_id(app_id)
+    if not isinstance(owner, str) or not owner:
+        return None
+    return owner, name
+
+
+@router.put('/v1/apps/{app_id}/approve', include_in_schema=False, response_model=AppMutationResponse)
 @router.post('/v1/apps/{app_id}/approve', tags=['v1'], response_model=AppMutationResponse)
-def approve_app(app_id: str, uid: str, secret_key: str = Header(...)):
+def approve_app(
+    app_id: str,
+    uid: str,
+    request: Request,
+    secret_key: str = Header(...),
+    review_version: Annotated[Optional[str], Query(include_in_schema=False)] = None,
+):
     if not has_valid_admin_key(secret_key):
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
-    change_app_approval_status(app_id, True)
-    invalidate_approved_apps_cache()  # App is now public, invalidate cache
-    delete_app_cache_by_id(app_id)
-    app = get_available_app_by_id(app_id, uid)
-    send_notification(
-        uid,
-        'App Approved 🎉',
-        f'Your app {app["name"]} has been approved and is now available for everyone to use 🥳',
-    )
+    if request.method == 'PUT' and review_version is None:
+        raise HTTPException(status_code=422, detail='review_version is required')
+    target = _moderate_app(app_id, uid, True, review_version)
+    if target is not None:
+        owner, name = target
+        send_notification(
+            owner,
+            'App Approved 🎉',
+            f'Your app {name} has been approved and is now available for everyone to use 🥳',
+        )
     return {'status': 'ok'}
 
 
+@router.put('/v1/apps/{app_id}/reject', include_in_schema=False, response_model=AppMutationResponse)
 @router.post('/v1/apps/{app_id}/reject', tags=['v1'], response_model=AppMutationResponse)
-def reject_app(app_id: str, uid: str, secret_key: str = Header(...)):
+def reject_app(
+    app_id: str,
+    uid: str,
+    request: Request,
+    secret_key: str = Header(...),
+    review_version: Annotated[Optional[str], Query(include_in_schema=False)] = None,
+    reason: Annotated[Optional[Literal['prompt', 'duplicate', 'endpoint']], Query(include_in_schema=False)] = None,
+):
     if not has_valid_admin_key(secret_key):
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
-    change_app_approval_status(app_id, False)
-    invalidate_approved_apps_cache()  # App removed from public list, invalidate cache
-    delete_app_cache_by_id(app_id)
-    app = get_available_app_by_id(app_id, uid)
-    # TODO: Add reason for rejection in payload and also redirect to the app page
-    send_notification(
-        uid,
-        'App Rejected 😔',
-        f'Your app {app["name"]} has been rejected. Please make the necessary changes and resubmit for approval.',
-    )
+    if request.method == 'PUT' and review_version is None:
+        raise HTTPException(status_code=422, detail='review_version is required')
+    target = _moderate_app(app_id, uid, False, review_version)
+    if target is not None:
+        owner, name = target
+        message = 'Please make the necessary changes and resubmit for approval.'
+        if reason:
+            message = f'{_REVIEW_REJECTION_REASONS[reason]} You’re welcome to resubmit for approval.'
+        send_notification(owner, 'App Rejected 😔', f'Your app {name} has been rejected. {message}')
     return {'status': 'ok'}
 
 

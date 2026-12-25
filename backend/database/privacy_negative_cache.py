@@ -14,7 +14,7 @@ import time
 
 from config.firestore_read_levers import lever_enabled
 from database.batch_privacy_attempt import token_version
-from database import privacy_check_metrics as metrics, privacy_ttl_cache as ttl_cache
+from database import batch_privacy_negative_cache, privacy_check_metrics as metrics, privacy_ttl_cache as ttl_cache
 from database.batch_pipeline_privacy import PRIVACY_COLLECTION, privacy_owner_key
 from database.fsr_read_cache import cached_read, plane_id
 
@@ -273,6 +273,8 @@ def _shadow(
             except blocked:
                 candidate = 'destructive_operation'
             metrics.decision(family, candidate, uid=uid)
-        metrics.compare(family, reason, candidate, live_evidence=live_evidence, candidate_evidence=evidence)
+        batch_privacy_negative_cache.compare_decision(
+            client, family, reason, candidate, live_evidence=live_evidence, candidate_evidence=evidence
+        )
     except Exception:
         metrics.shadow_error(family)

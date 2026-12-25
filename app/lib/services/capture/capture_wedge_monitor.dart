@@ -54,6 +54,7 @@ class CaptureStorageAtRisk {
   final int retainedCount;
 
   final String reason;
+  bool get isEarlyWarning => reason == 'disk_low';
 }
 
 /// A WAL backlog with no upload progress for
@@ -397,11 +398,16 @@ class CaptureWedgeMonitor extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Ends the storage row the way its own condition ends: the disk admitted a
-  /// write again (or the retention diagnostic stopped reporting a risk). Upload
-  /// progress must not clear it — a full disk keeps refusing recordings while
-  /// an unrelated backlog drains. The retention fingerprint resets so a risk
-  /// that re-reports after a clear re-engages the row instead of being ignored.
+  /// Tell the owner while recording still works. No failure telemetry or forced retry.
+  void observeLowPhoneStorage(DateTime since) {
+    if (_storageAtRisk?.isEarlyWarning == true && _storageAtRisk?.engagedAt == since) return;
+    _lastRetentionRiskFingerprint = null;
+    _resolveStorageEpisodeIfAny();
+    _storageAtRisk = CaptureStorageAtRisk(engagedAt: since, blockedCount: 0, retainedCount: 0, reason: 'disk_low');
+    notifyListeners();
+  }
+
+  /// Only disk recovery can clear this row. Upload progress alone cannot.
   void clearStorageAtRisk() {
     if (_storageAtRisk == null) return;
     _storageAtRisk = null;
@@ -411,10 +417,7 @@ class CaptureWedgeMonitor extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Ends a storage row engaged by disk-admission failure without touching the
-  /// retention fingerprint: the caller has a fresher observation whose telemetry
-  /// dedupe must hold, and whose reason differs, so a returning disk failure
-  /// re-engages the row on its own fingerprint.
+  /// A newer reading ends this row but keeps its telemetry fingerprint.
   void _endStorageAtRiskRow() {
     if (_storageAtRisk == null) return;
     _storageAtRisk = null;
@@ -423,12 +426,7 @@ class CaptureWedgeMonitor extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// A storage row ending with its own condition also ends the local-WAL
-  /// episode that declared it: the capturing page's banner must stop reporting
-  /// a recovered storage problem, and `_canDeclare` must let a later disk
-  /// incident start a fresh recovery. The upload-silence telemetry episode is
-  /// independent and stays for `onUploadCompleted` to later resolve on its own
-  /// terms.
+  /// Resolve the storage prompt independently of any upload-silence episode.
   void _resolveStorageEpisodeIfAny() {
     final state = _devices[localWalDeviceId];
     if (state?.episode?.trigger == triggerStorageAtRisk) {

@@ -1,0 +1,143 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-15T12:00:00Z",
+    "firestore": {
+      "users/uid-test-payments": {
+        "fields": {
+          "subscription": {
+            "mapValue": {
+              "fields": {
+                "current_period_end": {
+                  "integerValue": "1769083200"
+                },
+                "plan": {
+                  "stringValue": "unlimited_v2"
+                },
+                "status": {
+                  "stringValue": "active"
+                },
+                "stripe_subscription_id": {
+                  "stringValue": "sub_fixture"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "id_seed": 1,
+    "providers": [
+      {
+        "lane": "stripe",
+        "match": {
+          "method": "GET",
+          "path": "/v1/subscriptions/sub_fixture"
+        },
+        "respond": {
+          "json": {
+            "currency": "usd",
+            "current_period_start": 1768478000,
+            "customer": "cus_fixture",
+            "id": "sub_fixture",
+            "items": {
+              "data": [
+                {
+                  "id": "si_fixture",
+                  "price": {
+                    "active": true,
+                    "currency": "usd",
+                    "id": "price_fixture_month",
+                    "recurring": {
+                      "interval": "month",
+                      "interval_count": 1
+                    },
+                    "unit_amount": 2999
+                  },
+                  "quantity": 1
+                }
+              ]
+            },
+            "start_date": 1768478000,
+            "status": "active"
+          },
+          "status": 200
+        }
+      },
+      {
+        "lane": "stripe",
+        "match": {
+          "method": "GET",
+          "path": "/v1/customers/cus_fixture"
+        },
+        "respond": {
+          "json": {
+            "metadata": {
+              "omi_retention_offer_subscription": "sub_older"
+            }
+          },
+          "status": 200
+        }
+      }
+    ],
+    "redis": {}
+  },
+  "id": "payments-retention-claimed",
+  "normalize": [],
+  "python": {
+    "commit": "b2f48124e86f7a1e248a677bdd601574bd2c1682",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "payments.retention"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "currency": null,
+      "discounted_amount": null,
+      "duration_months": 3,
+      "eligible": false,
+      "percent_off": 50,
+      "regular_amount": null
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [
+      {
+        "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lane": "stripe",
+        "method": "GET",
+        "path": "/v1/subscriptions/sub_fixture"
+      },
+      {
+        "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lane": "stripe",
+        "method": "GET",
+        "path": "/v1/customers/cus_fixture"
+      }
+    ],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "payments",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-payments"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/payments/retention-offer",
+    "query": []
+  }
+}

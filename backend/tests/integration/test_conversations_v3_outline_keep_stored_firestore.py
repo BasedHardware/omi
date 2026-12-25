@@ -453,6 +453,8 @@ def world(monkeypatch, request):
         monkeypatch.setenv(name, value)
     # Compare the legacy experiment arms through the outline policy kill switch.
     monkeypatch.setenv('OMI_V3_OUTLINE_POLICY', 'off')
+    # Outline Flex (default on) has its own coverage; these arms compare the Standard outline path.
+    monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', 'off')
     monkeypatch.setenv('CONVERSATIONS_V3_TASKS_URL', 'https://tasks.example.test')
     monkeypatch.setenv('SYNC_TASKS_PROJECT', 'demo-outline-keep-stored')
     monkeypatch.setenv('SYNC_TASKS_LOCATION', 'us-central1')

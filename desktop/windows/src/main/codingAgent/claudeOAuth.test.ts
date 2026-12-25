@@ -185,6 +185,7 @@ describe('credentials file (SDK-native shape, merge-preserving)', () => {
     expect(onDisk.mcpOAuth).toEqual({ keep: 1 })
     expect(onDisk.claudeAiOauth).toBeUndefined()
     expect(readClaudeOauth(env)).toBeNull()
+    expect(claudeAuthStatus(env).connected).toBe(false)
   })
 })
 

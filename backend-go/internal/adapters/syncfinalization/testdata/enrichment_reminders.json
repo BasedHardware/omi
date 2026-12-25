@@ -1,0 +1,704 @@
+{
+  "now": "2026-11-09T11:00:00+00:00",
+  "started": "2026-11-01T02:00:00+00:00",
+  "zone": "America/New_York",
+  "segments": [
+    {
+      "id": "s0",
+      "text": "Remind me tomorrow to order the parts.",
+      "start": 0.0,
+      "end": 1.0,
+      "speaker_id": 2,
+      "is_user": false,
+      "speaker_id_scope": "conversation:fixture",
+      "speaker_identity_status": "unknown"
+    },
+    {
+      "id": "s1",
+      "text": "Remind me on 2026-11-01T01:30 to call.",
+      "start": 1.0,
+      "end": 2.0,
+      "speaker_id": 2,
+      "is_user": false,
+      "speaker_id_scope": "conversation:fixture",
+      "speaker_identity_status": "unknown"
+    },
+    {
+      "id": "s2",
+      "text": "Please remind me to review it at 2026-11-02T09:00.",
+      "start": 2.0,
+      "end": 3.0,
+      "speaker_id": 2,
+      "is_user": false,
+      "speaker_id_scope": "conversation:fixture",
+      "speaker_identity_status": "unknown"
+    },
+    {
+      "id": "s3",
+      "text": "Remind me next week to pack.",
+      "start": 3.0,
+      "end": 4.0,
+      "speaker_id": 2,
+      "is_user": false,
+      "speaker_id_scope": "conversation:fixture",
+      "speaker_identity_status": "unknown"
+    },
+    {
+      "id": "s4",
+      "text": "Remind me to pack.",
+      "start": 4.0,
+      "end": 5.0,
+      "speaker_id": 2,
+      "is_user": false,
+      "speaker_id_scope": "conversation:fixture",
+      "speaker_identity_status": "unknown"
+    },
+    {
+      "id": "s5",
+      "text": "She said remind me today.",
+      "start": 5.0,
+      "end": 6.0,
+      "speaker_id": 2,
+      "is_user": false,
+      "speaker_id_scope": "conversation:fixture",
+      "speaker_identity_status": "unknown"
+    },
+    {
+      "id": "s6",
+      "text": "Remind me to pack.",
+      "start": 6.0,
+      "end": 7.0,
+      "speaker_id": 2,
+      "is_user": false,
+      "speaker_id_scope": "conversation:fixture",
+      "speaker_identity_status": "unknown"
+    },
+    {
+      "id": "s7",
+      "text": "Remind me today.",
+      "start": 7.0,
+      "end": 8.0,
+      "speaker_id": 2,
+      "is_user": false,
+      "speaker_id_scope": "conversation:fixture",
+      "speaker_identity_status": "unknown"
+    },
+    {
+      "id": "s8",
+      "text": "Remind me on 2026-03-08T02:30.",
+      "start": 8.0,
+      "end": 9.0,
+      "speaker_id": 2,
+      "is_user": false,
+      "speaker_id_scope": "conversation:fixture",
+      "speaker_identity_status": "unknown"
+    },
+    {
+      "id": "s9",
+      "text": "Remind me by 2026-11-01T01:30-05:00.",
+      "start": 9.0,
+      "end": 10.0,
+      "speaker_id": 2,
+      "is_user": false,
+      "speaker_id_scope": "conversation:fixture",
+      "speaker_identity_status": "unknown"
+    },
+    {
+      "id": "s10",
+      "text": "Remind me on 2026-11-01T01:30+03:00.",
+      "start": 10.0,
+      "end": 11.0,
+      "speaker_id": 2,
+      "is_user": false,
+      "speaker_id_scope": "conversation:fixture",
+      "speaker_identity_status": "unknown"
+    },
+    {
+      "id": "s11",
+      "text": "Remind me February 30.",
+      "start": 11.0,
+      "end": 12.0,
+      "speaker_id": 2,
+      "is_user": false,
+      "speaker_id_scope": "conversation:fixture",
+      "speaker_identity_status": "unknown"
+    },
+    {
+      "id": "s12",
+      "text": "Remind me on February 29th.",
+      "start": 12.0,
+      "end": 13.0,
+      "speaker_id": 2,
+      "is_user": false,
+      "speaker_id_scope": "conversation:fixture",
+      "speaker_identity_status": "unknown"
+    }
+  ],
+  "raw": [
+    {
+      "description": "Test reminder",
+      "source_segment_ids": [
+        "s0",
+        "fake"
+      ],
+      "reminder_intent": {
+        "kind": "explicit_reminder",
+        "due_expression": "tomorrow"
+      }
+    },
+    {
+      "description": "Test reminder",
+      "source_segment_ids": [
+        "s1"
+      ],
+      "reminder_intent": {
+        "kind": "explicit_reminder",
+        "due_expression": "2026-11-01T01:30"
+      }
+    },
+    {
+      "description": "Test reminder",
+      "source_segment_ids": [
+        "s2"
+      ],
+      "reminder_intent": {
+        "kind": "explicit_reminder",
+        "due_expression": "2026-11-02T09:00"
+      }
+    },
+    {
+      "description": "Test reminder",
+      "source_segment_ids": [
+        "s3"
+      ],
+      "reminder_intent": {
+        "kind": "explicit_reminder",
+        "due_expression": "next week"
+      }
+    },
+    {
+      "description": "Test reminder",
+      "source_segment_ids": [
+        "s4"
+      ],
+      "reminder_intent": {
+        "kind": "explicit_reminder",
+        "due_expression": null
+      }
+    },
+    {
+      "description": "Test reminder",
+      "source_segment_ids": [
+        "s5"
+      ],
+      "reminder_intent": {
+        "kind": "explicit_reminder",
+        "due_expression": "today"
+      }
+    },
+    {
+      "description": "Test reminder",
+      "source_segment_ids": [
+        "s6"
+      ],
+      "reminder_intent": {
+        "kind": "explicit_reminder",
+        "due_expression": "today"
+      }
+    },
+    {
+      "description": "Test reminder",
+      "source_segment_ids": [
+        "s7"
+      ],
+      "reminder_intent": {
+        "kind": "quoted",
+        "due_expression": "today"
+      }
+    },
+    {
+      "description": "Test reminder",
+      "source_segment_ids": [
+        "s8"
+      ],
+      "reminder_intent": {
+        "kind": "explicit_reminder",
+        "due_expression": "2026-03-08T02:30"
+      }
+    },
+    {
+      "description": "Test reminder",
+      "source_segment_ids": [
+        "s9"
+      ],
+      "reminder_intent": {
+        "kind": "explicit_reminder",
+        "due_expression": "by 2026-11-01T01:30-05:00"
+      }
+    },
+    {
+      "description": "Test reminder",
+      "source_segment_ids": [
+        "s10"
+      ],
+      "reminder_intent": {
+        "kind": "explicit_reminder",
+        "due_expression": "2026-11-01T01:30+03:00"
+      }
+    },
+    {
+      "description": "Test reminder",
+      "source_segment_ids": [
+        "s11"
+      ],
+      "reminder_intent": {
+        "kind": "explicit_reminder",
+        "due_expression": "February 30"
+      }
+    },
+    {
+      "description": "Test reminder",
+      "source_segment_ids": [
+        "s12"
+      ],
+      "reminder_intent": {
+        "kind": "explicit_reminder",
+        "due_expression": "February 29th"
+      }
+    }
+  ],
+  "actions": [
+    {
+      "description": "Test reminder",
+      "completed": false,
+      "created_at": "2026-11-09T11:00:00Z",
+      "updated_at": null,
+      "due_at": null,
+      "due": {
+        "kind": "date",
+        "date": "2026-11-01",
+        "timezone": "America/New_York",
+        "instant": null,
+        "expression": "tomorrow",
+        "year_basis": "source_relative",
+        "reason": null
+      },
+      "reminder_intent": {
+        "kind": "explicit_reminder",
+        "due_expression": "tomorrow"
+      },
+      "reminder_origin": {
+        "policy_revision": "explicit-reminders-v1",
+        "input_revision": "1bff15e2e6d023f059c1cd479adeb856b55af65c721549747676fe94cc5d19e2",
+        "speaker_evidence_revision": "speaker-role-map-v1:7feb3e35317e9b99bd44c40e3edd4d72",
+        "source_at": "2026-11-01T02:00:00Z",
+        "extracted_at": "2026-11-09T11:00:00Z",
+        "review_reason": "owner_unresolved"
+      },
+      "completed_at": null,
+      "conversation_id": null,
+      "capture_kind": "explicit_command",
+      "capture_confidence": null,
+      "ownership_confidence": 0.0,
+      "capture_owner": "unknown",
+      "owner_name": null,
+      "context": "Review speaker: confirm who requested this reminder. Due 2026-11-01 (all day, America/New_York).",
+      "due_certainty": null,
+      "concrete_deliverable": true,
+      "candidate_action": null,
+      "target_task_id": null,
+      "source_segment_ids": [
+        "s0"
+      ]
+    },
+    {
+      "description": "Test reminder",
+      "completed": false,
+      "created_at": "2026-11-09T11:00:00Z",
+      "updated_at": null,
+      "due_at": null,
+      "due": {
+        "kind": "unresolved",
+        "date": null,
+        "timezone": null,
+        "instant": null,
+        "expression": "2026-11-01T01:30",
+        "year_basis": null,
+        "reason": "dst_gap_or_fold"
+      },
+      "reminder_intent": {
+        "kind": "explicit_reminder",
+        "due_expression": "2026-11-01T01:30"
+      },
+      "reminder_origin": {
+        "policy_revision": "explicit-reminders-v1",
+        "input_revision": "a018b141c0493b8bf0b8e932a052bad4017f8867c1badb0a64bd361b77b2d658",
+        "speaker_evidence_revision": "speaker-role-map-v1:7feb3e35317e9b99bd44c40e3edd4d72",
+        "source_at": "2026-11-01T02:00:01Z",
+        "extracted_at": "2026-11-09T11:00:00Z",
+        "review_reason": "owner_unresolved"
+      },
+      "completed_at": null,
+      "conversation_id": null,
+      "capture_kind": "explicit_command",
+      "capture_confidence": null,
+      "ownership_confidence": 0.0,
+      "capture_owner": "unknown",
+      "owner_name": null,
+      "context": "Review speaker: confirm who requested this reminder. Date needs review: 2026-11-01T01:30.",
+      "due_certainty": null,
+      "concrete_deliverable": true,
+      "candidate_action": null,
+      "target_task_id": null,
+      "source_segment_ids": [
+        "s1"
+      ]
+    },
+    {
+      "description": "Test reminder",
+      "completed": false,
+      "created_at": "2026-11-09T11:00:00Z",
+      "updated_at": null,
+      "due_at": "2026-11-02T14:00:00Z",
+      "due": {
+        "kind": "instant",
+        "date": null,
+        "timezone": "America/New_York",
+        "instant": "2026-11-02T14:00:00Z",
+        "expression": "2026-11-02T09:00",
+        "year_basis": "spoken",
+        "reason": null
+      },
+      "reminder_intent": {
+        "kind": "explicit_reminder",
+        "due_expression": "2026-11-02T09:00"
+      },
+      "reminder_origin": {
+        "policy_revision": "explicit-reminders-v1",
+        "input_revision": "73674989c8ef3e979c25c7947247a70c9b24945937590bf4ff1e62eab4fa9545",
+        "speaker_evidence_revision": "speaker-role-map-v1:7feb3e35317e9b99bd44c40e3edd4d72",
+        "source_at": "2026-11-01T02:00:02Z",
+        "extracted_at": "2026-11-09T11:00:00Z",
+        "review_reason": "owner_unresolved"
+      },
+      "completed_at": null,
+      "conversation_id": null,
+      "capture_kind": "explicit_command",
+      "capture_confidence": null,
+      "ownership_confidence": 0.0,
+      "capture_owner": "unknown",
+      "owner_name": null,
+      "context": "Review speaker: confirm who requested this reminder.",
+      "due_certainty": null,
+      "concrete_deliverable": true,
+      "candidate_action": null,
+      "target_task_id": null,
+      "source_segment_ids": [
+        "s2"
+      ]
+    },
+    {
+      "description": "Test reminder",
+      "completed": false,
+      "created_at": "2026-11-09T11:00:00Z",
+      "updated_at": null,
+      "due_at": null,
+      "due": {
+        "kind": "unresolved",
+        "date": null,
+        "timezone": null,
+        "instant": null,
+        "expression": "next week",
+        "year_basis": null,
+        "reason": "unsupported_or_ambiguous_expression"
+      },
+      "reminder_intent": {
+        "kind": "explicit_reminder",
+        "due_expression": "next week"
+      },
+      "reminder_origin": {
+        "policy_revision": "explicit-reminders-v1",
+        "input_revision": "f585c86d0a560fca2c3ffd1ac745a513ca700524d9ee683ab6ec86973d56fcff",
+        "speaker_evidence_revision": "speaker-role-map-v1:7feb3e35317e9b99bd44c40e3edd4d72",
+        "source_at": "2026-11-01T02:00:03Z",
+        "extracted_at": "2026-11-09T11:00:00Z",
+        "review_reason": "owner_unresolved"
+      },
+      "completed_at": null,
+      "conversation_id": null,
+      "capture_kind": "explicit_command",
+      "capture_confidence": null,
+      "ownership_confidence": 0.0,
+      "capture_owner": "unknown",
+      "owner_name": null,
+      "context": "Review speaker: confirm who requested this reminder. Date needs review: next week.",
+      "due_certainty": null,
+      "concrete_deliverable": true,
+      "candidate_action": null,
+      "target_task_id": null,
+      "source_segment_ids": [
+        "s3"
+      ]
+    },
+    {
+      "description": "Test reminder",
+      "completed": false,
+      "created_at": "2026-11-09T11:00:00Z",
+      "updated_at": null,
+      "due_at": null,
+      "due": {
+        "kind": "none",
+        "date": null,
+        "timezone": null,
+        "instant": null,
+        "expression": null,
+        "year_basis": null,
+        "reason": null
+      },
+      "reminder_intent": {
+        "kind": "explicit_reminder",
+        "due_expression": null
+      },
+      "reminder_origin": {
+        "policy_revision": "explicit-reminders-v1",
+        "input_revision": "9661859acbc485c46f2ebba39a594a667e349b2bfe375655ed79518c69cf5f38",
+        "speaker_evidence_revision": "speaker-role-map-v1:7feb3e35317e9b99bd44c40e3edd4d72",
+        "source_at": "2026-11-01T02:00:04Z",
+        "extracted_at": "2026-11-09T11:00:00Z",
+        "review_reason": "owner_unresolved"
+      },
+      "completed_at": null,
+      "conversation_id": null,
+      "capture_kind": "explicit_command",
+      "capture_confidence": null,
+      "ownership_confidence": 0.0,
+      "capture_owner": "unknown",
+      "owner_name": null,
+      "context": "Review speaker: confirm who requested this reminder.",
+      "due_certainty": null,
+      "concrete_deliverable": true,
+      "candidate_action": null,
+      "target_task_id": null,
+      "source_segment_ids": [
+        "s4"
+      ]
+    },
+    {
+      "description": "Test reminder",
+      "completed": false,
+      "created_at": "2026-11-09T11:00:00Z",
+      "updated_at": null,
+      "due_at": null,
+      "due": {
+        "kind": "unresolved",
+        "date": null,
+        "timezone": null,
+        "instant": null,
+        "expression": "2026-03-08T02:30",
+        "year_basis": null,
+        "reason": "dst_gap_or_fold"
+      },
+      "reminder_intent": {
+        "kind": "explicit_reminder",
+        "due_expression": "2026-03-08T02:30"
+      },
+      "reminder_origin": {
+        "policy_revision": "explicit-reminders-v1",
+        "input_revision": "c7f95eeb1cad2503700a798b9f432367756f915a40f39ee96a0c2d1ba11b0a2b",
+        "speaker_evidence_revision": "speaker-role-map-v1:7feb3e35317e9b99bd44c40e3edd4d72",
+        "source_at": "2026-11-01T02:00:08Z",
+        "extracted_at": "2026-11-09T11:00:00Z",
+        "review_reason": "owner_unresolved"
+      },
+      "completed_at": null,
+      "conversation_id": null,
+      "capture_kind": "explicit_command",
+      "capture_confidence": null,
+      "ownership_confidence": 0.0,
+      "capture_owner": "unknown",
+      "owner_name": null,
+      "context": "Review speaker: confirm who requested this reminder. Date needs review: 2026-03-08T02:30.",
+      "due_certainty": null,
+      "concrete_deliverable": true,
+      "candidate_action": null,
+      "target_task_id": null,
+      "source_segment_ids": [
+        "s8"
+      ]
+    },
+    {
+      "description": "Test reminder",
+      "completed": false,
+      "created_at": "2026-11-09T11:00:00Z",
+      "updated_at": null,
+      "due_at": "2026-11-01T06:30:00Z",
+      "due": {
+        "kind": "instant",
+        "date": null,
+        "timezone": "America/New_York",
+        "instant": "2026-11-01T06:30:00Z",
+        "expression": "by 2026-11-01T01:30-05:00",
+        "year_basis": "spoken",
+        "reason": null
+      },
+      "reminder_intent": {
+        "kind": "explicit_reminder",
+        "due_expression": "by 2026-11-01T01:30-05:00"
+      },
+      "reminder_origin": {
+        "policy_revision": "explicit-reminders-v1",
+        "input_revision": "c5e3dae60ea033e9aae2dc63bbdd5ebae834fc532a382cfa60dc14f8e17e6755",
+        "speaker_evidence_revision": "speaker-role-map-v1:7feb3e35317e9b99bd44c40e3edd4d72",
+        "source_at": "2026-11-01T02:00:09Z",
+        "extracted_at": "2026-11-09T11:00:00Z",
+        "review_reason": "owner_unresolved"
+      },
+      "completed_at": null,
+      "conversation_id": null,
+      "capture_kind": "explicit_command",
+      "capture_confidence": null,
+      "ownership_confidence": 0.0,
+      "capture_owner": "unknown",
+      "owner_name": null,
+      "context": "Review speaker: confirm who requested this reminder.",
+      "due_certainty": null,
+      "concrete_deliverable": true,
+      "candidate_action": null,
+      "target_task_id": null,
+      "source_segment_ids": [
+        "s9"
+      ]
+    },
+    {
+      "description": "Test reminder",
+      "completed": false,
+      "created_at": "2026-11-09T11:00:00Z",
+      "updated_at": null,
+      "due_at": null,
+      "due": {
+        "kind": "unresolved",
+        "date": null,
+        "timezone": null,
+        "instant": null,
+        "expression": "2026-11-01T01:30+03:00",
+        "year_basis": null,
+        "reason": "offset_timezone_conflict"
+      },
+      "reminder_intent": {
+        "kind": "explicit_reminder",
+        "due_expression": "2026-11-01T01:30+03:00"
+      },
+      "reminder_origin": {
+        "policy_revision": "explicit-reminders-v1",
+        "input_revision": "ec6aa6924b74feaefe157ec26a7902f5e5e68daf112ce78ffa4fc42f734b7054",
+        "speaker_evidence_revision": "speaker-role-map-v1:7feb3e35317e9b99bd44c40e3edd4d72",
+        "source_at": "2026-11-01T02:00:10Z",
+        "extracted_at": "2026-11-09T11:00:00Z",
+        "review_reason": "owner_unresolved"
+      },
+      "completed_at": null,
+      "conversation_id": null,
+      "capture_kind": "explicit_command",
+      "capture_confidence": null,
+      "ownership_confidence": 0.0,
+      "capture_owner": "unknown",
+      "owner_name": null,
+      "context": "Review speaker: confirm who requested this reminder. Date needs review: 2026-11-01T01:30+03:00.",
+      "due_certainty": null,
+      "concrete_deliverable": true,
+      "candidate_action": null,
+      "target_task_id": null,
+      "source_segment_ids": [
+        "s10"
+      ]
+    },
+    {
+      "description": "Test reminder",
+      "completed": false,
+      "created_at": "2026-11-09T11:00:00Z",
+      "updated_at": null,
+      "due_at": null,
+      "due": {
+        "kind": "unresolved",
+        "date": null,
+        "timezone": null,
+        "instant": null,
+        "expression": "February 30",
+        "year_basis": null,
+        "reason": "invalid_date"
+      },
+      "reminder_intent": {
+        "kind": "explicit_reminder",
+        "due_expression": "February 30"
+      },
+      "reminder_origin": {
+        "policy_revision": "explicit-reminders-v1",
+        "input_revision": "61775c7da4c7f2f6417b9f21fc7307ac611e6434836ef2b4b5b6fa4e3cd2d2e3",
+        "speaker_evidence_revision": "speaker-role-map-v1:7feb3e35317e9b99bd44c40e3edd4d72",
+        "source_at": "2026-11-01T02:00:11Z",
+        "extracted_at": "2026-11-09T11:00:00Z",
+        "review_reason": "owner_unresolved"
+      },
+      "completed_at": null,
+      "conversation_id": null,
+      "capture_kind": "explicit_command",
+      "capture_confidence": null,
+      "ownership_confidence": 0.0,
+      "capture_owner": "unknown",
+      "owner_name": null,
+      "context": "Review speaker: confirm who requested this reminder. Date needs review: February 30.",
+      "due_certainty": null,
+      "concrete_deliverable": true,
+      "candidate_action": null,
+      "target_task_id": null,
+      "source_segment_ids": [
+        "s11"
+      ]
+    },
+    {
+      "description": "Test reminder",
+      "completed": false,
+      "created_at": "2026-11-09T11:00:00Z",
+      "updated_at": null,
+      "due_at": null,
+      "due": {
+        "kind": "date",
+        "date": "2028-02-29",
+        "timezone": "America/New_York",
+        "instant": null,
+        "expression": "February 29th",
+        "year_basis": "next_future_occurrence",
+        "reason": null
+      },
+      "reminder_intent": {
+        "kind": "explicit_reminder",
+        "due_expression": "February 29th"
+      },
+      "reminder_origin": {
+        "policy_revision": "explicit-reminders-v1",
+        "input_revision": "63f6478b600e41707cceb1686c3240105930045b55fc41e2f64ca8dae9ff2823",
+        "speaker_evidence_revision": "speaker-role-map-v1:7feb3e35317e9b99bd44c40e3edd4d72",
+        "source_at": "2026-11-01T02:00:12Z",
+        "extracted_at": "2026-11-09T11:00:00Z",
+        "review_reason": "owner_unresolved"
+      },
+      "completed_at": null,
+      "conversation_id": null,
+      "capture_kind": "explicit_command",
+      "capture_confidence": null,
+      "ownership_confidence": 0.0,
+      "capture_owner": "unknown",
+      "owner_name": null,
+      "context": "Review speaker: confirm who requested this reminder. Due 2028-02-29 (all day, America/New_York).",
+      "due_certainty": null,
+      "concrete_deliverable": true,
+      "candidate_action": null,
+      "target_task_id": null,
+      "source_segment_ids": [
+        "s12"
+      ]
+    }
+  ],
+  "system_hash": "96b9aa10c497bd6990a4fec5ead1d7f5f6c5a2d9007743db3c6579ce16d57f3a",
+  "user": "{\"response_language\": \"en\", \"timezone\": \"America/New_York\", \"started_at\": \"2026-11-01T02:00:00+00:00\", \"task_intelligence_capture\": true, \"account_owner_name\": null, \"open_tasks\": [], \"capture_evidence\": \"{\\\"started_at\\\": \\\"Sat 31 Oct 2026, 22:00 America/New_York (UTC-04:00)\\\", \\\"timezone\\\": \\\"America/New_York\\\", \\\"language\\\": \\\"en\\\", \\\"speaker_map\\\": {\\\"c0\\\": null}, \\\"expected_calendar\\\": null, \\\"observed_screen_listing\\\": null, \\\"photo_descriptions\\\": \\\"\\\"}\\nFULL TRANSCRIPT\\n[s0 c0] Remind me tomorrow to order the parts.\\n\\n[s1] Remind me on 2026-11-01T01:30 to call.\\n\\n[s2] Please remind me to review it at 2026-11-02T09:00.\\n\\n[s3] Remind me next week to pack.\\n\\n[s4] Remind me to pack.\\n\\n[s5] She said remind me today.\\n\\n[s6] Remind me to pack.\\n\\n[s7] Remind me today.\\n\\n[s8] Remind me on 2026-03-08T02:30.\\n\\n[s9] Remind me by 2026-11-01T01:30-05:00.\\n\\n[s10] Remind me on 2026-11-01T01:30+03:00.\\n\\n[s11] Remind me February 30.\\n\\n[s12] Remind me on February 29th.\", \"title_people\": \"\", \"screen_speaker_bindings\": []}"
+}

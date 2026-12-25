@@ -124,7 +124,12 @@ Remaining exceptions, called out because they must not change product semantics:
   `utils/durable_queue_policy.py`. Age is sampled store-wide on the periodic
   tick from `get_finalization_job_summary`. The existing
   `listen_finalization_oldest_nonterminal_age_seconds` covers only `queued` and
-  `leased` (system-owned work). User-reconnect waiting is reported separately by
+  `leased` (system-owned work), without missing-audio waits whose recheck is on
+  time; those have `listen_finalization_archive_waits` and
+  `listen_finalization_oldest_archive_wait_age_seconds`, watched by
+  `omi-finalization-archive-waits`. `omi_queue_oldest_ready_age_seconds` for
+  this queue is the same age, so `omi-queue-oldest-ready` leaves those waits out
+  too. User-reconnect waiting is reported separately by
   `listen_finalization_oldest_blocked_byok_age_seconds`, with no alert. BYOK
   expired ownership returns transactionally to `blocked_byok`; legacy recovery
   scans at most 50 rows per active status with rotating cursors and the existing

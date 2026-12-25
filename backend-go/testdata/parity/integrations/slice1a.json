@@ -1,0 +1,1183 @@
+[
+  {
+    "id": "calendar_selection_survives_disconnect",
+    "method": "GET",
+    "path": "/v1/integrations/google_calendar",
+    "auth": "user",
+    "docs": {
+      "users/uid-test-integrations/integrations/google_calendar": {
+        "connected": false,
+        "access_token": "test-token",
+        "refresh_token": "test-secret"
+      },
+      "users/uid-test-integrations": {
+        "google_calendar_read_selections": {
+          "account": [
+            "calendar"
+          ]
+        }
+      }
+    },
+    "status": 200,
+    "response": {
+      "connected": false,
+      "app_key": "google_calendar",
+      "read_selection_configured": true
+    },
+    "reads": 4
+  },
+  {
+    "id": "gmail_scope",
+    "method": "GET",
+    "path": "/v1/integrations/gmail",
+    "auth": "user",
+    "docs": {
+      "users/uid-test-integrations/integrations/google_calendar": {
+        "connected": true,
+        "granted_scopes": [
+          "https://www.googleapis.com/auth/gmail.readonly"
+        ],
+        "access_token": "test-token"
+      }
+    },
+    "status": 200,
+    "response": {
+      "connected": true,
+      "app_key": "gmail"
+    },
+    "reads": 3
+  },
+  {
+    "id": "gmail_scope_missing",
+    "method": "GET",
+    "path": "/v1/integrations/gmail",
+    "auth": "user",
+    "status": 200,
+    "response": {
+      "connected": false,
+      "app_key": "gmail",
+      "available": false
+    },
+    "reads": 3
+  },
+  {
+    "id": "status_missing",
+    "method": "GET",
+    "path": "/v1/integrations/apple-health",
+    "auth": "user",
+    "docs": {
+      "users/uid-test-other/integrations/apple-health": {
+        "connected": true
+      }
+    },
+    "status": 200,
+    "response": {
+      "connected": false,
+      "app_key": "apple-health"
+    },
+    "reads": 3
+  },
+  {
+    "id": "invalid_integration_key",
+    "method": "GET",
+    "path": "/v1/integrations/__invalid__",
+    "auth": "user",
+    "status": 404,
+    "response": {
+      "detail": "Integration not found"
+    },
+    "reads": 1
+  },
+  {
+    "id": "onboarding_not_started",
+    "method": "GET",
+    "path": "/v1/calendar/onboarding/status",
+    "auth": "user",
+    "status": 200,
+    "response": {
+      "connected": false,
+      "onboarding_completed": false,
+      "needs_reconnect": false,
+      "reauth_reason": null,
+      "state": "not_started"
+    },
+    "reads": 3
+  },
+  {
+    "id": "onboarding_skipped",
+    "method": "GET",
+    "path": "/v1/calendar/onboarding/status",
+    "auth": "user",
+    "docs": {
+      "users/uid-test-integrations/integrations/google_calendar": {
+        "onboarding_skipped": true
+      }
+    },
+    "status": 200,
+    "response": {
+      "connected": false,
+      "onboarding_completed": true,
+      "needs_reconnect": false,
+      "reauth_reason": null,
+      "state": "skipped"
+    },
+    "reads": 3
+  },
+  {
+    "id": "onboarding_token_presence",
+    "method": "GET",
+    "path": "/v1/calendar/onboarding/status",
+    "auth": "user",
+    "docs": {
+      "users/uid-test-integrations/integrations/google_calendar": {
+        "connected": true,
+        "access_token": "test-token",
+        "refresh_token": "test-secret"
+      }
+    },
+    "status": 200,
+    "response": {
+      "connected": true,
+      "onboarding_completed": true,
+      "needs_reconnect": false,
+      "reauth_reason": null,
+      "state": "connected"
+    },
+    "reads": 3
+  },
+  {
+    "id": "onboarding_missing_token",
+    "method": "GET",
+    "path": "/v1/calendar/onboarding/status",
+    "auth": "user",
+    "docs": {
+      "users/uid-test-integrations/integrations/google_calendar": {
+        "connected": true
+      }
+    },
+    "status": 200,
+    "response": {
+      "connected": true,
+      "onboarding_completed": true,
+      "needs_reconnect": true,
+      "reauth_reason": null,
+      "state": "needs_reconnect"
+    },
+    "reads": 3
+  },
+  {
+    "id": "onboarding_explicit_reauth",
+    "method": "GET",
+    "path": "/v1/calendar/onboarding/status",
+    "auth": "user",
+    "docs": {
+      "users/uid-test-integrations/integrations/google_calendar": {
+        "reauth_required": true,
+        "reauth_reason": "invalid_grant",
+        "refresh_token": "test-secret"
+      }
+    },
+    "status": 200,
+    "response": {
+      "connected": false,
+      "onboarding_completed": false,
+      "needs_reconnect": true,
+      "reauth_reason": "invalid_grant",
+      "state": "needs_reconnect"
+    },
+    "reads": 3
+  },
+  {
+    "id": "x_disconnected",
+    "method": "GET",
+    "path": "/v1/x/connection-status",
+    "auth": "user",
+    "docs": {
+      "users/uid-test-integrations/integrations/x": {
+        "connected": false,
+        "handle": "hidden"
+      }
+    },
+    "status": 200,
+    "response": {
+      "success": true,
+      "connected": false,
+      "handle": null,
+      "post_count": 0,
+      "memory_count": 0,
+      "syncing": false,
+      "last_synced_at": null,
+      "last_sync_source": null
+    },
+    "reads": 3
+  },
+  {
+    "id": "x_connected",
+    "method": "GET",
+    "path": "/v1/x/connection-status",
+    "auth": "user",
+    "docs": {
+      "users/uid-test-integrations/integrations/x": {
+        "connected": true,
+        "handle": "fixture",
+        "post_count": 4,
+        "syncing": true,
+        "last_sync_source": "oauth",
+        "access_token": "test-token"
+      }
+    },
+    "status": 200,
+    "response": {
+      "success": true,
+      "connected": true,
+      "handle": "fixture",
+      "post_count": 4,
+      "memory_count": 0,
+      "syncing": true,
+      "last_synced_at": null,
+      "last_sync_source": "oauth"
+    },
+    "reads": 3
+  },
+  {
+    "id": "x_malformed",
+    "method": "GET",
+    "path": "/v1/x/connection-status",
+    "auth": "user",
+    "docs": {
+      "users/uid-test-integrations/integrations/x": {
+        "connected": true,
+        "post_count": [
+          "malformed"
+        ]
+      }
+    },
+    "status": 500,
+    "response": "Internal Server Error",
+    "content_type": "text/plain; charset=utf-8",
+    "reads": 3
+  },
+  {
+    "id": "posts_order_limit",
+    "method": "GET",
+    "path": "/v1/x/posts?limit=1",
+    "auth": "user",
+    "docs": {
+      "users/uid-test-integrations/x_posts/p1": {
+        "id": "p1",
+        "text": "p1",
+        "created_at": "2026-12-01T00:00:00Z",
+        "kind": "tweet"
+      },
+      "users/uid-test-integrations/x_posts/p2": {
+        "id": "p2",
+        "text": "p2",
+        "created_at": "2026-12-02T00:00:00Z",
+        "kind": "tweet"
+      },
+      "users/uid-test-integrations/x_posts/p3": {
+        "id": "p3",
+        "text": "p3",
+        "created_at": "2026-12-03T00:00:00Z",
+        "kind": "like"
+      },
+      "users/uid-test-other/x_posts/p4": {
+        "id": "p4",
+        "text": "p4",
+        "created_at": "2026-12-04T00:00:00Z",
+        "kind": "tweet"
+      }
+    },
+    "status": 200,
+    "response": {
+      "posts": [
+        {
+          "id": "p3",
+          "text": "p3",
+          "created_at": "2026-12-03T00:00:00Z",
+          "kind": "like"
+        }
+      ]
+    },
+    "reads": 3
+  },
+  {
+    "id": "posts_kind_reads_all_matches",
+    "method": "GET",
+    "path": "/v1/x/posts?limit=1&kind=tweet",
+    "auth": "user",
+    "docs": {
+      "users/uid-test-integrations/x_posts/p1": {
+        "id": "p1",
+        "text": "p1",
+        "created_at": "2026-12-01T00:00:00Z",
+        "kind": "tweet"
+      },
+      "users/uid-test-integrations/x_posts/p2": {
+        "id": "p2",
+        "text": "p2",
+        "created_at": "2026-12-02T00:00:00Z",
+        "kind": "tweet"
+      },
+      "users/uid-test-integrations/x_posts/p3": {
+        "id": "p3",
+        "text": "p3",
+        "created_at": "2026-12-03T00:00:00Z",
+        "kind": "like"
+      },
+      "users/uid-test-other/x_posts/p4": {
+        "id": "p4",
+        "text": "p4",
+        "created_at": "2026-12-04T00:00:00Z",
+        "kind": "tweet"
+      }
+    },
+    "status": 200,
+    "response": {
+      "posts": [
+        {
+          "id": "p2",
+          "text": "p2",
+          "created_at": "2026-12-02T00:00:00Z",
+          "kind": "tweet"
+        }
+      ]
+    },
+    "reads": 4
+  },
+  {
+    "id": "posts_invalid_kind",
+    "method": "GET",
+    "path": "/v1/x/posts?kind=reply",
+    "auth": "user",
+    "status": 400,
+    "response": {
+      "detail": "kind must be one of: tweet, bookmark, like"
+    },
+    "reads": 1
+  },
+  {
+    "id": "meeting_detail",
+    "method": "GET",
+    "path": "/v1/calendar/meetings/m",
+    "auth": "user",
+    "docs": {
+      "users/uid-test-integrations/meetings/m": {
+        "calendar_event_id": "event",
+        "title": "Sync",
+        "start_time": "timestamp:2026-12-01T09:30:00Z",
+        "duration_minutes": 30,
+        "participant_sources": {
+          "expected_calendar": [
+            {
+              "name": "Expected"
+            }
+          ],
+          "observed_call_tiles": [
+            {
+              "name": "Private evidence",
+              "email": "hidden@example.invalid"
+            }
+          ]
+        }
+      }
+    },
+    "status": 200,
+    "response": {
+      "calendar_event_id": "event",
+      "title": "Sync",
+      "start_time": "2026-12-01T09:30:00Z",
+      "duration_minutes": 30,
+      "participants": [],
+      "platform": null,
+      "meeting_link": null,
+      "notes": null,
+      "calendar_source": "system_calendar",
+      "participant_sources": {
+        "expected_calendar": [
+          {
+            "name": "Expected",
+            "email": null
+          }
+        ],
+        "observed_screen_listing": null,
+        "observed_call_tiles": null
+      }
+    },
+    "reads": 3
+  },
+  {
+    "id": "meeting_foreign",
+    "method": "GET",
+    "path": "/v1/calendar/meetings/m",
+    "auth": "user",
+    "docs": {
+      "users/uid-test-other/meetings/m": {
+        "calendar_event_id": "event",
+        "title": "Sync",
+        "start_time": "timestamp:2026-12-01T09:30:00Z",
+        "duration_minutes": 30
+      }
+    },
+    "status": 404,
+    "response": {
+      "detail": "Meeting not found"
+    },
+    "reads": 3
+  },
+  {
+    "id": "meeting_malformed",
+    "method": "GET",
+    "path": "/v1/calendar/meetings/m",
+    "auth": "user",
+    "docs": {
+      "users/uid-test-integrations/meetings/m": {
+        "calendar_event_id": "event",
+        "title": "Sync",
+        "start_time": "timestamp:2026-12-01T09:30:00Z",
+        "duration_minutes": "broken"
+      }
+    },
+    "status": 404,
+    "response": {
+      "detail": "Meeting not found"
+    },
+    "reads": 3
+  },
+  {
+    "id": "meetings_list_filters_tombstone_and_malformed",
+    "method": "GET",
+    "path": "/v1/calendar/meetings?start_date=2026-12-01T00:00:00Z&limit=3",
+    "auth": "user",
+    "docs": {
+      "users/uid-test-integrations/meetings/m": {
+        "calendar_event_id": "event",
+        "title": "Sync",
+        "start_time": "timestamp:2026-12-01T09:30:00Z",
+        "duration_minutes": 30
+      },
+      "users/uid-test-integrations/meetings/tombstone": {
+        "calendar_event_id": "event",
+        "title": "Sync",
+        "start_time": "timestamp:2026-12-03T00:00:00Z",
+        "duration_minutes": 30,
+        "removed_at": true
+      },
+      "users/uid-test-integrations/meetings/broken": {
+        "calendar_event_id": "event",
+        "title": 4,
+        "start_time": "timestamp:2026-12-02T00:00:00Z",
+        "duration_minutes": 30
+      },
+      "users/uid-test-integrations/meetings/past": {
+        "calendar_event_id": "event",
+        "title": "Sync",
+        "start_time": "timestamp:2026-11-30T00:00:00Z",
+        "duration_minutes": 30
+      }
+    },
+    "status": 200,
+    "response": [
+      {
+        "calendar_event_id": "event",
+        "title": "Sync",
+        "start_time": "2026-12-01T09:30:00Z",
+        "duration_minutes": 30,
+        "participants": [],
+        "platform": null,
+        "meeting_link": null,
+        "notes": null,
+        "calendar_source": "system_calendar",
+        "participant_sources": null
+      }
+    ],
+    "reads": 5
+  },
+  {
+    "id": "messaging_links_when_disabled",
+    "method": "GET",
+    "path": "/v1/messaging/links",
+    "auth": "user",
+    "docs": {
+      "users/uid-test-integrations/channel_links/link": {
+        "channel": "telegram",
+        "provider": "telegram",
+        "external_id": "fixture",
+        "linked_at": "2026-12-01T10:00:00Z",
+        "channel_link_secret": "test-secret"
+      }
+    },
+    "status": 200,
+    "response": {
+      "links": [
+        {
+          "channel": "telegram",
+          "provider": "telegram",
+          "external_id": "fixture",
+          "linked_at": "2026-12-01T10:00:00Z",
+          "id": "link",
+          "visible_in_app": false,
+          "voice_notes": true,
+          "keep_private_memories_in_app": true,
+          "insights": false,
+          "display_handle": null
+        }
+      ],
+      "availability": {
+        "telegram": {
+          "available": false,
+          "reason": "channel_disabled",
+          "waitlisted": false
+        },
+        "imessage": {
+          "available": false,
+          "reason": "channel_disabled",
+          "waitlisted": false
+        },
+        "whatsapp": {
+          "available": false,
+          "reason": "channel_disabled",
+          "waitlisted": false
+        }
+      }
+    },
+    "reads": 3
+  },
+  {
+    "id": "messaging_seat",
+    "method": "GET",
+    "path": "/v1/messaging/links",
+    "auth": "user",
+    "docs": {
+      "config/messaging": {
+        "imessage": true
+      },
+      "channel_capacity/imessage": {
+        "initialized": true,
+        "count": 1
+      },
+      "users/uid-test-integrations/channel_waitlist/imessage": {}
+    },
+    "status": 200,
+    "response": {
+      "links": [],
+      "availability": {
+        "telegram": {
+          "available": false,
+          "reason": "channel_disabled",
+          "waitlisted": false
+        },
+        "imessage": {
+          "available": false,
+          "reason": "seat_cap",
+          "waitlisted": true
+        },
+        "whatsapp": {
+          "available": false,
+          "reason": "channel_disabled",
+          "waitlisted": false
+        }
+      }
+    },
+    "reads": 7
+  },
+  {
+    "id": "jobs_owner_list_skips_invalid",
+    "method": "GET",
+    "path": "/v1/import/jobs?limit=10",
+    "auth": "user",
+    "docs": {
+      "import_jobs/good": {
+        "uid": "uid-test-integrations",
+        "id": "good",
+        "status": "completed",
+        "created_at": "2026-12-01T00:00:00+00:00",
+        "source_type": "limitless"
+      },
+      "import_jobs/bad": {
+        "uid": "uid-test-integrations",
+        "id": "bad",
+        "status": "broken",
+        "created_at": "2026-12-01T00:00:00+00:00"
+      },
+      "import_jobs/foreign": {
+        "uid": "uid-test-other",
+        "id": "foreign",
+        "status": "completed",
+        "created_at": "2026-12-01T00:00:00+00:00"
+      }
+    },
+    "status": 200,
+    "response": [
+      {
+        "job_id": "good",
+        "status": "completed",
+        "source_type": "limitless",
+        "total_files": null,
+        "processed_files": null,
+        "conversations_created": null,
+        "conversations_skipped": null,
+        "created_at": "2026-12-01T00:00:00+00:00",
+        "error": null
+      }
+    ],
+    "reads": 4
+  },
+  {
+    "id": "jobs_limit_clamped",
+    "method": "GET",
+    "path": "/v1/import/jobs?limit=-2",
+    "auth": "user",
+    "docs": {
+      "import_jobs/good": {
+        "uid": "uid-test-integrations",
+        "id": "good",
+        "status": "completed",
+        "created_at": "2026-12-01T00:00:00+00:00"
+      },
+      "import_jobs/older": {
+        "uid": "uid-test-integrations",
+        "id": "older",
+        "status": "completed",
+        "created_at": "2026-11-30"
+      }
+    },
+    "status": 200,
+    "response": [
+      {
+        "job_id": "good",
+        "status": "completed",
+        "source_type": null,
+        "total_files": null,
+        "processed_files": null,
+        "conversations_created": null,
+        "conversations_skipped": null,
+        "created_at": "2026-12-01T00:00:00+00:00",
+        "error": null
+      }
+    ],
+    "reads": 3
+  },
+  {
+    "id": "job_detail_fallback_status",
+    "method": "GET",
+    "path": "/v1/import/jobs/bad",
+    "auth": "user",
+    "docs": {
+      "import_jobs/bad": {
+        "uid": "uid-test-integrations",
+        "id": "bad",
+        "status": "unknown",
+        "created_at": "2026-12-01T00:00:00+00:00",
+        "source_type": "unknown"
+      }
+    },
+    "status": 200,
+    "response": {
+      "job_id": "bad",
+      "status": "failed",
+      "source_type": null,
+      "total_files": null,
+      "processed_files": null,
+      "conversations_created": null,
+      "conversations_skipped": null,
+      "created_at": "2026-12-01T00:00:00+00:00",
+      "error": null
+    },
+    "reads": 3
+  },
+  {
+    "id": "job_foreign",
+    "method": "GET",
+    "path": "/v1/import/jobs/bad",
+    "auth": "user",
+    "docs": {
+      "import_jobs/bad": {
+        "uid": "uid-test-other",
+        "id": "bad",
+        "status": "completed",
+        "created_at": "2026-12-01T00:00:00+00:00"
+      }
+    },
+    "status": 404,
+    "response": {
+      "detail": "Import job not found"
+    },
+    "reads": 3
+  },
+  {
+    "id": "job_missing",
+    "method": "GET",
+    "path": "/v1/import/jobs/bad",
+    "auth": "user",
+    "status": 404,
+    "response": {
+      "detail": "Import job not found"
+    },
+    "reads": 3
+  },
+  {
+    "id": "memories_locked_preview",
+    "method": "GET",
+    "path": "/v2/integrations/app-test-integrations/memories?uid=uid-test-integrations&limit=2&offset=1",
+    "auth": "app",
+    "enabled": true,
+    "capabilities": [
+      "read_facts"
+    ],
+    "status": 200,
+    "response": {
+      "memories": [
+        {
+          "id": "m1",
+          "uid": "uid-test-integrations",
+          "content": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...",
+          "is_locked": true
+        }
+      ]
+    },
+    "reads": 3
+  },
+  {
+    "id": "conversations_filter_and_segment_limit",
+    "method": "GET",
+    "path": "/v2/integrations/app-test-integrations/conversations?uid=uid-test-integrations&include_discarded=true&statuses=completed&start_date=2026-12-01&max_transcript_segments=1",
+    "auth": "app",
+    "enabled": true,
+    "capabilities": [
+      "read_conversations"
+    ],
+    "status": 200,
+    "response": {
+      "conversations": [
+        {
+          "id": "c1",
+          "created_at": "2026-12-01T00:00:00Z",
+          "source": "omi",
+          "discarded": false,
+          "transcript_segments": [
+            {
+              "text": "one",
+              "is_user": false,
+              "start": 0,
+              "end": 0
+            }
+          ]
+        }
+      ]
+    },
+    "reads": 3
+  },
+  {
+    "id": "search_hydrates_discarded",
+    "method": "POST",
+    "path": "/v2/integrations/app-test-integrations/search/conversations?uid=uid-test-integrations&max_transcript_segments=1",
+    "auth": "app",
+    "enabled": true,
+    "capabilities": [
+      "read_conversations"
+    ],
+    "body": {
+      "query": " fixture ",
+      "page": 2,
+      "per_page": 1,
+      "end_date": "2026-12-01"
+    },
+    "status": 200,
+    "response": {
+      "conversations": [
+        {
+          "id": "c1",
+          "created_at": "2026-12-01T00:00:00Z",
+          "source": "omi",
+          "discarded": true,
+          "transcript_segments": [
+            {
+              "text": "one",
+              "is_user": false,
+              "start": 0,
+              "end": 0
+            }
+          ]
+        }
+      ],
+      "total_pages": 3,
+      "current_page": 2,
+      "per_page": 1
+    },
+    "reads": 3
+  },
+  {
+    "id": "search_empty_clamps_pagination",
+    "method": "POST",
+    "path": "/v2/integrations/app-test-integrations/search/conversations?uid=uid-test-integrations",
+    "auth": "app",
+    "enabled": true,
+    "capabilities": [
+      "read_conversations"
+    ],
+    "body": {
+      "page": -1,
+      "per_page": 999
+    },
+    "status": 200,
+    "response": {
+      "conversations": [],
+      "total_pages": 1,
+      "current_page": 1,
+      "per_page": 250
+    },
+    "reads": 3
+  },
+  {
+    "id": "tasks_locked_preview",
+    "method": "GET",
+    "path": "/v2/integrations/app-test-integrations/tasks?uid=uid-test-integrations&completed=false&conversation_id=c1&due_end_date=2026-12-01",
+    "auth": "app",
+    "enabled": true,
+    "capabilities": [
+      "read_tasks"
+    ],
+    "status": 200,
+    "response": {
+      "tasks": [
+        {
+          "id": "task1",
+          "description": "界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界...",
+          "completed": false,
+          "conversation_id": "c1"
+        }
+      ]
+    },
+    "reads": 3
+  },
+  {
+    "id": "developer_key_invalid",
+    "method": "GET",
+    "path": "/v2/integrations/app-test-integrations/tasks?uid=uid-test-integrations",
+    "auth": "bad-app",
+    "enabled": false,
+    "capabilities": [],
+    "status": 403,
+    "response": {
+      "detail": "Invalid API key"
+    },
+    "reads": 1
+  },
+  {
+    "id": "developer_header_missing",
+    "method": "GET",
+    "path": "/v2/integrations/app-test-integrations/tasks?uid=uid-test-integrations",
+    "auth": "none",
+    "enabled": false,
+    "capabilities": [],
+    "status": 401,
+    "response": {
+      "detail": "Missing or invalid Authorization header. Must be 'Bearer API_KEY'"
+    },
+    "reads": 0
+  },
+  {
+    "id": "developer_app_missing",
+    "method": "GET",
+    "path": "/v2/integrations/app-test-integrations/tasks?uid=uid-test-integrations",
+    "auth": "app",
+    "enabled": true,
+    "capabilities": [],
+    "no_app": true,
+    "status": 404,
+    "response": {
+      "detail": "App not found"
+    },
+    "reads": 3
+  },
+  {
+    "id": "developer_not_enabled",
+    "method": "GET",
+    "path": "/v2/integrations/app-test-integrations/tasks?uid=uid-test-integrations",
+    "auth": "app",
+    "enabled": false,
+    "capabilities": [],
+    "status": 403,
+    "response": {
+      "detail": "App is not enabled for this user"
+    },
+    "reads": 3
+  },
+  {
+    "id": "developer_capability_missing",
+    "method": "GET",
+    "path": "/v2/integrations/app-test-integrations/tasks?uid=uid-test-integrations",
+    "auth": "app",
+    "enabled": true,
+    "capabilities": [],
+    "status": 403,
+    "response": {
+      "detail": "App does not have the capability to read tasks"
+    },
+    "reads": 3
+  },
+  {
+    "id": "invalid_due_date",
+    "method": "GET",
+    "path": "/v2/integrations/app-test-integrations/tasks?uid=uid-test-integrations&due_end_date=bad",
+    "auth": "app",
+    "enabled": true,
+    "capabilities": [
+      "read_tasks"
+    ],
+    "status": 400,
+    "response": {
+      "detail": "Invalid due_end_date format. Use ISO format (YYYY-MM-DDTHH:MM:SS.sssZ) or YYYY-MM-DD"
+    },
+    "reads": 3
+  },
+  {
+    "id": "firebase_header_missing",
+    "method": "GET",
+    "path": "/v1/x/connection-status",
+    "auth": "none",
+    "status": 401,
+    "response": {
+      "detail": "Authorization header not found"
+    },
+    "reads": 0
+  },
+  {
+    "id": "firebase_pending_deletion",
+    "method": "GET",
+    "path": "/v1/x/posts",
+    "auth": "user",
+    "docs": {
+      "account_deletions/uid-test-integrations": {
+        "wipe_status": "pending_deletion"
+      }
+    },
+    "status": 403,
+    "response": {
+      "detail": {
+        "code": "account_pending_deletion",
+        "status": "pending_deletion",
+        "retryable": false
+      }
+    },
+    "reads": 1
+  },
+  {
+    "id": "developer_pending_deletion",
+    "method": "GET",
+    "path": "/v2/integrations/app-test-integrations/memories?uid=uid-test-integrations",
+    "auth": "app",
+    "enabled": true,
+    "capabilities": [],
+    "docs": {
+      "account_deletions/uid-test-integrations": {
+        "wipe_status": "pending_deletion"
+      }
+    },
+    "status": 403,
+    "response": {
+      "detail": {
+        "code": "account_pending_deletion",
+        "status": "pending_deletion",
+        "retryable": false
+      }
+    },
+    "reads": 2
+  },
+  {
+    "id": "marker_blocks_after_shell_admission",
+    "method": "GET",
+    "path": "/v1/x/posts",
+    "auth": "user",
+    "docs": {
+      "account_deletions/uid-test-integrations": {
+        "wipe_status": "pending_deletion"
+      }
+    },
+    "status": 403,
+    "response": {
+      "detail": {
+        "code": "account_pending_deletion",
+        "status": "pending_deletion",
+        "retryable": false
+      }
+    },
+    "reads": 2,
+    "gate_open": true
+  },
+  {
+    "id": "deletion_marker_malformed",
+    "method": "GET",
+    "path": "/v1/import/jobs",
+    "auth": "user",
+    "docs": {
+      "account_deletions/uid-test-integrations": {}
+    },
+    "status": 403,
+    "response": {
+      "detail": {
+        "code": "account_deletion_in_progress",
+        "status": "__invalid_account_deletion_status__",
+        "retryable": false
+      }
+    },
+    "reads": 1
+  },
+  {
+    "id": "deletion_authority_down",
+    "method": "GET",
+    "path": "/v1/calendar/onboarding/status",
+    "auth": "user",
+    "gate_down": true,
+    "status": 503,
+    "response": {
+      "detail": {
+        "code": "account_deletion_state_unavailable",
+        "retryable": true
+      }
+    },
+    "reads": 0
+  },
+  {
+    "id": "later_slice_unmounted",
+    "method": "GET",
+    "path": "/v1/calendar/google/events",
+    "auth": "user",
+    "status": 404,
+    "response": {
+      "detail": "Not Found"
+    },
+    "reads": 0
+  },
+  {
+    "id": "developer_memories_missing_grant",
+    "method": "GET",
+    "path": "/v2/integrations/app-test-integrations/memories?uid=uid-test-integrations&limit=2&offset=1",
+    "auth": "app",
+    "enabled": true,
+    "capabilities": [
+      "read_tasks"
+    ],
+    "status": 403,
+    "response": {
+      "detail": "App does not have the capability to read memories"
+    },
+    "reads": 3
+  },
+  {
+    "id": "developer_conversations_missing_grant",
+    "method": "GET",
+    "path": "/v2/integrations/app-test-integrations/conversations?uid=uid-test-integrations&include_discarded=true&statuses=completed&start_date=2026-12-01&max_transcript_segments=1",
+    "auth": "app",
+    "enabled": true,
+    "capabilities": [
+      "read_tasks"
+    ],
+    "status": 403,
+    "response": {
+      "detail": "App does not have the capability to read conversations"
+    },
+    "reads": 3
+  },
+  {
+    "id": "developer_search_missing_grant",
+    "method": "POST",
+    "path": "/v2/integrations/app-test-integrations/search/conversations?uid=uid-test-integrations",
+    "auth": "app",
+    "enabled": true,
+    "capabilities": [
+      "read_tasks"
+    ],
+    "body": {
+      "page": -1,
+      "per_page": 999
+    },
+    "status": 403,
+    "response": {
+      "detail": "App does not have the capability to read conversations"
+    },
+    "reads": 3
+  },
+  {
+    "id": "messaging_seat_existing_member",
+    "method": "GET",
+    "path": "/v1/messaging/links",
+    "auth": "user",
+    "docs": {
+      "config/messaging": {
+        "imessage": true
+      },
+      "channel_capacity/imessage": {
+        "initialized": true,
+        "count": 1
+      },
+      "users/uid-test-integrations/channel_waitlist/imessage": {},
+      "channel_capacity/imessage/members/uid-test-integrations": {
+        "link_ids": [
+          "fixture-link"
+        ]
+      }
+    },
+    "status": 200,
+    "response": {
+      "links": [],
+      "availability": {
+        "telegram": {
+          "available": false,
+          "reason": "channel_disabled",
+          "waitlisted": false
+        },
+        "imessage": {
+          "available": true,
+          "reason": null,
+          "waitlisted": false
+        },
+        "whatsapp": {
+          "available": false,
+          "reason": "channel_disabled",
+          "waitlisted": false
+        }
+      }
+    },
+    "reads": 5
+  },
+  {
+    "id": "messaging_seat_remote_disabled",
+    "method": "GET",
+    "path": "/v1/messaging/links",
+    "auth": "user",
+    "docs": {
+      "config/messaging": {
+        "imessage": false
+      },
+      "channel_capacity/imessage": {
+        "initialized": true,
+        "count": 1
+      },
+      "users/uid-test-integrations/channel_waitlist/imessage": {}
+    },
+    "status": 200,
+    "response": {
+      "links": [],
+      "availability": {
+        "telegram": {
+          "available": false,
+          "reason": "channel_disabled",
+          "waitlisted": false
+        },
+        "imessage": {
+          "available": false,
+          "reason": "channel_disabled",
+          "waitlisted": false
+        },
+        "whatsapp": {
+          "available": false,
+          "reason": "channel_disabled",
+          "waitlisted": false
+        }
+      }
+    },
+    "reads": 4
+  }
+]

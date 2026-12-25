@@ -524,7 +524,7 @@ def check_fresh_main(result=None):
     require(False, "fresh_main_unavailable")
 
 
-def check_provenance(proof, result=None):
+def check_provenance(proof, result=None, *, publish=False):
     source = proof["source_sha"]
     candidate = proof["candidate_image"]
     repository, digest = candidate.split("@")
@@ -631,12 +631,24 @@ def check_provenance(proof, result=None):
         # evidence; a run's updated_at can move without a new qualification.
         require(qualification_fresh(qualification_receipt), "qualification_stale")
 
-    for image in (f"{dev_repository}@{digest}", candidate, proof["prior_image"]):
+    dev_image = f"{dev_repository}@{digest}"
+    for image in (dev_image, proof["prior_image"]):
         remote_digest = run(
             ["gcloud", "container", "images", "describe", image, "--format=value(image_summary.digest)"],
             "registry_digest_unavailable",
         ).strip()
         require(remote_digest == image.split("@")[1], "registry_digest_mismatch")
+    if publish:
+        run(
+            ["gcloud", "container", "images", "add-tag", "--quiet", dev_image,
+             f"{repository}:promotion-{digest.removeprefix('sha256:')}"],
+            "qualified_image_publish_failed",
+        )
+    remote_digest = run(
+        ["gcloud", "container", "images", "describe", candidate, "--format=value(image_summary.digest)"],
+        "registry_digest_unavailable",
+    ).strip()
+    require(remote_digest == digest, "registry_digest_mismatch")
     return qualification_receipt
 
 

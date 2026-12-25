@@ -31,7 +31,7 @@ because the digest bound only words; once it binds attribution, two
 transcripts that render differently must not share a digest. The empty
 text frame is ASCII ``0\\n``. Whitespace-only text is that same empty frame
 after strip, not a skipped segment. Only an empty *list* hashes the empty
-byte string. from-segments still 422s empty text
+byte string. from-segments never stores empty text
 (``stored_transcript_segment`` returns ``None``); that ingest path is not a
 reason to omit empty rows other writers already persist. Clients hashing
 their JSON must include an empty-text segment's speaker, ``speaker_id``,
@@ -206,7 +206,7 @@ def canonical_segment(segment: Any) -> CanonicalSegment:
     Empty-after-strip text is still returned: the empty text frame plus the
     identity the renderer would emit. Clients apply this same
     canonicalization to their JSON before hashing. ``stored_transcript_segment``
-    separately returns ``None`` because from-segments 422s empty text.
+    separately returns ``None`` because from-segments never stores empty text.
     """
     text = _segment_field(segment, 'text')
     speaker = _segment_field(segment, 'speaker', DEFAULT_SPEAKER)

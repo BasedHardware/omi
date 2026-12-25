@@ -23,6 +23,7 @@ from typing import Any, Optional
 
 import stripe
 
+from utils import auto_monthly_rule
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -111,6 +112,9 @@ def refusal(sub: Any, now: Optional[int] = None) -> Optional[str]:
         return 'no_subscription'
     if _get(sub, 'status') != 'active':
         return 'status'
+    if auto_monthly_rule.moved(sub):
+        # Moved to monthly by the yearly-decline-step-down test: no switch offer, so not in the price test.
+        return 'auto_monthly'
     trial_end = _get(sub, 'trial_end')
     if trial_end and int(trial_end) > now:
         return 'trial'

@@ -40,7 +40,7 @@ AUTO_SOURCE_ADMISSION_CONDITION = "\n".join(
 MANUAL_DEPLOY_CONDITION = "\n".join(
     (
         "github.ref == 'refs/heads/main' &&",
-        "(github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow')",
+        "(github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow' || github.event.inputs.mode == 'apid-image-only' || github.event.inputs.mode == 'apid-install' || github.event.inputs.mode == 'apid-rollback' || github.event.inputs.mode == 'pushd-install' || github.event.inputs.mode == 'pushd-rollback' || github.event.inputs.mode == 'pushd-mirror' || github.event.inputs.mode == 'pushd-mirror-stop' || github.event.inputs.mode == 'pushd-serve' || github.event.inputs.mode == 'pushd-python')",
     )
 )
 MANUAL_TRAFFIC_REPAIR_CONDITION = "\n".join(
@@ -173,6 +173,7 @@ def validate_firestore_gate_steps(
     *,
     source_sha_binding: str,
     verify_credential_project: str | None,
+    route_stop: bool = False,
     label: str,
 ) -> None:
     """Pin the Firestore readiness gate to the shared immutable composite."""
@@ -223,6 +224,11 @@ def validate_firestore_gate_steps(
             f"verify_credential_project: '{verify_credential_project}'",
             f"{label} must verify the read-only credential project",
         )
+    if route_stop:
+        stop_guard = "        if: inputs.mode != 'pushd-python'"
+        if gate.splitlines().count(stop_guard) != 1:
+            errors.append("manual Firestore readiness may exclude only pushd-python")
+        gate = gate.replace(stop_guard, "", 1)
     if re.search(r"(?m)^        [\"']?(?:if|continue-on-error)[\"']?:", gate):
         errors.append(f"{label} Firestore readiness gate must not be conditionally skipped or tolerated")
 
@@ -634,12 +640,12 @@ def validate_manual_workflow(text: str, root: Path = ROOT) -> list[str]:
         return errors
     if folded_job_condition(firestore_job) != MANUAL_DEPLOY_CONDITION:
         errors.append("manual source admission must use exactly the main-ref deploy condition")
-    require_fragment(
-        errors,
-        firestore_job,
-        "needs: validate-production-boundary",
-        "manual source admission must wait for production-boundary validation",
-    )
+    # Source admission runs beside the boundary check, so every job that needs it must
+    # also need the boundary, or a rejected request could still reach production.
+    for name in re.findall(r"(?m)^  ([\w-]+):[ ]*$", text[text.index("\njobs:") :]):
+        needs = re.search(r"(?m)^    needs:(.*(?:\n      .*)*)", mapping_block(text, name, 2) or "")
+        if needs and "firestore_readiness" in needs[1] and "validate-production-boundary" not in needs[1]:
+            errors.append(f"{name} must wait for production-boundary validation as well as source admission")
     for fragment, message in (
         ("actions: 'read'", "manual source admission must read the Release Eligibility workflow result"),
         (
@@ -678,7 +684,7 @@ def validate_manual_workflow(text: str, root: Path = ROOT) -> list[str]:
             "manual source admission must require the requested SHA to be on main",
         ),
         (
-            "actions/workflows/release-eligibility.yml/runs?event=push&branch=main&status=completed&head_sha=${DEPLOY_SHA}",
+            "actions/workflows/release-eligibility.yml/runs?status=completed&head_sha=${DEPLOY_SHA}",
             "manual source admission must query the canonical main Release Eligibility workflow for the exact SHA",
         ),
         (
@@ -712,6 +718,7 @@ def validate_manual_workflow(text: str, root: Path = ROOT) -> list[str]:
             source_sha_binding="${{ steps.admitted_source.outputs.admitted_sha }}",
             verify_credential_project=None,
             label="manual backend source admission",
+            route_stop=True,
         )
         if "FIRESTORE_SOURCE_COMMIT" in readiness_steps:
             errors.append("manual backend deploy must bind Firestore readiness through the composite, not inline env")
@@ -760,7 +767,7 @@ WORKERD_HELM_FRAGMENTS = (
     "environment: prod",
     "RELEASE: ${{ endsWith(inputs.mode, '-batchshadow') && 'prod-omi-batchshadow' || 'prod-omi-workerd' }}",
     "CHART: ${{ endsWith(inputs.mode, '-batchshadow') && 'backend-go/deploy/batchshadowd' || 'backend-go/deploy/workerd' }}",
-    "ACTION: ${{ startsWith(inputs.mode, 'workerd-install') && 'install' || 'rollback' }}",
+    "ACTION: ${{ startsWith(inputs.release_version, 'ledger-') && 'ledger' || inputs.mode == 'workerd-install' && startsWith(inputs.release_version, 'migrate-only:') && 'migrate' || startsWith(inputs.mode, 'workerd-install') && 'install' || 'rollback' }}",
     "REPOSITORY: gcr.io/based-hardware/workerd",
     "version: v4.2.4",
     '--ref "$ADMITTED_SHA" --chart "$CHART" --release "$RELEASE" ${values[@]+"${values[@]}"} \\',
@@ -768,6 +775,25 @@ WORKERD_HELM_FRAGMENTS = (
     'if [[ "$identity" != "$EXPECTED_IDENTITY" ]]; then',
     "Release identity differs from workerd_identity; refusing to install.",
     "--set migration.enabled=true",
+    "if: env.ACTION == 'migrate' || env.ACTION == 'install'",
+    "if: env.ACTION == 'install' || env.ACTION == 'migrate' || env.ACTION == 'ledger'",
+    "if: inputs.mode == 'workerd-install' && env.ACTION == 'install'",
+    '"$MIGRATION_ADMISSION" == "migrate-only:$rendered"',
+    '"$GITHUB_RUN_ATTEMPT" == 1 ]] ||',
+    '( "$MIGRATION_ADMISSION" =~ ^apply-approved:$rendered:[0-9a-f]{64}(,[0-9a-f]{64})*$ && "$GITHUB_RUN_ATTEMPT" == 1 ) ]] ||',
+    'workerd_ledger.py apply-approved "${ADMISSION##*:}"',
+    '"$RELEASE" == prod-omi-workerd && "$APPROVED" != true ]]; then',
+    "workerd_ledger.py ledger-after",
+    'policy:"preserve-runtime-allowlist"',
+    '(claims == ($target[0] | claims))',
+    'echo "WORKERD_PREWRITE=$receipt" | tee -a "$GITHUB_STEP_SUMMARY"',
+    '.args=["preflight"]',
+    'kubectl -n "$NAMESPACE" wait --for=condition=complete "job/$probe" --timeout=150s',
+    '($admission == ("enable-intake:" + $identity.rendered_sha256))',
+    '.metadata.uid == $r.uid and .metadata.generation == $r.generation',
+    'jq -e --arg sha "$manifest_sha" \'.manifest_sha256 | test("^[0-9a-f]{64}$") and . == $sha\' <<< "$RECEIPT"',
+    '--set migration.enabled=false --no-hooks',
+    "id: install\n        if: env.ACTION == 'install'",
     'kubectl -n "$NAMESPACE" wait --for=condition=complete "job/$job" --timeout=150s',
     "$RELEASE migration did not complete; the Deployment is unchanged.",
     "REQUESTED_REVISION: ${{ inputs.workerd_helm_revision }}",
@@ -790,7 +816,7 @@ WORKERD_HELM_FRAGMENTS = (
     'if [[ "$RELEASE" == prod-omi-batchshadow && "$REVISION" == 0 ]]; then',
     'helm -n "$NAMESPACE" uninstall "$RELEASE" --wait --timeout 5m',
     '[[ -z "$left" ]] || { echo "::error::$RELEASE pods remain after uninstall: $left" >&2; exit 1; }',
-    "if: steps.rollback.outputs.uninstalled != 'true'",
+    "if: env.ACTION != 'migrate' && env.ACTION != 'ledger' && steps.rollback.outputs.uninstalled != 'true'",
     'if status_err="$(helm -n "$NAMESPACE" status "$RELEASE" 2>&1 >/dev/null)" || [[ "$status_err" != *"release: not found"* ]]; then',
     'echo "uninstalled=true" >> "$GITHUB_OUTPUT"',
     "printf 'enabled: true\\n' > \"$RUNNER_TEMP/release-values.yaml\"",
@@ -812,11 +838,17 @@ def validate_workerd_helm_job(text: str) -> list[str]:
     for name in ("RELEASE", "CHART", "ACTION"):
         if len(re.findall(rf"(?m)^\s+{name}:", job)) != 1:
             errors.append(f"workerd helm must set {name} exactly once, in the job env")
+    ledger = job.find("name: Compare workerd ledgers")
     migrate = job.find("name: Run migration Job")
     install = job.find("name: Install chart")
     identity = job.find("name: Verify release identity")
-    if not 0 <= identity < migrate < install:
-        errors.append("workerd helm must verify the identity, then migrate, then install")
+    approved = job.find("name: Admit approved migrations")
+    claims = job.find("name: Admit isolated claims")
+    applied = job.find("name: Compare ledgers after approved migrations")
+    preflight = job.find("name: Verify runtime schema")
+    recheck = job.find("name: Recheck the rollback target immediately before install")
+    if not 0 <= identity < ledger < approved < claims < migrate < applied < preflight < recheck < install:
+        errors.append("workerd helm must verify identity before migration or preflight and recheck before install")
     for fragment in ("gcloud run", "--to-revisions", "update-traffic"):
         if fragment in job:
             errors.append(f"workerd helm must not touch Cloud Run: {fragment}")

@@ -139,3 +139,15 @@ func TestBackfillSummarySecondsAndEarliest(t *testing.T) {
 		t.Fatalf("firstString(empty) = %q", got)
 	}
 }
+
+func TestFanoutSnapshotHistoricalTier(t *testing.T) {
+	t.Parallel()
+	if !fanoutSnapshot(document{"processing_tier": "historical"}).Historical {
+		t.Fatal("historical row was not marked Historical in fanoutSnapshot")
+	}
+	for _, row := range []document{{}, {"processing_tier": ""}, {"processing_tier": "standard"}} {
+		if fanoutSnapshot(row).Historical {
+			t.Fatalf("ordinary row %v was marked Historical", row)
+		}
+	}
+}

@@ -1,3 +1,5 @@
+import 'package:clock/clock.dart';
+
 import 'package:omi/backend/schema/gen/subscription_usage_wire.g.dart' as wire;
 import 'package:omi/models/transcription_allowance.dart';
 
@@ -114,15 +116,11 @@ SubscriptionStatus _subscriptionStatusFromWire(String? value) {
 
 class PlanLimits {
   final int? transcriptionSeconds;
-  final int? wordsTranscribed;
-  final int? insightsGained;
   final int? chatQuestionsPerMonth;
   final double? chatCostUsdPerMonth;
 
   PlanLimits({
     this.transcriptionSeconds,
-    this.wordsTranscribed,
-    this.insightsGained,
     this.chatQuestionsPerMonth,
     this.chatCostUsdPerMonth,
   });
@@ -134,8 +132,6 @@ class PlanLimits {
   factory PlanLimits.fromGenerated(wire.GeneratedPlanLimits generated) {
     return PlanLimits(
       transcriptionSeconds: generated.transcriptionSeconds,
-      wordsTranscribed: generated.wordsTranscribed,
-      insightsGained: generated.insightsGained,
       chatQuestionsPerMonth: generated.chatQuestionsPerMonth,
       chatCostUsdPerMonth: generated.chatCostUsdPerMonth,
     );
@@ -144,8 +140,6 @@ class PlanLimits {
   wire.GeneratedPlanLimits toGenerated() {
     return wire.GeneratedPlanLimits(
       transcriptionSeconds: transcriptionSeconds,
-      wordsTranscribed: wordsTranscribed,
-      insightsGained: insightsGained,
       chatQuestionsPerMonth: chatQuestionsPerMonth,
       chatCostUsdPerMonth: chatCostUsdPerMonth,
     );
@@ -213,6 +207,23 @@ class Subscription {
   }
 
   bool get billedByPlay => provider == 'play';
+
+  /// Whether the server will remind this reader before the first charge: a Stripe trial that goes on
+  /// to a charge. Stripe asks for it three days before the end, so a shorter rest gets none.
+  bool trialReminderComes([DateTime? now]) =>
+      status == SubscriptionStatus.active &&
+      hasRecurringStripeSubscription &&
+      !cancelAtPeriodEnd &&
+      (trialEnd ?? 0) > (now ?? DateTime.now()).add(const Duration(days: 3)).millisecondsSinceEpoch ~/ 1000;
+
+  /// True when this entitlement is backed by a recurring Stripe subscription
+  /// (`sub_...`). Granted plans (missing id or one-time `pi_...` org grants) and
+  /// Google Play plans have no recurring Stripe subscription to modify or cancel.
+  bool get hasRecurringStripeSubscription =>
+      !billedByPlay &&
+      stripeSubscriptionId != null &&
+      stripeSubscriptionId!.isNotEmpty &&
+      !stripeSubscriptionId!.startsWith('pi_');
 
   factory Subscription.fromJson(Map<String, dynamic> json) {
     return Subscription.fromGenerated(wire.GeneratedSubscription.fromJson(json));
@@ -416,10 +427,9 @@ class HeldAudioSummary {
   }
 }
 
-/// Allowance-held audio already in the cloud (SCA-6157 C, contract §3, v4). It is processed on
-/// idle server capacity (usually within a few days, billed to its capture month) and never deleted;
-/// "Process now" (§4) skips the wait with this month's minutes. Omitted by the server when nothing
-/// is held.
+/// Allowance-held audio already in the cloud (SCA-6157 C, contract §3). It waits until "Process
+/// now" (§4) uses this month's minutes or a plan upgrade processes it; a new month does not process
+/// it on its own. Omitted by the server when nothing is held.
 ///
 /// Parsed from the raw subscription JSON (not the generated wire) so the app reads the field the
 /// moment the server sends it.
@@ -551,9 +561,23 @@ class PaymentIssue {
   /// (and always from servers that predate it).
   final MonthlySwitchOffer? monthlySwitch;
 
-  const PaymentIssue({required this.status, required this.plan, this.kind = renewalDeclined, this.monthlySwitch});
+  /// The account's place in the `yearly-decline-step-down` test; null outside it (and from servers
+  /// that predate it).
+  final PaymentIssueAutoMonthly? autoMonthly;
+
+  const PaymentIssue({
+    required this.status,
+    required this.plan,
+    this.kind = renewalDeclined,
+    this.monthlySwitch,
+    this.autoMonthly,
+  });
 
   bool get isTrialChargeDeclined => kind == trialChargeDeclined;
+
+  /// A declined first charge after a trial offers the monthly switch only in the test's `auto_monthly` arm.
+  bool get offersMonthlySwitch =>
+      monthlySwitch != null && (!isTrialChargeDeclined || autoMonthly?.isAutoMonthly == true);
 
   factory PaymentIssue.fromGenerated(wire.GeneratedPaymentIssue generated) => PaymentIssue(
         status: generated.status,
@@ -561,10 +585,17 @@ class PaymentIssue {
         kind: generated.kind,
         monthlySwitch:
             generated.monthlySwitch == null ? null : MonthlySwitchOffer.fromGenerated(generated.monthlySwitch!),
+        autoMonthly:
+            generated.autoMonthly == null ? null : PaymentIssueAutoMonthly.fromGenerated(generated.autoMonthly!),
       );
 
   wire.GeneratedPaymentIssue toGenerated() => wire.GeneratedPaymentIssue(
-      status: status, plan: plan.wireName, kind: kind, monthlySwitch: monthlySwitch?.toGenerated());
+        status: status,
+        plan: plan.wireName,
+        kind: kind,
+        monthlySwitch: monthlySwitch?.toGenerated(),
+        autoMonthly: autoMonthly?.toGenerated(),
+      );
 
   @override
   bool operator ==(Object other) =>
@@ -572,10 +603,94 @@ class PaymentIssue {
       other.status == status &&
       other.plan == plan &&
       other.kind == kind &&
-      other.monthlySwitch == monthlySwitch;
+      other.monthlySwitch == monthlySwitch &&
+      other.autoMonthly == autoMonthly;
 
   @override
-  int get hashCode => Object.hash(status, plan, kind, monthlySwitch);
+  int get hashCode => Object.hash(status, plan, kind, monthlySwitch, autoMonthly);
+}
+
+/// The account's arm in the `yearly-decline-step-down` test (backend `payment_issue.auto_monthly`).
+///
+/// [arm] is reported as the exposure when the payment row shows. In `auto_monthly`, once the advance
+/// notice went out, [moveNotBefore] (Unix seconds) is the first moment the server may move the plan
+/// to [monthlyAmount] a month because the yearly charge of [yearlyAmount] keeps failing; amounts are
+/// minor units of [currency]. The three are set together or not at all.
+class PaymentIssueAutoMonthly {
+  static const experimentKey = 'yearly-decline-step-down';
+  static const autoMonthlyArm = 'auto_monthly';
+
+  final String arm;
+  final int? moveNotBefore;
+  final int? monthlyAmount;
+  final int? yearlyAmount;
+  final String? currency;
+
+  const PaymentIssueAutoMonthly({
+    required this.arm,
+    this.moveNotBefore,
+    this.monthlyAmount,
+    this.yearlyAmount,
+    this.currency,
+  });
+
+  bool get isAutoMonthly => arm == autoMonthlyArm;
+
+  /// The move was announced: every figure the notice names is present.
+  bool get announcesMove =>
+      isAutoMonthly && moveNotBefore != null && monthlyAmount != null && yearlyAmount != null && currency != null;
+
+  factory PaymentIssueAutoMonthly.fromGenerated(wire.GeneratedPaymentIssueAutoMonthly generated) =>
+      PaymentIssueAutoMonthly(
+        arm: generated.arm,
+        moveNotBefore: generated.moveNotBefore,
+        monthlyAmount: generated.monthlyAmount,
+        yearlyAmount: generated.yearlyAmount,
+        currency: generated.currency,
+      );
+
+  wire.GeneratedPaymentIssueAutoMonthly toGenerated() => wire.GeneratedPaymentIssueAutoMonthly(
+        arm: arm,
+        moveNotBefore: moveNotBefore,
+        monthlyAmount: monthlyAmount,
+        yearlyAmount: yearlyAmount,
+        currency: currency,
+      );
+
+  @override
+  bool operator ==(Object other) =>
+      other is PaymentIssueAutoMonthly &&
+      other.arm == arm &&
+      other.moveNotBefore == moveNotBefore &&
+      other.monthlyAmount == monthlyAmount &&
+      other.yearlyAmount == yearlyAmount &&
+      other.currency == currency;
+
+  @override
+  int get hashCode => Object.hash(arm, moveNotBefore, monthlyAmount, yearlyAmount, currency);
+}
+
+/// The server moved a declined yearly plan to monthly (backend `monthly_move`), sent for 30 days so
+/// Home can confirm it once: [amount] (minor units of [currency]) was charged at [movedAt] (Unix seconds).
+class MonthlyMove {
+  final int amount;
+  final String currency;
+  final int movedAt;
+
+  const MonthlyMove({required this.amount, required this.currency, required this.movedAt});
+
+  factory MonthlyMove.fromGenerated(wire.GeneratedMonthlyMove generated) =>
+      MonthlyMove(amount: generated.amount, currency: generated.currency, movedAt: generated.movedAt);
+
+  wire.GeneratedMonthlyMove toGenerated() =>
+      wire.GeneratedMonthlyMove(amount: amount, currency: currency, movedAt: movedAt);
+
+  @override
+  bool operator ==(Object other) =>
+      other is MonthlyMove && other.amount == amount && other.currency == currency && other.movedAt == movedAt;
+
+  @override
+  int get hashCode => Object.hash(amount, currency, movedAt);
 }
 
 /// The plan's catalog monthly price, charged today if the reader switches (backend
@@ -693,9 +808,7 @@ class UserSubscriptionResponse {
   final int transcriptionSecondsUsed;
   final int transcriptionSecondsLimit;
   final int wordsTranscribedUsed;
-  final int wordsTranscribedLimit;
   final int insightsGainedUsed;
-  final int insightsGainedLimit;
   final List<SubscriptionPlan> availablePlans;
   final bool showSubscriptionUi;
 
@@ -713,6 +826,9 @@ class UserSubscriptionResponse {
   final ProcessingBacklog? processingBacklog;
   final PaymentIssue? paymentIssue;
 
+  /// Set for 30 days after the server moved a declined yearly plan to monthly; null otherwise.
+  final MonthlyMove? monthlyMove;
+
   /// Allowance-held cloud audio (contract §3); null when the server sent none.
   final CloudHeldAudio? cloudHeldAudio;
 
@@ -725,14 +841,25 @@ class UserSubscriptionResponse {
   /// Present only while the server lets Home warn this free owner about used minutes.
   final FreeMinutesWarningSnapshot? freeMinutesWarning;
 
+  /// When the cloud transcription that comes with a first Omi ends (7 days, no card). Null when the
+  /// server sent none: an older server, or an account without that window.
+  final DateTime? pairingCloudWindowEndsAt;
+
+  /// [pairingCloudWindowEndsAt] while it lies ahead and is what this account transcribes with: null on
+  /// a paid plan or trial.
+  DateTime? get openPairingCloudWindowEndsAt {
+    final plan = subscription.plan;
+    final endsAt = pairingCloudWindowEndsAt;
+    if (plan.isPaid || plan.isUnknown || endsAt == null) return null;
+    return endsAt.isAfter(clock.now()) ? endsAt : null;
+  }
+
   UserSubscriptionResponse({
     required this.subscription,
     required this.transcriptionSecondsUsed,
     required this.transcriptionSecondsLimit,
     required this.wordsTranscribedUsed,
-    required this.wordsTranscribedLimit,
     required this.insightsGainedUsed,
-    required this.insightsGainedLimit,
     this.availablePlans = const [],
     this.showSubscriptionUi = true,
     this.trialEligible = false,
@@ -746,39 +873,25 @@ class UserSubscriptionResponse {
     this.heldAudio,
     this.processingBacklog,
     this.paymentIssue,
+    this.monthlyMove,
     this.playBilling,
     this.prepaidCodeRedeem = false,
     this.cloudHeldAudio,
     this.freeMinutesWarning,
+    this.pairingCloudWindowEndsAt,
   });
 
+  /// False when the server says this free plan has no monthly cloud minutes.
+  bool get hasMonthlyCloudMinutes => transcriptionAllowance?.monthlyCloudMinutes ?? true;
+
+  /// False when the server refuses uploads from this phone, so kept audio cannot spend minutes.
+  bool get uploadsUseCloudMinutes => transcriptionAllowance?.uploadsUseCloudMinutes ?? true;
+
+  /// Monthly free cloud minutes to name on a paywall; 0 when there are none to name.
+  int get freeCloudMinutes => hasMonthlyCloudMinutes ? transcriptionSecondsLimit ~/ 60 : 0;
+
   /// The same response with [trialEligible] replaced (Play decides trial eligibility per Google account).
-  UserSubscriptionResponse withTrialEligible(bool value) => UserSubscriptionResponse(
-        subscription: subscription,
-        transcriptionSecondsUsed: transcriptionSecondsUsed,
-        transcriptionSecondsLimit: transcriptionSecondsLimit,
-        wordsTranscribedUsed: wordsTranscribedUsed,
-        wordsTranscribedLimit: wordsTranscribedLimit,
-        insightsGainedUsed: insightsGainedUsed,
-        insightsGainedLimit: insightsGainedLimit,
-        availablePlans: availablePlans,
-        showSubscriptionUi: showSubscriptionUi,
-        trialEligible: value,
-        chatQuotaUsed: chatQuotaUsed,
-        chatQuotaUnit: chatQuotaUnit,
-        chatQuotaPercent: chatQuotaPercent,
-        chatQuotaAllowed: chatQuotaAllowed,
-        chatQuotaResetAt: chatQuotaResetAt,
-        phoneCallQuota: phoneCallQuota,
-        transcriptionAllowance: transcriptionAllowance,
-        heldAudio: heldAudio,
-        processingBacklog: processingBacklog,
-        paymentIssue: paymentIssue,
-        playBilling: playBilling,
-        prepaidCodeRedeem: prepaidCodeRedeem,
-        cloudHeldAudio: cloudHeldAudio,
-        freeMinutesWarning: freeMinutesWarning,
-      );
+  UserSubscriptionResponse withTrialEligible(bool value) => _copy(subscription, cloudHeldAudio, trial: value);
 
   /// The same response with [cloudHeldAudio] replaced (null clears it).
   UserSubscriptionResponse withCloudHeldAudio(CloudHeldAudio? value) => _copy(subscription, value);
@@ -788,17 +901,16 @@ class UserSubscriptionResponse {
         cloudHeldAudio,
       );
 
-  UserSubscriptionResponse _copy(Subscription currentSubscription, CloudHeldAudio? value) => UserSubscriptionResponse(
+  UserSubscriptionResponse _copy(Subscription currentSubscription, CloudHeldAudio? value, {bool? trial}) =>
+      UserSubscriptionResponse(
         subscription: currentSubscription,
         transcriptionSecondsUsed: transcriptionSecondsUsed,
         transcriptionSecondsLimit: transcriptionSecondsLimit,
         wordsTranscribedUsed: wordsTranscribedUsed,
-        wordsTranscribedLimit: wordsTranscribedLimit,
         insightsGainedUsed: insightsGainedUsed,
-        insightsGainedLimit: insightsGainedLimit,
         availablePlans: availablePlans,
         showSubscriptionUi: showSubscriptionUi,
-        trialEligible: trialEligible,
+        trialEligible: trial ?? trialEligible,
         chatQuotaUsed: chatQuotaUsed,
         chatQuotaUnit: chatQuotaUnit,
         chatQuotaPercent: chatQuotaPercent,
@@ -809,27 +921,31 @@ class UserSubscriptionResponse {
         heldAudio: heldAudio,
         processingBacklog: processingBacklog,
         paymentIssue: paymentIssue,
+        monthlyMove: monthlyMove,
         playBilling: playBilling,
         prepaidCodeRedeem: prepaidCodeRedeem,
         cloudHeldAudio: value,
         freeMinutesWarning: freeMinutesWarning,
+        pairingCloudWindowEndsAt: pairingCloudWindowEndsAt,
       );
 
-  factory UserSubscriptionResponse.fromJson(Map<String, dynamic> json) =>
-      UserSubscriptionResponse.fromGenerated(wire.GeneratedUserSubscriptionResponse.fromJson(json))
-          .withCloudHeldAudio(CloudHeldAudio.tryParse(json['cloud_held_audio']));
+  factory UserSubscriptionResponse.fromJson(Map<String, dynamic> json) {
+    final response = UserSubscriptionResponse.fromGenerated(wire.GeneratedUserSubscriptionResponse.fromJson(json));
+    return response._copy(response.subscription, CloudHeldAudio.tryParse(json['cloud_held_audio']));
+  }
 
   factory UserSubscriptionResponse.fromGenerated(wire.GeneratedUserSubscriptionResponse generated) {
+    final windowEnd = generated.transcriptionAllowance?.pairingCloudWindowEndsAt;
     return UserSubscriptionResponse(
+      pairingCloudWindowEndsAt:
+          windowEnd == null ? null : DateTime.fromMillisecondsSinceEpoch(windowEnd * 1000, isUtc: true),
       subscription: Subscription.fromGenerated(generated.subscription),
       processingBacklog:
           generated.processingBacklog == null ? null : ProcessingBacklog.fromGenerated(generated.processingBacklog!),
       transcriptionSecondsUsed: generated.transcriptionSecondsUsed,
       transcriptionSecondsLimit: generated.transcriptionSecondsLimit,
       wordsTranscribedUsed: generated.wordsTranscribedUsed,
-      wordsTranscribedLimit: generated.wordsTranscribedLimit,
       insightsGainedUsed: generated.insightsGainedUsed,
-      insightsGainedLimit: generated.insightsGainedLimit,
       availablePlans: generated.availablePlans.map(SubscriptionPlan.fromGenerated).toList(),
       showSubscriptionUi: generated.showSubscriptionUi,
       trialEligible: generated.trialEligible,
@@ -844,6 +960,7 @@ class UserSubscriptionResponse {
           : TranscriptionAllowanceSnapshot.fromGenerated(generated.transcriptionAllowance!),
       heldAudio: generated.heldAudio == null ? null : HeldAudioSummary.fromGenerated(generated.heldAudio!),
       paymentIssue: generated.paymentIssue == null ? null : PaymentIssue.fromGenerated(generated.paymentIssue!),
+      monthlyMove: generated.monthlyMove == null ? null : MonthlyMove.fromGenerated(generated.monthlyMove!),
       playBilling: generated.playBilling == null ? null : PlayBillingConfig.fromGenerated(generated.playBilling!),
       prepaidCodeRedeem: generated.prepaidCodeRedeem == true,
       freeMinutesWarning: generated.freeMinutesWarning == null
@@ -859,11 +976,13 @@ class UserSubscriptionResponse {
       transcriptionSecondsUsed: transcriptionSecondsUsed,
       transcriptionSecondsLimit: transcriptionSecondsLimit,
       wordsTranscribedUsed: wordsTranscribedUsed,
-      wordsTranscribedLimit: wordsTranscribedLimit,
+      // Released readers require zero for unlimited legacy quotas.
+      wordsTranscribedLimit: 0,
       insightsGainedUsed: insightsGainedUsed,
-      insightsGainedLimit: insightsGainedLimit,
+      insightsGainedLimit: 0,
       availablePlans: availablePlans.map((plan) => plan.toGenerated()).toList(),
       showSubscriptionUi: showSubscriptionUi,
+      trialEligible: trialEligible,
       chatQuotaUsed: chatQuotaUsed,
       chatQuotaUnit: chatQuotaUnit,
       chatQuotaPercent: chatQuotaPercent,
@@ -872,6 +991,7 @@ class UserSubscriptionResponse {
       phoneCallQuota: phoneCallQuota?.toGenerated(),
       transcriptionAllowance: transcriptionAllowance?.toGenerated(),
       paymentIssue: paymentIssue?.toGenerated(),
+      monthlyMove: monthlyMove?.toGenerated(),
       playBilling: playBilling?.toGenerated(),
       prepaidCodeRedeem: prepaidCodeRedeem ? true : null,
       freeMinutesWarning: freeMinutesWarning?.toGenerated(),
