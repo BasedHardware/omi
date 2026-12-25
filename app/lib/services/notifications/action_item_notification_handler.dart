@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:awesome_notifications/awesome_notifications.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/app_globals.dart';
 import 'package:omi/backend/schema/action_item.dart';
@@ -99,70 +101,115 @@ class ActionItemNotificationHandler {
     }
   }
 
-  /// Handle action item reminder data message
-  static Future<void> handleReminderMessage(Map<String, dynamic> data, String channelKey) async {
-    final actionItemId = data['action_item_id'];
-    final description = data['description'];
-    final dueAt = data['due_at'];
+  static const _messageTypes = {
+    'action_item_reminder',
+    'action_item_update',
+    'action_item_delete',
+    'action_item_batch_delete',
+  };
 
-    if (actionItemId == null || description == null || dueAt == null) {
-      Logger.debug('[ActionItem] Invalid reminder data');
+  /// Whether [data] is a silent task-reminder message. The foreground listener and the background
+  /// handler both route through here, so a type cannot be understood in only one of them.
+  static bool handles(Map<String, dynamic> data) => _messageTypes.contains(data['type']);
+
+  static Future<void> _messages = Future.value();
+
+  /// Applies one silent message, after any that arrived before it.
+  static Future<void> handleMessage(Map<String, dynamic> data, String channelKey) =>
+      _messages = _messages.then((_) => _applyMessage(data, channelKey)).catchError((Object e) {
+        Logger.debug('[ActionItem] Error applying ${data['type']}: ${e.runtimeType}');
+      });
+
+  static Future<void> _applyMessage(Map<String, dynamic> data, String channelKey) async {
+    final changes = _changesIn(data);
+    if (changes.isEmpty) {
+      Logger.debug('[ActionItem] Invalid ${data['type']} data');
       return;
     }
-
-    await scheduleNotification(
-      actionItemId: actionItemId,
-      description: description,
-      dueAtIso: dueAt,
-      channelKey: channelKey,
-    );
+    final current = await _dropSuperseded(changes.keys, int.tryParse('${data['sent_at']}'));
+    for (final id in current) {
+      final reminder = changes[id];
+      // An update may leave no reminder to schedule, so the old one goes first.
+      if (reminder == null || data['type'] == 'action_item_update') await cancelNotification(id);
+      if (reminder == null) continue;
+      await scheduleNotification(
+        actionItemId: id,
+        description: reminder.description,
+        dueAtIso: reminder.dueAt,
+        channelKey: channelKey,
+      );
+    }
   }
 
-  /// Handle action item update data message
-  static Future<void> handleUpdateMessage(Map<String, dynamic> data, String channelKey) async {
-    final actionItemId = data['action_item_id'];
-    final description = data['description'];
-    final dueAt = data['due_at'];
-
-    if (actionItemId == null || description == null || dueAt == null) {
-      Logger.debug('[ActionItem] Invalid update data');
-      return;
+  /// The tasks a message speaks for: the reminder each should have, or null for none.
+  static Map<String, ({String description, String dueAt})?> _changesIn(Map<String, dynamic> data) {
+    final type = data['type'];
+    if (type == 'action_item_batch_delete') {
+      return {
+        for (final id in '${data['ids'] ?? ''}'.split(','))
+          if (id.isNotEmpty) id: null,
+      };
+    }
+    final id = data['action_item_id'];
+    if (type == 'action_item_delete') return {if (id is String) id: null};
+    final changes = <String, ({String description, String dueAt})?>{};
+    void add(Object? id, Object? description, Object? dueAt) {
+      if (id is String && description is String && dueAt is String) {
+        changes[id] = (description: description, dueAt: dueAt);
+      }
     }
 
-    // Cancel existing notification and reschedule with new data
-    await cancelNotification(actionItemId);
-    await scheduleNotification(
-      actionItemId: actionItemId,
-      description: description,
-      dueAtIso: dueAt,
-      channelKey: channelKey,
-    );
+    // Tasks created together: each message also carries the others, so one arriving sets them all.
+    final others = data['items'];
+    if (others is String) {
+      try {
+        for (final item in jsonDecode(others) as List) {
+          if (item is Map) add(item['id'], item['description'], item['due_at']);
+        }
+      } catch (_) {
+        Logger.debug('[ActionItem] Unreadable reminder items');
+      }
+    }
+    add(id, data['description'], data['due_at']);
+    return changes;
   }
 
-  /// Handle action item deletion data message
-  static Future<void> handleDeletionMessage(Map<String, dynamic> data) async {
-    final actionItemId = data['action_item_id'];
+  static const _sentAtKey = 'task_reminder_message_sent_at';
+  static const _sentAtLimit = 300;
 
-    if (actionItemId == null) {
-      Logger.debug('[ActionItem] Invalid deletion data');
-      return;
+  /// Messages can arrive out of order after the phone was offline: a reminder sent before its task
+  /// was finished must not come back. Keeps the ids whose last applied message is not newer than
+  /// [sentAt]. Uncached preferences, because the background handler runs in its own isolate.
+  static Future<List<String>> _dropSuperseded(Iterable<String> ids, int? sentAt) async {
+    if (sentAt == null) return ids.toList();
+    try {
+      final prefs = SharedPreferencesAsync();
+      final applied = Map<String, int>.from(jsonDecode(await prefs.getString(_sentAtKey) ?? '{}') as Map);
+      final current = ids.where((id) => (applied[id] ?? 0) <= sentAt).toList();
+      if (current.isEmpty) return current;
+      for (final id in current) {
+        applied[id] = sentAt;
+      }
+      final newest = applied.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+      await prefs.setString(_sentAtKey, jsonEncode(Map.fromEntries(newest.take(_sentAtLimit))));
+      return current;
+    } catch (e) {
+      Logger.debug('[ActionItem] Reminder message order unavailable: ${e.runtimeType}');
+      return ids.toList();
     }
-
-    await cancelNotification(actionItemId);
   }
 
-  /// Handle bulk action item deletion data message. Backend packs ids into a
-  /// comma-joined string because FCM data values must be strings; we just
-  /// fan out cancellation client-side — no network involved.
-  static Future<void> handleBatchDeletionMessage(Map<String, dynamic> data) async {
-    final raw = data['ids'];
-    if (raw == null || raw.toString().isEmpty) {
-      Logger.debug('[ActionItem] Invalid batch deletion data');
-      return;
-    }
-    final ids = raw.toString().split(',').where((id) => id.isNotEmpty);
-    for (final id in ids) {
-      await cancelNotification(id);
+  /// Task ids with a reminder waiting on this device, whichever process or message set it.
+  /// Null when the device could not say.
+  static Future<Set<String>?> scheduledTaskIds() async {
+    try {
+      return {
+        for (final notification in await _awesomeNotifications.listScheduledNotifications())
+          if (notification.content?.payload?['action_item_id'] case final String id) id,
+      };
+    } catch (e) {
+      Logger.debug('[ActionItem] Error listing reminders: ${e.runtimeType}');
+      return null;
     }
   }
 }

@@ -194,12 +194,8 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   const channelKey = 'channel';
 
   // Handle action item messages
-  if (messageType == 'action_item_reminder') {
-    await ActionItemNotificationHandler.handleReminderMessage(data, channelKey);
-  } else if (messageType == 'action_item_update') {
-    await ActionItemNotificationHandler.handleUpdateMessage(data, channelKey);
-  } else if (messageType == 'action_item_delete') {
-    await ActionItemNotificationHandler.handleDeletionMessage(data);
+  if (ActionItemNotificationHandler.handles(data)) {
+    await ActionItemNotificationHandler.handleMessage(data, channelKey);
   } else if (messageType == 'merge_completed') {
     await MergeNotificationHandler.handleMergeCompleted(data, channelKey, isAppInForeground: false);
   } else if (messageType == 'important_conversation') {
@@ -327,11 +323,6 @@ Future _init() async {
   if (_patchesEnabled) unawaited(_preparedUpdates);
   await PhysicalQualification.startupStage('notification_locale', NotificationChannelStrings.loadAppLocale);
   await PhysicalQualification.startupStage('notification_service', NotificationService.instance.initialize);
-
-  // Register FCM background message handler
-  if (PlatformManager().isFCMSupported) {
-    FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
-  }
 
   await PhysicalQualification.startupStage('shared_preferences', SharedPreferencesUtil.init);
   // Before any capture reads it: the retired Transcribe Later opt-in is off from now on.
@@ -573,6 +564,8 @@ void main() {
       } else {
         WidgetsFlutterBinding.ensureInitialized();
       }
+      // Before the first await: iOS drops a silent message that arrives while no handler is set.
+      if (PlatformManager().isFCMSupported) FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
       // Before any capture/WAL service exists. Never throws; with no selection
       // file and no build-time selection every experiment is off.
       await ReliabilityExperiments.load();

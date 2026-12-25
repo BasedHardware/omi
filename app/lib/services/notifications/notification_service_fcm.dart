@@ -354,17 +354,8 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
         if (messageType == 'apple_reminders_sync') {
           // Handled natively by AppDelegate; foreground resume catches missed FCM
           return;
-        } else if (messageType == 'action_item_reminder') {
-          ActionItemNotificationHandler.handleReminderMessage(data, channel.channelKey!);
-          return;
-        } else if (messageType == 'action_item_update') {
-          ActionItemNotificationHandler.handleUpdateMessage(data, channel.channelKey!);
-          return;
-        } else if (messageType == 'action_item_delete') {
-          ActionItemNotificationHandler.handleDeletionMessage(data);
-          return;
-        } else if (messageType == 'action_item_batch_delete') {
-          ActionItemNotificationHandler.handleBatchDeletionMessage(data);
+        } else if (ActionItemNotificationHandler.handles(data)) {
+          ActionItemNotificationHandler.handleMessage(data, channel.channelKey!);
           return;
         } else if (messageType == 'merge_completed') {
           MergeNotificationHandler.handleMergeCompleted(data, channel.channelKey!, isAppInForeground: true);
