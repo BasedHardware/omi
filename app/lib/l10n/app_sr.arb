@@ -3687,6 +3687,7 @@
     "@private": {
         "description": "Option for private memory visibility"
     },
+    "transcriptEditLimitReached": "Овај транскрипт је достигао ограничење измена. Ваша измена није сачувана.",
     "failedToSaveCheckConnection": "Неуспешно чување. Молимо проверите вашу везу.",
     "@failedToSaveCheckConnection": {
         "description": "Error message when saving memory fails"
@@ -11419,7 +11420,7 @@
     "paywallTrialBrand": "Omi Pro",
     "paywallPhoneCallsHeadline": "Snimajte svoje telefonske pozive uz Omi",
     "paywallTrialHeadline": "Evo kako funkcioniše vaša besplatna proba.",
-    "paywallTrialSlideSummariesTitle": "Unlimited rezimea, zauvek sačuvani",
+    "paywallTrialSlideSummariesTitle": "Unlimited rezimea, uvek otvorena uz Pro",
     "paywallTrialSlideSummariesBody": "Svaki razgovor postaje jasan rezime sa sledećim koracima, tako da ništa ne promakne.",
     "paywallTrialSlideTranscriptionTitle": "Vrhunska transkripcija",
     "paywallTrialChipDetails": "Hvata više detalja",

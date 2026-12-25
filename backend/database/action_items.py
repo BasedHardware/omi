@@ -693,6 +693,7 @@ def get_action_items(
     extra_fields: tuple[str, ...] = (),
     probe_filtered_legacy: bool = False,
     preserve_missing_owner: bool = False,
+    fill_with_completed: bool = True,
 ) -> List[Dict[str, Any]]:
     """
     Page live rows in product order, active before completed. The bounded
@@ -700,6 +701,8 @@ def get_action_items(
     filtering deleted rows so Windows can advance by the returned count.
     All buckets share the request budget and per-RPC timeout (#11831).
     MCP preserves missing owners as null instead of the app default.
+    ``fill_with_completed=False`` is a search read: only open rows, and never more documents than a
+    page of the newest needs, where a list ranks the whole open set first.
     """
     offset = max(0, int(offset or 0))
     if limit is None or limit <= 0:
@@ -737,7 +740,7 @@ def get_action_items(
             q = q.where(filter=FieldFilter('completed', '==', completed_filter))
         component = ReadComponent.COMPLETED if completed_filter else ReadComponent.INCOMPLETE
         scan_budget = _list_scan_budget(row_budget)
-        if completed_filter is False and not due_ordered:
+        if completed_filter is False and not due_ordered and fill_with_completed:
             # Only a due range streams in list order. Any other prefix is cut by document id or
             # creation date: ranking it hides urgent tasks and makes pages overlap and skip.
             # Rank the whole open set, then cut the page.
@@ -797,7 +800,7 @@ def get_action_items(
             )
             total_docs += docs_billed
 
-        if len(active) >= need or _out_of_budget():
+        if len(active) >= need or not fill_with_completed or _out_of_budget():
             action_items = active
         else:
             done = _fetch_filtered(True, need - len(active))

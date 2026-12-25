@@ -231,7 +231,7 @@ def _queued_gpu_head(job: dict, now: float) -> bool:
 
 
 def _awaits_cut(job: dict) -> bool:
-    return job.get('state') == 'provider_pending' and bool(job.get(CUT_FIELD))
+    return job.get('state') in ('provider_pending', 'quarantined') and bool(job.get(CUT_FIELD))
 
 
 def _passed_by_siblings(job: dict) -> bool:

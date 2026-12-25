@@ -74,13 +74,11 @@ decline test runs on the rest.
 (`Upgrade Succeeded`, then `Billing Subscription Started` from the Stripe webhook), enrolled share
 against the rest, same eligibility on both sides.
 
-**Volume (PostHog, 14 days to 2026-12-09, onboarding paywall only).** About 270 viewers a day;
-28.6% start a trial within 24 h (iOS 34%, Android 21%). Trial to paid, Stripe, Nov 8-30 organic
-trials: yearly 50%, monthly 64%. The other openers add viewers; they were not counted here.
+**Volume.** The daily viewer count and the trial and paid base rates are private.
 
 **What can be read when.**
-- Day 7: paywall view → trial start only. With about 700 to 875 onboarding readers per side the
-  detectable gap is about 6 pp on a 28.6% base (80% power, two-sided α = 0.05).
+- Day 7: paywall view → trial start only. The detectable gap is about
+  6 pp (80% power, two-sided α = 0.05).
 - Day 14: real trial → paid for readers enrolled in week 1. This is the decision read. A lift
   smaller than about 20% needs a third week.
 
