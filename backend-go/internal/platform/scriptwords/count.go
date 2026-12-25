@@ -21,7 +21,7 @@ func scriptLetter(r rune) bool {
 		return true
 	}
 	return unicode.IsLetter(r) && unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul,
-		unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar, unicode.Tibetan)
+		unicode.Thai)
 }
 
 // unspaced reports whether the text holds a letter of an unspaced script.

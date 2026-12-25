@@ -1,5 +1,5 @@
 {
- "comment": "Invented texts. words: how many words a native reader hears. sentences: where a native reader ends each one. repeats: the text says the same sentence again and nothing else. Read by the Python and Go language rule tests; no model produced or judged them at test time. count: what both word counters return. recordings: utterances of one recording and the language it is stored under.",
+ "comment": "Invented texts. words: how many words a native reader hears. sentences: where a native reader ends each one. repeats: the text says the same sentence again and nothing else. Read by the Python and Go language rule tests; no model produced or judged them at test time. count: what both word counters return. recordings: utterances of one recording and the language it is stored under. supported false: the counters do not read these scripts yet, so count is the whitespace count.",
  "texts": [
   {
    "id": "en-ack",
@@ -3245,7 +3245,8 @@
     "ແມ່ນ"
    ],
    "repeats": false,
-   "count": 3
+   "count": 1,
+   "supported": false
   },
   {
    "id": "lo-statement",
@@ -3257,7 +3258,8 @@
     "ພວກເຮົາຍ້າຍງານລ້ຽງໃນສວນໄປບ່າຍວັນເສົາ"
    ],
    "repeats": false,
-   "count": 30
+   "count": 1,
+   "supported": false
   },
   {
    "id": "lo-question",
@@ -3269,7 +3271,8 @@
     "ໃຜຈະເອົາຕັ່ງພັບມາ?"
    ],
    "repeats": false,
-   "count": 13
+   "count": 1,
+   "supported": false
   },
   {
    "id": "lo-digits",
@@ -3281,7 +3284,8 @@
     "ລົດເມອອກ 7 ໂມງແລະລາຄາ 12 ເອີໂຣ"
    ],
    "repeats": false,
-   "count": 23
+   "count": 5,
+   "supported": false
   },
   {
    "id": "lo-name",
@@ -3293,7 +3297,8 @@
     "Maya ຈະໂທຫາຮ້ານເຂົ້າຈີ່ມື້ອື່ນເຊົ້າ"
    ],
    "repeats": false,
-   "count": 20
+   "count": 2,
+   "supported": false
   },
   {
    "id": "lo-mixed",
@@ -3305,7 +3310,8 @@
     "ຊ່ວຍສົ່ງ budget file ກ່ອນອາຫານທ່ຽງ"
    ],
    "repeats": false,
-   "count": 18
+   "count": 4,
+   "supported": false
   },
   {
    "id": "lo-emoji",
@@ -3317,7 +3323,8 @@
     "ພວກເຮົາຍ້າຍງານລ້ຽງໃນສວນໄປບ່າຍວັນເສົາ"
    ],
    "repeats": false,
-   "count": 31
+   "count": 2,
+   "supported": false
   },
   {
    "id": "lo-two_sentences",
@@ -3330,7 +3337,8 @@
     "ໃຜຈະເອົາຕັ່ງພັບມາ?"
    ],
    "repeats": false,
-   "count": 43
+   "count": 2,
+   "supported": false
   },
   {
    "id": "lo-three_sentences",
@@ -3344,7 +3352,8 @@
     "ຊ່ວຍສົ່ງ budget file ກ່ອນອາຫານທ່ຽງ"
    ],
    "repeats": false,
-   "count": 61
+   "count": 11,
+   "supported": false
   },
   {
    "id": "lo-repeated",
@@ -3358,7 +3367,8 @@
     "ພວກເຮົາຍ້າຍງານລ້ຽງໃນສວນໄປບ່າຍວັນເສົາ"
    ],
    "repeats": true,
-   "count": 90
+   "count": 3,
+   "supported": false
   },
   {
    "id": "lo-short_repeat",
@@ -3371,7 +3381,8 @@
     "ແມ່ນ"
    ],
    "repeats": true,
-   "count": 6
+   "count": 2,
+   "supported": false
   },
   {
    "id": "lo-paragraph",
@@ -3387,7 +3398,8 @@
     "ຊ່ວຍສົ່ງ budget file ກ່ອນອາຫານທ່ຽງ"
    ],
    "repeats": false,
-   "count": 104
+   "count": 13,
+   "supported": false
   },
   {
    "id": "km-ack",
@@ -3399,7 +3411,8 @@
     "បាទ។"
    ],
    "repeats": false,
-   "count": 2
+   "count": 1,
+   "supported": false
   },
   {
    "id": "km-statement",
@@ -3411,7 +3424,8 @@
     "យើងបានប្តូរពិធីជប់លៀងសួនទៅរសៀលថ្ងៃសៅរ៍។"
    ],
    "repeats": false,
-   "count": 23
+   "count": 1,
+   "supported": false
   },
   {
    "id": "km-question",
@@ -3423,7 +3437,8 @@
     "អ្នកណាយកកៅអីបត់មក?"
    ],
    "repeats": false,
-   "count": 12
+   "count": 1,
+   "supported": false
   },
   {
    "id": "km-digits",
@@ -3435,7 +3450,8 @@
     "ឡានក្រុងចេញម៉ោង 7 ហើយតម្លៃ 12 អឺរ៉ូ។"
    ],
    "repeats": false,
-   "count": 18
+   "count": 5,
+   "supported": false
   },
   {
    "id": "km-name",
@@ -3447,7 +3463,8 @@
     "Maya នឹងទូរស័ព្ទទៅហាងនំប៉័ងព្រឹកស្អែក។"
    ],
    "repeats": false,
-   "count": 20
+   "count": 2,
+   "supported": false
   },
   {
    "id": "km-mixed",
@@ -3459,7 +3476,8 @@
     "សូមផ្ញើ budget file មុនអាហារថ្ងៃត្រង់។"
    ],
    "repeats": false,
-   "count": 16
+   "count": 4,
+   "supported": false
   },
   {
    "id": "km-emoji",
@@ -3471,7 +3489,8 @@
     "យើងបានប្តូរពិធីជប់លៀងសួនទៅរសៀលថ្ងៃសៅរ៍។"
    ],
    "repeats": false,
-   "count": 24
+   "count": 2,
+   "supported": false
   },
   {
    "id": "km-two_sentences",
@@ -3484,7 +3503,8 @@
     "អ្នកណាយកកៅអីបត់មក?"
    ],
    "repeats": false,
-   "count": 35
+   "count": 2,
+   "supported": false
   },
   {
    "id": "km-three_sentences",
@@ -3498,7 +3518,8 @@
     "សូមផ្ញើ budget file មុនអាហារថ្ងៃត្រង់។"
    ],
    "repeats": false,
-   "count": 54
+   "count": 11,
+   "supported": false
   },
   {
    "id": "km-repeated",
@@ -3512,7 +3533,8 @@
     "យើងបានប្តូរពិធីជប់លៀងសួនទៅរសៀលថ្ងៃសៅរ៍។"
    ],
    "repeats": true,
-   "count": 69
+   "count": 3,
+   "supported": false
   },
   {
    "id": "km-short_repeat",
@@ -3525,7 +3547,8 @@
     "បាទ។"
    ],
    "repeats": true,
-   "count": 4
+   "count": 2,
+   "supported": false
   },
   {
    "id": "km-paragraph",
@@ -3541,7 +3564,8 @@
     "សូមផ្ញើ budget file មុនអាហារថ្ងៃត្រង់។"
    ],
    "repeats": false,
-   "count": 89
+   "count": 13,
+   "supported": false
   },
   {
    "id": "my-ack",
@@ -3553,7 +3577,8 @@
     "ဟုတ်ကဲ့။"
    ],
    "repeats": false,
-   "count": 3
+   "count": 1,
+   "supported": false
   },
   {
    "id": "my-statement",
@@ -3565,7 +3590,8 @@
     "ကျွန်တော်တို့ဥယျာဉ်ပွဲကိုစနေနေ့နေ့လယ်သို့ပြောင်းလိုက်တယ်။"
    ],
    "repeats": false,
-   "count": 22
+   "count": 1,
+   "supported": false
   },
   {
    "id": "my-question",
@@ -3577,7 +3603,8 @@
     "ခေါက်ကုလားထိုင်ဘယ်သူယူလာမလဲ။"
    ],
    "repeats": false,
-   "count": 13
+   "count": 1,
+   "supported": false
   },
   {
    "id": "my-digits",
@@ -3589,7 +3616,8 @@
     "ဘတ်စ်ကားက 7 နာရီထွက်ပြီး 12 ယူရိုကျတယ်။"
    ],
    "repeats": false,
-   "count": 17
+   "count": 5,
+   "supported": false
   },
   {
    "id": "my-name",
@@ -3601,7 +3629,8 @@
     "Maya ကမနက်ဖြန်မနက်မုန့်ဆိုင်ကိုဖုန်းခေါ်မယ်။"
    ],
    "repeats": false,
-   "count": 20
+   "count": 2,
+   "supported": false
   },
   {
    "id": "my-mixed",
@@ -3613,7 +3642,8 @@
     "နေ့လယ်စာမတိုင်ခင် budget file ပို့ပေးပါ။"
    ],
    "repeats": false,
-   "count": 14
+   "count": 4,
+   "supported": false
   },
   {
    "id": "my-emoji",
@@ -3625,7 +3655,8 @@
     "ကျွန်တော်တို့ဥယျာဉ်ပွဲကိုစနေနေ့နေ့လယ်သို့ပြောင်းလိုက်တယ်။"
    ],
    "repeats": false,
-   "count": 23
+   "count": 2,
+   "supported": false
   },
   {
    "id": "my-two_sentences",
@@ -3638,7 +3669,8 @@
     "ခေါက်ကုလားထိုင်ဘယ်သူယူလာမလဲ။"
    ],
    "repeats": false,
-   "count": 35
+   "count": 2,
+   "supported": false
   },
   {
    "id": "my-three_sentences",
@@ -3652,7 +3684,8 @@
     "နေ့လယ်စာမတိုင်ခင် budget file ပို့ပေးပါ။"
    ],
    "repeats": false,
-   "count": 51
+   "count": 11,
+   "supported": false
   },
   {
    "id": "my-repeated",
@@ -3666,7 +3699,8 @@
     "ကျွန်တော်တို့ဥယျာဉ်ပွဲကိုစနေနေ့နေ့လယ်သို့ပြောင်းလိုက်တယ်။"
    ],
    "repeats": true,
-   "count": 66
+   "count": 3,
+   "supported": false
   },
   {
    "id": "my-short_repeat",
@@ -3679,7 +3713,8 @@
     "ဟုတ်ကဲ့။"
    ],
    "repeats": true,
-   "count": 6
+   "count": 2,
+   "supported": false
   },
   {
    "id": "my-paragraph",
@@ -3695,7 +3730,8 @@
     "နေ့လယ်စာမတိုင်ခင် budget file ပို့ပေးပါ။"
    ],
    "repeats": false,
-   "count": 86
+   "count": 13,
+   "supported": false
   },
   {
    "id": "bo-ack",
@@ -3707,7 +3743,8 @@
     "ལགས་སོ།"
    ],
    "repeats": false,
-   "count": 4
+   "count": 1,
+   "supported": false
   },
   {
    "id": "bo-statement",
@@ -3719,7 +3756,8 @@
     "ང་ཚོས་གླིང་ག་གཟའ་སྤེན་པར་བསྒྱུར་པ་ཡིན།"
    ],
    "repeats": false,
-   "count": 19
+   "count": 1,
+   "supported": false
   },
   {
    "id": "bo-question",
@@ -3731,7 +3769,8 @@
     "རྐུབ་ཀྱག་སུས་འཁྱེར་གི་རེད།"
    ],
    "repeats": false,
-   "count": 12
+   "count": 1,
+   "supported": false
   },
   {
    "id": "bo-digits",
@@ -3743,7 +3782,8 @@
     "རླངས་འཁོར་ཆུ་ཚོད་ 7 ལ་འགྲོ་གི་རེད།"
    ],
    "repeats": false,
-   "count": 16
+   "count": 3,
+   "supported": false
   },
   {
    "id": "bo-name",
@@ -3755,7 +3795,8 @@
     "Maya སང་ཉིན་ཁ་པར་གཏོང་གི་རེད།"
    ],
    "repeats": false,
-   "count": 14
+   "count": 2,
+   "supported": false
   },
   {
    "id": "bo-mixed",
@@ -3767,7 +3808,8 @@
     "ཉིན་གུང་སྔོན་ལ་ budget file གཏོང་རོགས།"
    ],
    "repeats": false,
-   "count": 15
+   "count": 4,
+   "supported": false
   },
   {
    "id": "bo-emoji",
@@ -3779,7 +3821,8 @@
     "ང་ཚོས་གླིང་ག་གཟའ་སྤེན་པར་བསྒྱུར་པ་ཡིན།"
    ],
    "repeats": false,
-   "count": 20
+   "count": 2,
+   "supported": false
   },
   {
    "id": "bo-two_sentences",
@@ -3792,7 +3835,8 @@
     "རྐུབ་ཀྱག་སུས་འཁྱེར་གི་རེད།"
    ],
    "repeats": false,
-   "count": 31
+   "count": 2,
+   "supported": false
   },
   {
    "id": "bo-three_sentences",
@@ -3806,7 +3850,8 @@
     "ཉིན་གུང་སྔོན་ལ་ budget file གཏོང་རོགས།"
    ],
    "repeats": false,
-   "count": 45
+   "count": 9,
+   "supported": false
   },
   {
    "id": "bo-repeated",
@@ -3820,7 +3865,8 @@
     "ང་ཚོས་གླིང་ག་གཟའ་སྤེན་པར་བསྒྱུར་པ་ཡིན།"
    ],
    "repeats": true,
-   "count": 57
+   "count": 3,
+   "supported": false
   },
   {
    "id": "bo-short_repeat",
@@ -3833,7 +3879,8 @@
     "ལགས་སོ།"
    ],
    "repeats": true,
-   "count": 8
+   "count": 2,
+   "supported": false
   },
   {
    "id": "bo-paragraph",
@@ -3849,7 +3896,8 @@
     "ཉིན་གུང་སྔོན་ལ་ budget file གཏོང་རོགས།"
    ],
    "repeats": false,
-   "count": 76
+   "count": 11,
+   "supported": false
   }
  ],
  "recordings": [

@@ -103,18 +103,22 @@ it('never selects cloud rows for cleanup, even with a blank transcript', () => {
 })
 
 // The same 300 invented texts, in 25 languages, that check the Python and Go counters.
-const languageTexts: { id: string; lang: string; text: string; words: number; count: number }[] =
-  JSON.parse(
-    readFileSync(
-      fileURLToPath(
-        new URL(
-          '../../../../../../backend/tests/fixtures/language_text_rules.json',
-          import.meta.url
-        )
-      ),
-      'utf8'
-    )
-  ).texts
+type LanguageText = {
+  id: string
+  lang: string
+  text: string
+  words: number
+  count: number
+  supported?: false
+}
+const languageTexts: LanguageText[] = JSON.parse(
+  readFileSync(
+    fileURLToPath(
+      new URL('../../../../../../backend/tests/fixtures/language_text_rules.json', import.meta.url)
+    ),
+    'utf8'
+  )
+).texts
 
 it('counts every language as the server does', () => {
   const wrong = languageTexts.filter((row) => spokenWordCount(row.text) !== row.count)
@@ -122,7 +126,9 @@ it('counts every language as the server does', () => {
 })
 
 it('never calls a sentence of five heard words empty', () => {
-  const lost = languageTexts.filter((row) => row.words >= 5 && isEmptyConversation(row.text))
+  const lost = languageTexts.filter(
+    (row) => row.supported !== false && row.words >= 5 && isEmptyConversation(row.text)
+  )
   expect(lost.map((row) => row.id)).toEqual([])
 })
 

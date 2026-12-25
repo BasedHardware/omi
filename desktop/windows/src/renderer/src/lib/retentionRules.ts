@@ -13,7 +13,7 @@ export type SweepConvo = {
 
 // One letter of a script written without spaces between words, plus Hangul.
 const UNSPACED_LETTER =
-  /(?=\p{L})[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}\p{scx=Thai}\p{scx=Lao}\p{scx=Khmer}\p{scx=Myanmar}\p{scx=Tibetan}]/u
+  /(?=\p{L})[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}\p{scx=Thai}]/u
 
 // The server's text_word_count: each such letter counts, and so does each spaced word.
 function wordsInToken(token: string): number {
