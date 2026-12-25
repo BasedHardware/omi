@@ -45,6 +45,8 @@ class Workerd:
         self.asked.append({'uid': uid, **question})
         if isinstance(self.reply, Exception):
             raise self.reply
+        if callable(self.reply):
+            return self.reply()
         if self.reply is not None:
             return {} if self.reply == 'no route' else self.reply
         found = [row for row in self.held if row['start'] < question['end'] and row['end'] > question['start']]
@@ -67,6 +69,25 @@ def outcomes(monkeypatch):
 
     monkeypatch.setattr(go_tail, 'ATTEMPTS', Attempts())
     return seen
+
+
+@pytest.fixture
+def seconds():
+    """What the test adds to the counter, by state."""
+
+    def read():
+        samples = [sample for metric in go_tail.SECONDS.collect() for sample in metric.samples]
+        return Counter({s.labels['state']: s.value for s in samples if s.name.endswith('_total')})
+
+    before = read()
+    return lambda: {state: value - before[state] for state, value in read().items() if value != before[state]}
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    now = [ACCEPTED]
+    monkeypatch.setattr(live.time, 'time', lambda: now[0])
+    return now
 
 
 def row(**changes):
@@ -124,14 +145,10 @@ async def test_a_tail_go_transcribed_no_longer_holds_the_record(workerd, outcome
 
 
 @pytest.mark.parametrize('state', ['silence', 'no_words'])
-async def test_a_tail_without_words_is_handled_and_counted_apart(workerd, monkeypatch, state):
-    seconds = {}
-    monkeypatch.setattr(
-        go_tail, 'SECONDS', Mock(labels=lambda state: Mock(inc=lambda value: seconds.update({state: value})))
-    )
+async def test_a_tail_without_words_is_handled_and_counted_apart(workerd, seconds, state):
     workerd.held[1] = piece('b', HELD + 30, FINISH, state)
     assert await settled(workerd)
-    assert seconds == {'text': 30, state: 20}
+    assert seconds() == pytest.approx({'text': 30, state: 20})
 
 
 @pytest.mark.parametrize('state', ['working', 'failed', 'unknown', 'speech_no_text', 'a state from a newer workerd'])
@@ -159,7 +176,7 @@ async def test_the_question_names_the_recording_as_go_does(workerd):
 @pytest.mark.parametrize(
     'reply, outcome',
     [
-        (None, 'unavailable'),
+        (lambda: None, 'unavailable'),  # A workerd without the route.
         ('no route', 'unavailable'),
         (go_session.GoAdmissionUnavailable('down'), 'unavailable'),
         ({'version': 2, 'pieces': TAIL}, 'unavailable'),
@@ -174,9 +191,7 @@ async def test_the_question_names_the_recording_as_go_does(workerd):
         ({'version': 1, 'pieces': []}, 'hole'),
     ],
 )
-async def test_without_a_whole_answer_the_record_waits(monkeypatch, workerd, outcomes, reply, outcome):
-    if reply is None:
-        monkeypatch.setattr(go_session, '_call', lambda *_, **__: None)  # A workerd without the route.
+async def test_without_a_whole_answer_the_record_waits(workerd, outcomes, reply, outcome):
     workerd.reply = reply
     assert not await settled(workerd)
     assert outcomes[-1] == outcome
@@ -208,17 +223,15 @@ async def test_no_answer_does_not_restart_the_two_hours(workerd):
         ([*TAIL, piece('c', START - 50, START + 20)], 'overlap'),
     ],
 )
-async def test_the_pieces_must_cover_the_tail_and_nothing_python_holds(monkeypatch, workerd, outcomes, held, outcome):
-    seconds = Mock()
-    monkeypatch.setattr(go_tail, 'SECONDS', seconds)
+async def test_the_pieces_must_cover_the_tail_and_nothing_python_holds(workerd, outcomes, seconds, held, outcome):
     workerd.held = held
     assert not await settled(workerd)
     assert outcomes == ['recent', outcome]
-    seconds.labels.assert_not_called()  # Only an admitted record counts.
+    assert not seconds()  # Only an admitted record counts.
 
 
 @pytest.mark.parametrize(
-    'held, seconds, gaps',
+    'held, tail, gaps',
     [
         ([piece('a', HELD - 0.1, HELD + 30), piece('b', HELD + 29, FINISH)], 50, 0),
         ([piece('a', HELD + 1, HELD + 30), piece('b', HELD + 30, FINISH - 0.1)], 48.9, 1),
@@ -228,16 +241,13 @@ async def test_the_pieces_must_cover_the_tail_and_nothing_python_holds(monkeypat
         ([piece('a', HELD, FINISH), piece('b', HELD + 10, HELD + 20)], 50, 0),
     ],
 )
-async def test_whole_second_file_clocks_do_not_hold_the_record(monkeypatch, workerd, held, seconds, gaps):
-    counted = Counter()
-    monkeypatch.setattr(
-        go_tail, 'SECONDS', Mock(labels=lambda state: Mock(inc=lambda value: counted.update({state: value})))
-    )
+async def test_whole_second_file_clocks_do_not_hold_the_record(workerd, seconds, held, tail, gaps):
     workerd.held = held
     assert await settled(workerd)
+    counted = seconds()
     # Audio that two pieces hold, or Python too, counts once. What nobody holds is counted apart.
     assert counted.pop('gap', 0) == pytest.approx(gaps)
-    assert sum(counted.values()) == pytest.approx(seconds)
+    assert sum(counted.values()) == pytest.approx(tail)
 
 
 async def test_a_refused_comparison_is_not_repeated_until_something_changes(workerd, outcomes):
@@ -388,13 +398,13 @@ async def test_a_long_or_crowded_recording_is_asked_about_in_parts(workerd):
     assert len(workerd.asked) < 2 * go_tail.MAX_QUESTIONS
 
 
-async def test_a_piece_that_changes_between_two_questions_waits(workerd, outcomes, monkeypatch):
+async def test_a_piece_that_changes_between_two_questions_waits(workerd, outcomes):
     replies = [
         {'version': 1, 'too_many': True},
         {'version': 1, 'pieces': [piece('a', HELD - 50, FINISH)]},
         {'version': 1, 'pieces': [piece('a', HELD - 50, FINISH, 'silence')]},
     ]
-    monkeypatch.setattr(go_session, '_call', lambda *_, **__: replies.pop(0))
+    workerd.reply = lambda: replies.pop(0)
     assert not await attempt(waiting(), now=READY)
     assert outcomes == ['working'] and not replies
 
@@ -424,7 +434,7 @@ def admission_chunk():
 
 
 @pytest.fixture
-def admission(monkeypatch, workerd):
+def admission(monkeypatch, workerd, clock):
     """admit_recording and the drain over a card whose end Go has moved."""
     monkeypatch.setenv('BATCH_HELD_DEAD_LETTER_ENABLED', 'false')
     monkeypatch.setenv('BATCH_PIPELINE_RECORD_PROTOCOL_READY', 'true')
@@ -452,11 +462,9 @@ def admission(monkeypatch, workerd):
 
 
 @pytest.mark.parametrize('read_cut', ['on', 'off'])
-async def test_the_drain_admits_the_record_after_two_quiet_hours(monkeypatch, admission, read_cut):
+async def test_the_drain_admits_the_record_after_two_quiet_hours(monkeypatch, admission, clock, read_cut):
     monkeypatch.setenv('RECORD_READ_CUT_ENABLED', read_cut)
     store, segment, walks, routed = admission
-    clock = [ACCEPTED]
-    monkeypatch.setattr(live.time, 'time', lambda: clock[0])
     while clock[0] < READY:
         await live.drain_recordings(store)
         job = store.rows['jobs', segment]
@@ -475,14 +483,12 @@ async def test_the_drain_admits_the_record_after_two_quiet_hours(monkeypatch, ad
     'held, outcome', [([piece('a', HELD - 5, FINISH)], 'overlap'), ([piece('a', HELD + 5, FINISH)], 'hole')]
 )
 async def test_the_drain_compares_the_pieces_with_the_decoded_audio_once(
-    monkeypatch, admission, workerd, outcomes, held, outcome, read_cut
+    monkeypatch, admission, workerd, outcomes, clock, held, outcome, read_cut
 ):
     """The object's clock is enough to start decoding, but not to admit the record."""
     monkeypatch.setenv('RECORD_READ_CUT_ENABLED', read_cut)
     workerd.held = held
     store, segment, walks, routed = admission
-    clock = [ACCEPTED]
-    monkeypatch.setattr(live.time, 'time', lambda: clock[0])
     while clock[0] < READY + 24 * HOURS:
         if len(outcomes) == 50 and read_cut == 'on':
             monkeypatch.setenv('OMI_BACKEND_RELEASE_SHA', 'f' * 40)  # A deploy is no reason to compare again.
@@ -496,12 +502,10 @@ async def test_the_drain_compares_the_pieces_with_the_decoded_audio_once(
 
 @pytest.mark.parametrize('changed', ['audio', 'conversation end', 'stored end'])
 async def test_the_drain_compares_again_once_the_audio_or_an_end_changes(
-    monkeypatch, admission, workerd, outcomes, changed
+    monkeypatch, admission, workerd, outcomes, clock, changed
 ):
     workerd.held = [piece('a', HELD + 5, FINISH + 5)]
     store, segment, walks, routed = admission
-    clock = [ACCEPTED]
-    monkeypatch.setattr(live.time, 'time', lambda: clock[0])
 
     async def attempts(hours):
         until = clock[0] + hours * HOURS
@@ -533,10 +537,10 @@ async def test_the_question_does_not_occupy_the_database_threads(workerd, monkey
     assert used == [sync_executor]
 
 
-async def test_the_drain_keeps_waiting_with_the_switch_off(monkeypatch, admission, workerd):
+async def test_the_drain_keeps_waiting_with_the_switch_off(monkeypatch, admission, workerd, clock):
     monkeypatch.setenv('RECORD_GO_TAIL_SINCE', 'off')
     store, segment, _, routed = admission
-    monkeypatch.setattr(live.time, 'time', lambda: READY + 100 * HOURS)
+    clock[0] = READY + 100 * HOURS
     await live.drain_recordings(store)
     assert store.rows['jobs', segment]['state'] == 'record_pending'
     assert 'record_go_tail' not in store.rows['jobs', segment]
