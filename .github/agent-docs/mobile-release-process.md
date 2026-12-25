@@ -551,8 +551,14 @@ native) and every ANR, in Play and in Firebase, at every stage and share:
 | The same issue id on two or more phones | Halt, even after a decision |
 | Two or more phones with different issues, share above the limits below | Halt |
 | The same with the share inside the limits | Pause |
+| A Play rate above zero with no listed issue | Pause on `play-unlisted-<type>` until Play lists it |
+| Missing, stale or failed data | Pause, unless the part that was read already shows a halt |
 
-A pause has no timer, and new installs do not end it. The health summary names the
+Play shares need 20 users in a day or an hour; Firebase shares need fresh sessions and
+two affected phones.
+
+A pause has no timer, and new installs do not end it. Issues are read for 28 days, so
+halt a build before it has been paused that long. The health summary names the
 open issues and ends with `paused until a person sets ANDROID_HOLD_DECISION=<build>:<ids>`.
 The mobile release owner reads the stack of every listed issue, then either
 halts the build or accepts the issues with that exact value:
