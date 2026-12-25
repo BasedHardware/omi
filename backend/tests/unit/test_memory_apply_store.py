@@ -10,6 +10,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from database.firestore_transaction_retry import FirestoreAborted, FirestoreContentionExhausted
 from database.read_boundary import MalformedDocError
 from testing.import_isolation import load_module_fresh, stub_modules
 
@@ -1945,6 +1946,48 @@ def test_firestore_standalone_reopen_receipt_blocks_duplicate_current_tail(store
     )
     assert competing_result.status == ApplyStatus.source_not_active
     assert len([path for path in db.docs if path.startswith("users/u1/memory_items/")]) == 2
+
+
+@pytest.mark.parametrize("aborts, transactions", [(1, 2), (99, 5)])
+def test_firestore_apply_retries_a_read_time_abort_in_a_fresh_transaction(store, monkeypatch, aborts, transactions):
+    # The SDK's own retry covers only commit, so an abort raised by a read must
+    # restart the apply here, a bounded number of times.
+    monkeypatch.setattr("database.firestore_transaction_retry.equal_jitter_delay", lambda *_args: 0.0)
+    operation = _operation()
+    db = _db_with(operation=operation)
+    before = copy.deepcopy(db.docs)
+    opened = []
+
+    def transaction():
+        opened.append(_FakeTransaction(db))
+        return opened[-1]
+
+    monkeypatch.setattr(db, "transaction", transaction)
+    read = _FakeDocumentRef.get
+
+    def contended_read(ref, transaction=None):
+        if ref.path.endswith(f"memory_operations/{operation.operation_id}") and len(opened) <= aborts:
+            raise FirestoreAborted("Transaction lock timeout.")
+        return read(ref, transaction=transaction)
+
+    monkeypatch.setattr(_FakeDocumentRef, "get", contended_read)
+
+    def apply():
+        return store.apply_long_term_patch_firestore(
+            uid="u1",
+            operation_id=operation.operation_id,
+            patch_payload=_patch(),
+            proposed_operation=operation,
+            db_client=db,
+        )
+
+    if aborts < transactions:
+        assert apply().status == ApplyStatus.committed
+    else:
+        with pytest.raises(FirestoreContentionExhausted):
+            apply()
+        assert db.docs == before
+    assert len(opened) == transactions
 
 
 def test_firestore_apply_stages_new_evidence_in_the_same_commit(store):
