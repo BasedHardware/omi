@@ -477,5 +477,86 @@ class ConversationPayloadHardeningTests(unittest.TestCase):
         self.assertIn("Invalid database schema", cm.exception.detail)
 
 
+DATABASE = {
+    "id": "db_1",
+    "properties": {
+        name: {"name": name, "type": kind}
+        for name, kind in {
+            "Title": "title",
+            "Speakers": "number",
+            "Category": "select",
+            "Duration (seconds)": "number",
+            "Overview": "rich_text",
+        }.items()
+    },
+}
+
+
+def utf16_units(text):
+    return len(text.encode("utf-16-le")) // 2
+
+
+def saved_page(overview, title="Sample"):
+    """Save a conversation and return what was sent to Notion."""
+    structured = Structured(title=title, overview=overview)
+    with patch("requests.get", return_value=FakeResponse(200, DATABASE)), patch(
+        "requests.post", return_value=FakeResponse(200, {"id": "page_1"})
+    ) as post:
+        assert create_notion_row("key", "db_1", Conversation(structured=structured))
+    return post.call_args.kwargs["json"]
+
+
+def contents(text_objects):
+    return [item["text"]["content"] for item in text_objects]
+
+
+class LongTextTests(unittest.TestCase):
+    """https://developers.notion.com/reference/request-limits: 2,000 characters per text object, 100 per property."""
+
+    def check(self, overview, expected_objects=None):
+        chunks = contents(saved_page(overview)["properties"]["Overview"]["rich_text"])
+        self.assertEqual("".join(chunks), overview)
+        self.assertLessEqual(len(chunks), 100)
+        for chunk in chunks:
+            self.assertLessEqual(utf16_units(chunk), 2000)
+        if expected_objects:
+            self.assertEqual(len(chunks), expected_objects)
+        return chunks
+
+    def test_lengths_around_the_limit(self):
+        for length, objects in ((1999, 1), (2000, 1), (2001, 2), (25_000, 13)):
+            with self.subTest(length=length):
+                self.check("x" * length, objects)
+
+    def test_a_long_summary_with_words(self):
+        chunks = self.check(("word " * 5000)[:25_000])
+        self.assertTrue(all(chunk.endswith(" ") for chunk in chunks[:-1]))
+
+    def test_characters_that_count_double(self):
+        self.check("🧠" * 1000, 1)
+        self.check("🧠" * 1001, 2)
+        self.check("a" + "🧠" * 1000, 2)
+        self.check("漢" * 2001, 2)
+        self.check(" " + "x" * 1999 + "🧠")
+        self.check("👩‍👩‍👧 é ⚖️ " * 3000)
+
+    def test_text_beyond_one_property_continues_in_the_page(self):
+        overview = "x" * 450_000
+        page = saved_page(overview)
+        sent = contents(page["properties"]["Overview"]["rich_text"])
+        self.assertEqual(len(sent), 100)
+        for block in page["children"]:
+            self.assertLessEqual(len(block["paragraph"]["rich_text"]), 100)
+            sent += contents(block["paragraph"]["rich_text"])
+        self.assertEqual("".join(sent), overview)
+
+    def test_a_short_summary_adds_nothing_to_the_page(self):
+        self.assertNotIn("children", saved_page("short"))
+
+    def test_a_long_title(self):
+        title = "t" * 2001
+        self.assertEqual(contents(saved_page("x", title)["properties"]["Title"]["title"]), ["t" * 2000, "t"])
+
+
 if __name__ == "__main__":
     unittest.main()

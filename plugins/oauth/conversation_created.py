@@ -15,6 +15,10 @@ router = APIRouter()
 # noinspection PyRedeclaration
 templates = Jinja2Templates(directory="templates")
 
+# https://developers.notion.com/reference/request-limits
+TEXT_OBJECT_LIMIT = 2000
+TEXT_OBJECTS_PER_PROPERTY = 100
+
 
 @router.get('/setup-notion-crm', response_class=HTMLResponse, tags=['notion'])
 async def setup_notion_crm(request: Request, uid: str):
@@ -166,6 +170,36 @@ def validate_database(database_id: str, notion_api_key: str):
     return True
 
 
+def _text_objects(text: str) -> list[dict]:
+    """Split text into Notion text objects without dropping anything.
+
+    Notion does not document whether an emoji counts as one or two characters. UTF-16
+    units are the larger count, so a chunk measured that way fits under either rule.
+    """
+    chunks, start, size = [], 0, 0
+    for index, char in enumerate(text):
+        width = 2 if ord(char) > 0xFFFF else 1
+        if size + width > TEXT_OBJECT_LIMIT:
+            # Cut after a nearby space when there is one, so no word or joined emoji is broken.
+            near = max(start, index - 200)
+            cut = max(text.rfind(" ", near, index), text.rfind("\n", near, index)) + 1 or index
+            chunks.append(text[start:cut])
+            size = sum(2 if ord(c) > 0xFFFF else 1 for c in text[cut:index])
+            start = cut
+        size += width
+    chunks.append(text[start:])
+    return [{"text": {"content": chunk}} for chunk in chunks]
+
+
+def _overflow_blocks(text_objects: list[dict]) -> list[dict]:
+    """Page-body paragraphs for the text objects one property cannot hold."""
+    rest = text_objects[TEXT_OBJECTS_PER_PROPERTY:]
+    return [
+        {"type": "paragraph", "paragraph": {"rich_text": rest[i : i + TEXT_OBJECTS_PER_PROPERTY]}}
+        for i in range(0, len(rest), TEXT_OBJECTS_PER_PROPERTY)
+    ]
+
+
 def _build_notion_conversation_properties(conversation: Conversation) -> tuple[dict, str]:
     """Safely build Notion page properties and icon emoji from conversation."""
     structured = getattr(conversation, "structured", None)
@@ -218,11 +252,11 @@ def _build_notion_conversation_properties(conversation: Conversation) -> tuple[d
         overview_text = str(structured.overview)
 
     properties = {
-        "Title": {"title": [{"text": {"content": title_text}}]},
+        "Title": {"title": _text_objects(title_text)},
         "Speakers": {"number": speakers_count},
         "Category": {"select": {"name": category_name}},
         "Duration (seconds)": {"number": duration_seconds},
-        "Overview": {"rich_text": [{"text": {"content": overview_text}}]},
+        "Overview": {"rich_text": _text_objects(overview_text)},
     }
     return properties, emoji
 
@@ -244,12 +278,18 @@ def create_notion_row(
         return False
 
     properties, emoji = _build_notion_conversation_properties(conversation)
+    # A summary beyond 200,000 characters continues in the page itself.
+    overview = properties["Overview"]["rich_text"]
+    children = _overflow_blocks(overview)
+    properties["Overview"]["rich_text"] = overview[:TEXT_OBJECTS_PER_PROPERTY]
 
     data = {
         "parent": {"database_id": database_id},
         "icon": {"type": "emoji", "emoji": emoji},
         "properties": properties,
     }
+    if children:
+        data["children"] = children
     try:
         resp = requests.post(
             'https://api.notion.com/v1/pages',
