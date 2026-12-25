@@ -1397,7 +1397,13 @@ _add(
     )
 )
 _add(DriverEntry('database.chat.get_chats_to_migrate', base={'uid': UID, 'target_level': 'level-2'}))
-_add(DriverEntry('database.chat.get_message', base={'uid': UID, 'message_id': 'msg-1'}))
+_add(
+    DriverEntry(
+        'database.chat.get_message',
+        base={'uid': UID, 'message_id': 'msg-1'},
+        neutrals={'public': (False, 'refuses the row after the reads; no filter effect')},
+    )
+)
 _add(DriverEntry('database.chat.get_message_count', base={'uid': UID}))
 _add(
     DriverEntry(
