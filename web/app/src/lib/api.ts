@@ -2857,6 +2857,7 @@ export async function createFolder(data: CreateFolderRequest): Promise<Folder> {
     method: 'POST',
     body: JSON.stringify(data),
   });
+  invalidateCache(invalidationPatterns.folders);
   return mapFolderResponse(folder);
 }
 
@@ -2871,6 +2872,7 @@ export async function updateFolder(
     method: 'PATCH',
     body: JSON.stringify(data),
   });
+  invalidateCache(invalidationPatterns.folders);
   return mapFolderResponse(folder);
 }
 
@@ -2882,6 +2884,7 @@ export async function deleteFolder(folderId: string): Promise<void> {
   await fetchWithAuth(`/v1/folders/${folderId}`, {
     method: 'DELETE',
   });
+  invalidateCache(invalidationPatterns.folders);
   invalidateCache(invalidationPatterns.conversations); // Conversations move back to "All"
 }
 

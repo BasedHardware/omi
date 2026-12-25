@@ -53,7 +53,7 @@ export function pendingFetch<T>(key: string): Promise<T> | undefined {
 const cache = new Map<string, CacheEntry<unknown>>();
 
 // Keys that should persist to sessionStorage for instant loads
-const PERSISTENT_KEYS = ['memories:', 'conversations:'];
+const PERSISTENT_KEYS = ['memories:', 'conversations:', 'folders'];
 
 // Try to hydrate cache from sessionStorage on module load
 if (typeof window !== 'undefined') {
@@ -297,6 +297,8 @@ export const cacheKeys = {
     `memories:${scope ? `${memoryCacheScopeKey(scope)}:` : ''}${
       categories.length === 0 ? 'all' : [...categories].sort().join(',')
     }`,
+
+  folders: () => 'folders',
 };
 
 // Invalidation patterns for mutations
@@ -304,4 +306,5 @@ export const invalidationPatterns = {
   conversations: 'conversations',
   memories: 'memories',
   actionItems: 'actionItems',
+  folders: 'folders',
 };
