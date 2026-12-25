@@ -8,7 +8,7 @@ import XCTest
 /// could go on sending events under a deleted account. The SDK is real here, its events are recorded and dropped.
 @MainActor
 final class AnalyticsIdentityTests: XCTestCase {
-  private var auth: AuthService!
+  private var auth = AuthService()
   private var originalPhase: AuthSessionPhase = .signedOut
   private let sent = SentEvents()
   private var owners: [String] = []
@@ -36,7 +36,6 @@ final class AnalyticsIdentityTests: XCTestCase {
     PostHogManager.shared.stopForTests()
     let cleanupAttempt = auth.beginSessionAttempt()
     _ = try? await auth.commitSignedOutSession(attempt: cleanupAttempt, phase: .signedOut)
-    auth = nil
     await RewindDatabase.shared.close()
     clearAuthDefaults()
     for owner in owners {
@@ -182,12 +181,11 @@ final class AnalyticsIdentityTests: XCTestCase {
   }
 
   private func answerRefresh(status: Int, _ body: String) {
-    auth.tokenRefreshHooks = AuthService.TokenRefreshHooks(dataForRequest: { _ in
-      (
+    auth.tokenRefreshHooks = AuthService.TokenRefreshHooks(dataForRequest: { request in
+      let url = try XCTUnwrap(request.url)
+      return (
         Data(body.utf8),
-        HTTPURLResponse(
-          url: URL(string: "https://securetoken.googleapis.com/v1/token")!, statusCode: status, httpVersion: nil,
-          headerFields: nil)!
+        try XCTUnwrap(HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil))
       )
     })
   }
