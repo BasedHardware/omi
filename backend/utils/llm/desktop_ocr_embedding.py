@@ -28,20 +28,39 @@ GATED_PLATFORMS = frozenset({'macos', 'windows'})
 GATED_CLIENT_KINDS = frozenset({'desktop_macos', 'desktop_windows'})
 
 
-def ocr_document_embedding(action: str, body: bytes) -> bool:
-    """Whether every embedding in the request indexes a document."""
+def _embedding_items(action: str, body: bytes) -> list[dict[str, object]]:
+    """The embedding requests in the body, or none when it is not a well-formed embedding request."""
     if action not in EMBED_ACTIONS:
-        return False
+        return []
     try:
         payload = json.loads(body)
     except (TypeError, ValueError):
-        return False
+        return []
     if not isinstance(payload, dict):
-        return False
+        return []
     items = payload.get('requests') if action == 'batchEmbedContents' else [payload]
-    if not isinstance(items, list) or not items:
-        return False
-    return all(isinstance(item, dict) and item.get('taskType') == DOCUMENT_TASK_TYPE for item in items)
+    if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+        return []
+    return items
+
+
+def ocr_document_embedding(action: str, body: bytes) -> bool:
+    """Whether every embedding in the request indexes a document."""
+    items = _embedding_items(action, body)
+    return bool(items) and all(item.get('taskType') == DOCUMENT_TASK_TYPE for item in items)
+
+
+def contains_document_embedding(action: str, body: bytes) -> bool:
+    """Whether any embedding in the request may index a document, in every spelling the proxy forwards.
+
+    The gateway takes ``taskType`` or ``task_type``, trims it and splits a mixed
+    batch by type. A type that is not text (the provider also takes enum numbers)
+    counts as a document.
+    """
+    types = [item.get(key) for item in _embedding_items(action, body) for key in ('taskType', 'task_type')]
+    return any(
+        value.strip().upper() == DOCUMENT_TASK_TYPE if isinstance(value, str) else value is not None for value in types
+    )
 
 
 def _from_gated_desktop(headers: Mapping[str, str]) -> bool:
