@@ -256,15 +256,27 @@ def test_an_edited_title_and_summary_stay(world):
     assert (world.card['user_title'], world.card['user_overview']) == ('My title', 'My words.')
 
 
-def test_a_summary_rewritten_before_the_edit_route_marked_it_stays(world):
-    world.card['structured']['overview'] = 'My words.'
+@pytest.mark.parametrize('marked', [False, True])
+def test_notes_with_a_rewritten_summary_stay_whole(world, marked):
+    """The edit route drops the ``sections`` key. Before R1-05 that was the only trace it left."""
+    mine = {'title': 'Old title', 'overview': 'My words.', 'category': 'work', 'gist': 'Mine', 'events': []}
+    world.card['structured'] = {**mine, 'action_items': []}
+    world.card['user_overview'] = 'My words.' if marked else None
     world.rebuild(KEEP)
-    assert world.card['structured']['overview'] == 'New overview with late words.'  # Generated notes keep the key.
+    kept = world.card['structured']
+    assert {name: kept[name] for name in mine} == mine and not kept.get('sections')
+    assert world.card['user_overview'] == 'My words.'
+    world.rebuild(KEEP)
+    assert world.card['structured']['overview'] == 'My words.'
 
-    world.card['structured']['overview'] = 'My words.'
-    del world.card['structured']['sections']  # All that PATCH /v1/conversations/{id}/summary left before R1-05.
+
+@pytest.mark.parametrize('kept', [{'sections': []}, {'overview': ''}])
+def test_generated_and_title_only_notes_are_rebuilt(world, kept):
+    world.card['structured'].pop('sections')
+    world.card['structured'].update(kept)
     world.rebuild(KEEP)
-    assert world.card['structured']['overview'] == world.card['user_overview'] == 'My words.'
+    assert world.card['structured']['overview'] == 'New overview with late words.'
+    assert world.card.get('user_overview') is None
 
 
 def test_a_chosen_template_stays(world):

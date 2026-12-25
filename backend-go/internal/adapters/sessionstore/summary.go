@@ -16,7 +16,7 @@ import (
 
 const (
 	summaryBackoff = time.Minute
-	// Late words can rebuild one conversation's notes this often, and no closer together.
+	// Late words can rebuild one conversation's notes this often, and no closer together. The gap runs between rebuilds, not from the first notes.
 	lateSummaryLimit = 5
 	lateSummaryGap   = 30 * time.Minute
 )

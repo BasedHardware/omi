@@ -2422,6 +2422,10 @@ def persist_processing_result_with_lifecycle(
         if late and (rewritten := summary_delivery.unmarked_owner_overview(existing)):
             existing = {**existing, 'user_overview': rewritten}
             write_data['user_overview'] = rewritten
+        if late and existing.get('user_overview') and isinstance(write_data.get('structured'), dict):
+            # The owner's notes stay whole. Only a first task list may join them.
+            items = write_data['structured'].get('action_items') or []
+            write_data['structured'] = {**(existing.get('structured') or {}), 'action_items': items}
         if existing.get('user_overview'):
             write_data.setdefault('structured', {})['overview'] = existing['user_overview']
 
