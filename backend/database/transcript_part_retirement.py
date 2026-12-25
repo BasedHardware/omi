@@ -12,7 +12,7 @@ from google.api_core.exceptions import GoogleAPICallError
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
-from config.conversations_v3 import multipart_backfill_bound, multipart_transcript_write_enabled
+from config.conversations_v3 import multipart_backfill_bound
 from database import transcript_multipart
 from database.account_deletion_marker import account_deletion_document
 from database.account_deletion_policy import account_deletion_marker_blocks_access
@@ -136,12 +136,15 @@ def plan_replacement(
     deletion=None,
     preserve_unchanged=False,
 ) -> Replacement | None:
-    """Plan a direct edit with the same manifest and retirement fence as v3 publication."""
+    """Plan a direct edit with the same manifest and retirement fence as v3 publication.
+
+    CONVERSATIONS_V3_MULTIPART_WRITES is not asked: it only stops new promotions. Go stores a transcript in
+    parts from its own setting, and the owner must be able to edit it, and processing to finish it, here.
+    """
     old = prior.get('transcript_segments')
     if not transcript_multipart.is_multipart(old) or 'transcript_segments' not in payload:
         return None
-    enabled = multipart_transcript_write_enabled(uid)
-    if multipart_backfill_bound(prior) or not (enabled or preserve_unchanged):
+    if multipart_backfill_bound(prior):
         raise transcript_multipart.InvalidMultipartTranscript('multipart transcript edit unavailable')
     previous = live_ids(old, cid=card.id)
     if prior.get(TRACKED_FIELD) != live_fingerprint(previous):
@@ -161,8 +164,6 @@ def plan_replacement(
         payload.pop('transcript_segments')
         payload.pop('transcript_segments_compressed', None)
         return None
-    if not enabled:
-        raise transcript_multipart.InvalidMultipartTranscript('multipart transcript edit unavailable')
     marker = account_deletion_document(uid, firestore_client=firestore_client)
     if deletion is None:
         deletion = marker.get(transaction=tx)
