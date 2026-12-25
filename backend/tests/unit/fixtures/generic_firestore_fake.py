@@ -111,6 +111,8 @@ class FakeQuery:
         return self
 
     def start_after(self, snapshot: Any) -> 'FakeQuery':
+        # Firestore rejects a snapshot cursor whose two range filters each imply an order.
+        assert self._order_field is not None, 'fake firestore: start_after needs an explicit order_by'
         query = FakeQuery(self._db, self._collection_path, self._filters, self._limit_count, self._order_field)
         query._after_id = snapshot.id
         return query

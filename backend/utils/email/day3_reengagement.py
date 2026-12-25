@@ -317,7 +317,8 @@ def _conversation_signals(uid: str, signup_at: Optional[datetime], *, client: An
         field_filter_factory=FieldFilter,
     )
     day_zero_count = 0
-    page_query = day_zero_query.select(['created_at', 'deleted']).limit(DAY_ZERO_COUNT_CAP)
+    # The cursor needs the order spelled out: the client would otherwise add one per range filter.
+    page_query = day_zero_query.order_by('created_at').select(['created_at', 'deleted']).limit(DAY_ZERO_COUNT_CAP)
     while day_zero_count < DAY_ZERO_COUNT_CAP:
         page = list(page_query.stream())
         day_zero_count += sum(1 for doc in page if not (doc.to_dict() or {}).get('deleted'))
