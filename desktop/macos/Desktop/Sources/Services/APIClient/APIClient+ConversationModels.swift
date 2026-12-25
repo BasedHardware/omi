@@ -220,7 +220,7 @@ struct ServerConversation: Codable, Identifiable, Equatable {
   static func == (lhs: ServerConversation, rhs: ServerConversation) -> Bool {
     lhs.id == rhs.id && lhs.createdAt == rhs.createdAt && lhs.updatedAt == rhs.updatedAt
       && lhs.startedAt == rhs.startedAt
-      && lhs.finishedAt == rhs.finishedAt && lhs.structured == rhs.structured
+      && lhs.finishedAt == rhs.finishedAt && lhs.arrivalAt == rhs.arrivalAt && lhs.structured == rhs.structured
       && lhs.homeStep == rhs.homeStep
       && lhs.tileState == rhs.tileState
       && lhs.status == rhs.status && lhs.discarded == rhs.discarded && lhs.deleted == rhs.deleted
@@ -243,6 +243,8 @@ struct ServerConversation: Codable, Identifiable, Equatable {
   let updatedAt: Date?
   let startedAt: Date?
   let finishedAt: Date?
+  /// When the recording first reached the server. Nil from an older server and from the local cache.
+  let arrivalAt: Date?
 
   var structured: Structured
   /// Attribution for the selected display-only on-device summary.
@@ -331,6 +333,7 @@ struct ServerConversation: Codable, Identifiable, Equatable {
     finishedAt = try Self.parseOptionalDate(wire.finishedAt, decoder: decoder).map {
       Self.restoringMicroseconds(of: wire.finishedAt, to: $0)
     }
+    arrivalAt = try? Self.parseOptionalDate(wire.arrivalAt, decoder: decoder)
     let rendered = ConversationProjectionRendering.resolve(
       wire, transcriptIncluded: container.contains(.transcriptSegments))
     structured = rendered.structured
@@ -411,6 +414,7 @@ struct ServerConversation: Codable, Identifiable, Equatable {
     updatedAt: Date? = nil,
     startedAt: Date?,
     finishedAt: Date?,
+    arrivalAt: Date? = nil,
     structured: Structured,
     transcriptSegments: [TranscriptSegment],
     transcriptSegmentsIncluded: Bool,
@@ -442,6 +446,7 @@ struct ServerConversation: Codable, Identifiable, Equatable {
     self.updatedAt = updatedAt
     self.startedAt = startedAt
     self.finishedAt = finishedAt
+    self.arrivalAt = arrivalAt
     self.structured = structured
     self.localSummary = localSummary
     self.transcriptSegments = transcriptSegments

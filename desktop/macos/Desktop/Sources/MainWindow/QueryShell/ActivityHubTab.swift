@@ -71,6 +71,7 @@ struct ActivityHubTab: View {
                     showHeader: !hasLedger,
                     onOpen: onOpenConversation,
                     retry: { conversation in
+                      appState.processingWatcher.reprocessStarted(conversation.id)
                       let updated = try await APIClient.shared.reprocessConversation(conversationId: conversation.id)
                       appState.replaceConversation(updated)
                       failurePlacement.remember([updated], for: AuthState.shared.userId)

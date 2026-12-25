@@ -253,6 +253,43 @@ final class ProcessingConversationWatcherTests: XCTestCase {
     watcher.stopAll()
   }
 
+  func test_aRowProcessedAgainIsTimedFromTheRestart() {
+    let dayLater = Self.base.addingTimeInterval(86_400)
+    var stalled = 0
+    let watcher = ProcessingConversationWatcher(
+      fetch: { _ in throw Boom() },
+      sleeper: { _ in throw CancellationError() },
+      now: { dayLater },
+      onResolved: { _ in },
+      onCompleted: { _, _, _ in },
+      onStalled: { _, _ in stalled += 1 }
+    )
+    defer { watcher.stopAll() }
+    let processing = Self.conversation(status: .processing)
+
+    watcher.sync(with: [processing])
+    XCTAssertNil(watcher.restartedAt("c1"), "A row first seen while processing keeps its own clock")
+
+    watcher.sync(with: [Self.conversation(status: .completed, title: "Notes")])
+    watcher.sync(with: [processing])
+    XCTAssertEqual(watcher.restartedAt("c1"), dayLater)
+  }
+
+  func test_reprocessRestartsTheWait_untilItFails() {
+    let watcher = ProcessingConversationWatcher(
+      fetch: { _ in throw Boom() },
+      now: { Self.base },
+      onResolved: { _ in },
+      onCompleted: { _, _, _ in },
+      onStalled: { _, _ in }
+    )
+    watcher.reprocessStarted("c1")
+    watcher.reprocessFailed("c1", error: URLError(.timedOut))
+    XCTAssertEqual(watcher.restartedAt("c1"), Self.base, "The server may still be working")
+    watcher.reprocessFailed("c1", error: Boom())
+    XCTAssertNil(watcher.restartedAt("c1"))
+  }
+
   func test_syncStopsFollowingRowsThatLeftTheList() async {
     let clock = StepClock()
     let script = FetchScript([.success(Self.conversation(status: .processing))])
