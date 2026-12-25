@@ -46,6 +46,7 @@ _APPROVED_BUILD = patch.object(train, "ios_version_build", return_value={"id": "
 _STORE_BUILD_LOOKUP = patch.object(train, "ios_version_build_number", return_value="1")
 _ANDROID_INSTALLS = patch.object(train, "_android_installs", return_value=({}, 1000))
 _LEGACY_PLAY = patch.dict(train.os.environ, {"TRAIN_ANDROID_AUTO_SUBMIT": "false"})
+_SUBMIT_ALLOWED = patch.dict(train.os.environ, {"IOS_SUBMIT_ALLOWED_BUILD": "1.0.554/1334"})
 _PAYWALL_LOOKUP = train.ios_paywall_hidden
 _PAYWALL_CLEAR = patch.object(train, "ios_paywall_hidden", return_value=False)
 
@@ -58,11 +59,13 @@ def setUpModule():
     _CANARY_SYNC_NOOP.start()
     _STORE_BUILD_LOOKUP.start()
     _LEGACY_PLAY.start()
+    _SUBMIT_ALLOWED.start()
     _ANDROID_INSTALLS.start()
 
 
 def tearDownModule():
     _PAYWALL_CLEAR.stop()
+    _SUBMIT_ALLOWED.stop()
     _LEGACY_PLAY.stop()
     _ANDROID_INSTALLS.stop()
     _STORE_BUILD_LOOKUP.stop()
@@ -541,6 +544,59 @@ class RunIOSTests(unittest.TestCase):
         self.assertTrue(submit.call_args.kwargs["urgent"])
         phase.assert_not_called()
         soak.assert_not_called()
+
+    def test_only_the_allowed_build_is_submitted_on_every_route(self):
+        scoped = {"TRAIN_PLATFORM": "ios", "TRAIN_PIN_IOS": "1.0.554/1334"}
+        routes = {
+            "regular": {"IOS_SUBMIT_IMMEDIATELY": "false"},
+            "cycle": {"TRAIN_MODE": "ios-cycle", "IOS_SUBMIT_IMMEDIATELY": "true"},
+            "pinned": {**scoped, "IOS_SUBMIT_IMMEDIATELY": "false"},
+            "urgent": {**scoped, "TRAIN_IOS_URGENT": "customer-blocking"},
+        }
+        values = {
+            "": False, "  ": False, "unset": False, "1.0.554": False, "1.0.554/1333": False, "1.0.555/1334": False,
+            "1.0.554 / 1334": False, "1.0.554/1334,1.0.554/1333": False, "1.0.554/1334": True, " 1.0.554/1334\n": True,
+        }
+        for route, env in routes.items():
+            for value, allowed in values.items():
+                with self.subTest(route=route, value=value), patch.dict(
+                    os.environ, {**env, "IOS_SUBMIT_ALLOWED_BUILD": value}
+                ), patch.object(train, "ios_phased_release", return_value=None), patch.object(
+                    train, "check_ios_replacement"
+                ), patch.object(train, "submit_ios_candidate", return_value="draft") as submit, patch.object(
+                    train, "wait_for_version_state"
+                ), patch.object(train, "promote_ios_beta", return_value="ios-beta=ok"), patch.object(
+                    train, "run_ios_canary"
+                ), patch.object(promote, "record_review_submission") as receipt, redirect_stdout(io.StringIO()):
+                    result = train.run_ios(
+                        dry_run=False, scoped_daily="TRAIN_PLATFORM" in env, release_date="2026-10-06",
+                        asc=FakeASC(live_responses()),
+                    )
+                    self.assertEqual((submit.call_count, receipt.call_count), (1, 1) if allowed else (0, 0))
+                    if allowed:
+                        self.assertEqual(result, "ios=submit 1.0.554 (1334) WAITING_FOR_REVIEW (MANUAL)")
+                    else:
+                        self.assertRegex(result, r"^ios=hold \(IOS_SUBMIT_ALLOWED_BUILD is .*, not 1\.0\.554/1334; nothing submitted\)$")
+
+    def test_a_missing_allowed_build_ends_a_pinned_run_green_and_does_not_block_a_release(self):
+        env = {
+            "IOS_SUBMIT_ALLOWED_BUILD": "", "IOS_SUBMIT_IMMEDIATELY": "false", "TRAIN_PLATFORM": "ios",
+            "TRAIN_PIN_IOS": "1.0.554/1334",
+        }
+        state = train.fetch_ios_state(FakeASC(live_responses()))
+        with patch.dict(os.environ, env), patch.object(train, "fetch_ios_state", return_value=state), patch.object(
+            train, "_live_version_id", return_value="live"
+        ), patch.object(train, "ios_phased_release", return_value=None), patch.object(
+            train, "submit_ios_candidate"
+        ) as submit, redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(train.main(["--platform", "both"]), 0)
+        self.assertIn("ios=hold (IOS_SUBMIT_ALLOWED_BUILD is not set, not 1.0.554/1334; nothing submitted)", output.getvalue())
+        submit.assert_not_called()
+        with patch.dict(os.environ, {"IOS_SUBMIT_ALLOWED_BUILD": ""}), _APPROVED_BUILD, patch.object(
+            train, "ios_phased_release", return_value=None
+        ), patch.object(train, "_attach_phased_release"), patch.object(train, "_release_approved_version") as release:
+            train.run_ios(dry_run=False, release_date="2026-10-06", asc=self._pending_asc())
+        release.assert_called_once_with("pend", "1.0.554")
 
     def test_urgent_hide_holds_before_submission(self):
         env = {"TRAIN_IOS_URGENT": "customer-blocking", "TRAIN_PLATFORM": "ios", "TRAIN_PIN_IOS": "1.0.554/1334"}

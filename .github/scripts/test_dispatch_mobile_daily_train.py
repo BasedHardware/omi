@@ -102,6 +102,15 @@ class DispatchTests(unittest.TestCase):
                 variables = dispatcher.build_payload("app", dry_run=False, **options)["environment"]["variables"]
                 self.assertNotIn("IOS_PENDING_RELEASE_HOLD", variables)
 
+    def test_allowed_build_reaches_every_submitting_mode_and_never_as_an_empty_value(self):
+        with patch.dict(os.environ, {"IOS_SUBMIT_ALLOWED_BUILD": "1.0.622/1942"}):
+            for options in ({}, {"mode": "ios-cycle"}, {"platform": "ios", "pin_ios": "1.0.622/1942"}):
+                with self.subTest(options=options):
+                    variables = dispatcher.build_payload("app", dry_run=False, **options)["environment"]["variables"]
+                    self.assertEqual(variables["IOS_SUBMIT_ALLOWED_BUILD"], "1.0.622/1942")
+        with patch.dict(os.environ, {"IOS_SUBMIT_ALLOWED_BUILD": ""}):
+            self.assertNotIn("", dispatcher.build_payload("app", dry_run=False)["environment"]["variables"].values())
+
     def test_submit_during_phase_travels_only_with_an_exact_scoped_ios_pin(self):
         pair, pin = "1.0.621/1926>1.0.622", "1.0.622/1942"
         with patch.dict(os.environ, {"IOS_SUBMIT_DURING_PHASE": pair}):

@@ -65,6 +65,21 @@ stops before phase attachment and release. Android, TestFlight, App Review
 and active rollouts keep their usual checks. Delete the variable to restore
 normal admission on the next run. It is unset by default.
 
+An iOS build goes to App Review only when repository variable `IOS_SUBMIT_ALLOWED_BUILD`
+names exactly that `X.Y.Z/build`:
+
+```bash
+gh variable set IOS_SUBMIT_ALLOWED_BUILD --repo BasedHardware/omi --body '1.0.622/1942'
+```
+
+Unset or naming another build, the train submits nothing, ends green and reports
+`ios=hold (IOS_SUBMIT_ALLOWED_BUILD ...; nothing submitted)`. This covers scheduled, pinned,
+urgent and `ios-cycle` runs. It lifts no other check. TestFlight, the release of an approved
+version, active rollouts, pauses and halts never read it. A run reads the value when it
+starts, so cancel a running train after changing it. GitHub variables do not reach a
+Codemagic lane started by hand: pass `IOS_SUBMIT_ALLOWED_BUILD` in that request. Without it
+`mobile-store-promote` fails before any store call. App Store Connect does not check it.
+
 To submit one iOS version while the previous one is still in its phased rollout,
 set `IOS_SUBMIT_DURING_PHASE` to the live version, its build and the candidate
 version, for example `1.0.621/1926>1.0.622`. Then dispatch `train` with

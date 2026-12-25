@@ -1760,6 +1760,9 @@ def run_ios(
             return f"ios=held-health {candidate.version} ({candidate.build_number}) ({admit_verdict.summary})"
     else:
         log("MANUAL review now; release waits for exact-build TestFlight soak and health")
+    hold = promote.submission_hold("ios", candidate.version, str(candidate.build_number))
+    if hold:
+        return f"ios=hold ({hold})"
     release_path = ensure_release_notes(
         candidate.version, release_date, write=not dry_run, since=lambda: ios_live_notes_set_at(asc, live_id, state.live_version), store="ios",
         build=str(candidate.build_number)

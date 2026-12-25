@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import subprocess
 import sys
@@ -138,6 +139,29 @@ class InputTests(unittest.TestCase):
                     self.assertEqual(promote.main(), 1)
             ios.assert_not_called()
             android.assert_not_called()
+
+    def test_ios_promotion_needs_the_exact_allowed_build(self):
+        argv = ["promote.py", "--confirm", "submit-for-review", "--platform", "ios", "--version", "1.2.3", "--ios-build", "11"]
+        for value, allowed in (
+            (None, False), ("", False), ("unset", False), ("1.2.3/12", False), ("1.2.3", False),
+            ("1.2.3/11", True), (" 1.2.3/11\n", True),
+        ):
+            with self.subTest(value=value), patch.dict(
+                promote.os.environ, {} if value is None else {"IOS_SUBMIT_ALLOWED_BUILD": value}
+            ), patch.object(sys, "argv", argv), patch.object(promote, "require_notes", return_value="n"), patch.object(
+                promote, "prepare_ios"
+            ) as prepare, patch.object(promote, "ios_live_locales", return_value=["en-US"]), patch.object(
+                promote, "submit_ios"
+            ) as submit, patch("sys.stderr", new_callable=io.StringIO) as stderr:
+                self.assertEqual(promote.main(), 0 if allowed else 1)
+                self.assertEqual((prepare.call_count, submit.call_count), (1, 1) if allowed else (0, 0))
+                self.assertEqual("IOS_SUBMIT_ALLOWED_BUILD" in stderr.getvalue(), not allowed)
+
+    def test_codemagic_store_lanes_declare_the_allowed_build(self):
+        text = (Path(promote.__file__).resolve().parents[2] / "codemagic.yaml").read_text(encoding="utf-8")
+        for lane in ("mobile-store-promote", "mobile-daily-train"):
+            header = text.split(f"\n  {lane}:\n")[1].split("\n    scripts:\n")[0]
+            self.assertIn('        IOS_SUBMIT_ALLOWED_BUILD: "unset"', header)
 
     def test_missing_release_file_prevents_store_calls(self):
         with tempfile.TemporaryDirectory() as tmp:
