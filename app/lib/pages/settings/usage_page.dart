@@ -435,8 +435,15 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
             // reachable whenever subscription data did load (see #20621).
             return Column(
               children: [
-                if (provider.subscription != null) _buildSubscriptionInfo(context, provider),
-                _buildFairUseBanner(),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.md, OmiSpacing.md, 0),
+                  child: Column(
+                    children: [
+                      if (provider.subscription != null) _buildSubscriptionInfo(context, provider),
+                      _buildFairUseBanner(),
+                    ],
+                  ),
+                ),
                 Expanded(
                   child: OmiErrorState(
                     message: provider.error!,

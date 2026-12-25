@@ -28,7 +28,10 @@ class TaskSuggestionsSection extends StatelessWidget {
               OmiSectionHeader(l10n.reviewTitle),
               if (state.loading && state.loadProblem != null) const LinearProgressIndicator(),
               if (state.loadProblem != null && !state.loading) ...[
-                Text(l10n.reviewLoadFailed, style: OmiType.subhead),
+                Padding(
+                  padding: const EdgeInsets.only(left: OmiSpacing.xxs, right: OmiSpacing.xxs, bottom: OmiSpacing.xs),
+                  child: Text(l10n.reviewLoadFailed, style: OmiType.subhead),
+                ),
                 Align(
                   alignment: AlignmentDirectional.centerStart,
                   child: OmiButton.secondary(label: l10n.tryAgain, onPressed: state.load),
