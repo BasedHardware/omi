@@ -39,3 +39,11 @@ def repair_due(row, now):
     return bool(
         isinstance(stamp, datetime) and stamp.tzinfo is not None and now - stamp.timestamp() >= INVENTORY_POLL_SECONDS
     )
+
+
+def receipt_expiring(ledger, now):
+    """Whether a page's content ledger is close enough to its expiry to be renewed."""
+    from datetime import datetime
+
+    expires = ledger.get('expires_at')
+    return isinstance(expires, datetime) and expires.timestamp() - now < RECEIPT_RENEW_SECONDS

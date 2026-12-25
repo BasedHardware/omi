@@ -55,17 +55,12 @@ def continuation_refusal(store, pending):
     return store.run(read)
 
 
-def receipt_expiring(ledger, now):
-    expires = ledger.get('expires_at')
-    return isinstance(expires, datetime) and expires.timestamp() - now < config.RECEIPT_RENEW_SECONDS
-
-
 def renew_page_receipt(store, uid, content, now):
     """Keep the receipt of an unfinished page. Delivery of the page's units needs it, so it may not expire first."""
 
     def commit(tx):
         ledger = tx.get('content', f'{uid}/{content}')
-        if not ledger or ledger.get('status') == 'completed' or not receipt_expiring(ledger, now):
+        if not ledger or ledger.get('status') == 'completed' or not config.receipt_expiring(ledger, now):
             return False
         ledger['expires_at'] = datetime.fromtimestamp(now, timezone.utc) + timedelta(days=LEDGER_RETENTION_DAYS)
         tx.put('content', f'{uid}/{content}', ledger)
