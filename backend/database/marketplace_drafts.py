@@ -6,7 +6,7 @@ from google.cloud.firestore import transactional
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 from pydantic import TypeAdapter, ValidationError
-from models.app import ChatTool, redact_app_credentials
+from models.app import ChatTool, is_persona, redact_app_credentials
 from .cache import invalidate_owner
 
 FIELDS = frozenset(
@@ -27,12 +27,27 @@ FIELDS = frozenset(
 )
 
 
+# Persona text and images have their own source-consent and rebuild lifecycle.
+# A later moderation decision must never restore a snapshot of them.
+PERSONA_REVIEW_FIELDS = frozenset({'capabilities', 'proactive_notification', 'external_integration', 'chat_tools'})
+
+
+def needs_persona_review(current, updates):
+    if current.get('has_draft') and ('private' in updates or 'capabilities' in updates):
+        return True
+    if 'capabilities' in updates:
+        enabled = 'proactive_notification' in (current.get('capabilities') or [])
+        if enabled != ('proactive_notification' in updates['capabilities']):
+            return True
+    return bool((PERSONA_REVIEW_FIELDS - {'capabilities'}).intersection(updates))
+
+
 def _refs(client, app_id):
     return client.collection('plugins_data').document(app_id), client.collection('marketplace_drafts').document(app_id)
 
 
-def _fields(app):
-    data = redact_app_credentials({key: app[key] for key in FIELDS if key in app})
+def _fields(app, reviewed=FIELDS):
+    data = redact_app_credentials({key: app[key] for key in reviewed if key in app})
     ext = data.get('external_integration')
     if isinstance(ext, dict):
         ext.pop('mcp_sign_in_required', None)
@@ -138,21 +153,23 @@ def stage(tx, client, ref, current, patch, *, creating=False, connection=None, o
         old = draft_ref.get(transaction=tx).to_dict()
     if current.get('has_draft') and not _matches(current, old):
         raise ValueError('Submission changed')
-    before = old['fields'] if old else _fields(current)
-    patch = dict(patch)
-    partial = {key.split('.', 1)[1]: patch.pop(key) for key in list(patch) if key.startswith('external_integration.')}
-    if partial:
-        patch['external_integration'] = {**(before.get('external_integration') or {}), **partial}
-    candidate = {**before, **_fields(patch)}
     approved = current.get('approved') is True
     private = current.get('private') if patch.get('private') is None else patch['private']
     # Older private MCP registrations used approved for connection setup alone.
     # Only an actual publication baseline can carry approval across a visibility flip.
     if current.get('private') and not private and _endpoint(current) and not current.get('baseline_revision'):
         approved = False
-    pending = not approved or not _same_content(candidate, _fields(current))
+    reviewed = PERSONA_REVIEW_FIELDS if approved and is_persona(current) else FIELDS
+    baseline = _fields(current, reviewed)
+    before = _fields(old['fields'], reviewed) if old else baseline
+    patch = dict(patch)
+    partial = {key.split('.', 1)[1]: patch.pop(key) for key in list(patch) if key.startswith('external_integration.')}
+    if partial:
+        patch['external_integration'] = {**(before.get('external_integration') or {}), **partial}
+    candidate = {**before, **_fields(patch, reviewed)}
+    pending = not approved or not _same_content(candidate, baseline)
     revision = current.get('draft_revision', 0) + 1
-    updates = {k: v for k, v in patch.items() if k not in FIELDS | {'approved', 'status', 'uid', 'id'}}
+    updates = {k: v for k, v in patch.items() if k not in reviewed | {'approved', 'status', 'uid', 'id'}}
     updates.update(has_draft=pending, draft_revision=revision)
     if approved and not current.get('private') and private and not current.get('baseline_revision'):
         updates['baseline_revision'] = 1
@@ -186,6 +203,7 @@ def stage(tx, client, ref, current, patch, *, creating=False, connection=None, o
         tx.set(ref, {**_parent_only(current), **updates})
     else:
         tx.update(ref, updates)
+    return updates
 
 
 def save(client, data, *, creating=False):
@@ -259,7 +277,8 @@ def moderate(client, app_id, uid, approved, version):
             fields = _fields(app)
         else:
             return None
-        if not isinstance(fields.get('name'), str):
+        name = app.get('name') if app.get('approved') and is_persona(app) else fields.get('name')
+        if not isinstance(name, str):
             return None
         if approved:
             registered = (_operational(app).get('mcp_oauth_tokens') or {}).get('registered_server_url')
@@ -287,7 +306,7 @@ def moderate(client, app_id, uid, approved, version):
                 tx.set(ref, {**_parent_only(app), **updates})
             else:
                 tx.update(ref, updates)
-        return fields['name']
+        return name
 
     name = commit(client.transaction())
     if name:

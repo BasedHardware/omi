@@ -1,3 +1,4 @@
+import json
 from copy import deepcopy
 from unittest.mock import Mock
 
@@ -7,7 +8,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from google.api_core.datetime_helpers import DatetimeWithNanoseconds
 
-from database import apps, marketplace_drafts as drafts, redis_db
+from database import apps, marketplace_drafts as drafts, persona_sources, redis_db
 from routers import apps as routes
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreSnapshot
 from utils import apps as service
@@ -253,3 +254,32 @@ def test_batch_deletion_checks_use_data_plane_and_require_a_reply(monkeypatch):
     client.collection.assert_called_once_with('account_deletions')
     client.get_all.side_effect = RuntimeError('authority unavailable')
     assert service.active_app_creator_records([{'uid': 'active'}, {'uid': 'pending'}]) == []
+
+
+def test_persona_notification_edit_waits_for_review(db, monkeypatch):
+    monkeypatch.setattr(persona_sources, 'get_firestore_client', lambda: db)
+    monkeypatch.setattr(routes, 'upsert_app_payment_link', Mock())
+    monkeypatch.setattr(routes, '_invalidate_catalog_update', Mock())
+    db.rows[PARENT].update(capabilities=['persona'], persona_prompt='original')
+    edit = {'capabilities': ['persona', 'proactive_notification'], 'proactive_notification': {'scopes': ['user_chat']}}
+    routes.update_app('one', json.dumps(edit), file=None, uid='owner')
+    assert view('other')['capabilities'] == ['persona']
+    assert 'proactive_notification' not in db.rows[PARENT]
+    assert view('tester')['proactive_notification'] == edit['proactive_notification']
+    db.rows[PARENT]['persona_prompt'] = 'rebuilt'
+    assert apps.apply_versioned_app_review('one', 'owner', True, version(db))
+    assert view('other')['proactive_notification'] == edit['proactive_notification']
+    assert db.rows[PARENT]['persona_prompt'] == 'rebuilt'
+
+
+def test_persona_scope_only_rejection_keeps_approved_scopes(db, monkeypatch):
+    monkeypatch.setattr(persona_sources, 'get_firestore_client', lambda: db)
+    original = {'scopes': ['user_chat']}
+    db.rows[PARENT].update(capabilities=['persona', 'proactive_notification'], proactive_notification=original)
+    changed = {'scopes': ['user_chat', 'user_context']}
+    persona_sources.save_persona_edit('one', 'owner', {'proactive_notification': changed})
+    assert view('owner')['proactive_notification'] == changed
+    assert view('other')['proactive_notification'] == original
+    assert apps.apply_versioned_app_review('one', 'owner', False, version(db))
+    assert view('other')['proactive_notification'] == original
+    assert view('owner')['status'] == 'rejected'

@@ -1470,7 +1470,7 @@ def update_app(
         raise HTTPException(status_code=422, detail=e.errors(include_input=False))
 
     # Build update dict
-    update_dict = update_app.model_dump(exclude_unset=True)
+    update_dict = update_app.firestore_patch()
     _keep_app_kind(app, update_dict)
     new_logo = _upload_logo(f'{app_id}-{uuid.uuid4().hex}', file.file.read()) if file else None
     if new_logo:
