@@ -758,9 +758,11 @@ def test_operator_cli_apply_refusals_and_no_shrink_guard(tmp_path: Path, capsys)
     )
     assert json.loads(capsys.readouterr().out)['verified_total_count'] == 3
 
-    # 11. Explicit --database without --project is refused.
-    with pytest.raises(ValueError, match='--database requires a non-empty --project'):
+    # 11. Explicit --project and --database must both be non-empty when targeting Firestore explicitly.
+    with pytest.raises(ValueError, match='--project and --database must both be non-empty'):
         holdback_cli.main(['verify', '--database', 'staging'])
+    with pytest.raises(ValueError, match='--project and --database must both be non-empty'):
+        holdback_cli.main(['verify', '--project', 'based-hardware'])
 
 
 # ---------------------------------------------------------------------------

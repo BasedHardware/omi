@@ -175,13 +175,11 @@ def _resolve_cli_firestore_client(
     if project is None and database is None:
         return None
     clean_project = (project or '').strip()
-    if not clean_project:
-        raise ValueError('--database requires a non-empty --project')
+    clean_database = (database or '').strip()
+    if not clean_project or not clean_database:
+        raise ValueError('--project and --database must both be non-empty when targeting Firestore explicitly')
     from google.cloud import firestore
 
-    clean_database = (database or '').strip()
-    if not clean_database or clean_database == '(default)':
-        return firestore.Client(project=clean_project)
     return firestore.Client(project=clean_project, database=clean_database)
 
 
@@ -192,13 +190,13 @@ def _build_parser() -> argparse.ArgumentParser:
         '--project',
         type=str,
         default=None,
-        help='Explicit GCP project ID (default: resolved data-plane client from runtime env).',
+        help='Explicit GCP project ID (requires --database; default resolves data-plane client from runtime env).',
     )
     target_parent.add_argument(
         '--database',
         type=str,
         default=None,
-        help='Explicit Firestore database ID (requires --project; omit or "(default)" for default DB).',
+        help='Explicit Firestore database ID (requires --project; pass "(default)" for default DB).',
     )
 
     sub = parser.add_subparsers(dest='command', required=True)
