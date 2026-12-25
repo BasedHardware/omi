@@ -74,16 +74,10 @@ from utils.batch_pipeline.missing_job_retry import pending_job_route, unadmitted
 from utils.batch_pipeline.language_metrics import record_admission_exclusion
 from utils.batch_pipeline.capture_decode import decode_units
 from utils.capture.batch_coverage import covered_response
-from utils.batch_pipeline import go_record_wal, go_session, go_session_intake
+from utils.batch_pipeline import go_record_wal, go_session, go_session_intake, late_rollover
 from utils.batch_pipeline import record_gap_fill, record_wal_handoff, record_wal_metrics, record_wal_sample
 from utils.batch_pipeline import record_wal_duplicate, record_wal_settle, record_wal_settle_shadow
-from utils.batch_pipeline import (
-    late_rollover,
-    record_wal_packet_diff,
-    record_wal_rollover,
-    record_wal_rollover_shadow,
-    refused_speech,
-)
+from utils.batch_pipeline import record_wal_packet_diff, record_wal_rollover, record_wal_rollover_shadow, refused_speech
 from utils.executors import db_executor, storage_executor, run_blocking, sync_executor
 from utils.metrics import OMI_PIPELINE_RECORD_WAIT_ANSWERS_TOTAL, OMI_PIPELINE_RECORD_WAIT_MEMO_HITS_TOTAL
 from utils.observability.reasons import ReasonFamily, reason_label
@@ -1168,6 +1162,7 @@ async def _registered_record_response(
                 )
                 if accepted is not None:
                     return accepted
+            record_wal_metrics.observe_phone_clock(measurement_clock)
             response = _custody_conflict(_ConflictBranch.SESSION_MISMATCH)
             probe = await record_wal_rollover_shadow.observe(
                 *proof_args,

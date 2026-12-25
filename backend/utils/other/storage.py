@@ -2958,20 +2958,45 @@ def linked_conversations(uid: str, paths: List[str]) -> set[str] | None:
 def erase_created_originals(uid: str, created: List[Tuple[str, int]]) -> None:
     """Erase the exact objects that one refused upload created. The phone still has its files.
 
-    Nothing else would erase them, so one failure stops neither the other files nor two more tries.
+    One failure stops neither the other files nor two more tries. An object that anybody linked after it was stored
+    has another metageneration and stays: that upload may have been accepted.
     """
     bucket, left, failure = get_private_cloud_sync_bucket(), list(created), None
     with owner_storage_write_gate(uid, bucket):
         for _ in range(3):
             for path, generation in tuple(left):
                 try:
-                    with suppress(NotFound):
-                        bucket.blob(path).delete(if_generation_match=generation, timeout=10, retry=None)
+                    with suppress(NotFound, PreconditionFailed):
+                        bucket.blob(path).delete(
+                            if_generation_match=generation, if_metageneration_match=1, timeout=10, retry=None
+                        )
                     left.remove((path, generation))
                 except Exception as error:
                     failure = error
     if left and failure:
         raise failure
+
+
+def erase_deleted_originals(uid: str, paths: List[str]) -> None:
+    """Erase what refused uploads of these exact files left behind of a conversation that was deleted meanwhile.
+
+    The deletion had listed the originals before this one was stored, and the upload could not erase it: the deletion
+    still held the gate, storage failed, or the request ended. No later purge looks for it. Only an object linked to
+    that conversation since it was stored counts, as for the deletion itself (database/audio_purge.py).
+    """
+    left = [
+        (blob.name, int(blob.generation))
+        for _, _, blob in _stored_originals(uid, paths)
+        if blob
+        and blob.metageneration == 1
+        and any(
+            conversation_tombstones.is_deleted(uid, conversation_id)
+            for conversation_id in json.loads((blob.metadata or {}).get('conversation_ids', '[]'))
+        )
+    ]
+    if left:
+        legal_holds.assert_account_deletion_permitted(uid)  # under a legal hold a deletion only hides
+        erase_created_originals(uid, left)
 
 
 def archive_upload_originals(

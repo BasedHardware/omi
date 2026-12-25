@@ -48,7 +48,7 @@ from utils.sync.resume_policy import ResumeCheck, may_resume
 from utils.sync.recovery_source import recovery_source_conversation
 from utils.sync.deleted_conversation import deleted_conversation_result, is_conversation_deleted
 from utils.sync import designed_refusal
-from utils.batch_pipeline import go_session_intake
+from utils.batch_pipeline import go_session_intake, late_rollover
 from utils.batch_pipeline.go_engine import GO_STATUS_PREFIX as GO_BATCH_STATUS_PREFIX
 from utils.sync.go_batch_status import read_go_sync_job_status
 from database.account_deletion_marker import account_deletion_blocks_user_work
@@ -1487,6 +1487,8 @@ async def sync_local_files_v2(
                 )
 
         async def annotate_coverage_wait(response: JSONResponse) -> None:
+            if recording_session_id:
+                await late_rollover.erase_left_behind(uid, paths, response)
             # Batch intake can discover a registered owner after the direct lookup
             # declined. Only an actual coverage wait from that owner carries proof.
             if response.status_code != 503 or not getattr(response, 'coverage_wait', False):

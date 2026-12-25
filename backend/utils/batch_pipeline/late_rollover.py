@@ -22,6 +22,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from functools import partial
 import hashlib
+import json
 import logging
 import os
 from pathlib import Path
@@ -71,6 +72,7 @@ from utils.executors import db_executor, run_blocking, storage_executor, sync_ex
 from utils.other.storage import (
     archive_upload_originals,
     erase_created_originals,
+    erase_deleted_originals,
     late_pieces,
     linked_conversations,
 )
@@ -352,8 +354,10 @@ def compare(upload: Upload, files: list[Span]) -> Found:
     holding = {key for key, row in found.live.items() if units.get(key) or _touches(_row_span(row), files, 0.0)}
     near = {*holding, *joined, *map(go_session.successor_id, joined)}
     holding |= {key for key, span in made_by_go.items() if _touches(span, files, 0.0)}
-    if here:  # in a conversation of Go's at this time, in the next session after it, or in one without a row yet
-        hidden = sessions if any(f'bss_{key}' in sessions for key in here) else set()
+    # Even a second of it, and before Go has listened: deleting that conversation later must erase the files too.
+    close = {key for key, span in {**heard, **waiting}.items() if _touches(span, files, 0.0)}
+    if close:  # in a conversation of Go's at this time, in the next session after it, or in one without a row yet
+        hidden = sessions if any(f'bss_{key}' in sessions for key in close) else set()
         holding |= {*hidden, *map(go_session.successor_id, {*hidden, *(holding & joined)})}
     return replace(
         found,
@@ -455,12 +459,13 @@ def _missing_speech(audio, found: Found) -> tuple[list[tuple[float, bytes]], dic
             (holes if end - start >= MIN_GAP_SECONDS else short).append((start, piece))
     long, rest = (_total(_span(at, pcm) for at, pcm in pieces) for pieces in (holes, short))
     there = _total(_span(at, pcm) for at, pcm in audio) - long - rest
-    if long + rest <= min(LEFTOVER_SECONDS, there):
+    bound = min(LEFTOVER_SECONDS, there)
+    if long + rest <= bound:
         return [], dict(covered=there, leftover=long + rest), 'leftover' if holes else 'covered'
     # Speech in the short holes gets no words, whatever is sent, and after any of these answers the phone may delete it.
-    if rest > LEFTOVER_SECONDS:
+    if rest > bound:
         speech = offline_pcm_speech_segments(b''.join(pcm for _, pcm in short))
-        if _total((segment['start'], segment['end']) for segment in speech) > LEFTOVER_SECONDS:
+        if _total((segment['start'], segment['end']) for segment in speech) > bound:
             raise Refused('unit_holes')
     cuts = [(at, pcm) for at, pcm in holes if offline_pcm_speech_segments(pcm)]
     if len(cuts) > MAX_CUTS:
@@ -591,7 +596,13 @@ async def accept(
             return None
         outcome = 'failed'
         async with _turn(uid):
-            response, outcome = await _accept(upload, content_id, clock, paths, admit)
+            try:
+                response, outcome = await _accept(upload, content_id, clock, paths, admit)
+            except (Refused, BatchPrivacyBlocked, go_session.AdmissionPrivacyBlocked) as error:
+                # With this many conversations or deletions, a deletion may be the reason too.
+                if not isinstance(error, Refused) or error.args[0] in ('deleted', 'many_conversations'):
+                    await run_blocking(storage_executor, erase_deleted_originals, uid, paths)
+                raise
         return response
     except (Refused, Unclear) as error:
         outcome = error.args[0] if error.args else 'audio'
@@ -605,6 +616,19 @@ async def accept(
         if outcome is not None:
             uploads.labels(outcome).inc()
     return None
+
+
+async def erase_left_behind(uid: str, paths: list[str], response: JSONResponse) -> None:
+    """For an upload whose own conversation was deleted: the route refuses it before ``accept``. Never raises."""
+    try:
+        if response.status_code != 409:
+            return
+        if not str(json.loads(bytes(response.body)).get('code')).endswith('_privacy_blocked'):
+            return
+        if await run_blocking(db_executor, enabled, uid):
+            await run_blocking(storage_executor, erase_deleted_originals, uid, paths)
+    except Exception as error:
+        logger.warning('event=late_rollover outcome=not_erased exception_type=%s', type(error).__name__)
 
 
 async def _accept(upload: Upload, content_id: str, clock, paths, admit) -> tuple[JSONResponse, str]:

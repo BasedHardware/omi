@@ -62,8 +62,8 @@ def give_units_sound(case, monkeypatch):
             for start, end in spans
         ]
 
-    artifacts = SimpleNamespace(load_record_source_table=load, authorize_read=lambda item: None)
-    monkeypatch.setattr(recording_coverage, 'artifacts_for', lambda store: artifacts)
+    case.sources = SimpleNamespace(load_record_source_table=load, authorize_read=lambda item: None)
+    monkeypatch.setattr(recording_coverage, 'artifacts_for', lambda store: case.sources)
 
 
 def totals():
