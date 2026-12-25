@@ -185,6 +185,17 @@
       "reviewed": "2026-11-13"
     },
     {
+      "collection": "daily_summary_rebuild_jobs",
+      "owner": "Day summaries after a deletion",
+      "unit": "conversation an owner deletes",
+      "reads_per_unit_budget": 20,
+      "reads_per_day_budget": 60000,
+      "basis": "planning-bound",
+      "source": "Read path in database/daily_summary_rebuild_jobs.py. The delete reads nothing. A run reads 7 here: due scan, dispatch claim, row, the owner's rows, start of a try (2), finish. A retry reads the same again, at most 4 tries. Volume: 212,224 deletion marks in the 77 days to 2026-12-25, 2,756 a day, merges included, so 19,300 reads a day plus 1,440 idle polls; the budget is about three times that. Outside this collection a run also reads the owner's day summaries once (one read each), 1 tombstone a deletion, and for a rebuild what a regenerate reads. Re-measure once it serves.",
+      "retention": "No TTL: a row is a rebuild still owed. Its runner deletes it. A legal hold keeps it until release, rechecked hourly.",
+      "reviewed": "2026-12-25"
+    },
+    {
       "collection": "session_audio_purge_jobs",
       "owner": "Go Batch playable audio (SCA-7612)",
       "unit": "delete of a conversation or recording, a source or rolled-back target a manual merge removes, or a playable-audio save that died, failed or lost its target",

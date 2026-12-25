@@ -1218,5 +1218,9 @@
   "backend/utils/conversations/merge_conversations.py:get_conversation_raw_snapshot": {
     "policy": "both",
     "reason": "Merge custody: reads only the Go session binding, scoped to the owner, to decide whether a merged source keeps its redirect. Never returned on product reads."
+  },
+  "backend/utils/other/daily_summary_rebuild.py:get_conversations_by_id": {
+    "policy": "both",
+    "reason": "Asks by id whether a source that sync had merged into an owner-deleted conversation lives again, so that a day summary of a living one is not erased. Reads no text into the summary."
   }
 }

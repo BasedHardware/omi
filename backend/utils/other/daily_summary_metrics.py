@@ -4,6 +4,9 @@ from typing import cast
 
 from prometheus_client import Counter, Gauge, REGISTRY, disable_created_metrics
 
+from utils.observability.daily_summary_rebuild_reasons import DailySummaryRebuildOutcome
+from utils.observability.reasons import ReasonFamily, reason_label
+
 # Match utils.metrics: created timestamps are not application signals.
 disable_created_metrics()
 
@@ -50,3 +53,22 @@ for _outcome in RECIPIENT_OUTCOMES:
     RECIPIENTS.labels(outcome=_outcome)
 for _outcome in ('complete', 'incomplete'):
     COHORT_COMPLETE.labels(outcome=_outcome)
+
+REBUILDS = cast(
+    Counter,
+    _collector(
+        Counter,
+        'omi_daily_summary_deletion_rebuild_total',
+        'What became of day summaries that name a conversation their owner deleted.',
+        ('outcome',),
+    ),
+)
+for _rebuild in DailySummaryRebuildOutcome:
+    REBUILDS.labels(outcome=reason_label(ReasonFamily.DAILY_SUMMARY_REBUILD, _rebuild, DailySummaryRebuildOutcome))
+
+
+def count_rebuild(outcome: DailySummaryRebuildOutcome, amount: int = 1) -> None:
+    """Count what ``utils.other.daily_summary_rebuild`` did after an owner's delete."""
+    REBUILDS.labels(outcome=reason_label(ReasonFamily.DAILY_SUMMARY_REBUILD, outcome, DailySummaryRebuildOutcome)).inc(
+        amount
+    )

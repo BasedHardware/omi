@@ -243,6 +243,8 @@ BODY_DIGEST = {
     'database.conversation_batch_purge_jobs.RunProgress.segments': '8abb8d7ed330ab91cc91af8b792809121c06605ff0180e0c90da4b66d6e3ef45',
     'database.conversation_batch_purge_jobs._drop_segment_records': '2db3123e6e11d177d434326668969249a7fd4e0aade9788d045056fbdefe8c9d',
     'database.conversation_batch_purge_jobs._owes_segments': '5945da3db3e539efafe6dbc95560280683ea863b77a8e7e720ee3c2902b59c68',
+    'database.daily_summary_rebuild_jobs.OwnerRun.summaries': '3acb79a8a9768e6433a59490997e34971a925ea3a2e8e123ad1b5c98d9be23ea',
+    'database.daily_summary_rebuild_jobs.claim': '6ba6606d910f7752f2e24f979c3ce3bcdeec31af0ec86ccacfb469ded4d9bc2a',
     'database.conversation_batch_purge_jobs.run_job': '758954fabc31385776764b182faa5af4c4fa798811802a72db66f7e9e27d6123',
     'database.batch_pipeline_store.promote_record_recoveries': '6ee33d7de94284779c1779f46bc38025c11c25c45de70ed1e1a7b0bcafcdb02d',
     'database.record_custody_receipts.prune': 'a01ec56fc4132450ccd96a0eb11f59bfbdfdb8e7760e8c8d565f11ccd3af8e23',
@@ -513,11 +515,30 @@ _add(
         'database.conversation_batch_purge_jobs.due_jobs',
         neutrals={'now': _NOW, 'limit': _LIMIT},
         domains={
-            'collection': ['conversation_batch_purge_jobs', 'conversation_erasure_jobs', 'session_audio_purge_jobs'],
+            'collection': [
+                'conversation_batch_purge_jobs',
+                'conversation_erasure_jobs',
+                'daily_summary_rebuild_jobs',
+                'session_audio_purge_jobs',
+            ],
             'post_window': [False, True],
         },
     )
 )
+# Day summaries after an owner's delete: one equality on the owner, and one unfiltered read of their summaries.
+_add(DriverEntry('database.daily_summary_rebuild_jobs.owner_rows', base={'uid': UID}))
+_add(DriverEntry('database.daily_summary_rebuild_jobs.summary_rows', base={'uid': UID}))
+for _name, _driver in (('OwnerRun.summaries', 'summary_rows'), ('claim', 'owner_rows')):
+    _function = 'database.daily_summary_rebuild_jobs.' + _name
+    _add(
+        CoveredByEntry(
+            _function,
+            covered_by=('database.daily_summary_rebuild_jobs.' + _driver,),
+            reason=f'delegates its only stream to {_driver}, which owns the recorded caller',
+            expect_observed=False,
+            body_digest=BODY_DIGEST[_function],
+        )
+    )
 # Paid-release intents (F6): one single-field ``due_at`` range, oldest first.
 _add(
     DriverEntry(

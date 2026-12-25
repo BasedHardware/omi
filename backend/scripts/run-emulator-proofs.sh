@@ -231,6 +231,8 @@ if [[ "$FIRESTORE_EMULATOR_HOST" == 127.0.0.1:* || "$FIRESTORE_EMULATOR_HOST" ==
     tests/integration/test_conversation_purge_mixed_version_emulator.py \
     tests/integration/test_session_audio_purge_emulator.py \
     tests/unit/test_record_wal_handoff_emulator.py
+  run_proof "day summaries after an owner's delete (rebuild, erase, hold, retries, merge)" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_daily_summary_after_deletion_emulator.py
 elif [[ "$phase" == run ]]; then
   echo "FAIL account and conversation erasure proofs: a loopback Firestore emulator is required" >&2
   failures+=("account and conversation erasure proofs: loopback emulator required")

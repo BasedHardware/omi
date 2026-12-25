@@ -95,6 +95,11 @@ def _summary_sources(row):
                 yield item.get('conversation_id')
 
 
+def summary_conversation_ids(row) -> set[str]:
+    """Every conversation a day summary names as a source of something in it."""
+    return {cid for cid in _summary_sources(row) if isinstance(cid, str) and cid}
+
+
 def visible_records(uid: str, rows: list[T], *, client, budget=None, summaries: bool = False) -> list[T]:
     """Keep unlinked rows. Suppress only records with a known removed source."""
     sources = _summary_sources if summaries else memory_conversation_ids
