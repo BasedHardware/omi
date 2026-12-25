@@ -549,8 +549,6 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
     String? serialNumber,
     String? bootloaderSha256,
   }) async {
-    // Only CV1 reads the server's "nothing newer" answer as an outcome; other devices keep the failed check.
-    final noNewerAsUpToDate = isCv1FirmwareModel(deviceModelNumber);
     final debugLookup = debugLatestFirmwareLookup;
     final details = debugLookup != null
         ? latestFirmwareAnswer(
@@ -561,7 +559,7 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
               manufacturerName: manufacturerName,
               serialNumber: serialNumber,
             ),
-            noNewerAsUpToDate: noNewerAsUpToDate)
+            noNewerAsUpToDate: true)
         : await getLatestFirmwareVersion(
             deviceModelNumber: deviceModelNumber,
             firmwareRevision: firmwareRevision,
@@ -569,7 +567,7 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
             manufacturerName: manufacturerName,
             serialNumber: serialNumber,
             bootloaderSha256: bootloaderSha256,
-            noNewerAsUpToDate: noNewerAsUpToDate,
+            noNewerAsUpToDate: true,
           );
     latestFirmwareDetails = details ?? {};
     if (details == null) return false;

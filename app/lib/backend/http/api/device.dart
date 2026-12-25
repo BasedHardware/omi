@@ -31,7 +31,7 @@ Uri latestFirmwareVersionUri({
 }
 
 /// The newest firmware for this device, or null when the request failed (offline, a server error): a failed
-/// check is never "up to date" (ux-contract §17.2). With [noNewerAsUpToDate] (the CV1 firmware page and OpenGlass),
+/// check is never "up to date" (ux-contract §17.2). With [noNewerAsUpToDate] (the firmware page and OpenGlass),
 /// the server's "nothing newer" answer is [DeviceUtils.firmwareNoNewer] instead of null.
 Future<Map?> getLatestFirmwareVersion({
   required String deviceModelNumber,
@@ -62,9 +62,6 @@ Future<Map?> getLatestFirmwareVersion({
 /// The 404 detail every released backend sends when it offers the device no newer release
 /// (contracts/client-compat). Other 404s (unknown device, no releases) are failed checks.
 const _noNewerFirmwareDetail = 'No suitable firmware update found for your device version.';
-
-/// Model numbers the backend resolves to the CV1 pendant (backend/routers/firmware.py).
-bool isCv1FirmwareModel(String deviceModelNumber) => const {'Omi CV 1', 'nrf5340'}.contains(deviceModelNumber);
 
 /// Reads a `/v2/firmware/latest` response: the release, [DeviceUtils.firmwareNoNewer] (only with
 /// [noNewerAsUpToDate]), or null.
