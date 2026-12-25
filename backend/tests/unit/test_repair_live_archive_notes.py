@@ -149,7 +149,11 @@ def process_card(db, key, monkeypatch):
     db.rows[key] = client.rows[tuple(key.split('/'))]
     if generate.called:
         db.times[key] = datetime.now(timezone.utc)
-    assert not db.rows[key].get('v3_created_pending') and not db.rows[key].get('v3_memory_pending')
+    row = db.rows[key]
+    assert not row.get('v3_created_pending') and bool(row.get('v3_memory_pending')) == generate.called
+    # The memory stage has its own tests. Once it has read the notes, only its receipt fields are left.
+    for field in [field for field in row if field.startswith('v3_memory_')]:
+        del row[field]
 
 
 def test_enhanced_settle(setup, monkeypatch):
