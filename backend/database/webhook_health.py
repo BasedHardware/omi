@@ -500,7 +500,7 @@ def enqueue_dev_webhook_dlq(
     uid: Optional[str] = None,
     payload: Optional[Dict[str, Any]] = None,
 ) -> None:
-    """Store a failed developer webhook for manual replay after retries are exhausted (#5488)."""
+    """Keep a failed developer webhook after retries are exhausted (#5488): what it was about, never its content."""
     try:
         key = f'dev_webhook_dlq:{uid or "unknown"}'
         entry = {
@@ -509,7 +509,7 @@ def enqueue_dev_webhook_dlq(
             'status_code': status_code,
             'error': (error or '')[:500],
             'idempotency_key': idempotency_key,
-            'payload': payload,
+            'source_id': (payload or {}).get('id'),
             'failed_at': datetime.now(timezone.utc).isoformat(),
         }
         r.lpush(key, json.dumps(entry, separators=(',', ':')))

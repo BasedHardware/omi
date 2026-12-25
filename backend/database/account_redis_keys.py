@@ -1,8 +1,9 @@
-"""One account's Redis keys that have no expiry: the account wipe erases them and its recheck looks for them.
+"""One account's Redis keys that have no expiry, and its list of failed webhooks, whose expiry every new failure
+extends: the account wipe erases them and its recheck looks for them.
 
-Their writers are in ``redis_db.py``. Keys with an expiry are left to it. Every key here is either named
-after the account or, for the two lookups named after something else, holds the account id as its value and
-is erased only while it still does.
+The writers are in ``redis_db.py`` and ``webhook_health.py``. Other keys with an expiry are left to it. Every key
+here is either named after the account or, for the two lookups named after something else, holds the account id as
+its value and is erased only while it still does.
 """
 
 from typing import Any, Iterable
@@ -24,6 +25,7 @@ def _account_keys(uid: str) -> list[str]:
         f'user:{uid}:preferred_app',
         f'user:{uid}:data_protection_level',
         f'uid:{uid}:usernames',
+        f'dev_webhook_dlq:{uid}',
         *(f'users:{uid}:developer:webhook:{name}' for name in webhooks),
         *(f'users:{uid}:developer:webhook_status:{name}' for name in webhooks),
     ]
