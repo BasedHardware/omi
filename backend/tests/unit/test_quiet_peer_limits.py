@@ -352,8 +352,10 @@ async def test_a_cancelled_flush_is_not_sent_twice_on_the_same_connection():
 
     listener = socket.create_server(('127.0.0.1', 0))
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
-    async with websockets.serve(handler, sock=listener, max_queue=1, read_limit=1024):
-        ws = await websockets.connect('ws://127.0.0.1:%d' % listener.getsockname()[1])
+    async with websockets.serve(handler, sock=listener, max_queue=1):
+        client = socket.create_connection(listener.getsockname())
+        client.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)  # Little to read back keeps this test cheap.
+        ws = await websockets.connect('ws://127.0.0.1:%d' % listener.getsockname()[1], sock=client)
         session = _pusher_session(ws, {'active': True})
         await session.connect()
         await fill(ws)
