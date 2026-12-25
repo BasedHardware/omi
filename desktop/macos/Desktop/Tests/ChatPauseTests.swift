@@ -11,7 +11,7 @@ final class ChatPauseTests: XCTestCase {
   private let serverMessage =
     "Chat is paused. You've used this month's chat questions. Chat is back on January 1."
   private let fallbackMessage =
-    "Chat is paused. You've used all the questions included in your plan this month. Resets next month."
+    "Chat is paused. You've used all the questions included in your plan this month. Chat is back next month."
 
   private func quota(
     planType: String = "unlimited_v2", plan: String = "Omi Pro", used: Double = 1000, limit: Double = 1000,
@@ -74,10 +74,15 @@ final class ChatPauseTests: XCTestCase {
   }
 
   func testFallbackNamesTheResetWhenTheServerSendsNoText() throws {
-    let pause = try XCTUnwrap(quota(pause: false, resetAt: 1_760_000_000).topPlanPause(now: now))
-    XCTAssertEqual(
-      pause.message,
-      "Chat is paused. You've used all the questions included in your plan this month. Resets in 11 days.")
+    // The new month starts at midnight UTC, which is still New Year's Eve in New York.
+    let days = ["America/New_York": "December 31", "Europe/Berlin": "January 1"]
+    for (zone, day) in days {
+      let pause = try XCTUnwrap(
+        quota(pause: false, resetAt: 1_798_761_600).topPlanPause(timeZone: XCTUnwrap(TimeZone(identifier: zone))))
+      XCTAssertEqual(
+        pause.message,
+        "Chat is paused. You've used all the questions included in your plan this month. Chat is back on \(day).")
+    }
   }
 
   // MARK: - Refused send
@@ -116,7 +121,7 @@ final class ChatPauseTests: XCTestCase {
       XCTAssertEqual(fallback.headline, "Chat is paused", reason)
       XCTAssertEqual(
         fallback.body_text,
-        "You've used all the questions included in your plan this month. Resets next month.", reason)
+        "You've used all the questions included in your plan this month. Chat is back next month.", reason)
     }
   }
 
@@ -183,6 +188,23 @@ final class ChatPauseTests: XCTestCase {
       limiter(try quota(planType: "basic", plan: "Free", used: 10, limit: 30, pause: false)).hasLimitToExplain)
   }
 
+  func testNoSurfaceStaysBlockedAfterTheReset() throws {
+    let now = Int(Date().timeIntervalSince1970)
+    for plan in ["basic", "unlimited_v2"] {
+      XCTAssertTrue(limiter(try quota(planType: plan, pause: false, resetAt: now + 60)).isLimitReached, plan)
+      XCTAssertFalse(limiter(try quota(planType: plan, pause: false, resetAt: now - 60)).isLimitReached, plan)
+    }
+  }
+
+  func testAnUnreadQuotaFallsBackToTheCachedPlan() {
+    let saved = UserDefaults.standard.string(forKey: .floatingBarCachedPlan)
+    defer { UserDefaults.standard.set(saved, forKey: .floatingBarCachedPlan) }
+    UserDefaults.standard.set(omiProPlanId, forKey: .floatingBarCachedPlan)
+    XCTAssertFalse(FloatingBarUsageLimiter().hasLimitToExplain)
+    UserDefaults.standard.set("basic", forKey: .floatingBarCachedPlan)
+    XCTAssertTrue(FloatingBarUsageLimiter().hasLimitToExplain)
+  }
+
   // MARK: - Banner
 
   func testBannerForPro() throws {
@@ -196,9 +218,9 @@ final class ChatPauseTests: XCTestCase {
       ChatQuotaBanner.current(
         quota: quota(pause: false, resetAt: 1_760_000_000), optimisticDelta: 0, dismissed: [], now: now))
     XCTAssertEqual(fallback.title, "Chat is paused")
-    XCTAssertEqual(fallback.summary, "Resets in 11 days.")
-    XCTAssertEqual(
-      fallback.message, "You've used all the questions included in your plan this month. Resets in 11 days.")
+    let day = try XCTUnwrap(quota(pause: false, resetAt: 1_760_000_000).topPlanPause()).resetLine
+    XCTAssertEqual(fallback.summary, day)
+    XCTAssertEqual(fallback.message, "You've used all the questions included in your plan this month. \(day)")
 
     let nearing = try XCTUnwrap(
       ChatQuotaBanner.current(

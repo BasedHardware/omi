@@ -57,11 +57,17 @@ final class FloatingBarUsageLimiter: ObservableObject {
     await syncQuota()
   }
 
+  /// While someone waits for a send or for the reason it failed.
+  static let waitingSync: Duration = .seconds(4)
+
   /// Sync quota from the server, resetting the optimistic delta.
-  func syncQuota() async {
-    if let quota = await APIClient.shared.fetchChatUsageQuota() {
-      applyQuota(quota)
+  func syncQuota(within limit: Duration = .seconds(30)) async {
+    guard let owner = RuntimeOwnerIdentity.captureAuthorizationSnapshot() else { return }
+    let read = await awaitWithTimeout(limit) {
+      await APIClient.shared.fetchChatUsageQuota(authorizationSnapshot: owner)
     }
+    guard let quota = read ?? nil, RuntimeOwnerIdentity.isAuthorizationCurrent(owner) else { return }
+    applyQuota(quota)
   }
 
   /// Apply a quota snapshot directly (used by syncQuota and tests).
@@ -138,6 +144,10 @@ final class FloatingBarUsageLimiter: ObservableObject {
     if quota.isOveragePlan == true {
       return false
     }
+    // A snapshot from before the reset says nothing about the new month.
+    if let resetAt = quota.resetAt, Double(resetAt) <= Date().timeIntervalSince1970 {
+      return false
+    }
     if quota.allowed {
       // Optimistic delta only applies to question-based quotas.
       // For cost_usd (Architect/Pro), we can't estimate cost per query
@@ -153,22 +163,30 @@ final class FloatingBarUsageLimiter: ObservableObject {
     isLimitReached ? serverQuota?.topPlanPause() : nil
   }
 
+  private var isTopPlan: Bool {
+    (serverQuota?.planType ?? UserDefaults.standard.string(forKey: .floatingBarCachedPlan)) == omiProPlanId
+  }
+
   /// The voice provider's own quota can run out too. On the top plan that is not the person's limit.
   var hasLimitToExplain: Bool {
-    serverQuota?.planType != omiProPlanId || topPlanPause != nil
+    !isTopPlan || topPlanPause != nil
   }
 
   func presentRealtimeLimit() async {
-    if !hasLimitToExplain { await syncQuota() }
+    let owner = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
+    if !hasLimitToExplain { await syncQuota(within: Self.waitingSync) }
+    if let owner, !RuntimeOwnerIdentity.isAuthorizationCurrent(owner) { return }
     guard hasLimitToExplain else { return }
     NotificationCenter.default.post(name: .showUsageLimitPopup, object: nil, userInfo: ["reason": "realtime"])
   }
 
   /// The server also counts questions asked elsewhere, so it can refuse before this Mac knows why.
   func pause(explaining error: Error) async -> ChatPause? {
-    guard ChatTurnFailureNotice.mayBePlanLimit(error) else { return nil }
-    await syncQuota()
-    return topPlanPause
+    guard isTopPlan, ChatTurnFailureNotice.mayBePlanLimit(error) else { return nil }
+    await syncQuota(within: Self.waitingSync)
+    // Not `topPlanPause`: with some of their own keys active the server still counts and refuses.
+    guard let quota = serverQuota, quota.refuses() else { return nil }
+    return quota.topPlanPause()
   }
 
   /// What a refused send says.

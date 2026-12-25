@@ -44,7 +44,7 @@ struct ChatQuotaBanner: Equatable {
     guard !dismissed.contains(dismissalKey(threshold: threshold, cycleID: cycle)) else { return nil }
 
     let overage = threshold >= 100 && quota.isOveragePlan == true
-    let pause = threshold >= 100 && !overage ? quota.topPlanPause(now: now) : nil
+    let pause = threshold >= 100 && !overage ? quota.topPlanPause() : nil
     return ChatQuotaBanner(
       threshold: threshold,
       title: pause?.title ?? title(threshold: threshold, isBillingOverage: overage),
