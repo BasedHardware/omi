@@ -57,7 +57,7 @@ A short card beside a listed full conversation within five minutes stays hidden.
 later, the builder also updates eligible short cards already loaded in that pass. The full card must
 be complete and have at least 150 of its own word units for that update. A short card keeps its
 classification reason and owes no conversation-created delivery. Media and recognized background stay hidden.
-Set `CONVERSATIONS_V3_HOME_FRAGMENT_FILTER=off` to restore the previous short-card rules on subsequent passes.
+`CONVERSATIONS_V3_HOME_FRAGMENT_FILTER=off` restores the previous short-card rules.
 A completed titled automatic card that Home has listed for more than 24 hours stays listed when its window is
 rebuilt, whatever these rules say, unless other listed cards show at least half of its words
 ([note](changes/2026-12-14-v3-settled-cards-stay.md); off: `CONVERSATIONS_V3_KEEP_SETTLED_CARDS=off`).
@@ -149,32 +149,22 @@ speech (`auto`, so the silence that closed it is included). Rewrites and backfil
 It leaves backend-sync with the other builder metrics; `finish_to_visible` above covers only a Finish that
 named a live window, this one covers every way a conversation ends.
 
-`omi_conversations_v3_end_request_to_summary_seconds` and `omi_conversations_v3_end_request_to_title_seconds`
-measure a user-ended conversation from the arrival of its End request at the server, by one rule for every
-account whatever its experiments: `POST /v1/conversations` and a client's finalize by id store the arrival as
-one small document in `users/{uid}/conversation_v3_end_requests` (`at`, `tapped_at` when a tap was accepted,
-`expires_at` seven days later; `utils/conversations/v3/end_requests.py`,
-`database/conversations_v3_end_requests.py`), one write with a 1 s deadline and no retry before the rest of the
-End, and the summary pass that stores the first summary takes, in one one-row range read on `at` with the same
-bound, the earliest request no earlier than 60 s before the last speech, no earlier than the first speech and no
-later than 10 min after the last speech. A failed write or read leaves that conversation unmeasured and changes
-nothing else. `deploy/conversations-v3-end-requests-retention.json` declares the TTL on `expires_at`; an operator
-applies it with `scripts/batch_pipeline_ttl.py --policy`, and until then the documents stay.
-`omi_conversations_v3_end_request_matches_total{result=matched|missing}` is the coverage of the two series.
-The `_by_arm` twins carry an experiment arm as a label only. The row keeps both instants
-(`v3_end_requested_at`, `v3_first_title_at`); each is written once, in a write that happens anyway, and is read
-by nothing but measurement.
+`omi_conversations_v3_end_request_to_summary_seconds` and `omi_conversations_v3_end_request_to_title_seconds` measure a user-ended
+conversation from the server arrival of its End request, by one rule for every account. `POST /v1/conversations` and a client's finalize by
+id store one document in `users/{uid}/conversation_v3_end_requests` (`at`, `tapped_at` when a tap was accepted, `expires_at` seven days
+later; `utils/conversations/v3/end_requests.py`, `database/conversations_v3_end_requests.py`): one write, 1 s deadline, no retry. The pass
+that stores the first summary takes, in one one-row range read on `at`, the earliest request no earlier than 60 s before the last speech, no
+earlier than the first speech and no later than 10 min after the last speech. A failed write or read only leaves the conversation
+unmeasured. An operator applies the `expires_at` TTL (`deploy/conversations-v3-end-requests-retention.json`) with
+`scripts/batch_pipeline_ttl.py --policy`. `omi_conversations_v3_end_request_matches_total{result=matched|missing}` is the coverage of the
+two series; `_by_arm` twins add an experiment arm. The row keeps `v3_end_requested_at` and `v3_first_title_at`, for measurement only.
 
-The app sends the instant the person asked for the End with every `POST /v1/conversations`, whatever its
-experiments, as `X-Omi-End-Tapped-At` (seconds since the epoch on the phone's clock; hidden from the schema,
-measurement only, and not the End time of `X-Omi-Ended-At`). The route reads it for every account and stores it
-in the request's document when it is no more than 5 s after the arrival and no more than 10 min before it;
-`omi_conversations_v3_end_request_taps_total{result=accepted|absent|malformed|ahead|stale}` counts every End
-request. `omi_conversations_v3_end_tap_to_request_seconds` is the wait from an accepted tap to the arrival;
-`omi_conversations_v3_end_tap_to_summary_seconds` and `omi_conversations_v3_end_tap_to_title_seconds` are
-observed where the End request series are, only when the matched request carried a tap, and the same settle
-write stamps the tap (`v3_end_tapped_at`). An app build from before the header sends none: its requests are
-`absent` and only the End request series cover it.
+The app sends the instant the person asked for the End with every `POST /v1/conversations` as `X-Omi-End-Tapped-At` (seconds since the epoch
+on the phone's clock; hidden from the schema, measurement only, not `X-Omi-Ended-At`). It is stored when no more than 5 s after the arrival
+and no more than 10 min before it; `omi_conversations_v3_end_request_taps_total{result=accepted|absent|malformed|ahead|stale}` counts every
+End request. `omi_conversations_v3_end_tap_to_request_seconds` is the wait from an accepted tap to the arrival;
+`omi_conversations_v3_end_tap_to_summary_seconds` and `omi_conversations_v3_end_tap_to_title_seconds` are observed only when the matched
+request carried a tap (`v3_end_tapped_at`). Older app builds send none and count as `absent`.
 
 `omi_batch_pipeline_capture_to_text_seconds{rollout=all|some|none}` observes each batch unit part whose
 transcript was just committed into a conversation, measured from the end of its captured audio, so it spans
@@ -261,136 +251,79 @@ for [C1 telemetry](changes/2026-12-20-c1-guard-inputs.md). Retries keep both. Bu
 At first lock, device-sync commits check source speech timestamps and content revisions against transaction reads.
 Changed sources stay pending for retry. `CONVERSATIONS_V3_SETTLE_ON_LANDING=off` disables this check.
 
-`CONVERSATIONS_V3_SETTLE_ON_LANDING` defaults to on. Live stretch cohesion at the default
-timing settles from the later of recorded speech end and `v3_speech_landed_at`, so a late
-batch of short topics joins its sit-down instead of locking on arrival. For owners listed in
-`CONVERSATIONS_V3_SETTLE_OLDER_OWNERS` (default empty: off), an older stretch
-of device-sync recordings from one device, followed by newer speech from that same device,
-whose speech is older than the lock delay and whose wait after its latest landing has not
-passed, with no transcribed audio covering the silence gap after it, and that no conversation
-has placed yet, is left out of live passes and its recordings stay pending until that wait has
-passed. The wait is 10 minutes (`policy.SETTLE_OLDER_SYNC_WINDOW`, never less than the lock
-delay) after the latest valid landing of its own recordings when that landing came at least the
-lock delay after its speech ended (a synced backlog), so the next file of an offline-synced
-talk joins it even when its batch transcription takes minutes. A stretch that landed while its
-speech was fresher than that, or that has no readable landing stamp, waits the lock delay as
-before (`outline.settle_older_due`, the one rule the plan and the loader share; a stored stamp
-that is no instant is counted as a `record_fallback` and logged `event=v3_settle_older
-outcome=landing_unreadable`). The window slides and has no cap: every file landing inside the
-wait restarts it, and a held stretch with a pending same-device sibling off the loaded pending
-page waits for it up to `policy.TRANSCRIPT_WAIT` (15 minutes) past its deadline, so a stretch
-can stay pending more than 20 minutes after its first landing. The decision reads one clock the
-pass takes before it reads its recordings, so a file landing while the pass runs is not
-released on the deadline it just moved. On a full pending page the loader's off-page sibling
-query (16 documents a query) is issued for a late-landed file through that same wait, so it can
-run in more passes than under the lock delay. The lookups for stored waits and fresh landings
-keep the pass's 32 documents, 10 seconds and failure flag to themselves, through every bounded
-load attempt and a batch-cap retry. The lookup for a file only the window still holds runs after
-the page's closure checks, in a scope of its own (`SiblingReads.widened`: 16 documents and 3
-seconds a pass, never more documents than the 32 have left); when it fails or runs out the file
-is planned as before, logged `event=v3_settle_siblings outcome=window_unread` and counted as a
-`record_fallback`.
-The combined sibling lookup budget of a pass is therefore: main's lookups keep 32 documents and
-10 seconds for every owner; a pass for an allowlisted owner reads at most 32 documents through an
-ordinary load ladder (32, 8, 1 rows), at most 48 when it re-enters after a commit-time batch cap,
-and spends at most 13 seconds on lookups in all. An owner off the allowlist issues no widened
-lookup, so the 32-document and 10-second ceiling is unchanged for them.
-The loader judges each file by its own capture end and the plan judges the whole stretch, so a
-sibling found only through that wider wait (no stored deadline, past the lock delay after the
-file's landing) defers a stretch only when the whole stretch waits the window; a stretch too
-fresh for it is planned as before.
-Only when the held
-stretch is planned moves, never its boundaries. Every other capture keeps its schedule. The deadline is stored on each recording as `v3_settle_until` (cleared
-once the stretch is planned), and the builder is woken at it by a Cloud Task with payload
-`trigger: "settlement_deadline"`, which answers 503 while the builder lease is busy so the
-queue retries it; for an owner off the allowlist that payload is refused with the same 422 main
-gives an unknown trigger. Set it to `off` to
-restore the recorded clock at the default timing; custom timing always uses landing. `off` also
-turns the older-stretch settlement off at any timing, custom timing included. See the
-[short-topic sit-down change note](./changes/2026-11-25-v3-short-topic-sitdown.md)
-and the [older-stretch note](./changes/2026-11-30-v3-older-stretch-settles-on-landing.md)
-and the [sync window note](./changes/2026-12-01-v3-older-sync-window-ten-minutes.md).
+`CONVERSATIONS_V3_SETTLE_ON_LANDING` defaults to on. Live stretch cohesion at the default timing settles from the later of recorded speech
+end and `v3_speech_landed_at`, so a late batch of short topics joins its sit-down instead of locking on arrival. `off` restores the recorded
+clock at the default timing (custom timing always uses landing) and turns the older-stretch settlement off at any timing.
 
-`CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS` defaults to empty (off). It lists owner tags
-(`sha256(uid)[:12]`, the `owner=` tag of the blocked log) or `*`. This repository is public, so the list
-never goes in Git: every loader binds it from the Secret Manager secret of the same name, pinned to one
-version (version 1 `none` admits nobody; later versions list the admitted tags). It is read by every runtime
-that runs builder passes (`store.load()`): the on-open builder on `backend` and `backend-integration`, and
-builder tasks on `backend-sync` and `backend-sync-backfill`. `pusher` and `backend-listen` only mark
-pending and enqueue. The sizes, cap and daily budget below must have one value on all four loaders
-(`deploy/activation/conversations-v3.yaml`, `v3-locked-closure-*`). Only builder passes get the
-allowance; derive and re-derive keep their bounds.
+For owners in `CONVERSATIONS_V3_SETTLE_OLDER_OWNERS` (default empty: off), live passes leave out an older stretch of device-sync recordings
+from one device when newer speech from that device follows, its speech is older than the lock delay, no transcribed audio covers the silence
+gap after it and no conversation has placed it. Its recordings stay pending until the wait after its latest landing passes:
 
-For a listed owner, the live closure's locked claimants (rows `preserve_finished_windows` keeps fixed)
-may go past the origin bound:
-- past `CONVERSATIONS_V3_DERIVED_LIMIT` (1024) by `CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE` rows
-  (default 2048);
-- past `CONVERSATIONS_V3_DERIVED_BYTES` (16 MiB) by `CONVERSATIONS_V3_LOCKED_DERIVED_BYTES` (default 8 MiB).
+- The wait is 10 minutes (`policy.SETTLE_OLDER_SYNC_WINDOW`, never less than the lock delay) when that landing came at least the lock delay
+  after its speech ended; otherwise, or with no readable landing stamp, the lock delay (`outline.settle_older_due`; unreadable stamps count
+  a `record_fallback` and log `event=v3_settle_older outcome=landing_unreadable`).
+- The window slides and has no cap: every landing inside it restarts it. A held stretch with a pending same-device sibling off the loaded
+  page waits up to `policy.TRANSCRIPT_WAIT` (15 minutes) past its deadline. The decision reads one clock taken before the pass reads its
+  recordings.
+- Sibling lookups keep 32 documents and 10 seconds a pass for every owner. The window-only lookup (`SiblingReads.widened`) adds at most 16
+  documents and 3 seconds, never more than the 32 have left, and runs only for allowlisted owners (at most 48 documents after a commit-time
+  batch cap, 13 seconds in all). A failure plans the file as before, logs `event=v3_settle_siblings outcome=window_unread` and counts a
+  `record_fallback`.
+- Only when the held stretch is planned moves, never its boundaries. The deadline is stored on each recording as `v3_settle_until` (cleared
+  once planned). A Cloud Task with payload `trigger: "settlement_deadline"` wakes the builder at it and answers 503 while the builder lease
+  is busy; an owner off the allowlist gets the 422 of an unknown trigger.
 
-The row room never exceeds what the batch cap can commit: at most `LOCKED_MAX_BATCHES` x (449 - loaded
-sources) rows in all, so 2,694 at the defaults, and fewer as sources load. At production's 16 batches the allowance
-is the bound: 3,072 rows. This is an upper bound from sources and the lease only: removals, absorption redirects (up to 16 writes),
-retire, retired and settle writes, and the byte and pointer splits on prepared rows are not known at load
-time. A closure that needs more batches for those reasons still parks at the commit's batch cap
-(`LockedBatchCap`, before any transaction), which stays the backstop. The load
-also reads at most twice its row bound of derived documents, plus the one sentinel document that detects an
-overflow, counting a row each time a claim read or an interval query returns it. The attempt is charged to the
-pass's own builder lease token; a stale pass charges nothing and gets the origin bound.
+Notes: [short-topic sit-down](./changes/2026-11-25-v3-short-topic-sitdown.md), [older
+stretch](./changes/2026-11-30-v3-older-stretch-settles-on-landing.md), [sync
+window](./changes/2026-12-01-v3-older-sync-window-ten-minutes.md).
 
-Rewritable rows keep the original bound. Such a closure may commit in at most
-`CONVERSATIONS_V3_LOCKED_MAX_BATCHES` (default 6; production sets 16) projection batches. Otherwise the commit raises
-`LockedBatchCap` (`v3_derived_budget`) before any transaction and before anything is uploaded to the object
-lake, so a capped attempt leaves no uploaded copy behind. Preparation runs once with uploads deferred: a row the
-real offload test would offload carries a stand-in pointer at least as large as the real one, so the cap (and the
-partition's settle refusal) is decided on the exact pointer count, and the uploads run only after it passes. The
-builder then retries down the load
-ladder below the seeds it read (pending + unlocked: 32 + 8, 8 + 8, 1 + 1, then one of either kind). It
-re-enters at most three times and parks only at one seed.
+`CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS` defaults to empty (off). It lists owner tags (`sha256(uid)[:12]`, the `owner=` tag of the blocked
+log) or `*`. This repository is public, so the list never goes in Git: every loader binds it from the Secret Manager secret of the same
+name, pinned to one version. Every runtime that runs `store.load()` reads it (`backend`, `backend-integration`, `backend-sync`,
+`backend-sync-backfill`), and the sizes, cap and daily budget must have one value on all four (`deploy/activation/conversations-v3.yaml`,
+`v3-locked-closure-*`). `pusher` and `backend-listen` only mark pending and enqueue. Only builder passes get the allowance; derive and
+re-derive keep their bounds. The [v3 runbook](../runbooks/conversations-v3.md) owns admission steps, production values and the read-cost
+ceiling.
 
-`CONVERSATIONS_V3_LOCKED_DAILY_PASSES` (default 20) is the owner's daily budget of allowance attempts.
-Every builder load of a listed owner charges one in `v3_locked_day` and `v3_locked_passes` on the builder
-lease, under the held lease and before it reads, whatever the pass does next. A spent day, or a charge
-that cannot be written, loads with the origin bound. Ceiling: 20 attempts x about 78k reads (a load of at most
-5,389 fetched derived documents plus 400 sources and the seeds, an on-open load reading at most 400 seed ids,
-each once, plus a commit whose batches each run their body at most three times: contention retries and
-transcript-pointer replays alike, with each batch's pointers loaded from the lake before its transaction, for any
-listed owner's commit with pointer rows, inside the origin bound too), about 1.6M Firestore reads per listed owner per day. Lake object reads are
-separate: about one GET per decoded pointer row in the load (about 5.8k) plus at most 192 for the commit's preload,
-so about 0.12M per owner per day, and none while rows stay inline (prod admits no lake writes today).
-Those are the default's figures. At 16 batches an attempt reads at most about 166k, 3.3M per listed owner per day, or
-4.1M if every stored row is new (runbook, "Production is set to 16 batches").
+For a listed owner, the live closure's locked claimants (rows `preserve_finished_windows` keeps fixed) may go past the origin bound;
+rewritable rows keep it:
 
-An empty list, or `CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE`, `CONVERSATIONS_V3_LOCKED_DERIVED_BYTES`,
-`CONVERSATIONS_V3_LOCKED_MAX_BATCHES` or `CONVERSATIONS_V3_LOCKED_DAILY_PASSES` set to `0`, restores the origin
-bound. A negative or unparseable value keeps the default.
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE` | 2048 | Rows past `CONVERSATIONS_V3_DERIVED_LIMIT` (1024) |
+| `CONVERSATIONS_V3_LOCKED_DERIVED_BYTES` | 8 MiB | Bytes past `CONVERSATIONS_V3_DERIVED_BYTES` (16 MiB) |
+| `CONVERSATIONS_V3_LOCKED_MAX_BATCHES` | 6 (production 16) | Projection batches one commit may use |
+| `CONVERSATIONS_V3_LOCKED_DAILY_PASSES` | 20 (production: see runbook) | Allowance attempts per owner per day |
 
-`CONVERSATIONS_V3_COMMIT_LEASE_RENEWAL` defaults to on. A multi-batch projection commit renews the
-pass's lease (`builder`, or `backfill-builder` for a derive pass) before each batch after the first.
-Set it to `off` to restore the single renewal before the commit. See the
+- **Row room** never exceeds `LOCKED_MAX_BATCHES` x (449 - loaded sources) rows. The load reads at most twice its row bound of derived
+  documents plus one sentinel.
+- **Batch cap.** A commit over it raises `LockedBatchCap` (`v3_derived_budget`) before any transaction or object-lake upload: preparation
+  runs once with uploads deferred and stand-in pointers, so the cap is decided on the exact pointer count. The builder then retries down the
+  load ladder below the seeds it read (pending + unlocked: 32 + 8, 8 + 8, 1 + 1, then one of either kind), re-enters at most three times and
+  parks only at one seed.
+- **Daily budget.** Every builder load of a listed owner charges one attempt in `v3_locked_day` and `v3_locked_passes` on the builder lease,
+  under the held lease and before it reads. A spent day, a stale lease token, or a charge that cannot be written loads with the origin
+  bound.
+- **Kill switches.** An empty list, or any of the four settings at `0`, restores the origin bound. A negative or unparseable value keeps the
+  default.
+
+`CONVERSATIONS_V3_COMMIT_LEASE_RENEWAL` defaults to on: a multi-batch projection commit renews the pass's lease (`builder`, or
+`backfill-builder` for a derive pass) before each batch after the first; `off` restores the single renewal before the commit. See the
 [locked-closure allowance change note](./changes/2026-11-26-v3-locked-closure-allowance.md).
 
-`POST /v1/conversations-v3/reconcile` returns HTTP 409 with
-`{"status":"retry","reason":"dependency_warming"}` for exhausted Firestore contention,
-expiry, or retry deadlines. Confirmed processing fences use `persistence_fenced` in the
-same response. `CONVERSATIONS_V3_RECONCILE_RETRY_RESPONSE` defaults to on. Set it to
-`off` on backend-sync to restore the prior HTTP error mapping. See the
-[reconcile retry change note](./changes/2026-11-25-v3-reconcile-retry-contract.md)
-for retry metrics and processing settlement.
+`POST /v1/conversations-v3/reconcile` returns HTTP 409 with `{"status":"retry","reason":"dependency_warming"}` for exhausted Firestore
+contention, expiry, or retry deadlines; confirmed processing fences use `persistence_fenced`. `CONVERSATIONS_V3_RECONCILE_RETRY_RESPONSE`
+defaults to on; `off` on backend-sync restores the prior HTTP error mapping. See the [reconcile retry change
+note](./changes/2026-11-25-v3-reconcile-retry-contract.md).
 
-An explicit detail open that finds the builder lease busy can queue a scoped outline recovery with
-`stage: outline_open` and the target conversation's `cid`. This task answers 409 `locked` while
-the lease is held and rechecks the stored fallback under the lease before retrying Standard.
-See the [outline recovery follow-up](./changes/2026-12-10-v3-outline-recovery-retry.md).
-Its reconcile deliveries use `name_class="outline_open"` in the
-[delivery counter](./changes/2026-12-11-v3-outline-recovery-delivery-attribution.md).
+An explicit detail open that finds the builder lease busy can queue a scoped outline recovery with `stage: outline_open` and the target
+conversation's `cid`. It answers 409 `locked` while the lease is held. See the [outline recovery
+follow-up](./changes/2026-12-10-v3-outline-recovery-retry.md). Its deliveries use `name_class="outline_open"` in the [delivery
+counter](./changes/2026-12-11-v3-outline-recovery-delivery-attribution.md).
 
-The `/v1/conversations-v3/reconcile`, `/v1/conversations-v3/memory` and `/v1/conversations-v3/backfill`
-Cloud Tasks routes answer retryable provider faults with HTTP 409 `dependency_warming`; Cloud Tasks
-uses queue backoff and ignores `Retry-After`. A typed retryable 503 from the shared
-composition boundary is translated without a second metric. Owner-busy on native
-manual-ready reconcile, memory (`lock`/`claim`) and backfill answers 409 `locked`; ordinary background
-reconcile acknowledges `busy` with HTTP 200 while another pass owns the work. The
-`CONVERSATION_PROCESSING_RETRYABLE_PROVIDER_FAILURE_ENABLED` switch defaults to on;
-off restores the generic 500 provider-failure path. Synchronous mobile processing
-continues to use typed 503 + `Retry-After` while the switch is on. See the
-[provider retry change note](./changes/2026-11-23-v3-outline-retryable-503.md).
+The `/v1/conversations-v3/reconcile`, `/v1/conversations-v3/memory` and `/v1/conversations-v3/backfill` Cloud Tasks routes answer retryable
+provider faults with HTTP 409 `dependency_warming`. Owner-busy on native manual-ready reconcile, memory (`lock`/`claim`) and backfill
+answers 409 `locked`; ordinary background reconcile acknowledges `busy` with HTTP 200.
+`CONVERSATION_PROCESSING_RETRYABLE_PROVIDER_FAILURE_ENABLED` defaults to on; off restores the generic 500 path. Synchronous mobile
+processing uses typed 503 + `Retry-After` while the switch is on. See the [provider retry change
+note](./changes/2026-11-23-v3-outline-retryable-503.md).

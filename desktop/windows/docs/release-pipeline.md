@@ -40,8 +40,7 @@ For `release_now` and `force_release`:
 2. **build-and-publish** (Windows)
    - Checks out the `v<version>-windows` tag (so `package.json` already has the
      right version).
-   - Provisions `.env` from the tracked `.env.beta.example` profile (public
-     Firebase/PostHog config plus the Beta API and desktop-backend endpoints),
+   - Provisions `.env` from the tracked `.env.example` production profile,
      then `pnpm install --frozen-lockfile` (rebuilds `better-sqlite3`, builds
      the .NET OCR/automation helpers).
    - Builds the NSIS installer. **Signed** if the Azure Trusted Signing secrets
@@ -52,13 +51,11 @@ For `release_now` and `force_release`:
      together before publishing a **prerelease** GitHub
      Release named `Omi for Windows <version> (beta)`, using `gh`.
 
-The release workflow is the Windows Beta path: it copies
-`desktop/windows/.env.beta.example` to `.env` before installing and building.
-That profile points memory-enabled requests at the development serving plane
-(`api.omiapi.com` and the development desktop backend), while retaining the
-same Firebase project and analytics settings as the stable app. The checked-in
-`.env.example` remains the stable production profile for local or stable builds;
-the workflow must not be changed to copy it for a Beta release.
+All Windows release modes, including `draft_beta`, use production services
+from `.env.example`. Before uploading, `scripts/verify-release-origins.mjs`
+checks the packaged renderer clients and the main process's allowed URL
+patterns in `app.asar`. A mismatch stops the release. Keep `.env.beta.example`
+for explicit local tests against the development services.
 
 ### electron-builder config (`--config electron-builder.config.mjs`)
 
@@ -116,9 +113,9 @@ tag with no `latest.yml`. Before every check, the app asks
 `/v2/desktop/update-feed/windows` for the selected Windows channel and points the
 generic provider at that immutable release directory.
 
-**Deploy before ship.** The stable profile resolves updates on `api.omi.me`.
-The Beta build uses `api.omiapi.com` even when the user leaves beta updates
-off. Before tagging and again from the release tag before publication,
+**Deploy before ship.** Windows Beta and stable resolve updates on
+`api.omi.me`. The local development profile uses `api.omiapi.com`.
+Before tagging and again from the release source before publication,
 `desktop_windows_release.yml` runs
 `.github/scripts/probe_windows_update_feed.py --release-profiles`. It checks
 both tracked profiles against the approved origins and probes both channels
@@ -255,9 +252,37 @@ to the owner-tested 1.0.0 installer under `v1.0.1-windows`. The original version
 1.0.1 installer referenced by its manifest crashes on launch. Keep that alias
 intact. Clients using the repository-wide updater need a direct reinstall.
 
-Before a stable release, qualify a signed **production-profile** build on Windows
-with both a clean install and a reinstall over the pinned build. Test restart
-and update discovery. Clearing a prerelease flag does not change Beta endpoints.
+### Stable qualification
+
+For the Windows cleanup fixes in #30101 and #30108, wait until **28 December
+2026 or later** and at least 48 hours of healthy Beta operation, whichever
+comes later. Check for crashes, failed updates and lost recordings. Hold the
+release while any regression remains unresolved.
+
+Qualify a separate **production-profile** build on Windows. Clearing a
+prerelease flag does not change Beta endpoints. Until signing is provisioned,
+an unsigned installer may ship only after all checks below pass. Once signing
+is available, both the installer and the installed executable must have valid
+Authenticode signatures from the expected publisher. A failed signing attempt
+or missing credential after setup blocks release.
+
+1. Record the source commit, version, asset IDs and SHA-256 hashes. Verify the
+   manifest and both installer names against the same release.
+2. Scan the exact installer on an isolated Windows machine with active,
+   up-to-date Microsoft Defender. Require a clean result. Keep Defender and
+   SmartScreen enabled.
+3. Test a clean install and a separate upgrade over the pinned build. Restart
+   the app and check update discovery in both cases. Confirm that pending
+   recordings survive the upgrade.
+4. Recheck the hashes before publishing the tested files. Keep the pinned
+   installer and redirects untouched. Retain a private URL map backup and a
+   verified stable installer for recovery.
+
+If delivery fails, stop offering the affected update first. Restore the last
+verified stable installer for direct download and verify its hash and the
+stable feed independently. Do not restore the broken 1.0.1 manifest or
+assume the updater will downgrade an installed app.
+
 To check a downloaded release directory containing all four assets, run
 `python .github/scripts/verify_windows_release.py <directory> <version>` from
 the repository root with Python 3.11+ and PyYAML installed.

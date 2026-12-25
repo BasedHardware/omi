@@ -506,6 +506,8 @@ def settle_processing(
                     if not skipped and not row.get('home_hidden') and (row.get('structured') or {}).get('title')
                     else {}
                 ),
+                # A quiet repair writes only notes. Its memories come from their own stage, which sends nothing.
+                **(memory_patch(content_hash) if written and row.get('v3_quiet_repair') else {}),
                 **({'v3_notes_written': True} if written else {}),
                 **({'v3_created_pending': True} if armed else {}),
                 **(memory_patch(memory_hash) if memory_hash and not skipped and not row.get('deleted') else {}),
@@ -1126,6 +1128,9 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
         ):
             raise Conflict('lease_lost')
         if not current or not python_owns_finalization(current) or current.get('deleted') or current.get('is_locked'):
+            return False
+        # A queued worker may have read before repair or before a user explicitly retried.
+        if bool(current.get('v3_quiet_repair')) != bool(row.get('v3_quiet_repair')):
             return False
         if (
             policy.NATIVE_MANUAL_BINDING in row

@@ -303,7 +303,7 @@ def test_two_hour_capture_uses_bounded_posts_with_one_upload_handle(monkeypatch,
     assert [metadata['capture_at'] for _, metadata in posts] == [100, 3700]
     trusted, recovered = [metadata['meta'] for _, metadata in posts]
     assert not trusted['untrusted_capture'] and 'recovery_id' not in trusted
-    assert recovered['untrusted_capture'] and recovered['recovery_id'] == 'receipt-file'
+    assert recovered['untrusted_capture'] and 'recovery_id' not in recovered
     assert payload['job_id'] == 'bp_go_' + hashlib.sha256(''.join(posts[0][0]['chunk_keys']).encode()).hexdigest()
 
 
@@ -1055,7 +1055,8 @@ def test_session_422_detail_keeps_retry_response(monkeypatch, caplog, tag, detai
     assert json.loads(bytes(response.body))['code'] == 'sync_batch_unavailable'
 
 
-def test_lost_apid_response_replays_before_python_decode(monkeypatch):
+@pytest.mark.parametrize('deleted', [False, True])
+def test_lost_apid_response_replays_before_python_decode(monkeypatch, deleted):
     monkeypatch.setenv('GO_BATCH_SESSION_RECEIPT_LOOKUP', 'on')
     monkeypatch.setattr(go_session_intake, 'session_log_configured', lambda: True)
     monkeypatch.setattr(go_session_intake, 'session_cohort_contains', lambda _, **__: True)
@@ -1073,6 +1074,8 @@ def test_lost_apid_response_replays_before_python_decode(monkeypatch):
     def lookup(method, path, uid, body):
         assert (method, path, uid) == ('POST', '/internal/batch/session-receipt', OWNER)
         assert json.loads(body) == {'epoch': 2, 'content_id': content}
+        if deleted:
+            raise go_session.AdmissionPrivacyBlocked('deleted')
         return {'version': 1, **json.loads(body), 'receipt': receipt}
 
     monkeypatch.setattr(go_session, '_call', lookup)
@@ -1100,7 +1103,32 @@ def test_lost_apid_response_replays_before_python_decode(monkeypatch):
             content_id=content,
         )
     )
+    if deleted:
+        assert response.status_code == 409
+        assert json.loads(response.body)['code'] == 'sync_batch_privacy_blocked'
+        return
     assert response.status_code == 202 and json.loads(response.body) == receipt
     monkeypatch.setattr(go_session, '_call', lambda *_: None)
     with pytest.raises(go_session.GoAdmissionUnavailable):
         go_session.committed_receipt(OWNER, 2, content)
+
+
+def test_deleted_go_receipts_stop_both_replay_paths(monkeypatch):
+    monkeypatch.setattr(go_session, 'workerd_endpoint', lambda: ('https://synthetic.invalid', 'aud'))
+    monkeypatch.setattr(go_session, 'session_edge_key', lambda: 'x' * 32)
+    monkeypatch.setattr(go_session, 'fetch_id_token', lambda request, audience: 'synthetic-oidc')
+    handle = 'bp_go_' + 'f' * 64
+
+    def respond(request):
+        if request.method == 'GET':
+            assert request.headers['X-Omi-Session-Replay'] == '1'
+        return httpx.Response(409)
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        monkeypatch.setattr(go_session.httpx, 'stream', client.stream)
+        with pytest.raises(go_session.AdmissionPrivacyBlocked):
+            go_session.committed_receipt(OWNER, 2, 'a' * 64)
+        previous = {'job_id': handle, 'status': 'go_session_receipt'}
+        response = asyncio.run(go_session_intake.prior_go_response(OWNER, previous, None))
+        assert response.status_code == 409
+        assert json.loads(response.body)['code'] == 'sync_batch_privacy_blocked'

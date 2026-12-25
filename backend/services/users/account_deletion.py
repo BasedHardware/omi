@@ -17,7 +17,7 @@ from typing import Any, Callable, Literal, NotRequired, TypedDict, cast
 
 from firebase_admin import auth as firebase_auth
 
-from database import redis_db, speaker_evidence_verification, vector_db
+from database import account_redis_keys, redis_db, speaker_evidence_verification, vector_db
 from database.sync_jobs import renew_job_run_lock
 from database import _client as database_client
 from database.legal_holds import (
@@ -35,6 +35,11 @@ from database import account_deletion_grace as deletion_grace_db
 from database import account_deletion_marker as deletion_marker_db
 from database import account_deletion_policy
 from database.account_deletion_operational_holds import OperationalStorageHoldBlocked
+from database.account_deletion_plugin_holdback import (
+    PluginHoldbackMarkerMissingError,
+    PluginHoldbackReadError,
+    read_preserved_plugin_app_ids,
+)
 from database import go_queue_erase as go_erase_db
 from database.guarded_scan import GuardedScan
 from database import users as users_db
@@ -249,6 +254,12 @@ def purge_derived_user_data(uid: str) -> PurgeResult:
     except Exception as e:
         record_failure('required_failures', 'speech_profile_duration', e)
         logger.error(f'delete_account purge speech profile duration failed for {uid}: {sanitize(str(e))}')
+
+    try:
+        account_redis_keys.delete_account_keys(uid, bought_app_ids=stripe_utils.find_bought_app_ids(uid))
+    except Exception as e:
+        record_failure('required_failures', 'account_redis_keys', e)
+        logger.error(f'delete_account purge account Redis keys failed for {uid}: {sanitize(str(e))}')
 
     try:
         # Firestore metadata is removed by the recursive user wipe below, but
@@ -467,10 +478,19 @@ def background_wipe_user_data(
         deletion_gate_acquired = True
         # Journal erasure inside the wipe reuses this gate instead of colliding with it.
         wipe_gate_scope.enter_context(account_wipe_gate(uid, deletion_gate_token))
+        # Fail closed before transitioning the deletion marker, cancelling billing,
+        # removing Auth, or erasing any data if the creator-app holdback list cannot
+        # be read or validated.
+        current_operation = 'plugin_holdback_read'
+        raw_preserved: Any = read_preserved_plugin_app_ids(uid, require_marker=True)
+        if type(raw_preserved) is not frozenset:
+            raise PluginHoldbackReadError('plugin holdback reader returned unexpected type')
+        preserved_plugin_app_ids: frozenset[str] = cast(frozenset[str], raw_preserved)
         # Transition to ``running`` so the reconciler can distinguish a
         # genuinely orphaned ``pending`` marker (queued but never started)
         # from a wipe that is actively executing. Without this, a slow wipe
         # could be duplicate-claimed after the short ``pending`` stale window.
+        current_operation = 'wipe_running_marker'
         if erase_claim is None:
             users_db.mark_user_deletion_wipe_running(uid)
         else:
@@ -566,7 +586,10 @@ def background_wipe_user_data(
         play_publisher.purge_account_records(uid, play_cancel_confirmed_since)
         current_operation = 'firestore_user_data'
         heartbeat()
-        wipe_result = users_db.delete_user_data(uid)
+        wipe_result = users_db.delete_user_data(
+            uid,
+            preserved_plugin_app_ids=preserved_plugin_app_ids,
+        )
         if wipe_result.get('status') != 'ok':
             raise RuntimeError('authoritative Firestore user-data wipe did not complete')
         # Typesense is a serving surface, so its owner purge is part of
@@ -650,7 +673,7 @@ def background_wipe_user_data(
                 pass
             except Exception as persist_err:
                 logger.error(f'delete_account billing status persist failed for {uid}: {sanitize(str(persist_err))}')
-        if not billing_parked:
+        if not billing_parked and not isinstance(e, PluginHoldbackMarkerMissingError):
             try:
                 users_db.mark_user_deletion_wipe_failed(uid)
             except Exception as persist_err:

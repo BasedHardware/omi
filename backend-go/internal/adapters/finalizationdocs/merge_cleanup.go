@@ -2,12 +2,14 @@ package finalizationdocs
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/finalization/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/transcriptparts"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
@@ -51,6 +53,13 @@ func (s Store) checkedMergeSource(ctx context.Context, a queue.Admitting, claim 
 		if sourceErr != nil || !found || !remove {
 			return sourceErr
 		}
+		parts, err := transcriptparts.Children(tx, source)
+		if errors.Is(err, transcriptparts.ErrTooMany) {
+			return ErrUnsupported
+		}
+		if err != nil {
+			return err
+		}
 		marker, err := docstore.Doc("users", claim.Owner, "deleted_conversations", id)
 		if err != nil {
 			return err
@@ -58,6 +67,10 @@ func (s Store) checkedMergeSource(ctx context.Context, a queue.Admitting, claim 
 		payload := docstore.ConversationTombstone(id, data, now)
 		payload["sync_merged_into"] = claim.Target
 		if err := tx.Set(marker, payload); err != nil {
+			return err
+		}
+		// Transcript parts, live or retired, go with their parent in the same commit.
+		if err := transcriptparts.Erase(tx, parts); err != nil {
 			return err
 		}
 		return tx.Delete(source)

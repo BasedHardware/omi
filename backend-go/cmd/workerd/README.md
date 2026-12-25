@@ -14,8 +14,8 @@ Postgres migration checksums. The separate metrics listener serves `GET /metrics
 private scraper. Its stranded gauges count due jobs this replica cannot claim and give the
 age of the oldest. Compare across replicas before concluding that a job has no capable worker.
 A gauge whose database read fails or times out is left out of that scrape while every other
-metric is still served, and the session custody owner counts come from a once-a-minute pass,
-never from the scrape itself.
+metric is still served, and the session custody owner counts and customer-wait gauges come
+from a once-a-minute pass, never from the scrape itself.
 
 SIGTERM or SIGINT stops the listeners and calls `Workers.Stop` within the process shutdown
 budget. The queue returns claims that have not reached a handler and cancels handlers already
@@ -269,6 +269,7 @@ about the wiring. These probes never run from
 | Queue and PostgreSQL failures use closed log fields without remote error text | `TestReportQueueErrorUsesClosedClassification` |
 | Queue observer metrics constrain all labels to declared values and `unknown` | `TestQueueObserverUsesOnlyDeclaredLabels` |
 | The metrics listener counts real Postgres jobs that lack a local handler | `TestMetricsScrapeCountsJobsWithNoHandler` |
+| Customer-wait gauges omit themselves before the first pass and serve the last background read, never a query during the scrape | `TestCustomerWaitCollectorServesLastBackgroundPass`, `TestCustomerWaitCollectorRefreshReadsCurrentCounts` |
 
 ## Keyed finalization notes gateway
 
@@ -412,7 +413,11 @@ only, not for transcription or publication; without the field its answer is unch
 cleanup rows by stage (`age_read` or `cleanup`) and cause. Correct waits are not failures.
 `omi_go_batch_publication_failures_total` counts deferred publication attempts
 by cause. Handoffs and erased or absent sessions are excluded. Neither counter
-measures distinct owners or proves that objects remain in storage.
+measures distinct owners or proves that objects remain in storage. `size` is a
+Firestore document or field size rejection. Each failed attempt also logs
+`go_batch_publication_failed` with its cause, the chunks and stored result bytes
+it read, and how many revisions the conversation lags, never an identifier or
+text (`TestPublicationFailureLogNamesCauseAndSizeOnly`, `TestFailedFlushReportsItsSize`).
 
 ## Compute route metrics
 
@@ -430,7 +435,9 @@ Use **max** across workerd replicas for the database-wide gauges under
 `omi_go_batch_route_`. Compare `pending` plus `reserved` with arrival and
 settlement rates. Pending includes parked work. `oldest_runnable_age_seconds`
 measures time since intake of the oldest eligible chunk. `active_leases`
-counts unexpired reservations, including external GPU leases.
+counts unexpired reservations, including external GPU leases. The elected
+replica samples these four gauges once a minute; the others export none, and a
+sample older than three minutes is withdrawn.
 
 Sum local Soniox and Modulate `slots_in_use`, and use the rate of
 `slot_seconds_total` for average busy slots over a window. Both include claim

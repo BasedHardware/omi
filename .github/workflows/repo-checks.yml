@@ -542,6 +542,12 @@ jobs:
           version: "0.11.13"
           enable-cache: true
 
+      - name: Restore Flutter caches from main
+        if: needs.changes.outputs.has_dart == 'true' && github.ref != 'refs/heads/main'
+        uses: ./.github/actions/restore-flutter-cache
+        with:
+          flutter-version: 3.44.5
+
       - name: Setup Flutter
         if: needs.changes.outputs.has_dart == 'true'
         uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
@@ -549,7 +555,7 @@ jobs:
           channel: stable
           # Keep formatter output reproducible across runner images and local hooks.
           flutter-version: 3.44.5
-          cache: true
+          cache: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Resolve Flutter dependencies for formatting
         if: needs.changes.outputs.has_dart == 'true'

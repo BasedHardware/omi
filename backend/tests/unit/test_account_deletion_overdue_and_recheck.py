@@ -7,11 +7,14 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import fakeredis
 from google.cloud import firestore
 import pytest
+import redis
 
 from database import account_deletion_recheck as recheck_db
 from database import account_deletion_transitions as transitions
+from database import redis_db
 from database.pinecone_partition_state import PartitionKey
 from services.users import account_deletion_recheck as recheck
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
@@ -29,6 +32,7 @@ CLEAN = {
     'gcs_buckets_checked': [],
     'gcs_nonempty_buckets': [],
     'vector_nonempty_namespaces': [],
+    'redis_keys': [],
     'probe_errors': [],
 }
 
@@ -79,15 +83,66 @@ def test_overdue_scan_counts_every_unfinished_deletion_past_the_limit_from_its_f
                     'wipe_intent_at': NOW - timedelta(days=3),
                     'created_at': NOW - timedelta(days=90),
                 },
-                'at-the-limit': {'wipe_status': 'running', 'wipe_intent_at': NOW - timedelta(days=20)},
-                'in-grace': {'wipe_status': 'pending_deletion', 'wipe_intent_at': NOW - timedelta(days=5)},
+                'at-the-limit': {'wipe_status': 'running', 'wipe_intent_at': NOW - timedelta(hours=72)},
+                'past-the-limit': {'wipe_status': 'running', 'wipe_intent_at': NOW - timedelta(hours=73)},
+                'blocked-today': {'wipe_status': 'blocked_operational_hold', 'wipe_intent_at': NOW},
+                'billing-today': {'wipe_status': 'billing_failed', 'wipe_intent_at': NOW},
+                # A grace deletion is late only after its due time.
+                'in-grace': {
+                    'wipe_status': 'pending_deletion',
+                    'wipe_intent_at': NOW - timedelta(days=13),
+                    'wipe_due_at': NOW + timedelta(days=1),
+                },
+                'just-due': {
+                    'wipe_status': 'retrying',
+                    'wipe_intent_at': NOW - timedelta(days=17),
+                    'grace_actions_completed_at': NOW - timedelta(days=16),
+                    'wipe_due_at': NOW - timedelta(days=3),
+                },
+                'past-due': {
+                    'wipe_status': 'pending_deletion',
+                    'wipe_intent_at': NOW - timedelta(days=18),
+                    'wipe_due_at': NOW - timedelta(days=4),
+                },
+                # A due time keeps nothing quiet after 20 days.
+                'late-due': {
+                    'wipe_status': 'pending_deletion',
+                    'wipe_intent_at': NOW - timedelta(days=21),
+                    'wipe_due_at': NOW + timedelta(days=1),
+                },
+                # Requested with grace, restored, then requested at once: the old due time is not this request's.
+                'inherited-due': {
+                    'wipe_status': 'failed',
+                    'wipe_intent_at': NOW - timedelta(days=4),
+                    'grace_actions_completed_at': NOW - timedelta(days=6),
+                    'wipe_restored_at': NOW - timedelta(days=5),
+                    'wipe_requested_erase_now': False,
+                    'wipe_due_at': NOW + timedelta(days=8),
+                },
+                'erase-now': {
+                    'wipe_status': 'running',
+                    'wipe_intent_at': NOW - timedelta(days=10),
+                    'wipe_requested_erase_now': True,
+                    'wipe_due_at': NOW - timedelta(days=1),
+                },
+                # Moving again: a hold was released, or the T+7 check handed the wipe back.
+                'released-hold': {
+                    'wipe_status': 'running',
+                    'wipe_intent_at': NOW - timedelta(days=9),
+                    'wipe_blocked_at': NOW - timedelta(days=2),
+                },
+                're-wiped': {
+                    'wipe_status': 'failed',
+                    'wipe_intent_at': NOW - timedelta(days=7),
+                    'wipe_completed_at': NOW - timedelta(days=2),
+                },
                 'naive-date': {'wipe_status': 'pending', 'wipe_intent_at': datetime(2025, 1, 1)},
                 'finished': {'wipe_status': 'completed', 'wipe_intent_at': NOW - timedelta(days=90)},
             }
         ),
     )
 
-    assert (found.active, found.blocked, found.billing_failed, found.undated) == (1, 1, 1, 1)
+    assert (found.active, found.blocked, found.billing_failed, found.undated) == (5, 2, 2, 1)
     assert found.oldest_age_days == {'active': 31, 'blocked': 25, 'billing_failed': 28}
 
 
@@ -181,6 +236,7 @@ def stores(monkeypatch):
     monkeypatch.setattr(recheck.storage_util, '_get_storage_client', lambda: client)
     monkeypatch.setattr(recheck.vector_db, 'index', _Index())
     monkeypatch.setattr(recheck, '_VECTOR_SETTLE_SECONDS', 0)
+    monkeypatch.setattr(redis_db, 'r', fakeredis.FakeRedis())
     return state
 
 
@@ -278,6 +334,23 @@ def test_vectors_are_checked_in_the_shared_and_the_partitioned_copy(stores):
 def test_a_vector_still_visible_right_after_its_delete_is_not_a_leftover(stores):
     stores.transient = {'ns1'}
     assert recheck.verify_account_deletion(UID, firestore_client=_UserTree())['clean'] is True
+
+
+def test_a_leftover_redis_key_is_found_without_naming_the_account(stores):
+    redis_db.set_user_preferred_app(UID, 'app')
+    redis_db.set_user_preferred_app('someone-else', 'app')
+    result = recheck.verify_account_deletion(UID, firestore_client=_UserTree())
+
+    assert result['redis_keys'] == ['user:{uid}:preferred_app']
+    assert result['residual'] is True and result['clean'] is False
+
+
+def test_an_unreachable_redis_is_an_error_not_a_clean_result(stores, monkeypatch):
+    monkeypatch.setattr(redis_db, 'r', redis.Redis(host='127.0.0.1', port=1))  # nothing listens there
+    result = recheck.verify_account_deletion(UID, firestore_client=_UserTree())
+
+    assert result['probe_errors'] == ['redis:ConnectionError']
+    assert result['clean'] is False and result['residual'] is False
 
 
 def test_a_missing_vector_index_is_an_error_not_a_clean_result(stores, monkeypatch):

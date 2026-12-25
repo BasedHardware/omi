@@ -1984,9 +1984,15 @@ async def test_company_paid_legacy_alias_uses_reserved_gateway_lane_even_when_fl
     }
 
 
+def _grant_cloud_screen_vectors(monkeypatch):
+    entitled = AsyncMock(return_value={"plan_id": "operator", "capabilities": {"cloud_screen_vectors": True}})
+    monkeypatch.setattr(desktop_proxy.screen_vector_gate, "resolve_for_uid", entitled)
+
+
 @pytest.mark.asyncio
 async def test_company_paid_embed_content_hops_the_gateway_embeddings_surface(monkeypatch):
     monkeypatch.setenv("OMI_DESKTOP_OCR_EMBED_ENABLED", "true")
+    _grant_cloud_screen_vectors(monkeypatch)
     _gateway_feature_mode(monkeypatch)
     _install_gateway_doubles(monkeypatch)
 
@@ -2014,6 +2020,7 @@ async def test_company_paid_embed_content_hops_the_gateway_embeddings_surface(mo
 @pytest.mark.asyncio
 async def test_company_paid_batch_embed_contents_hops_the_gateway_embeddings_surface(monkeypatch):
     monkeypatch.setenv("OMI_DESKTOP_OCR_EMBED_ENABLED", "true")
+    _grant_cloud_screen_vectors(monkeypatch)
     monkeypatch.delenv("OMI_LLM_GATEWAY_FEATURE_MODE", raising=False)
     _install_gateway_doubles(monkeypatch)
 
@@ -2438,17 +2445,30 @@ def _ocr_batch(task_type="RETRIEVAL_DOCUMENT"):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("client_platform", ["macos", "windows"])
-async def test_company_paid_ocr_document_embedding_is_refused_typed_and_non_retryable(monkeypatch, client_platform):
+@pytest.mark.parametrize(
+    ("client_platform", "user_agent"),
+    [
+        ("macos", None),
+        ("windows", None),
+        (None, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) omi-windows/1.0.35 Chrome/142.0.7444.265 Electron/39.8.10"),
+        (None, "Omi/12144 CFNetwork/3860.600.21 Darwin/25.5.0"),
+    ],
+)
+async def test_company_paid_ocr_document_embedding_is_refused_typed_and_non_retryable(
+    monkeypatch, client_platform, user_agent
+):
     monkeypatch.delenv("OMI_DESKTOP_OCR_EMBED_ENABLED", raising=False)
     monkeypatch.setattr(desktop_proxy, "get_byok_key", lambda _provider: None)
     monkeypatch.setattr(desktop_proxy.desktop_ocr_embedding, "get_byok_key", lambda _provider: None)
     provider = AsyncMock()
     monkeypatch.setattr(desktop_proxy.desktop_gemini_gateway, "gateway_desktop_batch_embed_contents", provider)
 
+    request = make_request(_ocr_batch(), client_platform=client_platform)
+    if user_agent is not None:
+        request.scope["headers"].append((b"user-agent", user_agent.encode()))
     with pytest.raises(HTTPException) as refused:
         await desktop_proxy._proxy(
-            make_request(_ocr_batch(), client_platform=client_platform),
+            request,
             "models/gemini-embedding-001:batchEmbedContents",
             False,
             "user-1",
@@ -2457,6 +2477,76 @@ async def test_company_paid_ocr_document_embedding_is_refused_typed_and_non_retr
     assert refused.value.status_code == 402
     assert refused.value.detail == {"error": "plan_gated", "reason": "cloud_ocr_embedding_disabled"}
     assert refused.value.headers["X-Omi-Retryable"] == "false"
+    provider.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ocr_switch", [None, "true"])
+@pytest.mark.parametrize("client_platform", ["linux", "macos", None])
+@pytest.mark.parametrize(
+    "task_types",
+    [
+        [{"taskType": "RETRIEVAL_DOCUMENT"}],
+        [{"taskType": "RETRIEVAL_QUERY"}, {"taskType": "RETRIEVAL_DOCUMENT"}],
+        [{}, {"taskType": "RETRIEVAL_DOCUMENT"}],
+        [{"task_type": "RETRIEVAL_DOCUMENT"}],
+        [{"taskType": " retrieval_document "}],
+    ],
+)
+async def test_free_plan_document_embedding_never_reaches_the_provider(
+    monkeypatch, task_types, client_platform, ocr_switch
+):
+    monkeypatch.delenv("CLOUD_SCREEN_VECTORS_EMBED_REFUSAL_ENABLED", raising=False)
+    monkeypatch.delenv("OMI_DESKTOP_OCR_EMBED_ENABLED", raising=False)
+    if ocr_switch:
+        monkeypatch.setenv("OMI_DESKTOP_OCR_EMBED_ENABLED", ocr_switch)
+    monkeypatch.setattr(desktop_proxy, "get_byok_key", lambda _provider: None)
+    monkeypatch.setattr(desktop_proxy.screen_vector_gate, "get_byok_key", lambda _provider: None)
+    monkeypatch.setattr(desktop_proxy.desktop_ocr_embedding, "get_byok_key", lambda _provider: None)
+    monkeypatch.setattr(screen_authority.users_db, "get_user_valid_subscription", lambda *a, **k: None)
+    monkeypatch.setattr(screen_authority, "get_customer_firestore_client", lambda: object())
+    monkeypatch.setattr(desktop_proxy, "run_blocking", _passthrough_run_blocking)
+    provider = AsyncMock()
+    body = json.dumps(
+        {"requests": [{"content": {"parts": [{"text": "frame"}]}, **kind} for kind in task_types]}
+    ).encode()
+    monkeypatch.setattr(desktop_proxy.desktop_gemini_gateway, "gateway_desktop_batch_embed_contents", provider)
+
+    with pytest.raises(HTTPException) as refused:
+        await desktop_proxy._proxy(
+            make_request(body, client_platform=client_platform),
+            "models/gemini-embedding-001:batchEmbedContents",
+            False,
+            "free-user",
+        )
+
+    assert refused.value.status_code == 402
+    assert refused.value.detail["error"] == "plan_gated"
+    assert refused.value.headers["X-Omi-Retryable"] == "false"
+    provider.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_unreadable_plan_is_reported_as_unavailable_and_nothing_is_sent(monkeypatch):
+    monkeypatch.setattr(desktop_proxy, "get_byok_key", lambda _provider: None)
+    monkeypatch.setattr(desktop_proxy.screen_vector_gate, "get_byok_key", lambda _provider: None)
+    monkeypatch.setattr(
+        desktop_proxy.screen_vector_gate, "resolve_for_uid", AsyncMock(side_effect=RuntimeError("down"))
+    )
+    provider = AsyncMock()
+    monkeypatch.setattr(desktop_proxy.desktop_gemini_gateway, "gateway_desktop_batch_embed_contents", provider)
+
+    with pytest.raises(HTTPException) as refused:
+        await desktop_proxy._proxy(
+            make_request(_ocr_batch(), client_platform="linux"),
+            "models/gemini-embedding-001:batchEmbedContents",
+            False,
+            "user-1",
+        )
+
+    assert refused.value.status_code == 503
+    assert refused.value.headers["X-Omi-Error-Class"] == "plan_unavailable"
+    assert refused.value.headers["X-Omi-Retryable"] == "true"
     provider.assert_not_called()
 
 

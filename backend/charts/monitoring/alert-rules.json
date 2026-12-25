@@ -37649,9 +37649,9 @@
       "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census",
       "summary": "For six hours a late-sweep stage had due intents and settled none of them.",
       "user_impact": "Artifacts that landed after a privacy change or account deletion stay stored until the stalled stage drains.",
-      "scope": "Production FSR-leader late-sweep census (exact due counts) and per-stage settled outcomes in 15-minute windows; proof settles as superseded, scope_verified or proof_unresolved, execution as completed or superseded. A paused bpp_late_erasure_execute with due execution rows fires this page.",
+      "scope": "Production FSR-leader late-sweep census (exact due counts) and per-stage settled outcomes in 15-minute windows; proof settles as superseded, scope_verified or proof_unresolved, execution as completed or superseded.",
       "verification": "In Grafana Explore on gmp-cloud-run, read omi_batch_pipeline_privacy_post_window_proof_due, _execution_due and increase(omi_batch_pipeline_privacy_post_window_outcomes_total[1h]) by stage and outcome; check the 'batch privacy late sweep tick' log line.",
-      "safe_next_action": "Check is_conversation_batch_purge_dispatch_configured, the FSR leader, bpp_late_erasure_execute and the tick's retry error types. Preserve legal-hold fences; do not bulk-delete intents.",
+      "safe_next_action": "Check is_conversation_batch_purge_dispatch_configured, the FSR leader and the tick's retry error types. Preserve legal-hold fences; do not bulk-delete intents.",
       "runbook": "backend/docs/listen_pusher_pipeline/changes/2026-11-24-batch-privacy-window.md"
     },
     "labels": {
@@ -37735,7 +37735,7 @@
       "user_impact": "A deleted account may still have batch artifacts stored more than a day after deletion.",
       "scope": "Production FSR-leader census of pending account_deleted intents (execute_at or due_at present), aged from the wipe commit. Dead-lettered rows alert through dead-letter stock instead.",
       "verification": "In Grafana Explore on gmp-cloud-run, read omi_batch_pipeline_privacy_post_window_account_deleted_oldest_age_seconds with its census observation time.",
-      "safe_next_action": "Sev1. Confirm bpp_late_erasure_execute is on and BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS admits account_deleted, then check legal holds and the tick's error types for that row. Preserve legal-hold fences.",
+      "safe_next_action": "Sev1. Confirm BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS admits account_deleted, then check legal holds and the tick's error types for that row. Preserve legal-hold fences.",
       "runbook": "backend/docs/listen_pusher_pipeline/changes/2026-11-24-batch-privacy-window.md"
     },
     "labels": {
@@ -40840,6 +40840,137 @@
     "record": null
   },
   {
+    "uid": "omi-live-audio-unreceipted",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Pusher",
+    "title": "Audio custody - live session ended with unreceipted audio",
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "range",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "prometheus",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(omi_live_audio_unreceipted_sessions_total[5m]))",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "B",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "B",
+          "type": "reduce"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "B",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        }
+      }
+    ],
+    "noDataState": "Alerting",
+    "execErrState": "KeepLast",
+    "for": "0s",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "dashboard_url": "https://monitor.omi.me/d/c758b698-01a0-4b5c-b58c-e81e4ff33ccd",
+      "runbook": "backend/docs/runbooks/audio-durable-outbox.md",
+      "threshold": "Any increase in unreceipted live sessions over five minutes. Missing telemetry also alerts.",
+      "summary": "Live audio ended without a stored receipt or custody telemetry is unavailable.",
+      "user_impact": "A recording may have gaps until the client replays its unacknowledged audio.",
+      "scope": "Listen, Pusher and pushd live audio sessions with durable custody enabled.",
+      "verification": "Check scrape health, then group the five-minute counter increase by job, reason and bucket_mode. Compare with the active storage rollout.",
+      "safe_next_action": "Preserve client replay and deletion fences. Pause an affected storage rollout and check route reservations and media and manifest writes.",
+      "evaluated_bad": "At least one session ended with unreceipted audio, or the counter is unavailable.",
+      "evaluated_good": "The counter is present and has not increased over five minutes."
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "30s",
+      "group_interval": "5m",
+      "repeat_interval": "4h"
+    },
+    "record": null,
+    "labels": {
+      "severity": "critical",
+      "instatus_component": "live-transcription",
+      "alert_identity": "omi-live-audio-unreceipted",
+      "component": "live-transcription",
+      "impact": "user-experience",
+      "tier": "page",
+      "audience": "human",
+      "owner": "omi-lifecycle"
+    }
+  },
+  {
     "uid": "omi-go-batch-route-oldest-runnable-stuck",
     "orgID": 1,
     "folderUID": "betdycdziadc0e",
@@ -41080,6 +41211,159 @@
       "severity": "ticket",
       "instatus_component": "api",
       "alert_identity": "omi-go-batch-route-age-missing",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "two-lane-lead"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    },
+    "record": null
+  },
+  {
+    "uid": "omi-mobile-recording-review",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Resilience",
+    "title": "Mobile recording needs review",
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 3600,
+          "to": 0
+        },
+        "datasourceUid": "prometheus",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(listen_quiet_check_empty_exit_total{disposition=~\"mobile_archive_review|mobile_pending_review\",mode=\"serve\"}[1h]))",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "B",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "B"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "B",
+          "type": "reduce"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "B",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        }
+      }
+    ],
+    "noDataState": "NoData",
+    "execErrState": "KeepLast",
+    "for": "0s",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "dashboard_url": "https://monitor.omi.me/d/omi-core-features",
+      "summary": "A mobile recording reached the end of its upload window with unresolved files",
+      "threshold": "At least one mobile review transition in the last hour",
+      "user_impact": "A recording may remain on the phone without a visible transcript.",
+      "scope": "Mobile quiet checks that stopped automatic cleanup with an archived or pending phone upload.",
+      "verification": "Compare mobile_archive_review and mobile_pending_review increments with upload refusals and completed processing jobs for the same hour.",
+      "safe_next_action": "Check intake and finalization health. Preserve originals and use the reviewed repair procedure only with explicit approval.",
+      "runbook": "backend/deploy/record-orphan-repair/README.md"
+    },
+    "labels": {
+      "severity": "warning",
+      "instatus_component": "speech-processing",
+      "alert_identity": "omi-mobile-recording-review",
+      "component": "speech-processing",
+      "impact": "user-experience",
       "tier": "agent",
       "audience": "agent",
       "owner": "two-lane-lead"

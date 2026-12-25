@@ -1,0 +1,7 @@
+{
+  "version": "0.12.597",
+  "date": "2026-12-24",
+  "changes": [
+    "Fixed audio recording continuing after the recording mode was changed outside the app, for example by a home automation"
+  ]
+}

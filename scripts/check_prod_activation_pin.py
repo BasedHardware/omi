@@ -59,6 +59,8 @@ def readers_at(head):
         found = subprocess.run(
             ['git', 'grep', '-l', '-w', '-F', '-e', key, head, '--', *NOT_READERS], capture_output=True, text=True
         )
+        if found.returncode > 1:  # 1 is "no match"; anything above it means the search never ran.
+            raise RuntimeError(f'git grep for readers of {key} failed ({found.returncode}): {found.stderr.strip()}')
         return found.stdout.split()
 
     return readers

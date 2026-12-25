@@ -1,6 +1,6 @@
 """Explicit conversation merge moves correction anchors and their Undo receipts atomically."""
 
-from database import transcript_pointer
+from database import listen_audio_writers, transcript_pointer
 from config.record_wal_duplicate import MERGE_PLAN_FIELD
 from database.record_wal_merge import publication
 
@@ -40,6 +40,7 @@ def transfer(
             marker_exists=deletion.exists, raw_status=(deletion.to_dict() or {}).get('wipe_status')
         ):
             raise store.ReviewConflict('Account deletion fences correction transfer')
+        job = {}
         merge_ref = None
         retention_plan = {}
         if merge_job_id is not None:
@@ -49,6 +50,8 @@ def transfer(
             job = merge_ref.get(transaction=tx).to_dict() or {}
             if not conversation_merge_jobs.owned(job, merge_lease_epoch, datetime.now(timezone.utc)):
                 raise store.ReviewConflict('Merge lease expired before correction transfer')
+            if listen_audio_writers.REVISIONS in job and set(job.get('conversation_ids', ())) != set(source_ids):
+                raise store.ReviewConflict('Merge source set changed')
             if job.get('merge_target_id') != destination_id or job.get('uid') != uid:
                 raise store.ReviewConflict('Merge target does not match admission')
             retention_plan = job.get(MERGE_PLAN_FIELD) or {}
@@ -70,7 +73,9 @@ def transfer(
             source_ref = owner.collection('conversations').document(source_id)
             source = source_ref.get(transaction=tx).to_dict() or {}
             if merge_job_id is not None and (
-                source.get('merge_job_id') != merge_job_id or source.get('status') != 'merging'
+                source.get('merge_job_id') != merge_job_id
+                or source.get('status') != 'merging'
+                or not listen_audio_writers.unchanged(job, source_id, source)
             ):
                 raise store.ReviewConflict('Merge source binding changed')
             if source.get('deleted') or source.get('is_locked'):

@@ -34,6 +34,30 @@ Widget _app(Widget child, {double textScale = 1.0, double width = _narrowWidth})
 }
 
 void main() {
+  for (final scale in [1.0, 3.1]) {
+    testWidgets('retention value stays readable at ${scale}x', (tester) async {
+      await tester.pumpWidget(_app(
+        OmiSettingsRow(title: 'Keep audio on phone', value: '30 days', onTap: () {}),
+        textScale: scale,
+        width: 360,
+      ));
+      final title = tester.getRect(find.text('Keep audio on phone'));
+      final value = tester.getRect(find.text('30 days'));
+      final arrow = tester.getRect(find.byIcon(Icons.chevron_right));
+      expect(tester.takeException(), isNull);
+      expect(arrow.left, greaterThan(value.right));
+      if (scale == 1) {
+        expect(value.left, greaterThan(title.right));
+        expect(value.center.dy, title.center.dy);
+      } else {
+        expect(value.left, title.left);
+        expect(value.top, greaterThanOrEqualTo(title.bottom));
+        expect(tester.widget<Text>(find.text('30 days')).maxLines, isNull);
+        expect(title.width, greaterThan(240));
+      }
+    });
+  }
+
   testWidgets('an inline switch row with a subtitle fits a narrow row at 1.6x text', (tester) async {
     var value = false;
     await tester.pumpWidget(

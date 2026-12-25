@@ -10842,7 +10842,7 @@
         "description": "One line on Offline Sync and On the Way when recordings stay on the phone because the Auto-Sync switch in device settings is off. Sync is the existing Sync button."
     },
     "syncStatusRetrying": "Couldn’t process — retrying",
-    "syncStatusFailed": "Failed — tap Retry",
+    "syncStatusFailed": "Upload failed",
     "syncStatusFileUnavailable": "File unavailable",
     "noRecordingsYet": "No recordings yet",
     "syncInProgress": "Sync in progress",
@@ -10861,7 +10861,7 @@
     },
     "syncCardProcessing": "Processing on Omi…",
     "syncCardWaitingInternet": "Waiting for internet",
-    "syncCardNeedsAttention": "{count} recording{count, plural, =1{} other{s}} need attention",
+    "syncCardNeedsAttention": "{count, plural, =1{1 recording needs attention} other{{count} recordings need attention}}",
     "@syncCardNeedsAttention": {
         "description": "Status card: items that need user attention",
         "placeholders": {
@@ -17679,7 +17679,7 @@
     "@syncRejectionTooLarge": {
         "description": "The audio file is too large to upload"
     },
-    "syncCardUploadsPaused": "Uploads paused for a moment — they'll resume automatically",
+    "syncCardUploadsPaused": "Uploads paused for a moment. They will resume automatically.",
     "@syncCardUploadsPaused": {
         "description": "Upload cooldown copy for a per-account dispatch hold, not server capacity"
     },
@@ -18810,9 +18810,9 @@
             }
         }
     },
-    "freeCapBody": "Omi is still recording.",
+    "freeCapBody": "Your free cloud transcription has paused.",
     "@freeCapBody": {
-        "description": "Body of the free-plan cap sheet"
+        "description": "Explain that free cloud transcription has paused. Do not imply recording is active."
     },
     "omiProPlanName": "Omi Pro",
     "@omiProPlanName": {
@@ -18830,13 +18830,13 @@
     "@freeCapProWaiting": {
         "description": "Omi Pro benefit: recordings held at the cap get transcribed"
     },
-    "planChoiceRowTitle": "Omi is still recording",
+    "planChoiceRowTitle": "Choose how to keep transcribing",
     "@planChoiceRowTitle": {
-        "description": "Title of the Home row and sheet shown when cloud transcription is not available on the account and the owner has not chosen Omi Pro or this phone. No full stop."
+        "description": "Home row and sheet title asking how to continue transcribing after the free cloud allowance runs out. No full stop."
     },
-    "planChoiceRowSubtitle": "Choose how to keep transcribing",
+    "planChoiceRowSubtitle": "Omi Pro or on this phone",
     "@planChoiceRowSubtitle": {
-        "description": "Second line of Home's row for a free account that used up its monthly cloud minutes and has not chosen Omi Pro or transcribing on this phone. No full stop."
+        "description": "Home row subtitle naming the two choices: Omi Pro or transcription on this phone. No full stop."
     },
     "freeCapPhoneSubtitle": "Free. Stays on until you switch back.",
     "@freeCapPhoneSubtitle": {
@@ -19787,9 +19787,9 @@
     "@homeLockedSubtitle": {
         "description": "Second line of the Home row for conversations over the plan's limit; the row has an Unlock button that opens the plans."
     },
-    "homeLockedSubtitleNoPlans": "Kept safe · upgrade to process",
+    "homeLockedSubtitleNoPlans": "Kept safe · processing paused",
     "@homeLockedSubtitleNoPlans": {
-        "description": "Subtitle on the Home row for recordings held over the plan limit, in builds that sell no plan in the app. The recordings are kept (never deleted) and are processed only after the owner upgrades their plan; they are not released when the monthly allowance resets. Keep it short: it shares a 2-line row with the title. The middle dot separates two short phrases, as in 'Kept safe · unlock to read'."
+        "description": "Read-only Home row in builds without billing. Recordings are kept safe and processing is paused. Separate the phrases with a middle dot. Do not suggest upgrading."
     },
     "homeTakingLonger": "Taking longer than usual",
     "@homeTakingLonger": {
@@ -20340,9 +20340,9 @@
             }
         }
     },
-    "phoneKeptAudioSubtitle": "Over this month's cloud minutes. Your phone transcribes it for free while it charges.",
+    "phoneKeptAudioSubtitle": "Omi kept this on your phone. Your phone transcribes it for free while it charges.",
     "@phoneKeptAudioSubtitle": {
-        "description": "Body of the 'on your phone' card: why the audio stayed on the phone and that the phone transcribes it automatically while charging, at no cost."
+        "description": "Body of the 'on your phone' card: the audio stayed on the phone (cloud would not take it) and the phone transcribes it automatically while charging, at no cost. True for every plan."
     },
     "phoneKeptAudioTranscribing": "Transcribing on this phone…",
     "@phoneKeptAudioTranscribing": {
@@ -20356,11 +20356,11 @@
     "@phoneKeptAudioWaitingForWifi": {
         "description": "Body of the 'on your phone' card when the speech model can only download on Wi-Fi and the phone is not on Wi-Fi."
     },
-    "phoneKeptAudioUnsupported": "This phone can't transcribe it. Use this month's minutes or upgrade.",
+    "phoneKeptAudioUnsupported": "This phone can't transcribe on-device. Upgrade to Omi Pro for cloud transcription.",
     "@phoneKeptAudioUnsupported": {
-        "description": "Body of the 'on your phone' card when this phone cannot run on-device transcription."
+        "description": "Said wherever audio waits on a phone that cannot run on-device transcription and the free plan has no cloud transcription: the 'on your phone' card, the paused-uploads card, Offline Sync, and Home's cloud-window card. 'Omi Pro' is a product name."
     },
-    "processOnPhoneNow": "Process on Phone Now",
+    "processOnPhoneNow": "Transcribe on This Phone",
     "@processOnPhoneNow": {
         "description": "Button on the 'on your phone' card: transcribe the waiting recordings on this phone right away instead of waiting for the charger."
     },
@@ -22125,6 +22125,122 @@
     "@playRestoreUnavailableTitle": {
         "description": "Title of the Android Plans sheet screen shown after Restore could not verify a Google Play purchase. The body below says to try again or contact support."
     },
+    "freePlanPhoneOnlyDesc": "Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.",
+    "@freePlanPhoneOnlyDesc": {
+        "description": "Paywall body for a free-plan user who has no monthly cloud minutes. Replaces 'Your plan includes N free minutes per month'."
+    },
+    "cloudHeldAudioBodyFree": "Each press turns one recording into a transcript, with no summary, using this month's minutes.",
+    "@cloudHeldAudioBodyFree": {
+        "description": "Body of the 'waiting in the cloud' card for a free-plan user: Process Now makes a transcript of one conversation per press and no summary. Paid plans keep cloudHeldAudioBody."
+    },
+    "phoneKeptAudioLinkedSubtitle": "This audio belongs to saved conversations, so your phone can't transcribe it. Upgrade to Omi Pro for cloud transcription.",
+    "@phoneKeptAudioLinkedSubtitle": {
+        "description": "Body of the 'on your phone' card when all of the audio belongs to conversations already saved in Omi. Transcribing it on the phone would create duplicate conversations, so only the cloud can. 'Omi Pro' is a product name."
+    },
+    "phoneKeptAudioMixedSubtitle": "Your phone transcribes {freeAmount} for free while it charges. The other {linkedAmount} belongs to saved conversations and needs Omi Pro.",
+    "@phoneKeptAudioMixedSubtitle": {
+        "description": "Body of the 'on your phone' card when the phone can transcribe only part of the audio. The card title shows the total. {freeAmount} and {linkedAmount} are compact lengths like '50m' or '1h 20m' that add up to it. 'Omi Pro' is a product name.",
+        "placeholders": {
+            "freeAmount": {
+                "type": "String"
+            },
+            "linkedAmount": {
+                "type": "String"
+            }
+        }
+    },
+    "continueOnThisPhone": "Continue on This Phone",
+    "@continueOnThisPhone": {
+        "description": "Second button on the full-screen page 'Cloud transcription ends Dec 30': keep the free plan, with transcription on this phone. It closes the page."
+    },
+    "cloudTranscriptionEndsOn": "Cloud transcription ends {date}",
+    "@cloudTranscriptionEndsOn": {
+        "description": "Home row, and the headline of the full-screen page it opens, on the last day of the 7 days of cloud transcription that come with a new Omi. {date} is a short date like 'Dec 30'.",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            }
+        }
+    },
+    "cloudTranscriptionThrough": "Cloud transcription through {date}",
+    "@cloudTranscriptionThrough": {
+        "description": "Quiet status line under the plan name (Plan & Usage) and under 'Omi cloud' (Settings, Transcription) while the 7 days of cloud transcription that come with a new Omi are running. It works up to and including {date}, a short date like 'Dec 30'.",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            }
+        }
+    },
+    "cloudWindowPaywallBody": "Keep instant cloud transcripts with Omi Pro. Otherwise Omi switches to unlimited free on-device transcription—automatically overnight while your phone charges, or on demand anytime (uses battery).",
+    "@cloudWindowPaywallBody": {
+        "description": "Body of the full-screen page 'Cloud transcription ends Dec 30', for a phone that can transcribe by itself: what the paid plan keeps, and what the free plan does afterwards."
+    },
+    "cloudWindowPaywallUnsupportedBody": "This phone can't transcribe on-device. Upgrade to Omi Pro to keep transcribing after {date}.",
+    "@cloudWindowPaywallUnsupportedBody": {
+        "description": "Body of the full-screen page 'Cloud transcription ends Dec 30', for a phone that cannot transcribe by itself. {date} is the same short date.",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            }
+        }
+    },
+    "phoneHelpUnsupportedTitle": "Why this phone can't transcribe",
+    "@phoneHelpUnsupportedTitle": {
+        "description": "Title of the sheet opened by 'Why?' next to 'This phone can't transcribe on-device'."
+    },
+    "phoneHelpAndroid17Body": "Offline transcription is temporarily paused on Android 17 to prevent crashes. Your recordings stay safely on your phone—or upgrade to Omi Pro for instant cloud transcription.",
+    "@phoneHelpAndroid17Body": {
+        "description": "Sheet opened by 'Why?' next to 'This phone can't transcribe on-device', on a phone running Android 17."
+    },
+    "phoneHelpProcessorBody": "On-device transcription requires a supported 64-bit phone processor. Your recordings stay safely on your phone—or upgrade to Omi Pro for instant cloud transcription.",
+    "@phoneHelpProcessorBody": {
+        "description": "Sheet opened by 'Why?' next to 'This phone can't transcribe on-device', on a phone whose processor cannot run it."
+    },
+    "phoneHelpUnavailableBody": "On-device transcription isn't available for this phone or language yet. Your recordings stay safely on your phone—or upgrade to Omi Pro for instant cloud transcription.",
+    "@phoneHelpUnavailableBody": {
+        "description": "Sheet opened by 'Why?' next to 'This phone can't transcribe on-device', for any other reason."
+    },
+    "phoneHelpLinkedTitle": "Why your phone can't transcribe this",
+    "@phoneHelpLinkedTitle": {
+        "description": "Title of the sheet opened by 'Why?' on kept recordings that belong to saved conversations."
+    },
+    "phoneHelpLinkedBody": "This audio is extra speech for conversations already saved in the cloud. Transcribing it on your phone would create duplicate conversations. Upgrade to Omi Pro to merge it into your saved conversations automatically.",
+    "@phoneHelpLinkedBody": {
+        "description": "Body of the sheet 'Why your phone can't transcribe this'."
+    },
+    "phoneHelpHowTitle": "How phone transcription works",
+    "@phoneHelpHowTitle": {
+        "description": "Title of the sheet opened by the (i) on the '1h 35m on your phone' card, and that button's screen-reader label."
+    },
+    "phoneHelpChargingTitle": "Free overnight while charging",
+    "@phoneHelpChargingTitle": {
+        "description": "First point of the 'How phone transcription works' sheet, in bold."
+    },
+    "phoneHelpChargingBody": "Omi transcribes kept recordings automatically while plugged in (needs Wi-Fi once to download the speech model).",
+    "@phoneHelpChargingBody": {
+        "description": "Text under 'Free overnight while charging'."
+    },
+    "phoneHelpOnDemandTitle": "On demand anytime",
+    "@phoneHelpOnDemandTitle": {
+        "description": "Second point of the 'How phone transcription works' sheet, in bold."
+    },
+    "phoneHelpOnDemandBody": "Tap {button} to process immediately (uses battery).",
+    "@phoneHelpOnDemandBody": {
+        "description": "Text under 'On demand anytime'. {button} is the label of the button on the card, 'Transcribe on This Phone'.",
+        "placeholders": {
+            "button": {
+                "type": "String"
+            }
+        }
+    },
+    "phoneHelpProTitle": "Instant with Omi Pro",
+    "@phoneHelpProTitle": {
+        "description": "Third point of the 'How phone transcription works' sheet, in bold. Omi Pro is the paid plan's name."
+    },
+    "phoneHelpProBody": "Upgrade for real-time cloud transcripts and speaker labels with no waiting for a charger.",
+    "@phoneHelpProBody": {
+        "description": "Text under 'Instant with Omi Pro'."
+    },
     "leadAgentTitle": "Lead Agent",
     "@leadAgentTitle": {
         "description": "Switch in a connected agent's sheet. On means the agent receives what the person says to their Omi pendant. Title Case feature name."
@@ -22193,5 +22309,87 @@
                 "type": "String"
             }
         }
+    },
+    "personaSourcesTitle": "Let Your Persona Use Private Data?",
+    "@personaSourcesTitle": {
+        "description": "Title of a sheet asking the owner of a public AI persona (a chat version of themselves) whether it may use their private memories and recent conversations. Title Case."
+    },
+    "personaSourcesPublishTitle": "Make Your Persona Public?",
+    "@personaSourcesPublishTitle": {
+        "description": "Title of the same sheet when the owner is about to make their AI persona public. Title Case."
+    },
+    "personaSourcesPublicBody": "“{name}” is public. People who chat with it can learn from anything it uses.",
+    "@personaSourcesPublicBody": {
+        "description": "First sentences of the sheet for a persona that is already public. {name} is the persona's name.",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "personaSourcesNow": "Right now that can include your private memories and recent conversations.",
+    "@personaSourcesNow": {
+        "description": "Follows personaSourcesPublicBody. 'That' is anything the persona uses."
+    },
+    "personaSourcesPublishBody": "Once “{name}” is public, people who chat with it can learn from anything it uses. Choose what that is.",
+    "@personaSourcesPublishBody": {
+        "description": "Body of the sheet shown before a persona is made public. {name} is the persona's name.",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "personaSourcesPublicOnly": "Use Public Data Only",
+    "@personaSourcesPublicOnly": {
+        "description": "Button: the persona may use only public data. Title Case."
+    },
+    "personaSourcesPublicOnlyDetail": "Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.",
+    "@personaSourcesPublicOnlyDetail": {
+        "description": "Explains the Use Public Data Only choice. X is the social network."
+    },
+    "personaSourcesAllow": "Allow Private Data",
+    "@personaSourcesAllow": {
+        "description": "Button: the persona may also use private memories and conversations. Title Case."
+    },
+    "personaSourcesAllowDetail": "Also your private memories and recent conversations. Other people may find out what's in them.",
+    "@personaSourcesAllowDetail": {
+        "description": "Explains the Allow Private Data choice."
+    },
+    "personaSourcesLater": "Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.",
+    "@personaSourcesLater": {
+        "description": "Small text under the choices for a persona that is already public. Data & Privacy is a Settings page; use that page's translated name."
+    },
+    "personaSourcesChangeLater": "You can change this later in Settings, under Data & Privacy.",
+    "@personaSourcesChangeLater": {
+        "description": "Small text under the choices when publishing a persona or changing the setting. Data & Privacy is a Settings page; use that page's translated name."
+    },
+    "personaSourcesSavedPublicOnly": "Saved. Omi is rewriting your persona.",
+    "@personaSourcesSavedPublicOnly": {
+        "description": "Short message after choosing public data only."
+    },
+    "personaSourcesSavedAllowed": "Saved. Your persona can use private data.",
+    "@personaSourcesSavedAllowed": {
+        "description": "Short message after allowing private data."
+    },
+    "personaSourcesSetting": "Public Persona",
+    "@personaSourcesSetting": {
+        "description": "Section title in Settings, Data & Privacy, above the owner's public AI personas. Title Case."
+    },
+    "personaSourcesSettingDetail": "What people can learn from your persona",
+    "@personaSourcesSettingDetail": {
+        "description": "Line under the Public Persona section title. No full stop."
+    },
+    "personaSourcesStatePublicOnly": "Uses public memories and X posts only",
+    "@personaSourcesStatePublicOnly": {
+        "description": "State of one persona in the settings list."
+    },
+    "personaSourcesStateAllowed": "Can use private memories and conversations",
+    "@personaSourcesStateAllowed": {
+        "description": "State of one persona in the settings list."
+    },
+    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations",
+    "@personaSourcesStateUnanswered": {
+        "description": "State of one persona in the settings list when its owner has not answered."
     }
 }

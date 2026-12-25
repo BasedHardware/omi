@@ -16,6 +16,7 @@ OWNER = 'synthetic-feed-owner'
 
 @pytest.fixture
 def feed(monkeypatch):
+    monkeypatch.setattr(mcp_conversation_pages, 'deleted_ids', lambda uid, ids, **kwargs: set())
     now = datetime.now(timezone.utc)
     rows = {}
     client = MagicMock()
@@ -126,7 +127,7 @@ def test_bad_ingest_filters_fail_before_firestore(feed, since, options):
     feed[2].where.assert_not_called()
 
 
-def test_empty_budget_cut_has_cursor_and_no_watermark(feed, monkeypatch):
+def test_empty_budget_cut_returns_retryable_error(feed, monkeypatch):
     now, _, _ = feed
 
     def stop(query, budget, **kwargs):
@@ -134,10 +135,10 @@ def test_empty_budget_cut_has_cursor_and_no_watermark(feed, monkeypatch):
         raise ListReadBudgetExhausted('deadline')
 
     monkeypatch.setattr(mcp_conversation_pages, 'projected_stream_iter', stop)
-    cut = read((now - timedelta(hours=1)).isoformat())
-    assert cut['conversations'] == []
-    assert cut['has_more'] and cut['next_cursor']
-    assert 'next_ingested_since' not in cut
+    with pytest.raises(ToolExecutionError) as error:
+        read((now - timedelta(hours=1)).isoformat())
+    assert error.value.code == -32009
+    assert error.value.http_status == 503
 
 
 def test_raw_scan_cap_and_cursor_filter_binding(feed, monkeypatch):
@@ -158,3 +159,13 @@ def test_raw_scan_cap_and_cursor_filter_binding(feed, monkeypatch):
     resumed = read(floor, cursor=cut['next_cursor'])
     assert [row['id'] for row in resumed['conversations']] == ['completed']
     assert resumed['next_ingested_since']
+
+
+def test_marker_hides_ingest_rows_and_unfinished_references(feed, monkeypatch):
+    now, rows, _ = feed
+    floor = (now - timedelta(days=2)).isoformat()
+    rows.update(old=_row(now - timedelta(hours=25), 'processing'), hidden=_row(now), kept=_row(now))
+    monkeypatch.setattr(mcp_conversation_pages, 'deleted_ids', lambda uid, ids, **kwargs: {'old', 'hidden'})
+    page = read(floor, limit=3)
+    assert [row['id'] for row in page['conversations']] == ['kept']
+    assert 'old' not in page.get('pending_ids', [])
