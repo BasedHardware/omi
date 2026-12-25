@@ -22,6 +22,25 @@ final class CanonicalGoalsStoreTests: XCTestCase {
     XCTAssertEqual(api.goalRequestOwnerIDs, ["owner-a"])
   }
 
+  func testOnlyAMissingGoalIsReportedAsGone() async throws {
+    let api = FakeCanonicalGoalsClient()
+    let owner = TestOwner("owner-a")
+    let store = CanonicalGoalsStore(client: api, ownerIDProvider: { owner.value })
+    store.activate(capability: try capability(generation: 7))
+
+    api.detailError = URLError(.timedOut)
+    let timedOut = await store.loadDetail(goalID: "goal")
+    XCTAssertNil(timedOut)
+    XCTAssertFalse(store.detailIsGone)
+    XCTAssertEqual(store.error, "Couldn't load this goal. Try again.")
+
+    api.detailError = APIError.httpError(statusCode: 404)
+    let missing = await store.loadDetail(goalID: "goal")
+    XCTAssertNil(missing)
+    XCTAssertTrue(store.detailIsGone)
+    XCTAssertEqual(store.error, "This goal is no longer available.")
+  }
+
   func testSetFocusUsesSampledGenerationPrimaryReplacementAndReconciles() async throws {
     let api = FakeCanonicalGoalsClient()
     api.goals = [
@@ -223,6 +242,7 @@ private final class FakeCanonicalGoalsClient: CanonicalGoalsClient, @unchecked S
   var focusRequests: [FocusRequest] = []
   var goalRequestOwnerIDs: [String?] = []
   var goalFetchError: FakeError?
+  var detailError: Error?
   var holdGoalFetches = false
   private(set) var isGoalFetchHeld = false
   private var hasFocused = false
@@ -282,6 +302,7 @@ private final class FakeCanonicalGoalsClient: CanonicalGoalsClient, @unchecked S
     expectedOwnerId: String?,
     authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot?
   ) async throws -> OmiAPI.GoalDetailProjection {
+    if let detailError { throw detailError }
     guard let goal = goals.first(where: { $0.goalId == goalID }) else { throw FakeError.missing }
     return OmiAPI.GoalDetailProjection(activeThreads: [], goal: goal, progressEvents: [], tasks: [])
   }
