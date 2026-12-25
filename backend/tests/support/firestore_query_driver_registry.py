@@ -3673,13 +3673,14 @@ def _seed_canonical_product_state(client, combo, trial):
     filter; the seeded row always matches the driven generation so the
     ``workstreams/{id}/artifact_refs`` and ``workstreams/{id}/events``
     (``order_by sequence DESC``) queries execute in every combo. The
-    consume-once queues feed the four top-level collections and both nested
+    consume-once queues feed the five top-level reads and both nested
     subcollections in call order.
     """
     payload: dict = {}
     if combo['account_generation']:
         payload['account_generation'] = combo['account_generation']
     client.queue_results([])
+    client.queue_results([])  # action_items is read twice: open rows, then rows without a completion state
     client.queue_results([])
     client.queue_results([])
     client.queue_results([client.snapshot(f'users/{UID}/workstreams/ws-1', payload)])

@@ -12,6 +12,7 @@ from google.cloud.firestore_v1 import FieldFilter
 from pydantic import ValidationError
 
 from database._client import get_firestore_client
+from database.action_items import _action_item_list_sort_key  # pyright: ignore[reportPrivateUsage]
 from database.firestore_index_registry import ACTIVE_ATTENTION_OVERRIDE_QUERY
 from database.read_boundary import parse_snapshot_or_none, parse_snapshot_strict
 from models.task_recommendation import (
@@ -42,6 +43,7 @@ CONTEXT_SNAPSHOTS_COLLECTION = 'task_context_snapshots'
 OPEN_LOOP_SNAPSHOTS_COLLECTION = 'task_open_loop_snapshots'
 SNAPSHOT_RECEIPTS_COLLECTION = 'task_snapshot_receipts'
 MAX_DECISION_HISTORY_PER_DEVICE = 24
+_OPEN_TASK_SCAN_LIMIT = 2000  # same cap as the task list
 TASK_INTELLIGENCE_CONTROL_COLLECTION = 'task_intelligence_control'
 TASK_INTELLIGENCE_CONTROL_DOCUMENT = 'state'
 
@@ -964,15 +966,14 @@ def load_canonical_product_state(
 
     user_ref = _user_ref(uid, firestore_client=firestore_client)
 
-    def load_collection(name: str, limit: int) -> list[dict[str, Any]]:
+    def load_collection(name: str, limit: int, **equals: Any) -> list[dict[str, Any]]:
         records: list[dict[str, Any]] = []
-        collection = user_ref.collection(name)
-        query = (
-            collection.where('account_generation', '==', account_generation).limit(limit)
-            if account_generation > 0
-            else collection.limit(limit)
-        )
-        for snapshot in query.stream():
+        query = user_ref.collection(name)
+        for field, value in equals.items():
+            query = query.where(filter=FieldFilter(field, '==', value))
+        if account_generation > 0:
+            query = query.where(filter=FieldFilter('account_generation', '==', account_generation))
+        for snapshot in query.limit(limit).stream():
             payload = _snapshot_dict(snapshot)
             payload.setdefault('id', snapshot.id)
             stored_generation = payload.get('account_generation', 0)
@@ -980,8 +981,15 @@ def load_canonical_product_state(
                 records.append(payload)
         return records
 
-    tasks = load_collection('action_items', 500)
-    candidates = load_collection('candidates', 200)
+    # An unordered read is cut by random document id, so read the whole open set and rank it before the cut.
+    # Ordering by due_at in the query would drop undated tasks.
+    open_tasks = load_collection('action_items', _OPEN_TASK_SCAN_LIMIT, completed=False)
+    if len(open_tasks) < 500:
+        # Old rows without a completion state are open too, and the equality filter cannot see them.
+        open_tasks += [task for task in load_collection('action_items', 500) if task.get('completed') is None]
+    open_tasks = [task for task in open_tasks if not task.get('deleted') and task.get('status') in (None, 'active')]
+    tasks = sorted(open_tasks, key=_action_item_list_sort_key)[:500]
+    candidates = load_collection('candidates', 200, status='pending')
     goals = load_collection('goals', 100)
     workstreams = load_collection('workstreams', 200)
     artifacts: list[dict[str, Any]] = []
